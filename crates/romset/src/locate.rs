@@ -62,12 +62,18 @@ impl HashCache {
     }
 
     /// The user's cache: `$REMODEL_ROM_CACHE` (a file; `off` for none), else
-    /// `remodel/rom-sha1.tsv` under `$XDG_CACHE_HOME` or `~/.cache`.
+    /// `cache/rom-sha1.tsv` in `$RECOMPLAUNCHER_DATA` when RecompLauncher
+    /// started us, else `remodel/rom-sha1.tsv` under `$XDG_CACHE_HOME` or `~/.cache`.
     pub fn user() -> Self {
         match std::env::var("REMODEL_ROM_CACHE") {
             Ok(p) if p == "off" => return Self::memory(),
             Ok(p) if !p.is_empty() => return Self::at(Path::new(&p)),
             _ => {}
+        }
+        // Started by RecompLauncher: its data folder's `cache`, which its
+        // backups leave out.
+        if let Some(d) = std::env::var_os("RECOMPLAUNCHER_DATA").filter(|v| !v.is_empty()) {
+            return Self::at(&Path::new(&d).join("cache").join("rom-sha1.tsv"));
         }
         let base = std::env::var_os("XDG_CACHE_HOME")
             .filter(|v| !v.is_empty())

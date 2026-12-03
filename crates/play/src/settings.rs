@@ -693,21 +693,49 @@ const RECENT: usize = 32;
 /// The ROM folder until one is chosen: `rom` in the source tree (or
 /// wherever there's a `rom/` folder), else `roms` beside the settings.
 fn default_rom() -> PathBuf {
-    if Path::new("rom").is_dir() || Path::new("out").is_dir() {
+    if launcher_data().is_none() && (Path::new("rom").is_dir() || Path::new("out").is_dir()) {
         PathBuf::from("rom")
     } else {
         data_dir().join("roms")
     }
 }
 
-/// Where saves, EEPROMs and settings go.
-pub fn data_dir() -> PathBuf {
-    if Path::new("out").is_dir() {
+/// The folder RecompLauncher gave, from the value of `RECOMPLAUNCHER_DATA`
+/// (none when unset or empty).
+fn launcher_folder(var: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    var.filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// The data folder RecompLauncher gave (`RECOMPLAUNCHER_DATA`): the one
+/// place everything the player writes goes then (docs/play.md, "Files").
+pub fn launcher_data() -> Option<PathBuf> {
+    launcher_folder(std::env::var_os("RECOMPLAUNCHER_DATA"))
+}
+
+/// Where caches go (what can always be made again): `<data>/cache` under
+/// RecompLauncher, which leaves that folder out of its backups.
+pub fn launcher_cache() -> Option<PathBuf> {
+    launcher_data().map(|d| d.join("cache"))
+}
+
+/// The data folder, given RecompLauncher's folder (if any) and whether the
+/// current directory has an `out/`: the launcher's wins, then `out/`, then
+/// the platform's.
+fn pick_data_dir(launcher: Option<PathBuf>, has_out: bool) -> PathBuf {
+    if let Some(d) = launcher {
+        return d;
+    }
+    if has_out {
         return PathBuf::from("out");
     }
     // XDG_DATA_HOME, else ~/.local/share, on Linux; Application Support on
     // macOS; the roaming AppData on Windows.
     dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("remodel")
+}
+
+/// Where saves, EEPROMs and settings go.
+pub fn data_dir() -> PathBuf {
+    pick_data_dir(launcher_data(), Path::new("out").is_dir())
 }
 
 fn path() -> PathBuf {
@@ -721,12 +749,19 @@ static ROOTS: std::sync::Mutex<(Option<PathBuf>, Option<PathBuf>)> = std::sync::
 /// The folder holding each game's texture pack folder, if one was chosen:
 /// a game's is `<root>/<set>/texpack/`.
 pub fn packs_root() -> Option<PathBuf> {
+    // Under RecompLauncher everything is in its data folder.
+    if launcher_data().is_some() {
+        return None;
+    }
     ROOTS.lock().unwrap_or_else(|e| e.into_inner()).0.clone()
 }
 
 /// The folder holding each game's photos, if one was chosen: a game's are
 /// in `<root>/<set>/`.
 pub fn photos_root() -> Option<PathBuf> {
+    if launcher_data().is_some() {
+        return None;
+    }
     ROOTS.lock().unwrap_or_else(|e| e.into_inner()).1.clone()
 }
 
@@ -1118,6 +1153,21 @@ pub fn save_bindings(game: &romset::Game, b: &romset::Bindings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RecompLauncher's folder wins over `out/` and the platform's; an
+    /// empty or missing variable counts as none.
+    #[test]
+    fn data_dir_precedence() {
+        let given = launcher_folder(Some("/games/remodel/recompdata".into()));
+        assert_eq!(given, Some(PathBuf::from("/games/remodel/recompdata")));
+        for has_out in [true, false] {
+            assert_eq!(pick_data_dir(given.clone(), has_out), PathBuf::from("/games/remodel/recompdata"));
+        }
+        assert_eq!(launcher_folder(Some("".into())), None);
+        assert_eq!(launcher_folder(None), None);
+        assert_eq!(pick_data_dir(None, true), PathBuf::from("out"));
+        assert!(pick_data_dir(None, false).ends_with("remodel"));
+    }
 
     #[test]
     fn a_variant_reads_its_parents_files_until_it_has_its_own() {

@@ -936,9 +936,12 @@ struct Session {
 
 /// Where `set`'s JIT hot-block list is kept (docs/jit.md, "Hot-block
 /// list"): beside its other files in a source tree (`out/SET/jit`), else
-/// in the user's cache folder (it can always be made again).
+/// in the user's cache folder (it can always be made again). Under
+/// RecompLauncher: `<data>/cache/jit/SET`.
 fn jit_list_path(set: &str) -> PathBuf {
-    let dir = if Path::new("out").is_dir() {
+    let dir = if let Some(cache) = settings::launcher_cache() {
+        cache.join("jit").join(set)
+    } else if Path::new("out").is_dir() {
         settings::data_dir().join(set).join("jit")
     } else {
         dirs::cache_dir().unwrap_or_else(settings::data_dir).join("remodel").join("jit").join(set)
@@ -1612,9 +1615,10 @@ impl Play {
             packs_default: format!("{}", settings::data_dir().join("<game>").join("texpack").display()),
             packs_found,
             photos: shown(&self.settings.photos_root),
-            photos_default: match dirs::picture_dir() {
-                Some(p) => p.join("reModel").join("<game>").display().to_string(),
-                None => settings::data_dir().join("<game>").join("photos").display().to_string(),
+            photos_default: match (settings::launcher_data(), dirs::picture_dir()) {
+                (Some(d), _) => d.join("photos").join("<game>").display().to_string(),
+                (None, Some(p)) => p.join("reModel").join("<game>").display().to_string(),
+                (None, None) => settings::data_dir().join("<game>").join("photos").display().to_string(),
             },
             keepers,
         }

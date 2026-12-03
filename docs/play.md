@@ -2458,6 +2458,19 @@ platform's data folder: `$XDG_DATA_HOME/remodel` (normally
 `~/.local/share/remodel`) on Linux, `~/Library/Application Support/remodel`
 on macOS, `%APPDATA%\remodel` on Windows:
 
+Started by RecompLauncher (`RECOMPLAUNCHER_DATA` set, not empty), the
+player keeps everything it writes in that folder instead, whether or not
+the current directory has an `out/`: the files below, the log, the photos
+(`<data>/photos/<set>/`, whatever `photos_root` says; `--photo-dir` still
+wins), the texture packs (`<data>/<set>/texpack/`; `packs_root` is ignored),
+and what can be made again in `<data>/cache` (`cache/jit/<set>/hot.txt`, the
+hot-block list; `cache/rom-sha1.tsv`, the ROM hash cache, unless
+`REMODEL_ROM_CACHE` says otherwise). With no ROM folder chosen it looks in
+`<data>/roms`. Without the variable nothing changes. The player has no
+update check, so there is nothing for `RECOMPLAUNCHER=1` to turn off.
+Only the graphics driver's own shader cache is written elsewhere (by the
+driver, under the user's cache folder).
+
 - `play-settings.txt`: the settings, as `key = value` lines: the ROM
   folder, the texture packs and photos folders (`packs_root`, `photos_root`,
   when chosen in System settings), the games played (most recent first),
