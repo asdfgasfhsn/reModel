@@ -2796,6 +2796,7 @@ dependencies = [
  "remodel-romset",
  "remodel-state",
  "remodel-version",
+ "serde_json",
  "wgpu",
  "winit",
 ]

@@ -124,6 +124,8 @@ make site-deploy          # publish it: out/site force-pushed as the single comm
 make dist                 # player to hand out (interpreter and JIT, no recompiled code, no ROMs) -> out/dist/remodel-VERSION-TARGET.tar.gz (.zip on Windows; DIST_TARGET= another target)
 make app                  # macOS: universal reModel.app, ad-hoc signed, in a .dmg -> out/dist/remodel-VERSION-macos-universal.dmg
 make appimage             # Linux x86_64: the player as an AppImage (pinned appimagetool, fetched once into out/tools) -> out/dist/remodel-VERSION-x86_64.AppImage
+make launcher-json        # rewrite recomplauncher.json's games (a tile for each title, from romset) and their saves; `make test` fails while it is stale
+make launcher-check       # validate recomplauncher.json against RecompLauncher's schema (SCHEMA=FILE, else fetched; pip install jsonschema)
 make capture              # save renderer inputs from a run into a race -> out/topskatr/capture
 make gpu-check            # draw them on the software and GPU rasterisers, time and compare (GPU_OPTS="--aa 4 --depth": with them on; "--bloom 50": bloom at 50% on the GPU frames, which the software renderer has none of, so the comparison then includes it; the cost table always adds bloom columns, at --bloom's strength or 50)
 make look-render           # draw captured frames without and with a look (LOOK=comic or a look.txt, PACK=, LOOK_SET="outline_weight=3 toon_steps=2"; LOOK_OPTS="--overlay miss" with PACK= paints textured polygons with no pack image magenta; docs/texture-packs.md, "Looks" and "Draw rules and overlays")

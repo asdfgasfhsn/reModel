@@ -1,0 +1,64 @@
+//! `recomplauncher.json` (the repo root, shipped in every release: docs/play.md,
+//! "RecompLauncher") against the games the player supports. Its `games` list
+//! is made from `romset`, never typed: `make launcher-json` rewrites it,
+//! this test fails when it is stale.
+
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+fn file() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../recomplauncher.json")
+}
+
+/// A title's tile: its set id (what `--game` takes; a version is chosen in
+/// the player), and what it keeps per set, its versions' too.
+fn games() -> Vec<Value> {
+    romset::games::ALL
+        .iter()
+        .map(|g| {
+            let sets = std::iter::once(g.id).chain(romset::variants::of(g.id).map(|v| v.id));
+            let saves: Vec<String> = sets
+                .flat_map(|s| {
+                    ["saves", "eeprom.bin", "controls.txt", "settings.txt"].map(|f| format!("{{data}}/{s}/{f}"))
+                })
+                .collect();
+            json!({ "id": g.id, "name": g.title, "args": ["--game", g.id], "saves": saves })
+        })
+        .collect()
+}
+
+#[test]
+fn the_games_list_is_the_titles() {
+    let path = file();
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let want = games();
+    if std::env::var_os("UPDATE_LAUNCHER_JSON").is_some() {
+        v["games"] = Value::Array(want);
+        std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap() + "\n").unwrap();
+        return;
+    }
+    assert_eq!(v["games"], Value::Array(want), "recomplauncher.json's games are stale: run `make launcher-json`");
+}
+
+/// What the file promises RecompLauncher's schema and docs: ids of 1 to 16
+/// of a-z0-9, at most 32 games, a program for each system, no `dumps`.
+#[test]
+fn the_file_keeps_the_launchers_rules() {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file()).unwrap()).unwrap();
+    assert_eq!(v["format"], 1);
+    let games = v["games"].as_array().unwrap();
+    assert!((2..=32).contains(&games.len()), "RecompLauncher takes 2 to 32 games in a release: {}", games.len());
+    for g in games {
+        let id = g["id"].as_str().unwrap();
+        assert!(
+            (1..=16).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+            "{id}"
+        );
+    }
+    let programs: Vec<&str> = v["start"]["program"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect();
+    for system in [".exe", ".app", ".AppImage"] {
+        assert!(programs.iter().any(|p| p.ends_with(system)), "no {system} program");
+    }
+    assert!(programs.contains(&"remodel-play"), "no Linux tarball program");
+    assert!(!v.to_string().contains("\"dumps\""), "arcade sets aren't in Redump or No-Intro: no dumps");
+}

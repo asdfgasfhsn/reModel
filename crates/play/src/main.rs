@@ -51,6 +51,8 @@ mod pad;
 mod perf;
 mod photo;
 mod preview;
+#[cfg(test)]
+mod recomplauncher;
 mod saves;
 mod seats;
 mod settings;
@@ -5403,6 +5405,17 @@ fn main() {
         romset::games::IN_PROGRESS.iter().any(|g| g.id == set)
             && romset::sets_with_clones(&play.settings.rom).iter().any(|s| s == set)
     };
+    // A title the ROM folder only has versions of (`--game topskatr` with
+    // just a clone there, as a RecompLauncher tile passes): the version
+    // chosen in the launcher, else the first there is.
+    if let Some(card) =
+        play.opts.game.as_deref().filter(|s| !play.games.iter().any(|g| g.id == *s)).and_then(romset::games::title)
+    {
+        let versions = library::versions(card, &play.games);
+        if !versions.is_empty() {
+            play.opts.game = Some(library::chosen_version(card, &versions, &play.settings.versions).id.to_string());
+        }
+    }
     match play.opts.game.clone() {
         Some(set) if play.games.iter().any(|g| g.id == set) || in_progress(&set) => {
             let players = play.opts.players;

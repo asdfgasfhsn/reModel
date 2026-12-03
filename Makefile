@@ -216,6 +216,12 @@ web-check: ## Type-check the browser build (remodel-web for wasm32: its wasm-onl
 		echo "web-check: no wasm32 toolchain ($(WASM_RUSTUP)), skipped"; \
 	fi
 
+launcher-json: ## Rewrite recomplauncher.json's games (a tile for each title, from romset) and their saves, for RecompLauncher (docs/play.md, "RecompLauncher"); `make test` fails while it is stale
+	$(LOCK_TEST) env UPDATE_LAUNCHER_JSON=1 $(CARGO) test -p remodel-play the_games_list_is_the_titles
+
+launcher-check: ## Check recomplauncher.json against RecompLauncher's JSON schema (SCHEMA=FILE, else fetched from recomplauncher.com; needs `pip install jsonschema`)
+	python3 -I tools/launcher-check.py $(SCHEMA)
+
 ci: check ## Alias for check
 
 pace-sim: ## The browser's audio rate control on synthetic frame timings (steady, phone jitter, 30 Hz, slowdowns): pitch movement and underruns, before and after (docs/web.md)

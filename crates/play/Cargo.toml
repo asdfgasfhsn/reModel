@@ -32,3 +32,6 @@ egui-winit = { version = "0.37.0", default-features = false, features = ["clipbo
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }

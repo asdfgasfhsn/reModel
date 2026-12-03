@@ -2544,6 +2544,34 @@ driver, under the user's cache folder).
   pictures folder (`docs/photo-mode.md`; `--photo-dir` puts them
   elsewhere).
 
+## RecompLauncher
+
+[RecompLauncher](https://recomplauncher.com) installs the player from its
+GitHub releases and starts it. `recomplauncher.json` at the repo root says
+how (the format is in the launcher's `DEVELOPERS.md`); every release carries
+it ("A copy to hand out").
+
+- One input, the player's ROM folder, passed as `--rom FOLDER`; the player
+  finds sets in it by name and by SHA-1. Nothing is checked on the
+  launcher's side, and there are no `dumps`: arcade sets aren't in Redump or
+  No-Intro.
+- One tile for each title in `romset`, starting
+  `remodel-play --rom FOLDER --game ID`; a title's versions stay inside its
+  tile (the player's version chooser picks the set). A title whose own set
+  isn't in the folder but a version of it is starts that version (the one
+  chosen, else the first).
+- `{data}` is `RECOMPLAUNCHER_DATA` (see "Files"). Each set's saves, EEPROM,
+  settings and controls are what the launcher backs up; `play-settings.txt`
+  is its settings file (`fullscreen` is the one setting it shows), and
+  `photos/` and the log are its folders.
+- The player has no update check and writes nothing outside `{data}` under
+  the launcher, so `RECOMPLAUNCHER=1` changes nothing.
+- The `games` list comes from the code: `make launcher-json` rewrites it
+  (with each game's saves), and `make test` fails while it is stale.
+  `make launcher-check` validates the file against the launcher's schema
+  (`pip install jsonschema`). The launcher takes at most 32 games in a
+  release; there are 31 titles.
+
 ## A copy to hand out
 
 `make dist` builds the player for the machine it runs on (here
