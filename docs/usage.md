@@ -122,8 +122,8 @@ make site-shots           # the promo website's screenshots, from your ROMs with
 make site-serve           # assemble the website (site/ + posters + screenshots) into out/site and serve it on http://127.0.0.1:8800
 make site-deploy          # publish it: out/site force-pushed as the single commit of origin's gh-pages branch (DRY_RUN=1: don't push)
 make dist                 # player to hand out (interpreter and JIT, no recompiled code, no ROMs) -> out/dist/remodel-VERSION-TARGET.tar.gz (.zip on Windows; DIST_TARGET= another target)
-make app                  # macOS: universal reModel.app, ad-hoc signed, in a .dmg -> out/dist/remodel-VERSION-macos-universal.dmg
-make appimage             # Linux x86_64: the player as an AppImage (pinned appimagetool, fetched once into out/tools) -> out/dist/remodel-VERSION-x86_64.AppImage
+make app                  # macOS: universal reModel.app, ad-hoc signed, in a .dmg and a .zip (with recomplauncher.json) -> out/dist/remodel-VERSION-macos-universal.dmg, .zip
+make appimage             # Linux x86_64: the player as an AppImage (pinned appimagetool, fetched once into out/tools) -> out/dist/remodel-VERSION-linux-x86_64.AppImage
 make launcher-json        # rewrite recomplauncher.json's games (a tile for each title, from romset) and their saves; `make test` fails while it is stale
 make launcher-check       # validate recomplauncher.json against RecompLauncher's schema (SCHEMA=FILE, else fetched; pip install jsonschema)
 make capture              # save renderer inputs from a run into a race -> out/topskatr/capture
@@ -393,9 +393,9 @@ pack of a newer format than the build reads is refused with a message.
    (x86_64, built on Ubuntu 22.04 for an older glibc) `make appimage`, the
    tarball and the AppImage; on Windows (x86_64) `make dist`, a zip; on
    macOS `make app`, one universal `reModel.app` (Apple silicon and Intel,
-   bundle id `io.github.asdfgasfhsn.remodel`) in a `.dmg`; then a
+   bundle id `io.github.asdfgasfhsn.remodel`) in a `.dmg` and a `.zip`; then a
    published GitHub release named after the tag's subject and marked the
-   latest, with its notes, the four files and `SHA256SUMS.txt`, once all
+   latest, with its notes, the five files and `SHA256SUMS.txt`, once all
    three builds pass (a failed build makes no release; fix it and tag the
    next patch version). The releases page is where people get builds.
    The workflow can

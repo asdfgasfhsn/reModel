@@ -40,7 +40,7 @@ app() {
     name=${base%-aarch64-apple-darwin}-macos-universal
     version=$(cargo pkgid -p remodel-play | sed 's/.*[@#]//')
     stage=$DIST_OUT/$name
-    rm -rf "${stage:?}" "$stage.dmg"
+    rm -rf "${stage:?}" "$stage.dmg" "$stage.zip"
     app=$stage/reModel.app
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
@@ -99,11 +99,16 @@ EOF
 
     sed "s/(aarch64-apple-darwin)/(macOS, Apple silicon and Intel)/" "$arm/README.txt" >"$stage/README.txt"
     cp "$arm"/LICENSE* "$arm/THIRD-PARTY-NOTICES.txt" "$stage/"
+    # RecompLauncher wants a zipped .app with recomplauncher.json beside it
+    # (the .dmg is for people); ditto keeps the bundle's links and signature.
+    cp "$arm/recomplauncher.json" "$stage/"
+    rm -f "$stage.zip"
+    ditto -c -k "$stage" "$stage.zip"
     ln -s /Applications "$stage/Applications"
     hdiutil create -quiet -volname reModel -srcfolder "$stage" -ov -format UDZO "$stage.dmg"
     # The two single-architecture builds were only the slices.
     rm -rf "${stage:?}" "${arm:?}" "$arm.tar.gz" "${x86:?}" "$x86.tar.gz"
-    echo "built $stage.dmg ($(du -h "$stage.dmg" | cut -f1))"
+    echo "built $stage.dmg ($(du -h "$stage.dmg" | cut -f1)) and $stage.zip"
 }
 
 appimage() {
@@ -111,12 +116,14 @@ appimage() {
     : "${APPIMAGE_RUNTIME:?the AppImage runtime to use}"
     lin=$(built x86_64-unknown-linux-gnu)
     base=$(basename "$lin")
-    name=${base%-x86_64-unknown-linux-gnu}-x86_64
+    name=${base%-x86_64-unknown-linux-gnu}-linux-x86_64
     dir=$DIST_OUT/$name.AppDir
     rm -rf "${dir:?}" "$DIST_OUT/$name.AppImage"
     mkdir -p "$dir/usr/bin" "$dir/usr/share/doc/remodel"
     cp "$lin/remodel-play" "$dir/usr/bin/"
     cp "$lin/README.txt" "$lin"/LICENSE* "$lin/THIRD-PARTY-NOTICES.txt" "$dir/usr/share/doc/remodel/"
+    # At the AppDir root, where RecompLauncher reads it without running the image.
+    cp "$lin/recomplauncher.json" "$dir/"
     ln -s usr/bin/remodel-play "$dir/AppRun"
     cp "$ICON_SMALL" "$dir/remodel.png"
     ln -s remodel.png "$dir/.DirIcon"

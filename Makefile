@@ -454,6 +454,7 @@ dist: ## Distributable player for this platform (interpreter only, stripped; DIS
 	dir=$(DIST_OUT)/$$name; \
 	rm -rf $$dir $$dir.tar.gz $$dir.zip; mkdir -p $$dir; \
 	cp $(DIST_TARGET_DIR)/$(if $(DIST_TARGET),$(DIST_TARGET)/)release/remodel-play$$exe $$dir/; \
+	cp recomplauncher.json $$dir/; \
 	for l in $(wildcard LICENSE*); do cp $$l $$dir/; done; \
 	$(PYTHON) -I tools/notices.py remodel-play $$target $$dir/THIRD-PARTY-NOTICES.txt; \
 	sed -e "s|@VERSION@|$$version$${rev:+ ($$rev)}|" -e "s|@TARGET@|$$target|" crates/play/dist-README.txt > $$dir/README.txt; \
@@ -472,13 +473,13 @@ APPIMAGE_RUNTIME_SHA256  := 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd
 APPIMAGETOOL     := out/tools/appimagetool-$(APPIMAGETOOL_VERSION)-x86_64.AppImage
 APPIMAGE_RUNTIME := out/tools/runtime-$(APPIMAGE_RUNTIME_VERSION)-x86_64
 
-app: ## macOS: reModel.app, universal (Apple silicon and Intel; `rustup target add aarch64-apple-darwin x86_64-apple-darwin`), ad-hoc signed, in a .dmg -> out/dist/remodel-VERSION-macos-universal.dmg
+app: ## macOS: reModel.app, universal (Apple silicon and Intel; `rustup target add aarch64-apple-darwin x86_64-apple-darwin`), ad-hoc signed, in a .dmg and a .zip (the .zip holds recomplauncher.json too, for RecompLauncher) -> out/dist/remodel-VERSION-macos-universal.dmg and .zip
 	@test "$$(uname -s)" = Darwin || { echo "make app needs macOS (lipo, iconutil, codesign, hdiutil)"; exit 1; }
 	$(MAKE) dist DIST_TARGET=aarch64-apple-darwin
 	$(MAKE) dist DIST_TARGET=x86_64-apple-darwin
 	DIST_OUT=$(DIST_OUT) sh tools/package.sh app
 
-appimage: dist $(APPIMAGETOOL) $(APPIMAGE_RUNTIME) ## Linux x86_64: the player as an AppImage (pinned appimagetool and runtime, fetched into out/tools) -> out/dist/remodel-VERSION-x86_64.AppImage
+appimage: dist $(APPIMAGETOOL) $(APPIMAGE_RUNTIME) ## Linux x86_64: the player as an AppImage (pinned appimagetool and runtime, fetched into out/tools) -> out/dist/remodel-VERSION-linux-x86_64.AppImage
 	DIST_OUT=$(DIST_OUT) APPIMAGETOOL=$(APPIMAGETOOL) APPIMAGE_RUNTIME=$(APPIMAGE_RUNTIME) sh tools/package.sh appimage
 
 $(APPIMAGETOOL):

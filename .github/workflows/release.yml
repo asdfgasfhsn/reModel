@@ -1,5 +1,5 @@
 # The player for Linux (a tarball and an AppImage, `make appimage`),
-# Windows (a zip) and macOS (a universal reModel.app in a .dmg, `make app`),
+# Windows (a zip) and macOS (a universal reModel.app in a .dmg and a .zip, `make app`),
 # all from `make dist` (interpreter and JIT only: never recompiled game
 # code), for a pushed release tag `vX.Y.Z` (`make release-tag` makes it). The
 # archives go on a published GitHub release with the tag's notes, marked

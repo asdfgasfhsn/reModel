@@ -2577,7 +2577,10 @@ it ("A copy to hand out").
 `make dist` builds the player for the machine it runs on (here
 `x86_64-unknown-linux-gnu`) as `out/dist/remodel-<version>-<target>.tar.gz`,
 about 6 MB: the stripped release binary, a `README.txt` (bring your own
-ROMs, keys, where files go), `LICENSE`, and `THIRD-PARTY-NOTICES.txt`, which
+ROMs, keys, where files go), `LICENSE`, `recomplauncher.json` (for
+RecompLauncher; it is also at the top of the Windows zip and the macOS zip,
+and at the root of the AppImage, which is named
+`remodel-<version>-linux-x86_64.AppImage`), and `THIRD-PARTY-NOTICES.txt`, which
 `tools/notices.py` writes from `cargo metadata`: every crate linked in, its
 licence, and the licence texts it ships, plus the player's own bundled fonts
 (Inter and Exo 2, SIL OFL 1.1). The version is the workspace's from Cargo plus
