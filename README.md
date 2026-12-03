@@ -7,6 +7,10 @@
   <a href="https://asdfgasfhsn.github.io/reModel/"><img src="https://img.shields.io/badge/website-reModel-22e5ff" alt="Website"></a>
 </p>
 
+<p align="center">
+  <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+</p>
+
 # reModel
 
 **A static-recompilation and emulation toolkit for Sega Model 2 arcade games.**
