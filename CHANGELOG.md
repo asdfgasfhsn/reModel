@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Releases: each release's files are scanned by VirusTotal after it is published, and its notes get a "VirusTotal" section with each file's detections and report link (`.github/workflows/virustotal.yml`, `tools/virustotal.sh`, `make virustotal TAG=`; docs/usage.md, "Versions and releases").
+
 ## 0.17.0 (2026-12-04): cheats, Save this moment, RecompLauncher
 
 - Cheats for more games, each found by RAM search and confirmed by a held run: Sega Rally (Time never runs out), Daytona USA (Time never runs out), Virtua Fighter 2 (Player 1 and Player 2 can't lose health, Round timer frozen), The House of the Dead and Virtua Cop (Player 1 never loses a life, Player 1 infinite ammo). Each game's versions get the same cheats, checked on each one present: Top Skater Japan/USA, Sega Rally Rev B and prototype, Daytona's five other versions in the ROM folder (`daytonat`, `daytonata`, `daytonas`, `daytonase`, `dayton93`), Virtua Fighter 2's three (`vf2o`, `vf2a`, `vf2b`) and Virtua Cop's `vcopa`.

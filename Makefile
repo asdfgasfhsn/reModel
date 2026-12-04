@@ -977,6 +977,10 @@ release-tag: ## Cut a release: VERSION=x.y.z; check, release build, bench-all, c
 	@test -n "$(VERSION)" || { echo "usage: make release-tag VERSION=x.y.z"; exit 1; }
 	@ROM=$(ROM) MAKE="$(MAKE)" REMODEL=$(REMODEL) DRY_RUN=$(DRY_RUN) SKIP_BUILD=$(SKIP_BUILD) sh tools/release.sh tag $(VERSION)
 
+virustotal: ## Scan a published release's files with VirusTotal and add a VirusTotal section to its notes: TAG=vX.Y.Z, key in VT_API_KEY (the release workflow does this itself)
+	@test -n "$(TAG)" || { echo "usage: make virustotal TAG=vX.Y.Z"; exit 1; }
+	tools/virustotal.sh $(TAG)
+
 copro-disasm: release ## Disassemble the geometry program captured by `make run`
 	$(RUN) copro-disasm
 

@@ -402,6 +402,20 @@ pack of a newer format than the build reads is refused with a message.
    also be run by hand (Actions, release, Run workflow): it then builds
    the archives as workflow artifacts and makes no release, a way to try a
    build before tagging.
+5. Once the release is out, its `virustotal` job
+   (`.github/workflows/virustotal.yml`, `tools/virustotal.sh`) uploads each
+   file to [VirusTotal](https://www.virustotal.com) with the free API key
+   in the repository secret `VT_API_KEY`, waits for the scans and appends a
+   "VirusTotal" section to the release notes: each file, its detections
+   (engines that flagged it / engines that answered) and a link to its
+   report. RecompLauncher asks for these scans. It never changes the release's files,
+   and a detection does not fail it: unsigned builds draw the odd false
+   positive, so a person reads the counts. The free API allows 4 requests a
+   minute and 500 a day and is for workflows that contribute new files, so
+   it always uploads (calls 16 s apart, a few minutes a release). Run it by
+   hand for an existing tag from Actions (virustotal, Run workflow) or
+   `make virustotal TAG=vx.y.z` with `VT_API_KEY` set; a rerun replaces the
+   section.
 
 **Continuous integration.** `.github/workflows/ci.yml` runs what `make
 check` runs (fmt-check, lint, test, web-check) on Ubuntu for every push to
