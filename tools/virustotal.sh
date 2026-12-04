@@ -35,7 +35,8 @@ vt() { # vt CURL-ARGS...: one paced API call, the response on stdout
     curl -sS --fail-with-body --retry 3 --retry-delay 20 -H "x-apikey: $VT_API_KEY" "$@"
 }
 
-gh release download "$tag" -D "$work/files" --exclude SHA256SUMS.txt
+gh release download "$tag" -D "$work/files"
+rm -f "$work/files/SHA256SUMS.txt"
 mapfile -t files < <(cd "$work/files" && ls)
 ((${#files[@]})) || { echo "virustotal: $tag has no files" >&2; exit 1; }
 
