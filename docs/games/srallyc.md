@@ -462,3 +462,12 @@ the needle in all four views and not the mirror's frame (clipped to the
 mirror's box). Checked at 16:9 (bit-identical to before), 21:9, 32:9.
 *Unconfirmed:* the same one-polygon needle rule in `srallycb` and `srallyp`
 (they share the data; not rendered in the car views).
+
+### Wide views: sky shape
+
+- *Confirmed (by running it, frame 4000):* the sky is 3D: a ring of textured quads (block 39/69,
+  256x256 texture, far keys) with vertices clamped to the geometrizer's +-992 range, over a flat
+  blue rectangle (-52..548 by -98..202 game pixels) that shows above the ring's top edge. The
+  dark plain-blue region with diagonal edges at the top is that rectangle and the ring's sloping
+  top edge; the 4:3 view has the same edges (top left), so it is the game's own geometry, not a
+  widening seam. No polygon is cut at the widened clip.

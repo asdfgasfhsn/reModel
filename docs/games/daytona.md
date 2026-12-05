@@ -400,3 +400,17 @@ supported variants (docs/variants.md); the Turbo hacks `daytonat`/`daytonata` we
   ASSIGNMENT page has the parent's FREE PLAY at #27 (bytes 0x10, 0x14; 0x7C is the counter again),
   but free play is only built into link play, so there is none. The program was not read through
   for link code, only run.
+
+## Wide views: the sky seam
+
+- *Confirmed (by running it, `--aspect fit`/32:9, frame 3600 of a race):* the cloud sky is **not**
+  3D. No polygon covers the sky pixels (the polygon list has only horizon scenery there); it is
+  plane B's scrolled tile map (map 2, hscroll 299, vscroll 23 at that frame), which `widen_base`
+  already extends. The hard vertical seam sits at map column 26/27, 5 game pixels left of the
+  4:3 frame's edge: the map's cloud art left of it is a different image from the one right of
+  it. The map is 512 pixels wide and the game streams its sky into it only a few columns ahead
+  of the scroll, so beyond the frame the columns hold stale art from the other end of the
+  panorama, and the rest of a wide view repeats the map. *Unconfirmed:* that the game's source
+  panorama (in ROM) continues the sky there; the frame does not carry it. A render-only fix
+  would need either the game's own streaming source or a per-run history of columns seen,
+  neither done.

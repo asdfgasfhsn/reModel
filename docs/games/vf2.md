@@ -316,3 +316,11 @@ frame counts, no changes; not shipped).
   29" and RING OUT in the attacking run with both bars still full.
 - Untested as in the parent: other characters, two-player mode, later
   stages; the three versions' round timer at time-over.
+
+## Wide views: the backdrop
+
+- *Confirmed (by running it, frame 4000, 32:9):* the lavender sky and the mountain and forest
+  band are plane B's scrolled tile map (map 2, hscroll 323, vscroll 97), not polygons; the stage
+  scenery (towers, trees, floor) is 3D. As in `daytona` the map is 512 pixels wide, so beyond
+  the frame a wide view shows the map repeated, and the mountain/forest art appears again, cut
+  where the map's art ends. The sides are not game data.
