@@ -2571,6 +2571,53 @@ it ("A copy to hand out").
   `make launcher-check` validates the file against the launcher's schema
   (`pip install jsonschema`). The launcher takes at most 32 games in a
   release; there are 31 titles.
+- A launcher that rewrites `play-settings.txt` as an INI file is read the
+  same: `[section]` headers and `;` or `#` comments are skipped, spaces
+  around `=` are optional, CRLF line ends and a byte order mark are fine,
+  a value may be in single or double quotes, `True` is `true`, a key given
+  twice takes its last line, and `fullscreen` is on for `true`, `1`, `yes`
+  or `on`. (The player writes the file back as plain `key = value` lines
+  when a setting changes; sections and comments are not kept.)
+
+## Settings stress
+
+A user reported that the player "can lock up when changing settings"
+(2026-12), with nothing more to go on. `--stress-settings SEED[:MS]` and
+`make settings-stress` are the hunt for it: every MS milliseconds (default
+250), from 4 s into a run, the player makes one change the way the menu
+would, from SEED so a run that hung can be repeated: one to three picture
+and pacing settings at once (wide, bezel, HUD placement, exact, smooth
+motion, run-ahead 0 to 3, anti-aliasing, temporal, stipple, depth buffer,
+shading, crease, finer levels, brightness balance, texture pack and
+filtering, materials, bloom, CRT, look, the mix), a whole picture style,
+the surface and views at a size (from 1x1 to 3440x1440), fullscreen on or
+off, or the Esc menu open or closed. Each change is a `stress N at S s:`
+line in the log, beside the `settings` line the menu would write, and the
+changes are saved (in the run's own profile, never yours).
+`tools/settings-stress.sh` runs each of `GAMES` (default srallyc daytona
+topskatr vf2 vcop2 lastbrnx) with each of `SEEDS` for `SECS` seconds in a
+clean profile, and calls a run that makes no change for `STALL` seconds
+(20) a hang: it keeps the log and every thread's stack in `STRESS_OUT`
+(default `out/scratch/settings-stress`), then stops the run. Windows open
+briefly (and fullscreen on and off): it is not for a machine in use.
+`GAMES=launcher` runs the game list instead, moved along by `--nav`, so
+the previews draw with each change; `SOUND=1` keeps the sound on.
+
+*Result (2026-12-06, an RTX 2080 SUPER on NVIDIA's Vulkan driver, Hyprland on
+Wayland, the JIT on):* no hang, crash or panic. 40 runs and about 16,000
+changes: 250 ms apart, 60 s each, three seeds of srallyc, daytona, topskatr,
+vf2, vcop2 and lastbrnx (4,000 changes); 50 ms apart, 45 s each, two seeds of
+the same (9,159); the carousel with previews, three seeds at 150 ms (1,085);
+srallyc and daytona with sound, 100 ms (2,204). *Not covered:* a window the
+compositor is not showing (another workspace; the surface then times out,
+`draw::recover_surface`), the resize and fullscreen events a window manager
+sends (the harness reconfigures the surface itself), a second monitor, other
+GPUs and drivers, the macOS and Windows backends, and a player's real menu
+clicks (the harness makes the same changes, not the clicks). The report that
+started this (a lock-up while changing settings, not reproduced) is therefore
+still open; if it comes back, `--perf-log`, the log's last `settings` and
+`pacing` lines and the stacks of every thread (`eu-stack -p PID`) are what to
+send.
 
 ## A copy to hand out
 

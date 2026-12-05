@@ -1033,6 +1033,10 @@ site-shots: ## Website screenshots from ROM=: every shot in tools/site-shots.sh'
 	$(call release_build,remodel-play)
 	CAP=$(CAP) PLAY=$(CURDIR)/$(PLAY) ROM=$(abspath $(ROM)) SITE_SHOTS=$(abspath $(SITE_SHOTS)) SHOT=$(SHOT) sh tools/site-shots.sh
 
+settings-stress: ## Hunt for lock-ups when settings change: each of GAMES (default srallyc daytona topskatr vf2 vcop2 lastbrnx) x SEEDS (default 1 2 3) runs SECS (60) s with the player changing picture settings, styles, window size, fullscreen and the menu every MS (250) ms, as the menu would; a run whose changes stop for STALL (20) s is a hang, kept with every thread's stack in STRESS_OUT (default out/scratch/settings-stress); SOUND=1 with sound; opens windows briefly (docs/play.md, "Settings stress")
+	$(call release_build,remodel-play)
+	CAP=$(CAP) PLAY=$(CURDIR)/$(PLAY) ROM=$(abspath $(ROM)) $(if $(GAMES),GAMES="$(GAMES)") $(if $(SEEDS),SEEDS="$(SEEDS)") $(if $(SECS),SECS=$(SECS)) $(if $(MS),MS=$(MS)) $(if $(STALL),STALL=$(STALL)) $(if $(SOUND),SOUND=$(SOUND)) $(if $(STRESS_OUT),OUT=$(abspath $(STRESS_OUT))) PLAY_ARGS="$(PLAY_ARGS)" sh tools/settings-stress.sh
+
 site: ## Assemble the website into SITE_OUT (default out/site): site/, the posters and the screenshots from `make site-shots`, as WebP
 	SITE_SHOTS=$(SITE_SHOTS) SITE_OUT=$(SITE_OUT) sh tools/site-build.sh
 

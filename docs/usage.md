@@ -118,6 +118,7 @@ make install-desktop RECOMP=1   # reModel in the desktop's app menu, running thi
 make uninstall-desktop    # remove that app-menu entry and its icon
 make smooth-frames GAME=doa    # coin-start run drawing in-between frames beside the real ones -> out/doa/frames
 make web RECOMP=1         # browser build -> out/web: game list, a page and module per game (WebGPU; serve over HTTPS, docs/web.md); missing screenshots made JOBS at a time (default 3)
+make settings-stress     # hunt for lock-ups: the player changes picture settings, styles, window size, fullscreen and the menu every 250 ms in each of six games for a minute, a watchdog calls a run that stops changing a hang and keeps every thread's stack (GAMES, SEEDS, SECS, MS; docs/play.md, "Settings stress")
 make site-shots           # the promo website's screenshots, from your ROMs with default settings -> out/site-shots (site/README.md)
 make site-serve           # assemble the website (site/ + posters + screenshots) into out/site and serve it on http://127.0.0.1:8800
 make site-deploy          # publish it: out/site force-pushed as the single commit of origin's gh-pages branch (DRY_RUN=1: don't push)

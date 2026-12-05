@@ -811,12 +811,31 @@ fn read_path_in(root: &Path, set: &str, parent: Option<&str>, file: &str) -> Pat
     }
 }
 
-/// `key = value` lines (blank lines and `#` comments skipped).
+/// `key = value` lines (blank lines, `#` and `;` comments and `[section]`
+/// headers skipped). A file another program rewrote reads the same: a byte
+/// order mark, CRLF line ends, no spaces around `=`, a value in quotes and
+/// `True` for `true` are all taken (RecompLauncher keeps settings as an INI
+/// file; docs/play.md, "RecompLauncher"). A key given twice: the last wins.
 fn lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
-    text.lines()
-        .filter(|l| !l.trim_start().starts_with('#'))
+    text.strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .lines()
+        .map(str::trim_start)
+        .filter(|l| !l.starts_with(['#', ';', '[']))
         .filter_map(|l| l.split_once('='))
-        .map(|(k, v)| (k.trim(), v.trim()))
+        .map(|(k, v)| {
+            let v = v.trim();
+            let v = match v.as_bytes() {
+                [q @ (b'"' | b'\''), .., e] if q == e && v.len() >= 2 => v[1..v.len() - 1].trim(),
+                _ => v,
+            };
+            let v = match v {
+                _ if v.eq_ignore_ascii_case("true") => "true",
+                _ if v.eq_ignore_ascii_case("false") => "false",
+                _ => v,
+            };
+            (k.trim(), v)
+        })
 }
 
 /// The game settings among `lines` (read from `file`) that parse. A
@@ -864,7 +883,7 @@ impl Settings {
                 "recent" => {
                     s.recent = v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
                 }
-                "fullscreen" => s.fullscreen = v == "true",
+                "fullscreen" => s.fullscreen = matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on"),
                 "view" => s.launcher_view = crate::library::ViewMode::parse(v).unwrap_or_default(),
                 // (An old setting: the menus no longer have a scope switch.)
                 "scope" => {}
@@ -1294,6 +1313,30 @@ mod tests {
         // And back: the same text.
         let again = Settings::parse(&s.text());
         assert_eq!((again.defaults, again.game, again.fullscreen), (s.defaults, s.game, s.fullscreen));
+    }
+
+    #[test]
+    fn a_file_another_program_rewrote_reads_the_same() {
+        // RecompLauncher keeps `play-settings.txt` as an INI file: a
+        // section header, no spaces, CRLF, quotes, a byte order mark,
+        // `True`, `;` comments, a key twice (the last wins).
+        let text = "\u{feff}[remodel]\r\n; settings\r\nfullscreen=True\r\ngame=\"hotd\"\r\nsfx_db=4\r\nsfx_db = 5\r\n\
+                    wide='false'\r\nrom=\"C:\\roms dir\"\r\nbezel=\"\"\r\n";
+        let s = Settings::parse(text);
+        assert!(s.fullscreen);
+        assert_eq!(s.game, "hotd");
+        assert_eq!(s.rom, PathBuf::from("C:\\roms dir"));
+        assert_eq!(s.defaults.get("sfx_db").map(String::as_str), Some("5"));
+        assert_eq!(s.defaults.get("wide").map(String::as_str), Some("false"));
+        assert!(!s.defaults.contains_key("bezel"), "an empty value is not a bool");
+        for (v, want) in [("true", true), ("TRUE", true), ("\"true\"", true), ("1", true), ("yes", true), ("on", true)]
+            .into_iter()
+            .chain([("false", false), ("0", false), ("", false), ("nonsense", false)])
+        {
+            assert_eq!(Settings::parse(&format!("fullscreen={v}")).fullscreen, want, "{v:?}");
+        }
+        assert!(!Settings::parse("[fullscreen]\nwindowed=true").fullscreen);
+        assert!(!Settings::parse("").fullscreen && !Settings::parse("\r\n\r\n=\n==\n").fullscreen);
     }
 
     #[test]

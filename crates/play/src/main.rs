@@ -60,6 +60,7 @@ mod sound;
 mod splash;
 mod steer;
 mod sticklog;
+mod stress;
 mod sync;
 mod theme;
 
@@ -266,6 +267,11 @@ usage: remodel-play [options]
                      a window would show it to a PNG
   --shot-size WxH[@S] the --shot window's size in pixels (default 1920x1080)
                      and its display scaling (e.g. 3840x2160@2)
+  --stress-settings SEED[:MS]
+                     for a hunt for lock-ups: every MS milliseconds (default
+                     250) change picture settings, picture styles, the
+                     window's size, fullscreen and the menu as the menu
+                     would, from SEED (docs/play.md, \"Settings stress\")
   --nav LIST         scripted gamepad input, for checking with --shot:
                      NAME@SECONDS, comma separated; names left, right, up,
                      down (the d-pad), accept (A), back (B), continue (Y),
@@ -430,6 +436,8 @@ struct Options {
     /// `--nav`: gamepad presses and releases at times since the start
     /// (seconds), in order.
     nav: std::collections::VecDeque<(f64, pad::Event)>,
+    /// `--stress-settings`: changes made as the menu would, for a hunt for lock-ups.
+    stress: Option<String>,
     /// `--texture-pack`: the pack for every game this run, in place of
     /// each game's own.
     texture_pack: Option<PathBuf>,
@@ -551,6 +559,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         shot: None,
         shot_size: ([1920, 1080], 1.0),
         nav: Default::default(),
+        stress: None,
         texture_pack: None,
         overlap: true,
         frame_log: None,
@@ -623,6 +632,11 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                 o.shot_size = ([px(w)?, px(h)?], scale);
             }
             "--nav" => o.nav = parse_nav(&value()?)?,
+            "--stress-settings" => {
+                let v = value()?;
+                stress::Stress::parse(&v)?;
+                o.stress = Some(v);
+            }
             "--interp" => o.interp = true,
             "--jit" => o.jit = true,
             "--no-jit" => o.jit = false,
@@ -1436,6 +1450,8 @@ struct Play {
     real_emulate: Duration,
     stats: Stats,
     started: Instant,
+    /// `--stress-settings`.
+    stress: Option<stress::Stress>,
     /// The texture pack set on the renderer.
     pack: PackState,
     /// The packs of the views beyond the first in link play (`link_pack`).
@@ -2746,6 +2762,43 @@ impl Play {
         Some(LinkView { views, cells, empty })
     }
 
+    /// `--stress-settings`: make the change that is due, as the menu would.
+    fn stress_tick(&mut self, now: Instant) {
+        let secs = (now - self.started).as_secs_f64();
+        let Some(action) = self.stress.as_mut().and_then(|s| s.due(secs)) else { return };
+        let n = self.stress.as_ref().map_or(0, |s| s.count);
+        println!("stress        {n} at {secs:.1} s: {action:?}");
+        match action {
+            stress::Action::Menu(open) => self.set_menu(open),
+            stress::Action::Fullscreen(on) => self.set_prefs(on),
+            stress::Action::Resize(w, h) => self.resize(w, h),
+            stress::Action::Preset(p) => {
+                // The game running, else the launcher's selection (whose
+                // preview then draws with the new settings).
+                let Some(game) = self.session.as_ref().map(|s| s.game).or_else(|| self.launcher.selected()) else {
+                    return;
+                };
+                self.use_values(game.id);
+                let mut v = self.values.clone();
+                v.apply_preset(p, Some(game));
+                self.edit_values(game.id, v);
+            }
+            stress::Action::Set(changes) => {
+                let Some(id) =
+                    self.session.as_ref().map(|s| s.game.id).or_else(|| self.launcher.selected().map(|g| g.id))
+                else {
+                    return;
+                };
+                self.use_values(id);
+                let mut v = self.values.clone();
+                for (k, x) in changes {
+                    v.set(k, x);
+                }
+                self.edit_values(id, v);
+            }
+        }
+    }
+
     fn resize(&mut self, w: u32, h: u32) {
         if let Some(g) = &mut self.gpu {
             g.config.width = w.max(1);
@@ -2875,6 +2928,7 @@ impl Play {
         while self.opts.nav.front().is_some_and(|n| n.0 <= secs) {
             events.push((self.opts.nav.pop_front().unwrap().1, true, None));
         }
+        self.stress_tick(now);
         for (ev, scripted, seat) in events {
             // The seat's own gate stands in for the player's for this event.
             let swapped = seat.is_some_and(|i| self.swap_gate(i));
@@ -5312,6 +5366,7 @@ fn main() {
     let seats = pad_seats(gilrs.as_ref());
     let splash = splash::Splash::new(opts.splash);
     let launcher_view = settings.launcher_view;
+    let stress = opts.stress.as_deref().map(|v| stress::Stress::parse(v).expect("checked when parsed"));
     let mut play = Play {
         opts,
         settings,
@@ -5387,6 +5442,7 @@ fn main() {
         real_emulate: Duration::ZERO,
         stats: Stats::new(),
         started: Instant::now(),
+        stress,
         pack: PackState::default(),
         view_packs: Vec::new(),
         look: LookState::default(),
