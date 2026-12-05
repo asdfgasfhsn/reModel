@@ -275,9 +275,16 @@ pub struct View {
     pub hud_windows: u32,
     /// 3D windows holding HUD parts among other 3D (bit n = window n): a
     /// polygon moves with the 2D HUD element (`HudLayout`) whose box
-    /// contains its centre, and stays put if none does.
+    /// contains its centre, and stays put if none does. Bit
+    /// [`LONE_POLY_WINDOWS`] stands for every window after the first that
+    /// holds one polygon and covers the whole screen, wherever the game
+    /// numbers it.
     pub hud_element_windows: u32,
 }
+
+/// The bit of [`View::hud_element_windows`] (window number 31, which no
+/// game reaches) that selects the windows made of one full-screen polygon.
+pub const LONE_POLY_WINDOWS: usize = 31;
 
 impl View {
     /// The hardware's own 496x384.
@@ -1409,7 +1416,25 @@ impl HudLayout {
         if self.boxes.is_empty() {
             return;
         }
-        for p in polys.iter_mut().filter(|p| view.hud_element_windows & (1 << p.window) != 0) {
+        let lone = view.hud_element_windows & (1 << LONE_POLY_WINDOWS) != 0;
+        let mut count = std::collections::HashMap::<usize, usize>::new();
+        if lone {
+            for p in polys.iter() {
+                *count.entry(p.window).or_default() += 1;
+            }
+        }
+        let element = |p: &crate::raster::Poly| {
+            let named = p.window < LONE_POLY_WINDOWS && view.hud_element_windows & (1 << p.window) != 0;
+            named
+                || (lone
+                    && p.window >= 1
+                    && count[&p.window] == 1
+                    && p.clip.0 <= 0.0
+                    && p.clip.1 <= 0.0
+                    && p.clip.2 >= WIDTH as f32
+                    && p.clip.3 >= HEIGHT as f32)
+        };
+        for p in polys.iter_mut().filter(|p| element(p)) {
             let (x0, x1, y0, y1) = p.points.iter().fold((f32::MAX, f32::MIN, f32::MAX, f32::MIN), |a, v| {
                 (a.0.min(v.x), a.1.max(v.x), a.2.min(v.y), a.3.max(v.y))
             });
@@ -1484,6 +1509,40 @@ mod tests {
         HudLayout { boxes: vec![((0.0, 0.0, 100.0, 100.0), -7.0)] }.anchor(&mut p, &view);
         assert_eq!(p[0].points[0].x, 3.0);
         assert_eq!(p[0].prev.iter().map(|h| h[0] / h[2]).collect::<Vec<_>>(), [4.0, 14.0, 14.0]);
+    }
+
+    /// A lone full-screen polygon window is anchored wherever the game
+    /// numbers it; a many-polygon window and a clipped one are not.
+    #[test]
+    fn anchor_picks_lone_polygon_windows() {
+        use crate::raster::{Poly, SVtx};
+        let v = |x, y| SVtx { x, y, iz: 0.5, uz: 0.0, vz: 0.0 };
+        let poly = |window, clip| Poly {
+            points: vec![v(10.0, 10.0), v(20.0, 10.0), v(20.0, 20.0)],
+            key: 1.0,
+            window,
+            clip,
+            texture: None,
+            colour: [0; 3],
+            luma: 0,
+            checker: false,
+            header: [0; 4],
+            block: 0,
+            at: 0,
+            shadow: false,
+            prev: Vec::new(),
+            lit: Vec::new(),
+            pixel: None,
+            lit_range: [0, 255],
+            fine: false,
+            lamp: None,
+        };
+        let full = (0.0, 0.0, 496.0, 384.0);
+        let mut p = vec![poly(0, full), poly(1, full), poly(1, full), poly(2, full), poly(3, (5.0, 5.0, 50.0, 50.0))];
+        let mut view = View::new(768, 16.0 / 9.0, Hud::Center);
+        view.hud_element_windows = 1 << LONE_POLY_WINDOWS;
+        HudLayout { boxes: vec![((0.0, 0.0, 100.0, 100.0), -7.0)] }.anchor(&mut p, &view);
+        assert_eq!(p.iter().map(|p| p.points[0].x).collect::<Vec<_>>(), [10.0, 10.0, 10.0, 3.0, 10.0]);
     }
 
     #[test]

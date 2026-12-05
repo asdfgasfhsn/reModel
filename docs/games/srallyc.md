@@ -441,3 +441,24 @@ variants, as tours are frame counts of the parent):
   HUD clock at 60, and at frame 14000 both show "FOREST STAGE CLEAR! TRY NEXT
   STAGE!".
 - Not tried: later stages on either; the prototype's other stages.
+
+### HUD at the edges in wide views (the rev counter needle)
+
+*Confirmed (2026-12-06, by running it at 3440x1440 and 5120x1440, frame 4000,
+`--aspect fit --hud edges`, and by dumping each frame's 3D windows):* the
+tachometer's needle is one flat polygon in a 3D window of its own, and the
+window's number is not fixed. In the dash view (the game's default) the
+windows are 0 the scenery, 1 the needle, 2 the rear-view mirror's frame and
+3 its picture. In the view button's car views (close and far follow) the car
+is drawn in a window between the scenery and the needle, so the needle is
+window 2 and window 1 holds the car (about 290 polygons) and there is no
+mirror. The per-game data named window 1, so in a car view the needle
+(window 2) stayed where the dial was in the 4:3 picture, which in a wide view
+is over the car, while every car polygon centred inside the dial's box (the
+car's left-rear corner) moved to the edge with the dial. The data now
+selects the needle by its shape, a window of one full-screen polygon after
+window 0 (`hud_element_windows: &[HUD_LONE_POLY_WINDOWS]`), which is
+the needle in all four views and not the mirror's frame (clipped to the
+mirror's box). Checked at 16:9 (bit-identical to before), 21:9, 32:9.
+*Unconfirmed:* the same one-polygon needle rule in `srallycb` and `srallyp`
+(they share the data; not rendered in the car views).

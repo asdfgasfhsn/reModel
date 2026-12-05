@@ -1115,8 +1115,8 @@ With the HUD at the edges, 3D parts of the HUD move with it: a game's manifest l
 screen, `topskatr`'s speed gauge) or HUD among other 3D (`hud_element_windows`: a
 polygon moves with the 2D HUD element whose box contains its centre and stays
 put otherwise, `srallyc`'s rev counter needle, which is a polygon of its own,
-with its dial a tile element, while the same window holds the cars at car
-select).
+with its dial a tile element; the game numbers its window by the camera, so
+the manifest picks it as the window of one full-screen polygon).
 
 **Continue.** Leaving a game (quitting, "Back to games", or starting
 another) keeps a resume state, `<data dir>/<set>/saves/resume.save` (the

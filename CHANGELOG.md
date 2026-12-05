@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- Sega Rally at 21:9 and wider with the HUD at the edges: in the car views (the view button's close-follow views) the rev counter's needle stayed where the dial was in the 4:3 picture, over the car's back, and the car's left-rear piece was dragged to the dial. The game numbers the needle's 3D window by the camera (1 in the dash view, 2 in the car views, which put the car in a window of their own first), and the manifest named window 1, so in those views it moved the car and not the needle. The needle is now picked by what it is, a window of one full-screen polygon (`HUD_LONE_POLY_WINDOWS` in `hud_element_windows`). Render only; state hashes and 16:9 pictures are unchanged (docs/games/srallyc.md).
 - Releases: each release's files are scanned by VirusTotal after it is published, and its notes get a "VirusTotal" section with each file's detections and report link (`.github/workflows/virustotal.yml`, `tools/virustotal.sh`, `make virustotal TAG=`; docs/usage.md, "Versions and releases").
 
 ## 0.17.0 (2026-12-04): cheats, Save this moment, RecompLauncher

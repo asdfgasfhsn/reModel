@@ -604,6 +604,10 @@ pub struct Scene {
     pub tags: &'static [&'static str],
 }
 
+/// A [`Game::hud_element_windows`] entry that means the windows made of a
+/// single full-screen polygon, not one window number.
+pub const HUD_LONE_POLY_WINDOWS: usize = 31;
+
 #[derive(Clone)]
 pub struct Game {
     /// Short set name, matching the usual dump naming (e.g. `topskatr`); a
@@ -658,7 +662,9 @@ pub struct Game {
     /// enhancements use this: with the HUD at the edges of a wide view, a
     /// polygon in one moves with the 2D HUD element whose box contains the
     /// polygon's centre (a needle with its dial), and stays put if none
-    /// does.
+    /// does. [`HUD_LONE_POLY_WINDOWS`] in the list stands for every window
+    /// (after the first) that is one full-screen polygon, for a game whose
+    /// window numbers move with the camera.
     pub hud_element_windows: &'static [usize],
     /// The cabinet's controls, where the board reads them, and default
     /// bindings.

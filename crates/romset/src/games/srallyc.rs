@@ -39,7 +39,10 @@ pub static SRALLYC: Game = Game {
     input_lag: 1,
     run_ahead_max: 1,
     hud_windows: &[],
-    hud_element_windows: &[1],
+    // The needle is a one-polygon window whose number depends on the
+    // camera (1 in the dash view, 2 in the car views, which draw the car in
+    // a window of their own before it), so it is picked by what it is.
+    hud_element_windows: &[crate::HUD_LONE_POLY_WINDOWS],
     controls: CONTROLS,
     drive_board: None,
     link_board: None,
