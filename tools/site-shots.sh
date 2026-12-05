@@ -64,7 +64,7 @@ GAS='coin-start,gas=0xff@1500-9000'
 RACE='coin-start,gas=0xff@1500-9000,gear1@1500-9000'
 LINK='start@1560-1564,gas=0xff@2500-9000,gear1@2500-9000'
 TO=
-command -v timeout >/dev/null && TO='timeout 900' # a bad --input leaves the player waiting, not quitting
+command -v timeout >/dev/null && TO='timeout 900' # a guard: a game that can't start now exits the player (--frames)
 ENH='--aa 8 --depth on --shading pixel'
 OFF='--aa off --temporal off --depth off --shading flat --bloom off --crt off --smooth off --tex-filter off --run-ahead 0'
 

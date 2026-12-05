@@ -258,7 +258,8 @@ usage: remodel-play [options]
   --seconds N        quit after N seconds (for timing runs)
   --frames N         quit when the game reaches frame N (the game stops
                      there; with --shot, a picture of that frame, to set
-                     beside the CLI's of the same frame)
+                     beside the CLI's of the same frame; exits 1 when
+                     the game can't start)
   --no-splash        don't show the logo at startup
   --input SCRIPT     scripted inputs, as for `remodel run` (for timing runs),
                      e.g. coin-start (the game's own coin-up and start)
@@ -5493,6 +5494,13 @@ fn main() {
             play.launcher.open = true;
         }
         None => play.launcher.open = true,
+    }
+    // A scripted run (`--frames`) ends on a game frame: with no game started
+    // (a set that isn't there, a bad `--input`) it would wait for ever.
+    if play.opts.frames.is_some() && play.opts.net.is_none() && play.session.is_none() {
+        eprintln!("--frames: no game started, nothing to run");
+        log::finish();
+        std::process::exit(1);
     }
     let event_loop = EventLoop::<Wake>::with_user_event().build().expect("event loop");
     play.proxy = Some(event_loop.create_proxy());
