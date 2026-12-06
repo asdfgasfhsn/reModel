@@ -162,3 +162,7 @@ player then drops run-ahead and says so.
   and no coin it stays in attract.
 - *Built:* `romset::LinkPlay` for 2 to 4 machines in `link-run`, split screen and `link-net`; `make link-record-test`,
   `link-free-play-test` and `link-net-test GAMES=sgt24h`. Not played by hand.
+
+## Wide views: the sky
+
+- *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start to frame 6,900, the course reached):* **no seam: the sky is 3D** (textured cloud polygons). Plane B's map 2 holds a flat blue fill over the top three quarters, unscrolled (hscroll and vscroll 0, which `widen_base` skips), so the sides are the backdrop colour; the 3D clouds continue across the wide view. Only one course was seen. A survey only.

@@ -189,6 +189,13 @@ run-ahead 0 (input lag 0).
   `vstriker` state saved before this keeps running at 60 Hz, as the mode
   was never recorded in it.
 
+## Wide views: the sky
+
+- *Confirmed (by running it, 32:9 and `--capture` tile RAM over a coin-start match, frames 600-5,522, `vstriker` and its `vstrikro` original):* the sky behind the stadium is **plane B's map 2** (tile RAM `0x4000`, 64 x 64 entries), a **static 512-pixel image**: no streaming. Its entries are written once and are the same at every capture from frame 600 to the end (a capture every 300 frames; `vstrikro` holds the same map; frame 300 and one mid-run attract frame hold another screen), hscroll of the plane is 0 throughout (the camera never moves it) and vscroll is a constant `0x48`. The art fills the map's first 32 rows (2,048 of 4,096 entries non-blank): a dark-to-pale blue gradient with a cloud bank at the right and a few small clouds at the left. The stadium, flags, pitch and players are all 3D, so the sky shows only past the ends of the stands (the top corners in a wide view when the camera looks along the pitch).
+- *Confirmed (pixel check of the map):* the 512-pixel wrap is not seamless: the difference between map column 511 and column 0 is about 5 times that between neighbouring columns (the right cloud bank is cut at the edge), so a wide view's side sky shows that cloud bank cut off and repeated, a hard edge a few pixels past the 4:3 frame. Where it is visible at all (stands' ends in some camera angles) it is minor.
+- *Unconfirmed:* where the map comes from (the routine that fills it was not read: nothing streams into it during play, so it is a one-off copy at match load, from the ROM's tile data). There is **no wider panorama to read**: the game itself only ever shows 496 of these 512 columns and never scrolls them, so the image is not a window onto a larger one. Daytona's `SkySpec` (map, slots, 32-column sectors, 64-column wrap) does not apply and nothing should be added to it for this game.
+- Verdict: nothing is streamed and the "remember columns seen" fallback would not help (the whole image is always in the map). If the cloud bank's repeat is ever judged ugly, the only options are render-side ones (mirror the sides of the 512-px map, or fade them to the gradient's flat colour), not a ROM source.
+
 ## Idle loop
 
 - *Confirmed (from the code, then by running it):* the main program

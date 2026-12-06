@@ -153,3 +153,7 @@ poster and bezel and finds its other chips in `schamp.zip` or `schamp/`.
   balance), the clone's EEPROM defaults, and how it looks on the
   hardware. Not run on a real cabinet, and `make state-check`,
   `make lockstep` and the recompiled build haven't been run for it.
+
+## Wide views: the sky
+
+- *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start to frame 6,900: the Green Hill and the Pyramid rings):* **no tile-map sky.** The sky, scenery and ring are 3D; the tile maps hold the round and HUD cards and some leftover art, not a backdrop (plane B's scroll registers are 0 or the line-scroll flag in fights). No seam or repeat in the top half. A survey only; not investigated further.

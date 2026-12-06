@@ -471,3 +471,4 @@ mirror's box). Checked at 16:9 (bit-identical to before), 21:9, 32:9.
   dark plain-blue region with diagonal edges at the top is that rectangle and the ring's sloping
   top edge; the 4:3 view has the same edges (top left), so it is the game's own geometry, not a
   widening seam. No polygon is cut at the widened clip.
+- *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start with gas to frame 6,900, the first stage reached):* no tile sky either: all four tile maps are blank or HUD-only and every scroll register is 0 through the race, so there is no tile-map seam and nothing for `SkySpec`. `srallycb` and `srallyp` were not run (they share the parent's scenery; *unconfirmed*).

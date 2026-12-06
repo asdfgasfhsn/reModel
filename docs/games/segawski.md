@@ -85,3 +85,7 @@ is clearly better in the review pictures); smooth motion; run-ahead 0
 - *Confirmed (by running it):* with the idle skip (`docs/idle-skip.md`)
   a 600M-instruction coin-start run (`make bench`) fast-forwards 78.7%
   of its instructions through it, and the state hash is unchanged.
+
+## Wide views: the sky
+
+- *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start to frame 6,900, Palm Beach):* **no tile-map sky.** Sky, sea, clouds and land are 3D; plane B's maps are blank (the empty map) and the scroll registers 0 during the race (the course-select screen uses all four maps for its own art). No seam or repeat. Only Palm Beach was reached; the other courses were not run. A survey only.

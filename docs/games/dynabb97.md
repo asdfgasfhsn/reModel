@@ -83,6 +83,13 @@ shows through the jersey, above) and no smooth shading (over 90% of the lit
 polygons are shaded only within their own levels, below); smooth motion;
 run-ahead 1.
 
+## Wide views: the sky
+
+- *Confirmed (by running it, 32:9 and `--capture` tile RAM over a coin-start game to frame 6,902):* the night sky behind the dome is **plane B's map 2** (tile RAM `0x4000`, 64 x 64 entries, all 4,096 non-blank, 94 distinct tiles): a flat navy field with a scatter of stars and one moon. It is **static**: the map is the same at every capture from frame 1,800 on (earlier captures hold the menus' screens), and the game only moves its scroll registers: hscroll takes values across the whole 0-511 range as the camera turns (for example `0x1ce` batting, `0x16` and `0x29` in the field) and vscroll stays between `0x3a` and `0x48` in play. The dome, stands, billboards, players and field are all 3D; the sky shows past the dome's edge, and in the field views it fills the top of the screen.
+- *Confirmed (pixel check):* the map **wraps seamlessly**: column 511 equals column 0 pixel for pixel (difference 0, against 50-170 between neighbours), so the art was drawn to repeat at 512 pixels. A wide view's side sky therefore shows no seam; what repeats is the moon, once every 512 pixels (the 4:3 frame shows it once). A 32:9 view (about 1,365 game pixels) shows it two or three times where the sky is visible.
+- *Unconfirmed:* what loads the map (the routine was not read). There is no wider panorama to read, no streaming, no second image: nothing in the game is bigger than this 512-px map, and the repeat is the game's own design for any scroll value. `SkySpec` does not apply; the per-run "remember columns" fallback would not help. Nothing is wrong here beyond the repeated moon, which only a render-side choice (blank the sides' moon) could change.
+- `dynabb97` has no clones in the manifest.
+
 ## Idle loop
 
 - *Confirmed (from the code):* the main program waits for the next frame
