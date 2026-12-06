@@ -114,7 +114,42 @@ pub struct Mode {
     pub pick: Option<(f64, f64)>,
     /// The near plane with the camera moved, a share of the scene's scale.
     pub near: f32,
+    /// `--photo`'s `stay=SECONDS`: when to take the photo (named) and
+    /// close, photo mode meanwhile open as a player has it.
+    pub stay: Option<(Instant, Option<String>)>,
+    /// Redraws while open, and how many of them drew the photo again
+    /// (`stay` prints them).
+    pub redraws: u64,
+    pub renders: u64,
+    /// What the last redraw's photo was drawn from, and how many redraws
+    /// in a row since have changed nothing (photo mode then idles).
+    pub last_job: Option<JobKey>,
+    pub quiet: u32,
 }
+
+/// What a [`Job`] draws, to tell a redraw that changes the photo.
+pub type JobKey = ([f32; 7], gpu::PhotoLook, Options, gpu::Quality, u32, f32);
+
+impl Job {
+    pub fn key(&self) -> JobKey {
+        let c = &self.camera;
+        (
+            [c.eye[0], c.eye[1], c.eye[2], c.yaw, c.pitch, c.roll, c.zoom],
+            self.look,
+            self.opts,
+            self.quality,
+            self.ss,
+            self.near,
+        )
+    }
+}
+
+/// Photo mode, idle, reads the gamepads this often (without redrawing,
+/// unless they did something).
+pub const IDLE_POLL: Duration = Duration::from_millis(33);
+/// Quiet redraws in a row before photo mode idles (the last change is
+/// shown, and egui settles).
+const QUIET_REDRAWS: u32 = 3;
 
 impl Mode {
     pub fn new(opts: Options) -> Self {
@@ -140,6 +175,11 @@ impl Mode {
             last_update: Instant::now(),
             pick: None,
             near: 0.01,
+            stay: None,
+            redraws: 0,
+            renders: 0,
+            last_job: None,
+            quiet: 0,
         }
     }
 
@@ -587,6 +627,7 @@ pub const SCRIPT_KEYS: &[&str] = &[
     "res",
     "name",
     "save",
+    "stay",
 ];
 
 impl Mode {
@@ -713,6 +754,38 @@ pub struct ShotKey {
     lit: bool,
 }
 
+/// Everything else a photo's picture is drawn from, beyond its geometry
+/// (`ShotKey`): the same key and geometry draw the same picture, so the
+/// window shows the one drawn last again (`gpu::Renderer::photo_again`).
+#[derive(Clone, PartialEq)]
+pub struct DrawKey {
+    look: gpu::PhotoLook,
+    opts: Options,
+    quality: gpu::Quality,
+    rules: (usize, u64),
+    ss: u32,
+    near: f32,
+    view: String,
+    origin: (u32, u32),
+    format: wgpu::TextureFormat,
+}
+
+impl DrawKey {
+    fn new(job: &Job, view: &model2::video::View, origin: (u32, u32), format: wgpu::TextureFormat) -> Self {
+        DrawKey {
+            look: job.look,
+            opts: job.opts,
+            quality: job.quality,
+            rules: (job.rules.0 as *const romset::Shading as usize, job.rules.1),
+            ss: job.ss,
+            near: job.near,
+            view: format!("{view:?}"),
+            origin,
+            format,
+        }
+    }
+}
+
 /// Draw `job` of the frame in `core` into `target`, `view` at `origin`.
 pub fn draw(
     core: &mut crate::draw::Core,
@@ -757,6 +830,13 @@ pub fn draw(
         };
         core.photo_shots = Some((key, shots));
     }
+    // The same picture as the one drawn last: its final pass again.
+    let drawn = DrawKey::new(job, view, origin, format);
+    let out = (view.width as u32, view.height as u32);
+    if !fresh && core.photo_drawn.as_ref() == Some(&drawn) && core.renderer.photo_again(target, format, origin, out) {
+        return t.elapsed();
+    }
+    core.photo_drawn = Some(drawn);
     let crate::draw::Core { frame, renderer, photo_shots, .. } = core;
     let shots = &photo_shots.as_ref().unwrap().1;
     let points = frame.points();
@@ -779,7 +859,7 @@ pub fn draw(
         bloom_levels: k.ilog2(),
         near: job.near,
     };
-    renderer.photo(frame, &req, target, format, origin, (view.width as u32, view.height as u32));
+    renderer.photo(frame, &req, target, format, origin, out);
     t.elapsed()
 }
 
@@ -822,6 +902,9 @@ impl crate::Play {
     /// A redraw in photo mode: the controls, then the photo drawn into the
     /// window with the dock over it (the game stays paused).
     pub(crate) fn photo_frame(&mut self) {
+        if self.photo_stay_due() {
+            return;
+        }
         self.photo_update();
         if self.photo.is_none() {
             return;
@@ -839,6 +922,16 @@ impl crate::Play {
             j.opts.blur = j.opts.blur.min(8);
             j
         });
+        let changed = if let Some(m) = &mut self.photo {
+            let key = job.as_ref().map(Job::key);
+            let changed = key != m.last_job;
+            m.last_job = key;
+            m.redraws += 1;
+            m.renders += changed as u64;
+            changed
+        } else {
+            false
+        };
         let g = self.gpu.as_mut().unwrap();
         let window = (g.view.width as u32, g.view.height as u32);
         let size = [g.config.width, g.config.height];
@@ -866,6 +959,32 @@ impl crate::Play {
             self.photo_action(a);
         }
         self.status();
+        self.photo_idle(changed);
+    }
+
+    /// After a redraw in photo mode: with nothing changing for a few
+    /// redraws (the photo, keys held, a drag, egui wanting a redraw), no
+    /// next one until input (`window_event`), a gamepad event (read every
+    /// `IDLE_POLL`), or egui's or `stay=`'s time.
+    fn photo_idle(&mut self, changed: bool) {
+        let repaint = self.gpu.as_ref().map_or(Duration::ZERO, |g| g.overlay.repaint);
+        let held = !self.keys.is_empty();
+        let Some(m) = &mut self.photo else {
+            self.photo_wake = None;
+            return;
+        };
+        let busy = changed || held || m.drag.is_some() || repaint.is_zero() || !m.saving.is_empty();
+        m.quiet = if busy { 0 } else { m.quiet + 1 };
+        let now = Instant::now();
+        let idle = m.quiet >= QUIET_REDRAWS;
+        self.photo_wake = idle.then(|| now + IDLE_POLL);
+        let egui_at = (repaint < Duration::from_secs(3600)).then(|| now + repaint);
+        let stay_at = m.stay.as_ref().map(|(t, _)| *t);
+        self.photo_redraw_at = match (egui_at, stay_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+        .filter(|_| idle);
     }
 
     /// Open photo mode on the frame shown (the game pauses).
@@ -1462,8 +1581,13 @@ impl crate::Play {
             }
         }
         let mut name = None;
+        let mut stay = None;
         for (k, v) in &script.sets {
             match k.as_str() {
+                "stay" => match v.parse::<f64>() {
+                    Ok(secs) if secs >= 0.0 => stay = Some(Duration::from_secs_f64(secs)),
+                    _ => eprintln!("--photo: stay={v} wants seconds"),
+                },
                 "back" => {
                     let m = self.photo.as_mut().unwrap();
                     let back: u64 = v.parse().unwrap_or(0);
@@ -1481,12 +1605,38 @@ impl crate::Play {
                 }
             }
         }
-        match self.take_photo(name.as_deref(), true) {
+        println!("photo         opened in {:.0} ms", entered.as_secs_f64() * 1000.0);
+        if let Some(d) = stay {
+            let m = self.photo.as_mut().unwrap();
+            (m.redraws, m.renders) = (0, 0);
+            m.stay = Some((Instant::now() + d, name));
+            return;
+        }
+        self.photo_script_end(name.as_deref());
+    }
+
+    /// The end of a scripted session: the photo, then close.
+    fn photo_script_end(&mut self, name: Option<&str>) {
+        match self.take_photo(name, true) {
             Ok(line) => println!("photo         {line}"),
             Err(e) => eprintln!("--photo: {e}"),
         }
-        println!("photo         opened in {:.0} ms", entered.as_secs_f64() * 1000.0);
         self.leave_photo();
+    }
+
+    /// `stay=`: once its time is up, what the session cost (redraws, and
+    /// how many drew the photo again), the photo, and close. True if it
+    /// closed.
+    pub(crate) fn photo_stay_due(&mut self) -> bool {
+        let Some(m) = &mut self.photo else { return false };
+        let Some((at, _)) = &m.stay else { return false };
+        if Instant::now() < *at {
+            return false;
+        }
+        let (_, name) = m.stay.take().unwrap();
+        println!("photo         stayed: {} redraws, {} drew the photo", m.redraws, m.renders);
+        self.photo_script_end(name.as_deref());
+        true
     }
 }
 

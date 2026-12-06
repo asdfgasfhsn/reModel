@@ -128,6 +128,7 @@ prints a `photo` line and closes it. Keys:
 | `res` | `window`, `1080`, `1440`, `4k`, `8k` or a height |
 | `name` | the file's name (without `.png`) |
 | `save` | quick save the frame shown, as the Time tab's **Save this moment** (any value; after `back`, a moment the game has passed) |
+| `stay` | seconds to keep photo mode open, as a player would have it, before the photo is taken and it closes; it then prints how many redraws there were and how many drew the photo (for checking what an idle photo mode costs) |
 
 With `--fast` (as `make photo-check` uses) the player runs the game as fast
 as it goes and draws nothing, so a scripted run doesn't depend on the
@@ -137,6 +138,18 @@ Example: `remodel-play --game stcc --input coin-start --frames 3000 --photo
 "2800:back=60,orbit=30,tilt=-8,dof=1,blur=8,res=4k,name=stcc-pass"`.
 
 ## How it works
+
+While nothing changes, photo mode does no work. The window draws the
+photo again only when something it is drawn from changes: the camera,
+the look, the options, the frame or the window's size. Otherwise it shows
+the last picture drawn, and only the dock is drawn over it again. After a
+few redraws in a row with no change, no key held, no drag and nothing
+animating in the dock, it stops redrawing. It reads the gamepads every 33
+ms, and a key, the mouse, a gamepad event or a dock animation wakes it.
+On a test machine, held open for 20 s on a Daytona frame with motion blur
+and depth of field, this took the player from a full CPU core and 48% GPU
+to under 1% CPU and the desktop's own GPU use. That is 17 redraws instead
+of 1,200 (`--photo 1500:stay=20,blur=8,dof=1`).
 
 ### Leaving the game alone
 

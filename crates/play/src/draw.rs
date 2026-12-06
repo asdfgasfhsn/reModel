@@ -27,6 +27,9 @@ pub struct Core {
     /// Photo mode: the geometry of its last picture, kept while the
     /// camera stays put (`photo::draw`).
     pub photo_shots: Option<(crate::photo::ShotKey, crate::photo::Shots)>,
+    /// What the photo last drawn was drawn from (`photo::draw` draws it
+    /// again rather than anew while it is the same).
+    pub photo_drawn: Option<crate::photo::DrawKey>,
     /// `--perf-log`: report where draws spend their host time and what
     /// the renderer holds on the GPU ([`Core::log_perf`]).
     pub log: Option<PerfLog>,

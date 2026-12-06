@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Photo mode no longer keeps the CPU and GPU busy while nothing changes. It drew the whole photo again on every refresh. Now it draws it again only when the camera, look, options, frame or window change, and stops redrawing when idle until a key, the mouse or a gamepad wakes it. Held open on a Daytona frame with motion blur and depth of field, the player went from a full CPU core and 48% GPU to under 1% CPU and the desktop's own GPU use. `--photo`'s new `stay=SECONDS` keeps a scripted session open to measure this.
+
 ## 0.17.2 (2026-12-06): wide-view skies from ROM
 
 - Wide views: the tile-map skies of more games draw their sides from the game's own panorama in ROM, as Daytona's does, instead of a hard seam beside the 4:3 picture and the map's stale columns repeated. Virtua Fighter 2 (all four versions: the panoramas are in the program ROM's tables, headerless sectors), Behind Enemy Lines and Desert Tank (Daytona's layout), Fighting Vipers (16 sectors a stage, chosen through the second data bank) and Dead or Alive (blocks of 64 columns whose tile base the renderer learns from the map, so only the blocks the game has streamed are drawn from the ROM; `doa` and `doaa`). A view that fits two laps of a panorama that repeats itself takes the lap nearest to where the sky was, and one the game draws over for a moment (Virtua Fighter 2's lightning) keeps where the sky was instead of flicking back to the repeat. Wave Runner's sky (and Motor Raid's), a pair of maps scrolled as one 1024-pixel ring, continues into the other map instead of repeating the near one. `make sky-check GAMES=all` checks every set; 4:3 pictures and state hashes are unchanged. `overrev`, `manxtt` and `lastbrnx` were looked at and show no seam.

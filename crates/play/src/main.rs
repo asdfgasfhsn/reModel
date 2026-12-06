@@ -1201,6 +1201,9 @@ impl Session {
 struct Overlay {
     ctx: egui::Context,
     state: egui_winit::State,
+    /// When the last pass asked to be run again (egui's repaint delay:
+    /// zero for at once, an animation or a hover; long for never).
+    repaint: Duration,
 }
 
 /// The launcher's preview: the game drawn into a texture egui shows.
@@ -1464,6 +1467,14 @@ struct Play {
     temporal_supported: bool,
     /// Photo mode, while it's open.
     photo: Option<photo::Mode>,
+    /// Photo mode with nothing changing: the next redraw then, not at
+    /// once (input wakes it sooner; `photo::Play::photo_frame`).
+    photo_wake: Option<Instant>,
+    /// With `photo_wake`: when to redraw anyway (egui's time, `stay=`'s).
+    photo_redraw_at: Option<Instant>,
+    /// Gamepad events read so far (idle photo mode reads them between
+    /// redraws, and redraws when there were any).
+    pad_events: u64,
 }
 
 /// The texture pack the renderer draws with (`Play::sync_pack`).
@@ -2932,6 +2943,7 @@ impl Play {
             events.push((self.opts.nav.pop_front().unwrap().1, true, None));
         }
         self.stress_tick(now);
+        self.pad_events += events.len() as u64;
         for (ev, scripted, seat) in events {
             // The seat's own gate stands in for the player's for this event.
             let swapped = seat.is_some_and(|i| self.swap_gate(i));
@@ -4981,6 +4993,7 @@ fn run_overlay<T: Default>(
     let mut result = T::default();
     theme::sync(&o.ctx, size[1] as f32 / ppp);
     let out = o.ctx.run_ui(raw, |ui_root| result = ui(ui_root.ctx()));
+    o.repaint = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
     o.state.handle_platform_output(&g.window, out.platform_output);
     let jobs = o.ctx.tessellate(out.shapes, out.pixels_per_point);
     let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: size, pixels_per_point: out.pixels_per_point };
@@ -5026,6 +5039,33 @@ impl ApplicationHandler<Wake> for Play {
             if Instant::now() >= at {
                 self.redraw();
             } else if self.opts.seconds.is_none_or(|s| at < self.started + Duration::from_secs_f64(s)) {
+                el.set_control_flow(ControlFlow::WaitUntil(at));
+            }
+        }
+        // Photo mode, idle: the next redraw at its time (gamepads are read
+        // on redraws), or at once if it has closed.
+        if let Some(at) = self.photo_wake {
+            let now = Instant::now();
+            if self.photo.is_none() || self.photo_redraw_at.is_some_and(|t| now >= t) {
+                self.photo_wake = None;
+                self.redraw();
+            } else if now >= at {
+                let before = self.pad_events;
+                self.poll_pads();
+                if self.pad_events != before || self.photo.is_none() {
+                    self.photo_wake = None;
+                    self.redraw();
+                } else {
+                    self.photo_wake = Some(now + photo::IDLE_POLL);
+                }
+            }
+        }
+        if let Some(at) = self.photo_wake.map(|w| self.photo_redraw_at.map_or(w, |t| w.min(t))) {
+            if match el.control_flow() {
+                ControlFlow::WaitUntil(t) => at < t,
+                ControlFlow::Wait => true,
+                ControlFlow::Poll => false,
+            } {
                 el.set_control_flow(ControlFlow::WaitUntil(at));
             }
         }
@@ -5178,7 +5218,7 @@ impl ApplicationHandler<Wake> for Play {
             config.height,
             if window.fullscreen().is_some() { ", fullscreen" } else { "" }
         );
-        let overlay = Overlay { ctx, state };
+        let overlay = Overlay { ctx, state, repaint: Duration::ZERO };
         let mut core = draw::Core {
             surface,
             renderer,
@@ -5186,6 +5226,7 @@ impl ApplicationHandler<Wake> for Play {
             backdrop,
             frame: gpu::BoardFrame::default(),
             photo_shots: None,
+            photo_drawn: None,
             log: self.opts.perf_log.then(Default::default),
             recovered: None,
             views: Vec::new(),
@@ -5225,6 +5266,26 @@ impl ApplicationHandler<Wake> for Play {
             if press {
                 return self.splash.skip();
             }
+        }
+        // Input, or the window changing, wakes photo mode from idle.
+        if self.photo_wake.is_some()
+            && matches!(
+                event,
+                WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::ModifiersChanged(_)
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::CursorMoved { .. }
+                    | WindowEvent::CursorLeft { .. }
+                    | WindowEvent::Touch(_)
+                    | WindowEvent::Resized(_)
+                    | WindowEvent::ScaleFactorChanged { .. }
+                    | WindowEvent::Focused(_)
+                    | WindowEvent::Occluded(false)
+            )
+        {
+            self.photo_wake = None;
+            self.redraw();
         }
         // Remapping: the next key binds (Esc cancels), and doesn't reach the
         // menu.
@@ -5327,8 +5388,12 @@ impl ApplicationHandler<Wake> for Play {
                 perf::spans::mark(perf::spans::Kind::RedrawStart);
                 self.frame(el);
                 perf::spans::mark(perf::spans::Kind::RedrawEnd);
-                // Unless waiting for the draw thread (`next_start`).
-                if self.waiting.is_none() {
+                // Unless waiting for the draw thread (`next_start`), or photo
+                // mode is idle (`photo_wake`).
+                if self.photo.is_none() {
+                    self.photo_wake = None;
+                }
+                if self.waiting.is_none() && self.photo_wake.is_none() {
                     self.redraw();
                 }
             }
@@ -5452,6 +5517,9 @@ fn main() {
         max_anisotropy: 16,
         temporal_supported: true,
         photo: None,
+        photo_wake: None,
+        photo_redraw_at: None,
+        pad_events: 0,
     };
     if play.settings.rom == Settings::default().rom {
         // So there's an obvious place to put sets.

@@ -146,6 +146,18 @@ pub(crate) struct Photo {
     /// photo every frame): one a label, made again if the size or format
     /// differs, dropped by `Renderer::photo_release`.
     kept: Vec<(&'static str, wgpu::Texture)>,
+    /// The last photo's final pass (its output format, origin and size,
+    /// pipeline and bindings): [`Renderer::photo_again`] draws it again.
+    last: Option<LastPhoto>,
+}
+
+/// What [`Renderer::photo_again`] needs of the last photo drawn.
+struct LastPhoto {
+    format: wgpu::TextureFormat,
+    origin: (u32, u32),
+    out: (u32, u32),
+    pipeline: wgpu::RenderPipeline,
+    bind: wgpu::BindGroup,
 }
 
 fn module(device: &wgpu::Device, part: usize) -> wgpu::ShaderModule {
@@ -248,6 +260,7 @@ impl Photo {
             finish_layout,
             iz: None,
             kept: Vec::new(),
+            last: None,
         }
     }
 }
@@ -343,6 +356,7 @@ impl Renderer {
         if let Some(p) = &mut self.photo {
             p.kept.clear();
             p.iz = None;
+            p.last = None;
         }
         self.photo_depth = None;
         self.textures.clear();
@@ -635,7 +649,48 @@ impl Renderer {
         full(&mut enc, &post_view, &photo.post[hdr], &post_bind, true, None);
         full(&mut enc, target, &finish, &finish_bind, true, Some((origin.0, origin.1, out.0, out.1)));
         self.queue.submit([enc.finish()]);
-        self.photo.as_mut().unwrap().iz = Some(iz);
+        let photo = self.photo.as_mut().unwrap();
+        photo.iz = Some(iz);
+        photo.last = Some(LastPhoto { format, origin, out, pipeline: finish, bind: finish_bind });
+    }
+
+    /// Draw the last photo into `target` again, as [`Renderer::photo`] last
+    /// did (its final pass only, from the picture it kept): for a window
+    /// that shows the same photo while only what is over it changes. False,
+    /// drawing nothing, if there is none for this format, origin and size.
+    pub fn photo_again(
+        &mut self,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        origin: (u32, u32),
+        out: (u32, u32),
+    ) -> bool {
+        let Some(last) = self.photo.as_ref().and_then(|p| p.last.as_ref()) else { return false };
+        if (last.format, last.origin, last.out) != (format, origin, out) {
+            return false;
+        }
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("photo again"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_viewport(origin.0 as f32, origin.1 as f32, out.0 as f32, out.1 as f32, 0.0, 1.0);
+            pass.set_pipeline(&last.pipeline);
+            pass.set_bind_group(0, &last.bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.queue.submit([enc.finish()]);
+        true
     }
 
     /// The last photo's 1/z at pixel (`x`, `y`) of its supersampled
