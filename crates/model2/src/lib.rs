@@ -139,7 +139,7 @@ impl Machine {
     /// The game's own sky panorama, read from its ROM, for wide views
     /// ([`video::View::with_sky`]); None for a game without one.
     pub fn sky(&self) -> Option<&'static sky::SkySource> {
-        sky::SkySource::for_game(self.game_id, self.sky_spec?, self.bus.data_rom())
+        sky::SkySource::for_game(self.game_id, self.sky_spec?, &|a, n| self.bus.peek(a, n))
     }
 
     pub fn step(&mut self) -> Result<(), Stop> {

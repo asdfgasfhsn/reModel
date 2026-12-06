@@ -611,24 +611,54 @@ pub const HUD_LONE_POLY_WINDOWS: usize = 31;
 /// Where a game keeps the panorama it streams into a scrolled tile map
 /// a few columns ahead of the scroll (an enhancement reads it: wide views
 /// draw the sides from it, not from the map's stale columns;
-/// `model2::sky`). Read from the main data ROM, never written.
+/// `model2::sky`). Read from the game's ROMs (as the CPU sees them: the
+/// program ROM from 0, the main data ROM from 0x2000000, its second bank
+/// from 0x6000000), never written.
 ///
-/// Layout (as `daytona` has it): each slot is the address of a 32-bit
-/// pointer to a panorama; the panorama holds `sectors` sector pointers from
-/// byte 8 on; a sector is a header (rows at +4, row stride in entries at
-/// +8) and from +12 its rows of 16-bit tile entries, `stride` entries
-/// each; a sector is 32 columns, and the sectors follow each other round
-/// the whole panorama (`sectors * 32` columns of 8 pixels).
+/// A panorama is `sectors` sectors of 32 columns of 8 pixels (or, for
+/// [`SkyLayout::Blocks`], blocks of 64) that follow each other round the
+/// whole picture; the map holds 64 columns of it, column `P` of the
+/// panorama at map column `P mod 64`.
 #[derive(Debug)]
 pub struct SkySpec {
     /// The scrolled map (0-3) the game streams it into.
     pub map: usize,
-    /// Addresses of the pointers to each panorama (one per course or mode).
+    /// Where the pointers to each panorama are (one per course or mode);
+    /// what a slot is depends on the [`layout`](SkySpec::layout). Empty for
+    /// layouts that find their panoramas by a table.
     pub slots: &'static [u32],
-    /// Sectors in a panorama.
+    /// Sectors (or blocks) in a panorama.
     pub sectors: usize,
     /// The map row the panorama's first row is copied to.
     pub first_row: usize,
+    /// How the panorama is stored.
+    pub layout: SkyLayout,
+}
+
+/// How a game stores its sky panorama (`SkySpec`).
+#[derive(Debug)]
+pub enum SkyLayout {
+    /// `daytona`, `bel`, `desert`: each slot is the address of a 32-bit
+    /// pointer to a panorama structure, which holds `sectors` sector
+    /// pointers from byte 8; a sector is a header (rows at +4, row stride in
+    /// entries, 32, at +8) and from +12 its rows of 16-bit tile entries.
+    Sectors,
+    /// `vf2`: each slot is the address of a 32-bit pointer to a table `{u16
+    /// rows, u16 v, u32 sector pointer from +4}` (in the program ROM); a
+    /// sector has no header: `rows` rows of 32 entries from its first byte.
+    Table,
+    /// `fvipers`: `count` stage records of 32 bytes from `records`; the
+    /// word at +0x14 of one points to a list (4 bytes, then 32-bit ids, one
+    /// per sector); an id's sector pointer is the word at `ids + 4 * id`.
+    /// The sector is `Sectors`'s (a header, then entries from +12).
+    Stages { records: u32, count: usize, ids: u32 },
+    /// `doa`: `count` stages of four 16-bit ids from `stages`; an id's
+    /// record is 12 bytes from `records`, its third word pointing to a
+    /// block: one header word (columns, rows << 16), then 64 columns of
+    /// `rows` rows of entries, row-major, 64 a row. The copy adds a tile
+    /// base per block and masks with 0x3FFF; the bases are not in the ROM
+    /// (the sky finds them in the map).
+    Blocks { stages: u32, count: usize, records: u32 },
 }
 
 #[derive(Clone)]

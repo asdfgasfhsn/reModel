@@ -41,6 +41,7 @@ pub static DAYTONA: Game = Game {
         slots: &[0x0260_0020, 0x0260_0040, 0x0260_0060, 0x0260_0080],
         sectors: 8,
         first_row: 6,
+        layout: crate::SkyLayout::Sectors,
     }),
     controls: CONTROLS,
     drive_board: None,

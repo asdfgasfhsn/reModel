@@ -91,9 +91,24 @@ Model 2B, with early Sega 2B SHARC programs.
 
 ## Wide views: the sky
 
-Investigated for the generic tile-sky fix (`model2::sky`, `docs/games/daytona.md`, "Wide views: the sky
-seam"); nothing is implemented for `fvipers` yet (`Game::sky` is `None`). Addresses are the i960's;
-"frame" is a coin-start run's frame count (`--jit`, blank EEPROM).
+Found for the generic tile-sky fix (`model2::sky`, `docs/games/daytona.md`, "Wide views: the sky
+seam"), and now fixed (first bullet). Addresses are the i960's; "frame" is a coin-start run's
+frame count (`--jit`, blank EEPROM).
+
+- *Done (`model2::sky`, `SkyLayout::Stages`; `Game::sky`):* `SkySpec { map: 2, sectors: 16,
+  first_row: 0, layout: Stages { records: 0x6CE3600, count: 16, ids: 0x6450300 } }` reads the 16
+  stage records and the id table from the second data bank (the sky source reads the ROMs
+  through the CPU's own address map, so the `0x6000000` bank needs no special case) and builds
+  each stage's 16 sectors; 8 distinct panoramas load, and the locator picks the one in the
+  map, as for `daytona`'s courses. The panorama repeats itself but for a sector or two (two
+  laps of 8 sectors), so a view often fits both laps: when they draw the same sides the locator
+  takes either, else the lap nearest to where the last clear frame had the sky (`SkySource`
+  keeps that position; render-only). `make sky-check GAMES=fvipers` (coin-start, frames from
+  1,500): found in 6,557 of 6,784 frames, a shift in 6,520 (2,648 without the lap rule),
+  403,120 of 403,992 carried view columns (99.8%) equal the ROM's. 32:9 before and after
+  (frames 2,800 to 5,200, the Western town): the clouds run on past both edges with no hard
+  edge and no repeat; 4:3 and hashes unchanged. Stages 1-8 were not reached (a fight each):
+  their records load but are *unconfirmed* in play.
 
 - *Confirmed (by running it, `--aspect 32:9 --hud edges`, a coin-start run, the Western town stage):*
   **the seam is there.** The blue sky with clouds is plane B's map 2, scrolled, not 3D. In wide views
@@ -126,7 +141,7 @@ seam"); nothing is implemented for `fvipers` yet (`Game::sky` is `None`). Addres
   laps of the panorama round the scroll) in every frame checked (100%, rows 0-31). Stages 1-8 were not
   reached (a fight each); their records are *unconfirmed*, though none of their panoramas matches
   stage 0's map.
-- **Fit with `SkySpec`: nearly as is.** Same sector layout (+4 rows, +8 stride 32, entries from +12), the
+- **Fit with `SkySpec` (now done, above): nearly as is.** Same sector layout (+4 rows, +8 stride 32, entries from +12), the
   64-column wrap, map 2. Different:
   1. **16 sectors** (`sectors: 16`), not 8 (512 is still a multiple of 64);
   2. **`first_row` 0**, and **rows vary by stage** (26-47; the reader already takes the rows from the

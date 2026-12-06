@@ -139,7 +139,7 @@ which aren't supported as sets of their own.
 ## Wide views: the sky
 
 Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9
-(`--aspect fit --hud edges`) in play and the top half judged by eye. *Unconfirmed:* no tile sky seen. The daytime streets' sky is mostly behind 3D buildings; where it shows (a hazy cloud gradient) it has no obvious seam or repeat across the frame's edges, and the night stage's sky is black with stars. Not investigated further (the map and its writes were not looked at).
+(`--aspect fit --hud edges`) in play and the top half judged by eye. *Checked again with the maps:* in 6,900 frames of a coin-start run (a tile-RAM capture every 60 frames) maps 1, 2 and 3 are all rewritten (4,628, 45,793 and 33,017 cells changed over 116 captures) and scrolled, so the backdrop is streamed tile maps, but no hard seam shows beside the frame at 32:9 and the source was not looked for: nothing was added, and whether it is a panorama a `SkySpec` fits is *unconfirmed*. *Earlier, unconfirmed:* no tile sky seen. The daytime streets' sky is mostly behind 3D buildings; where it shows (a hazy cloud gradient) it has no obvious seam or repeat across the frame's edges, and the night stage's sky is black with stars. Not investigated further (the map and its writes were not looked at).
 
 ## Lighting (smooth shading's side channel)
 

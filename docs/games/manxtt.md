@@ -115,7 +115,7 @@ lap.
 ## Wide views: the sky
 
 Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9
-(`--aspect fit --hud edges`) in play and the top half judged by eye. *Unconfirmed:* no seam seen. In a race (throttle held after coin-start) the cloud sky across a 32:9 view reads as continuous. Not investigated further (the map and its writes were not looked at).
+(`--aspect fit --hud edges`) in play and the top half judged by eye. *Checked again with the maps:* in 6,900 frames of a coin-start run with the throttle held (a tile-RAM capture every 60 frames) map 2 is written (23,046 cells changed over 116 captures) and scrolled in 82 of them, maps 1 and 3 are not: a streamed plane B. Its source was not looked for, and the 32:9 picture shows no seam, so nothing was added; *unconfirmed* whether it is a panorama that a `SkySpec` would fit. *Earlier, unconfirmed:* no seam seen. In a race (throttle held after coin-start) the cloud sky across a 32:9 view reads as continuous. Not investigated further (the map and its writes were not looked at).
 
 ## Idle loop
 

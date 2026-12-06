@@ -353,6 +353,19 @@ pub static VARIANTS: &[Variant] = &[
             swap("epr-18388.15", rom("epr-17563.15", 0x20000, "b1ca3d4d3568c1652dcd8e546ffff23a4a21a699", Role::Program)),
         ],
         idle_loops: Some(&[crate::IdleLoop { start: 0x10a74, end: 0x10a80 }]),
+        // The same panoramas; its stage records are at 0x22740 (docs/games/vf2.md).
+        sky: Some(&crate::SkySpec {
+            map: 2,
+            slots: &[
+                0x00022750, 0x00022770, 0x00022790, 0x000227b0,
+                0x000227d0, 0x000227f0, 0x00022810, 0x00022830,
+                0x00022850, 0x00022870, 0x00022890, 0x000228b0,
+                0x000228d0, 0x000228f0, 0x00022910, 0x00022930,
+            ],
+            sectors: 8,
+            first_row: 0,
+            layout: crate::SkyLayout::Table,
+        }),
         ..Variant::BASE
     },
     // Virtua Fighter 2, Rev A: four program chips (the `.ic12`..`.ic15` socket names).
@@ -369,6 +382,19 @@ pub static VARIANTS: &[Variant] = &[
             swap("epr-18388.15", rom("epr-17563a.ic15", 0x20000, "846fa1435a1a5c9f7f9690e1c810ca89008d1626", Role::Program)),
         ],
         idle_loops: Some(&[crate::IdleLoop { start: 0x10a98, end: 0x10aa4 }]),
+        // The same panoramas; its stage records are at 0x22780 (docs/games/vf2.md).
+        sky: Some(&crate::SkySpec {
+            map: 2,
+            slots: &[
+                0x00022790, 0x000227b0, 0x000227d0, 0x000227f0,
+                0x00022810, 0x00022830, 0x00022850, 0x00022870,
+                0x00022890, 0x000228b0, 0x000228d0, 0x000228f0,
+                0x00022910, 0x00022930, 0x00022950, 0x00022970,
+            ],
+            sectors: 8,
+            first_row: 0,
+            layout: crate::SkyLayout::Table,
+        }),
         ..Variant::BASE
     },
     // Virtua Fighter 2, Rev B: four program chips.
@@ -385,6 +411,19 @@ pub static VARIANTS: &[Variant] = &[
             swap("epr-18388.15", rom("epr-17563b.15", 0x20000, "b9b1f3c68c53a86dfa3cbc85fcb9150546c13f23", Role::Program)),
         ],
         idle_loops: Some(&[crate::IdleLoop { start: 0x10b3c, end: 0x10b48 }]),
+        // The same panoramas; its stage records are at 0x242B8 (docs/games/vf2.md).
+        sky: Some(&crate::SkySpec {
+            map: 2,
+            slots: &[
+                0x000242c8, 0x000242e8, 0x00024308, 0x00024328,
+                0x00024348, 0x00024368, 0x00024388, 0x000243a8,
+                0x000243c8, 0x000243e8, 0x00024408, 0x00024428,
+                0x00024448, 0x00024468, 0x00024488, 0x000244a8,
+            ],
+            sectors: 8,
+            first_row: 0,
+            layout: crate::SkyLayout::Table,
+        }),
         ..Variant::BASE
     },
     // Virtua Striker, the original revision: the four program chips and the `.7/.8` pair without the parent's `a` suffix.
@@ -497,6 +536,7 @@ pub static VARIANTS: &[Variant] = &[
             slots: &[0x0280_0020, 0x0280_0040, 0x0280_0060, 0x0280_0080],
             sectors: 8,
             first_row: 6,
+            layout: crate::SkyLayout::Sectors,
         }),
         ..Variant::BASE
     },
@@ -625,6 +665,15 @@ pub static VARIANTS: &[Variant] = &[
         protection_rom: &[(0, 0x2830)],
         // The frame wait of the parent's, 0x20 higher (found by its instructions in the program).
         idle_loops: Some(&[crate::IdleLoop { start: 0x2800, end: 0x2814 }]),
+        // The same blocks and records in the data ROMs; the stage table is in this program at
+        // 0xBFCA0 (the parent's 0xC7660, found by its bytes: docs/games/doa.md).
+        sky: Some(&crate::SkySpec {
+            map: 2,
+            slots: &[],
+            sectors: 4,
+            first_row: 0,
+            layout: crate::SkyLayout::Blocks { stages: 0xbfca0, count: 32, records: 0x020c_0000 },
+        }),
         ..Variant::BASE
     },
     // Zero Gunner on the Model 2A board: its program pair (`.12/.13`) and the six 2A `opr-*`

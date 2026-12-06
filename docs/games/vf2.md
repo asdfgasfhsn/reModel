@@ -319,6 +319,24 @@ frame counts, no changes; not shipped).
 
 ## Wide views: the sky
 
+- *Done (`model2::sky`, `SkyLayout::Table`; `Game::sky`, and `Variant::sky` for `vf2o`, `vf2a`, `vf2b`
+  with their own record tables):* wide views draw the sides of map 2 from the stage panoramas in
+  ROM: the 16 slots (record `+0x10`, program ROM) give a table, whose first halfword is the rows
+  and whose 8 sector pointers from `+4` give headerless sectors of 32 columns (8 sectors, 256
+  columns, `first_row` 0). The 11 distinct panoramas load in all four versions. `make sky-check`
+  (`GAMES="vf2 vf2o vf2a vf2b"`, a coin-start run of 12,425 frames, counted from 1,500): the map
+  held a panorama in 10,232 (`vf2`), 10,564 (`vf2o`), 10,543 (`vf2a`) and 10,579 (`vf2b`) of
+  10,926 frames, and the carried view columns equal the ROM's in 629,360 of 632,648 (99.5%),
+  651,774 of 653,604 (99.7%), 651,053 of 652,240 (99.8%) and 652,014 of 654,534 (99.6%); the
+  misses are the lightning below (not in the panorama) and camera cuts. The generic locator
+  is used as it is: a bolt in the view (the view then agrees on under 3/4 of its columns)
+  leaves the sides as they were until it fades. 32:9 before and after (`--aspect fit --hud
+  edges`, frames 4,500 and 10,500): the hard vertical seam beside the frame is gone in the
+  colosseum (red clouds) and the garden stage (clouds and hills run on across both edges), with
+  no repeat of the map. 4:3 pictures and state hashes are unchanged. What follows is the
+  investigation that found the layout.
+
+
 All of this is *confirmed by running it* unless marked; the stage numbers are the game's own
 (its stage byte), looks are what a 32:9 render shows. Addresses are the parent `vf2`'s unless
 the versions are named.
@@ -402,7 +420,7 @@ the versions are named.
   located, a clear shift (a 3/4 majority of the view's columns, no tie) in idx 0 278 of 278,
   idx 1 690 of 714 (the 24 are bolt frames: 46 of the 62 view columns match, just under the
   3/4), idx 2 123 of 123, idx 3 1,022 of 1,022, idx 4 136 of 136, idx 5 87 of 87.
-- *What `SkySpec` needs for `vf2` (not done: investigation only).* The layout differs from
+- *What `SkySpec` needed for `vf2` (now done, above).* The layout differs from
   `daytona`'s as follows, the rest (map 2, 64-column wrap, map column = panorama column mod 64,
   entries copied unchanged) fits as is:
   1. **`first_row` 0** (daytona 6) and **`sectors` 8** (the 18 pointers repeat; 8 give 256

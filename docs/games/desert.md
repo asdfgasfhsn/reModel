@@ -119,6 +119,17 @@ bezel). The third game on the original Model 2 board
 
 ## Wide views: the sky
 
+- *Done (`model2::sky`, `SkyLayout::Sectors`; `Game::sky`):* `SkySpec { map: 2, slots:
+  [0x2200000, 0x2300000, 0x2380000], sectors: 8, first_row: 6 }` loads the 3 panoramas found.
+  `make sky-check GAMES=desert` (coin-start, frames from 1,500): the map held the 36-row
+  panorama at `0x231E564` (index 1) in 6,245 of 6,784 frames, a shift was found in 6,238, and
+  386,265 of 386,384 carried view columns (99.97%) equal the ROM's. The 18-row panorama loads
+  (rows from its header; `first_row` 6 as for the others is *unconfirmed* for it: it was not
+  met). 32:9: the cloud streaks beside the frame, which the map's repeat drew a second time,
+  are now only where the panorama has them; the gradient is the same. A small change, as the
+  seam was; 4:3 and hashes unchanged.
+
+
 - *Confirmed (by running it, 32:9, frames 2,500-7,500 of a coin-start run):* the blue sky
   gradient and its small cloud streaks are plane B's scrolled tile map, **map 2** (HSCROLL[2]
   `0xB`-`0x167`, VSCROLL[2] `0x2009`), behind the 3D dunes and buildings. The map is streamed
@@ -134,6 +145,6 @@ bezel). The third game on the original Model 2 board
   `0x2300000` and `0x2380000` (`+0` in each). In 30 map dumps the map held `0x231E564` in 27,
   every map column equal to one of its columns (100%); the others were not met (3 dumps held
   no panorama: a load). `first_row` is 6 for the 36-row panorama; for the 18-row one it was not checked.
-- *Fit with `SkySpec` (not done):* as is, `SkySpec { map: 2, slots: &[0x2200000, 0x2300000,
+- *Fit with `SkySpec` (now done, above):* as is, `SkySpec { map: 2, slots: &[0x2200000, 0x2300000,
   0x2380000], sectors: 8, first_row: 6 }` (the 18-row panorama has `rows` 18, which `Pano`
   takes from its sector header). The `shift` majority was not run on it.

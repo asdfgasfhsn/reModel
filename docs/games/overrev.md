@@ -81,7 +81,7 @@ driver. A sit-down driving cabinet; no extra boards are needed.
 ## Wide views: the sky
 
 Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9
-(`--aspect fit --hud edges`) in play and the top half judged by eye. *Unconfirmed:* no obvious seam seen. The race's cloud sky across a 32:9 view reads as continuous, though cloud shapes might repeat; the map and its writes were not looked at, so a streamed panorama is neither confirmed nor ruled out.
+(`--aspect fit --hud edges`) in play and the top half judged by eye. *Checked again with the maps:* in 6,900 frames of a coin-start run with the gas held (a tile-RAM capture every 60 frames) maps 2 and 3 were never written and no scroll register was set (only map 0, the HUD, changed): the run did not reach a scrolling plane B, so *no streamed sky seen*; a race was probably not reached (*unconfirmed*). *Earlier, unconfirmed:* no obvious seam seen. The race's cloud sky across a 32:9 view reads as continuous, though cloud shapes might repeat; the map and its writes were not looked at, so a streamed panorama is neither confirmed nor ruled out.
 
 ## Lighting (smooth shading's side channel)
 

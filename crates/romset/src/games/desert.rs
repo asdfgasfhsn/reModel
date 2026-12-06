@@ -27,7 +27,14 @@ pub static DESERT: Game = Game {
     run_ahead_max: 0,
     hud_windows: &[],
     hud_element_windows: &[],
-    sky: None,
+    // The sky panoramas (docs/games/desert.md, "Wide views: the sky"): daytona's layout.
+    sky: Some(&crate::SkySpec {
+        map: 2,
+        slots: &[0x0220_0000, 0x0230_0000, 0x0238_0000],
+        sectors: 8,
+        first_row: 6,
+        layout: crate::SkyLayout::Sectors,
+    }),
     controls: CONTROLS,
     drive_board: None,
     link_board: None,

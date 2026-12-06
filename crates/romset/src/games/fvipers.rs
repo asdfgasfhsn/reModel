@@ -25,7 +25,15 @@ pub static FVIPERS: Game = Game {
     run_ahead_max: 1,
     hud_windows: &[],
     hud_element_windows: &[],
-    sky: None,
+    // The sky panoramas (docs/games/fvipers.md, "Wide views: the sky"): 16 sectors a stage, chosen by
+    // the stage records in the second data bank.
+    sky: Some(&crate::SkySpec {
+        map: 2,
+        slots: &[],
+        sectors: 16,
+        first_row: 0,
+        layout: crate::SkyLayout::Stages { records: 0x06ce_3600, count: 16, ids: 0x0645_0300 },
+    }),
     controls: CONTROLS,
     drive_board: None,
     link_board: None,

@@ -140,6 +140,20 @@ shading (no pictures recorded as better); smooth motion; run-ahead 0
 
 ## Wide views: the sky
 
+- *Done (`widen_base`, `crates/model2/src/video.rs`; no per-game data):* when plane B's vscroll
+  register selects the left/right split (bits 13-14 = 2 or 3), the extended pixels choose their
+  map by the ring rule (`u = x - h`; `floor(u / 512)` odd is the left-of-split map, even the
+  right one, swapped by hscroll bit 9; `x = u mod 512`), so the sides continue into the other
+  map. The 4:3 frame is the same pixels (its own pixels follow the same rule; a unit test checks
+  both). 32:9 before and after (Beginner course, frames 3,000 and 3,600): the hard seam about
+  270 pixels left of the frame and the block of other art on the right are gone and the cloud
+  sky runs across. The rule is not per game: it applies to every game whose plane B is a split
+  pair with 3D on screen. Over 26 games' 32:9 pictures (coin-start, frame 1,500 and the run's
+  end, before and after the change) only `motoraid` changed (its red sky now runs on across
+  both sides instead of ending in a hard edge); `skisuprg` and the others did not, at those
+  frames.
+
+
 Investigated 2026-12 (phase 1 of the wide-view sky work; findings only, no
 code kept). Compare `docs/games/daytona.md`, "Wide views: the sky seam".
 
@@ -185,7 +199,7 @@ code kept). Compare `docs/games/daytona.md`, "Wide views: the sky seam".
   sides with no seam, and the 4:3 picture is unchanged (the rule only
   applies outside it). Not checked numerically (junction column against its
   neighbours); the pictures are the evidence.
-- *Fit with `SkySpec`:* **it does not apply and needs no ROM source.**
+- *Fit with `SkySpec` (not used; done as above):* **it does not apply and needs no ROM source.**
   Needed instead, in `widen_base` (`crates/model2/src/video.rs`): when the
   plane's vscroll register selects the left/right split (bits 13-14 = 2),
   choose the map for each extended pixel by the ring rule above instead of

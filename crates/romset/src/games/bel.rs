@@ -23,7 +23,15 @@ pub static BEL: Game = Game {
     run_ahead_max: 3,
     hud_windows: &[],
     hud_element_windows: &[],
-    sky: None,
+    // The sky panoramas (docs/games/bel.md, "Wide views: the sky"): daytona's layout, the two records
+    // at 0x2300000 and 0x2380000 (their words at +0 and +0x14).
+    sky: Some(&crate::SkySpec {
+        map: 2,
+        slots: &[0x0230_0000, 0x0230_0014, 0x0238_0000, 0x0238_0014],
+        sectors: 8,
+        first_row: 6,
+        layout: crate::SkyLayout::Sectors,
+    }),
     controls: CONTROLS,
     drive_board: None,
     link_board: None,

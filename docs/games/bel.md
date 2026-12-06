@@ -107,6 +107,20 @@ the lag measured above (one measurement).
 
 ## Wide views: the sky
 
+- *Done (`model2::sky`, `SkyLayout::Sectors`; `Game::sky`):* wide views draw the sides of map 2
+  from `bel`'s panoramas in ROM with `SkySpec { map: 2, slots: [0x2300000, 0x2300014,
+  0x2380000, 0x2380014], sectors: 8, first_row: 6 }`: the four slots load the 4 distinct
+  panoramas the scan found, in `daytona`'s layout. `make sky-check GAMES=bel` (coin-start,
+  frames from 1,500): the map held a panorama (the one at `0x238A52C`, index 3; the others are
+  not met in a coin-start run) in 6,277 of 6,784 frames, the view agreed on a shift in 6,276,
+  and 389,019 of 389,050 carried view columns (99.99%) equal the ROM's. The worry about ties
+  was right (a panorama of 256 columns that repeats, so a view fits several shifts): the locator
+  now takes tied shifts that draw the same columns in the sides (`Located::shift`), which is
+  why a shift is found. 32:9 before and after (frame 4,000, the helicopter scene): the hard
+  cloud edge about 20 pixels beyond the frame is gone and the sky continues on the left; 4:3
+  and hashes unchanged. Which mission picks which panorama stays unconfirmed.
+
+
 - *Confirmed (by running it, 32:9, frames 2,000-8,000 of a coin-start run):* the clouds, sky
   and mountain band are plane B's scrolled tile map, **map 2** (HSCROLL[2] varies, VSCROLL[2]
   `0x20xx`), with the 3D scenery in front; plane A's map 0 is the HUD frame. A hard vertical
@@ -130,7 +144,7 @@ the lag measured above (one measurement).
   2,000) the map held `0x238A52C` in 44, every map column
   equal to a column of it (100%; the two others are loads); the other three were not met in
   play, and which record and mission picks which panorama is unconfirmed.
-- *Fit with `SkySpec` (not done):* as is, `SkySpec { map: 2, slots: &[0x2300000, 0x2300014,
+- *Fit with `SkySpec` (now done, above):* as is, `SkySpec { map: 2, slots: &[0x2300000, 0x2300014,
   0x2380000, 0x2380014], sectors: 8, first_row: 6 }`: the layout, the first row, the 64-column
   wrap and the column-per-sector split are `daytona`'s. The play's `shift` matching was not
   run (only the column-set check above), so whether the 3/4 majority holds on `bel`'s

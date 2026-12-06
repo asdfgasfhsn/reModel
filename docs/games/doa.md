@@ -119,9 +119,28 @@ model as it is, once the i960 returns keep PFP's address bits 4 and 5
 
 ## Wide views: the sky
 
-Investigated for the generic tile-sky fix (`model2::sky`, `docs/games/daytona.md`, "Wide views: the sky
-seam"); nothing is implemented for `doa` yet (`Game::sky` is `None`). Addresses are the i960's; "frame"
-is a coin-start run's frame count (`--jit`, blank EEPROM).
+Found for the generic tile-sky fix (`model2::sky`, `docs/games/daytona.md`, "Wide views: the sky
+seam"), and now fixed in part (first bullet). Addresses are the i960's; "frame" is a coin-start
+run's frame count (`--jit`, blank EEPROM).
+
+- *Done (`model2::sky`, `SkyLayout::Blocks`; `Game::sky`, `Variant::sky` for `doaa`):*
+  `SkySpec { map: 2, sectors: 4, first_row: 0, layout: Blocks { stages: 0xC7660, count: 32,
+  records: 0x20C0000 } }`: the stage table (four ids a stage, program ROM) names each stage's
+  four blocks; 12 distinct panoramas load from the 32 rows (rows past the table's end do not
+  lead to a block header and are dropped). **The tile base is learned, not derived:** for each
+  block the locator takes the delta between a block's entries and the map's (per map column,
+  at three rows) that makes the most of the map's 64 columns equal `(entry + delta) & 0x3FFF`,
+  and accepts it for 16 or more columns. The sides are drawn from the ROM only where their
+  block has a base: the blocks not in the map keep the map's repeat, so the fix is partial
+  (the base table at `0x5AF680` in RAM was not derived from the character data: *unconfirmed*).
+  `doaa`'s stage table is at `0xBFCA0` (the parent's bytes found in its program; the data
+  ROMs are the parent's) and loads the same 12 panoramas. `make sky-check GAMES="doa doaa"`
+  (coin-start, frames from 1,500): the map held a panorama (index 3) in 3,968 of 6,784 frames,
+  a shift in 3,959, and 240,676 (`doa`) and 240,677 (`doaa`) of 245,396 carried view columns
+  (98.1%) equal the ROM's (3,396 of 3,958 frames in full; the rest are pans in progress, the
+  columns the game has not streamed yet). 32:9 before and after (frames 3,600 and 4,800, the
+  sunset and the temple): the hard seam beside the frame and the repeat of the map's clouds
+  give way to the sky running on across the sides; 4:3 and hashes unchanged.
 
 - *Confirmed (by running it, `--aspect 32:9 --hud edges`, frames 3,000-5,600 of a coin-start run):*
   **the seam and the repeat are there.** The sky is plane B's map 2, not 3D. The sunset stage shows
@@ -162,7 +181,7 @@ is a coin-start run's frame count (`--jit`, blank EEPROM).
   not streamed yet). The sunset's blocks 2 and 3 and the temple's block 2 were never in the map, so
   their data is *unconfirmed*; the other stages (the table at `0xC7660` has more rows, several repeating
   one set of ids) were not reached.
-- **Fit with `SkySpec`: partly.** Same: map 2, the `P mod 64` wrap, a panorama of tile-entry columns in
+- **Fit with `SkySpec` (now done, above): partly.** Same: map 2, the `P mod 64` wrap, a panorama of tile-entry columns in
   the data ROM, a stage-dependent choice among several (found by matching the map's columns, as
   Daytona's courses). The generic code would need:
   1. blocks of **64 columns** (row stride 64 entries) with a one-word header (columns, rows << 16) and

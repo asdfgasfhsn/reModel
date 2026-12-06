@@ -39,7 +39,18 @@ pub static VF2: Game = Game {
     run_ahead_max: 1,
     hud_windows: &[],
     hud_element_windows: &[1],
-    sky: None,
+    // The sky panoramas (docs/games/vf2.md, "Wide views: the sky"): the stage records at 0x2502C in the
+    // program ROM, each with a pointer to its panorama's table at +0x10.
+    sky: Some(&crate::SkySpec {
+        map: 2,
+        slots: &[
+            0x0002503c, 0x0002505c, 0x0002507c, 0x0002509c, 0x000250bc, 0x000250dc, 0x000250fc, 0x0002511c, 0x0002513c,
+            0x0002515c, 0x0002517c, 0x0002519c, 0x000251bc, 0x000251dc, 0x000251fc, 0x0002521c,
+        ],
+        sectors: 8,
+        first_row: 0,
+        layout: crate::SkyLayout::Table,
+    }),
     controls: CONTROLS,
     drive_board: None,
     link_board: None,

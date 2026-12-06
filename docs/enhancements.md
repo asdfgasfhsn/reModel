@@ -48,7 +48,7 @@ through DirectX 8/9's fixed-function pipeline.
 | Area | Item | Status |
 |---|---|---|
 | Output | Any resolution, 16:9 to 32:9, HUD to the edges | done (`docs/play.md`) |
-| Output | Wide views fill the sides with scrolled tile skies | done (docs/games/doa.md); Daytona USA draws them from the game's own sky panorama in ROM instead of the map's stale columns (docs/games/daytona.md, "Wide views: the sky seam") |
+| Output | Wide views fill the sides with scrolled tile skies | done (docs/games/doa.md); Daytona USA, `dayton93`, Virtua Fighter 2 (all four versions), `bel`, `desert`, `fvipers` and `doa`/`doaa` draw them from the game's own sky panorama in ROM instead of the map's stale columns (docs/games/daytona.md, "Wide views: the sky seam", and each game's "Wide views: the sky"; `doa` only for the blocks seen in the map); `waverunr` and `motoraid` continue a split pair of maps as the 1024-pixel ring it is (docs/games/waverunr.md); `vstriker` and `dynabb97` need nothing, `overrev`, `manxtt` and `lastbrnx` show no seam |
 | Output | Smooth motion: in-betweens on displays over 60 Hz | done, opt-in |
 | Output | Run-ahead: less input lag | done (native player), opt-in |
 | Textures | Texture packs: dump, replace at any size; live on the GPU in the player and the browser | done (`docs/texture-packs.md`); live display 2026-11-10, live tiles 2026-11-11 (wide views' added sides keep original tiles) |

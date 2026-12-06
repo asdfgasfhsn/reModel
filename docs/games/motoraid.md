@@ -81,7 +81,7 @@ the attract mode, with sound. Not yet played by hand.
 ## Wide views: the sky
 
 Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9
-(`--aspect fit --hud edges`) in play and the top half judged by eye. *Unconfirmed:* no seam seen. Stage 1's red sky reads as continuous across a 32:9 view; much of it is covered by 3D. Not investigated further.
+(`--aspect fit --hud edges`) in play and the top half judged by eye. *Fixed in passing by the waverunr ring rule* (`docs/games/waverunr.md`, "Wide views: the sky"): its plane B is a left/right split pair too, and at 32:9 (stage 1, frame 3,000 of a coin-start run) the red clouds now run on across both sides where they ended in a plain red edge on the right before; nothing else was checked. *Earlier, unconfirmed:* no seam seen. Stage 1's red sky reads as continuous across a 32:9 view; much of it is covered by 3D. Not investigated further.
 
 ## Idle loop
 

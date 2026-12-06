@@ -403,6 +403,8 @@ supported variants (docs/variants.md); the Turbo hacks `daytonat`/`daytonata` we
 
 ## Wide views: the sky seam
 
+- *Generalised:* the method here (find the panorama in the map by comparing columns, take the shift most of the 4:3 view's columns agree on, read the sides from the ROM) is `model2::sky` for six more games in four layouts (`romset::SkyLayout`): `bel` and `desert` as this, `vf2` (and its versions), `fvipers` and `doa`/`doaa` in their own docs, "Wide views: the sky". Two additions apply here too: a view that fits several shifts takes one when they draw the same sides, or else the one nearest to where the last clear frame had the sky. `make sky-check` for every Daytona version is unchanged (the same panorama and column counts as below).
+
 - *Confirmed (by running it, `--aspect fit`/32:9, frame 3600 of a race):* the cloud sky is **not**
   3D. No polygon covers the sky pixels (the polygon list has only horizon scenery there); it is
   plane B's scrolled tile map (map 2, hscroll 299, vscroll 23 at that frame), which `widen_base`

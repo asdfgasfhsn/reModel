@@ -891,8 +891,9 @@ fn widen_base(
         }
         for (range, edge) in [(0..side, 0), (side + WIDTH..w, WIDTH - 1)] {
             let (map, scroll) = map_for(tiles, 1, edge, y);
-            let (h, v) =
-                (hscroll(tiles, scroll, y) as usize & 0x1ff, rd16(tiles, VSCROLL + 2 * scroll) as usize & 0x1ff);
+            let hs = hscroll(tiles, scroll, y) as usize;
+            let (h, v) = (hs & 0x1ff, rd16(tiles, VSCROLL + 2 * scroll) as usize & 0x1ff);
+            let split = (rd16(tiles, VSCROLL + 2 * scroll) >> 13) & 3 >= 2;
             if (h, v) == (0, 0) || rd16(tiles, VSCROLL + 2 * map) & 0x8000 != 0 {
                 continue;
             }
@@ -911,8 +912,22 @@ fn widen_base(
             });
             for i in range {
                 let mx = (i + 1024 - side - h) & 511;
+                // A left/right split (maps 2 and 3 of waverunr's sky) is one
+                // 1024-pixel ring: the map alternates every 512 pixels from
+                // the split, as the frame's own pixels have it, so the sides
+                // continue into the other map instead of repeating this one.
+                let map = if split {
+                    let u = i as i64 - side as i64 - h as i64;
+                    let left_map = u.div_euclid(512) & 1 != 0;
+                    scroll + (left_map != (hs & 0x200 != 0)) as usize
+                } else {
+                    map
+                };
+                if split && rd16(tiles, VSCROLL + 2 * map) & 0x8000 != 0 {
+                    continue;
+                }
                 let mut entry = rd16(tiles, map * 0x2000 + ((my / 8) * 64 + mx / 8) * 2) as usize;
-                if let Some((l, s)) = from_rom {
+                if let Some((l, s)) = from_rom.filter(|_| !split) {
                     let q = (i as i64 - side as i64 - h as i64).div_euclid(8);
                     if let Some(e) = l.entry(s, q, my / 8) {
                         entry = e as usize;
@@ -2225,6 +2240,38 @@ mod tests {
         // A 2D screen: pillarboxed.
         let out = widen(&tiles, false);
         assert_eq!((out[0], out[w - 1], out[side]), ([0; 3], [0; 3], red));
+    }
+
+    #[test]
+    fn wide_sides_continue_a_split_pair_as_a_ring() {
+        let mut tiles = vec![0u8; 0x10_0000];
+        let put = |t: &mut [u8], off: usize, v: u16| t[off..off + 2].copy_from_slice(&v.to_le_bytes());
+        // Plane B is a left/right split (vscroll bits 13-14 = 2) of maps 2 (tile 1, red) and
+        // 3 (tile 2, green), split at pixel 100, map 2 on the left (hscroll bit 9); plane A off.
+        put(&mut tiles, VSCROLL, 0x8000);
+        put(&mut tiles, VSCROLL + 2, 0x8000);
+        put(&mut tiles, VSCROLL + 4, 0x4001);
+        put(&mut tiles, HSCROLL + 4, 0x200 | 100);
+        for cell in 0..64 * 64 {
+            put(&mut tiles, 2 * 0x2000 + cell * 2, 1);
+            put(&mut tiles, 3 * 0x2000 + cell * 2, 2);
+        }
+        tiles[CHAR_BASE + 32..CHAR_BASE + 64].fill(0x11);
+        tiles[CHAR_BASE + 64..CHAR_BASE + 96].fill(0x22);
+        let mut palette = vec![0u8; 0x2_0000];
+        palette[2..4].copy_from_slice(&0x001fu16.to_le_bytes());
+        palette[4..6].copy_from_slice(&0x03e0u16.to_le_bytes());
+        let (red, green) = ([255, 0, 0], [0, 255, 0]);
+        let side = 450;
+        let (base, _) = tile_planes_fast(&tiles, &palette);
+        let out = widen_base(&tiles, &palette, &base, side, true, None);
+        // The frame itself: red left of the split, green right of it.
+        assert_eq!((out[side + 99], out[side + 100]), (red, green));
+        // The ring: u = x - 100 runs 512 pixels in each map in turn. Left of the frame, u from
+        // -1 to -512 is map 2 (red), then map 3 again (green)...
+        assert_eq!((out[side - 1], out[side - 412], out[side - 413]), (red, red, green));
+        // ...and right of it u 0-511 is map 3, then map 2.
+        assert_eq!((out[side + 611], out[side + 612]), (green, red));
     }
 
     #[test]
