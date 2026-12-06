@@ -43,6 +43,7 @@ pub static SRALLYC: Game = Game {
     // camera (1 in the dash view, 2 in the car views, which draw the car in
     // a window of their own before it), so it is picked by what it is.
     hud_element_windows: &[crate::HUD_LONE_POLY_WINDOWS],
+    sky: None,
     controls: CONTROLS,
     drive_board: None,
     link_board: None,

@@ -18,6 +18,7 @@ pub static SEGAWSKI: Game = Game {
     board: Board::Model2C,
     hud_windows: &[],
     hud_element_windows: &[],
+    sky: None,
     attract_frame: 2550,
     scenes: &[],
     input_lag: 0,

@@ -1068,7 +1068,9 @@ impl crate::Play {
         let g = self.gpu.as_mut().unwrap();
         let max_side = g.drawer.core().renderer.device().limits().max_texture_dimension_2d;
         let steps = ladder(w, h, max_side, cost);
-        let view = model2::video::View::new(h as usize, w as f32 / h as f32, hud_mode).with_hud_windows(hw, hew);
+        let view = model2::video::View::new(h as usize, w as f32 / h as f32, hud_mode)
+            .with_hud_windows(hw, hew)
+            .with_sky(s.machine.sky());
         let (w, h) = (view.width as u32, view.height as u32);
         let t = Instant::now();
         // Drawn at the first step that fits in the GPU's memory.

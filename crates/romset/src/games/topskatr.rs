@@ -44,6 +44,7 @@ pub static TOPSKATR: Game = Game {
     // REMODEL_PROBE); the course is window 2 and the sky window 0.
     hud_windows: &[4],
     hud_element_windows: &[],
+    sky: None,
     controls: CONTROLS,
     drive_board: None,
     link_board: None,

@@ -26,6 +26,7 @@ pub static SGT24H: Game = Game {
     run_ahead_max: 3,
     hud_windows: &[],
     hud_element_windows: &[],
+    sky: None,
     controls: CONTROLS,
     drive_board: None,
     link_board: None,

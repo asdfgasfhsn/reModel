@@ -608,6 +608,29 @@ pub struct Scene {
 /// single full-screen polygon, not one window number.
 pub const HUD_LONE_POLY_WINDOWS: usize = 31;
 
+/// Where a game keeps the panorama it streams into a scrolled tile map
+/// a few columns ahead of the scroll (an enhancement reads it: wide views
+/// draw the sides from it, not from the map's stale columns;
+/// `model2::sky`). Read from the main data ROM, never written.
+///
+/// Layout (as `daytona` has it): each slot is the address of a 32-bit
+/// pointer to a panorama; the panorama holds `sectors` sector pointers from
+/// byte 8 on; a sector is a header (rows at +4, row stride in entries at
+/// +8) and from +12 its rows of 16-bit tile entries, `stride` entries
+/// each; a sector is 32 columns, and the sectors follow each other round
+/// the whole panorama (`sectors * 32` columns of 8 pixels).
+#[derive(Debug)]
+pub struct SkySpec {
+    /// The scrolled map (0-3) the game streams it into.
+    pub map: usize,
+    /// Addresses of the pointers to each panorama (one per course or mode).
+    pub slots: &'static [u32],
+    /// Sectors in a panorama.
+    pub sectors: usize,
+    /// The map row the panorama's first row is copied to.
+    pub first_row: usize,
+}
+
 #[derive(Clone)]
 pub struct Game {
     /// Short set name, matching the usual dump naming (e.g. `topskatr`); a
@@ -666,6 +689,8 @@ pub struct Game {
     /// (after the first) that is one full-screen polygon, for a game whose
     /// window numbers move with the camera.
     pub hud_element_windows: &'static [usize],
+    /// The panorama a game streams into a scrolled tile map, for wide views.
+    pub sky: Option<&'static SkySpec>,
     /// The cabinet's controls, where the board reads them, and default
     /// bindings.
     pub controls: Controls,

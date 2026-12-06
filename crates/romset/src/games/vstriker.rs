@@ -25,6 +25,7 @@ pub static VSTRIKER: Game = Game {
     run_ahead_max: 0,
     hud_windows: &[],
     hud_element_windows: &[],
+    sky: None,
     controls: CONTROLS,
     drive_board: None,
     link_board: None,

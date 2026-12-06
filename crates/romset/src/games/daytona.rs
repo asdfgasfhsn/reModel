@@ -33,6 +33,15 @@ pub static DAYTONA: Game = Game {
     run_ahead_max: 0,
     hud_windows: &[],
     hud_element_windows: &[],
+    // The sky panorama in the main data ROM (docs/games/daytona.md, "Wide
+    // views: the sky seam"): plane B's first map, one 32-bit pointer to a
+    // panorama per course (and one more) in the table at 0x2600020.
+    sky: Some(&crate::SkySpec {
+        map: 2,
+        slots: &[0x0260_0020, 0x0260_0040, 0x0260_0060, 0x0260_0080],
+        sectors: 8,
+        first_row: 6,
+    }),
     controls: CONTROLS,
     drive_board: None,
     link_board: None,

@@ -410,7 +410,42 @@ supported variants (docs/variants.md); the Turbo hacks `daytonat`/`daytonata` we
   4:3 frame's edge: the map's cloud art left of it is a different image from the one right of
   it. The map is 512 pixels wide and the game streams its sky into it only a few columns ahead
   of the scroll, so beyond the frame the columns hold stale art from the other end of the
-  panorama, and the rest of a wide view repeats the map. *Unconfirmed:* that the game's source
+  panorama, and the rest of a wide view repeats the map. *(Source confirmed below.)* Earlier unconfirmed: that the game's source
   panorama (in ROM) continues the sky there; the frame does not carry it. A render-only fix
   would need either the game's own streaming source or a per-run history of columns seen,
   neither done.
+- *Confirmed (by running it, watching writes to plane B's map 2 over a Beginner race with
+  steering, and reading the routine's own code):* **the source is a plain, uncompressed
+  panorama in the main data ROM.** The i960 routine at `0x1DFD0` (its copy loops at
+  `0x1E07C`-`0x1E250`) takes a start and end column in `g0`/`g1` (bits 8-12 the column in a
+  sector, bits 13-15 the sector, 0-7) and copies 16-bit tile entries from the ROM into map 2
+  (`0x1004000`, 64 x 64 entries of 2 bytes, row stride `0x80`), starting at map row 6. The
+  panorama is 8 sectors of 32 columns: 256 columns of 8 pixels, **2048 pixels round**. Panorama
+  column `P` goes to map column `P mod 64`, so the 64-column map is a window onto it. A sector
+  is a header (word at +4: rows, +8: row stride in entries, 32) and from +12 its rows of
+  entries (row-major); the sectors' pointers are the 8 words from +8 of the panorama
+  structure; the structure is the word at slot `0x2600020 + 0x20 * k` in the data ROM (the RAM
+  word at `0x5FE5E4` holds the slot address in use). Entries are the map's own entries (tile
+  number, palette bits), copied unchanged. Rows differ by course: Beginner (slot 1, structure
+  `0x2074240`) 49, Expert (slot 2, `0x2074268`) 54, Advanced (slot 3, `0x2081180`) 43; slot 4
+  (`0x20811A8`) is another structure 0x28 further on, not seen in use. It writes one or two
+  columns at a time as the scroll moves (98 writes in a frame for 2 columns of 49 rows), 62-63
+  columns held ahead of and behind the scroll: the window is always the 64 columns round the
+  view, the other 192 are only in the ROM.
+- *Confirmed (by running it):* **predicting from the ROM matches what the game streams.**
+  Beginner race, steering both ways (frames 2,500-4,100, a map dump every 5 frames): the
+  alignment found from the map's columns at one frame (which panorama column is at screen x 0)
+  and carried forward by the unwrapped hscroll changes predicts the view's 62 columns 400 frames
+  later at 99.5% (99.7% over 5-100 frames; tile for tile, rows 6 on), through the panorama's
+  wrap at 2,048 px. The misses are one frame in 290 (a boot or scene change). Frame-for-frame
+  the map's columns equal the ROM's columns for all 64 columns on Beginner, Advanced and
+  Expert. (The matching is the check that the game's stream is the ROM's; what it adds is that
+  the position follows the scroll without a jump.)
+- *Done:* wide views draw the sides of plane B's map 2 from this panorama where the map holds
+  it (`model2::sky`, `Game::sky`, `View::with_sky`): the renderer compares the map's columns
+  with each course's panorama, takes the shift most of the 4:3 view's columns agree on, and
+  reads the side columns from the ROM; with no clear match (another scene in that map) the
+  sides are as before. Checked at 16:9, 21:9 and 32:9 on all three courses and the attract
+  races; 4:3 pictures and state hashes are identical. Games without a `sky` entry are
+  unchanged. Not checked: the other Daytona sets (`daytonas` etc. inherit the entry; a set
+  with other addresses simply gets no match).

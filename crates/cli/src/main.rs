@@ -3200,7 +3200,7 @@ fn draw_png(m: &model2::Machine, stream: Option<&[u32]>, path: &std::path::Path)
 /// The machine's current frame as `draw_png` draws it (`path` names it
 /// for `REMODEL_PROBE`'s report): the view, and its RGB pixels.
 fn render(m: &model2::Machine, stream: Option<&[u32]>, path: &std::path::Path) -> (model2::video::View, Vec<u8>) {
-    let out_view = VIEW.get().copied().unwrap_or_else(model2::video::View::native);
+    let out_view = VIEW.get().copied().unwrap_or_else(model2::video::View::native).with_sky(m.sky());
     // Anti-aliasing: draw and compose larger, average down at the end.
     let k = supersample_factor(AA.get().copied().unwrap_or(1));
     let view = out_view.supersampled(k);

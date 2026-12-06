@@ -29,6 +29,7 @@ pub static INDY500: Game = Game {
     run_ahead_max: 1,
     hud_windows: &[],
     hud_element_windows: &[],
+    sky: None,
     controls: CONTROLS,
     drive_board: Some(DriveBoard::Wheel),
     link_board: None,

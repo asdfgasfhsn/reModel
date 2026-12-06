@@ -280,6 +280,10 @@ pub struct View {
     /// holds one polygon and covers the whole screen, wherever the game
     /// numbers it.
     pub hud_element_windows: u32,
+    /// The game's own sky panorama, from its ROM, for the sides of a wide
+    /// view (`crate::sky`); None: the sides repeat the map. Not part of the
+    /// picture's geometry.
+    pub sky: Option<&'static crate::sky::SkySource>,
 }
 
 /// The bit of [`View::hud_element_windows`] (window number 31, which no
@@ -298,6 +302,7 @@ impl View {
             hud: Hud::Center,
             hud_windows: 0,
             hud_element_windows: 0,
+            sky: None,
         }
     }
 
@@ -309,7 +314,7 @@ impl View {
         let sx = sy * (4.0 / 3.0) / (WIDTH as f32 / HEIGHT as f32);
         let width = (height as f32 * aspect).round() as usize;
         let pad = ((width as f32 / sx - WIDTH as f32) / 2.0).max(0.0);
-        View { width, height, sx, sy, pad, hud, hud_windows: 0, hud_element_windows: 0 }
+        View { width, height, sx, sy, pad, hud, hud_windows: 0, hud_element_windows: 0, sky: None }
     }
 
     /// This view drawn `k` times larger in each direction (`k` x `k`
@@ -326,6 +331,12 @@ impl View {
     pub fn with_hud_windows(mut self, thirds: &[usize], element: &[usize]) -> View {
         let mask = |w: &[usize]| w.iter().fold(0, |m, &w| m | 1 << w);
         (self.hud_windows, self.hud_element_windows) = (mask(thirds), mask(element));
+        self
+    }
+
+    /// This view with the game's sky panorama (`Machine::sky`).
+    pub fn with_sky(mut self, sky: Option<&'static crate::sky::SkySource>) -> View {
+        self.sky = sky;
         self
     }
 
@@ -858,10 +869,21 @@ fn tile_planes_runs<const HITS: bool>(
 /// covers a side pixel (window mask, split) is taken from the frame's
 /// nearest column. Elsewhere the sides are the backdrop, or black on a 2D
 /// screen (pillarboxed).
-fn widen_base(tiles: &[u8], palette: &[u8], base: &[[u8; 3]], side: usize, has_3d: bool) -> Vec<[u8; 3]> {
+fn widen_base(
+    tiles: &[u8],
+    palette: &[u8],
+    base: &[[u8; 3]],
+    side: usize,
+    has_3d: bool,
+    sky: Option<&crate::sky::SkySource>,
+) -> Vec<[u8; 3]> {
     let w = WIDTH + 2 * side;
     let backdrop = rgb(rd16(palette, 0));
     let mut out = vec![if has_3d { backdrop } else { [0; 3] }; w * HEIGHT];
+    // The game's own panorama (`crate::sky`), where the map holds it: the
+    // sides continue it from the ROM instead of repeating the stale map.
+    let located = if has_3d && side > 0 { sky.and_then(|s| s.locate(tiles).map(|l| (s.map(), l))) } else { None };
+    let mut shifts: Vec<(usize, Option<usize>)> = Vec::new();
     for y in 0..HEIGHT {
         out[y * w + side..y * w + side + WIDTH].copy_from_slice(&base[y * WIDTH..(y + 1) * WIDTH]);
         if !has_3d {
@@ -875,9 +897,27 @@ fn widen_base(tiles: &[u8], palette: &[u8], base: &[[u8; 3]], side: usize, has_3
                 continue;
             }
             let my = (y + v) & 511;
+            let from_rom = located.as_ref().filter(|(m, _)| *m == map).and_then(|(_, l)| {
+                let at = shifts.iter().position(|&(k, _)| k == h);
+                let shift = match at {
+                    Some(i) => shifts[i].1,
+                    None => {
+                        let s = l.shift(h);
+                        shifts.push((h, s));
+                        s
+                    }
+                };
+                shift.map(|s| (l, s))
+            });
             for i in range {
                 let mx = (i + 1024 - side - h) & 511;
-                let entry = rd16(tiles, map * 0x2000 + ((my / 8) * 64 + mx / 8) * 2) as usize;
+                let mut entry = rd16(tiles, map * 0x2000 + ((my / 8) * 64 + mx / 8) * 2) as usize;
+                if let Some((l, s)) = from_rom {
+                    let q = (i as i64 - side as i64 - h as i64).div_euclid(8);
+                    if let Some(e) = l.entry(s, q, my / 8) {
+                        entry = e as usize;
+                    }
+                }
                 if entry & 0x8000 == 0 {
                     let p = pen(tiles, entry, my & 7, mx & 7) as usize;
                     out[y * w + i] = rgb(rd16(palette, ((((entry & 0x7f80) >> 3) | p) & 0xfff) * 2));
@@ -925,7 +965,7 @@ pub fn layers_2d_with(planes: &Planes, tiles: &[u8], palette: &[u8], view: &View
     let shift = hud_shifts(hud, view, has_3d);
     let (hud_ext, ext_w) = place_hud(hud, &shift, view);
     let side = view.side();
-    let base = widen_base(tiles, palette, base, side, has_3d);
+    let base = widen_base(tiles, palette, base, side, has_3d, view.sky);
     Layers2d {
         base: base.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
         side,
@@ -1022,7 +1062,7 @@ pub fn layers_2d_replaced_logged(
     let shift = hud_shifts(&hud, view, has_3d);
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view);
     let side = view.side();
-    let wide = widen_base(tiles, palette, &base, side, has_3d);
+    let wide = widen_base(tiles, palette, &base, side, has_3d, view.sky);
     let map = (replaced > 0).then(|| {
         // As `TileLayers::output`: pen-0 pixels are kept too (a replacement
         // may cover them) unless a drawn pixel lands on the same spot.
@@ -1084,7 +1124,7 @@ fn compose_impl(
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view);
 
     let side = view.side();
-    let wide = widen_base(tiles, palette, &base, side, has_3d);
+    let wide = widen_base(tiles, palette, &base, side, has_3d, view.sky);
     if let Some(hooks) = hooks {
         let tl = TileLayers { tiles, palette, backdrop, hits, reps: region_reps, wide, side };
         return tl.output(hooks, layer3d, view, &hud, &shift, has_3d);
@@ -2156,7 +2196,7 @@ mod tests {
         let w = WIDTH + 2 * side;
         let widen = |tiles: &[u8], has_3d| {
             let (base, _) = tile_planes_fast(tiles, &palette);
-            widen_base(tiles, &palette, &base, side, has_3d)
+            widen_base(tiles, &palette, &base, side, has_3d, None)
         };
         // Unscrolled: a page laid out for the frame; the sides stay backdrop.
         let out = widen(&tiles, true);

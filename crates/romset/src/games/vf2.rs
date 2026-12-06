@@ -39,6 +39,7 @@ pub static VF2: Game = Game {
     run_ahead_max: 1,
     hud_windows: &[],
     hud_element_windows: &[1],
+    sky: None,
     controls: CONTROLS,
     drive_board: None,
     link_board: None,

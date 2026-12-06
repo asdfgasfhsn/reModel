@@ -37,6 +37,7 @@ pub mod raster;
 pub mod readmap;
 pub mod regions;
 pub mod sharc;
+pub mod sky;
 pub mod smooth;
 pub mod tgp2a;
 pub mod tgp2a_hle;
@@ -73,6 +74,8 @@ pub struct Machine {
     /// The set id the machine was built from: a variant's own (save files
     /// carry it, so a state is never loaded into another variant).
     game_id: &'static str,
+    /// The game's sky panorama spec (`sky`), for wide views.
+    sky_spec: Option<&'static romset::SkySpec>,
     /// Recompiled blocks by address / 4 over the program ROM, if this build
     /// has recompiled code for the game's ROM.
     native: Option<Vec<Option<Block>>>,
@@ -119,6 +122,7 @@ impl Machine {
             frames: 0,
             program_hash,
             game_id: roms.game.id,
+            sky_spec: roms.game.sky,
             native,
             #[cfg(not(target_arch = "wasm32"))]
             jit: None,
@@ -130,6 +134,12 @@ impl Machine {
             loads: 0,
             idle: idle::IdleSkip::new(roms.game),
         }
+    }
+
+    /// The game's own sky panorama, read from its ROM, for wide views
+    /// ([`video::View::with_sky`]); None for a game without one.
+    pub fn sky(&self) -> Option<&'static sky::SkySource> {
+        sky::SkySource::for_game(self.game_id, self.sky_spec?, self.bus.data_rom())
     }
 
     pub fn step(&mut self) -> Result<(), Stop> {

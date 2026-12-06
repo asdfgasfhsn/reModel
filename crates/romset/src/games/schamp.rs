@@ -24,6 +24,7 @@ pub static SCHAMP: Game = Game {
     run_ahead_max: 1,
     hud_windows: &[],
     hud_element_windows: &[],
+    sky: None,
     controls: CONTROLS,
     drive_board: None,
     link_board: None,

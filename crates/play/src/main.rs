@@ -2171,7 +2171,8 @@ impl Play {
         let format = g.config.format;
         let hud = if self.values.hud_edges { model2::video::Hud::Edges } else { model2::video::Hud::Center };
         let view = model2::video::View::new(h as usize, ASPECTS.0, hud)
-            .with_hud_windows(s.game.hud_windows, s.game.hud_element_windows);
+            .with_hud_windows(s.game.hud_windows, s.game.hud_element_windows)
+            .with_sky(s.machine.sky());
         let (w, h) = (w.min(view.width as u32).max(1), h.min(view.height as u32).max(1));
         let core = g.drawer.core();
         let texture = core.renderer.device().create_texture(&wgpu::TextureDescriptor {
@@ -2359,7 +2360,7 @@ impl Play {
         let hud = if self.values.hud_edges { model2::video::Hud::Edges } else { model2::video::Hud::Center };
         let mut view = model2::video::View::new(vh.max(1) as usize, a, hud);
         if let Some(s) = &self.session {
-            view = view.with_hud_windows(s.game.hud_windows, s.game.hud_element_windows);
+            view = view.with_hud_windows(s.game.hud_windows, s.game.hud_element_windows).with_sky(s.machine.sky());
         }
         let origin = ((w - (view.width as u32).min(w)) / 2, (h - (view.height as u32).min(h)) / 2);
         (view, origin)
@@ -2756,7 +2757,8 @@ impl Play {
             .map(|c| {
                 let (vh, origin) = link::fit(*c);
                 let view = model2::video::View::new(vh as usize, ASPECTS.0, hud)
-                    .with_hud_windows(s.game.hud_windows, s.game.hud_element_windows);
+                    .with_hud_windows(s.game.hud_windows, s.game.hud_element_windows)
+                    .with_sky(s.machine.sky());
                 (view, origin)
             })
             .collect();

@@ -18,6 +18,7 @@ pub static SKISUPRG: Game = Game {
     run_ahead_max: 0,
     hud_windows: &[],
     hud_element_windows: &[],
+    sky: None,
     controls: CONTROLS,
     drive_board: Some(DriveBoard::SkiPlatform),
     link_board: Some(crate::LinkBoard::Latch),

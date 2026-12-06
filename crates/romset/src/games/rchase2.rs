@@ -29,6 +29,7 @@ pub static RCHASE2: Game = Game {
     run_ahead_max: 0,
     hud_windows: &[],
     hud_element_windows: &[],
+    sky: None,
     controls: CONTROLS,
     drive_board: Some(crate::DriveBoard::RideLink),
     link_board: None,

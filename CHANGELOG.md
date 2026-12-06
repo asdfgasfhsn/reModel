@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Daytona USA in wide views (16:9, 21:9, 32:9, `--aspect fit`): the cloud sky no longer ends in a hard seam just outside the 4:3 picture and then repeats the map's stale columns. The game keeps its 2048-pixel sky panorama in the data ROM and copies it into plane B's map only a few columns ahead of the scroll; the renderer now finds which part of the panorama the map holds (by comparing columns) and draws the sides from the ROM, so the sky carries on round the picture. On all three courses and in the attract races; 4:3 pictures, state hashes and everything else are unchanged (render only; `SkySpec` in the manifest, `model2::sky`; docs/games/daytona.md).
+
 ## 0.17.1 (2026-12-06): Sega Rally wide HUD, RecompLauncher settings, VirusTotal scans
 
 - Sega Rally at 21:9 and wider with the HUD at the edges: in the car views (the view button's close-follow views) the rev counter's needle stayed where the dial was in the 4:3 picture, over the car's back, and the car's left-rear piece was dragged to the dial. The game numbers the needle's 3D window by the camera (1 in the dash view, 2 in the car views, which put the car in a window of their own first), and the manifest named window 1, so in those views it moved the car and not the needle. The needle is now picked by what it is, a window of one full-screen polygon (`HUD_LONE_POLY_WINDOWS` in `hud_element_windows`). Render only; state hashes and 16:9 pictures are unchanged (docs/games/srallyc.md). Fixed: the needle is found by its shape, so it follows its dial in every view.

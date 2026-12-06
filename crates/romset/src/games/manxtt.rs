@@ -33,6 +33,7 @@ pub static MANXTT: Game = Game {
     run_ahead_max: 2,
     hud_windows: &[],
     hud_element_windows: &[],
+    sky: None,
     controls: CONTROLS,
     drive_board: Some(crate::DriveBoard::MotionSlider),
     link_board: None,
