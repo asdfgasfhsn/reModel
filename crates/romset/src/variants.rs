@@ -102,6 +102,8 @@ pub struct Variant {
     pub packed: Option<&'static [Role]>,
     pub attract_frame: Option<u64>,
     pub idle_loops: Option<&'static [IdleLoop]>,
+    /// Its sky panorama's table at other ROM addresses (`Game::sky`).
+    pub sky: Option<&'static crate::SkySpec>,
     /// The protection answers at other ROM addresses: (reply index, address).
     pub protection_rom: &'static [(usize, u32)],
     /// The `coin-start` script where the parent's does not reach play (the program
@@ -142,6 +144,7 @@ impl Variant {
         packed: None,
         attract_frame: None,
         idle_loops: None,
+        sky: None,
         protection_rom: &[],
         coin_start: None,
         backup_ram: None,
@@ -203,6 +206,9 @@ impl Variant {
         }
         if let Some(i) = self.idle_loops {
             g.idle_loops = i;
+        }
+        if let Some(s) = self.sky {
+            g.sky = Some(s);
         }
         if let Some(b) = self.backup_ram {
             g.backup_ram = b;
@@ -320,6 +326,17 @@ mod tests {
             assert!(g.scenes.iter().all(|s| v.scenes.contains(s)), "{}", v.id);
             // The variant's own set ids do not collide: the resolved game is the same one next time.
             assert!(std::ptr::eq(g, resolve(v).unwrap()));
+        }
+    }
+
+    #[test]
+    fn dayton93_has_its_own_sky_table_and_the_rest_keep_the_parents() {
+        let parent = games::find("daytona").unwrap().sky.unwrap();
+        let v93 = games::find("dayton93").unwrap().sky.unwrap();
+        assert_eq!((parent.slots[0], v93.slots[0]), (0x0260_0020, 0x0280_0020));
+        assert_eq!(v93.map, parent.map);
+        for id in ["daytonat", "daytonata", "daytonas", "daytonase"] {
+            assert_eq!(games::find(id).unwrap().sky.unwrap().slots, parent.slots, "{id}");
         }
     }
 

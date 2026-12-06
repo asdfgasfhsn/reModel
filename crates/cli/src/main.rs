@@ -94,6 +94,11 @@ options:
                        coin-start is the game's own coin-up and start
   --dump-textures DIR  at each `run` snapshot, write every distinct 3D texture
                        and tile pattern drawn to DIR as PNG, plus DIR/index.txt
+  --sky-log FROM       `run`: from frame FROM, whether the game's sky panorama
+                       (the ROM data wide views draw the sides from) is found
+                       in its tile map each frame, and whether the columns the
+                       game streams are the ROM's where the scroll puts them
+                       (a summary at the end; `make sky-check`)
   --fresh-eeprom       `run` starts from a blank EEPROM and saves none
                        (`make bench`: hashes independent of earlier runs)
   --out DIR            where `run` writes its files (frames/, eeprom.bin, the
@@ -983,6 +988,17 @@ fn parse_opts() -> Result<Opts, ExitCode> {
     if let Some(d) = cat {
         let every = cat_every.and_then(|v| v.parse::<u64>().ok()).filter(|&n| n > 0).unwrap_or(30);
         let _ = CATALOGUE.set((PathBuf::from(d), every, cat_label.unwrap_or_default()));
+    }
+    let Ok(sky_log) = opt("--sky-log") else {
+        eprint!("{USAGE}");
+        return Err(ExitCode::FAILURE);
+    };
+    if let Some(v) = sky_log {
+        let Some(from) = v.parse::<u64>().ok() else {
+            eprintln!("error: --sky-log wants a frame number");
+            return Err(ExitCode::FAILURE);
+        };
+        let _ = SKY_LOG.set(from);
     }
     let Ok(counts) = opt("--glyph-counts") else {
         eprint!("{USAGE}");
@@ -3129,6 +3145,83 @@ static PACK_LOG: std::sync::OnceLock<(PathBuf, PathBuf, model2::packlog::Fixes, 
 /// `--catalogue DIR [--catalogue-every N] [--catalogue-label TEXT]`: observe
 /// the run into the catalogue in DIR (docs/uplift-studio.md, "Catalogue").
 static CATALOGUE: std::sync::OnceLock<(PathBuf, u64, String)> = std::sync::OnceLock::new();
+/// `--sky-log FROM`: from frame FROM of `run`, whether the game's sky
+/// panorama (`model2::sky`) is found in the map each frame, and whether
+/// the columns the game streams are the ROM's where the scroll says.
+static SKY_LOG: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+/// What `--sky-log` counts over a run.
+#[derive(Default)]
+struct SkyLog {
+    frames: u64,
+    located: u64,
+    shifted: u64,
+    panoramas: std::collections::BTreeMap<usize, u64>,
+    anchor: Option<(usize, i64, usize)>,
+    agree: (u64, u64),
+    agree_frames: u64,
+    agree_full: u64,
+    jumps: u64,
+}
+
+impl SkyLog {
+    fn frame(&mut self, m: &model2::Machine) {
+        let Some(sky) = m.sky() else { return };
+        let tiles = m.bus.tile_ram();
+        let (map, h) = model2::video::sky_scroll(tiles);
+        self.frames += 1;
+        let probe = (map == sky.map()).then(|| sky.probe(tiles, h)).flatten();
+        let Some(p) = probe else {
+            self.anchor = None;
+            return;
+        };
+        self.located += 1;
+        *self.panoramas.entry(p.panorama).or_default() += 1;
+        // Carry the first found position on by the scroll's own changes (the
+        // scroll register wraps at 512): what the ROM then puts in the 62
+        // columns of the view against the columns the game has streamed.
+        if let Some((pano, a, last_h)) = self.anchor.filter(|a| a.0 == p.panorama) {
+            let dh = (h as i64 - last_h as i64 + 256).rem_euclid(512) - 256;
+            let a = a - dh;
+            let (ok, n) = sky.agree(tiles, pano, h, a);
+            // Less than half the view where the carried position puts it: the
+            // game moved the sky without scrolling (a camera cut). Count it,
+            // and carry on from where the map now says it is.
+            if ok * 2 < n {
+                self.jumps += 1;
+                self.anchor = p.position.map(|pos| (pano, pos, h));
+                return;
+            }
+            self.agree.0 += ok as u64;
+            self.agree.1 += n as u64;
+            self.agree_frames += 1;
+            self.agree_full += (ok == n) as u64;
+            self.anchor = Some((pano, a, h));
+        } else if let Some(pos) = p.position {
+            self.shifted += 1;
+            self.anchor = Some((p.panorama, pos, h));
+            return;
+        }
+        self.shifted += p.shift.is_some() as u64;
+    }
+
+    fn report(&self, m: &model2::Machine) {
+        let n = m.sky().map_or(0, |s| s.panoramas());
+        println!(
+            "sky           {n} panoramas from the ROM; frames from {}: {} checked, panorama found in {}, view agrees on a shift in {}; found per panorama {:?}",
+            SKY_LOG.get().copied().unwrap_or(0),
+            self.frames,
+            self.located,
+            self.shifted,
+            self.panoramas
+        );
+        println!(
+            "sky           carried forward from the first found position: {} of {} view columns match the ROM ({} of {} frames in full); {} jumps (the sky moved with no scroll: re-anchored, not counted)",
+            self.agree.0, self.agree.1, self.agree_full, self.agree_frames, self.jumps
+        );
+    }
+}
+
 /// `--glyph-counts up|down`: which way the run's counters count.
 static GLYPH_COUNTS: std::sync::OnceLock<glyphs::Counts> = std::sync::OnceLock::new();
 /// `--glyphs DIR`: watch the 2D layer's tile changes every frame and write
@@ -3514,6 +3607,7 @@ fn run(
     // Host time of each emulated frame (`frame times`, a hitch shows as
     // one long frame).
     let (mut frame_times, mut frame_start) = (Vec::new(), std::time::Instant::now());
+    let mut sky_log = SKY_LOG.get().map(|_| SkyLog::default());
     while m.cpu.icount < steps {
         if let Err(s) = m.run_slice(steps - m.cpu.icount) {
             stop = Some(s);
@@ -3546,6 +3640,11 @@ fn run(
                         println!("state         saved {} at frame {frame} ({} KB)", path.display(), data.len() / 1024)
                     }
                     Err(e) => eprintln!("error: {}: {e}", path.display()),
+                }
+            }
+            if let (Some(l), Some(&from)) = (sky_log.as_mut(), SKY_LOG.get()) {
+                if m.frames >= from {
+                    l.frame(&m);
                 }
             }
             script.apply(m.frames, &mut m.bus);
@@ -3652,6 +3751,9 @@ fn run(
         b.geo.waited.as_secs_f64()
     );
     println!("{}", frame_times_report(&frame_times));
+    if let Some(l) = &sky_log {
+        l.report(&m);
+    }
     let idle = m.idle_stats();
     match (m.idle_skip_on(), roms.game.idle_loops.len()) {
         (_, 0) => println!("idle skip     none (no idle loops in the manifest)"),

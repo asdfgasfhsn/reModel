@@ -42,7 +42,7 @@ title's):
 |---|---|
 | `id`, `parent`, `label`, `kind` | the set id (what `--game` takes); the title's set; the Version list's name ("Rev B", "Japan"); `VariantKind` = Revision, Region, CrossBoard, Prototype or Hack (the launcher lists every kind in the Version list, a hack and a prototype tagged as such); `kind_confirmed` is false where the kind rests on the dat's name and the chip names only |
 | `swaps: &[ChipSwap]`, `drop`, `add` | the parent's chip (by name, so by socket and role) replaced by the variant's own (name, size, SHA-1, role); parent chips the variant lacks (`manxttc`); chips the parent lacks, after the parent's (`doaa`'s six 2A geometry programs) |
-| `title`, `year`, `board`, `packed`, `attract_frame`, `idle_loops`, `backup_ram`, `volume_db`, `texture_ram_mirrored`, `shading`, `recommended`, `input_lag`, `run_ahead_max` | optional overrides; `None` inherits |
+| `title`, `year`, `board`, `packed`, `attract_frame`, `idle_loops`, `backup_ram`, `volume_db`, `texture_ram_mirrored`, `shading`, `recommended`, `input_lag`, `run_ahead_max`, `sky` | optional overrides; `None` inherits |
 | `protection_rom` | the protection answers' ROM addresses (reply index, address), the rest of the protection inherited (`dyndeka2`, `doaa`) |
 | `coin_start` | the `coin-start` input script where the parent's does not reach play (`indy500to`) |
 | `own_textures` | its textures are its own chips: texture packs do not fall back to the parent's (`dayton93`) |

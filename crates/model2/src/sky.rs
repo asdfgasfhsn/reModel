@@ -108,6 +108,45 @@ impl SkySource {
         *cache.entry(id).or_insert_with(|| SkySource::from_rom(spec, rom).map(|s| &*Box::leak(Box::new(s))))
     }
 
+    /// How many panoramas the ROM gave (one per distinct course or mode).
+    pub fn panoramas(&self) -> usize {
+        self.panos.len()
+    }
+
+    /// What `locate` finds in this frame, for a scroll of `h` pixels
+    /// (`remodel run --sky-log`): None if no panorama is in the map.
+    pub fn probe(&self, tiles: &[u8], h: usize) -> Option<Probe> {
+        let l = self.locate(tiles)?;
+        let shift = l.shift(h);
+        Some(Probe {
+            panorama: l.index,
+            matched: l.matched,
+            shift,
+            position: shift.map(|s| (512 * s as i64 - h as i64).rem_euclid(l.pano.cols as i64 * 8)),
+        })
+    }
+
+    /// How many of the 4:3 view's columns (of 62) hold the panorama column
+    /// that a position `a` (panorama pixel at screen x 0) puts there, for a
+    /// scroll of `h`: the game's own stream against the ROM's.
+    pub fn agree(&self, tiles: &[u8], panorama: usize, h: usize, a: i64) -> (usize, usize) {
+        let (Some(p), true) = (self.panos.get(panorama), tiles.len() >= self.map * 0x2000 + 0x2000) else {
+            return (0, 0);
+        };
+        let base = self.map * 0x2000;
+        let (mut ok, mut n) = (0, 0);
+        for x in (0..496).step_by(8) {
+            let q = (x as i64 - h as i64).div_euclid(8).rem_euclid(MAP_COLS as i64) as usize;
+            let pc = (a + x as i64).div_euclid(8).rem_euclid(p.cols as i64) as usize;
+            n += 1;
+            ok += (0..p.rows).all(|r| {
+                let o = base + ((self.first_row + r) * MAP_COLS + q) * 2;
+                p.entry(pc, r) == u16::from_le_bytes([tiles[o], tiles[o + 1]])
+            }) as usize;
+        }
+        (ok, n)
+    }
+
     /// The map the panorama goes in.
     pub fn map(&self) -> usize {
         self.map
@@ -125,8 +164,8 @@ impl SkySource {
         if tiles.len() < base + 0x2000 {
             return None;
         }
-        let mut best: Option<(usize, &Pano, [u8; MAP_COLS])> = None;
-        for p in &self.panos {
+        let mut best: Option<(usize, usize, &Pano, [u8; MAP_COLS])> = None;
+        for (index, p) in self.panos.iter().enumerate() {
             let mut mask = [0u8; MAP_COLS];
             let mut n = 0;
             for (c, m) in mask.iter_mut().enumerate() {
@@ -139,11 +178,25 @@ impl SkySource {
                 n += (*m != 0) as usize;
             }
             if n >= MAP_COLS / 2 && best.as_ref().is_none_or(|b| n > b.0) {
-                best = Some((n, p, mask));
+                best = Some((n, index, p, mask));
             }
         }
-        best.map(|(_, pano, mask)| Located { sky: self, pano, mask })
+        best.map(|(matched, index, pano, mask)| Located { sky: self, pano, mask, index, matched })
     }
+}
+
+/// What [`SkySource::probe`] found.
+#[derive(Debug, Clone, Copy)]
+pub struct Probe {
+    /// Which of the game's panoramas the map holds.
+    pub panorama: usize,
+    /// How many of the map's 64 columns hold one of its columns.
+    pub matched: usize,
+    /// The shift the 4:3 view agrees on (None: no clear majority, the
+    /// sides are drawn as before).
+    pub shift: Option<usize>,
+    /// The panorama pixel at screen x 0, if there is a shift.
+    pub position: Option<i64>,
 }
 
 /// The panorama in the map in one frame.
@@ -151,6 +204,9 @@ pub(crate) struct Located<'a> {
     sky: &'a SkySource,
     pano: &'a Pano,
     mask: [u8; MAP_COLS],
+    /// Which panorama, and how many of the map's 64 columns hold one of its columns.
+    index: usize,
+    matched: usize,
 }
 
 impl Located<'_> {
@@ -184,5 +240,62 @@ impl Located<'_> {
         let r = row.checked_sub(self.sky.first_row).filter(|&r| r < self.pano.rows)?;
         let col = (q + (MAP_COLS * shift) as i64).rem_euclid(self.pano.cols as i64) as usize;
         Some(self.pano.entry(col, r))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ROM with one panorama of 2 sectors (64 columns) of `rows` rows, in
+    /// the layout `SkySpec` describes, and the slot that points to it.
+    fn rom(rows: usize) -> (Vec<u8>, SkySpec) {
+        let mut r = vec![0u8; 0x4000];
+        let put32 = |r: &mut Vec<u8>, a: usize, v: u32| r[a..a + 4].copy_from_slice(&v.to_le_bytes());
+        // slot at 0x20 -> structure at 0x100; sectors at 0x200 and 0x1000
+        put32(&mut r, 0x20, DATA_ROM + 0x100);
+        for (s, at) in [0x200usize, 0x1000].into_iter().enumerate() {
+            put32(&mut r, 0x100 + 8 + 4 * s, DATA_ROM + at as u32);
+            put32(&mut r, at + 4, rows as u32);
+            put32(&mut r, at + 8, 32);
+            for row in 0..rows {
+                for c in 0..32 {
+                    let v = (0x1000 + (s * 32 + c) * 64 + row) as u16;
+                    r[at + 12 + 2 * (row * 32 + c)..][..2].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        (r, SkySpec { map: 2, slots: &[DATA_ROM + 0x20], sectors: 2, first_row: 6 })
+    }
+
+    #[test]
+    fn it_finds_the_panorama_in_the_map_and_its_shift() {
+        let (rom, spec) = rom(10);
+        let sky = SkySource::from_rom(&spec, &rom).expect("a panorama");
+        assert_eq!(sky.panoramas(), 1);
+        // The map holds panorama columns 0..63 as streamed, scrolled by 100.
+        let mut tiles = vec![0u8; 0x8000];
+        for c in 0..64usize {
+            for r in 0..10usize {
+                let o = 2 * 0x2000 + ((6 + r) * 64 + c) * 2;
+                tiles[o..o + 2].copy_from_slice(&((0x1000 + c * 64 + r) as u16).to_le_bytes());
+            }
+        }
+        let p = sky.probe(&tiles, 100).expect("found");
+        assert_eq!((p.panorama, p.matched, p.shift), (0, 64, Some(0)));
+        // Screen x 0 is map pixel -100: panorama pixel 512 * 0 - 100, wrapped.
+        assert_eq!(p.position, Some(512 - 100));
+        // Another scene in the map: no match.
+        assert!(sky.probe(&vec![0x55; 0x8000], 100).is_none());
+        // The agreement check: the right position agrees everywhere, a wrong one nowhere.
+        assert_eq!(sky.agree(&tiles, 0, 100, 412), (62, 62));
+        assert_eq!(sky.agree(&tiles, 0, 100, 412 + 64).0, 0);
+    }
+
+    #[test]
+    fn a_pointer_that_is_not_a_panorama_loads_nothing() {
+        let (mut rom, spec) = rom(10);
+        rom[0x1000 + 8] = 31; // a stride that is not 32
+        assert!(SkySource::from_rom(&spec, &rom).is_none());
     }
 }

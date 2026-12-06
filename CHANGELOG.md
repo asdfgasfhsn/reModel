@@ -15,7 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
-- Daytona USA in wide views (16:9, 21:9, 32:9, `--aspect fit`): the cloud sky no longer ends in a hard seam just outside the 4:3 picture and then repeats the map's stale columns. The game keeps its 2048-pixel sky panorama in the data ROM and copies it into plane B's map only a few columns ahead of the scroll; the renderer now finds which part of the panorama the map holds (by comparing columns) and draws the sides from the ROM, so the sky carries on round the picture. On all three courses and in the attract races; 4:3 pictures, state hashes and everything else are unchanged (render only; `SkySpec` in the manifest, `model2::sky`; docs/games/daytona.md).
+- Daytona USA in wide views (16:9, 21:9, 32:9, `--aspect fit`): the cloud sky no longer ends in a hard seam just outside the 4:3 picture and then repeats the map's stale columns. The game keeps its 2048-pixel sky panorama in the data ROM and copies it into plane B's map only a few columns ahead of the scroll; the renderer now finds which part of the panorama the map holds (by comparing columns) and draws the sides from the ROM, so the sky carries on round the picture. On all three courses, in the attract races and in every Daytona version (`dayton93` keeps its pointer table elsewhere in the ROM: `Variant::sky`); `make sky-check` and `remodel run --sky-log` say whether the panorama loads and is found; 4:3 pictures, state hashes and everything else are unchanged (render only; `SkySpec` in the manifest, `model2::sky`; docs/games/daytona.md).
 
 ## 0.17.1 (2026-12-06): Sega Rally wide HUD, RecompLauncher settings, VirusTotal scans
 

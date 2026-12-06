@@ -92,6 +92,7 @@ make link-net-test        # two processes over loopback, srallyc, daytona, manxt
 make link-state-check     # experimental: the same for two linked Daytonas (link-run), saved at 1900, 3100, 3200 and 3300
 make bench-all            # `make bench` for every set in tools/expected-hashes.txt that has ROMs; lists any state hash that differs
 make bench-variants       # the same for every variant in tools/expected-variant-hashes.txt (`--game topskatrj`, `GAME=srallycb`...: the other releases of a title, docs/variants.md) whose ROMs are there; kept apart from bench-all
+make sky-check            # Daytona's sky panorama in every version and course: loaded from the ROM, found in the tile map in race frames, equal to what the game streams (GAMES=, FROM=; `remodel run --sky-log FROM`; needs the ROMs)
 make release-tag VERSION=0.8.0   # cut a release (below, "Versions and releases"); DRY_RUN=1 checks without tagging
 make geo-check GAME=sgt24h   # native geometrizer beside the chip (2B SHARC, 2C TGP) on a coin-start run, raster streams compared each frame, both timed
 make geo-fuzz GAME=sgt24h    # random display lists through the chip's program and the native geometrizer, compared (FUZZ_FRAMES, FUZZ_SEED)

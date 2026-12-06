@@ -928,6 +928,15 @@ fn widen_base(
     out
 }
 
+/// The map a wide view's side sky comes from and its horizontal scroll, as
+/// `widen_base` reads them from the frame's left edge (`remodel run
+/// --sky-log`).
+#[doc(hidden)]
+pub fn sky_scroll(tiles: &[u8]) -> (usize, usize) {
+    let (map, scroll) = map_for(tiles, 1, 0, 100);
+    (map, hscroll(tiles, scroll, 100) as usize & 0x1ff)
+}
+
 /// Pixels where the fast 2D layer path differs from the reference one
 /// (`remodel gpu-check` runs this over captured frames).
 #[doc(hidden)]

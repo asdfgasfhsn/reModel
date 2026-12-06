@@ -447,5 +447,17 @@ supported variants (docs/variants.md); the Turbo hacks `daytonat`/`daytonata` we
   reads the side columns from the ROM; with no clear match (another scene in that map) the
   sides are as before. Checked at 16:9, 21:9 and 32:9 on all three courses and the attract
   races; 4:3 pictures and state hashes are identical. Games without a `sky` entry are
-  unchanged. Not checked: the other Daytona sets (`daytonas` etc. inherit the entry; a set
-  with other addresses simply gets no match).
+  unchanged.
+- *Confirmed (by running it, `make sky-check`):* **every Daytona version has the same
+  panoramas.** The structures sit at the same ROM addresses (`0x2074240`, `0x2074268`,
+  `0x2081180`) in all six sets; only the table of pointers to them moves, to `0x2800020` in
+  `dayton93` (its `.6/.7` main data chips are 1 MB, so the later data sits 1 MB further on;
+  the manifest's `Variant::sky`). `daytonat`, `daytonata`, `daytonas` and `daytonase` use the
+  parent's table. `remodel run --sky-log FROM` says per run how many panoramas loaded, in how
+  many frames from FROM the map held one, and, carrying the first found position forward by the
+  scroll's changes, how many of the view's columns equal the ROM's where that puts them. From
+  frame 2,600 of a coin-start race (`gas`, `gear1`, a left wheel turn at 2,600-2,900): every
+  version loads 3 panoramas, finds the course's one in 1,414-1,458 of 1,542 frames (the rest are
+  after the race clock runs out) and all 87,544-90,272 carried view columns match, on Beginner,
+  Advanced (the third panorama) and Expert (the second). One jump a run on some courses (the
+  game moves the sky with no scroll, a camera cut at the start; re-anchored, not counted).

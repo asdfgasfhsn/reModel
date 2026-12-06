@@ -490,6 +490,14 @@ pub static VARIANTS: &[Variant] = &[
         idle_loops: Some(&[crate::IdleLoop { start: 0x12b0, end: 0x12bc }]),
         // Its textures are its own chips: the parent's pack would miss.
         own_textures: true,
+        // The same sky panoramas at the same addresses, but its main data is 1 MB further on at
+        // `.6/.7`, so the table of pointers to them is at 0x2800020 (docs/games/daytona.md).
+        sky: Some(&crate::SkySpec {
+            map: 2,
+            slots: &[0x0280_0020, 0x0280_0040, 0x0280_0060, 0x0280_0080],
+            sectors: 8,
+            first_row: 6,
+        }),
         ..Variant::BASE
     },
     // Daytona USA with adverts for the Saturn: the program pair and `.6/.7`.
