@@ -112,6 +112,11 @@ lap.
   `.7` and samples at `.32`); not modelled. The main sound board's MIDI
   out (MOBUF) is never written.
 
+## Wide views: the sky
+
+Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9
+(`--aspect fit --hud edges`) in play and the top half judged by eye. *Unconfirmed:* no seam seen. In a race (throttle held after coin-start) the cloud sky across a 32:9 view reads as continuous. Not investigated further (the map and its writes were not looked at).
+
 ## Idle loop
 
 *Confirmed (from the code, by running it):* the main program waits for

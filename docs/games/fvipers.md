@@ -89,6 +89,57 @@ Model 2B, with early Sega 2B SHARC programs.
   broken. The 2026-11-10 rules changed at most 900 pixels a frame, nearly
   all back to the game's order.
 
+## Wide views: the sky
+
+Investigated for the generic tile-sky fix (`model2::sky`, `docs/games/daytona.md`, "Wide views: the sky
+seam"); nothing is implemented for `fvipers` yet (`Game::sky` is `None`). Addresses are the i960's;
+"frame" is a coin-start run's frame count (`--jit`, blank EEPROM).
+
+- *Confirmed (by running it, `--aspect 32:9 --hud edges`, a coin-start run, the Western town stage):*
+  **the seam is there.** The blue sky with clouds is plane B's map 2, scrolled, not 3D. In wide views
+  the clouds stop at the 4:3 frame's edge on one side at times (empty blue beyond: columns the game
+  has not streamed yet), and the sky repeats the 512-pixel map elsewhere.
+- *Confirmed (by watching writes to `0x1004000`-`0x1006000`):* the map is 64 columns by 64 rows, the sky
+  in rows 0 on (32 rows on this stage); the streamer writes **two columns at a time** (the changed
+  columns come in pairs: 20-21, 22-23, ...) as the scroll moves, through the routine at
+  `0x29B50`-`0x29BA0` (its store at `0x29B8C`: one 32-bit word, a column pair, a row), called from
+  `0x298C8` and `0x29AC0`.
+- *Confirmed (by reading the code and watching the buffer):* the source is a **work RAM buffer** at
+  `0x579000`, 18 sectors wide (576 columns, row stride `0x480` bytes), filled once at the start of a
+  stage by the routine at `0x29728` (its copy at `0x297AC`-`0x297E8`). The streamer takes pair `g2`
+  (`g2 & 0xFF`, columns `2 * g2`) into map pair `g2 & 31`, so map column `c` holds panorama column `P`
+  with `P mod 64 = c`: a window onto a **panorama of 16 sectors = 512 columns = 4,096 pixels round**
+  (the buffer's last two sectors repeat the first two, for the wrap).
+- *Confirmed (by reading the code and the tables):* **the source is plain data in ROM, entries copied
+  unchanged (no tile base, no mask).** The stage byte at `0x500064` selects a 32-byte record at
+  `0x6CE3600 + 32 * stage` (the high bank, `0x6000000`; stages 0-15, several sharing one record); its word
+  at `+0x14` points to a list: two 16-bit values (scroll constants stored at `0x503040`/`0x50303E`),
+  then 18 32-bit **sector ids**; each id's sector pointer is the word at `0x6450300 + 4 * id`. A sector
+  is Daytona's: a flag word (`0x18000`), **rows at +4, row stride 32 at +8, entries from +12**,
+  row-major, 32 columns. Rows by stage: 32 (stage 0, the Western stage: sectors in
+  `0x2A79FF0`-`0x2A7E050`, `0x80C` bytes each), 33 (1), 39 (2), 26 (3, 9), 43 (4), 32 (5), 44 (6, 7, 10,
+  14), 47 (8). The first 16 ids are the panorama; ids 8-15 repeat ids 0-7 except for a variant sector
+  or two (stage 0's sector 1 is `0x2A7C020` in the first lap and `0x2A7B814` in the second), so the
+  panorama is 4,096 pixels, not 2,048.
+- *Confirmed (by running it, stage 0, frames 2,050-3,500, a map dump every frame, checked every 100-150):*
+  **every one of the map's 64 columns equals the ROM's column `c + 64k`** for some k (two neighbouring
+  laps of the panorama round the scroll) in every frame checked (100%, rows 0-31). Stages 1-8 were not
+  reached (a fight each); their records are *unconfirmed*, though none of their panoramas matches
+  stage 0's map.
+- **Fit with `SkySpec`: nearly as is.** Same sector layout (+4 rows, +8 stride 32, entries from +12), the
+  64-column wrap, map 2. Different:
+  1. **16 sectors** (`sectors: 16`), not 8 (512 is still a multiple of 64);
+  2. **`first_row` 0**, and **rows vary by stage** (26-47; the reader already takes the rows from the
+     sector header and wants equal heights);
+  3. the slots: a **two-step indirection**. A stage record (`0x6CE3600 + 32 * stage`, `+0x14` to a list:
+     4 bytes, then the sector ids) and an id table (`0x6450300 + 4 * id`), instead of "a word pointing
+     at a structure with 8 sector pointers at +8". Either a SkySpec field for the id table and the list
+     offset, or the manifest lists each stage's 16 sector pointers directly (the data says which);
+  4. **high-bank addresses**: the stage records and the id table lie in the `0x6000000` bank
+     (`MainDataHigh`), which `SkySource::from_rom` does not read (it takes the main data ROM from
+     `0x2000000`); the sectors themselves are in the main data ROM.
+  No tile base or mask is needed.
+
 ## Lighting (smooth shading's side channel)
 
 Measured with `remodel --geo native --light --input coin-start run 900000000` (6205 frames; `make lighting-capture` runs the same), reModel's smooth-shading side channel (docs/hw/geometrizer.md, "Lighting side channel"):

@@ -117,6 +117,68 @@ model as it is, once the i960 returns keep PFP's address bits 4 and 5
   carry on, walking showed nothing for 16 frames (the moves under way take
   it).
 
+## Wide views: the sky
+
+Investigated for the generic tile-sky fix (`model2::sky`, `docs/games/daytona.md`, "Wide views: the sky
+seam"); nothing is implemented for `doa` yet (`Game::sky` is `None`). Addresses are the i960's; "frame"
+is a coin-start run's frame count (`--jit`, blank EEPROM).
+
+- *Confirmed (by running it, `--aspect 32:9 --hud edges`, frames 3,000-5,600 of a coin-start run):*
+  **the seam and the repeat are there.** The sky is plane B's map 2, not 3D. The sunset stage shows
+  its sun every 512 map pixels across a 32:9 view (a repeat of the map), and the temple stage shows a
+  hard vertical seam just right of the 4:3 frame's edge (map column 0 holds the next block's column,
+  not the frame's), with the clouds beyond it repeating.
+- *Confirmed (by watching writes to `0x1004000`-`0x1006000`):* map 2 is scrolled with a per-line scroll
+  on some stages (scroll register bit 15 set: the sunset's lines differ by a few pixels, parallax) and
+  a plain scroll on others (the temple), with a constant vertical scroll. The map is 64 columns by 64
+  rows and the sky fills rows 0-47 (`first_row` 0). New columns are streamed one or two at a time as
+  the scroll moves, ahead of it only as far as the frame's right edge (a camera pan of about 50 frames
+  at a round's start writes 49 columns, then it rests).
+- *Confirmed (by reading the writer's code, the i960 routine at `0x6FF00`-`0x70080`, its stores at
+  `0x70020`, `0x70048`, `0x70060`):* the streamer copies 16-bit entries from a **work RAM buffer** at
+  `0x5A7670` (256 columns by 48 rows, row stride `0x200` bytes) into the map: source column
+  `(g + i) & 0xFF`, map column `(h + i) & 0x3F`. The panorama is 256 columns of 8 pixels, **2048
+  pixels round**, and map column `c` holds panorama column `P` with `P mod 64 = c`, as on Daytona.
+- *Confirmed (by watching writes to the buffer and by comparing, below):* the buffer is filled once at
+  the start of a stage (`0x6F9B0`-`0x6FAFC`, the copy loop at `0x6FBE0`) from the main data ROM: **4
+  blocks of 64 columns by 48 rows**, row-major, 64 entries (`0x80` bytes) a row. A block is a header word
+  (low half 64 columns, high half 48 rows) at its pointer, then the entries from pointer + 4. The copy
+  **adds one tile base to every entry** of a block and masks the entry with `0x3FFF`. The four
+  pointers come from the stage's four ids: a table in the program ROM at `0xC7660`, 8 bytes (four
+  16-bit ids) a stage, and each id's pointer is the third word of the 12-byte record `0x20C0000 + 12 *
+  id`. The stage number is the byte at `0x5555BE`. The temple is the stage with ids `0x79-0x7C` (blocks at
+  `0x23275D0`, `0x23329D0`, `0x23406D0`, `0x234BD50`); the sunset's ids are `0x86, 0x87, 0x88, 0x85`
+  (blocks at `0x23F0920`, `0x23FC930`, `0x24093C0`, `0x23E4CD0`).
+- *Confirmed (by comparing):* the **tile base is per block and not in the ROM block**: the sunset's
+  blocks 0 and 1 are based at `0x1180` and `0x1800`; the temple's blocks 0, 1 and 3 at `0x1180`,
+  `0x1700` and `0x2380` (block 2 was never in the map in a run). The game takes them from a work RAM
+  table (`0x5AF680`, `value << 7`); *unconfirmed:* how that table is derived from the character data's
+  sizes.
+- *Confirmed (by running it, a map dump every frame):* **predicting from the ROM matches the map.** With
+  those bases and the best alignment of the 64-column window in the 256-column panorama, 98.4% of
+  the map's cells equal the ROM's (the other 1.6% is map column 0, which holds the next block's first
+  column, streamed ahead) in every frame at rest: the temple (frames 4,500-5,300, alignment 0) and the
+  sunset (frames 3,050-3,700, block 0 from column 30); 90-92% while a pan is under way (the columns
+  not streamed yet). The sunset's blocks 2 and 3 and the temple's block 2 were never in the map, so
+  their data is *unconfirmed*; the other stages (the table at `0xC7660` has more rows, several repeating
+  one set of ids) were not reached.
+- **Fit with `SkySpec`: partly.** Same: map 2, the `P mod 64` wrap, a panorama of tile-entry columns in
+  the data ROM, a stage-dependent choice among several (found by matching the map's columns, as
+  Daytona's courses). The generic code would need:
+  1. blocks of **64 columns** (row stride 64 entries) with a one-word header (columns, rows << 16) and
+     entries from +4, not 32-column sectors with a rows word at +4, a stride at +8 and entries from +12;
+  2. **4 blocks** (256 columns), listed through a stage table in the program ROM (four 16-bit ids a
+     stage at `0xC7660`) and an id table (`0x20C0000`, 12 bytes, pointer in the third word), instead
+     of data-ROM slots naming a structure of sector pointers;
+  3. `first_row` 0 and 48 rows (the reader takes the rows from the header);
+  4. a **per-block tile base added** to each entry, and `& 0x3FFF`: not in the ROM. Learn it by
+     matching (the entries of a block differ from the map's by one constant, found from the first map
+     column that matches, as `locate` finds shifts today) or compute it from the character data
+     (unconfirmed how).
+  The scroll is often a per-line scroll (bit 15); `widen_base` reads it per line already.
+- Version `doaa` (2A): not run for this. It uses the parent's data ROMs, so the same ids and tables are
+  expected (*unconfirmed*); its program differs, so the table at `0xC7660` will be elsewhere.
+
 ## Lighting (smooth shading's side channel)
 
 Measured with `remodel --geo native --light --input coin-start run 900000000` (6149 frames; `make lighting-capture` runs the same), reModel's smooth-shading side channel (docs/hw/geometrizer.md, "Lighting side channel"):

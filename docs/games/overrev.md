@@ -78,6 +78,11 @@ driver. A sit-down driving cabinet; no extra boards are needed.
   the wall drawn after it is half covered, as with the buffer off (the
   build before showed it whole).
 
+## Wide views: the sky
+
+Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9
+(`--aspect fit --hud edges`) in play and the top half judged by eye. *Unconfirmed:* no obvious seam seen. The race's cloud sky across a 32:9 view reads as continuous, though cloud shapes might repeat; the map and its writes were not looked at, so a streamed panorama is neither confirmed nor ruled out.
+
 ## Lighting (smooth shading's side channel)
 
 Measured with `remodel --geo native --light --input coin-start run 900000000` (6077 frames; `make lighting-capture` runs the same), reModel's smooth-shading side channel (docs/hw/geometrizer.md, "Lighting side channel"):

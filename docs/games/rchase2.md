@@ -109,6 +109,11 @@ the wire test the game runs at boot.
   bench gives the same state hash at 4.6x real time. `make jit-lockstep`
   is not needed: the JIT bench gives the same hash too.
 
+## Wide views: the sky
+
+Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9
+(`--aspect fit --hud edges`) in play and the top half judged by eye. *Confirmed (by looking):* no tile sky. The scenery is 3D to the frame's edges (a quarry, tunnels, pipe halls), with a sliver of sky in the first scene; nothing seams or repeats at 32:9.
+
 ## Next
 
 1. Play it by hand, and player 2.

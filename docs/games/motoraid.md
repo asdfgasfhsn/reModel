@@ -78,6 +78,11 @@ the attract mode, with sound. Not yet played by hand.
   64 KB; what the second block is for is not known. `manxtt` writes a
   few words there too.
 
+## Wide views: the sky
+
+Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9
+(`--aspect fit --hud edges`) in play and the top half judged by eye. *Unconfirmed:* no seam seen. Stage 1's red sky reads as continuous across a 32:9 view; much of it is covered by 3D. Not investigated further.
+
 ## Idle loop
 
 *Confirmed (from the code, by running it):* the frame wait at

@@ -124,6 +124,11 @@ parent is supported; the clone isn't listed.
   sound commands (18 bytes in its first 70 s); play sends many.
   *Unconfirmed:* by ear.
 
+## Wide views: the sky
+
+Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9
+(`--aspect fit --hud edges`) in play and the top half judged by eye. *Confirmed (by looking):* nothing to fix. The scenes are 3D (a room's walls, toys); in wide views the 3D scene ends in black at the sides (the 3D layer's own edge, not a tile sky). No tile backdrop in the frames seen.
+
 ## Next
 
 1. Play it by hand, and player 2.
