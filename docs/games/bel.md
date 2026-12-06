@@ -104,3 +104,35 @@ the lag measured above (one measurement).
 - *Confirmed (by running it):* with the idle skip (`docs/idle-skip.md`)
   a 600M-instruction coin-start run (`make bench`) fast-forwards 65.5%
   of its instructions through it, and the state hash is unchanged.
+
+## Wide views: the sky
+
+- *Confirmed (by running it, 32:9, frames 2,000-8,000 of a coin-start run):* the clouds, sky
+  and mountain band are plane B's scrolled tile map, **map 2** (HSCROLL[2] varies, VSCROLL[2]
+  `0x20xx`), with the 3D scenery in front; plane A's map 0 is the HUD frame. A hard vertical
+  edge sits about 20 game pixels beyond each edge of the 4:3 frame (cloud art on one side and
+  open blue on the other), as in `daytona`: the game streams the sky into the 512-pixel map one
+  column at a time and the sides repeat the map.
+- *Confirmed (watching writes to map 2, reading the code):* the streaming is **the same
+  library routine as `daytona`'s**, not a new layout: the routine at `0x65FD0` (copy loops at
+  `0x660C0`-`0x66208`, the single-column writer at `0x661C8`) copies one column of 36 rows
+  (map rows 6-41, from `0x1004300`) per update, a column every 3-7 frames while the camera
+  turns, from a panorama whose structure pointer the game keeps in the RAM word `0x5FA454`
+  (a stage record's word at `+0` or `+0x14`, via `0x5B4AB4`, written at the stage's start,
+  `0x58C4C`/`0x58E24`). The structure is read as `daytona`'s is: sector pointers at `+8`
+  (8 sectors, index masked with 7), each sector's rows at `+4`, stride at `+8` (32) and entries
+  from `+12`.
+- *Confirmed (by scanning the data ROM for that structure, then by running it):* **four
+  panoramas**, each 8 sectors of 36 rows (256 columns): `0x2311F9C`, `0x2316848`, `0x238A52C`,
+  `0x238EDC0` (192, 64, 125, 128 distinct columns), reached from the two records at
+  `0x2300000` (`+0` and `+0x14`: `0x2311F9C`, `0x2316848`) and `0x2380000` (`+0`: `0x238EDC0`;
+  `+0x14`: `0x238A52C`). In 46 map dumps (a coin-start run, every 100 and 500 frames from
+  2,000) the map held `0x238A52C` in 44, every map column
+  equal to a column of it (100%; the two others are loads); the other three were not met in
+  play, and which record and mission picks which panorama is unconfirmed.
+- *Fit with `SkySpec` (not done):* as is, `SkySpec { map: 2, slots: &[0x2300000, 0x2300014,
+  0x2380000, 0x2380014], sectors: 8, first_row: 6 }`: the layout, the first row, the 64-column
+  wrap and the column-per-sector split are `daytona`'s. The play's `shift` matching was not
+  run (only the column-set check above), so whether the 3/4 majority holds on `bel`'s
+  panoramas is unconfirmed; one of them has only 64 distinct columns of 256, so its ties
+  (`rivals == 1`) may leave the sides as they are.

@@ -126,3 +126,11 @@ Found by running the game (`make ram-search GAME=hotd TOUR=idle`/`fire`, tours i
 - *Confirmed:* **player 1 life**, byte `0x51ec10`, 3 at the start of a credit, one less per hit, 0 is game over. Searched in the `idle` tour (coin, start, gun held still, never fired): torches drawn 3 at frame 2300, 1 at 2700; the byte read 3, 3, 3, 2, 2, 1, 0 over frames 2250-2800. Poke `hold-life-p1` writes 3; tour `life-held` holds it from power-on: the attract loop and chapter 1 run as usual, RAM still reads 3 at frame 12000, and a rendered frame at 4000 and one near 9000 show 3 torches with a zombie in front of the player for thousands of frames (unpoked, game over by frame 3000). `0x51ec14` (also 3 to 1) follows it a little behind (likely what the HUD draws); `0x51ee12` counts 7 down to 0 under attack and is not held (*unconfirmed* meaning). Only meaningful in play.
 - *Confirmed:* **player 1 bullets**, byte `0x51ec41`, 6 when full. In the `fire` tour (a shot every 20 frames, on screen) the only byte reading 6, 4, 2, 0 at frames 2250, 2290, 2330, 2370. Poke `hold-ammo-p1` writes 6; tour `ammo-held` (with life held too) shows 6 bullets and 3 torches at frame 3000 and later, shots landing and the game advancing to the street, with no reload. Only meaningful in play.
 - Player 2's counterparts were not looked for.
+
+## Wide views: the sky
+
+- *Confirmed (by running it, 32:9, frames 2,000-8,000 of a coin-start run):* the clouds and the
+  snow mountains continue across the 4:3 frame's edges; the sky is 3D, no tile sky seam. The
+  tile maps hold the HUD, the title and menu screens and, at the top of the frame early in the
+  attract, a black band that covers the 3D sky inside the 4:3 frame only (unconfirmed what it
+  is for). The data ROM holds no `daytona`-style panorama. Nothing to do for the sky.

@@ -178,3 +178,11 @@ values.
     own save of NETWORK TYPE MASTER with CABINET ID 2, and of FREE PLAY, is what romset writes, byte
     for byte except the checksums and the write counter. With the default #17 (3 coins 1 credit)
     `indy500d` needs three coins a credit, so its races use free play or three coins.
+
+## Wide views: the sky
+
+- *Confirmed (by running it, 32:9, frames 2,000-8,000 of a coin-start run, gas held):* the
+  cloud sky is **not** a scrolled tile map that needs help: no seam shows beside the 4:3
+  frame and the clouds continue across it. Plane B's map 2 is a full map with 24 distinct
+  entries and no scroll (HSCROLL 0), map 3 holds 1,472 static entries (rows 0-48); the data ROM holds no
+  `daytona`-style panorama (a scan for the structure finds none). Nothing to do.

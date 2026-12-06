@@ -130,3 +130,10 @@ gets the same matrix from the copro). The cause is not known.
    still).
 2. The sound by ear, and its level.
 3. The other missions, two players, and the clones above.
+
+## Wide views: the sky
+
+- *Confirmed (by running it, 32:9, frames 2,000-8,000 of a coin-start run):* the sea and the
+  sky are 3D (a textured sea, a cloud texture overhead) and continue across the 4:3 frame's
+  edges; the tile maps hold only the score and power-up HUD, with no scroll. The data ROM holds
+  no `daytona`-style panorama. Nothing to do.

@@ -102,3 +102,10 @@ players; on the 2B board model it needed nothing new.
 3. The sound by ear, and the sample order against the sound program's
    sample table.
 4. AIM SET, and what `0x1C00200` is for.
+
+## Wide views: the sky
+
+- *Confirmed (by running it, 32:9, frames 2,000-8,000 of a coin-start run):* the sky between
+  the buildings is 3D and continues across the 4:3 frame's edges; the tile maps hold only the
+  HUD (map 0, a few rows) and a short band, with no scroll. The data ROM holds no
+  `daytona`-style panorama. Nothing to do.

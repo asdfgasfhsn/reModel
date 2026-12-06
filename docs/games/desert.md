@@ -116,3 +116,24 @@ bezel). The third game on the original Model 2 board
 
 - *Confirmed (by running it):* the GAME SYSTEM page (COIN/CREDIT SETTING, COUNTRY, ADVERTISE SOUND, DIFFICULTY for the
   desert and canyon stages) has no link setting and a coin-start run never touches the link slot: no link play. See `docs/hw/link-board.md` section 14.
+
+## Wide views: the sky
+
+- *Confirmed (by running it, 32:9, frames 2,500-7,500 of a coin-start run):* the blue sky
+  gradient and its small cloud streaks are plane B's scrolled tile map, **map 2** (HSCROLL[2]
+  `0xB`-`0x167`, VSCROLL[2] `0x2009`), behind the 3D dunes and buildings. The map is streamed
+  by the same library routine as `daytona`'s and `bel`'s (one column of 36 rows, map rows
+  6-41, per update, from `0x3E76C`; the structure read with sector pointers at `+8`, rows at
+  `+4`, stride 32, entries from `+12`), so beyond the 4:3 frame a wide view repeats the
+  512-pixel map. *No seam is visible*: the gradient is the same in every column, and the
+  only art that differs is the cloud streaks near the horizon, which the repeat shows again
+  without a hard edge in the frames judged. Low priority.
+- *Confirmed (scanning the data ROM for that structure, then by running it):* **three
+  panoramas**, 8 sectors each: `0x2220C84` (18 rows, 64 distinct columns), `0x231E564` (36 rows,
+  192 distinct) and `0x23A4508` (36 rows, 245 distinct), reached from words at `0x2200000`,
+  `0x2300000` and `0x2380000` (`+0` in each). In 30 map dumps the map held `0x231E564` in 27,
+  every map column equal to one of its columns (100%); the others were not met (3 dumps held
+  no panorama: a load). `first_row` is 6 for the 36-row panorama; for the 18-row one it was not checked.
+- *Fit with `SkySpec` (not done):* as is, `SkySpec { map: 2, slots: &[0x2200000, 0x2300000,
+  0x2380000], sectors: 8, first_row: 6 }` (the 18-row panorama has `rows` 18, which `Pano`
+  takes from its sector header). The `shift` majority was not run on it.

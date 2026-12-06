@@ -317,10 +317,118 @@ frame counts, no changes; not shipped).
 - Untested as in the parent: other characters, two-player mode, later
   stages; the three versions' round timer at time-over.
 
-## Wide views: the backdrop
+## Wide views: the sky
 
-- *Confirmed (by running it, frame 4000, 32:9):* the lavender sky and the mountain and forest
-  band are plane B's scrolled tile map (map 2, hscroll 323, vscroll 97), not polygons; the stage
-  scenery (towers, trees, floor) is 3D. As in `daytona` the map is 512 pixels wide, so beyond
-  the frame a wide view shows the map repeated, and the mountain/forest art appears again, cut
-  where the map's art ends. The sides are not game data.
+All of this is *confirmed by running it* unless marked; the stage numbers are the game's own
+(its stage byte), looks are what a 32:9 render shows. Addresses are the parent `vf2`'s unless
+the versions are named.
+
+- *Confirmed (32:9, `--aspect fit --hud edges`, frames 1,500-27,600 of a coin-start run, which
+  loses to game over and then plays the attract fights, the same engine):* the backdrop is plane
+  B's scrolled tile map, **map 2** (HSCROLL[2] `0x100A004`, VSCROLL[2] `0x100A00C`, vscroll
+  mode bits `0x2000`, no line scroll), not polygons; the stage scenery (towers, walls, trees,
+  floor, the bridge) is 3D. A hard vertical seam sits 0-16 game pixels outside each edge of the
+  4:3 frame (the window below is 512 pixels, the frame 496), and beyond it a wide view repeats
+  the 512-pixel map. How much shows depends on the stage: **idx 0** (stone towers, lavender
+  gradient, the mountain band low and mostly behind 3D walls) shows next to nothing; **idx 1**
+  (the colosseum, red clouds) shows a visible cloud seam in the dark sky next to each edge;
+  **idx 2** (stone bridge over a river) and **idx 4** (the Great Wall) show white sky or
+  mountain art ending at a hard edge beside the frame and the same art again further out.
+  Measured over the tracked frames below, the share of map cells beside the frame (32:9, rows
+  the panorama has) that differ from what the ROM panorama puts there: idx 0 26%, idx 1 92%,
+  idx 2 91%, idx 3 64%, idx 4 76%, idx 5 68%.
+- *Confirmed (watching writes to map 2, reading the code):* **the sky is streamed from a plain
+  panorama in ROM, like `daytona`'s, by a different routine** (its own copy loops, not
+  `daytona`'s `0x1DFD0`). At a stage's load (`0x24314`) the game copies its panorama
+  into a staging area in work RAM (`0x579000`, row stride `0x480`: 18 sectors of 32 columns
+  side by side) and fills the map's rows below the panorama's with a repeated row; each frame a
+  routine (`0x24534`) keeps the 32 column *pairs* (64 columns) from the camera's yaw onward in
+  map 2: for each of the 32 pairs it compares a source pair number with the byte table at
+  `0x503100` (one byte per map pair) and, when it differs, calls `0x24F3C`, which copies that
+  pair (two 16-bit entries wide) from the staging area to map column pair `g & 31`, rows 0 to
+  `rows - 1` (33 to 37 by stage; `first_row` is 0), entries copied unchanged (tile number and
+  palette bits). The wide-view fix does not need the staging area: **staging equals the ROM
+  panorama exactly** (every entry, 19,008 of 19,008 for idx 0 and 20,160 of 20,160 for idx 1, at
+  each 50-frame sample of the run; the other stages were checked through the map, below).
+- *Confirmed (reading the code, checked against the map):* **how the view picks the columns.**
+  The game keeps the camera's 16-bit yaw (`[0x500814] + 0x26`, a view block's word) two updates
+  old; with `u = (-yaw) & 0xFFFF` the sky's scroll is `HSCROLL[2] = (-(u >> 4)) & 0x1FF` and
+  the 64-column window starts at source pair `u >> 8` (0-255, wrapping at 256 pairs). So screen
+  x 0 is panorama pixel `(u >> 4)` (a full turn of the yaw is 4,096 pixels, the panorama is
+  2,048 round, so it is seen twice) and the window runs 0 to 15 pixels before it up to 512
+  pixels on: the 4:3 frame always fits inside, nothing beyond it is streamed. The vertical
+  scroll is `((-((pitch - 0x2E0) >> 4)) & 0x3FF) + 0x2000 + (v << 3)` with `v` the second
+  halfword of the stage's header (0-12). Map column = panorama column mod 64, as in `daytona`.
+- *Confirmed (ROM):* **the panoramas.** The stage byte (`0x500064`, 0-15) selects a record
+  (16 records of `0x20` bytes from `0x2502C` in the program ROM; its word at `+0x10` points to
+  a panorama table in the program ROM). A table is: a halfword `rows` (32-37), a halfword
+  `v`, then 18 pointers (4 bytes each) to the sectors in the main data ROM (`0x2A7...-0x2AA...`).
+  **A sector has no header**: from its first byte, `rows` rows of 32 entries (2 bytes, row-major,
+  64 bytes a row). A panorama is **256 columns (8 sectors) that repeat**: its 18 sectors hold the same
+  256 columns twice (the yaw's two turns) and then the first 64 again (the wrap), checked on
+  the content of all 12 distinct tables (period 256 columns, columns 512-575 = 0-63). 16 records, 11 distinct
+  panoramas: stage 6 is one sector repeated (32 rows of a single column, a flat colour); 10 and
+  11, 12-14, and 5 and 15 are the same table. Rows: 33 (stages 0, 7), 35 (1, 3, 4, 8), 36 (2, 5,
+  9), 32 (6), 37 (10, 11).
+- *Confirmed (by running it, `vf2o`, `vf2a`, `vf2b`):* **every version has the same panoramas**
+  (the same sector addresses in the data ROM, the same 12 distinct tables); only the record
+  table moves: `vf2` `0x2502C`, `vf2o` `0x22740`, `vf2a` `0x22780`, `vf2b` `0x242B8` (so the
+  slot words, record `+0x10`, are `0x2503C`, `0x22750`, `0x22790`, `0x242C8` + `0x20 k`).
+  In 1,576 map dumps (every 10 frames from 1,500) of each clone, the map held a whole stage
+  panorama in 1,505 (`vf2o`), 1,512 (`vf2a`) and 1,500 (`vf2b`) of them (stages 0-3; the others
+  are menus, loads and the lightning below) and every map column equalled a ROM column of that
+  panorama's, 100%. The RAM addresses (`0x500064`, `0x503100`, `0x579000`) and routines are
+  the parent's; the versions' own are *unconfirmed* (the routines move with the table, e.g.
+  `vf2o` by -0x28EC).
+- *Confirmed (by running it):* **predicting from the ROM matches what the game streams.**
+  Parent, 27,600 frames, a map dump every 10 frames (2,243 dumps in 6 stages, idx 0, 1, 3, 2, 4,
+  5 in the order the run met them): carrying the position found at one frame forward by the
+  unwrapped hscroll changes, and checking the view's 62 columns tile for tile (rows from 0),
+  gives **100.00% in all six stages** (idx 0 259 dumps, 1 685, 3 964, 2 121, 4 135, 5 79),
+  through the 2,048-pixel period. The position is lost 94 times in the run (one in 290 frames,
+  58 of them in idx 3; a camera cut or a spin the 10-frame step cannot follow); each time the
+  8 positions the map's scroll allows were tried and one matched fully, so the frame is
+  re-anchored and not counted. 140 dumps hold no stage's panorama at all (a loading or a
+  select/result scene in the same map) and are not counted. idx 1 excludes the lightning
+  block below.
+- *Confirmed (by running it):* **one overlay that is not in the panorama: lightning in idx 1.**
+  In the colosseum the game now and then overwrites a 16-column by 18-row block of map 2 (map
+  columns 48-63, rows 8-25) with consecutive tile numbers from `0x1C00` (a bolt, drawn by the
+  generic tile-block writer at `0x8FA0`, 86 frames of it in bursts such as 4,401-4,409 and
+  4,889-4,915). The panorama has the sky there; 288 of the view's 2,170 cells then differ. The
+  map columns still equal the ROM's everywhere else.
+- *Confirmed (by running a port of `model2::sky`'s `locate` and `shift`, 8 sectors):* the
+  generic locator would work as it is on this map: 11 panoramas, and of the dumps where one is
+  located, a clear shift (a 3/4 majority of the view's columns, no tie) in idx 0 278 of 278,
+  idx 1 690 of 714 (the 24 are bolt frames: 46 of the 62 view columns match, just under the
+  3/4), idx 2 123 of 123, idx 3 1,022 of 1,022, idx 4 136 of 136, idx 5 87 of 87.
+- *What `SkySpec` needs for `vf2` (not done: investigation only).* The layout differs from
+  `daytona`'s as follows, the rest (map 2, 64-column wrap, map column = panorama column mod 64,
+  entries copied unchanged) fits as is:
+  1. **`first_row` 0** (daytona 6) and **`sectors` 8** (the 18 pointers repeat; 8 give 256
+     columns, a multiple of 64, and the true period).
+  2. **The structure is in the program ROM, not the data ROM**: `read_pano` reads only the
+     main data ROM (`DATA_ROM` offset). The slots (record `+0x10`, 16 of them per version)
+     and the tables they point to lie below `0x100000`, so the source needs the program ROM
+     too (or the bus's own read), and `Variant::sky` for each of `vf2o`, `vf2a`, `vf2b` with
+     its own slot addresses (above). The sectors are in the data ROM (`0x2A7xxxx`).
+  3. **A different header**: the table is `{u16 rows, u16 v, u32 sector[..] from +4}` (not
+     `+8`), and **a sector has no header** (rows from its first byte; rows and a stride of 32
+     come from the table, and the check `stride == 32` has nothing to read). A layout field in
+     `SkySpec` (e.g. `header: Daytona | VF2`), or the two reads as closures, is needed.
+  4. Rows differ per panorama (32-37): `Pano` already takes `rows` from the header, here
+     from the table's first halfword, the same for every sector.
+  5. The 3/4-majority `shift` tolerates everything seen except a bolt right in the view (24
+     of 714 idx 1 dumps); with the bolt in view the sides fall back to the stale map, as
+     before, until it fades. Treat as acceptable, or let `locate` ignore a block of columns
+     that differ in only some rows.
+  6. `widen_base` needs nothing else here: map 2's vscroll mode (`0x2000`) goes through
+     `map_for`, and `(h, v) == (0, 0)` does not happen (v is `0x2000+`). Rows past the
+     panorama's are one repeated row, which `entry` returns `None` for and the map's own
+     repeat covers.
+- Unconfirmed: which stage idx belongs to which fighter (idx 0 was met against Lau, idx 1 against
+  Sarah; idx 3 is an indoor hall where the sky is hidden, idx 5 shows only the floor in the
+  frames seen); the other records' look (6 to 15 were not met in play; 6 is flat by its table);
+  why the game uses the yaw two updates old (the hscroll and the streamed window use the same
+  value, so they never disagree). Crops of the
+  seam before the fix are kept locally only (`out/scratch/keep/`).
