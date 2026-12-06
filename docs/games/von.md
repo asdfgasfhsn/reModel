@@ -182,3 +182,11 @@ in `docs/hw/link-board.md` section 15; in short:
   leaving mid-fight, settings and desync cases; the strict "adaptive delay does not move on a clean link" case is relaxed for von, whose scene loads take 36 to 50 ms a frame), `make link-free-play-test GAMES=von`, `make link-record-test GAMES=von`.
 - *Unconfirmed*: the meaning of the block's fields (a u16 at `0x02` equal in both nodes and changing every frame, an identity byte at `0x04`, a flag at
   `0x554`, floats for the positions), and the Z80 link board program `epr-18643a.7`, which nothing here runs.
+
+## Wide views: the sky
+
+Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,
+`coin-start` frames 2000-4800, the first stage): no sky seam or repeat.* The
+cloud sky and sea are 3D, continuing across the widened view; the tile maps
+hold only the HUD (map 0; the other three are a single tile). No `SkySpec`
+needed.

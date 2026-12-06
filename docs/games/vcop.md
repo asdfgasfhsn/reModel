@@ -166,3 +166,13 @@ lives (hearts, and "06") and a six-chamber cylinder at the start of play.
 - Only meaningful in play (the values are the in-play HUD's). Player 2's
   copies were not looked for (*unconfirmed*; the struct's other player is
   probably a fixed distance away, not tested).
+
+## Wide views: the sky
+
+Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,
+`coin-start` frames 2000-4800):* sky clouds in the harbour stage are plane
+B's map 3 (570 distinct tiles; vscroll `0x140`) and run a few hundred
+pixels past the 4:3 frame before plain blue sky begins, with no hard seam
+or repeated cloud block seen. *Unconfirmed:* nothing streamed was looked
+for; the stage is on rails and the camera pan is small, so a seam may
+show only in other stages. No fix is asked for on this evidence.

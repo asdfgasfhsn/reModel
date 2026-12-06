@@ -131,3 +131,18 @@ Two to four machines of `skisuprg` ski down the slope together: `make link-run G
 - **Free play**: COIN ASSIGNMENTS #27 (the first row, 15 presses from the default #12): record bytes `0x10` 0x0B -> 0x1A, `0x11` 0 -> 1, `0x12` 2 -> 1.
 - **Checks**: `make link-net-test GAMES=skisuprg`, `make link-free-play-test GAMES=skisuprg`, `make link-record-test GAMES=skisuprg`.
 - *Unconfirmed*: the meaning of the block's fields beyond the CABINET ID at offset 4, a MASTER that is not node 0, a CABINET ID other than the node's index.
+
+## Wide views: the sky
+
+Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,
+frames 1500-4500 of a World Series race on White Forest, and the Time Attack
+Standard and High Speed courses; the Technical course was not run):*
+**no sky seam or repeat in play.** The sky and mountains are 3D scenery
+(the wide pictures show the blue sky and peaks continuing past the 4:3
+edge); plane B holds only a fill (map 3 is one tile in 2,127 of its 4,096
+cells, map 2 mostly two tiles; hscroll `0x59`, vscroll `0x21DB`, a vertical
+split) and a write watch on maps 0-3 shows maps 2 and 3 written only up to
+frame about 2,820 (the course load), never in the race. The select screens
+(the world map behind the course choice) are tile art that wide views
+repeat; they are not gameplay and no fix is asked for. No `SkySpec` needed.
+No variants of `skisuprg` exist in the set list.

@@ -511,3 +511,16 @@ lag to hide). The FINISH sign flickers under temporal as the game draws it
 - *Confirmed (by running it):* with the idle skip (`docs/idle-skip.md`)
   a 600M-instruction coin-start run (`make bench`) fast-forwards 82.0%
   of its instructions through it, and the state hash is unchanged.
+
+## Wide views: the sky
+
+Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9 with
+`--aspect fit --hud edges`, 3 courses of frames 2800-6800 each 400 frames
+apart, curving both ways: the Novice course from `coin-start` and the
+second course (`selright@1330-1336` after it), covering sky, hills, the
+stadium hall and its roof):* **no sky seam or repeat.** The sky is 3D
+(window 0, as above): clouds, hills and the stadium hall fill the widened
+view to the edges. Plane B's maps are not the sky (at the end of the Novice
+run map 2 holds the only scroll, `0x19E`, and a fill; plane A's line scroll
+is the HUD's). Not rendered: `topskatrj` and `topskatru` (same graphics;
+unchecked). No `SkySpec` needed.

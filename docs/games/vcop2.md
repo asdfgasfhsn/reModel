@@ -117,3 +117,11 @@ new from the board model.
    loses its lives in the first areas.
 4. The OUTPUT TEST (lamps) and GAME ASSIGNMENTS' settings (where they live
    in backup RAM).
+
+## Wide views: the sky
+
+Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,
+`coin-start` frames 2000-4800, the city street stage):* the buildings and
+street are 3D; plane B (map 3, 1,010 distinct tiles, vscroll `0x2238` = a
+vertical split; hscroll `0x8E` on map 2) shows a sky patch between buildings
+with no seam or repeat seen. Not investigated further.

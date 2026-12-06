@@ -137,3 +137,61 @@ shading (no pictures recorded as better); smooth motion; run-ahead 0
 - *Built:* `romset::LinkPlay` as `indy500`'s (`docs/hw/eeprom-records.md`: the same routine and start value, 36-byte records), with free play. Two and four
   machines link in `link-run` and race (the link pair's 1st/4 to 4th/4 with four), in the split-screen player and over the network
   (`make link-net-test GAMES=waverunr`, `link-free-play-test`, `link-record-test`). Not played by hand.
+
+## Wide views: the sky
+
+Investigated 2026-12 (phase 1 of the wide-view sky work; findings only, no
+code kept). Compare `docs/games/daytona.md`, "Wide views: the sky seam".
+
+- *Confirmed (by running it, `--aspect fit`/32:9, 5120x1440 and 2560x720, the
+  Beginner course frames 2400-3900 with the handlebar turned both ways):*
+  **wide views show a hard sky seam and a repeat.** The cloud sky is
+  not 3D: it is plane B's tile map. A vertical edge sits about 270 game
+  pixels left of the 4:3 frame (a different cloud image on each side) and a
+  rectangular block of other art on the right. Seen in every frame of the
+  Beginner course; the same renderer path would do it on every course.
+- *Confirmed (by running it):* **plane B is a 1024-pixel ring of two maps,
+  not one 512-pixel map.** In a race the registers are map 2 (vscroll
+  register `0x100A010`, bits 13-14 = 2: a left/right split, vscroll low bits
+  the vertical scroll; hscroll register `0x100A004` low 9 bits = the split
+  column, bit 9 = which map is on the left). The 4:3 frame is drawn by
+  `map_for`/`locate_cell`: left of the split column map 2 at map x =
+  `x - h + 512`, right of it map 3 at `x - h`. Maps 2 and 3 (`0x1004000`,
+  `0x1006000`; 64 x 64 entries each) are two halves of one 1024 x 512 sky:
+  the whole 1024 columns are the panorama. `widen_base` picks the map once
+  per row at the frame's edge pixel and wraps inside that one map (512), so
+  beyond the 4:3 frame it repeats the near map instead of continuing into the
+  other: that is the seam (at the map boundary, `x - h = 0` or `-512`) and
+  the repeat.
+- *Confirmed (by running it, a write watch on `0x1004000-0x1007FFF` over a
+  coin-start race, frames 0-4,300, on the JIT):* **nothing streams the sky.**
+  Maps 2 and 3 are written only while the course loads (67,254 halfword/word
+  writes in all, by i960 code at `0x216DD4` (clear, 4,096 entries a call),
+  `0x217BB4` (fill/copy), `0x217C18`, `0x217CC4` and `0x8E174` (a 1,984-entry
+  copy at frame 1254 into `0x1004900`)); the last write is frame 1,584 on the
+  first course, 1,584 on the middle one and 1,601 on the Advanced one,
+  before the race starts (about frame 1,640). During the race the maps are
+  untouched while the scroll moves. So no ROM panorama is needed: the maps
+  already hold the whole 1024-pixel sky. *Unconfirmed:* where the art is
+  copied from (the writers above were not followed to a ROM address).
+- *Confirmed (by running it, a throwaway change, reverted):* **treating the
+  split as a 1024-pixel ring in `widen_base` removes the seam.** For an
+  extended pixel `u = x - h` (x relative to the frame's left edge, negative
+  or past 496 in the sides), the map is the left-of-split one if
+  `floor(u / 512)` is odd and the right-of-split one if even (swapped when
+  hscroll bit 9 is clear), map x = `u mod 512`. At 32:9 on the Beginner
+  course (frames 2400-3900), the middle course and the Advanced (stadium)
+  course (frames 1800-3300) the clouds continue across the 4:3 edge on both
+  sides with no seam, and the 4:3 picture is unchanged (the rule only
+  applies outside it). Not checked numerically (junction column against its
+  neighbours); the pictures are the evidence.
+- *Fit with `SkySpec`:* **it does not apply and needs no ROM source.**
+  Needed instead, in `widen_base` (`crates/model2/src/video.rs`): when the
+  plane's vscroll register selects the left/right split (bits 13-14 = 2),
+  choose the map for each extended pixel by the ring rule above instead of
+  the edge pixel's map. The vertical split (mode 1) has no sides problem.
+  Per-game data: none (the rule follows the registers; it should be generic
+  to every game whose plane B is a split pair, which Daytona's is not:
+  mode 0 there). Fallback "remember columns seen" is not needed.
+- Before-state crops (32:9, top band): `out/scratch/keep/waverunr-course0-before-3000.png`,
+  `waverunr-course0-before-3900.png` (local, not committed).

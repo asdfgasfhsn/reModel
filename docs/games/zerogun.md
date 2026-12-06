@@ -130,3 +130,12 @@ and play (mission 1 to game over; hashes in `tools/expected-variant-hashes.txt`)
    sample table.
 4. What the protection device computes, and what `0x4B660` does.
 5. The 2A and Japanese clones.
+
+## Wide views: the sky
+
+Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,
+`coin-start` frames 2000-4800, mission 1):* there is no sky; the missions
+are a top-down 3D view. In wide views the terrain ends in black triangles
+at the sides (the game sends terrain for the 4:3 frame only; *unconfirmed*:
+whether that is its geometry culling), which is not a tile-map seam
+(plane A's map 0 and map 2 hold only HUD and a fill). Not a `SkySpec` case.
