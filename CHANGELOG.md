@@ -13,7 +13,7 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.17.3 (2026-12-07): idle photo mode
 
 - Photo mode no longer keeps the CPU and GPU busy while nothing changes. It drew the whole photo again on every refresh. Now it draws it again only when the camera, look, options, frame or window change, and stops redrawing when idle until a key, the mouse or a gamepad wakes it. Held open on a Daytona frame with motion blur and depth of field, the player went from a full CPU core and 48% GPU to under 1% CPU and the desktop's own GPU use. `--photo`'s new `stay=SECONDS` keeps a scripted session open to measure this.
 
