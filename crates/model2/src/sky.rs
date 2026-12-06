@@ -400,16 +400,34 @@ impl Located<'_> {
         }
         let columns = (q1 - q0 + 1) as usize;
         let (_, n) = votes.iter().copied().enumerate().max_by_key(|&(_, n)| n)?;
+        let span = self.pano.cols as i64 * 8;
+        let position = |s: usize| (512 * s as i64 - h as i64).rem_euclid(span);
+        let mut anchor = self.sky.anchor.lock().ok()?;
+        // Where the last clear frame had the sky, carried by the scroll's
+        // change since: None if that was another panorama.
+        let carried = |anchor: &Option<(usize, i64, usize)>| {
+            let (index, a, last_h) = (*anchor)?;
+            let dh = (h as i64 - last_h as i64 + 256).rem_euclid(512) - 256;
+            (index == self.index).then(|| (a - dh).rem_euclid(span))
+        };
         // A clear majority of the view, and no other shift as good (blank
         // columns match anywhere and would not tell), unless the shifts
         // that tie draw the same sides: a panorama that repeats itself.
         if n * 4 < columns * 3 {
-            return None;
+            // No clear majority: the game has drawn something of its own
+            // over part of the sky's map (vf2's lightning, docs/games/vf2.md).
+            // Hold the shift the last clear frame had, carried by the scroll,
+            // while it still has most of the view and no shift has more; a
+            // camera cut or another scene has neither.
+            let a = carried(&anchor)?;
+            let s = (0..blocks).find(|&s| position(s) == a)?;
+            if votes[s] < n || votes[s] * 2 < columns {
+                return None;
+            }
+            *anchor = Some((self.index, a, h));
+            return Some(s);
         }
         let tied: Vec<usize> = (0..blocks).filter(|&k| votes[k] == n).collect();
-        let span = self.pano.cols as i64 * 8;
-        let position = |s: usize| (512 * s as i64 - h as i64).rem_euclid(span);
-        let mut anchor = self.sky.anchor.lock().ok()?;
         if tied.len() == 1 {
             *anchor = Some((self.index, position(tied[0]), h));
             return Some(tied[0]);
@@ -426,12 +444,7 @@ impl Located<'_> {
         }
         // The laps differ somewhere in the sides: the one nearest to where
         // the last clear frame had the sky, carried by the scroll's change.
-        let (index, a, last_h) = (*anchor)?;
-        if index != self.index {
-            return None;
-        }
-        let dh = (h as i64 - last_h as i64 + 256).rem_euclid(512) - 256;
-        let a = (a - dh).rem_euclid(span);
+        let a = carried(&anchor)?;
         let away = |s: usize| {
             let d = (position(s) - a).rem_euclid(span);
             d.min(span - d)
@@ -677,5 +690,40 @@ mod tests {
         assert_eq!(at(16), Some(1));
         // And now the tie at 0 goes to the lap the sky was on.
         assert_eq!(at(0), Some(1));
+    }
+
+    #[test]
+    fn an_overlay_on_the_sky_holds_the_last_clear_shift() {
+        // 128 distinct columns, 2 rows; the map holds the second lap's columns (64-127).
+        let col = |c: usize| (0x100 + 2 * c) as u16;
+        let data = (0..128usize).flat_map(|c| [col(c), col(c) + 1]).collect();
+        let pano = Pano { cols: 128, rows: 2, data, based: false };
+        let sky = SkySource { map: 2, first_row: 0, panos: vec![pano], anchor: Mutex::new(None) };
+        let mut tiles = vec![0u8; 0x8000];
+        for c in 0..64usize {
+            for r in 0..2usize {
+                put16(&mut tiles, 2 * 0x2000 + (r * 64 + c) * 2, col(64 + c) + r as u16);
+            }
+        }
+        // Something of the game's own over 20 of the view's columns (as vf2's lightning).
+        let mut bolt = tiles.clone();
+        for c in 30..50usize {
+            for r in 0..2usize {
+                put16(&mut bolt, 2 * 0x2000 + (r * 64 + c) * 2, 0x3abc);
+            }
+        }
+        let at = |t: &[u8], h: usize| sky.locate(t).unwrap().shift(h);
+        // With no clear frame seen yet there is no shift to hold.
+        assert_eq!(at(&bolt, 0), None);
+        // A clear frame finds it; the overlay then holds it, carried by the scroll.
+        assert_eq!(at(&tiles, 0), Some(1));
+        assert_eq!(at(&bolt, 8), Some(1));
+        assert_eq!(at(&bolt, 16), Some(1));
+        // Most of the view no longer agrees with it (another scene): nothing.
+        let mut other = bolt.clone();
+        for c in 0..30usize {
+            put16(&mut other, 2 * 0x2000 + c * 2, 0x3abc);
+        }
+        assert_eq!(sky.locate(&other).and_then(|l| l.shift(16)), None);
     }
 }

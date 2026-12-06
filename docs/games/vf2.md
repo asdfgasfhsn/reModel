@@ -328,9 +328,13 @@ frame counts, no changes; not shipped).
   held a panorama in 10,232 (`vf2`), 10,564 (`vf2o`), 10,543 (`vf2a`) and 10,579 (`vf2b`) of
   10,926 frames, and the carried view columns equal the ROM's in 629,360 of 632,648 (99.5%),
   651,774 of 653,604 (99.7%), 651,053 of 652,240 (99.8%) and 652,014 of 654,534 (99.6%); the
-  misses are the lightning below (not in the panorama) and camera cuts. The generic locator
-  is used as it is: a bolt in the view (the view then agrees on under 3/4 of its columns)
-  leaves the sides as they were until it fades. 32:9 before and after (`--aspect fit --hud
+  misses are the lightning below (not in the panorama) and camera cuts. A bolt in the view
+  (the view then agrees on under 3/4 of its columns) holds the shift of the last clear frame,
+  carried by the scroll, while that shift still has the most columns and at least half the
+  view (`model2::sky`): in the coin-start run above, 230 frames had a bolt in the map, and 192
+  of them had lost the shift before (the sides fell back to the map's own columns and showed
+  the bolt again 512 pixels away); now all 230 keep it, and a 32:9 render with every frame
+  drawn shows the bolt only in the 4:3 picture. 32:9 before and after (`--aspect fit --hud
   edges`, frames 4,500 and 10,500): the hard vertical seam beside the frame is gone in the
   colosseum (red clouds) and the garden stage (clouds and hills run on across both edges), with
   no repeat of the map. 4:3 pictures and state hashes are unchanged. What follows is the
@@ -438,8 +442,7 @@ the versions are named.
      from the table's first halfword, the same for every sector.
   5. The 3/4-majority `shift` tolerates everything seen except a bolt right in the view (24
      of 714 idx 1 dumps); with the bolt in view the sides fall back to the stale map, as
-     before, until it fades. Treat as acceptable, or let `locate` ignore a block of columns
-     that differ in only some rows.
+     before, until it fades. (Since done: the last clear shift is held through it, above.)
   6. `widen_base` needs nothing else here: map 2's vscroll mode (`0x2000`) goes through
      `map_for`, and `(h, v) == (0, 0)` does not happen (v is `0x2000+`). Rows past the
      panorama's are one repeated row, which `entry` returns `None` for and the map's own
