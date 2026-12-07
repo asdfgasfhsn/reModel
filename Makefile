@@ -269,10 +269,10 @@ sharc-test: ## ADSP-21062 (SHARC) unit tests; then decode, discovery and a boot 
 lock-status: ## Who holds the build, test, render and emulate locks, who waits and for how long (tools/lock status; --json: LOCK_STATUS_ARGS=--json); a hand-typed `flock out/heavy.lock` shows too
 	@$(LOCK) status $(LOCK_STATUS_ARGS)
 
-hidden-play: ## Agents: run the player unseen for SECS (required, at most 600) on a Hyprland special workspace and wait for it to end, so no window is left behind (GAME=, PLAY_ARGS; prints the player's output); the only way agents open a hidden player window
+hidden-play: ## Agents: run the player unseen for SECS (required, at most 600) on a Hyprland special workspace and wait for it to end, so no window is left behind, from a folder of its own with its own data folder (never out/'s settings and saves; GAME=, PLAY_ARGS; prints the player's output); the only way agents open a hidden player window
 	$(call release_build,remodel-play)
 	@test -n "$(SECS)" || { echo "hidden-play: SECS= is required (1..600)"; exit 2; }
-	PLAY=$(PLAY) tools/hidden-play $(SECS) $(if $(GAME),--game $(GAME)) --rom $(ROM) $(PLAY_ARGS)
+	PLAY=$(PLAY) tools/hidden-play $(SECS) $(if $(GAME),--game $(GAME)) --rom $(abspath $(ROM)) $(PLAY_ARGS)
 
 windows: ## List reModel player windows on Hyprland: workspace, hidden or shown, age and GPU memory (each holds about 300 MiB; forgotten hidden ones fill the card)
 	@python3 tools/windows.py

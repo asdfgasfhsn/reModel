@@ -149,7 +149,7 @@ impl Job {
 pub const IDLE_POLL: Duration = Duration::from_millis(33);
 /// Quiet redraws in a row before photo mode idles (the last change is
 /// shown, and egui settles).
-const QUIET_REDRAWS: u32 = 3;
+pub const QUIET_REDRAWS: u32 = 3;
 
 impl Mode {
     pub fn new(opts: Options) -> Self {
@@ -970,17 +970,17 @@ impl crate::Play {
         let repaint = self.gpu.as_ref().map_or(Duration::ZERO, |g| g.overlay.repaint);
         let held = !self.keys.is_empty();
         let Some(m) = &mut self.photo else {
-            self.photo_wake = None;
+            self.idle_wake = None;
             return;
         };
         let busy = changed || held || m.drag.is_some() || repaint.is_zero() || !m.saving.is_empty();
         m.quiet = if busy { 0 } else { m.quiet + 1 };
         let now = Instant::now();
         let idle = m.quiet >= QUIET_REDRAWS;
-        self.photo_wake = idle.then(|| now + IDLE_POLL);
+        self.idle_wake = idle.then(|| now + IDLE_POLL);
         let egui_at = (repaint < Duration::from_secs(3600)).then(|| now + repaint);
         let stay_at = m.stay.as_ref().map(|(t, _)| *t);
-        self.photo_redraw_at = match (egui_at, stay_at) {
+        self.idle_redraw_at = match (egui_at, stay_at) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }

@@ -12,6 +12,14 @@
 # desktop down. `make windows` lists player windows, `make windows-close`
 # closes the hidden ones.
 #
+# The player runs in a fresh folder of its own (out/scratch/hidden-play/),
+# with its own data folder: never the checkout's out/ (the user's settings,
+# saves and EEPROMs) nor ~/.local/share/remodel. --rom defaults to the
+# checkout's rom/. HIDDEN_KEEP=1 keeps the folder afterwards.
+#
+# Hyprland gives a hidden window about one redraw a second, so this checks
+# behaviour and pictures (--nav, --shot), not speed or pacing.
+#
 # PLAY (default target/release/remodel-play) picks the binary; the log is
 # printed at the end (HIDDEN_LOG=FILE keeps it there instead).
 set -euo pipefail
@@ -32,16 +40,26 @@ if [[ ! -x $play ]]; then
 fi
 
 mkdir -p out/scratch/hidden-play
+work=$(mktemp -d "$root/out/scratch/hidden-play/work-XXXXXX")
+mkdir -p "$work/data"
+rom=()
+case " $* " in
+*" --rom "*) ;;
+*) rom=(--rom "$root/rom") ;;
+esac
 log=${HIDDEN_LOG:-$(mktemp "$root/out/scratch/hidden-play/run-XXXXXX.log")}
 done_file=$(mktemp "$root/out/scratch/hidden-play/done-XXXXXX")
 rm -f "$done_file"
 script=$(mktemp "$root/out/scratch/hidden-play/run-XXXXXX.sh")
 {
     echo '#!/bin/bash'
-    printf 'cd %q\n' "$root"
+    # Not the checkout: the player keeps its data in ./out when there is
+    # one, which is the user's.
+    printf 'cd %q\n' "$work"
+    printf 'export XDG_DATA_HOME=%q\n' "$work/data"
     # The outer limit: the player's own --seconds plus time to start and quit.
-    printf 'timeout -k 5 %d tools/capped %q' "$((secs + 30))" "$play"
-    printf ' %q' "$@" --seconds "$secs"
+    printf 'timeout -k 5 %d %q %q' "$((secs + 30))" "$root/tools/capped" "$play"
+    printf ' %q' "${rom[@]}" "$@" --seconds "$secs"
     printf ' > %q 2>&1\n' "$log"
     printf 'echo $? > %q\n' "$done_file"
 } > "$script"
@@ -62,6 +80,7 @@ for ((i = 0; i < limit * 4; i++)); do
 done
 status=$(cat "$done_file" 2> /dev/null || echo 124)
 rm -f "$done_file" "$script"
+[[ -n ${HIDDEN_KEEP:-} ]] || rm -rf "$work"
 if [[ -z ${HIDDEN_LOG:-} ]]; then
     cat "$log"
     rm -f "$log"

@@ -13,6 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## 0.17.4 (2026-12-07): idle pause menu
+
+- The Esc menu over a paused game no longer keeps the CPU and GPU busy. It drew the paused game again on every refresh. Now it stops redrawing once nothing changes, until a key, the mouse, a gamepad or the menu's own animations wake it, plus a redraw twice a second to show what finishes in the background. Virtua Fighter 2 at 1080p and 120 Hz with the menu open went from 10% of a CPU core and 36% GPU to under 1% of each. A held d-pad direction's repeat now counts as gamepad input, so it also wakes an idle photo mode.
+- Agents: `make hidden-play SECS= GAME=` runs the player out of sight for a fixed time and waits for it, in a folder of its own with its own data folder; `make windows` and `make windows-close` list and close player windows; a project hook refuses hand-typed launches onto hidden workspaces.
+
 ## 0.17.3 (2026-12-07): idle photo mode
 
 - Photo mode no longer keeps the CPU and GPU busy while nothing changes. It drew the whole photo again on every refresh. Now it draws it again only when the camera, look, options, frame or window change, and stops redrawing when idle until a key, the mouse or a gamepad wakes it. Held open on a Daytona frame with motion blur and depth of field, the player went from a full CPU core and 48% GPU to under 1% CPU and the desktop's own GPU use. `--photo`'s new `stay=SECONDS` keeps a scripted session open to measure this.

@@ -394,6 +394,9 @@ const CATCH_UP: u32 = 2;
 /// Draws in a row that panicked before the player gives up and quits
 /// (rather than show a frozen window).
 const DRAW_FAILURES_TO_QUIT: u32 = 120;
+/// An idle menu over a paused game redraws this often anyway, to show
+/// what finished in the background (a texture pack loading, a look built).
+const MENU_HEARTBEAT: Duration = Duration::from_millis(500);
 const FADE_OUT: Duration = Duration::from_millis(200);
 /// Seconds of game the player may run behind before run-ahead is turned
 /// off.
@@ -1467,14 +1470,20 @@ struct Play {
     temporal_supported: bool,
     /// Photo mode, while it's open.
     photo: Option<photo::Mode>,
-    /// Photo mode with nothing changing: the next redraw then, not at
-    /// once (input wakes it sooner; `photo::Play::photo_frame`).
-    photo_wake: Option<Instant>,
-    /// With `photo_wake`: when to redraw anyway (egui's time, `stay=`'s).
-    photo_redraw_at: Option<Instant>,
-    /// Gamepad events read so far (idle photo mode reads them between
-    /// redraws, and redraws when there were any).
+    /// Photo mode, or the menu over a paused game, with nothing changing:
+    /// gamepads are read then, and the next redraw waits for input, a pad
+    /// event or `idle_redraw_at` (`photo::Play::photo_idle`,
+    /// `Play::menu_idle`).
+    idle_wake: Option<Instant>,
+    /// With `idle_wake`: when to redraw anyway (egui's time, `stay=`'s, the
+    /// menu's heartbeat).
+    idle_redraw_at: Option<Instant>,
+    /// Gamepad events read so far (an idle photo mode or menu reads them
+    /// between redraws, and redraws when there were any).
     pad_events: u64,
+    /// Redraws in a row of the menu over a paused game with nothing
+    /// changing (`Play::menu_idle`).
+    menu_quiet: u32,
 }
 
 /// The texture pack the renderer draws with (`Play::sync_pack`).
@@ -2953,7 +2962,11 @@ impl Play {
             }
         }
         if (self.launcher.open || self.menu.open) && self.menu.capture.is_none() {
-            self.navs.extend(self.pad_nav.repeat(now));
+            // A held direction's repeat is an event too (it wakes an idle menu).
+            if let Some(nav) = self.pad_nav.repeat(now) {
+                self.navs.push(nav);
+                self.pad_events += 1;
+            }
         }
         if !self.launcher.open && !self.menu.open && self.photo.is_none() {
             let mut open = self.gate.tick(now);
@@ -3994,6 +4007,7 @@ impl Play {
             self.take_report();
         }
         self.note_cost(ran, emulate_time, overhead, self.last_draw);
+        let acted = !actions.is_empty() || fade.is_some();
         for action in actions {
             match action {
                 menu::Action::Resume => self.set_menu(false),
@@ -4038,6 +4052,7 @@ impl Play {
                 menu::Action::SetFolder(..) => {}
             }
         }
+        self.menu_idle(acted);
         self.status();
     }
 
@@ -4657,6 +4672,47 @@ impl Play {
     }
 
     /// Open or close the menu; the game pauses while it's open.
+    /// The menu over a paused game (not a network game, which runs on, nor
+    /// the launcher's previews): its picture changes only when something
+    /// in the menu does.
+    fn menu_paused(&self) -> bool {
+        self.menu.open
+            && !self.launcher.open
+            && self.photo.is_none()
+            && self.players.is_none()
+            && self.session.as_ref().is_some_and(|s| !s.preview && s.net.is_none())
+    }
+
+    /// Photo mode or the paused menu: may stop redrawing while nothing
+    /// changes (`idle_wake`).
+    fn can_idle(&self) -> bool {
+        self.photo.is_some() || self.menu_paused()
+    }
+
+    /// After a redraw of the menu over a paused game: after `QUIET_REDRAWS`
+    /// with nothing changing (no menu action, no key held, egui not
+    /// animating, no fade or splash), stop redrawing until input, a pad
+    /// event, egui's next repaint or `MENU_HEARTBEAT` (which picks up what
+    /// finishes in the background, such as a texture pack loading).
+    fn menu_idle(&mut self, acted: bool) {
+        if self.photo.is_some() {
+            return;
+        }
+        if !self.menu_paused() {
+            self.menu_quiet = 0;
+            self.idle_wake = None;
+            return;
+        }
+        let repaint = self.gpu.as_ref().map_or(Duration::ZERO, |g| g.overlay.repaint);
+        let busy =
+            acted || !self.keys.is_empty() || repaint.is_zero() || self.splash.active() || self.menu.capture.is_some();
+        self.menu_quiet = if busy { 0 } else { self.menu_quiet + 1 };
+        let now = Instant::now();
+        let idle = self.menu_quiet >= photo::QUIET_REDRAWS;
+        self.idle_wake = idle.then(|| now + photo::IDLE_POLL);
+        self.idle_redraw_at = idle.then(|| now + repaint.min(MENU_HEARTBEAT));
+    }
+
     fn set_menu(&mut self, open: bool) {
         self.menu.open = open;
         if !open {
@@ -5042,25 +5098,25 @@ impl ApplicationHandler<Wake> for Play {
                 el.set_control_flow(ControlFlow::WaitUntil(at));
             }
         }
-        // Photo mode, idle: the next redraw at its time (gamepads are read
-        // on redraws), or at once if it has closed.
-        if let Some(at) = self.photo_wake {
+        // Photo mode or the menu, idle: the next redraw at its time
+        // (gamepads are read on redraws), or at once if it has closed.
+        if let Some(at) = self.idle_wake {
             let now = Instant::now();
-            if self.photo.is_none() || self.photo_redraw_at.is_some_and(|t| now >= t) {
-                self.photo_wake = None;
+            if !self.can_idle() || self.idle_redraw_at.is_some_and(|t| now >= t) {
+                self.idle_wake = None;
                 self.redraw();
             } else if now >= at {
                 let before = self.pad_events;
                 self.poll_pads();
-                if self.pad_events != before || self.photo.is_none() {
-                    self.photo_wake = None;
+                if self.pad_events != before || !self.can_idle() {
+                    self.idle_wake = None;
                     self.redraw();
                 } else {
-                    self.photo_wake = Some(now + photo::IDLE_POLL);
+                    self.idle_wake = Some(now + photo::IDLE_POLL);
                 }
             }
         }
-        if let Some(at) = self.photo_wake.map(|w| self.photo_redraw_at.map_or(w, |t| w.min(t))) {
+        if let Some(at) = self.idle_wake.map(|w| self.idle_redraw_at.map_or(w, |t| w.min(t))) {
             if match el.control_flow() {
                 ControlFlow::WaitUntil(t) => at < t,
                 ControlFlow::Wait => true,
@@ -5267,8 +5323,8 @@ impl ApplicationHandler<Wake> for Play {
                 return self.splash.skip();
             }
         }
-        // Input, or the window changing, wakes photo mode from idle.
-        if self.photo_wake.is_some()
+        // Input, or the window changing, wakes photo mode or the menu from idle.
+        if self.idle_wake.is_some()
             && matches!(
                 event,
                 WindowEvent::KeyboardInput { .. }
@@ -5284,7 +5340,7 @@ impl ApplicationHandler<Wake> for Play {
                     | WindowEvent::Occluded(false)
             )
         {
-            self.photo_wake = None;
+            self.idle_wake = None;
             self.redraw();
         }
         // Remapping: the next key binds (Esc cancels), and doesn't reach the
@@ -5389,11 +5445,11 @@ impl ApplicationHandler<Wake> for Play {
                 self.frame(el);
                 perf::spans::mark(perf::spans::Kind::RedrawEnd);
                 // Unless waiting for the draw thread (`next_start`), or photo
-                // mode is idle (`photo_wake`).
-                if self.photo.is_none() {
-                    self.photo_wake = None;
+                // mode or the menu is idle (`idle_wake`).
+                if !self.can_idle() {
+                    self.idle_wake = None;
                 }
-                if self.waiting.is_none() && self.photo_wake.is_none() {
+                if self.waiting.is_none() && self.idle_wake.is_none() {
                     self.redraw();
                 }
             }
@@ -5517,9 +5573,10 @@ fn main() {
         max_anisotropy: 16,
         temporal_supported: true,
         photo: None,
-        photo_wake: None,
-        photo_redraw_at: None,
+        idle_wake: None,
+        idle_redraw_at: None,
         pad_events: 0,
+        menu_quiet: 0,
     };
     if play.settings.rom == Settings::default().rom {
         // So there's an obvious place to put sets.

@@ -2015,6 +2015,12 @@ the rest of the look), full height, over a soft shadow. Its header has the
 game's name and the page's heading; its foot the button hints (A Select, B
 Back, Esc Resume).
 
+While the menu is open over a paused game and nothing in it changes, the
+player stops redrawing: a key, the mouse, a gamepad (read every 33 ms) or
+the menu's own animations wake it, and it redraws twice a second anyway to
+show what finishes in the background (a texture pack loading). A network
+game's menu, which runs over the game still playing, keeps redrawing.
+
 The first page lists what to do: **Resume**, **Quick save** (F5), **Quick
 load** (F9), **Save slots** (how many are used), **Photo mode** (F8:
 `docs/photo-mode.md`; not in link play or a network game), **Cheats** (for a game whose poke table has cheats, saying how many are on: "1 on ›" or "off ›"; "Cheats", below; greyed in a network game, absent in link play), **Players** (for a game with more than one: the Players screen, to swap who is P1; not in a network game), **Reset game** (select it twice within four seconds:
