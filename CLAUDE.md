@@ -45,6 +45,14 @@
   window also costs the desktop compositor GPU memory, which has crowded
   out the GPU tests. When the GPU is full anyway, `make check GPU_TESTS=0`
   skips the GPU tests with a warning; run them before pushing.
+  A player window an agent needs unseen runs through `make hidden-play
+  SECS=N GAME=ID` (a fixed time; it waits for the window to close), never
+  a hand-typed `hyprctl dispatch` onto a `special:` workspace: forgotten
+  hidden windows hold about 300 MiB of GPU memory each and filled the card
+  until the desktop went down (2026-12-07). A project hook
+  (`.claude/settings.json`, `tools/no-hidden-windows.sh`) refuses the
+  hand-typed form. `make windows` lists player windows; `make
+  windows-close` closes the hidden ones.
 - Agents in worktrees build into their own `target-agents/NAME/` at the
   repo root (`make agent-setup` sets `CARGO_TARGET_DIR`), never the main
   checkout's `target/` and never a target dir another agent uses: cargo

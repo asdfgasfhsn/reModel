@@ -1,0 +1,69 @@
+#!/bin/bash
+# Run the player for a fixed time in a window the desktop keeps out of sight
+# (a Hyprland special workspace), and wait for it to end.
+#
+#   tools/hidden-play SECONDS [PLAYER ARGS...]
+#
+# The only way agents open a player window unseen. The window cannot be left
+# behind: SECONDS is required (at most 600), the player gets --seconds, an
+# outer `timeout` kills it a little later, and this script waits for it, so
+# a run ends with the command that started it. Each window holds about
+# 300 MiB of GPU memory; forgotten ones used to fill the card and take the
+# desktop down. `make windows` lists player windows, `make windows-close`
+# closes the hidden ones.
+#
+# PLAY (default target/release/remodel-play) picks the binary; the log is
+# printed at the end (HIDDEN_LOG=FILE keeps it there instead).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+
+secs=${1:-}
+if ! [[ $secs =~ ^[0-9]+$ ]] || (( secs < 1 || secs > 600 )); then
+    echo "usage: tools/hidden-play SECONDS(1..600) [PLAYER ARGS...]" >&2
+    exit 2
+fi
+shift
+play=${PLAY:-target/release/remodel-play}
+[[ $play = /* ]] || play=$root/$play
+if [[ ! -x $play ]]; then
+    echo "hidden-play: no player at $play (make release-play builds one)" >&2
+    exit 2
+fi
+
+mkdir -p out/scratch/hidden-play
+log=${HIDDEN_LOG:-$(mktemp "$root/out/scratch/hidden-play/run-XXXXXX.log")}
+done_file=$(mktemp "$root/out/scratch/hidden-play/done-XXXXXX")
+rm -f "$done_file"
+script=$(mktemp "$root/out/scratch/hidden-play/run-XXXXXX.sh")
+{
+    echo '#!/bin/bash'
+    printf 'cd %q\n' "$root"
+    # The outer limit: the player's own --seconds plus time to start and quit.
+    printf 'timeout -k 5 %d tools/capped %q' "$((secs + 30))" "$play"
+    printf ' %q' "$@" --seconds "$secs"
+    printf ' > %q 2>&1\n' "$log"
+    printf 'echo $? > %q\n' "$done_file"
+} > "$script"
+chmod +x "$script"
+
+if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl > /dev/null; then
+    hyprctl dispatch "function() hl.exec_cmd(\"$script\", { workspace = \"special:remodel-hidden silent\" }) end" > /dev/null
+else
+    # No Hyprland: an ordinary window, still timed.
+    "$script" &
+fi
+
+# Wait for it (the outer timeout bounds this too).
+limit=$((secs + 40))
+for ((i = 0; i < limit * 4; i++)); do
+    [[ -s $done_file ]] && break
+    sleep 0.25
+done
+status=$(cat "$done_file" 2> /dev/null || echo 124)
+rm -f "$done_file" "$script"
+if [[ -z ${HIDDEN_LOG:-} ]]; then
+    cat "$log"
+    rm -f "$log"
+fi
+exit "$status"

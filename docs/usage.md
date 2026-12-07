@@ -15,6 +15,9 @@ make bench-changed    # bench-all and bench-variants, only when the change can m
 make build            # debug build of the whole workspace
 make release          # optimised build of the remodel CLI (RECOMP=1: with the recompiled code)
 make lock-status      # who holds the build, test, render and emulate locks and who waits (tools/lock status; docs/usage.md, "Shared machine")
+make windows          # list reModel player windows (Hyprland): workspace, hidden or shown, age, GPU memory
+make windows-close    # close the player windows on hidden (special) workspaces; ALL=1 the visible ones too
+make hidden-play SECS=30 GAME=vf2   # agents: run the player unseen for a fixed time and wait for it to end
 make agent-setup      # a new worktree: link rom/, copy the EEPROMs, make out/scratch/agent-NAME, write out/agent.env (ART=1: pinned binary); prints what is available as JSON
 make agent-bin        # build once and keep a read-only remodel in out/bin/COMMIT/ for agents that never build
 make lock-test        # tools/lock's own tests (a private lock folder; part of make check)
