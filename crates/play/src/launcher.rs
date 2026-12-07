@@ -714,6 +714,12 @@ impl Launcher {
         self.carousel.iter().map(|g| g.id).collect()
     }
 
+    /// The network panel is open (its lobby talks to the other machines on
+    /// each redraw, so the launcher doesn't rest under it).
+    pub fn net_open(&self) -> bool {
+        self.net_page.is_some()
+    }
+
     /// The game page or the network panel is open.
     pub fn page_open(&self) -> bool {
         self.page.is_some() || self.net_page.is_some()

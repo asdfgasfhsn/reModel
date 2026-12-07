@@ -1035,7 +1035,13 @@ the carousel, in place of the blurred poster, fading in, its sound fading in
 9 dB under the game's mix (the texture is the window's shape at 0.6 of its
 size). On the game page the same preview, of the chosen version (choosing
 another restarts it), plays at full brightness in the page's frame, from
-either view. The grid itself doesn't run it. It starts
+either view. The grid itself doesn't run it. The preview's picture is
+drawn when its game runs a frame, not on every refresh between them. When
+the window loses focus, or after a minute with no key, mouse, touch or
+gamepad input, the launcher rests: the preview pauses and goes quiet and
+the launcher stops redrawing (but for twice a second, for what loads in
+the background), until input or focus wakes it and the sound fades back
+in. The network panel's lobby never rests. It starts
 from a save state at the manifest's `attract_frame` (the frame `remodel
 shot` takes for the browser's game list), so it's live almost at once:
 the chips and the state load on a thread of their own, then the machine is

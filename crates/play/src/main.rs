@@ -356,6 +356,10 @@ const ASPECTS: (f32, f32) = (4.0 / 3.0, 32.0 / 9.0);
 const PREVIEW_DB: f32 = -9.0;
 /// The preview's sound fades in over this, its picture out over `FADE_OUT`.
 const SOUND_FADE: Duration = Duration::from_millis(1200);
+/// The launcher rests (its preview pauses and goes quiet, and it stops
+/// redrawing but for `MENU_HEARTBEAT`) after this long with no input, or as
+/// soon as the window loses focus; input or focus wakes it.
+const LAUNCHER_REST: Duration = Duration::from_secs(60);
 /// Following the display: a gap between redraws longer than this is a
 /// stall (a driver or window-system hitch), counted as one refresh rather
 /// than caught up (as the audio rate control, `sound::STALL`).
@@ -1317,6 +1321,10 @@ impl Stats {
 #[derive(Default)]
 struct PreviewState {
     shown: Option<Instant>,
+    /// When the launcher last woke from resting (its sound fades in again).
+    woke: Option<Instant>,
+    /// The preview texture's size when the game was last drawn into it.
+    drawn_size: Option<[u32; 2]>,
     leaving: Option<Instant>,
     /// Games that can't be previewed, and why.
     failed: HashMap<String, String>,
@@ -1482,8 +1490,15 @@ struct Play {
     /// between redraws, and redraws when there were any).
     pad_events: u64,
     /// Redraws in a row of the menu over a paused game with nothing
-    /// changing (`Play::menu_idle`).
+    /// changing (`Play::menu_idle`), or of the launcher resting.
     menu_quiet: u32,
+    /// The window has the keyboard focus (as winit last said).
+    focused: bool,
+    /// The last key, mouse, touch or gamepad input, or the window gaining
+    /// focus (`LAUNCHER_REST`).
+    last_input: Instant,
+    /// The launcher is resting (`Play::launcher_should_rest`).
+    launcher_rested: bool,
 }
 
 /// The texture pack the renderer draws with (`Play::sync_pack`).
@@ -2953,6 +2968,9 @@ impl Play {
         }
         self.stress_tick(now);
         self.pad_events += events.len() as u64;
+        if !events.is_empty() {
+            self.last_input = now;
+        }
         for (ev, scripted, seat) in events {
             // The seat's own gate stands in for the player's for this event.
             let swapped = seat.is_some_and(|i| self.swap_gate(i));
@@ -3252,7 +3270,11 @@ impl Play {
         // A network game doesn't pause for the menu: the others would wait for
         // it. The game runs on underneath with this player's controls let go.
         let net_game = self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview);
-        if (self.menu.open && !net_game) || self.session.is_none() || self.photo.is_some() {
+        if (self.menu.open && !net_game)
+            || self.session.is_none()
+            || self.photo.is_some()
+            || (self.launcher.open && self.launcher_rested)
+        {
             // A network game keeps its link alive while paused (the others wait for it).
             if let Some(n) = self.session.as_mut().and_then(|s| s.net.as_mut()) {
                 n.keepalive();
@@ -4132,7 +4154,10 @@ impl Play {
         // The sound fades in once the preview shows.
         if let (Some(s), Some(shown)) = (&self.session, self.preview.shown) {
             let leaving = self.preview.leaving.map(|t| fade_left(now - t, FADE_OUT));
-            let f = ((now - shown).as_secs_f32() / SOUND_FADE.as_secs_f32()).min(1.0) * leaving.unwrap_or(1.0);
+            // Resting: silent; woken: fading in again.
+            let since = self.preview.woke.map_or(shown, |w| w.max(shown));
+            let f = ((now - since).as_secs_f32() / SOUND_FADE.as_secs_f32()).min(1.0) * leaving.unwrap_or(1.0);
+            let f = if self.launcher_rested { 0.0 } else { f };
             if let Some(snd) = &s.sound {
                 if f < 1.0 || leaving.is_some() || self.redraws.is_multiple_of(30) {
                     let db = PREVIEW_DB + fade_db(f);
@@ -4145,6 +4170,11 @@ impl Play {
     /// One redraw with the launcher open.
     fn launcher_frame(&mut self, el: &ActiveEventLoop) {
         let now = Instant::now();
+        let rest = self.launcher_should_rest(now);
+        if self.launcher_rested && !rest {
+            self.preview.woke = Some(now);
+        }
+        self.launcher_rested = rest;
         if let Some(set) = self.launcher.selected().map(|g| g.id) {
             self.use_values(set);
         }
@@ -4169,7 +4199,7 @@ impl Play {
         let target = frame.texture.create_view(&Default::default());
         let size = [g.config.width, g.config.height];
         let ppp = g.window.scale_factor() as f32;
-        let actions = self.draw_launcher_at(&target, size, ppp, t0);
+        let actions = self.draw_launcher_at(&target, size, ppp, t0, ran > 0);
         let draw_time = t_draw.elapsed();
         self.gpu.as_mut().unwrap().drawer.core().renderer.queue().present(frame);
         self.stats.drawn += 1;
@@ -4241,6 +4271,7 @@ impl Play {
             self.settings.save();
         }
         self.status();
+        self.launcher_idle();
     }
 
     /// Open the Players screen for `set` from the launcher: one cabinet (`link` None), or this
@@ -4335,7 +4366,7 @@ impl Play {
     /// Draw the launcher into `target` (`size` pixels at `ppp` pixels per
     /// point): the backdrop, the preview, and the launcher over them.
     fn draw_launcher(&mut self, target: &wgpu::TextureView, size: [u32; 2], ppp: f32, t0: Instant) {
-        self.draw_launcher_at(target, size, ppp, t0);
+        self.draw_launcher_at(target, size, ppp, t0, true);
     }
 
     fn draw_launcher_at(
@@ -4344,6 +4375,7 @@ impl Play {
         size: [u32; 2],
         ppp: f32,
         t0: Instant,
+        fresh: bool,
     ) -> Vec<launcher::Action> {
         let now = Instant::now();
         let secs = (now - self.started).as_secs_f64();
@@ -4399,7 +4431,12 @@ impl Play {
             }
             let pt = g.preview.as_ref().unwrap();
             let (pview, id) = (pt.view.clone(), pt.id);
-            if let Some(job) = self.capture_game(t0) {
+            // Drawn only when the preview ran a frame (or its texture is
+            // new): the texture keeps the last picture, and a redraw between
+            // the game's frames would draw the same one again.
+            let draw_now = fresh || self.preview.drawn_size != Some([pw, ph]);
+            if let Some(job) = if draw_now { self.capture_game(t0) } else { None } {
+                self.preview.drawn_size = Some([pw, ph]);
                 let core = self.gpu.as_mut().unwrap().drawer.core();
                 let r = draw::draw_game(core, &job, &pview, &view, origin, format);
                 self.drawing = None;
@@ -4686,7 +4723,34 @@ impl Play {
     /// Photo mode or the paused menu: may stop redrawing while nothing
     /// changes (`idle_wake`).
     fn can_idle(&self) -> bool {
-        self.photo.is_some() || self.menu_paused()
+        self.photo.is_some() || self.menu_paused() || (self.launcher.open && self.launcher_rested)
+    }
+
+    /// The launcher rests when the window has lost focus or there has been
+    /// no input for `LAUNCHER_REST`, unless the network panel is open.
+    fn launcher_should_rest(&self, now: Instant) -> bool {
+        self.launcher.open
+            && !self.launcher.net_open()
+            && (!self.focused || now.saturating_duration_since(self.last_input) >= LAUNCHER_REST)
+    }
+
+    /// After a redraw of the launcher: resting, after `QUIET_REDRAWS` stop
+    /// redrawing until input, focus, a gamepad event or `MENU_HEARTBEAT`
+    /// (previews and posters load in the background). Its animations stop
+    /// with it.
+    fn launcher_idle(&mut self) {
+        if !self.launcher.open || !self.launcher_rested {
+            if self.photo.is_none() && !self.menu_paused() {
+                self.idle_wake = None;
+            }
+            self.menu_quiet = 0;
+            return;
+        }
+        self.menu_quiet += 1;
+        let now = Instant::now();
+        let idle = self.menu_quiet >= photo::QUIET_REDRAWS;
+        self.idle_wake = idle.then(|| now + photo::IDLE_POLL);
+        self.idle_redraw_at = idle.then(|| now + MENU_HEARTBEAT);
     }
 
     /// After a redraw of the menu over a paused game: after `QUIET_REDRAWS`
@@ -5311,6 +5375,21 @@ impl ApplicationHandler<Wake> for Play {
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        // For the launcher's rest (`LAUNCHER_REST`): focus, and the last input.
+        match &event {
+            WindowEvent::Focused(f) => {
+                self.focused = *f;
+                if *f {
+                    self.last_input = Instant::now();
+                }
+            }
+            WindowEvent::KeyboardInput { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::CursorMoved { .. }
+            | WindowEvent::Touch(_) => self.last_input = Instant::now(),
+            _ => {}
+        }
         // Any key, click or touch skips the splash, and does nothing else.
         if self.splash.active() {
             let press = match &event {
@@ -5577,6 +5656,9 @@ fn main() {
         idle_redraw_at: None,
         pad_events: 0,
         menu_quiet: 0,
+        focused: true,
+        last_input: Instant::now(),
+        launcher_rested: false,
     };
     if play.settings.rom == Settings::default().rom {
         // So there's an obvious place to put sets.

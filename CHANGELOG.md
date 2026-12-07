@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- The launcher's live preview costs less. Its picture is drawn when the game runs a frame, not again on each refresh between them (carousel at 1080p and 120 Hz: 55% of a CPU core to 46%). When the window loses focus, or after a minute with no input, the launcher rests: the preview pauses and goes quiet and the launcher stops redrawing but for twice a second (0% CPU and GPU), until input or focus wakes it.
+
 ## 0.17.4 (2026-12-07): idle pause menu
 
 - The Esc menu over a paused game no longer keeps the CPU and GPU busy. It drew the paused game again on every refresh. Now it stops redrawing once nothing changes, until a key, the mouse, a gamepad or the menu's own animations wake it, plus a redraw twice a second to show what finishes in the background. Virtua Fighter 2 at 1080p and 120 Hz with the menu open went from 10% of a CPU core and 36% GPU to under 1% of each. A held d-pad direction's repeat now counts as gamepad input, so it also wakes an idle photo mode.
