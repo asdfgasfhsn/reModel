@@ -4910,12 +4910,15 @@ impl Play {
                     );
                 }
             }
-            if let Some(h) = s.history.as_ref().filter(|h| h.taken > 0) {
+            if let Some(h) = s.history.as_mut().filter(|h| h.taken > 0) {
+                let held = h.bytes();
                 println!(
-                    "photo history {} save states, {:.2} ms each on the game's thread, {:.1} MB held",
+                    "photo history {} save states, {:.2} ms each on the game's thread and {:.2} ms to pack, {:.1} MB held (a save state is {:.1} MB)",
                     h.taken,
                     h.cost.as_secs_f64() * 1000.0 / h.taken as f64,
-                    h.bytes() as f64 / (1 << 20) as f64
+                    h.pack_cost().as_secs_f64() * 1000.0 / h.taken as f64,
+                    held as f64 / (1 << 20) as f64,
+                    h.raw_len as f64 / (1 << 20) as f64
                 );
             }
             if let Some(d) = &s.machine.bus.drive {

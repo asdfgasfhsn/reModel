@@ -159,8 +159,10 @@ things that read it:
 - **History.** Before each frame it runs, the player notes the inputs the
   frame runs with (input ports, analog channels, the gun counters:
   `model2::photo::Inputs`), and every 60 frames it takes a save state
-  (`Machine::save_state`, as F5 does), handed to another thread to compress
-  (`model2::photo::History`). It keeps `--photo-history` seconds of them.
+  (`Machine::save_state`, as F5 does), handed to a worker thread to pack
+  (`model2::photo::History`): every fourth is kept whole (LZ4), the ones
+  between as the bytes that changed since the one before (XOR, then LZ4),
+  so a restore unpacks at most four. It keeps `--photo-history` seconds of them.
   Taking a state waits for the geometrizer's frame in progress, which
   changes only when the main thread waits, not what the machine computes.
 - **Photo mode's own machine** (`model2::photo::Studio`), built from the same
@@ -366,9 +368,12 @@ Measured on the development machine (16-core desktop, RTX 2080 SUPER):
 
 - **History, while playing**: a save state every 60 frames, 2.4 to 3.9 ms
   on the game's thread (`topskatr`, `lastbrnx`, `stcc`; 10 to 12 ms on a
-  loaded machine), compressed on another thread to 0.1 to 0.5 MB; 10
-  seconds hold 1 to 6 MB. Printed at the end of a `--seconds`/`--frames`
-  run (`photo history ...`). `--photo-history 0` turns it off.
+  loaded machine), packed on the worker thread (about 9 ms of its time each on
+  `vf2`, 20 ms on `daytona`; the same states took about 100 to 300 ms
+  compressed with zlib), 10 seconds hold about 12 MB on `vf2` (a save
+  state there is 23 MB; two raw ones stay in memory as buffers; the
+  player's memory for the history is about 61 MB, 68 MB before). Printed
+  at the end of a `--seconds`/`--frames` run (`photo history ...`). `--photo-history 0` turns it off.
 - **Opening photo mode**: 35 to 330 ms (the studio loads the newest state
   and runs up to 61 frames); the first time also loads the ROMs and builds
   the studio, 250 to 780 ms, and keeps it (one more machine: 50 to 85 MB)

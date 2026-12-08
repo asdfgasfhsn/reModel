@@ -20,6 +20,8 @@ remodel-sound = { path = "crates/sound" }
 remodel-mpeg = { path = "crates/mpeg" }
 remodel-dsb = { path = "crates/dsb" }
 remodel-png = { path = "crates/png" }
+# Photo mode history: packs save states (pure Rust, builds for the browser too).
+lz4_flex = { version = "0.11", default-features = false, features = ["safe-encode", "safe-decode"] }
 remodel-gpu = { path = "crates/gpu" }
 remodel-state = { path = "crates/state" }
 remodel-version = { path = "crates/version" }

@@ -308,33 +308,95 @@ impl Inputs {
     }
 }
 
-/// A save state of the game's machine, compressed on a thread of its own.
+/// A save state of the game's machine, packed on the history's worker.
 enum Key {
-    Pending(std::thread::JoinHandle<Vec<u8>>),
-    Ready(Arc<Vec<u8>>),
+    Pending(std::sync::mpsc::Receiver<Vec<u8>>),
+    Ready(Vec<u8>),
+}
+
+/// One save state to pack: the worker keeps the one before it to pack what
+/// changed (`key`: a whole state).
+struct Job {
+    raw: Vec<u8>,
+    key: bool,
+    reply: std::sync::mpsc::SyncSender<Vec<u8>>,
+}
+
+/// Every this many save states one is kept whole; the ones between are
+/// kept as what changed since the one before (almost all of a save state
+/// is the same a second on), so restoring one takes at most this many
+/// unpackings.
+const KEY_EVERY: usize = 4;
+
+/// `a ^= b` over the length they share.
+fn xor_into(a: &mut [u8], b: &[u8]) {
+    let n = a.len().min(b.len());
+    let (a, b) = (&mut a[..n], &b[..n]);
+    for (x, y) in a.iter_mut().zip(b) {
+        *x ^= y;
+    }
+}
+
+/// The history's worker: packs each save state, as itself or as its
+/// difference from the one before, and hands the buffer back.
+fn pack_worker(
+    jobs: std::sync::mpsc::Receiver<Job>,
+    spare: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+    nanos: Arc<std::sync::atomic::AtomicU64>,
+) {
+    let mut prev: Vec<u8> = Vec::new();
+    while let Ok(Job { mut raw, key, reply }) = jobs.recv() {
+        let t = std::time::Instant::now();
+        if !key {
+            xor_into(&mut raw, &prev);
+        }
+        let packed = lz4_flex::block::compress_prepend_size(&raw);
+        if !key {
+            xor_into(&mut raw, &prev);
+        }
+        nanos.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        let _ = reply.send(packed);
+        // This one is the next's base; the one before is free for the next
+        // save state (one being filled, one being the base).
+        let old = std::mem::replace(&mut prev, raw);
+        if let Ok(mut s) = spare.lock() {
+            if s.len() < 2 {
+                s.push(old);
+            }
+        }
+    }
 }
 
 /// The game's last few seconds, for photo mode's time scrub: a save
-/// state every `every` frames (compressed on another thread) and the
+/// state every `every` frames (packed on another thread) and the
 /// inputs of every frame since the oldest. Any frame from the oldest save
 /// on can be run again exactly ([`Studio::seek`]).
 pub struct History {
     every: u64,
     keep: usize,
-    /// (frame, state), oldest first: the machine before running that frame.
-    keys: VecDeque<(u64, Key)>,
+    /// (frame, whole state or not, state), oldest first: the machine
+    /// before running that frame.
+    keys: VecDeque<(u64, bool, Key)>,
+    /// Save states since the last whole one.
+    since_key: usize,
     /// (frame, inputs) for each frame run: those set before it ran.
     inputs: VecDeque<(u64, Inputs)>,
     /// The machine's loads when recording began: a load starts afresh.
     loads: u64,
-    /// Buffers the compressing threads are done with, for the next save
-    /// state (about the size of the state each: a fresh one costs more
-    /// than the copy into it).
+    /// Buffers the worker is done with, for the next save state (about
+    /// the size of the state each: a fresh one costs more than the copy
+    /// into it).
     spare: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+    /// The worker, started with the first save state.
+    worker: Option<std::sync::mpsc::Sender<Job>>,
     /// Save states taken so far, and the host time it took (on the
-    /// game's thread; compressing them is on threads of their own).
+    /// game's thread; packing them is on the worker's).
     pub taken: u64,
     pub cost: std::time::Duration,
+    /// The size of the last save state, unpacked.
+    pub raw_len: usize,
+    /// Host nanoseconds the worker has spent packing.
+    packed_nanos: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl History {
@@ -345,27 +407,51 @@ impl History {
         let keep = ((seconds * crate::pacing::FPS / every as f64).ceil() as usize).max(1) + 1;
         History {
             every,
-            keep,
+            // Dropping the oldest whole state drops the ones that follow
+            // it, up to KEY_EVERY - 1: keep that many more.
+            keep: keep + KEY_EVERY - 1,
             keys: VecDeque::new(),
+            since_key: 0,
             inputs: VecDeque::new(),
             loads: 0,
             spare: Arc::default(),
+            worker: None,
             taken: 0,
             cost: Default::default(),
+            raw_len: 0,
+            packed_nanos: Arc::default(),
         }
     }
 
-    /// Key `i`'s state, waiting for its thread if it's still at it.
-    fn key_data(&mut self, i: usize) -> Arc<Vec<u8>> {
-        let key = &mut self.keys[i].1;
-        if let Key::Pending(_) = key {
-            let Key::Pending(h) = std::mem::replace(key, Key::Ready(Arc::default())) else { unreachable!() };
-            *key = Key::Ready(Arc::new(h.join().unwrap_or_default()));
+    /// Host time the worker has spent packing save states.
+    pub fn pack_cost(&self) -> std::time::Duration {
+        std::time::Duration::from_nanos(self.packed_nanos.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Key `i`'s packed state, waiting for the worker if it's still at it.
+    fn packed(&mut self, i: usize) -> &[u8] {
+        let key = &mut self.keys[i].2;
+        if let Key::Pending(r) = key {
+            *key = Key::Ready(r.recv().unwrap_or_default());
         }
-        match &self.keys[i].1 {
-            Key::Ready(d) => d.clone(),
+        match &self.keys[i].2 {
+            Key::Ready(d) => d,
             Key::Pending(_) => unreachable!(),
         }
+    }
+
+    /// Key `i`'s save state, put back together from the whole one before
+    /// it and the differences since.
+    fn state(&mut self, i: usize) -> Result<Vec<u8>, String> {
+        let from = (0..=i).rev().find(|&j| self.keys[j].1).ok_or("history: no whole state")?;
+        let unpack = |d: &[u8]| lz4_flex::block::decompress_size_prepended(d).map_err(|e| format!("history: {e}"));
+        let mut cur = unpack(self.packed(from))?;
+        for j in from + 1..=i {
+            let mut next = unpack(self.packed(j))?;
+            xor_into(&mut next, &cur);
+            cur = next;
+        }
+        Ok(cur)
     }
 
     /// Before `m` runs a frame, its inputs set for it: note them, and
@@ -385,24 +471,28 @@ impl History {
             let raw = m.save_state_into(buf);
             self.cost += t.elapsed();
             self.taken += 1;
-            let spare = self.spare.clone();
-            let h = std::thread::Builder::new()
-                .name("photo history".into())
-                .spawn(move || {
-                    let packed = png::zlib::compress(&raw);
-                    if let Ok(mut s) = spare.lock() {
-                        // Two are enough: one being filled, one being packed.
-                        if s.len() < 2 {
-                            s.push(raw);
-                        }
-                    }
-                    packed
-                })
-                .expect("start a thread");
-            self.keys.push_back((f, Key::Pending(h)));
+            self.raw_len = raw.len();
+            let key = self.keys.is_empty() || self.since_key + 1 >= KEY_EVERY;
+            self.since_key = if key { 0 } else { self.since_key + 1 };
+            let (reply, packed) = std::sync::mpsc::sync_channel(1);
+            let worker = self.worker.get_or_insert_with(|| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let (spare, nanos) = (self.spare.clone(), self.packed_nanos.clone());
+                std::thread::Builder::new()
+                    .name("photo history".into())
+                    .spawn(move || pack_worker(rx, spare, nanos))
+                    .expect("start a thread");
+                tx
+            });
+            let _ = worker.send(Job { raw, key, reply });
+            self.keys.push_back((f, key, Key::Pending(packed)));
         }
         self.inputs.push_back((f, Inputs::of(&m.bus)));
         while self.keys.len() > self.keep {
+            self.keys.pop_front();
+        }
+        // The differences after a whole state that's gone are of no use.
+        while self.keys.front().is_some_and(|k| !k.1) {
             self.keys.pop_front();
         }
         let oldest = self.keys.front().map_or(f, |k| k.0);
@@ -426,9 +516,9 @@ impl History {
         (*f == frame).then(|| i.clone())
     }
 
-    /// Bytes held (compressed states, inputs).
-    pub fn bytes(&self) -> usize {
-        let keys: usize = self.keys.iter().map(|(_, k)| if let Key::Ready(d) = k { d.len() } else { 0 }).sum();
+    /// Bytes held (packed states, inputs).
+    pub fn bytes(&mut self) -> usize {
+        let keys: usize = (0..self.keys.len()).map(|i| self.packed(i).len()).sum();
         keys + self.inputs.len() * std::mem::size_of::<(u64, Inputs)>()
     }
 }
@@ -496,11 +586,10 @@ impl Studio {
         // From the frame held, if it is on the way and close; else from the
         // newest save at least two frames before.
         let from_here = self.on_timeline && self.m.frames + 2 <= target && self.m.frames >= first - 2;
-        let key = history.keys.iter().rposition(|(f, _)| f + 2 <= target).ok_or("no save state early enough")?;
+        let key = history.keys.iter().rposition(|(f, _, _)| f + 2 <= target).ok_or("no save state early enough")?;
         let key_frame = history.keys[key].0;
         if !from_here || key_frame > self.m.frames {
-            let data = history.key_data(key);
-            let raw = png::zlib::decompress(&data).map_err(|e| format!("history: {e}"))?;
+            let raw = history.state(key)?;
             self.m.load_state(&raw)?;
             self.record();
         }
@@ -543,6 +632,30 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// States of different lengths, packed as differences by the worker's
+    /// rules, come back whole from the chain.
+    #[test]
+    fn history_chain_restores_states() {
+        let states: Vec<Vec<u8>> =
+            (0..5u32).map(|i| (0..1000 + 37 * i as usize).map(|j| (j as u32 * (i / 2 + 1)) as u8).collect()).collect();
+        let pack = |raw: &[u8], prev: Option<&[u8]>| {
+            let mut d = raw.to_vec();
+            if let Some(p) = prev {
+                xor_into(&mut d, p);
+            }
+            lz4_flex::block::compress_prepend_size(&d)
+        };
+        let packed: Vec<Vec<u8>> =
+            (0..5).map(|i| pack(&states[i], if i == 0 { None } else { Some(&states[i - 1]) })).collect();
+        let mut cur = lz4_flex::block::decompress_size_prepended(&packed[0]).unwrap();
+        for (i, p) in packed.iter().enumerate().skip(1) {
+            let mut next = lz4_flex::block::decompress_size_prepended(p).unwrap();
+            xor_into(&mut next, &cur);
+            cur = next;
+            assert_eq!(cur, states[i]);
+        }
+    }
 
     fn matrix(m: [f32; 9], t: [f32; 3]) -> Xform {
         let w: Vec<u32> = m.iter().chain(&t).map(|x| x.to_bits()).collect();
