@@ -13,6 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- The interpreter's memory path is faster. A bus read or write inside one memory is a single load or store instead of a loop with a modulo per byte, and a memory whose size is a power of two wraps with a mask. Mirroring and wrap-around are as before. A 600M-instruction coin-start run on the interpreter takes 7 to 28% less host time (Sega Rally Championship 8.9 s to 6.4 s, Daytona USA 10.7 to 9.6, Virtua Fighter 2 16.7 to 15.1, Last Bronx 31.8 to 30.6); runs on the JIT move within noise. State hashes are unchanged.
+- Executed-instruction coverage is recorded only when something reads it: `run` with diagnostics on (its `coverage` line and `coverage.txt`) and the link runs' `--coverage`. With `run --no-diagnostics` the `coverage` line and the trace files are left out, as the register access log already was.
+
 ## 0.17.5 (2026-12-08): lighter launcher and photo history
 
 - Photo mode's history costs less while playing. Save states are packed with LZ4 as the bytes that changed since the one before (every fourth kept whole), on one long-lived worker thread instead of a deflate on a new thread each second. The history's own cost while playing went from about 12 points of a CPU core to 1-2 (with it on, Daytona USA at 1080p takes 41% of a core against 40% with `--photo-history 0`; Virtua Fighter 2 68% against 66%), and its memory from about 68 MB to 61 MB. Scrubbing back reproduces the same frames; the history may reach up to three seconds further back than before.

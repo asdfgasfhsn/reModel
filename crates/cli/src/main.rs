@@ -3113,6 +3113,8 @@ fn machine(roms: &RomSet) -> model2::Machine {
     let mut m = model2::Machine::new(roms);
     m.bus.geo.set_mode(GEO_MODE.get().copied().unwrap_or_default());
     m.bus.set_diagnostics(!NO_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed));
+    // Coverage is `run`'s report and trace files: with diagnostics off, not kept.
+    m.coverage.enable(!NO_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed));
     if let Some(t) = m.bus.tgp2a.as_deref_mut() {
         t.use_hle = TGP2A_HLE.get().copied().unwrap_or(false);
     }
@@ -3779,7 +3781,9 @@ fn run(
     jit_list_save();
     println!("ip            {:#x}  priority {}  icr {:#010x}", m.cpu.ip, m.cpu.priority(), m.cpu.icr);
     println!("irq           request {:#x} enable {:#x}", b.irq_request, b.irq_enable);
-    println!("coverage      {} distinct instructions", m.coverage.len());
+    if m.coverage.is_enabled() {
+        println!("coverage      {} distinct instructions", m.coverage.len());
+    }
     println!("indirect      {} distinct (source, target) pairs", m.indirect.len());
     if SMOOTH.get().is_some() {
         let (n, total, worst) = *SMOOTH_TIME.lock().unwrap();
@@ -3921,7 +3925,7 @@ fn run(
     let ind: String = m.indirect.iter().map(|(s, t)| format!("{s:08x} {t:08x}\n")).collect();
     // Recompiled runs only see the interpreter's share of the code: keep the
     // full trace the recompiler was built from.
-    if !m.is_native() {
+    if !m.is_native() && m.coverage.is_enabled() {
         let _ = std::fs::write(dir.join("coverage.txt"), cov);
         let _ = std::fs::write(dir.join("indirect.txt"), ind);
         println!("trace written to {}/{{coverage,indirect}}.txt", dir.display());

@@ -653,13 +653,37 @@ const TRACKED_SPAN: u32 = 0x100_0000;
 /// instruction.
 #[derive(Default)]
 pub struct Coverage {
+    /// Off unless asked for ([`Coverage::enable`]): `insert` then does nothing.
+    on: bool,
     bits: Vec<u64>,
     other: BTreeSet<u32>,
     len: usize,
 }
 
 impl Coverage {
+    /// Start (or stop) recording. Off by default: only `run`'s report and
+    /// trace files, and the link runs' `--coverage`, read it.
+    pub fn enable(&mut self, on: bool) {
+        self.on = on;
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.on
+    }
+
+    /// Forget the addresses seen, keeping the on/off choice.
+    pub fn clear(&mut self) {
+        *self = Coverage { on: self.on, ..Coverage::default() };
+    }
+
+    #[inline]
     pub fn insert(&mut self, ip: u32) {
+        if self.on {
+            self.insert_on(ip);
+        }
+    }
+
+    fn insert_on(&mut self, ip: u32) {
         if ip >= TRACKED_SPAN {
             if self.other.insert(ip) {
                 self.len += 1;
@@ -741,6 +765,9 @@ mod tests {
     #[test]
     fn coverage_counts_each_address_once_in_order() {
         let mut c = Coverage::default();
+        c.insert(0x44);
+        assert!(c.is_empty(), "off by default");
+        c.enable(true);
         for ip in [0x48, 0x40, 0x48, 0x2000_0000, 0x40] {
             c.insert(ip);
         }

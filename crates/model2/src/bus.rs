@@ -541,7 +541,10 @@ impl Model2Bus {
         if addr < m.start || addr > m.end {
             return None;
         }
-        Some((m.mem, (m.base + (addr - m.start) as usize) % self.mems[m.mem].data.len()))
+        let len = self.mems[m.mem].data.len();
+        let o = m.base + (addr - m.start) as usize;
+        // Sizes are almost all powers of two: a mask, not a division.
+        Some((m.mem, if len.is_power_of_two() { o & (len - 1) } else { o % len }))
     }
 
     /// Run the TGP for up to `n` words, stopping when it waits for input.
@@ -1202,6 +1205,15 @@ impl Model2Bus {
     fn mem_read(&self, addr: u32, n: usize) -> Option<u32> {
         let (m, off) = self.find(addr)?;
         let d = &self.mems[m].data;
+        // In bounds (no wrap inside the access): one load.
+        if let Some(b) = d.get(off..off + n) {
+            return Some(match n {
+                4 => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                2 => u16::from_le_bytes([b[0], b[1]]) as u32,
+                1 => b[0] as u32,
+                _ => b.iter().enumerate().fold(0, |v, (i, &x)| v | (x as u32) << (8 * i)),
+            });
+        }
         let mut v = 0u32;
         for i in 0..n {
             v |= (d[(off + i) % d.len()] as u32) << (8 * i);
@@ -1261,8 +1273,16 @@ impl Model2Bus {
         if mem.writable {
             mem.writes += 1;
             let len = mem.data.len();
-            for i in 0..n {
-                mem.data[(off + i) % len] = (v >> (8 * i)) as u8;
+            if let Some(b) = mem.data.get_mut(off..off + n) {
+                match n {
+                    4 => b.copy_from_slice(&v.to_le_bytes()),
+                    2 => b.copy_from_slice(&(v as u16).to_le_bytes()),
+                    _ => b.iter_mut().enumerate().for_each(|(i, x)| *x = (v >> (8 * i)) as u8),
+                }
+            } else {
+                for i in 0..n {
+                    mem.data[(off + i) % len] = (v >> (8 * i)) as u8;
+                }
             }
             if let Some(v2a) = self.video_2a.filter(|&b| m == b || m == b + 1) {
                 self.mirror_video_2a(m - v2a, off & !3);

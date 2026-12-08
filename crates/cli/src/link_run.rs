@@ -431,6 +431,7 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<(), String> {
         .map(|i| {
             let extra: Vec<(usize, u8)> = a.set_bytes.iter().filter(|b| b.0 == i).map(|b| (b.1, b.2)).collect();
             let mut m = node_machine(roms, o, play, i, a.nodes, types[i], base.as_deref(), &extra);
+            m.coverage.enable(a.coverage);
             if let Some(l) = m.bus.link.as_mut() {
                 l.beat_until = a.beat_until;
             }
@@ -671,7 +672,7 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<(), String> {
         }
         if a.cov_from != 0 && frame == a.cov_from {
             for m in ms.iter_mut() {
-                m.coverage = Default::default();
+                m.coverage.clear();
             }
         }
         for (m, s) in ms.iter_mut().zip(&scripts) {
