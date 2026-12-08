@@ -38,6 +38,28 @@ where it looked, and another folder can be typed in there (Scan).
     ./remodel-play --game ID  straight into a game
     ./remodel-play --help     all options
 
+Starting one game
+-----------------
+--game ID skips the start screen and boots that game; ID is the set
+name in brackets above (daytona, srallyc, vf2, ...). Add --fullscreen to
+start fullscreen and --no-splash to leave out the logo. --rom DIR names
+the ROM folder, if it isn't the one above or the one chosen last.
+
+    Linux (AppImage)  ./remodel-<version>-linux-x86_64.AppImage --game daytona
+    Linux (archive)   ./remodel-play --game daytona
+    Windows           remodel-play.exe --game daytona
+    macOS             open -a reModel --args --game daytona
+
+A shortcut, menu entry or front-end entry for one game is that command.
+On a Steam Deck, in Desktop Mode: Steam, Games, Add a Non-Steam Game to
+My Library, Browse to the AppImage (chmod +x it first), Add Selected
+Programs. Then in the new entry's Properties, set Launch Options to
+--game daytona --fullscreen and rename it after the game. Add the
+AppImage once for each game you want its own entry for. The Deck's
+controls drive the game; Start and Select pressed together open the
+menu (Esc on a keyboard). To stop, end the game from Steam's own menu,
+or choose Back to games and then Quit reModel on the start screen.
+
 Keys
 ----
 Top Skater:

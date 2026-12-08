@@ -9,6 +9,16 @@ With no game given (`make play`, or `remodel-play` alone) it opens the
 launcher (below); `--game ID` (`make play GAME=ID`) starts that game
 straight away; `--players N` (`make play GAME=srallyc PLAYERS=2`) starts it
 as linked machines on one split screen ("Link play (same screen)", below); `--host` and `--join HOST:PORT` start it as one machine of a linked game whose others are on other machines ("Network link play", below).
+**One game from a shortcut.** A release download is the same player
+without `make`: `remodel-play --game daytona` (the AppImage, the Windows
+`remodel-play.exe` and macOS's `open -a reModel --args --game daytona` take
+the same options). The ID is the set name, as in the README's games table.
+A desktop shortcut, front-end entry or Steam Deck entry for one game is that
+command, with `--fullscreen` and `--no-splash` if wanted and `--rom DIR` when
+the ROM folder isn't the default one. On a Steam Deck the AppImage is added
+as a non-Steam game, once per game, with the options as its Launch Options;
+the download's `README.txt` ("Starting one game") has the steps.
+
 At startup the reModel logo shows for 1.5 s, then fades out
 over 0.5 s over the launcher (or the game booting underneath). Any
 key, click or gamepad button skips it; `--no-splash` leaves it out. The

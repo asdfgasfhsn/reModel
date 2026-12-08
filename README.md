@@ -94,7 +94,13 @@ sound in the native player; the details, and what each game needed, are in
 
 ## Quick start
 
-Requires a Rust toolchain (stable) and `make`.
+From a [release](https://github.com/asdfgasfhsn/reModel/releases): put
+your ROM sets in the ROM folder its `README.txt` names, then run
+`remodel-play` (the launcher) or `remodel-play --game daytona` (straight
+into one game, for a shortcut or a Steam Deck entry; [docs/play.md](docs/play.md), "One
+game from a shortcut").
+
+From source: requires a Rust toolchain (stable) and `make`.
 
 ```sh
 make help                          # every target, always current
