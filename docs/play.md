@@ -21,6 +21,13 @@ as a non-Steam game, once per game, with the options as its Launch Options:
 [steam-deck.md](steam-deck.md) has the steps. A game
 started this way has **Quit reModel** in its menu, above Back to games.
 
+**Stopped by a signal.** SIGTERM, SIGINT (Ctrl-C) and SIGHUP, and on
+Windows Ctrl-C or the console closing, quit the player as Quit reModel
+does: the game's EEPROM and its resume state are written, the settings
+saved, and the log says `stop signal: quitting`. That is how Steam's Exit
+game, a front-end or a terminal stops it. A second signal ends the process
+at once. Caught with the `ctrlc` crate.
+
 At startup the reModel logo shows for 1.5 s, then fades out
 over 0.5 s over the launcher (or the game booting underneath). Any
 key, click or gamepad button skips it; `--no-splash` leaves it out. The

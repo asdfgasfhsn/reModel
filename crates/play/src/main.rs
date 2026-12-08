@@ -5165,6 +5165,25 @@ fn run_overlay<T: Default>(
 #[derive(Debug, Clone, Copy)]
 struct Wake;
 
+/// Asked to stop by a signal (SIGTERM, SIGINT, SIGHUP; on Windows Ctrl-C or
+/// the console closing): Steam's Exit game, a front-end, a terminal's
+/// Ctrl-C. The event loop then quits as Quit reModel does, keeping the
+/// EEPROM and a resume state; a second signal ends the process at once.
+static STOP_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Install the stop handler: it sets [`STOP_ASKED`] and wakes the loop.
+fn on_stop_signal(proxy: winit::event_loop::EventLoopProxy<Wake>) {
+    let set = ctrlc::set_handler(move || {
+        if STOP_ASKED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            std::process::exit(130);
+        }
+        let _ = proxy.send_event(Wake);
+    });
+    if let Err(e) = set {
+        eprintln!("can't catch stop signals ({e}): stopping by signal won't save");
+    }
+}
+
 impl ApplicationHandler<Wake> for Play {
     /// `--seconds` is checked here as well as on redraws, and the loop set
     /// to wake at the limit: a hidden window may get almost no redraws
@@ -5173,6 +5192,14 @@ impl ApplicationHandler<Wake> for Play {
     /// Waiting for the draw thread (`next_start`): redraw at the time set,
     /// unless it wakes the loop first.
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if STOP_ASKED.load(std::sync::atomic::Ordering::SeqCst)
+            && !STOPPED.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            println!("stop signal: quitting");
+            self.quit(el);
+            return;
+        }
         if self.draw_failures_in_row >= DRAW_FAILURES_TO_QUIT {
             eprintln!("draw failed {} times in a row: quitting", self.draw_failures_in_row);
             self.draw_failures_in_row = 0;
@@ -5757,6 +5784,7 @@ fn main() {
     }
     let event_loop = EventLoop::<Wake>::with_user_event().build().expect("event loop");
     play.proxy = Some(event_loop.create_proxy());
+    on_stop_signal(event_loop.create_proxy());
     if play.opts.record_tour.is_some() {
         play.tour_rec = Some(Default::default());
     }

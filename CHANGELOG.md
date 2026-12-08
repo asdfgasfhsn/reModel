@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- The player quits cleanly when stopped by a signal (SIGTERM, Ctrl-C, SIGHUP; Ctrl-C or the console closing on Windows), as Quit reModel does: the game's EEPROM and resume state are written. Before, Steam's Exit game or a front-end stopping it lost records set since the game started. A second signal ends it at once.
 - A game started from the command line (`remodel-play --game ID`: a desktop shortcut, a Steam Deck entry) has **Quit reModel** in its Esc menu, above Back to games, so it quits in one step instead of by way of the launcher. Games started from the launcher are unchanged (issue #7).
 - The release README, docs/play.md and the README's quick start say how to start one game from a release download: `--game ID` on each platform, and a Steam Deck entry per game, in its own guide, docs/steam-deck.md (issue #7).
 - The interpreter's memory path is faster. A bus read or write inside one memory is a single load or store instead of a loop with a modulo per byte, and a memory whose size is a power of two wraps with a mask. Mirroring and wrap-around are as before. A 600M-instruction coin-start run on the interpreter takes 7 to 28% less host time (Sega Rally Championship 8.9 s to 6.4 s, Daytona USA 10.7 to 9.6, Virtua Fighter 2 16.7 to 15.1, Last Bronx 31.8 to 30.6); runs on the JIT move within noise. State hashes are unchanged.

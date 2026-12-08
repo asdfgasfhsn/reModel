@@ -51,7 +51,7 @@ every game.
 |---|---|
 | Play | the Deck's sticks, d-pad and buttons, as a gamepad |
 | Open the menu (pauses) | Start and Select pressed together, or held together for half a second. The Steam button belongs to Steam, so the Guide button doesn't reach reModel |
-| Quit back to Steam | **Quit reModel** in that menu. It writes the EEPROM (settings, records) and a resume state (Continue, in the launcher). Steam's own Exit game stops the player without them, so records set since the game started are lost |
+| Quit back to Steam | **Quit reModel** in that menu, or Steam's own Exit game. Either way the player writes the EEPROM (settings, records) and a resume state (Continue, in the launcher) before it ends |
 | Go to the launcher | **Back to games**, below Quit reModel |
 | Remap | the menu's **Controls** page, per game |
 
