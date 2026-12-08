@@ -94,11 +94,24 @@ pub struct FastPage {
     /// within one counter's page) adds `gen_add` to its counter.
     pub gen: *mut u32,
     pub gen_add: u32,
+    /// For writes: the dirty flags of the page's [`DIRTY_PAGE`]s (one byte
+    /// each, [`FAST_PAGE`] / [`DIRTY_PAGE`] of them), where a write sets
+    /// its page's to 1. Set whenever `writes` is.
+    pub dirty: *mut u8,
 }
 
+/// Bytes per dirty flag of [`FastPage::dirty`].
+pub const DIRTY_PAGE: u32 = 1 << DIRTY_SHIFT;
+pub const DIRTY_SHIFT: u32 = 12;
+
 impl FastPage {
-    pub const NONE: FastPage =
-        FastPage { data: std::ptr::null_mut(), writes: std::ptr::null_mut(), gen: std::ptr::null_mut(), gen_add: 0 };
+    pub const NONE: FastPage = FastPage {
+        data: std::ptr::null_mut(),
+        writes: std::ptr::null_mut(),
+        gen: std::ptr::null_mut(),
+        gen_add: 0,
+        dirty: std::ptr::null_mut(),
+    };
 }
 
 struct NoFast([FastPage; FAST_PAGES]);
@@ -1010,6 +1023,13 @@ impl<'a, 'b, H: JitHost> Emit<'a, 'b, H> {
         let n = self.b.ins().load(types::I64, trusted(), writes, 0);
         let n = self.b.ins().iadd_imm_s(n, 1);
         self.b.ins().store(trusted(), n, writes, 0);
+        let flags = self.b.ins().load(self.ptr, trusted(), page, offset_of!(FastPage, dirty) as i32);
+        let k = self.b.ins().band_imm_u(addr, (FAST_PAGE - 1) as i64);
+        let k = self.b.ins().ushr_imm_u(k, DIRTY_SHIFT as i64);
+        let k = self.b.ins().uextend(self.ptr, k);
+        let flag = self.b.ins().iadd(flags, k);
+        let one = self.konst(1);
+        self.b.ins().istore8(trusted(), one, flag, 0);
         let gens = self.b.ins().load(self.ptr, trusted(), page, offset_of!(FastPage, gen) as i32);
         self.b.ins().brif(gens, gen, &[], store, &[]);
         self.b.switch_to_block(gen);
@@ -1423,6 +1443,7 @@ impl<H: JitHost> Plain<'_, H> {
         unsafe {
             *e.writes += 1;
             let off = (a & (FAST_PAGE - 1)) as usize;
+            *e.dirty.add(off >> DIRTY_SHIFT) = 1;
             if !e.gen.is_null() {
                 let g = e.gen.add(off >> GEN_SHIFT);
                 *g = (*g).wrapping_add(e.gen_add);

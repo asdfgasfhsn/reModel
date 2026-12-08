@@ -61,7 +61,18 @@ struct Mem {
     writable: bool,
     /// Writes so far: a version number for caching what's derived from it.
     writes: u64,
+    /// For [`Model2Bus::copy_from`]: one flag per [`DIRTY_PAGE`] bytes of
+    /// a writable memory, 1 if anything wrote it since the last copy that
+    /// took the flags (every write path sets it: the bus's, the JIT's
+    /// inline stores through `jit::FastPage::dirty`, the direct pokes of
+    /// the link and settings code, a state load). Not saved. Empty for
+    /// ROM.
+    dirty: Vec<u8>,
 }
+
+/// Bytes per dirty flag (`jit::DIRTY_PAGE`).
+const DIRTY_PAGE: usize = 1 << DIRTY_SHIFT;
+const DIRTY_SHIFT: u32 = 12;
 
 impl Mem {
     /// Load contents and write count saved by [`Model2Bus`]'s state.
@@ -71,6 +82,7 @@ impl Mem {
         if self.data.len() != len {
             return Err(state::Error("memory size differs".into()));
         }
+        self.mark_all();
         state::State::load(&mut self.writes, r)
     }
     fn save(&self, w: &mut state::Writer) {
@@ -78,10 +90,23 @@ impl Mem {
         state::State::save(&self.writes, w);
     }
     fn zeroed(size: usize) -> Self {
-        Mem { data: vec![0; size], writable: true, writes: 0 }
+        Mem::from(vec![0; size], true)
     }
     fn from(data: Vec<u8>, writable: bool) -> Self {
-        Mem { data, writable, writes: 0 }
+        let dirty = if writable { vec![1; data.len().div_ceil(DIRTY_PAGE)] } else { Vec::new() };
+        Mem { data, writable, writes: 0, dirty }
+    }
+    /// Note that the `n` bytes at `off` (or, wrapping in a mirror, the
+    /// last of them) were written.
+    #[inline]
+    fn mark(&mut self, off: usize, n: usize) {
+        let len = self.data.len();
+        self.dirty[off >> DIRTY_SHIFT] = 1;
+        self.dirty[((off + n - 1) % len) >> DIRTY_SHIFT] = 1;
+    }
+    /// Note that anything in it may have been written.
+    fn mark_all(&mut self) {
+        self.dirty.fill(1);
     }
 }
 
@@ -221,6 +246,12 @@ pub struct Model2Bus {
     /// can run from ([`CODE_RAMS`]), bumped by every write there; empty
     /// (and not counted) unless [`Model2Bus::count_code_writes`] was called.
     code_gens: Vec<u32>,
+    /// This bus's number, and for [`Model2Bus::copy_from`]: the copy
+    /// (`CopyMarks::id`) that last took this bus's dirty flags as the
+    /// source, and the last that made this bus the destination.
+    uid: u64,
+    flags_taken_by: u64,
+    copied_into_by: u64,
     /// For the JIT: the plain memory its blocks reach without a call
     /// (`jit::FastPage`, docs/jit.md "Plain memory inline"), made with
     /// `code_gens` and again after a state load; empty until then.
@@ -494,6 +525,9 @@ impl Model2Bus {
             copro_empty_by_ip: BTreeMap::new(),
             cur_ip: 0,
             code_gens: Vec::new(),
+            uid: next_id(),
+            flags_taken_by: 0,
+            copied_into_by: 0,
             #[cfg(not(target_arch = "wasm32"))]
             fast: Vec::new(),
             geo_words: 0,
@@ -1272,6 +1306,7 @@ impl Model2Bus {
         let mem = &mut self.mems[m];
         if mem.writable {
             mem.writes += 1;
+            mem.mark(off, n);
             let len = mem.data.len();
             if let Some(b) = mem.data.get_mut(off..off + n) {
                 match n {
@@ -1308,6 +1343,7 @@ impl Model2Bus {
         if let Some(d) = render.data.get_mut(at..at + 2) {
             d.copy_from_slice(&w);
             render.writes += 1;
+            render.mark(at, 2);
         }
     }
 
@@ -1344,8 +1380,13 @@ impl Model2Bus {
             let gens = self.code_gens.as_mut_ptr();
             let mem = &mut self.mems[m];
             e.data = mem.data[off..].as_mut_ptr();
-            if mem.writable && !video {
+            // Stores are inline only where the page's 16 flags are the
+            // memory's own.
+            if mem.writable && !video && off % DIRTY_PAGE == 0 {
                 e.writes = &mut mem.writes;
+                // SAFETY: the page's bytes are in the memory, so its
+                // flags are in `dirty`.
+                e.dirty = unsafe { mem.dirty.as_mut_ptr().add(off >> DIRTY_SHIFT) };
                 if let Some(g) = gen {
                     // SAFETY: the counters of this page's 64 KB are in
                     // `code_gens` (`code_gen` of its first byte, the rest
@@ -1532,6 +1573,7 @@ impl Model2Bus {
             if let Some((m, off)) = self.find(0x01a1_0000) {
                 let d = &mut self.mems[m].data;
                 (d[off], d[off + 2], d[off + 3]) = (1, id, total);
+                self.mems[m].mark_all();
             }
         }
     }
@@ -1549,10 +1591,12 @@ impl Model2Bus {
         // others come from the partner, `delay` frames late.
         let got = self.link.as_mut().and_then(|l| l.deliver(frame, &sent));
         let drop_at = self.link.as_ref().map_or(0, |l| l.drop_at);
+        self.mems[m].mark_all();
         let d = &mut self.mems[m].data;
         if drop_at != 0 && frame >= drop_at {
             if let Some((m, off)) = self.find(0x01a1_0000) {
                 self.mems[m].data[off] = 0;
+                self.mems[m].mark_all();
             }
             return;
         }
@@ -1579,6 +1623,7 @@ impl Model2Bus {
         if let Some((m, off)) = self.find(crate::link::RAM) {
             let at = off + crate::link::RX + crate::link::BLOCK * k;
             self.mems[m].data[at..at + block.len()].copy_from_slice(block);
+            self.mems[m].mark_all();
         }
     }
 
@@ -1588,6 +1633,7 @@ impl Model2Bus {
         if let Some((m, off)) = self.find(crate::link::RAM) {
             let d = &mut self.mems[m].data;
             (d[off], d[off + 2], d[off + 3]) = if ready { (1, id, total) } else { (0, d[off + 2], d[off + 3]) };
+            self.mems[m].mark_all();
         }
     }
 
@@ -1599,6 +1645,7 @@ impl Model2Bus {
             if let Some(d) = self.mems[m].data.get_mut(at..at + data.len()) {
                 d.copy_from_slice(data);
             }
+            self.mems[m].mark_all();
         }
     }
 
@@ -1606,6 +1653,7 @@ impl Model2Bus {
     /// byte N at word N) from a record: the link-run harness's per-node settings.
     pub fn io_store_load(&mut self, record: &[u8]) {
         if let Some((m, off)) = self.find(0x01c0_0200) {
+            self.mems[m].mark_all();
             for (i, &b) in record.iter().enumerate() {
                 if let Some(d) = self.mems[m].data.get_mut(off + 2 * i) {
                     *d = b;
@@ -1623,10 +1671,14 @@ impl Model2Bus {
                 if let Some(sram) = image.get(romset::EEPROM_BYTES..) {
                     let n = sram.len().min(self.mems[8].data.len());
                     self.mems[8].data[..n].copy_from_slice(&sram[..n]);
+                    self.mems[8].mark_all();
                 }
             }
             romset::SettingsStore::IoBoard => self.io_store_load(image),
-            romset::SettingsStore::BackupRam => self.mems[8].data[..image.len()].copy_from_slice(image),
+            romset::SettingsStore::BackupRam => {
+                self.mems[8].data[..image.len()].copy_from_slice(image);
+                self.mems[8].mark_all();
+            }
         }
     }
 
@@ -1930,13 +1982,32 @@ enum Parts {
     Small,
 }
 
-/// What the last [`Model2Bus::copy_from`] into a bus copied, so the next
-/// can skip memory neither side has written since; and a buffer kept for
-/// the rest of the state.
+/// A number no other has had (for buses and copies).
+fn next_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether [`Model2Bus::copy_from`] checks each copy against a full one
+/// (always in a debug build; in a release build with `REMODEL_VERIFY_COPY`
+/// set).
+fn verify_copies() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cfg!(debug_assertions) || *ON.get_or_init(|| std::env::var_os("REMODEL_VERIFY_COPY").is_some())
+}
+
+/// What the last [`Model2Bus::copy_from`] into a bus did, so the next can
+/// copy only the pages either side has written since (the dirty flags of
+/// its memories, [`Mem::dirty`]); and a buffer kept for the rest of the
+/// state.
 #[derive(Default)]
 pub struct CopyMarks {
-    /// Per memory: (source writes, destination writes) after the copy.
-    mems: Vec<(u64, u64)>,
+    /// Zero until the first copy, then this one's number; with the buses'
+    /// (`Model2Bus::uid`) that copy was between. A copy is partial only
+    /// if nothing else has taken the source's flags or copied into the
+    /// destination since (they hold this number).
+    id: u64,
+    buses: (u64, u64),
     rest: Vec<u8>,
     /// For the CPU's state (`Machine::copy_from`).
     pub(crate) cpu: Vec<u8>,
@@ -2153,22 +2224,58 @@ impl Model2Bus {
     pub fn copy_from(&mut self, src: &mut Model2Bus, marks: &mut CopyMarks) {
         assert_eq!(self.mems.len(), src.mems.len(), "copy between buses of different games");
         self.holds = src.holds.clone();
-        marks.mems.resize(self.mems.len(), (u64::MAX, u64::MAX));
+        // Partial only if this destination was last made by these marks
+        // from this source, and no other copy has taken the source's flags
+        // since; else all pages count as dirty. (The destination's own
+        // writes, in the frames run ahead, are in its flags: they are
+        // undone too.)
+        let partial = marks.id != 0
+            && marks.buses == (src.uid, self.uid)
+            && src.flags_taken_by == marks.id
+            && self.copied_into_by == marks.id;
+        if marks.id == 0 || !partial {
+            marks.id = next_id();
+            marks.buses = (src.uid, self.uid);
+        }
         marks.copied = 0;
-        for (i, (d, s)) in self.mems.iter_mut().zip(&src.mems).enumerate() {
+        for (i, (d, s)) in self.mems.iter_mut().zip(&mut src.mems).enumerate() {
             if !s.writable {
                 continue;
             }
-            if i == BUFFER_RAM || marks.mems[i] != (s.writes, d.writes) {
-                d.data.copy_from_slice(&s.data);
+            // Buffer RAM is written by the copro and the TGP behind the
+            // flags: always all of it.
+            let all = !partial || i == BUFFER_RAM;
+            let mut copied = 0;
+            let len = d.data.len();
+            let mut p = 0;
+            while p < s.dirty.len() {
+                if !all && s.dirty[p] | d.dirty[p] == 0 {
+                    p += 1;
+                    continue;
+                }
+                let mut q = p + 1;
+                while q < s.dirty.len() && (all || s.dirty[q] | d.dirty[q] != 0) {
+                    q += 1;
+                }
+                let range = p * DIRTY_PAGE..(q * DIRTY_PAGE).min(len);
+                d.data[range.clone()].copy_from_slice(&s.data[range.clone()]);
+                copied += range.len();
+                p = q;
+            }
+            s.dirty.fill(0);
+            d.dirty.fill(0);
+            if copied > 0 {
                 // The counts are also versions for a renderer: render and
                 // palette RAM's only grow here (see above); the others
                 // are the source's, as a load would leave them.
                 d.writes = if matches!(i, PALETTE_RAM | RENDER_RAM) { d.writes.max(s.writes) + 1 } else { s.writes };
-                marks.copied += d.data.len();
+            } else if !matches!(i, PALETTE_RAM | RENDER_RAM) {
+                d.writes = s.writes;
             }
-            marks.mems[i] = (s.writes, d.writes);
+            marks.copied += copied;
         }
+        src.flags_taken_by = marks.id;
+        self.copied_into_by = marks.id;
         self.geo.copy_from(&mut src.geo);
         self.tgp.copy_from(&src.tgp);
         #[cfg(not(target_arch = "wasm32"))]
@@ -2181,6 +2288,15 @@ impl Model2Bus {
         src.save_parts(&mut w, Parts::Small);
         self.load_parts(&mut state::Reader::new(&w.buf), Parts::Small).expect("a bus's own state loads");
         marks.rest = w.buf;
+        if verify_copies() {
+            for (i, (d, s)) in self.mems.iter().zip(&src.mems).enumerate() {
+                if let Some(at) = (s.writable).then(|| d.data.iter().zip(&s.data).position(|(a, b)| a != b)).flatten() {
+                    panic!(
+                        "copy left memory {i} different from its source at {at:#x}: a write path missed its dirty flag"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -2352,6 +2468,61 @@ mod tests {
             shadow.copy_from(&mut real, &mut marks);
             assert_eq!(marks.copied, 0x2_0000);
             same(&mut real, &mut shadow);
+        }
+    }
+
+    /// Copying only the pages written since the last copy, by either side
+    /// (the real machine's and the one run ahead), leaves every memory
+    /// byte-identical to the source's across many rounds, whatever width
+    /// the writes have, a state load between, and a second destination
+    /// taking the source's flags.
+    #[test]
+    fn page_copy_matches_a_full_copy() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let targets = [0x0050_0000u32, 0x0020_0000, 0x0100_0000, 0x0110_0000, 0x0180_0000, 0x0090_0000, 0x1100_0000];
+        let same =
+            |a: &Model2Bus, b: &Model2Bus| a.mems.iter().zip(&b.mems).all(|(x, y)| !x.writable || x.data == y.data);
+        for game in ["topskatr", "srallyc"] {
+            let (mut real, mut shadow, mut other) = (bus(game), bus(game), bus(game));
+            let (mut marks, mut other_marks) = (CopyMarks::default(), CopyMarks::default());
+            let mut scatter = |b: &mut Model2Bus, n: usize| {
+                for _ in 0..n {
+                    let base = targets[rnd() as usize % targets.len()];
+                    let a = base + (rnd() % 0x2_0000) as u32;
+                    match rnd() % 3 {
+                        0 => b.write8(a, rnd() as u8),
+                        1 => b.write16(a & !1, rnd() as u16),
+                        _ => b.write32(a & !3, rnd() as u32),
+                    }
+                }
+            };
+            for round in 0..40 {
+                scatter(&mut real, 30);
+                scatter(&mut shadow, 10);
+                if round == 13 {
+                    // Another destination takes the source's flags.
+                    other.copy_from(&mut real, &mut other_marks);
+                    assert!(same(&real, &other));
+                    scatter(&mut real, 5);
+                }
+                if round == 27 {
+                    let state = state::to_bytes(&bus(game));
+                    state::State::load(&mut real, &mut state::Reader::new(&state)).unwrap();
+                    scatter(&mut real, 5);
+                }
+                shadow.copy_from(&mut real, &mut marks);
+                assert!(same(&real, &shadow), "{game} round {round}");
+                assert_eq!(real.state_hash(), shadow.state_hash());
+                if round % 13 > 1 && round != 28 {
+                    assert!(marks.copied < 0x2_0000 + 0x10_0000, "{game} round {round}: {}", marks.copied);
+                }
+            }
         }
     }
 

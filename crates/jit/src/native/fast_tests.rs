@@ -36,6 +36,7 @@ struct Mapped {
     mem: Vec<u8>,
     /// Write counts of the two RAM pages, and the code RAM's counters.
     writes: [u64; 2],
+    dirty: [u8; 32],
     gens: Vec<u32>,
     fast: Vec<FastPage>,
     /// Retires so far, and every one at an event (each `EVERY`th), with
@@ -67,6 +68,7 @@ impl Mapped {
         let mut m = Box::new(Mapped {
             mem: vec![0; 0x3_0000],
             writes: [0; 2],
+            dirty: [0; 32],
             gens: vec![0; (FAST_PAGE >> GEN_SHIFT) as usize],
             fast: vec![FastPage::NONE; FAST_PAGES],
             now: 0,
@@ -82,11 +84,12 @@ impl Mapped {
         let page = |k: u32| unsafe { base.add((k * FAST_PAGE) as usize) };
         let (w0, w1): (*mut u64, *mut u64) = (&mut m.writes[0], &mut m.writes[1]);
         let gens = m.gens.as_mut_ptr();
+        let flags: *mut u8 = m.dirty.as_mut_ptr();
         m.fast[0] = FastPage { data: page(0), ..FastPage::NONE };
         let gen_add = if bug == Some(Bug::GenAdd) { 1 } else { 2 };
         let gen = if bug == Some(Bug::NoGen) { std::ptr::null_mut() } else { gens };
-        m.fast[1] = FastPage { data: page(1), writes: w0, gen, gen_add };
-        m.fast[2] = FastPage { data: page(2), writes: w1, ..FastPage::NONE };
+        m.fast[1] = FastPage { data: page(1), writes: w0, gen, gen_add, dirty: flags };
+        m.fast[2] = FastPage { data: page(2), writes: w1, dirty: unsafe { flags.add(16) }, ..FastPage::NONE };
         m.fast[(TOP >> FAST_SHIFT) as usize] = m.fast[2];
         if bug == Some(Bug::IoInline) {
             m.fast[3] = m.fast[2];
