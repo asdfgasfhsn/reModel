@@ -360,6 +360,10 @@ const SOUND_FADE: Duration = Duration::from_millis(1200);
 /// redrawing but for `MENU_HEARTBEAT`) after this long with no input, or as
 /// soon as the window loses focus; input or focus wakes it.
 const LAUNCHER_REST: Duration = Duration::from_secs(60);
+/// The launcher with nothing moving but its backdrop (the grid, settings
+/// over it, or a carousel with no preview playing) redraws this often
+/// rather than at every refresh; input wakes it at once.
+const LAUNCHER_CALM: Duration = Duration::from_micros(33_333);
 /// Following the display: a gap between redraws longer than this is a
 /// stall (a driver or window-system hitch), counted as one refresh rather
 /// than caught up (as the audio rate control, `sound::STALL`).
@@ -1499,6 +1503,9 @@ struct Play {
     last_input: Instant,
     /// The launcher is resting (`Play::launcher_should_rest`).
     launcher_rested: bool,
+    /// The launcher is calm: only its backdrop moves, redrawn every
+    /// `LAUNCHER_CALM` (`Play::launcher_idle`).
+    launcher_calm: bool,
 }
 
 /// The texture pack the renderer draws with (`Play::sync_pack`).
@@ -4200,6 +4207,7 @@ impl Play {
         let size = [g.config.width, g.config.height];
         let ppp = g.window.scale_factor() as f32;
         let actions = self.draw_launcher_at(&target, size, ppp, t0, ran > 0);
+        let acted = !actions.is_empty();
         let draw_time = t_draw.elapsed();
         self.gpu.as_mut().unwrap().drawer.core().renderer.queue().present(frame);
         self.stats.drawn += 1;
@@ -4271,7 +4279,7 @@ impl Play {
             self.settings.save();
         }
         self.status();
-        self.launcher_idle();
+        self.launcher_idle(ran > 0 || acted);
     }
 
     /// Open the Players screen for `set` from the launcher: one cabinet (`link` None), or this
@@ -4723,7 +4731,9 @@ impl Play {
     /// Photo mode or the paused menu: may stop redrawing while nothing
     /// changes (`idle_wake`).
     fn can_idle(&self) -> bool {
-        self.photo.is_some() || self.menu_paused() || (self.launcher.open && self.launcher_rested)
+        self.photo.is_some()
+            || self.menu_paused()
+            || (self.launcher.open && (self.launcher_rested || self.launcher_calm))
     }
 
     /// The launcher rests when the window has lost focus or there has been
@@ -4736,10 +4746,25 @@ impl Play {
 
     /// After a redraw of the launcher: resting, after `QUIET_REDRAWS` stop
     /// redrawing until input, focus, a gamepad event or `MENU_HEARTBEAT`
-    /// (previews and posters load in the background). Its animations stop
-    /// with it.
-    fn launcher_idle(&mut self) {
-        if !self.launcher.open || !self.launcher_rested {
+    /// (previews and posters load in the background), and its animations
+    /// stop with it. Calm (`busy` false: no preview frame ran and nothing
+    /// was done; nothing animating, no key held, egui still): redraw every
+    /// `LAUNCHER_CALM` for the backdrop, or sooner when egui asks.
+    fn launcher_idle(&mut self, busy: bool) {
+        let repaint = self.gpu.as_ref().map_or(Duration::ZERO, |g| g.overlay.repaint);
+        let calm = self.launcher.open
+            && !self.launcher_rested
+            && !busy
+            && !self.launcher.animating()
+            && self.players.is_none()
+            && self.keys.is_empty()
+            && !repaint.is_zero()
+            && !self.splash.active()
+            && self.menu.capture.is_none()
+            && self.game_fade.is_none()
+            && self.preview.leaving.is_none();
+        if !self.launcher.open || !(self.launcher_rested || calm) {
+            self.launcher_calm = false;
             if self.photo.is_none() && !self.menu_paused() {
                 self.idle_wake = None;
             }
@@ -4749,8 +4774,10 @@ impl Play {
         self.menu_quiet += 1;
         let now = Instant::now();
         let idle = self.menu_quiet >= photo::QUIET_REDRAWS;
-        self.idle_wake = idle.then(|| now + photo::IDLE_POLL);
-        self.idle_redraw_at = idle.then(|| now + MENU_HEARTBEAT);
+        self.launcher_calm = calm && idle;
+        let next = if self.launcher_rested { MENU_HEARTBEAT } else { repaint.min(LAUNCHER_CALM) };
+        self.idle_wake = idle.then(|| now + photo::IDLE_POLL.min(next));
+        self.idle_redraw_at = idle.then(|| now + next);
     }
 
     /// After a redraw of the menu over a paused game: after `QUIET_REDRAWS`
@@ -5659,6 +5686,7 @@ fn main() {
         focused: true,
         last_input: Instant::now(),
         launcher_rested: false,
+        launcher_calm: false,
     };
     if play.settings.rom == Settings::default().rom {
         // So there's an obvious place to put sets.

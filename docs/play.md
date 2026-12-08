@@ -1041,7 +1041,10 @@ the window loses focus, or after a minute with no key, mouse, touch or
 gamepad input, the launcher rests: the preview pauses and goes quiet and
 the launcher stops redrawing (but for twice a second, for what loads in
 the background), until input or focus wakes it and the sound fades back
-in. The network panel's lobby never rests. It starts
+in. The network panel's lobby never rests. With nothing moving but the
+backdrop (the grid, settings over the launcher, a carousel with no
+preview playing), the launcher redraws 30 times a second rather than at
+every refresh; input brings it back to full rate at once. The preview starts
 from a save state at the manifest's `attract_frame` (the frame `remodel
 shot` takes for the browser's game list), so it's live almost at once:
 the chips and the state load on a thread of their own, then the machine is
