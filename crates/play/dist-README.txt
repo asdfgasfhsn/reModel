@@ -57,8 +57,9 @@ Programs. Then in the new entry's Properties, set Launch Options to
 --game daytona --fullscreen and rename it after the game. Add the
 AppImage once for each game you want its own entry for. The Deck's
 controls drive the game; Start and Select pressed together open the
-menu (Esc on a keyboard). To stop, end the game from Steam's own menu,
-or choose Back to games and then Quit reModel on the start screen.
+menu (Esc on a keyboard). A game started with --game has Quit reModel
+in that menu, which saves and goes back to Steam; Back to games below it
+opens the start screen instead.
 
 Keys
 ----

@@ -276,6 +276,9 @@ pub struct View<'a> {
     /// A network game: the game runs on under the menu (the others would
     /// wait for it), so the menu says so instead of "Paused".
     pub running: bool,
+    /// The game was started from the command line (`--game`) and the
+    /// launcher hasn't been shown: Quit reModel comes before Back to games.
+    pub quit_row: bool,
     /// The game's cheats (its poke table's labelled lines) and which are on;
     /// none: the game has none, and the menu has no Cheats row.
     pub cheats: &'a [CheatRow],
@@ -880,6 +883,9 @@ impl Menu {
                                 arm = true;
                             }
                         }
+                    }
+                    if playing && view.quit_row && focus.menu_row(ui, "Quit reModel", "") {
+                        actions.push(Action::Quit);
                     }
                     if playing && focus.menu_row(ui, "Back to games", "") {
                         actions.push(Action::Games);
@@ -1626,6 +1632,8 @@ mod tests {
         texts: Vec<String>,
         /// A network game's menu (the game runs on under it).
         running: bool,
+        /// Started with `--game`, the launcher not yet shown.
+        quit_row: bool,
         /// The game's cheats as the menu is shown them.
         cheats: Vec<CheatRow>,
     }
@@ -1650,6 +1658,7 @@ mod tests {
                 pad: Default::default(),
                 link: None,
                 running: false,
+                quit_row: false,
                 cheats: &[],
                 picture: None,
                 keeps: Keeps { all_games: Preset::Sharp },
@@ -1673,6 +1682,7 @@ mod tests {
                 size: egui::vec2(1920.0, 1080.0),
                 texts: Vec::new(),
                 running: false,
+                quit_row: false,
                 cheats: Vec::new(),
             };
             // One frame to lay it out.
@@ -1719,6 +1729,7 @@ mod tests {
                 pad: Default::default(),
                 link: None,
                 running: self.running,
+                quit_row: self.quit_row,
                 cheats: &self.cheats,
                 picture: Some([0.0, 0.0, self.size.x, self.size.y]),
                 keeps: Keeps { all_games: Preset::Sharp },
@@ -1913,6 +1924,27 @@ mod tests {
         r.menu.page = Page::Cheats;
         r.frame(&[], Vec::new());
         assert_eq!(r.menu.page, Page::Pause);
+    }
+
+    #[test]
+    fn a_game_started_from_the_command_line_can_quit_from_its_menu() {
+        // Quit reModel takes Back to games' place, which moves down one.
+        let at = |downs: usize| {
+            let mut r = Rig::new("topskatr");
+            r.quit_row = true;
+            r.press(downs, Nav::Down).run(&[&[Nav::Accept], &[]]);
+            r
+        };
+        assert_eq!(at(6).names(), ["quit"]);
+        assert_eq!(at(7).names(), ["games"]);
+        assert_eq!(at(8).menu.page, Page::Picture);
+        // From the launcher: no Quit row while playing.
+        let mut r = Rig::new("topskatr");
+        r.frame(&[], Vec::new());
+        assert!(!r.shows("Quit reModel"));
+        r.quit_row = true;
+        r.frame(&[], Vec::new());
+        assert!(r.shows("Quit reModel"));
     }
 
     #[test]
@@ -2486,6 +2518,7 @@ mod tests {
                 pad: Default::default(),
                 link: None,
                 running: false,
+                quit_row: false,
                 cheats: &[],
                 picture: None,
                 keeps: Keeps::default(),
@@ -2570,6 +2603,7 @@ mod tests {
                 pad: Default::default(),
                 link: None,
                 running: false,
+                quit_row: false,
                 cheats: &[],
                 picture: None,
                 keeps: Keeps::default(),

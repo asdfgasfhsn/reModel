@@ -17,7 +17,8 @@ A desktop shortcut, front-end entry or Steam Deck entry for one game is that
 command, with `--fullscreen` and `--no-splash` if wanted and `--rom DIR` when
 the ROM folder isn't the default one. On a Steam Deck the AppImage is added
 as a non-Steam game, once per game, with the options as its Launch Options;
-the download's `README.txt` ("Starting one game") has the steps.
+the download's `README.txt` ("Starting one game") has the steps. A game
+started this way has **Quit reModel** in its menu, above Back to games.
 
 At startup the reModel logo shows for 1.5 s, then fades out
 over 0.5 s over the launcher (or the game booting underneath). Any
@@ -2245,6 +2246,10 @@ events only, not yet with a real pad.
   every few seconds, modelled from its frame costs; the title bar counts
   underruns.
 - **Controls**: remap the game's keys and gamepad bindings, below.
+- **Quit reModel** (only in a game started with `--game`, until the
+  launcher has been shown): quit straight from the game, keeping its EEPROM
+  and a resume state as Back to games does; for a shortcut or a Steam Deck
+  entry, where the launcher would be a detour.
 - **Back to games**: leave the game for the launcher (keeping a resume
   state for Continue). The launcher lists the supported sets in the ROM
   folder, read as MAME keeps them (`<set>.zip` or a `<set>/` folder; a game

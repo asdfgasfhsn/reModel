@@ -1407,6 +1407,10 @@ struct Play {
     display: String,
     /// Audio underruns as last logged, and when.
     underruns_logged: u64,
+    /// The launcher has been shown this run. Until it is, a game started
+    /// with `--game` (a shortcut, a Steam entry) has Quit reModel in its
+    /// menu, above Back to games.
+    launcher_seen: bool,
     underrun_logged_at: Option<Instant>,
     /// Following the display: refreshes counted since the game started
     /// following it, and the fraction of one carried over (see `emulate`).
@@ -1714,6 +1718,7 @@ impl Play {
             self.launcher.select_set(set);
         }
         self.launcher.open = true;
+        self.launcher_seen = true;
         // Left from the pad: the launcher's hints say its buttons.
         self.launcher.pad_used |= self.menu.pad_used;
         self.set_menu(false);
@@ -2031,6 +2036,7 @@ impl Play {
                 eprintln!("{set}: {e}");
                 self.menu.error(format!("Can't start {set}: {e}"));
                 self.launcher.open = true;
+                self.launcher_seen = true;
             }
         }
     }
@@ -2535,6 +2541,7 @@ impl Play {
                 pad: controls::PadLive::default(),
                 link: None,
                 running: false,
+                quit_row: false,
                 cheats: &cheats,
             };
             let lui = link_ui(Some(&*s), self.gilrs.as_ref(), link_views.as_ref());
@@ -3270,6 +3277,7 @@ impl Play {
                 self.leave_game();
                 self.set_menu(false);
                 self.launcher.open = true;
+                self.launcher_seen = true;
                 self.menu.error(format!("The network game ended: {why}"));
                 return Ok(0);
             }
@@ -3939,6 +3947,7 @@ impl Play {
                 pad: pad_live,
                 link: self.session.as_ref().and_then(|s| s.link.as_ref()).map(|l| l.n()),
                 running: self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview),
+                quit_row: self.opts.game.is_some() && !self.launcher_seen,
                 cheats: &cheats,
             };
             let link_ui = link_ui(self.session.as_ref(), self.gilrs.as_ref(), g.link.as_ref());
@@ -4355,6 +4364,7 @@ impl Play {
             }
         }
         self.launcher.open = true;
+        self.launcher_seen = true;
     }
 
     /// Start `set` from the launcher (`players` machines linked on one
@@ -4534,6 +4544,7 @@ impl Play {
             pad: pad_live,
             link: None,
             running: false,
+            quit_row: false,
             cheats: &[],
         };
         let navs = std::mem::take(&mut self.navs);
@@ -5646,6 +5657,7 @@ fn main() {
         draw_failures_in_row: 0,
         display: String::new(),
         underruns_logged: 0,
+        launcher_seen: false,
         underrun_logged_at: None,
         refreshes: 0,
         refresh_part: 0.0,
@@ -5732,6 +5744,7 @@ fn main() {
             println!("no {set} in {}: choose a game", play.settings.rom.display());
             play.menu.error(format!("No {set} in {}", play.settings.rom.display()));
             play.launcher.open = true;
+            play.launcher_seen = true;
         }
         None => play.launcher.open = true,
     }
