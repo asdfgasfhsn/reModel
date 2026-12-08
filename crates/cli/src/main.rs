@@ -99,6 +99,7 @@ options:
                        in its tile map each frame, and whether the columns the
                        game streams are the ROM's where the scroll puts them
                        (a summary at the end; `make sky-check`)
+  --no-diagnostics     leave out `run`'s register access log and TGP call statistics (faster)
   --fresh-eeprom       `run` starts from a blank EEPROM and saves none
                        (`make bench`: hashes independent of earlier runs)
   --out DIR            where `run` writes its files (frames/, eeprom.bin, the
@@ -1107,6 +1108,7 @@ fn parse_opts() -> Result<Opts, ExitCode> {
         None => false,
     };
     let (interp, single_thread) = (flag("--interp"), flag("--single-thread"));
+    NO_DIAGNOSTICS.store(flag("--no-diagnostics"), std::sync::atomic::Ordering::Relaxed);
     let jit_sync = flag("--jit-sync");
     if flag("--jit")
         || jit_sync
@@ -3095,6 +3097,9 @@ fn frame_times_report(ms: &[f64]) -> String {
 }
 
 /// `--tgp2a hle`: Model 2A's TGP answered by the function model.
+/// `--no-diagnostics`: leave out the register access log and the TGP call
+/// statistics (faster; `run`'s report then lists none).
+static NO_DIAGNOSTICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static TGP2A_HLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 /// `--smooth`: the in-betweens to draw at each snapshot.
@@ -3107,6 +3112,7 @@ static SMOOTH_TIME: std::sync::Mutex<(u64, f64, f64)> = std::sync::Mutex::new((0
 fn machine(roms: &RomSet) -> model2::Machine {
     let mut m = model2::Machine::new(roms);
     m.bus.geo.set_mode(GEO_MODE.get().copied().unwrap_or_default());
+    m.bus.set_diagnostics(!NO_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed));
     if let Some(t) = m.bus.tgp2a.as_deref_mut() {
         t.use_hle = TGP2A_HLE.get().copied().unwrap_or(false);
     }

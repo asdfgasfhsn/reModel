@@ -17,6 +17,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 - The launcher's live preview costs less. Its picture is drawn when the game runs a frame, not again on each refresh between them (carousel at 1080p and 120 Hz: 55% of a CPU core to 46%). When the window loses focus, or after a minute with no input, the launcher rests: the preview pauses and goes quiet and the launcher stops redrawing but for twice a second (0% CPU and GPU), until input or focus wakes it.
 - With nothing moving but its backdrop (the grid, settings, a carousel with no preview playing), the launcher redraws 30 times a second instead of at every refresh; input brings it back to full rate.
+- Emulation runs faster with the JIT, with no change to what it computes. The i960 JIT no longer works out the time to the next vblank, timer expiry or sound UART event at every block; it keeps it until a timer, an interrupt register, the UART or a vblank changes it. The register access log and Model 2A's TGP call statistics, which only `run`'s report reads, are collected only by the CLI (not by the player), and `make bench` leaves them out with `--no-diagnostics` (together about 10% on Virtua Fighter 2, Daytona USA and Sega Rally, 3% on Top Skater; the interpreter 3-4%).
 
 ## 0.17.4 (2026-12-07): idle pause menu
 

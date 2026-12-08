@@ -168,6 +168,11 @@ pub struct Model2Bus {
     /// Video frames completed (vblanks).
     pub frames: u64,
     next_vblank: u64,
+    /// Cached first cycle at which `retire_insn` may do more than pass
+    /// time (see [`Model2Bus::quiet_retires`]); valid unless `events_dirty`.
+    event_at: u64,
+    /// Set whenever an input of `event_at` changes.
+    events_dirty: bool,
     /// Instructions recompiled code may still run before returning.
     pub budget: u64,
 
@@ -294,6 +299,10 @@ pub struct Model2Bus {
 
     /// Non-memory accesses, by word address.
     pub io_log: AccessLog,
+    /// Collect `io_log` and the TGP interface's call statistics (off by
+    /// default: they cost a map lookup per register access; see
+    /// [`Model2Bus::set_diagnostics`]).
+    diagnostics: bool,
     /// Accesses that hit nothing, by word address.
     pub unmapped: BTreeMap<u32, Access>,
 
@@ -450,6 +459,8 @@ impl Model2Bus {
             now: 0,
             frames: 0,
             next_vblank: FRAME_CYCLES,
+            event_at: 0,
+            events_dirty: true,
             budget: 0,
             irq_request: 0,
             irq_enable: 0,
@@ -517,6 +528,7 @@ impl Model2Bus {
             m2_io: (board == Board::Model2).then(|| Box::new([0; M2_IO_REGS])),
             protection: roms.game.protection.as_ref().map(|p| Box::new(protection::Device::new(p, &roms.program))),
             io_log: AccessLog::default(),
+            diagnostics: false,
             unmapped: BTreeMap::new(),
             probing: false,
             probe: Probe::default(),
@@ -598,6 +610,7 @@ impl Model2Bus {
         let vblank = self.now >= self.next_vblank;
         if vblank {
             self.next_vblank += FRAME_CYCLES;
+            self.events_dirty = true;
             self.frames += 1;
             if self.tex_watch.is_some() {
                 self.watch_textures();
@@ -635,6 +648,7 @@ impl Model2Bus {
 
     /// Raise IRQ request bits (only those already enabled latch).
     pub fn request_irq(&mut self, bits: u32) {
+        self.events_dirty = true;
         let before = irq_line(self.irq_request);
         self.irq_request |= bits & self.irq_enable;
         let after = irq_line(self.irq_request);
@@ -649,17 +663,27 @@ impl Model2Bus {
     /// but time passing and the copro running: no vblank, no timer
     /// expiring, no sound UART interrupt (all `retire_insn` does besides).
     /// The retire after them is the first that may.
-    pub(crate) fn quiet_retires(&self) -> u64 {
+    pub(crate) fn quiet_retires(&mut self) -> u64 {
+        if self.events_dirty {
+            self.event_at = self.compute_event_at();
+            self.events_dirty = false;
+        }
+        debug_assert_eq!(self.event_at, self.compute_event_at(), "stale event horizon");
         // Retire r (from 1) leaves `now` at now + CYCLES_PER_INSN * r.
-        let first = |at: u64| at.saturating_sub(self.now).div_ceil(crate::CYCLES_PER_INSN).max(1);
-        let mut q = first(self.next_vblank);
+        self.event_at.saturating_sub(self.now).div_ceil(crate::CYCLES_PER_INSN).max(1) - 1
+    }
+
+    /// The earliest cycle at which a vblank, a timer expiry or the sound
+    /// UART's interrupt is due: what [`Model2Bus::quiet_retires`] caches.
+    fn compute_event_at(&self) -> u64 {
+        let mut at = self.next_vblank;
         for t in self.timers.iter().filter(|t| t.running) {
-            q = q.min(first(t.started_at + t.reload as u64));
+            at = at.min(t.started_at + t.reload as u64);
         }
         if self.irq_enable & IRQ_UART != 0 && self.irq_request & IRQ_UART == 0 && self.uart.tx_enabled {
-            q = q.min(first(self.uart.ready_at));
+            at = at.min(self.uart.ready_at);
         }
-        q - 1
+        at
     }
 
     /// True if the copro can't change anything the i960 reads until the
@@ -682,7 +706,7 @@ impl Model2Bus {
             c.run_calls(n, sharc::STEPS_PER_INSN, &mut self.mems[BUFFER_RAM].data, self.geo.commands());
         }
         self.now += crate::CYCLES_PER_INSN * n;
-        for &a in io_reads {
+        for &a in io_reads.iter().filter(|_| self.diagnostics) {
             self.io_log.entry(a & !3).or_default().reads += k;
         }
     }
@@ -740,12 +764,26 @@ impl Model2Bus {
             if t.running && self.now - t.started_at >= t.reload as u64 {
                 t.running = false;
                 t.reload = 0xfffff;
+                self.events_dirty = true;
                 self.request_irq(IRQ_TIMER0 << i);
             }
         }
     }
 
+    /// Collect the register access log and (on 2A) the TGP call
+    /// statistics, which `run` reports; not machine state.
+    pub fn set_diagnostics(&mut self, on: bool) {
+        self.diagnostics = on;
+        if let Some(t) = self.tgp2a.as_deref_mut() {
+            t.diagnostics = on;
+        }
+    }
+
+    #[inline]
     fn log(&mut self, addr: u32, write: Option<u32>) {
+        if !self.diagnostics {
+            return;
+        }
         let e = self.io_log.entry(addr & !3).or_default();
         match write {
             Some(v) => {
@@ -812,6 +850,7 @@ impl Model2Bus {
                 let control = addr & 4 != 0;
                 self.uart_log.push((self.now, control, v as u8));
                 self.uart.write(control, v as u8, self.now);
+                self.events_dirty = true;
             }
             0x01c8_0000..=0x01c8_0003 => {}
             _ => return false,
@@ -1117,13 +1156,20 @@ impl Model2Bus {
             0x0098_000c => self.video_30hz = self.sharc.is_some() && v & 1 != 0,
             0x0098_0004..=0x0098_003f => {}
             0x00f8_0000 => self.board_ctrl = v as u8,
-            0x00e8_0000 => self.irq_request &= v,
-            0x00e8_0004 => self.irq_enable = v,
+            0x00e8_0000 => {
+                self.irq_request &= v;
+                self.events_dirty = true;
+            }
+            0x00e8_0004 => {
+                self.irq_enable = v;
+                self.events_dirty = true;
+            }
             0x00f0_0000..=0x00f0_000f => {
                 let t = &mut self.timers[((addr >> 2) & 3) as usize];
                 t.reload = v & 0xff_ffff;
                 t.started_at = self.now;
                 t.running = true;
+                self.events_dirty = true;
             }
             0x01c0_0000..=0x01c0_001f => {
                 // Two 8-bit registers per word, in byte lanes 0 and 2.
@@ -1141,6 +1187,7 @@ impl Model2Bus {
                         let b = (v >> (8 * lane)) as u8;
                         self.uart_log.push((self.now, control, b));
                         self.uart.write(control, b, self.now);
+                        self.events_dirty = true;
                     }
                 }
             }
@@ -1981,6 +2028,7 @@ macro_rules! bus_state {
                 let mut t = [0u64; 3];
                 t.load($io)?;
                 [$bus.now, $bus.frames, $bus.next_vblank] = t;
+                $bus.events_dirty = true;
             });
         plain!($m, $bus, $io; irq_request, irq_enable, raised_lines, timers, copro_ctrl, copro_uploading,
             copro_program, copro_upload_half, copro_booted);
@@ -2173,6 +2221,41 @@ mod tests {
         let mut b = Model2Bus::new(&roms);
         b.geo.set_threaded(false);
         b
+    }
+
+    /// The cached event horizon `quiet_retires` uses always equals the one
+    /// computed from the timers, vblank, interrupt registers and UART, through
+    /// writes to each and retires that expire and raise them.
+    #[test]
+    fn cached_event_horizon_matches_recomputed() {
+        let mut b = bus("overrevb");
+        let mut cpu = i960::cpu::Cpu::default();
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for step in 0..400_000u32 {
+            match rnd() % 64 {
+                0 => b.write32(0x00f0_0000 + 4 * (rnd() % 4) as u32, (rnd() % 3000) as u32),
+                1 => b.write32(0x00e8_0004, rnd() as u32 & 0x7ff),
+                2 => b.write32(0x00e8_0000, rnd() as u32),
+                3 => b.write32(0x01c8_0000, (rnd() % 0x4_0000) as u32 & 0x00ff_00ff | 0x0001_0000),
+                _ => {}
+            }
+            b.retire_insn(&mut cpu);
+            assert_eq!(
+                b.quiet_retires(),
+                {
+                    let at = b.compute_event_at();
+                    at.saturating_sub(b.now).div_ceil(crate::CYCLES_PER_INSN).max(1) - 1
+                },
+                "step {step}"
+            );
+            assert_eq!(b.event_at, b.compute_event_at(), "step {step}");
+        }
     }
 
     /// Tile RAM is 1 MB, repeating through its 2 MB window (`lastbrnx`'s

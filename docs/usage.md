@@ -439,5 +439,7 @@ Gatekeeper and Windows's SmartScreen.
 When emulation changes on purpose, update that set's line in
 `tools/expected-hashes.txt` in the same commit. `make bench` runs from a blank EEPROM
 (`--fresh-eeprom`), so the hashes don't depend on what earlier runs saved in
-`out/GAME/eeprom.bin`.
+`out/GAME/eeprom.bin`. It also passes `--no-diagnostics`: `run` otherwise keeps a
+log of every register access and, on Model 2A, of the TGP's calls (for its
+report, `io.txt` and `tgp-calls.txt`), which costs 4-7% of a JIT run.
 

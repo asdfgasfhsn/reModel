@@ -121,7 +121,9 @@ pub struct Tgp2a {
     /// `CoproData`, 32-bit words).
     pub tables: Vec<u32>,
 
-    // Diagnostics, not machine state.
+    // Diagnostics, not machine state. Collected only when `diagnostics`
+    // is on (they cost a map lookup per call on the I/O path).
+    pub diagnostics: bool,
     pub trace: Vec<Event>,
     pub functions: BTreeMap<u32, Function>,
     open: Open,
@@ -390,6 +392,9 @@ impl Tgp2a {
     fn begin(&mut self, p: u32, v: u32, frame: u64) {
         self.close();
         self.open = Open { port: Some(p), ..Open::default() };
+        if !self.diagnostics {
+            return;
+        }
         let f = self.functions.entry(p).or_default();
         if f.calls == 0 {
             f.first_frame = frame;
@@ -451,7 +456,7 @@ impl Tgp2a {
     }
 
     fn log(&mut self, e: Event) {
-        if self.trace.len() < TRACE_LIMIT {
+        if self.diagnostics && self.trace.len() < TRACE_LIMIT {
             self.trace.push(e);
         }
     }
@@ -459,6 +464,9 @@ impl Tgp2a {
     /// Settle the call being received into its port's statistics.
     fn close(&mut self) {
         if let Some(p) = self.open.port.take() {
+            if !self.diagnostics {
+                return;
+            }
             let o = self.open;
             let f = self.functions.entry(p).or_default();
             *f.args.entry(o.args).or_default() += 1;
@@ -560,7 +568,7 @@ mod tests {
     #[test]
     fn calls_are_counted_with_their_arguments_and_reads() {
         // The stand-in (an unknown program, no chip), which only logs.
-        let mut t = Tgp2a { use_hle: true, ..Tgp2a::default() };
+        let mut t = Tgp2a { use_hle: true, diagnostics: true, ..Tgp2a::default() };
         with_bus(|bus| {
             t.control(0, 0x8000_0000);
             t.data_write(0, 0x1234_5678, 0, 0, bus);
