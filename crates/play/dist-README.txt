@@ -51,15 +51,9 @@ the ROM folder, if it isn't the one above or the one chosen last.
     macOS             open -a reModel --args --game daytona
 
 A shortcut, menu entry or front-end entry for one game is that command.
-On a Steam Deck, in Desktop Mode: Steam, Games, Add a Non-Steam Game to
-My Library, Browse to the AppImage (chmod +x it first), Add Selected
-Programs. Then in the new entry's Properties, set Launch Options to
---game daytona --fullscreen and rename it after the game. Add the
-AppImage once for each game you want its own entry for. The Deck's
-controls drive the game; Start and Select pressed together open the
-menu (Esc on a keyboard). A game started with --game has Quit reModel
-in that menu, which saves and goes back to Steam; Back to games below it
-opens the start screen instead.
+Such a game has Quit reModel in its Esc menu (Start and Select together
+on a pad), above Back to games. For a Steam Deck, a Steam entry per game:
+https://github.com/asdfgasfhsn/reModel/blob/main/docs/steam-deck.md
 
 Keys
 ----

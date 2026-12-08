@@ -97,8 +97,8 @@ sound in the native player; the details, and what each game needed, are in
 From a [release](https://github.com/asdfgasfhsn/reModel/releases): put
 your ROM sets in the ROM folder its `README.txt` names, then run
 `remodel-play` (the launcher) or `remodel-play --game daytona` (straight
-into one game, for a shortcut or a Steam Deck entry; [docs/play.md](docs/play.md), "One
-game from a shortcut").
+into one game, for a shortcut; a Steam Deck has its own guide,
+[docs/steam-deck.md](docs/steam-deck.md)).
 
 From source: requires a Rust toolchain (stable) and `make`.
 
@@ -127,6 +127,7 @@ Guides:
 
 - [docs/usage.md](docs/usage.md): the full command catalogue with examples.
 - [docs/play.md](docs/play.md): the native player, its launcher and settings.
+- [docs/steam-deck.md](docs/steam-deck.md): the player on a Steam Deck, with a Steam entry for each game (untested on a Deck).
 - [docs/photo-mode.md](docs/photo-mode.md): the player's photo mode (free camera, time scrub, depth of field, captures).
 - [docs/web.md](docs/web.md): the browser build.
 - [site/README.md](site/README.md): the promo website, how it is built from your ROMs and published.
