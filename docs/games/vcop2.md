@@ -125,3 +125,7 @@ Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,
 street are 3D; plane B (map 3, 1,010 distinct tiles, vscroll `0x2238` = a
 vertical split; hscroll `0x8E` on map 2) shows a sky patch between buildings
 with no seam or repeat seen. Not investigated further.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC4-15 and RAM IC45-55, 79-89 all GOOD.

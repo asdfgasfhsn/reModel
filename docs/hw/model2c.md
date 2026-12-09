@@ -35,9 +35,13 @@ supported unless a game's section says otherwise.
   10 (IRQ3) while its transmitter can take a byte, and a game may send
   its sound commands from that interrupt (`docs/hw/peripherals.md`,
   `docs/hw/sound.md` §7).
-- *Unconfirmed:* `stcc`'s memory test reports IC29 and IC30 BAD; those are
-  its copro data ROMs (`.29/.30`), which the i960 can only reach through
-  the TGP. Not investigated.
+- *Confirmed (from `stcc`'s code and memory test):* its memory test checks the copro data ROMs
+  (IC29 low halves, IC30 high halves of the pair at TGP external `0x800000`) through the TGP: the i960
+  sends function 15 and the words 2, address, count, in chunks of up to 256 words, and CRCs the first
+  `0x80000` words of each chip (CCITT, start `0xFFFF`, complemented) against the table at ROM `0xC80`.
+  The ROM's own CRCs match those values. They read BAD while the TGP's `REP ARx` took its register
+  from bits 14..12 (`docs/hw/mb86235.md`, section 4): the repeat count loaded from the FIFO is AR1,
+  and the stale register repeated half the chunk and re-read it.
 - *Confirmed (from the programs, the games' I/O and by running them):*
   the geometrizer is render-only, as on 2B. Its programs write only the
   rasteriser FIFO, polygon RAM and status bits (PDR), and the i960 reads

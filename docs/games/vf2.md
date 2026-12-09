@@ -456,3 +456,7 @@ the versions are named.
   why the game uses the yaw two updates old (the hscroll and the streamed window use the same
   value, so they never disagree). Crops of the
   seam before the fix are kept locally only (`out/scratch/keep/`).
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC4-15 and RAM IC45-55, 79-89 all GOOD.

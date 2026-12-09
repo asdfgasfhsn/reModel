@@ -209,3 +209,7 @@ run-ahead 0 (input lag 0).
 - *Confirmed (by running it):* with the idle skip (`docs/idle-skip.md`)
   a 600M-instruction coin-start run (`make bench`) fast-forwards 51.3%
   of its instructions through it, and the state hash is unchanged.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 7 `service` presses and `test` (the TEST MODE list; MEMORY TEST is seventh). Result: ROM IC6-15 and RAM IC45-55 all GOOD.

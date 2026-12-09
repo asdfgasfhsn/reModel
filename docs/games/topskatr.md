@@ -524,3 +524,7 @@ view to the edges. Plane B's maps are not the sky (at the end of the Novice
 run map 2 holds the only scroll, `0x19E`, and a fill; plane A's line scroll
 is the HUD's). Not rendered: `topskatrj` and `topskatru` (same graphics;
 unchecked). No `SkySpec` needed.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC9-16 and RAM IC45-55 all GOOD (the text is red, as the game draws it).

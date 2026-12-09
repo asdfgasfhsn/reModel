@@ -89,3 +89,7 @@ is clearly better in the review pictures); smooth motion; run-ahead 0
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start to frame 6,900, Palm Beach):* **no tile-map sky.** Sky, sea, clouds and land are 3D; plane B's maps are blank (the empty map) and the scroll registers 0 during the race (the course-select screen uses all four maps for its own art). No seam or repeat. Only Palm Beach was reached; the other courses were not run. A survey only.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test` (about 3 billion instructions). Result: ROM IC5-16 and CPU board RAM all GOOD.

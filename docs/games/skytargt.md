@@ -98,3 +98,7 @@ game over, sound. Not yet played by hand. The fourth Model 2A game.
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start to frame 6,900):* **no tile-map sky.** The sky and clouds are a 3D textured dome, the sea and islands 3D too; the tile maps are unscrolled (all scroll registers 0) and hold HUD and screen art. No hard seam seen in the sky; a faint vertical line in the clouds near the 4:3 frame's left part in one frame (a 3D texture seam, not a tile map) was not investigated. A survey only.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test` (about 3 billion instructions). Result: ROM IC6-13 and CPU board RAM GOOD. Video board RAM **IC30-33 and IC43 read BAD** until the 2A's two test-only RAMs were mapped (as `dynamcop`); with them every chip is GOOD.

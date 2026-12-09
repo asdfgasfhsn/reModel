@@ -106,3 +106,7 @@ run-ahead 1.
 
 - *Confirmed (by running it):* the GAME ASSIGNMENTS page (GAME DIFFICULTY, ADVERTISE SOUND, CABINET TYPE (VS), FAVORITE,
   INNINGS) has no link setting and a coin-start run never touches `0x1A10000`-`0x1A14002`: no link play. See `docs/hw/link-board.md` section 14.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC5-16 and RAM IC14-19, 27-30, 58-98, 150 all GOOD.

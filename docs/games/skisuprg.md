@@ -146,3 +146,7 @@ frame about 2,820 (the course load), never in the race. The select screens
 (the world map behind the course choice) are tile art that wide views
 repeat; they are not gameplay and no fix is asked for. No `SkySpec` needed.
 No variants of `skisuprg` exist in the set list.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM board IC13-16 and CPU board RAM IC9-IC116 all GOOD.

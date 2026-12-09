@@ -137,3 +137,7 @@ Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky se
    boss.
 4. What the protection device computes, and what `0x5092D4` spoils.
 5. (Built as a variant: `pltkidsa`, `docs/variants.md`. Its stall on the survey's manifest was the MB86234's register-count repeat; it plays stage 1 to game over. The brown banding in some frames is not checked against the 2A board.)
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* the test menu (Display Check, Input Check, Sound Check, Game Setting, Exit). Result: has **no memory test**.

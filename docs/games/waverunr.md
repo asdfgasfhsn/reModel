@@ -209,3 +209,7 @@ code kept). Compare `docs/games/daytona.md`, "Wide views: the sky seam".
   mode 0 there). Fallback "remember columns seen" is not needed.
 - Before-state crops (32:9, top band): `out/scratch/keep/waverunr-course0-before-3000.png`,
   `waverunr-course0-before-3900.png` (local, not committed).
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC7-16 and CPU board RAM all GOOD.

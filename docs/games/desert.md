@@ -148,3 +148,7 @@ bezel). The third game on the original Model 2 board
 - *Fit with `SkySpec` (now done, above):* as is, `SkySpec { map: 2, slots: &[0x2200000, 0x2300000,
   0x2380000], sectors: 8, first_row: 6 }` (the 18-row panorama has `rows` 18, which `Pano`
   takes from its sector header). The `shift` majority was not run on it.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 7 `service` presses and `start`; this test menu is RED/BLUE, the service switch moves down. Result: ROM board IC6-15 and CPU board IC12-17, 45-50, 54, 55, 58, 59 all GOOD.

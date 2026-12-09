@@ -181,3 +181,7 @@ punches) is left to the player.
 - *Confirmed (by running it):* with the idle skip (`docs/idle-skip.md`)
   a 600M-instruction coin-start run (`make bench`) fast-forwards 74.4%
   of its instructions through it, and the state hash is unchanged.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC9-16 and RAM IC14-IC89 all GOOD.

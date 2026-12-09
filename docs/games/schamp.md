@@ -157,3 +157,7 @@ poster and bezel and finds its other chips in `schamp.zip` or `schamp/`.
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start to frame 6,900: the Green Hill and the Pyramid rings):* **no tile-map sky.** The sky, scenery and ring are 3D; the tile maps hold the round and HUD cards and some leftover art, not a backdrop (plane B's scroll registers are 0 or the line-scroll flag in fights). No seam or repeat in the top half. A survey only; not investigated further.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC7-16 and RAM IC18-19, 79-98, 150 all GOOD.

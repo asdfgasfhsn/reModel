@@ -123,3 +123,7 @@ Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky se
    (the motion).
 5. Mouse aiming (the stick drives a reticle; a `Gun`-style pointer would
    need the reticle's mapping measured, as `gunblade`'s).
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC5-16 and RAM IC79-89, 14-19, 27-30, 98, 150 all GOOD.

@@ -134,3 +134,7 @@ Found by running the game (`make ram-search GAME=hotd TOUR=idle`/`fire`, tours i
   tile maps hold the HUD, the title and menu screens and, at the top of the frame early in the
   attract, a black band that covers the 3D sky inside the 4:3 frame only (unconfirmed what it
   is for). The data ROM holds no `daytona`-style panorama. Nothing to do for the sky.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test` (about 3 billion instructions). Result: ROM board IC5-16 and CPU board RAM IC9-IC116 all GOOD.

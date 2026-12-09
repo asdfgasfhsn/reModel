@@ -166,3 +166,7 @@ player then drops run-ahead and says so.
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start to frame 6,900, the course reached):* **no seam: the sky is 3D** (textured cloud polygons). Plane B's map 2 holds a flat blue fill over the top three quarters, unscrolled (hscroll and vscroll 0, which `widen_base` skips), so the sides are the backdrop colour; the 3D clouds continue across the wide view. Only one course was seen. A survey only.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM GOOD, RAM GOOD (one line each, no per-chip list).

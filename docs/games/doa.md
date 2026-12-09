@@ -249,3 +249,7 @@ run skipped, the state hash unchanged).
   no floor to take off; the tile column is a line from 63.6 (70 to 255), which reModel's tiles do not
   read (they use the palette's 5-bit values), so the select screen is drawn as it was
   (`docs/hw/model2.md` §6.1).
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test` (the first row is IC TEST). Result: ROM IC, RAM IC, VIDEO IC and TGP IC (IC37, IC31) all GOOD.

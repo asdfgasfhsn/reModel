@@ -157,3 +157,7 @@ motion; run-ahead 0 (input lag 0).
   record differs in byte `0x10` (0 to `0x0E`), byte `0x11` (0 to 1), the counter and the checksum. `LinkPlay::free_play`; `--free-play` starts a race from a start press.
 - *Built:* `romset::LinkPlay` for 2 to 4 machines in `link-run`, split screen and `link-net`; `make link-record-test`,
   `link-free-play-test` and `link-net-test GAMES=overrev`. Not played by hand.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM board IC8-16 (each shows its CRC) and RAM GOOD. `overrevb` the same.

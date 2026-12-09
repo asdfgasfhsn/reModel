@@ -183,3 +183,7 @@ save states round-trip.
   left the menu without changing anything: byte `0x2E` 0x00 -> 0x1A (the setting number, 0-based), byte `0x04` 0x01 -> 0x02, byte `0x24`
   0xF2 -> 0xFA (derived: not told apart further), then the header CRC. As `srallyc`'s, in `romset::LinkPlay::free_play`; `--free-play`
   starts a race from a start press with no coin.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC4-15 and RAM IC45-50, 54, 55 all GOOD; `manxttc` the same.

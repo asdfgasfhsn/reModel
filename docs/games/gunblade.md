@@ -109,3 +109,7 @@ players; on the 2B board model it needed nothing new.
   the buildings is 3D and continues across the 4:3 frame's edges; the tile maps hold only the
   HUD (map 0, a few rows) and a short band, with no scroll. The data ROM holds no
   `daytona`-style panorama. Nothing to do.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC9-14 and RAM IC79-89 all GOOD.

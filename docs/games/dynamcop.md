@@ -137,3 +137,7 @@ gets the same matrix from the copro). The cause is not known.
   sky are 3D (a textured sea, a cloud texture overhead) and continue across the 4:3 frame's
   edges; the tile maps hold only the score and power-up HUD, with no scroll. The data ROM holds
   no `daytona`-style panorama. Nothing to do.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`; the test runs for about 3 billion instructions (use 4G steps). Result: ROM board IC4-15 and CPU board IC12-17, 41-44, 65, 66 GOOD. Video board RAM **IC30-33 and IC43 read BAD** until the 2A's two test-only RAMs were mapped (`0x12810000`, 64 KB, and `0x12C00000`, 16 KB: the memory test writes and reads them, nothing else uses them); with them every chip is GOOD. See `docs/hw/model2a.md`.

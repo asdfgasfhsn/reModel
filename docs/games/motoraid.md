@@ -127,3 +127,7 @@ frame 2,900 of a race) and the brake; the punch shows 1 frame. As for
 - *Built:* `romset::LinkPlay` as `indy500`'s (`docs/hw/eeprom-records.md`: the same routine and start value, 36-byte records), with free play.
   Two and four machines link in `link-run` and race (the RIVAL marker, POSITION 10 to 7 of 10 with four), in the split-screen player and over the network
   (`make link-net-test GAMES=motoraid`, `link-free-play-test`, `link-record-test`). Not played by hand.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test` (about 3 billion instructions). Result: ROM IC4-13 and CPU board RAM all GOOD. Video board RAM **IC30-33 and IC43 read BAD** until the 2A's two test-only RAMs were mapped (as `dynamcop`); with them every chip is GOOD.

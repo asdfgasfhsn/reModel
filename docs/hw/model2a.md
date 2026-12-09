@@ -67,6 +67,8 @@ whenever a set has such chips. It also writes 64 KB at
 `0x12810000-0x1281FFFF`, past the luma tables, which nothing maps
 (*unknown*).
 
+*Confirmed (from the memory test of `dynamcop`, `motoraid` and `skytargt`):* the video board has two more RAMs only the memory test uses: IC30-33 (64 KB at `0x12810000`) and IC43 (16 KB at `0x12C00000`), written and read back with the rotating pattern like 2C's IC54/55/81; unmapped, they read BAD. `motoraid` and `manxtt` also write the first block at boot and never read it.
+
 Not seen, so not mapped: the 2C's `0x11000000` render RAM is still mapped
 from the board model's common map, but nothing was found to use it on 2A;
 reads of `0x10800000` once a frame in attract (from frame 925, returning 0

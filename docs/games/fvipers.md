@@ -193,3 +193,7 @@ pixels and "can't tell which is right", above); smooth motion; run-ahead 1.
   of 63.5 in R, 59 in G and 54 in B (`p + 0.2246 c l`), the tile column the same line as `vf2`'s;
   reModel takes the 3D floor off by default (`--table-black off` for the tables as they are;
   `docs/hw/model2.md` §6.1).
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC5-16 and RAM IC18, 19, 79-98, 150 all GOOD.

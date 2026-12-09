@@ -170,3 +170,7 @@ at most on one screen) and `link-net` over a network. Everything below is *confi
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start with gas held to frame 6,900, Qualifying):* **no tile-map sky.** The sky (sunset clouds), grandstands and scenery are 3D; during the race the tile maps are blank except the HUD's plane and the scroll registers are 0 (the `0x8000` line-scroll flag shows only in a menu screen). No seam or repeat. Only `stcc` (the parent) was run; `stcca` and `stccb` (revisions) were not. A survey only.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC9-12, 15, 16, 29, 30 and CPU board RAM all GOOD. IC29 and IC30 (the copro data ROMs, read through the TGP: function 15 of the uploaded TGP program, `REP` over a count the i960 sends) read **BAD** until the MB86235's `REP ARx` register field was decoded from bits 15..13 (see `docs/hw/mb86235.md`): the TGP repeated half of each 256-word chunk, and the i960's CRC (over the first 512 K halfwords of each chip, the stored values at ROM `0xC80`) did not match. With it both are GOOD. `stcca` the same.

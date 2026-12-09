@@ -139,3 +139,7 @@ are a top-down 3D view. In wide views the terrain ends in black triangles
 at the sides (the game sends terrain for the 4:3 frame only; *unconfirmed*:
 whether that is its geometry culling), which is not a tile-map seam
 (plane A's map 0 and map 2 hold only HUD and a fill). Not a `SkySpec` case.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* the test menu (Exit, Display Check, I/O Check, Sound Check, Configuring, Bookkeeping). Result: has **no memory test**.

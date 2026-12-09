@@ -186,3 +186,7 @@ values.
   frame and the clouds continue across it. Plane B's map 2 is a full map with 24 distinct
   entries and no scroll (HSCROLL 0), map 3 holds 1,472 static entries (rows 0-48); the data ROM holds no
   `daytona`-style panorama (a scan for the structure finds none). Nothing to do.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC7-16 and RAM IC14-30, 54-98, 150 all GOOD.

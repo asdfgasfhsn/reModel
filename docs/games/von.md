@@ -190,3 +190,7 @@ Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,
 cloud sky and sea are 3D, continuing across the widened view; the tile maps
 hold only the HUD (map 0; the other three are a single tile). No `SkySpec`
 needed.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC9-12 and RAM IC14-30, 79-98, 150 all GOOD.

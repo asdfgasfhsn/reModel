@@ -176,3 +176,7 @@ pixels past the 4:3 frame before plain blue sky begins, with no hard seam
 or repeated cloud block seen. *Unconfirmed:* nothing streamed was looked
 for; the stage is on rails and the camera pan is small, so a seam may
 show only in other stages. No fix is asked for on this evidence.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 9 `service` presses and `test` (the TEST MODE list; MEMORY TEST is ninth). Result: ROM-board IC6-15 and CPU-board RAM IC12-IC59 all GOOD.

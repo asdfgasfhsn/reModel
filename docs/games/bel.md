@@ -150,3 +150,7 @@ the lag measured above (one measurement).
   run (only the column-set check above), so whether the 3/4 majority holds on `bel`'s
   panoramas is unconfirmed; one of them has only 64 distinct columns of 256, so its ties
   (`rivals == 1`) may leave the sides as they are.
+
+## Memory test
+
+- *Confirmed (by running it, `remodel run` with a scripted input):* test@600-700 held from early in the boot (at 1300 the game is already in attract and the switch is not seen), then 8 `service` presses and `test`. Result: ROM board IC5-16 and the CPU board's RAM (IC9-IC116) all GOOD.
