@@ -111,6 +111,12 @@ mirrored-repeat per axis, so tiling works as before. Pixels with alpha < 0.5
 are transparent (like texel 15 of a translucent texture), and colour is
 weighted by alpha so transparent pixels' RGB does not bleed into edges.
 
+*Known limitation:* in a game whose colour tables sit on a floor
+(`vf2`, `fvipers`; `docs/play.md`, "Screen") the floor is taken off the
+whole 3D layer after this, pack pixels included, so a pack's dark pixels
+come out darker than the ratio below intends. Not yet examined;
+`--table-black off` draws them as before.
+
 **Lighting.** The replacement stands for the texture at full luma, as
 dumped. For each pixel, the rasteriser takes the original texel under it
 (filtered as usual) and computes per channel what the original pipeline

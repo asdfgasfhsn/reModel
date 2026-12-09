@@ -16,6 +16,11 @@ Short answers; each links to the full description further down.
 
 ### The picture is too bright, or too dark
 
+Some games build their colours over a floor of grey that an arcade
+monitor was set up to show as black. reModel now takes that floor off by
+default where the game's own colour tables show one (Virtua Fighter 2 and
+Fighting Vipers, and the original Model 2 games), so blacks are black;
+`--table-black off` shows the colours as they were. For your own screen:
 Esc, then the **Picture** page: its **Screen** rows adjust the finished
 picture for the screen you play on. **Black level** (Game's, Deeper,
 Deepest) is for screens that show the game's black as grey; **Gamma**
