@@ -76,14 +76,16 @@ to every game; from a game's menu, to that game. For one run:
 
 Operator (test) menu
 --------------------
-F2 is the cabinet's Test switch and F1 its Service switch. Press F2 in
-the attract screens (not during a game) for the game's operator menu:
-in most games F1 moves and F2 selects (the screen says how). What is
-changed there (difficulty, coin settings, free play, ...) is kept
-between sessions. Leave the gun calibration, link and cabinet settings
-alone: a changed link setting can stop a game starting on its own. To
-start from the defaults again, delete eeprom.bin and io-settings.bin or
-sram.bin from the game's folder (see Files).
+The cabinet's test menu: coins, difficulty, free play, records. Choose
+Operator menu in the Esc menu, or press Select + X twice on a pad, or
+press F2 (the cabinet's Test switch) in the attract screens. A bar along
+the bottom says how to move in it: on a pad d-pad down is Next, A is
+Choose, B is Done; on the keyboard F1 (Service), F2 (Test), Esc. What is
+changed there is kept between sessions. Leave the gun calibration, link
+and cabinet settings alone: a changed link setting can stop a game
+starting on its own. Factory settings (Esc menu, More page, press it
+twice) puts a game's settings and records back to how it left the
+factory and restarts it; save slots and controls are kept.
 More: https://github.com/asdfgasfhsn/reModel/blob/main/docs/play.md#operator-test-menu
 
 Keys
@@ -183,14 +185,6 @@ Select alone is still the game's (the coin).
     Select + L1      quick load
     Select + X       operator menu (press twice: it ends the game in
                      progress)
-
-Operator menu (a cabinet's test menu: coins, difficulty, records): choose
-Operator menu in the Esc menu, or press Select + X twice. The game's test
-menu opens, a bar along the bottom says how to move in it (pad: d-pad down
-is Next, A is Choose, B is Done; keyboard: F1, F2, Esc). Leave alone gun
-calibration, link and cabinet settings. Factory settings (Esc menu, More)
-puts a game's settings and records back to how it left the factory and
-restarts it.
 
 Gamepads work too; the one used last drives the game. Top Skater: left
 stick steers, right trigger or B slides, A / X jump, Start, Back coins,

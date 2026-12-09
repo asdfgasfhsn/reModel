@@ -28,11 +28,27 @@ picture. Details: ["Screen"](#screen), below.
 
 ### The operator (test) menu
 
-**F2** is the cabinet's Test switch and **F1** its Service switch. Press
-F2 in the attract screens (not during a game): in most games F1 moves
-and F2 selects. What is changed there is kept between sessions. Details,
-the games that differ, and what not to change: ["Operator (test)
-menu"](#operator-test-menu).
+Choose **Operator menu** in the Esc menu, press **Select + X** twice on a
+pad, or press **F2** (the cabinet's Test switch) in the attract screens.
+A bar along the bottom says how to move in it: on a pad d-pad down is
+Next, A is Choose and B is Done; on the keyboard F1 (Service) moves and
+F2 (Test) selects in most games. What is changed there is kept between
+sessions. Details, the games that differ, and what not to change:
+["Operator (test) menu"](#operator-test-menu).
+
+### Back to factory settings
+
+**Factory settings**, the last row of the menu's More page (press it
+twice), puts the game's own settings and records back to how it left the
+factory and restarts it. Save slots, controls and reModel's settings are
+kept. Details: ["Factory settings"](#factory-settings).
+
+### Gamepad shortcuts (menu, photo mode, quick save)
+
+Hold **Select** (Back, View) and press a second button: Start for the
+menu, Y for photo mode, RB to quick save, LB to quick load, X (twice) for
+the operator menu. Select tapped alone is still the coin. The full table:
+["Gamepad shortcuts"](#gamepad-shortcuts).
 
 ### The Music slider does nothing
 
