@@ -13,7 +13,7 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.18.1 (2026-12-10): wide HUD fixes and Daytona's memory test
 
 - Wide views, HUD at the edges: the 3D parts of two HUDs move with the rest. `daytona`'s mini map (course outline and car markers) goes out with the CONDITION box instead of staying between the radar and the scene, in every camera and on the Advanced course; `overrev`'s rev counter needle goes out with its dial in the chase and bumper views (issue #5; its window's number depends on the camera, and its clip box moves with it). Two new selections for a game's `hud_element_windows`: the flat polygons drawn at depth 0 (`HUD_SCREEN_POLYS`) and any one-polygon window (`HUD_LONE_BOXED_POLY_WINDOWS`); a moved polygon's clip box now moves with it unless it spans the width. Rendering only: state hashes and the 4:3 picture are unchanged; `srallyc` and `topskatr` render the same pictures.
 - `daytona`'s test menu MEMORY TEST now reads GOOD for IC 6 and IC 7 (it read BAD): the test checksums a 2 MB window at `0x2800000` and the two 512 KB chips of the last main data pair filled only half of it, the second half reading as zeros. The pair now repeats through its window, as the checksums in the program show the board does (`Game::last_main_pair_window`; docs/games/daytona.md).
