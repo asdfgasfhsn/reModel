@@ -290,7 +290,9 @@ fn control(w: u64, addr: u32) -> Control {
         0x00 => Control::Nop,
         // The immediate form is the only one observed; EF1 != 0 selects ARx.
         0x01 if ef1 == 0 => Control::Rep(ef2),
-        0x01 => Control::RepAr((ef2 >> 12) & 7),
+        // The register is in bits 15..13 (stcc's memory test: the count it
+        // loaded from the FIFO is AR1, `REP AR1` is 0x2000).
+        0x01 => Control::RepAr((ef2 >> 13) & 7),
         0x02 if ef1 == 0 => Control::SetL(ef2),
         0x02 => Control::SetLAr((ef2 >> 12) & 7),
         0x03 => Control::ClrF { input: ef1 & 1 != 0, output: ef1 & 2 != 0 },
@@ -624,6 +626,13 @@ mod tests {
             (31, 27, 0x14),
         ]);
         assert_eq!(decode(0, w).to_string(), "FADD AA1, AB2, MA3 ; FMUL MA0, MB1, AA4");
+    }
+
+    #[test]
+    fn rep_register_is_in_bits_15_to_13() {
+        // stcc's memory-test function (word 0x249): REP with EF1 != 0 and
+        // EF2 0x2000 repeats AR1 times, the count it loaded from the FIFO.
+        assert_eq!(decode(0x249, 0xc700_0200_007f_2000).to_string(), "REP AR1");
     }
 
     #[test]
