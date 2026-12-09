@@ -68,6 +68,11 @@ pub enum Action {
     SetFolder(Folder, Option<String>),
     /// Start the game again from power-on.
     Reset,
+    /// Operator mode: the pad walks the game's test menu (`operator`).
+    Operator,
+    /// Factory settings: delete the game's own settings and resume state,
+    /// and start it again if it's running (`factory`).
+    Factory,
     /// Open photo mode.
     Photo,
     /// Open the Players screen: who plays which seat.
@@ -184,6 +189,10 @@ pub struct Menu {
     fresh: HashMap<u8, egui::ColorImage>,
     /// Reset game was selected once, and wants a second.
     reset_armed: Option<Instant>,
+    /// Operator menu was selected once, and wants a second.
+    operator_armed: Option<Instant>,
+    /// Factory settings (More) was selected once, and wants a second.
+    factory_armed: Option<Instant>,
     /// The menu was opened straight onto a page (the launcher's game page
     /// does that): going back from it closes the menu instead of showing
     /// the pause menu.
@@ -371,6 +380,12 @@ struct Rows<'a> {
     reset: Vec<&'static str>,
     /// The focused row is the game's own.
     own_focused: bool,
+    /// Factory settings was pressed once already (it wants a second).
+    factory_armed: bool,
+    /// Factory settings was pressed this frame.
+    factory: bool,
+    /// The next row is an action, not a choice: no arrows.
+    action: bool,
 }
 
 /// The settings each row of the settings pages is (by its label), for what
@@ -411,6 +426,9 @@ impl<'a> Rows<'a> {
             reset_pressed: false,
             reset: Vec::new(),
             own_focused: false,
+            factory_armed: false,
+            factory: false,
+            action: false,
         }
     }
 
@@ -483,6 +501,9 @@ impl<'a> Rows<'a> {
             );
         }
         for (rect, dir, on) in [(left, -1.0, can.0), (right, 1.0, can.1)] {
+            if self.action {
+                break;
+            }
             let c = rect.center() + vec2(0.0, 4.0 * s);
             let color = if on { theme::CYAN } else { DIM.gamma_multiply(0.35) };
             let tip = c + vec2(6.0 * dir, 0.0) * s;
@@ -714,6 +735,8 @@ impl Menu {
             self.sys = system::State::default();
             self.thumbs.clear();
             self.reset_armed = None;
+            self.operator_armed = None;
+            self.factory_armed = None;
             self.direct = false;
             self.close_asked = false;
             self.own_focused = false;
@@ -786,6 +809,7 @@ impl Menu {
     /// opened straight onto the page.
     fn back_to_pause(&mut self) {
         self.page = Page::Pause;
+        self.factory_armed = None;
         self.pause_focus = Focus::default();
         if self.direct {
             self.close_asked = true;
@@ -813,8 +837,13 @@ impl Menu {
         if self.reset_armed.is_some_and(|t| t.elapsed() > RESET_CONFIRM) {
             self.reset_armed = None;
         }
+        if self.operator_armed.is_some_and(|t| t.elapsed() > RESET_CONFIRM) {
+            self.operator_armed = None;
+        }
         let playing = view.playing.is_some();
         let armed = self.reset_armed.is_some();
+        let operator_armed = self.operator_armed.is_some();
+        let mut arm_operator = false;
         let used = view.saves.iter().flatten().count();
         let (picture, sound, speed) = summary(settings);
         let mut go: Option<(Page, Tab)> = None;
@@ -884,6 +913,24 @@ impl Menu {
                                 arm = true;
                             }
                         }
+                        // Walk the game's test menu with the pad: ends the game in progress. Not in link
+                        // play (several machines in one window) or a network game (the others would wait).
+                        if view.running || view.link.is_some() {
+                            let id = ui.make_persistent_id("operator-net-row");
+                            let note = if view.running { OPERATOR_NET_NOTE } else { OPERATOR_LINK_NOTE };
+                            ui.add_enabled_ui(false, |ui| {
+                                theme::menu_row2(ui, id, "Operator menu", note, false);
+                            });
+                        } else {
+                            let sub = if operator_armed { OPERATOR_ARMED } else { OPERATOR_NOTE };
+                            if focus.menu_row2(ui, "operator", "Operator menu", sub) {
+                                if operator_armed {
+                                    actions.push(Action::Operator);
+                                } else {
+                                    arm_operator = true;
+                                }
+                            }
+                        }
                     }
                     if playing && view.quit_row && focus.menu_row(ui, "Quit reModel", "") {
                         actions.push(Action::Quit);
@@ -933,8 +980,15 @@ impl Menu {
         self.pause_focus.end();
         if arm {
             self.reset_armed = Some(Instant::now());
+            self.operator_armed = None;
             self.warn("Select Reset game again to confirm");
         }
+        if arm_operator {
+            self.operator_armed = Some(Instant::now());
+            self.reset_armed = None;
+            self.warn("Select Operator menu again: it ends the game in progress");
+        }
+
         if let Some((page, tab)) = go {
             self.go_to(page, tab);
         }
@@ -943,6 +997,8 @@ impl Menu {
     /// Go to `page` (and `tab`, for Settings) with its state fresh.
     fn go_to(&mut self, page: Page, tab: Tab) {
         self.reset_armed = None;
+        self.operator_armed = None;
+        self.factory_armed = None;
         self.page = page;
         if page == Page::Settings {
             self.tab = tab;
@@ -1102,7 +1158,11 @@ impl Menu {
         let (pad_used, own_before) = (self.pad_used, self.own_focused);
         let focus = &mut self.settings_focus;
         focus.show = nav_mode;
+        if self.factory_armed.is_some_and(|t| t.elapsed() > RESET_CONFIRM) {
+            self.factory_armed = None;
+        }
         let mut rows = Rows::new(focus, nav_mode);
+        rows.factory_armed = self.factory_armed.is_some();
         rows.inherit = view.inherit;
         rows.game = who;
         rows.reset_pressed = reset_pressed;
@@ -1157,8 +1217,16 @@ impl Menu {
             });
             false
         });
-        let Rows { reset, own_focused, .. } = rows;
+        let Rows { reset, own_focused, factory, .. } = rows;
         self.own_focused = own_focused;
+        if factory {
+            if self.factory_armed.take().is_some() {
+                actions.push(Action::Factory);
+            } else {
+                self.factory_armed = Some(Instant::now());
+                self.warn(FACTORY_ARMED);
+            }
+        }
         if !reset.is_empty() {
             actions.push(Action::ResetKeys(reset));
         }
@@ -1184,8 +1252,21 @@ impl Menu {
 const PANEL_W: f32 = 380.0;
 const HEADER_H: f32 = 84.0;
 const FOOTER_H: f32 = 48.0;
-/// Reset game wants a second selection within this long.
+/// Reset game (and Operator menu, and Factory settings) want a second
+/// selection within this long.
 const RESET_CONFIRM: Duration = Duration::from_secs(4);
+
+/// The Operator menu row's second line: at rest, armed, and where it is off.
+const OPERATOR_NOTE: &str = "Walk the game's test menu with the pad";
+const OPERATOR_ARMED: &str = "Again to confirm: ends the game in progress";
+const OPERATOR_NET_NOTE: &str = "Not in a network game.";
+const OPERATOR_LINK_NOTE: &str = "Not in link play.";
+
+/// What Factory settings says on More, and when it has been pressed once.
+const FACTORY_HELP: &str = "Puts this game's own settings (its test menu: difficulty, coins, calibration, \
+    records) back to as it left the factory and restarts it. Save slots, controls and reModel's settings are kept; \
+    Continue for this game is cleared.";
+const FACTORY_ARMED: &str = "Press again: high scores and records are erased too";
 
 /// The panel's rectangle and the regions in it, tiling it top to bottom:
 /// header, body, extra (a page's own footer, `extra_h` design points, maybe
@@ -1621,6 +1702,14 @@ fn more_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &Vi
              sharpness.",
         );
     }
+    if view.game.is_some() && view.system.is_none() && !view.running {
+        let (value, help) = if rows.factory_armed { ("Press again", FACTORY_ARMED) } else { ("", FACTORY_HELP) };
+        rows.action = true;
+        if rows.row(ui, "Factory settings", value, (false, false), help) == Step::Cycle {
+            rows.factory = true;
+        }
+        rows.action = false;
+    }
 }
 
 #[cfg(test)]
@@ -1799,14 +1888,14 @@ mod tests {
         /// Into the Settings screen (by Sound, then back two tabs), onto its
         /// first row.
         fn open_settings(&mut self) -> &mut Rig {
-            self.press(9, Nav::Down).run(&[&[Nav::Accept], &[], &[Nav::PrevGroup], &[Nav::PrevGroup], &[]]);
+            self.press(10, Nav::Down).run(&[&[Nav::Accept], &[], &[Nav::PrevGroup], &[Nav::PrevGroup], &[]]);
             assert_eq!(self.menu.tab, Tab::Display);
             self
         }
 
         /// Into the Picture page, onto its first widget (the first style).
         fn open_picture(&mut self) -> &mut Rig {
-            self.press(7, Nav::Down).run(&[&[Nav::Accept], &[]]);
+            self.press(8, Nav::Down).run(&[&[Nav::Accept], &[]]);
             assert_eq!(self.menu.page, Page::Picture);
             self
         }
@@ -1846,6 +1935,8 @@ mod tests {
                 Action::ResetKeys(_) => "reset-keys",
                 Action::SetFolder(..) => "set-folder",
                 Action::Reset => "reset",
+                Action::Operator => "operator",
+                Action::Factory => "factory",
                 Action::Photo => "photo",
                 Action::Players => "players",
                 Action::Cheat(_) => "cheat",
@@ -1955,9 +2046,9 @@ mod tests {
             r.press(downs, Nav::Down).run(&[&[Nav::Accept], &[]]);
             r
         };
-        assert_eq!(at(6).names(), ["quit"]);
-        assert_eq!(at(7).names(), ["games"]);
-        assert_eq!(at(8).menu.page, Page::Picture);
+        assert_eq!(at(7).names(), ["quit"]);
+        assert_eq!(at(8).names(), ["games"]);
+        assert_eq!(at(9).menu.page, Page::Picture);
         // From the launcher: no Quit row while playing.
         let mut r = Rig::new("topskatr");
         r.frame(&[], Vec::new());
@@ -1970,8 +2061,8 @@ mod tests {
     #[test]
     fn the_pause_menu_lists_what_to_do_then_the_settings() {
         // Resume, Quick save, Quick load, Save slots, Photo mode, Reset
-        // game, Back to games; then Picture, Controls, Sound, Speed and
-        // latency.
+        // game, Operator menu, Back to games; then Picture, Controls, Sound,
+        // Speed and latency.
         let at = |downs: usize| {
             let mut r = Rig::new("topskatr");
             r.press(downs, Nav::Down).run(&[&[Nav::Accept], &[]]);
@@ -1981,13 +2072,13 @@ mod tests {
         assert_eq!(at(2).names(), ["load"]);
         assert_eq!(at(3).menu.page, Page::SaveLoad);
         assert_eq!(at(4).names(), ["photo"]);
-        assert_eq!(at(6).names(), ["games"]);
-        assert_eq!(at(7).menu.page, Page::Picture);
-        assert!(at(8).menu.on_controls());
-        let r = at(9);
+        assert_eq!(at(7).names(), ["games"]);
+        assert_eq!(at(8).menu.page, Page::Picture);
+        assert!(at(9).menu.on_controls());
+        let r = at(10);
         assert_eq!((r.menu.page, r.menu.tab), (Page::Settings, Tab::Sound));
         // Speed and latency is the last row.
-        for downs in [10, 30] {
+        for downs in [11, 30] {
             let r = at(downs);
             assert_eq!((r.menu.page, r.menu.tab), (Page::Settings, Tab::Motion), "{downs}");
         }
@@ -2009,6 +2100,80 @@ mod tests {
         r.menu.reset_armed = r.menu.reset_armed.map(|t| t - RESET_CONFIRM * 2);
         r.run(&[&[Nav::Accept]]);
         assert!(r.actions.is_empty(), "too late: it asks again");
+    }
+
+    #[test]
+    fn operator_menu_asks_twice_after_reset_game() {
+        let mut r = Rig::new("topskatr");
+        r.press(6, Nav::Down).run(&[&[Nav::Accept], &[]]);
+        assert!(r.actions.is_empty(), "the first only asks");
+        assert!(r.shows("Again to confirm: ends the game in progress"), "{:?}", r.texts);
+        r.run(&[&[Nav::Accept]]);
+        assert_eq!(r.names(), ["operator"]);
+        // Moving the focus about does not disarm it, and the row is where Reset game ends.
+        let mut r = Rig::new("topskatr");
+        r.press(6, Nav::Down).run(&[&[Nav::Accept], &[Nav::Up], &[Nav::Down], &[Nav::Accept]]);
+        assert_eq!(r.names(), ["operator"]);
+        // Too late: it asks again.
+        let mut r = Rig::new("topskatr");
+        r.press(6, Nav::Down).run(&[&[Nav::Accept]]);
+        r.menu.operator_armed = r.menu.operator_armed.map(|t| t - RESET_CONFIRM * 2);
+        r.run(&[&[Nav::Accept]]);
+        assert!(r.actions.is_empty());
+        // Arming one disarms the other.
+        let mut r = Rig::new("topskatr");
+        r.press(5, Nav::Down).run(&[&[Nav::Accept], &[Nav::Down], &[Nav::Accept]]);
+        assert!(r.actions.is_empty() && r.menu.reset_armed.is_none() && r.menu.operator_armed.is_some());
+    }
+
+    #[test]
+    fn operator_menu_is_greyed_in_a_network_game_and_in_link_play() {
+        let mut r = Rig::new("topskatr");
+        r.running = true;
+        r.run(&[&[]]);
+        assert!(r.shows("Operator menu") && r.shows("Not in a network game."), "{:?}", r.texts);
+        // Not reachable: the focus skips it, so a press never arms it.
+        r.press(6, Nav::Down).run(&[&[Nav::Accept], &[Nav::Accept]]);
+        assert!(!r.names().contains(&"operator"));
+        assert!(r.menu.operator_armed.is_none());
+    }
+
+    #[test]
+    fn factory_settings_is_on_more_and_asks_twice() {
+        let mut r = Rig::new("topskatr");
+        r.open_tab(Tab::More);
+        assert!(r.shows("Factory settings"), "{:?}", r.texts);
+        // It is the last row on More: down to it, A asks, A again does it.
+        r.press(30, Nav::Down).run(&[&[Nav::Accept]]);
+        assert!(r.actions.is_empty(), "the first only asks");
+        assert!(r.menu.factory_armed.is_some());
+        r.run(&[&[]]);
+        assert!(r.shows("Press again") && r.shows(FACTORY_ARMED), "{:?}", r.texts);
+        r.run(&[&[Nav::Accept]]);
+        assert_eq!(r.names(), ["factory"]);
+        assert!(r.menu.factory_armed.is_none());
+        // Too late: it asks again.
+        let mut r = Rig::new("topskatr");
+        r.open_tab(Tab::More);
+        r.press(30, Nav::Down).run(&[&[Nav::Accept]]);
+        r.menu.factory_armed = r.menu.factory_armed.map(|t| t - RESET_CONFIRM * 2);
+        r.run(&[&[Nav::Accept]]);
+        assert!(r.actions.is_empty() && r.menu.factory_armed.is_some());
+    }
+
+    #[test]
+    fn factory_settings_has_its_help_and_is_not_in_a_network_game_or_system_settings() {
+        let mut r = Rig::new("topskatr");
+        r.open_tab(Tab::More);
+        r.press(30, Nav::Down).run(&[&[]]);
+        assert!(r.shows("Puts this game's own settings"), "{:?}", r.texts);
+        assert!(r.shows("Continue for this game is cleared."), "{:?}", r.texts);
+        let mut r = Rig::new("topskatr");
+        r.open_tab(Tab::More);
+        assert!(r.shows("Factory settings"));
+        r.running = true;
+        r.run(&[&[]]);
+        assert!(!r.shows("Factory settings"));
     }
 
     #[test]
@@ -2763,7 +2928,7 @@ mod tests {
     impl Rig {
         /// Into the Controls page, onto its first action.
         fn open_controls(&mut self) -> &mut Rig {
-            self.press(8, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+            self.press(9, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
             assert_eq!(self.menu.page, Page::Controls);
             self
         }

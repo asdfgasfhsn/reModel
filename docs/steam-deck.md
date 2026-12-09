@@ -57,6 +57,15 @@ every game.
 | Quit back to Steam | **Quit reModel** in that menu, or Steam's own Exit game. Either way the player writes the EEPROM (settings, records) and a resume state (Continue, in the launcher) before it ends |
 | Go to the launcher | **Back to games**, below Quit reModel |
 | Remap | the menu's **Controls** page, per game |
+| Photo mode | hold **View** (the Deck's Select) and press **Y** |
+| Quick save, quick load | hold **View** and press **R1** (save) or **L1** (load) |
+| Operator (test) menu | hold **View** and press **X** twice (it ends the game in progress), or **Operator menu** in the Select menu. d-pad down is next, A is choose, B is done; see [play.md](play.md), "Operator (test) menu" |
+| Factory settings | the menu's **Settings**, More page, **Factory settings** (twice) |
+
+View alone is still the game's (the coin on most games), when you let go of
+it: the shortcuts above are never also a coin. The Deck's View is the pad's
+Select, and Menu is Start. The table of shortcuts is in
+[play.md](play.md), "Gamepad shortcuts".
 
 Each game's pad layout is in [play.md](play.md) ("Keys"). The light-gun
 games (The House of the Dead, Behind Enemy Lines) aim with a crosshair the

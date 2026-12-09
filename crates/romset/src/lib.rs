@@ -12,6 +12,7 @@ pub mod controls;
 pub mod games;
 pub mod kept;
 pub mod locate;
+pub mod operator;
 pub mod pokes;
 mod sha1;
 pub mod variants;

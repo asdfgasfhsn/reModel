@@ -37,6 +37,7 @@ mod cabinet;
 mod cheats;
 mod controls;
 mod draw;
+mod factory;
 mod focus;
 mod hints;
 mod launcher;
@@ -46,6 +47,7 @@ mod log;
 mod menu;
 mod netpage;
 mod netplay;
+mod operator;
 mod pack;
 mod pad;
 mod perf;
@@ -1428,6 +1430,10 @@ struct Play {
     /// Between the pad and the game: the menu's buttons, and buttons kept
     /// from the game.
     gate: pad::Gate,
+    /// Operator mode (the pad walks the game's test menu), while it is on.
+    operator: Option<operator::Mode>,
+    /// Select+X was pressed once, and wants a second (`operator::CONFIRM`).
+    operator_armed: Option<Instant>,
     /// Light guns: the mouse (window position, None outside the window;
     /// left and right buttons), once it has moved over the window, aims
     /// player 1; the pad's stick cursor aims player 2 then, else player 1.
@@ -1784,6 +1790,8 @@ impl Play {
     /// unless it's the launcher's preview or a scripted run.
     fn leave_game(&mut self) {
         self.underruns_logged = 0;
+        self.operator = None;
+        self.operator_armed = None;
         self.leave_photo();
         let Some(mut s) = self.session.take() else { return };
         if s.link.is_some() {
@@ -2623,12 +2631,20 @@ impl Play {
                 cheats: &cheats,
             };
             let lui = link_ui(Some(&*s), self.gilrs.as_ref(), link_views.as_ref());
+            let operator_bar = self.operator.clone();
             draw_overlay(g, &target, false, [w, h], Some(ppp), |ctx| {
                 if let (Some(b), Some((rect, pic))) = (bezel.as_mut(), at) {
                     b.paint(ctx, rect, pic, w as f32, ctx.pixels_per_point());
                 }
                 if let Some((cells, views, empty, seats, title)) = &lui {
                     link_labels(ctx, ctx.pixels_per_point(), cells, views, *empty, seats, title);
+                }
+                if let Some(mode) = operator_bar.as_ref().filter(|_| !menu.open) {
+                    operator::paint(
+                        ctx,
+                        mode,
+                        Some([origin.0 as f32, origin.1 as f32, view.width as f32, view.height as f32]),
+                    );
                 }
                 // The menu as it is (drawing it changes nothing).
                 if menu.open {
@@ -3150,6 +3166,14 @@ impl Play {
             }
             return;
         }
+        if self.operator.is_some() && self.operator_event(ev) {
+            return;
+        }
+        if let (Event::Pressed(b), false) = (ev, self.menu.open) {
+            if let Some(hotkey) = self.gate.hotkey(b) {
+                return self.hotkey(hotkey, now);
+            }
+        }
         if let Event::Pressed(b) = ev {
             if self.gate.press(b, now, self.menu.open) {
                 self.set_menu(!self.menu.open);
@@ -3160,6 +3184,80 @@ impl Play {
         if self.menu.open {
             self.navs.extend(self.pad_nav.event(ev, now));
         }
+    }
+
+    /// A pad event in operator mode: d-pad down is `service` and A is
+    /// `test` (kept from the game's bindings, `Gate::operator`), B ends the
+    /// mode. True if the event is used up.
+    fn operator_event(&mut self, ev: pad::Event) -> bool {
+        let Some(op) = &mut self.operator else { return false };
+        if op.pad_event(ev) {
+            self.gate.keep(gilrs::Button::East);
+            self.end_operator();
+            return true;
+        }
+        false
+    }
+
+    /// Operator mode is over: the game has its buttons back.
+    fn end_operator(&mut self) {
+        self.operator = None;
+        self.operator_armed = None;
+        self.gate.operator = false;
+    }
+
+    /// What Select and a button do with the menu closed (`pad::Hotkey`):
+    /// photo mode, quick save and load act at once, as the keyboard's F8,
+    /// F5 and F9 do; the operator menu asks for a second press.
+    fn hotkey(&mut self, hotkey: pad::Hotkey, now: Instant) {
+        use pad::Hotkey;
+        match hotkey {
+            Hotkey::QuickSave => self.save_slot(0),
+            Hotkey::QuickLoad => self.load_slot(0),
+            Hotkey::Photo => {
+                if self.session.as_ref().is_some_and(|s| !s.preview) {
+                    self.set_menu(false);
+                    if let Err(e) = self.enter_photo() {
+                        self.menu.error(format!("Photo mode: {e}"));
+                    }
+                }
+            }
+            Hotkey::Operator => {
+                if let Err(why) = self.operator_allowed() {
+                    return self.menu.warn(format!("Operator menu: {why}"));
+                }
+                if operator::waiting(self.operator_armed, now) {
+                    self.operator_armed = None;
+                    self.start_operator(true);
+                } else {
+                    self.operator_armed = Some(now);
+                    self.menu.warn("Select+X again: operator menu (ends the game in progress)");
+                }
+            }
+        }
+    }
+
+    /// Why the operator menu can't be started now, if it can't.
+    fn operator_allowed(&self) -> Result<(), &'static str> {
+        let Some(s) = self.session.as_ref().filter(|s| !s.preview) else { return Err("no game is running") };
+        if s.net.is_some() {
+            return Err("not in a network game");
+        }
+        if s.link.is_some() || seated_players(s, &self.seats) >= 2 {
+            return Err("not in link play or with seated players");
+        }
+        Ok(())
+    }
+
+    /// Start operator mode: the menu is closed, the game runs on, `test` is
+    /// tapped for a few frames (that opens its test menu), and the pad's d-pad
+    /// down and A are `service` and `test` until B, the Esc menu, a reset
+    /// or the game's end.
+    fn start_operator(&mut self, pad_used: bool) {
+        let Some(set) = self.session.as_ref().filter(|s| !s.preview).map(|s| s.game.id) else { return };
+        self.set_menu(false);
+        self.operator = Some(operator::Mode::new(set, pad_used));
+        self.menu.notify("Operator menu");
     }
 
     /// Bind what the player pressed or moved into the slot the Controls
@@ -3277,10 +3375,21 @@ impl Play {
                     });
                     log.frame(s.machine.frames, raw, &steer, tuning);
                 }
+                // Operator mode: the pad's d-pad down and A are service and test, not the game's.
+                self.gate.operator = self.operator.as_ref().is_some_and(|o| o.remaps_pad());
                 let devices = controls::Devices { keys, pad, gate: &self.gate, tuning, dirs, steer };
                 let bus = &mut s.machine.bus;
                 let b = &s.bindings;
                 model2::input::apply_player(bus, &[(b, &devices)]);
+                if let Some(op) = &mut self.operator {
+                    // (The keyboard's F1 and F2 were read above; these are added.)
+                    let (service, test) = op.switches();
+                    for (name, on) in [("service", service), ("test", test)] {
+                        if on {
+                            model2::input::set_button(bus, name, true);
+                        }
+                    }
+                }
                 if !bus.controls.guns.is_empty() {
                     use model2::input::{apply_gun, held, GunState};
                     let (reload0, reload1) = (held(&devices, b.reload(0)), held(&devices, b.reload(1)));
@@ -4031,6 +4140,8 @@ impl Play {
             let link_ui = link_ui(self.session.as_ref(), self.gilrs.as_ref(), g.link.as_ref());
             let net_line =
                 self.session.as_ref().filter(|s| !s.preview).and_then(|s| s.net.as_ref()).map(|n| n.status());
+            let operator_bar = self.operator.clone().filter(|_| !self.menu.open);
+            let operator_picture = view.picture;
             let navs = launcher::Nav::view_as_back(&std::mem::take(&mut self.navs));
             let (menu, splash, bezel) = (&mut self.menu, &mut self.splash, &mut self.bezel);
             let (players, held, keys_text, launcher) =
@@ -4055,6 +4166,9 @@ impl Play {
                 }
                 if let Some(line) = &net_line {
                     net_status(ctx, line);
+                }
+                if let Some(mode) = &operator_bar {
+                    operator::paint(ctx, mode, operator_picture);
                 }
                 // The Players screen over the menu takes the input first.
                 let navs = if let Some(screen) = players.as_mut() {
@@ -4134,6 +4248,14 @@ impl Play {
                 }
                 menu::Action::Games => self.open_launcher(),
                 menu::Action::Reset => self.reset_game(),
+                menu::Action::Operator => {
+                    let pad_used = self.menu.pad_used;
+                    match self.operator_allowed() {
+                        Ok(()) => self.start_operator(pad_used),
+                        Err(why) => self.menu.warn(format!("Operator menu: {why}")),
+                    }
+                }
+                menu::Action::Factory => self.factory_settings(),
                 menu::Action::Photo => {
                     self.set_menu(false);
                     if let Err(e) = self.enter_photo() {
@@ -4186,6 +4308,44 @@ impl Play {
         self.set_menu(false);
         self.start_game_n(&set, library::Start::New, players);
         self.menu.notify("Game reset");
+    }
+
+    /// Factory settings (the menu's More page): delete the game's settings
+    /// and resume state (`factory::restore`), and, with the game running,
+    /// start it again from power-on. The files go first and the session is
+    /// dropped without saving, so nothing writes the old EEPROM or kept
+    /// settings back; the new session starts from the ROM's own defaults.
+    fn factory_settings(&mut self) {
+        if self.session.as_ref().is_some_and(|s| s.net.is_some()) {
+            return self.menu.error("Factory settings aren't available in a network game".to_string());
+        }
+        let playing = self.session.as_ref().filter(|s| !s.preview && !self.launcher.open);
+        let set = match playing {
+            Some(s) => s.game.id.to_string(),
+            None => match self.launcher.selected() {
+                Some(g) => g.id.to_string(),
+                None => return,
+            },
+        };
+        let players = playing.map_or(0, |s| s.link.as_ref().map_or(0, |l| l.n()));
+        let was_playing = playing.is_some();
+        match factory::restore(&settings::data_dir(), &set) {
+            Ok(gone) => {
+                for f in &gone {
+                    println!("factory       {set}: deleted {}", f.display());
+                }
+            }
+            Err(e) => return self.menu.error(format!("Factory settings: {e}")),
+        }
+        if !was_playing {
+            self.menu.notify("Factory settings restored");
+            return;
+        }
+        // (Dropped, not left: leaving a game writes its EEPROM, its settings and a resume state.)
+        self.session = None;
+        self.set_menu(false);
+        self.start_game_n(&set, library::Start::New, players);
+        self.menu.notify("Factory settings restored");
     }
 
     /// The player-wide settings, as the launcher or menu left them.
@@ -4638,6 +4798,7 @@ impl Play {
         let g = self.gpu.as_mut().unwrap();
         let mut changed = false;
         let (mut reset_keys, mut folders) = (Vec::new(), Vec::new());
+        let mut factory = false;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
             // The Players screen over everything: it takes the input (and draws first, so
             // it takes the keys before the launcher reads them).
@@ -4664,6 +4825,7 @@ impl Play {
                     menu::Action::Players => actions
                         .extend(selected.map(|g| launcher::Action::Players { set: g.id.to_string(), link: None })),
                     menu::Action::Quit => actions.push(launcher::Action::Quit),
+                    menu::Action::Factory => factory = true,
                     // Nothing's running to save, load, reset or photograph.
                     _ => {}
                 }
@@ -4678,6 +4840,9 @@ impl Play {
             if let (Some(game), Some(b)) = (selected, &self.launcher_bindings) {
                 settings::save_bindings(game, b);
             }
+        }
+        if factory {
+            self.factory_settings();
         }
         self.set_prefs(fullscreen);
         for (folder, path) in folders {
@@ -4895,6 +5060,9 @@ impl Play {
 
     fn set_menu(&mut self, open: bool) {
         self.menu.open = open;
+        // The Esc menu opening, or a game reset, ends operator mode.
+        self.operator = None;
+        self.operator_armed = None;
         if !open {
             // (System settings are the launcher's.)
             self.menu.system = false;
@@ -5627,6 +5795,15 @@ impl ApplicationHandler<Wake> for Play {
                     }
                     return;
                 }
+                if pressed {
+                    if let Some(op) = &mut self.operator {
+                        op.pad_used = false;
+                        // Esc is "Done": it ends operator mode rather than opening the menu.
+                        if !event.repeat && code == KeyCode::Escape && self.players.is_none() {
+                            return self.end_operator();
+                        }
+                    }
+                }
                 if pressed && !event.repeat {
                     match code {
                         // (The Players screen over the menu takes Esc itself, to close.)
@@ -5753,6 +5930,8 @@ fn main() {
         pad_nav: pad::PadNav::default(),
         navs: Vec::new(),
         gate: pad::Gate::default(),
+        operator: None,
+        operator_armed: None,
         mouse: None,
         mouse_used: false,
         mouse_buttons: [false; 2],

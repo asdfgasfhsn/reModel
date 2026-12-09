@@ -172,7 +172,25 @@ All games:
     F2           test: opens the game's operator menu from the attract
                  screens
     F5, F9       quick save, quick load
+    F8           photo mode
     F11          fullscreen
+
+Gamepad shortcuts: hold Select (Back, View) and press a second button.
+Select alone is still the game's (the coin).
+    Select + Start   menu (Start and Select together also open it)
+    Select + Y       photo mode
+    Select + R1      quick save
+    Select + L1      quick load
+    Select + X       operator menu (press twice: it ends the game in
+                     progress)
+
+Operator menu (a cabinet's test menu: coins, difficulty, records): choose
+Operator menu in the Esc menu, or press Select + X twice. The game's test
+menu opens, a bar along the bottom says how to move in it (pad: d-pad down
+is Next, A is Choose, B is Done; keyboard: F1, F2, Esc). Leave alone gun
+calibration, link and cabinet settings. Factory settings (Esc menu, More)
+puts a game's settings and records back to how it left the factory and
+restarts it.
 
 Gamepads work too; the one used last drives the game. Top Skater: left
 stick steers, right trigger or B slides, A / X jump, Start, Back coins,

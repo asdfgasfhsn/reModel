@@ -126,8 +126,9 @@ impl PadNav {
     }
 }
 
-/// Start or Select alone waits this long for the other before the game
-/// gets it (pressed within it, the two open the menu).
+/// Start alone waits this long for Select before the game gets it
+/// (pressed within it, the two open the menu). Select alone waits for
+/// more than that: see [`Gate`].
 pub const TOGETHER: Duration = Duration::from_millis(100);
 /// Start and Select held together this long open the menu.
 pub const HOLD: Duration = Duration::from_millis(500);
@@ -150,6 +151,34 @@ enum Held {
 
 const PAIR: [Button; 2] = [Button::Start, Button::Select];
 
+/// What Select held with another button does (the pad's hotkeys; the
+/// keyboard's own keys are F8, F5, F9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hotkey {
+    /// Select + Y: photo mode.
+    Photo,
+    /// Select + R1: quick save.
+    QuickSave,
+    /// Select + L1: quick load.
+    QuickLoad,
+    /// Select + X: the operator menu (asks twice).
+    Operator,
+}
+
+impl Hotkey {
+    /// The button that makes `self` with Select.
+    pub const ALL: [(Button, Hotkey); 4] = [
+        (Button::North, Hotkey::Photo),
+        (Button::RightTrigger, Hotkey::QuickSave),
+        (Button::LeftTrigger, Hotkey::QuickLoad),
+        (Button::West, Hotkey::Operator),
+    ];
+
+    fn of(b: Button) -> Option<Hotkey> {
+        Hotkey::ALL.iter().find(|(x, _)| *x == b).map(|(_, h)| *h)
+    }
+}
+
 /// Between the last used pad and the game: which of its buttons the game
 /// sees, and when the pad opens or closes the menu.
 #[derive(Default)]
@@ -160,6 +189,12 @@ pub struct Gate {
     both_since: Option<Instant>,
     /// Kept from the game until released.
     kept: Vec<Button>,
+    /// Select was held through a hotkey: it is a chord, never a coin, and
+    /// the other hotkeys work while it is held.
+    chording: bool,
+    /// Operator mode (`operator`): the d-pad's down and A are not the
+    /// game's, they are service and test.
+    pub operator: bool,
 }
 
 fn pair_index(b: Button) -> Option<usize> {
@@ -191,9 +226,28 @@ impl Gate {
         false
     }
 
+    /// `b` was pressed with the menu closed: the hotkey it makes with
+    /// Select, if Select is held (and was not taken by anything else). The
+    /// game sees neither button: Select is kept until released. Call before
+    /// `press`; a press that is a hotkey is not for `press`.
+    pub fn hotkey(&mut self, b: Button) -> Option<Hotkey> {
+        let hotkey = Hotkey::of(b)?;
+        if !(self.chording || matches!(self.pair[1], Held::Waiting(_))) {
+            return None;
+        }
+        self.keep(Button::Select);
+        self.keep(b);
+        self.chording = true;
+        self.both_since = None;
+        Some(hotkey)
+    }
+
     /// `b` was released.
     pub fn release(&mut self, b: Button, now: Instant) {
         self.kept.retain(|k| *k != b);
+        if b == Button::Select {
+            self.chording = false;
+        }
         if let Some(i) = pair_index(b) {
             self.pair[i] = match self.pair[i] {
                 Held::Waiting(_) => Held::Tap(now + TAP),
@@ -218,7 +272,9 @@ impl Gate {
         }
         for i in 0..2 {
             self.pair[i] = match self.pair[i] {
-                Held::Waiting(t) if !live(self.pair[1 - i]) && now.saturating_duration_since(t) >= TOGETHER => {
+                // Select is the coin, and a hotkey's first half: it reaches the game as a tap when
+                // released, never while it is held (a slow chord must not leak a coin).
+                Held::Waiting(t) if i == 0 && !live(self.pair[1]) && now.saturating_duration_since(t) >= TOGETHER => {
                     Held::Game
                 }
                 Held::Tap(until) if now >= until => Held::Up,
@@ -238,6 +294,7 @@ impl Gate {
             self.pair[i] = Held::Up;
         }
         self.both_since = None;
+        self.chording = false;
     }
 
     /// Keep `b` from the game until it's released (pressed for something
@@ -259,6 +316,9 @@ impl Gate {
     /// Whether the game sees `b`, which the pad has `pressed` or not.
     pub fn passes(&self, b: Button, pressed: bool) -> bool {
         if self.kept.contains(&b) {
+            return false;
+        }
+        if self.operator && matches!(b, Button::DPadDown | Button::South) {
             return false;
         }
         match pair_index(b) {
@@ -346,10 +406,90 @@ mod tests {
         assert!(seen[10..].iter().all(|s| *s), "from TOGETHER on");
         g.release(Button::Start, t + ms(410));
         assert!(!g.passes(Button::Start, false));
-        // Select alone too, the coin on many pads.
-        g.press(Button::Select, t + ms(500), false);
-        assert!(!g.tick(t + ms(700)));
-        assert!(g.passes(Button::Select, true));
+    }
+
+    #[test]
+    fn select_alone_is_a_coin_when_released() {
+        let mut g = Gate::default();
+        let t = Instant::now();
+        assert!(!g.press(Button::Select, t, false));
+        assert!(!g.tick(t + ms(50)));
+        assert!(!g.passes(Button::Select, true), "waits: it may be a chord");
+        g.release(Button::Select, t + ms(60));
+        assert!(!g.tick(t + ms(70)));
+        assert!(g.passes(Button::Select, false), "a quick tap reaches the game");
+        assert!(!g.tick(t + ms(60) + TAP));
+        assert!(!g.passes(Button::Select, false), "for a moment");
+        // A long press is the same: the coin when it is let go, never a hold.
+        let t = t + Duration::from_secs(10);
+        assert!(!g.press(Button::Select, t, false));
+        assert!(!g.tick(t + Duration::from_secs(2)));
+        assert!(!g.passes(Button::Select, true));
+        g.release(Button::Select, t + Duration::from_secs(2));
+        assert!(g.passes(Button::Select, false));
+    }
+
+    #[test]
+    fn select_with_a_button_is_a_hotkey_however_slow() {
+        for (button, hotkey) in Hotkey::ALL {
+            for wait in [30, 300, 3000] {
+                let mut g = Gate::default();
+                let t = Instant::now();
+                g.press(Button::Select, t, false);
+                assert!(!g.tick(t + ms(wait - 1)));
+                assert_eq!(g.hotkey(button), Some(hotkey), "{hotkey:?} after {wait} ms");
+                // Neither button reaches the game, held or let go, and no coin follows.
+                assert!(!g.passes(button, true) && !g.passes(Button::Select, true));
+                assert!(!g.tick(t + ms(wait + 600)));
+                assert!(!g.passes(Button::Select, true));
+                g.release(button, t + ms(wait + 700));
+                assert!(!g.passes(button, false));
+                g.release(Button::Select, t + ms(wait + 800));
+                assert!(!g.tick(t + ms(wait + 810)));
+                assert!(!g.passes(Button::Select, false), "no coin after a chord");
+                // Pressed alone afterwards, the button is the game's again.
+                assert_eq!(g.hotkey(button), None);
+                assert!(g.passes(button, true));
+            }
+        }
+    }
+
+    #[test]
+    fn hotkeys_repeat_while_select_is_held_and_need_it() {
+        let mut g = Gate::default();
+        let t = Instant::now();
+        assert_eq!(g.hotkey(Button::North), None, "no Select, no hotkey");
+        assert!(g.passes(Button::North, true));
+        g.press(Button::Select, t, false);
+        assert_eq!(g.hotkey(Button::RightTrigger), Some(Hotkey::QuickSave));
+        g.release(Button::RightTrigger, t + ms(100));
+        assert_eq!(g.hotkey(Button::LeftTrigger), Some(Hotkey::QuickLoad), "Select is still held");
+        g.release(Button::LeftTrigger, t + ms(200));
+        g.release(Button::Select, t + ms(300));
+        assert_eq!(g.hotkey(Button::LeftTrigger), None, "Select is up");
+        // Buttons that are not hotkeys are the game's, with Select held.
+        g.press(Button::Select, t + ms(400), false);
+        assert_eq!(g.hotkey(Button::South), None);
+        assert!(g.passes(Button::South, true));
+    }
+
+    #[test]
+    fn select_taken_by_the_menu_chord_makes_no_hotkey() {
+        let mut g = Gate::default();
+        let t = Instant::now();
+        g.press(Button::Select, t, false);
+        assert!(g.press(Button::Start, t + ms(50), false), "Start and Select together are the menu's");
+        assert_eq!(g.hotkey(Button::North), None);
+    }
+
+    #[test]
+    fn operator_mode_takes_down_and_a_from_the_game() {
+        let mut g = Gate::default();
+        assert!(g.passes(Button::DPadDown, true) && g.passes(Button::South, true));
+        g.operator = true;
+        assert!(!g.passes(Button::DPadDown, true) && !g.passes(Button::South, true));
+        assert!(g.passes(Button::DPadUp, true) && g.passes(Button::East, true), "the rest passes");
+        assert!(g.passes(Button::West, true));
     }
 
     #[test]

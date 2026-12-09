@@ -1733,18 +1733,50 @@ The player's own keys are the same for every game:
 
 F1 and F2 are the cabinet's Service and Test switches, bound for every game (below).
 
-A gamepad opens and closes the menu too: its Guide button (the logo
-button, often taken by Steam or the system), or Start and Select (Back)
-pressed together, or held together for half a second. Neither reaches
-the game then, and buttons pressed in the menu stay away from the game
-until they're released, so the Start that resumed doesn't also start a
-game. Start or Select alone still goes to the game (the cabinet's start
-button, and the coin on most games' default bindings), 0.1 s late: a
-press waits that long to see whether it's the pair (a tap shorter than
-that reaches the game for 0.1 s afterwards). While one is held, the other
-waits until it's released or the two have been held long enough to open
-the menu. The pad is `crates/play/src/pad.rs` (`Gate`), tested with
-synthetic events.
+### Gamepad shortcuts
+
+A gamepad has the same player's own functions, on **Select** (Back on an
+Xbox pad, View on a Steam Deck, Share or Create elsewhere). **The rule: hold
+Select, then press the second button.** Select held is a "hotkey layer":
+
+| Hold Select and press | Does | The keyboard's |
+|---|---|---|
+| Start | opens the menu (also: Start and Select pressed together, or held together for half a second) | Esc |
+| Y | photo mode, at once | F8 |
+| RB (R1) | quick save, at once | F5 |
+| LB (L1) | quick load, at once | F9 |
+| X | the operator menu: a toast says "Select+X again: operator menu (ends the game in progress)", and a second Select+X within about 3 seconds starts it (below, "Operator (test) menu") | the menu's Operator menu row |
+| (nothing else) | Select tapped alone is the game's: the coin on most games' default bindings | |
+
+A chord reaches the game as neither button: Select stays away from it until
+it is released, so a chord never inserts a coin, however slowly the second
+button follows (an extra second between them is fine). Select with Start is
+the menu's chord and has always worked; the others are new. The same
+shortcuts are listed on the Controls page, under "reModel shortcuts" (read
+only: they can't be rebound). In a network game they do what the menu's rows and
+the keys do there: photo mode and quick save say they are off in a network
+game, and the operator menu is not started (it says so).
+
+The Guide button (the logo button, often taken by Steam or the system) also
+opens and closes the menu. Neither it nor a chord reaches the game, and
+buttons pressed in the menu stay away from the game until they're released,
+so the Start that resumed doesn't also start a game.
+
+**Select alone, and Start alone, go to the game** (Start is the cabinet's start
+button, Select the coin on most games' default bindings), with a short wait to
+see whether a chord follows:
+
+- Start waits 0.1 s (a tap shorter than that reaches the game for 0.1 s
+  afterwards). While Start is held, Select waits until it is released or the
+  two have been held long enough to open the menu.
+- Select reaches the game **when it is released** (as a tap of 0.1 s), however
+  long it was held, never while it is held: that is what lets a slow chord
+  leave the game without a stray coin. The coin is a press, so on most
+  games nothing is lost by it arriving at the release; a game that wants
+  Select held down (none known) can bind another button.
+
+The pad is `crates/play/src/pad.rs` (`Gate`, `Hotkey`), tested with synthetic
+events: a tap, a slow chord and each hotkey.
 
 Each game's controls, and their default keys and gamepad bindings, are in
 its manifest (`crates/romset/src/games/<set>.rs`, `Controls`); the native
@@ -1756,9 +1788,10 @@ the defaults.
 
 The cabinet's two operator switches are bound for every game the same way,
 unless the game's own table says otherwise: **F1 is Service** and **F2 is
-Test** on the keyboard. A gamepad has no default for them (a stray click of a
-stick would open the operator menu; a hotkey chord for the pad is planned),
-but a pad button can be bound on the Controls page. They show on the Controls
+Test** on the keyboard. A gamepad has no default button for them (a stray click of a
+stick would open the operator menu); the pad reaches them through
+**Operator mode** (below), and a pad button can still be bound on the
+Controls page. They show on the Controls
 page like any other binding; a player who already
 had a controls file keeps what they set and gets these only where they
 hadn't bound Test or Service. (F1 and F2 are not among the player's own
@@ -1776,6 +1809,83 @@ EXIT leaves, as the on-screen help says. Exceptions: `daytona`, `vcop` and
 buttons) and Start; `zerogun` and `pltkids` use the stick and the fire
 button. `make inputs GAME=<set>` lists a game's input names, which `--input`
 takes too.
+
+#### From the pad: operator mode
+
+A pad has no Service or Test switch, so the player has a mode for it. Start
+it from the Esc menu's **Operator menu** row (just after Reset game; select
+it twice within four seconds), or hold Select and press X twice (the second
+within about 3 seconds of the first). Either **ends the game in progress**:
+the test menu is the cabinet's and the game stops being played. Greyed out
+in a network game and in link play, where Select+X says so.
+
+Operator mode then closes the menu, lets the game run on, taps Test for
+about five frames (which opens the test menu from the attract screens) and
+puts a bar along the bottom of the game's picture:
+
+```
+OPERATOR MENU   Down  Next (Service)   A  Choose (Test)   B  Done
+Avoid gun calibration, link and cabinet settings
+```
+
+(The bar says F1 Next (Service), F2 Choose (Test) and Esc Done if the
+keyboard was used last.) While it is on:
+
+- **d-pad down** is Service (next item) and **A** is Test (choose). These two
+  inputs go to the switches only, not to the game's usual bindings for them.
+- Everything else on the pad passes through unchanged, which the games with
+  their own test controls need (the table below).
+- **B** ends the mode (so does **Esc**, on the keyboard). It also ends when the
+  Esc menu opens, when the game is reset, and when the session ends (Back to
+  games, a new game). The player does not try to detect the game leaving its
+  test menu: B is the way out of the mode, and the test menu's own EXIT the
+  way out of the menu.
+- F1 and F2 work all the time, as before.
+
+How each game's menu is moved, and what changes in operator mode (the data
+is `crates/romset/src/operator.rs`):
+
+| Games | Moves with | In operator mode |
+|---|---|---|
+| Most (33 of 34 open it with Test) | Service next, Test choose | d-pad down and A are Service and Test |
+| `daytona`, `vcop`, `desert` | Service and Test, **and** their view buttons and Start | the same, and the pad's view buttons and Start pass through |
+| `zerogun`, `pltkids` (the Psikyo program) | the stick and the fire button | no remap: the pad is the game's. The bar says "Move with the stick, choose with fire, B Done" |
+| `bel` | Service and Test, but Test is only taken on some attract screens | as most; the bar adds "If nothing happens, try again from the title screen" |
+
+*Unconfirmed:* that the other games behave as the first row says is from the
+games' manifests and the operator-menu survey, not tested one by one: the
+two checked in this player with scripted pad input are `topskatr` and
+`daytona` (the test menu steps with d-pad down and A).
+
+**What to leave alone** (it breaks the game for the player, and only a cabinet
+needs it): GUN SETTING (calibration), LINK ID, LINK TYPE, NETWORK LINK
+ATTRIBUTE and the cabinet type; the bar says so as its second line.
+
+#### Factory settings
+
+What the test menu changed is kept, so putting it back by hand means finding
+each setting. **Factory settings** (the menu's More page, in a game and in the
+launcher's game settings, last row; not in a network game) does it in one go.
+Its help says: "Puts this game's own settings (its test menu: difficulty,
+coins, calibration, records) back to as it left the factory and restarts it.
+Save slots, controls and reModel's settings are kept; Continue for this game
+is cleared." Select it, and "Press again: high scores and records are erased
+too" shows; select it again within four seconds. The player then:
+
+1. deletes the set's `eeprom.bin` and the file for settings kept outside the
+   EEPROM (`io-settings.bin` for `daytona`, `vcop`, `desert`; `sram.bin` for
+   `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h`), and the
+   game's resume state (`saves/resume.save`). For link play it also deletes the
+   linked sets' own files (`<set>-linkN/eeprom-I.bin` and their resume state);
+2. with the game running, **drops the session without saving it** and starts
+   the game from power-on, as Reset game does, so the new session reads no file
+   and the game starts from its own defaults (and nothing writes the old
+   settings back). The toast says "Factory settings restored";
+3. from the launcher, with no game running, only deletes, and says the same.
+
+Kept: the save slots (`saves/quick.save`, `slotN.save`), the game's controls
+and tuning, reModel's settings, the texture pack and the hot-block list.
+`crates/play/src/factory.rs` (tested on a scratch folder).
 
 What was changed there is **kept between sessions**: the EEPROM games in
 `eeprom.bin` as before, and the games that keep settings elsewhere in a
@@ -1795,8 +1905,9 @@ the player's own aiming does not use), the link role (LINK ID, LINK TYPE,
 NETWORK LINK ATTRIBUTE) and the cabinet type: a changed link role stops a
 game starting alone (Daytona USA waits for a network board that is not
 there). BACKUP RAM CLEAR and ALL INITIALIZE put the game's own defaults back.
-To start from the defaults again, delete the set's `eeprom.bin` and the
-settings file next to it (`<set>/io-settings.bin` or `<set>/sram.bin`).
+To start from the defaults again, use **Factory settings** (below), or
+delete the set's `eeprom.bin` and the settings file next to it
+(`<set>/io-settings.bin` or `<set>/sram.bin`) with the player closed.
 
 Link play, network games, the launcher's preview and a game on free play
 never write these files ("Link play" and "Free play" above); a
@@ -2180,8 +2291,10 @@ game's menu, which runs over the game still playing, keeps redrawing.
 The first page lists what to do: **Resume**, **Quick save** (F5), **Quick
 load** (F9), **Save slots** (how many are used), **Photo mode** (F8:
 `docs/photo-mode.md`; not in link play or a network game), **Cheats** (for a game whose poke table has cheats, saying how many are on: "1 on ›" or "off ›"; "Cheats", below; greyed in a network game, absent in link play), **Players** (for a game with more than one: the Players screen, to swap who is P1; not in a network game), **Reset game** (select it twice within four seconds:
-the game starts again from power-on, keeping its EEPROM) and **Back to
-games**. Under a small "SETTINGS" label come the settings, one level in,
+the game starts again from power-on, keeping its EEPROM), **Operator menu**
+(select it twice within four seconds: the pad walks the game's test menu, ending
+the game in progress; "Operator (test) menu" above; greyed out in a network game and in link play) and **Back to
+games** (above it, **Quit reModel** for a game started with `--game`). Under a small "SETTINGS" label come the settings, one level in,
 each showing its value: **Picture** (the style), **Controls**, **Sound**
 (the music level) and **Speed and latency** (run-ahead, or exact speed or
 smooth). The launcher's Settings aren't this page: they are System settings
@@ -2277,8 +2390,11 @@ events only, not yet with a real pad.
     and `--mix SFX:MUSIC` are unchanged; `music_db` is ignored by those games
     (issue #6).
   - **More**: the geometrizer (native or the game's chip, on the next
-    start) and texture filtering (of the texture pack's images, with the
-    pack on).
+    start), texture filtering (of the texture pack's images, with the
+    pack on) and, last, **Factory settings** (select it twice: the game's
+    test-menu settings, records and Continue go back to how it left the
+    factory; "Factory settings" above; not in a network game; the launcher's
+    game settings have it too).
 
   **Picture styles.** The Picture page (the menu's Picture row) lists
   six cards, each a name, a small tag and one plain sentence: *Arcade
@@ -2705,7 +2821,7 @@ driver, under the user's cache folder).
 - `<set>/controls.txt`: the game's remapped controls, only what differs
   from its manifest (above, "Remapping").
 - `<set>/eeprom.bin`: the game's EEPROM (settings, records), written on quit or on switching games.
-- `<set>/io-settings.bin` (`daytona`, `vcop`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (`vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h`: the 16 KB backup SRAM): the settings those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults.
+- `<set>/io-settings.bin` (`daytona`, `vcop`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (`vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h`: the 16 KB backup SRAM): the settings those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults, or use **Factory settings** on the menu's More page, which does so and restarts the game.
 - `<set>/saves/quick.save`, `slot1.save` ...: save states, zlib-compressed,
   about 1.2 MB each. They only load into the same program ROMs, and carry
   a format number and the reModel version that wrote them (docs/usage.md,

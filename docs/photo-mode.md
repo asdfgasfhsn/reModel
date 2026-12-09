@@ -19,8 +19,8 @@ says why and the pause menu leaves the row out.
 
 ## Using it
 
-F8 (or **Photo mode** in the Esc menu, or `--photo` for scripted runs)
-opens it on the frame shown. The game, its sound and its clock pause; a
+F8 (or **Photo mode** in the Esc menu, **Select + Y** on a gamepad (hold
+Select, press Y), or `--photo` for scripted runs) opens it on the frame shown. The game, its sound and its clock pause; a
 compact dock along the bottom edge holds the settings (never a panel over the
 picture), and the window shows the photo as it will be taken, at the
 window's size. Enter, Space, the dock's red shutter button or the pad's A

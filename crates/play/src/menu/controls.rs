@@ -502,6 +502,50 @@ fn fit(p: &Painter, text: &str, font: &FontId, w: f32) -> String {
     format!("{}…", t.trim_end())
 }
 
+/// The player's own shortcuts, which no game binds: what the pad does with
+/// Select held (`pad::Hotkey`), or the keyboard's keys. A read-only list
+/// under the page's rows, "reModel shortcuts" (docs/play.md, "Gamepad
+/// shortcuts").
+pub(super) const SHORTCUTS_HEADING: &str = "reModel shortcuts";
+
+pub(super) fn shortcuts(keys: bool) -> &'static [(&'static str, &'static str)] {
+    if keys {
+        &[
+            ("Esc", "Esc menu"),
+            ("F8", "Photo mode"),
+            ("F5", "Quick save"),
+            ("F9", "Quick load"),
+            ("F1 / F2", "Service / Test"),
+            ("F11", "Fullscreen"),
+        ]
+    } else {
+        &[
+            ("Select + Start", "Esc menu"),
+            ("Select + Y", "Photo mode"),
+            ("Select + R1", "Quick save"),
+            ("Select + L1", "Quick load"),
+            ("Select + X twice", "Operator menu"),
+        ]
+    }
+}
+
+/// The shortcuts' heading and rows in the list. The rows do nothing when
+/// pressed, but the pad's focus walks them, which scrolls the list to them.
+fn shortcut_rows(ui: &mut egui::Ui, focus: &mut Focus, s: f32, keys: bool) {
+    ui.add_space(12.0 * s);
+    let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0 * s), Sense::hover());
+    ui.painter().text(
+        head.left_center() + vec2(14.0 * s, 0.0),
+        Align2::LEFT_CENTER,
+        SHORTCUTS_HEADING,
+        semibold(s, 14.0),
+        theme::TEXT_DIM,
+    );
+    for (what, does) in shortcuts(keys) {
+        focus.menu_row(ui, does, what);
+    }
+}
+
 fn semibold(s: f32, size: f32) -> FontId {
     FontId::new(size * s, theme::semibold())
 }
@@ -654,6 +698,7 @@ impl Menu {
                             toggle_unbound = true;
                         }
                     }
+                    shortcut_rows(ui, focus, s, device == Device::Keys);
                 });
             });
             // The switch comes last for the pad's focus (it starts on the
