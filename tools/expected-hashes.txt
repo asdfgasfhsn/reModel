@@ -7,7 +7,7 @@ topskatr 7f0275251269648e
 vf2 23a2a5094a998773
 daytona 164e7e2f726ef9f2
 hotd 7322c40818223fb1
-vcop 01f963b7f4bcc9be
+vcop 3126278e915108eb
 desert cd3d58d3e5039fcf
 sfight 2a0a5a5d0d957997
 schamp 0dd9ca5f3388771f
@@ -15,7 +15,7 @@ fvipers f2da97d89774d706
 stcc 58bc63c54a701dc4
 bel 756719dc571973eb
 vcop2 e31f9a0f51649643
-skytargt 6f0be47b71f71fbc
+skytargt 5efc31e331eca2eb
 manxtt be2887300cfdec41
 manxttc d6558827f751bbb0
 motoraid 25cec69cb92731d2
