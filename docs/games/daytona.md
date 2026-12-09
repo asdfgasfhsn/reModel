@@ -96,10 +96,22 @@ same board.
   not. The board decodes one address line fewer than the window has, as with
   `stcc`'s main data pair in its slot (`model2c.md`). *After:* the pair
   repeats through its 2 MB window (`Game::last_main_pair_window`); IC 6-13,
-  45-50, 54, 55 all read GOOD. The coin-start benchmark's state hash changes
-  with it (`e15632c50ca3f9f2` to `164e7e2f726ef9f2`), so the game does read
-  the second megabyte of the window in play; what it reads there is not yet
-  traced.
+  45-50, 54, 55 all read GOOD.
+  *Confirmed (by running it, a temporary read counter):* the game does read
+  the second megabyte in play, and the coin-start benchmark's state hash
+  changes with it (`e15632c50ca3f9f2` to `164e7e2f726ef9f2`). Exactly one
+  routine does, at i960 `0x16D0`-`0x1728`, once, at frames 164-184 (the
+  boot, before attract): 22 passes of 2,048 words from `0x28F5000` to
+  `0x290B000` (88 KB), each stored through the geometrizer-side port
+  window to `0x805000`; the last 44 KB of the 88 KB (`0x2900000`-`0x290AFFF`,
+  22,528 halfword reads in a loop at `0x1700`/`0x1704`) lie in the mirrored
+  megabyte and, mirrored, are the first 44 KB of the pair (`0x2800000`+),
+  where before they were zeros. That the game's own loader runs past the
+  pair's end is itself the evidence that the hardware has data there: the
+  memory test's stored CRCs agree. What the upload is for is *unconfirmed*;
+  the pictures do not depend on it: eight snapshots of the coin-start run
+  (frames 300, 900, 1500, 2100, 2700, 3300, 3900 and the end of the run,
+  attract through the race) are pixel-identical before and after.
 - *Confirmed (from the game's own input test, test menu, by running it):*
   hold the test switch in attract (`test@1300-1330`) for the **TEST MODE**
   menu (BOOKKEEPING, GAME SYSTEM, COIN ASSIGNMENT, INPUT TEST, OUTPUT TEST,
