@@ -120,7 +120,22 @@ pub struct Quality {
     /// (`crt.wgsl`). A pass over the composed frame: it changes nothing
     /// the machine does, and nothing else about the picture. GPU only.
     pub crt: u8,
+    /// The player's screen adjustment, over the finished picture (3D, 2D
+    /// layers and HUD, before the CRT pass; independent of the picture
+    /// style): brightness, -5 to 5 (0 the default; light times
+    /// 1 + 0.06 b).
+    pub brightness: i8,
+    /// Gamma in hundredths, 80 to 140 (100 the default): out = in^gamma on
+    /// 0 to 1, so above 100 darkens the mid-tones and leaves black and
+    /// white.
+    pub gamma: u8,
+    /// Output levels (of 255) taken off the bottom, 0 (the default), 32 or
+    /// 64 (`BLACK_LEVELS`): out = max(0, v - k) * 255 / (255 - k).
+    pub black_level: u8,
 }
+
+/// The screen adjustment's black levels (`Quality::black_level`).
+pub const BLACK_LEVELS: [u8; 3] = [0, 32, 64];
 
 impl Default for Quality {
     fn default() -> Self {
@@ -138,11 +153,43 @@ impl Default for Quality {
             materials_relief: Relief::default(),
             bloom: 0,
             crt: 0,
+            brightness: 0,
+            gamma: 100,
+            black_level: 0,
         }
     }
 }
 
 impl Quality {
+    /// Whether the screen adjustment changes anything.
+    pub fn screen_active(&self) -> bool {
+        self.brightness != 0 || self.gamma != 100 || self.black_level != 0
+    }
+
+    /// The screen adjustment on one channel value, 0 to 1 (the formula of
+    /// `compose.wgsl`'s `adjust`): the black level, then gamma, then
+    /// brightness, then the clamp.
+    pub fn screen_adjust(&self, v: f32) -> f32 {
+        if !self.screen_active() {
+            return v;
+        }
+        let k = self.black_level as f32 / 255.0;
+        let v = (v - k).max(0.0) / (1.0 - k);
+        let v = v.powf(self.gamma as f32 / 100.0);
+        (v * (1.0 + 0.06 * self.brightness as f32)).clamp(0.0, 1.0)
+    }
+
+    /// The compose shader's `screen` uniform: black level (0 to 1), gamma,
+    /// gain, and 1 when anything is adjusted.
+    fn screen_params(&self) -> [f32; 4] {
+        [
+            self.black_level as f32 / 255.0,
+            self.gamma as f32 / 100.0,
+            1.0 + 0.06 * self.brightness as f32,
+            self.screen_active() as u32 as f32,
+        ]
+    }
+
     /// Whether smooth shading can light anything: not flat, and a crease
     /// angle above 0 (`shading`, `crease` as in [`Quality`]).
     pub fn shading_lit(shading: Shading, crease: u8) -> bool {
@@ -1207,7 +1254,17 @@ impl Renderer {
             self.materials.clear();
         }
         let bloom = if self.temporal.supported { quality.bloom.min(100) } else { 0 };
-        let q = Quality { msaa, tex_filter, temporal, bloom, crt: quality.crt.min(100), ..quality };
+        let q = Quality {
+            msaa,
+            tex_filter,
+            temporal,
+            bloom,
+            crt: quality.crt.min(100),
+            brightness: quality.brightness.clamp(-5, 5),
+            gamma: quality.gamma.clamp(80, 140),
+            black_level: quality.black_level.min(64),
+            ..quality
+        };
         // The CRT pass is after everything the accumulation holds.
         if (Quality { crt: 0, ..q }) != (Quality { crt: 0, ..self.quality }) {
             self.temporal.reset();
@@ -3165,6 +3222,7 @@ impl Renderer {
         let bloom_strength = if self.quality.bloom > 0 && !placed.is_empty() { bloom_strength } else { 0.0 };
         let black = self.black / 255.0;
         params.extend(le([bloom_strength, black, w as f32, h as f32].map(f32::to_le_bytes)));
+        params.extend(le(self.quality.screen_params().map(f32::to_le_bytes)));
         let params = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("compose params"),
             contents: &params,
@@ -3717,6 +3775,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The screen adjustment is the identity at its defaults (the shader
+    /// skips it then, as `screen_params` says), follows the documented
+    /// formula, and keeps black and white where they are under gamma.
+    #[test]
+    fn the_screen_adjustment_is_the_identity_at_its_defaults() {
+        let q = super::Quality::default();
+        assert!(!q.screen_active());
+        assert_eq!(q.screen_params()[3], 0.0);
+        for i in 0..=255 {
+            let v = i as f32 / 255.0;
+            assert_eq!(q.screen_adjust(v), v);
+        }
+        let g = super::Quality { gamma: 120, ..q };
+        assert_eq!((g.screen_adjust(0.0), g.screen_adjust(1.0)), (0.0, 1.0));
+        assert!(g.screen_adjust(0.5) < 0.5);
+        let b = super::Quality { brightness: 5, ..q };
+        assert!((b.screen_adjust(0.5) - 0.65).abs() < 1e-6 && b.screen_adjust(0.9) == 1.0);
+        let k = super::Quality { black_level: 64, ..q };
+        assert_eq!((k.screen_adjust(0.0), k.screen_adjust(64.0 / 255.0), k.screen_adjust(1.0)), (0.0, 0.0, 1.0));
+        assert!((k.screen_adjust(128.0 / 255.0) - 64.0 / 191.0).abs() < 1e-6);
+        // The order: black level, then gamma, then brightness.
+        let all = super::Quality { brightness: -5, gamma: 140, black_level: 32, ..q };
+        let v = ((0.6f32 - 32.0 / 255.0) / (1.0 - 32.0 / 255.0)).powf(1.4) * 0.7;
+        assert!((all.screen_adjust(0.6) - v).abs() < 1e-6);
     }
 
     /// The original entry points use group 0 only, so their pipelines keep

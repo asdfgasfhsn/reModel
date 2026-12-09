@@ -124,6 +124,19 @@ pub const PRESET_KEYS: [&str; 18] = [
     "run_ahead",
 ];
 
+/// The rows of the Picture page's Screen section: brightness, gamma and
+/// black level (`gpu::Quality`). Not in `PICTURE_KEYS` or `PRESET_KEYS`:
+/// they are the player's, whatever the style, and changing them leaves the
+/// style as it is.
+pub const SCREEN_KEYS: [&str; 3] = ["brightness", "gamma", "black_level"];
+
+/// A `gamma` setting: 0.80 to 1.40 in steps of 0.05, as hundredths.
+pub fn parse_gamma(v: &str) -> Option<u8> {
+    let x = v.trim().parse::<f32>().ok()?;
+    let n = (x * 100.0).round();
+    ((80.0..=140.0).contains(&n) && n as i32 % 5 == 0 && (x * 100.0 - n).abs() < 0.01).then_some(n as u8)
+}
+
 /// The CRT style's strength in percent.
 pub const CRT_STYLE_STRENGTH: u8 = 60;
 
@@ -198,6 +211,14 @@ pub struct GameSettings {
     /// The CRT look (`gpu::Quality::crt`): strength in percent, 0 for none.
     /// A pass over the finished picture; GPU only.
     pub crt: u8,
+    /// The Screen section (`gpu::Quality::brightness`): -5 to 5, 0 the
+    /// default.
+    pub brightness: i8,
+    /// Gamma in hundredths (`gpu::Quality::gamma`): 80 to 140 in steps of
+    /// 5, 100 the default.
+    pub gamma: u8,
+    /// Black level (`gpu::Quality::black_level`): 0, 32 or 64.
+    pub black_level: u8,
     /// The look (`model2::look`, `gpu::Renderer::set_look`): ink outlines,
     /// toon lighting and halftone, from the texture pack's `look.txt` when
     /// the pack is on and has one, else `<data dir>/<set>/look.txt`, else
@@ -258,6 +279,9 @@ impl Default for GameSettings {
             materials_relief: gpu::Relief::default(),
             bloom: 0,
             crt: 0,
+            brightness: 0,
+            gamma: 100,
+            black_level: 0,
             look: false,
             look_tuning: Default::default(),
             geo_chip: false,
@@ -273,7 +297,7 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 42] = [
+pub const KEYS: [&str; 45] = [
     "preset",
     "wide",
     "bezel",
@@ -295,6 +319,9 @@ pub const KEYS: [&str; 42] = [
     "materials_relief",
     "bloom",
     "crt",
+    "brightness",
+    "gamma",
+    "black_level",
     "look",
     "look_tuning",
     "sfx_db",
@@ -375,6 +402,9 @@ impl GameSettings {
                 0 => "off".to_string(),
                 n => n.to_string(),
             },
+            "brightness" => self.brightness.to_string(),
+            "gamma" => format!("{:.2}", self.gamma as f32 / 100.0),
+            "black_level" => self.black_level.to_string(),
             "look" => self.look.to_string(),
             "look_tuning" => self.look_tuning.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(","),
             "geo" => if self.geo_chip { "chip" } else { "native" }.to_string(),
@@ -436,6 +466,17 @@ impl GameSettings {
             "materials_relief" => gpu::Relief::parse(v).map(|r| self.materials_relief = r).is_some(),
             "bloom" => gpu::Quality::parse_bloom(v).map(|n| self.bloom = n).is_some(),
             "crt" => gpu::Quality::parse_crt(v).map(|n| self.crt = n).is_some(),
+            "brightness" => {
+                v.trim().parse::<i8>().ok().filter(|n| (-5..=5).contains(n)).map(|n| self.brightness = n).is_some()
+            }
+            "gamma" => parse_gamma(v).map(|n| self.gamma = n).is_some(),
+            "black_level" => v
+                .trim()
+                .parse::<u8>()
+                .ok()
+                .filter(|n| gpu::BLACK_LEVELS.contains(n))
+                .map(|n| self.black_level = n)
+                .is_some(),
             "look" => flag(v).map(|x| self.look = x).is_some(),
             "catalogue" => flag(v).map(|x| self.catalogue = x).is_some(),
             "link_layout" => crate::link::Layout::parse(v).map(|x| self.link_layout = x).is_some(),
@@ -608,6 +649,9 @@ impl GameSettings {
             materials_relief: self.materials_relief,
             bloom: if supported { self.bloom } else { 0 },
             crt: self.crt,
+            brightness: self.brightness,
+            gamma: self.gamma,
+            black_level: self.black_level,
         }
     }
 
@@ -1718,6 +1762,63 @@ mod tests {
         // What the picture menu says about the other games.
         assert_eq!(s.all_games_preset("stcc"), Preset::Crt);
         assert_eq!(Preset::parse("enhanced").map(Preset::label), Some("Smooth modern"));
+    }
+
+    /// The Screen rows parse, save and layer like the other picture
+    /// settings, but belong to no style.
+    #[test]
+    fn the_screen_rows_are_settings_but_not_style_rows() {
+        let v = GameSettings::default();
+        assert_eq!(
+            (v.get("brightness").as_str(), v.get("gamma").as_str(), v.get("black_level").as_str()),
+            ("0", "1.00", "0")
+        );
+        assert!(!v.quality(true).screen_active());
+        for k in SCREEN_KEYS {
+            assert!(KEYS.contains(&k) && !PRESET_KEYS.contains(&k) && !PICTURE_KEYS.contains(&k), "{k}");
+        }
+        let mut v = GameSettings::default();
+        assert!(v.set("brightness", "-5") && v.set("gamma", "1.15") && v.set("black_level", "64"));
+        assert_eq!((v.brightness, v.gamma, v.black_level), (-5, 115, 64));
+        assert_eq!((v.get("gamma").as_str(), v.get("brightness").as_str()), ("1.15", "-5"));
+        for (k, bad) in [
+            ("brightness", "6"),
+            ("brightness", "x"),
+            ("gamma", "1.41"),
+            ("gamma", "0.79"),
+            ("gamma", "1.02"),
+            ("black_level", "16"),
+        ] {
+            assert!(!v.set(k, bad), "{k} {bad}");
+        }
+        let q = v.quality(false);
+        assert_eq!((q.brightness, q.gamma, q.black_level), (-5, 115, 64));
+        // The system default, the game's own over it, the command line over both.
+        let mut s = with_game(Settings::parse("gamma = 1.20\nblack_level = 32\n"), "topskatr", &[("gamma", "0.90")]);
+        let (g, _) = s.resolve("topskatr");
+        assert_eq!((g.gamma, g.black_level, g.brightness), (90, 32, 0));
+        assert_eq!(s.resolve("vf2").0.gamma, 120);
+        // Edited in a game: kept as its own only where it differs from the system's.
+        let mut g = s.resolve("topskatr").0;
+        g.brightness = 3;
+        g.gamma = 120;
+        s.apply_edit("topskatr", &g, false);
+        let (g, _) = s.resolve("topskatr");
+        assert_eq!((g.brightness, g.gamma), (3, 120));
+        assert!(s.game_layer("topskatr").contains_key("brightness") && !s.game_layer("topskatr").contains_key("gamma"));
+        assert!(!s.defaults.contains_key("brightness"));
+        // Changing a style does not touch them, and they don't make a style Custom.
+        let mut c = GameSettings::default();
+        c.apply_preset(Preset::Sharp, None);
+        c.brightness = 4;
+        c.black_level = 64;
+        assert!(c.picture_is(Preset::Sharp, None));
+        let mut s2 = Settings::default();
+        s2.apply_edit("", &c, true);
+        assert_eq!(s2.resolve("topskatr").0.preset, Preset::Sharp);
+        assert_eq!(s2.resolve("topskatr").0.black_level, 64);
+        // Nothing is written at the defaults.
+        assert!(Settings::default().text().find("gamma").is_none());
     }
 
     #[test]

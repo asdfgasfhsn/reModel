@@ -224,7 +224,8 @@ impl Inherit {
 
     /// The game's own picture (a style or any row it sets) differs.
     pub fn own_picture(&self) -> bool {
-        self.is_own("preset") || crate::settings::PICTURE_KEYS.iter().any(|k| self.is_own(k))
+        self.is_own("preset")
+            || crate::settings::PICTURE_KEYS.iter().chain(&crate::settings::SCREEN_KEYS).any(|k| self.is_own(k))
     }
 }
 
@@ -1793,8 +1794,8 @@ mod tests {
 
         /// Into the Advanced page, onto its first row.
         fn open_advanced(&mut self) -> &mut Rig {
-            // Six styles, Compare, Advanced.
-            self.open_picture().press(7, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+            // Six styles, the three Screen rows, Compare, Advanced.
+            self.open_picture().press(10, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
             assert_eq!(self.menu.page, Page::Advanced);
             self
         }
@@ -2345,8 +2346,8 @@ mod tests {
         let mut r = Rig::new("topskatr");
         r.open_picture();
         assert_eq!(r.menu.wipe_rect(), None, "off");
-        // Six styles, then Compare.
-        r.press(6, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
+        // Six styles, the Screen rows, then Compare.
+        r.press(9, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
         assert!(r.menu.picture.compare);
         // The picture is the window (1920x1080: 1.5x), the panel 570 wide.
         let visible = 1920.0 - 570.0;
@@ -2355,7 +2356,7 @@ mod tests {
         r.press(3, Nav::Right);
         assert_eq!(r.menu.wipe_rect(), rect(0.5 + 3.0 * picture::WIPE_STEP));
         // From a card too (nothing is beside it): left.
-        r.press(2, Nav::Up).press(2, Nav::Left);
+        r.press(5, Nav::Up).press(2, Nav::Left);
         assert_eq!(r.menu.wipe_rect(), rect(0.5 + picture::WIPE_STEP));
         // To the ends and no further.
         r.press(40, Nav::Left);
@@ -2363,7 +2364,7 @@ mod tests {
         r.press(60, Nav::Right);
         assert_eq!(r.menu.wipe_rect(), rect(1.0));
         // On the other page it's gone.
-        r.press(3, Nav::Down).press(1, Nav::Accept);
+        r.press(6, Nav::Down).press(1, Nav::Accept);
         assert_eq!(r.menu.page, Page::Advanced);
         assert_eq!(r.menu.wipe_rect(), None);
     }
@@ -2372,7 +2373,7 @@ mod tests {
     #[test]
     fn compare_drags_with_the_pointer() {
         let mut r = Rig::new("topskatr");
-        r.open_picture().press(6, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
+        r.open_picture().press(9, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
         let at = egui::pos2(300.0, 200.0);
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
@@ -2387,6 +2388,40 @@ mod tests {
         // shows 1920 - 380 * 1.5 = 1350 points of it.
         let w = r.menu.picture.wipe;
         assert!((w - 300.0 / 1350.0).abs() < 0.01, "{w}");
+    }
+
+    /// The Picture page's Screen section: three rows below the styles that
+    /// step with left and right, a dot when off the default, the grey strip
+    /// and its line while one is focused, and the style left as it is.
+    #[test]
+    fn the_screen_rows_step_and_leave_the_style_alone() {
+        let mut r = Rig::new("topskatr");
+        r.open_picture().press(2, Nav::Down).press(1, Nav::Accept);
+        assert_eq!(r.s.preset, Preset::Enhanced);
+        assert!(r.shows("Brightness") && r.shows("Gamma") && r.shows("Black level"), "{:?}", r.texts);
+        assert!(!r.shows("Turn down until the two darkest steps just merge."));
+        // Down the rest of the styles (three more), onto Brightness.
+        r.press(4, Nav::Down);
+        assert!(r.shows("Turn down until the two darkest steps just merge."), "{:?}", r.texts);
+        r.press(2, Nav::Right);
+        assert_eq!((r.s.brightness, r.s.gamma, r.s.black_level), (2, 100, 0));
+        r.press(5, Nav::Left);
+        assert_eq!(r.s.brightness, -3);
+        r.press(20, Nav::Left);
+        assert_eq!(r.s.brightness, -5);
+        // Gamma in steps of 0.05, black level through its three values.
+        r.press(1, Nav::Down).press(3, Nav::Right);
+        assert_eq!(r.s.gamma, 115);
+        r.press(1, Nav::Down).press(1, Nav::Right);
+        assert_eq!(r.s.black_level, 32);
+        r.press(5, Nav::Right);
+        assert_eq!(r.s.black_level, 64);
+        // None of it changed the style or what it sets.
+        assert_eq!(r.s.preset, Preset::Enhanced);
+        assert_eq!(r.menu.picture.base, None);
+        // Off the strip, off the rows.
+        r.press(1, Nav::Down);
+        assert!(!r.shows("Turn down until the two darkest steps just merge."));
     }
 
     /// Advanced: only the focused row says what it does.
@@ -2412,7 +2447,7 @@ mod tests {
         assert_eq!(r.s.preset, Preset::Enhanced);
         // Advanced: with temporal on the rows are Resolution, Temporal
         // smoothing, Lighting, Glow, ...: right on Glow (the fourth).
-        r.press(5, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
+        r.press(8, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
         assert_eq!(r.menu.page, Page::Advanced);
         r.press(3, Nav::Down).press(1, Nav::Right);
         assert_eq!((r.s.preset, r.s.bloom), (Preset::Custom, 25));

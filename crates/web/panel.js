@@ -236,7 +236,14 @@ export function createPanel(opts) {
     "How strongly the bumps shade, 2 by default. Faithful keeps the game's own lighting sum: subtler."),
     step("bloom", "Bloom", () => withValue("bloom",
       [["off", "Off"], ["25", "Light"], ["50", "Medium"], ["100", "Strong"]], (v) => `${v}%`),
-    "Bright parts of the 3D picture glow. The HUD is left sharp."));
+    "Bright parts of the 3D picture glow. The HUD is left sharp."),
+    step("brightness", "Brightness", () => Array.from({ length: 11 }, (_, i) => [i - 5, `${i - 5 > 0 ? "+" : ""}${i - 5}`]),
+      "Scales the light of the whole picture, whatever the preset."),
+    step("gamma", "Gamma", () => withValue("gamma",
+      Array.from({ length: 13 }, (_, i) => [80 + 5 * i, (0.8 + 0.05 * i).toFixed(2)]), (v) => (v / 100).toFixed(2)),
+    "Above 1.00 darkens the mid-tones; black and white stay put."),
+    step("blacklevel", "Black level", () => [[0, "Game's"], [32, "Deeper"], [64, "Deepest"]],
+      "Takes levels off the bottom for deeper blacks, whatever the preset."));
   const motion = pane(
     onOff("smooth", "Smooth motion", "Draws in-between frames on displays faster than 60 Hz, a frame later."),
     el("p", { className: "hint", textContent: "Exact arcade speed and run-ahead are the native player's " +

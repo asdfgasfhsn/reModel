@@ -21,6 +21,9 @@ struct Params {
     // finished picture is stretched from there.
     black: f32,
     size: vec2f,
+    // The player's screen adjustment: black level (0-1), gamma, gain, and 1
+    // when anything is adjusted (`Quality::screen_adjust`).
+    screen: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> pr: Params;
@@ -46,6 +49,17 @@ fn lift_black(c: vec3f) -> vec3f {
         return c;
     }
     return max(c - pr.black, vec3f(0.0)) / (1.0 - pr.black);
+}
+
+// The screen adjustment, after the black stretch: black level, gamma, then
+// brightness, then the clamp. Untouched when nothing is adjusted.
+fn adjust(c: vec3f) -> vec3f {
+    if pr.screen.w == 0.0 {
+        return c;
+    }
+    let k = pr.screen.x;
+    let v = max(c - k, vec3f(0.0)) / (1.0 - k);
+    return clamp(pow(v, vec3f(pr.screen.y)) * pr.screen.z, vec3f(0.0), vec3f(1.0));
 }
 
 // The glow added over the picture, before the HUD.
@@ -84,7 +98,7 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
             c = h.rgb;
         }
     }
-    return vec4f(lift_black(c), 1.0);
+    return vec4f(adjust(lift_black(c)), 1.0);
 }
 
 // Replaced tile patterns (texture packs, gpu/src/tiles.rs): the frame's
@@ -198,5 +212,5 @@ fn fs_tiles(@builtin(position) frag: vec4f) -> @location(0) vec4f {
             }
         }
     }
-    return vec4f(lift_black(c), 1.0);
+    return vec4f(adjust(lift_black(c)), 1.0);
 }

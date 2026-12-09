@@ -16,7 +16,7 @@ export const MIX = [8, -8];
 
 /// Every setting, in panel order.
 export const KEYS = ["preset", "height", "aspect", "hud", "bezel", "aa", "depth", "shading", "crease", "shadefine", "shadebalance", "pack", "texfilter",
-  "materials", "relief", "bloom", "sound", "sfx",
+  "materials", "relief", "bloom", "brightness", "gamma", "blacklevel", "sound", "sfx",
   "music", "buffer", "touch", "tilt", "geo", "smooth", "controls"];
 /// Settings kept per game only, never as the defaults for all games:
 /// `controls` is the game's remapped keys and pad bindings, as the module
@@ -93,6 +93,9 @@ export function builtin(env = {}) {
     materials: false,
     relief: "2",
     bloom: "off",
+    brightness: 0,
+    gamma: 100,
+    blacklevel: 0,
     sound: true,
     sfx: MIX[0],
     music: MIX[1],
@@ -177,6 +180,18 @@ export function clean(key, v) {
       const n = typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v) : NaN;
       return Number.isInteger(n) && n >= 1 && n <= 100 ? String(n) : undefined;
     }
+    // The screen adjustment (gpu::Quality::brightness, gamma, black_level),
+    // not part of a preset: brightness -5 to 5, gamma in hundredths from 80
+    // to 140 in steps of 5, black level 0, 32 or 64.
+    case "brightness":
+    case "gamma":
+    case "blacklevel": {
+      const n = typeof v === "number" ? v : typeof v === "string" && /^-?\d+$/.test(v.trim()) ? Number(v) : NaN;
+      if (!Number.isInteger(n)) return undefined;
+      if (key === "brightness") return n >= -5 && n <= 5 ? n : undefined;
+      if (key === "gamma") return n >= 80 && n <= 140 && n % 5 === 0 ? n : undefined;
+      return [0, 32, 64].includes(n) ? n : undefined;
+    }
     case "sfx":
     case "music": {
       const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
@@ -230,7 +245,9 @@ function cleanAll(o) {
 /// `texfilter=off|mip|2|4|8|16` (filtering of pack images), `materials=1`
 /// (the pack's material maps) with `relief=off|S` (their rule: a relief
 /// strength from 0.1 to 8, or off for the faithful rule), `bloom=off|N` (the
-/// 3D layer's bright parts glow, N percent strong, 1 to 100).
+/// 3D layer's bright parts glow, N percent strong, 1 to 100), and the screen
+/// adjustment `brightness=-5..5`, `gamma=80..140` (hundredths, steps of 5) and
+/// `blacklevel=0|32|64`.
 export function fromParams(params) {
   const raw = {};
   const flag = (k) => params.get(k) !== "0" && params.get(k) !== "off" && params.get(k) !== "false";
@@ -250,6 +267,9 @@ export function fromParams(params) {
   if (params.has("materials")) raw.materials = flag("materials");
   if (params.has("relief")) raw.relief = params.get("relief");
   if (params.has("bloom")) raw.bloom = params.get("bloom");
+  if (params.has("brightness")) raw.brightness = params.get("brightness");
+  if (params.has("gamma")) raw.gamma = params.get("gamma");
+  if (params.has("blacklevel")) raw.blacklevel = params.get("blacklevel");
   if (params.has("sound")) raw.sound = flag("sound");
   if (params.has("sfx")) raw.sfx = params.get("sfx");
   if (params.has("music")) raw.music = params.get("music");
@@ -381,7 +401,8 @@ export function audioBuffer(buffer, env = {}) {
 /// shading ("flat", "vertex", "pixel"), crease (degrees, or undefined: the
 /// game's), shadingFine, shadingBalance, pack, texFilter ("off", "mip", "2" ... "16"),
 /// materials (with the pack only), relief ("off" or a strength), bloom
-/// (percent, 0 for off)}`
+/// (percent, 0 for off), brightness (-5 to 5), gamma (hundredths), blackLevel
+/// (0, 32 or 64)}`
 /// (smooth motion needs the
 /// native geometrizer: off with the chip).
 export function effective(values, env) {
@@ -409,6 +430,9 @@ export function effective(values, env) {
     materials: values.materials && values.pack,
     relief: values.relief,
     bloom: values.bloom === "off" ? 0 : Number(values.bloom),
+    brightness: values.brightness,
+    gamma: values.gamma,
+    blackLevel: values.blacklevel,
   };
 }
 

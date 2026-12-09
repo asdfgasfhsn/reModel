@@ -75,6 +75,28 @@ row), GPU only. The menu offers Off, Light (25), Medium (50) and Strong
 There is no fog setting: the games send no fog to smooth (same place,
 "Fog").
 
+**Screen** (settings `brightness`, `gamma` and `black_level`; `--brightness N`,
+`--gamma X` and `--black-level 0|32|64` for one run; all off by default). The
+Screen section of the menu's Picture page (and of System settings' Picture
+page, for the defaults) adjusts the finished picture, 3D, 2D layers and HUD,
+for the screen you play on (issue #3, "too bright"). Brightness, -5 to 5,
+multiplies the light by 1 + 0.06 b. Gamma, 0.80 to 1.40 in steps of 0.05, is
+out = in^gamma on 0 to 1: above 1 darkens the mid-tones, and black and
+white stay put. Black level (Game's, Deeper = 32, Deepest = 64) takes that
+many output levels off the bottom, out = max(0, v - k) * 255 / (255 - k),
+for screens that lift black. They apply in that order (black level, gamma,
+brightness), then clamp, in the compose pass (`crates/gpu/src/compose.wgsl`,
+after the game's own black-level stretch), so they work with the CRT look on
+or off and in photos; at the defaults the pass changes nothing and every
+pixel is as before. They are the player's, not a style's: they are not part
+of any preset and changing them leaves the style as it is, while they layer
+like the picture's settings (system default, then the game's own). While a
+row is focused a strip of 16 grey steps shows the adjustment (computed with
+the same formula): turn the black level up until the two darkest steps just
+merge. Compare shows the arcade original without the adjustment on its
+left side. The browser build has the same three rows in its settings panel
+(`brightness`, `gamma` and `blacklevel` in the URL).
+
 **Temporal anti-aliasing** (settings `temporal` and `stipple`, below;
 `--temporal off|taa|75|67|50` and `--stipple blend|keep` for one run; off
 and blend by default). Each frame's 3D layer is drawn at a slightly
@@ -1127,7 +1149,7 @@ without anti-aliasing and the rest); they show in the game.
 Settings come in layers, lowest first, as in the
 browser build: the built-in defaults, the defaults for all games, the
 game's own, then the command line (`--mix`, `--hud`, `--aspect`, `--bezel`,
-`--exact`, `--smooth`, `--run-ahead`, `--aa`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--geo`), which applies to that run only and is
+`--exact`, `--smooth`, `--run-ahead`, `--aa`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
 never saved, unless a setting it gave is changed in the launcher or menu
 (that change is then kept as any other). A layer keeps only what it sets. **System settings write the all-games layer,
 and a game's settings pages (its page's Game settings, the Esc menu in play)

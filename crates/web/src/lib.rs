@@ -700,6 +700,9 @@ struct Quality {
     materials: bool,
     materials_relief: gpu::Relief,
     bloom: u8,
+    brightness: i8,
+    gamma: u8,
+    black_level: u8,
 }
 
 impl Quality {
@@ -714,6 +717,9 @@ impl Quality {
         materials: false,
         materials_relief: gpu::Relief::Diffuse { tenths: gpu::Relief::DEFAULT_TENTHS },
         bloom: 0,
+        brightness: 0,
+        gamma: 100,
+        black_level: 0,
     };
 
     fn gpu(self) -> gpu::Quality {
@@ -728,6 +734,9 @@ impl Quality {
             materials,
             materials_relief,
             bloom,
+            brightness,
+            gamma,
+            black_level,
         } = self;
         gpu::Quality {
             msaa: aa,
@@ -740,6 +749,9 @@ impl Quality {
             materials,
             materials_relief,
             bloom,
+            brightness,
+            gamma,
+            black_level,
             ..Default::default()
         }
     }
@@ -768,8 +780,11 @@ impl Quality {
 /// geometrizer recorded (`geo=local`: turned on here; with the worker the
 /// page asks it for it, geo-worker.js `light`), and `bloom` the strength
 /// of bloom in percent (`gpu::Quality::bloom`: 0 or left out is off, 100 the
-/// strongest; the 3D layer's bright parts glow, the HUD stays sharp). Before `start`, for the
-/// game it starts; after, from the next frame.
+/// strongest; the 3D layer's bright parts glow, the HUD stays sharp), and the
+/// screen adjustment over the whole picture (`gpu::Quality`): `brightness`
+/// -5 to 5, `gamma` in hundredths (80 to 140) and `black_level` 0, 32 or 64
+/// (left out is the default of each, which changes nothing). Before `start`,
+/// for the game it starts; after, from the next frame.
 #[wasm_bindgen]
 pub fn set_quality(
     aa: u32,
@@ -782,6 +797,9 @@ pub fn set_quality(
     materials: Option<bool>,
     relief: Option<String>,
     bloom: Option<u32>,
+    brightness: Option<i32>,
+    gamma: Option<u32>,
+    black_level: Option<u32>,
 ) {
     let q = Quality {
         aa,
@@ -797,6 +815,9 @@ pub fn set_quality(
         materials: materials.unwrap_or(false),
         materials_relief: relief.as_deref().and_then(gpu::Relief::parse).unwrap_or_default(),
         bloom: bloom.unwrap_or(0).min(100) as u8,
+        brightness: brightness.unwrap_or(0).clamp(-5, 5) as i8,
+        gamma: gamma.unwrap_or(100).clamp(80, 140) as u8,
+        black_level: black_level.unwrap_or(0).min(64) as u8,
     };
     QUALITY.with(|c| c.set(q));
     APP.with(|a| {

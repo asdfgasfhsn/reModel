@@ -248,6 +248,13 @@ usage: remodel-play [options]
                      strong (1 to 100; 25 light, 50 medium, 100 strong).
                      The HUD and tile layers are left out, it works with
                      any anti-aliasing and is GPU only. Default off
+  --brightness N     screen brightness, -5 to 5: light times 1 + 0.06 N.
+                     Over the whole picture, whatever the style. Default 0
+  --gamma X          screen gamma, 0.80 to 1.40 in steps of 0.05: above 1
+                     darkens the mid-tones, black and white stay. Default 1
+  --black-level 0|32|64
+                     takes that many output levels off the bottom for
+                     deeper blacks (0 the game's, 32 deeper, 64 deepest)
   --crt off|N        the CRT look (scanlines, mask, glow, vignette) over the
                      finished picture, N percent (1 to 100; 60 is the CRT
                      style). GPU only. Default off
@@ -767,6 +774,27 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                     return Err("--bloom wants off or a strength from 1 to 100".into());
                 }
                 cli("bloom", &v);
+            }
+            "--brightness" => {
+                let v = value()?;
+                if !v.trim().parse::<i8>().is_ok_and(|n| (-5..=5).contains(&n)) {
+                    return Err("--brightness wants a number from -5 to 5".into());
+                }
+                cli("brightness", &v);
+            }
+            "--gamma" => {
+                let v = value()?;
+                if settings::parse_gamma(&v).is_none() {
+                    return Err("--gamma wants a number from 0.80 to 1.40 in steps of 0.05".into());
+                }
+                cli("gamma", &v);
+            }
+            "--black-level" => {
+                let v = value()?;
+                if !v.trim().parse::<u8>().is_ok_and(|n| gpu::BLACK_LEVELS.contains(&n)) {
+                    return Err("--black-level wants 0, 32 or 64".into());
+                }
+                cli("black_level", &v);
             }
             "--crt" => {
                 let v = value()?;

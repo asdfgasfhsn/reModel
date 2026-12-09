@@ -19,7 +19,7 @@ use super::{CREASES, RELIEF};
 use crate::focus::Focus;
 use crate::hints::{style_line, style_tag, BLOOM, BLOOM_HELP, CRT, CRT_HELP};
 use crate::launcher::{Nav, DIM};
-use crate::settings::{GameSettings, Preset, PICTURE_KEYS, PRESET_KEYS};
+use crate::settings::{GameSettings, Preset, PICTURE_KEYS, PRESET_KEYS, SCREEN_KEYS};
 use crate::theme::{self, Chip};
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Shape, Stroke, StrokeKind};
 
@@ -153,6 +153,7 @@ impl Menu {
                             chosen = Some(p);
                         }
                     }
+                    screen_section(ui, focus, nav_mode, settings);
                 });
             });
             let foot = reg.extra;
@@ -188,7 +189,9 @@ impl Menu {
             self.set_wipe_rect(ctx, view, reg.panel.left());
         }
         if reset {
-            actions.push(super::Action::ResetKeys(["preset"].into_iter().chain(PICTURE_KEYS).collect()));
+            actions.push(super::Action::ResetKeys(
+                ["preset"].into_iter().chain(PICTURE_KEYS).chain(SCREEN_KEYS).collect(),
+            ));
         }
         if toggled {
             self.picture.compare = !self.picture.compare;
@@ -430,6 +433,84 @@ fn style_card(ui: &mut egui::Ui, focus: &mut Focus, p: Preset, on: bool, game: O
         theme::focus_ring(&painter, rect, s, theme::ROW_RADIUS);
     }
     focus.register(ui, &r)
+}
+
+/// The Screen section's rows: the labels, for finding which is focused.
+const SCREEN_LABELS: [&str; 3] = ["Brightness", "Gamma", "Black level"];
+
+/// The Screen section under the style cards: brightness, gamma and black
+/// level (`SCREEN_KEYS`), whatever the style. With one of its rows focused
+/// a strip of 16 grey steps shows what the adjustment does to them, to turn
+/// the black level down until the two darkest merge.
+fn screen_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut GameSettings) {
+    let s = theme::scale(ui.ctx());
+    group(ui, "SCREEN");
+    let base = GameSettings::default();
+    let ids = SCREEN_LABELS.map(|l| ui.make_persistent_id(("adv-row", l)));
+    let mut adv = Adv { focus: &mut *focus, nav_mode, base: &base };
+    let d = adv.differs(st, &["brightness"]);
+    let bright: Vec<(i8, String)> =
+        (-5..=5).map(|b: i8| (b, if b > 0 { format!("+{b}") } else { b.to_string() })).collect();
+    let bright: Vec<(i8, &str)> = bright.iter().map(|(v, t)| (*v, t.as_str())).collect();
+    adv.choose(
+        ui,
+        SCREEN_LABELS[0],
+        d,
+        &mut st.brightness,
+        &bright,
+        "Scales the light of the whole picture, over any style. Each step is 6%.",
+        "",
+    );
+    let d = adv.differs(st, &["gamma"]);
+    let gammas: Vec<(u8, String)> = (80..=140).step_by(5).map(|g| (g, format!("{:.2}", g as f32 / 100.0))).collect();
+    let gammas: Vec<(u8, &str)> = gammas.iter().map(|(v, t)| (*v, t.as_str())).collect();
+    adv.choose(
+        ui,
+        SCREEN_LABELS[1],
+        d,
+        &mut st.gamma,
+        &gammas,
+        "Above 1.00 darkens the mid-tones, below lightens them. Black and white stay put.",
+        "",
+    );
+    let d = adv.differs(st, &["black_level"]);
+    let levels = [(0u8, "Game's"), (32, "Deeper"), (64, "Deepest")];
+    adv.choose(
+        ui,
+        SCREEN_LABELS[2],
+        d,
+        &mut st.black_level,
+        &levels,
+        "Takes levels off the bottom of the picture for deeper blacks.",
+        "",
+    );
+    if focus.focused().is_some_and(|f| ids.contains(&f)) {
+        let q = gpu::Quality {
+            brightness: st.brightness,
+            gamma: st.gamma,
+            black_level: st.black_level,
+            ..Default::default()
+        };
+        let w = ui.available_width() - 28.0 * s;
+        let (rect, _) = ui.allocate_exact_size(vec2(w + 28.0 * s, 68.0 * s), Sense::hover());
+        ui.scroll_to_rect(rect, None);
+        let strip = Rect::from_min_size(rect.min + vec2(14.0 * s, 8.0 * s), vec2(w, 26.0 * s));
+        let p = ui.painter();
+        let cell = w / 16.0;
+        for i in 0..16 {
+            let g = (q.screen_adjust(i as f32 / 15.0) * 255.0).round() as u8;
+            let x = strip.left() + cell * i as f32;
+            let r = Rect::from_min_max(pos2(x, strip.top()), pos2(x + cell, strip.bottom()));
+            p.rect_filled(r, 0.0, Color32::from_gray(g));
+        }
+        p.text(
+            pos2(strip.left(), strip.bottom() + 4.0 * s),
+            Align2::LEFT_TOP,
+            "Turn down until the two darkest steps just merge.",
+            FontId::new(14.0 * s, FontFamily::Proportional),
+            theme::TEXT_2,
+        );
+    }
 }
 
 /// The Compare row: a switch, and with it on the pad's left and right move
