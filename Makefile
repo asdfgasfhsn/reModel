@@ -984,6 +984,9 @@ bench-all: release ## `make bench` for every set in tools/expected-hashes.txt th
 bench-variants: release ## `make bench` for every variant in tools/expected-variant-hashes.txt whose ROMs are there (the other releases of a title: `--game topskatrj`...; docs/variants.md); report any state hash that differs. Kept apart from bench-all, which release-tag gates on
 	@ROM=$(ROM) MAKE="$(MAKE)" REMODEL=$(REMODEL) sh tools/release.sh bench-variants
 
+daytona-wall-check: release ## Daytona's wall-hit regression: the `wall-throw` tour (a fuzzed wheel script) must leave the car on the course, not thrown out of it (docs/games/daytona.md; needs the ROMs; about 15 seconds)
+	@sh tools/daytona-wall-check.sh $(abspath $(REMODEL)) $(abspath $(ROM)) $(abspath out/scratch)/daytona-wall-check
+
 sky-check: release ## Daytona's sky panorama in every version (GAMES=, FROM=): does it load from the ROM, is it found in the tile map in race frames on each course, and do the columns the game streams equal the ROM's (`remodel run --sky-log`; docs/games/daytona.md, "Wide views: the sky seam"; needs the ROMs; about 5 minutes)
 	@CAP="$(CAP)" REMODEL=$(abspath $(REMODEL)) ROM=$(abspath $(ROM)) $(if $(GAMES),GAMES="$(GAMES)") $(if $(FROM),FROM=$(FROM)) sh tools/sky-check.sh
 

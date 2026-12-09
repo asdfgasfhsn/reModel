@@ -309,17 +309,30 @@ same board.
   surface type 1 on all four wheels, and the wall check hits again every
   frame (halving the speed and re-arming the 21-frame timer at
   `0x5010C4`): no way back, since nothing moves the car. Reproduced from
-  boot (a coin-start Beginner race, full throttle, a scripted wheel: the
-  car at about (399, 286), frame 6,450 on) and the user's save. Fixed by
-  making an exponent immediate for the accumulator right after `ctrl 0 =
-  0x10` clear it first (`mb86234`, interpreter and JIT;
-  `docs/hw/mb86234.md`); `srallyc` and `vf2` also write `0x10` and `0x50`
-  to control 0, before other words, and need the accumulator kept (their
-  benchmark hashes did not change). *Unconfirmed:* that the hardware's control 0
-  does this rather than something else that leaves 0.25 (the game's use
-  only needs 0.25), and what the hardware does when a car does leave the
-  ground cells some other way.
-
+  boot: the `wall-throw` tour (`crates/romset/src/games/tours/daytona.txt`, a
+  fixed fuzzed wheel script of a coin-start race with the gas down) hits the
+  wall at frame 6,447 near (199, 146) and ended at (399, 286) with no ground
+  under it; `make daytona-wall-check` runs it and checks the car stays on the
+  course. Fixed in the chip model: an exponent immediate straight after
+  `ctrl 0 = 0x10` loads the whole register (mantissa and sign 0), for the
+  next word only. The rules that describe a chip better were tried against
+  every TGP program (daytona and its variants, `vcop`, `desert`, `srallyc`,
+  `vf2`, `vcop2`, `skytargt`, `manxtt`, `motoraid`, `dynamcop`, `zerogun`,
+  `pltkids`: 11 distinct programs, 298 exponent immediates, 71 on the
+  accumulator): an exponent
+  immediate that always clears the mantissa (all registers, or only the
+  accumulator) changes the hashes of `srallyc` and, for all registers, of
+  every other game too: the programs normalise values with `acc.e = 0x7F` and
+  `r10.e = 0x7F` and need the mantissa kept; control 0 bit 4 as a mode that
+  stays on does too, because `srallyc` leaves control 0 at 0x10 (from its
+  `0x078`) for its whole run and executes 217,000 exponent immediates on
+  mantissas it uses (`0x663`, `0x31B`, `0x1AE`...) in the 600M-instruction
+  coin-start run; and daytona's main loop (`0x04E`) sets control 0 to 0x14, so
+  bit 4 is set almost always there. Only the next-word rule keeps every
+  hash. *Unconfirmed:* that the hardware's control 0 does this (an
+  immediate write that loads a whole register is the nearest reading); the
+  game's use only needs the 0.25. *Unconfirmed:* what the hardware does when
+  a car does leave the ground cells some other way.
 ## Cheats
 
 Pokes in `crates/romset/src/games/pokes/daytona.txt` (`make ram-pokes

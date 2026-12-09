@@ -458,13 +458,22 @@ fn circular_indexed_operand_wraps_its_pointer() {
 }
 
 #[test]
-fn control_0_bit_4_clears_the_accumulator() {
+fn control_0_bit_4_makes_the_next_exponent_immediate_load_the_whole_register() {
     // `ctrl 0 = 0x10; acc.e = 0x7D` makes 0.25 whatever the accumulator
     // held (`daytona`'s function 0x2B: the heading's mantissa stayed there
-    // and scaled the course polygon's centre by 0.33, not 0.25). Without
-    // the control write the exponent immediate keeps the mantissa.
-    let mut c = Cpu::new(vec![mov(ACC, IN), 0x3c00_0010, 0x5a00_007d, mov(OUT, ACC), jmp(0)], Vec::new());
+    // and scaled the course polygon's centre by 0.33, not 0.25).
+    let ctrl = 0x3c00_0010;
+    let acc_e = 0x5a00_007d;
+    let mut c = Cpu::new(vec![mov(ACC, IN), ctrl, acc_e, mov(OUT, ACC), jmp(0)], Vec::new());
     assert_eq!(run(&mut c, &[21472.0]), [0.25]);
-    let mut c = Cpu::new(vec![mov(ACC, IN), 0x5a00_007d, mov(OUT, ACC), jmp(0)], Vec::new());
+    // Without the control write the exponent immediate keeps the mantissa.
+    let mut c = Cpu::new(vec![mov(ACC, IN), acc_e, mov(OUT, ACC), jmp(0)], Vec::new());
+    assert_eq!(run(&mut c, &[21472.0]), [21472.0 / 65536.0]);
+    // It is the next word only, not a mode (`srallyc` and `vf2` leave
+    // control 0 at 0x10 and run exponent immediates on mantissas they keep).
+    let mut c = Cpu::new(vec![mov(ACC, IN), ctrl, NOP, acc_e, mov(OUT, ACC), jmp(0)], Vec::new());
+    assert_eq!(run(&mut c, &[21472.0]), [21472.0 / 65536.0]);
+    // A jump into the immediate from elsewhere does not clear either.
+    let mut c = Cpu::new(vec![ctrl, jmp(3), NOP, mov(ACC, IN), acc_e, mov(OUT, ACC), jmp(0)], Vec::new());
     assert_eq!(run(&mut c, &[21472.0]), [21472.0 / 65536.0]);
 }

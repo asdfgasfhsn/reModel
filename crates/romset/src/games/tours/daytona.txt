@@ -10,3 +10,8 @@ attract|5000f|
 # The race clock held from power-on (poke hold-clock): the same run as
 # coin-start, which ends its race near frame 5700 when the clock runs out.
 clock-held|9000f|coin-start,poke=hold-clock@0-8999
+# A wall hit on the top straight (about frame 6,447, near (199, 146)) that
+# threw the car off the course for good until the MB86234's `ctrl 0 = 0x10`
+# fix (docs/games/daytona.md); a fuzzed wheel script, fixed. `make
+# daytona-wall-check` runs it and checks the car is on the course.
+wall-throw|7000f|coin-start,gas=0xff@2300-99999,wheel=0x60@2554-2631,wheel=0xc0@2777-2839,wheel=0xc0@2912-2929,brake=0xff@2929-2958,wheel=0xc0@3059-3064,wheel=0x60@3142-3222,wheel=0x40@3249-3256,wheel=0x78@3278-3331,wheel=0x78@3358-3430,wheel=0x78@3576-3651,wheel=0xc0@3844-3877,wheel=0x60@3902-3960,wheel=0x90@4055-4075,wheel=0x78@4223-4282,wheel=0xa0@4452-4520,wheel=0x78@4548-4614,wheel=0x70@4737-4795,wheel=0x60@4994-5046,wheel=0x70@5196-5214,wheel=0xc0@5334-5386,wheel=0x88@5526-5536,wheel=0xa0@5713-5793,wheel=0x78@5856-5925,wheel=0x78@5996-6070,wheel=0x90@6178-6256,wheel=0x40@6344-6419

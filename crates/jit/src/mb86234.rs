@@ -22,7 +22,7 @@ use crate::copro::{
 };
 use crate::hotlist::{hash_words, Chip, HotList};
 use crate::pool::{Compiled, Urgency};
-use ::mb86234::{clears_acc, reads_fifo, reg, Bus, Cpu, Stop, ACC_EXPONENT};
+use ::mb86234::{reads_fifo, reg, Bus, Cpu, Stop};
 use cranelift_codegen::ir::{condcodes::IntCC, InstBuilder, MemFlagsData, SigRef, Type, Value};
 use cranelift_frontend::FunctionBuilder;
 use std::collections::HashMap;
@@ -237,9 +237,10 @@ impl Mb86234Jit {
     /// checked first) unless it is the first. A repeat (`3C04 n`) and the
     /// word it repeats go together, or the block ends before them.
     fn plan(&self, start: u32) -> Vec<Planned> {
-        let mut v = Vec::new();
+        let mut v: Vec<Planned> = Vec::new();
         let mut pc = start;
-        while v.len() < MAX_BLOCK {
+        // (A block is not cut straight after `ctrl 0 = 0x10`: the next word may take its effect.)
+        while v.len() < MAX_BLOCK || v.last().is_some_and(|p| clears_next(p.w)) {
             let w = self.fetch(pc);
             if !v.is_empty() && reads_fifo(w) {
                 break;
@@ -287,9 +288,8 @@ impl Mb86234Jit {
         self.table[start as usize] = QUEUED;
         self.costs.insert(start, words.iter().map(|p| p.times as u64).sum());
         let prog_len = self.program.len();
-        let before = self.fetch(start.wrapping_sub(1) & 0xffff);
         self.jobs.queue(self.generation, start, end, urgency, None, move |b, ptr| {
-            Emit::new(b, ptr, prog_len).block(&words, before);
+            Emit::new(b, ptr, prog_len).block(&words);
         });
     }
 
@@ -378,6 +378,11 @@ struct Planned {
     w: u32,
     times: u32,
     repeated: bool,
+}
+
+/// `ctrl 0` with bit 4: the next word's exponent immediate loads the whole register.
+fn clears_next(w: u32) -> bool {
+    matches!(w >> 24, 0x3c | 0x3d) && (w >> 16) & 0xf == 0 && w & 0x10 != 0
 }
 
 /// Does `w` (possibly) change the PC other than to the next word?
@@ -510,16 +515,16 @@ impl<'a, 'b> Emit<'a, 'b> {
 
     // ---- the block
 
-    fn block(&mut self, words: &[Planned], before: u32) {
+    fn block(&mut self, words: &[Planned]) {
         let mut next = None;
-        let mut prev = before;
+        let mut clear = false;
         for p in words {
             if p.repeated {
                 self.repeated(p);
             } else {
-                next = Some(self.word(p.pc, p.w, prev));
+                next = Some(self.word(p.pc, p.w, clear));
             }
-            prev = p.w;
+            clear = clears_next(p.w);
         }
         let last = words.last().expect("a block has words");
         let pc = match next {
@@ -540,7 +545,7 @@ impl<'a, 'b> Emit<'a, 'b> {
         let after = self.b.create_block();
         self.b.ins().jump(body, &[]);
         self.b.switch_to_block(body);
-        self.word(p.pc, p.w, 0);
+        self.word(p.pc, p.w, false);
         let c = self.b.use_var(count);
         let c = self.b.ins().iadd_imm_s(c, -1);
         self.b.def_var(count, c);
@@ -552,7 +557,7 @@ impl<'a, 'b> Emit<'a, 'b> {
 
     /// One word, as `Cpu::step` runs it (the PC and the step count are
     /// the block's).
-    fn word(&mut self, pc: u32, w: u32, prev: u32) -> Next {
+    fn word(&mut self, pc: u32, w: u32, clear: bool) -> Next {
         let top = w >> 24;
         match w >> 26 {
             0x00 | 0x07 => self.op(w),
@@ -581,12 +586,11 @@ impl<'a, 'b> Emit<'a, 'b> {
                 }
                 0x40..=0x7f => {
                     let r = (top & 0x3f) as u8;
-                    // As the interpreter: an exponent immediate for the
-                    // accumulator straight after `ctrl 0 = 0x10` clears it
-                    // first.
-                    if r == ACC_EXPONENT && clears_acc(prev) {
+                    // As the interpreter: straight after `ctrl 0 = 0x10` an
+                    // exponent immediate loads the whole register.
+                    if let (true, Some((base, 1))) = (clear, view_base(r)) {
                         let zero = self.k(0);
-                        self.write_regs(&[(reg::ACC, zero)], None);
+                        self.write_regs(&[(base, zero)], None);
                     }
                     let v = match view_base(r) {
                         Some((_, 0)) => {
