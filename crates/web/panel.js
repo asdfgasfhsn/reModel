@@ -197,6 +197,9 @@ export function createPanel(opts) {
   // The game's own crease angle for smooth shading, once the module says
   // (setGameCrease).
   let gameCrease = null;
+  // The game plays everything on the sound board (no music board): one
+  // Volume row, no Music (setMusicBoard).
+  let sharedLevel = false;
   const height = screenHeight(env);
   const fit = windowAspect(env);
   const pane = (...rowsOfPane) => el("section", { className: "pane", role: "tabpanel" }, ...rowsOfPane);
@@ -368,6 +371,14 @@ export function createPanel(opts) {
     show("texfilter", values.pack);
     show("smooth", !chip);
     for (const k of ["sfx", "music", "buffer"]) show(k, values.sound);
+    show("music", values.sound && !sharedLevel);
+    if (rows.sfx) {
+      const name = rows.sfx.el.querySelector(".name");
+      if (name && name.firstChild) name.firstChild.textContent = sharedLevel ? "Volume" : "Effects";
+      rows.sfx.el.dataset.help = sharedLevel
+        ? "This game plays its music on the same sound chip as its effects, so they share one level."
+        : "The level of the sound board: effects and announcer.";
+    }
     show("hud", values.aspect !== "4:3");
     show("bezel", values.aspect === "4:3");
     show("tilt", values.touch);
@@ -734,6 +745,12 @@ export function createPanel(opts) {
         if (values[k] === was[k]) values[k] = now[k];
       }
       values = settle(values, rec);
+      refresh();
+    },
+    /// Whether the game has a music board (the module's `game_music_board`).
+    /// Without one the Effects row is the game's one Volume and Music hides.
+    setMusicBoard(has) {
+      sharedLevel = !has;
       refresh();
     },
     /// A line under the buttons (loading progress, errors).

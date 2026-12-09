@@ -2257,7 +2257,16 @@ events only, not yet with a real pad.
     (above; only up to the game's useful maximum, and not at all for a game
     with no lag to hide).
   - **Sound**: the effects (sound board) and music (DSB2 or DSB1) levels in
-    dB; the default 8:-8 was set by ear (`docs/hw/sound.md`).
+    dB; the default 8:-8 was set by ear (`docs/hw/sound.md`). Only a game
+    with a separate music board has two levels: Top Skater (DSB2) and Sega
+    Touring Car Championship (DSB1), with their clones. Every other game
+    plays its music on the SCSP sound board along with its effects, where
+    there is no separate music stream to scale, so its page has one
+    **Volume** row (the effects level) and no Music row. The menu reads
+    this from the game's manifest (`Game::has_music_board`: a music board
+    CPU ROM), and the web settings panel does the same. The settings file
+    and `--mix SFX:MUSIC` are unchanged; `music_db` is ignored by those games
+    (issue #6).
   - **More**: the geometrizer (native or the game's chip, on the next
     start) and texture filtering (of the texture pack's images, with the
     pack on).

@@ -384,7 +384,7 @@ fn row_keys(label: &str) -> &'static [&'static str] {
         "Exact arcade speed" => &["exact"],
         "Smooth motion" => &["smooth"],
         "Run-ahead" => &["run_ahead"],
-        "Effects" => &["sfx_db"],
+        "Effects" | "Volume" => &["sfx_db"],
         "Music" => &["music_db"],
         "Link play sound" => &["link_audio"],
         "Free play" => &["free_play"],
@@ -1519,8 +1519,27 @@ fn motion_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &
 }
 
 fn sound_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &View) {
-    rows.db(ui, "Effects", &mut s.sfx_db, (-20.0, 20.0), "The level of the sound board: effects and announcer, in dB.");
-    rows.db(ui, "Music", &mut s.music_db, (-30.0, 10.0), "The level of the music board, in dB.");
+    // Only a game with a music board (the manifest says) has a second level;
+    // the rest play everything on the sound board. No game (System
+    // settings): both rows, for the games that have one.
+    if view.game.is_some_and(|g| !g.has_music_board()) {
+        rows.db(
+            ui,
+            "Volume",
+            &mut s.sfx_db,
+            (-20.0, 20.0),
+            "This game plays its music on the same sound chip as its effects, so they share one level, in dB.",
+        );
+    } else {
+        rows.db(
+            ui,
+            "Effects",
+            &mut s.sfx_db,
+            (-20.0, 20.0),
+            "The level of the sound board: effects and announcer, in dB.",
+        );
+        rows.db(ui, "Music", &mut s.music_db, (-30.0, 10.0), "The level of the music board, in dB.");
+    }
     if view.link.is_some() {
         let list: Vec<(crate::link::Audio, &str)> = crate::link::Audio::ALL.iter().map(|a| (*a, a.label())).collect();
         rows.choose(
@@ -2129,6 +2148,29 @@ mod tests {
         r.open_tab(Tab::Sound).press(3, Nav::Right).press(1, Nav::Left);
         r.run(&[&[Nav::Down], &[Nav::Left]]);
         assert_eq!((r.s.sfx_db, r.s.music_db), (sfx + 2.0, music - 1.0));
+    }
+
+    #[test]
+    fn music_row_only_for_games_with_a_music_board() {
+        // topskatr (DSB2) has Effects and Music; daytona plays all on the SCSP.
+        let mut r = Rig::new("topskatr");
+        r.open_tab(Tab::Sound);
+        let (sfx, music) = (r.s.sfx_db, r.s.music_db);
+        r.run(&[&[Nav::Down], &[Nav::Left]]);
+        assert_eq!((r.s.sfx_db, r.s.music_db), (sfx, music - 1.0), "Music is the second row");
+        let mut r = Rig::new("daytona");
+        r.open_tab(Tab::Sound);
+        let (sfx, music) = (r.s.sfx_db, r.s.music_db);
+        r.run(&[&[Nav::Left], &[Nav::Down], &[Nav::Left]]);
+        assert_eq!(r.s.music_db, music, "daytona has no Music row to land on");
+        assert!(r.s.sfx_db < sfx, "its one row, Volume, is the first");
+    }
+
+    #[test]
+    fn music_board_comes_from_the_manifest() {
+        let has = |id| romset::games::playable(id).is_some_and(|g| g.has_music_board());
+        assert!(has("topskatr") && has("stcc"));
+        assert!(!has("hotd") && !has("daytona") && !has("vcop"));
     }
 
     /// A game's scope: its rows are the system's (dim, tagged "System") or

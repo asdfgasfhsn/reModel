@@ -849,6 +849,13 @@ pub fn game_recommended(game: &str) -> String {
     format!("{{\"depth\":{},\"shading\":{}}}", rec.depth, rec.shading)
 }
 
+/// The game has a music board (DSB1 or DSB2), so the settings panel's
+/// Music level does something apart from Effects.
+#[wasm_bindgen]
+pub fn game_music_board(game: &str) -> bool {
+    romset::games::find(game).is_ok_and(|g| g.has_music_board())
+}
+
 /// Time smooth shading's grouping pass (`model2::light::shade`) on this
 /// page: `runs` passes over the newest polygon stream with the running
 /// game's options (for a test driver; docs/web.md, "Smooth shading").

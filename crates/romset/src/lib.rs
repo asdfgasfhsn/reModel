@@ -781,6 +781,14 @@ pub struct IdleLoop {
 }
 
 impl Game {
+    /// The game has a music board (DSB1 or DSB2) whose output the player's
+    /// Music level scales apart from the sound board's. Read from the
+    /// manifest's ROM roles; every other game plays all its sound on the
+    /// sound board, where there is no separate music stream to scale.
+    pub fn has_music_board(&self) -> bool {
+        self.files.iter().any(|f| matches!(f.role, Role::MpegCpu | Role::Dsb1Cpu))
+    }
+
     /// Frames of run-ahead the "Enhanced" preset sets: the game's own
     /// input lag, within [`Game::run_ahead_max`]. A game whose main
     /// control has no lag gets none, however much a button has.
