@@ -181,6 +181,12 @@ Asset conventions: [logo and app icon](assets/README.md), [posters](assets/poste
   the native geometrizers and the rest) is strictly clean-room: written from
   the games' own code and data and public chip manuals.
 
+## Supporting reModel
+
+reModel is free and stays free. If you'd like to support its development,
+there's [GitHub Sponsors](https://github.com/sponsors/asdfgasfhsn). Sponsoring
+doesn't buy anything extra: there are no paid builds or perks.
+
 ## License
 
 MIT for reModel's own code ([LICENSE](LICENSE)). `make dist` and `make web`
