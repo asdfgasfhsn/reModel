@@ -1644,9 +1644,8 @@ fn more_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &Vi
             "Free play",
             &mut s.free_play,
             &list,
-            "Takes effect the next time a game starts. Uses the game's own FREE PLAY coin setting, so a start press \
-             begins a game with no coins. Link play only (the default) leaves a single game as the arcade has it; \
-             in a network game the host's choice is every machine's.",
+            "Start a game without coins, from the next start. Link play only (the default) leaves a single game as \
+             the arcade has it. In a network game the host's choice counts.",
         );
     }
     if view.game.is_some_and(|g| crate::link::play_for(g.id).is_some()) {
@@ -1663,10 +1662,8 @@ fn more_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &Vi
                 (5, "5 frames"),
                 (6, "6 frames"),
             ],
-            "For a network game you host, from the next game. Automatic starts from the measured round trip and \
-             raises the delay when frames are held up (Wi-Fi jitter) and lowers it again after a calm spell, the same \
-             on every machine. A number pins it: more frames ride out a worse network and make the controls a \
-             frame later. Players who join take the host's choice.",
+            "For network games you host, from the next game. Automatic follows the network. A number fixes it: more \
+             frames ride out a worse network, but the controls answer later.",
         );
     }
     rows.choose(
