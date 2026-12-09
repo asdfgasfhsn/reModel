@@ -1657,6 +1657,8 @@ The player's own keys are the same for every game:
 | F8 | photo mode (docs/photo-mode.md): a dock along the bottom edge (tabs Camera, Time, Focus, Look, Effects, Frame; LB and RB switch them, Y hides it, the red shutter takes the photo, B leaves), never a panel over the picture |
 | F11 | fullscreen |
 
+F1 and F2 are the cabinet's Service and Test switches, bound for every game (below).
+
 A gamepad opens and closes the menu too: its Guide button (the logo
 button, often taken by Steam or the system), or Start and Select (Back)
 pressed together, or held together for half a second. Neither reaches
@@ -1677,6 +1679,58 @@ player, the browser build and scripted `--input` all read them.
 (A/B/X/Y named as on an Xbox pad); the one used last drives the game.
 Players can remap them per game (below, "Remapping"); the tables here are
 the defaults.
+
+The cabinet's two operator switches are bound for every game the same way,
+unless the game's own table says otherwise: **F1 is Service** and **F2 is
+Test** on the keyboard. A gamepad has no default for them (a stray click of a
+stick would open the operator menu; a hotkey chord for the pad is planned),
+but a pad button can be bound on the Controls page. They show on the Controls
+page like any other binding; a player who already
+had a controls file keeps what they set and gets these only where they
+hadn't bound Test or Service. (F1 and F2 are not among the player's own
+keys.)
+
+### Operator (test) menu
+
+Every game has the cabinet's Test and Service switches, and with them its
+operator menu: bookkeeping, game and coin settings, input and output
+tests, and so on. Press **Test** (F2) while the game shows its attract
+screens (not in a game in progress) and the menu opens, in 33 of the 34
+games. **Service** moves the cursor and **Test** selects, and the menu's
+EXIT leaves, as the on-screen help says. Exceptions: `daytona`, `vcop` and
+`desert` also use their view buttons (as the red, green, yellow and blue
+buttons) and Start; `zerogun` and `pltkids` use the stick and the fire
+button. `make inputs GAME=<set>` lists a game's input names, which `--input`
+takes too.
+
+What was changed there is **kept between sessions**: the EEPROM games in
+`eeprom.bin` as before, and the games that keep settings elsewhere in a
+second file next to it (below, "Files"): `daytona`, `vcop` and `desert` (the
+original Model 2 keeps them on its I/O board: `io-settings.bin`), and `vcop2`, `vf2`,
+`fvipers`, `schamp` (and its clone `sfight`), `vstriker`, `von` and `sgt24h` (the
+battery-backed SRAM: `sram.bin`; the SRAM holds `sgt24h`'s coin settings, its
+FREE PLAY among them, `von`'s whole settings record and, as on a cabinet,
+whatever else the game keeps there, such as bookkeeping). *Inferred, not
+confirmed for each game:* that `vf2`, `fvipers`, `schamp` and `vstriker` keep
+their settings there: they were seen to write it and to read it back on the
+next start; the settings of `vf2`, `fvipers`, `vcop2` and `daytona` were
+changed, the player quit and started again, and read back.
+
+Leave alone what only a cabinet needs: the GUN SETTING (calibration, which
+the player's own aiming does not use), the link role (LINK ID, LINK TYPE,
+NETWORK LINK ATTRIBUTE) and the cabinet type: a changed link role stops a
+game starting alone (Daytona USA waits for a network board that is not
+there). BACKUP RAM CLEAR and ALL INITIALIZE put the game's own defaults back.
+To start from the defaults again, delete the set's `eeprom.bin` and the
+settings file next to it (`<set>/io-settings.bin` or `<set>/sram.bin`).
+
+Link play, network games, the launcher's preview and a game on free play
+never write these files ("Link play" and "Free play" above); a
+game on free play (the `free_play` setting) starts from the settings file
+with only its FREE PLAY choice patched in memory. A file that is not the
+size of the store, or (for `daytona` and `von`, whose record is described)
+whose checksum is wrong, is ignored with a line in the log and the game
+starts from its defaults.
 
 ### Digital steering
 
@@ -2548,6 +2602,7 @@ driver, under the user's cache folder).
 - `<set>/controls.txt`: the game's remapped controls, only what differs
   from its manifest (above, "Remapping").
 - `<set>/eeprom.bin`: the game's EEPROM (settings, records), written on quit or on switching games.
+- `<set>/io-settings.bin` (`daytona`, `vcop`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (`vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h`: the 16 KB backup SRAM): the settings those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults.
 - `<set>/saves/quick.save`, `slot1.save` ...: save states, zlib-compressed,
   about 1.2 MB each. They only load into the same program ROMs, and carry
   a format number and the reModel version that wrote them (docs/usage.md,

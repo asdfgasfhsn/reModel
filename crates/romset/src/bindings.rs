@@ -217,6 +217,23 @@ fn inputs(keys: &[&str], pad: &[PadButton]) -> Value {
     Value::Inputs(v)
 }
 
+/// The default keys and pad buttons of the operator inputs (`test`,
+/// `service`) when a manifest leaves them unbound: every game has them, so
+/// the defaults are the same everywhere (the keys F1 for service and F2 for
+/// test; no pad button, so a stray stick click can't open the operator
+/// menu). Stored overrides sit on top, so a player who bound or cleared one
+/// keeps their choice.
+fn operator_default(b: &crate::controls::ButtonInput) -> Option<(&'static [&'static str], &'static [PadButton])> {
+    if !b.keys.is_empty() || !b.pad.is_empty() {
+        return None;
+    }
+    match b.name {
+        "service" => Some((&["F1"], &[])),
+        "test" => Some((&["F2"], &[])),
+        _ => None,
+    }
+}
+
 impl Bindings {
     /// The manifest's bindings.
     pub fn defaults(controls: &'static Controls) -> Bindings {
@@ -254,7 +271,10 @@ impl Bindings {
         };
         for (i, b) in c.buttons.iter().enumerate() {
             if !placed.contains(&i) {
-                let mut v = inputs(b.keys, b.pad);
+                let mut v = match operator_default(b) {
+                    Some((keys, pad)) => inputs(keys, pad),
+                    None => inputs(b.keys, b.pad),
+                };
                 if let Value::Inputs(list) = &mut v {
                     for &p in b.pad {
                         let Some(stick) = p.left_stick_of().filter(|_| stick_free(p)) else { continue };
@@ -626,6 +646,10 @@ mod tests {
             assert_eq!(b.overrides(), "", "{}", g.id);
             assert!(b.conflicts().is_empty(), "{}: {:?}", g.id, b.conflicts());
             for (i, x) in g.controls.buttons.iter().enumerate() {
+                if matches!(x.name, "test" | "service") {
+                    assert!(x.keys.is_empty() && x.pad.is_empty(), "{}: manifest binds {}", g.id, x.name);
+                    continue;
+                }
                 // The manifest's, and the left stick's directions that stand in
                 // for its d-pad's.
                 let sticks = b.button(i).iter().filter(|i| matches!(i, Input::Pad(p) if p.is_stick_dir())).count();
@@ -669,6 +693,41 @@ mod tests {
         assert!(!d.overrides().contains("jumpfront"));
         d.reset_all();
         assert_eq!(d.overrides(), "");
+    }
+
+    #[test]
+    fn operator_inputs_default_everywhere() {
+        for id in ["topskatr", "daytona", "bel", "hotd", "vf2"] {
+            let g = games::find(id).unwrap();
+            let b = Bindings::defaults(&g.controls);
+            for (name, key) in [("test", "F2"), ("service", "F1")] {
+                let s = slot(&b, name);
+                assert_eq!(b.get(s).unwrap().inputs(), [Input::Key(key.into())], "{id} {name}");
+            }
+            assert!(b.conflicts().is_empty(), "{id}");
+            assert_eq!(b.overrides(), "", "{id}");
+        }
+        // No game binds either key for something else, and no pad button is bound to test or service.
+        for g in games::ALL {
+            for x in g.controls.buttons {
+                assert!(!x.keys.contains(&"F1") && !x.keys.contains(&"F2"), "{}", g.id);
+                assert!(!x.pad.contains(&PadButton::LeftStick) && !x.pad.contains(&PadButton::RightStick), "{}", g.id);
+            }
+        }
+        assert!(!RESERVED_KEYS.contains(&"F1") && !RESERVED_KEYS.contains(&"F2"));
+    }
+
+    #[test]
+    fn operator_stored_choices_win_over_the_new_defaults() {
+        let g = &games::TOPSKATR.controls;
+        // An old file (no test or service lines) gains the defaults.
+        let old = Bindings::with_overrides(g, "jumpfront = KeyJ\n", RESERVED_KEYS);
+        assert_eq!(old.get(slot(&old, "test")).unwrap().inputs()[0], Input::Key("F2".into()));
+        // A player's own binding, or a cleared one, stays as stored.
+        let own = Bindings::with_overrides(g, "test = KeyT\nservice =\n", RESERVED_KEYS);
+        assert_eq!(own.get(slot(&own, "test")).unwrap().inputs(), [Input::Key("KeyT".into())]);
+        assert!(own.get(slot(&own, "service")).unwrap().inputs().is_empty());
+        assert_eq!(own.overrides(), "test = KeyT\nservice =\n");
     }
 
     #[test]

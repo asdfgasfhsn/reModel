@@ -137,6 +137,9 @@ a credit):
 All games:
     Esc          menu (pauses): save slots, sound mix, display, back to
                  the games
+    F1           service (cabinet switch)
+    F2           test: opens the game's operator menu from the attract
+                 screens
     F5, F9       quick save, quick load
     F11          fullscreen
 

@@ -957,6 +957,9 @@ struct Session {
     /// The game was started on free play (its settings image carries the free
     /// play bytes in memory only: saving the EEPROM takes them out again).
     free_play: bool,
+    /// Where the game keeps settings outside its EEPROM, and what that store held at power-on
+    /// (the file saved only if the game changed it; none in link or network play).
+    kept: Option<(romset::Kept, Vec<u8>)>,
     /// The game's cheats: its poke table's labelled lines. Which are on is
     /// `machine.bus.holds` (none when a game starts).
     cheat_defs: Vec<romset::pokes::Poke>,
@@ -1040,6 +1043,7 @@ impl Session {
             catalogue: None,
             link: None,
             free_play: false,
+            kept: None,
             net: None,
             cheat_defs: romset::pokes::cheats(game),
         }
@@ -1126,6 +1130,27 @@ impl Session {
                 play.unset_free_play(&mut image);
             }
             let _ = std::fs::write(self.dir().join("eeprom.bin"), image);
+        }
+        self.save_kept();
+    }
+
+    /// Keep the settings the game holds outside its EEPROM (the I/O board's
+    /// record, the backup SRAM) if the game changed them: a file beside
+    /// `eeprom.bin`. Not for the preview, and not in a session on free play
+    /// (those settings are patched in memory, and the player's own are
+    /// never given free play).
+    fn save_kept(&self) {
+        let Some((kept, loaded)) = &self.kept else { return };
+        if self.preview || self.free_play {
+            return;
+        }
+        let image = self.machine.bus.settings_dump(kept.store(), kept.size());
+        if image.len() != kept.size() || image == *loaded {
+            return;
+        }
+        let _ = std::fs::create_dir_all(self.dir());
+        if let Err(e) = std::fs::write(self.dir().join(kept.file()), image) {
+            eprintln!("{}: can't keep the game's settings: {e}", kept.file());
         }
     }
 
@@ -1880,6 +1905,19 @@ impl Play {
             let dir = settings::data_dir().join(game.id);
             let link_dir = settings::data_dir().join(format!("{}-link{players}", game.id));
             let mine = std::fs::read(dir.join("eeprom.bin")).ok();
+            // Settings kept outside the EEPROM (single games only): the file is
+            // taken only if the store can use it.
+            let kept = romset::Kept::of(game).filter(|_| linked.is_none() && net.is_none());
+            let kept_file = kept.and_then(|k| {
+                let image = std::fs::read(dir.join(k.file())).ok()?;
+                match k.check(game, &image) {
+                    Ok(()) => Some(image),
+                    Err(e) => {
+                        eprintln!("{}: ignored, the game would not take it ({e})", dir.join(k.file()).display());
+                        None
+                    }
+                }
+            });
             // Free play: the game's own coin setting (for a network session, in the master's settings).
             let free_play = values.free_play.on(linked.is_some() || net_play.is_some());
             match linked {
@@ -1893,7 +1931,12 @@ impl Play {
                     match link::play_for(game.id).filter(|_| free_play) {
                         // The game's own settings with its FREE PLAY coin setting, in memory only.
                         Some(play) => {
-                            let base = play.base_with_free_play(mine.as_deref(), true);
+                            // (A game whose settings aren't in the EEPROM starts from its own file.)
+                            let own = match play.settings.store {
+                                romset::SettingsStore::Eeprom => mine.as_deref(),
+                                _ => kept_file.as_deref().map(|f| &f[..f.len().min(play.settings.size)]),
+                            };
+                            let base = play.with_free_play(own, true);
                             let role = base.as_ref().map_or(play.settings.record[play.role_off], |b| b[play.role_off]);
                             let image = play.settings.image(base.as_deref(), play.role_off, role, &[]);
                             machine.bus.settings_load(play.settings.store, &image);
@@ -1901,6 +1944,9 @@ impl Play {
                         None => {
                             if let Some(bytes) = &mine {
                                 machine.bus.eeprom.load(bytes);
+                            }
+                            if let (Some(k), Some(image)) = (kept, &kept_file) {
+                                machine.bus.settings_load(k.store(), image);
                             }
                         }
                     }
@@ -1938,9 +1984,13 @@ impl Play {
                 sound.as_ref().map_or(String::new(), |s| format!(", audio {} Hz", s.rate))
             );
             println!("settings      {}", settings::describe(game.id, &values, &self.sources));
+            // What the store holds at power-on (after the file or free play), to see
+            // whether the game changed it.
+            let kept_base = kept.map(|k| (k, machine.bus.settings_dump(k.store(), k.size())));
             let mut s = Session {
                 script,
                 jit_list,
+                kept: kept_base,
                 free_play: free_play && net_play.is_none() && linked.is_none(),
                 ..Session::new(game, machine, sound, values.geo_chip)
             };

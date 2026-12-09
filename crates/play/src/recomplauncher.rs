@@ -19,7 +19,8 @@ fn games() -> Vec<Value> {
             let sets = std::iter::once(g.id).chain(romset::variants::of(g.id).map(|v| v.id));
             let saves: Vec<String> = sets
                 .flat_map(|s| {
-                    ["saves", "eeprom.bin", "controls.txt", "settings.txt"].map(|f| format!("{{data}}/{s}/{f}"))
+                    ["saves", "eeprom.bin", "io-settings.bin", "sram.bin", "controls.txt", "settings.txt"]
+                        .map(|f| format!("{{data}}/{s}/{f}"))
                 })
                 .collect();
             json!({ "id": g.id, "name": g.title, "args": ["--game", g.id], "saves": saves })

@@ -10,6 +10,7 @@
 pub mod bindings;
 pub mod controls;
 pub mod games;
+pub mod kept;
 pub mod locate;
 pub mod pokes;
 mod sha1;
@@ -27,6 +28,7 @@ pub use bindings::Bindings;
 pub use controls::{
     AnalogInput, ButtonInput, Controls, Gun, GunSource, KeyRamp, PadAxis, PadButton, Reload, Shifter, StickDirs,
 };
+pub use kept::Kept;
 pub use sha1::sha1_hex;
 pub use variants::{ChipSwap, Variant, VariantKind};
 

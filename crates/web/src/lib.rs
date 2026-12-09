@@ -1951,7 +1951,7 @@ pub async fn start(
         let app = app.clone();
         let cb = Closure::<dyn FnMut(KeyboardEvent)>::new(move |e: KeyboardEvent| {
             let code = e.code();
-            if code.starts_with("Arrow") || code == "Space" {
+            if code.starts_with("Arrow") || code == "Space" || code == "F1" || code == "F2" {
                 e.prevent_default();
             }
             let keys = &mut app.borrow_mut().keys;

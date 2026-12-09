@@ -125,14 +125,20 @@
       "saves": [
         "{data}/topskatr/saves",
         "{data}/topskatr/eeprom.bin",
+        "{data}/topskatr/io-settings.bin",
+        "{data}/topskatr/sram.bin",
         "{data}/topskatr/controls.txt",
         "{data}/topskatr/settings.txt",
         "{data}/topskatrj/saves",
         "{data}/topskatrj/eeprom.bin",
+        "{data}/topskatrj/io-settings.bin",
+        "{data}/topskatrj/sram.bin",
         "{data}/topskatrj/controls.txt",
         "{data}/topskatrj/settings.txt",
         "{data}/topskatru/saves",
         "{data}/topskatru/eeprom.bin",
+        "{data}/topskatru/io-settings.bin",
+        "{data}/topskatru/sram.bin",
         "{data}/topskatru/controls.txt",
         "{data}/topskatru/settings.txt"
       ]
@@ -147,6 +153,8 @@
       "saves": [
         "{data}/skisuprg/saves",
         "{data}/skisuprg/eeprom.bin",
+        "{data}/skisuprg/io-settings.bin",
+        "{data}/skisuprg/sram.bin",
         "{data}/skisuprg/controls.txt",
         "{data}/skisuprg/settings.txt"
       ]
@@ -161,14 +169,20 @@
       "saves": [
         "{data}/stcc/saves",
         "{data}/stcc/eeprom.bin",
+        "{data}/stcc/io-settings.bin",
+        "{data}/stcc/sram.bin",
         "{data}/stcc/controls.txt",
         "{data}/stcc/settings.txt",
         "{data}/stcca/saves",
         "{data}/stcca/eeprom.bin",
+        "{data}/stcca/io-settings.bin",
+        "{data}/stcca/sram.bin",
         "{data}/stcca/controls.txt",
         "{data}/stcca/settings.txt",
         "{data}/stccb/saves",
         "{data}/stccb/eeprom.bin",
+        "{data}/stccb/io-settings.bin",
+        "{data}/stccb/sram.bin",
         "{data}/stccb/controls.txt",
         "{data}/stccb/settings.txt"
       ]
@@ -183,6 +197,8 @@
       "saves": [
         "{data}/segawski/saves",
         "{data}/segawski/eeprom.bin",
+        "{data}/segawski/io-settings.bin",
+        "{data}/segawski/sram.bin",
         "{data}/segawski/controls.txt",
         "{data}/segawski/settings.txt"
       ]
@@ -197,6 +213,8 @@
       "saves": [
         "{data}/waverunr/saves",
         "{data}/waverunr/eeprom.bin",
+        "{data}/waverunr/io-settings.bin",
+        "{data}/waverunr/sram.bin",
         "{data}/waverunr/controls.txt",
         "{data}/waverunr/settings.txt"
       ]
@@ -211,10 +229,14 @@
       "saves": [
         "{data}/overrev/saves",
         "{data}/overrev/eeprom.bin",
+        "{data}/overrev/io-settings.bin",
+        "{data}/overrev/sram.bin",
         "{data}/overrev/controls.txt",
         "{data}/overrev/settings.txt",
         "{data}/overrevb/saves",
         "{data}/overrevb/eeprom.bin",
+        "{data}/overrevb/io-settings.bin",
+        "{data}/overrevb/sram.bin",
         "{data}/overrevb/controls.txt",
         "{data}/overrevb/settings.txt"
       ]
@@ -229,6 +251,8 @@
       "saves": [
         "{data}/hotd/saves",
         "{data}/hotd/eeprom.bin",
+        "{data}/hotd/io-settings.bin",
+        "{data}/hotd/sram.bin",
         "{data}/hotd/controls.txt",
         "{data}/hotd/settings.txt"
       ]
@@ -243,6 +267,8 @@
       "saves": [
         "{data}/bel/saves",
         "{data}/bel/eeprom.bin",
+        "{data}/bel/io-settings.bin",
+        "{data}/bel/sram.bin",
         "{data}/bel/controls.txt",
         "{data}/bel/settings.txt"
       ]
@@ -257,6 +283,8 @@
       "saves": [
         "{data}/sgt24h/saves",
         "{data}/sgt24h/eeprom.bin",
+        "{data}/sgt24h/io-settings.bin",
+        "{data}/sgt24h/sram.bin",
         "{data}/sgt24h/controls.txt",
         "{data}/sgt24h/settings.txt"
       ]
@@ -271,6 +299,8 @@
       "saves": [
         "{data}/dynabb97/saves",
         "{data}/dynabb97/eeprom.bin",
+        "{data}/dynabb97/io-settings.bin",
+        "{data}/dynabb97/sram.bin",
         "{data}/dynabb97/controls.txt",
         "{data}/dynabb97/settings.txt"
       ]
@@ -285,10 +315,14 @@
       "saves": [
         "{data}/doa/saves",
         "{data}/doa/eeprom.bin",
+        "{data}/doa/io-settings.bin",
+        "{data}/doa/sram.bin",
         "{data}/doa/controls.txt",
         "{data}/doa/settings.txt",
         "{data}/doaa/saves",
         "{data}/doaa/eeprom.bin",
+        "{data}/doaa/io-settings.bin",
+        "{data}/doaa/sram.bin",
         "{data}/doaa/controls.txt",
         "{data}/doaa/settings.txt"
       ]
@@ -303,14 +337,20 @@
       "saves": [
         "{data}/indy500/saves",
         "{data}/indy500/eeprom.bin",
+        "{data}/indy500/io-settings.bin",
+        "{data}/indy500/sram.bin",
         "{data}/indy500/controls.txt",
         "{data}/indy500/settings.txt",
         "{data}/indy500d/saves",
         "{data}/indy500d/eeprom.bin",
+        "{data}/indy500d/io-settings.bin",
+        "{data}/indy500d/sram.bin",
         "{data}/indy500d/controls.txt",
         "{data}/indy500d/settings.txt",
         "{data}/indy500to/saves",
         "{data}/indy500to/eeprom.bin",
+        "{data}/indy500to/io-settings.bin",
+        "{data}/indy500to/sram.bin",
         "{data}/indy500to/controls.txt",
         "{data}/indy500to/settings.txt"
       ]
@@ -325,6 +365,8 @@
       "saves": [
         "{data}/fvipers/saves",
         "{data}/fvipers/eeprom.bin",
+        "{data}/fvipers/io-settings.bin",
+        "{data}/fvipers/sram.bin",
         "{data}/fvipers/controls.txt",
         "{data}/fvipers/settings.txt"
       ]
@@ -339,10 +381,14 @@
       "saves": [
         "{data}/schamp/saves",
         "{data}/schamp/eeprom.bin",
+        "{data}/schamp/io-settings.bin",
+        "{data}/schamp/sram.bin",
         "{data}/schamp/controls.txt",
         "{data}/schamp/settings.txt",
         "{data}/sfight/saves",
         "{data}/sfight/eeprom.bin",
+        "{data}/sfight/io-settings.bin",
+        "{data}/sfight/sram.bin",
         "{data}/sfight/controls.txt",
         "{data}/sfight/settings.txt"
       ]
@@ -357,10 +403,14 @@
       "saves": [
         "{data}/vstriker/saves",
         "{data}/vstriker/eeprom.bin",
+        "{data}/vstriker/io-settings.bin",
+        "{data}/vstriker/sram.bin",
         "{data}/vstriker/controls.txt",
         "{data}/vstriker/settings.txt",
         "{data}/vstrikro/saves",
         "{data}/vstrikro/eeprom.bin",
+        "{data}/vstrikro/io-settings.bin",
+        "{data}/vstrikro/sram.bin",
         "{data}/vstrikro/controls.txt",
         "{data}/vstrikro/settings.txt"
       ]
@@ -375,14 +425,20 @@
       "saves": [
         "{data}/lastbrnx/saves",
         "{data}/lastbrnx/eeprom.bin",
+        "{data}/lastbrnx/io-settings.bin",
+        "{data}/lastbrnx/sram.bin",
         "{data}/lastbrnx/controls.txt",
         "{data}/lastbrnx/settings.txt",
         "{data}/lastbrnxj/saves",
         "{data}/lastbrnxj/eeprom.bin",
+        "{data}/lastbrnxj/io-settings.bin",
+        "{data}/lastbrnxj/sram.bin",
         "{data}/lastbrnxj/controls.txt",
         "{data}/lastbrnxj/settings.txt",
         "{data}/lastbrnxu/saves",
         "{data}/lastbrnxu/eeprom.bin",
+        "{data}/lastbrnxu/io-settings.bin",
+        "{data}/lastbrnxu/sram.bin",
         "{data}/lastbrnxu/controls.txt",
         "{data}/lastbrnxu/settings.txt"
       ]
@@ -397,14 +453,20 @@
       "saves": [
         "{data}/srallyc/saves",
         "{data}/srallyc/eeprom.bin",
+        "{data}/srallyc/io-settings.bin",
+        "{data}/srallyc/sram.bin",
         "{data}/srallyc/controls.txt",
         "{data}/srallyc/settings.txt",
         "{data}/srallycb/saves",
         "{data}/srallycb/eeprom.bin",
+        "{data}/srallycb/io-settings.bin",
+        "{data}/srallycb/sram.bin",
         "{data}/srallycb/controls.txt",
         "{data}/srallycb/settings.txt",
         "{data}/srallyp/saves",
         "{data}/srallyp/eeprom.bin",
+        "{data}/srallyp/io-settings.bin",
+        "{data}/srallyp/sram.bin",
         "{data}/srallyp/controls.txt",
         "{data}/srallyp/settings.txt"
       ]
@@ -419,18 +481,26 @@
       "saves": [
         "{data}/vf2/saves",
         "{data}/vf2/eeprom.bin",
+        "{data}/vf2/io-settings.bin",
+        "{data}/vf2/sram.bin",
         "{data}/vf2/controls.txt",
         "{data}/vf2/settings.txt",
         "{data}/vf2o/saves",
         "{data}/vf2o/eeprom.bin",
+        "{data}/vf2o/io-settings.bin",
+        "{data}/vf2o/sram.bin",
         "{data}/vf2o/controls.txt",
         "{data}/vf2o/settings.txt",
         "{data}/vf2a/saves",
         "{data}/vf2a/eeprom.bin",
+        "{data}/vf2a/io-settings.bin",
+        "{data}/vf2a/sram.bin",
         "{data}/vf2a/controls.txt",
         "{data}/vf2a/settings.txt",
         "{data}/vf2b/saves",
         "{data}/vf2b/eeprom.bin",
+        "{data}/vf2b/io-settings.bin",
+        "{data}/vf2b/sram.bin",
         "{data}/vf2b/controls.txt",
         "{data}/vf2b/settings.txt"
       ]
@@ -445,34 +515,50 @@
       "saves": [
         "{data}/daytona/saves",
         "{data}/daytona/eeprom.bin",
+        "{data}/daytona/io-settings.bin",
+        "{data}/daytona/sram.bin",
         "{data}/daytona/controls.txt",
         "{data}/daytona/settings.txt",
         "{data}/daytonat/saves",
         "{data}/daytonat/eeprom.bin",
+        "{data}/daytonat/io-settings.bin",
+        "{data}/daytonat/sram.bin",
         "{data}/daytonat/controls.txt",
         "{data}/daytonat/settings.txt",
         "{data}/daytonata/saves",
         "{data}/daytonata/eeprom.bin",
+        "{data}/daytonata/io-settings.bin",
+        "{data}/daytonata/sram.bin",
         "{data}/daytonata/controls.txt",
         "{data}/daytonata/settings.txt",
         "{data}/dayton93/saves",
         "{data}/dayton93/eeprom.bin",
+        "{data}/dayton93/io-settings.bin",
+        "{data}/dayton93/sram.bin",
         "{data}/dayton93/controls.txt",
         "{data}/dayton93/settings.txt",
         "{data}/daytonas/saves",
         "{data}/daytonas/eeprom.bin",
+        "{data}/daytonas/io-settings.bin",
+        "{data}/daytonas/sram.bin",
         "{data}/daytonas/controls.txt",
         "{data}/daytonas/settings.txt",
         "{data}/daytonase/saves",
         "{data}/daytonase/eeprom.bin",
+        "{data}/daytonase/io-settings.bin",
+        "{data}/daytonase/sram.bin",
         "{data}/daytonase/controls.txt",
         "{data}/daytonase/settings.txt",
         "{data}/daytonagtx/saves",
         "{data}/daytonagtx/eeprom.bin",
+        "{data}/daytonagtx/io-settings.bin",
+        "{data}/daytonagtx/sram.bin",
         "{data}/daytonagtx/controls.txt",
         "{data}/daytonagtx/settings.txt",
         "{data}/daytonam/saves",
         "{data}/daytonam/eeprom.bin",
+        "{data}/daytonam/io-settings.bin",
+        "{data}/daytonam/sram.bin",
         "{data}/daytonam/controls.txt",
         "{data}/daytonam/settings.txt"
       ]
@@ -487,10 +573,14 @@
       "saves": [
         "{data}/vcop/saves",
         "{data}/vcop/eeprom.bin",
+        "{data}/vcop/io-settings.bin",
+        "{data}/vcop/sram.bin",
         "{data}/vcop/controls.txt",
         "{data}/vcop/settings.txt",
         "{data}/vcopa/saves",
         "{data}/vcopa/eeprom.bin",
+        "{data}/vcopa/io-settings.bin",
+        "{data}/vcopa/sram.bin",
         "{data}/vcopa/controls.txt",
         "{data}/vcopa/settings.txt"
       ]
@@ -505,6 +595,8 @@
       "saves": [
         "{data}/desert/saves",
         "{data}/desert/eeprom.bin",
+        "{data}/desert/io-settings.bin",
+        "{data}/desert/sram.bin",
         "{data}/desert/controls.txt",
         "{data}/desert/settings.txt"
       ]
@@ -519,6 +611,8 @@
       "saves": [
         "{data}/vcop2/saves",
         "{data}/vcop2/eeprom.bin",
+        "{data}/vcop2/io-settings.bin",
+        "{data}/vcop2/sram.bin",
         "{data}/vcop2/controls.txt",
         "{data}/vcop2/settings.txt"
       ]
@@ -533,6 +627,8 @@
       "saves": [
         "{data}/skytargt/saves",
         "{data}/skytargt/eeprom.bin",
+        "{data}/skytargt/io-settings.bin",
+        "{data}/skytargt/sram.bin",
         "{data}/skytargt/controls.txt",
         "{data}/skytargt/settings.txt"
       ]
@@ -547,10 +643,14 @@
       "saves": [
         "{data}/manxtt/saves",
         "{data}/manxtt/eeprom.bin",
+        "{data}/manxtt/io-settings.bin",
+        "{data}/manxtt/sram.bin",
         "{data}/manxtt/controls.txt",
         "{data}/manxtt/settings.txt",
         "{data}/manxttc/saves",
         "{data}/manxttc/eeprom.bin",
+        "{data}/manxttc/io-settings.bin",
+        "{data}/manxttc/sram.bin",
         "{data}/manxttc/controls.txt",
         "{data}/manxttc/settings.txt"
       ]
@@ -565,6 +665,8 @@
       "saves": [
         "{data}/motoraid/saves",
         "{data}/motoraid/eeprom.bin",
+        "{data}/motoraid/io-settings.bin",
+        "{data}/motoraid/sram.bin",
         "{data}/motoraid/controls.txt",
         "{data}/motoraid/settings.txt"
       ]
@@ -579,6 +681,8 @@
       "saves": [
         "{data}/gunblade/saves",
         "{data}/gunblade/eeprom.bin",
+        "{data}/gunblade/io-settings.bin",
+        "{data}/gunblade/sram.bin",
         "{data}/gunblade/controls.txt",
         "{data}/gunblade/settings.txt"
       ]
@@ -593,22 +697,32 @@
       "saves": [
         "{data}/dynamcop/saves",
         "{data}/dynamcop/eeprom.bin",
+        "{data}/dynamcop/io-settings.bin",
+        "{data}/dynamcop/sram.bin",
         "{data}/dynamcop/controls.txt",
         "{data}/dynamcop/settings.txt",
         "{data}/dyndeka2/saves",
         "{data}/dyndeka2/eeprom.bin",
+        "{data}/dyndeka2/io-settings.bin",
+        "{data}/dyndeka2/sram.bin",
         "{data}/dyndeka2/controls.txt",
         "{data}/dyndeka2/settings.txt",
         "{data}/dynmcopb/saves",
         "{data}/dynmcopb/eeprom.bin",
+        "{data}/dynmcopb/io-settings.bin",
+        "{data}/dynmcopb/sram.bin",
         "{data}/dynmcopb/controls.txt",
         "{data}/dynmcopb/settings.txt",
         "{data}/dyndek2b/saves",
         "{data}/dyndek2b/eeprom.bin",
+        "{data}/dyndek2b/io-settings.bin",
+        "{data}/dyndek2b/sram.bin",
         "{data}/dyndek2b/controls.txt",
         "{data}/dyndek2b/settings.txt",
         "{data}/dynmcopc/saves",
         "{data}/dynmcopc/eeprom.bin",
+        "{data}/dynmcopc/io-settings.bin",
+        "{data}/dynmcopc/sram.bin",
         "{data}/dynmcopc/controls.txt",
         "{data}/dynmcopc/settings.txt"
       ]
@@ -623,18 +737,26 @@
       "saves": [
         "{data}/zerogun/saves",
         "{data}/zerogun/eeprom.bin",
+        "{data}/zerogun/io-settings.bin",
+        "{data}/zerogun/sram.bin",
         "{data}/zerogun/controls.txt",
         "{data}/zerogun/settings.txt",
         "{data}/zerogunj/saves",
         "{data}/zerogunj/eeprom.bin",
+        "{data}/zerogunj/io-settings.bin",
+        "{data}/zerogunj/sram.bin",
         "{data}/zerogunj/controls.txt",
         "{data}/zerogunj/settings.txt",
         "{data}/zeroguna/saves",
         "{data}/zeroguna/eeprom.bin",
+        "{data}/zeroguna/io-settings.bin",
+        "{data}/zeroguna/sram.bin",
         "{data}/zeroguna/controls.txt",
         "{data}/zeroguna/settings.txt",
         "{data}/zerogunaj/saves",
         "{data}/zerogunaj/eeprom.bin",
+        "{data}/zerogunaj/io-settings.bin",
+        "{data}/zerogunaj/sram.bin",
         "{data}/zerogunaj/controls.txt",
         "{data}/zerogunaj/settings.txt"
       ]
@@ -649,10 +771,14 @@
       "saves": [
         "{data}/pltkids/saves",
         "{data}/pltkids/eeprom.bin",
+        "{data}/pltkids/io-settings.bin",
+        "{data}/pltkids/sram.bin",
         "{data}/pltkids/controls.txt",
         "{data}/pltkids/settings.txt",
         "{data}/pltkidsa/saves",
         "{data}/pltkidsa/eeprom.bin",
+        "{data}/pltkidsa/io-settings.bin",
+        "{data}/pltkidsa/sram.bin",
         "{data}/pltkidsa/controls.txt",
         "{data}/pltkidsa/settings.txt"
       ]
@@ -667,6 +793,8 @@
       "saves": [
         "{data}/rchase2/saves",
         "{data}/rchase2/eeprom.bin",
+        "{data}/rchase2/io-settings.bin",
+        "{data}/rchase2/sram.bin",
         "{data}/rchase2/controls.txt",
         "{data}/rchase2/settings.txt"
       ]
@@ -681,10 +809,14 @@
       "saves": [
         "{data}/von/saves",
         "{data}/von/eeprom.bin",
+        "{data}/von/io-settings.bin",
+        "{data}/von/sram.bin",
         "{data}/von/controls.txt",
         "{data}/von/settings.txt",
         "{data}/vonj/saves",
         "{data}/vonj/eeprom.bin",
+        "{data}/vonj/io-settings.bin",
+        "{data}/vonj/sram.bin",
         "{data}/vonj/controls.txt",
         "{data}/vonj/settings.txt"
       ]
