@@ -21,6 +21,11 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - Every game's own memory test was run; all read GOOD now. `dynamcop`, `motoraid` and `skytargt` read BAD on the video board's IC30-33 and IC43, two RAMs only the test uses (now mapped; kept out of save states, so states from before load as they were); `stcc` read BAD on IC29 and IC30, from the TGP's `REP ARx` taking its register from the wrong bits. How to reach each game's test and what it shows: docs/games/<set>.md, "Memory test". `srallyp` (the prototype) still reads IC12 and IC13 BAD (unconfirmed why).
 - CONTRIBUTING.md, issue forms for bugs and feature requests, and a Sponsor button.
 
+- Wide views: the black bars a game draws across the top and bottom of its
+  picture as full-width rectangles now reach the view's edges. In
+  Virtua Striker's replay the bars showed the blue sky at the sides at
+  16:9 (issue #13). 4:3 pictures and state hashes are unchanged.
+
 ## 0.18.1 (2026-12-10): wide HUD fixes and Daytona's memory test
 
 - Wide views, HUD at the edges: the 3D parts of two HUDs move with the rest. `daytona`'s mini map (course outline and car markers) goes out with the CONDITION box instead of staying between the radar and the scene, in every camera and on the Advanced course; `overrev`'s rev counter needle goes out with its dial in the chase and bumper views (issue #5; its window's number depends on the camera, and its clip box moves with it). Two new selections for a game's `hud_element_windows`: the flat polygons drawn at depth 0 (`HUD_SCREEN_POLYS`) and any one-polygon window (`HUD_LONE_BOXED_POLY_WINDOWS`); a moved polygon's clip box now moves with it unless it spans the width. Rendering only: state hashes and the 4:3 picture are unchanged; `srallyc` and `topskatr` render the same pictures.

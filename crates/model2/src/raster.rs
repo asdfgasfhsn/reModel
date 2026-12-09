@@ -1879,8 +1879,9 @@ pub fn place(polys: &mut [Poly], view: &View) -> Vec<Placed> {
             } else {
                 0.0
             };
-            let points = p
-                .points
+            let band = view.pad > 0.0 && is_edge_band(p);
+            let game_points = if band { band_points(p, view) } else { p.points.clone() };
+            let points = game_points
                 .iter()
                 .map(|v| {
                     let (x, y) = view.to_output(v.x + dx, v.y);
@@ -1888,7 +1889,18 @@ pub fn place(polys: &mut [Poly], view: &View) -> Vec<Placed> {
                 })
                 .collect();
             // view.to_output, homogeneous.
-            let prev = p.prev.iter().map(|&[x, y, w]| [(x + (dx + view.pad) * w) * view.sx, y * view.sy, w]).collect();
+            let prev = p
+                .prev
+                .iter()
+                .enumerate()
+                .map(|(k, &[x, y, w])| {
+                    let x = match p.points.get(k) {
+                        Some(v) if band && p.prev.len() == p.points.len() => x + (game_points[k].x - v.x) * w,
+                        _ => x,
+                    };
+                    [(x + (dx + view.pad) * w) * view.sx, y * view.sy, w]
+                })
+                .collect();
             let (mut x0, y0, mut x1, y1) = p.clip;
             if view.pad > 0.0 && x0 <= 1.0 && x1 >= WIDTH as f32 - 1.0 {
                 (x0, x1) = (view.x_min(), WIDTH as f32 + view.pad);
@@ -1904,6 +1916,51 @@ pub fn place(polys: &mut [Poly], view: &View) -> Vec<Placed> {
                 background: background_reason(p).is_some(),
                 prev,
             }
+        })
+        .collect()
+}
+
+/// The tallest band, in game pixels, that [`is_edge_band`] widens: a
+/// letterbox bar, not a full-screen backdrop (whose wide sides are drawn
+/// from the tile layers).
+const EDGE_BAND_MAX_HEIGHT: f32 = HEIGHT as f32 / 4.0;
+
+/// An axis-aligned rectangle across the game's whole width,
+/// against the top or the bottom of the frame, in a window clipped to the
+/// whole width: the black bars a game draws over a letterboxed picture
+/// (`vstriker`'s replay). Drawn for 4:3 they end at the frame's edges and
+/// leave the sky of the sides showing in a wide view, so `place` runs their
+/// side edges out to the view's.
+fn is_edge_band(p: &Poly) -> bool {
+    let near = |a: f32, b: f32| (a - b).abs() <= 1.0;
+    let (w, h) = (WIDTH as f32, HEIGHT as f32);
+    if p.points.len() != 4 || !(p.clip.0 <= 1.0 && p.clip.2 >= w - 1.0) {
+        return false;
+    }
+    let (x0, x1, y0, y1) = p.points.iter().fold((f32::MAX, f32::MIN, f32::MAX, f32::MIN), |a, v| {
+        (a.0.min(v.x), a.1.max(v.x), a.2.min(v.y), a.3.max(v.y))
+    });
+    near(x0, 0.0)
+        && near(x1, w)
+        && y1 - y0 <= EDGE_BAND_MAX_HEIGHT
+        && (near(y0, 0.0) || near(y1, h))
+        && p.points.iter().all(|v| (near(v.x, x0) || near(v.x, x1)) && (near(v.y, y0) || near(v.y, y1)))
+}
+
+/// A band polygon's points with its side edges at the view's edges (game
+/// pixels, before the view's offset): the 1/z and texture coordinates
+/// continue linearly along the band.
+fn band_points(p: &Poly, view: &View) -> Vec<SVtx> {
+    p.points
+        .iter()
+        .map(|v| {
+            let x = if v.x <= WIDTH as f32 / 2.0 { view.x_min() } else { WIDTH as f32 + view.pad };
+            // The vertex on the band's other side, in the same row.
+            let Some(o) = p.points.iter().find(|o| (o.y - v.y).abs() <= 1.0 && (o.x - v.x).abs() > 1.0) else {
+                return SVtx { x, ..*v };
+            };
+            let t = (x - v.x) / (o.x - v.x);
+            SVtx { x, y: v.y, iz: v.iz + (o.iz - v.iz) * t, uz: v.uz + (o.uz - v.uz) * t, vz: v.vz + (o.vz - v.vz) * t }
         })
         .collect()
 }
