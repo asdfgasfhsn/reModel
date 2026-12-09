@@ -34,6 +34,15 @@ and F2 selects. What is changed there is kept between sessions. Details,
 the games that differ, and what not to change: ["Operator (test)
 menu"](#operator-test-menu).
 
+### The Music slider does nothing
+
+Only Top Skater and Sega Touring Car Championship have a separate music
+board, so only they have both **Effects** and **Music** on the Sound
+page. Every other game plays its music on the same sound chip as its
+effects, and there is one level for both, **Volume**: the board mixes
+them itself, so the player can't turn one down without the other.
+Details: the menu's **Sound** page, under ["The menu"](#the-menu).
+
 ### One game from a shortcut, a front end or Steam
 
 `remodel-play --game ID` (the ID is the set name: `daytona`, `srallyc`,
