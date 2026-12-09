@@ -21,6 +21,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - Every game's own memory test was run; all read GOOD now. `dynamcop`, `motoraid` and `skytargt` read BAD on the video board's IC30-33 and IC43, two RAMs only the test uses (now mapped; kept out of save states, so states from before load as they were); `stcc` read BAD on IC29 and IC30, from the TGP's `REP ARx` taking its register from the wrong bits. How to reach each game's test and what it shows: docs/games/<set>.md, "Memory test". `srallyp` (the prototype) still reads IC12 and IC13 BAD (unconfirmed why).
 - CONTRIBUTING.md, issue forms for bugs and feature requests, and a Sponsor button.
 
+- `vcop` and `skytargt` run at their own speed: they ran about twice as fast (issue #8). Both select the board's 30 Hz mode (`0x98000C` bit 0, as `vstriker` does) and count their clocks in 30ths of a second, and the mode was honoured only on the 2B board. Sky Target's step rate now matches MAME's, run as a black box (0.47 steps a frame); Virtua Cop's stage-select clock now ticks once a second. Unconfirmed: Virtua Cop's continue countdown now takes about 21 s (docs/games/vcop.md). `dynamcop` sets the mode briefly at boot only.
 - Wide views: the black bars a game draws across the top and bottom of its
   picture as full-width rectangles now reach the view's edges. In
   Virtua Striker's replay the bars showed the blue sky at the sides at
