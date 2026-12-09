@@ -468,6 +468,15 @@ impl Model2Bus {
             map.push(Map { start, end: start + 0xffff, mem: mems.len(), base: 0 });
             mems.push(Mem::zeroed(0x1_0000));
         }
+        // 2A's video board has two more RAMs only the memory test uses:
+        // IC30-33 (64 KB at 0x12810000) and IC43 (16 KB at 0x12C00000)
+        // (docs/hw/model2a.md).
+        if roms.game.board.has_tgp_2a() {
+            for (start, size) in [(0x1281_0000u32, 0x1_0000usize), (0x12c0_0000, 0x4000)] {
+                map.push(Map { start, end: start + size as u32 - 1, mem: mems.len(), base: 0 });
+                mems.push(Mem::zeroed(size));
+            }
+        }
         let mut pages = vec![0u8; 0x1_0000];
         for (i, m) in map.iter().enumerate() {
             for p in m.start >> 16..=m.end >> 16 {
