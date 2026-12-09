@@ -4744,7 +4744,7 @@ impl Play {
             menu_open: self.menu.open,
             capturing: self.menu.capture.is_some() || self.menu.editing(),
             settings: {
-                let (picture, sound, speed) = menu::summary(&self.values);
+                let (picture, sound, speed) = menu::summary(&self.values, None);
                 launcher::SettingsLine {
                     display: if self.values.wide { "Fit the window" } else { "4:3" }.to_string(),
                     picture: picture.to_string(),

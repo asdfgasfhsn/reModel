@@ -303,9 +303,14 @@ pub struct CheatRow {
 }
 
 /// A game's picture style, music level and speed in a few words each, as the
-/// pause menu and the launcher's game page list them.
-pub fn summary(settings: &GameSettings) -> (&'static str, String, String) {
-    let sound = format!("Music {}{} dB", if settings.music_db > 0.0 { "+" } else { "" }, settings.music_db);
+/// pause menu and the launcher's game page list them. A game without a music
+/// board has one level (the Sound page's Volume row): that one is named.
+pub fn summary(settings: &GameSettings, game: Option<&romset::Game>) -> (&'static str, String, String) {
+    let (name, db) = match game {
+        Some(g) if !g.has_music_board() => ("Volume", settings.sfx_db),
+        _ => ("Music", settings.music_db),
+    };
+    let sound = format!("{name} {}{db} dB", if db > 0.0 { "+" } else { "" });
     let speed = if settings.run_ahead > 0 {
         format!("Run-ahead {}", settings.run_ahead)
     } else if settings.exact {
@@ -850,7 +855,7 @@ impl Menu {
         let operator_armed = self.operator_armed.is_some();
         let mut arm_operator = false;
         let used = view.saves.iter().flatten().count();
-        let (picture, sound, speed) = summary(settings);
+        let (picture, sound, speed) = summary(settings, view.game);
         let mut go: Option<(Page, Tab)> = None;
         let mut arm = false;
         let s = theme::scale(ctx);
@@ -2586,6 +2591,17 @@ mod tests {
         let has = |id| romset::games::playable(id).is_some_and(|g| g.has_music_board());
         assert!(has("topskatr") && has("stcc"));
         assert!(!has("hotd") && !has("daytona") && !has("vcop"));
+    }
+
+    /// The pause menu's Sound line names the level the Sound page has:
+    /// Volume for a game with one, Music where there is a music board.
+    #[test]
+    fn the_sound_summary_names_the_games_level() {
+        let s = GameSettings { sfx_db: 8.0, music_db: -8.0, ..GameSettings::default() };
+        let line = |id| summary(&s, romset::games::playable(id)).1;
+        assert_eq!(line("daytona"), "Volume +8 dB");
+        assert_eq!(line("topskatr"), "Music -8 dB");
+        assert_eq!(summary(&s, None).1, "Music -8 dB");
     }
 
     /// A game's scope: its rows are the system's (dim, tagged "System") or
