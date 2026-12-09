@@ -1,0 +1,97 @@
+name: Bug report
+description: A crash, a hang, or a game or the player doing something wrong
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. The more of this you fill in, the sooner it can be found.
+        Logs: `play.log` and `play.prev.log` are in the player's data folder
+        ([where to find them](https://github.com/asdfgasfhsn/reModel/blob/main/docs/play.md#reporting-a-problem)).
+        They say which thread stopped if the player hung, and have no `exit` line at the end if it crashed.
+  - type: input
+    id: version
+    attributes:
+      label: reModel version
+      description: The first line of `play.log` starts with it, or the release you downloaded.
+      placeholder: v0.18.1
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem
+      options:
+        - Crash (the player closed)
+        - Hang (the player froze)
+        - Graphics
+        - Sound
+        - Controls or input
+        - Speed or smoothness
+        - Wide screen or HUD
+        - Launcher or menus
+        - Link play
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game
+      description: The set name if you know it (`daytona`, `srallyc`, `vf2`, ...), or the title. Say if it also happens in the launcher.
+      placeholder: daytona
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options:
+        - Windows
+        - Linux
+        - Steam Deck
+        - macOS (Apple silicon)
+        - macOS (Intel)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Graphics card and driver
+      placeholder: e.g. RTX 3060, driver 566.36
+  - type: dropdown
+    id: started
+    attributes:
+      label: How the player was started
+      options:
+        - reModel's own launcher
+        - A shortcut, or --game from a terminal
+        - RecompLauncher
+        - Quiver Launcher
+        - Steam
+        - Another front end
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you were doing just before (in a race, in a menu, using a pad, resizing, switching windows). Screenshots help for picture problems.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: For a game doing something wrong, what the arcade does, if you know.
+  - type: input
+    id: repeat
+    attributes:
+      label: Does it happen again?
+      placeholder: e.g. every time after about a minute of play; once in a few hours
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Drag `play.log` and `play.prev.log` in here. For a crash or a hang this is the most useful part of the report.

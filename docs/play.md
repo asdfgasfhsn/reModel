@@ -65,7 +65,7 @@ Explorer address bar), `~/Library/Application Support/remodel` on macOS,
 `portable.txt` it is the `data/` folder next to the player; started by
 RecompLauncher it is the folder the launcher gave (`RECOMPLAUNCHER_DATA`);
 the first line of the log says which. Open the report with the [bug
-template](https://github.com/asdfgasfhsn/reModel/issues/new?template=bug.md).
+template](https://github.com/asdfgasfhsn/reModel/issues/new?template=bug.yml).
 A front end's own log (RecompLauncher's, Steam's) holds only what the
 player printed to it, and stops when the player stops answering; `play.log`
 has all of it, and a frozen player writes `hang` lines there saying which

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: How to use the player
+    url: https://github.com/asdfgasfhsn/reModel/blob/main/docs/play.md#common-questions
+    about: Common questions (portable mode, one game from a shortcut, sound levels) and where the logs are.
