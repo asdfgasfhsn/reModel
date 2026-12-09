@@ -13,19 +13,14 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.18.2 (2026-12-10): gears, wall throws and 30 Hz games
 
 - `srallyc` and `daytona` (and its variants), manual gears with Gear + / Gear −: stepping up from neutral no longer skips 1st and 2nd (it went to 3rd), and stepping down no longer skips 2nd and 1st (issue #15). 1st and 2nd share port bits with 3rd and 4th, and the later release of the other gears' buttons raised a bit the current gear held, so the game read 3rd or 4th; releases are now written before presses. The gear keys (Q, W, E, R) were affected the same way. Players only: no other game has a latched lever, scripted `--input` runs and state hashes are unchanged.
-
 - `daytona` (and its variants): a hard hit on a wall or a car no longer throws the car over the barrier, where it stayed stuck for good. The TGP's wall response built its 0.25 from a stale accumulator (the heading), so the push back onto the course came out up to about 60 units instead of 1 to 20: control 0 = 0x10 now clears the accumulator for the next word it executes (docs/hw/mb86234.md, a hypothesis that keeps every other game's results). `make daytona-wall-check` replays a crash that used to throw the car.
 - Every game's own memory test was run; all read GOOD now. `dynamcop`, `motoraid` and `skytargt` read BAD on the video board's IC30-33 and IC43, two RAMs only the test uses (now mapped; kept out of save states, so states from before load as they were); `stcc` read BAD on IC29 and IC30, from the TGP's `REP ARx` taking its register from the wrong bits. How to reach each game's test and what it shows: docs/games/<set>.md, "Memory test". `srallyp` (the prototype) still reads IC12 and IC13 BAD (unconfirmed why).
 - CONTRIBUTING.md, issue forms for bugs and feature requests, and a Sponsor button.
-
-- `vcop` and `skytargt` run at their own speed: they ran about twice as fast (issue #8). Both select the board's 30 Hz mode (`0x98000C` bit 0, as `vstriker` does) and count their clocks in 30ths of a second, and the mode was honoured only on the 2B board. Sky Target's step rate now matches MAME's, run as a black box (0.47 steps a frame); Virtua Cop's stage-select clock now ticks once a second. Unconfirmed: Virtua Cop's continue countdown now takes about 21 s (docs/games/vcop.md). `dynamcop` sets the mode briefly at boot only.
-- Wide views: the black bars a game draws across the top and bottom of its
-  picture as full-width rectangles now reach the view's edges. In
-  Virtua Striker's replay the bars showed the blue sky at the sides at
-  16:9 (issue #13). 4:3 pictures and state hashes are unchanged.
+- `vcop` and `skytargt` run at their own speed: they ran about twice as fast (issue #8). Both select the board's 30 Hz mode (`0x98000C` bit 0, as `vstriker` does) and count their clocks in 30ths of a second, and the mode was honoured only on the 2B board. Sky Target's step rate now matches MAME's, run as a black box (0.47 steps a frame); Virtua Cop's stage-select clock now ticks once a second. Virtua Cop's continue countdown now takes about 21 s: the game stays in the mode for it, though a cabinet's length is unconfirmed (docs/games/vcop.md). `dynamcop` sets the mode briefly at boot only.
+- Wide views: the black bars a game draws across the top and bottom of its picture as full-width rectangles now reach the view's edges. In Virtua Striker's replay the bars showed the blue sky at the sides at 16:9 (issue #13). 4:3 pictures and state hashes are unchanged.
 
 ## 0.18.1 (2026-12-10): wide HUD fixes and Daytona's memory test
 
