@@ -2881,14 +2881,13 @@ mod tests {
 
     /// The Picture page's Screen section: three rows below the styles that
     /// step with left and right, a dot when off the default, the grey strip
-    /// and its line while one is focused, and the style left as it is.
+    /// and its line under them, and the style left as it is.
     #[test]
     fn the_screen_rows_step_and_leave_the_style_alone() {
         let mut r = Rig::new("topskatr");
         r.open_picture().press(2, Nav::Down).press(1, Nav::Accept);
         assert_eq!(r.s.preset, Preset::Enhanced);
         assert!(r.shows("Brightness") && r.shows("Gamma") && r.shows("Black level"), "{:?}", r.texts);
-        assert!(!r.shows("Turn down until the two darkest steps just merge."));
         // Down the rest of the styles (three more), onto Brightness.
         r.press(4, Nav::Down);
         assert!(r.shows("Turn down until the two darkest steps just merge."), "{:?}", r.texts);
@@ -2908,9 +2907,9 @@ mod tests {
         // None of it changed the style or what it sets.
         assert_eq!(r.s.preset, Preset::Enhanced);
         assert_eq!(r.menu.picture.base, None);
-        // Off the strip, off the rows.
+        // The strip stays as the focus leaves the rows.
         r.press(1, Nav::Down);
-        assert!(!r.shows("Turn down until the two darkest steps just merge."));
+        assert!(r.shows("Turn down until the two darkest steps just merge."));
     }
 
     /// Advanced: only the focused row says what it does.

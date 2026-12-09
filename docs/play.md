@@ -25,7 +25,7 @@ Esc, then the **Picture** page: its **Screen** rows adjust the finished
 picture for the screen you play on. **Black level** (Game's, Deeper,
 Deepest) is for screens that show the game's black as grey; **Gamma**
 above 1.00 darkens the mid-tones; **Brightness** scales the whole
-picture. A strip of grey steps shows the effect while a row is chosen.
+picture. A strip of grey steps under the rows shows the effect.
 Set in System settings, they apply to every game; from a game's menu, to
 that game alone. For one run: `--brightness N`, `--gamma X`,
 `--black-level 0|32|64`. Bloom, if it was turned on, also brightens the
@@ -163,8 +163,8 @@ after the game's own black-level stretch), so they work with the CRT look on
 or off and in photos; at the defaults the pass changes nothing and every
 pixel is as before. They are the player's, not a style's: they are not part
 of any preset and changing them leaves the style as it is, while they layer
-like the picture's settings (system default, then the game's own). While a
-row is focused a strip of 16 grey steps shows the adjustment (computed with
+like the picture's settings (system default, then the game's own). Under
+the rows a strip of 16 grey steps shows the adjustment (computed with
 the same formula): turn the black level up until the two darkest steps just
 merge. Compare shows the arcade original without the adjustment on its
 left side.

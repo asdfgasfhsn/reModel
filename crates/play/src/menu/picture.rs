@@ -449,8 +449,8 @@ fn style_card(ui: &mut egui::Ui, focus: &mut Focus, p: Preset, on: bool, game: O
 const SCREEN_LABELS: [&str; 3] = ["Brightness", "Gamma", "Black level"];
 
 /// The Screen section under the style cards: brightness, gamma and black
-/// level (`SCREEN_KEYS`), whatever the style. With one of its rows focused
-/// a strip of 16 grey steps shows what the adjustment does to them, to turn
+/// level (`SCREEN_KEYS`), whatever the style. Under them a strip of 16 grey
+/// steps shows what the adjustment does to them, to turn
 /// the black level down until the two darkest merge.
 fn screen_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut GameSettings) {
     let s = theme::scale(ui.ctx());
@@ -495,11 +495,10 @@ fn screen_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut
         "Game's is the game's own black, with the floor its colour tables sit on taken off where it has one. Deeper and Deepest take more off the bottom.",
         "",
     );
-    // The strip's room is kept when it isn't shown: the list's length must
-    // not change as the focus leaves the section (it would be left scrolled
-    // past its end).
+    // The strip is always there: the list's length must not change as the
+    // focus leaves the section (it would be left scrolled past its end).
     {
-        let shown = focus.focused().is_some_and(|f| ids.contains(&f));
+        let focused = focus.focused().is_some_and(|f| ids.contains(&f));
         let q = gpu::Quality {
             brightness: st.brightness,
             gamma: st.gamma,
@@ -508,10 +507,9 @@ fn screen_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut
         };
         let w = ui.available_width() - 28.0 * s;
         let (rect, _) = ui.allocate_exact_size(vec2(w + 28.0 * s, 68.0 * s), Sense::hover());
-        if !shown {
-            return;
+        if focused {
+            ui.scroll_to_rect(rect, None);
         }
-        ui.scroll_to_rect(rect, None);
         let strip = Rect::from_min_size(rect.min + vec2(14.0 * s, 8.0 * s), vec2(w, 26.0 * s));
         let p = ui.painter();
         let cell = w / 16.0;

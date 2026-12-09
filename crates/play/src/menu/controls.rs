@@ -737,6 +737,14 @@ impl Menu {
             let (pad_x, h) = (16.0 * s, 40.0 * s);
             let x = foot.left() + pad_x;
             let w = foot.width() - 2.0 * pad_x;
+            if device == Device::Shortcuts {
+                // Nothing here to change or reset.
+                let text = "The shortcuts are fixed.";
+                let p = ui.painter();
+                let galley = p.layout(text.to_string(), plain(s, TEXT_SIZE), theme::TEXT_DIM, w);
+                p.galley(pos2(x, foot.top() + 16.0 * s), galley, theme::TEXT_DIM);
+                return false;
+            }
             let label = if armed { "Again to confirm" } else { "Reset to the game's defaults" };
             if pill(
                 ui,
