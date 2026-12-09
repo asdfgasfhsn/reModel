@@ -443,8 +443,24 @@ pub fn apply_player(bus: &mut Model2Bus, sources: &[(&Bindings, &dyn PlayerInput
         bus.analog[a.channel as usize] = v;
     }
     let buttons = latch_gear(&mut bus.gear, controls, buttons);
-    for (b, down) in controls.buttons.iter().zip(buttons) {
-        set_button(bus, b.name, down);
+    write_buttons(controls, &buttons, &mut bus.inputs);
+}
+
+/// Put the buttons' states on the ports (active low). Releases go first,
+/// then presses: a gear's bits hold another's (Daytona's and Sega Rally's
+/// 1st, 0x50, holds 3rd's 0x10), and a release after the press would raise
+/// the shared bit and the game would read the wrong gear.
+fn write_buttons(controls: &Controls, buttons: &[bool], inputs: &mut [u8; 4]) {
+    for want in [false, true] {
+        for (b, down) in controls.buttons.iter().zip(buttons) {
+            if *down == want {
+                if want {
+                    inputs[b.port as usize] &= !b.bit;
+                } else {
+                    inputs[b.port as usize] |= b.bit;
+                }
+            }
+        }
     }
 }
 
@@ -816,5 +832,39 @@ mod tests {
         assert_eq!(step(&["KeyR"]), Some(3));
         assert_eq!(step(&[]), Some(3));
         assert_eq!(step(&["KeyA"]), Some(3), "stops at the top");
+    }
+
+    /// Issue #15: the port bits the game reads are each gear's own, in
+    /// order up and down the gate (1st and 2nd once read as 3rd and 4th,
+    /// because a later release raised a bit the gear shares).
+    #[test]
+    fn the_gate_steps_through_every_gear_on_the_port() {
+        for id in ["srallyc", "daytona", "dayton93"] {
+            let g = romset::games::find(id).unwrap();
+            let c = &g.controls;
+            let sh = c.shifter.as_ref().unwrap();
+            let defaults = Bindings::defaults(c);
+            let bit = |n: &str| c.button(n).unwrap();
+            let all = sh.gears.iter().fold(0, |m, n| m | bit(n).bit);
+            let mut latch = GearLatch::default();
+            let mut inputs = [0xffu8; 4];
+            let mut press = |key: &'static str| {
+                for keys in [vec![key], vec![]] {
+                    let p = fake(&keys, &[], (romset::PadAxis::None, 0.0));
+                    let (b, _) = read_player(c, &[(&defaults, &p)]);
+                    let b = latch_gear(&mut latch, c, b);
+                    write_buttons(c, &b, &mut inputs);
+                }
+                !inputs[bit(sh.gears[0]).port as usize] & all
+            };
+            let own: Vec<u8> = sh.gears.iter().map(|n| bit(n).bit).collect();
+            for g in [0, 1, 2, 3] {
+                assert_eq!(press("KeyA"), own[g], "{id}: up to gear {}", g + 1);
+            }
+            for g in [2, 1, 0] {
+                assert_eq!(press("KeyZ"), own[g], "{id}: down to gear {}", g + 1);
+            }
+            assert_eq!(press("KeyZ"), 0, "{id}: down to neutral");
+        }
     }
 }

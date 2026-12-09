@@ -81,7 +81,10 @@ loose in `rom/srallyc/`): attract, car and course select, and races.
   (`romset::Shifter`, `model2::input`): a gear key (Q, W, E, R) puts it
   in that gear until another is chosen, A and Z step up and down through
   the gate (down from first is neutral, up from neutral first) and X is
-  neutral; the pad's right and left shoulder buttons step. No other
+  neutral; the pad's right and left shoulder buttons (and X and B) step. The
+  gear buttons' bits overlap (1st's include 3rd's), so the players write
+  the released buttons to the port before the pressed ones (issue #15:
+  otherwise 1st and 2nd read as 3rd and 4th). No other
   game's inputs or hashes change.
 - *Confirmed:* the ROM chips' layout (`docs/hw/model2a.md` §5): the main
   data pairs are packed 4 MB apart (`.10/.11`, `.8/.9`, `.6/.7`), the

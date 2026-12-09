@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- `srallyc` and `daytona` (and its variants), manual gears with Gear + / Gear −: stepping up from neutral no longer skips 1st and 2nd (it went to 3rd), and stepping down no longer skips 2nd and 1st (issue #15). 1st and 2nd share port bits with 3rd and 4th, and the later release of the other gears' buttons raised a bit the current gear held, so the game read 3rd or 4th; releases are now written before presses. The gear keys (Q, W, E, R) were affected the same way. Players only: no other game has a latched lever, scripted `--input` runs and state hashes are unchanged.
+
 ## 0.18.1 (2026-12-10): wide HUD fixes and Daytona's memory test
 
 - Wide views, HUD at the edges: the 3D parts of two HUDs move with the rest. `daytona`'s mini map (course outline and car markers) goes out with the CONDITION box instead of staying between the radar and the scene, in every camera and on the Advanced course; `overrev`'s rev counter needle goes out with its dial in the chase and bumper views (issue #5; its window's number depends on the camera, and its clip box moves with it). Two new selections for a game's `hud_element_windows`: the flat polygons drawn at depth 0 (`HUD_SCREEN_POLYS`) and any one-polygon window (`HUD_LONE_BOXED_POLY_WINDOWS`); a moved polygon's clip box now moves with it unless it spans the width. Rendering only: state hashes and the 4:3 picture are unchanged; `srallyc` and `topskatr` render the same pictures.
