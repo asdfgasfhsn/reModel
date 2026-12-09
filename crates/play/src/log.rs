@@ -12,16 +12,17 @@
 //! Unix by replacing descriptors 1 and 2, on Windows by replacing the
 //! standard handles (Rust looks them up at every write). Every line, the
 //! libraries' too, reaches the file even when nothing reads the original
-//! (a front end's pipe, no console). The file is written first, so a
-//! front end that stops reading its pipe stops the terminal copy (and
-//! the player, at its next print, once the pipe is full: `watch` names
-//! the thread) but not the file.
+//! (a front end's pipe, no console). The copy on to the original goes
+//! through a bounded queue to a thread of its own (`Forward`), so a
+//! terminal or front end that stops reading loses lines from its copy
+//! (noted once in the file) but never holds up the player: before, a
+//! print waited once the pipe was full, and the player stopped there.
 
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 static FILE: OnceLock<Mutex<File>> = OnceLock::new();
 static BEGAN: OnceLock<Instant> = OnceLock::new();
@@ -90,6 +91,76 @@ pub fn finish() {
     tee::finish();
 }
 
+/// Chunks the copy to the original stream may fall behind by before it
+/// loses some (8 KB reads: up to 2 MB).
+#[cfg(any(unix, windows))]
+const FORWARD_QUEUE: usize = 256;
+
+/// A stream's copy to where it was going (the terminal, a front end's
+/// pipe): written on a thread of its own from a bounded queue, so the
+/// reader, and through it every print in the player, never waits on it.
+#[cfg(any(unix, windows))]
+struct Forward {
+    tx: Option<mpsc::SyncSender<Vec<u8>>>,
+    done: mpsc::Receiver<()>,
+    dropping: bool,
+}
+
+#[cfg(any(unix, windows))]
+impl Forward {
+    /// Start the copy: `write` takes each chunk and says whether to go on
+    /// (false: the original is closed or broken, the rest is dropped).
+    fn spawn(
+        name: &str,
+        slot: &'static crate::watch::Slot,
+        mut write: impl FnMut(&[u8]) -> bool + Send + 'static,
+    ) -> Option<Forward> {
+        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(FORWARD_QUEUE);
+        let (done_tx, done) = mpsc::channel();
+        std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                let mut on = true;
+                for chunk in rx {
+                    if on {
+                        // Not a hang of the player's: its prints go on.
+                        crate::watch::idle!(slot, "writing to the terminal or front end the player was started with");
+                        on = write(&chunk);
+                    }
+                    crate::watch::idle!(slot, "waiting for output");
+                }
+                let _ = done_tx.send(());
+            })
+            .ok()?;
+        Some(Forward { tx: Some(tx), done, dropping: false })
+    }
+
+    /// Queue `chunk` for the copy, or drop it if the copy is that far
+    /// behind (said once in the file each time it starts dropping).
+    fn send(&mut self, chunk: &[u8]) {
+        let Some(tx) = &self.tx else { return };
+        match tx.try_send(chunk.to_vec()) {
+            Ok(()) => self.dropping = false,
+            Err(mpsc::TrySendError::Full(_)) => {
+                if !self.dropping {
+                    self.dropping = true;
+                    write_file(
+                        b"log           the terminal or front end stopped reading: its copy loses lines until it reads again (this file has them all)\n",
+                    );
+                }
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => self.tx = None,
+        }
+    }
+
+    /// The stream ended: let the copy finish, waiting two seconds at most
+    /// (a stalled front end must not keep the player alive).
+    fn close(mut self) {
+        self.tx = None;
+        let _ = self.done.recv_timeout(Duration::from_secs(2));
+    }
+}
+
 #[cfg(not(any(unix, windows)))]
 mod tee {
     pub fn start() {}
@@ -136,15 +207,20 @@ mod tee {
                     .name(if fd == 1 { "log stdout" } else { "log stderr" }.into())
                     .spawn(move || {
                         let slot = if fd == 1 { &watch::OUT } else { &watch::ERR };
+                        let name = if fd == 1 { "log stdout copy" } else { "log stderr copy" };
+                        let mut fwd = super::Forward::spawn(name, slot, move |b| out.write_all(b).is_ok());
                         let mut buf = [0u8; 8192];
                         while let Ok(n) = reader.read(&mut buf) {
                             if n == 0 {
                                 break;
                             }
                             super::write_file(&buf[..n]);
-                            watch::run!(slot, "writing to the terminal or pipe the player was started with");
-                            let _ = out.write_all(&buf[..n]);
-                            watch::idle!(slot, "waiting for output");
+                            if let Some(f) = &mut fwd {
+                                f.send(&buf[..n]);
+                            }
+                        }
+                        if let Some(f) = fwd {
+                            f.close();
                         }
                     });
                 match h {
@@ -197,8 +273,8 @@ mod tee {
 
     static STREAMS: Mutex<Vec<Stream>> = Mutex::new(Vec::new());
 
-    /// Pipe capacity: a stalled terminal costs the player nothing until
-    /// this much has been printed.
+    /// Pipe capacity: room for a burst of output while the reader writes
+    /// the file.
     const PIPE: u32 = 256 * 1024;
 
     pub fn start() {
@@ -243,12 +319,15 @@ mod tee {
     /// here; `orig` is a standard handle that outlives the thread, or
     /// null or invalid.
     fn pump(read: HANDLE, orig: HANDLE, slot: &'static watch::Slot) {
-        let mut forward = !orig.is_null() && orig != INVALID_HANDLE_VALUE;
-        let mut mode = 0u32;
-        // SAFETY: a handle call on a handle checked above.
-        let console = forward && unsafe { GetConsoleMode(orig, &mut mode) } != 0;
+        let forward = !orig.is_null() && orig != INVALID_HANDLE_VALUE;
+        let mut fwd = if forward {
+            let orig_u = orig as usize;
+            let name = if std::ptr::eq(slot, &watch::OUT) { "log stdout copy" } else { "log stderr copy" };
+            super::Forward::spawn(name, slot, move |chunk| write_orig(orig_u as HANDLE, chunk))
+        } else {
+            None
+        };
         let mut buf = [0u8; 8192];
-        let mut carry: Vec<u8> = Vec::new();
         loop {
             let mut n = 0u32;
             // SAFETY: `buf` is valid for its length.
@@ -258,14 +337,31 @@ mod tee {
             }
             let chunk = &buf[..n as usize];
             super::write_file(chunk);
-            if !forward {
-                continue;
+            if let Some(f) = &mut fwd {
+                f.send(chunk);
             }
-            watch::run!(slot, "writing to the console or pipe the player was started with");
-            if console {
+        }
+        if let Some(f) = fwd {
+            f.close();
+        }
+        // SAFETY: the read end is ours.
+        unsafe { CloseHandle(read) };
+    }
+
+    /// A writer for the original handle `orig`, for `Forward`: a console
+    /// takes UTF-16 (a character cut by a chunk's end waits for the next),
+    /// a pipe or file the bytes. False once it fails: closed or broken.
+    fn write_orig(orig: HANDLE, chunk: &[u8]) -> bool {
+        thread_local! {
+            static CARRY: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        let mut mode = 0u32;
+        // SAFETY: a handle call on a handle the caller checked.
+        let console = unsafe { GetConsoleMode(orig, &mut mode) } != 0;
+        if console {
+            return CARRY.with_borrow_mut(|carry| {
                 carry.extend_from_slice(chunk);
-                let keep = match std::str::from_utf8(&carry) {
-                    // A character cut by the chunk's end waits for the next.
+                let keep = match std::str::from_utf8(carry) {
                     Err(e) if e.error_len().is_none() => carry.len() - e.valid_up_to(),
                     _ => 0,
                 };
@@ -275,27 +371,20 @@ mod tee {
                 let wide: Vec<u16> = text.encode_utf16().collect();
                 let mut done = 0u32;
                 // SAFETY: `wide` is valid for its length.
-                if unsafe { WriteConsoleW(orig, wide.as_ptr().cast(), wide.len() as u32, &mut done, null()) } == 0 {
-                    forward = false;
-                }
-            } else {
-                let mut left = chunk;
-                while !left.is_empty() {
-                    let mut done = 0u32;
-                    // SAFETY: `left` is valid for its length.
-                    let ok = unsafe { WriteFile(orig, left.as_ptr().cast(), left.len() as u32, &mut done, null_mut()) };
-                    if ok == 0 || done == 0 {
-                        // Closed or broken: the file goes on alone.
-                        forward = false;
-                        break;
-                    }
-                    left = &left[done as usize..];
-                }
-            }
-            watch::idle!(slot, "waiting for output");
+                unsafe { WriteConsoleW(orig, wide.as_ptr().cast(), wide.len() as u32, &mut done, null()) != 0 }
+            });
         }
-        // SAFETY: the read end is ours.
-        unsafe { CloseHandle(read) };
+        let mut left = chunk;
+        while !left.is_empty() {
+            let mut done = 0u32;
+            // SAFETY: `left` is valid for its length.
+            let ok = unsafe { WriteFile(orig, left.as_ptr().cast(), left.len() as u32, &mut done, null_mut()) };
+            if ok == 0 || done == 0 {
+                return false;
+            }
+            left = &left[done as usize..];
+        }
+        true
     }
 
     /// Put the original handles back, close the pipes, and wait (two
@@ -376,4 +465,36 @@ fn cpu_name() -> String {
         return s;
     }
     "an unknown CPU".into()
+}
+
+#[cfg(all(test, any(unix, windows)))]
+mod tests {
+    use super::*;
+
+    /// A terminal or front end that never reads holds up neither the
+    /// stream's reader nor the end of the session.
+    #[test]
+    fn a_stalled_copy_never_blocks_the_reader() {
+        let (stall_tx, stall) = mpsc::channel::<()>();
+        let mut fwd = Forward::spawn("test copy", &crate::watch::OUT, move |_| {
+            // Blocks until the test ends: a pipe nobody reads.
+            let _ = stall.recv();
+            true
+        })
+        .unwrap();
+        let t = Instant::now();
+        for _ in 0..FORWARD_QUEUE * 4 {
+            fwd.send(&[0u8; 8192]);
+        }
+        assert!(fwd.dropping, "past the queue's room, chunks are dropped");
+        assert!(t.elapsed() < Duration::from_secs(1), "sending never waited: {:?}", t.elapsed());
+        let t = Instant::now();
+        fwd.close();
+        let waited = t.elapsed();
+        assert!(
+            waited >= Duration::from_millis(1900) && waited < Duration::from_secs(3),
+            "close waits 2 s at most: {waited:?}"
+        );
+        drop(stall_tx);
+    }
 }

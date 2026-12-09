@@ -2906,10 +2906,14 @@ driver, under the user's cache folder).
   ```
 
   The line repeats every 5 s while it lasts, and `hang over` says when the
-  thread moved again. A `stdout` or `stderr` thread stuck "writing to the
-  terminal or pipe the player was started with" means whatever started the
-  player has stopped reading its output, which will stop the player too once
-  the pipe is full. On Windows the first hang of a session also writes
+  thread moved again. The copy of the output to the terminal or front end
+  that started the player runs on a thread of its own behind a queue (2 MB):
+  if that stops reading, the copy falls behind and then loses lines (a `log`
+  line in the file says when), but the player never waits for it and
+  `play.log` keeps everything; the `stdout` and `stderr` threads then show
+  "writing to the terminal or front end the player was started with". Before
+  0.18.0 a front end that stopped reading stopped the player at its next
+  print once the pipe was full, one possible cause of issue #9. On Windows the first hang of a session also writes
   `hang.dmp` beside the log (a minidump: every thread's stack and the module
   list, no game data beyond what is on those stacks; replaced by the next
   session's; it is written by `MiniDumpWriteDump`, and has not been measured
