@@ -22,7 +22,7 @@ use crate::copro::{
 };
 use crate::hotlist::{hash_words, Chip, HotList};
 use crate::pool::{Compiled, Urgency};
-use ::mb86234::{reads_fifo, reg, Bus, Cpu, Stop};
+use ::mb86234::{clears_acc, reads_fifo, reg, Bus, Cpu, Stop, ACC_EXPONENT};
 use cranelift_codegen::ir::{condcodes::IntCC, InstBuilder, MemFlagsData, SigRef, Type, Value};
 use cranelift_frontend::FunctionBuilder;
 use std::collections::HashMap;
@@ -287,8 +287,9 @@ impl Mb86234Jit {
         self.table[start as usize] = QUEUED;
         self.costs.insert(start, words.iter().map(|p| p.times as u64).sum());
         let prog_len = self.program.len();
+        let before = self.fetch(start.wrapping_sub(1) & 0xffff);
         self.jobs.queue(self.generation, start, end, urgency, None, move |b, ptr| {
-            Emit::new(b, ptr, prog_len).block(&words);
+            Emit::new(b, ptr, prog_len).block(&words, before);
         });
     }
 
@@ -509,14 +510,16 @@ impl<'a, 'b> Emit<'a, 'b> {
 
     // ---- the block
 
-    fn block(&mut self, words: &[Planned]) {
+    fn block(&mut self, words: &[Planned], before: u32) {
         let mut next = None;
+        let mut prev = before;
         for p in words {
             if p.repeated {
                 self.repeated(p);
             } else {
-                next = Some(self.word(p.pc, p.w));
+                next = Some(self.word(p.pc, p.w, prev));
             }
+            prev = p.w;
         }
         let last = words.last().expect("a block has words");
         let pc = match next {
@@ -537,7 +540,7 @@ impl<'a, 'b> Emit<'a, 'b> {
         let after = self.b.create_block();
         self.b.ins().jump(body, &[]);
         self.b.switch_to_block(body);
-        self.word(p.pc, p.w);
+        self.word(p.pc, p.w, 0);
         let c = self.b.use_var(count);
         let c = self.b.ins().iadd_imm_s(c, -1);
         self.b.def_var(count, c);
@@ -549,7 +552,7 @@ impl<'a, 'b> Emit<'a, 'b> {
 
     /// One word, as `Cpu::step` runs it (the PC and the step count are
     /// the block's).
-    fn word(&mut self, pc: u32, w: u32) -> Next {
+    fn word(&mut self, pc: u32, w: u32, prev: u32) -> Next {
         let top = w >> 24;
         match w >> 26 {
             0x00 | 0x07 => self.op(w),
@@ -578,6 +581,13 @@ impl<'a, 'b> Emit<'a, 'b> {
                 }
                 0x40..=0x7f => {
                     let r = (top & 0x3f) as u8;
+                    // As the interpreter: an exponent immediate for the
+                    // accumulator straight after `ctrl 0 = 0x10` clears it
+                    // first.
+                    if r == ACC_EXPONENT && clears_acc(prev) {
+                        let zero = self.k(0);
+                        self.write_regs(&[(reg::ACC, zero)], None);
+                    }
                     let v = match view_base(r) {
                         Some((_, 0)) => {
                             let old = self.reg(r);

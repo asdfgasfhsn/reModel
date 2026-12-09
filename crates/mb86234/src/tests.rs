@@ -456,3 +456,15 @@ fn circular_indexed_operand_wraps_its_pointer() {
     assert_eq!(c.run(&mut ram, 100), Stop::Input);
     assert_eq!(c.fifo_out.drain(..).collect::<Vec<_>>(), [0xbf, 0xc0]);
 }
+
+#[test]
+fn control_0_bit_4_clears_the_accumulator() {
+    // `ctrl 0 = 0x10; acc.e = 0x7D` makes 0.25 whatever the accumulator
+    // held (`daytona`'s function 0x2B: the heading's mantissa stayed there
+    // and scaled the course polygon's centre by 0.33, not 0.25). Without
+    // the control write the exponent immediate keeps the mantissa.
+    let mut c = Cpu::new(vec![mov(ACC, IN), 0x3c00_0010, 0x5a00_007d, mov(OUT, ACC), jmp(0)], Vec::new());
+    assert_eq!(run(&mut c, &[21472.0]), [0.25]);
+    let mut c = Cpu::new(vec![mov(ACC, IN), 0x5a00_007d, mov(OUT, ACC), jmp(0)], Vec::new());
+    assert_eq!(run(&mut c, &[21472.0]), [21472.0 / 65536.0]);
+}

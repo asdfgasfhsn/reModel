@@ -287,6 +287,38 @@ same board.
   catalogue. None added: most replace the program and part of the data,
   so each needs a layout check and the Turbo, GTX and Maxx sets are
   patches on other hardware revisions (unconfirmed).
+- *Confirmed (by running it; the cause and the fix are a hypothesis for the
+  chip):* **a car thrown off the course for good** (found from a playtest:
+  a collision on the Beginner straight flipped the car onto the grass, where
+  it stayed with the speedometer at 0%). The collision response (i960
+  `0x16698`, from the wall check at `0x16574`) asks the TGP's function `0x2B`
+  with the course polygon the car touched, the car's x, y, z, its heading and
+  a frame count (21); the reply is a per-frame step toward that polygon's
+  centre, which the game adds to the position for the 21 frames of the hit
+  (`0x1E4`-`0x1EC` of the car object, added by `0xF2DC`). The TGP program
+  works the centre out as the sum of the polygon's four corner coordinates
+  times a constant it makes with `ctrl 0 = 0x10; acc.e = 0x7D`, 0.25 if the
+  control write clears the accumulator. The model kept the accumulator's
+  old mantissa (the heading, as a float, from the line before), so the
+  constant was the heading's turn fraction (0.33 at heading `0x53E0`) and
+  the step aimed at a point up to 30% beyond the centre of the sum, 55 and
+  65 units from a car that was 1 and 20 from it: the car was thrown over the
+  barrier at 4 units a frame, to a spot outside the course's
+  ground cells (the cell grid at `0x2008584` of the main data has no polygon
+  there), where the ground query (i960 `0x11C28`) finds nothing, gives
+  surface type 1 on all four wheels, and the wall check hits again every
+  frame (halving the speed and re-arming the 21-frame timer at
+  `0x5010C4`): no way back, since nothing moves the car. Reproduced from
+  boot (a coin-start Beginner race, full throttle, a scripted wheel: the
+  car at about (399, 286), frame 6,450 on) and the user's save. Fixed by
+  making an exponent immediate for the accumulator right after `ctrl 0 =
+  0x10` clear it first (`mb86234`, interpreter and JIT;
+  `docs/hw/mb86234.md`); `srallyc` and `vf2` also write `0x10` and `0x50`
+  to control 0, before other words, and need the accumulator kept (their
+  benchmark hashes did not change). *Unconfirmed:* that the hardware's control 0
+  does this rather than something else that leaves 0.25 (the game's use
+  only needs 0.25), and what the hardware does when a car does leave the
+  ground cells some other way.
 
 ## Cheats
 

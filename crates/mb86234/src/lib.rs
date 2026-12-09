@@ -147,6 +147,14 @@ pub fn word(x: f64) -> u32 {
     }
 }
 
+/// The register an exponent immediate (`5A`) names: the accumulator's exponent view.
+pub const ACC_EXPONENT: u8 = 0x1a;
+
+/// Is `w` `ctrl 0` with bit 4 set (see the exponent immediate, in [`Cpu::step`])?
+pub fn clears_acc(w: u32) -> bool {
+    matches!(w >> 24, 0x3c | 0x3d) && (w >> 16) & 0xf == 0 && w & 0x10 != 0 && (w >> 20) & 0x1f == 0
+}
+
 /// A float register and its two views: `+1` is its exponent field
 /// (bits 23-30), `+2` its mantissa field with the sign in bit 23.
 fn view_base(r: u8) -> Option<(u8, u8)> {
@@ -324,6 +332,20 @@ impl Cpu {
                 // (`4C`), the float views (`5r`), the bus register (`63`).
                 0x40..=0x7f => {
                     let r = (top & 0x3f) as u8;
+                    // An exponent immediate for the accumulator straight
+                    // after `ctrl 0 = 0x10` clears it first (hypothesis:
+                    // `daytona`'s program makes constants this way, `ctrl 0
+                    // = 0x10; acc.e = 0x7D` for 0.25; with the accumulator's
+                    // old mantissa left, the heading's, the constant was the
+                    // heading's turn fraction and flung a crashed car about.
+                    // `srallyc` and `vf2` write control 0 = 0x10 before
+                    // other things and rely on the accumulator staying).
+                    if r == ACC_EXPONENT
+                        && self.pc > 0
+                        && clears_acc(self.program.get(self.pc as usize - 1).copied().unwrap_or(0))
+                    {
+                        self.write_regs(&[(reg::ACC, 0)], None);
+                    }
                     let v = match view_base(r) {
                         // A whole float register (R10, R13, R16, ACC, P):
                         // only its low 16 bits (hypothesis: `vf2` compares
