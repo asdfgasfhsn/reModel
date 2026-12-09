@@ -181,6 +181,9 @@ pub struct Model2Bus {
     mems: Vec<Mem>,
     /// Index in `mems` of the first memory-test-only RAM (the rest follow).
     test_rams: usize,
+    /// Index in `mems` of the first RAM kept out of save states and the
+    /// state hash (2A's video-board test RAMs; the rest follow).
+    unsaved_rams: usize,
     /// Model 2A: index in `mems` of its texture RAM (the luma tables follow).
     video_2a: Option<usize>,
     /// Model 2A: the TGP's data ROM on its external bus.
@@ -470,7 +473,11 @@ impl Model2Bus {
         }
         // 2A's video board has two more RAMs only the memory test uses:
         // IC30-33 (64 KB at 0x12810000) and IC43 (16 KB at 0x12C00000)
-        // (docs/hw/model2a.md).
+        // (docs/hw/model2a.md). Kept out of save states and the state
+        // hash: they came after the states' layout was fixed, so a state
+        // from before loads as it was, and the games write them at boot
+        // and never read them outside the test.
+        let unsaved_rams = mems.len();
         if roms.game.board.has_tgp_2a() {
             for (start, size) in [(0x1281_0000u32, 0x1_0000usize), (0x12c0_0000, 0x4000)] {
                 map.push(Map { start, end: start + size as u32 - 1, mem: mems.len(), base: 0 });
@@ -492,6 +499,7 @@ impl Model2Bus {
             board,
             mems,
             test_rams,
+            unsaved_rams,
             video_2a,
             tgp_rom: roms.bank(Role::TgpData).as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect(),
             map,
@@ -1794,7 +1802,7 @@ impl Model2Bus {
     pub fn state_hash(&mut self) -> u64 {
         self.geo.sync();
         let mut h = Fnv(0xcbf2_9ce4_8422_2325);
-        let (core, test) = self.mems.split_at(self.test_rams);
+        let (core, test) = self.mems[..self.unsaved_rams].split_at(self.test_rams);
         for m in core.iter().filter(|m| m.writable).chain(test.iter().filter(|m| m.writes > 0)) {
             m.data.chunks(8).for_each(|c| h.word(c.iter().fold(0, |a, &b| a << 8 | b as u64)));
         }
@@ -2159,7 +2167,7 @@ macro_rules! bus_state {
                 $bus.geo.set_jumps(jumps);
             });
         if $all {
-            mems!($m, $bus, $io; $bus.test_rams.., false);
+            mems!($m, $bus, $io; $bus.test_rams..$bus.unsaved_rams, false);
         }
         // Then the UART's transmitter, and on 2B the copro SHARC.
         plain!($m, $bus, $io; uart);
