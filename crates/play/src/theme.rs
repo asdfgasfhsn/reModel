@@ -45,6 +45,8 @@ const FOCUS_FILL: Color32 = Color32::from_rgba_unmultiplied_const(34, 229, 255, 
 pub const ROW_RADIUS: f32 = 12.0;
 /// A menu row's height in design points.
 pub const ROW_H: f32 = 40.0;
+/// The Esc menu's rows: a little closer, so all of them fit at 720 high.
+pub const PAUSE_ROW_H: f32 = 36.0;
 pub const CARD_RADIUS: f32 = 16.0;
 
 /// The heading family (Exo 2 Black Italic); semibold and bold Inter.
@@ -198,24 +200,37 @@ pub fn menu_row_focus(p: &Painter, r: Rect, s: f32) {
 /// A full-width menu row: `label` on the left, `hint` (a shortcut, a value)
 /// dim on the right. `focused` is whatever the pad or keyboard is on.
 pub fn menu_row(ui: &mut Ui, label: &str, hint: &str, focused: bool) -> Response {
+    menu_row_h(ui, label, hint, focused, ROW_H)
+}
+
+/// `menu_row`, `h` design points tall. In a disabled `ui` the text is dim.
+pub fn menu_row_h(ui: &mut Ui, label: &str, hint: &str, focused: bool, h: f32) -> Response {
+    let id = ui.make_persistent_id(("menu-row", label));
+    menu_row_with(ui, id, label, hint, focused, h)
+}
+
+/// `menu_row_h` with its own `id`.
+pub fn menu_row_with(ui: &mut Ui, id: egui::Id, label: &str, hint: &str, focused: bool, h: f32) -> Response {
     let s = scale(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H * s), Sense::hover());
-    let r = ui.interact(rect, ui.make_persistent_id(("menu-row", label)), Sense::click());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h * s), Sense::hover());
+    let r = ui.interact(rect, id, Sense::click());
+    let enabled = ui.is_enabled();
     let p = ui.painter();
     if focused {
         menu_row_focus(p, rect, s);
-    } else if r.hovered() {
+    } else if r.hovered() && enabled {
         p.rect_filled(rect, ROW_RADIUS * s, Color32::from_white_alpha(14));
     }
     let pad = 20.0 * s;
-    p.text(rect.left_center() + vec2(pad, 0.0), Align2::LEFT_CENTER, label, FontId::new(18.0 * s, semibold()), TEXT);
+    let (c1, c2) = if enabled { (TEXT, TEXT_DIM) } else { (TEXT_DIM, Color32::from_rgb(110, 118, 135)) };
+    p.text(rect.left_center() + vec2(pad, 0.0), Align2::LEFT_CENTER, label, FontId::new(18.0 * s, semibold()), c1);
     if !hint.is_empty() {
         p.text(
             rect.right_center() - vec2(pad, 0.0),
             Align2::RIGHT_CENTER,
             hint,
             FontId::new(15.0 * s, FontFamily::Proportional),
-            TEXT_DIM,
+            c2,
         );
     }
     r

@@ -41,6 +41,8 @@ pub struct Focus {
     loose: i32,
     /// Draw the ring (the pad or keyboard is in use).
     pub show: bool,
+    /// The height of `menu_row`s (design points) if not the theme's.
+    pub row_h: Option<f32>,
 }
 
 /// Whether this frame's input hands the page back to the mouse: the
@@ -68,16 +70,14 @@ fn x_gap(a: Rect, b: Rect) -> f32 {
 }
 
 impl Focus {
-    /// A page's scroll area: its own state (not shared with the page that
+    /// A page's scroll list: its own state (not shared with the page that
     /// was in the same place before), starting at the top when the page has
-    /// just opened.
-    pub fn scroll_area(&self, salt: &str) -> egui::ScrollArea {
+    /// just opened. It keeps a little room round its rows (so the focus
+    /// ring isn't clipped at the edges) and fades its top or bottom edge
+    /// where more of it lies beyond.
+    pub fn scroll_area(&self, salt: &str) -> List {
         let area = egui::ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]);
-        if self.on.is_none() {
-            area.vertical_scroll_offset(0.0)
-        } else {
-            area
-        }
+        List(if self.on.is_none() { area.vertical_scroll_offset(0.0) } else { area }, salt.to_string(), false)
     }
 
     /// The focused widget.
@@ -210,7 +210,22 @@ impl Focus {
     /// A menu row (`theme::menu_row`): clicked, or activated from the pad.
     pub fn menu_row(&mut self, ui: &mut egui::Ui, label: &str, hint: &str) -> bool {
         let id = ui.make_persistent_id(("menu-row", label));
-        let r = crate::theme::menu_row(ui, label, hint, self.is_on(id));
+        let r = crate::theme::menu_row_h(ui, label, hint, self.is_on(id), self.row_h.unwrap_or(crate::theme::ROW_H));
+        self.register(ui, &r)
+    }
+
+    /// A menu row whose id is made from `key` too (rows of the same label
+    /// in different lists).
+    pub fn menu_row_keyed(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: impl std::hash::Hash + std::fmt::Debug,
+        label: &str,
+        hint: &str,
+    ) -> bool {
+        let id = ui.make_persistent_id(("menu-row", label, key));
+        let r =
+            crate::theme::menu_row_with(ui, id, label, hint, self.is_on(id), self.row_h.unwrap_or(crate::theme::ROW_H));
         self.register(ui, &r)
     }
 
@@ -234,7 +249,9 @@ impl Focus {
         self.items.push(Item { id: r.id, rect: r.rect, kind, enabled });
         if self.focused() == Some(r.id) {
             if self.moved {
-                r.scroll_to_me(None);
+                // The whole ring in view, not just the row.
+                let room = LIST_PAD * crate::theme::scale(ui.ctx());
+                ui.scroll_to_rect(r.rect.expand2(egui::vec2(0.0, room)), None);
             }
             if self.show && ring {
                 glow(ui.painter(), r.rect);
@@ -264,7 +281,79 @@ impl Focus {
     }
 }
 
+/// The room kept round a list's rows, design points: the focus ring's two
+/// points and some air.
+pub const LIST_PAD: f32 = 6.0;
+/// The height of the fade on a list's edge, design points.
+const FADE_H: f32 = 22.0;
+
+/// A scrolling list (`Focus::scroll_area`).
+pub struct List(egui::ScrollArea, String, bool);
+
+impl List {
+    /// No room under the last row (a list that wants every point it can get).
+    pub fn tight(mut self) -> List {
+        self.2 = true;
+        self
+    }
+
+    pub fn show<R>(self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        let s = crate::theme::scale(ui.ctx());
+        let pad = (LIST_PAD * s).round() as i8;
+        let (area, salt, tight) = (self.0, self.1, self.2);
+        let bottom_pad = if tight { 0 } else { pad };
+        let out = area.show(ui, |ui| {
+            egui::Frame::NONE
+                .inner_margin(egui::Margin { left: pad, right: pad, top: pad, bottom: bottom_pad })
+                .show(ui, add)
+                .inner
+        });
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(Id::unique(("remodel-list", &salt)), (out.content_size.y, out.inner_rect.height()))
+        });
+        let (top, bottom) = edges_hidden(out.state.clamped_offset().y, out.content_size.y, out.inner_rect.height());
+        let clip = out.inner_rect;
+        let p = ui.painter().with_clip_rect(clip);
+        if top {
+            fade(&p, Rect::from_min_size(clip.min, egui::vec2(clip.width(), FADE_H * s)), true);
+        }
+        if bottom {
+            let h = FADE_H * s;
+            fade(&p, Rect::from_min_max(egui::pos2(clip.left(), clip.bottom() - h), clip.right_bottom()), false);
+        }
+        out.inner
+    }
+}
+
+/// Whether a list scrolled to `offset` (its content `content` tall in a view
+/// `view` tall) has more beyond its top, and beyond its bottom.
+pub fn edges_hidden(offset: f32, content: f32, view: f32) -> (bool, bool) {
+    (offset > 1.0, offset + view < content - 1.0)
+}
+
+/// The panel's colour fading out across `r`, solid at the edge it sits on.
+fn fade(p: &egui::Painter, r: Rect, top: bool) {
+    let solid = crate::theme::PANEL_FILL.gamma_multiply(0.9);
+    let clear = egui::Color32::TRANSPARENT;
+    let (a, b) = if top { (solid, clear) } else { (clear, solid) };
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(r.left_top(), a);
+    mesh.colored_vertex(r.right_top(), a);
+    mesh.colored_vertex(r.right_bottom(), b);
+    mesh.colored_vertex(r.left_bottom(), b);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    p.add(egui::Shape::mesh(mesh));
+}
+
 /// The focus highlight: the theme's cyan ring round `r`.
 pub fn glow(p: &egui::Painter, r: Rect) {
     crate::theme::focus_ring(p, r, crate::theme::scale(p.ctx()), crate::theme::ROW_RADIUS);
+}
+
+/// How tall the list `salt` (`Focus::scroll_area`) was last drawn, and how
+/// tall its view was: it scrolls when the first is more than the second.
+#[cfg(test)]
+pub fn list_extent(ctx: &egui::Context, salt: &str) -> Option<(f32, f32)> {
+    ctx.data(|d| d.get_temp(Id::unique(("remodel-list", salt))))
 }

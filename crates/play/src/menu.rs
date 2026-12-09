@@ -386,6 +386,8 @@ struct Rows<'a> {
     factory: bool,
     /// The next row is an action, not a choice: no arrows.
     action: bool,
+    /// Every row's help line, in the order drawn (a dry run's, for sizing).
+    helps: Vec<String>,
 }
 
 /// The settings each row of the settings pages is (by its label), for what
@@ -429,6 +431,7 @@ impl<'a> Rows<'a> {
             factory_armed: false,
             factory: false,
             action: false,
+            helps: Vec::new(),
         }
     }
 
@@ -437,6 +440,7 @@ impl<'a> Rows<'a> {
     fn row(&mut self, ui: &mut egui::Ui, label: &str, value: &str, can: (bool, bool), help: &str) -> Step {
         if self.dry {
             self.noted.insert(label.to_string(), value.to_string());
+            self.helps.push(help.to_string());
             return Step::None;
         }
         let s = theme::scale(ui.ctx());
@@ -828,6 +832,7 @@ impl Menu {
     ) {
         let focus = &mut self.pause_focus;
         focus.show = self.pad_used || self.keys_used;
+        focus.row_h = Some(theme::PAUSE_ROW_H);
         for nav in focus.begin(navs) {
             // B resumes the game, or from the launcher closes the menu.
             if nav == Nav::Back {
@@ -864,9 +869,9 @@ impl Menu {
         };
         side_panel(ctx, &spec, &hints, |ui, reg| {
             ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(12.0 * s, 0.0))), |ui| {
-                focus.scroll_area("pause").show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0 * s;
-                    ui.add_space(8.0 * s);
+                focus.scroll_area("pause").tight().show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.spacing_mut().interact_size.y = 0.0;
                     if playing {
                         if focus.menu_row(ui, "Resume", "Esc") {
                             actions.push(Action::Resume);
@@ -888,9 +893,8 @@ impl Menu {
                         // one window's; greyed in a network game, where every machine must run the same).
                         if !view.cheats.is_empty() && view.link.is_none() {
                             if view.running {
-                                let id = ui.make_persistent_id("cheats-net-row");
                                 ui.add_enabled_ui(false, |ui| {
-                                    theme::menu_row2(ui, id, "Cheats", cheats::NET_NOTE, false);
+                                    theme::menu_row_h(ui, "Cheats", cheats::NET_NOTE, false, theme::PAUSE_ROW_H);
                                 });
                             } else {
                                 let on = view.cheats.iter().filter(|c| c.on).count();
@@ -916,14 +920,13 @@ impl Menu {
                         // Walk the game's test menu with the pad: ends the game in progress. Not in link
                         // play (several machines in one window) or a network game (the others would wait).
                         if view.running || view.link.is_some() {
-                            let id = ui.make_persistent_id("operator-net-row");
                             let note = if view.running { OPERATOR_NET_NOTE } else { OPERATOR_LINK_NOTE };
                             ui.add_enabled_ui(false, |ui| {
-                                theme::menu_row2(ui, id, "Operator menu", note, false);
+                                theme::menu_row_h(ui, "Operator menu", note, false, theme::PAUSE_ROW_H);
                             });
                         } else {
-                            let sub = if operator_armed { OPERATOR_ARMED } else { OPERATOR_NOTE };
-                            if focus.menu_row2(ui, "operator", "Operator menu", sub) {
+                            let hint = if operator_armed { OPERATOR_ARMED } else { "" };
+                            if focus.menu_row(ui, "Operator menu", hint) {
                                 if operator_armed {
                                     actions.push(Action::Operator);
                                 } else {
@@ -938,7 +941,7 @@ impl Menu {
                     if playing && focus.menu_row(ui, "Back to games", "") {
                         actions.push(Action::Games);
                     }
-                    ui.add_space(10.0 * s);
+                    ui.add_space(6.0 * s);
                     ui.horizontal(|ui| {
                         ui.add_space(20.0 * s);
                         ui.label(
@@ -947,7 +950,7 @@ impl Menu {
                                 .color(theme::TEXT_DIM),
                         );
                     });
-                    ui.add_space(4.0 * s);
+                    ui.add_space(1.0 * s);
                     if focus.menu_row(ui, "Picture", &format!("{picture} ›")) {
                         go = Some((Page::Picture, Tab::Display));
                     }
@@ -964,7 +967,7 @@ impl Menu {
                     if !playing && focus.menu_row(ui, "Quit reModel", "") {
                         actions.push(Action::Quit);
                     }
-                    ui.add_space(6.0 * s);
+                    ui.add_space(2.0 * s);
                     ui.horizontal(|ui| {
                         ui.add_space(20.0 * s);
                         ui.label(
@@ -1172,9 +1175,10 @@ impl Menu {
             (true, false) => (Chip::Key("Del"), "Reset"),
             _ => (Chip::B, "Back"),
         });
-        let extra_h = if view.inherit.is_some() { 170.0 } else { 130.0 };
-        let spec = PanelSpec { game: who, heading: tab.heading(), back: true, extra_h };
         let note = view.system.map(|sv| sv.keepers_note(tab)).unwrap_or_default();
+        let helps = tab_helps(ctx, tab, settings, *prefs.fullscreen, view);
+        let foot = SettingsFoot::measure(ctx, s, who, view.inherit.is_some(), &note, &helps);
+        let spec = PanelSpec { game: who, heading: tab.heading(), back: true, extra_h: foot.extra_h };
         let mut reset_all = false;
         back |= side_panel(ctx, &spec, &hints, |ui, reg| {
             ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(16.0 * s, 0.0))), |ui| {
@@ -1194,27 +1198,29 @@ impl Menu {
                 });
             });
             ui.painter().hline(reg.extra.x_range(), reg.extra.top(), Stroke::new(1.0, Color32::from_white_alpha(20)));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(reg.extra.shrink2(vec2(16.0 * s, 6.0 * s))), |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0 * s;
-                let dim = |text: String| {
-                    egui::Label::new(
-                        egui::RichText::new(text)
-                            .font(FontId::new(14.0 * s, FontFamily::Proportional))
-                            .color(theme::TEXT_DIM),
-                    )
-                    .wrap()
-                };
-                if let Some(inh) = view.inherit {
-                    ui.add(dim(differ_text(who, inh.differ)));
-                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0 * s), Sense::hover());
-                    if pill(ui, rows.focus, r, "Reset all to system", Some(theme::RAISED), inh.differ > 0) {
-                        reset_all = true;
-                    }
-                } else if !note.is_empty() {
-                    ui.add(dim(note));
+            let area = reg.extra.shrink2(vec2(16.0 * s, FOOT_PAD * s));
+            let mut y = area.top();
+            if let Some(inh) = view.inherit {
+                // The line about the system's settings, and its button beside it.
+                let galley = foot_galley(ui.painter(), &differ_text(who, inh.differ), s, foot.text_w);
+                let top = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), foot.top_h));
+                let at = pos2(area.left(), top.center().y - galley.size().y / 2.0);
+                ui.painter().galley(at, galley, theme::TEXT_DIM);
+                let r = Rect::from_center_size(
+                    pos2(area.right() - foot.btn_w / 2.0, top.center().y),
+                    vec2(foot.btn_w, FOOT_BTN_H * s),
+                );
+                if pill_sized(ui, rows.focus, r, "Reset all to system", Some(theme::RAISED), inh.differ > 0, 14.0) {
+                    reset_all = true;
                 }
-                ui.add(dim(rows.help()));
-            });
+                y += foot.top_h + FOOT_PAD * s;
+            } else if !note.is_empty() {
+                let galley = foot_galley(ui.painter(), &note, s, area.width());
+                y += galley.size().y + FOOT_PAD * s;
+                ui.painter().galley(pos2(area.left(), area.top()), galley, theme::TEXT_DIM);
+            }
+            let galley = foot_galley(ui.painter(), &rows.help(), s, area.width());
+            ui.painter().galley(pos2(area.left(), y), galley, theme::TEXT_DIM);
             false
         });
         let Rows { reset, own_focused, factory, .. } = rows;
@@ -1256,16 +1262,14 @@ const FOOTER_H: f32 = 48.0;
 /// selection within this long.
 const RESET_CONFIRM: Duration = Duration::from_secs(4);
 
-/// The Operator menu row's second line: at rest, armed, and where it is off.
-const OPERATOR_NOTE: &str = "Walk the game's test menu with the pad";
-const OPERATOR_ARMED: &str = "Again to confirm: ends the game in progress";
-const OPERATOR_NET_NOTE: &str = "Not in a network game.";
-const OPERATOR_LINK_NOTE: &str = "Not in link play.";
+/// The Operator menu row's hint: armed, and where it is off.
+const OPERATOR_ARMED: &str = "again to confirm";
+const OPERATOR_NET_NOTE: &str = "Not in a network game";
+const OPERATOR_LINK_NOTE: &str = "Not in link play";
 
 /// What Factory settings says on More, and when it has been pressed once.
-const FACTORY_HELP: &str = "Puts this game's own settings (its test menu: difficulty, coins, calibration, \
-    records) back to as it left the factory and restarts it. Save slots, controls and reModel's settings are kept; \
-    Continue for this game is cleared.";
+const FACTORY_HELP: &str = "Puts the game's own settings (its test menu: difficulty, coins, records) back to the \
+    factory's and restarts it. Save slots, controls and reModel's settings are kept; Continue is cleared.";
 const FACTORY_ARMED: &str = "Press again: high scores and records are erased too";
 
 /// The panel's rectangle and the regions in it, tiling it top to bottom:
@@ -1418,6 +1422,19 @@ fn tabs(ui: &mut egui::Ui, tab: &mut Tab) {
 /// A footer button in `rect`: `fill` None is an outline. Clicked, or
 /// activated from the pad. Disabled, it can't be focused.
 fn pill(ui: &mut egui::Ui, focus: &mut Focus, rect: Rect, text: &str, fill: Option<Color32>, enabled: bool) -> bool {
+    pill_sized(ui, focus, rect, text, fill, enabled, 16.0)
+}
+
+/// `pill` with its text `size` design points.
+fn pill_sized(
+    ui: &mut egui::Ui,
+    focus: &mut Focus,
+    rect: Rect,
+    text: &str,
+    fill: Option<Color32>,
+    enabled: bool,
+    size: f32,
+) -> bool {
     let s = theme::scale(ui.ctx());
     let id = ui.make_persistent_id(("pill", text));
     ui.add_enabled_ui(enabled, |ui| {
@@ -1439,7 +1456,7 @@ fn pill(ui: &mut egui::Ui, focus: &mut Focus, rect: Rect, text: &str, fill: Opti
             }
         }
         let ink = if enabled { theme::TEXT } else { theme::TEXT_DIM };
-        p.text(rect.center(), Align2::CENTER_CENTER, text, FontId::new(16.0 * s, theme::bold()), ink);
+        p.text(rect.center(), Align2::CENTER_CENTER, text, FontId::new(size * s, theme::bold()), ink);
         if focus.is_on(id) {
             theme::focus_ring(p, rect, s, theme::ROW_RADIUS);
         }
@@ -1525,6 +1542,110 @@ fn differ_text(game: &str, n: usize) -> String {
         0 => format!("{game} uses the system settings."),
         1 => format!("1 of {game}'s settings differs from the system."),
         n => format!("{n} of {game}'s settings differ from the system."),
+    }
+}
+
+/// The most lines a settings page's help may run to; the region it is in
+/// is as tall as the page's longest.
+pub(crate) const HELP_MAX_LINES: usize = 4;
+/// The width a page's footer text has, design points.
+pub(crate) const FOOT_TEXT_W: f32 = PANEL_W - 32.0;
+/// The footer's padding, and its button's height (design points).
+const FOOT_PAD: f32 = 6.0;
+const FOOT_BTN_H: f32 = 30.0;
+
+/// A footer's dim 14 point text laid out at `width`, at most
+/// `HELP_MAX_LINES` lines (cut short with "…").
+fn foot_galley(p: &egui::Painter, text: &str, s: f32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple(
+        text.to_string(),
+        FontId::new(14.0 * s, FontFamily::Proportional),
+        theme::TEXT_DIM,
+        width,
+    );
+    job.wrap.max_rows = HELP_MAX_LINES.max(1);
+    job.wrap.break_anywhere = false;
+    p.layout_job(job)
+}
+
+/// How many lines `text` runs to as a settings footer's text `width` wide, and a line's height.
+pub(crate) fn foot_lines(ctx: &egui::Context, text: &str, s: f32, width: f32) -> (usize, f32) {
+    let p = ctx.layer_painter(egui::LayerId::background());
+    let mut job = egui::text::LayoutJob::simple(
+        text.to_string(),
+        FontId::new(14.0 * s, FontFamily::Proportional),
+        theme::TEXT_DIM,
+        width,
+    );
+    job.wrap.max_rows = usize::MAX;
+    let g = p.layout_job(job);
+    let one = p.layout_no_wrap("Ag".to_string(), FontId::new(14.0 * s, FontFamily::Proportional), theme::TEXT_DIM);
+    (g.rows.len(), one.size().y)
+}
+
+/// Every help line the rows of `tab` can show as the page is now, for
+/// sizing its footer (a dry run of the rows, drawing nothing).
+pub(crate) fn tab_helps(
+    ctx: &egui::Context,
+    tab: Tab,
+    settings: &GameSettings,
+    fullscreen: bool,
+    view: &View,
+) -> Vec<String> {
+    let mut idle = Focus::default();
+    let mut rows = Rows::new(&mut idle, false);
+    rows.dry = true;
+    let (mut s, mut full) = (settings.clone(), fullscreen);
+    let mut ui = egui::Ui::new(
+        ctx.clone(),
+        egui::Id::unique("remodel-help-dry"),
+        egui::UiBuilder::new()
+            .layer_id(egui::LayerId::background())
+            .max_rect(Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 100.0))),
+    );
+    tab_rows(&mut ui, &mut rows, tab, &mut s, &mut Prefs { fullscreen: &mut full }, view);
+    let mut helps = std::mem::take(&mut rows.helps);
+    if tab == Tab::More {
+        helps.push(FACTORY_ARMED.to_string());
+    }
+    helps
+}
+
+/// The sizes of a settings page's footer region, from what it holds.
+struct SettingsFoot {
+    /// The region's height, design points.
+    extra_h: f32,
+    /// Pixels: the top part (the line about the system with its button, or
+    /// the note), the button's width, the text beside it.
+    top_h: f32,
+    btn_w: f32,
+    text_w: f32,
+}
+
+impl SettingsFoot {
+    /// The region as tall as the longest of `helps` (at most `HELP_MAX_LINES`),
+    /// the page's note or the line about the system, with room between.
+    fn measure(ctx: &egui::Context, s: f32, game: &str, scoped: bool, note: &str, helps: &[String]) -> SettingsFoot {
+        let width = FOOT_TEXT_W * s;
+        let lines = helps.iter().map(|h| foot_lines(ctx, h, s, width).0).max().unwrap_or(1);
+        let (_, line_h) = foot_lines(ctx, "Ag", s, width);
+        let help_h = lines.clamp(1, HELP_MAX_LINES) as f32 * line_h;
+        let p = ctx.layer_painter(egui::LayerId::background());
+        let btn_font = FontId::new(14.0 * s, theme::bold());
+        let btn_w = p.layout_no_wrap("Reset all to system".to_string(), btn_font, theme::TEXT).size().x + 24.0 * s;
+        let text_w = width - btn_w - 10.0 * s;
+        let top_h = if scoped {
+            // The longest the line gets (a count of two digits).
+            let (n, _) = foot_lines(ctx, &differ_text(game, 10), s, text_w);
+            (n.min(HELP_MAX_LINES) as f32 * line_h).max(FOOT_BTN_H * s)
+        } else if note.is_empty() {
+            0.0
+        } else {
+            foot_lines(ctx, note, s, width).0.min(HELP_MAX_LINES) as f32 * line_h
+        };
+        let gap = if top_h > 0.0 { FOOT_PAD * s } else { 0.0 };
+        let extra_h = ((FOOT_PAD * s * 2.0 + top_h + gap + help_h) / s).ceil();
+        SettingsFoot { extra_h, top_h, btn_w, text_w }
     }
 }
 
@@ -1628,9 +1749,8 @@ fn sound_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &V
             "Link play sound",
             &mut s.link_audio,
             &list,
-            "Which machines you hear. Player 1 loudest keeps the others quiet behind it; All equal mixes every \
-             machine; Spread puts them left to right in player order; Player 1 only leaves the other sound boards \
-             off, which saves processor time.",
+            "Which machines you hear. Player 1 loudest keeps the others quiet behind it; All equal mixes them; \
+             Spread pans them left to right; Player 1 only turns the other sound boards off, saving CPU time.",
         );
     }
 }
@@ -1678,9 +1798,8 @@ fn more_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &Vi
         ui,
         "Catalogue",
         &mut s.catalogue,
-        "Takes effect the next time a game starts. Records every texture, tile pattern, 2D layout and object the \
-         game shows, and the textures it loads, into the game's catalogue folder as you play (out/GAME/catalogue): \
-         a map of the art for restyling. The work is done off the game's thread.",
+        "Takes effect the next time a game starts. Records the textures, tile patterns, 2D layouts and objects the \
+         game shows into out/GAME/catalogue as you play: a map of its art for restyling.",
     );
     if s.pack {
         let mut list: Vec<(model2::enhance::TexFilter, &str)> = crate::settings::tex_filters(view.max_anisotropy)
@@ -1742,6 +1861,7 @@ mod tests {
         quit_row: bool,
         /// The game's cheats as the menu is shown them.
         cheats: Vec<CheatRow>,
+        no_picture: bool,
     }
 
     impl Rig {
@@ -1790,6 +1910,7 @@ mod tests {
                 running: false,
                 quit_row: false,
                 cheats: Vec::new(),
+                no_picture: false,
             };
             // One frame to lay it out.
             rig.frame(&[], Vec::new());
@@ -1837,7 +1958,7 @@ mod tests {
                 running: self.running,
                 quit_row: self.quit_row,
                 cheats: &self.cheats,
-                picture: Some([0.0, 0.0, self.size.x, self.size.y]),
+                picture: (!self.no_picture).then_some([0.0, 0.0, self.size.x, self.size.y]),
                 keeps: Keeps { all_games: Preset::Sharp },
             };
             let input = egui::RawInput {
@@ -2025,7 +2146,7 @@ mod tests {
         let mut r = Rig::with_cheats("topskatr");
         r.running = true;
         r.frame(&[], Vec::new());
-        assert!(r.shows("Cheats") && r.shows("Not in a network game: every machine must run the same game."));
+        assert!(r.shows("Cheats") && r.shows("Not in a network game"));
         r.press(1, Nav::Down).run(&[&[Nav::Accept]]);
         assert_ne!(r.menu.page, Page::Cheats);
         // Asked for anyway (a page left open when a game started): back to the menu.
@@ -2081,6 +2202,138 @@ mod tests {
         }
     }
 
+    /// The Esc menu with every optional row showing (Cheats, Players, Operator menu, Quit reModel)
+    /// fits the 720-point panel's body without scrolling: its last row and the version line are on
+    /// screen at rest.
+    #[test]
+    fn the_pause_menu_with_every_row_fits_at_720() {
+        let id = romset::games::ALL
+            .iter()
+            .find(|g| !romset::pokes::cheats(g).is_empty() && crate::seats::cabinet_players(&g.controls) > 1)
+            .expect("a game with cheats and two players")
+            .id;
+        let mut r = Rig::with_cheats(id);
+        r.size = egui::vec2(1280.0, 720.0);
+        r.quit_row = true;
+        r.run(&[&[], &[]]);
+        for row in ["Cheats", "Players", "Operator menu", "Quit reModel", "Speed and latency"] {
+            assert!(r.shows(row), "{row}: {:?}", r.texts);
+        }
+        let (content, view) = crate::focus::list_extent(&r.ctx, "pause").expect("the list was drawn");
+        assert!(content <= view + 0.5, "the Esc menu's rows are {content} points in a view of {view}");
+        assert!(r.shows(remodel_version::VERSION), "the version line: {:?}", r.texts);
+    }
+
+    /// Every help line of the settings pages runs to at most four lines at the panel's width, in
+    /// the theme's font: past that it would cover the hint bar. Detail belongs in docs/play.md.
+    #[test]
+    fn every_settings_help_fits_in_four_lines() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+            ..Default::default()
+        };
+        let sysview = SystemView::default();
+        let mut long: Vec<String> = Vec::new();
+        let mut checked = 0;
+        let mut out = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            let mut check = |text: &str, long: &mut Vec<String>| {
+                checked += 1;
+                let n = foot_lines(&ctx, text, 1.0, FOOT_TEXT_W).0;
+                if n > HELP_MAX_LINES && !long.iter().any(|l| l.ends_with(text)) {
+                    long.push(format!("{n} lines: {text}"));
+                }
+            };
+            for game in romset::games::ALL {
+                if romset::games::playable(game.id).is_none() {
+                    continue;
+                }
+                let rig = Rig::new(game.id);
+                for (link, dropped, room, system) in [
+                    (None, false, None, false),
+                    (Some(2), true, Some(0), false),
+                    (Some(4), false, Some(1), false),
+                    (None, true, Some(3), true),
+                ] {
+                    let mut view = rig.view_for_test();
+                    view.link = link;
+                    view.run_ahead_dropped = dropped;
+                    view.run_ahead_room = room;
+                    view.system = system.then_some(&sysview);
+                    // (Switched off, run-ahead is off.)
+                    let ra = |n: u32| if dropped { 0 } else { n };
+                    for settings in [
+                        GameSettings::default(),
+                        GameSettings { wide: false, pack: true, run_ahead: ra(3), ..Default::default() },
+                        GameSettings { geo_chip: true, run_ahead: ra(9), ..Default::default() },
+                    ] {
+                        for tab in Tab::ALL {
+                            for help in tab_helps(&ctx, tab, &settings, false, &view) {
+                                check(&help, &mut long);
+                            }
+                        }
+                    }
+                }
+            }
+            for kind in [controls::Tuned::Stick, controls::Tuned::Steer, controls::Tuned::Pedal] {
+                check(kind.help(), &mut long);
+            }
+            check(FACTORY_HELP, &mut long);
+            check(FACTORY_ARMED, &mut long);
+        });
+        out.textures_delta.clear();
+        assert!(checked > 100, "{checked} lines checked");
+        assert!(long.is_empty(), "help over {HELP_MAX_LINES} lines:\n{}", long.join("\n"));
+    }
+
+    /// The help the Advanced page and the Picture page's Screen rows show under the focused row runs
+    /// to at most four lines in the room it has (the panel less the list's padding and the row's).
+    #[test]
+    fn every_advanced_help_fits_in_four_lines() {
+        let width = PANEL_W - 32.0 - 2.0 * crate::focus::LIST_PAD - 28.0;
+        let mut texts: Vec<String> = Vec::new();
+        let key = egui::Id::unique("adv-helps");
+        for preset in Preset::ALL {
+            for pack in [false, true] {
+                // The Picture page (its Screen rows), then the Advanced page.
+                for advanced in [false, true] {
+                    let mut r = Rig::new("topskatr");
+                    r.s.apply_preset(preset, Some(r.game));
+                    r.s.pack = pack;
+                    if advanced {
+                        r.open_advanced();
+                    } else {
+                        r.open_picture();
+                    }
+                    r.frame(&[], Vec::new());
+                    texts.extend(r.ctx.data(|d| d.get_temp::<Vec<String>>(key)).unwrap_or_default());
+                }
+            }
+        }
+        texts.sort();
+        texts.dedup();
+        assert!(texts.len() > 15, "{} help lines seen", texts.len());
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+            ..Default::default()
+        };
+        let mut long = Vec::new();
+        let mut out = ctx.run_ui(input, |ui| {
+            for text in &texts {
+                let n = foot_lines(ui.ctx(), text, 1.0, width).0;
+                if n > HELP_MAX_LINES {
+                    long.push(format!("{n} lines: {text}"));
+                }
+            }
+        });
+        out.textures_delta.clear();
+        assert!(long.is_empty(), "Advanced help over {HELP_MAX_LINES} lines:\n{}", long.join("\n"));
+    }
+
     #[test]
     fn reset_game_asks_twice() {
         let mut r = Rig::new("topskatr");
@@ -2104,7 +2357,7 @@ mod tests {
         let mut r = Rig::new("topskatr");
         r.press(6, Nav::Down).run(&[&[Nav::Accept], &[]]);
         assert!(r.actions.is_empty(), "the first only asks");
-        assert!(r.shows("Again to confirm: ends the game in progress"), "{:?}", r.texts);
+        assert!(r.shows("again to confirm"), "{:?}", r.texts);
         r.run(&[&[Nav::Accept]]);
         assert_eq!(r.names(), ["operator"]);
         // Moving the focus about does not disarm it, and the row is where Reset game ends.
@@ -2128,7 +2381,7 @@ mod tests {
         let mut r = Rig::new("topskatr");
         r.running = true;
         r.run(&[&[]]);
-        assert!(r.shows("Operator menu") && r.shows("Not in a network game."), "{:?}", r.texts);
+        assert!(r.shows("Operator menu") && r.shows("Not in a network game"), "{:?}", r.texts);
         // Not reachable: the focus skips it, so a press never arms it.
         r.press(6, Nav::Down).run(&[&[Nav::Accept], &[Nav::Accept]]);
         assert!(!r.names().contains(&"operator"));
@@ -2163,8 +2416,8 @@ mod tests {
         let mut r = Rig::new("topskatr");
         r.open_tab(Tab::More);
         r.press(30, Nav::Down).run(&[&[]]);
-        assert!(r.shows("Puts this game's own settings"), "{:?}", r.texts);
-        assert!(r.shows("Continue for this game is cleared."), "{:?}", r.texts);
+        assert!(r.shows("Puts the game's own settings"), "{:?}", r.texts);
+        assert!(r.shows("Continue is cleared."), "{:?}", r.texts);
         let mut r = Rig::new("topskatr");
         r.open_tab(Tab::More);
         assert!(r.shows("Factory settings"));
@@ -2571,6 +2824,22 @@ mod tests {
         r.press(6, Nav::Down).press(1, Nav::Accept);
         assert_eq!(r.menu.page, Page::Advanced);
         assert_eq!(r.menu.wipe_rect(), None);
+    }
+
+    /// In the launcher there is no game picture: Compare shows, dimmed, and
+    /// is no stop for the pad, so A on it does nothing.
+    #[test]
+    fn compare_is_off_without_a_game_picture() {
+        let mut r = Rig::new("topskatr");
+        r.no_picture = true;
+        r.open_picture();
+        assert!(r.shows("Compare: start a game to compare"), "{:?}", r.texts);
+        r.press(60, Nav::Down).run(&[&[Nav::Accept]]);
+        assert_eq!(r.menu.page, Page::Advanced, "the last stop is Advanced");
+        assert!(!r.menu.picture.compare);
+        let mut r = Rig::new("topskatr");
+        r.open_picture();
+        assert!(!r.shows("start a game to compare"), "{:?}", r.texts);
     }
 
     /// The pointer drags the divider.
@@ -3027,6 +3296,27 @@ mod tests {
         r.open_controls();
         assert!(r.shows("Wheel"));
         assert_eq!(r.menu.device(controls::cabinet_art(Some(r.game)), &Default::default()), controls::Device::Cabinet);
+    }
+
+    /// reModel's shortcuts are a tab of their own after Keyboard (the wheel's games too), and the
+    /// Pad and Keyboard tabs list bindings only.
+    #[test]
+    fn the_shortcuts_are_their_own_tab() {
+        let mut r = Rig::new("topskatr");
+        r.open_controls();
+        r.run(&[&[Nav::PrevGroup], &[]]);
+        assert_eq!(r.menu.ctl.device, Some(controls::Device::Pad));
+        assert!(!r.shows("Select + Start") && !r.shows("F8"), "{:?}", r.texts);
+        r.run(&[&[Nav::NextGroup], &[Nav::NextGroup], &[]]);
+        assert_eq!(r.menu.ctl.device, Some(controls::Device::Shortcuts));
+        assert!(r.shows("Shortcuts") && r.shows("Select + Start") && r.shows("Select + X twice"), "{:?}", r.texts);
+        assert!(r.shows("F8") && r.shows("F1 / F2"), "{:?}", r.texts);
+        // Down walks the list; B leaves the page.
+        r.press(3, Nav::Down).run(&[&[Nav::Back], &[]]);
+        assert_eq!(r.menu.page, Page::Pause);
+        // A game with a wheel has Wheel | Pad | Keyboard | Shortcuts.
+        assert_eq!(controls::devices(Some(figure::Art::Wheel)).len(), 4);
+        assert_eq!(controls::devices(None).len(), 3);
     }
 
     #[test]

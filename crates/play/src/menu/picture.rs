@@ -29,6 +29,9 @@ pub(super) struct State {
     /// The focus on each page.
     focus: Focus,
     adv_focus: Focus,
+    /// The Advanced page's widest value, design points, as of the last
+    /// frame (the value column is that wide).
+    adv_value_w: f32,
     /// Compare is on, and the divider's place across the visible picture:
     /// 0 (left edge) to 1.
     pub(super) compare: bool,
@@ -53,7 +56,7 @@ impl State {
 
 /// The picture page's footer: Compare, Advanced and where it's saved, in
 /// design points; a game's has a button more, to use the system's picture.
-const FOOT_H: f32 = 140.0;
+const FOOT_H: f32 = 152.0;
 const GAME_FOOT_H: f32 = 176.0;
 /// The Advanced page's footer: its one button.
 const ADV_FOOT_H: f32 = 64.0;
@@ -137,7 +140,9 @@ impl Menu {
         let game_scope = view.inherit.is_some();
         let mut hints = vec![(Chip::A, "Select"), (Chip::B, "Back"), (Chip::Key("Esc"), "Resume")];
         if self.picture.compare {
+            // Esc's chip no longer fits with the divider's in a small window.
             hints.insert(1, (Chip::LeftRight, "Divider"));
+            hints.pop();
         }
         let spec = PanelSpec { game: name, heading: "Picture", back: true, extra_h: foot_h };
         let (mut chosen, mut to_advanced, mut toggled, mut reset) = (None, false, false, false);
@@ -162,18 +167,19 @@ impl Menu {
             let x = foot.left() + pad;
             let w = foot.width() - 2.0 * pad;
             let at = |dy: f32| Rect::from_min_size(pos2(x, foot.top() + dy * s), vec2(w, h));
-            let (t, n) = compare_row(ui, focus, at(8.0), compare);
+            let can_compare = view.picture.is_some();
+            let (t, n) = compare_row(ui, focus, at(8.0), compare, can_compare);
             (toggled, steps) = (t, n);
             if pill(ui, focus, at(50.0), "Advanced ›", Some(theme::RAISED), true) {
                 to_advanced = true;
             }
-            let mut pinned = 2;
+            let mut pinned = if can_compare { 2 } else { 1 };
             let mut note_at = 94.0;
             if game_scope {
                 if pill(ui, focus, at(92.0), "Use the system's picture", Some(theme::RAISED), use_system) {
                     reset = true;
                 }
-                (pinned, note_at) = (3, 138.0);
+                (pinned, note_at) = (pinned + 1, 138.0);
             }
             focus.shift_last(pinned, SHIFT);
             let p = ui.painter();
@@ -319,10 +325,12 @@ impl Menu {
         let scope = if self.system { "The default for every game".to_string() } else { format!("{who}'s own") };
         let differs = settings.preset == Preset::Custom || PRESET_KEYS.iter().any(|k| settings.get(k) != base.get(k));
         let focus = &mut self.picture.adv_focus;
-        let mut adv = Adv { focus, nav_mode, base: &base };
+        let value_w = if self.picture.adv_value_w > 0.0 { self.picture.adv_value_w * s } else { 96.0 * s };
+        let mut adv = Adv { focus, nav_mode, base: &base, value_w, widest: 0.0 };
         let hints = [(Chip::LeftRight, "Change"), (Chip::B, "Back"), (Chip::Key("Esc"), "Resume")];
         let spec = PanelSpec { game: who, heading: "Advanced", back: true, extra_h: ADV_FOOT_H };
         let mut reset = false;
+        let mut widest = 0.0;
         let mut back = back;
         back |= side_panel(ctx, &spec, &hints, |ui, reg| {
             ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(16.0 * s, 0.0))), |ui| {
@@ -351,8 +359,10 @@ impl Menu {
                 reset = true;
             }
             adv.focus.shift_last(1, SHIFT);
+            widest = adv.widest;
             false
         });
+        self.picture.adv_value_w = if widest > 0.0 { widest / s + VALUE_PAD } else { 0.0 };
         self.picture.adv_focus.end();
         if reset {
             settings.apply_preset(base_style, view.game);
@@ -447,7 +457,8 @@ fn screen_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut
     group(ui, "SCREEN");
     let base = GameSettings::default();
     let ids = SCREEN_LABELS.map(|l| ui.make_persistent_id(("adv-row", l)));
-    let mut adv = Adv { focus: &mut *focus, nav_mode, base: &base };
+    let mut adv =
+        Adv { focus: &mut *focus, nav_mode, base: &base, value_w: 96.0 * theme::scale(ui.ctx()), widest: 0.0 };
     let d = adv.differs(st, &["brightness"]);
     let bright: Vec<(i8, String)> =
         (-5..=5).map(|b: i8| (b, if b > 0 { format!("+{b}") } else { b.to_string() })).collect();
@@ -484,7 +495,11 @@ fn screen_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut
         "Game's is the game's own black, with the floor its colour tables sit on taken off where it has one. Deeper and Deepest take more off the bottom.",
         "",
     );
-    if focus.focused().is_some_and(|f| ids.contains(&f)) {
+    // The strip's room is kept when it isn't shown: the list's length must
+    // not change as the focus leaves the section (it would be left scrolled
+    // past its end).
+    {
+        let shown = focus.focused().is_some_and(|f| ids.contains(&f));
         let q = gpu::Quality {
             brightness: st.brightness,
             gamma: st.gamma,
@@ -493,6 +508,9 @@ fn screen_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut
         };
         let w = ui.available_width() - 28.0 * s;
         let (rect, _) = ui.allocate_exact_size(vec2(w + 28.0 * s, 68.0 * s), Sense::hover());
+        if !shown {
+            return;
+        }
         ui.scroll_to_rect(rect, None);
         let strip = Rect::from_min_size(rect.min + vec2(14.0 * s, 8.0 * s), vec2(w, 26.0 * s));
         let p = ui.painter();
@@ -516,8 +534,17 @@ fn screen_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut
 /// The Compare row: a switch, and with it on the pad's left and right move
 /// the divider. Returns whether it was switched and how far the pad moved
 /// the divider.
-fn compare_row(ui: &mut egui::Ui, focus: &mut Focus, rect: Rect, on: bool) -> (bool, i32) {
+fn compare_row(ui: &mut egui::Ui, focus: &mut Focus, rect: Rect, on: bool, can: bool) -> (bool, i32) {
     let s = theme::scale(ui.ctx());
+    if !can {
+        // No game picture to compare (the launcher): dimmed, and not a stop.
+        let p = ui.painter();
+        let radius = theme::ROW_RADIUS * s;
+        p.rect_stroke(rect, radius, Stroke::new(1.0, Color32::from_white_alpha(24)), StrokeKind::Inside);
+        let text = "Compare: start a game to compare";
+        p.text(rect.center(), Align2::CENTER_CENTER, text, FontId::new(15.0 * s, theme::semibold()), theme::TEXT_DIM);
+        return (false, 0);
+    }
     let id = ui.make_persistent_id("compare-row");
     let r = ui.interact(rect, id, Sense::click());
     let (pad, accepted) = focus.stepper(ui, &r);
@@ -550,12 +577,26 @@ fn compare_row(ui: &mut egui::Ui, focus: &mut Focus, rect: Rect, on: bool) -> (b
     (r.clicked() || accepted, if on { pad } else { 0 })
 }
 
+/// Room beside the widest value in the Advanced page's value column (design
+/// points).
+const VALUE_PAD: f32 = 6.0;
+
+/// How wide `text` is as an Advanced row's value (pixels).
+fn text_width(p: &egui::Painter, text: &str, s: f32) -> f32 {
+    p.layout_no_wrap(text.to_string(), FontId::new(15.0 * s, theme::bold()), theme::CYAN_LIGHT).size().x
+}
+
 /// The Advanced page's rows as they are drawn: the focus, and the style's
 /// values (a dot marks a row that differs).
 struct Adv<'a> {
     focus: &'a mut Focus,
     nav_mode: bool,
     base: &'a GameSettings,
+    /// The value column's width (pixels): the widest value of the last
+    /// frame, or a guess before there was one.
+    value_w: f32,
+    /// The widest value of any row this frame, any of its choices (pixels).
+    widest: f32,
 }
 
 impl Adv<'_> {
@@ -578,6 +619,10 @@ impl Adv<'_> {
         let open = self.focus.focused() == Some(id);
         let width = ui.available_width();
         let painter = ui.painter().clone();
+        #[cfg(test)]
+        ui.ctx().data_mut(|d| {
+            d.get_temp_mut_or_default::<Vec<String>>(egui::Id::unique("adv-helps")).push(format!("{help} {cost}"))
+        });
         let galley = open.then(|| {
             let mut job = egui::text::LayoutJob::default();
             job.wrap.max_width = width - 28.0 * s;
@@ -610,9 +655,10 @@ impl Adv<'_> {
             painter.rect_filled(rect, radius, Color32::from_white_alpha(14));
         }
         let mid = rect.top() + head / 2.0;
-        let btn = 32.0 * s;
-        let right = Rect::from_center_size(pos2(rect.right() - 12.0 * s - btn / 2.0, mid), vec2(btn, btn));
-        let value_w = 96.0 * s;
+        let btn = 30.0 * s;
+        let right = Rect::from_center_size(pos2(rect.right() - 10.0 * s - btn / 2.0, mid), vec2(btn, btn));
+        let value_w = self.value_w;
+        self.widest = self.widest.max(text_width(&painter, value, s));
         let left = Rect::from_center_size(pos2(right.left() - value_w - btn / 2.0, mid), vec2(btn, btn));
         for (b, glyph, on) in [(left, "◀", can.0), (right, "▶", can.1)] {
             painter.rect_filled(b, 9.0 * s, Color32::from_white_alpha(20));
@@ -623,14 +669,14 @@ impl Adv<'_> {
             pos2(left.right() + value_w / 2.0, mid),
             Align2::CENTER_CENTER,
             value,
-            FontId::new(16.0 * s, theme::bold()),
+            FontId::new(15.0 * s, theme::bold()),
             theme::CYAN_LIGHT,
         );
         painter.text(
             pos2(rect.left() + 14.0 * s, mid),
             Align2::LEFT_CENTER,
             label,
-            FontId::new(16.0 * s, theme::semibold()),
+            FontId::new(15.0 * s, theme::semibold()),
             theme::TEXT,
         );
         if changed {
@@ -677,6 +723,11 @@ impl Adv<'_> {
         let n = options.len();
         let text = at.map_or("", |i| options[i].1);
         let can = at.map_or((false, false), |i| (i > 0, i + 1 < n));
+        // The column is as wide as any choice, so stepping never changes it.
+        let painter = ui.painter().clone();
+        for o in options {
+            self.widest = self.widest.max(text_width(&painter, o.1, theme::scale(ui.ctx())));
+        }
         let to = match (self.row(ui, label, text, can, changed, help, cost), at) {
             (Step::Dec, Some(i)) if i > 0 => i - 1,
             (Step::Inc, Some(i)) if i + 1 < n => i + 1,

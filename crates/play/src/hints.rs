@@ -120,10 +120,7 @@ fn usable(room: u32, max: u32, chosen: u32) -> u32 {
 pub fn run_ahead_note(room: Option<u32>, max: u32, chosen: u32) -> Option<String> {
     Some(match usable(room?, max, chosen) {
         0 => "This computer is too slow for run-ahead.".to_string(),
-        n if chosen > n => format!(
-            "This computer has time for about {n}: {chosen} is more than it can keep up with, and is switched off \
-             if the game falls behind."
-        ),
+        n if chosen > n => format!("This computer has time for about {n}: {chosen} is more than it can keep up with."),
         n => format!("This computer has time for about {n}."),
     })
 }
@@ -134,13 +131,11 @@ pub fn run_ahead_help(game: Option<&romset::Game>, dropped: bool, room: Option<u
     let mut text = match game {
         None => "Hides input lag at the cost of CPU time.".to_string(),
         Some(g) if g.run_ahead_max > g.input_lag => format!(
-            "Hides a frame of lag from the punches, and makes the stick judder: the stick has none to hide. \
-             Costs about {}x the game's CPU time.",
+            "Hides a frame of lag from the punches; the stick has none, so it judders. About {}x the CPU time.",
             g.run_ahead_max + 1
         ),
         Some(g) => format!(
-            "Hides {} of this game's {} of input lag, at the cost of CPU time (about {}x the game's); more only \
-             judders.",
+            "Hides {} of this game's {} of input lag for about {}x its CPU time; more only judders.",
             frames(g.run_ahead_max as u32),
             frames(g.input_lag as u32),
             g.run_ahead_max + 1
@@ -151,7 +146,7 @@ pub fn run_ahead_help(game: Option<&romset::Game>, dropped: bool, room: Option<u
         text += &note;
     }
     if dropped {
-        text += " Switched off: this machine could not keep up. Choosing it again tries again.";
+        text += " Switched off: it could not keep up. Choose it again to retry.";
     }
     text
 }
@@ -216,7 +211,7 @@ mod tests {
         assert!(run_ahead_note(Some(0), 3, 0).unwrap().contains("too slow"));
         // A choice past the room is warned of; within it, not.
         let n = run_ahead_note(Some(1), 3, 3).unwrap();
-        assert!(n.contains("about 1") && n.contains("3 is more") && n.contains("falls behind"), "{n}");
+        assert!(n.contains("about 1") && n.contains("3 is more"), "{n}");
         assert!(!run_ahead_note(Some(1), 3, 1).unwrap().contains("more than"));
         // A computer with room for more than the game takes says the most.
         assert!(run_ahead_note(Some(3), 1, 0).unwrap().contains("about 1"));

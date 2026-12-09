@@ -369,8 +369,18 @@ impl Menu {
         let back = focus.begin(navs).contains(&Nav::Back);
         let mut rows = Rows::new(focus, nav_mode);
         let hints = [(Chip::LeftRight, "Change"), (Chip::B, "Back")];
-        let spec = PanelSpec { game: "System", heading: "Controllers", back: true, extra_h: 130.0 };
         let note = view.system.map(|v| v.controllers_note()).unwrap_or_default();
+        let intro = format!("These apply to every controller. Button layouts are each game's own. {note}");
+        // The footer: the intro, and room for the longest help of the three.
+        let (intro_lines, line_h) = foot_lines(ctx, &intro, s, FOOT_TEXT_W * s);
+        let help_lines = [Tuned::Steer, Tuned::Stick, Tuned::Pedal]
+            .iter()
+            .map(|k| foot_lines(ctx, k.help(), s, FOOT_TEXT_W * s).0)
+            .max()
+            .unwrap_or(1);
+        let text_h = (intro_lines.min(HELP_MAX_LINES) + help_lines.min(HELP_MAX_LINES)) as f32 * line_h;
+        let extra_h = ((FOOT_PAD * 3.0 * s + text_h) / s).ceil();
+        let spec = PanelSpec { game: "System", heading: "Controllers", back: true, extra_h };
         let mut tweaks: Vec<(Tuned, usize, Tweak)> = Vec::new();
         let back = back
             | side_panel(ctx, &spec, &hints, |ui, reg| {
@@ -418,22 +428,14 @@ impl Menu {
                     reg.extra.top(),
                     Stroke::new(1.0, Color32::from_white_alpha(20)),
                 );
-                ui.scope_builder(egui::UiBuilder::new().max_rect(reg.extra.shrink2(vec2(16.0 * s, 6.0 * s))), |ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0 * s;
-                    for text in [
-                        format!("These apply to every controller. Button layouts are each game's own. {note}"),
-                        rows.help(),
-                    ] {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(text)
-                                    .font(FontId::new(14.0 * s, FontFamily::Proportional))
-                                    .color(theme::TEXT_DIM),
-                            )
-                            .wrap(),
-                        );
-                    }
-                });
+                let area = reg.extra.shrink2(vec2(16.0 * s, FOOT_PAD * s));
+                let mut y = area.top();
+                for text in [intro.clone(), rows.help()] {
+                    let galley = foot_galley(ui.painter(), &text, s, area.width());
+                    let h = galley.size().y;
+                    ui.painter().galley(pos2(area.left(), y), galley, theme::TEXT_DIM);
+                    y += h + FOOT_PAD * s;
+                }
                 false
             });
         for (kind, row, tw) in tweaks {

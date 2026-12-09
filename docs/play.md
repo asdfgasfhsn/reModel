@@ -460,8 +460,8 @@ fitting in that time by itself (with `--no-overlap`, all of it on one
 thread, the drawing is counted in with the frames), up to 3 ("this
 computer has time for about 2", or "this computer is
 too slow for run-ahead"). A choice above that is warned of ("3 is more
-than it can keep up with, and is switched off if the game falls behind";
-the menu's hint turns amber): it still works, and the 3 s rule below
+than it can keep up with"; the menu's hint turns amber): it still works,
+and is switched off if the game falls behind, by the 3 s rule below, which
 stays as the safety net. Before the game has been measured (just started,
 or the launcher showing another game) the line says nothing extra. The
 figure is an estimate: the first seconds of a game, a heavy scene or the
@@ -1784,8 +1784,9 @@ A chord reaches the game as neither button: Select stays away from it until
 it is released, so a chord never inserts a coin, however slowly the second
 button follows (an extra second between them is fine). Select with Start is
 the menu's chord and has always worked; the others are new. The same
-shortcuts are listed on the Controls page, under "reModel shortcuts" (read
-only: they can't be rebound). In a network game they do what the menu's rows and
+shortcuts are listed on the Controls page's **Shortcuts** tab, after Pad and
+Keyboard (read only: they can't be rebound; the keyboard's own keys are
+there too). In a network game they do what the menu's rows and
 the keys do there: photo mode and quick save say they are off in a network
 game, and the operator menu is not started (it says so).
 
@@ -2330,7 +2331,19 @@ games** (above it, **Quit reModel** for a game started with `--game`). Under a s
 each showing its value: **Picture** (the style), **Controls**, **Sound**
 (the music level) and **Speed and latency** (run-ahead, or exact speed or
 smooth). The launcher's Settings aren't this page: they are System settings
-(above). The version is at the foot of the list.
+(above). The version is at the foot of the list. The rows are 36 points high
+and the page is built to fit 720 points with every optional row showing
+(Photo mode, Cheats, Players, Quit reModel), so nothing scrolls at rest; a
+unit test holds it to that.
+
+Every list that can scroll keeps a little room round its rows, so the focus
+ring is not cut at the edges, fades its top or bottom edge only where more of
+it lies beyond, and scrolls the focused row fully into view. A settings page's
+help line has up to four lines; its region is as tall as that page's longest
+help, so it does not jump as the focus moves (a unit test holds every help line
+to four lines at the panel's width, so detail belongs in this file). On a
+game's pages the line about the system's settings has **Reset all to system**
+beside it. The Advanced page's value column is as wide as its widest value.
 
 From a gamepad: the d-pad or left stick moves between the buttons and rows
 as they're laid out (repeating while held, as in the launcher), A presses
@@ -2397,7 +2410,8 @@ events only, not yet with a real pad.
   system's value drops it again). **X** on the pad, or **Delete**, on an own
   row gives it back to the system ("Reset" in the foot's hints); the foot says
   "3 of Top Skater's settings differ from the system" (a picture style and
-  what it sets count as one) and **Reset all to system** drops them all.
+  what it sets count as one), with **Reset all to system** beside it on the
+  same line, which drops them all.
   Under System settings the same rows are the defaults, and the foot says
   which games keep their own.
   - **Display**: the aspect (fit the window, the default, drawing the game
@@ -2445,7 +2459,9 @@ events only, not yet with a real pad.
   `gpu::Renderer::with_quality` and `wipe`): the original into a kept
   picture, the chosen style into the window, and the original's part left
   of the divider copied over; the divider is limited to the part of the
-  picture the panel doesn't cover. Cost doubles while paused only; the
+  picture the panel doesn't cover. In the launcher there is no game picture, so
+  the Compare row is dimmed, says "start a game to compare" and is no stop for the pad.
+  Cost doubles while paused only; the
   texture pack, if on, shows on both sides. *Custom* is whatever Advanced
   made; choosing another style and then Custom again restores the last
   custom values (kept for the session, not in the files). *Advanced ›*

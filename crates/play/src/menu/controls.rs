@@ -55,6 +55,8 @@ pub enum Device {
     Cabinet,
     Pad,
     Keys,
+    /// reModel's own shortcuts: no bindings, a read-only list.
+    Shortcuts,
 }
 
 impl Device {
@@ -64,6 +66,7 @@ impl Device {
             (Device::Cabinet, _) => "Wheel",
             (Device::Pad, _) => "Pad",
             (Device::Keys, _) => "Keyboard",
+            (Device::Shortcuts, _) => "Shortcuts",
         }
     }
 }
@@ -200,6 +203,9 @@ pub fn conflict_text(b: &Bindings, slot: Slot) -> Option<String> {
 pub(super) fn rows(b: &Bindings, device: Device, style: PadStyle, show_unbound: bool) -> (Vec<Row>, usize) {
     let mut out = Vec::new();
     let mut hidden = 0;
+    if device == Device::Shortcuts {
+        return (out, hidden);
+    }
     for (slot, value) in b.slots() {
         let accepts = b.accepts(*slot);
         if device == Device::Keys && accepts != Accepts::Inputs {
@@ -363,7 +369,7 @@ pub(super) fn part_actions(b: &Bindings, device: Device, art: Art, rows: &[Row])
                 }
             }
             Device::Cabinet => parts.extend(cabinet_part(art, b, r.slot)),
-            Device::Keys => {}
+            Device::Keys | Device::Shortcuts => {}
         }
         let label = short_label(b, r.slot, device == Device::Cabinet);
         if parts.is_empty() && device == Device::Cabinet {
@@ -503,11 +509,8 @@ fn fit(p: &Painter, text: &str, font: &FontId, w: f32) -> String {
 }
 
 /// The player's own shortcuts, which no game binds: what the pad does with
-/// Select held (`pad::Hotkey`), or the keyboard's keys. A read-only list
-/// under the page's rows, "reModel shortcuts" (docs/play.md, "Gamepad
-/// shortcuts").
-pub(super) const SHORTCUTS_HEADING: &str = "reModel shortcuts";
-
+/// Select held (`pad::Hotkey`), or the keyboard's keys. A read-only list,
+/// the Shortcuts tab (docs/play.md, "Gamepad shortcuts").
 pub(super) fn shortcuts(keys: bool) -> &'static [(&'static str, &'static str)] {
     if keys {
         &[
@@ -529,20 +532,23 @@ pub(super) fn shortcuts(keys: bool) -> &'static [(&'static str, &'static str)] {
     }
 }
 
-/// The shortcuts' heading and rows in the list. The rows do nothing when
-/// pressed, but the pad's focus walks them, which scrolls the list to them.
-fn shortcut_rows(ui: &mut egui::Ui, focus: &mut Focus, s: f32, keys: bool) {
-    ui.add_space(12.0 * s);
-    let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0 * s), Sense::hover());
-    ui.painter().text(
-        head.left_center() + vec2(14.0 * s, 0.0),
-        Align2::LEFT_CENTER,
-        SHORTCUTS_HEADING,
-        semibold(s, 14.0),
-        theme::TEXT_DIM,
-    );
-    for (what, does) in shortcuts(keys) {
-        focus.menu_row(ui, does, what);
+/// The Shortcuts tab's rows: the pad's, then the keyboard's, each under a
+/// heading. The rows do nothing when pressed, but the pad's focus walks them,
+/// which scrolls the list to them.
+fn shortcut_rows(ui: &mut egui::Ui, focus: &mut Focus, s: f32) {
+    for (heading, keys) in [("Gamepad", false), ("Keyboard", true)] {
+        ui.add_space(if keys { 12.0 } else { 4.0 } * s);
+        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0 * s), Sense::hover());
+        ui.painter().text(
+            head.left_center() + vec2(14.0 * s, 0.0),
+            Align2::LEFT_CENTER,
+            heading,
+            semibold(s, 14.0),
+            theme::TEXT_DIM,
+        );
+        for (what, does) in shortcuts(keys) {
+            focus.menu_row_keyed(ui, (heading, *does), does, what);
+        }
     }
 }
 
@@ -647,6 +653,9 @@ impl Menu {
         let conflicts = !b.conflicts().is_empty();
         let mut hints =
             vec![(Chip::A, "Rebind".to_string()), (Chip::X, "Add".to_string()), (Chip::Y, "Clear".to_string())];
+        if device == Device::Shortcuts {
+            hints = vec![(Chip::Key("LB RB"), "Tabs".to_string()), (Chip::B, "Back".to_string())];
+        }
         if let Some(r) = &focused {
             if b.accepts(r.slot) == Accepts::Axis {
                 hints[1].1 = "Invert".into();
@@ -688,7 +697,9 @@ impl Menu {
                             acts.push((r.slot, act));
                         }
                     }
-                    if hidden > 0 || self.show_unbound {
+                    if device == Device::Shortcuts {
+                        shortcut_rows(ui, focus, s);
+                    } else if hidden > 0 || self.show_unbound {
                         let label = if self.show_unbound {
                             "Hide unbound inputs".to_string()
                         } else {
@@ -698,7 +709,6 @@ impl Menu {
                             toggle_unbound = true;
                         }
                     }
-                    shortcut_rows(ui, focus, s, device == Device::Keys);
                 });
             });
             // The switch comes last for the pad's focus (it starts on the
@@ -837,7 +847,7 @@ impl Menu {
         let art = match device {
             Device::Cabinet => cabinet,
             Device::Pad => Some(Art::pad(style)),
-            Device::Keys => None,
+            Device::Keys | Device::Shortcuts => None,
         };
         // The textures, loaded once.
         if let Some(a) = art {
@@ -885,6 +895,15 @@ impl Menu {
                 match device {
                     Device::Keys => {
                         keyboard_picture(ui.painter(), area, s, b, list, focused);
+                    }
+                    Device::Shortcuts => {
+                        ui.painter().text(
+                            area.center(),
+                            Align2::CENTER_CENTER,
+                            "reModel's own shortcuts, the same in every game",
+                            plain(s, TEXT_SIZE),
+                            theme::TEXT_DIM,
+                        );
                     }
                     _ => {
                         if let (Some(a), Some(id)) = (art, tex) {
@@ -1137,12 +1156,12 @@ impl Menu {
 }
 
 /// The devices the page offers.
-fn devices(cabinet: Option<Art>) -> Vec<Device> {
+pub(super) fn devices(cabinet: Option<Art>) -> Vec<Device> {
     let mut v = Vec::new();
     if cabinet.is_some() {
         v.push(Device::Cabinet);
     }
-    v.extend([Device::Pad, Device::Keys]);
+    v.extend([Device::Pad, Device::Keys, Device::Shortcuts]);
     v
 }
 

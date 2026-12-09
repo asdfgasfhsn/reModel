@@ -14,7 +14,7 @@ pub(super) const NOTE: [(&str, bool); 3] = [
 ];
 
 /// What the pause menu's Cheats row says in a network game.
-pub(super) const NET_NOTE: &str = "Not in a network game: every machine must run the same game.";
+pub(super) const NET_NOTE: &str = "Not in a network game";
 
 /// A cheat's row: its label, a switch on the right.
 /// Clicked, or activated from the pad.
