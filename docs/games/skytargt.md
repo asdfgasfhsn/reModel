@@ -94,6 +94,7 @@ game over, sound. Not yet played by hand. The fourth Model 2A game.
   coin-start run and are 809 with the mode on. Its time counters divide by
   30 (`divi 30` at `0x32204`, `0x56934`, `0x92270`, `0x92578`), as `vcop`'s do.
   *Unconfirmed:* which on-screen clock each is.
+- *Checked against MAME 0.289 (2026-12-10, a black-box run: `-video none -nothrottle`, a Lua script reading RAM each frame, placeholder files for the I/O board ROM that is not in the set):* the step counter `0x5259B8` changed 812 times in the first 1,725 frames (0.47 a frame, 28 steps a second), as reModel does now (809); before the 30 Hz fix reModel had 1,613 (0.94 a frame). Controls in the same runs: `hotd` (60 Hz mode) 1,570 in MAME against 1,575 in reModel; `vstriker` (30 Hz mode) 0.49 steps a frame in MAME's match counter against 0.5. MAME's behaviour is evidence, not truth, but it agrees with the game's own writes and its `divi 30` clocks. The on-screen clock of `skytargt` was not found.
 
 ## Next
 

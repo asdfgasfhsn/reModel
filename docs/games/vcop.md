@@ -138,6 +138,7 @@ bezel). The second game on the original Model 2 board
   60-step-a-second design. Not measured against a cabinet, nor against
   another emulator. The vblank interrupt (the game's input reads, `0x720`)
   is kept at every vblank.
+- *Checked against MAME 0.289 (2026-12-10, a black-box run: `-video none -nothrottle`, a Lua script reading RAM each frame; its I/O board ROMs are not in the user's set, so placeholder files were used and `vcop` itself does not run there: no step counter could be read).* So the `vcop` timing is not checked against MAME. What was checked is the same pair of writes in `skytargt` and `vstriker` (`docs/games/skytargt.md`), which step at half the vblank rate there, and `vcop2` and `hotd` as 60 Hz controls (a step a vblank). The continue countdown's 20.9 s stays unconfirmed.
 
 ## Next
 
