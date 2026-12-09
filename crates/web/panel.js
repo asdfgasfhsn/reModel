@@ -246,7 +246,7 @@ export function createPanel(opts) {
       Array.from({ length: 13 }, (_, i) => [80 + 5 * i, (0.8 + 0.05 * i).toFixed(2)]), (v) => (v / 100).toFixed(2)),
     "Above 1.00 darkens the mid-tones; black and white stay put."),
     step("blacklevel", "Black level", () => [[0, "Game's"], [32, "Deeper"], [64, "Deepest"]],
-      "Takes levels off the bottom for deeper blacks, whatever the preset."));
+      "Game's is the game's own black, with the floor its colour tables sit on taken off where it has one. Deeper and Deepest take more off the bottom."));
   const motion = pane(
     onOff("smooth", "Smooth motion", "Draws in-between frames on displays faster than 60 Hz, a frame later."),
     el("p", { className: "hint", textContent: "Exact arcade speed and run-ahead are the native player's " +

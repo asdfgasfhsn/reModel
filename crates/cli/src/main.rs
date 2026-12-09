@@ -163,6 +163,11 @@ options:
                        hold, regions, preload
   --pack-pace on|off   --pack-log runs wait for the arcade's frame time
                        (default on; off draws as fast as the machine runs)
+  --table-black on|off
+                       take the floor off the 3D colours where the game's own
+                       colour tables are a clean ramp over one (vf2, fvipers:
+                       about 64 of 255), in snapshots (default on; off draws
+                       the tables as they are)
   --tex-filter off|mip|2|4|8|16
                        filtering of texture pack images in snapshots and
                        gpu-check: off (default; bilinear), mipmaps
@@ -854,6 +859,18 @@ fn parse_opts() -> Result<Opts, ExitCode> {
             return Err(ExitCode::FAILURE);
         };
         let _ = STIPPLE.set(s);
+    }
+    let Ok(table_black) = opt("--table-black") else {
+        eprint!("{USAGE}");
+        return Err(ExitCode::FAILURE);
+    };
+    match table_black.as_deref() {
+        None | Some("on") => {}
+        Some("off") => TABLE_BLACK_OFF.store(true, std::sync::atomic::Ordering::Relaxed),
+        Some(_) => {
+            eprintln!("error: --table-black wants on or off");
+            return Err(ExitCode::FAILURE);
+        }
     }
     let Ok(overlay) = opt("--overlay") else {
         eprint!("{USAGE}");
@@ -2897,6 +2914,9 @@ fn games_json(games: &[&romset::Game], dir: &Path) -> String {
 static VIEW: std::sync::OnceLock<model2::video::View> = std::sync::OnceLock::new();
 /// `--aa`: samples a pixel for snapshots (supersampled) and gpu-check.
 static AA: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+/// `--table-black off`: snapshots draw the 3D colours with the floor of the
+/// game's tables (default on: it comes off, `video::solid_floor`).
+static TABLE_BLACK_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// `--tex-filter`: filtering of texture pack images.
 static TEX_FILTER: std::sync::OnceLock<model2::enhance::TexFilter> = std::sync::OnceLock::new();
 
@@ -3326,7 +3346,7 @@ fn render(m: &model2::Machine, stream: Option<&[u32]>, path: &std::path::Path) -
     let side = if std::ptr::eq(stream, &geo.stream[..]) { geo.light_frame() } else { None };
     let mut polys = model2::raster::build_shaded_with(stream, &src, side.as_deref(), light.as_ref());
     model2::video::HudLayout::new(b.tile_ram(), b.palette_ram(), &view).anchor(&mut polys, &view);
-    let (rgb3d, covered) = match packs.as_mut() {
+    let (mut rgb3d, covered) = match packs.as_mut() {
         Some(p) => {
             p.frame = m.frames;
             model2::raster::draw_enhanced_filtered(&mut polys, &src, &view, p, depth, tex_filter())
@@ -3356,6 +3376,12 @@ fn render(m: &model2::Machine, stream: Option<&[u32]>, path: &std::path::Path) -
         for line in model2::raster::probe(&polys, &src, x, y) {
             println!("  {line}");
         }
+    }
+    // The floor of the game's 3D colour tables, off the 3D layer (not on the
+    // original board, which lifts the whole picture below).
+    if b.black_level() <= 0.0 && !TABLE_BLACK_OFF.load(std::sync::atomic::Ordering::Relaxed) {
+        let floor = model2::video::solid_floor(b.palette_ram()).unwrap_or([0.0; 3]);
+        model2::video::lower_floor(&mut rgb3d, &covered, floor);
     }
     let layer3d = Some((&rgb3d[..], &covered[..]));
     let mut rgb = match packs.as_mut() {
@@ -3920,6 +3946,23 @@ fn run(
     let _ = std::fs::create_dir_all(&vram);
     let _ = std::fs::write(vram.join("tiles.bin"), b.tile_ram());
     let _ = std::fs::write(vram.join("palette.bin"), b.palette_ram());
+    {
+        let fmt =
+            |f: Option<[f32; 3]>| f.map_or("none".to_string(), |f| format!("{:.1} {:.1} {:.1}", f[0], f[1], f[2]));
+        let tile = model2::video::tile_floor(b.palette_ram()).map_or("none".to_string(), |f| format!("{f:.1}"));
+        let off = TABLE_BLACK_OFF.load(std::sync::atomic::Ordering::Relaxed);
+        let applied = if b.black_level() > 0.0 {
+            "not taken off: this board lifts its pedestal from the whole picture"
+        } else if off {
+            "not taken off: --table-black off"
+        } else {
+            "taken off"
+        };
+        println!(
+            "colour floors 3D {} ({applied}), tile column {tile} (tiles read the palette's 5 bits: no floor to take off)",
+            fmt(model2::video::solid_floor(b.palette_ram())),
+        );
+    }
     let _ = std::fs::write(vram.join("render.bin"), b.render_ram());
     let cov: String = m.coverage.iter().map(|a| format!("{a:08x}\n")).collect();
     let ind: String = m.indirect.iter().map(|(s, t)| format!("{s:08x} {t:08x}\n")).collect();

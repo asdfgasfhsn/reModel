@@ -24,6 +24,9 @@ struct Params {
     // The player's screen adjustment: black level (0-1), gamma, gain, and 1
     // when anything is adjusted (`Quality::screen_adjust`).
     screen: vec4f,
+    // The floor of the game's 3D colour tables, per channel (0-1,
+    // `model2::video::solid_floor`), taken off the 3D layer: xyz.
+    floor3d: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> pr: Params;
@@ -62,6 +65,14 @@ fn adjust(c: vec3f) -> vec3f {
     return clamp(pow(v, vec3f(pr.screen.y)) * pr.screen.z, vec3f(0.0), vec3f(1.0));
 }
 
+// The 3D layer (premultiplied) less the floor its colour tables sit on:
+// each covered pixel's colour v becomes max(0, v - floor), the coverage
+// share of the floor coming off the premultiplied value
+// (model2::video::lower_floor).
+fn solid(d: vec4f) -> vec4f {
+    return vec4f(max(d.rgb - pr.floor3d.xyz * d.a, vec3f(0.0)), d.a);
+}
+
 // The glow added over the picture, before the HUD.
 fn add_glow(c: vec3f, pos: vec2f) -> vec3f {
     if pr.bloom <= 0.0 {
@@ -89,7 +100,7 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     // The 3D layer is premultiplied: its alpha is the fraction of the
     // pixel covered (1 or 0 without multisampling), so edges blend with
     // what is behind them.
-    let d = textureLoad(layer3d, vec2i(floor(pos.xy)), 0);
+    let d = solid(textureLoad(layer3d, vec2i(floor(pos.xy)), 0));
     c = d.rgb + (1.0 - d.a) * c;
     c = add_glow(c, pos.xy);
     if i32(ex) < i32(pr.ext_w) {
@@ -193,7 +204,7 @@ fn fs_tiles(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     } else if pr.has_3d != 0u {
         c = pr.backdrop.rgb;
     }
-    let d = textureLoad(layer3d, vec2i(floor(pos.xy)), 0);
+    let d = solid(textureLoad(layer3d, vec2i(floor(pos.xy)), 0));
     c = d.rgb + (1.0 - d.a) * c;
     c = add_glow(c, pos.xy);
     if i32(ex) < i32(pr.ext_w) {

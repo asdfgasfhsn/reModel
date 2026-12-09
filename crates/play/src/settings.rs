@@ -219,6 +219,10 @@ pub struct GameSettings {
     pub gamma: u8,
     /// Black level (`gpu::Quality::black_level`): 0, 32 or 64.
     pub black_level: u8,
+    /// Take the floor off the 3D colours that the game's own tables sit on
+    /// (`gpu::Quality::table_black`), where they are a clean ramp over one.
+    /// On by default; off is the tables as they are. Not part of a style.
+    pub table_black: bool,
     /// The look (`model2::look`, `gpu::Renderer::set_look`): ink outlines,
     /// toon lighting and halftone, from the texture pack's `look.txt` when
     /// the pack is on and has one, else `<data dir>/<set>/look.txt`, else
@@ -282,6 +286,7 @@ impl Default for GameSettings {
             brightness: 0,
             gamma: 100,
             black_level: 0,
+            table_black: true,
             look: false,
             look_tuning: Default::default(),
             geo_chip: false,
@@ -297,7 +302,7 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 45] = [
+pub const KEYS: [&str; 46] = [
     "preset",
     "wide",
     "bezel",
@@ -322,6 +327,7 @@ pub const KEYS: [&str; 45] = [
     "brightness",
     "gamma",
     "black_level",
+    "table_black",
     "look",
     "look_tuning",
     "sfx_db",
@@ -405,6 +411,7 @@ impl GameSettings {
             "brightness" => self.brightness.to_string(),
             "gamma" => format!("{:.2}", self.gamma as f32 / 100.0),
             "black_level" => self.black_level.to_string(),
+            "table_black" => self.table_black.to_string(),
             "look" => self.look.to_string(),
             "look_tuning" => self.look_tuning.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(","),
             "geo" => if self.geo_chip { "chip" } else { "native" }.to_string(),
@@ -477,6 +484,7 @@ impl GameSettings {
                 .filter(|n| gpu::BLACK_LEVELS.contains(n))
                 .map(|n| self.black_level = n)
                 .is_some(),
+            "table_black" => flag(v).map(|x| self.table_black = x).is_some(),
             "look" => flag(v).map(|x| self.look = x).is_some(),
             "catalogue" => flag(v).map(|x| self.catalogue = x).is_some(),
             "link_layout" => crate::link::Layout::parse(v).map(|x| self.link_layout = x).is_some(),
@@ -652,6 +660,7 @@ impl GameSettings {
             brightness: self.brightness,
             gamma: self.gamma,
             black_level: self.black_level,
+            table_black: self.table_black,
         }
     }
 

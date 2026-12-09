@@ -162,7 +162,18 @@ like the picture's settings (system default, then the game's own). While a
 row is focused a strip of 16 grey steps shows the adjustment (computed with
 the same formula): turn the black level up until the two darkest steps just
 merge. Compare shows the arcade original without the adjustment on its
-left side. The browser build has the same three rows in its settings panel
+left side.
+
+"Game's" is the game's own black, as corrected: some games build their
+colour tables over a floor that a monitor set up for them shows as black
+(the original board's `daytona`, `vcop`, `desert`, and from the tables of
+`vf2` and `fvipers` on the 2A and 2B, a floor of about 64 of 255; issue #3,
+`docs/hw/model2.md` §6.1, *unconfirmed on hardware*). reModel finds that
+floor in the game's own tables (only a clean ramp from one counts) and takes
+it off the 3D colours, `max(0, v - floor)`, so their black is black; the 2D
+layers have none to take off. Deeper and Deepest then take more off. The
+setting `table_black` (`--table-black off` for one run; the browser build
+always has it on) draws the tables as they are, as before. The browser build has the same three rows in its settings panel
 (`brightness`, `gamma` and `blacklevel` in the URL).
 
 **Temporal anti-aliasing** (settings `temporal` and `stipple`, below;

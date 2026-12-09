@@ -132,6 +132,13 @@ pub struct Quality {
     /// Output levels (of 255) taken off the bottom, 0 (the default), 32 or
     /// 64 (`BLACK_LEVELS`): out = max(0, v - k) * 255 / (255 - k).
     pub black_level: u8,
+    /// Take the floor off the 3D layer that the game's own colour tables
+    /// sit on, where they are a clean ramp over one (`vf2`, `fvipers`:
+    /// about 64 of 255; `model2::video::solid_floor`), so their black is
+    /// black. On by default; off draws the tables as they are (`--table-black
+    /// off`). Not on the original Model 2 board, which lifts its pedestal
+    /// from the whole picture.
+    pub table_black: bool,
 }
 
 /// The screen adjustment's black levels (`Quality::black_level`).
@@ -156,6 +163,7 @@ impl Default for Quality {
             brightness: 0,
             gamma: 100,
             black_level: 0,
+            table_black: true,
         }
     }
 }
@@ -649,6 +657,12 @@ pub struct Renderer {
     /// The level the next frame shows as black (`Model2Bus::black_level`,
     /// 0-255): the bus's for its own frames, 0 for frames handed in.
     black: f32,
+    /// The floor to take off the next frame's 3D layer, per channel (0-255):
+    /// `floor_tracker`'s for the bus's own frames when `Quality::table_black`
+    /// is on and the board has no `black` level, else 0.
+    floor3d: [f32; 3],
+    /// Decides `floor3d` steadily through table changes.
+    floor_tracker: model2::video::FloorTracker,
     /// Frames are drawn over what the target holds (their `origin` and view
     /// size a part of it) instead of clearing it first ([`Renderer::set_keep_target`]).
     keep_target: bool,
@@ -1077,6 +1091,8 @@ impl Renderer {
             ram: [None, None],
             versions: None,
             black: 0.0,
+            floor3d: [0.0; 3],
+            floor_tracker: Default::default(),
             keep_target: false,
             textures: Vec::new(),
             texture_used: HashMap::new(),
@@ -3223,6 +3239,8 @@ impl Renderer {
         let black = self.black / 255.0;
         params.extend(le([bloom_strength, black, w as f32, h as f32].map(f32::to_le_bytes)));
         params.extend(le(self.quality.screen_params().map(f32::to_le_bytes)));
+        let f = self.floor3d.map(|f| f / 255.0);
+        params.extend(le([f[0], f[1], f[2], 0.0].map(f32::to_le_bytes)));
         let params = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("compose params"),
             contents: &params,
@@ -3280,6 +3298,16 @@ impl Renderer {
         self.evict_unused();
     }
 
+    /// The 3D floor of a board's frame: its tables' (`FloorTracker`), unless
+    /// `Quality::table_black` is off or the board lifts a black level from
+    /// the whole picture.
+    fn board_floor(&mut self, b: &BoardRef) -> [f32; 3] {
+        if !self.quality.table_black || b.black > 0.0 {
+            return [0.0; 3];
+        }
+        self.floor_tracker.update(b.palette)
+    }
+
     /// Draw a whole frame into `target` (a surface texture, say) and submit.
     #[allow(clippy::too_many_arguments)]
     pub fn present(
@@ -3293,6 +3321,7 @@ impl Renderer {
         format: wgpu::TextureFormat,
     ) {
         self.black = 0.0;
+        self.floor3d = [0.0; 3];
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.encode_frame(&mut enc, polys, placed, src, view, layers, target, format, (0, 0));
         self.queue.submit([enc.finish()]);
@@ -3470,6 +3499,7 @@ impl Renderer {
         self.set_ram_versions(render, palette);
         self.temporal.pending = Some((motion.map(|m| m.tag), step, centres));
         self.black = b.black;
+        self.floor3d = self.board_floor(&b);
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.encode_frame(&mut enc, &polys, &placed, src, view, &layers, target, format, origin);
         let t = self.tick();
@@ -3501,6 +3531,7 @@ impl Renderer {
         let (render, palette) = b.versions;
         self.set_ram_versions(render, palette);
         self.black = b.black;
+        self.floor3d = self.board_floor(&b);
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.encode_frame(&mut enc, &polys, &placed, &src, view, &layers, target, format, origin);
         let t = self.tick();
@@ -3522,6 +3553,7 @@ impl Renderer {
         let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
         let out = self.texture("frame", w, h, usage);
         self.black = 0.0;
+        self.floor3d = [0.0; 3];
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.encode_frame(
             &mut enc,

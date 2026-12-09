@@ -251,10 +251,55 @@ the finished frame, software and GPU alike, stretched as `(v - P) * 255 /
 it is such a straight line (until the game writes its tables there is
 none, and tables of another shape change nothing). *Unconfirmed:* what the
 board's video output itself does (a monitor set up for the cabinet is
-the likely reading); and the other boards, whose games are not changed:
-`topskatr` (2C) has a straight tile column over 39, `vf2` (2A) over 63.5
-that tops out at 202, `lastbrnx` over 11; `srallyc` and `hotd` have
-curves.
+the likely reading).
+
+### 6.1 The same shape on the 2A and 2B (issue #3)
+
+*Measured (palette RAM of running games, 2026-12), conclusion
+**unconfirmed on hardware**: inferred from the tables, no DAC
+documentation found.* Some later games build their tables over a floor too.
+`vf2` (2A) and `fvipers` (2B) write the polygon tables as `v = p + 0.2246 * c
+* l` for component `c` (3 to 27) and luma column `l` (1 to 47), clipped at
+255, within one level (rows 28-31 and columns 48-63 hold other data), with
+`p` = 63.5 in all channels (`fvipers`: 63.5, 59 and 54 in R, G, B), and
+their tile column `0x40` as a line from 63.4 at component 0 (68 at 1, 202 at
+31). That is the original board's construction: a ramp from a floor, with
+component 0 black. The original board's floor is established (above); the
+shape on the 2A and 2B is the same, so reModel treats it the same way: by
+default the floor is taken off the 3D layer, `max(0, v - p)` per channel
+with no stretch at the top (`video::solid_floor`, `lower_floor`; the
+compose pass of the GPU and the snapshots), where the tables are such a
+ramp. The test is generic, from the tables only: over components 3-20 and
+columns 1-40 the entries under 250 fit a line in `c * l` within 2 levels, with
+a positive slope, an intercept of 16 to 128 and the three channels' within 16.
+Anything else is drawn as it is. `--table-black off` (the setting
+`table_black`) restores the tables as they are.
+
+| Game (board) | 3D tables | Tile column 0x40 | 3D floor taken off |
+|---|---|---|---|
+| `vf2` (2A) | ramp, `p` 63.5 | line, 63.4 (68 .. 202) | 63.5 in R, G, B |
+| `fvipers` (2B) | ramp, `p` 63.5 / 59 / 54 | as `vf2` | 63.5, 59, 54 |
+| `doa` (2B) | from 0 (row 1 holds other data) | line, 63.6 (70 .. 255) | none |
+| `srallyc`, `stcc` (2B) | curve over 10-22 | curve, 38 at 1 | none |
+| `topskatr` (2C) | curve over 22-34 | line, 39.3 (46 .. 255) | none |
+| `lastbrnx` (2B) | ramp over 40 in the even rows only, odd rows other data | line, 11.4 (17 .. 191) | none |
+| `daytona`, `vcop`, `desert` (original) | the pedestal above | line (above) | none: the whole picture is lifted as before |
+
+Why the tile column's floor is not taken off: reModel draws tiles from the
+palette's own 5-bit values (`video::rgb`, `tilemap.md` §4.1), not through
+the column, so the 2D layers already have no floor (`doa`'s select screen
+is as it was). `video::tile_floor` finds the column's line for this table and
+the `run` report ("colour floors"). Unexplained: rows 1 and 28-31 (and
+`lastbrnx`'s odd rows) of the polygon tables hold values that are no ramp
+(`doa`'s row 1 is 155-223, `vf2`'s row 31 64-203); a polygon colour that
+uses them is drawn from them.
+
+Fades: a game that rewrites its tables every frame (a fade to white) passes
+through tables that are no ramp. `video::FloorTracker` decides the floor on
+the first frame it sees, keeps it while the tables change, and decides again
+once they have held still for 30 frames, so a fade never switches the floor
+on and off. Nothing of it is in the machine's state (the hashes are
+unchanged).
 
 ## 7. What is left
 

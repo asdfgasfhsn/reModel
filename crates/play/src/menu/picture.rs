@@ -481,7 +481,7 @@ fn screen_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut
         d,
         &mut st.black_level,
         &levels,
-        "Takes levels off the bottom of the picture for deeper blacks.",
+        "Game's is the game's own black, with the floor its colour tables sit on taken off where it has one. Deeper and Deepest take more off the bottom.",
         "",
     );
     if focus.focused().is_some_and(|f| ids.contains(&f)) {

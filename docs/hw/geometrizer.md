@@ -429,8 +429,10 @@ in the level, the filtering between levels and the microtexture's blend stay unc
 - **Gamma:** MAME then applies a guessed gamma (MH-3: out = max(0, (v − 64)·255/191)). It is
   calibration, not hardware. The games' tables carry their own calibration: on the original
   Model 2 they are built over a black pedestal (`daytona` 100.5 or 69.5 by cabinet, `vcop`
-  69.5, `desert` 115.5), which reModel shows as black there (`model2.md` §6); other boards'
-  tables are drawn as they are.
+  69.5, `desert` 115.5), which reModel shows as black there (`model2.md` §6). `vf2` and
+  `fvipers` build their polygon tables over a floor of about 64 (a straight ramp to 255),
+  which reModel takes off the 3D layer by default where the tables are such a ramp
+  (`model2.md` §6.1, *unconfirmed on hardware*); other boards' tables are drawn as they are.
 
 ---
 

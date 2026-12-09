@@ -447,6 +447,9 @@ the versions are named.
      `map_for`, and `(h, v) == (0, 0)` does not happen (v is `0x2000+`). Rows past the
      panorama's are one repeated row, which `entry` returns `None` for and the map's own
      repeat covers.
+- Colour tables (issue #3; unconfirmed on hardware): the polygon tables are a ramp from a floor
+  of 63.5 (`64 + 0.2246 c l`, rows 1-27), the tile column a line from 63.4 (to 202); reModel takes the
+  3D floor off by default (`--table-black off` for the tables as they are; `docs/hw/model2.md` §6.1).
 - Unconfirmed: which stage idx belongs to which fighter (idx 0 was met against Lau, idx 1 against
   Sarah; idx 3 is an indoor hall where the sky is hidden, idx 5 shows only the floor in the
   frames seen); the other records' look (6 to 15 were not met in play; 6 is flat by its table);

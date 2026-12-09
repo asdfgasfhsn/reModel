@@ -425,6 +425,165 @@ pub fn lift_black(rgb: &mut [u8], pedestal: f32) {
     }
 }
 
+/// Rows (5-bit component values) of the colour translation tables
+/// [`solid_floor`] fits: the third to the twentieth, in each channel. Rows
+/// 0 to 2 and those above hold what a game keeps there besides its ramp
+/// (`vf2` has ramp data only in rows 1-27, `lastbrnx` in its even rows), so
+/// they are not asked to fit.
+const FLOOR_ROWS: std::ops::RangeInclusive<usize> = 3..=20;
+/// The luma columns [`solid_floor`] fits: 1 to 40 (a column is a polygon's
+/// `luma / 4`, 0-63; `vf2` is a clean ramp to 47, `doa` to 63).
+const FLOOR_LUMAS: std::ops::RangeInclusive<usize> = 1..=40;
+
+/// The floor under the 3D layer's colours, per channel, if the game's
+/// translation tables (`raster::Sources::translate`: component `c`, luma
+/// column `l`) are a clean ramp over it, else None.
+///
+/// A game that calibrates its tables for a monitor which shows a floor as
+/// black builds them as `v = p + k * c * l` (`vf2` and `fvipers`: `p` 63.5,
+/// `k` 0.2246, to 255 where it clips, within one level; the same in all
+/// three channels but for `fvipers`, whose floors are 63.5, 59 and 54).
+/// The test: over [`FLOOR_ROWS`] and [`FLOOR_LUMAS`] the entries below 250
+/// (the rest clip) fit a straight line in `c * l`, none off it by more than
+/// 2; `k` is positive; the intercept `p` is 16 to 128 (below that there is
+/// nothing worth taking off: `doa`'s tables start at 0); and the three
+/// channels' floors are within 16 of each other. Anything else (a gamma
+/// curve: `srallyc`, `stcc`, `topskatr`; rows that are not all a ramp:
+/// `doa`, `lastbrnx`; empty tables) is None: the tables are drawn as they
+/// are. That a floor is what the board's monitor shows as black is
+/// *unconfirmed* (docs/hw/model2.md, "Colour").
+pub fn solid_floor(palette: &[u8]) -> Option<[f32; 3]> {
+    let at = |ch: usize, c: usize, l: usize| palette.get(0x1_0000 + ch * 0x4000 + (c * 256 + l) * 2).map(|&v| v as f64);
+    let mut floors = [0f32; 3];
+    for (ch, floor) in floors.iter_mut().enumerate() {
+        let (mut n, mut sx, mut sy, mut sxx, mut sxy) = (0f64, 0f64, 0f64, 0f64, 0f64);
+        for c in FLOOR_ROWS {
+            for l in FLOOR_LUMAS {
+                let v = at(ch, c, l)?;
+                if v < 250.0 {
+                    let x = (c * l) as f64;
+                    n += 1.0;
+                    sx += x;
+                    sy += v;
+                    sxx += x * x;
+                    sxy += x * v;
+                }
+            }
+        }
+        let d = n * sxx - sx * sx;
+        if n < 400.0 || d <= 0.0 {
+            return None;
+        }
+        let k = (n * sxy - sx * sy) / d;
+        let p = (sy - k * sx) / n;
+        if k <= 0.0 || !(16.0..=128.0).contains(&p) {
+            return None;
+        }
+        for c in FLOOR_ROWS {
+            for l in FLOOR_LUMAS {
+                let v = at(ch, c, l)?;
+                if v < 250.0 && (v - (p + k * (c * l) as f64)).abs() > 2.0 {
+                    return None;
+                }
+            }
+        }
+        *floor = p as f32;
+    }
+    let (lo, hi) = floors.iter().fold((f32::MAX, 0f32), |(lo, hi), &f| (lo.min(f), hi.max(f)));
+    (hi - lo <= 16.0).then_some(floors)
+}
+
+/// The floor under a game's tile column (column 0x40, its colour for each
+/// component), if that is a clean straight line: the line through
+/// components 1-31 at component 0, the same in the three channels to within
+/// a level and with every entry within a level of it, else None. Found in `vf2` and
+/// `fvipers` (63.4), `doa` (63.6), `topskatr` (39.3) and `lastbrnx` (11.4);
+/// `srallyc` and `stcc` have a curve. reModel draws tiles from the
+/// palette's own 5-bit values, which carry no floor, so this only reports
+/// what the tables sit on; [`solid_floor`] is what is taken off.
+pub fn tile_floor(palette: &[u8]) -> Option<f32> {
+    let at = |ch: usize, c: usize| palette.get(0x1_0000 + ch * 0x4000 + (c * 256 + 0x40) * 2).map(|&v| v as f32);
+    let mut found: Option<f32> = None;
+    for ch in 0..3 {
+        let (mut n, mut sx, mut sy, mut sxx, mut sxy) = (0f32, 0f32, 0f32, 0f32, 0f32);
+        for c in 1..32 {
+            let (x, v) = (c as f32, at(ch, c)?);
+            n += 1.0;
+            sx += x;
+            sy += v;
+            sxx += x * x;
+            sxy += x * v;
+        }
+        let k = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+        let p = (sy - k * sx) / n;
+        if k <= 0.0 || p <= 0.0 || (1..32).any(|c| (at(ch, c).unwrap_or(0.0) - (p + k * c as f32)).abs() > 1.0) {
+            return None;
+        }
+        if found.is_some_and(|f| (f - p).abs() > 1.0) {
+            return None;
+        }
+        found = Some(p);
+    }
+    found
+}
+
+/// Take `floor` (per channel, 0-255) off the 3D layer's covered pixels:
+/// `max(0, v - floor)`, with no stretch at the top (`compose.wgsl` does the
+/// same on the premultiplied layer).
+pub fn lower_floor(rgb3d: &mut [u8], covered: &[bool], floor: [f32; 3]) {
+    if floor == [0.0; 3] {
+        return;
+    }
+    for (px, _) in rgb3d.as_chunks_mut::<3>().0.iter_mut().zip(covered).filter(|(_, &c)| c) {
+        for (v, f) in px.iter_mut().zip(floor) {
+            *v = (*v as f32 - f).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// Frames the translation tables must hold still before [`FloorTracker`]
+/// looks for their floor again: half a second at 60 Hz.
+pub const FLOOR_SETTLE: u32 = 30;
+
+/// Keeps the 3D floor steady while a game rewrites its tables. A fade
+/// (`srallyc` to white, a flash) writes the tables every frame, and their
+/// shape then passes through states that are no clean ramp: a floor decided
+/// frame by frame would come and go. So the floor is decided on the first
+/// frame seen (a loaded state, a window opening), kept while the tables
+/// (the three channel tables, 0x1_0000-0x1_C000) change, and decided again
+/// once they have held still for [`FLOOR_SETTLE`] frames. The renderer's,
+/// not the machine's: rendering only.
+#[derive(Clone, Debug, Default)]
+pub struct FloorTracker {
+    seen: Vec<u8>,
+    still: u32,
+    started: bool,
+    floor: [f32; 3],
+}
+
+impl FloorTracker {
+    /// The floor for a frame drawn from `palette`.
+    pub fn update(&mut self, palette: &[u8]) -> [f32; 3] {
+        let tables = palette.get(0x1_0000..0x1_c000).unwrap_or(&[]);
+        if !self.started {
+            self.started = true;
+            self.seen = tables.to_vec();
+            self.still = 0;
+            self.floor = solid_floor(palette).unwrap_or([0.0; 3]);
+        } else if self.seen != tables {
+            self.seen.clear();
+            self.seen.extend_from_slice(tables);
+            self.still = 0;
+        } else if self.still < FLOOR_SETTLE {
+            self.still += 1;
+            if self.still == FLOOR_SETTLE {
+                self.floor = solid_floor(palette).unwrap_or([0.0; 3]);
+            }
+        }
+        self.floor
+    }
+}
+
 /// Average RGB pixels in `k` x `k` blocks: a `w` x `h` image to
 /// `w / k` x `h / k` (the second half of supersampling, see
 /// [`View::supersampled`]). Blocks average the stored values, as a GPU's
@@ -1541,6 +1700,110 @@ mod tests {
         let mut rgb = vec![0, 100, 105, 255];
         super::lift_black(&mut rgb, 100.0);
         assert_eq!(rgb, [0, 0, 8, 255]);
+    }
+
+    /// Palette RAM whose three channel tables are `f(c, l)` (component,
+    /// luma column), for columns 0-63 (the rest 0).
+    fn tables(f: impl Fn(usize, usize) -> u8) -> Vec<u8> {
+        let mut p = vec![0u8; 0x2_0000];
+        for ch in 0..3 {
+            for c in 0..32 {
+                for l in 0..64 {
+                    p[0x1_0000 + ch * 0x4000 + (c * 256 + l) * 2] = f(c, l);
+                }
+            }
+        }
+        p
+    }
+
+    /// `vf2`'s ramp: `p + 0.2246 c l` (clipped at 255), 0 for component or
+    /// column 0.
+    fn ramp(p: f32) -> impl Fn(usize, usize) -> u8 {
+        move |c, l| if c == 0 || l == 0 { 0 } else { (p + 0.2246 * (c * l) as f32).min(255.0).round() as u8 }
+    }
+
+    /// A ramp from 64 (with junk in the rows above 27) has a floor, in each
+    /// channel and at its own level where the channels' differ
+    /// (`fvipers`); a ramp from nothing (`doa`'s), a gamma curve
+    /// (`topskatr`'s, `srallyc`'s), rows that alternate with junk
+    /// (`lastbrnx`'s) and empty tables have none.
+    #[test]
+    fn solid_floor_is_found_in_clean_ramps_only() {
+        let mut vf2 = tables(ramp(64.0));
+        for c in 28..32 {
+            for l in 0..64 {
+                vf2[0x1_0000 + (c * 256 + l) * 2] = (l * 3 % 200) as u8;
+            }
+        }
+        let f = super::solid_floor(&vf2).unwrap();
+        assert!(f.iter().all(|f| (f - 64.0).abs() < 1.0), "{f:?}");
+        let mut tinted = tables(ramp(64.0));
+        tinted[0x1_8000..0x1_c000].copy_from_slice(&tables(ramp(54.0))[0x1_8000..0x1_c000]);
+        let f = super::solid_floor(&tinted).unwrap();
+        assert!((f[0] - 64.0).abs() < 1.0 && (f[2] - 54.0).abs() < 1.0, "{f:?}");
+        assert_eq!(super::solid_floor(&tables(ramp(0.0))), None);
+        assert_eq!(super::solid_floor(&tables(ramp(8.0))), None);
+        let curve = tables(|c, l| (255.0 * ((c * l) as f32 / 1953.0).sqrt()) as u8 / 2 + 22);
+        assert_eq!(super::solid_floor(&curve), None);
+        let junky = tables(|c, l| if c % 2 == 0 { ramp(40.0)(c, l) } else { (c * 7 + l * 3) as u8 });
+        assert_eq!(super::solid_floor(&junky), None);
+        assert_eq!(super::solid_floor(&vec![0; 0x2_0000]), None);
+        assert_eq!(super::solid_floor(&[]), None);
+        // Channels on floors far apart are not one calibration.
+        let mut apart = tables(ramp(64.0));
+        apart[0x1_8000..0x1_c000].copy_from_slice(&tables(ramp(20.0))[0x1_8000..0x1_c000]);
+        assert_eq!(super::solid_floor(&apart), None);
+    }
+
+    /// A tile column's floor is the line's value at component 0 (`vf2`'s
+    /// 68, 72 ... 202: 63.5); a curve has none.
+    #[test]
+    fn tile_floor_of_a_straight_column() {
+        let vf2 = tile_column(|c| if c == 0 { 0 } else { (63.5 + 4.48 * c as f32).round() as u8 });
+        assert!((super::tile_floor(&vf2).unwrap() - 63.5).abs() < 0.6);
+        let curve = tile_column(|c| (255.0 * (c as f32 / 31.0).sqrt()) as u8);
+        assert_eq!(super::tile_floor(&curve), None);
+        assert_eq!(super::tile_floor(&[]), None);
+    }
+
+    /// The floor comes off covered pixels only, never below 0, with no
+    /// stretch.
+    #[test]
+    fn lower_floor_takes_it_off_covered_pixels() {
+        let mut rgb = vec![10, 64, 200, 255, 255, 255];
+        super::lower_floor(&mut rgb, &[true, false], [64.0, 64.0, 54.0]);
+        assert_eq!(rgb, [0, 0, 146, 255, 255, 255]);
+        let mut same = rgb.clone();
+        super::lower_floor(&mut same, &[true, true], [0.0; 3]);
+        assert_eq!(same, rgb);
+    }
+
+    /// The floor is decided on the first frame, kept while the tables
+    /// change (a fade through states that are no ramp), and decided again
+    /// once they have held still for FLOOR_SETTLE frames.
+    #[test]
+    fn the_floor_holds_through_a_fade() {
+        let (clean, white) = (tables(ramp(64.0)), tables(|c, _| if c == 0 { 0 } else { 255 }));
+        let mut t = super::FloorTracker::default();
+        assert!((t.update(&clean)[0] - 64.0).abs() < 1.0);
+        // Faded: every frame differs, the floor stays.
+        for i in 0..100usize {
+            let mut p = if i % 2 == 0 { white.clone() } else { tables(|c, l| (c * l / 8) as u8) };
+            p[0x1_0000 + 7] = i as u8;
+            assert!((t.update(&p)[0] - 64.0).abs() < 1.0, "frame {i}");
+        }
+        // Still on the white tables: the floor stays through the settle
+        // time (the first frame is the change), then goes.
+        for i in 0..super::FLOOR_SETTLE {
+            assert!(t.update(&white)[0] > 0.0, "frame {i}");
+        }
+        assert_eq!(t.update(&white), [0.0; 3]);
+        // And back to the ramp: found again after it holds still.
+        let mut f = [0.0; 3];
+        for _ in 0..=super::FLOOR_SETTLE {
+            f = t.update(&clean);
+        }
+        assert!((f[0] - 64.0).abs() < 1.0);
     }
 
     /// An anchored HUD polygon's previous position moves with it.

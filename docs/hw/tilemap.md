@@ -217,6 +217,11 @@ index, and the **low byte of the word** is the 8-bit output level.
   Lumaram is used only by polygons.
 - MAME then applies its own monitor-curve guess: out = max(0, (v − 64)·255/191).
   This is a calibration hack ("optimal for vf2"), not hardware.
+- *Measured (game palette RAM; the reading is unconfirmed on hardware):* the column is a
+  straight line from a floor in `vf2` and `fvipers` (63.4 at component 0, 68 at 1, 202 at 31),
+  `doa` (63.6, to 255), `topskatr` (39.3) and `lastbrnx` (11.4); a curve in `srallyc` and
+  `stcc`. reModel's tiles don't read it (they use the palette's 5-bit values, §4.1), so the
+  2D layers carry no floor (`model2.md` §6.1).
 
 If the game has not filled column 0x40 yet, fall back to pal5bit xBGR555.
 

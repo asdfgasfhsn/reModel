@@ -257,6 +257,11 @@ usage: remodel-play [options]
   --black-level 0|32|64
                      takes that many output levels off the bottom for
                      deeper blacks (0 the game's, 32 deeper, 64 deepest)
+  --table-black on|off
+                     take the floor off the 3D colours where the game's own
+                     colour tables are a clean ramp over one (vf2, fvipers:
+                     about 64 of 255), so their black is black. Default on;
+                     off draws the tables as they are
   --crt off|N        the CRT look (scanlines, mask, glow, vignette) over the
                      finished picture, N percent (1 to 100; 60 is the CRT
                      style). GPU only. Default off
@@ -723,6 +728,15 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             "--depth" => {
                 let on = opt_bool(&mut args);
                 cli("depth", &on.to_string());
+            }
+            "--table-black" => {
+                let v = value()?;
+                match v.as_str() {
+                    "on" | "off" => {
+                        cli("table_black", if v == "on" { "true" } else { "false" });
+                    }
+                    _ => return Err("--table-black wants on or off".into()),
+                }
             }
             "--shading" => {
                 let Some(shading) = gpu::Shading::parse(&value()?) else {

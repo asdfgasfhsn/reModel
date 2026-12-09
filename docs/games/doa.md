@@ -244,3 +244,8 @@ fighters never draw and the fight freezes, with it Kasumi and Zack fight (the
 `coin-start` run reaches a fight and a winner screen). Its frame-wait loop is the
 parent's, 0x20 higher (0x2800; found by its instructions, 79% of a 600M-instruction
 run skipped, the state hash unchanged).
+
+- Colour tables (issue #3; unconfirmed on hardware): the polygon tables start at 0, so the 3D layer has
+  no floor to take off; the tile column is a line from 63.6 (70 to 255), which reModel's tiles do not
+  read (they use the palette's 5-bit values), so the select screen is drawn as it was
+  (`docs/hw/model2.md` §6.1).
