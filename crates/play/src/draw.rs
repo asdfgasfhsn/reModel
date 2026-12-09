@@ -10,6 +10,7 @@
 
 use crate::backdrop;
 use crate::perf::spans;
+use crate::watch;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -447,9 +448,12 @@ pub struct Report {
 /// Run `job` on `core`; `started` once the surface has given its texture
 /// (after any wait for vsync), as drawing starts.
 pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
+    watch::test_hang(&watch::DRAW);
+    watch::run!(watch::DRAW, "surface acquire");
     let span = spans::begin();
     let texture = core.surface.get_current_texture();
     spans::end(spans::Kind::Surface, span);
+    watch::run!(watch::DRAW, "draw");
     let frame = match texture {
         wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
         // Lost, outdated, hidden or timed out: skip a draw (but keep the
@@ -481,6 +485,7 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
         let (w, h) = (frame.texture.width(), frame.texture.height());
         fnv(&core.renderer.read_texture(&frame.texture, w, h))
     });
+    watch::run!(watch::DRAW, "present");
     let span = spans::begin();
     core.renderer.queue().present(frame);
     spans::end(spans::Kind::Present, span);
@@ -542,12 +547,14 @@ impl Drawer {
             let handle = std::thread::Builder::new()
                 .name("draw".into())
                 .spawn(move || {
+                    watch::idle!(watch::DRAW, "waiting for a picture to draw");
                     for (mut core, job) in rx {
                         let started = || {
                             *since.lock().unwrap() = Some(Instant::now());
                             wake();
                         };
                         let report = run_guarded(&mut core, job, &started);
+                        watch::idle!(watch::DRAW, "waiting for a picture to draw");
                         if tx.send((core, report)).is_err() {
                             break;
                         }
@@ -598,9 +605,11 @@ impl Drawer {
         if self.busy.is_none() {
             return;
         }
+        watch::run!(watch::MAIN, "waiting for the draw thread");
         let span = spans::begin();
         let (core, report) = self.thread.as_ref().unwrap().done.recv().expect("the draw thread stopped");
         spans::end(spans::Kind::Finish, span);
+        watch::run!(watch::MAIN, "after the draw thread");
         self.back(core, report);
     }
 

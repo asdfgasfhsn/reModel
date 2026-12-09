@@ -65,6 +65,7 @@ mod sticklog;
 mod stress;
 mod sync;
 mod theme;
+mod watch;
 
 use gilrs::Gilrs;
 use model2::pacing::{FPS, MAX_CATCH_UP};
@@ -1266,6 +1267,7 @@ impl Session {
 
     /// The whole machine, sound boards included, as a save file.
     fn save_state(&mut self) -> Vec<u8> {
+        watch::run!(watch::MAIN, "save state");
         let live = self.sound.as_ref().map(|snd| snd.save());
         let live = match &mut self.link {
             // The other machines, the hub and the board flags go in the tail.
@@ -3001,6 +3003,7 @@ impl Play {
         } else {
             self.session.as_ref().map_or(0, |s| seated_players(s, &self.seats))
         };
+        watch::run!(watch::MAIN, "gamepad poll");
         if let Some(g) = &mut self.gilrs {
             while let Some(ev) = g.next_event() {
                 match ev.event {
@@ -3747,7 +3750,9 @@ impl Play {
     fn run_due_as(&mut self, retry: bool) -> (u32, Duration) {
         let t0 = Instant::now();
         let span = perf::spans::begin();
+        watch::run!(watch::MAIN, "emulate");
         let result = self.emulate(retry);
+        watch::run!(watch::MAIN, "after emulate");
         perf::spans::end(perf::spans::Kind::Emulate, span);
         if let (Ok(1..), Some(s)) = (&result, &self.session) {
             // When the newest frame was due: on the clock, or now when
@@ -4057,6 +4062,8 @@ impl Play {
 
     /// One redraw: run the game, draw it and the menu, report status.
     fn frame(&mut self, el: &ActiveEventLoop) {
+        watch::run!(watch::MAIN, "frame");
+        watch::test_hang(&watch::MAIN);
         // Also while the game isn't reading them (the menu's open, or the
         // launcher), and before it runs (the pad may open the menu).
         self.poll_pads();
@@ -4455,6 +4462,7 @@ impl Play {
         self.take_report();
         let g = self.gpu.as_mut().unwrap();
         let core = g.drawer.core();
+        watch::run!(watch::MAIN, "launcher: surface acquire");
         let frame = match core.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             outcome => {
@@ -4463,6 +4471,7 @@ impl Play {
                 return;
             }
         };
+        watch::run!(watch::MAIN, "launcher: draw");
         let t_draw = Instant::now();
         let target = frame.texture.create_view(&Default::default());
         let size = [g.config.width, g.config.height];
@@ -4470,7 +4479,9 @@ impl Play {
         let actions = self.draw_launcher_at(&target, size, ppp, t0, ran > 0);
         let acted = !actions.is_empty();
         let draw_time = t_draw.elapsed();
+        watch::run!(watch::MAIN, "launcher: present");
         self.gpu.as_mut().unwrap().drawer.core().renderer.queue().present(frame);
+        watch::run!(watch::MAIN, "launcher: after present");
         self.stats.drawn += 1;
         self.stats.drawing += draw_time;
         self.note_cost(ran, emulate_time, Duration::ZERO, draw_time);
@@ -5137,6 +5148,13 @@ impl Play {
         if !at_frame && !net_over && !self.opts.seconds.is_some_and(|s| self.started.elapsed().as_secs_f64() >= s) {
             return false;
         }
+        log::reason(if at_frame {
+            "--frames reached"
+        } else if net_over {
+            "network session ended"
+        } else {
+            "--seconds reached"
+        });
         if let Some(path) = self.opts.shot.clone() {
             match self.shot(&path) {
                 Ok(()) => println!("shot          {}", path.display()),
@@ -5225,6 +5243,8 @@ impl Play {
     }
 
     fn quit(&mut self, el: &ActiveEventLoop) {
+        watch::run!(watch::MAIN, "quit: saving and leaving the game");
+        log::reason("quit");
         self.leave_photo();
         // The picture in flight: drawn, and logged.
         if let Some(g) = &mut self.gpu {
@@ -5452,16 +5472,28 @@ impl ApplicationHandler<Wake> for Play {
     /// Waiting for the draw thread (`next_start`): redraw at the time set,
     /// unless it wakes the loop first.
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        watch::run!(watch::MAIN, "event loop housekeeping");
+        // However this returns, the loop waits next: a hang if a game or the
+        // launcher is up and focused and the wait goes on.
+        struct Park(bool);
+        impl Drop for Park {
+            fn drop(&mut self) {
+                watch::main_parked(self.0);
+            }
+        }
+        let _park = Park(self.focused && !self.launcher_rested && self.idle_wake.is_none() && self.gpu.is_some());
         static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if STOP_ASKED.load(std::sync::atomic::Ordering::SeqCst)
             && !STOPPED.swap(true, std::sync::atomic::Ordering::SeqCst)
         {
             println!("stop signal: quitting");
+            log::reason("stop signal");
             self.quit(el);
             return;
         }
         if self.draw_failures_in_row >= DRAW_FAILURES_TO_QUIT {
             eprintln!("draw failed {} times in a row: quitting", self.draw_failures_in_row);
+            log::reason("drawing failed repeatedly");
             self.draw_failures_in_row = 0;
             self.quit(el);
             return;
@@ -5539,6 +5571,7 @@ impl ApplicationHandler<Wake> for Play {
     }
 
     fn user_event(&mut self, _: &ActiveEventLoop, _: Wake) {
+        watch::run!(watch::MAIN, "draw thread wake");
         if self.waiting.is_some() {
             self.redraw();
         }
@@ -5632,6 +5665,15 @@ impl ApplicationHandler<Wake> for Play {
             "gpu           {name}; present {mode:?} (offered {:?}), frame latency {}, {:?}",
             caps.present_modes, config.desired_maximum_frame_latency, config.format
         );
+        let info = adapter.get_info();
+        println!(
+            "gpu driver    {:?} backend, {:?}, driver \"{}\" {}{}",
+            info.backend,
+            info.device_type,
+            info.driver,
+            info.driver_info,
+            if info.device_type == wgpu::DeviceType::Cpu { " (software renderer)" } else { "" }
+        );
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let state = egui_winit::State::new(
@@ -5703,6 +5745,7 @@ impl ApplicationHandler<Wake> for Play {
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        watch::run!(watch::MAIN, "window event");
         // For the launcher's rest (`LAUNCHER_REST`): focus, and the last input.
         match &event {
             WindowEvent::Focused(f) => {
@@ -5786,7 +5829,10 @@ impl ApplicationHandler<Wake> for Play {
             }
         }
         match event {
-            WindowEvent::CloseRequested => self.quit(el),
+            WindowEvent::CloseRequested => {
+                log::reason("window closed");
+                self.quit(el)
+            }
             WindowEvent::Resized(size) => self.resize(size.width, size.height),
             WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else { return };
@@ -5875,6 +5921,7 @@ impl ApplicationHandler<Wake> for Play {
 }
 
 fn main() {
+    watch::start();
     recomp::register();
     model2::set_app_version(remodel_version::VERSION);
     // Portable mode keeps the ROM hash cache in the data folder too (the
@@ -5897,10 +5944,14 @@ fn main() {
     };
     let log_path = log::start(&settings::data_dir());
     println!(
-        "reModel       {} on {}; JIT workers {}; data {} ({}){}",
+        "reModel       {} on {}; JIT workers {}; {}; data {} ({}){}",
         remodel_version::VERSION,
         log::host(),
         model2::jit::workers(),
+        match model2::recomp::count() {
+            0 => "no recompiled code in this build".to_string(),
+            n => format!("{n} recompiled programs in this build"),
+        },
         settings::data_dir().display(),
         settings::data_why().text(),
         log_path.map_or(String::new(), |p| format!(", log {}", p.display()))
@@ -6102,6 +6153,7 @@ fn main() {
         }
     }
     event_loop.run_app(&mut play).expect("event loop");
+    watch::run!(watch::MAIN, "shutting down");
     // The draw thread's last picture, the frame log's last lines.
     drop(play.gpu.take());
     if let Some(mut log) = play.frame_log.take() {

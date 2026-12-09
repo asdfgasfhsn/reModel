@@ -2,6 +2,7 @@
 //! API (cpal). The game sends commands in order over one channel, so a save
 //! request sees the boards exactly as the machine is when it's made.
 
+use crate::watch;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
@@ -101,6 +102,12 @@ pub struct Sound {
     floor: f64,
 }
 
+impl Drop for Sound {
+    fn drop(&mut self) {
+        watch::audio_closed();
+    }
+}
+
 impl Sound {
     pub fn new(roms: &romset::RomSet, mix: (f32, f32)) -> Result<Sound, String> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -161,7 +168,10 @@ impl Sound {
                 let mut resampler = model2::audio::Resampler::default();
                 let max = (AUDIO_MAX * rate as f64) as usize * 2;
                 let mut gain = (1.0f32, 1.0f32);
-                while let Ok(command) = rx.recv() {
+                loop {
+                    watch::idle!(watch::SOUND, "waiting for a command");
+                    let Ok(command) = rx.recv() else { break };
+                    watch::run!(watch::SOUND, "running a command");
                     match command {
                         Command::Link((bytes, until)) => {
                             pcm.clear();
@@ -196,6 +206,7 @@ impl Sound {
                 }
             })
             .map_err(|e| e.to_string())?;
+        watch::audio_opened();
         Ok(Sound {
             _stream: stream,
             queue,
@@ -291,6 +302,8 @@ impl Sound {
 
 /// Copy queued audio into a device buffer of `channels` channels.
 fn fill<T: Copy>(q: &Mutex<Queue>, out: &mut [T], channels: usize, conv: impl Fn(f32) -> T) {
+    watch::test_hang(&watch::AUDIO);
+    watch::run!(watch::AUDIO, "in the audio callback");
     let mut q = q.lock().unwrap();
     if !q.primed && q.samples.len() as f64 >= q.target * q.rate * 2.0 {
         q.primed = true;
@@ -316,6 +329,7 @@ fn fill<T: Copy>(q: &Mutex<Queue>, out: &mut [T], channels: usize, conv: impl Fn
         q.underruns += 1;
         q.primed = false;
     }
+    watch::run!(watch::AUDIO, "waiting for the next audio callback");
 }
 
 #[cfg(test)]

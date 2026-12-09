@@ -55,6 +55,23 @@ menu, Y for photo mode, RB to quick save, LB to quick load, X (twice) for
 the operator menu. Select tapped alone is still the coin. The full table:
 ["Gamepad shortcuts"](#gamepad-shortcuts).
 
+<a id="reporting-a-problem"></a>
+### Reporting a problem (a hang, a crash)
+
+Attach `play.log` and `play.prev.log` (the session before), from the
+player's data folder: `%APPDATA%\remodel` on Windows (paste it into the
+Explorer address bar), `~/Library/Application Support/remodel` on macOS,
+`~/.local/share/remodel` (or `$XDG_DATA_HOME/remodel`) on Linux. Beside
+`portable.txt` it is the `data/` folder next to the player; started by
+RecompLauncher it is the folder the launcher gave (`RECOMPLAUNCHER_DATA`);
+the first line of the log says which. Open the report with the [bug
+template](https://github.com/asdfgasfhsn/reModel/issues/new?template=bug.md).
+A front end's own log (RecompLauncher's, Steam's) holds only what the
+player printed to it, and stops when the player stops answering; `play.log`
+has all of it, and a frozen player writes `hang` lines there saying which
+thread stopped and where. A log with no `exit` line at the end is a
+session that crashed or was killed. Details: ["Files"](#files).
+
 ### The Music slider does nothing
 
 Only Top Skater and Sega Touring Car Championship have a separate music
@@ -2853,19 +2870,52 @@ driver, under the user's cache folder).
   settings      srallyc: temporal taa -> off (saved for this game)
   ```
 - `play.log`: this session's log, everything the player printed on the
-  terminal (it goes to both), so a run started without a terminal can
-  still be reported; the session before is kept as `play.prev.log`. A
-  panic is written there with its backtrace. It starts with a `reModel`
-  line (version, OS, CPU, JIT workers, the data folder), then `display`
-  (monitor, refresh rate, scale, window) and `audio` (the output device,
-  its rate, channels and buffer). Then, as they happen: each game's `game`
-  and `settings` lines, `save` and `load` (the file, the frame, whether it
-  worked), every `notice` the screen shows, `pacing` (synced to the
-  display, or paced by the clock, and the frame costs that decided it),
-  `underrun` (the audio ran dry: frame, queue; once a second at most),
-  `controller` connects and disconnects, and the `--perf-log` lines if
-  on. (On Windows only the panic and the player's own start-up lines
-  reach the file for now.)
+  terminal (it goes to both, on Windows too, whether or not there is a
+  console), so a run started without a terminal, or by a front end that
+  keeps only part of the output, can still be reported; the session
+  before is kept as `play.prev.log`. A panic is written there with its
+  backtrace. It starts with a `reModel` line (version, OS, CPU, JIT
+  workers, whether the build has recompiled code, the data folder), then
+  `gpu` and `gpu driver` (the adapter, the graphics API (Vulkan, Direct3D
+  12 or Metal), the driver, the present mode), `display` (monitor, refresh
+  rate, scale, window) and `audio` (the output device, its rate, channels
+  and buffer). Then, as they happen: each game's `game` and `settings`
+  lines, `save` and `load` (the file, the frame, whether it worked), every
+  `notice` the screen shows, `pacing` (synced to the display, or paced by
+  the clock, and the frame costs that decided it), `underrun` (the audio
+  ran dry: frame, queue; once a second at most), `controller` connects and
+  disconnects, and the `--perf-log` lines if on. A session that ends
+  normally ends with `exit` and why (window closed, quit, stop signal,
+  `--seconds`) and how long it ran; **a log without an `exit` line is a
+  crash or a kill**.
+
+  A watchdog thread looks at the threads that matter twice a second: the
+  main thread (window, input, emulation, the launcher's drawing), the draw
+  thread, the audio callback, the sound boards' thread, and the two that
+  copy the player's output on to where it was going. Each says what it is
+  doing (a stage: "emulate", "waiting for the draw thread", "surface
+  acquire", "gamepad poll", "present", "save state", and so on) as it goes,
+  at no measurable cost. One that is meant to be working and says nothing for 3 s
+  gets a line (a thread waiting for work by design, such as the draw thread
+  with nothing to draw or the event loop of a window nobody is looking at,
+  never does):
+
+  ```
+  hang          main has not moved for 3.1 s, in "waiting for the draw thread"; others: draw "surface acquire" 3.1 s ago, audio "waiting for the next audio callback" 0.0 s ago, sound idle ("waiting for a command"), stdout idle ("waiting for output"), stderr idle ("waiting for output")
+  hang over     main moved again after 5.1 s (it was in "waiting for the draw thread")
+  ```
+
+  The line repeats every 5 s while it lasts, and `hang over` says when the
+  thread moved again. A `stdout` or `stderr` thread stuck "writing to the
+  terminal or pipe the player was started with" means whatever started the
+  player has stopped reading its output, which will stop the player too once
+  the pipe is full. On Windows the first hang of a session also writes
+  `hang.dmp` beside the log (a minidump: every thread's stack and the module
+  list, no game data beyond what is on those stacks; replaced by the next
+  session's; it is written by `MiniDumpWriteDump`, and has not been measured
+  yet, expect a few MB at most), and says so in the log. To see the
+  watchdog work, `REMODEL_TEST_HANG=main:5` (or `draw:5`, `audio:5`) makes
+  that thread sleep 5 s once, a few seconds into a game.
 - `<set>/controls.txt`: the game's remapped controls, only what differs
   from its manifest (above, "Remapping").
 - `<set>/eeprom.bin`: the game's EEPROM (settings, records), written on quit or on switching games.

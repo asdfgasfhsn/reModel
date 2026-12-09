@@ -223,6 +223,10 @@ Windows (or data beside the player in portable mode):
     play.log                    what the last session printed (play.prev.log
                                 the one before): send it with a bug report
 
+If something hangs or crashes, attach play.log and play.prev.log (where
+they are: docs/play.md, "Reporting a problem") to a report at
+https://github.com/asdfgasfhsn/reModel/issues.
+
 Needs a GPU with Vulkan, Metal (macOS) or Direct3D 12 (Windows) drivers
 and a sound device.
 
