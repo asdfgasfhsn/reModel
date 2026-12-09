@@ -46,6 +46,7 @@ pub static BEL: Game = Game {
     // interrupt handler changes it (docs/games/bel.md).
     idle_loops: &[crate::IdleLoop { start: 0xe28, end: 0xe34 }],
     packed: &[Role::MainData, Role::Polygons],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-20225.15", 0x20000, "cc6da75aafcbbc86720435182a66e8de065c8e99", Role::Program),

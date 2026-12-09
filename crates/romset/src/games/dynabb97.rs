@@ -37,6 +37,7 @@ pub static DYNABB97: Game = Game {
     recommended: crate::Recommended::DEFAULT,
     idle_loops: &[],
     packed: &[],
+    last_main_pair_window: 0,
     // CRX_drv 3.2.8, as hotd and skisuprg: a coin-start run's `make sound`
     // averages -34 dBFS RMS, between theirs (docs/hw/sound.md §6).
     volume_db: 0.0,

@@ -39,6 +39,7 @@ pub static HOTD: Game = Game {
     // (docs/games/hotd.md).
     idle_loops: &[crate::IdleLoop { start: 0x18d4, end: 0x18e8 }],
     packed: &[],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-19696.15", 0x80000, "be0bd34a9216375c7204445f084f6c74c4d3b0c8", Role::Program),

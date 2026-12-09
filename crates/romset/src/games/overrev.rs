@@ -42,6 +42,7 @@ pub static OVERREV: Game = Game {
     // (docs/games/overrev.md).
     idle_loops: &[crate::IdleLoop { start: 0x12c44, end: 0x12c58 }],
     packed: &[],
+    last_main_pair_window: 0,
     // Its voices mostly play at DISDL 3: the sound board averages about
     // 5.5 dB below the other SCSP-only games (docs/hw/sound.md §6).
     volume_db: 6.0,

@@ -45,6 +45,7 @@ pub static INDY500: Game = Game {
     // (docs/games/indy500.md).
     idle_loops: &[crate::IdleLoop { start: 0x34914, end: 0x34928 }],
     packed: &[],
+    last_main_pair_window: 0,
     // A coin-start run's `make sound` averages -35 dBFS RMS, with
     // dynabb97's and hotd's (docs/hw/sound.md §6).
     volume_db: 0.0,

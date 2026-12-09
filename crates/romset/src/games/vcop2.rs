@@ -39,6 +39,7 @@ pub static VCOP2: Game = Game {
     // interrupt handler changes it, as vf2's does (docs/games/vcop2.md).
     idle_loops: &[crate::IdleLoop { start: 0x36fc, end: 0x3708 }],
     packed: &[Role::MainData, Role::CoproData, Role::Polygons, Role::TgpData],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-18524.12", 0x80000, "2979f8470cc31e6c5c32c6fec1a87dbd29b52309", Role::Program),

@@ -40,6 +40,7 @@ pub static GUNBLADE: Game = Game {
     // (docs/games/gunblade.md).
     idle_loops: &[crate::IdleLoop { start: 0x6a65c, end: 0x6a674 }],
     packed: &[],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-18988a.15", 0x80000, "fcfb0a4691cd7d66168c421e4e1694ecaea56ab2", Role::Program),

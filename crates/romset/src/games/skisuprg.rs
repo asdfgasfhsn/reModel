@@ -34,6 +34,7 @@ pub static SKISUPRG: Game = Game {
     // (docs/games/skisuprg.md).
     idle_loops: &[crate::IdleLoop { start: 0x44864, end: 0x44878 }],
     packed: &[],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-19489.15", 0x80000, "a38faeb97c65b379ad05f7311b55217118c8d2be", Role::Program),

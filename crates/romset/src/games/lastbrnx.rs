@@ -43,6 +43,7 @@ pub static LASTBRNX: Game = Game {
     // (docs/games/lastbrnx.md).
     idle_loops: &[crate::IdleLoop { start: 0x73f4, end: 0x7408 }],
     packed: &[],
+    last_main_pair_window: 0,
     // A coin-start run's audio averages -32.7 dBFS RMS (peak -13), with the
     // games here that play at 0 dB (docs/hw/sound.md §6).
     volume_db: 0.0,

@@ -46,6 +46,7 @@ pub static VSTRIKER: Game = Game {
     // program fetches them from 0x2825F30) and the stands, boards and pitch
     // lines (polygon models from 0x900000 on) were missing.
     packed: &[Role::MainData, Role::Polygons],
+    last_main_pair_window: 0,
     // A coin-start run's `make sound` averages -32 dBFS RMS (peak -13), with
     // the games here that play at 0 dB (docs/hw/sound.md §6).
     volume_db: 0.0,

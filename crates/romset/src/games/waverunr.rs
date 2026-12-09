@@ -40,6 +40,7 @@ pub static WAVERUNR: Game = Game {
     // (docs/games/waverunr.md).
     idle_loops: &[crate::IdleLoop { start: 0x353c4, end: 0x353d8 }],
     packed: &[],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-19282a.15", 0x80000, "a136bb80746f37450be51f98ca60791b4022035d", Role::Program),

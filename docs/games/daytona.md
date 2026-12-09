@@ -70,6 +70,36 @@ same board.
   sky with clouds), the "V.R." view-button screen and the ranking tables,
   textured and lit, with the 2A layouts of polygon and texture ROM and
   video RAM.
+- *Confirmed (from the code, and by running it):* the test menu's **MEMORY
+  TEST** (cursor to MEMORY TEST, START; it says PLEASE WAIT for roughly 1,000
+  frames of the test) lists two groups. The first, **IC 6-13**, is a
+  ROM checksum: a table in the program (`0x22F980`) gives each IC's number,
+  the address of its first byte, a stride of 2 and a byte count; the routine
+  at `0x292D8` runs a CRC-16 (CCITT polynomial `0x1021`, start 0, the table
+  at `0x239DE0`) over that many bytes and compares it with a 16-bit value
+  from the table at ROM `0x180`. Each IC is one byte lane of a 16-bit bus:
+  IC 6 the even bytes and IC 7 the odd bytes of `0x2800000`, 8/9 of
+  `0x2400000`, 10/11 of `0x2000000`, 12/13 of the program's RAM copy at
+  `0x200400`. The counts are `0x100000` for 6-9, `0x200000` for 10/11 and
+  `0x1FE00` for 12/13. The bytes seen are the halves of the chip pairs as
+  the loader builds the bus (the CRCs of 8-13 come out as the table's
+  values). The second group, **IC 45-50, 54, 55**, is RAM read and write
+  tests (tile RAM at `0x1000000`, the palette at `0x1800000` and others; a
+  table at `0x22FA10`, a pseudo-random pattern from `0x1234ABCD`), which
+  the board model passes (not decoded chip by chip).
+  *Before:* **IC 6 and IC 7 BAD**, everything else GOOD. *Cause:* the test
+  reads `0x100000` bytes at stride 2 of `0x2800000`, which is a 2 MB window,
+  but `epr-16724a.6`/`-16725a.7` are two 512 KB chips (1 MB as a pair) and
+  the packed bank ended there, so the second megabyte read as zero. The
+  table's values are the CRC of the pair **repeated**: the CRC of the 1 MB
+  twice over matches both (`0xD499`, `0xB85C`), a zero or `0xFF` fill does
+  not. The board decodes one address line fewer than the window has, as with
+  `stcc`'s main data pair in its slot (`model2c.md`). *After:* the pair
+  repeats through its 2 MB window (`Game::last_main_pair_window`); IC 6-13,
+  45-50, 54, 55 all read GOOD. The coin-start benchmark's state hash changes
+  with it (`e15632c50ca3f9f2` to `164e7e2f726ef9f2`), so the game does read
+  the second megabyte of the window in play; what it reads there is not yet
+  traced.
 - *Confirmed (from the game's own input test, test menu, by running it):*
   hold the test switch in attract (`test@1300-1330`) for the **TEST MODE**
   menu (BOOKKEEPING, GAME SYSTEM, COIN ASSIGNMENT, INPUT TEST, OUTPUT TEST,

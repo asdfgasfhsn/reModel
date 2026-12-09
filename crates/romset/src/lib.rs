@@ -714,6 +714,13 @@ pub struct Game {
     /// each in its own [`ROM_SLOT`]: bel's main data and polygon ROMs, of
     /// 16 Mbit chips, sit every 4 MB (its textures still take 8 MB slots).
     pub packed: &'static [Role],
+    /// Bytes of address space the last main-data pair of a packed bank
+    /// decodes, when that is more than the pair holds (0: the pair as it
+    /// is): the pair repeats to fill it, as a board that leaves an address
+    /// line off the chips. `daytona`'s two 512 KB chips (1 MB as a pair)
+    /// sit in a 2 MB window at `0x2800000`, which its memory test
+    /// checksums (`docs/games/daytona.md`).
+    pub last_main_pair_window: usize,
     /// Output level in dB on top of the player's mix, standing in for the
     /// cabinet amplifier's volume pot so games play at similar loudness.
     /// A listening choice: the ROMs don't set the analog gain.
@@ -1125,7 +1132,18 @@ impl RomSet {
     /// packed.
     pub fn bank(&self, role: Role) -> Vec<u8> {
         if self.game.packed.contains(&role) {
-            self.region32(role)
+            let mut bank = self.region32(role);
+            let window = self.game.last_main_pair_window;
+            if role == Role::MainData && window > 0 {
+                if let Some(&[lo, hi]) = role_pairs(self.game, role).last() {
+                    let pair = interleave16(&self.chips[lo], &self.chips[hi]);
+                    if !pair.is_empty() && pair.len() < window {
+                        bank.truncate(bank.len() - pair.len());
+                        fill_slot(&mut bank, &pair, window);
+                    }
+                }
+            }
+            bank
         } else {
             self.region32_slots(role, ROM_SLOT)
         }

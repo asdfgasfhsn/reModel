@@ -42,6 +42,7 @@ pub static SKYTARGT: Game = Game {
     // hotd's does (docs/games/skytargt.md).
     idle_loops: &[crate::IdleLoop { start: 0x379d4, end: 0x379e8 }],
     packed: &[Role::MainData, Role::CoproData, Role::Polygons, Role::TgpData],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-18406.12", 0x80000, "01cd519daaf6138d9df4940bf8bb5923a1f163df", Role::Program),

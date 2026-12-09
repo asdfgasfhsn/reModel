@@ -65,6 +65,7 @@ pub static VF2: Game = Game {
     // interrupt handler changes it (docs/games/vf2.md).
     idle_loops: &[crate::IdleLoop { start: 0x10f98, end: 0x10fa4 }],
     packed: &[Role::MainData, Role::CoproData, Role::Polygons, Role::TgpData],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-18385.12", 0x20000, "471c19389ceeec6138107dd81863320bd4825327", Role::Program),

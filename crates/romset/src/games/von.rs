@@ -42,6 +42,7 @@ pub static VON: Game = Game {
     // (0x98000C bit 2), counting passes in g0 (docs/games/von.md).
     idle_loops: &[crate::IdleLoop { start: 0x29a3c, end: 0x29a50 }],
     packed: &[],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("vo-prog0.usa", 0x80000, "8289be295f021acbf0c903513ba97ae7de50dedb", Role::Program),

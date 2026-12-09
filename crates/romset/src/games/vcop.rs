@@ -43,6 +43,7 @@ pub static VCOP: Game = Game {
     // hotd's does (docs/games/vcop.md).
     idle_loops: &[crate::IdleLoop { start: 0x9124, end: 0x9138 }],
     packed: &[Role::MainData, Role::CoproData, Role::Polygons],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-17166b.12", 0x20000, "0a9e0be447d3591e82efd40ef4acbfe7ae211579", Role::Program),

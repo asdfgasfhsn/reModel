@@ -43,6 +43,7 @@ pub static SCHAMP: Game = Game {
     // interrupt handler changes it (docs/games/schamp.md).
     idle_loops: &[crate::IdleLoop { start: 0x1163c, end: 0x11648 }],
     packed: &[],
+    last_main_pair_window: 0,
     // A coin-start run's `make sound` averages -28 dBFS RMS (peak -8), louder
     // than the games here that play at 0 dB (about -31 to -38): brought
     // down towards their middle, as doa (docs/hw/sound.md §6).

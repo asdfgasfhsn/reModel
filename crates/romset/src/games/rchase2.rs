@@ -47,6 +47,7 @@ pub static RCHASE2: Game = Game {
     // In 8 MB slots the program's pointers (0x2600000, 0x2C00000...) would
     // land in repeats of the first pair.
     packed: &[Role::MainData, Role::Polygons],
+    last_main_pair_window: 0,
     // A coin-start run's `make sound` averages -28.5 dBFS RMS (peak -6),
     // louder than the games here that play at 0 dB: brought down as
     // schamp's (docs/hw/sound.md §6).

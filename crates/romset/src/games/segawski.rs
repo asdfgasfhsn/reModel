@@ -38,6 +38,7 @@ pub static SEGAWSKI: Game = Game {
     // (docs/games/segawski.md).
     idle_loops: &[crate::IdleLoop { start: 0x4fd24, end: 0x4fd38 }],
     packed: &[],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-19963a.15", 0x80000, "7f1f600222447effb28cf2d56193ea9f45fd0646", Role::Program),

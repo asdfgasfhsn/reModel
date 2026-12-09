@@ -57,6 +57,7 @@ pub static DYNAMCOP: Game = Game {
     // motoraid's and srallyc's do (docs/games/dynamcop.md).
     idle_loops: &[crate::IdleLoop { start: 0x71194, end: 0x711a8 }],
     packed: &[Role::MainData, Role::CoproData, Role::Polygons, Role::TgpData],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-20930.12", 0x80000, "53b0f9dc8494effa077170ddced2d95f43a5f134", Role::Program),

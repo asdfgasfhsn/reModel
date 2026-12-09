@@ -44,6 +44,7 @@ pub static STCC: Game = Game {
     // (docs/games/stcc.md).
     idle_loops: &[crate::IdleLoop { start: 0x763d4, end: 0x763ec }],
     packed: &[],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-19570.15", 0x80000, "6f1e75d86a37b8579f968b2fb51d32a1a860697f", Role::Program),

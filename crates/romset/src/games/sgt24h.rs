@@ -46,6 +46,7 @@ pub static SGT24H: Game = Game {
     // interrupt handler sets it (docs/games/sgt24h.md).
     idle_loops: &[crate::IdleLoop { start: 0x5b3e0, end: 0x5b3ec }],
     packed: &[],
+    last_main_pair_window: 0,
     // Jaleco's driver plays its voices at DISDL 3 as on overrev: a race
     // averages about -38 dBFS RMS, as overrev's does (docs/hw/sound.md §6).
     volume_db: 6.0,

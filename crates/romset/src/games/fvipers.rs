@@ -51,6 +51,7 @@ pub static FVIPERS: Game = Game {
     // In 8 MB slots the second and third polygon pairs' fighters draw as
     // shards; packed textures draw Bahn's coat wrong.
     packed: &[Role::Polygons],
+    last_main_pair_window: 0,
     // A coin-start run's `make sound` averages -32 dBFS RMS (peak -12), with
     // the games here that play at 0 dB (docs/hw/sound.md §6).
     volume_db: 0.0,

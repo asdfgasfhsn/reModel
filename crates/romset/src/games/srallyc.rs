@@ -59,6 +59,7 @@ pub static SRALLYC: Game = Game {
     // the game copies to work RAM) (docs/games/srallyc.md).
     idle_loops: &[crate::IdleLoop { start: 0x5a379c, end: 0x5a37b4 }],
     packed: &[Role::MainData, Role::CoproData, Role::Polygons, Role::Textures, Role::TgpData],
+    last_main_pair_window: 0,
     volume_db: 10.0,
     files: &[
         rom("epr-17888c.12", 0x80000, "33abf9cdcee9583dc600c94e1e29ce260e8c5d32", Role::Program),

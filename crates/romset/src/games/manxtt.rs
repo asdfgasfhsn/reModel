@@ -49,6 +49,7 @@ pub static MANXTT: Game = Game {
     // srallyc's does (docs/games/manxtt.md).
     idle_loops: &[crate::IdleLoop { start: 0x3f1c, end: 0x3f34 }],
     packed: &[Role::MainData, Role::CoproData, Role::Polygons, Role::TgpData],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-18822d.12", 0x20000, "0fcf64598384012caea27394280de89a9348a47d", Role::Program),

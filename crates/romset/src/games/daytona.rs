@@ -75,6 +75,7 @@ pub static DAYTONA: Game = Game {
     // and the boot screens') (docs/games/daytona.md).
     idle_loops: &[crate::IdleLoop { start: 0x1394, end: 0x13a0 }, crate::IdleLoop { start: 0x1b8b8, end: 0x1b8c4 }],
     packed: &[Role::MainData, Role::CoproData, Role::Polygons, Role::TgpData],
+    last_main_pair_window: 0x20_0000,
     volume_db: 0.0,
     files: &[
         rom("epr-16722a.12", 0x20000, "a476a9a3531beef760c88c9634ed4a7d270e8ee7", Role::Program),

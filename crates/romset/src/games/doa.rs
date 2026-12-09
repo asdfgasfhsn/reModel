@@ -59,6 +59,7 @@ pub static DOA: Game = Game {
     // interrupt handler sets it, counting passes in g0 (docs/games/doa.md).
     idle_loops: &[crate::IdleLoop { start: 0x27e0, end: 0x27f4 }],
     packed: &[],
+    last_main_pair_window: 0,
     // A coin-start run's `make sound` averages -30 dBFS RMS (peak -11),
     // louder than the games here that play at 0 dB (about -31 to -38):
     // brought down towards their middle (docs/hw/sound.md §6).

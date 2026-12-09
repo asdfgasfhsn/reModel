@@ -48,6 +48,7 @@ pub static MOTORAID: Game = Game {
     // srallyc's and manxtt's do (docs/games/motoraid.md).
     idle_loops: &[crate::IdleLoop { start: 0x30204, end: 0x30218 }],
     packed: &[Role::MainData, Role::CoproData, Role::Polygons, Role::TgpData],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-20007.12", 0x80000, "a6a0fa8fb9d62d0cc2ac84ea3ad457953952d980", Role::Program),

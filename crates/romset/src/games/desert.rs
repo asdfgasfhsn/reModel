@@ -50,6 +50,7 @@ pub static DESERT: Game = Game {
     // (docs/games/desert.md).
     idle_loops: &[crate::IdleLoop { start: 0x2fc1c, end: 0x2fc24 }],
     packed: &[Role::MainData, Role::CoproData, Role::Polygons, Role::TgpData],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-16976.12", 0x20000, "f3e5f22ef1f3ff9c9a1ff7352cdad3e2c2977a51", Role::Program),

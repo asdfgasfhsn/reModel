@@ -62,6 +62,7 @@ pub static ZEROGUN: Game = Game {
     // (docs/games/zerogun.md).
     idle_loops: &[crate::IdleLoop { start: 0x549050, end: 0x549064 }],
     packed: &[],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-20439.15", 0x80000, "1e178e6bd2b1312cd6290f1be4b386f520465836", Role::Program),

@@ -60,6 +60,7 @@ pub static TOPSKATR: Game = Game {
     // g6) (docs/games/topskatr.md).
     idle_loops: &[crate::IdleLoop { start: 0x4820c, end: 0x48224 }],
     packed: &[],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-19755a.15", 0x80000, "5396da414beeb918e6f38f25a43dd76345a0c8ed", Role::Program),

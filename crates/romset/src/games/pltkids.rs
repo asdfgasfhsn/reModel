@@ -49,6 +49,7 @@ pub static PLTKIDS: Game = Game {
     // toggles it, counting passes in r4 (docs/games/pltkids.md).
     idle_loops: &[crate::IdleLoop { start: 0x55cf3c, end: 0x55cf50 }],
     packed: &[],
+    last_main_pair_window: 0,
     volume_db: 0.0,
     files: &[
         rom("epr-21285a.15", 0x80000, "14c3f5031f85c6756c00bc67765a967ebaf7eb7f", Role::Program),
