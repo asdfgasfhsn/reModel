@@ -146,6 +146,7 @@ Guides:
 - [docs/uplift-vision.md](docs/uplift-vision.md): where uplift is going: the vision, a map of capabilities and a ranked roadmap, with one spec per capability in [docs/uplift/](docs/uplift/README.md) (a design; not built).
 - [docs/mods.md](docs/mods.md): custom soundtracks and other mods.
 - [docs/mame-defects.md](docs/mame-defects.md): where MAME differs from the hardware, written up for upstream.
+- [CONTRIBUTING.md](CONTRIBUTING.md): reporting bugs, the clean-room and no-game-data rules, and what a pull request needs.
 
 Games: [docs/games/](docs/games/README.md) has one page per game with its findings.
 
