@@ -64,6 +64,28 @@ Such a game has Quit reModel in its Esc menu (Start and Select together
 on a pad), above Back to games. For a Steam Deck, a Steam entry per game:
 https://github.com/asdfgasfhsn/reModel/blob/main/docs/steam-deck.md
 
+Picture too bright or too dark
+------------------------------
+Esc, then the Picture page: its Screen rows adjust the finished picture
+for the screen you play on. Brightness (-5 to 5), Gamma (0.80 to 1.40;
+higher darkens the mid-tones) and Black level (Game's, Deeper, Deepest:
+for screens that show the game's black as grey). A strip of grey steps
+shows the effect while a row is chosen. Set in System settings they apply
+to every game; from a game's menu, to that game. For one run:
+--brightness N, --gamma X, --black-level 0|32|64.
+
+Operator (test) menu
+--------------------
+F2 is the cabinet's Test switch and F1 its Service switch. Press F2 in
+the attract screens (not during a game) for the game's operator menu:
+in most games F1 moves and F2 selects (the screen says how). What is
+changed there (difficulty, coin settings, free play, ...) is kept
+between sessions. Leave the gun calibration, link and cabinet settings
+alone: a changed link setting can stop a game starting on its own. To
+start from the defaults again, delete eeprom.bin and io-settings.bin or
+sram.bin from the game's folder (see Files).
+More: https://github.com/asdfgasfhsn/reModel/blob/main/docs/play.md#operator-test-menu
+
 Keys
 ----
 Top Skater:
@@ -144,8 +166,8 @@ a credit):
     V, B         view in, view out
 
 All games:
-    Esc          menu (pauses): save slots, sound mix, display, back to
-                 the games
+    Esc          menu (pauses): save slots, sound mix, picture,
+                 display, back to the games
     F1           service (cabinet switch)
     F2           test: opens the game's operator menu from the attract
                  screens
@@ -176,10 +198,15 @@ Files
 Settings, EEPROMs, save states and the session log go in the data folder:
 ~/.local/share/remodel on Linux ($XDG_DATA_HOME/remodel),
 ~/Library/Application Support/remodel on macOS, %APPDATA%\remodel on
-Windows:
+Windows (or data beside the player in portable mode):
 
     play-settings.txt           settings, as key = value lines
     <set>/eeprom.bin            the game's EEPROM (settings, records)
+    <set>/io-settings.bin       operator-menu settings for daytona, vcop
+                                and desert (kept on the I/O board)
+    <set>/sram.bin              backup RAM: operator-menu settings for
+                                vcop2, vf2, fvipers, schamp, sfight,
+                                vstriker, von and sgt24h
     <set>/saves/*.save          save states (quick, slot1 ... slot4)
     play.log                    what the last session printed (play.prev.log
                                 the one before): send it with a bug report

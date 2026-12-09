@@ -126,7 +126,7 @@ the worked examples (runs, snapshots, sound, benchmarks, capture) are in
 Guides:
 
 - [docs/usage.md](docs/usage.md): the full command catalogue with examples.
-- [docs/play.md](docs/play.md): the native player, its launcher and settings.
+- [docs/play.md](docs/play.md): the native player, its launcher and settings, with common questions (picture too bright, the operator menu, portable mode) first.
 - [docs/steam-deck.md](docs/steam-deck.md): the player on a Steam Deck, with a Steam entry for each game (untested on a Deck).
 - [docs/photo-mode.md](docs/photo-mode.md): the player's photo mode (free camera, time scrub, depth of field, captures).
 - [docs/web.md](docs/web.md): the browser build.

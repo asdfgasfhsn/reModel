@@ -398,7 +398,7 @@ parameters:
   by depth, not the game's order, except skies, shadows, translucent
   layers and large floors; `docs/enhancements.md`). Both off by default,
   both in the panel's Picture tab (with Custom), both applied live. The module's
-  `set_quality(aa, depth, texfilter, shading, crease, fine, balance, materials, relief, bloom)` takes them before
+  `set_quality(aa, depth, texfilter, shading, crease, fine, balance, materials, relief, bloom, brightness, gamma, blacklevel)` takes them before
   or after `start` (`texfilter` is a string: `off`, `mip`, `2`, `4`, `8` or
   `16`; anything else is off; `shading`, `crease`, `fine`, `balance`, `materials` and `relief` as below, and may be
   left out: flat, the game's angle, off, on, off, 2, off). Temporal anti-aliasing and upscaling
@@ -415,6 +415,14 @@ parameters:
   is the one `make check` builds and the native player runs; the
   browser's panel, URL parameter and `set_quality` argument were written
   against the player's and have not been run in a browser;
+- `brightness=N`, `gamma=G` and `blacklevel=K`, the screen adjustment
+  (issue #3, "too bright"; `docs/play.md`, "Screen"): brightness -5 to 5
+  (0, the default, as the game draws it), gamma in hundredths, 80 to 140 in
+  steps of 5 (100, the default, unchanged; above 100 darkens the
+  mid-tones), and black level 0 (the game's, the default), 32 (Deeper) or
+  64 (Deepest). In the panel's Picture tab as Brightness, Gamma and Black
+  level, not part of any preset, applied live; the last three
+  `set_quality` arguments;
 - `shading=vertex` (smooth shading; `shading=flat` or `off`, the default,
   the original; `shading=pixel`, the game's lighting per pixel) and
   `crease=40` (degrees, 0 to 180: faces meeting at a sharper angle keep a

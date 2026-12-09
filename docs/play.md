@@ -10,6 +10,48 @@ launcher (below); `--game ID` (`make play GAME=ID`) starts that game
 straight away; `--players N` (`make play GAME=srallyc PLAYERS=2`) starts it
 as linked machines on one split screen ("Link play (same screen)", below); `--host` and `--join HOST:PORT` start it as one machine of a linked game whose others are on other machines ("Network link play", below).
 
+## Common questions
+
+Short answers; each links to the full description further down.
+
+### The picture is too bright, or too dark
+
+Esc, then the **Picture** page: its **Screen** rows adjust the finished
+picture for the screen you play on. **Black level** (Game's, Deeper,
+Deepest) is for screens that show the game's black as grey; **Gamma**
+above 1.00 darkens the mid-tones; **Brightness** scales the whole
+picture. A strip of grey steps shows the effect while a row is chosen.
+Set in System settings, they apply to every game; from a game's menu, to
+that game alone. For one run: `--brightness N`, `--gamma X`,
+`--black-level 0|32|64`. Bloom, if it was turned on, also brightens the
+picture. Details: ["Screen"](#screen), below.
+
+### The operator (test) menu
+
+**F2** is the cabinet's Test switch and **F1** its Service switch. Press
+F2 in the attract screens (not during a game): in most games F1 moves
+and F2 selects. What is changed there is kept between sessions. Details,
+the games that differ, and what not to change: ["Operator (test)
+menu"](#operator-test-menu).
+
+### One game from a shortcut, a front end or Steam
+
+`remodel-play --game ID` (the ID is the set name: `daytona`, `srallyc`,
+`vf2`, ...). Such a game has **Quit reModel** in its Esc menu, and is
+stopped cleanly by Steam's Exit game or a front end, with its records and
+settings kept. Steam Deck: [steam-deck.md](steam-deck.md). Details: ["One
+game from a shortcut"](#one-game-from-a-shortcut), below.
+
+### Everything in one folder (portable)
+
+An empty `portable.txt` beside the player (beside `remodel-play.exe`, the
+`.AppImage` file, or `reModel.app`) keeps settings, saves, ROMs, photos
+and logs in a `data/` folder beside it. Details: ["Portable
+mode"](#portable-mode).
+
+## The player
+
+<a id="one-game-from-a-shortcut"></a>
 **One game from a shortcut.** A release download is the same player
 without `make`: `remodel-play --game daytona` (the AppImage, the Windows
 `remodel-play.exe` and macOS's `open -a reModel --args --game daytona` take
@@ -75,6 +117,7 @@ row), GPU only. The menu offers Off, Light (25), Medium (50) and Strong
 There is no fog setting: the games send no fog to smooth (same place,
 "Fog").
 
+<a id="screen"></a>
 **Screen** (settings `brightness`, `gamma` and `black_level`; `--brightness N`,
 `--gamma X` and `--black-level 0|32|64` for one run; all off by default). The
 Screen section of the menu's Picture page (and of System settings' Picture
@@ -2572,6 +2615,7 @@ platform's data folder: `$XDG_DATA_HOME/remodel` (normally
 `~/.local/share/remodel`) on Linux, `~/Library/Application Support/remodel`
 on macOS, `%APPDATA%\remodel` on Windows:
 
+<a id="portable-mode"></a>
 **Portable mode.** An empty file named `portable.txt` next to the player
 makes the data folder a `data/` folder beside it, made on first use, so
 the whole install can be copied or run from a USB stick. "Next to the
