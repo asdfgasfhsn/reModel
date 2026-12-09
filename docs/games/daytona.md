@@ -401,6 +401,26 @@ supported variants (docs/variants.md); the Turbo hacks `daytonat`/`daytonata` we
   but free play is only built into link play, so there is none. The program was not read through
   for link code, only run.
 
+## Wide views: the mini map
+
+*Confirmed (by running it, `--aspect 16:9` and `21:9`, `--hud edges`, frame 3,000 of a
+Beginner coin-start run, and frames 1,300 to 4,900 with the view buttons):* the course
+map, with its car markers, is 3D: untextured polygons in window 0, the scene's own
+window (the only 3D window of a race; no window of its own to name), drawn as the
+frame's first three object blocks (the outline 24 polygons, the markers 6 and 13) at a sort
+depth of 0 (under 0.0005; scene polygons sort from 0.04 up). Their 4:3 place is under the
+CONDITION box, in the right third; with the HUD at the edges the tile HUD moved out and the
+map stayed behind, between the radar box and the scene. It was the same window and blocks in the
+four V.R. views (view 2 and view 4 pressed in the race) and on the Advanced course
+(`wheel=0xA4`, a larger map). The manifest's `hud_element_windows` names
+`HUD_SCREEN_POLYS`: untextured polygons with a depth under 0.001 (any window) move together
+by the third of the screen their group's box is in, so the outline and the markers keep
+their layout, with the CONDITION box. The box of gray beside it (the radar's inner square,
+one polygon at depth 1.5 and a marker) is in the middle third, where nothing moves.
+*Unconfirmed:* Expert; the clones (`daytonas`, `daytonase`, ...) share the manifest but
+were not rendered at a wide view; a depth under 0.001 could in principle meet a scene
+polygon right at the camera, none was seen in the attract, menus, races or results tried.
+
 ## Wide views: the sky seam
 
 - *Generalised:* the method here (find the panorama in the map by comparing columns, take the shift most of the 4:3 view's columns agree on, read the sides from the ROM) is `model2::sky` for six more games in four layouts (`romset::SkyLayout`): `bel` and `desert` as this, `vf2` (and its versions), `fvipers` and `doa`/`doaa` in their own docs, "Wide views: the sky". Two additions apply here too: a view that fits several shifts takes one when they draw the same sides, or else the one nearest to where the last clear frame had the sky. `make sky-check` for every Daytona version is unchanged (the same panorama and column counts as below).

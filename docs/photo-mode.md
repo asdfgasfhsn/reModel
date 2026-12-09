@@ -356,8 +356,8 @@ pictures looked at):
   recompiled code when the game does, as run-ahead's machine does;
   `make photo-check RECOMP=1` is the check to run.
 - 3D HUD parts a game doesn't list as HUD windows in its manifest (the
-  speedometer needle in `srallyc`, `daytona`'s map) stay with the HUD off and
-  move with the free camera; windows drawn with another camera (mirrors)
+  speedometer needle in `srallyc`, `daytona`'s map, `overrev`'s needle) stay
+  with the HUD off and move with the free camera; windows drawn with another camera (mirrors)
   move too.
 - Things the game culled are missing from the free camera's view (above),
   and a sky drawn in tiles stays fixed (the **2D background** row).

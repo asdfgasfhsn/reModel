@@ -78,6 +78,25 @@ driver. A sit-down driving cabinet; no extra boards are needed.
   the wall drawn after it is half covered, as with the buffer off (the
   build before showed it whole).
 
+## Wide views: the rev counter's needle
+
+*Confirmed (by running it, `--aspect 16:9` and `21:9`, `--hud edges`, a coin-start race with
+the view button pressed at frames 3,000 and 3,600, and by dumping each frame's 3D windows):*
+the needle is one polygon in a 3D window of its own, clipped to a 128 by 128 box over the
+dial (x 354-482, y 264-392), and the window's number was 3 in every frame seen with a
+2D dial, but window 2 (the car, in one view) comes and goes, so the number is not relied on. In the
+cockpit view the dash is 3D (one 39-polygon window across the bottom) and there is no
+2D dial or needle to move. The window of 24 polygons clipped to the top middle (144-352 by
+0-112) is the course map, in the middle third, which stays put. Before, the dial moved to the
+edge and the needle stayed at its 4:3 place, over the road. Two things were needed: the manifest
+names `HUD_LONE_BOXED_POLY_WINDOWS`, every window after the first made of one polygon (the
+existing `HUD_LONE_POLY_WINDOWS`, for `srallyc`, wants it to cover the whole screen, which
+this one's clip does not), which then moves with the 2D element (the dial) holding its centre;
+and the window's clip box moves with the polygon, or the needle is clipped away where it was
+(a full-width clip is widened to the view as before, so `srallyc` and `topskatr` render
+identically at 16:9 and 21:9). *Unconfirmed:* `overrevb` (the 2B clone) at a wide view, and
+the other courses.
+
 ## Wide views: the sky
 
 Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9

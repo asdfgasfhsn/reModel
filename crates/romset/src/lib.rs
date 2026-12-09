@@ -611,6 +611,16 @@ pub struct Scene {
 /// single full-screen polygon, not one window number.
 pub const HUD_LONE_POLY_WINDOWS: usize = 31;
 
+/// A [`Game::hud_element_windows`] entry that means the flat polygons a
+/// game draws at sort depth 0 (screen-space HUD art in a 3D window, as
+/// `daytona`'s mini map), moved together with the HUD, not a window number.
+pub const HUD_SCREEN_POLYS: usize = 30;
+
+/// A [`Game::hud_element_windows`] entry that means every window after the
+/// first made of one polygon whatever its clip box (`overrev`'s needle);
+/// [`HUD_LONE_POLY_WINDOWS`] wants it to cover the whole screen.
+pub const HUD_LONE_BOXED_POLY_WINDOWS: usize = 29;
+
 /// Where a game keeps the panorama it streams into a scrolled tile map
 /// a few columns ahead of the scroll (an enhancement reads it: wide views
 /// draw the sides from it, not from the map's stale columns;
@@ -720,7 +730,9 @@ pub struct Game {
     /// polygon's centre (a needle with its dial), and stays put if none
     /// does. [`HUD_LONE_POLY_WINDOWS`] in the list stands for every window
     /// (after the first) that is one full-screen polygon, for a game whose
-    /// window numbers move with the camera.
+    /// window numbers move with the camera. [`HUD_SCREEN_POLYS`] stands for
+    /// the flat polygons at sort depth 0 in any window, moved together by
+    /// the third of the screen they are in.
     pub hud_element_windows: &'static [usize],
     /// The panorama a game streams into a scrolled tile map, for wide views.
     pub sky: Option<&'static SkySpec>,

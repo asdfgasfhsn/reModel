@@ -1267,7 +1267,13 @@ screen, `topskatr`'s speed gauge) or HUD among other 3D (`hud_element_windows`: 
 polygon moves with the 2D HUD element whose box contains its centre and stays
 put otherwise, `srallyc`'s rev counter needle, which is a polygon of its own,
 with its dial a tile element; the game numbers its window by the camera, so
-the manifest picks it as the window of one full-screen polygon).
+the manifest picks it as the window of one full-screen polygon). Two more
+selections exist for games whose HUD parts are not in a window of their own:
+`overrev`'s needle is the one polygon of a window clipped to a box over its
+dial (the window is numbered 2 or 3 by the camera; any one-polygon window after
+the first), and `daytona`'s mini map (the course outline and the car markers) is
+the flat polygons the game draws at sort depth 0 in the scene's own window, which
+move together by the third of the screen the map is in.
 
 **Continue.** Leaving a game (quitting, "Back to games", or starting
 another) keeps a resume state, `<data dir>/<set>/saves/resume.save` (the

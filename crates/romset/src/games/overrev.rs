@@ -22,7 +22,10 @@ pub static OVERREV: Game = Game {
     input_lag: 0,
     run_ahead_max: 0,
     hud_windows: &[],
-    hud_element_windows: &[],
+    // The rev counter's needle: one polygon in a window of its own, in a
+    // clip box over the dial, numbered 2 or 3 by the camera
+    // (docs/games/overrev.md, "Wide views: the rev counter's needle").
+    hud_element_windows: &[crate::HUD_LONE_BOXED_POLY_WINDOWS],
     sky: None,
     controls: CONTROLS,
     drive_board: None,

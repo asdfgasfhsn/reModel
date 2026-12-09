@@ -278,7 +278,10 @@ pub struct View {
     /// contains its centre, and stays put if none does. Bit
     /// [`LONE_POLY_WINDOWS`] stands for every window after the first that
     /// holds one polygon and covers the whole screen, wherever the game
-    /// numbers it.
+    /// numbers it. Bit [`LONE_BOXED_POLY_WINDOWS`] stands for every window
+    /// after the first that holds one polygon, clipped or not. Bit [`SCREEN_POLYS`] moves, as one group by the third of
+    /// the screen it is in, the flat polygons the game draws at depth 0
+    /// (a mini map), in any window.
     pub hud_element_windows: u32,
     /// The game's own sky panorama, from its ROM, for the sides of a wide
     /// view (`crate::sky`); None: the sides repeat the map. Not part of the
@@ -289,6 +292,18 @@ pub struct View {
 /// The bit of [`View::hud_element_windows`] (window number 31, which no
 /// game reaches) that selects the windows made of one full-screen polygon.
 pub const LONE_POLY_WINDOWS: usize = 31;
+
+/// The bit of [`View::hud_element_windows`] (30, as above) that selects the
+/// flat (untextured) polygons at sort depth exactly 0, which a game draws
+/// as screen-space HUD art (`daytona`'s mini map): see [`HudLayout::anchor`].
+pub const SCREEN_POLYS: usize = 30;
+
+/// The bit of [`View::hud_element_windows`] (29) that selects every window
+/// after the first that holds exactly one polygon, whatever its clip box
+/// (`overrev`'s needle, in a box over its dial). [`LONE_POLY_WINDOWS`] asks
+/// the polygon to cover the whole screen, which leaves a clipped one (a
+/// mirror's frame) in place.
+pub const LONE_BOXED_POLY_WINDOWS: usize = 29;
 
 impl View {
     /// The hardware's own 496x384.
@@ -1636,19 +1651,24 @@ impl HudLayout {
     /// Move the polygons in `view`'s element HUD windows with the HUD element each
     /// lies in (a polygon in no element stays), before `raster::place`.
     pub fn anchor(&self, polys: &mut [crate::raster::Poly], view: &View) {
+        if view.hud_element_windows & (1 << SCREEN_POLYS) != 0 {
+            anchor_screen_polys(polys, view);
+        }
         if self.boxes.is_empty() {
             return;
         }
         let lone = view.hud_element_windows & (1 << LONE_POLY_WINDOWS) != 0;
+        let boxed = view.hud_element_windows & (1 << LONE_BOXED_POLY_WINDOWS) != 0;
         let mut count = std::collections::HashMap::<usize, usize>::new();
-        if lone {
+        if lone || boxed {
             for p in polys.iter() {
                 *count.entry(p.window).or_default() += 1;
             }
         }
         let element = |p: &crate::raster::Poly| {
-            let named = p.window < LONE_POLY_WINDOWS && view.hud_element_windows & (1 << p.window) != 0;
+            let named = p.window < LONE_BOXED_POLY_WINDOWS && view.hud_element_windows & (1 << p.window) != 0;
             named
+                || (boxed && p.window >= 1 && count[&p.window] == 1)
                 || (lone
                     && p.window >= 1
                     && count[&p.window] == 1
@@ -1662,14 +1682,53 @@ impl HudLayout {
                 (a.0.min(v.x), a.1.max(v.x), a.2.min(v.y), a.3.max(v.y))
             });
             let dx = self.shift_at((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-            for v in &mut p.points {
-                v.x += dx;
-            }
-            // Motion: as if the shift was the same in the previous image.
-            for h in &mut p.prev {
-                h[0] += dx * h[2];
-            }
+            shift_poly(p, dx);
         }
+    }
+}
+
+/// Sort depths under this count as 0 for [`SCREEN_POLYS`] (the map's are
+/// under 0.0005; the nearest scene polygon seen is at 0.04).
+const SCREEN_DEPTH: f32 = 1e-3;
+
+/// The flat polygons at sort depth 0 ([`SCREEN_POLYS`]) move together, by
+/// the third of the screen their group's box centre is in (`View::hud_shift`),
+/// so a map and its markers keep their layout. A depth of 0 comes only
+/// from a game's HUD art: scene polygons sort at their camera depth.
+fn anchor_screen_polys(polys: &mut [crate::raster::Poly], view: &View) {
+    let screen = |p: &crate::raster::Poly| p.texture.is_none() && p.key.abs() < SCREEN_DEPTH;
+    let (lo, hi) = polys
+        .iter()
+        .filter(|p| screen(p))
+        .flat_map(|p| p.points.iter())
+        .fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.x), a.1.max(v.x)));
+    if lo > hi {
+        return;
+    }
+    let dx = view.hud_shift((lo + hi) / 2.0);
+    if dx == 0.0 {
+        return;
+    }
+    for p in polys.iter_mut().filter(|p| screen(p)) {
+        shift_poly(p, dx);
+    }
+}
+
+/// Move a polygon `dx` game pixels sideways: its points, its motion data
+/// (as if the shift was the same in the previous image) and its window's
+/// clip box, unless that spans the whole width (`raster::place` widens
+/// those): a needle clipped to a box over its dial would otherwise move out
+/// of it and vanish.
+fn shift_poly(p: &mut crate::raster::Poly, dx: f32) {
+    for v in &mut p.points {
+        v.x += dx;
+    }
+    for h in &mut p.prev {
+        h[0] += dx * h[2];
+    }
+    if !(p.clip.0 <= 1.0 && p.clip.2 >= WIDTH as f32 - 1.0) {
+        p.clip.0 += dx;
+        p.clip.2 += dx;
     }
 }
 
@@ -1838,6 +1897,69 @@ mod tests {
         assert_eq!(p[0].prev.iter().map(|h| h[0] / h[2]).collect::<Vec<_>>(), [4.0, 14.0, 14.0]);
     }
 
+    /// Depth-0 flat polygons ([`SCREEN_POLYS`]) move as one group by their
+    /// box's third; textured ones and ones with a scene depth stay.
+    #[test]
+    fn anchor_moves_screen_polygons_as_a_group() {
+        use crate::raster::{Poly, SVtx};
+        let v = |x, y| SVtx { x, y, iz: 0.5, uz: 0.0, vz: 0.0 };
+        let poly = |x: f32, key: f32, textured: bool| Poly {
+            points: vec![v(x, 10.0), v(x + 5.0, 10.0), v(x + 5.0, 20.0)],
+            key,
+            window: 0,
+            clip: (0.0, 0.0, 496.0, 384.0),
+            texture: textured.then_some(crate::raster::Texture {
+                x0: 0,
+                y0: 0,
+                w: 8,
+                h: 8,
+                mirror_x: false,
+                mirror_y: false,
+                bank: 0,
+                translucent: false,
+                luma_table: 0,
+            }),
+            colour: [0; 3],
+            luma: 0,
+            checker: false,
+            header: [0; 4],
+            block: 0,
+            at: 0,
+            shadow: false,
+            prev: vec![[x * 2.0, 20.0, 2.0]],
+            lit: Vec::new(),
+            pixel: None,
+            lit_range: [0, 255],
+            fine: false,
+            lamp: None,
+        };
+        let mut view = View::new(768, 16.0 / 9.0, Hud::Edges);
+        view.hud_element_windows = 1 << SCREEN_POLYS;
+        let pad = view.pad;
+        // A map on the right, its marker and an outline piece; a scene
+        // polygon of the same place and a textured depth-0 one.
+        let mut p = vec![
+            poly(400.0, 0.0, false),
+            poly(450.0, 0.0, false),
+            poly(410.0, 3.0, false),
+            poly(420.0, 0.0, true),
+            poly(430.0, 0.0004, false),
+        ];
+        HudLayout::default().anchor(&mut p, &view);
+        let x: Vec<f32> = p.iter().map(|p| p.points[0].x).collect();
+        assert_eq!(x, [400.0 + pad, 450.0 + pad, 410.0, 420.0, 430.0 + pad]);
+        assert_eq!(p[0].prev[0][0] / p[0].prev[0][2], 400.0 + pad);
+        // Centred: nothing moves.
+        let mut q = vec![poly(200.0, 0.0, false)];
+        HudLayout::default().anchor(&mut q, &view);
+        assert_eq!(q[0].points[0].x, 200.0);
+        // At the centre view nothing moves either.
+        view.hud = Hud::Center;
+        let mut r = vec![poly(400.0, 0.0, false)];
+        HudLayout::default().anchor(&mut r, &view);
+        assert_eq!(r[0].points[0].x, 400.0);
+    }
+
     /// A lone full-screen polygon window is anchored wherever the game
     /// numbers it; a many-polygon window and a clipped one are not.
     #[test]
@@ -1870,6 +1992,14 @@ mod tests {
         view.hud_element_windows = 1 << LONE_POLY_WINDOWS;
         HudLayout { boxes: vec![((0.0, 0.0, 100.0, 100.0), -7.0)] }.anchor(&mut p, &view);
         assert_eq!(p.iter().map(|p| p.points[0].x).collect::<Vec<_>>(), [10.0, 10.0, 10.0, 3.0, 10.0]);
+        // The boxed rule takes the clipped lone polygon too, not the pair.
+        let mut p = vec![poly(0, full), poly(1, full), poly(1, full), poly(2, full), poly(3, (5.0, 5.0, 50.0, 50.0))];
+        view.hud_element_windows = 1 << LONE_BOXED_POLY_WINDOWS;
+        HudLayout { boxes: vec![((0.0, 0.0, 100.0, 100.0), -7.0)] }.anchor(&mut p, &view);
+        assert_eq!(p.iter().map(|p| p.points[0].x).collect::<Vec<_>>(), [10.0, 10.0, 10.0, 3.0, 3.0]);
+        // A clip box goes with its polygon; a full-width one stays.
+        assert_eq!((p[4].clip.0, p[4].clip.2), (-2.0, 43.0));
+        assert_eq!((p[3].clip.0, p[3].clip.2), (0.0, 496.0));
     }
 
     #[test]
