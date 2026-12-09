@@ -569,6 +569,21 @@ the missed refreshes' frames too (up to `MAX_CATCH_UP`), so the game
 keeps its speed and the audio its pitch. A gap over 0.1 s is a stall,
 counted as one refresh and left to the audio queue.
 
+*Measured (2026-12-10, a private headless sway, `vcop` for 30 s, the game's
+frame counter; no VRR and `adaptive_sync on` alike):* with the display at 60,
+75, 120, 144, 165, 180 and 240 Hz the player ran 1,690 to 1,706 game frames
+in 30 s and 57.6 a second between a 20 s and a 50 s run (144 Hz): the
+arcade's 57.5. A headless sway gives the player no monitor (`refresh rate
+unknown`), so these runs are all on the clock; the display-following path
+(a monitor reported near 60 or 120 Hz) is covered by `counts_refreshes_gone`
+only. The follow rule is `per_refresh`: 0.95 to 1.1 of 57.524 Hz per frame
+per refresh (54.6 to 63.3 Hz), the same at half rate for 109 to 126.6 Hz; 75,
+90, 100, 144, 165, 180 and 240 Hz are on the clock, so no refresh rate
+gives a pacing double speed (a reported "double speed" at 120 or 144 Hz
+isn't from this code). The speed some players see on `vcop` and
+`skytargt` was the games' 30 Hz mode (`docs/games/vstriker.md`, "Frame
+rate"), not the display.
+
 The hand-over copies what the renderer reads from the machine shown
 (`gpu::BoardFrame`): the geometrizer's raster stream and texture point
 RAM, its smooth motion frame and lighting side channel (shared, not

@@ -120,6 +120,25 @@ bezel). The second game on the original Model 2 board
   in the tree) got through the first areas of stage 1 and kept the game
   progressing across continues; a blind sweep of aims does not.
 
+## Frame rate (30 Hz mode)
+
+- *Confirmed (the game's writes):* `vcop` writes `1` to the video control register `0x98000C` (bit 0 = 30 Hz) and `0` to the render mode (bit 2 clear), as `vstriker` does (`docs/games/vstriker.md`, "Frame rate"). Before 2026-12-10 the model applied the mode on the 2B only, so the game stepped on every vblank, 57.5 times a second, twice its rate (issue #8: "almost double the speed"). Now the frame bit toggles, and the geometrizer starts, on every second vblank: 28.76 steps a second.
+- *Confirmed (by running it and from the code, 2026-12-10):* the stage-select
+  countdown. `0x5016D0` is loaded with 300 (`0x12C`) and one comes off per step
+  (`0x1D58`); the screen shows `counter / 30` (`divi 30` at `0x67168`), 10 down
+  to 1. With the mode ignored a step took one vblank, so a digit lasted 30
+  vblanks, 0.52 s (`vcop2`'s lasts 60: it is in 60 Hz mode); with the mode on
+  a digit lasts 60 vblanks, 1.04 s, the 4.3% being the refresh
+  (`docs/hw/peripherals.md`). Steps counted at `0x50EE10` (the buffer
+  select the wait routine at `0x9124` flips): 1,577 in a 1,725-frame coin-start run
+  before, 792 after.
+- *Unconfirmed:* the continue countdown (`0x50EE24`, 600, one off a step,
+  shown as `counter / 60`, and 30 off a trigger press at `0xA9C4`) lasts 600 steps: 10.4 s
+  before, 20.9 s now (2.1 s a digit); it is the one clock here that reads as a
+  60-step-a-second design. Not measured against a cabinet, nor against
+  another emulator. The vblank interrupt (the game's input reads, `0x720`)
+  is kept at every vblank.
+
 ## Next
 
 1. A whole stage shot through to its boss and end (the aimed script above

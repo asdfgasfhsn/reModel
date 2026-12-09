@@ -279,8 +279,9 @@ pub struct Model2Bus {
     /// times how long it takes to change): toggles once per frame, or once
     /// per two frames in 30 Hz mode (`video_30hz`).
     pub frame_toggle: bool,
-    /// 30 Hz mode: bit 0 of what the game wrote to 0x98000C (`vstriker`
-    /// alone sets it, docs/games/vstriker.md, "Frame rate"). The frame bit
+    /// 30 Hz mode: bit 0 of what the game wrote to 0x98000C (`vstriker`,
+    /// `vcop`, `skytargt` and `desert` set it, docs/games/vstriker.md,
+    /// "Frame rate"). The frame bit
     /// then toggles, and the geometrizer starts a frame, on every second
     /// vblank only. Saved with `frame_toggle` in one byte.
     pub video_30hz: bool,
@@ -1205,9 +1206,9 @@ impl Model2Bus {
                 self.copro_ctrl = v;
             }
             0x0098_0008 => self.geo.control_write(v),
-            // Model 2B only for now: `vcop`, `skytargt` and `dynamcop` (2, 2A) write the same
-            // two values and are left at 60 Hz (docs/games/vstriker.md, "Frame rate").
-            0x0098_000c => self.video_30hz = self.sharc.is_some() && v & 1 != 0,
+            // Bit 0: 30 Hz mode, on every board (`vstriker`, `vcop`, `skytargt` and `desert`
+            // select it: docs/games/vstriker.md, "Frame rate").
+            0x0098_000c => self.video_30hz = v & 1 != 0,
             0x0098_0004..=0x0098_003f => {}
             0x00f8_0000 => self.board_ctrl = v as u8,
             0x00e8_0000 => {
@@ -2433,6 +2434,21 @@ mod tests {
         assert_eq!(b.read32(0x00f0_000c), 0xfffff - 2500);
         // Timer 3, not running, reads back as written (wrapping to 0xF00000).
         assert_eq!(b.read32(0x00f0_0000), 0xfffff);
+    }
+
+    /// Bit 0 of the video control register selects 30 Hz mode on every board,
+    /// not just the 2B's: `vcop` and `skytargt` (2A) write it, count their
+    /// clocks in 30ths (`divi 30`) and ran twice too fast with it ignored.
+    #[test]
+    fn thirty_hz_bit_applies_on_every_board() {
+        for game in ["vcop", "skytargt", "vstriker", "vcop2", "daytona"] {
+            let mut b = bus(game);
+            assert!(!b.video_30hz, "{game}");
+            b.write32(0x0098_000c, 1);
+            assert!(b.video_30hz, "{game}");
+            b.write32(0x0098_000c, 0);
+            assert!(!b.video_30hz, "{game}");
+        }
     }
 
     /// The word after the requests (what `lastbrnx`'s `ldl 0xE80000` takes

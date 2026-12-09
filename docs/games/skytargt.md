@@ -86,6 +86,15 @@ game over, sound. Not yet played by hand. The fourth Model 2A game.
   frames 2207, 2507 and 2707 of a coin-start run), the machine gun a frame
   later (from frame 2507), so `input_lag` and `run_ahead_max` are 1.
 
+## Frame rate (30 Hz mode)
+
+- *Confirmed (the game's writes):* `skytargt` writes `1` to the video control register `0x98000C` (bit 0 = 30 Hz) and `0` to the render mode (bit 2 clear), as `vstriker` does (`docs/games/vstriker.md`, "Frame rate"). Before 2026-12-10 the model applied the mode on the 2B only, so the game stepped on every vblank, 57.5 times a second, twice its rate (issue #8: "almost double the speed"). Now the frame bit toggles, and the geometrizer starts, on every second vblank: 28.76 steps a second.
+- *Confirmed (by running it, 2026-12-10):* the steps counted at `0x5259B8`
+  (flipped by the wait routine at `0x379D4`) were 1,613 in a 1,725-frame
+  coin-start run and are 809 with the mode on. Its time counters divide by
+  30 (`divi 30` at `0x32204`, `0x56934`, `0x92270`, `0x92578`), as `vcop`'s do.
+  *Unconfirmed:* which on-screen clock each is.
+
 ## Next
 
 1. Play it by hand; listing, poster, recompiled and browser builds.

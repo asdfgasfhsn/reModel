@@ -173,13 +173,19 @@ run-ahead 0 (input lag 0).
   second; the picture repeats on the odd vblanks (no new geometrizer
   frame), so smooth motion's in-betweens pair identical frames for it
   until it learns the mode (open).
-- *Open lead:* three non-2B games write the same two values: `vcop`
-  and `skytargt` (`1` to `0x98000C`, `0` to render mode, final) and
-  `dynamcop` (a `1` at some point, ending `0`/`0x4`). They poll the bit
-  (`vcop` 125M reads in 600M instructions) and may also be 30 Hz games, but
-  nobody has reported them fast and nothing here confirms it, so the mode
-  is applied on Model 2B only (`Model2Bus::video_30hz`); lifting that
-  changes their state hashes.
+- *Confirmed (2026-12-10, `vcop`, `skytargt`):* the lead was right. The
+  same two writes are `vcop` and `skytargt`'s (2A), and both count
+  their clocks in 30ths of a step like `vstriker` (`divi 30` on
+  the stage-select countdown, `vcop` `0x5016D0`, loaded with 300 and shown
+  as `counter / 30`, decremented once a step; `skytargt` has the same `divi 30` on counters at `0x524544` and `0x526F3C`, not yet followed to the screen),
+  where `vcop2` (60 Hz mode, `0` written) counts 60 steps a digit. With the
+  mode ignored they stepped on every vblank, 57.5 a second, so the digits
+  ran twice as fast as a second; the mode is now applied on every board
+  (`Model2Bus::video_30hz`) and a step takes two vblanks (`docs/games/vcop.md`,
+  "Frame rate (30 Hz mode)"). `desert` (original Model 2) writes `1` as
+  well, but waits on a byte its vblank handler counts, not on the frame bit
+  (its state hash is the same either way); `dynamcop` writes `1` early and
+  `0` at the end.
 - Not measured: a real board, or a manual's game-time setting (none found
   online for this game). The 30 steps a second, the single selection of
   30 Hz and the clock's 1.043 s are the evidence.
