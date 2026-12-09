@@ -1733,7 +1733,7 @@ impl Play {
             packs_default: format!("{}", settings::data_dir().join("<game>").join("texpack").display()),
             packs_found,
             photos: shown(&self.settings.photos_root),
-            photos_default: match (settings::launcher_data(), dirs::picture_dir()) {
+            photos_default: match (settings::confined_data(), dirs::picture_dir()) {
                 (Some(d), _) => d.join("photos").join("<game>").display().to_string(),
                 (None, Some(p)) => p.join("reModel").join("<game>").display().to_string(),
                 (None, None) => settings::data_dir().join("<game>").join("photos").display().to_string(),
@@ -5686,6 +5686,13 @@ impl ApplicationHandler<Wake> for Play {
 fn main() {
     recomp::register();
     model2::set_app_version(remodel_version::VERSION);
+    // Portable mode keeps the ROM hash cache in the data folder too (the
+    // romset crate reads this variable); still single-threaded here.
+    if let Some(cache) = settings::launcher_cache().filter(|_| settings::portable()) {
+        if std::env::var_os("REMODEL_ROM_CACHE").is_none() {
+            std::env::set_var("REMODEL_ROM_CACHE", cache.join("rom-sha1.tsv"));
+        }
+    }
     let mut settings = Settings::load();
     let opts = match options(&mut settings) {
         Ok(o) => o,
@@ -5699,11 +5706,12 @@ fn main() {
     };
     let log_path = log::start(&settings::data_dir());
     println!(
-        "reModel       {} on {}; JIT workers {}; data {}{}",
+        "reModel       {} on {}; JIT workers {}; data {} ({}){}",
         remodel_version::VERSION,
         log::host(),
         model2::jit::workers(),
         settings::data_dir().display(),
+        settings::data_why().text(),
         log_path.map_or(String::new(), |p| format!(", log {}", p.display()))
     );
     let gilrs = Gilrs::new().ok();

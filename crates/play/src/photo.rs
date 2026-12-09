@@ -534,7 +534,8 @@ fn describe_sampling(w: u32, h: u32, k: u32, msaa: u32) -> String {
 /// XDG pictures directory on Linux, Pictures on macOS and Windows), or
 /// `--photo-dir`. Without a pictures folder, `<data dir>/<set>/photos/`.
 /// With a photos folder chosen in System settings, `<folder>/<set>/`.
-/// Started by RecompLauncher (`RECOMPLAUNCHER_DATA`): `<data>/photos/<set>/`,
+/// Started by RecompLauncher (`RECOMPLAUNCHER_DATA`) or in portable mode:
+/// `<data>/photos/<set>/`,
 /// whatever was chosen (but `--photo-dir` still wins).
 pub fn dir(set: &str, over: Option<&Path>) -> PathBuf {
     if let Some(d) = over {
@@ -544,7 +545,7 @@ pub fn dir(set: &str, over: Option<&Path>) -> PathBuf {
         return root.join(set);
     }
     // Under RecompLauncher: `<data>/photos/<set>/`, in its folder.
-    if let Some(d) = crate::settings::launcher_data() {
+    if let Some(d) = crate::settings::confined_data() {
         return d.join("photos").join(set);
     }
     match dirs::picture_dir() {

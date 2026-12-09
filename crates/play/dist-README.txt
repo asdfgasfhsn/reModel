@@ -38,6 +38,15 @@ where it looked, and another folder can be typed in there (Scan).
     ./remodel-play --game ID  straight into a game
     ./remodel-play --help     all options
 
+Portable mode
+-------------
+Create an empty file named portable.txt next to remodel-play.exe (next to
+the .AppImage on Linux, next to reModel.app on macOS) and reModel keeps
+everything in a data folder named data beside it: settings, saves, the
+ROM folder (data/roms), photos, logs. Without the file it uses the
+folders above. The graphics driver's own shader cache stays where the
+driver puts it.
+
 Starting one game
 -----------------
 --game ID skips the start screen and boots that game; ID is the set

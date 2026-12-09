@@ -23,6 +23,9 @@ and that entry boots straight into the game.
    - **ROMs on an SD card or elsewhere:** start the AppImage once and type the
      folder in on its start screen (Scan); the folder is remembered.
      `--rom DIR` in an entry's Launch Options also works.
+   - **Everything beside the AppImage:** an empty `portable.txt` next to it
+     makes reModel keep its files (ROMs in `data/roms/`, saves) in a `data/`
+     folder there instead ([play.md](play.md), "Files").
 4. Run the AppImage once from the file manager. The start screen should list
    your games. If none show, it says where it looked.
 

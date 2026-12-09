@@ -2572,6 +2572,25 @@ platform's data folder: `$XDG_DATA_HOME/remodel` (normally
 `~/.local/share/remodel`) on Linux, `~/Library/Application Support/remodel`
 on macOS, `%APPDATA%\remodel` on Windows:
 
+**Portable mode.** An empty file named `portable.txt` next to the player
+makes the data folder a `data/` folder beside it, made on first use, so
+the whole install can be copied or run from a USB stick. "Next to the
+player" is: beside `remodel-play.exe` (Windows zip) or `remodel-play`
+(Linux archive), resolved through symlinks; beside the `.AppImage` file
+(the `APPIMAGE` variable; the executable itself sits in a read-only
+mount); beside `reModel.app` on macOS (not inside the bundle). The photos
+(`<data>/photos/<set>/`), caches (`<data>/cache`, ROM hashes included) and
+the default ROM folder (`<data>/roms`) go in it too, as the files below.
+The order is: `RECOMPLAUNCHER_DATA`, then `portable.txt`, then `out/` in
+the current directory (source tree), then the platform's folder. If
+`data/` can't be made or written (a read-only disk), the player says so
+with a warning on the terminal, and uses the next in that order
+instead. The startup line (`data PATH (REASON)`, also in `play.log`)
+shows what was chosen, and says `PORTABLE MODE FAILED` and why then.
+The release zips don't ship a `portable.txt`: the default stays the
+platform folder. Only the graphics driver's own shader cache is written
+elsewhere (by the driver).
+
 Started by RecompLauncher (`RECOMPLAUNCHER_DATA` set, not empty), the
 player keeps everything it writes in that folder instead, whether or not
 the current directory has an `out/`: the files below, the log, the photos
