@@ -111,14 +111,14 @@ impl Rec {
             run.last = Some(bytes);
             run.changes += 1;
         }
-        if frame % self.every == 0 {
+        if frame.is_multiple_of(self.every) {
             lines += &recording::hash_line(frame, s.machine.bus.state_hash());
             lines.push('\n');
         }
         let _ = run.out.write_all(lines.as_bytes());
         run.next = frame + 1;
         // About every five seconds of game time.
-        if frame % 300 == 0 {
+        if frame.is_multiple_of(300) {
             let _ = run.out.flush();
         }
     }
