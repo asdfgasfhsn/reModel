@@ -596,7 +596,39 @@ pub fn os_details() -> String {
         let name = c"kern.osrelease";
         if libc::sysctlbyname(name.as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) == 0 {
             let s = String::from_utf8_lossy(&buf[..len]);
-            return format!("macOS, Darwin kernel {}", s.trim_end_matches('\0').trim());
+            let mut pv = [0u8; 32];
+            let mut plen = pv.len();
+            let pname = c"kern.osproductversion";
+            let product = if libc::sysctlbyname(
+                pname.as_ptr(),
+                pv.as_mut_ptr().cast(),
+                &mut plen,
+                std::ptr::null_mut(),
+                0,
+            ) == 0
+            {
+                format!(" {}", String::from_utf8_lossy(&pv[..plen]).trim_end_matches('\0').trim())
+            } else {
+                String::new()
+            };
+            return format!("macOS{product}, Darwin kernel {}", s.trim_end_matches('\0').trim());
+        }
+    }
+    #[cfg(windows)]
+    // SAFETY: RtlGetVersion fills a struct whose size is set first.
+    unsafe {
+        use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
+        use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+        let mut v: OSVERSIONINFOW = std::mem::zeroed();
+        v.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
+        if RtlGetVersion(&mut v) == 0 {
+            // 10.0 is both; Windows 11 starts at build 22000.
+            let name = if v.dwMajorVersion == 10 && v.dwBuildNumber >= 22000 {
+                "Windows 11".to_string()
+            } else {
+                format!("Windows {}.{}", v.dwMajorVersion, v.dwMinorVersion)
+            };
+            return format!("{name}, build {}", v.dwBuildNumber);
         }
     }
     #[allow(unreachable_code)]
@@ -629,7 +661,7 @@ pub fn physical_cores() -> Option<usize> {
     None
 }
 
-fn cpu_name() -> String {
+pub fn cpu_name() -> String {
     #[cfg(target_os = "linux")]
     if let Ok(t) = std::fs::read_to_string("/proc/cpuinfo") {
         if let Some(l) = t.lines().find(|l| l.starts_with("model name")) {

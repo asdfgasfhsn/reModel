@@ -163,6 +163,7 @@ impl Sound {
                 supported.sample_format(),
                 supported.buffer_size()
             );
+            crate::report::facts().audio = line.clone();
             let mut last = LAST.lock().unwrap();
             if *last != line {
                 println!("audio         {line}");

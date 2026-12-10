@@ -41,6 +41,7 @@ pub use controls::conflict_text;
 mod figure;
 mod picture;
 mod players;
+mod report;
 mod system;
 use crate::theme::{self, Chip, Level, Toasts};
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Shape, Stroke};
@@ -105,6 +106,8 @@ pub enum Page {
     Players,
     /// The game's cheats (`cheats`).
     Cheats,
+    /// Help > Report a problem (`report`).
+    Report,
 }
 
 /// The settings tabs.
@@ -181,6 +184,8 @@ pub struct Menu {
     picture: picture::State,
     /// The Controls page's state.
     ctl: controls::State,
+    /// The Report a problem pages' state.
+    report: report::State,
     /// The slot the slots page has selected.
     slot_sel: u8,
     /// The slots' thumbnails as textures, loaded as the slots page opens,
@@ -732,6 +737,9 @@ impl Menu {
         }
         self.was_open = self.open;
         self.notices(ctx);
+        if !self.checking() {
+            crate::inputcheck::with(|l| l.on = false);
+        }
         if !self.open {
             self.capture = None;
             self.page = Page::Pause;
@@ -742,6 +750,7 @@ impl Menu {
             self.ctl = controls::State::default();
             self.picture = picture::State::default();
             self.sys = system::State::default();
+            self.report = report::State::default();
             self.thumbs.clear();
             self.reset_armed = None;
             self.operator_armed = None;
@@ -756,7 +765,8 @@ impl Menu {
         {
             paused_pill(ctx);
         }
-        let keys = if self.capture.is_none() && !self.editing() { menu_keys(ctx) } else { Vec::new() };
+        let keys =
+            if self.capture.is_none() && !self.editing() && !self.checking() { menu_keys(ctx) } else { Vec::new() };
         self.note_input(ctx, navs, &keys);
         let all: Vec<Nav> = navs.iter().chain(&keys).copied().collect();
         let navs = &all[..];
@@ -791,6 +801,7 @@ impl Menu {
             Page::Controllers => self.controllers_page(ctx, settings, view, navs, &mut actions),
             Page::Players => self.players_page(ctx, view, navs, &mut actions),
             Page::Cheats => self.cheats_page(ctx, view, navs, &mut actions),
+            Page::Report => self.report_page(ctx, settings, view, navs, &mut actions),
             Page::Controls => {}
         }
         if std::mem::take(&mut self.close_asked) {
@@ -969,6 +980,19 @@ impl Menu {
                     if focus.menu_row(ui, "Speed and latency", &format!("{speed} ›")) {
                         go = Some((Page::Settings, Tab::Motion));
                     }
+                    ui.add_space(6.0 * s);
+                    ui.horizontal(|ui| {
+                        ui.add_space(20.0 * s);
+                        ui.label(
+                            egui::RichText::new("HELP")
+                                .font(FontId::new(13.0 * s, theme::semibold()))
+                                .color(theme::TEXT_DIM),
+                        );
+                    });
+                    ui.add_space(1.0 * s);
+                    if focus.menu_row(ui, "Report a problem", "›") {
+                        go = Some((Page::Report, Tab::Display));
+                    }
                     if !playing && focus.menu_row(ui, "Quit reModel", "") {
                         actions.push(Action::Quit);
                     }
@@ -1016,6 +1040,9 @@ impl Menu {
         self.settings_focus = Focus::default();
         self.picture = picture::State::default();
         self.ctl = controls::State::default();
+        if page == Page::Report {
+            self.report = report::State::default();
+        }
         self.sys.fresh();
     }
 
@@ -2272,16 +2299,133 @@ mod tests {
         assert!(at(9).menu.on_controls());
         let r = at(10);
         assert_eq!((r.menu.page, r.menu.tab), (Page::Settings, Tab::Sound));
-        // Speed and latency is the last row.
-        for downs in [11, 30] {
-            let r = at(downs);
-            assert_eq!((r.menu.page, r.menu.tab), (Page::Settings, Tab::Motion), "{downs}");
+        assert_eq!((at(11).menu.page, at(11).menu.tab), (Page::Settings, Tab::Motion));
+        // Report a problem, under HELP, is the last row.
+        for downs in [12, 30] {
+            assert_eq!(at(downs).menu.page, Page::Report, "{downs}");
         }
     }
 
+    #[test]
+    fn help_has_report_a_problem_and_its_pages_follow() {
+        use super::report::Step;
+        let mut r = Rig::new("topskatr");
+        // The last row, in a HELP group under SETTINGS.
+        r.run(&[&[]]);
+        assert!(r.shows("HELP") && r.shows("Report a problem"));
+        r.press(12, Nav::Down).run(&[&[Nav::Accept], &[]]);
+        assert_eq!(r.menu.page, Page::Report);
+        assert!(r.shows("WHAT WENT WRONG"));
+        for kind in ["Crash or freeze", "Slow or stuttering", "Picture", "Sound", "Controls or input", "Something else"]
+        {
+            assert!(r.shows(kind), "{kind}");
+        }
+        // Next, with the first kind: what goes in the report.
+        r.press(6, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+        assert_eq!(r.menu.report.step, Step::Items);
+        for file in ["play.log", "play.prev.log", "settings.txt", "system.txt", "controllers.txt"] {
+            assert!(r.shows(file), "{file}");
+        }
+        assert!(r.shows("Nothing is sent"));
+        // Back goes to the kinds, and Back from there to the pause menu.
+        r.run(&[&[Nav::Back], &[]]);
+        assert_eq!(r.menu.report.step, Step::Kind);
+        r.run(&[&[Nav::Back], &[]]);
+        assert_eq!(r.menu.page, Page::Pause);
+    }
+
+    #[test]
+    fn the_controls_kind_runs_the_controller_check() {
+        use super::report::Step;
+        let mut r = Rig::new("topskatr");
+        r.press(12, Nav::Down).run(&[&[Nav::Accept], &[]]);
+        // Controls or input, then Next.
+        r.press(4, Nav::Down).run(&[&[Nav::Accept], &[]]);
+        r.press(2, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+        assert_eq!(r.menu.report.step, Step::Check);
+        assert!(r.menu.checking());
+        assert!(r.shows("CONTROLLER CHECK") && r.shows("Clear counters") && r.shows("Raw events"));
+        assert!(crate::inputcheck::with(|l| l.on), "the counters run while the page is up");
+        // Every button is the check's: only Back leaves, to the report.
+        r.run(&[&[Nav::Accept], &[Nav::Down], &[]]);
+        assert!(r.menu.checking());
+        r.run(&[&[Nav::Back], &[]]);
+        assert!(!r.menu.checking() && r.menu.report.step == Step::Items);
+        assert!(!crate::inputcheck::with(|l| l.on));
+    }
+
+    #[test]
+    fn system_settings_end_with_help_and_report_a_problem() {
+        let game = romset::games::find("topskatr").unwrap();
+        let mut menu = Menu { open: true, system: true, ..Default::default() };
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut s = GameSettings::default();
+        let mut fullscreen = false;
+        let sv = SystemView::default();
+        let mut run = |menu: &mut Menu, navs: &[Nav]| {
+            let view = View {
+                playing: None,
+                game: Some(game),
+                saves: &[],
+                max_anisotropy: 16,
+                temporal_supported: true,
+                has_bezel: false,
+                inherit: None,
+                system: Some(&sv),
+                run_ahead_dropped: false,
+                run_ahead_room: None,
+                pack: None,
+                materials: None,
+                look: None,
+                pad: Default::default(),
+                link: None,
+                running: false,
+                quit_row: false,
+                cheats: &[],
+                picture: None,
+                keeps: Keeps::default(),
+            };
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                menu.ui(ui.ctx(), &mut s, Prefs { fullscreen: &mut fullscreen }, &view, None, navs);
+            });
+            out.textures_delta.clear();
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        run(&mut menu, &[]);
+        let texts = run(&mut menu, &[]);
+        assert!(texts.iter().any(|t| t == "HELP") && texts.iter().any(|t| t == "Report a problem"), "{texts:?}");
+        // The eight pages, then Report a problem.
+        for _ in 0..8 {
+            run(&mut menu, &[Nav::Down]);
+        }
+        run(&mut menu, &[Nav::Accept]);
+        let texts = run(&mut menu, &[]);
+        assert_eq!(menu.page, Page::Report);
+        assert!(texts.iter().any(|t| t.contains("WHAT WENT WRONG")), "{texts:?}");
+        // On to the files: no game's settings or perf log.
+        for _ in 0..6 {
+            run(&mut menu, &[Nav::Down]);
+        }
+        run(&mut menu, &[Nav::Accept]);
+        let texts = run(&mut menu, &[]);
+        assert!(texts.iter().any(|t| t == "system.txt"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t == "settings.txt" || t == "perf.log"), "{texts:?}");
+    }
+
     /// The Esc menu with every optional row showing (Cheats, Players, Operator menu, Quit reModel)
-    /// fits the 720-point panel's body without scrolling: its last row and the version line are on
-    /// screen at rest.
+    /// fits the 720-point panel's body without scrolling down to its HELP group: everything above
+    /// it is on screen at rest, and the group (a header and a row) is a scroll away.
     #[test]
     fn the_pause_menu_with_every_row_fits_at_720() {
         let id = romset::games::ALL
@@ -2297,8 +2441,9 @@ mod tests {
             assert!(r.shows(row), "{row}: {:?}", r.texts);
         }
         let (content, view) = crate::focus::list_extent(&r.ctx, "pause").expect("the list was drawn");
-        assert!(content <= view + 0.5, "the Esc menu's rows are {content} points in a view of {view}");
-        assert!(r.shows(remodel_version::VERSION), "the version line: {:?}", r.texts);
+        let help = 60.0;
+        assert!(content <= view + help, "the Esc menu's rows are {content} points in a view of {view}");
+        assert!(r.shows("Report a problem"), "the HELP row: {:?}", r.texts);
     }
 
     /// Every help line of the settings pages runs to at most four lines at the panel's width, in
@@ -3375,8 +3520,8 @@ mod tests {
         r.run(&[&[Nav::Continue]]);
         assert!(!r.b.is_default(first));
         r.s.tuning.stick.dead = 30;
-        // Down to the last widget: the reset button.
-        r.press(40, Nav::Down).run(&[&[Nav::Accept]]);
+        // Down to the last widget (the controller check), and up to the reset button.
+        r.press(40, Nav::Down).press(1, Nav::Up).run(&[&[Nav::Accept]]);
         assert!(r.menu.ctl.armed.is_some() && !r.b.is_default(first), "the first press only asks");
         r.run(&[&[], &[Nav::Accept]]);
         assert!(r.b.is_default(first));

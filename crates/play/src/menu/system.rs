@@ -222,6 +222,18 @@ impl Menu {
                             go = Some((page, tab));
                         }
                     }
+                    ui.add_space(6.0 * s);
+                    ui.horizontal(|ui| {
+                        ui.add_space(20.0 * s);
+                        ui.label(
+                            egui::RichText::new("HELP")
+                                .font(FontId::new(13.0 * s, theme::semibold()))
+                                .color(theme::TEXT_DIM),
+                        );
+                    });
+                    if focus.menu_row(ui, "Report a problem", "›") {
+                        go = Some((Page::Report, Tab::Display));
+                    }
                     ui.add_space(10.0 * s);
                     if focus.menu_row(ui, "Quit reModel", "") {
                         actions.push(Action::Quit);

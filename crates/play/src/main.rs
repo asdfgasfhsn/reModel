@@ -42,6 +42,7 @@ mod focus;
 mod gpustart;
 mod gputime;
 mod hints;
+mod inputcheck;
 mod launcher;
 mod library;
 mod link;
@@ -58,6 +59,7 @@ mod preview;
 mod rec;
 #[cfg(test)]
 mod recomplauncher;
+mod report;
 mod saves;
 mod seats;
 mod settings;
@@ -1806,6 +1808,32 @@ fn refresh_hz(window: &Window) -> Option<f64> {
     window.current_monitor()?.refresh_rate_millihertz().map(|m| m as f64 / 1000.0)
 }
 
+/// A gamepad's GUID as gilrs reports it (hex).
+fn pad_guid(p: &gilrs::Gamepad) -> String {
+    p.uuid().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A controller for the system summary: name, GUID, ids, how gilrs maps it.
+fn describe_pad(p: &gilrs::Gamepad) -> String {
+    let ids = match (p.vendor_id(), p.product_id()) {
+        (Some(v), Some(d)) => format!(", usb {v:04x}:{d:04x}"),
+        _ => String::new(),
+    };
+    let steam = if p.name().to_lowercase().contains("steam") {
+        "; named Steam: Steam Input may be translating it (a guess from the name)"
+    } else {
+        ""
+    };
+    format!(
+        "{} (guid {}{ids}, system name \"{}\", mapping {:?}, {}{steam})",
+        p.name(),
+        pad_guid(p),
+        p.os_name(),
+        p.mapping_source(),
+        if p.is_connected() { "connected" } else { "not connected" }
+    )
+}
+
 /// For the log: the monitor the window is on, its refresh rate and scale.
 fn describe_display(window: &Window) -> String {
     let m = window.current_monitor();
@@ -2744,6 +2772,7 @@ impl Play {
     /// bezel included, or the launcher) as a window of `--shot-size` would,
     /// to a PNG.
     fn shot(&mut self, path: &Path) -> Result<(), String> {
+        self.refresh_report_facts();
         let ([w, h], ppp) = self.opts.shot_size;
         let Some(g) = &mut self.gpu else { return Err("no window".into()) };
         let format = g.config.format;
@@ -3229,6 +3258,75 @@ impl Play {
         [1.0, 0.5].into_iter().find(|k| (0.95..=1.1).contains(&(hz * k / FPS)))
     }
 
+    /// The controller check: what each of the game's buttons holds now,
+    /// read through its bindings from the devices as they are (not the
+    /// menu's gate), for the check's counters.
+    fn check_sample(&mut self) {
+        let now = Instant::now();
+        let Some(s) = self.session.as_ref().filter(|s| !s.preview) else { return };
+        let b = &s.bindings;
+        let n = b.controls().buttons.len();
+        let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
+        let tuning = self.values.tuning;
+        let mut dirs = romset::StickDirs::default();
+        let dirs = controls::read_sticks(&mut dirs, pad.as_ref(), tuning);
+        let gate = pad::Gate::default();
+        let devices = controls::Devices { keys: &self.keys, pad, gate: &gate, tuning, dirs, steer: [0.0; 8] };
+        inputcheck::with(|l| {
+            if l.acts.len() != n {
+                let acts = (0..n)
+                    .map(|i| {
+                        let keys = b.button(i).iter().map(|x| x.text()).collect::<Vec<_>>().join(" / ");
+                        (b.controls().buttons[i].label(), keys)
+                    })
+                    .collect();
+                l.set_actions(acts);
+            }
+            for i in 0..n {
+                l.action_device(i, model2::input::held(&devices, b.button(i)), now);
+            }
+        });
+    }
+
+    /// What only the player can see, for a report (`report::Facts`): the
+    /// window and the displays, the controllers, whether the launcher was shown.
+    fn refresh_report_facts(&self) {
+        let mut f = report::facts();
+        f.launcher_seen = self.launcher_seen;
+        f.pads = self.gilrs.as_ref().map_or_else(Vec::new, |g| g.gamepads().map(|(_, p)| describe_pad(&p)).collect());
+        if let Some(g) = &self.gpu {
+            let w = &g.window;
+            let size = w.inner_size();
+            f.window = format!(
+                "{}x{} px, {}, scale {}, on {}",
+                size.width,
+                size.height,
+                if w.fullscreen().is_some() { "fullscreen" } else { "windowed" },
+                w.scale_factor(),
+                describe_display(w)
+            );
+            f.displays = w
+                .available_monitors()
+                .map(|m| {
+                    let sz = m.size();
+                    let pos = m.position();
+                    format!(
+                        "{}: {}x{} @ {}, scale {}, at {},{}",
+                        m.name().unwrap_or_else(|| "unnamed".into()),
+                        sz.width,
+                        sz.height,
+                        m.refresh_rate_millihertz()
+                            .map_or("unknown refresh".to_string(), |mhz| format!("{:.2} Hz", mhz as f64 / 1000.0)),
+                        m.scale_factor(),
+                        pos.x,
+                        pos.y
+                    )
+                })
+                .collect();
+            f.displays.dedup();
+        }
+    }
+
     /// Take the gamepads' events (the last used one's) and `--nav`'s due
     /// now: see `pad_event`. Then the held direction's repeat, and Start
     /// and Select held long enough to open the menu.
@@ -3245,6 +3343,12 @@ impl Play {
         watch::run!(watch::MAIN, "gamepad poll");
         if let Some(g) = &mut self.gilrs {
             while let Some(ev) = g.next_event() {
+                inputcheck::with(|l| {
+                    if l.on {
+                        let p = g.gamepad(ev.id);
+                        l.pad_event(p.name(), &pad_guid(&p), &ev.event, now);
+                    }
+                });
                 match ev.event {
                     gilrs::EventType::Connected => {
                         let p = g.gamepad(ev.id);
@@ -3331,6 +3435,12 @@ impl Play {
             events.push((self.opts.nav.pop_front().unwrap().1, true, None));
         }
         self.stress_tick(now);
+        if self.menu.checking() {
+            self.check_sample();
+        }
+        if self.menu.reporting() && report::due() {
+            self.refresh_report_facts();
+        }
         self.pad_events += events.len() as u64;
         if !events.is_empty() {
             self.last_input = now;
@@ -6080,6 +6190,19 @@ impl ApplicationHandler<Wake> for Play {
             ));
         }
         let info = adapter.get_info();
+        {
+            let mut f = report::facts();
+            f.gpu_name = info.name.clone();
+            f.gpu_backend = format!("{:?}", info.backend);
+            f.gpu_type = format!("{:?}", info.device_type);
+            f.gpu_driver = info.driver.clone();
+            f.gpu_driver_info = info.driver_info.clone();
+            f.gpu_ids = format!("vendor {:#06x}, device {:#06x}", info.vendor, info.device);
+            f.present = format!(
+                "{mode:?} (offered {:?}), frame latency {}, {:?}",
+                caps.present_modes, config.desired_maximum_frame_latency, config.format
+            );
+        }
         println!(
             "gpu driver    {:?} backend, {:?}, driver \"{}\" {}{}",
             info.backend,
@@ -6264,6 +6387,20 @@ impl ApplicationHandler<Wake> for Play {
                     let fullscreen = !self.settings.fullscreen;
                     return self.set_prefs(fullscreen);
                 }
+                // The controller check counts every key: Esc leaves it.
+                if self.menu.checking() {
+                    if pressed && !event.repeat && code == KeyCode::Escape {
+                        return self.menu.check_back();
+                    }
+                    if pressed {
+                        self.keys.insert(code);
+                    } else {
+                        self.keys.remove(&code);
+                    }
+                    let name = controls::code_name(code).map_or_else(|| format!("{code:?}"), str::to_string);
+                    inputcheck::with(|l| l.key_event(&name, pressed, event.repeat, Instant::now()));
+                    return self.check_sample();
+                }
                 // The launcher reads its keys from egui.
                 if self.launcher.open {
                     return;
@@ -6389,6 +6526,7 @@ fn main() {
         }
     }
     let seats = pad_seats(gilrs.as_ref());
+    report::facts().cli_game = opts.game.is_some();
     let splash = splash::Splash::new(opts.splash);
     let launcher_view = settings.launcher_view;
     let stress = opts.stress.as_deref().map(|v| stress::Stress::parse(v).expect("checked when parsed"));

@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 
 /// The footer's height: the reset button and a line about where the
 /// bindings are kept (design points).
-const FOOT_H: f32 = 100.0;
+const FOOT_H: f32 = 148.0;
 /// How far the pad's moves put the pinned footer past the scrolling list.
 const SHIFT: f32 = 100_000.0;
 /// Reset asks twice within this long.
@@ -671,7 +671,7 @@ impl Menu {
 
         let spec = PanelSpec { game: name, heading: "Controls", back: true, extra_h: FOOT_H };
         let mut acts: Vec<(Slot, RowAct)> = Vec::new();
-        let (mut to_device, mut toggle_unbound, mut reset) = (None, false, false);
+        let (mut to_device, mut toggle_unbound, mut reset, mut check) = (None, false, false, false);
         let waited = self.capture_since.map_or(0, |(_, at)| at.elapsed().as_secs());
         let armed = self.ctl.armed.is_some();
         let ctl = &mut self.ctl;
@@ -756,7 +756,17 @@ impl Menu {
             ) {
                 reset = true;
             }
-            focus.shift_last(1, SHIFT);
+            if pill(
+                ui,
+                focus,
+                Rect::from_min_size(pos2(x, foot.top() + 56.0 * s), vec2(w, h)),
+                "Controller check",
+                Some(theme::RAISED),
+                true,
+            ) {
+                check = true;
+            }
+            focus.shift_last(2, SHIFT);
             let (text, colour) = if conflicts {
                 ("A key or button is on two actions: both get it.", theme::YELLOW)
             } else {
@@ -764,7 +774,7 @@ impl Menu {
             };
             let p = ui.painter();
             let galley = p.layout(text.to_string(), plain(s, TEXT_SIZE), colour, w);
-            p.galley(pos2(x, foot.top() + 58.0 * s), galley, colour);
+            p.galley(pos2(x, foot.top() + 104.0 * s), galley, colour);
             false
         });
         if let Some(d) = to_device {
@@ -777,6 +787,9 @@ impl Menu {
         }
         if toggle_unbound {
             self.show_unbound = !self.show_unbound;
+        }
+        if check {
+            self.open_check();
         }
         if reset {
             if self.ctl.armed.is_some() {

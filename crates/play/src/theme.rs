@@ -240,6 +240,12 @@ pub fn menu_row_with(ui: &mut Ui, id: egui::Id, label: &str, hint: &str, focused
 /// row's width with an ellipsis so nothing overlaps; dimmed when the row is
 /// disabled.
 pub fn menu_row2(ui: &mut Ui, id: egui::Id, title: &str, sub: &str, focused: bool) -> Response {
+    menu_row2_inset(ui, id, title, sub, focused, 0.0)
+}
+
+/// `menu_row2` with `inset` design points kept free on its right, for what
+/// the page paints there.
+pub fn menu_row2_inset(ui: &mut Ui, id: egui::Id, title: &str, sub: &str, focused: bool, inset: f32) -> Response {
     let s = scale(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0 * s), Sense::hover());
     let r = ui.interact(rect, id, Sense::click());
@@ -251,7 +257,7 @@ pub fn menu_row2(ui: &mut Ui, id: egui::Id, title: &str, sub: &str, focused: boo
         p.rect_filled(rect, ROW_RADIUS * s, Color32::from_white_alpha(14));
     }
     let pad = 20.0 * s;
-    let width = (rect.width() - 2.0 * pad).max(10.0);
+    let width = (rect.width() - 2.0 * pad - inset * s).max(10.0);
     let line = |text: &str, font: FontId, color: Color32| {
         let mut job = egui::text::LayoutJob::single_section(text.to_string(), egui::TextFormat::simple(font, color));
         job.wrap = egui::text::TextWrapping::truncate_at_width(width);
