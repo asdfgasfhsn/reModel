@@ -53,6 +53,22 @@ is bit-for-bit what it was:
 - **Texture packs** (`Renderer::set_pack`; `Quality::tex_filter`): see
   "Texture packs" below. With no pack set the pipelines, shaders and output
   are the ones above, unchanged.
+- **Render resolution** (`Quality::render`, a `RenderRes`): the 3D
+  layer drawn with fewer pixels than the output and scaled up before
+  compose; the 2D layers stay at the output size. `Screen` (the default)
+  draws at the output size, unchanged; `Percent(n)` (50 to 99) is that
+  share of the height and width, scaled up bilinearly; `Board(k)` is the
+  board's 384 lines times k (the width following the output's aspect),
+  scaled up sharp-bilinear: each source pixel is enlarged by the whole
+  number `sharp_factor` (k = ceil(output / source)), then scaled down
+  smoothly, so only a thin edge of each pixel is soft (`scale.rs`,
+  `scale.wgsl`). Vertices stay in output pixels; the raster shaders map
+  each fragment back to the output pixel it falls in (`fpx()`, from the
+  `rs` uniform field, the target's size over the output's), so the
+  software fill's clip rectangles and other per-pixel rules still apply
+  in output pixels. Multisampling works at the smaller
+  size. With temporal on, the temporal resolve does the upscaling instead
+  and `render` sets its internal size (below).
 - **Temporal anti-aliasing and upscaling** (`Quality::temporal`,
   `Quality::stipple`): see "Temporal path" below. Off (0, the default) the
   pipelines, shaders and output are the ones above, unchanged.
@@ -238,7 +254,10 @@ pixel, and eviction past the budget.
 ## Temporal path
 
 `Quality::temporal` (0 off; 100 TAA; 50-99 a render scale in percent;
-`set_quality` clamps it to 50..=100, or 0 without `temporal_supported`)
+`set_quality` clamps it to 50..=100, or 0 without `temporal_supported`;
+a `Quality::render` other than `Screen` takes the place of its percentage,
+which is how the player sets it: the player's `temporal` setting is only
+on or off, and its size is the render resolution)
 and `Quality::stipple` (`Blend` or `Keep`). What it is for, the resolve's
 rules and what was measured are in `docs/enhancements.md`; here, how it
 sits in the renderer (`crates/gpu/src/temporal.rs`, `temporal.wgsl`, the

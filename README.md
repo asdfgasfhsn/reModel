@@ -87,8 +87,8 @@ sound in the native player; the details, and what each game needed, are in
   native geometrizers replace the geometry programs (see [docs/gpu.md](docs/gpu.md),
   [docs/recompiler.md](docs/recompiler.md)).
 - **Enhancements:** widescreen views, smooth motion, run-ahead, anti-aliasing
-  (multisampled, or temporal with upscaling in the native player), a depth
-  buffer, smooth shading, bezels, texture packs and soundtrack mods
+  (multisampled, or temporal with upscaling in the native player), a lower
+  render resolution for slower graphics cards, a depth buffer, smooth shading, bezels, texture packs and soundtrack mods
   ([docs/enhancements.md](docs/enhancements.md),
   [docs/mods.md](docs/mods.md)).
 - **In the browser:** the same games on WebGPU, with a settings panel, gamepad

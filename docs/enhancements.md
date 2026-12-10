@@ -57,6 +57,7 @@ through DirectX 8/9's fixed-function pipeline.
 | Image | Anti-aliasing: MSAA 4x/8x on the GPU, supersampling in software | done, opt-in (2026-11-09); 8x native only, where the GPU has it (the browser has 4x) |
 | Image | Depth buffer | done, opt-in, partial (below), player and browser; current rules checked on all 18 games 2026-11-11 |
 | Image | Temporal anti-aliasing and upscaling (motion vectors, jitter) | done, opt-in, native player only (2026-11-10): needs the native geometrizer, replaces MSAA; thin polygons (wires) stay whole at 67% and 50% (2026-11-11), animated objects without motion data look soft (below) |
+| Image | Render resolution: the 3D layer drawn smaller (75%, 67%, 50%, or the board's lines times N with sharp pixels) and scaled up, for slower GPUs | done (0.18.4, 2026-12-10, issue #14), player only (`docs/play.md`, "Render resolution"; `docs/gpu.md`) |
 | Image | FSR 2 or DLSS in place of the built-in resolve, native only | idea; FSR checked and parked (2026-11-11, below) |
 | Models | Model replacement packs, keyed by ROM address | planned |
 | Models | Automatic smoothing (vertex normals, curved surfaces) | vertex normals done (smooth shading, below); curved-surface tessellation an idea |

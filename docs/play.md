@@ -3048,7 +3048,7 @@ A user reported that the player "can lock up when changing settings"
 250), from 4 s into a run, the player makes one change the way the menu
 would, from SEED so a run that hung can be repeated: one to three picture
 and pacing settings at once (wide, bezel, HUD placement, exact, smooth
-motion, run-ahead 0 to 3, anti-aliasing, temporal, stipple, depth buffer,
+motion, run-ahead 0 to 3, anti-aliasing, render resolution, temporal, stipple, depth buffer,
 shading, crease, finer levels, brightness balance, texture pack and
 filtering, materials, bloom, CRT, look, the mix), a whole picture style,
 the surface and views at a size (from 1x1 to 3440x1440), fullscreen on or
