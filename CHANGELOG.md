@@ -13,7 +13,7 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.18.6 (2026-12-10): fewer stalls, lighter menus
 
 - A late redraw no longer costs the game speed when the player is synced to the display (issue #28). A redraw catches up at most 2 frames, and the rest of a long gap's frames were dropped; after a stall of about 50 ms the display shows the queued pictures a millisecond apart, so each stall lost a frame. With stalls every few refreshes the game ran at 83-87% speed and the sound's pitch fell to follow it. Up to 2 frames it had no room for now run in the next redraws, while emulation is cheap (under half a refresh). No game's output changes.
 - The sound queue no longer runs dry at a game's start: it starts at 100 ms and settles to what the redraw gaps need within a second or two. Its margin over the longest recent gap now also counts the audio device's own callback period.
