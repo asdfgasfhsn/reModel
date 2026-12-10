@@ -511,7 +511,7 @@ fn dos_time(t: SystemTime) -> (u16, u16) {
     let secs = t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     let (y, m, d) = crate::saves::civil_from_days(secs.div_euclid(86_400));
     let r = secs.rem_euclid(86_400);
-    let time = ((r / 3600) << 11 | (r % 3600 / 60) << 5 | (r % 60) / 2) as u16;
+    let time = (((r / 3600) << 11) | ((r % 3600 / 60) << 5) | ((r % 60) / 2)) as u16;
     let date = (((y - 1980).clamp(0, 127) as u16) << 9) | ((m as u16) << 5) | d as u16;
     (time, date)
 }
