@@ -33,9 +33,21 @@ struct Screen {
     half: vec4f,
     // The halftone dots' colour.
     ink: vec4f,
+    // The target's size over the output's, per axis (0: the same): the 3D
+    // drawn smaller than the output (`Quality::render`). Vertices stay in
+    // output pixels (the NDC maps them onto any target size); a fragment's
+    // output pixel is `fpx`.
+    rs: vec2f,
+    pad: vec2f,
 }
 
 @group(0) @binding(0) var<uniform> screen: Screen;
+
+// The output pixel a fragment of the (possibly smaller) target falls in.
+fn fpx(pos: vec2f) -> vec2f {
+    let rs = select(screen.rs, vec2f(1.0), screen.rs.x <= 0.0 || screen.rs.y <= 0.0);
+    return floor(pos / rs);
+}
 @group(0) @binding(1) var<storage, read> polys: array<Poly>;
 // Render RAM from 0x11000000: texture banks at +0 / +0x200000, luma tables
 // at +0x400000.
@@ -155,7 +167,7 @@ fn translate(ch: u32, c: u32, lum: u32) -> u32 {
 
 fn shade(in: VsOut) -> vec4f {
     let p = polys[in.poly];
-    let px = floor(in.pos.xy);
+    let px = fpx(in.pos.xy);
     // The software fill's clip: rows cy0 <= y < cy1, pixel centres
     // cx0 <= x + 0.5 < cx1.
     if px.y < p.clip.y || px.y >= p.clip.w || px.x + 0.5 < p.clip.x || px.x + 0.5 >= p.clip.z {
@@ -236,7 +248,7 @@ fn outline_iz(poly: u32, px: vec2f, iz: f32) -> f32 {
 // The depth of polygon `poly` at fragment position `pos`, as
 // model2::raster::depth_value (times DEPTH_FACTOR).
 fn depth_at(poly: u32, pos: vec4f, iz: f32) -> f32 {
-    let z = outline_iz(poly, floor(pos.xy), iz) * (1.0 + f32(polys[poly].colour.w) * DEPTH_BIAS) * DEPTH_FACTOR;
+    let z = outline_iz(poly, fpx(pos.xy), iz) * (1.0 + f32(polys[poly].colour.w) * DEPTH_BIAS) * DEPTH_FACTOR;
     return z / (z + DEPTH_SCALE);
 }
 
@@ -341,7 +353,7 @@ fn shade_pack(in: VsOut) -> vec4f {
     if (p.flags & 32u) == 0u {
         return shade(in);
     }
-    let px = floor(in.pos.xy);
+    let px = fpx(in.pos.xy);
     if px.y < p.clip.y || px.y >= p.clip.w || px.x + 0.5 < p.clip.x || px.x + 0.5 >= p.clip.z {
         discard;
     }
@@ -416,7 +428,7 @@ fn shade_packf(in: VsPackOut, gx: vec3f, gy: vec3f) -> vec4f {
         o.poly = in.poly;
         return shade(o);
     }
-    let px = floor(in.pos.xy);
+    let px = fpx(in.pos.xy);
     if px.y < p.clip.y || px.y >= p.clip.w || px.x + 0.5 < p.clip.x || px.x + 0.5 >= p.clip.z {
         discard;
     }
@@ -1005,7 +1017,7 @@ fn pack_lit_l(p: Poly, rgb: vec3f, u: f32, v: f32) -> vec3f {
 
 // `shade` of polygon `p`.
 fn shade_l(in: VsOut, p: Poly) -> vec4f {
-    let px = floor(in.pos.xy);
+    let px = fpx(in.pos.xy);
     if px.y < p.clip.y || px.y >= p.clip.w || px.x + 0.5 < p.clip.x || px.x + 0.5 >= p.clip.z {
         discard;
     }
@@ -1043,7 +1055,7 @@ fn shade_pack_l(in: VsOut, p: Poly) -> vec4f {
     if (p.flags & 32u) == 0u {
         return shade_l(in, p);
     }
-    let px = floor(in.pos.xy);
+    let px = fpx(in.pos.xy);
     if px.y < p.clip.y || px.y >= p.clip.w || px.x + 0.5 < p.clip.x || px.x + 0.5 >= p.clip.z {
         discard;
     }
@@ -1072,7 +1084,7 @@ fn shade_packf_l(in: VsPackOut, p: Poly, gx: vec3f, gy: vec3f) -> vec4f {
         o.poly = in.poly;
         return shade_l(o, p);
     }
-    let px = floor(in.pos.xy);
+    let px = fpx(in.pos.xy);
     if px.y < p.clip.y || px.y >= p.clip.w || px.x + 0.5 < p.clip.x || px.x + 0.5 >= p.clip.z {
         discard;
     }
@@ -1096,26 +1108,26 @@ fn shade_packf_l(in: VsPackOut, p: Poly, gx: vec3f, gy: vec3f) -> vec4f {
 
 @fragment
 fn fs_l(in: VsOut) -> @location(0) vec4f {
-    return shade_l(in, poly_px(in.poly, floor(in.pos.xy)));
+    return shade_l(in, poly_px(in.poly, fpx(in.pos.xy)));
 }
 
 @fragment
 fn fs_depth_l(in: VsOut) -> DepthOut {
     var o: DepthOut;
-    o.colour = shade_l(in, poly_px(in.poly, floor(in.pos.xy)));
+    o.colour = shade_l(in, poly_px(in.poly, fpx(in.pos.xy)));
     o.depth = depth_at(in.poly, in.pos, in.attr.x);
     return o;
 }
 
 @fragment
 fn fs_pack_l(in: VsOut) -> @location(0) vec4f {
-    return shade_pack_l(in, poly_px(in.poly, floor(in.pos.xy)));
+    return shade_pack_l(in, poly_px(in.poly, fpx(in.pos.xy)));
 }
 
 @fragment
 fn fs_pack_depth_l(in: VsOut) -> DepthOut {
     var o: DepthOut;
-    o.colour = shade_pack_l(in, poly_px(in.poly, floor(in.pos.xy)));
+    o.colour = shade_pack_l(in, poly_px(in.poly, fpx(in.pos.xy)));
     o.depth = depth_at(in.poly, in.pos, in.attr.x);
     return o;
 }
@@ -1124,7 +1136,7 @@ fn fs_pack_depth_l(in: VsOut) -> DepthOut {
 fn fs_packf_l(in: VsPackOut) -> @location(0) vec4f {
     let gx = dpdx(in.attr_c);
     let gy = dpdy(in.attr_c);
-    return shade_packf_l(in, poly_px(in.poly, floor(in.pos.xy)), gx, gy);
+    return shade_packf_l(in, poly_px(in.poly, fpx(in.pos.xy)), gx, gy);
 }
 
 @fragment
@@ -1132,7 +1144,7 @@ fn fs_packf_depth_l(in: VsPackOut) -> DepthOut {
     let gx = dpdx(in.attr_c);
     let gy = dpdy(in.attr_c);
     var o: DepthOut;
-    o.colour = shade_packf_l(in, poly_px(in.poly, floor(in.pos.xy)), gx, gy);
+    o.colour = shade_packf_l(in, poly_px(in.poly, fpx(in.pos.xy)), gx, gy);
     o.depth = depth_at(in.poly, in.pos, in.attr.x);
     return o;
 }
@@ -1555,7 +1567,7 @@ fn pack_lit_m(p: Poly, rgb: vec3f, u: f32, v: f32) -> vec3f {
 
 // `shade_l`, with the relief rule per texel (`mat_at`).
 fn shade_m(in: VsOut, p: Poly) -> vec4f {
-    let px = floor(in.pos.xy);
+    let px = fpx(in.pos.xy);
     if px.y < p.clip.y || px.y >= p.clip.w || px.x + 0.5 < p.clip.x || px.x + 0.5 >= p.clip.z {
         discard;
     }
@@ -1601,7 +1613,7 @@ fn shade_pack_m(in: VsOut, p: Poly) -> vec4f {
     if (p.flags & 32u) == 0u {
         return shade_m(in, p);
     }
-    let px = floor(in.pos.xy);
+    let px = fpx(in.pos.xy);
     if px.y < p.clip.y || px.y >= p.clip.w || px.x + 0.5 < p.clip.x || px.x + 0.5 >= p.clip.z {
         discard;
     }
@@ -1637,7 +1649,7 @@ fn shade_packf_m(in: VsPackOut, p: Poly, gx: vec3f, gy: vec3f) -> vec4f {
         o.poly = in.poly;
         return shade_m(o, p);
     }
-    let px = floor(in.pos.xy);
+    let px = fpx(in.pos.xy);
     if px.y < p.clip.y || px.y >= p.clip.w || px.x + 0.5 < p.clip.x || px.x + 0.5 >= p.clip.z {
         discard;
     }
@@ -1661,13 +1673,13 @@ fn shade_packf_m(in: VsPackOut, p: Poly, gx: vec3f, gy: vec3f) -> vec4f {
 
 @fragment
 fn fs_mat(in: VsOut) -> @location(0) vec4f {
-    return shade_pack_m(in, mat_px(in.poly, floor(in.pos.xy), mat_xy(in.poly, in.attr)));
+    return shade_pack_m(in, mat_px(in.poly, fpx(in.pos.xy), mat_xy(in.poly, in.attr)));
 }
 
 @fragment
 fn fs_mat_depth(in: VsOut) -> DepthOut {
     var o: DepthOut;
-    o.colour = shade_pack_m(in, mat_px(in.poly, floor(in.pos.xy), mat_xy(in.poly, in.attr)));
+    o.colour = shade_pack_m(in, mat_px(in.poly, fpx(in.pos.xy), mat_xy(in.poly, in.attr)));
     o.depth = depth_at(in.poly, in.pos, in.attr.x);
     return o;
 }
@@ -1676,7 +1688,7 @@ fn fs_mat_depth(in: VsOut) -> DepthOut {
 fn fs_matf(in: VsPackOut) -> @location(0) vec4f {
     let gx = dpdx(in.attr_c);
     let gy = dpdy(in.attr_c);
-    return shade_packf_m(in, mat_px(in.poly, floor(in.pos.xy), mat_xy_f(in.poly, in.attr, gx, gy)), gx, gy);
+    return shade_packf_m(in, mat_px(in.poly, fpx(in.pos.xy), mat_xy_f(in.poly, in.attr, gx, gy)), gx, gy);
 }
 
 @fragment
@@ -1684,7 +1696,7 @@ fn fs_matf_depth(in: VsPackOut) -> DepthOut {
     let gx = dpdx(in.attr_c);
     let gy = dpdy(in.attr_c);
     var o: DepthOut;
-    o.colour = shade_packf_m(in, mat_px(in.poly, floor(in.pos.xy), mat_xy_f(in.poly, in.attr, gx, gy)), gx, gy);
+    o.colour = shade_packf_m(in, mat_px(in.poly, fpx(in.pos.xy), mat_xy_f(in.poly, in.attr, gx, gy)), gx, gy);
     o.depth = depth_at(in.poly, in.pos, in.attr.x);
     return o;
 }
@@ -1755,7 +1767,7 @@ struct IdOut {
 fn id_out(poly: u32, pos: vec4f, iz: f32) -> IdOut {
     var o: IdOut;
     let e = bitcast<vec4u>(outlines[bitcast<u32>(screen.toon.w) + poly]);
-    let z1 = outline_iz(poly, floor(pos.xy), iz);
+    let z1 = outline_iz(poly, fpx(pos.xy), iz);
     let z = z1 * (1.0 + f32(polys[poly].colour.w) * DEPTH_BIAS) * DEPTH_FACTOR;
     o.id = e.xy;
     o.iz = z1;
@@ -1768,7 +1780,7 @@ fn id_out(poly: u32, pos: vec4f, iz: f32) -> IdOut {
 // texels; a polygon with none of them reads no texel at all.
 fn id_cut(in: VsOut) {
     let p = polys[in.poly];
-    let px = floor(in.pos.xy);
+    let px = fpx(in.pos.xy);
     if px.y < p.clip.y || px.y >= p.clip.w || px.x + 0.5 < p.clip.x || px.x + 0.5 >= p.clip.z {
         discard;
     }

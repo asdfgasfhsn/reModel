@@ -468,7 +468,7 @@ impl Renderer {
             Some(share) => self.encode_id(enc, placed, view, &ids, &iz, share),
             // The 3D pass was temporal or had materials: the ID pass
             // prepares its polygons itself.
-            None => self.encode_3d(enc, polys, placed, src, view, &ids, None, Some(&iz)),
+            None => self.encode_3d(enc, polys, placed, src, view, &ids, None, Some(&iz), None),
         }
         // The scene's typical distance, steadied over frames (a camera cut
         // starts it again).
@@ -530,7 +530,7 @@ impl Renderer {
         }
         let mut screen: Vec<u8> =
             [view.width as f32, view.height as f32, view.sx, view.sy].iter().flat_map(|f| f.to_le_bytes()).collect();
-        let mut tail = [0.0f32; 12];
+        let mut tail = [0.0f32; 16];
         tail[3] = f32::from_bits(id_base);
         screen.extend(tail.iter().flat_map(|f| f.to_le_bytes()));
         let d = &self.device;

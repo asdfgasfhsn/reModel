@@ -655,7 +655,15 @@ impl Adv<'_> {
         let mid = rect.top() + head / 2.0;
         let btn = 30.0 * s;
         let right = Rect::from_center_size(pos2(rect.right() - 10.0 * s - btn / 2.0, mid), vec2(btn, btn));
-        let value_w = self.value_w;
+        let label_font = FontId::new(15.0 * s, theme::semibold());
+        // The value column is the widest value on the page, so the arrows
+        // line up; narrower on a row whose label would reach it (down to the
+        // row's own value), leaving a gap for the changed dot.
+        let label_end = rect.left()
+            + 14.0 * s
+            + painter.layout_no_wrap(label.to_string(), label_font.clone(), theme::TEXT).size().x;
+        let own_w = text_width(&painter, value, s) + VALUE_PAD * s;
+        let value_w = self.value_w.min((right.left() - btn - label_end - 24.0 * s).max(own_w));
         self.widest = self.widest.max(text_width(&painter, value, s));
         let left = Rect::from_center_size(pos2(right.left() - value_w - btn / 2.0, mid), vec2(btn, btn));
         for (b, glyph, on) in [(left, "◀", can.0), (right, "▶", can.1)] {
@@ -670,13 +678,7 @@ impl Adv<'_> {
             FontId::new(15.0 * s, theme::bold()),
             theme::CYAN_LIGHT,
         );
-        painter.text(
-            pos2(rect.left() + 14.0 * s, mid),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::new(15.0 * s, theme::semibold()),
-            theme::TEXT,
-        );
+        painter.text(pos2(rect.left() + 14.0 * s, mid), Align2::LEFT_CENTER, label, label_font, theme::TEXT);
         if changed {
             painter.circle_filled(pos2(left.left() - 12.0 * s, mid), 4.0 * s, theme::YELLOW);
         }
@@ -778,29 +780,89 @@ fn with_current(list: &[(u8, &str)], now: u8) -> Vec<(u8, String)> {
     out
 }
 
+/// The height the render resolutions are listed for when the picture's is
+/// not known (no game running).
+const RENDER_FALLBACK_HEIGHT: u32 = 1080;
+
+/// The render resolution choices for a picture `height` lines high, the
+/// most lines first: the screen's own, 75%, 67%, 50% and the board's
+/// multiples that are smaller than the picture. With temporal smoothing,
+/// whose upscaler draws no smaller than half, none under 50%.
+pub(super) fn render_choices(height: u32, temporal: bool) -> Vec<gpu::RenderRes> {
+    use gpu::RenderRes::{Board, Percent, Screen};
+    let mut list = vec![Screen, Percent(75), Percent(67), Percent(50)];
+    let line = model2::video::HEIGHT as u32;
+    list.extend((1..=gpu::BOARD_MULTIPLES).filter(|k| line * *k as u32 <= height.saturating_sub(1)).map(Board));
+    // The width does not change the lines (a 16:9 stand-in).
+    let lines = |r: gpu::RenderRes| r.size(height * 16 / 9, height).1;
+    list.retain(|r| !temporal || lines(*r) * 2 >= height);
+    list.sort_by_key(|r| std::cmp::Reverse(lines(*r)));
+    list
+}
+
+/// A render resolution's value as the row shows it. Its size, which does
+/// not fit beside the label, starts the help line (`render_help`).
+pub(super) fn render_label(r: gpu::RenderRes) -> String {
+    match r {
+        gpu::RenderRes::Screen => "Screen's".into(),
+        gpu::RenderRes::Percent(n) => format!("{n}%"),
+        gpu::RenderRes::Board(k) => format!("Board ×{k}"),
+    }
+}
+
+/// The render resolution row's help and its second, dim line.
+pub(super) fn render_help(r: gpu::RenderRes, screen: Option<(u32, u32)>, temporal: bool) -> (String, &'static str) {
+    let Some((w, h)) = screen else {
+        return match r {
+            gpu::RenderRes::Screen => ("Draws the 3D with your screen's own pixels. Lower is easier on the GPU.".into(), "For mini PCs and older graphics cards."),
+            gpu::RenderRes::Percent(_) => ("Draws the 3D smaller, then scales it up smoothly to your screen. The HUD and text stay sharp.".into(), "Easier on the GPU."),
+            gpu::RenderRes::Board(_) => ("Draws the 3D at the board's own lines, scaled up to your screen with square, sharp pixels. The HUD and text stay sharp.".into(), "The original look."),
+        };
+    };
+    let (rw, rh) = r.size(w, h);
+    match r {
+        gpu::RenderRes::Screen => (
+            format!("Draws the 3D with your screen's own pixels, {w}×{h}. Lower is easier on the GPU."),
+            "For mini PCs and older graphics cards.",
+        ),
+        _ if temporal => (
+            format!(
+                "Draws the 3D at {rw}×{rh} and temporal smoothing scales it up to your {w}×{h} screen. The HUD and text stay sharp."
+            ),
+            "Easier on the GPU.",
+        ),
+        gpu::RenderRes::Percent(_) => (
+            format!("Draws the 3D at {rw}×{rh}, then scales it up smoothly to your {w}×{h} screen. The HUD and text stay sharp."),
+            "Easier on the GPU.",
+        ),
+        gpu::RenderRes::Board(_) => (
+            format!(
+                "Draws the 3D at {rw}×{rh}, the board's {rh} lines, then scales it up to your {w}×{h} screen with \
+                 square, sharp pixels. The HUD and text stay sharp."
+            ),
+            "The original look.",
+        ),
+    }
+}
+
 /// The Advanced page's rows, for the settings that apply as things are set
 /// (the rest are left out, as in the other tabs).
 fn advanced_rows(ui: &mut egui::Ui, adv: &mut Adv, s: &mut GameSettings, view: &View) {
     let temporal = s.temporal_on() && view.temporal_supported;
-    // Resolution: with temporal smoothing, the share of the screen's
-    // pixels the 3D is drawn with.
-    if temporal {
-        let d = adv.differs(s, &["temporal"]);
-        let mut list: Vec<(u8, &str)> = vec![(100, "Screen's"), (75, "75%"), (67, "67%"), (50, "50%")];
-        let extra = (!list.iter().any(|o| o.0 == s.temporal)).then(|| format!("{}%", s.temporal));
-        if let Some(t) = &extra {
-            list.push((s.temporal, t));
-        }
-        adv.choose(
-            ui,
-            "Resolution",
-            d,
-            &mut s.temporal,
-            &list,
-            "How many pixels the 3D is drawn with, then scaled up to your screen.",
-            "Fewer is easier on the GPU.",
-        );
+    // Render resolution: how many pixels the 3D is drawn with, then scaled
+    // up. The player's, whatever the style (no dot).
+    let screen = view.picture.map(|p| (p[2].round().max(1.0) as u32, p[3].round().max(1.0) as u32));
+    let mut list: Vec<(gpu::RenderRes, String)> =
+        render_choices(screen.map_or(RENDER_FALLBACK_HEIGHT, |p| p.1), temporal)
+            .into_iter()
+            .map(|r| (r, render_label(r)))
+            .collect();
+    if !list.iter().any(|o| o.0 == s.render) {
+        list.push((s.render, render_label(s.render)));
     }
+    let list: Vec<(gpu::RenderRes, &str)> = list.iter().map(|(r, t)| (*r, t.as_str())).collect();
+    let (help, cost) = render_help(s.render, screen, temporal);
+    adv.choose(ui, "Render resolution", false, &mut s.render, &list, &help, cost);
     if !temporal {
         let d = adv.differs(s, &["aa"]);
         adv.choose(
@@ -815,7 +877,7 @@ fn advanced_rows(ui: &mut egui::Ui, adv: &mut Adv, s: &mut GameSettings, view: &
     }
     if !s.geo_chip && view.temporal_supported {
         let d = adv.differs(s, &["temporal"]);
-        let mut on = s.temporal > 0;
+        let mut on = s.temporal;
         if adv.toggle(
             ui,
             "Temporal smoothing",
@@ -826,7 +888,12 @@ fn advanced_rows(ui: &mut egui::Ui, adv: &mut Adv, s: &mut GameSettings, view: &
              little soft.",
             "Costs GPU time.",
         ) {
-            s.temporal = if on { 100 } else { 0 };
+            s.temporal = on;
+            // Temporal smoothing draws no smaller than half.
+            let height = screen.map_or(RENDER_FALLBACK_HEIGHT, |p| p.1);
+            if on && s.render.size(height * 16 / 9, height).1 * 2 < height {
+                s.render = gpu::RenderRes::Percent(50);
+            }
         }
     }
     let d = adv.differs(s, &["shading"]);
@@ -1037,7 +1104,9 @@ fn advanced_rows(ui: &mut egui::Ui, adv: &mut Adv, s: &mut GameSettings, view: &
 fn look_rows(ui: &mut egui::Ui, adv: &mut Adv, s: &mut GameSettings, look: &model2::look::Look) {
     use model2::look::{Kind, PARAMS, SPEED_LINES};
     group(ui, "LOOK");
-    for p in PARAMS.iter().chain([&SPEED_LINES]).filter(|p| !p.label.is_empty()) {
+    // Colours have no steps to choose between (`look.txt` sets them): their
+    // grid would be endless and its list run the player out of memory.
+    for p in PARAMS.iter().chain([&SPEED_LINES]).filter(|p| !p.label.is_empty() && !matches!(p.kind, Kind::Colour)) {
         let now = look.params.num(p.name);
         let text = |v: f32| match p.kind {
             Kind::Flag => (if v >= 0.5 { "On" } else { "Off" }).to_string(),

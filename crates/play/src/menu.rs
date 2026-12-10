@@ -1845,6 +1845,71 @@ mod tests {
         assert_eq!(custom_relief(r).as_deref(), Some("custom (1.5)"));
     }
 
+    /// The render resolution rows' choices for a picture's height, the
+    /// most lines first; the board's multiples only while smaller than the
+    /// picture; with temporal smoothing none under half.
+    #[test]
+    fn render_resolution_choices() {
+        use gpu::RenderRes::{Board, Percent, Screen};
+        use picture::render_choices;
+        assert_eq!(render_choices(1080, false), [Screen, Percent(75), Board(2), Percent(67), Percent(50), Board(1)]);
+        assert_eq!(render_choices(720, false), [Screen, Percent(75), Percent(67), Board(1), Percent(50)]);
+        assert_eq!(
+            render_choices(2160, false),
+            [Screen, Board(5), Percent(75), Board(4), Percent(67), Board(3), Percent(50), Board(2), Board(1)]
+        );
+        // A picture of exactly the board's lines has no multiple.
+        assert_eq!(render_choices(384, false), [Screen, Percent(75), Percent(67), Percent(50)]);
+        // Temporal: nothing under 50%.
+        assert_eq!(render_choices(1080, true), [Screen, Percent(75), Board(2), Percent(67), Percent(50)]);
+        assert_eq!(render_choices(720, true), [Screen, Percent(75), Percent(67), Board(1), Percent(50)]);
+        assert_eq!(
+            render_choices(2160, true),
+            [Screen, Board(5), Percent(75), Board(4), Percent(67), Board(3), Percent(50)]
+        );
+    }
+
+    /// The row's value names the choice; the help gives its real size and
+    /// what it does.
+    #[test]
+    fn render_resolution_labels_and_help() {
+        use gpu::RenderRes::{Board, Percent, Screen};
+        use picture::{render_help, render_label};
+        let at = Some((1920, 1080));
+        assert_eq!(render_label(Screen), "Screen's");
+        assert_eq!(render_label(Percent(67)), "67%");
+        assert_eq!(render_label(Board(1)), "Board ×1");
+        let help = |r, t| render_help(r, at, t);
+        assert_eq!(
+            help(Screen, false),
+            (
+                "Draws the 3D with your screen's own pixels, 1920×1080. Lower is easier on the GPU.".to_string(),
+                "For mini PCs and older graphics cards."
+            )
+        );
+        assert_eq!(
+            help(Percent(67), false),
+            (
+                "Draws the 3D at 1280×720, then scales it up smoothly to your 1920×1080 screen. The HUD and text stay sharp."
+                    .to_string(),
+                "Easier on the GPU."
+            )
+        );
+        assert_eq!(
+            help(Board(1), false),
+            (
+                "Draws the 3D at 683×384, the board's 384 lines, then scales it up to your 1920×1080 screen with \
+                 square, sharp pixels. The HUD and text stay sharp."
+                    .to_string(),
+                "The original look."
+            )
+        );
+        assert_eq!(
+            help(Percent(67), true).0,
+            "Draws the 3D at 1280×720 and temporal smoothing scales it up to your 1920×1080 screen. The HUD and text stay sharp."
+        );
+    }
+
     /// The menu over a game, headless, a frame at a time.
     struct Rig {
         ctx: egui::Context,
@@ -1867,6 +1932,8 @@ mod tests {
         /// The game's cheats as the menu is shown them.
         cheats: Vec<CheatRow>,
         no_picture: bool,
+        /// The game's look (the comic look's file), or None.
+        look: Option<model2::look::Look>,
     }
 
     impl Rig {
@@ -1916,6 +1983,7 @@ mod tests {
                 quit_row: false,
                 cheats: Vec::new(),
                 no_picture: false,
+                look: None,
             };
             // One frame to lay it out.
             rig.frame(&[], Vec::new());
@@ -1957,7 +2025,7 @@ mod tests {
                 run_ahead_room: None,
                 pack: None,
                 materials: None,
-                look: None,
+                look: self.look.as_ref(),
                 pad: Default::default(),
                 link: None,
                 running: self.running,
@@ -2673,9 +2741,9 @@ mod tests {
         };
         // Temporal everywhere but vstriker, which gets 4x multisampling.
         let s = preset("vstriker");
-        assert_eq!((s.aa, s.temporal, s.depth, s.shading), (4, 0, false, gpu::Shading::Flat));
+        assert_eq!((s.aa, s.temporal, s.depth, s.shading), (4, false, false, gpu::Shading::Flat));
         let s = preset("stcc");
-        assert_eq!((s.temporal, s.depth, s.shading, s.run_ahead), (100, false, gpu::Shading::Vertex, 1));
+        assert_eq!((s.temporal, s.depth, s.shading, s.run_ahead), (true, false, gpu::Shading::Vertex, 1));
         // Run-ahead at the useful maximum: sgt24h measured 4, offered 3; the
         // fighters whose stick has no lag get none.
         assert_eq!(preset("sgt24h").run_ahead, 3);
@@ -2698,7 +2766,7 @@ mod tests {
         // ... the picture rows do, and keep their values.
         s.depth = false;
         let t = s.clone().settled(topskatr);
-        assert_eq!((t.preset, t.temporal, t.shading), (Preset::Custom, 100, gpu::Shading::Vertex));
+        assert_eq!((t.preset, t.temporal, t.shading), (Preset::Custom, true, gpu::Shading::Vertex));
         // Another game's Enhanced isn't this one's.
         let mut s = GameSettings::default();
         s.apply_preset(Preset::Enhanced, topskatr);
@@ -2713,18 +2781,18 @@ mod tests {
         assert_eq!(r.s.preset, Preset::Original);
         r.open_picture().press(1, Nav::Down).press(1, Nav::Accept);
         assert_eq!((r.s.preset, r.s.aa, r.s.tex_filter), (Preset::Sharp, 4, model2::enhance::TexFilter::Mip));
-        assert_eq!((r.s.temporal, r.s.depth, r.s.shading), (0, false, gpu::Shading::Flat));
+        assert_eq!((r.s.temporal, r.s.depth, r.s.shading), (false, false, gpu::Shading::Flat));
         assert_eq!((r.s.smooth, r.s.crt), (false, 0));
         // Smooth modern: for topskatr temporal at full size, the depth
         // buffer, smooth shading, in-between frames.
         r.press(1, Nav::Down).press(1, Nav::Accept);
         assert_eq!(r.s.preset, Preset::Enhanced);
-        assert_eq!((r.s.temporal, r.s.depth, r.s.shading), (100, true, gpu::Shading::Vertex));
+        assert_eq!((r.s.temporal, r.s.depth, r.s.shading), (true, true, gpu::Shading::Vertex));
         assert_eq!((r.s.smooth, r.s.run_ahead, r.s.crt), (true, 0, 0));
         // CRT: Sharp with scanlines; nothing of Smooth modern left.
         r.press(1, Nav::Down).press(1, Nav::Accept);
         assert_eq!((r.s.preset, r.s.aa, r.s.crt), (Preset::Crt, 4, crate::settings::CRT_STYLE_STRENGTH));
-        assert_eq!((r.s.temporal, r.s.depth, r.s.smooth), (0, false, false));
+        assert_eq!((r.s.temporal, r.s.depth, r.s.smooth), (false, false, false));
         // Back to Arcade original: everything off again, CRT too.
         r.press(3, Nav::Up).press(1, Nav::Accept);
         assert_eq!(r.s.preset, Preset::Original);
@@ -2917,6 +2985,10 @@ mod tests {
     fn only_the_focused_row_shows_its_help() {
         let mut r = Rig::new("topskatr");
         r.open_advanced();
+        // The first row is the render resolution.
+        assert!(r.shows("Draws the 3D with your screen's own pixels"));
+        assert!(!r.shows("Softens jagged edges"));
+        r.press(1, Nav::Down);
         assert!(r.shows("Softens jagged edges"));
         assert!(!r.shows("Blends frames to remove shimmer"));
         r.press(1, Nav::Down);
@@ -2960,9 +3032,14 @@ mod tests {
         let mut r = Rig::new("topskatr");
         r.s.preset = Preset::Custom;
         r.open_advanced();
-        // Original rows: Edge smoothing, Temporal smoothing, Lighting,
-        // Glow, In-between frames, Wide screens, Texture pack, CRT.
-        r.press(4, Nav::Down).press(1, Nav::Right);
+        // Original rows: Render resolution, Edge smoothing, Temporal
+        // smoothing, Lighting, Glow, In-between frames, Wide screens,
+        // Texture pack, CRT.
+        r.press(1, Nav::Right);
+        assert_eq!(r.s.render, gpu::RenderRes::Percent(75));
+        r.press(1, Nav::Left);
+        assert_eq!(r.s.render, gpu::RenderRes::Screen);
+        r.press(5, Nav::Down).press(1, Nav::Right);
         assert!(r.s.smooth);
         r.press(1, Nav::Down).press(1, Nav::Right);
         assert!(!r.s.hud_edges);
@@ -2977,6 +3054,18 @@ mod tests {
         r.open_advanced();
         assert!(r.shows("Edge smoothing") && !r.shows("Temporal smoothing") && !r.shows("In-between frames"));
     }
+    /// With the comic look on, its numbers are rows and its colours are
+    /// not: a colour has no steps, and its endless list of values ran the
+    /// player out of memory (128 GiB asked for) as the page opened.
+    #[test]
+    fn the_comic_looks_rows() {
+        let mut r = Rig::new("topskatr");
+        (r.s.preset, r.s.look, r.look) = (Preset::Custom, true, Some(model2::look::Look::comic()));
+        r.open_advanced();
+        assert!(r.shows("Line weight") && r.shows("Dot pitch") && r.shows("Speed lines"));
+        assert!(!r.shows("Ink colour") && !r.shows("Dot colour"));
+    }
+
     #[test]
     fn motion_rows_and_the_run_ahead_cap() {
         // topskatr has no lag to hide: exact speed, smooth motion, nothing

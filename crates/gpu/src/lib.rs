@@ -22,6 +22,7 @@ mod crt;
 mod look;
 mod materials;
 mod photo;
+mod scale;
 mod temporal;
 mod tiles;
 
@@ -63,6 +64,13 @@ pub struct Quality {
     /// sub-pixel jitter and accumulated over frames, following motion
     /// ([`Renderer::present_bus_motion`]). Excludes `msaa` (set to 1).
     pub temporal: u8,
+    /// How many pixels the 3D layer is drawn with, scaled up to the output
+    /// ([`RenderRes`]; the default draws at the output size). With
+    /// `temporal` on this sets the internal size the temporal upscaler
+    /// draws at (when it is not `Screen`, it takes the place of
+    /// `temporal`'s own percentage). Only the 3D layer: the 2D layers
+    /// stay at output size. Multisampling works at the smaller size.
+    pub render: RenderRes,
     /// Checkerboard translucency with `temporal` on (ignored without).
     pub stipple: Stipple,
     /// Smooth shading (`model2::light`): `Flat` (the default, the
@@ -151,6 +159,7 @@ impl Default for Quality {
             depth: false,
             tex_filter: TexFilter::Off,
             temporal: 0,
+            render: RenderRes::Screen,
             stipple: Stipple::Blend,
             shading: Shading::Flat,
             crease: CREASE_AUTO,
@@ -233,6 +242,85 @@ impl Quality {
             n => n.parse::<u8>().ok().filter(|n| (50..=100).contains(n)),
         }
     }
+}
+
+/// The pixels the 3D layer is drawn with, before it is scaled up to the
+/// output (`Quality::render`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RenderRes {
+    /// The output's own pixels.
+    #[default]
+    Screen,
+    /// A share of the output's height and width, 50 to 99 percent
+    /// (67 is two thirds and 75 three quarters), scaled up smoothly.
+    Percent(u8),
+    /// The board's own lines times this (`model2::video::HEIGHT` each),
+    /// the width following the output's aspect, scaled up with square,
+    /// sharp pixels ([`sharp_factor`]).
+    Board(u8),
+}
+
+/// The most multiples of the board's lines offered.
+pub const BOARD_MULTIPLES: u8 = 9;
+
+impl RenderRes {
+    /// The drawn size for an output of `w` x `h` (never above it).
+    pub fn size(self, w: u32, h: u32) -> (u32, u32) {
+        let (w, h) = (w.max(1), h.max(1));
+        let lines = match self {
+            RenderRes::Screen => return (w, h),
+            RenderRes::Percent(n) => {
+                let (num, den) = match n {
+                    75 => (3u64, 4u64),
+                    67 => (2, 3),
+                    n => (n.min(100) as u64, 100),
+                };
+                let part = |v: u32| ((v as u64 * num * 2 + den) / (den * 2)).clamp(1, v as u64) as u32;
+                return (part(w), part(h));
+            }
+            RenderRes::Board(k) => model2::video::HEIGHT as u32 * k.max(1) as u32,
+        };
+        if lines >= h {
+            return (w, h);
+        }
+        (((w as u64 * lines as u64 * 2 + h as u64) / (h as u64 * 2)).max(1) as u32, lines)
+    }
+
+    /// Drawn smaller than an output of `w` x `h`.
+    pub fn scaled(self, w: u32, h: u32) -> bool {
+        self.size(w, h) != (w.max(1), h.max(1))
+    }
+
+    /// A setting by name: `screen`, a percent (50 to 99; 100 is `screen`)
+    /// or `board1`, `board2`, ...
+    pub fn parse(s: &str) -> Option<RenderRes> {
+        let s = s.trim().trim_end_matches('%');
+        if let Some(k) = s.strip_prefix("board") {
+            return k.parse::<u8>().ok().filter(|k| (1..=BOARD_MULTIPLES).contains(k)).map(RenderRes::Board);
+        }
+        match s {
+            "screen" | "100" => Some(RenderRes::Screen),
+            n => n.parse::<u8>().ok().filter(|n| (50..100).contains(n)).map(RenderRes::Percent),
+        }
+    }
+
+    /// The name [`RenderRes::parse`] reads.
+    pub fn name(self) -> String {
+        match self {
+            RenderRes::Screen => "screen".into(),
+            RenderRes::Percent(n) => n.to_string(),
+            RenderRes::Board(k) => format!("board{k}"),
+        }
+    }
+}
+
+/// How many times the sharp upscale first enlarges each drawn pixel (by
+/// whole multiples, square) for a picture of `src` pixels shown at `out`:
+/// the smallest whole number that reaches the output, so the final smooth
+/// step down is small and only the pixels' edges are soft.
+pub fn sharp_factor(out: (u32, u32), src: (u32, u32)) -> u32 {
+    let r = (out.0 as f64 / src.0.max(1) as f64).max(out.1 as f64 / src.1.max(1) as f64);
+    ((r - 1e-4).ceil() as u32).max(1)
 }
 
 /// How checkerboard (screen door) translucency is drawn with temporal
@@ -646,6 +734,8 @@ pub struct Renderer {
     bloom_sampler: wgpu::Sampler,
     /// The CRT pass and the wipe, and when they last drew.
     crt: crt::Crt,
+    /// The 3D layer's upscale from a smaller render (`Quality::render`).
+    upscale: Option<scale::Upscale>,
     crt_used: u64,
     /// The compose pipeline for the last output format used.
     compose: Option<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
@@ -1085,6 +1175,7 @@ impl Renderer {
             bloom,
             bloom_sampler,
             crt,
+            upscale: None,
             crt_used: 0,
             compose: None,
             adapter,
@@ -2521,14 +2612,19 @@ impl Renderer {
         target: &wgpu::TextureView,
         temporal: Option<&TemporalPass>,
         ids: Option<&wgpu::TextureView>,
+        scaled: Option<(u32, u32)>,
     ) {
         let t0 = self.tick();
-        let (w, h) = temporal.map_or((view.width as u32, view.height as u32), |t| t.size);
+        // `scaled`: the target is smaller than the output (`Quality::render`
+        // without temporal): the same vertices in output pixels, the shader
+        // finding each fragment's output pixel (`fpx`).
+        let (w, h) = temporal.map_or(scaled.unwrap_or((view.width as u32, view.height as u32)), |t| t.size);
         // The look's ID pass (look.rs): `target` is the ID image and `ids`
         // the 1/z image; the same polygons and depth rules, written as
         // what is there instead of colour, never temporal or multisampled.
         let id_pass = ids.is_some();
         debug_assert!(!(id_pass && temporal.is_some()));
+        debug_assert!(scaled.is_none() || (!id_pass && temporal.is_none()));
         let vertex_bytes = if temporal.is_some() { VERTEX_BYTES_T } else { VERTEX_BYTES };
         let q = self.quality;
         // Smooth shading: the lit pipelines only for frames with a lit
@@ -2607,6 +2703,8 @@ impl Renderer {
         let mut look_words = toon;
         look_words[3] = f32::from_bits(id_base);
         screen.extend(le(look_words.map(f32::to_le_bytes)));
+        let rs = scaled.map_or([0.0; 2], |(sw, sh)| [sw as f32 / view.width as f32, sh as f32 / view.height as f32]);
+        screen.extend(le([rs[0], rs[1], 0.0, 0.0].map(f32::to_le_bytes)));
         let screen = buffer("screen", &screen, wgpu::BufferUsages::UNIFORM);
         let mut entries = vec![
             wgpu::BindGroupEntry { binding: 0, resource: screen.as_entire_binding() },
@@ -2719,8 +2817,10 @@ impl Renderer {
             if let (Some(clear), true) = (&clear_pipeline, k > 0 && runs[k - 1].window != run.window) {
                 // Temporal: the rectangle in internal pixels, one more each
                 // side for the jitter.
-                let clip = temporal.map_or(run.clip, |tp| {
-                    let (sx, sy) = tp.rs;
+                let rs = temporal
+                    .map(|tp| tp.rs)
+                    .or_else(|| scaled.map(|(sw, sh)| (sw as f32 / view.width as f32, sh as f32 / view.height as f32)));
+                let clip = rs.map_or(run.clip, |(sx, sy)| {
                     (run.clip.0 * sx - 1.0, run.clip.1 * sy - 1.0, run.clip.2 * sx + 1.0, run.clip.3 * sy + 1.0)
                 });
                 let (x0, y0) = (clip.0.floor().max(0.0) as u32, clip.1.floor().max(0.0) as u32);
@@ -3072,7 +3172,7 @@ impl Renderer {
         let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
         let target = self.texture("3d layer", w, h, usage);
         let mut enc = self.device.create_command_encoder(&Default::default());
-        self.encode_3d(&mut enc, polys, placed, src, view, &target.create_view(&Default::default()), None, None);
+        self.encode_3d(&mut enc, polys, placed, src, view, &target.create_view(&Default::default()), None, None, None);
         let rgba = self.read_back(enc, &target, w, h);
         // Colour is premultiplied by coverage at multisampled edges.
         let un = |c: u8, a: u8| ((c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8;
@@ -3190,7 +3290,19 @@ impl Renderer {
             let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
             let layer3d = self.kept_texture("3d layer", w, h, usage);
             let layer3d_view = layer3d.create_view(&Default::default());
-            self.encode_3d(enc, polys, placed, src, view, &layer3d_view, None, None);
+            // Smaller than the output: drawn at its own size, then scaled up
+            // (the shaders keep working in output pixels, `fpx`).
+            let size = self.quality.render.size(w, h);
+            if size == (w, h) {
+                self.encode_3d(enc, polys, placed, src, view, &layer3d_view, None, None, None);
+            } else {
+                let small = self.kept_texture("3d small", size.0, size.1, usage);
+                let small_view = small.create_view(&Default::default());
+                self.encode_3d(enc, polys, placed, src, view, &small_view, None, None, Some(size));
+                let sharp = matches!(self.quality.render, RenderRes::Board(_));
+                let up = self.upscale.get_or_insert_with(|| scale::Upscale::new(&self.device, FORMAT));
+                up.encode(&self.device, enc, &small_view, size, &layer3d_view, (w, h), sharp);
+            }
             layer3d_view
         };
         // The look's ink pass over the finished 3D layer (the ID pass
@@ -3716,6 +3828,53 @@ pub fn adapter_name(adapter: &wgpu::Adapter) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn render_resolution_sizes() {
+        use RenderRes::{Board, Percent, Screen};
+        // 1080p: the percentages are exact shares, the board's multiples
+        // follow the picture's aspect.
+        assert_eq!(Screen.size(1920, 1080), (1920, 1080));
+        assert_eq!(Percent(75).size(1920, 1080), (1440, 810));
+        assert_eq!(Percent(67).size(1920, 1080), (1280, 720));
+        assert_eq!(Percent(50).size(1920, 1080), (960, 540));
+        assert_eq!(Board(1).size(1920, 1080), (683, 384));
+        assert_eq!(Board(2).size(1920, 1080), (1365, 768));
+        // A 4:3 picture.
+        assert_eq!(Board(1).size(1440, 1080), (512, 384));
+        // A multiple at or above the height is the height.
+        assert_eq!(Board(3).size(1920, 1080), (1920, 1080));
+        assert_eq!(Board(9).size(640, 480), (640, 480));
+        assert!(!Board(3).scaled(1920, 1080) && Board(2).scaled(1920, 1080) && !Screen.scaled(1, 1));
+        // Names.
+        for r in [Screen, Percent(75), Percent(67), Percent(50), Board(1), Board(9)] {
+            assert_eq!(RenderRes::parse(&r.name()), Some(r));
+        }
+        assert_eq!(RenderRes::parse("67%"), Some(Percent(67)));
+        assert_eq!(RenderRes::parse("100"), Some(Screen));
+        for bad in ["", "49", "0", "board0", "board10", "boardx", "x", "150"] {
+            assert_eq!(RenderRes::parse(bad), None, "{bad}");
+        }
+    }
+
+    /// The sharp upscale first enlarges each pixel by the smallest whole
+    /// number that reaches the output.
+    #[test]
+    fn sharp_scale_factor() {
+        assert_eq!(sharp_factor((1920, 1080), (683, 384)), 3);
+        assert_eq!(sharp_factor((1365, 768), (683, 384)), 2);
+        // An exact multiple needs no more.
+        assert_eq!(sharp_factor((1024, 768), (512, 384)), 2);
+        assert_eq!(sharp_factor((3840, 2160), (1440, 384 * 3)), 3);
+        assert_eq!(sharp_factor((1920, 1080), (1920, 1080)), 1);
+        // The wider axis decides when the two differ.
+        assert_eq!(sharp_factor((1000, 400), (100, 100)), 10);
+        // Never below 1, never a division by 0.
+        assert_eq!(sharp_factor((100, 100), (400, 400)), 1);
+        assert_eq!(sharp_factor((100, 100), (0, 0)), 100);
+    }
+
     fn validate(src: &str) -> naga::Module {
         let module = naga::front::wgsl::parse_str(src).expect("WGSL parses");
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default())

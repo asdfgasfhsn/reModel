@@ -198,13 +198,38 @@ setting `table_black` (`--table-black off` for one run; the browser build
 always has it on) draws the tables as they are, as before. The browser build has the same three rows in its settings panel
 (`brightness`, `gamma` and `blacklevel` in the URL).
 
+**Render resolution** (setting `render`, below; `--render
+screen|75|67|50|board1|board2|...` for one run; `screen` by default).
+How many pixels the 3D layer is drawn with before it is scaled up to the
+picture, for a mini PC or an older graphics card: `screen` is the
+picture's own pixels, 75, 67 and 50 are those shares of its height and
+width (two thirds for 67), scaled up smoothly (bilinear), and `board1`,
+`board2`, ... are the board's 384 lines times 1 to 9 (the width follows
+the picture's aspect: 683 by 384 for a 16:9 screen), scaled up with
+square, sharp pixels: each pixel is enlarged by the smallest whole number
+that reaches the screen, then scaled down smoothly, so a pixel is flat
+across its middle and only a thin edge where it doesn't fit the screen's
+grid is soft. A multiple is offered only while it is smaller than the
+picture. Only the 3D layer is drawn smaller: the tiles, the HUD, text and
+menus stay at the screen's size. Edge smoothing (`aa`) works at the
+smaller size. Like brightness it is the player's, whatever the style: a
+style leaves it as it is. The menu's Advanced page has it as its first
+row, "Render resolution", listing the choices from the most lines to the
+fewest ("67%", "Board ×1"); the focused row's help gives the size on the
+picture ("Draws the 3D at 1280×720 ..."). Photos and the launcher's
+previews are drawn at their own size. With temporal anti-aliasing the same row sets the temporal upscaler's size (below),
+50% or more; the list leaves out anything smaller.
+
 **Temporal anti-aliasing** (settings `temporal` and `stipple`, below;
-`--temporal off|taa|75|67|50` and `--stipple blend|keep` for one run; off
+`--temporal off|on|taa|75|67|50` and `--stipple blend|keep` for one run; off
 and blend by default). Each frame's 3D layer is drawn at a slightly
 different sub-pixel offset and blended into the picture so far, moved
-along each polygon's motion; `taa` draws it at full size, a percentage
-draws it that much smaller and upscales (50 to 100; the menu offers 75,
-67 and 50). The motion comes from smooth motion's recording, so turning
+along each polygon's motion, at the render resolution (above): the
+picture's own size by default, a smaller one is upscaled by the temporal
+resolve (50 to 100). Older settings files and flags gave both in one
+value: `temporal = taa` or `100` is on at the screen's size, and
+`temporal = 67` (or `--temporal 67`) is on at 67%: they are read as
+`temporal = on` and `render = 67`, and saved that way. The motion comes from smooth motion's recording, so turning
 temporal on turns that recording on (0.05-0.5 ms a game frame, plus one
 geometrizer replay: 0.2-0.4 ms on 2C, 1.4-1.8 ms on 2B) whether or not
 smooth motion's in-betweens are on; with them on, each in-between is
@@ -1265,7 +1290,7 @@ without anti-aliasing and the rest); they show in the game.
 Settings come in layers, lowest first, as in the
 browser build: the built-in defaults, the defaults for all games, the
 game's own, then the command line (`--mix`, `--hud`, `--aspect`, `--bezel`,
-`--exact`, `--smooth`, `--run-ahead`, `--aa`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
+`--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
 never saved, unless a setting it gave is changed in the launcher or menu
 (that change is then kept as any other). A layer keeps only what it sets. **System settings write the all-games layer,
 and a game's settings pages (its page's Game settings, the Esc menu in play)
@@ -2506,7 +2531,8 @@ events only, not yet with a real pad.
   opens a row for each picture setting, each "◀ value ▶" with a yellow dot
   where it differs from the style (or the style the Custom came from:
   "Custom (from Smooth modern)"), and only the focused row says what it does:
-  Resolution (the temporal render scale; shown with temporal smoothing on),
+  Render resolution (always the first row; the picture's pixels, a share of
+  them, or a multiple of the board's lines; no dot, as it is not a style's),
   Edge smoothing (multisampling; off while temporal smoothing is on),
   Temporal smoothing, Lighting (flat, smooth, per pixel), Glow (bloom),
   In-between frames (smooth motion; as before it does not make the style

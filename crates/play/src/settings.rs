@@ -124,11 +124,12 @@ pub const PRESET_KEYS: [&str; 18] = [
     "run_ahead",
 ];
 
-/// The rows of the Picture page's Screen section: brightness, gamma and
-/// black level (`gpu::Quality`). Not in `PICTURE_KEYS` or `PRESET_KEYS`:
-/// they are the player's, whatever the style, and changing them leaves the
-/// style as it is.
-pub const SCREEN_KEYS: [&str; 3] = ["brightness", "gamma", "black_level"];
+/// The rows that are the player's, whatever the style: the render
+/// resolution (what the GPU can do) and the Picture page's Screen section,
+/// brightness, gamma and black level (`gpu::Quality`). Not in
+/// `PICTURE_KEYS` or `PRESET_KEYS`: changing them leaves the style as it
+/// is, and choosing a style leaves them.
+pub const SCREEN_KEYS: [&str; 4] = ["render", "brightness", "gamma", "black_level"];
 
 /// A `gamma` setting: 0.80 to 1.40 in steps of 0.05, as hundredths.
 pub fn parse_gamma(v: &str) -> Option<u8> {
@@ -163,11 +164,15 @@ pub struct GameSettings {
     /// Anti-aliasing: samples a pixel (multisampling), 0 for none; 4 or 8,
     /// the GPU's own limit applying (docs/enhancements.md).
     pub aa: u32,
-    /// Temporal anti-aliasing (`gpu::Quality::temporal`): the 3D layer's
-    /// render scale in percent, 100 for TAA alone, 50 to 99 to upscale; 0
-    /// for none. Needs the native geometrizer (motion data comes from
-    /// smooth motion's recording); multisampling is off while it's on.
-    pub temporal: u8,
+    /// Temporal anti-aliasing (`gpu::Quality::temporal`). Needs the native
+    /// geometrizer (motion data comes from smooth motion's recording);
+    /// multisampling is off while it's on. Older files and flags set it
+    /// with a render scale as one value (`temporal = 67`): that is `render`
+    /// as well now.
+    pub temporal: bool,
+    /// How many pixels the 3D layer is drawn with (`gpu::Quality::render`),
+    /// with temporal smoothing or without.
+    pub render: gpu::RenderRes,
     /// With temporal on: keep the games' checkerboard (screen door)
     /// translucency as a pattern, rather than an even 50% blend.
     pub stipple_keep: bool,
@@ -270,7 +275,8 @@ impl Default for GameSettings {
             smooth: false,
             run_ahead: 0,
             aa: 0,
-            temporal: 0,
+            temporal: false,
+            render: gpu::RenderRes::Screen,
             stipple_keep: false,
             depth: false,
             shading: gpu::Shading::Flat,
@@ -302,7 +308,7 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 46] = [
+pub const KEYS: [&str; 47] = [
     "preset",
     "wide",
     "bezel",
@@ -311,6 +317,7 @@ pub const KEYS: [&str; 46] = [
     "smooth",
     "run_ahead",
     "aa",
+    "render",
     "temporal",
     "stipple",
     "depth",
@@ -382,11 +389,8 @@ impl GameSettings {
             "smooth" => self.smooth.to_string(),
             "run_ahead" => self.run_ahead.to_string(),
             "aa" => self.aa.to_string(),
-            "temporal" => match self.temporal {
-                0 => "off".to_string(),
-                100 => "taa".to_string(),
-                n => n.to_string(),
-            },
+            "render" => self.render.name(),
+            "temporal" => if self.temporal { "on" } else { "off" }.to_string(),
             "stipple" => if self.stipple_keep { "keep" } else { "blend" }.to_string(),
             "depth" => self.depth.to_string(),
             "shading" => self.shading.name().to_string(),
@@ -460,7 +464,19 @@ impl GameSettings {
             "smooth" => flag(v).map(|x| self.smooth = x).is_some(),
             "run_ahead" => v.parse::<u32>().ok().filter(|n| *n <= MAX_RUN_AHEAD).map(|n| self.run_ahead = n).is_some(),
             "aa" => v.parse::<u32>().ok().filter(|n| AA_LEVELS.contains(n)).map(|n| self.aa = n).is_some(),
-            "temporal" => gpu::Quality::parse_temporal(v).map(|n| self.temporal = n).is_some(),
+            "render" => gpu::RenderRes::parse(v).map(|r| self.render = r).is_some(),
+            // The older form: on or off, and with a number the render scale
+            // as well (`temporal = 67`; `taa` and 100 are the screen's own).
+            "temporal" => gpu::Quality::parse_temporal(v)
+                .map(|n| {
+                    self.temporal = n > 0;
+                    match (v, n) {
+                        ("on", _) | (_, 0) => {}
+                        (_, 100) => self.render = gpu::RenderRes::Screen,
+                        (_, n) => self.render = gpu::RenderRes::Percent(n),
+                    }
+                })
+                .is_some(),
             "stipple" => gpu::Stipple::parse(v).map(|s| self.stipple_keep = s == gpu::Stipple::Keep).is_some(),
             "depth" => flag(v).map(|x| self.depth = x).is_some(),
             "shading" => gpu::Shading::parse(v).map(|x| self.shading = x).is_some(),
@@ -565,7 +581,7 @@ impl GameSettings {
         }
         if p == Preset::Enhanced {
             let rec = game.map_or(romset::Recommended::DEFAULT, |g| g.recommended);
-            self.temporal = if rec.temporal { 100 } else { 0 };
+            self.temporal = rec.temporal;
             self.depth = rec.depth;
             self.shading = if rec.shading { gpu::Shading::Vertex } else { gpu::Shading::Flat };
             self.smooth = true;
@@ -606,7 +622,18 @@ impl GameSettings {
     /// (its motion data is smooth motion's). The GPU may still not have it
     /// (`gpu::temporal_supported`).
     pub fn temporal_on(&self) -> bool {
-        self.temporal > 0 && !self.geo_chip
+        self.temporal && !self.geo_chip
+    }
+
+    /// The temporal upscaler's share of the screen's size in percent, for
+    /// the renderer's `temporal` (100 at the screen's own size; a board
+    /// multiple's size depends on the view, which the renderer works out
+    /// from `render`).
+    fn temporal_percent(&self) -> u8 {
+        match self.render {
+            gpu::RenderRes::Percent(n) => n,
+            _ => 100,
+        }
     }
 
     /// Smooth motion's recording: for its in-betweens, or for temporal
@@ -647,7 +674,8 @@ impl GameSettings {
             msaa: self.aa,
             depth: self.depth,
             tex_filter: self.tex_filter,
-            temporal: if self.temporal_on() && supported { self.temporal } else { 0 },
+            temporal: if self.temporal_on() && supported { self.temporal_percent() } else { 0 },
+            render: self.render,
             stipple: if self.stipple_keep { gpu::Stipple::Keep } else { gpu::Stipple::Blend },
             shading: self.shading,
             crease: self.crease,
@@ -1022,7 +1050,24 @@ fn layer<'a>(file: &Path, lines: impl Iterator<Item = (&'a str, &'a str)>) -> La
             eprintln!("warning: {}: `{k} = {v}` is not a value {k} takes; ignored", file.display());
         }
     }
+    migrate_temporal(&mut out);
     out
+}
+
+/// Files from before the render resolution kept it in `temporal` (`taa`,
+/// 100 or a percentage from 50 to 99, which also meant on): read as
+/// `temporal = on` and `render` with the same value, unless the layer has
+/// its own `render`. (Within one layer a `render` applies first and the
+/// old form after it, so the old file means what it did.)
+pub fn migrate_temporal(layer: &mut Layer) {
+    let Some(old) = layer.get("temporal").cloned() else { return };
+    let n = match old.as_str() {
+        "on" | "off" | "0" => return,
+        _ => gpu::Quality::parse_temporal(&old).filter(|n| *n > 0),
+    };
+    let Some(n) = n else { return };
+    layer.insert("temporal".into(), "on".into());
+    layer.entry("render".into()).or_insert_with(|| if n == 100 { "screen".into() } else { n.to_string() });
 }
 
 fn write(path: &Path, text: &str) {
@@ -1703,23 +1748,36 @@ mod tests {
     #[test]
     fn temporal_and_stipple() {
         let mut v = GameSettings::default();
-        assert_eq!((v.temporal, v.stipple_keep), (0, false));
+        assert_eq!((v.temporal, v.render, v.stipple_keep), (false, gpu::RenderRes::Screen, false));
         assert_eq!((v.get("temporal").as_str(), v.get("stipple").as_str()), ("off", "blend"));
+        assert_eq!(v.get("render"), "screen");
         // Off: the quality is what it was before temporal existed.
         let q = v.quality(true);
         assert_eq!(q, gpu::Quality { msaa: 0, depth: false, tex_filter: TexFilter::Off, ..Default::default() });
         assert!(!v.motion_on());
-        for (text, n) in [("taa", 100), ("75", 75), ("67", 67), ("50", 50), ("off", 0)] {
+        // The older form: on or off, and with a number the render scale too.
+        use gpu::RenderRes::{Percent, Screen};
+        for (text, on, render) in [
+            ("taa", true, Screen),
+            ("75", true, Percent(75)),
+            ("67", true, Percent(67)),
+            ("50", true, Percent(50)),
+            ("off", false, Percent(50)),
+            ("on", true, Percent(50)),
+            ("100", true, Screen),
+            ("0", false, Screen),
+        ] {
             assert!(v.set("temporal", text));
-            assert_eq!((v.temporal, v.get("temporal")), (n, text.to_string()));
+            assert_eq!((v.temporal, v.render), (on, render), "{text}");
         }
+        assert!(v.set("temporal", "on") && v.get("temporal") == "on");
         assert!(!v.set("temporal", "49") && !v.set("temporal", "101") && !v.set("temporal", "x"));
         assert!(v.set("stipple", "keep") && v.stipple_keep && v.get("stipple") == "keep");
         assert!(!v.set("stipple", "on") && v.stipple_keep);
         // On: smooth motion's recording too, not its in-betweens.
         v.set("temporal", "67");
         assert!(v.temporal_on() && v.motion_on() && !v.smooth_on());
-        assert_eq!(v.quality(true).temporal, 67);
+        assert_eq!((v.quality(true).temporal, v.quality(true).render), (67, Percent(67)));
         assert_eq!(v.quality(true).stipple, gpu::Stipple::Keep);
         assert_eq!(v.quality(false).temporal, 0);
         // Not with the chip.
@@ -1728,11 +1786,62 @@ mod tests {
         assert_eq!(v.quality(true).temporal, 0);
         // Through the files; unset, nothing is written.
         assert!(Settings::default().text().find("temporal").is_none());
+        assert!(Settings::default().text().find("render").is_none());
         let s = Settings::parse("temporal = 67\nstipple = keep\n");
-        assert_eq!(s.defaults.get("temporal").map(String::as_str), Some("67"));
+        // An older file's value is read as on and 67%.
+        assert_eq!(s.defaults.get("temporal").map(String::as_str), Some("on"));
+        assert_eq!(s.defaults.get("render").map(String::as_str), Some("67"));
         let s = Settings::parse(&s.text());
         let (v, _) = with_game(s, "x", &[]).resolve("x");
-        assert_eq!((v.temporal, v.stipple_keep), (67, true));
+        assert_eq!((v.temporal, v.render, v.stipple_keep), (true, Percent(67), true));
+    }
+
+    #[test]
+    fn render_resolution() {
+        use gpu::RenderRes::{Board, Percent, Screen};
+        let mut v = GameSettings::default();
+        for (text, r) in [
+            ("screen", Screen),
+            ("75", Percent(75)),
+            ("67", Percent(67)),
+            ("50", Percent(50)),
+            ("board1", Board(1)),
+            ("board3", Board(3)),
+        ] {
+            assert!(v.set("render", text), "{text}");
+            assert_eq!((v.render, v.get("render")), (r, text.to_string()));
+        }
+        assert!(v.set("render", "100") && v.render == Screen);
+        assert!(
+            !v.set("render", "49")
+                && !v.set("render", "board0")
+                && !v.set("render", "board10")
+                && !v.set("render", "x")
+        );
+        // Without temporal the renderer gets it alone; with it, as the
+        // temporal upscaler's size.
+        v.set("render", "board2");
+        let q = v.quality(true);
+        assert_eq!((q.render, q.temporal), (Board(2), 0));
+        v.set("temporal", "on");
+        let q = v.quality(true);
+        assert_eq!((q.render, q.temporal), (Board(2), 100));
+        // The player's, whatever the style: a style leaves it.
+        assert!(KEYS.contains(&"render") && SCREEN_KEYS.contains(&"render"));
+        assert!(!PRESET_KEYS.contains(&"render") && !PICTURE_KEYS.contains(&"render"));
+        v.apply_preset(Preset::Sharp, None);
+        assert_eq!(v.render, Board(2));
+        // An older game's `temporal = taa` over
+        // the system's board multiple: the screen's own size.
+        let s = Settings::parse("render = board2\n");
+        let mut s = with_game(s, "x", &[("temporal", "taa")]);
+        let (v, _) = s.resolve("x");
+        assert_eq!((v.temporal, v.render), (true, Screen));
+        // A new file round-trips.
+        s.defaults.insert("render".into(), "board1".into());
+        s.defaults.insert("temporal".into(), "on".into());
+        let s = Settings::parse(&s.text());
+        assert_eq!(s.defaults.get("render").map(String::as_str), Some("board1"));
     }
 
     #[test]
@@ -1873,18 +1982,18 @@ mod tests {
         let mut s = with_game(Settings::parse("preset = enhanced\n"), "topskatr", &[]);
         s.games.insert("vstriker".into(), Layer::new());
         let (v, src) = s.resolve("topskatr");
-        assert_eq!((v.preset, v.temporal, v.depth, v.shading), (Preset::Enhanced, 100, true, gpu::Shading::Vertex));
+        assert_eq!((v.preset, v.temporal, v.depth, v.shading), (Preset::Enhanced, true, true, gpu::Shading::Vertex));
         assert!(v.smooth);
         assert_eq!(src[KEYS.iter().position(|k| *k == "depth").unwrap()], Source::AllGames);
         let (v, _) = s.resolve("vstriker");
-        assert_eq!((v.preset, v.aa, v.temporal, v.depth), (Preset::Enhanced, 4, 0, false));
+        assert_eq!((v.preset, v.aa, v.temporal, v.depth), (Preset::Enhanced, 4, false, false));
         // Through the text.
         let again = Settings::parse(&s.text());
         assert_eq!(again.defaults.get("preset").map(String::as_str), Some("enhanced"));
         // The game's own preset wins over the defaults for all games.
         let mut s = with_game(s, "topskatr", &[("preset", "sharp")]);
         let (v, _) = s.resolve("topskatr");
-        assert_eq!((v.preset, v.aa, v.temporal, v.depth, v.smooth), (Preset::Sharp, 4, 0, false, false));
+        assert_eq!((v.preset, v.aa, v.temporal, v.depth, v.smooth), (Preset::Sharp, 4, false, false, false));
         // A row given beside a preset (the command line's) wins, and the
         // preset is then Custom with the rows as they are.
         s.cli.insert("aa".into(), "8".into());
@@ -1927,7 +2036,7 @@ mod tests {
         (c.aa, c.depth) = (8, true);
         edit_quietly(&mut s, "topskatr", &c, false);
         let (got, _) = s.resolve("topskatr");
-        assert_eq!((got.preset, got.aa, got.depth, got.temporal), (Preset::Custom, 8, true, 0));
+        assert_eq!((got.preset, got.aa, got.depth, got.temporal), (Preset::Custom, 8, true, false));
         assert_eq!(s.games["topskatr"].get("preset").map(String::as_str), Some("custom"));
         // For all games: another game follows, with its own Enhanced.
         let mut s = with_game(Settings::default(), "vstriker", &[]);
@@ -1937,14 +2046,14 @@ mod tests {
         edit_quietly(&mut s, "topskatr", &v, true);
         assert_eq!(s.defaults.len(), 1, "{:?}", s.defaults);
         let (other, _) = s.resolve("vstriker");
-        assert_eq!((other.preset, other.temporal, other.aa, other.depth), (Preset::Enhanced, 0, 4, false));
+        assert_eq!((other.preset, other.temporal, other.aa, other.depth), (Preset::Enhanced, false, 4, false));
         // A row changed under a preset (as the launcher does) makes it
         // Custom with that row.
         let (mut v, _) = s.resolve("topskatr");
         v.aa = 8;
         edit_quietly(&mut s, "topskatr", &v, true);
         let (v, _) = s.resolve("topskatr");
-        assert_eq!((v.preset, v.aa, v.temporal, v.depth), (Preset::Custom, 8, 100, true));
+        assert_eq!((v.preset, v.aa, v.temporal, v.depth), (Preset::Custom, 8, true, true));
     }
 
     /// `edit` without saving (the layers it would touch are given).
@@ -1964,7 +2073,7 @@ mod tests {
         }
         let mut v = GameSettings::default();
         v.apply_preset(Preset::Crt, topskatr);
-        assert_eq!((v.aa, v.crt, v.temporal), (4, CRT_STYLE_STRENGTH, 0));
+        assert_eq!((v.aa, v.crt, v.temporal), (4, CRT_STYLE_STRENGTH, false));
         assert!(v.picture_is(Preset::Crt, topskatr) && !v.picture_is(Preset::Sharp, topskatr));
         let mut s = with_game(Settings::parse("preset = crt\n"), "topskatr", &[]);
         assert_eq!(s.resolve("topskatr").0.crt, CRT_STYLE_STRENGTH);

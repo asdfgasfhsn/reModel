@@ -716,13 +716,19 @@ impl Renderer {
         }
         self.temporal.last = tag;
         self.temporal.centres = centres;
-        let scale = self.quality.temporal.min(100) as f32 / 100.0;
         let (dw, dh) = (view.width as u32, view.height as u32);
-        let size = if self.quality.temporal >= 100 {
+        let size = if self.quality.render != crate::RenderRes::Screen {
+            // The render resolution (`Quality::render`), at least the half
+            // the upscaler supports.
+            let (w, h) = self.quality.render.size(dw, dh);
+            (w.max(dw.div_ceil(2)), h.max(dh.div_ceil(2)))
+        } else if self.quality.temporal >= 100 {
             (dw, dh)
         } else {
+            let scale = self.quality.temporal as f32 / 100.0;
             (((dw as f32 * scale).round() as u32).max(1), ((dh as f32 * scale).round() as u32).max(1))
         };
+        let scale = size.0 as f32 / dw as f32;
         let rs = (size.0 as f32 / dw as f32, size.1 as f32 / dh as f32);
         let usage = wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
@@ -765,7 +771,7 @@ impl Renderer {
             cover: self.temporal.tuning.cover,
             isolated: self.temporal.tuning.isolated > 0.0,
         };
-        self.encode_3d(enc, polys, placed, src, view, &colour_view, Some(&pass), None);
+        self.encode_3d(enc, polys, placed, src, view, &colour_view, Some(&pass), None, None);
         let history_view = history.create_view(&Default::default());
         let io = ResolveIo {
             colour: &colour_view,
@@ -1166,6 +1172,86 @@ mod tests {
         let i = y as usize * d.width as usize + x as usize;
         assert!(d.aux[i][2] < 0.0 && (d.aux[i][2] + 0.005).abs() < 1e-5, "{:?}", d.aux[i]);
         assert_eq!(d.colour[i * 4 + 3], 255, "blended over the background polygon");
+    }
+
+    /// The render resolution without temporal (`Quality::render`): the 3D
+    /// layer is drawn smaller and scaled up, the frame stays the output's
+    /// size and is near the full-size picture; the board's multiple scales
+    /// up with square pixels (a whole multiple exactly, nearest); with
+    /// multisampling too; the full size after is a fresh renderer's.
+    #[test]
+    fn render_resolution_scales_the_3d_layer() {
+        use crate::RenderRes;
+        let Some(mut gpu) = Renderer::for_test() else { return };
+        let mut seed = 0x1234_5678u32;
+        let mut bytes = |n: usize| {
+            (0..n)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 24) as u8
+                })
+                .collect::<Vec<u8>>()
+        };
+        let (render, palette) = (bytes(0x480000), bytes(0x20000));
+        let src = Sources {
+            texture_rom: &[],
+            texture_point_ram: &[],
+            render_ram: &render,
+            palette: &palette,
+            xoff: 0.0,
+            yoff: 0.0,
+        };
+        // Two output pixels a game pixel: the board's lines are exactly
+        // half the output's.
+        let view = View::new(768, 4.0 / 3.0, Hud::Center);
+        let (w, h) = (view.width, view.height);
+        let base = (0..WIDTH * HEIGHT).flat_map(|i| [(i % 251) as u8, (i % 13 * 19) as u8, 90, 255]).collect();
+        let layers = Layers2d {
+            base,
+            side: 0,
+            hud: vec![0; WIDTH * HEIGHT * 4],
+            ext_w: WIDTH,
+            backdrop: [0, 0, 0],
+            tiles: None,
+        };
+        let mut polys = scene();
+        let placed = place(&mut polys, &view);
+        let off = gpu.frame(&polys, &placed, &src, &view, &layers);
+        let mean_diff =
+            |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(x, y)| x.abs_diff(*y) as f64).sum::<f64>() / a.len() as f64;
+        for msaa in [1, 4] {
+            for render in [RenderRes::Percent(75), RenderRes::Percent(50), RenderRes::Board(1)] {
+                let q = Quality { render, msaa, ..Default::default() };
+                assert_eq!(gpu.set_quality(q).render, render);
+                let img = gpu.frame(&polys, &placed, &src, &view, &layers);
+                assert_eq!(img.len(), off.len());
+                let d = mean_diff(&img, &off);
+                assert!(d > 0.0 && d < 24.0, "{render:?} msaa {msaa}: mean difference {d}");
+            }
+        }
+        // Board x1 here is exactly half: every 2x2 block is one colour
+        // (nearest), without multisampling.
+        gpu.set_quality(Quality { render: RenderRes::Board(1), ..Default::default() });
+        let img = gpu.frame(&polys, &placed, &src, &view, &layers);
+        let px = |x: usize, y: usize| &img[(y * w + x) * 3..][..3];
+        for y in (0..h).step_by(2) {
+            for x in (0..w).step_by(2) {
+                assert!(
+                    px(x, y) == px(x + 1, y) && px(x, y) == px(x, y + 1) && px(x, y) == px(x + 1, y + 1),
+                    "block at ({x}, {y})"
+                );
+            }
+        }
+        assert!(RenderRes::Board(1).scaled(w as u32, h as u32) && !RenderRes::Board(2).scaled(w as u32, h as u32));
+        // With temporal on the render resolution is the upscaler's size.
+        gpu.set_quality(Quality { temporal: 100, render: RenderRes::Percent(50), ..Default::default() });
+        gpu.frame(&polys, &placed, &src, &view, &layers);
+        let d = gpu.temporal_debug().unwrap();
+        assert_eq!((d.width, d.height), (w as u32 / 2, h as u32 / 2));
+        assert_eq!(gpu.temporal.last_frame.as_ref().map(|l| l.size), Some((w as u32 / 2, h as u32 / 2)));
+        // Back to the full size: as it was.
+        gpu.set_quality(Quality::default());
+        assert_eq!(gpu.frame(&polys, &placed, &src, &view, &layers), off);
     }
 
     /// Smooth shading (`Quality::shading`, raster.wgsl's `_l` entry points): with

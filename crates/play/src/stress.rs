@@ -21,6 +21,7 @@ pub const CHOICES: &[(&str, &[&str])] = &[
     ("run_ahead", &["0", "1", "2", "3"]),
     ("aa", &["0", "4", "8"]),
     ("temporal", &["off", "50", "75", "taa"]),
+    ("render", &["screen", "67", "board2"]),
     ("stipple", &["blend", "keep"]),
     ("depth", &["true", "false"]),
     ("shading", &["flat", "vertex", "pixel"]),

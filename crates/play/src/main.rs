@@ -187,14 +187,24 @@ usage: remodel-play [options]
   --aa off|4|8       anti-aliasing: multisample the 3D layer (4 or 8 samples
                      a pixel, 8 where the GPU has it; docs/enhancements.md).
                      Default off, the original look
-  --temporal off|taa|75|67|50
+  --temporal off|on|taa|75|67|50
                      temporal anti-aliasing: each frame's 3D layer drawn
                      at a slightly different sub-pixel offset and blended
-                     with the frames before along the motion; taa at full
-                     size, a percentage to draw it smaller and upscale (50
-                     to 100). Turns multisampling (--aa) off and smooth
-                     motion's recording on (not its in-betweens); the
-                     native geometrizer only (docs/play.md). Default off
+                     with the frames before along the motion; on (or taa)
+                     at the render resolution (--render), a percentage to
+                     draw it at that share and upscale (50 to 100, as
+                     --render does). Turns multisampling (--aa) off and
+                     smooth motion's recording on (not its in-betweens);
+                     the native geometrizer only (docs/play.md). Default
+                     off
+  --render screen|75|67|50|board1|board2|...
+                     how many pixels the 3D layer is drawn with, scaled up
+                     to the picture (the HUD, text and menus stay at the
+                     screen's size): the screen's own, a share of it
+                     (scaled up smoothly), or the board's 384 lines times
+                     1 to 9 (scaled up with square, sharp pixels). With
+                     --temporal, the temporal upscaler does the scaling
+                     (50% or more). Default screen (docs/play.md)
   --stipple blend|keep
                      with --temporal: draw the games' checkerboard (screen
                      door) translucency as an even 50% blend, or keep the
@@ -715,9 +725,18 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             "--temporal" => {
                 let v = value()?;
                 if gpu::Quality::parse_temporal(&v).is_none() {
-                    return Err("--temporal wants off, taa or a percentage from 50 to 100 (75, 67, 50)".into());
+                    return Err("--temporal wants off, on, taa or a percentage from 50 to 100 (75, 67, 50)".into());
                 }
                 cli("temporal", &v);
+            }
+            "--render" => {
+                let v = value()?;
+                if gpu::RenderRes::parse(&v).is_none() {
+                    return Err(
+                        "--render wants screen, a percentage from 50 to 99 (75, 67, 50) or board1 to board9".into()
+                    );
+                }
+                cli("render", &v);
             }
             "--stipple" => {
                 let v = value()?;
@@ -921,6 +940,8 @@ fn options(s: &mut Settings) -> Result<Options, String> {
     if s.cli.get("smooth").is_some_and(|v| v == "true") && s.cli.get("geo").is_some_and(|v| v == "chip") {
         eprintln!("--smooth: off with --geo chip (in-betweens come from the native geometrizer)");
     }
+    // `--temporal 67`: on, drawn at 67% (unless --render says otherwise).
+    settings::migrate_temporal(&mut s.cli);
     if s.cli.get("temporal").is_some_and(|v| gpu::Quality::parse_temporal(v) != Some(0))
         && s.cli.get("geo").is_some_and(|v| v == "chip")
     {
@@ -2342,6 +2363,8 @@ impl Play {
         r.reset_history();
         r.set_light_rules(&s.game.shading, hud_mask(s.game));
         let mut quality = self.values.quality(self.temporal_supported);
+        // A small picture: drawn at its own size.
+        quality.render = gpu::RenderRes::Screen;
         if quality.temporal > 0 {
             quality.temporal = 0;
             quality.msaa = quality.msaa.max(4);
