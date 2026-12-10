@@ -370,6 +370,19 @@ impl View {
         }
     }
 
+    /// The HUD layer's column (extended game pixels, fractional) under
+    /// the output position `ex` (extended game pixels). The HUD is placed
+    /// by whole-pixel shifts (`pad.round()` for a centred element), but the
+    /// base layer sits at the exact `pad`: sampling the HUD at `ex` itself
+    /// leaves the base showing alone in the sliver of an output pixel or
+    /// two at the picture's left edge (a bright line on a 2D screen whose
+    /// tiles are all HUD, `vstriker`'s title at 16:9, issue #29). Sampling
+    /// it at `ex - (pad - pad.round())` puts a centred element exactly on
+    /// the base.
+    pub fn hud_x(&self, ex: f32) -> f32 {
+        ex - (self.pad - self.pad.round())
+    }
+
     /// Whole game pixels covering `pad`: the columns the base layer gains
     /// at each side.
     pub fn side(&self) -> usize {
@@ -1351,7 +1364,8 @@ fn compose_impl(
                     c.copy_from_slice(&rgb3d[o * 3..o * 3 + 3]);
                 }
             }
-            if let Some(h) = hud_ext.get(gy * ext_w + ex as usize).copied().flatten() {
+            let hx = view.hud_x(ex);
+            if let Some(h) = (hx >= 0.0).then(|| hud_ext.get(gy * ext_w + hx as usize).copied().flatten()).flatten() {
                 c = h;
             }
             out[o * 3..o * 3 + 3].copy_from_slice(&c);
@@ -1504,9 +1518,14 @@ impl TileLayers<'_> {
                         c.copy_from_slice(&rgb3d[o * 3..o * 3 + 3]);
                     }
                 }
-                let sx = hud_src.get(gy * ext_w + ex as usize).copied().unwrap_or(u32::MAX);
+                let hx = view.hud_x(ex);
+                let sx = if hx >= 0.0 {
+                    hud_src.get(gy * ext_w + hx as usize).copied().unwrap_or(u32::MAX)
+                } else {
+                    u32::MAX
+                };
                 if sx != u32::MAX {
-                    if let Some(h) = self.hud(sx as usize, gy, ex - ex.floor(), fy) {
+                    if let Some(h) = self.hud(sx as usize, gy, hx - hx.floor(), fy) {
                         c = h;
                     }
                 }
@@ -2214,12 +2233,17 @@ mod tests {
                 } else {
                     [0; 3]
                 };
-                let sx = map.hud_src.get(gy * l.ext_w + ex as usize).copied().unwrap_or(u32::MAX);
+                let hx = view.hud_x(ex);
+                let sx = if hx >= 0.0 {
+                    map.hud_src.get(gy * l.ext_w + hx as usize).copied().unwrap_or(u32::MAX)
+                } else {
+                    u32::MAX
+                };
                 if sx != u32::MAX {
                     for slot in 0..2 {
                         let h = map.hits[(gy * WIDTH + sx as usize) * 2 + slot];
                         if h & (HIT_PRESENT | HIT_PRIORITY) == HIT_PRESENT | HIT_PRIORITY {
-                            if let Some(col) = colour(h, ex - ex.floor(), fy, false) {
+                            if let Some(col) = colour(h, hx - hx.floor(), fy, false) {
                                 c = col;
                             }
                         }
@@ -2588,6 +2612,23 @@ mod tests {
         assert_eq!(at(16), Some(2));
         assert_eq!(at(23), Some(2));
         assert_eq!(at(24), None);
+    }
+
+    /// A centred HUD element (shifted by the whole `pad.round()`) lines up
+    /// with the base layer (at the exact `pad`) at every output pixel, so
+    /// no sliver of base shows at the picture's left edge (issue #29).
+    #[test]
+    fn centred_hud_lines_up_with_the_base() {
+        for (h, aspect) in [(1080, 16.0 / 9.0), (1080, 1478.0 / 1080.0), (1080, 21.0 / 9.0), (720, 16.0 / 9.0)] {
+            let view = View::new(h, aspect, Hud::Center);
+            let centre = view.pad.round();
+            for ox in 0..view.width {
+                let ex = (ox as f32 + 0.5) / view.sx;
+                let base_col = (ex - view.pad).floor();
+                let hud_col = view.hud_x(ex).floor() - centre;
+                assert_eq!(hud_col, base_col, "{h} {aspect} ox {ox}");
+            }
+        }
     }
 
     #[test]

@@ -103,8 +103,11 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let d = solid(textureLoad(layer3d, vec2i(floor(pos.xy)), 0));
     c = d.rgb + (1.0 - d.a) * c;
     c = add_glow(c, pos.xy);
-    if i32(ex) < i32(pr.ext_w) {
-        let h = textureLoad(hud, vec2i(i32(ex), gy), 0);
+    // The HUD sits at whole-pixel shifts, the base at the exact pad
+    // (`View::hud_x`).
+    let hx = ex - pr.pad + floor(pr.pad + 0.5);
+    if hx >= 0.0 && i32(hx) < i32(pr.ext_w) {
+        let h = textureLoad(hud, vec2i(i32(hx), gy), 0);
         if h.a > 0.0 {
             c = h.rgb;
         }
@@ -207,15 +210,16 @@ fn fs_tiles(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let d = solid(textureLoad(layer3d, vec2i(floor(pos.xy)), 0));
     c = d.rgb + (1.0 - d.a) * c;
     c = add_glow(c, pos.xy);
-    if i32(ex) < i32(pr.ext_w) {
-        let sx = textureLoad(hud_src, vec2i(i32(ex), gy), 0).x;
+    let hx = ex - pr.pad + floor(pr.pad + 0.5);
+    if hx >= 0.0 && i32(hx) < i32(pr.ext_w) {
+        let sx = textureLoad(hud_src, vec2i(i32(hx), gy), 0).x;
         if sx != 0xffffffffu {
             // High-priority tiles: pen 0 transparent on both planes.
             let hh = textureLoad(hits, vec2i(i32(sx), gy), 0).xy;
             for (var s = 0; s < 2; s++) {
                 let h = hh[s];
                 if (h & (HIT_PRESENT | HIT_PRIORITY)) == (HIT_PRESENT | HIT_PRIORITY) {
-                    let t = tile_colour(h, vec2f(ex - floor(ex), fy), false);
+                    let t = tile_colour(h, vec2f(hx - floor(hx), fy), false);
                     if t.a > 0.0 {
                         c = t.rgb;
                     }

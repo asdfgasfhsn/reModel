@@ -204,6 +204,12 @@ run-ahead 0 (input lag 0).
 - *Unconfirmed:* where the map comes from (the routine that fills it was not read: nothing streams into it during play, so it is a one-off copy at match load, from the ROM's tile data). There is **no wider panorama to read**: the game itself only ever shows 496 of these 512 columns and never scrolls them, so the image is not a window onto a larger one. Daytona's `SkySpec` (map, slots, 32-column sectors, 64-column wrap) does not apply and nothing should be added to it for this game.
 - Verdict: nothing is streamed and the "remember columns seen" fallback would not help (the whole image is always in the map). If the cloud bank's repeat is ever judged ugly, the only options are render-side ones (mirror the sides of the 512-px map, or fade them to the gradient's flat colour), not a ROM source.
 
+## Wide views: bright line at the picture's left edge (issue #29)
+
+- *Confirmed (by running it, 16:9 at 1920x1080, `remodel run` frames 1500 (the white SEGA screen) and 4500 (the title), before the fix):* output column 240, the picture's first column, was 255 white on every row while the columns after it were 247 (SEGA screen) and 25 (title, mean over the column), and the last column of the picture (1679) was the same as its neighbours. At 4:3 (1440x1080) column 0 was 247 and 25, like the rest. The 3D layer covers nothing on these screens (`REMODEL_PROBE` lists no polygon there); the base layer is white and the title is high-priority tiles over it.
+- Cause: the HUD (high-priority tile) layer is placed on whole game pixels (`pad.round()`), the base layer at the exact `pad` (82.67 game pixels here), so the first third of a game pixel (output columns 240 to 241) had base and no HUD over it. It shows wherever the HUD covers the base with a different colour: on the title and on any pillarboxed 2D screen. At the right edge the HUD overshoots the base, so it is hidden. Which widths show it depends on the fraction of `pad` (the 4:3 view has `pad` 0, and 16:9 at 1080p has 82.67); 1478x1080 (`pad` 6.56) should be one of them (worked out, not run before the fix). Not a ROM or tile data matter.
+- Fix: `View::hud_x` samples the HUD at `ex - (pad - pad.round())`, so a centred HUD element sits on the base exactly (software `compose`, `TileLayers::output`, the GPU's `fs` and `fs_tiles`). After: column 240 is 247 and 27 like its neighbours (1920x1080), and the same at 1478x1080 (first column 19) and 2560x1080 (first column 560).
+
 ## Idle loop
 
 - *Confirmed (from the code, then by running it):* the main program

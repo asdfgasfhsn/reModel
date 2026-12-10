@@ -17,6 +17,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 - A crash at startup now says where. The log gets a `starting` line before each startup step (controllers, the game's ROMs and machine, audio, the window, then each graphics step with the adapter and its backend), written straight to the file, so the last one names the step the player died in. On Windows a hard crash (an access violation in the player or a graphics driver) writes its exception code, address, module (the driver's DLL, say), thread and a backtrace to `play.log`, and a minidump `crash.dmp` beside it. Panics already did this. Issue #26 was a crash with nothing after the first log line.
 - `--gpu-backend dx12|vulkan|gl|metal` picks the graphics API (the `WGPU_BACKEND` variable did the same, but was undocumented), for a driver that crashes on the default one.
+- A wide view no longer draws a bright line down the left edge of the picture on 2D screens (issue #29, `vstriker`'s attract and title at 16:9). The HUD layer was placed on whole game pixels and the base layer on the exact padding, so on a screen whose tiles are all high priority the base (white, for the SEGA screen) showed alone in the first output pixels of the picture. The HUD is now sampled where the base is, in the software snapshots and the GPU compose.
 
 ## 0.18.6 (2026-12-10): fewer stalls, lighter menus
 

@@ -926,8 +926,9 @@ pub fn compose_rgba(layers: &video::Layers2d, view: &View, layer: &[[f32; 4]]) -
             let d = layer[o];
             let mut c = [0, 1, 2]
                 .map(|k| ((d[k] + (1.0 - d[3]) * c[k] as f32 / 255.0) * 255.0).round().clamp(0.0, 255.0) as u8);
-            let hk = (gy * layers.ext_w + ex as usize) * 4;
-            if layers.hud.get(hk + 3).is_some_and(|&a| a != 0) {
+            let hx = view.hud_x(ex);
+            let hk = (gy * layers.ext_w + hx.max(0.0) as usize) * 4;
+            if hx >= 0.0 && layers.hud.get(hk + 3).is_some_and(|&a| a != 0) {
                 c = [layers.hud[hk], layers.hud[hk + 1], layers.hud[hk + 2]];
             }
             out[o * 3..o * 3 + 3].copy_from_slice(&c);
