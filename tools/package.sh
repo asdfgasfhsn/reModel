@@ -39,6 +39,8 @@ app() {
     base=$(basename "$arm")
     name=${base%-aarch64-apple-darwin}-macos-universal
     version=$(cargo pkgid -p remodel-play | sed 's/.*[@#]//')
+    # macOS wants digits only here: a release candidate's suffix (0.19.0-rc1) is dropped.
+    plist_version=${version%%-*}
     stage=$DIST_OUT/$name
     rm -rf "${stage:?}" "$stage.dmg" "$stage.zip"
     app=$stage/reModel.app
@@ -75,9 +77,9 @@ app() {
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>$version</string>
+    <string>$plist_version</string>
     <key>CFBundleVersion</key>
-    <string>$version</string>
+    <string>$plist_version</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>LSMinimumSystemVersion</key>

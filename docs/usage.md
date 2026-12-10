@@ -413,6 +413,12 @@ pack of a newer format than the build reads is refused with a message.
    latest, with its notes, the five files and `SHA256SUMS.txt`, once all
    three builds pass (a failed build makes no release; fix it and tag the
    next patch version). The releases page is where people get builds.
+   A release candidate, `make release-tag VERSION=x.y.z-rcN` with a
+   `## x.y.z-rcN (date): title` section and that version in `Cargo.toml`,
+   is published the same way but as a pre-release, never marked the latest,
+   so the download links stay on the last release while it is tried; the
+   macOS bundle's version drops the `-rcN`. Linked play only links equal
+   versions, so a candidate links with the same candidate.
    The workflow can
    also be run by hand (Actions, release, Run workflow): it then builds
    the archives as workflow artifacts and makes no release, a way to try a

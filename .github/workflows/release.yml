@@ -3,14 +3,15 @@
 # all from `make dist` (interpreter and JIT only: never recompiled game
 # code), for a pushed release tag `vX.Y.Z` (`make release-tag` makes it). The
 # archives go on a published GitHub release with the tag's notes, marked
-# the latest, once all three builds pass. Run by hand (workflow_dispatch), it builds the
+# the latest, once all three builds pass; a release candidate `vX.Y.Z-rcN`
+# is published as a pre-release and never marked the latest. Run by hand (workflow_dispatch), it builds the
 # archives as workflow artifacts and makes no release. docs/usage.md,
 # "Versions and releases".
 name: release
 
 on:
   push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+-rc[0-9]+"]
   workflow_dispatch:
 
 env:
@@ -89,7 +90,11 @@ jobs:
           title=$(git tag -l --format='%(contents:subject)' "$tag")
           git tag -l --format='%(contents:body)' "$tag" > notes.md
           (cd dist && sha256sum * > SHA256SUMS.txt)
-          gh release create "$tag" --latest --verify-tag --title "${title:-reModel $tag}" --notes-file notes.md dist/*
+          case $tag in
+            *-rc*) kind="--prerelease --latest=false" ;;
+            *) kind="--latest" ;;
+          esac
+          gh release create "$tag" $kind --verify-tag --title "${title:-reModel $tag}" --notes-file notes.md dist/*
 
   # After the release: VirusTotal scans of its files, linked in its notes.
   # A failure here leaves the release as it is.

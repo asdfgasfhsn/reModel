@@ -71,11 +71,16 @@ die() {
 
 tag() {
     version=${1:-}
+    # x.y.z, or a release candidate x.y.z-rcN (published as a pre-release).
     case $version in
         [0-9]*.[0-9]*.[0-9]*) ;;
-        *) die "usage: make release-tag VERSION=x.y.z" ;;
+        *) die "usage: make release-tag VERSION=x.y.z (or x.y.z-rcN)" ;;
     esac
-    case $version in *[!0-9.]*) die "VERSION is x.y.z, digits only (no leading v)" ;; esac
+    base=${version%-rc*}
+    case $base in *[!0-9.]*) die "VERSION is x.y.z or x.y.z-rcN, digits only (no leading v)" ;; esac
+    [ "$base" = "$version" ] || case ${version#"$base"-rc} in
+        '' | *[!0-9]*) die "a release candidate is x.y.z-rcN (N a number)" ;;
+    esac
     tag=v$version
     git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "tag $tag already exists"
 
@@ -114,5 +119,5 @@ case ${1:-} in
     bench-all) bench_all ;;
     bench-variants) bench_all "$expected_variants" bench-variants ;;
     tag) tag "${2:-}" ;;
-    *) die "usage: tools/release.sh bench-all | bench-variants | tag X.Y.Z" ;;
+    *) die "usage: tools/release.sh bench-all | bench-variants | tag X.Y.Z[-rcN]" ;;
 esac
