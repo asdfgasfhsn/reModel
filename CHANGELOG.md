@@ -13,7 +13,7 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.18.3 (2026-12-10): named threads for crash reports
 
 - Every thread the player starts has a name, so a crash report says which one it was (issue #17: a stack overflow on an unnamed thread in `indy500d` on Windows, not reproduced yet). The geometrizer's thread, the likeliest, now has 8 MiB of stack instead of 2 MiB.
 
