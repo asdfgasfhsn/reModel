@@ -184,29 +184,93 @@ impl Live {
     }
 }
 
-/// Linear resampler for the live mix: interleaved stereo i16 at [`RATE`]
-/// in, f32 out, `step` input samples per output sample. A step above 1
-/// plays faster (fewer samples out) and raises the pitch: front ends use it
-/// to match the game's speed to the display, and to correct clock drift.
-#[derive(Default)]
+/// Resampler for the live mix: interleaved stereo i16 at [`RATE`] in, f32
+/// out, `step` input samples per output sample. A step above 1 plays faster
+/// (fewer samples out) and raises the pitch: front ends use it to match the
+/// game's speed to the display, and to correct clock drift.
+///
+/// Windowed-sinc interpolation (`TAPS` taps, a Kaiser window, the cutoff at
+/// 0.95 of the lower of the two rates' Nyquist), not linear: linear
+/// interpolation from 44.1 to 48 kHz mirrors every tone above a few kHz
+/// into an inharmonic partial only 10 dB (16 kHz) to 26 dB (8 kHz) below it
+/// (issue #24), which reads as distortion and as notes off key.
 pub struct Resampler {
+    /// Input frames not yet used up: the position's neighbourhood.
+    buf: Vec<[f32; 2]>,
+    /// Where the next output sample falls in `buf` (frames).
     pos: f64,
-    prev: [f32; 2],
+    /// The kernel's table: `PHASES + 1` rows of `TAPS`, and its cutoff.
+    table: Vec<f32>,
+    cutoff: f32,
+}
+
+impl Default for Resampler {
+    fn default() -> Self {
+        let half = Self::TAPS / 2;
+        Resampler { buf: vec![[0.0; 2]; half], pos: (half - 1) as f64, table: Vec::new(), cutoff: 0.0 }
+    }
 }
 
 impl Resampler {
-    pub fn run(&mut self, input: &[i16], step: f64, out: &mut Vec<f32>) {
-        for frame in input.as_chunks::<2>().0 {
-            let cur = [frame[0] as f32 / 32768.0, frame[1] as f32 / 32768.0];
-            while self.pos < 1.0 {
-                let t = self.pos as f32;
-                let p = self.prev;
-                out.extend([p[0] + (cur[0] - p[0]) * t, p[1] + (cur[1] - p[1]) * t]);
-                self.pos += step;
-            }
-            self.pos -= 1.0;
-            self.prev = cur;
+    const TAPS: usize = 32;
+    const PHASES: usize = 256;
+
+    fn bessel0(x: f64) -> f64 {
+        let (mut sum, mut term) = (1.0, 1.0);
+        for k in 1..40 {
+            term *= (x / (2.0 * k as f64)).powi(2);
+            sum += term;
         }
+        sum
+    }
+
+    /// The kernel for a lowpass at `cutoff` (of the input's Nyquist, at most 1).
+    fn build(&mut self, cutoff: f32) {
+        self.cutoff = cutoff;
+        let half = Self::TAPS as f64 / 2.0;
+        let (beta, c) = (9.0, cutoff as f64);
+        let norm = Self::bessel0(beta);
+        self.table.clear();
+        for p in 0..=Self::PHASES {
+            let frac = p as f64 / Self::PHASES as f64;
+            for t in 0..Self::TAPS {
+                // Distance from the output point to input frame `t - half + 1`.
+                let x = t as f64 - half + 1.0 - frac;
+                let w = (1.0 - (x / half).powi(2)).max(0.0);
+                let win = Self::bessel0(beta * w.sqrt()) / norm;
+                let arg = std::f64::consts::PI * x * c;
+                let sinc = if arg.abs() < 1e-9 { 1.0 } else { arg.sin() / arg };
+                self.table.push((c * sinc * win) as f32);
+            }
+        }
+    }
+
+    pub fn run(&mut self, input: &[i16], step: f64, out: &mut Vec<f32>) {
+        // Above a step of 1 the output rate is the lower: the cutoff follows it.
+        let cutoff = ((0.95 / step.max(1.0)) * 100.0).round() as f32 / 100.0;
+        if cutoff != self.cutoff {
+            self.build(cutoff);
+        }
+        self.buf.extend(input.as_chunks::<2>().0.iter().map(|f| [f[0] as f32 / 32768.0, f[1] as f32 / 32768.0]));
+        let taps = Self::TAPS;
+        // The kernel needs `taps / 2` frames after the position's frame.
+        while self.pos.floor() + (taps / 2 + 1) as f64 <= self.buf.len() as f64 {
+            let base = self.pos.floor();
+            let phase = ((self.pos - base) * Self::PHASES as f64).round() as usize;
+            let start = base as usize + 1 - taps / 2;
+            let row = &self.table[phase * taps..(phase + 1) * taps];
+            let (mut l, mut r) = (0.0f32, 0.0f32);
+            for (f, w) in self.buf[start..start + taps].iter().zip(row) {
+                l += f[0] * w;
+                r += f[1] * w;
+            }
+            out.extend([l, r]);
+            self.pos += step;
+        }
+        // Drop what no later output needs.
+        let keep_from = (self.pos.floor() as usize + 1).saturating_sub(taps / 2).min(self.buf.len());
+        self.buf.drain(..keep_from);
+        self.pos -= keep_from as f64;
     }
 }
 
@@ -259,7 +323,49 @@ mod tests {
         for (step, expect) in [(1.0, 2000), (0.5, 4000), (1.25, 1600)] {
             let mut out = Vec::new();
             Resampler::default().run(&input, step, &mut out);
-            assert!((out.len() as i64 / 2 - expect).abs() <= 1, "step {step}: {} frames", out.len() / 2);
+            assert!((out.len() as i64 / 2 - expect).abs() <= 32, "step {step}: {} frames", out.len() / 2);
+        }
+    }
+
+    /// Amplitude of `freq` Hz in the left channel of `out` at `rate`.
+    fn level(out: &[f32], freq: f64, rate: f64) -> f64 {
+        let (mut re, mut im) = (0.0, 0.0);
+        for (i, c) in out.chunks(2).enumerate() {
+            let a = std::f64::consts::TAU * freq * i as f64 / rate;
+            re += c[0] as f64 * a.cos();
+            im += c[0] as f64 * a.sin();
+        }
+        2.0 * (re * re + im * im).sqrt() / (out.len() / 2) as f64
+    }
+
+    /// One second of `tone` Hz at 44.1 kHz to 48 kHz, in chunks of about a
+    /// frame, as the player feeds it.
+    fn upsample(tone: f64) -> Vec<f32> {
+        let input: Vec<i16> = (0..44100)
+            .flat_map(|i| {
+                let v = ((i as f64 / 44100.0 * tone * std::f64::consts::TAU).sin() * 10000.0) as i16;
+                [v, v]
+            })
+            .collect();
+        let (mut r, mut out) = (Resampler::default(), Vec::new());
+        for chunk in input.chunks(767 * 2) {
+            r.run(chunk, 44100.0 / 48000.0, &mut out);
+        }
+        out.drain(..2 * 400);
+        out.truncate(2 * 40000);
+        out
+    }
+
+    /// Issue #24: a tone keeps its level and grows no mirrored partial
+    /// (linear interpolation left them 10 to 26 dB down).
+    #[test]
+    fn resampling_adds_no_audible_images() {
+        for tone in [3000.0, 8000.0, 12000.0, 16000.0] {
+            let out = upsample(tone);
+            let main = level(&out, tone, 48000.0);
+            let image = level(&out, 48000.0 - (44100.0 - tone), 48000.0);
+            assert!((main - 10000.0 / 32768.0).abs() < 0.01, "{tone} Hz: level {main}");
+            assert!(20.0 * (image / main).log10() < -60.0, "{tone} Hz: image {} dB", 20.0 * (image / main).log10());
         }
     }
 }

@@ -100,6 +100,10 @@ pub struct Sound {
     target: f64,
     /// The least the target is (`AUDIO_TARGET`; deeper in a network game).
     floor: f64,
+    /// The lowest and highest pitch the rate control set since the status
+    /// line last took them (the step over the game's speed; 1: its own
+    /// pitch), for the log (issue #24).
+    pitch: Option<(f64, f64)>,
 }
 
 impl Drop for Sound {
@@ -219,6 +223,7 @@ impl Sound {
             gap: 0.0,
             target: AUDIO_TARGET,
             floor: AUDIO_TARGET,
+            pitch: None,
         })
     }
 
@@ -255,6 +260,16 @@ impl Sound {
         }
         let step = self.pace.update(dt, speed, ran, due, Some(self.queued()), self.target);
         self.ratio.store(step.to_bits(), Ordering::Relaxed);
+        if speed > 0.0 {
+            let p = step / speed;
+            self.pitch = Some(self.pitch.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))));
+        }
+    }
+
+    /// The pitch's range since the last call, in cents from the game's own
+    /// (None before the rate control has run).
+    pub fn take_pitch(&mut self) -> Option<(f64, f64)> {
+        self.pitch.take().map(|(lo, hi)| (1200.0 * lo.log2(), 1200.0 * hi.log2()))
     }
 
     /// The resampler's step now (1: the game at its own speed).

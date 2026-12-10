@@ -13,6 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Cleaner sound on 48 kHz audio devices, the common case (issue #24): the step that converts the boards' 44.1 kHz sound to the device's rate interpolated linearly, which mirrored every tone above a few kHz into an unrelated one only 10 to 26 dB quieter (an 8 kHz tone gave a 26 dB-down partial at 11.9 kHz). That reads as grit and as notes slightly off key, in every game with bright sound or music. It is now a 32-tap windowed-sinc filter, whose mirrored partials are below -60 dB; the native player and the browser build share it. No game's output changes (it is after the boards; all state hashes match).
+- The player's status lines in the log give the pitch the audio's rate control set over each second, when it moved by a cent or more ("pitch -3 to +1 cents"), so a log shows whether the sound was bent to keep up with the game.
+
 ## 0.18.4 (2026-12-10): render resolution
 
 - Render resolution (issue #14), for mini PCs and older graphics cards: Picture, Advanced has a first row, "Render resolution", that draws the 3D layer with fewer pixels than the screen and scales it up. The choices are the screen's own, 75%, 67%, 50% and the board's own lines times 1, 2, 3, ... (a multiple only while it is smaller than the picture), largest first; the row's help gives each one's real size ("Draws the 3D at 1280×720 ..."). A percentage is scaled up smoothly; a board multiple is scaled up with square, sharp pixels (a sharp-bilinear scale: each pixel is enlarged by a whole number, then scaled down, so only a thin edge is soft). The tiles, HUD, text and menus stay at the screen's size and edge smoothing works at the smaller size. It is the player's setting whatever the style, saved per game and for the system as `render`, and `--render screen|75|67|50|board1|board2|...` sets it for a run. With temporal smoothing on, the same row sets the temporal upscaler's size (50% or more). Settings files and flags from before, which gave temporal smoothing and its size as one value (`temporal = 67`, `--temporal 67`), still read as before: on, at 67%, and are saved as `temporal = on` and `render = 67`. No game's output changes (all state hashes match).

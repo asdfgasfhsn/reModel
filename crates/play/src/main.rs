@@ -4934,10 +4934,16 @@ impl Play {
         }
         let materials = self.materials_text().map_or(String::new(), |t| format!(" · material maps: {t}"));
         let st = &self.stats;
-        let snd = self.session.as_ref().and_then(|s| s.sound.as_ref());
+        let snd = self.session.as_mut().and_then(|s| s.sound.as_mut());
         let audio = snd.map_or(String::new(), |s| {
             let underruns = s.queue.lock().unwrap().underruns;
-            format!(" · audio {:.0} ms queued, {underruns} underruns", s.queued() * 1000.0)
+            // The pitch the rate control set (issue #24): shown only once it
+            // has moved by a cent either way.
+            let pitch = s
+                .take_pitch()
+                .filter(|(lo, hi)| lo.abs() >= 1.0 || hi.abs() >= 1.0)
+                .map_or(String::new(), |(lo, hi)| format!(", pitch {lo:+.0} to {hi:+.0} cents"));
+            format!(" · audio {:.0} ms queued, {underruns} underruns{pitch}", s.queued() * 1000.0)
         });
         let mode = match (self.per_refresh(), self.gpu.as_ref().and_then(|g| g.refresh)) {
             (Some(_), Some(hz)) => format!("synced to {hz:.0} Hz"),
