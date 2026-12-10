@@ -20,6 +20,7 @@ mod look_render;
 mod moves;
 mod music;
 mod pack_check;
+mod recording_cmd;
 mod pack_gates;
 mod pack_layers;
 mod pack_lint;
@@ -535,6 +536,11 @@ commands:
   jit-translate        translate the whole i960 program on the JIT ahead of
                        time, cut into blocks as `recomp` cuts it (from code
                        discovery and `make run`'s trace), and time it
+  recording info FILE | from-tour TOUR | to-tour FILE
+                       a session as a text recording (.rmrec, docs/replay.md):
+                       its header and counts; a tour (or --input SCRIPT with
+                       --frames N or --steps N) as a recording; a recording
+                       as a tour line. --file FILE, --hash HEX, --label NAME
   run [STEPS] [SNAP]   boot on the reference interpreter and report what
                        the game did (default 50M instructions); writes the
                        tile layer to out/GAME/frames/ every SNAP frames
@@ -1192,6 +1198,7 @@ fn dispatch_no_roms(o: &Opts) -> Option<ExitCode> {
         "pack-lint" => cmd_pack_lint(o),
         "pack-flicker" => cmd_pack_flicker(o),
         "studio" => cmd_studio(o),
+        "recording" => recording_cmd::main(o),
         "scene" => scene::main(o),
         #[cfg(all(feature = "serve", unix))]
         "call" | "session" => serve::call(o),

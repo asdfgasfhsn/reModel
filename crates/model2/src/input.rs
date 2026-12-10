@@ -156,6 +156,11 @@ impl InputScript {
         Ok(InputScript { events })
     }
 
+    /// The last frame any item of the script is held on (0 for none).
+    pub fn last_frame(&self) -> u64 {
+        self.events.iter().map(|e| e.to).max().unwrap_or(0)
+    }
+
     /// Whether the script writes to RAM (a poke): such a run is a cheat run.
     pub fn pokes(&self) -> bool {
         self.events.iter().any(|e| matches!(e.action, Action::Poke { .. }))
@@ -185,6 +190,57 @@ impl InputScript {
             }
         }
     }
+}
+
+impl InputScript {
+    /// The bytes the machine runs `frame` with under this script, as
+    /// [`apply`](Self::apply) leaves `bus.inputs` and `bus.analog`, without a
+    /// machine (a [`recording`](crate::recording) stores them). Err for what
+    /// bytes cannot hold: a poke (a cheat), or aim on a gun the board reads
+    /// through counters (Model 2C's gun interface, not in the I/O bytes).
+    pub fn frame_bytes(&self, frame: u64, controls: &Controls) -> Result<([u8; 4], [u8; 8]), String> {
+        let (mut inputs, mut analog) = idle_bytes(controls);
+        for e in self.events.iter().filter(|e| e.active(frame)) {
+            match e.action {
+                Action::Button { port, bit } => inputs[port] &= !bit,
+                Action::Analog { channel, value } => analog[channel] = value,
+                Action::Poke { .. } => return Err("a poke writes RAM, which a recording's input bytes cannot hold".into()),
+                Action::Gun { player, at } => match controls.guns.get(player).map(|g| (g, g.source)) {
+                    Some((gun, romset::GunSource::Analog { x, y })) => {
+                        if let Some((px, py)) = at {
+                            let (rx, ry) = gun.raw(
+                                (px as f32 + 0.5) / video::WIDTH as f32,
+                                (py as f32 + 0.5) / video::HEIGHT as f32,
+                            );
+                            analog[x as usize] = rx.min(255) as u8;
+                            analog[y as usize] = ry.min(255) as u8;
+                        }
+                    }
+                    Some(_) => return Err("this game's gun aim is read through counters, not input bytes".into()),
+                    None => {}
+                },
+            }
+        }
+        Ok((inputs, analog))
+    }
+}
+
+/// The bytes of [`release_all`] for a game with `controls`: buttons up,
+/// analog channels at rest, analog-read guns aimed at the middle. (Guns the
+/// board reads through counters are not in the bytes.)
+pub fn idle_bytes(controls: &Controls) -> ([u8; 4], [u8; 8]) {
+    let mut analog = [0x80; 8];
+    for a in controls.analogs {
+        analog[a.channel as usize] = a.centre;
+    }
+    for g in controls.guns {
+        if let romset::GunSource::Analog { x, y } = g.source {
+            let (rx, ry) = g.raw(0.5, 0.5);
+            analog[x as usize] = rx.min(255) as u8;
+            analog[y as usize] = ry.min(255) as u8;
+        }
+    }
+    ([0xff; 4], analog)
 }
 
 /// Writes an input script back from played inputs: each frame's buttons
