@@ -93,3 +93,8 @@ is clearly better in the review pictures); smooth motion; run-ahead 0
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test` (about 3 billion instructions). Result: ROM IC5-16 and CPU board RAM all GOOD.
+
+## Settings persistence
+
+- *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* **the test menu's settings are in the EEPROM.** GAME ASSIGNMENTS (GAME DIFFICULTY HARD, ADVERTISE SOUND ON; COUNTRY TYPE is the row below EXIT) and COIN ASSIGNMENTS (COIN/CREDIT SETTING # 12 to 15) set and the menu left; a start with only `eeprom.bin` shows them as set. No SRAM change with any setting. The player keeps only the EEPROM, which is enough.
+- *Confirmed:* SRAM writes outside the menu: block `0x0000` only, a few bytes at a steady beat (5 bytes differ from frame 1250 after a 5500-frame run that included play): a counter or clock. *Unconfirmed:* what the bytes are; no game over reached, no records seen.

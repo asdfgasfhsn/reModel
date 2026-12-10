@@ -197,3 +197,10 @@ pixels and "can't tell which is right", above); smooth motion; run-ahead 1.
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC5-16 and RAM IC18, 19, 79-98, 150 all GOOD.
+
+## Settings persistence
+
+Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (issue #19 audit, 2026-12-10), with temporary instrumentation that was reverted: the test menu is opened with `test@1300-1330` (the cursor starts on EXIT; the service button moves down and wraps), a setting is changed with a test press, the page and the menu left through EXIT; then a second run started from only what the player keeps for the title (`romset::Kept`) and the page was read back.
+
+- *Confirmed (by running it):* **the settings are in the backup SRAM (`0x1D00000`, block `0x3300`), and the EEPROM stays blank** (0 words programmed in the whole pass). GAME ASSIGNMENT (seventh row from EXIT) DIFFICULTY HARD and COIN ASSIGNMENT's (eighth) COIN/CREDIT SETTING # 2 each wrote a few bytes of `0x3302`-`0x3354` as the value changed, and survived a restart that loaded only the saved SRAM. The title is in `kept.rs` (`sram.bin`): right. Confirmed here for this game, which `docs/play.md` had as inferred.
+- *Confirmed (by running it):* other SRAM writes: a counter byte at `0x3318` that changes every frame in attract (carry into `0x3319`), and a 3-byte bookkeeping-like write (`0x3000`-`0x3319`) when a credit is taken or a game starts. Not run to a game over.

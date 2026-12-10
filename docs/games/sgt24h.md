@@ -170,3 +170,11 @@ player then drops run-ahead and says so.
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM GOOD, RAM GOOD (one line each, no per-chip list).
+
+## Settings persistence
+
+Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (issue #19 audit, 2026-12-10), with temporary instrumentation that was reverted: the test menu is opened with `test@1300-1330` (the cursor starts on EXIT; the service button moves down and wraps), a setting is changed with a test press, the page and the menu left through EXIT; then a second run started from only what the player keeps for the title (`romset::Kept`) and the page was read back.
+
+- *Confirmed (by running it):* **both the game settings and the coin settings are in the backup SRAM (`0x1D00000`), not in the EEPROM.** GAME ASSIGNMENTS (eighth row from EXIT; GAME DIFFICULTY is its fourth row) set to EASY and COIN ASSIGNMENTS' FREE PLAY (third row of the seventh) set to ON survived a restart that loaded the saved SRAM alone, and were back to NORMAL and OFF with the saved EEPROM alone. SRAM bytes `0x12` (free play) and `0x14` change when the settings change. The player keeps `sram.bin` for the title (`kept.rs`), so the setting survives as it is.
+- *Confirmed:* the EEPROM holds a 36-word record the game writes at its first boot; this audit did not find which of its bytes a settings change moves, if any (`docs/hw/eeprom-records.md` has the record).
+- *Confirmed (by running it):* other SRAM writes: a counter byte at `0x68` that changes every frame in attract (with its carry into `0x69`), and, in a game on coin-start, a few bytes at `0x58`-`0x135` and `0x68`-`0x6c` when a play ends or a coin goes in (looks like bookkeeping and the ranking). Not run to a game over with a high score. *Unconfirmed:* which bytes are which.

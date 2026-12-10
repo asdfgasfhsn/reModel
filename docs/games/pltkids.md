@@ -138,6 +138,11 @@ Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky se
 4. What the protection device computes, and what `0x5092D4` spoils.
 5. (Built as a variant: `pltkidsa`, `docs/variants.md`. Its stall on the survey's manifest was the MB86234's register-count repeat; it plays stage 1 to game over. The brown banding in some frames is not checked against the 2A board.)
 
+## Settings persistence
+
+- *Confirmed (by running it, `remodel run` with scripted stick and button input, issue #19 audit):* the settings are in the **EEPROM only**. GAME SETTING (the test menu's fourth row; LEFT and RIGHT change a value; EXIT asks "Save Setting?" and SHOT on Yes writes) holds the coin and game settings together: FIGHTERS (4), DIFFICULT (Difficult) and COIN-1 (2 coins 1 credit) were changed, saved, and were back after a restart from `eeprom.bin` alone. The SRAM did not change when a setting did (only its boot-time write).
+- *Confirmed (by running it):* no SRAM write in attract or over a `coin-start` game (0 bytes changed after frame 1250), so nothing a cabinet's battery would keep appears to be there. *Unconfirmed:* a game over was not reached, so high-score writes are not ruled out.
+
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* the test menu (Display Check, Input Check, Sound Check, Game Setting, Exit). Result: has **no memory test**.

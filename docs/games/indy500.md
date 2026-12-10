@@ -190,3 +190,10 @@ values.
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC7-16 and RAM IC14-30, 54-98, 150 all GOOD.
+
+## Settings persistence
+
+Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (issue #19 audit, 2026-12-10), with temporary instrumentation that was reverted: the test menu is opened with `test@1300-1330` (the cursor starts on EXIT; the service button moves down and wraps), a setting is changed with a test press, the page and the menu left through EXIT; then a second run started from only what the player keeps for the title (`romset::Kept`) and the page was read back.
+
+- *Confirmed (by running it):* **the settings are in the EEPROM** (40 words at first boot, the `S32A` record of the section above). GAME ASSIGNMENTS (seventh row from EXIT) GAME DIFFICULTY HARD and COIN ASSIGNMENTS' (eighth) COIN/CREDIT SETTING # 13 survived a restart from the saved EEPROM alone; the SRAM does not change with a setting. The title is not in `kept.rs`, so the player keeps `eeprom.bin` only: right.
+- *Confirmed (by running it):* other SRAM writes: bytes `0x4`-`0x7` change about once a second in attract (a counter or clock), with `0x0` as its carry; in a race on coin-start nothing else was written (not run to a game over, so any ranking or record is unconfirmed).

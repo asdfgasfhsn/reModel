@@ -161,3 +161,10 @@ poster and bezel and finds its other chips in `schamp.zip` or `schamp/`.
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC7-16 and RAM IC18-19, 79-98, 150 all GOOD.
+
+## Settings persistence
+
+Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (issue #19 audit, 2026-12-10), with temporary instrumentation that was reverted: the test menu is opened with `test@1300-1330` (the cursor starts on EXIT; the service button moves down and wraps), a setting is changed with a test press, the page and the menu left through EXIT; then a second run started from only what the player keeps for the title (`romset::Kept`) and the page was read back.
+
+- *Confirmed (by running it):* **the settings are in the backup SRAM (`0x1D00000`, block `0x3300`), and the EEPROM stays blank.** GAME ASSIGNMENTS (seventh row from EXIT; ENEMY RANK is its third row) HARD and COIN ASSIGNMENTS' (eighth) COIN/CREDIT SETTING # 2 each wrote a few bytes of `0x3302`-`0x3342` and survived a restart that loaded only the saved SRAM. The title is in `kept.rs` (`sram.bin`): right (the clone `sfight` is the same title; checked only by its SRAM and blank-EEPROM behaviour in attract and play, its settings pages were not changed).
+- *Confirmed (by running it):* other SRAM writes: a counter byte at `0x3318` every frame in attract (carry into `0x3319`), a 3-byte write at `0x3000`-`0x3319` when a game starts, and one 7-byte write at `0x3304`-`0x3429` later in a game on coin-start (about frame 4800; looks like a record or bookkeeping update). Not run to a game over.

@@ -141,3 +141,8 @@ gets the same matrix from the copro). The cause is not known.
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`; the test runs for about 3 billion instructions (use 4G steps). Result: ROM board IC4-15 and CPU board IC12-17, 41-44, 65, 66 GOOD. Video board RAM **IC30-33 and IC43 read BAD** until the 2A's two test-only RAMs were mapped (`0x12810000`, 64 KB, and `0x12C00000`, 16 KB: the memory test writes and reads them, nothing else uses them); with them every chip is GOOD. See `docs/hw/model2a.md`.
+
+## Settings persistence
+
+- *Confirmed (by running it, 2026-12-10):* **the settings, game and coin, are in the EEPROM** (44 words programmed). The test menu does not open until about frame 1400 on this game (a test held at 1300 shows attract until then). Rows: MEMORY, T.G.P., INPUT, SOUND, C.R.T., GAME ASSIGNMENTS (6th), COIN ASSIGNMENTS (7th), BOOKKEEPING, BACKUP DATA CLEAR, EXIT. GAME DIFFICULTY 3 to 4, VIOLENCE MODE ON to OFF, CREDIT TO START 1 to 2 and COIN/CREDIT SETTING #1 to #2 were set. A second start with only `eeprom.bin` showed all four, so the EEPROM alone keeps them, as the player does (no `Kept` entry).
+- *Confirmed (by running it):* the whole 16 KB SRAM is written at boot (initialisation); in attract its first 8 bytes change constantly (a counter or clock, *unconfirmed*), and after a coin and start a few bookkeeping-like writes in blocks 0 and 5 (*unconfirmed*; a game over was not reached). The player does not keep `sram.bin`.

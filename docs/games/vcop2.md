@@ -129,3 +129,8 @@ with no seam or repeat seen. Not investigated further.
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC4-15 and RAM IC45-55, 79-89 all GOOD.
+
+## Settings persistence
+
+- *Confirmed (by running it, 2026-12-10):* **all settings, game and coin, are in the backup SRAM at `0x1D00000`; the EEPROM stays empty** (0 words programmed). TEST MENU rows: MEMORY, T.G.P., INPUT, OUTPUT, SOUND, C.R.T., GAME ASSIGNMENTS (7th from the top; the cursor starts on EXIT), COIN ASSIGNMENTS (8th), GUN SETTING, BOOKKEEPING, BACKUP DATA CLEAR, EXIT. DIFFICULTY NORMAL to MEDIUM HARD and LIFE 4 to 5 (GAME ASSIGNMENTS), CREDIT TO START 1 to 2 and COIN/CREDIT SETTING #1 to #2 (COIN ASSIGNMENTS) were set. The record has two copies, "SEGA" at `0x00` and `0x80`: a changed value is written at once into the first copy (bytes `0x15`, `0x10`-`0x12`, `0x30`, `0x31`), and leaving each page rewrites the header, checksum and second copy (`0x08`-`0xFC`). No I/O board record is used. A start with only that `sram.bin` shows every changed value on both pages, so `sram.bin` keeps them (`SRAM_TITLES`: right).
+- *Confirmed (by running it):* other SRAM writes: in attract a running counter in `0x104`-`0x189` (6 bytes every 16 frames; *unconfirmed* what it counts) and one 96-byte write at `0x400`-`0x45F` (*unconfirmed*: possibly a default ranking table); after a coin and start, bookkeeping-like bytes (about 24 more, `0x104`-`0x1DC`). A game over and a name entry were not reached.

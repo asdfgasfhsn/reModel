@@ -17,9 +17,9 @@ pub const SRAM_BYTES: usize = 0x4000;
 pub const IO_BYTES: usize = 128;
 
 /// Titles whose operator settings are in the backup SRAM (the EEPROM holds
-/// none of them, or not all: `sgt24h`'s coin settings). `vf2`, `fvipers`,
-/// `schamp`, `vstriker`: *inferred* from the games' behaviour, see
-/// `docs/play.md`.
+/// none of them, or not all: `sgt24h`'s coin settings). Every title here
+/// was seen to write its test-menu settings there and to read them back from
+/// `sram.bin` alone (`docs/games/<set>.md`, "Settings persistence").
 const SRAM_TITLES: &[&str] = &["vcop2", "vf2", "fvipers", "schamp", "vstriker", "von", "sgt24h"];
 
 /// Titles on the original Model 2 board that change only the backup SRAM
@@ -110,8 +110,26 @@ mod tests {
         for id in ["vcop2", "vf2", "fvipers", "schamp", "vstriker", "von", "sgt24h"] {
             assert_eq!(kept(id), Some(Kept::BackupRam), "{id}");
         }
-        for id in ["topskatr", "srallyc", "hotd"] {
-            assert_eq!(kept(id), None, "{id}");
+    }
+
+    /// Every title's store as the settings audit observed it.
+    #[test]
+    fn every_game_has_the_store_observed() {
+        let sram = ["vcop", "vcop2", "vf2", "fvipers", "schamp", "vstriker", "von", "sgt24h"];
+        let io = ["daytona", "desert"];
+        for g in games::ALL {
+            let t = crate::variants::title_of(g.id);
+            let want = if sram.contains(&t) {
+                Some(Kept::BackupRam)
+            } else if io.contains(&t) {
+                Some(Kept::IoBoard)
+            } else {
+                None
+            };
+            assert_eq!(Kept::of(g), want, "{}", g.id);
+        }
+        for id in ["topskatr", "skisuprg", "stcc", "segawski", "waverunr", "overrev", "hotd", "bel", "srallyc"] {
+            assert_eq!(Kept::of(games::find(id).unwrap()), None, "{id}");
         }
     }
 

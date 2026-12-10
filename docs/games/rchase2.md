@@ -124,6 +124,11 @@ Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky se
 5. Mouse aiming (the stick drives a reticle; a `Gun`-style pointer would
    need the reticle's mapping measured, as `gunblade`'s).
 
+## Settings persistence
+
+- *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* the operator settings are in the **EEPROM only**. GAME ASSIGNMENTS (fifth row from EXIT; ADVERTISE SOUND and GAME DIFFICULTY changed) and COIN ASSIGNMENTS (sixth; 1PLAYER START CREDIT changed) both came back after a restart from `eeprom.bin` alone. The SRAM did not change when a setting did.
+- *Confirmed (by running it):* the SRAM changes a little in attract (a few bytes in blocks `0x0`-`0x2FF`, `0xB00`, `0xD00`) and about 36 bytes over a `coin-start` game: counters or records. The player does not keep it for this title. *Unconfirmed:* what the SRAM bytes that change in play hold (not dumped), and whether a game over was reached in the 8,200-frame `coin-start` run.
+
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC5-16 and RAM IC79-89, 14-19, 27-30, 98, 150 all GOOD.

@@ -154,3 +154,8 @@ the lag measured above (one measurement).
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* test@600-700 held from early in the boot (at 1300 the game is already in attract and the switch is not seen), then 8 `service` presses and `test`. Result: ROM board IC5-16 and the CPU board's RAM (IC9-IC116) all GOOD.
+
+## Settings persistence
+
+- *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* **the test menu's settings are in the EEPROM.** Test has to be held from early in the boot (`test@600-700`); the menu is TEST MODE (BOOKKEEPING, GAME SYSTEM, GUN CALIBRATION, ..., EXIT; the cursor starts on EXIT). GAME SYSTEM holds the coin settings too: COIN/CREDIT SETTING # (changed to 2), START CREDITS (2), CONTINUE CREDITS, COUNTRY, ADVERTISE SOUND and DIFFICULTY (7), set and the menu left through its EXIT; a start with only `eeprom.bin` shows them as set. They were lost when the run ended with the test menu still open, so the game writes them when the menu is left.
+- *Confirmed:* `bel` is the one 2C game seen to write the backup SRAM outside block `0x0000`: blocks `0x3E00` and `0x3F00`, a few bytes at a steady beat from about frame 1495 of the coin-start run (not seen in plain attract with no coin), bursts of about 19 bytes during play (26 bytes differ from frame 1250 after 5500 frames), and a 4-byte write when the test menu is left. Not settings: they survived without it. *Unconfirmed:* whether it is counters, bookkeeping or records (no game over reached).

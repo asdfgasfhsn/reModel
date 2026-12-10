@@ -528,3 +528,8 @@ unchecked). No `SkySpec` needed.
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC9-16 and RAM IC45-55 all GOOD (the text is red, as the game draws it).
+
+## Settings persistence
+
+- *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* **the test menu's settings are all in the EEPROM.** GAME ASSIGNMENTS (ADVERTISE SOUND, GAME DIFFICULTY: changed to OFF and 5 / 8) and COIN ASSIGNMENTS (COIN/CREDIT SETTING # 2) changed and the menu left; a new start with only that `eeprom.bin` (no SRAM, no I/O record) shows both pages as set. The SRAM did not change with any setting. The player keeps only the EEPROM for this game, which is enough.
+- *Confirmed:* the game writes the backup SRAM (`0x1D00000`) during attract and play without any menu: a few bytes in blocks `0x0000`, `0x0100`, `0x0F00` and `0x1100` every few frames in attract (they change back and forth: counters or a clock, not settings), and more blocks (`0x0200`, `0x0E00`, `0x1D00`, `0x1E00`) during a coin-start race; it looks like bookkeeping. *Unconfirmed:* what each block holds; high scores were not looked for (no game over reached in a 5500-frame run).

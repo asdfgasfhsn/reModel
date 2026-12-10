@@ -112,3 +112,8 @@ game over, sound. Not yet played by hand. The fourth Model 2A game.
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test` (about 3 billion instructions). Result: ROM IC6-13 and CPU board RAM GOOD. Video board RAM **IC30-33 and IC43 read BAD** until the 2A's two test-only RAMs were mapped (as `dynamcop`); with them every chip is GOOD.
+
+## Settings persistence
+
+- *Confirmed (by running it, 2026-12-10):* **the settings, game and coin, are in the EEPROM** (44 words programmed). TEST MENU rows: MEMORY, T.G.P., INPUT, OUTPUT, SOUND, C.R.T., GAME ASSIGNMENTS (7th), COIN ASSIGNMENTS (8th), VOLUME SETTING, BOOKKEEPING, BACKUP DATA CLEAR, EXIT. GAME DIFFICULTY NORMAL to HARD, ADVERTISE SOUND ON to OFF, CREDIT TO START 2 to 3 and COIN/CREDIT SETTING #1 to #2 were set and both pages left through EXIT. A second start with only `eeprom.bin` showed all four values, so the EEPROM alone keeps them, as the player does (no `Kept` entry).
+- *Confirmed (by running it):* the backup SRAM is written constantly in its first 8 bytes (`0x5`-`0x7` nearly every frame, `0x0`-`0x7` every 16 frames or so: a counter or clock, *unconfirmed*) and, after a coin and start, a few dozen more bytes in the first 256 (bookkeeping, *unconfirmed*; a game over was not reached). The test menu's changes made no SRAM write beyond this. The player does not keep `sram.bin`, so it starts empty each launch.

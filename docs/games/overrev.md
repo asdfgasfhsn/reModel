@@ -161,3 +161,8 @@ motion; run-ahead 0 (input lag 0).
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM board IC8-16 (each shows its CRC) and RAM GOOD. `overrevb` the same.
+
+## Settings persistence
+
+- *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* **the settings are in the EEPROM.** GAME ASSIGNMENTS is a sub-menu (FOUNDATIONAL SETTING, OPTIONAL GAME SETTING, EXIT; the cursor starts on the first row there, not on EXIT). OPTIONAL GAME SETTING's TIME DIFFICULTY (changed to 4) and GAME DIFFICULTY (HARD), and COIN ASSIGNMENTS' COIN/CREDIT SETTING # 2 (the attract screen then says 1 COIN TO 2 PLAY) set and the menu left; a start with only `eeprom.bin` shows them as set. FOUNDATIONAL SETTING (the link settings) was not touched. No SRAM change with any setting. The player keeps only the EEPROM, which is enough.
+- *Confirmed:* SRAM writes outside the menu: block `0x0000` and, in play, block `0x1000` (20 bytes differ from frame 1250 after 5500 frames with a race): counters or bookkeeping. *Unconfirmed:* what the bytes are; no game over reached, no records seen.

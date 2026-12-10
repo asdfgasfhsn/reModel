@@ -182,6 +182,11 @@ punches) is left to the player.
   a 600M-instruction coin-start run (`make bench`) fast-forwards 74.4%
   of its instructions through it, and the state hash is unchanged.
 
+## Settings persistence
+
+- *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* the operator settings are in the **EEPROM only**. GAME ASSIGNMENTS (seventh row from EXIT; GAME DIFFICULTY and ADVERTISE SOUND changed) and COIN ASSIGNMENTS (eighth; CREDIT TO START changed) were both back after a restart from `eeprom.bin` alone, with no SRAM and no I/O store. The SRAM at `0x1D00000` did not change when a setting did.
+- *Confirmed (by running it):* the SRAM is written outside the test menu: two bytes at about `0x68` and `0x38C` change every 57 frames or so in attract (a counter or clock), and a few dozen more bytes, in several blocks of the 16 KB, change during a `coin-start` game (bookkeeping or records). The player does not keep it for this title. *Unconfirmed:* what the SRAM bytes that change in play hold (not dumped), and whether a game over was reached in the 8,200-frame `coin-start` run.
+
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC9-16 and RAM IC14-IC89 all GOOD.

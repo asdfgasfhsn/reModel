@@ -253,3 +253,10 @@ run skipped, the state hash unchanged).
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test` (the first row is IC TEST). Result: ROM IC, RAM IC, VIDEO IC and TGP IC (IC37, IC31) all GOOD.
+
+## Settings persistence
+
+Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (issue #19 audit, 2026-12-10), with temporary instrumentation that was reverted: the test menu is opened with `test@1300-1330` (the cursor starts on EXIT; the service button moves down and wraps), a setting is changed with a test press, the page and the menu left through EXIT; then a second run started from only what the player keeps for the title (`romset::Kept`) and the page was read back.
+
+- *Confirmed (by running it):* **the settings are in the EEPROM** (40 words at first boot; the SRAM is written only by bookkeeping, below). GAME MODE SETTINGS (sixth row from EXIT) V:COM DIFFICULTY EASY and COIN MODE SETTINGS (seventh) FREE PLAY ON each survived a restart from the saved EEPROM alone. Both pages save when they are left through EXIT (or the menu is left); the title is not in `kept.rs`, so the player keeps `eeprom.bin` only: right.
+- *Confirmed (by running it):* other SRAM writes: a few bytes at `0x0`-`0x350` at power-on and sporadically in attract (a counter byte at `0x0` once a second in the test menu), and in a game on coin-start single writes at `0x8`-`0x3cc` (looks like bookkeeping: play counts and times). Nothing that looks like a setting. Not run to a game over.

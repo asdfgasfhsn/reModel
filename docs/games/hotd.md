@@ -138,3 +138,8 @@ Found by running the game (`make ram-search GAME=hotd TOUR=idle`/`fire`, tours i
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test` (about 3 billion instructions). Result: ROM board IC5-16 and CPU board RAM IC9-IC116 all GOOD.
+
+## Settings persistence
+
+- *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* **the test menu's settings are in the EEPROM, and the game writes them when the test menu is left.** GAME ASSIGNMENTS (GAME DIFFICULTY MEDIUM HARD, BLOOD COLOR BLUE) set and only the page left: a restart with that `eeprom.bin` showed the defaults (NORMAL, GREEN); with the whole test menu left through its EXIT row the restart shows them as set. COIN ASSIGNMENTS (COIN CHUTE TYPE COMMON) also survived. GAME ASSIGNMENTS is the 7th row from EXIT, COIN ASSIGNMENTS the 8th. No SRAM change with any setting. The player keeps only the EEPROM, which is enough; a session ended while still inside the test menu loses the pending changes, as the cabinet would.
+- *Confirmed:* SRAM writes outside the menu: block `0x0000` only, a few bytes at a steady beat (22 bytes differ from frame 1250 after 5500 frames): counters or a clock. *Unconfirmed:* what the bytes are; no game was started (it asks 2 credits, the script gave one coin), so nothing about play or high scores.

@@ -221,3 +221,10 @@ run-ahead 0 (input lag 0).
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 7 `service` presses and `test` (the TEST MODE list; MEMORY TEST is seventh). Result: ROM IC6-15 and RAM IC45-55 all GOOD.
+
+## Settings persistence
+
+Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (issue #19 audit, 2026-12-10), with temporary instrumentation that was reverted: the test menu is opened with `test@1300-1330` (the cursor starts on EXIT; the service button moves down and wraps), a setting is changed with a test press, the page and the menu left through EXIT; then a second run started from only what the player keeps for the title (`romset::Kept`) and the page was read back.
+
+- *Confirmed (by running it):* **the settings are in the backup SRAM (`0x1D00000`), and the EEPROM stays blank** (0 words programmed). GAME SYSTEM (second row from EXIT, the list is BOOKKEEPING, GAME SYSTEM, COIN ASSIGNMENT, ...; DIFFICULTY is its fourth row) HARD and COIN ASSIGNMENT's COIN/CREDIT SETTING # 2 survived a restart that loaded only the saved SRAM. The title is in `kept.rs` (`sram.bin`): right. Confirmed here, which `docs/play.md` had as inferred.
+- *Confirmed (by running it):* other SRAM writes: a 6-byte write at `0x104`-`0x188` every 16 frames from about the time the test menu is left (looks like a timer or counter block), and on coin-start two further writes at `0x104`-`0x189` near frame 7200. Not run to a game over.

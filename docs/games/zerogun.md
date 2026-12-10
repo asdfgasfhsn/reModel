@@ -140,6 +140,12 @@ at the sides (the game sends terrain for the 4:3 frame only; *unconfirmed*:
 whether that is its geometry culling), which is not a tile-map seam
 (plane A's map 0 and map 2 hold only HUD and a fill). Not a `SkySpec` case.
 
+## Settings persistence
+
+- *Confirmed (by running it, `remodel run` with scripted stick and button input, issue #19 audit):* the settings are in the **EEPROM only**. The CONFIGURING page (the test menu's fifth row: four DOWN presses from the top, SW1 opens it; SW1 or SW2 change a value; SAVE SETTING & EXIT writes) holds the coin and game settings together. DIFFICULTY (EASY), CREDIT MODE (Individual), COIN SLOT 1 (2 coins 1 credit) and DEMO SOUND (OFF) were changed, saved, and were back after a restart from `eeprom.bin` alone. The SRAM did not change when a setting did.
+- *Confirmed (by running it):* SW1 changed DIFFICULTY but did not change CREDIT MODE or COIN SLOT 1 here; SW2 (`bomb`) did. *Unconfirmed:* why.
+- *Confirmed (by running it):* the SRAM (320 bytes written at boot) is used in play: about 40 bytes in its first 256 change over a `coin-start` game (scores, bookkeeping or a ranking table). The player does not keep it for this title. *Unconfirmed:* what the SRAM bytes that change in play hold (not dumped), and whether a game over was reached in the 8,200-frame `coin-start` run.
+
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* the test menu (Exit, Display Check, I/O Check, Sound Check, Configuring, Bookkeeping). Result: has **no memory test**.

@@ -457,6 +457,11 @@ the versions are named.
   value, so they never disagree). Crops of the
   seam before the fix are kept locally only (`out/scratch/keep/`).
 
+## Settings persistence
+
+- *Confirmed (by running it, `remodel run` with a scripted test-menu pass; settings audit, 2026-12):* the game keeps **both its GAME ASSIGNMENT and its COIN ASSIGNMENT settings in the backup SRAM**, in the block at `0x3000`-`0x34FF`; the EEPROM stays blank (0 of 64 words programmed) and nothing is written to an I/O board record. A setting is written the moment the row changes (MATCH COUNT(1P), COIN CHUTE TYPE and the credits rows were tried). A start with only the SRAM image loaded showed the changed values on both pages, so `sram.bin` alone keeps them.
+- *Confirmed (by running it):* other SRAM writes: one byte near `0x3001` changes every frame in attract (a counter or clock); a coin-start game of about 8500 frames also wrote blocks `0x00`, `0x800`-`0x9FF`, `0x3300` and `0x3400` (bookkeeping; the `0x800` block may be a ranking, *unconfirmed*: no game over was reached).
+
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC4-15 and RAM IC45-55, 79-89 all GOOD.

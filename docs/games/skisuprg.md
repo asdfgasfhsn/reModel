@@ -150,3 +150,8 @@ No variants of `skisuprg` exist in the set list.
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM board IC13-16 and CPU board RAM IC9-IC116 all GOOD.
+
+## Settings persistence
+
+- *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* **the test menu's settings are in the EEPROM.** GAME ASSIGNMENTS (ADVERTISE SOUND OFF, COUNTRY USA) and COIN ASSIGNMENTS (COIN/CREDIT SETTING # changed) set and the menu left; a start with only `eeprom.bin` shows them as set. GAME ASSIGNMENTS is the 7th row from EXIT, COIN ASSIGNMENTS the 8th; the test menu also shows "EEPROM'S WRITING FREQUENCY" (a write counter). No SRAM change with any setting. The player keeps only the EEPROM, which is enough.
+- *Confirmed:* SRAM writes outside the menu: block `0x0000` only (a handful of bytes a few times a second in attract and play: a counter or clock; 18 bytes differ from frame 1250 after a 5500-frame run with a race in progress). *Unconfirmed:* what the bytes are; no game over reached.

@@ -131,3 +131,8 @@ frame 2,900 of a race) and the brake; the punch shows 1 frame. As for
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test` (about 3 billion instructions). Result: ROM IC4-13 and CPU board RAM all GOOD. Video board RAM **IC30-33 and IC43 read BAD** until the 2A's two test-only RAMs were mapped (as `dynamcop`); with them every chip is GOOD.
+
+## Settings persistence
+
+- *Confirmed (by running it, 2026-12-10):* **the settings, game and coin, are in the EEPROM** (40 words programmed). TEST MENU rows as `skytargt`'s: GAME ASSIGNMENTS is the 7th, COIN ASSIGNMENTS the 8th. GAME DIFFICULTY NORMAL to HARD, ENGINE VOLUME STANDARD to HALF and COIN/CREDIT SETTING #12 to #15 were set. A second start with only `eeprom.bin` showed all three, so the EEPROM alone keeps them, as the player does (no `Kept` entry).
+- *Confirmed (by running it):* the backup SRAM's first 8 bytes change constantly (a counter or clock, *unconfirmed*), and after a coin and start a few dozen more in blocks 0 and 1 (bookkeeping, *unconfirmed*; a game over was not reached). The test menu's changes made no SRAM write of their own. The player does not keep `sram.bin`.

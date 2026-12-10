@@ -1990,11 +1990,14 @@ original Model 2 keeps them on its I/O board: `io-settings.bin`), and `vcop` (sa
 `fvipers`, `schamp` (and its clone `sfight`), `vstriker`, `von` and `sgt24h` (the
 battery-backed SRAM: `sram.bin`; the SRAM holds `sgt24h`'s coin settings, its
 FREE PLAY among them, `von`'s whole settings record and, as on a cabinet,
-whatever else the game keeps there, such as bookkeeping). *Inferred, not
-confirmed for each game:* that `vf2`, `fvipers`, `schamp` and `vstriker` keep
-their settings there: they were seen to write it and to read it back on the
-next start; the settings of `vf2`, `fvipers`, `vcop2` and `daytona` were
-changed, the player quit and started again, and read back.
+whatever else the game keeps there, such as bookkeeping). *Confirmed for every game, by a scripted test-menu pass (changing a game
+and a coin setting, leaving the menu, starting again from only what the
+player keeps):* `vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`,
+`von` and `sgt24h` keep their settings in the SRAM, `daytona` and `desert`
+on the I/O board, and every other game in its EEPROM. No game splits its
+settings across stores (`von` writes both; either alone restores them). The
+SRAM of the other games holds counters and bookkeeping (no game was played to
+game over, so high scores are unconfirmed) and is not kept.
 
 Leave alone what only a cabinet needs: the GUN SETTING (calibration, which
 the player's own aiming does not use), the link role (LINK ID, LINK TYPE,

@@ -191,6 +191,11 @@ cloud sky and sea are 3D, continuing across the widened view; the tile maps
 hold only the HUD (map 0; the other three are a single tile). No `SkySpec`
 needed.
 
+## Settings persistence
+
+- *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* GAME ASSIGNMENTS (seventh row from EXIT: PLAY TIME 1P STAGE 1~5 and GAME DIFFICULTY changed) and COIN ASSIGNMENTS (eighth; CREDIT TO START changed) are written to **both** the EEPROM (48 words) and the SRAM record at `0x1D00000` (blocks `0x0` and `0x200` change). Each store alone restores the settings: a restart from `eeprom.bin` with no SRAM showed all three changed values, and so did a restart from the SRAM with a blank EEPROM. Under the player's rule (EEPROM and `sram.bin` kept) they survive.
+- *Confirmed (by running it):* the SRAM also changes about a dozen bytes in attract and a few more over a `coin-start` game (counters, bookkeeping). *Unconfirmed:* what the SRAM bytes that change in play hold (not dumped), and whether a game over was reached in the 8,200-frame `coin-start` run.
+
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC9-12 and RAM IC14-30, 79-98, 150 all GOOD.

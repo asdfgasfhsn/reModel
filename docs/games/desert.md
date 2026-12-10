@@ -152,3 +152,8 @@ bezel). The third game on the original Model 2 board
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 7 `service` presses and `start`; this test menu is RED/BLUE, the service switch moves down. Result: ROM board IC6-15 and CPU board IC12-17, 45-50, 54, 55, 58, 59 all GOOD.
+
+## Settings persistence
+
+- *Confirmed (by running it, 2026-12-10):* **the settings are on the I/O board, and the game saves them there** (as `daytona`). The menu has no separate coin page: GAME SYSTEM (2nd row; cursor down with the service switch or the blue button, START selects and changes) holds COIN/CREDIT SETTING, COUNTRY, ADVERTISE SOUND and the DESERT and CANYON difficulties. COIN/CREDIT SETTING #1 to #2 and DESERT difficulty EASY to NORMAL were set and the page left through EXIT: the game issued the board's save command (2) and `0x1C00200` changed. The EEPROM is never written. A second start with only the I/O record shows both values on the boot screen, so `io-settings.bin` keeps them (`Kept::of`: I/O board, right).
+- *Confirmed (by running it):* the game issues the save once at boot too (with its defaults), the load twice, and command 1 every frame. The backup SRAM at `0x1D00000` is written constantly at its top end (the last 768 bytes: one byte every frame, a few more every few frames; in attract 12 bytes in blocks `0x3D`-`0x3F` differ from frame 1250), and after a coin and start block `0x3C` as well (73 bytes in all). What they are is *unconfirmed* (counters and bookkeeping, by their pattern); a game over was not reached. The player does not keep `sram.bin` for this game.

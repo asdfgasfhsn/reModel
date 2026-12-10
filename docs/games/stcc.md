@@ -174,3 +174,8 @@ at most on one screen) and `link-net` over a network. Everything below is *confi
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC9-12, 15, 16, 29, 30 and CPU board RAM all GOOD. IC29 and IC30 (the copro data ROMs, read through the TGP: function 15 of the uploaded TGP program, `REP` over a count the i960 sends) read **BAD** until the MB86235's `REP ARx` register field was decoded from bits 15..13 (see `docs/hw/mb86235.md`): the TGP repeated half of each 256-word chunk, and the i960's CRC (over the first 512 K halfwords of each chip, the stored values at ROM `0xC80`) did not match. With it both are GOOD. `stcca` the same.
+
+## Settings persistence
+
+- *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* **the test menu's settings are in the EEPROM.** GAME ASSIGNMENTS (ADVERTISE SOUND OFF, URL ADDRESS OFF; the page has ten settings, LINK TYPE the fifth, not touched) and COIN ASSIGNMENTS (COIN/CREDIT SETTING # 2) set and the menu left; a start with only `eeprom.bin` shows them as set. No SRAM change with any setting. The player keeps only the EEPROM, which is enough.
+- *Confirmed:* SRAM writes outside the menu: blocks `0x0000` and `0x0400`, a few bytes at a steady beat in attract and in qualifying (counters or a clock; 12 bytes differ from frame 1250 after 5500 frames). *Unconfirmed:* what the bytes are; no race finished in the run, so no records were seen.

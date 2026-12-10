@@ -110,6 +110,11 @@ players; on the 2B board model it needed nothing new.
   HUD (map 0, a few rows) and a short band, with no scroll. The data ROM holds no
   `daytona`-style panorama. Nothing to do.
 
+## Settings persistence
+
+- *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* the operator settings are in the **EEPROM only**. GAME ASSIGNMENTS (sixth row from EXIT; ADVERTISE SOUND and GAME DIFFICULTY changed) and COIN ASSIGNMENTS (seventh; CREDIT TO START changed) both came back after a restart from `eeprom.bin` alone.
+- *Confirmed (by running it):* the SRAM is working storage as well: from the end of the boot about 8 to 16 bytes in `0x0`-`0xDA4` change almost every frame in attract and play (with no input and no test mode, so not a setting). More bytes in blocks `0x0`-`0x2FF` and `0xC00`-`0xEFF` change during a `coin-start` game. The player does not keep it for this title; a cabinet's battery would. *Unconfirmed:* what the SRAM bytes that change in play hold (not dumped), and whether a game over was reached in the 8,200-frame `coin-start` run.
+
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC9-14 and RAM IC79-89 all GOOD.

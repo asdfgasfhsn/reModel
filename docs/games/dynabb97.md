@@ -110,3 +110,10 @@ run-ahead 1.
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC5-16 and RAM IC14-19, 27-30, 58-98, 150 all GOOD.
+
+## Settings persistence
+
+Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (issue #19 audit, 2026-12-10), with temporary instrumentation that was reverted: the test menu is opened with `test@1300-1330` (the cursor starts on EXIT; the service button moves down and wraps), a setting is changed with a test press, the page and the menu left through EXIT; then a second run started from only what the player keeps for the title (`romset::Kept`) and the page was read back.
+
+- *Confirmed (by running it):* **the settings are in the EEPROM** (32 words programmed at first boot; no change of the SRAM follows a setting). GAME ASSIGNMENTS (seventh row from EXIT) GAME DIFFICULTY HARD and COIN ASSIGNMENTS' (eighth) COIN CHUTE TYPE INDIVIDUAL survived a restart from the saved EEPROM alone. The title is not in `kept.rs`, so the player keeps `eeprom.bin` only: right.
+- *Confirmed (by running it):* other SRAM writes: a counter byte at `0x38` that changes every frame, with a record rewritten once a second (`0x10`-`0x2c5`, about 7 bytes changed each time) that looks like a running clock or bookkeeping; in a game on coin-start, a further write at `0x10`-`0x2c6`. Nothing that looks like a setting. The player does not keep this SRAM. Not run to a game over.
