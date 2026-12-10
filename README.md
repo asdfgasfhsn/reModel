@@ -5,6 +5,7 @@
   <a href="https://github.com/asdfgasfhsn/reModel/actions/workflows/ci.yml"><img src="https://github.com/asdfgasfhsn/reModel/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <a href="https://asdfgasfhsn.github.io/reModel/"><img src="https://img.shields.io/badge/website-reModel-22e5ff" alt="Website"></a>
+  <a href="https://github.com/sponsors/asdfgasfhsn"><img src="https://img.shields.io/badge/sponsor-GitHub%20Sponsors-ea4aaa" alt="Sponsor"></a>
 </p>
 
 <p align="center">
@@ -29,6 +30,10 @@ built to be reused across the Model 2 family.
 
 > **Bring your own ROMs.** reModel contains no game code or data. See
 > [Provenance and legal](#provenance-and-legal).
+
+reModel is free. If you'd like to support its development, there's
+[GitHub Sponsors](https://github.com/sponsors/asdfgasfhsn)
+([more on that](#supporting-remodel)).
 
 ## Games
 
