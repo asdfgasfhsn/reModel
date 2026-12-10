@@ -65,13 +65,32 @@ pub fn emit(line: &str) {
     }
 }
 
+/// The window's setup lines (`surface`, `present`, `gpu time`), printed
+/// once at startup, before a game opens its file: each file starts with them.
+static SETUP: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Print a setup line (`emit`), kept for the head of every perf file.
+pub fn emit_setup(line: &str) {
+    emit(line);
+    if let Ok(mut v) = SETUP.lock() {
+        if v.len() < 32 {
+            v.push(line.to_string());
+        }
+    }
+}
+
 /// Start writing the perf lines to `path` (made, with its folder, if need
-/// be; replaced if there). Err if it can't be created.
+/// be; replaced if there), the setup lines first. Err if it can't be created.
 pub fn open_file(path: &std::path::Path) -> std::io::Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
-    *FILE.lock().unwrap() = Some(std::fs::File::create(path)?);
+    let mut f = std::fs::File::create(path)?;
+    for line in SETUP.lock().map(|v| v.clone()).unwrap_or_default() {
+        use std::io::Write;
+        writeln!(f, "{line}")?;
+    }
+    *FILE.lock().unwrap() = Some(f);
     *PATH.lock().unwrap() = Some(path.to_path_buf());
     Ok(())
 }
@@ -259,8 +278,16 @@ impl PerfLog {
             }
         }
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-        let parts: Vec<String> =
+        let mut parts: Vec<String> =
             CAUSES.iter().zip(t).filter(|(_, v)| ms(*v) >= 0.05).map(|(c, v)| format!("{c} {:.1}", ms(v))).collect();
+        // The GPU's own time (`--perf-log` with timestamp queries): of the
+        // frames drawn in the gap if their results are in, else the last
+        // one measured.
+        match crate::gputime::near(prev) {
+            Some((v, true)) => parts.push(format!("gpu {v:.1}")),
+            Some((v, false)) => parts.push(format!("gpu {v:.1} (the last frames measured)")),
+            None => {}
+        }
         emit(&format!(
             "{}gap           {} frame {}: redraw {:.1} ms after the last ({:.1} refreshes); ms: {}; mostly {}; while: {}",
             stamp(),

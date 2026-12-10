@@ -851,6 +851,38 @@ Linux, the "utility" quality-of-service class on macOS (which keeps them
 off the performance cores the game wants), below-normal priority on
 Windows (`jit::lower_priority`); so does `--jit-warm`'s background run.
 
+### Telling the compositor from the GPU
+
+A window that shows 21 fps with the GPU idle is usually waiting in the
+surface acquire, for the compositor to hand a swapchain image back.
+`--present fifo|mailbox|immediate|auto` (the `REMODEL_PRESENT` variable
+does the same; the flag wins) picks the present mode where the surface
+offers it: `fifo` is vsync and waits for the compositor, `mailbox` and
+`immediate` do not, `auto` (the default) is vsync, relaxed where offered.
+Run the same spot under `fifo` and `mailbox`: if `mailbox` runs at full
+speed and `fifo` stalls, it is the compositor's buffer handling (try
+windowed against fullscreen, which can change whether it scans the window
+out directly), not the GPU. With `--perf-log`:
+
+```
+surface       Fifo, frame latency 2 (swapchain images: not reported by wgpu; Vulkan asks for 3, within the surface's range), 1280x720, windowed; GPU timing on
+[    1.3s] surface       1916x1052, windowed (was 1280x720, windowed); frame latency 2
+[    1.3s] gap           daytona frame 4: redraw 28.6 ms after the last (1.6 refreshes); ms: present 0.2, drawing 19.8, event loop 0.1, emulation 8.0, other 0.5, gpu 26.4; mostly drawing; while: the game is fading in, just started
+[   10.4s] status        exact speed · 100% speed · 55 fps ... · acquire waits over a refresh: 0 (max 1.8 ms) · GPU 12.98 ms mean, 20.68 ms max
+```
+
+The `surface` line is printed at startup and whenever the window's size or
+fullscreen state changes. `acquire waits over a refresh` counts, in each
+status window, the redraws whose surface acquire took longer than one
+refresh. `gpu N ms` in a `gap` line and the `GPU time per frame` of
+`draw phases` and `status` are the GPU's own time from the frame's first
+pass to its last (timestamp queries, read back a few frames later without
+waiting; not the acquire or the present, and including any idle between the
+frame's submissions). If the adapter has no timestamp queries, a
+`gpu time      not available` line says so. A `gap` line's `gpu` figure is
+of the frames drawn in the gap when their results are in, else the longest of the last
+three measured, marked `the last frames measured`.
+
 ### The renderer's time and memory
 
 With `--perf-log` the draw thread says where a draw's host time goes and
@@ -891,8 +923,8 @@ miss, which left a swapchain's worth of shared memory behind each time:
 about 100 MB a second until the kernel killed the player). A bounded run
 (`--frames`) is for checks and measurements, not for watching, so it
 presents in mailbox mode and does not wait for the compositor. To time
-drawing without a visible window otherwise, `REMODEL_PRESENT=immediate` (or
-`mailbox`) sets that present mode where the surface offers it: the game then runs at its
+drawing without a visible window otherwise, `--present immediate` (or `mailbox`;
+the `REMODEL_PRESENT` variable does the same) sets that present mode where the surface offers it: the game then runs at its
 pace and redraws as fast as it can (most of those are repeats of a game
 frame; a repeat does everything but the emulation). The draw times
 are then those of a draw with warm caches on an idle GPU: not what a

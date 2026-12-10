@@ -39,6 +39,7 @@ mod controls;
 mod draw;
 mod factory;
 mod focus;
+mod gputime;
 mod hints;
 mod launcher;
 mod library;
@@ -179,6 +180,12 @@ usage: remodel-play [options]
                      as NAME.eeprom if it is not the factory one. Not with
                      run-ahead or link play (refused); a loaded state ends it
                      (docs/replay.md)
+  --present M        the present mode: fifo (vsync, waits for the
+                     compositor), mailbox or immediate (do not wait; for
+                     telling a slow compositor from a slow GPU), or auto
+                     (default: vsync). Where the surface offers it; the
+                     REMODEL_PRESENT variable does the same, this wins
+                     (docs/play.md, Slowdowns)
   --no-idle-skip     run the game's idle loops instruction by instruction
                      instead of skipping through them (same game, slower;
                      docs/idle-skip.md)
@@ -485,6 +492,8 @@ struct Options {
     record: Option<Option<String>>,
     /// `--hash-every N`: frames between the recording's state hashes.
     hash_every: u64,
+    /// `--present`: the present mode asked for (None: automatic).
+    present: Option<String>,
     /// `--catalogue-dir`, `--catalogue-every`.
     catalogue_dir: Option<PathBuf>,
     catalogue_every: u64,
@@ -619,6 +628,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         perf_log_file: None,
         record: None,
         hash_every: rec::HASH_EVERY,
+        present: None,
         catalogue_dir: None,
         catalogue_every: 60,
         seconds: None,
@@ -728,6 +738,13 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             f if f.starts_with("--perf-log=") => {
                 o.perf_log = true;
                 o.perf_log_file = Some(PathBuf::from(&f["--perf-log=".len()..]));
+            }
+            "--present" => {
+                let v = value()?.to_ascii_lowercase();
+                if !["auto", "fifo", "mailbox", "immediate"].contains(&v.as_str()) {
+                    return Err("--present takes fifo, mailbox, immediate or auto".into());
+                }
+                o.present = (v != "auto").then_some(v);
             }
             "--gpu-backend" => {
                 let v = value()?.to_ascii_lowercase();
@@ -1410,6 +1427,8 @@ struct Gpu {
     pack_stats: gpu::PackStats,
     /// Link play: each machine's view and where it is in the window.
     link: Option<LinkView>,
+    /// `--perf-log`: the window size and fullscreen state last logged.
+    noted: (u32, u32, bool),
 }
 
 /// Link play's layout of the window (`Play::link_views`).
@@ -1444,6 +1463,14 @@ struct Stats {
     last_new: Instant,
     reports: u64,
     surface_misses: u64,
+    /// `--perf-log`: surface acquires that waited over a refresh, the
+    /// longest acquire, and the GPU's time per frame (number measured, sum
+    /// and longest, milliseconds).
+    acquire_over: u32,
+    acquire_max: Duration,
+    gpu_n: u32,
+    gpu_sum: f64,
+    gpu_max: f32,
     /// Frames drawn with the previous frame's polygons (the geometrizer
     /// wasn't done in time).
     geo_late: u32,
@@ -1462,6 +1489,15 @@ struct Stats {
 }
 
 impl Stats {
+    /// `--perf-log`: count a surface acquire that waited over a refresh
+    /// (`refresh`: the display's rate in Hz, if known).
+    fn note_acquire(&mut self, wait: Duration, refresh: Option<f64>) {
+        if wait.as_secs_f64() > refresh.map_or(1.0 / FPS, |hz| 1.0 / hz) {
+            self.acquire_over += 1;
+        }
+        self.acquire_max = self.acquire_max.max(wait);
+    }
+
     fn new() -> Self {
         Stats {
             start: Instant::now(),
@@ -1477,6 +1513,11 @@ impl Stats {
             last_new: Instant::now(),
             reports: 0,
             surface_misses: 0,
+            acquire_over: 0,
+            acquire_max: Duration::ZERO,
+            gpu_n: 0,
+            gpu_sum: 0.0,
+            gpu_max: 0.0,
             geo_late: 0,
             smooth: 0,
             smoothing: Duration::ZERO,
@@ -3147,7 +3188,34 @@ impl Play {
             // The temporal targets are made again at the new size.
             core.renderer.reset_history();
         }
+        self.note_surface();
         self.refit();
+    }
+
+    /// `--perf-log`: a `surface` line when the window's size or its
+    /// fullscreen state is not what the last one said (a compositor that
+    /// scans a fullscreen window out directly, or not, can change what a
+    /// vsynced present waits for).
+    fn note_surface(&mut self) {
+        if !self.opts.perf_log {
+            return;
+        }
+        let Some(g) = &mut self.gpu else { return };
+        let now = (g.config.width, g.config.height, g.window.fullscreen().is_some());
+        if now != g.noted {
+            perf::emit(&format!(
+                "{}surface       {}x{}, {} (was {}x{}, {}); frame latency {}",
+                perf::stamp(),
+                now.0,
+                now.1,
+                if now.2 { "fullscreen" } else { "windowed" },
+                g.noted.0,
+                g.noted.1,
+                if g.noted.2 { "fullscreen" } else { "windowed" },
+                g.config.desired_maximum_frame_latency,
+            ));
+            g.noted = now;
+        }
     }
 
     /// Game frames per display refresh when the game follows the display
@@ -4114,6 +4182,12 @@ impl Play {
         }
         self.stats.drawn += 1;
         self.stats.drawing += r.draw;
+        self.stats.note_acquire(r.acquire, g.refresh);
+        for &ms in &r.gpu {
+            self.stats.gpu_n += 1;
+            self.stats.gpu_sum += ms as f64;
+            self.stats.gpu_max = self.stats.gpu_max.max(ms);
+        }
         self.last_draw = r.draw;
         if let Some(gr) = r.game {
             if let Some(t) = gr.smooth {
@@ -4703,6 +4777,7 @@ impl Play {
         let g = self.gpu.as_mut().unwrap();
         let core = g.drawer.core();
         watch::run!(watch::MAIN, "launcher: surface acquire");
+        let t_acquire = Instant::now();
         let frame = match core.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             outcome => {
@@ -4711,6 +4786,7 @@ impl Play {
                 return;
             }
         };
+        let acquire = t_acquire.elapsed();
         watch::run!(watch::MAIN, "launcher: draw");
         let t_draw = Instant::now();
         let target = frame.texture.create_view(&Default::default());
@@ -4724,6 +4800,8 @@ impl Play {
         watch::run!(watch::MAIN, "launcher: after present");
         self.stats.drawn += 1;
         self.stats.drawing += draw_time;
+        let refresh = self.gpu.as_ref().and_then(|g| g.refresh);
+        self.stats.note_acquire(acquire, refresh);
         self.note_cost(ran, emulate_time, Duration::ZERO, draw_time);
         for action in actions {
             match action {
@@ -5238,8 +5316,24 @@ impl Play {
         // Not the launcher's while nothing plays in it (a preview does).
         let idle_launcher = self.launcher.open && !self.session.as_ref().is_some_and(|s| s.preview);
         if reports.is_multiple_of(5) && !self.menu.open && !idle_launcher {
+            // `--perf-log`: stalls in the surface acquire (the compositor
+            // holding the swapchain's images) and the GPU's own time.
+            let perf = if self.opts.perf_log {
+                let gpu = if st.gpu_n > 0 {
+                    format!(" · GPU {:.2} ms mean, {:.2} ms max", st.gpu_sum / st.gpu_n as f64, st.gpu_max)
+                } else {
+                    String::new()
+                };
+                format!(
+                    " · acquire waits over a refresh: {} (max {:.1} ms){gpu}",
+                    st.acquire_over,
+                    st.acquire_max.as_secs_f64() * 1000.0
+                )
+            } else {
+                String::new()
+            };
             perf::emit(&format!(
-                "{}status        {}{status}",
+                "{}status        {}{status}{perf}",
                 perf::stamp(),
                 if self.launcher.open { "launcher · " } else { "" }
             ));
@@ -5866,10 +5960,23 @@ impl ApplicationHandler<Wake> for Play {
         .expect("no GPU adapter");
         let name = gpu::adapter_name(&adapter);
         log::step(&format!("graphics device ({name}, {:?} backend)", adapter.get_info().backend));
+        // `--perf-log`: timestamp queries for the GPU's time per frame
+        // (`gputime`), where the adapter has them.
+        let timing = if self.opts.perf_log {
+            let want = gputime::features();
+            if adapter.features().contains(want) {
+                want
+            } else {
+                perf::emit_setup("gpu time      not available: the adapter lacks timestamp queries (inside encoders)");
+                wgpu::Features::empty()
+            }
+        } else {
+            wgpu::Features::empty()
+        };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("remodel"),
             required_limits: gpu::limits(&adapter),
-            required_features: gpu::features(&adapter),
+            required_features: gpu::features(&adapter) | timing,
             // Blocks of 4 to 8 MB for the small things; a larger texture
             // gets a block of its own, its size exactly. (The default holds
             // 192 MB in blocks of 128 and 64 MB before the first texture,
@@ -5892,18 +5999,28 @@ impl ApplicationHandler<Wake> for Play {
             .unwrap_or(config.format.remove_srgb_suffix());
         config.present_mode = wgpu::PresentMode::AutoVsync;
         // For profiling a window nobody sees (the compositor sends a hidden
-        // window one redraw a second under vsync): REMODEL_PRESENT=immediate
-        // or mailbox, where offered (docs/play.md, "Profiling").
-        let unpaced = match std::env::var("REMODEL_PRESENT").as_deref() {
-            Ok("immediate") => Some(wgpu::PresentMode::Immediate),
-            Ok("mailbox") => Some(wgpu::PresentMode::Mailbox),
+        // window one redraw a second under vsync), or telling a slow
+        // compositor from a slow GPU: `--present fifo|mailbox|immediate`
+        // (or REMODEL_PRESENT, which the flag overrides), where offered
+        // (docs/play.md, "Profiling").
+        let asked = self.opts.present.clone().or_else(|| std::env::var("REMODEL_PRESENT").ok());
+        let wanted = match asked.as_deref() {
+            Some("immediate") => Some(wgpu::PresentMode::Immediate),
+            Some("mailbox") => Some(wgpu::PresentMode::Mailbox),
+            Some("fifo") => Some(wgpu::PresentMode::Fifo),
             // A bounded run (`--frames`) is a check or a measurement, not
             // for watching: mailbox, which a window nobody sees can't stall
             // (vsynced, it gets about a frame a second).
             _ if self.opts.frames.is_some() => Some(wgpu::PresentMode::Mailbox),
             _ => None,
+        };
+        let unpaced = wanted.filter(|m| caps.present_modes.contains(m));
+        if let (Some(w), None) = (wanted, unpaced) {
+            perf::emit_setup(&format!(
+                "present       {w:?} is not offered ({:?}); using the automatic mode",
+                caps.present_modes
+            ));
         }
-        .filter(|m| caps.present_modes.contains(m));
         if let Some(m) = unpaced {
             config.present_mode = m;
         }
@@ -5927,6 +6044,20 @@ impl ApplicationHandler<Wake> for Play {
             "gpu           {name}; present {mode:?} (offered {:?}), frame latency {}, {:?}",
             caps.present_modes, config.desired_maximum_frame_latency, config.format
         );
+        if self.opts.perf_log {
+            // wgpu 30 doesn't say how many images the swapchain got; on
+            // Vulkan it asks for frame latency + 1, within the surface's range.
+            perf::emit_setup(&format!(
+                "surface       {mode:?}, frame latency {} (swapchain images: not reported by wgpu; Vulkan asks for {}, \
+                 within the surface's range), {}x{}, {}{}",
+                config.desired_maximum_frame_latency,
+                config.desired_maximum_frame_latency + 1,
+                config.width,
+                config.height,
+                if window.fullscreen().is_some() { "fullscreen" } else { "windowed" },
+                if timing.is_empty() { "; no GPU timing" } else { "; GPU timing on" },
+            ));
+        }
         let info = adapter.get_info();
         println!(
             "gpu driver    {:?} backend, {:?}, driver \"{}\" {}{}",
@@ -5976,6 +6107,7 @@ impl ApplicationHandler<Wake> for Play {
             );
         }
         let overlay = Overlay { ctx, state, repaint: Duration::ZERO };
+        let gpu_timer = (!timing.is_empty()).then(|| gputime::GpuTimer::new(renderer.device(), renderer.queue()));
         let mut core = draw::Core {
             surface,
             renderer,
@@ -5985,6 +6117,7 @@ impl ApplicationHandler<Wake> for Play {
             photo_shots: None,
             photo_drawn: None,
             log: self.opts.perf_log.then(Default::default),
+            gpu_timer,
             recovered: None,
             views: Vec::new(),
         };
@@ -5997,6 +6130,7 @@ impl ApplicationHandler<Wake> for Play {
             }) as Box<dyn Fn() + Send>
         });
         let drawer = draw::Drawer::new(core, wake);
+        let (config_size, config_fullscreen) = ((config.width, config.height), window.fullscreen().is_some());
         self.gpu = Some(Gpu {
             window,
             config,
@@ -6008,6 +6142,7 @@ impl ApplicationHandler<Wake> for Play {
             drawer,
             pack_stats: gpu::PackStats::default(),
             link: None,
+            noted: (config_size.0, config_size.1, config_fullscreen),
         });
     }
 

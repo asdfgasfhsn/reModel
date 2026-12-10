@@ -34,6 +34,9 @@ pub struct Core {
     /// `--perf-log`: report where draws spend their host time and what
     /// the renderer holds on the GPU ([`Core::log_perf`]).
     pub log: Option<PerfLog>,
+    /// `--perf-log`, where the adapter has timestamp queries: the GPU's
+    /// time per frame (`gputime`).
+    pub gpu_timer: Option<crate::gputime::GpuTimer>,
     /// When the surface was last configured again after a miss
     /// ([`recover_surface`]).
     pub recovered: Option<Instant>,
@@ -102,6 +105,11 @@ pub struct PerfLog {
     memory: Option<MemoryKey>,
     draw_time: Duration,
     acc: gpu::Phases,
+    /// GPU milliseconds of the frames measured since the last `draw phases`
+    /// line: their number, sum and longest.
+    gpu_n: u32,
+    gpu_sum: f64,
+    gpu_max: f32,
 }
 
 /// What a logged `gpu memory` line showed, to tell when the next one
@@ -165,9 +173,14 @@ impl Core {
     /// settings change. A draw over 8 ms gets a `long draw` line only if it
     /// took longer than a refresh, or if a redraw came late while it ran
     /// (`perf::PerfLog::submitted` prints it after the gap).
-    fn log_perf(&mut self, draw: Duration) {
+    fn log_perf(&mut self, draw: Duration, gpu: &[f32]) {
         let Some(log) = self.log.as_mut() else { return };
         log.draws += 1;
+        for &ms in gpu {
+            log.gpu_n += 1;
+            log.gpu_sum += ms as f64;
+            log.gpu_max = log.gpu_max.max(ms);
+        }
         log.draw_time += draw;
         if log.draws % 30 == 1 {
             if let Some(m) = self.renderer.memory() {
@@ -208,7 +221,7 @@ impl Core {
             crate::perf::emit(&format!(
                 "{}draw phases   {} draws, ms each: draw {:.2} (shading {:.2}, build {:.2}, place {:.2}, layers {:.2}, \
                  3d prep {:.2}, 3d buffers {:.2}, 3d pass {:.2}, rest of the frame {:.2}, submit {:.2}); \
-                 2D layers reused in {}",
+                 2D layers reused in {}{}",
                 crate::perf::stamp(),
                 p.draws,
                 log.draw_time.as_secs_f64() * 1e3 / 300.0,
@@ -222,8 +235,21 @@ impl Core {
                 ms(p.rest),
                 ms(p.submit),
                 p.layers_reused,
+                if log.gpu_n > 0 {
+                    format!(
+                        "; GPU time per frame (first pass to last, {} measured): mean {:.2} ms, max {:.2} ms",
+                        log.gpu_n,
+                        log.gpu_sum / log.gpu_n as f64,
+                        log.gpu_max
+                    )
+                } else if self.gpu_timer.is_some() {
+                    "; GPU time: no frame measured".to_string()
+                } else {
+                    String::new()
+                },
             ));
             log.draw_time = Duration::ZERO;
+            (log.gpu_n, log.gpu_sum, log.gpu_max) = (0, 0.0, 0.0);
         }
     }
 }
@@ -526,6 +552,12 @@ pub struct Report {
     pub game: Option<GameReport>,
     /// The picture's hash (`Job::hash`).
     pub hash: Option<u64>,
+    /// How long the surface took to give its texture (the wait for the
+    /// compositor under vsync).
+    pub acquire: Duration,
+    /// `--perf-log`: GPU milliseconds of the frames whose timestamps were
+    /// read during this draw (a few frames old).
+    pub gpu: Vec<f32>,
     /// The draw panicked (its message): nothing was presented, and the
     /// core came back for the next one (`run_guarded`).
     pub failed: Option<String>,
@@ -537,7 +569,9 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     watch::test_hang(&watch::DRAW);
     watch::run!(watch::DRAW, "surface acquire");
     let span = spans::begin();
+    let t_acquire = Instant::now();
     let texture = core.surface.get_current_texture();
+    let acquire = t_acquire.elapsed();
     spans::end(spans::Kind::Surface, span);
     watch::run!(watch::DRAW, "draw");
     let frame = match texture {
@@ -549,12 +583,23 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
                 apply_overlay_textures(core, o);
             }
             recover_surface(core, &job.config, &outcome);
-            return Report { missed: true, draw: Duration::ZERO, game: None, hash: None, failed: None };
+            return Report {
+                missed: true,
+                draw: Duration::ZERO,
+                game: None,
+                hash: None,
+                acquire,
+                gpu: Vec::new(),
+                failed: None,
+            };
         }
     };
     let t = Instant::now();
     started();
     core.log_perf_begin();
+    if let Some(t) = &mut core.gpu_timer {
+        t.begin();
+    }
     let target = frame.texture.create_view(&Default::default());
     let game = job.game.as_ref().map(|g| match &g.link {
         Some(views) => draw_link(core, g, views, &target, job.config.format),
@@ -567,7 +612,14 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
         paint_overlay(core, o, &target);
     }
     let draw = t.elapsed();
-    core.log_perf(draw);
+    let gpu = match &mut core.gpu_timer {
+        Some(t) => {
+            t.end();
+            t.collect()
+        }
+        None => Vec::new(),
+    };
+    core.log_perf(draw, &gpu);
     let hash = job.hash.then(|| {
         let (w, h) = (frame.texture.width(), frame.texture.height());
         fnv(&core.renderer.read_texture(&frame.texture, w, h))
@@ -576,7 +628,7 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     let span = spans::begin();
     core.renderer.queue().present(frame);
     spans::end(spans::Kind::Present, span);
-    Report { missed: false, draw, game, hash, failed: None }
+    Report { missed: false, draw, game, hash, acquire, gpu, failed: None }
 }
 
 /// [`run`], with a panic in it (wgpu, egui-wgpu, the renderer) caught: the
@@ -591,7 +643,15 @@ pub fn run_guarded(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
                 .map(|s| s.to_string())
                 .or_else(|| e.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "a panic".into());
-            Report { missed: false, draw: Duration::ZERO, game: None, hash: None, failed: Some(msg) }
+            Report {
+                missed: false,
+                draw: Duration::ZERO,
+                game: None,
+                hash: None,
+                acquire: Duration::ZERO,
+                gpu: Vec::new(),
+                failed: Some(msg),
+            }
         }
     }
 }

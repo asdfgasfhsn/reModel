@@ -120,6 +120,7 @@ make replay RECORDING=out/topskatr/recordings/NAME.rmrec   # replay it headless 
 make replay-check   # every recording under out/GAME/recordings/ replayed: the regression check for emulation changes (skipped with a note when there are none)
 remodel --game topskatr recording from-tour bench --hash 7f0275251269648e --file bench.rmrec   # a tour (or --input SCRIPT --frames N|--steps N) as a recording; `recording to-tour FILE` the other way, `recording info FILE` for its header and counts
 make perf-log GAME=topskatr SECS=60   # the same from power-on with the coin-start input for 60 s; the lines are also written to <data>/perf/GAME-YYYYMMDD-HHMMSS.log (the last 20 kept; --perf-log FILE picks the file; PERF_LOG=FILE)
+make play PLAY_ARGS="--present mailbox --perf-log"   # the present mode (fifo, mailbox, immediate, auto; same as REMODEL_PRESENT, the flag wins): fifo waits for the compositor, mailbox does not, which tells a stalling compositor from a slow GPU (docs/play.md, Slowdowns)
 make play GAME=vf2 PLAY_ARGS="--no-overlap"   # draw on the main thread after each frame instead of on the draw thread alongside the next (for comparison; docs/play.md, The frame loop)
 make draw-overlap-check GAME=vf2   # the player with and without its draw thread (opens a window): same state hash, same picture for every frame both drew (--frame-log; DRAW_CHECK_FRAMES, DRAW_CHECK_OPTS)
 make play PLAY_ARGS="--photo-history 30"   # photo mode (F8, docs/photo-mode.md) with a 30 s time scrub (default 10; 0: none); --photo-dir DIR for where photos go
