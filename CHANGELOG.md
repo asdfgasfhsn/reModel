@@ -13,6 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- A crash at startup now says where. The log gets a `starting` line before each startup step (controllers, the game's ROMs and machine, audio, the window, then each graphics step with the adapter and its backend), written straight to the file, so the last one names the step the player died in. On Windows a hard crash (an access violation in the player or a graphics driver) writes its exception code, address, module (the driver's DLL, say), thread and a backtrace to `play.log`, and a minidump `crash.dmp` beside it. Panics already did this. Issue #26 was a crash with nothing after the first log line.
+- `--gpu-backend dx12|vulkan|gl|metal` picks the graphics API (the `WGPU_BACKEND` variable did the same, but was undocumented), for a driver that crashes on the default one.
+
 ## 0.18.6 (2026-12-10): fewer stalls, lighter menus
 
 - A late redraw no longer costs the game speed when the player is synced to the display (issue #28). A redraw catches up at most 2 frames, and the rest of a long gap's frames were dropped; after a stall of about 50 ms the display shows the queued pictures a millisecond apart, so each stall lost a frame. With stalls every few refreshes the game ran at 83-87% speed and the sound's pitch fell to follow it. Up to 2 frames it had no room for now run in the next redraws, while emulation is cheap (under half a refresh). No game's output changes.

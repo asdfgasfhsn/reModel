@@ -28,6 +28,8 @@ static FILE: OnceLock<Mutex<File>> = OnceLock::new();
 static BEGAN: OnceLock<Instant> = OnceLock::new();
 /// Why the session is ending, the first reason given (`reason`).
 static REASON: Mutex<Option<&'static str>> = Mutex::new(None);
+/// The log's path, for the crash handler (which must not wait on `FILE`).
+static PATH: OnceLock<PathBuf> = OnceLock::new();
 
 /// Start the log in `dir` (the player's data folder): keep the last one as
 /// `play.prev.log`, open `play.log`, copy stdout and stderr into it, and
@@ -40,6 +42,7 @@ pub fn start(dir: &Path) -> Option<PathBuf> {
     let _ = std::fs::rename(&path, dir.join("play.prev.log"));
     let file = File::create(&path).ok()?;
     let _ = FILE.set(Mutex::new(file));
+    let _ = PATH.set(path.clone());
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current();
@@ -48,7 +51,17 @@ pub fn start(dir: &Path) -> Option<PathBuf> {
         default(info);
     }));
     tee::start();
+    #[cfg(windows)]
+    crash::install();
     Some(path)
+}
+
+/// Note a startup step in the log before it starts ("graphics device
+/// (..., Dx12 backend)"), so a log that ends there says where the player
+/// died. Written to the file at once, not through the stdout pipe, whose
+/// last lines a hard crash can lose.
+pub fn step(what: &str) {
+    note(&format!("starting      {what}"));
 }
 
 /// Write `bytes` to the file only (not the terminal).
@@ -399,6 +412,126 @@ mod tee {
                 CloseHandle(s.write as HANDLE);
             }
             let _ = s.done.recv_timeout(Duration::from_secs(2));
+        }
+    }
+}
+
+/// A hard crash on Windows (an access violation in the player or a graphics
+/// driver, a stack overflow, an illegal instruction) kills the process
+/// without a panic. The filter writes the exception's code, address and
+/// module, the faulting thread's name and a backtrace to the log, and a
+/// minidump (`crash.dmp`) beside it, then lets Windows end the process as
+/// it would have. It takes no lock the crashed thread might hold.
+#[cfg(windows)]
+mod crash {
+    use std::io::Write;
+    use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, EXCEPTION_IN_PAGE_ERROR};
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SetUnhandledExceptionFilter, EXCEPTION_POINTERS, MINIDUMP_EXCEPTION_INFORMATION,
+    };
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    };
+
+    const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
+
+    pub fn install() {
+        // SAFETY: registers a callback with the right signature.
+        unsafe { SetUnhandledExceptionFilter(Some(filter)) };
+    }
+
+    /// The file name of the module holding `addr` (a driver's DLL, say).
+    fn module_of(addr: usize) -> String {
+        let mut module = std::ptr::null_mut();
+        // SAFETY: with FROM_ADDRESS the "name" is the address itself.
+        let ok = unsafe {
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                addr as *const u16,
+                &mut module,
+            )
+        };
+        if ok == 0 {
+            return "no module".into();
+        }
+        let mut buf = [0u16; 520];
+        // SAFETY: `buf` is valid for its length.
+        let n = unsafe { GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        let path = String::from_utf16_lossy(&buf[..n.min(buf.len())]);
+        let base = module as usize;
+        format!("{} + {:#x}", path.rsplit('\\').next().unwrap_or(&path), addr.wrapping_sub(base))
+    }
+
+    unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
+        // SAFETY: Windows passes a valid record for the call.
+        let rec = unsafe { &*(*info).ExceptionRecord };
+        let addr = rec.ExceptionAddress as usize;
+        let mut what = format!("exception {:#010x} at {addr:#x} ({})", rec.ExceptionCode as u32, module_of(addr));
+        if (rec.ExceptionCode == EXCEPTION_ACCESS_VIOLATION || rec.ExceptionCode == EXCEPTION_IN_PAGE_ERROR)
+            && rec.NumberParameters >= 2
+        {
+            let kind = match rec.ExceptionInformation[0] {
+                0 => "reading",
+                1 => "writing",
+                _ => "executing",
+            };
+            what += &format!(", {kind} {:#x}", rec.ExceptionInformation[1]);
+        }
+        let thread = std::thread::current();
+        let bt = std::backtrace::Backtrace::force_capture();
+        let text = format!(
+            "crash         thread '{}': {what}\n{bt}\nthe player is ending; crash.dmp beside this log has every thread\n",
+            thread.name().unwrap_or("unnamed")
+        );
+        // The log's own lock may be held by the crashed thread: take it if
+        // free, else append through a handle of our own.
+        let wrote = super::FILE.get().is_some_and(|f| match f.try_lock() {
+            Ok(mut f) => f.write_all(text.as_bytes()).and_then(|_| f.flush()).is_ok(),
+            Err(_) => false,
+        });
+        if !wrote {
+            if let Some(p) = super::PATH.get() {
+                if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(p) {
+                    let _ = f.write_all(text.as_bytes());
+                }
+            }
+        }
+        if let Some(p) = super::PATH.get() {
+            let _ = write_dump(&p.with_file_name("crash.dmp"), info);
+        }
+        EXCEPTION_CONTINUE_SEARCH
+    }
+
+    fn write_dump(path: &std::path::Path, info: *const EXCEPTION_POINTERS) -> Result<(), ()> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            MiniDumpNormal, MiniDumpWithThreadInfo, MiniDumpWriteDump,
+        };
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId};
+        let file = std::fs::File::create(path).map_err(|_| ())?;
+        let ex = MINIDUMP_EXCEPTION_INFORMATION {
+            // SAFETY: a plain query.
+            ThreadId: unsafe { GetCurrentThreadId() },
+            ExceptionPointers: info.cast_mut(),
+            ClientPointers: 0,
+        };
+        // SAFETY: valid handle and exception record for the call.
+        let ok = unsafe {
+            MiniDumpWriteDump(
+                GetCurrentProcess(),
+                GetCurrentProcessId(),
+                file.as_raw_handle() as _,
+                MiniDumpNormal | MiniDumpWithThreadInfo,
+                &ex,
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        if ok == 0 {
+            Err(())
+        } else {
+            Ok(())
         }
     }
 }

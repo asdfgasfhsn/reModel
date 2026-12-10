@@ -156,6 +156,9 @@ usage: remodel-play [options]
   --catalogue-dir D  where (default out/GAME/catalogue, or the data
                      folder's GAME/catalogue)
   --catalogue-every N  frames between samples (default 60)
+  --gpu-backend B    the graphics API: dx12, vulkan, gl or metal (default:
+                     the system's best; the WGPU_BACKEND variable does the
+                     same). Try another if the player dies at startup
   --perf-log         print a line for each redraw that took longer to
                      emulate than its frames' share of real time, with
                      what the JITs did in it, and for each that came over
@@ -686,6 +689,19 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             "--no-jit" => o.jit = false,
             "--jit-warm" => o.jit_warm = true,
             "--perf-log" => o.perf_log = true,
+            "--gpu-backend" => {
+                let v = value()?.to_ascii_lowercase();
+                let v = match v.as_str() {
+                    "dx12" | "d3d12" => "dx12",
+                    "vulkan" | "vk" => "vulkan",
+                    "gl" | "opengl" => "gl",
+                    "metal" => "metal",
+                    _ => return Err("--gpu-backend wants dx12, vulkan, gl or metal".into()),
+                };
+                // Still single-threaded here; wgpu reads it when the
+                // window opens.
+                std::env::set_var("WGPU_BACKEND", v);
+            }
             "--catalogue" => {
                 let on = opt_bool(&mut args);
                 cli("catalogue", &on.to_string());
@@ -1964,6 +1980,7 @@ impl Play {
         players: usize,
         net: Option<(linknet::Session, linknet::Params)>,
     ) {
+        log::step(&format!("game {set}"));
         self.leave_game();
         self.steer_filters.clear();
         self.previews.cancel_all();
@@ -5700,11 +5717,18 @@ impl ApplicationHandler<Wake> for Play {
             let attrs = WindowAttributesExtWayland::with_name(attrs, "remodel", "remodel");
             WindowAttributesExtX11::with_name(attrs, "remodel", "remodel")
         };
+        log::step("window");
         let window = Arc::new(el.create_window(attrs).expect("create window"));
+        log::step(&format!(
+            "graphics instance (backends {})",
+            std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "default for this system".into())
+        ));
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
             el.owned_display_handle(),
         )));
+        log::step("graphics surface");
         let surface = instance.create_surface(window.clone()).expect("create surface");
+        log::step("graphics adapter");
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             compatible_surface: Some(&surface),
@@ -5712,6 +5736,7 @@ impl ApplicationHandler<Wake> for Play {
         }))
         .expect("no GPU adapter");
         let name = gpu::adapter_name(&adapter);
+        log::step(&format!("graphics device ({name}, {:?} backend)", adapter.get_info().backend));
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("remodel"),
             required_limits: gpu::limits(&adapter),
@@ -5757,6 +5782,7 @@ impl ApplicationHandler<Wake> for Play {
         if self.opts.frame_log.is_some() {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
         }
+        log::step("graphics surface setup");
         surface.configure(&device, &config);
         // What AutoVsync resolves to (wgpu: FIFO relaxed if the surface
         // offers it, else FIFO), with the modes on offer, for slowdown
@@ -5781,6 +5807,7 @@ impl ApplicationHandler<Wake> for Play {
             info.driver_info,
             if info.device_type == wgpu::DeviceType::Cpu { " (software renderer)" } else { "" }
         );
+        log::step("graphics renderer");
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let state = egui_winit::State::new(
@@ -6063,6 +6090,7 @@ fn main() {
         settings::data_why().text(),
         log_path.map_or(String::new(), |p| format!(", log {}", p.display()))
     );
+    log::step("controllers");
     let gilrs = Gilrs::new().ok();
     if let Some(g) = &gilrs {
         for (_, p) in g.gamepads() {

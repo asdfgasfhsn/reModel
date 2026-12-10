@@ -127,6 +127,7 @@ impl Drop for Sound {
 impl Sound {
     pub fn new(roms: &romset::RomSet, mix: (f32, f32)) -> Result<Sound, String> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+        crate::log::step("audio");
         let device = cpal::default_host().default_output_device().ok_or("no audio output device")?;
         let supported = device.default_output_config().map_err(|e| format!("audio: {e}"))?;
         let rate = supported.sample_rate();

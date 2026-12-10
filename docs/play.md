@@ -70,7 +70,15 @@ A front end's own log (RecompLauncher's, Steam's) holds only what the
 player printed to it, and stops when the player stops answering; `play.log`
 has all of it, and a frozen player writes `hang` lines there saying which
 thread stopped and where. A log with no `exit` line at the end is a
-session that crashed or was killed. Details: ["Files"](#files).
+session that crashed or was killed; its last `starting` line names the
+startup step it died in (controllers, game, audio, window, graphics
+instance, surface, adapter, device, surface setup, renderer), and on
+Windows a hard crash (an access violation, say in a graphics driver)
+leaves a `crash` line with the exception code, address, module and a
+backtrace, and `crash.dmp` beside the log (attach it too). `starting`
+lines go straight to the file, so they can sit a few lines ahead of the
+player's own output, which comes through a pipe. If it dies in a `graphics`
+step, try another graphics API: `--gpu-backend vulkan`, `dx12` or `gl`. Details: ["Files"](#files).
 
 ### The Music slider does nothing
 
