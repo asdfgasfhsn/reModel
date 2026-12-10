@@ -966,7 +966,7 @@ impl Menu {
                                 .color(theme::TEXT_DIM),
                         );
                     });
-                    ui.add_space(1.0 * s);
+                    ui.add_space(5.0 * s);
                     if focus.menu_row(ui, "Picture", &format!("{picture} ›")) {
                         go = Some((Page::Picture, Tab::Display));
                     }
@@ -989,7 +989,7 @@ impl Menu {
                                 .color(theme::TEXT_DIM),
                         );
                     });
-                    ui.add_space(1.0 * s);
+                    ui.add_space(5.0 * s);
                     if focus.menu_row(ui, "Report a problem", "›") {
                         go = Some((Page::Report, Tab::Display));
                     }

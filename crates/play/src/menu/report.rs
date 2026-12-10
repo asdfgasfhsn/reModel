@@ -114,7 +114,10 @@ fn lead(ui: &mut egui::Ui, text: &str) {
 /// A switch drawn in `rect`.
 fn switch(p: &egui::Painter, rect: Rect, on: bool, enabled: bool) {
     let s = rect.height() / 20.0;
-    let fill = if !enabled {
+    // Always in the report: on, but dimmed (it can't be turned off).
+    let fill = if !enabled && on {
+        theme::CYAN.gamma_multiply(0.45)
+    } else if !enabled {
         Color32::from_white_alpha(14)
     } else if on {
         theme::CYAN
@@ -645,7 +648,7 @@ impl Menu {
                                     egui::RichText::new(
                                         "On a phone or another computer, go to\n\ngithub.com/asdfgasfhsn/reModel/issues/new\n\n\
                                          It opens a blank bug report. Write what happened, and add the file from a \
-                                         computer. (No QR code: this build has none.)",
+                                         computer.",
                                     )
                                     .font(FontId::new(14.0 * s, FontFamily::Proportional))
                                     .color(theme::TEXT_2),
