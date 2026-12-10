@@ -425,6 +425,15 @@ perf-log: ## Run GAME= (default topskatr) in the player for SECS= (default 30) f
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) --game $(GAME) --rom $(ROM) $(if $(filter 0,$(JIT)),--no-jit) --input coin-start --seconds $(or $(SECS),30) --perf-log $(PERF_LOG) $(PLAY_ARGS)
 
+# Recordings (docs/replay.md): a session as text, replayed headless.
+RECORDING ?=
+replay: release ## Replay RECORDING=FILE.rmrec exactly, without a window or GPU (the game is the recording's; JIT on): its input bytes frame by frame, every state hash in it checked; prints frames, final hash, speed and ok or diverged (exit 1, naming the frames it went wrong in; docs/replay.md)
+	@test -n "$(RECORDING)" || { echo "replay: RECORDING=FILE.rmrec is required (make record GAME= makes one)"; exit 2; }
+	$(CAP) $(REMODEL) --rom $(ROM) --jit replay $(RECORDING)
+
+replay-check: release ## Replay every recording under out/GAME/recordings/ (RECORDINGS="files" to choose) and fail if any diverges: the regression check for emulation changes; skips with a note when there are none (they are your own play, never committed, so `make check` does not run it)
+	@CAP=$(CAP) REMODEL=$(REMODEL) ROM=$(ROM) sh tools/replay-check.sh $(RECORDINGS)
+
 # The launcher in the desktop's app menu, running this checkout's player
 # (from the repo, so it finds rom/ and keeps its files in out/).
 APPS_DIR ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/applications

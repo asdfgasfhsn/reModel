@@ -21,6 +21,7 @@ mod moves;
 mod music;
 mod pack_check;
 mod recording_cmd;
+mod replay;
 mod pack_gates;
 mod pack_layers;
 mod pack_lint;
@@ -541,6 +542,10 @@ commands:
                        its header and counts; a tour (or --input SCRIPT with
                        --frames N or --steps N) as a recording; a recording
                        as a tour line. --file FILE, --hash HEX, --label NAME
+  replay FILE          run a recording from power-on without a window, with
+                       its input bytes frame by frame, checking every state
+                       hash in it; prints frames, final hash, speed and ok or
+                       diverged (exit 1). The game is the recording's
   run [STEPS] [SNAP]   boot on the reference interpreter and report what
                        the game did (default 50M instructions); writes the
                        tile layer to out/GAME/frames/ every SNAP frames
@@ -1240,6 +1245,10 @@ fn main() -> ExitCode {
     };
     if let Some(code) = dispatch_no_roms(&o) {
         return code;
+    }
+    // The recording names its game.
+    if o.args[0] == "replay" {
+        return replay::run(&o);
     }
     let cmd = o.args[0].as_str();
     let roms = match games::find(&o.game_id).and_then(|g| RomSet::load(g, &o.rom_dir, cmd == "verify")) {
