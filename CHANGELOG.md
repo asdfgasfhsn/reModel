@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Every thread the player starts has a name, so a crash report says which one it was (issue #17: a stack overflow on an unnamed thread in `indy500d` on Windows, not reproduced yet). The geometrizer's thread, the likeliest, now has 8 MiB of stack instead of 2 MiB.
+
 ## 0.18.2 (2026-12-10): gears, wall throws and 30 Hz games
 
 - `srallyc` and `daytona` (and its variants), manual gears with Gear + / Gear −: stepping up from neutral no longer skips 1st and 2nd (it went to 3rd), and stepping down no longer skips 2nd and 1st (issue #15). 1st and 2nd share port bits with 3rd and 4th, and the later release of the other gears' buttons raised a bit the current gear held, so the game read 3rd or 4th; releases are now written before presses. The gear keys (Q, W, E, R) were affected the same way. Players only: no other game has a latched lever, scripted `--input` runs and state hashes are unchanged.

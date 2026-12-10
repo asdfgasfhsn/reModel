@@ -1252,12 +1252,15 @@ impl crate::Play {
             describe_sampling(w, h, k, msaa),
             drawn.as_secs_f64() * 1000.0
         );
-        let writer = std::thread::spawn(move || {
-            let t = Instant::now();
-            let png = png::encode_rgba(w as usize, h as usize, &rgba);
-            std::fs::write(&path, png).map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok(format!("{what}; written in {:.0} ms", t.elapsed().as_secs_f64() * 1000.0))
-        });
+        let writer = std::thread::Builder::new()
+            .name("photo writer".into())
+            .spawn(move || {
+                let t = Instant::now();
+                let png = png::encode_rgba(w as usize, h as usize, &rgba);
+                std::fs::write(&path, png).map_err(|e| format!("{}: {e}", path.display()))?;
+                Ok(format!("{what}; written in {:.0} ms", t.elapsed().as_secs_f64() * 1000.0))
+            })
+            .map_err(|e| format!("photo writer: {e}"))?;
         let m = self.photo.as_mut().unwrap();
         m.saving.push(writer);
         if wait {

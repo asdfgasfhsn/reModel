@@ -10,6 +10,9 @@ use mb86235::cpu::{External, Step, Tgp};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+/// The geometrizer thread's stack: 8 MiB (Rust's default is 2 MiB).
+const GEO_STACK: usize = 8 << 20;
+
 /// The geometrizer's processor, which sets how it is programmed and fed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Core {
@@ -997,10 +1000,16 @@ impl Geometrizer {
             self.engine = Slot::Idle(e);
             return;
         }
-        let handle = std::thread::spawn(move || {
-            e.run_frame(booted, read_ptr);
-            e
-        });
+        // Named, so a crash report says which thread it was (issue #17), and
+        // with room to spare on platforms whose default stack is small.
+        let handle = std::thread::Builder::new()
+            .name("geometrizer".into())
+            .stack_size(GEO_STACK)
+            .spawn(move || {
+                e.run_frame(booted, read_ptr);
+                e
+            })
+            .expect("geometrizer thread");
         self.engine = Slot::Running(handle);
     }
 

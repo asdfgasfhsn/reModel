@@ -251,10 +251,14 @@ pub fn draw_link(
             .views
             .iter_mut()
             .zip(&views[1..])
-            .map(|(v, &(view, origin))| {
-                sc.spawn(move || {
-                    draw_game_on(&mut v.renderer, &v.frame, job, target, &view, origin, format);
-                })
+            .enumerate()
+            .map(|(i, (v, &(view, origin)))| {
+                std::thread::Builder::new()
+                    .name(format!("draw view {}", i + 2))
+                    .spawn_scoped(sc, move || {
+                        draw_game_on(&mut v.renderer, &v.frame, job, target, &view, origin, format);
+                    })
+                    .expect("draw view thread")
             })
             .collect();
         let report = draw_game_on(&mut core.renderer, &core.frame, job, target, &v0, o0, format);

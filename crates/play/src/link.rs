@@ -435,13 +435,17 @@ impl LinkSet {
             let handles: Vec<_> = self
                 .machines
                 .iter_mut()
-                .map(|m| {
+                .enumerate()
+                .map(|(i, m)| {
                     let hand = Hand(m);
-                    sc.spawn(move || {
-                        let m = hand.into_inner();
-                        let t = std::time::Instant::now();
-                        run_frame(m).map(|_| t.elapsed())
-                    })
+                    std::thread::Builder::new()
+                        .name(format!("link machine {}", i + 2))
+                        .spawn_scoped(sc, move || {
+                            let m = hand.into_inner();
+                            let t = std::time::Instant::now();
+                            run_frame(m).map(|_| t.elapsed())
+                        })
+                        .expect("link machine thread")
                 })
                 .collect();
             let t0 = std::time::Instant::now();
