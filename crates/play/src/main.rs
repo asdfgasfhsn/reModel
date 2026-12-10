@@ -3920,9 +3920,10 @@ impl Play {
         self.last_emulate = Some(now);
         // Frames that fell due and were not run (the time dropped below, by the
         // clock or by the refreshes missed), not the frames that were: see
-        // `sound::kept_feed`.
+        // `sound::kept_feed`. Those owed to the next redraw (`owed`) still run,
+        // so they are not dropped.
         let late = match self.session.as_ref().map(|s| s.machine.frames) {
-            Some(f) if f < due && self.per_refresh().is_some() => (due - f) as f64,
+            Some(f) if f < due && self.per_refresh().is_some() => (due - f).saturating_sub(self.owed) as f64,
             Some(f) if f < due => (now - self.epoch).as_secs_f64() * FPS - f as f64,
             _ => 0.0,
         };
