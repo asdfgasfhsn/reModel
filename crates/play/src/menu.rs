@@ -2441,7 +2441,7 @@ mod tests {
             assert!(r.shows(row), "{row}: {:?}", r.texts);
         }
         let (content, view) = crate::focus::list_extent(&r.ctx, "pause").expect("the list was drawn");
-        let help = 60.0;
+        let help = 68.0; // the HELP header, its spacing and one row
         assert!(content <= view + help, "the Esc menu's rows are {content} points in a view of {view}");
         assert!(r.shows("Report a problem"), "the HELP row: {:?}", r.texts);
     }
