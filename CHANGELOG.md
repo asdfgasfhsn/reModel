@@ -13,7 +13,7 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.18.5 (2026-12-10): cleaner sound, Virtua Cop settings kept
 
 - Cleaner sound on 48 kHz audio devices, the common case (issue #24): the step that converts the boards' 44.1 kHz sound to the device's rate interpolated linearly, which mirrored every tone above a few kHz into an unrelated one only 10 to 26 dB quieter (an 8 kHz tone gave a 26 dB-down partial at 11.9 kHz). That reads as grit and as notes slightly off key, in every game with bright sound or music. It is now a 32-tap windowed-sinc filter, whose mirrored partials are below -60 dB; the native player and the browser build share it. No game's output changes (it is after the boards; all state hashes match).
 - The player's status lines in the log give the pitch the audio's rate control set over each second, when it moved by a cent or more ("pitch -3 to +1 cents"), so a log shows whether the sound was bent to keep up with the game.
