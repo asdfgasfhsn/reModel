@@ -1969,8 +1969,8 @@ is cleared." Select it, and "Press again: high scores and records are erased
 too" shows; select it again within four seconds. The player then:
 
 1. deletes the set's `eeprom.bin` and the file for settings kept outside the
-   EEPROM (`io-settings.bin` for `daytona`, `vcop`, `desert`; `sram.bin` for
-   `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h`), and the
+   EEPROM (`io-settings.bin` for `daytona`, `desert`; `sram.bin` for
+   `vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h`), and the
    game's resume state (`saves/resume.save`). For link play it also deletes the
    linked sets' own files (`<set>-linkN/eeprom-I.bin` and their resume state);
 2. with the game running, **drops the session without saving it** and starts
@@ -1985,8 +1985,8 @@ and tuning, reModel's settings, the texture pack and the hot-block list.
 
 What was changed there is **kept between sessions**: the EEPROM games in
 `eeprom.bin` as before, and the games that keep settings elsewhere in a
-second file next to it (below, "Files"): `daytona`, `vcop` and `desert` (the
-original Model 2 keeps them on its I/O board: `io-settings.bin`), and `vcop2`, `vf2`,
+second file next to it (below, "Files"): `daytona` and `desert` (the
+original Model 2 keeps them on its I/O board: `io-settings.bin`), and `vcop` (same board, but it only writes the SRAM), `vcop2`, `vf2`,
 `fvipers`, `schamp` (and its clone `sfight`), `vstriker`, `von` and `sgt24h` (the
 battery-backed SRAM: `sram.bin`; the SRAM holds `sgt24h`'s coin settings, its
 FREE PLAY among them, `von`'s whole settings record and, as on a cabinet,
@@ -2970,7 +2970,7 @@ driver, under the user's cache folder).
 - `<set>/controls.txt`: the game's remapped controls, only what differs
   from its manifest (above, "Remapping").
 - `<set>/eeprom.bin`: the game's EEPROM (settings, records), written on quit or on switching games.
-- `<set>/io-settings.bin` (`daytona`, `vcop`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (`vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h`: the 16 KB backup SRAM): the settings those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults, or use **Factory settings** on the menu's More page, which does so and restarts the game.
+- `<set>/io-settings.bin` (`daytona`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (`vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h`: the 16 KB backup SRAM): the settings those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults, or use **Factory settings** on the menu's More page, which does so and restarts the game.
 - `<set>/saves/quick.save`, `slot1.save` ...: save states, zlib-compressed,
   about 1.2 MB each. They only load into the same program ROMs, and carry
   a format number and the reModel version that wrote them (docs/usage.md,

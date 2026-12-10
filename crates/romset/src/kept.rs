@@ -1,9 +1,10 @@
 //! The operator settings a game keeps outside its EEPROM, which the player
 //! keeps between sessions in a file of their own next to `eeprom.bin`.
 //!
-//! On the original Model 2 board (`daytona`, `vcop`, `desert`) the settings
-//! are a 128-byte record on the I/O board; on other boards a few games keep
-//! them in the battery-backed SRAM at `0x1D00000` (16 KB, all of it kept:
+//! On the original Model 2 board (`daytona`, `desert`) the settings are a
+//! 128-byte record on the I/O board; `vcop` on the same board never writes
+//! that record back, only the battery-backed SRAM (below). On other boards a
+//! few games keep them in the SRAM at `0x1D00000` (16 KB, all of it kept:
 //! the cabinet's battery keeps all of it). `docs/play.md`, "Operator
 //! (test) menu".
 
@@ -21,6 +22,14 @@ pub const IO_BYTES: usize = 128;
 /// `docs/play.md`.
 const SRAM_TITLES: &[&str] = &["vcop2", "vf2", "fvipers", "schamp", "vstriker", "von", "sgt24h"];
 
+/// Titles on the original Model 2 board that change only the backup SRAM
+/// and never write the I/O board's record back (`vcop`: it issues the
+/// board's load command at power-on and its per-frame command, never the
+/// save command, and nothing at `0x1C00200`; `daytona` and `desert` do save
+/// it), so the record never changes and only the SRAM holds what the test
+/// menu set (`docs/games/vcop.md`, issue #19).
+const MODEL2_SRAM_TITLES: &[&str] = &["vcop"];
+
 /// Where a game's settings that aren't in the EEPROM are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept {
@@ -34,7 +43,8 @@ impl Kept {
     /// The game's store, if it keeps settings outside the EEPROM.
     pub fn of(game: &Game) -> Option<Kept> {
         if game.board == Board::Model2 {
-            return Some(Kept::IoBoard);
+            let sram = MODEL2_SRAM_TITLES.contains(&crate::variants::title_of(game.id));
+            return Some(if sram { Kept::BackupRam } else { Kept::IoBoard });
         }
         SRAM_TITLES.contains(&crate::variants::title_of(game.id)).then_some(Kept::BackupRam)
     }
@@ -90,8 +100,12 @@ mod tests {
     #[test]
     fn the_games_that_keep_settings_off_the_eeprom() {
         let kept = |id: &str| Kept::of(games::find(id).unwrap());
-        for id in ["daytona", "vcop", "desert"] {
+        for id in ["daytona", "desert"] {
             assert_eq!(kept(id), Some(Kept::IoBoard), "{id}");
+        }
+        // `vcop` (and its clone) writes only the SRAM: issue #19.
+        for id in ["vcop", "vcopa"] {
+            assert_eq!(kept(id), Some(Kept::BackupRam), "{id}");
         }
         for id in ["vcop2", "vf2", "fvipers", "schamp", "vstriker", "von", "sgt24h"] {
             assert_eq!(kept(id), Some(Kept::BackupRam), "{id}");
