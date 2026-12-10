@@ -676,7 +676,7 @@ third frame used to be dropped at each one (83% speed and a falling pitch
 with a 50 ms stall every few refreshes; with a 50 ms stall injected after
 every sixth present, 83-87% speed before, 104% after).
 `--perf-log`'s `gap` lines say where a late redraw's time went, and a
-`long draw` line gives the phases of any draw over 8 ms.
+`long draw` line gives the phases of a draw that delayed a redraw.
 
 What it did (60 Hz display, 1280x720 window, RTX 2080 Super, interpreted
 i960, native geometrizer, coin-start runs, mean of the status lines from
@@ -760,11 +760,13 @@ found in the look or ID targets.
 
 `--perf-log` (`make play PLAY_ARGS=--perf-log`) prints a `slow` line for
 every redraw whose emulation took longer than its frames' share of real
-time (17.4 ms a frame), and a `frame times` line on leaving the game:
+time (17.4 ms a frame), and a `frame times` line on leaving the game. Every
+line starts with the seconds since the player started (`[  123.4s]`), so a
+stall can be matched to what was going on (the menu opened, a game loaded):
 
 ```
-slow          topskatr frame 4211: 1 frames in 23.8 ms (23.8 ms each, 17.4 due); i960 JIT: +41 blocks (0.90 ms installing), 18233 instructions interpreted, 0 dropped, 0 thrown away; copro JITs: +3 blocks, 120 words interpreted, 0 thrown away; 12 jobs on the workers; audio 61 ms queued
-frame times   topskatr: 21034 frames emulated, ms: median 4.10, p99 9.80, p99.9 18.20, worst 23.8; over 8 ms 310, over 16.7 ms 9; 9 slow redraws
+[  251.3s] slow          topskatr frame 4211: 1 frames in 23.8 ms (23.8 ms each, 17.4 due); i960 JIT: +41 blocks (0.90 ms installing), 18233 instructions interpreted, 0 dropped, 0 thrown away; copro JITs: +3 blocks, 120 words interpreted, 0 thrown away; 12 jobs on the workers; audio 61 ms queued
+[  912.0s] frame times   topskatr: 21034 frames emulated, ms: median 4.10, p99 9.80, p99.9 18.20, worst 23.8; over 8 ms 310, over 16.7 ms 9; 9 slow redraws
 ```
 
 It also times the redraws (`perf::spans`, off without it): one handed
@@ -773,8 +775,9 @@ over to drawing more than 1.5 refreshes after the one before prints a
 a `redraw gaps` line:
 
 ```
-gap           topskatr frame 1335: redraw 23.8 ms after the last (2.9 refreshes); ms: surface 18.1, drawing 5.6, other 0.1; mostly surface
-redraw gaps   topskatr: 22 of 4683 redraws came over 1.5 refreshes late, worst 80.0 ms; mostly: surface 16, drawing 3, event loop 2, emulation 1; ms in each: surface 8.5, drawing 4.7, event loop 4.1, emulation 1.9, geometrizer 0.1, other 0.3; QoS: game's thread user-interactive, draw thread default
+[   84.2s] gap           topskatr frame 1335: redraw 23.8 ms after the last (2.9 refreshes); ms: surface 18.1, drawing 5.6, other 0.1; mostly surface
+[   84.2s] long draw     9.4 ms (phases, ms): shade 0.0 build 1.2 place 1.1 layers 0.4 prep3d 1.7 res3d 0.2 (look_id 0.0) pass3d 0.0 rest 0.3 submit 0.5
+[  912.0s] redraw gaps   topskatr: 22 of 4683 redraws came over 1.5 refreshes late, worst 80.0 ms; mostly: surface 16, drawing 3, event loop 2, emulation 1; ms in each: surface 8.5, drawing 4.7, event loop 4.1, emulation 1.9, geometrizer 0.1, other 0.3; QoS: game's thread user-interactive, draw thread default
 ```
 
 The game's thread's time is split into: waiting for the draw thread
@@ -787,7 +790,16 @@ it delivered the redraw); `emulation` (the frames due and run-ahead's);
 and `other` (the rest of the redraw: the overlay, the copy). With
 `--no-overlap` the surface's wait and the present are the game thread's
 own. On macOS the summary gives each thread's quality-of-service class.
-The first redraw's gap is the game's start. The `gpu` line at start-up
+The first redraw's gap is the game's start. While the event loop waits on
+purpose (the Esc menu over the paused game redraws every 500 ms at most,
+an idle launcher likewise) the wait is not a gap: the count starts at the
+time the redraw was due, so a wake that came 40 ms late is a gap and the
+500 ms before it is not. The `worst` list keeps one entry for redraws late
+for the same reason at the same frame. A draw over 8 ms gets a `long draw`
+line (the phases of that draw alone, ms) only if it ran longer than a
+refresh, or if a redraw came late while it ran, in which case it follows
+that `gap` line. The `status` lines of an idle launcher (nothing playing in
+it) and the `display` line before the monitor is known are not printed. The `gpu` line at start-up
 gives the surface's present mode (vsync: FIFO relaxed where offered, else
 FIFO), the modes it offers and its frame latency, for a report.
 
@@ -817,8 +829,8 @@ With `--perf-log` the draw thread says where a draw's host time goes and
 what the renderer holds on the GPU:
 
 ```
-draw phases   300 draws, ms each: draw 6.66 (shading 0.83, build 1.15, place 1.14, layers 0.41, 3d prep 1.69, 3d buffers 0.23, 3d pass 0.02, rest of the frame 0.28, submit 0.54); 2D layers reused in 132
-gpu memory    357.1 MB allocated, 371.6 MB reserved; 3d aux a 63.8 MB; 3d aux b 63.8 MB; history a 63.8 MB; history b 63.8 MB; 3d depth t 31.9 MB; 3d layer t 31.9 MB; bloom level 23.6 MB (x5); ...
+[  301.6s] draw phases   300 draws, ms each: draw 6.66 (shading 0.83, build 1.15, place 1.14, layers 0.41, 3d prep 1.69, 3d buffers 0.23, 3d pass 0.02, rest of the frame 0.28, submit 0.54); 2D layers reused in 132
+[    2.1s] gpu memory    357.1 MB allocated, 371.6 MB reserved; 3d aux a 63.8 MB; 3d aux b 63.8 MB; history a 63.8 MB; history b 63.8 MB; 3d depth t 31.9 MB; 3d layer t 31.9 MB; bloom level 23.6 MB (x5); ...
 ```
 
 `draw phases` (every 300 draws; the example is Sega Rally at 4K with
@@ -838,8 +850,10 @@ driver allocator's own accounting (wgpu's `generate_allocator_report`, so
 Vulkan and DX12; not the browser): bytes in live allocations by label, and
 `reserved`, the memory blocks they sit in, which is what the process holds
 (add some 50 MB of the driver's own: `nvidia-smi --query-compute-apps=pid,used_memory
---format=csv`). It is printed at the start and whenever either changes by a
-MB, so after each change of settings.
+--format=csv`). It is printed at the start and when the allocations move by
+16 MB (or 5%, from 8 MB), or the set of named buffers of 4 MB or more changes (egui's textures and
+wgpu's staging buffers come and go on their own and don't count), so after
+a change of settings but not every few seconds.
 
 A hidden window gets a redraw a second under vsync (on Wayland with the
 NVIDIA driver the compositor does not hand its swapchain images back at

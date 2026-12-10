@@ -17,6 +17,31 @@
 
 use std::time::{Duration, Instant};
 
+/// When the player started, for [`stamp`].
+static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+/// The elapsed-time prefix of a `--perf-log` line (`[  123.4s] `), so a
+/// stall can be matched to what the player was doing then. The loggers of
+/// the profiling lines (`slow`, `gap`, `long draw`, `status`, `underrun`,
+/// ...) put it first.
+pub fn stamp() -> String {
+    stamp_of(START.get_or_init(Instant::now).elapsed())
+}
+
+/// [`stamp`] for a moment that has passed.
+fn stamp_at(t: Instant) -> String {
+    stamp_of(t.saturating_duration_since(*START.get_or_init(Instant::now)))
+}
+
+fn stamp_of(t: Duration) -> String {
+    format!("[{:7.1}s] ", t.as_secs_f64())
+}
+
+/// Start the clock of [`stamp`] (the first stamp does it too).
+pub fn start_clock() {
+    START.get_or_init(Instant::now);
+}
+
 /// The JITs' counters at one point, to take differences of.
 #[derive(Clone, Copy, Default)]
 struct Snapshot {
@@ -108,8 +133,10 @@ impl PerfLog {
             };
             let audio = queued.map_or(String::new(), |q| format!("; audio {:.0} ms queued", q * 1000.0));
             println!(
-                "slow          {} frame {}: {ran} frames in {ms:.1} ms ({per:.1} ms each, {budget:.1} due){jit}{audio}",
-                self.set, m.frames
+                "{}slow          {} frame {}: {ran} frames in {ms:.1} ms ({per:.1} ms each, {budget:.1} due){jit}{audio}",
+                stamp(),
+                self.set,
+                m.frames
             );
         }
         self.last = now;
@@ -120,12 +147,22 @@ impl PerfLog {
     /// thread, `--no-overlap`): a `gap` line if it came late.
     pub fn submitted(&mut self, m: &model2::Machine, refresh: Duration, inline: bool, context: &str) {
         let now = Instant::now();
+        spans::set_refresh(refresh);
         let spans = spans::take();
         let g = &mut self.gaps;
         let geo = std::mem::take(&mut g.geo_emulating);
-        let Some(prev) = g.last.replace(now) else { return };
+        let planned = g.idle.take();
+        let Some(prev) = g.last.replace(now) else {
+            spans::take_long(now);
+            return;
+        };
         g.redraws += 1;
+        // A redraw the event loop waited for on purpose (the menu's heartbeat)
+        // starts counting at the time it was due, not at the last hand-over.
+        let began = spans.iter().filter(|s| s.kind == Kind::RedrawStart).map(|s| s.a).max();
+        let prev = counted_from(prev, planned, began, now);
         let gap = now - prev;
+        let long = spans::take_long(prev);
         if gap.as_secs_f64() <= 1.5 * refresh.as_secs_f64() {
             return;
         }
@@ -143,9 +180,7 @@ impl PerfLog {
         g.by_cause[cause] += 1;
         let r = gap.as_secs_f64() / refresh.as_secs_f64();
         g.buckets[[2.0, 3.0, 5.0, 10.0].iter().take_while(|&&b| r >= b).count()] += 1;
-        g.worst_list.push((gap, m.frames, cause, context.to_string()));
-        g.worst_list.sort_by_key(|a| std::cmp::Reverse(a.0));
-        g.worst_list.truncate(5);
+        g.note_worst(gap, m.frames, cause, context);
         for s in &all {
             match s.kind {
                 Kind::RedrawStart => g.qos_main = s.qos,
@@ -158,7 +193,8 @@ impl PerfLog {
         let parts: Vec<String> =
             CAUSES.iter().zip(t).filter(|(_, v)| ms(*v) >= 0.05).map(|(c, v)| format!("{c} {:.1}", ms(v))).collect();
         println!(
-            "gap           {} frame {}: redraw {:.1} ms after the last ({:.1} refreshes); ms: {}; mostly {}; while: {}",
+            "{}gap           {} frame {}: redraw {:.1} ms after the last ({:.1} refreshes); ms: {}; mostly {}; while: {}",
+            stamp(),
             self.set,
             m.frames,
             ms(gap),
@@ -167,12 +203,24 @@ impl PerfLog {
             CAUSES[cause],
             context,
         );
+        // The draws in it that ran long: what delayed this redraw.
+        for l in long {
+            println!("{}{}", stamp_at(l.at), l.line);
+        }
+    }
+
+    /// The event loop is waiting on purpose until `until` (the menu's
+    /// heartbeat, an idle launcher), or not (None): the next redraw's gap
+    /// counts from then.
+    pub fn idling(&mut self, until: Option<Instant>) {
+        self.gaps.idle = until;
     }
 
     /// Redraws that aren't the game's (photo mode): the next one handed
     /// over starts timing again.
     pub fn pause(&mut self) {
         self.gaps.last = None;
+        self.gaps.idle = None;
         spans::take();
     }
 
@@ -180,8 +228,13 @@ impl PerfLog {
     pub fn gaps_summary(&self) -> String {
         let g = &self.gaps;
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-        let mut out =
-            format!("redraw gaps   {}: {} of {} redraws came over 1.5 refreshes late", self.set, g.count, g.redraws);
+        let mut out = format!(
+            "{}redraw gaps   {}: {} of {} redraws came over 1.5 refreshes late",
+            stamp(),
+            self.set,
+            g.count,
+            g.redraws
+        );
         if g.count > 0 {
             let causes: Vec<String> =
                 CAUSES.iter().zip(g.by_cause).filter(|(_, n)| *n > 0).map(|(c, n)| format!("{c} {n}")).collect();
@@ -202,12 +255,12 @@ impl PerfLog {
         if g.count > 0 {
             let b = g.buckets;
             out += &format!(
-                "\n              gaps by size (refreshes): 1.5-2: {}, 2-3: {}, 3-5: {}, 5-10: {}, over 10: {}",
+                "\n                         gaps by size (refreshes): 1.5-2: {}, 2-3: {}, 3-5: {}, 5-10: {}, over 10: {}",
                 b[0], b[1], b[2], b[3], b[4]
             );
             for (gap, frame, c, what) in &g.worst_list {
                 out += &format!(
-                    "\n              worst: {:.1} ms at frame {frame}, mostly {}, while {what}",
+                    "\n                         worst: {:.1} ms at frame {frame}, mostly {}, while {what}",
                     ms(*gap),
                     CAUSES[*c]
                 );
@@ -226,13 +279,14 @@ impl PerfLog {
     pub fn summary(&self) -> String {
         let mut v = self.frames.clone();
         if v.is_empty() {
-            return format!("frame times   {}: no frames", self.set);
+            return format!("{}frame times   {}: no frames", stamp(), self.set);
         }
         v.sort_by(f32::total_cmp);
         let at = |p: f64| v[((v.len() - 1) as f64 * p).round() as usize];
         let over = |ms: f32| v.iter().filter(|&&x| x > ms).count();
         format!(
-            "frame times   {}: {} frames emulated, ms: median {:.2}, p99 {:.2}, p99.9 {:.2}, worst {:.1}; over 8 ms {}, over 16.7 ms {}; {} slow redraws",
+            "{}frame times   {}: {} frames emulated, ms: median {:.2}, p99 {:.2}, p99.9 {:.2}, worst {:.1}; over 8 ms {}, over 16.7 ms {}; {} slow redraws",
+            stamp(),
             self.set,
             v.len(),
             at(0.5),
@@ -284,6 +338,32 @@ struct Gaps {
     /// The QoS classes the threads ran at (macOS).
     qos_main: u32,
     qos_draw: u32,
+    /// The event loop's deliberate wait (`PerfLog::idling`): when the next
+    /// redraw is due.
+    idle: Option<Instant>,
+}
+
+impl Gaps {
+    /// Add a gap to the worst five. A run of redraws that were late for the
+    /// same reason (the same frame, the same cause and what was going on:
+    /// a paused game's menu) is one entry, its longest.
+    fn note_worst(&mut self, gap: Duration, frame: u64, cause: usize, context: &str) {
+        match self.worst_list.iter_mut().find(|w| w.1 == frame && w.2 == cause && w.3 == context) {
+            Some(w) => w.0 = w.0.max(gap),
+            None => self.worst_list.push((gap, frame, cause, context.to_string())),
+        }
+        self.worst_list.sort_by_key(|a| std::cmp::Reverse(a.0));
+        self.worst_list.truncate(5);
+    }
+}
+
+/// Where a redraw's gap starts: at the last hand-over (`prev`), or, when
+/// the event loop was waiting on purpose until `planned`, at that time (a
+/// redraw that came earlier, for an event, at its start `began`), so the
+/// wait is not the gap but a wake that came late is.
+fn counted_from(prev: Instant, planned: Option<Instant>, began: Option<Instant>, now: Instant) -> Instant {
+    let Some(due) = planned else { return prev };
+    due.max(prev).min(began.unwrap_or(now)).min(now)
 }
 
 use spans::Kind;
@@ -424,13 +504,50 @@ pub mod spans {
         pub qos: u32,
     }
 
+    /// A draw that took long on the thread drawing, kept until the
+    /// redraw it may have delayed counts its gap (`take_long`).
+    pub struct Long {
+        pub at: Instant,
+        pub line: String,
+    }
+
     static ON: AtomicBool = AtomicBool::new(false);
+    static LONG: Mutex<Vec<Long>> = Mutex::new(Vec::new());
+    /// The display's refresh period in nanoseconds (0: not known yet).
+    static REFRESH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static LOG: Mutex<Vec<Span>> = Mutex::new(Vec::new());
     /// More than this many spans without a hand-over to take them (the
     /// launcher, a pause): start again.
     const MAX: usize = 4096;
 
+    pub(super) fn set_refresh(d: std::time::Duration) {
+        REFRESH.store(d.as_nanos() as u64, Ordering::Relaxed);
+    }
+
+    /// The display's refresh period, once a redraw has said it.
+    pub fn refresh() -> Option<std::time::Duration> {
+        Some(REFRESH.load(Ordering::Relaxed)).filter(|&n| n > 0).map(std::time::Duration::from_nanos)
+    }
+
+    /// Keep a long draw (finished now) for the gap it may cause.
+    pub fn note_long(line: String) {
+        let mut l = LONG.lock().unwrap();
+        if l.len() >= 16 {
+            l.remove(0);
+        }
+        l.push(Long { at: Instant::now(), line });
+    }
+
+    /// The long draws that ended since `from` (they ran during the wait
+    /// for a redraw that began then); the older ones are forgotten.
+    pub(super) fn take_long(from: Instant) -> Vec<Long> {
+        let mut all = std::mem::take(&mut *LONG.lock().unwrap());
+        all.retain(|x| x.at >= from);
+        all
+    }
+
     pub(super) fn start() {
+        LONG.lock().unwrap().clear();
         LOG.lock().unwrap().clear();
         ON.store(true, Ordering::Relaxed);
     }
@@ -520,5 +637,42 @@ mod tests {
         // The geometrizer's waits inside emulation are its own.
         let t = attribute(&spans, at(0), at(23), false, Duration::from_millis(2));
         assert_eq!((t[EMULATION].as_millis(), t[GEOMETRIZER].as_millis()), (1, 3));
+    }
+
+    #[test]
+    fn a_deliberate_wait_is_not_a_gap_but_a_late_wake_is() {
+        let t0 = Instant::now();
+        let at = |m| t0 + Duration::from_millis(m);
+        // Handed over at 0, the loop waits until 500 on purpose.
+        let (prev, due) = (at(0), Some(at(500)));
+        // Woke on time, the redraw began at 500, handed over at 504: 4 ms.
+        let from = counted_from(prev, due, Some(at(500)), at(504));
+        assert_eq!((at(504) - from).as_millis(), 4);
+        // Woke 42 ms late: the 42 is still a gap.
+        let from = counted_from(prev, due, Some(at(542)), at(546));
+        assert_eq!((at(546) - from).as_millis(), 46);
+        // An event woke it early, at 120: the redraw's own time only.
+        let from = counted_from(prev, due, Some(at(120)), at(124));
+        assert_eq!((at(124) - from).as_millis(), 4);
+        // No deliberate wait: from the last hand-over.
+        assert_eq!(counted_from(prev, None, Some(at(120)), at(124)), prev);
+    }
+
+    #[test]
+    fn the_same_late_redraw_is_listed_once() {
+        let mut g = Gaps::default();
+        let ms = Duration::from_millis;
+        for gap in [30, 80, 50] {
+            g.note_worst(ms(gap), 7, OTHER, "the menu is up");
+        }
+        g.note_worst(ms(40), 9, OTHER, "playing");
+        assert_eq!(g.worst_list.len(), 2);
+        assert_eq!(g.worst_list[0].0, ms(80));
+    }
+
+    #[test]
+    fn stamps_are_fixed_width() {
+        assert_eq!(stamp_of(Duration::from_millis(123_400)), "[  123.4s] ");
+        assert_eq!(stamp_of(Duration::from_millis(1_500)), "[    1.5s] ");
     }
 }

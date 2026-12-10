@@ -13,6 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- `--perf-log` is easier to trust and to read. Every line starts with the seconds since the player started (`[  123.4s]`), so a stall can be matched to what the player was doing. The Esc menu's 500 ms idle wait is no longer logged or counted as a redraw gap (a wake that comes late still is), so the `redraw gaps` summary and its `worst` list show real stalls only, with one entry for redraws late for the same reason at the same frame.
+- `--perf-log`: the first `long draw` line no longer shows the phase totals of everything drawn before it (thumbnails, the launcher's previews were timed too and never reset). A `long draw` line now appears only for a draw longer than a refresh, or after the `gap` line of a redraw it delayed. `gpu memory` is logged when the allocations move by 16 MB (or by 5% if that is 8 MB) or the named buffers change, not every few seconds. An idle launcher no longer prints `status` lines, and the `display` line waits until the monitor is known instead of printing `an unknown monitor` first.
+
 ## 0.18.7 (2026-12-11): crash reports, wide-view edge fix
 
 - A crash at startup now says where. The log gets a `starting` line before each startup step (controllers, the game's ROMs and machine, audio, the window, then each graphics step with the adapter and its backend), written straight to the file, so the last one names the step the player died in. On Windows a hard crash (an access violation in the player or a graphics driver) writes its exception code, address, module (the driver's DLL, say), thread and a backtrace to `play.log`, and a minidump `crash.dmp` beside it. Panics already did this. Issue #26 was a crash with nothing after the first log line.

@@ -3047,8 +3047,8 @@ impl Play {
             // A resize can mean the window moved to another monitor.
             g.refresh = refresh_hz(&g.window);
             let display = describe_display(&g.window);
-            if display != self.display {
-                println!("display       {display}");
+            if g.window.current_monitor().is_some() && display != self.display {
+                println!("display       {display}; window {}x{}", g.config.width, g.config.height);
                 self.display = display;
             }
             // The temporal targets are made again at the new size.
@@ -3770,7 +3770,8 @@ impl Play {
                     // (`worst`, the longest since the last line).
                     let (in_queue, ago, worst) = snd.dry_report();
                     println!(
-                        "underrun      {} frame {}: the audio ran dry ({} so far; last {} ago; {:.0} ms in the device queue now, longest redraw gap since the last line {:.1} ms)",
+                        "{}underrun      {} frame {}: the audio ran dry ({} so far; last {} ago; {:.0} ms in the device queue now, longest redraw gap since the last line {:.1} ms)",
+                        perf::stamp(),
                         id,
                         frames,
                         underruns,
@@ -4430,7 +4431,17 @@ impl Play {
             }
         }
         self.menu_idle(acted);
+        self.note_idle();
         self.status();
+    }
+
+    /// `--perf-log`: tell it the event loop now waits on purpose (the
+    /// menu's heartbeat), so the wait isn't counted as a redraw gap.
+    fn note_idle(&mut self) {
+        let until = self.idle_wake.and(self.idle_redraw_at);
+        if let Some(p) = self.session.as_mut().and_then(|s| s.perf.as_mut()) {
+            p.idling(until);
+        }
     }
 
     /// Start the game again from power-on (the menu's Reset game), keeping
@@ -4670,6 +4681,7 @@ impl Play {
         }
         self.status();
         self.launcher_idle(ran > 0 || acted);
+        self.note_idle();
     }
 
     /// Open the Players screen for `set` from the launcher: one cabinet (`link` None), or this
@@ -5112,8 +5124,10 @@ impl Play {
             g.window.set_title(&title);
         }
         let reports = self.stats.reports + 1;
-        if reports.is_multiple_of(5) && !self.menu.open {
-            println!("status        {}{status}", if self.launcher.open { "launcher · " } else { "" });
+        // Not the launcher's while nothing plays in it (a preview does).
+        let idle_launcher = self.launcher.open && !self.session.as_ref().is_some_and(|s| s.preview);
+        if reports.is_multiple_of(5) && !self.menu.open && !idle_launcher {
+            println!("{}status        {}{status}", perf::stamp(), if self.launcher.open { "launcher · " } else { "" });
         }
         let misses = self.stats.surface_misses;
         self.stats = Stats { reports, surface_misses: misses, ..Stats::new() };
@@ -5834,14 +5848,18 @@ impl ApplicationHandler<Wake> for Play {
         // Redraws drive everything; Wayland sends none until asked.
         window.request_redraw();
         let refresh = refresh_hz(&window);
-        self.display = describe_display(&window);
-        println!(
-            "display       {}; window {}x{}{}",
-            self.display,
-            config.width,
-            config.height,
-            if window.fullscreen().is_some() { ", fullscreen" } else { "" }
-        );
+        // Not before the monitor is known (Wayland says only after the first
+        // resize): `resize` prints it then.
+        if window.current_monitor().is_some() {
+            self.display = describe_display(&window);
+            println!(
+                "display       {}; window {}x{}{}",
+                self.display,
+                config.width,
+                config.height,
+                if window.fullscreen().is_some() { ", fullscreen" } else { "" }
+            );
+        }
         let overlay = Overlay { ctx, state, repaint: Duration::ZERO };
         let mut core = draw::Core {
             surface,
@@ -6077,6 +6095,7 @@ fn main() {
         }
     };
     let log_path = log::start(&settings::data_dir());
+    perf::start_clock();
     println!(
         "reModel       {} on {}; JIT workers {}; {}; data {} ({}){}",
         remodel_version::VERSION,

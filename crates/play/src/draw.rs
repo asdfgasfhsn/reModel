@@ -99,34 +99,94 @@ pub fn recover_surface(core: &mut Core, config: &wgpu::SurfaceConfiguration, out
 #[derive(Default)]
 pub struct PerfLog {
     draws: u32,
-    memory: (u64, u64),
+    memory: Option<MemoryKey>,
     draw_time: Duration,
     acc: gpu::Phases,
 }
 
+/// What a logged `gpu memory` line showed, to tell when the next one
+/// would say something new.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryKey {
+    allocated: u64,
+    /// The named buffers of 4 MB or more, less those that come and go on
+    /// their own (egui's textures, wgpu's staging).
+    labels: std::collections::BTreeSet<String>,
+}
+
+impl MemoryKey {
+    pub fn of(m: &gpu::MemoryReport) -> Self {
+        let labels = m
+            .by_label
+            .iter()
+            .filter(|(l, bytes, _)| {
+                *bytes >= 4 << 20 && !l.starts_with("egui_texid") && !l.starts_with("(wgpu internal)")
+            })
+            .map(|(l, _, _)| l.clone())
+            .collect();
+        MemoryKey { allocated: m.allocated, labels }
+    }
+
+    /// Worth a new line after `last`: the allocations moved by 16 MB, or by
+    /// 5% if that is 8 MB or more (staging buffers alone swing a few MB),
+    /// or the set of named buffers changed.
+    pub fn differs(&self, last: &MemoryKey) -> bool {
+        let moved = self.allocated.abs_diff(last.allocated);
+        moved >= 16 << 20
+            || (moved >= 8 << 20 && moved as f64 >= last.allocated as f64 * 0.05)
+            || self.labels != last.labels
+    }
+}
+
+/// A draw's phases, for the `long draw` line.
+fn long_draw_line(draw: Duration, p: &gpu::Phases) -> String {
+    let m = |d: Duration| d.as_secs_f64() * 1e3;
+    format!(
+        "long draw     {:.1} ms (phases, ms): shade {:.1} build {:.1} place {:.1} layers {:.1} prep3d {:.1} res3d {:.1} (look_id {:.1}) pass3d {:.1} rest {:.1} submit {:.1}",
+        m(draw), m(p.shade), m(p.build), m(p.place), m(p.layers), m(p.prep3d), m(p.resources3d), m(p.look_id), m(p.pass3d), m(p.rest), m(p.submit)
+    )
+}
+
 impl Core {
+    /// `--perf-log`, before a draw: forget the phases the renderer timed
+    /// since the last one. Draws made off the draw path (a thumbnail, the
+    /// launcher's preview, link play's views) are timed too and would show
+    /// in the next `long draw` line.
+    fn log_perf_begin(&mut self) {
+        if self.log.is_some() {
+            self.renderer.take_phases();
+        }
+    }
+
     /// `--perf-log`: every 300 draws a `draw phases` line (the renderer's
-    /// phases, mean per draw), and a `gpu memory` line whenever the
-    /// renderer's allocations changed by a MB or more (checked every 30
-    /// draws), so one shows at the start and after each settings change.
+    /// phases, mean per draw), and a `gpu memory` line when the renderer's
+    /// allocations moved by 16 MB (5% from 8 MB), or its named buffers changed
+    /// (checked every 30 draws), so one shows at the start and after a
+    /// settings change. A draw over 8 ms gets a `long draw` line only if it
+    /// took longer than a refresh, or if a redraw came late while it ran
+    /// (`perf::PerfLog::submitted` prints it after the gap).
     fn log_perf(&mut self, draw: Duration) {
         let Some(log) = self.log.as_mut() else { return };
         log.draws += 1;
         log.draw_time += draw;
         if log.draws % 30 == 1 {
             if let Some(m) = self.renderer.memory() {
-                if m.reserved.abs_diff(log.memory.0) >= 1 << 20 || m.allocated.abs_diff(log.memory.1) >= 1 << 20 {
-                    log.memory = (m.reserved, m.allocated);
-                    println!("gpu memory    {}", m.line());
+                let key = MemoryKey::of(&m);
+                if log.memory.as_ref().is_none_or(|last| key.differs(last)) {
+                    log.memory = Some(key);
+                    println!("{}gpu memory    {}", crate::perf::stamp(), m.line());
                 }
             }
         }
         {
             let p = self.renderer.take_phases();
             if draw > Duration::from_millis(8) {
-                let m = |d: Duration| d.as_secs_f64() * 1e3;
-                println!("long draw     {:.1} ms (phases, ms): shade {:.1} build {:.1} place {:.1} layers {:.1} prep3d {:.1} res3d {:.1} (look_id {:.1}) pass3d {:.1} rest {:.1} submit {:.1}",
-                    m(draw), m(p.shade), m(p.build), m(p.place), m(p.layers), m(p.prep3d), m(p.resources3d), m(p.look_id), m(p.pass3d), m(p.rest), m(p.submit));
+                let line = long_draw_line(draw, &p);
+                if draw > spans::refresh().unwrap_or(Duration::from_secs_f64(1.0 / 57.5)) {
+                    println!("{}{line}", crate::perf::stamp());
+                } else {
+                    spans::note_long(line);
+                }
             }
             let a = &mut log.acc;
             a.draws += p.draws;
@@ -146,9 +206,10 @@ impl Core {
             let n = p.draws.max(1) as f64;
             let ms = |d: Duration| d.as_secs_f64() * 1e3 / n;
             println!(
-                "draw phases   {} draws, ms each: draw {:.2} (shading {:.2}, build {:.2}, place {:.2}, layers {:.2}, \
+                "{}draw phases   {} draws, ms each: draw {:.2} (shading {:.2}, build {:.2}, place {:.2}, layers {:.2}, \
                  3d prep {:.2}, 3d buffers {:.2}, 3d pass {:.2}, rest of the frame {:.2}, submit {:.2}); \
                  2D layers reused in {}",
+                crate::perf::stamp(),
                 p.draws,
                 log.draw_time.as_secs_f64() * 1e3 / 300.0,
                 ms(p.shade),
@@ -493,6 +554,7 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     };
     let t = Instant::now();
     started();
+    core.log_perf_begin();
     let target = frame.texture.create_view(&Default::default());
     let game = job.game.as_ref().map(|g| match &g.link {
         Some(views) => draw_link(core, g, views, &target, job.config.format),
@@ -688,5 +750,36 @@ impl Drop for Drawer {
                 let _ = h.join();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod perf_tests {
+    use super::*;
+
+    fn report(allocated_mb: u64, labels: &[(&str, u64)]) -> gpu::MemoryReport {
+        gpu::MemoryReport {
+            allocated: allocated_mb << 20,
+            reserved: allocated_mb << 20,
+            by_label: labels.iter().map(|(l, mb)| (l.to_string(), mb << 20, 1)).collect(),
+        }
+    }
+
+    #[test]
+    fn gpu_memory_is_logged_when_it_moves_or_the_buffers_change() {
+        let a = MemoryKey::of(&report(480, &[("history a", 64), ("egui_texid_Managed(0)", 8)]));
+        // Small movement, and egui's textures coming and going: same.
+        let b = MemoryKey::of(&report(471, &[("history a", 64), ("egui_texid_Managed(40)", 2)]));
+        assert!(!b.differs(&a));
+        // 16 MB or more.
+        assert!(MemoryKey::of(&report(496, &[("history a", 64)])).differs(&a));
+        // A named buffer appears or goes, however little the total moved.
+        assert!(MemoryKey::of(&report(481, &[("history a", 64), ("3d layer", 12)])).differs(&a));
+        // 5% of a small total, if that is 8 MB.
+        let small = MemoryKey::of(&report(100, &[]));
+        assert!(MemoryKey::of(&report(109, &[])).differs(&small));
+        assert!(!MemoryKey::of(&report(106, &[])).differs(&small));
+        let tiny = MemoryKey::of(&report(20, &[]));
+        assert!(!MemoryKey::of(&report(23, &[])).differs(&tiny));
     }
 }
