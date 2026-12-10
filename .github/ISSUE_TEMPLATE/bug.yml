@@ -6,7 +6,10 @@ body:
     attributes:
       value: |
         Thanks for reporting. The more of this you fill in, the sooner it can be found.
-        Logs: `play.log` and `play.prev.log` are in the player's data folder
+        The easiest way to get the logs and the system details is in the player: Esc menu > Help > Report a problem
+        (in the launcher: System settings > Report a problem). It saves one zip file and opens this form with
+        some fields filled in. Nothing is uploaded; you attach the zip below.
+        By hand, `play.log` and `play.prev.log` are in the player's data folder
         ([where to find them](https://github.com/asdfgasfhsn/reModel/blob/main/docs/play.md#reporting-a-problem)).
         They say which thread stopped if the player hung, and have no `exit` line at the end if it crashed.
   - type: input
@@ -90,8 +93,10 @@ body:
     attributes:
       label: Does it happen again?
       placeholder: e.g. every time after about a minute of play; once in a few hours
+    validations:
+      required: true
   - type: textarea
     id: logs
     attributes:
       label: Logs
-      description: Drag `play.log` and `play.prev.log` in here. For a crash or a hang this is the most useful part of the report.
+      description: Drag the zip from Esc menu > Help > Report a problem (or the launcher's System settings > Report a problem) in here. Without it, drag `play.log` and `play.prev.log`. For a crash or a hang this is the most useful part of the report.

@@ -58,7 +58,66 @@ the operator menu. Select tapped alone is still the coin. The full table:
 <a id="reporting-a-problem"></a>
 ### Reporting a problem (a hang, a crash)
 
-Attach `play.log` and `play.prev.log` (the session before), from the
+**Esc menu > Help > Report a problem** (in the launcher: System settings >
+Report a problem, the last group) gathers what a report needs into one zip
+and opens a pre-filled bug report. Three steps:
+
+1. **What went wrong**: Crash or freeze, Slow or stuttering, Picture,
+   Sound, Controls or input, Something else. The choice fills in "What kind
+   of problem" on GitHub and decides which optional files start ticked
+   (crash or freeze: the dumps; slow: the last perf log; controls: the
+   controller check, which it runs first).
+2. **What goes in the report**: each file with its size, a **View** that
+   shows the exact text that goes into the zip, and a switch. `play.log`
+   and `system.txt` are always in. Files that do not exist on this machine
+   are listed greyed.
+3. **Report saved**: `<data>/reports/report-GAME-YYYYMMDD-HHMMSS.zip`
+   (`report-launcher-...` from the launcher). **Open GitHub issue** opens
+   the browser on the bug form with `version`, `kind`, `game`, `os`,
+   `hardware` and `started` filled in (short fields only, under 6 KB; the
+   logs are never in the address); **Show the file** opens the reports
+   folder; **Copy summary** puts `system.txt` on the clipboard; **Show the
+   web address** is for a machine with no browser (a TV, Steam Deck's game
+   mode): the player says so itself if no browser opens. There is no QR
+   code: a QR encoder would be a new dependency for little gain. On GitHub
+   write what happened and drag the zip into Logs.
+
+**What is collected, where it goes.** Nothing is uploaded or sent: the
+player writes the zip into the data folder and opens the browser, and the
+person files the report and attaches the file. In the zip:
+
+| File | What it is |
+|---|---|
+| `play.log`, `play.prev.log` | the last two sessions' logs (the last 3 MB of each) |
+| `crash.dmp`, `hang.dmp` | Windows only, if present; binary and **not redacted**: a dump holds memory, paths and the user name |
+| `settings.txt` | the game's settings in use, those it has of its own marked (with a game only) |
+| `perf.log` | the newest `--perf-log` file in `<data>/perf/` (with a game only) |
+| `controllers.txt` | the controller check's summary, if it was run |
+| `system.txt` | reModel version, game, OS and version (Windows 10 or 11 and build, macOS version, the Linux distribution and kernel; session type and desktop on Linux), CPU model, threads and cores, RAM, graphics card (name, backend, device type, driver name and version string, PCI ids), present mode, displays (name, size, refresh, scale, position), window (size, fullscreen), audio device (rate, channels, buffer), controllers (name, GUID, USB ids, how the system names it, mapping), how it was started (RecompLauncher, Steam, AppImage, portable, Flatpak, `--game`; a terminal or another front end cannot be told from the inside), data folder kind and path, the `WGPU_*` variables |
+
+Every text file has the home folder and the user name replaced with `~`
+before it is written (View shows the result and how many places changed;
+a user name under three letters is left to the path rule). The computer's
+name and the ROM folder's contents are never read; the ROM folder's path is
+in the logs and goes through the same replacement. Not detectable, and
+said so in `system.txt`: a terminal start, another front end, Quiver
+Launcher; what Steam Input does is a guess from a device's name.
+
+**The controller check** (from the report when the kind is Controls, or
+Controls settings > Controller check) counts what the devices deliver
+while the game stays paused: per button of the game, presses, presses held
+a game frame (17 ms) or more, and presses *too short*, which ended within
+one frame and so may fall between two reads of the inputs and never reach
+the game. Per device (pad, keyboard) it counts events and events per
+second (average and peak), and in **Raw events** lists every button and
+axis it saw with its code and name, press length range and axis range. It
+warns when two devices deliver the same press within 5 ms (a Steam Input
+virtual pad beside the real pad) or a key and a pad button arrive together
+(a pad sending keys), and when a device is named Steam. Every key and
+button counts while it is open; Esc or B leaves. **Add to report** ticks
+`controllers.txt` for the report.
+
+By hand, attach `play.log` and `play.prev.log` (the session before), from the
 player's data folder: `%APPDATA%\remodel` on Windows (paste it into the
 Explorer address bar), `~/Library/Application Support/remodel` on macOS,
 `~/.local/share/remodel` (or `$XDG_DATA_HOME/remodel`) on Linux. Beside
@@ -3099,6 +3158,7 @@ driver, under the user's cache folder).
   yet, expect a few MB at most), and says so in the log. To see the
   watchdog work, `REMODEL_TEST_HANG=main:5` (or `draw:5`, `audio:5`) makes
   that thread sleep 5 s once, a few seconds into a game.
+- `reports/report-GAME-YYYYMMDD-HHMMSS.zip`: what Help > Report a problem saved (above, ["Reporting a problem"](#reporting-a-problem)); never deleted by the player.
 - `<set>/controls.txt`: the game's remapped controls, only what differs
   from its manifest (above, "Remapping").
 - `<set>/eeprom.bin`: the game's EEPROM (settings, records), written on quit or on switching games.
