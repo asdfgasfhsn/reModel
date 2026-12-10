@@ -87,6 +87,10 @@ pub struct Queue {
     period: f64,
     /// When the audio last ran dry.
     dry_at: Option<std::time::Instant>,
+    /// The game is paused (the menu, photo mode): the device plays silence
+    /// and leaves the queue as it is, so it is neither drained nor counted
+    /// as dry, and plays on from the same place at resume.
+    paused: bool,
 }
 
 pub struct Sound {
@@ -116,6 +120,8 @@ pub struct Sound {
     pitch: Option<(f64, f64)>,
     /// The longest gap between redraws since the log last said (seconds).
     worst_gap: f64,
+    /// What `pause` last told the device queue.
+    paused: bool,
 }
 
 impl Drop for Sound {
@@ -214,7 +220,13 @@ impl Sound {
                         Command::Load(bytes, reply) => {
                             let result = model2::audio::load_state(&mut live, &bytes);
                             m.store(live.samples(), Ordering::Relaxed);
-                            q.lock().unwrap().samples.clear();
+                            {
+                                // Nothing queued: fill up to the target again before
+                                // playing, not an underrun on the first callback.
+                                let mut q = q.lock().unwrap();
+                                q.samples.clear();
+                                q.primed = false;
+                            }
                             let _ = reply.send(result);
                         }
                         Command::Mix(sfx, music) => live.set_mix(sfx, music),
@@ -238,15 +250,26 @@ impl Sound {
             floor: AUDIO_TARGET,
             worst_gap: 0.0,
             pitch: None,
+            paused: false,
         })
     }
 
-    /// Set the game's speed relative to real time (1 = exact), after `dt`
-    /// seconds in which it ran `ran` frames of the `due` it should have:
-    /// the audio plays at that speed, held at the queue target (`AUDIO_TARGET`,
-    /// deeper while redraws come unevenly) and
-    /// slowed with the game once it persistently can't keep it
-    /// (`model2::pacing::Pace`).
+    /// The game stopped (the menu, photo mode) or runs again. Paused, the
+    /// device queue is held as it is and silence plays, so the stream
+    /// neither runs dry (an underrun, and a refill with the pitch bending
+    /// to it at resume) nor loses its place.
+    pub fn pause(&mut self, paused: bool) {
+        if self.paused != paused {
+            self.paused = paused;
+            self.queue.lock().unwrap().paused = paused;
+            if !paused {
+                // The rate control's pace and queue levels are from before the
+                // pause: start them again from the game's own speed.
+                self.pace = Default::default();
+            }
+        }
+    }
+
     /// This is a network game's audio: the queue is kept deeper (`NET_AUDIO_TARGET`)
     /// to ride out short holds for the other machines.
     pub fn set_net_play(&mut self) {
@@ -255,6 +278,12 @@ impl Sound {
         self.queue.lock().unwrap().target = self.target;
     }
 
+    /// Set the game's speed relative to real time (1 = exact), after `dt`
+    /// seconds in which it ran `ran` frames of the `due` it should have:
+    /// the audio plays at that speed, held at the queue target (`AUDIO_TARGET`,
+    /// deeper while redraws come unevenly) and
+    /// slowed with the game once it persistently can't keep it
+    /// (`model2::pacing::Pace`).
     pub fn set_speed(&mut self, speed: f64, dt: f64, ran: f64, due: f64) {
         // Redraws that come further apart than usual (a slow draw, a frame
         // that takes several refreshes) need a deeper queue; the rate control's
@@ -349,6 +378,10 @@ fn fill<T: Copy>(q: &Mutex<Queue>, out: &mut [T], channels: usize, conv: impl Fn
     watch::run!(watch::AUDIO, "in the audio callback");
     let mut q = q.lock().unwrap();
     q.period = q.period.max(out.len() as f64 / channels as f64 / q.rate);
+    if q.paused {
+        out.iter_mut().for_each(|s| *s = conv(0.0));
+        return;
+    }
     if !q.primed && q.samples.len() as f64 >= q.target * q.rate * 2.0 {
         q.primed = true;
     }

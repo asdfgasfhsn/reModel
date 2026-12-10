@@ -3539,6 +3539,16 @@ impl Play {
         Some((ox + g.origin.0 as f32, oy + g.origin.1 as f32))
     }
 
+    /// Hold the sound output while the game is paused (`Sound::pause`).
+    fn pause_sound(&mut self, paused: bool) {
+        if let Some(s) = self.session.as_mut() {
+            let others = s.link.iter_mut().flat_map(|l| l.sounds.iter_mut().flatten());
+            for snd in s.sound.iter_mut().chain(others) {
+                snd.pause(paused);
+            }
+        }
+    }
+
     /// Run the frames that are due (unless paused in the menu). `retry`: a
     /// network game's held boundary tried again between redraws (`net_retry`):
     /// the frames the last redraw left due, within the catch-up it had left, and
@@ -3576,12 +3586,14 @@ impl Play {
                 n.keepalive();
             }
             self.owed = 0;
+            self.pause_sound(true);
             // Paused: keep the clock with the game for when it resumes.
             if let Some(s) = &self.session {
                 self.epoch = now - Duration::from_secs_f64(s.machine.frames as f64 / FPS);
             }
             return Ok(0);
         }
+        self.pause_sound(false);
         let frames = self.session.as_ref().map_or(0, |s| s.machine.frames);
         // Follow the display (one frame per refresh, or per two) or the clock.
         let (due, speed) = match self.per_refresh() {
