@@ -758,6 +758,16 @@ found in the look or ID targets.
 
 ### Slowdowns
 
+`--perf-log` also writes its lines (the `machine` header first, then
+`slow`, `gap`, `long draw`, `draw phases`, `gpu memory`, `status`,
+`underrun` and the summaries) to a file of their own, so a report is one
+file and not the whole `play.log`: by default
+`<data>/perf/GAME-YYYYMMDD-HHMMSS.log` (UTC, the last 20 kept), or the file
+named in `--perf-log FILE` or `--perf-log=FILE` (a value only when the next
+argument is not a flag). The path is printed when the run starts and when it
+ends. `make perf-log GAME= SECS=` runs a game from power-on with the
+coin-start input for SECS seconds and leaves such a log.
+
 `--perf-log` (`make play PLAY_ARGS=--perf-log`) prints a `slow` line for
 every redraw whose emulation took longer than its frames' share of real
 time (17.4 ms a frame), and a `frame times` line on leaving the game. Every

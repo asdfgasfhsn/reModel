@@ -115,6 +115,7 @@ make input-lag            # each game's own input lag: frames from a control to 
 make run-ahead-check      # run-ahead keeps the real state hash and shows the plain run's later frames
 make run-ahead-profile GAME=srallyc RUN_AHEAD_FRAMES=1   # host time per shown frame: real frame, copy, frames ahead
 make play GAME=topskatr PLAY_ARGS=--perf-log   # slow redraws (what the JITs did) and late ones (where the time went: surface, drawing, event loop, emulation, geometrizer), summaries on leaving the game (docs/play.md, Slowdowns); every 300 draws where a draw's CPU time went and what the renderer holds on the GPU (docs/play.md, "The renderer's time and memory"); every line is stamped with the seconds since start (`[  123.4s]`)
+make perf-log GAME=topskatr SECS=60   # the same from power-on with the coin-start input for 60 s; the lines are also written to <data>/perf/GAME-YYYYMMDD-HHMMSS.log (the last 20 kept; --perf-log FILE picks the file; PERF_LOG=FILE)
 make play GAME=vf2 PLAY_ARGS="--no-overlap"   # draw on the main thread after each frame instead of on the draw thread alongside the next (for comparison; docs/play.md, The frame loop)
 make draw-overlap-check GAME=vf2   # the player with and without its draw thread (opens a window): same state hash, same picture for every frame both drew (--frame-log; DRAW_CHECK_FRAMES, DRAW_CHECK_OPTS)
 make play PLAY_ARGS="--photo-history 30"   # photo mode (F8, docs/photo-mode.md) with a 30 s time scrub (default 10; 0: none); --photo-dir DIR for where photos go

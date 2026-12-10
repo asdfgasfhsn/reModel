@@ -174,7 +174,7 @@ impl Core {
                 let key = MemoryKey::of(&m);
                 if log.memory.as_ref().is_none_or(|last| key.differs(last)) {
                     log.memory = Some(key);
-                    println!("{}gpu memory    {}", crate::perf::stamp(), m.line());
+                    crate::perf::emit(&format!("{}gpu memory    {}", crate::perf::stamp(), m.line()));
                 }
             }
         }
@@ -183,7 +183,7 @@ impl Core {
             if draw > Duration::from_millis(8) {
                 let line = long_draw_line(draw, &p);
                 if draw > spans::refresh().unwrap_or(Duration::from_secs_f64(1.0 / 57.5)) {
-                    println!("{}{line}", crate::perf::stamp());
+                    crate::perf::emit(&format!("{}{line}", crate::perf::stamp()));
                 } else {
                     spans::note_long(line);
                 }
@@ -205,7 +205,7 @@ impl Core {
             let p = std::mem::take(&mut log.acc);
             let n = p.draws.max(1) as f64;
             let ms = |d: Duration| d.as_secs_f64() * 1e3 / n;
-            println!(
+            crate::perf::emit(&format!(
                 "{}draw phases   {} draws, ms each: draw {:.2} (shading {:.2}, build {:.2}, place {:.2}, layers {:.2}, \
                  3d prep {:.2}, 3d buffers {:.2}, 3d pass {:.2}, rest of the frame {:.2}, submit {:.2}); \
                  2D layers reused in {}",
@@ -222,7 +222,7 @@ impl Core {
                 ms(p.rest),
                 ms(p.submit),
                 p.layers_reused,
-            );
+            ));
             log.draw_time = Duration::ZERO;
         }
     }

@@ -419,6 +419,12 @@ stick-log: ## Play with a log of the gamepad's sticks, to measure how noisy a pa
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) --game $(if $(filter command line environment,$(origin GAME)),$(GAME),daytona) --rom $(ROM) $(if $(filter 0,$(JIT)),--no-jit) --stick-log $(or $(STICK_LOG),out/stick-log.csv) $(PLAY_ARGS)
 
+# `make perf-log`: where its log goes (empty: the default name).
+PERF_LOG ?=
+perf-log: ## Run GAME= (default topskatr) in the player for SECS= (default 30) from power-on with the coin-start input and --perf-log, and print where the log is (PERF_LOG=FILE: write there; default <data>/perf/GAME-YYYYMMDD-HHMMSS.log, the last 20 kept); PLAY_ARGS; opens a window (agents: make hidden-play SECS=N PLAY_ARGS="--perf-log --input coin-start --seconds N")
+	$(call release_build,remodel-play)
+	$(CAP) $(PLAY) --game $(GAME) --rom $(ROM) $(if $(filter 0,$(JIT)),--no-jit) --input coin-start --seconds $(or $(SECS),30) --perf-log $(PERF_LOG) $(PLAY_ARGS)
+
 # The launcher in the desktop's app menu, running this checkout's player
 # (from the repo, so it finds rom/ and keeps its files in out/).
 APPS_DIR ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/applications

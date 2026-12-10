@@ -42,6 +42,67 @@ pub fn start_clock() {
     START.get_or_init(Instant::now);
 }
 
+/// The file `--perf-log` also writes its lines to (`open_file`).
+static FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
+/// Where the perf lines are being written, if to a file.
+static PATH: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+pub fn file_path() -> Option<std::path::PathBuf> {
+    PATH.lock().ok()?.clone()
+}
+
+/// Print a `--perf-log` line, and write it to the log file if one is open.
+/// Every line of the report goes through here, so the file holds just
+/// those lines (the session's `play.log` has everything else).
+pub fn emit(line: &str) {
+    println!("{line}");
+    if let Ok(mut f) = FILE.lock() {
+        if let Some(f) = f.as_mut() {
+            use std::io::Write;
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
+/// Start writing the perf lines to `path` (made, with its folder, if need
+/// be; replaced if there). Err if it can't be created.
+pub fn open_file(path: &std::path::Path) -> std::io::Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    *FILE.lock().unwrap() = Some(std::fs::File::create(path)?);
+    *PATH.lock().unwrap() = Some(path.to_path_buf());
+    Ok(())
+}
+
+/// `GAME-YYYYMMDD-HHMMSS` for `t` (UTC): a name for a run's files.
+pub fn utc_name(game: &str, t: std::time::SystemTime) -> String {
+    let secs = t.duration_since(std::time::SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let (y, m, d) = crate::saves::civil_from_days(secs.div_euclid(86_400));
+    let r = secs.rem_euclid(86_400);
+    format!("{game}-{y:04}{m:02}{d:02}-{:02}{:02}{:02}", r / 3600, r % 3600 / 60, r % 60)
+}
+
+/// The default perf log of a run of `game` now: `<dir>/GAME-YYYYMMDD-HHMMSS.log`,
+/// the oldest beyond the last `keep` in `dir` removed first.
+pub fn default_path(dir: &std::path::Path, game: &str, keep: usize) -> std::path::PathBuf {
+    let mut old: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "log"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    old.sort();
+    // Room for the one about to be made.
+    let excess = (old.len() + 1).saturating_sub(keep);
+    for (_, p) in old.into_iter().take(excess) {
+        let _ = std::fs::remove_file(p);
+    }
+    dir.join(format!("{}.log", utc_name(game, std::time::SystemTime::now())))
+}
+
 /// The JITs' counters at one point, to take differences of.
 #[derive(Clone, Copy, Default)]
 struct Snapshot {
@@ -132,12 +193,12 @@ impl PerfLog {
                 "; no JIT".to_string()
             };
             let audio = queued.map_or(String::new(), |q| format!("; audio {:.0} ms queued", q * 1000.0));
-            println!(
+            emit(&format!(
                 "{}slow          {} frame {}: {ran} frames in {ms:.1} ms ({per:.1} ms each, {budget:.1} due){jit}{audio}",
                 stamp(),
                 self.set,
                 m.frames
-            );
+            ));
         }
         self.last = now;
     }
@@ -192,7 +253,7 @@ impl PerfLog {
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
         let parts: Vec<String> =
             CAUSES.iter().zip(t).filter(|(_, v)| ms(*v) >= 0.05).map(|(c, v)| format!("{c} {:.1}", ms(v))).collect();
-        println!(
+        emit(&format!(
             "{}gap           {} frame {}: redraw {:.1} ms after the last ({:.1} refreshes); ms: {}; mostly {}; while: {}",
             stamp(),
             self.set,
@@ -202,10 +263,10 @@ impl PerfLog {
             parts.join(", "),
             CAUSES[cause],
             context,
-        );
+        ));
         // The draws in it that ran long: what delayed this redraw.
         for l in long {
-            println!("{}{}", stamp_at(l.at), l.line);
+            emit(&format!("{}{}", stamp_at(l.at), l.line));
         }
     }
 

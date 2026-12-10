@@ -159,12 +159,15 @@ usage: remodel-play [options]
   --gpu-backend B    the graphics API: dx12, vulkan, gl or metal (default:
                      the system's best; the WGPU_BACKEND variable does the
                      same). Try another if the player dies at startup
-  --perf-log         print a line for each redraw that took longer to
+  --perf-log [FILE]  print a line for each redraw that took longer to
                      emulate than its frames' share of real time, with
                      what the JITs did in it, and for each that came over
                      1.5 refreshes after the one before, where the time
                      went; frame times and the late redraws summed up on
-                     leaving the game (docs/play.md, Slowdowns)
+                     leaving the game (docs/play.md, Slowdowns). The
+                     lines are also written to FILE, by default
+                     <data>/perf/GAME-YYYYMMDD-HHMMSS.log (the last 20
+                     kept); the path is printed at the start and the end
   --no-idle-skip     run the game's idle loops instruction by instruction
                      instead of skipping through them (same game, slower;
                      docs/idle-skip.md)
@@ -464,6 +467,9 @@ struct Options {
     jit_warm: bool,
     /// `--perf-log`: slow redraws and frame times (`perf`).
     perf_log: bool,
+    /// `--perf-log FILE`: where the perf lines are also written (default:
+    /// `<data>/perf/GAME-YYYYMMDD-HHMMSS.log`).
+    perf_log_file: Option<PathBuf>,
     /// `--catalogue-dir`, `--catalogue-every`.
     catalogue_dir: Option<PathBuf>,
     catalogue_every: u64,
@@ -595,6 +601,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         jit: true,
         jit_warm: false,
         perf_log: false,
+        perf_log_file: None,
         catalogue_dir: None,
         catalogue_every: 60,
         seconds: None,
@@ -688,7 +695,17 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             "--jit" => o.jit = true,
             "--no-jit" => o.jit = false,
             "--jit-warm" => o.jit_warm = true,
-            "--perf-log" => o.perf_log = true,
+            "--perf-log" => {
+                o.perf_log = true;
+                // A file name, if the next argument is not a flag.
+                if let Some(f) = args.next_if(|n| !n.starts_with('-')) {
+                    o.perf_log_file = Some(PathBuf::from(f));
+                }
+            }
+            f if f.starts_with("--perf-log=") => {
+                o.perf_log = true;
+                o.perf_log_file = Some(PathBuf::from(&f["--perf-log=".len()..]));
+            }
             "--gpu-backend" => {
                 let v = value()?.to_ascii_lowercase();
                 let v = match v.as_str() {
@@ -1881,8 +1898,11 @@ impl Play {
             }
         }
         if let Some(p) = &s.perf {
-            println!("{}", p.summary());
-            println!("{}", p.gaps_summary());
+            perf::emit(&p.summary());
+            perf::emit(&p.gaps_summary());
+            if let Some(path) = perf::file_path() {
+                println!("perf log      {}", path.display());
+            }
         }
         s.save_eeprom();
         s.save_jit_list();
@@ -2152,15 +2172,25 @@ impl Play {
                 // with no names, paths or other personal data.
                 let keys = ["preset", "exact", "run_ahead", "smooth", "aa", "temporal", "render", "depth", "shading"];
                 let v = &values;
-                println!(
+                // The perf lines also go to a file: the run's own, or the one asked for.
+                let path = self
+                    .opts
+                    .perf_log_file
+                    .clone()
+                    .unwrap_or_else(|| perf::default_path(&settings::data_dir().join("perf"), game.id, 20));
+                match perf::open_file(&path) {
+                    Ok(()) => println!("perf log      {}", path.display()),
+                    Err(e) => eprintln!("perf log      {}: {e}; printing only", path.display()),
+                }
+                perf::emit(&format!(
                     "machine       reModel {}; {}; {}; settings: {}",
                     remodel_version::VERSION,
                     log::os_details(),
                     log::host(),
                     keys.iter().map(|k| format!("{k} {}", v.get(k))).collect::<Vec<_>>().join(", "),
-                );
+                ));
                 if let Some(c) = log::physical_cores() {
-                    println!("machine       {c} physical cores");
+                    perf::emit(&format!("machine       {c} physical cores"));
                 }
                 s.perf = Some(perf::PerfLog::new(game.id, &s.machine));
             }
@@ -3781,7 +3811,7 @@ impl Play {
                     // dry-out was earlier (`ago`), after the gap that caused it
                     // (`worst`, the longest since the last line).
                     let (in_queue, ago, worst) = snd.dry_report();
-                    println!(
+                    perf::emit(&format!(
                         "{}underrun      {} frame {}: the audio ran dry ({} so far; last {} ago; {:.0} ms in the device queue now, longest redraw gap since the last line {:.1} ms)",
                         perf::stamp(),
                         id,
@@ -3790,7 +3820,7 @@ impl Play {
                         ago.map_or("?".to_string(), |a| format!("{:.0} ms", a * 1000.0)),
                         in_queue * 1000.0,
                         worst * 1000.0
-                    );
+                    ));
                     self.underruns_logged = underruns;
                     self.underrun_logged_at = Some(Instant::now());
                 }
@@ -5139,7 +5169,7 @@ impl Play {
         // Not the launcher's while nothing plays in it (a preview does).
         let idle_launcher = self.launcher.open && !self.session.as_ref().is_some_and(|s| s.preview);
         if reports.is_multiple_of(5) && !self.menu.open && !idle_launcher {
-            println!("{}status        {}{status}", perf::stamp(), if self.launcher.open { "launcher · " } else { "" });
+            perf::emit(&format!("{}status        {}{status}", perf::stamp(), if self.launcher.open { "launcher · " } else { "" }));
         }
         let misses = self.stats.surface_misses;
         self.stats = Stats { reports, surface_misses: misses, ..Stats::new() };
