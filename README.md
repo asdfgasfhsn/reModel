@@ -134,6 +134,7 @@ Guides:
 - [docs/play.md](docs/play.md): the native player, its launcher and settings, with common questions (picture too bright, the operator menu, portable mode) first.
 - [docs/steam-deck.md](docs/steam-deck.md): the player on a Steam Deck, with a Steam entry for each game (untested on a Deck).
 - [docs/photo-mode.md](docs/photo-mode.md): the player's photo mode (free camera, time scrub, depth of field, captures).
+- [docs/replay.md](docs/replay.md): recording a played session (`make record`) and replaying it exactly without a window (`make replay`), to check that emulation changes leave real play alone.
 - [docs/web.md](docs/web.md): the browser build.
 - [site/README.md](site/README.md): the promo website, how it is built from your ROMs and published.
 - [docs/roms.md](docs/roms.md): the ROM sets, their boards and what each game needs.

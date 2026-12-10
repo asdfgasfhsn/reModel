@@ -84,6 +84,14 @@ pub fn utc_name(game: &str, t: std::time::SystemTime) -> String {
     format!("{game}-{y:04}{m:02}{d:02}-{:02}{:02}{:02}", r / 3600, r % 3600 / 60, r % 60)
 }
 
+/// `YYYY-MM-DDTHH:MM:SSZ` for `t` (UTC).
+pub fn utc_iso(t: std::time::SystemTime) -> String {
+    let secs = t.duration_since(std::time::SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let (y, m, d) = crate::saves::civil_from_days(secs.div_euclid(86_400));
+    let r = secs.rem_euclid(86_400);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", r / 3600, r % 3600 / 60, r % 60)
+}
+
 /// The default perf log of a run of `game` now: `<dir>/GAME-YYYYMMDD-HHMMSS.log`,
 /// the oldest beyond the last `keep` in `dir` removed first.
 pub fn default_path(dir: &std::path::Path, game: &str, keep: usize) -> std::path::PathBuf {

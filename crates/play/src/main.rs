@@ -53,6 +53,7 @@ mod pad;
 mod perf;
 mod photo;
 mod preview;
+mod rec;
 #[cfg(test)]
 mod recomplauncher;
 mod saves;
@@ -168,6 +169,16 @@ usage: remodel-play [options]
                      lines are also written to FILE, by default
                      <data>/perf/GAME-YYYYMMDD-HHMMSS.log (the last 20
                      kept); the path is printed at the start and the end
+  --record [NAME]    record the game, played from power-on, as a text file
+                     NAME.rmrec in <data>/GAME/recordings/ (default name
+                     GAME-YYYYMMDD-HHMMSS; a path with a / is used as it is):
+                     the input bytes each frame ran with and a state hash
+                     every --hash-every N frames (default 600), so `remodel
+                     replay NAME.rmrec` can check the game plays out the same.
+                     Turns --perf-log on, to NAME.perf.log; keeps your EEPROM
+                     as NAME.eeprom if it is not the factory one. Not with
+                     run-ahead or link play (refused); a loaded state ends it
+                     (docs/replay.md)
   --no-idle-skip     run the game's idle loops instruction by instruction
                      instead of skipping through them (same game, slower;
                      docs/idle-skip.md)
@@ -470,6 +481,10 @@ struct Options {
     /// `--perf-log FILE`: where the perf lines are also written (default:
     /// `<data>/perf/GAME-YYYYMMDD-HHMMSS.log`).
     perf_log_file: Option<PathBuf>,
+    /// `--record [NAME]`: record the game from power-on (`rec`); the name, if given.
+    record: Option<Option<String>>,
+    /// `--hash-every N`: frames between the recording's state hashes.
+    hash_every: u64,
     /// `--catalogue-dir`, `--catalogue-every`.
     catalogue_dir: Option<PathBuf>,
     catalogue_every: u64,
@@ -602,6 +617,8 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         jit_warm: false,
         perf_log: false,
         perf_log_file: None,
+        record: None,
+        hash_every: rec::HASH_EVERY,
         catalogue_dir: None,
         catalogue_every: 60,
         seconds: None,
@@ -701,6 +718,12 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                 if let Some(f) = args.next_if(|n| !n.starts_with('-')) {
                     o.perf_log_file = Some(PathBuf::from(f));
                 }
+            }
+            "--record" => o.record = Some(args.next_if(|n| !n.starts_with('-'))),
+            f if f.starts_with("--record=") => o.record = Some(Some(f["--record=".len()..].to_string())),
+            "--hash-every" => {
+                o.hash_every =
+                    value()?.parse().ok().filter(|&n| n > 0).ok_or("--hash-every wants a number of frames")?
             }
             f if f.starts_with("--perf-log=") => {
                 o.perf_log = true;
@@ -1025,6 +1048,9 @@ struct Session {
     sound: Option<Sound>,
     /// `--input`, if given: replaces the player's controls.
     script: Option<model2::input::InputScript>,
+    /// The EEPROM the machine was made with, before the game's own was loaded
+    /// (`--record` stores the one in use only when it differs).
+    eeprom_factory: Vec<u8>,
     /// The player's bindings: the manifest's, remapped in the menu's
     /// Controls page (`settings::load_bindings`).
     bindings: romset::Bindings,
@@ -1135,6 +1161,7 @@ impl Session {
             machine,
             sound,
             script: None,
+            eeprom_factory: Vec::new(),
             bindings: settings::load_bindings(game),
             preview: false,
             run_ahead: None,
@@ -1605,6 +1632,10 @@ struct Play {
     sound_log: Option<std::io::BufWriter<std::fs::File>>,
     /// `--stick-log`: the log.
     stick_log: Option<sticklog::StickLog>,
+    /// `--record`: the recording of the game being played, and whether
+    /// one was made (only the first game of a run is recorded).
+    rec: Option<rec::Rec>,
+    rec_used: bool,
     /// `--record-tour`: the inputs played so far, from power-on.
     tour_rec: Option<model2::input::Recorder>,
     /// `--record-tour` ended early (see where it is sampled).
@@ -1885,6 +1916,11 @@ impl Play {
         self.operator_armed = None;
         self.leave_photo();
         let Some(mut s) = self.session.take() else { return };
+        if let Some(r) = &mut self.rec {
+            if !s.preview {
+                r.finish(Some(&mut s), None);
+            }
+        }
         if s.link.is_some() {
             // (`--link-keyboard off` was for that run.)
             self.seats.set_keyboard(true);
@@ -2028,8 +2064,25 @@ impl Play {
                 }
                 None => None,
             };
+            // `--record`: only a single game from power-on, and not on run-ahead.
+            let recording = self.opts.record.is_some() && !self.rec_used;
+            if recording {
+                if linked.is_some() || net_play.is_some() {
+                    return Err("--record: link play is not recorded yet".into());
+                }
+                if values.run_ahead.min(game.run_ahead_max as u32) > 0 {
+                    return Err(
+                        "--record: run-ahead is on, and a replay does not reproduce it (turn it off: --run-ahead 0)"
+                            .into(),
+                    );
+                }
+                if !matches!(from, library::Start::New) {
+                    return Err("--record: only a game started new (from power-on) is recorded yet".into());
+                }
+            }
             let (mut machine, jit_list) =
                 self.new_machine(&roms, game, &values, true, linked.is_some() || net_play.is_some());
+            let eeprom_factory = machine.bus.eeprom.save();
             // The game's own EEPROM, or in link play the linked set's own (the
             // player's single-player settings are only where it starts from,
             // never written): each cabinet has its own, with its LINK TYPE set.
@@ -2123,8 +2176,17 @@ impl Play {
                 jit_list,
                 kept: kept_base,
                 free_play: free_play && net_play.is_none() && linked.is_none(),
+                eeprom_factory,
                 ..Session::new(game, machine, sound, values.geo_chip)
             };
+            if recording {
+                let name = self.opts.record.clone().flatten();
+                let (dir, name) = rec::target(name.as_deref(), game.id, &settings::data_dir());
+                let keys = ["preset", "exact", "run_ahead", "smooth", "aa", "temporal", "render", "depth", "shading"];
+                let settings_line = keys.iter().map(|k| format!("{k} {}", values.get(k))).collect::<Vec<_>>().join(" ");
+                self.rec = Some(rec::Rec::new(dir, name, self.opts.hash_every, settings_line));
+                self.rec_used = true;
+            }
             if let Some((sess, params)) = net {
                 let np = netplay::NetPlay::new(sess, &params, net_play.unwrap());
                 println!(
@@ -2167,16 +2229,17 @@ impl Play {
                     Err(e) => eprintln!("catalogue: {}: {e}; not observing", st.dir.display()),
                 }
             }
-            if self.opts.perf_log {
+            if self.opts.perf_log || self.rec.is_some() {
                 // The report's header: what the machine and settings are,
                 // with no names, paths or other personal data.
                 let keys = ["preset", "exact", "run_ahead", "smooth", "aa", "temporal", "render", "depth", "shading"];
                 let v = &values;
                 // The perf lines also go to a file: the run's own, or the one asked for.
                 let path = self
-                    .opts
-                    .perf_log_file
-                    .clone()
+                    .rec
+                    .as_ref()
+                    .map(|r| r.perf_log())
+                    .or_else(|| self.opts.perf_log_file.clone())
                     .unwrap_or_else(|| perf::default_path(&settings::data_dir().join("perf"), game.id, 20));
                 match perf::open_file(&path) {
                     Ok(()) => println!("perf log      {}", path.display()),
@@ -3693,6 +3756,12 @@ impl Play {
                     }
                 }
             }
+            // `--record`: the inputs this frame runs with, and now and then its hash.
+            if let Some(r) = &mut self.rec {
+                if !s.preview && s.link.is_none() && s.net.is_none() {
+                    r.before_frame(s);
+                }
+            }
             // Photo mode's history: the inputs this frame runs with, and a
             // save state now and then (nothing in the machine changes).
             if let Some(h) = &mut s.history {
@@ -5169,7 +5238,11 @@ impl Play {
         // Not the launcher's while nothing plays in it (a preview does).
         let idle_launcher = self.launcher.open && !self.session.as_ref().is_some_and(|s| s.preview);
         if reports.is_multiple_of(5) && !self.menu.open && !idle_launcher {
-            perf::emit(&format!("{}status        {}{status}", perf::stamp(), if self.launcher.open { "launcher · " } else { "" }));
+            perf::emit(&format!(
+                "{}status        {}{status}",
+                perf::stamp(),
+                if self.launcher.open { "launcher · " } else { "" }
+            ));
         }
         let misses = self.stats.surface_misses;
         self.stats = Stats { reports, surface_misses: misses, ..Stats::new() };
@@ -6232,6 +6305,8 @@ fn main() {
         frame_log: None,
         sound_log: None,
         stick_log: None,
+        rec: None,
+        rec_used: false,
         tour_rec: None,
         tour_rec_stopped: false,
         steer_filters: Vec::new(),

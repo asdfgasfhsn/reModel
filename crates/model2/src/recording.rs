@@ -218,14 +218,21 @@ impl Recording {
                 }
                 let frame = number(f[1], n, "a frame")?;
                 if self.inputs.last().is_some_and(|l| frame <= l.frame) {
-                    return err(n, format!("`i` frames must increase (frame {frame} after {})", self.inputs.last().map_or(0, |l| l.frame)));
+                    return err(
+                        n,
+                        format!(
+                            "`i` frames must increase (frame {frame} after {})",
+                            self.inputs.last().map_or(0, |l| l.frame)
+                        ),
+                    );
                 }
                 let mut b = [0u8; 12];
                 for (slot, s) in b.iter_mut().zip(&f[2..]) {
                     if s.len() != 2 {
                         return err(n, format!("{s:?}: a byte is two hex digits"));
                     }
-                    *slot = u8::from_str_radix(s, 16).or_else(|_| err(n, format!("{s:?}: a byte is two hex digits")))?;
+                    *slot =
+                        u8::from_str_radix(s, 16).or_else(|_| err(n, format!("{s:?}: a byte is two hex digits")))?;
                 }
                 let mut inputs = [0; 4];
                 let mut analog = [0; 8];
@@ -340,31 +347,17 @@ impl Recording {
                 let _ = writeln!(s, "e {:.3} f {} {}", ev.wall, ev.frame, ev.text);
                 ei += 1;
             } else if h == Some(next) {
-                let _ = writeln!(s, "h {} {:016x}", next, self.hashes[hi].1);
+                let _ = writeln!(s, "{}", hash_line(next, self.hashes[hi].1));
                 hi += 1;
             } else {
                 let x = &self.inputs[ii];
-                let _ = write!(s, "i {}", x.frame);
-                for b in x.inputs.iter().chain(&x.analog) {
-                    let _ = write!(s, " {b:02x}");
-                }
+                s.push_str(&input_line(x.frame, &x.inputs, &x.analog));
                 s.push('\n');
                 ii += 1;
             }
         }
         if let Some(e) = &self.end {
-            let _ = write!(
-                s,
-                "x {} {}",
-                e.frame.map_or("-".to_string(), |f| f.to_string()),
-                e.hash.map_or("-".to_string(), |h| format!("{h:016x}"))
-            );
-            if let Some(n) = e.steps {
-                let _ = write!(s, " steps {n}");
-            }
-            if let Some(w) = e.wall {
-                let _ = write!(s, " wall {w:.1}");
-            }
+            s.push_str(&end_line(e));
             s.push('\n');
         }
         s
@@ -471,6 +464,36 @@ impl Recording {
         }
         s
     }
+}
+
+/// The `i` line for `frame`'s bytes.
+pub fn input_line(frame: u64, inputs: &[u8; 4], analog: &[u8; 8]) -> String {
+    let mut s = format!("i {frame}");
+    for b in inputs.iter().chain(analog) {
+        let _ = write!(s, " {b:02x}");
+    }
+    s
+}
+
+/// The `h` line for the state hash as `frame` starts.
+pub fn hash_line(frame: u64, hash: u64) -> String {
+    format!("h {frame} {hash:016x}")
+}
+
+/// The `x` line.
+pub fn end_line(e: &End) -> String {
+    let mut s = format!(
+        "x {} {}",
+        e.frame.map_or("-".to_string(), |f| f.to_string()),
+        e.hash.map_or("-".to_string(), |h| format!("{h:016x}"))
+    );
+    if let Some(n) = e.steps {
+        let _ = write!(s, " steps {n}");
+    }
+    if let Some(w) = e.wall {
+        let _ = write!(s, " wall {w:.1}");
+    }
+    s
 }
 
 /// How long a recording made from a script runs.

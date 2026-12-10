@@ -126,7 +126,8 @@ fn from_tour(o: &crate::Opts, mut args: Vec<String>) -> ExitCode {
             e.hash = Some(h);
         }
     }
-    let path = out.unwrap_or_else(|| PathBuf::from("out").join(game.id).join("recordings").join(format!("{label}.rmrec")));
+    let path =
+        out.unwrap_or_else(|| PathBuf::from("out").join(game.id).join("recordings").join(format!("{label}.rmrec")));
     if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         let _ = std::fs::create_dir_all(d);
     }

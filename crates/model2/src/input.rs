@@ -204,14 +204,14 @@ impl InputScript {
             match e.action {
                 Action::Button { port, bit } => inputs[port] &= !bit,
                 Action::Analog { channel, value } => analog[channel] = value,
-                Action::Poke { .. } => return Err("a poke writes RAM, which a recording's input bytes cannot hold".into()),
+                Action::Poke { .. } => {
+                    return Err("a poke writes RAM, which a recording's input bytes cannot hold".into())
+                }
                 Action::Gun { player, at } => match controls.guns.get(player).map(|g| (g, g.source)) {
                     Some((gun, romset::GunSource::Analog { x, y })) => {
                         if let Some((px, py)) = at {
-                            let (rx, ry) = gun.raw(
-                                (px as f32 + 0.5) / video::WIDTH as f32,
-                                (py as f32 + 0.5) / video::HEIGHT as f32,
-                            );
+                            let (rx, ry) = gun
+                                .raw((px as f32 + 0.5) / video::WIDTH as f32, (py as f32 + 0.5) / video::HEIGHT as f32);
                             analog[x as usize] = rx.min(255) as u8;
                             analog[y as usize] = ry.min(255) as u8;
                         }

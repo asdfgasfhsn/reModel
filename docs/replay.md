@@ -1,7 +1,26 @@
-# Record and replay (design)
+# Record and replay
 
-**Design, not built yet.** Nothing here exists as code; the pieces it reuses
-do (file:line as of 0.18.7). Open questions are at the end.
+**Stages 1 to 4 are built** (see "Staged build plan": the perf-log file, the
+recording format and reader, exact headless replay, and recording in the
+player from power-on, inputs and hashes only). Stages 5 to 9 (start states and
+loads, player events, live replay, the matrix, bisect and pack) are still
+design. File:line references are as of 0.18.7, from before the build. Open
+questions are at the end.
+
+What is built, in short:
+
+```
+make record GAME=topskatr                       # play from power-on; out/GAME/recordings/GAME-STAMP.rmrec
+remodel-play --game G --record NAME [--hash-every N]
+remodel replay FILE.rmrec                       # headless, checks every hash; exit 1 on divergence
+make replay RECORDING=FILE   make replay-check  # one / every recording under out/GAME/recordings/
+remodel recording info FILE | from-tour TOUR | to-tour FILE
+remodel-play --perf-log [FILE]                  # also writes <data>/perf/GAME-STAMP.log
+```
+
+Code: `crates/model2/src/recording.rs` (format, reader, tour conversion),
+`crates/cli/src/recording_cmd.rs` and `replay.rs`, `crates/play/src/rec.rs`
+(the player's recorder), `crates/play/src/perf.rs` (`emit`, the file).
 
 The aim: the user plays a game once in the real player, and we replay that
 session many ways without them: exactly and headless (a regression check),
@@ -59,8 +78,11 @@ Run-ahead and linked play are out of scope at first.
 
 ## Recording format
 
-A text file `out/GAME/recordings/NAME.rmrec`, optionally gzipped
-(`.rmrec.gz`, the reader takes both), with the starting state and any loaded
+A text file `out/GAME/recordings/NAME.rmrec` (in a source tree; otherwise
+`<data folder>/GAME/recordings/`, as the player resolves its data folder,
+`crates/play/src/settings.rs`). Gzip (`.rmrec.gz`) is **not built**: no gzip
+crate is among the workspace's own dependencies, so the reader takes plain
+text only for now. Sidecars: the starting state and any loaded
 slots as side files `NAME.start.save`, `NAME.load3.save` (so listing
 recordings never reads a state), and the sidecar `NAME.perf.log`. Text, not
 binary: greppable, diffable, an agent can cut it, the tours are text, and it is
@@ -69,7 +91,7 @@ small beside the state file. The first line carries the version.
 ```
 remodel-recording 1
 game topskatr
-build remodel 0.18.7 set topskatr romset-id 9c1f...   # ROM set identity (names+sizes), no data
+build remodel 0.18.7 set topskatr   # romset-id (names+sizes, no data) is not written yet
 start power-on                  # or: start state NAME.start.save frame 18234 hash 7f02...
 eeprom factory                  # or: eeprom file NAME.eeprom
 settings preset original exact false smooth true aa 4 ...   # resolved values at the start
@@ -88,6 +110,25 @@ e 70.0 f 4000 cheat NAME=on
 h 600 7f0275251269648e                     # state hash as frame F starts
 x 34500 7f.. wall 600.3                    # end: last frame, hash, wall seconds
 ```
+
+As built:
+
+- `x FRAME HASH [steps N] [wall S]`; FRAME or HASH may be `-` (a recording cut
+  by a state load has no hash; one made from a benchmark tour has `steps`, the
+  count of i960 instructions the run stopped after, mid-frame, which is how
+  `make bench` ends, so its hash is the line in `tools/expected-hashes.txt`).
+- The hash on an `h` line (and on `x`) is `Bus::state_hash` as frame F starts,
+  before F's inputs are applied; `h 0` is the machine at power-on.
+- `settings` is `key value` pairs separated by spaces and is informational.
+  `display` and `romset-id` are not written yet.
+- A `#` after a space starts a comment. Hashes are exactly 16 hex digits and
+  bytes two, so a line cut in two is an error and never a short value.
+- The reader is strict: unknown line kinds, frames that do not increase, lines
+  after `x`, and a header with no `game` or no `---` are errors. No `x` line is
+  accepted (a crash; its end is the last `h`).
+- Light-gun aim read through counters (Model 2C's gun interface) is not in
+  `bus.inputs`/`bus.analog`; recordings and replays of those games are refused
+  for now. Analog-read guns are in the bytes.
 
 - **`i` lines** are the bytes the machine ran frame F with, written when they
   differ from the frame before (`Recorder` already tracks this, input.rs:209).
@@ -148,9 +189,24 @@ last good point with finer hashes.
 
 ## Recording in the player
 
-`remodel-play --record NAME` (resolved into `out/GAME/recordings/`; default
-`GAME-YYYYMMDD-HHMMSS`) turns `--perf-log` on and writes its lines to the
-sidecar. The start: power-on factory writes `start power-on`; any other
+**Built for power-on starts, inputs and hashes only.** `remodel-play --record
+[NAME] [--hash-every N]` (resolved into `<data>/GAME/recordings/`, which is
+`out/GAME/recordings/` in a source tree; default name `GAME-YYYYMMDD-HHMMSS`;
+a name with a `/` is used as a path) turns `--perf-log` on and writes its
+lines to the sidecar `NAME.perf.log`. The sampler is `rec::Rec::before_frame`
+at the `before_frame` hook (`Player::emulate`, next to `--record-tour`'s), and
+the file is written as it goes and flushed every 300 frames. It is refused
+when the game would start with run-ahead above 0, in link or network play, or
+from Continue or a slot (the run does not start, with the message). A state
+loaded mid-session, or a cheat turned on, ends the recording there (`x FRAME -`)
+with a message. EEPROM: the one the machine has at the first frame is stored as
+`NAME.eeprom` and the header says `eeprom file NAME.eeprom`, unless it equals
+the board's factory one (then `eeprom factory`, which also lets `to-tour` work);
+`remodel replay` loads the file. Settings a game keeps outside the EEPROM
+(`romset::Kept`, Daytona's among them) are not stored: the player warns, and a
+replay of such a game starts from the factory ones.
+
+The design as written before the build follows. The start: power-on factory writes `start power-on`; any other
 start (Continue, quick resume, a slot) writes the state at the moment the
 first recorded frame is about to run (`save_session`, once). The sampler sits at
 `before_frame` (main.rs:3652), flushing every few seconds. Events are written
@@ -161,7 +217,7 @@ where the menu, settings, `saves.rs` and window handlers already act
 
 ## Replay
 
-1. **Exact**: `remodel replay FILE`, no window, no GPU. From `start`, runs frame
+1. **Exact** (built): `remodel replay FILE`, no window, no GPU. From `start`, runs frame
    by frame applying `i` lines and machine-affecting `e` lines (cheats),
    checks every `h`, prints frames, final hash, host speed and `ok` or
    `diverged`; exit 1 on divergence. Used as the regression check across
@@ -202,15 +258,19 @@ and fails the matrix (exit 1) rather than being measured. Repeats of one cell
 
 ## The perf-log file option
 
-Today `--perf-log` only prints (and the lines land in `play.log` with
-everything else). Wanted: one file of just the perf lines, unique per run.
+**Built.** (Before: `--perf-log` only printed, and the lines landed in
+`play.log` with everything else.) One file of just the perf lines, unique per
+run. Every perf line goes through `perf::emit`, which prints and writes the
+file; the `perf log      PATH` line is printed when the file is opened and
+again after the summaries.
 
 - `--perf-log` (bare): as now, plus a copy of the perf lines in
   `<data>/perf/GAME-YYYYMMDD-HHMMSS.log` (UTC; `machine` header first; the
   path printed at start and exit; the last 20 kept).
 - `--perf-log FILE` / `--perf-log=FILE`: that file (a value only if the next
   argument is not a flag).
-- Recordings write `NAME.perf.log`; replays `NAME.live-STAMP.perf.log`.
+- Recordings write `NAME.perf.log` (built); replays `NAME.live-STAMP.perf.log`.
+- Only the default-named files are rotated; the 20 newest `*.log` in `<data>/perf/` are kept.
 - Mechanism: perf.rs prints through a few `println!` sites; route them
   through one function that also writes the file. `log.rs` (whole session)
   is untouched.
@@ -218,7 +278,7 @@ everything else). Wanted: one file of just the perf lines, unique per run.
 ## Makefile targets
 
 ```
-record: release ## Play GAME= and record it to out/GAME/recordings/NAME.rmrec (RECORD_NAME=, START=power-on|resume|slotN): inputs per frame, player events, state hashes and the perf log; not committed
+record: ## Play GAME= and record it to out/GAME/recordings/NAME.rmrec (RECORD_NAME=, HASH_EVERY=; START=resume|slotN comes with stage 5): inputs per frame, state hashes and the perf log (player events come with stage 6); not committed
 replay: release ## Replay RECORDING= exactly, no window, checking its state hashes (exit 1 on divergence)
 replay-live: release ## Replay RECORDING= in the player at real speed with --perf-log (EVENTS=frame|wall; HEADLESS=1 on a private sway)
 replay-matrix: release ## Replay RECORDING= over VARY="present=fifo,mailbox preset=original,fast" and print speed, gaps, underruns and pitch per cell (REPEAT=N)
@@ -240,10 +300,38 @@ remodel replay FILE
 remodel recording info|from-tour|to-tour|matrix|bisect FILE
 ```
 
+Built: `remodel recording info FILE`; `remodel --game G recording from-tour TOUR
+[--tours FILE] [--file OUT] [--hash HEX]` (or `--input SCRIPT recording
+from-tour --frames N|--steps N --name NAME`: `--out` is taken by `run`'s
+output folder, so the file option is `--file`); `remodel recording to-tour FILE
+[--label NAME] [--file OUT]`. A tour with `from=` is expanded, its marks are
+dropped with a note, and one that pokes is refused (a recording holds input
+bytes only).
+
 `--replay` ignores the real controls and the launcher's resume, and refuses
 `--run-ahead N` > 0 and link play for now.
 
 ## Staged build plan
+
+Stages 1 to 4 are **built**; the "Check" of each was run:
+
+1. `--frames 600` left one file with a `machine` and a `frame times` line, two
+   runs two files, `play.log` unchanged.
+2. Tour to recording to tour is the identity for `bench`, `expert` and
+   `characters` (Top Skater): the line `remodel recording to-tour` writes is the
+   tour's inputs in the order of their first frame, as `--record-tour` writes
+   them (`bench|600000000|coin-start` becomes
+   `bench|600000000|coin1@1100-1104,start@1250-1254`), and doing it again
+   changes nothing. Every prefix of a recording, and a set of malformed ones,
+   read or give an error (unit tests in `recording.rs`).
+3. The bench recording (`from-tour bench --hash 7f0275251269648e`) replays to
+   `7f0275251269648e`, the topskatr line of `tools/expected-hashes.txt`, in 2.4
+   s; a recording flipped at one `i` line reports `diverged` with the window
+   (`last good frame 1200, so it went wrong in frames 1200..1800` for a change
+   at frame 1250).
+4. `--input coin-start --frames 3000 --fast --record x --record-tour t` replays
+   to the same final hash, and `recording to-tour` gives the line
+   `--record-tour` wrote (`y|3000f|coin1@1100-1104,start@1250-1254`).
 
 1. **Perf-log file.** `--perf-log [FILE]`, timestamped default, `make perf-log`.
    Check: a `--frames 600` run leaves one file with a `machine` and a `frame
@@ -275,12 +363,16 @@ remodel recording info|from-tour|to-tour|matrix|bisect FILE
 ## Open questions
 
 - Text with raw bytes per changed frame (1.4 MB per 10 min of steering) or a
-  binary delta form (~100 KB)? Text for readability; revisit for hour-long
-  sessions.
+  binary delta form (~100 KB)? **Decided: text** for readability; revisit for
+  hour-long sessions. Gzip when a gzip crate is a dependency anyway.
 - ROM-set identity in the header: reuse what the saves carry, or a hash of file
   names and sizes?
 - EEPROM: refuse a non-factory power-on start, or store the EEPROM with the
-  recording (replays the user's coins, bigger and less comparable)?
+  recording (replays the user's coins, bigger and less comparable)? **Decided:
+  keep the user's EEPROM** as `NAME.eeprom` (only when it differs from factory);
+  a replay loads it.
+- Settings a game keeps outside the EEPROM (Daytona's kept file) are not stored
+  with a recording yet: store them as a sidecar like the EEPROM, or refuse?
 - Live replay when the menu was open: replay the pause (wall) or skip it
   (frame)? Both are offered; frame is the matrix default for comparability.
 - Refresh-rate variants: only a headless sway can change the rate. Enough, or

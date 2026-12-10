@@ -756,6 +756,24 @@ difference was most likely a picture of the boot frames drawn before the
 first texture upload had reached the draw thread's renderer; no cause was
 found in the look or ID targets.
 
+### Recording a session
+
+`--record [NAME]` (`make record GAME=`) plays the game from power-on and
+records it as a text file, `NAME.rmrec`, in `<data>/GAME/recordings/` (`out/GAME/recordings/` in a
+source tree; default name `GAME-YYYYMMDD-HHMMSS`; a name with a `/` is
+used as a path): the input bytes each emulated frame ran with, written when
+they change, and the state hash every `--hash-every N` frames (default 600) and
+at the end. `remodel replay NAME.rmrec` (`make replay RECORDING=`) then runs
+the game again from the same inputs without a window and checks every hash, so
+a change to the emulator that alters a person's real play shows as `diverged`
+with the 600 frames it went wrong in. `--record` turns `--perf-log` on, to
+`NAME.perf.log` beside it, and keeps the EEPROM the game started with as
+`NAME.eeprom` unless it is the factory one (the recording then replays with
+your coins and settings; delete that file to share the recording without them).
+It is refused with run-ahead, link and network play, and a game started from
+Continue or a slot; a state loaded during the session, or a cheat turned on,
+ends the recording there. Details and what comes next: docs/replay.md.
+
 ### Slowdowns
 
 `--perf-log` also writes its lines (the `machine` header first, then

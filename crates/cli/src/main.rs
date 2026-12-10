@@ -20,8 +20,6 @@ mod look_render;
 mod moves;
 mod music;
 mod pack_check;
-mod recording_cmd;
-mod replay;
 mod pack_gates;
 mod pack_layers;
 mod pack_lint;
@@ -29,6 +27,8 @@ mod pack_log_run;
 mod probe;
 mod ram;
 mod recomp_crates;
+mod recording_cmd;
+mod replay;
 mod run_ahead;
 mod scene;
 #[cfg(all(feature = "serve", unix))]
