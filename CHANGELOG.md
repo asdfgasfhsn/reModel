@@ -13,7 +13,7 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.18.7 (2026-12-11): crash reports, wide-view edge fix
 
 - A crash at startup now says where. The log gets a `starting` line before each startup step (controllers, the game's ROMs and machine, audio, the window, then each graphics step with the adapter and its backend), written straight to the file, so the last one names the step the player died in. On Windows a hard crash (an access violation in the player or a graphics driver) writes its exception code, address, module (the driver's DLL, say), thread and a backtrace to `play.log`, and a minidump `crash.dmp` beside it. Panics already did this. Issue #26 was a crash with nothing after the first log line.
 - `--gpu-backend dx12|vulkan|gl|metal` picks the graphics API (the `WGPU_BACKEND` variable did the same, but was undocumented), for a driver that crashes on the default one.
