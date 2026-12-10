@@ -491,3 +491,208 @@ fn follows_a_game_that_cant_keep_up() {
     let r = after(&scenario("varying 80-100%"));
     assert!(r.underruns_per_min < 3.0, "{r:?}");
 }
+
+/// How the desktop player decides the frames a redraw runs.
+#[derive(Clone, Copy)]
+enum Frames {
+    /// One per `n` refreshes of a `hz` display gone by (`refreshes_gone`:
+    /// the fraction carried between redraws).
+    Display { hz: f64, n: u32 },
+    /// The game's own clock: the frames whose time has come.
+    Clock,
+}
+
+/// What `emulate` tells `Pace` about the frames run.
+#[derive(Clone, Copy, PartialEq)]
+enum Feed {
+    /// The frames run, against the frames due over the redraw's own time
+    /// (before): a whole number against a smooth one.
+    Counted,
+    /// The frames due over the redraw's time less those that fell late
+    /// (the lag the clock was reset by, or the refreshes missed): both are
+    /// smooth, and only time really dropped is slowness.
+    Late,
+}
+
+/// The redraws' timing: a redraw every `ms` (+- `jitter` of it, or
+/// exponentially spread about it), and now and then a gap of `stall` ms.
+#[derive(Clone, Copy)]
+struct Redraws {
+    ms: f64,
+    jitter: f64,
+    exponential: bool,
+    stall: f64,
+    /// Replay the redraws measured on the mailbox player (`MAILBOX`).
+    measured: bool,
+}
+
+/// The gaps (0.1 ms) between 1,688 redraws of the desktop player under
+/// `REMODEL_PRESENT=mailbox` on a 60 Hz display (daytona, about 140 redraws
+/// a second, `--perf-log` run of 2026-12-11): pairs of redraws locked to the
+/// display's vsync, beating against the game's 57.524 Hz.
+const MAILBOX: &str = include_str!("data/mailbox_redraws.txt");
+
+/// The desktop player's redraw loop feeding `Pace` directly (the queue held
+/// at `target`, so only the pace term acts): `Sound::set_speed` each redraw
+/// with the frames run and the frames due. `drop`: the share of frames the
+/// game fails to run in time. Returns the pitch range in cents over the
+/// last 20 s, and the mean.
+fn redraws(frames: Frames, feed: Feed, r: Redraws, drop: f64, target: f64, seconds: f64) -> (f64, f64, f64, f64) {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut pace = Pace::default();
+    let speed = match frames {
+        Frames::Display { hz, n } => hz / FPS / n as f64,
+        Frames::Clock => 1.0,
+    };
+    // Display: refreshes counted and the fraction carried. Clock: frames
+    // run and the time they are counted from.
+    let (mut t, mut part, mut count, mut run_total, mut epoch) = (0.0f64, 0.0f64, 0u64, 0u64, 0.0f64);
+    let (mut lo, mut hi, mut sum, mut n) = (f64::MAX, f64::MIN, 0.0, 0.0);
+    let gaps: Vec<f64> = MAILBOX.split_whitespace().map(|g| g.parse::<f64>().unwrap() / 1e4).collect();
+    let (mut ran_sum, mut due_sum) = (0.0, 0.0);
+    let mut calls = 0;
+    while t < seconds {
+        calls += 1;
+        let mut dt = if r.measured {
+            gaps[calls % gaps.len()] * 1000.0
+        } else if r.exponential {
+            (-r.ms * (1.0 - rng.next()).ln()).clamp(r.ms * 0.2, 7.0 * r.ms)
+        } else {
+            r.ms * (1.0 + rng.range(-r.jitter, r.jitter))
+        } / 1000.0;
+        if r.stall > 0.0 && rng.next() < 0.01 {
+            dt = r.stall / 1000.0;
+        }
+        t += dt;
+        let (ran, late) = match frames {
+            Frames::Display { hz, n } => {
+                let x = part + dt * hz;
+                let k = x.round().max(0.0);
+                part = x - k;
+                let before = count;
+                count += k as u64;
+                let due = (count / n as u64 - before / n as u64) as f64;
+                let ran = (0..due as u64).filter(|_| rng.next() >= drop).count() as f64;
+                due_sum += due;
+                (ran, due - ran)
+            }
+            Frames::Clock => {
+                let due = ((t - epoch) * FPS) as u64;
+                let want = due - run_total;
+                let ran = (0..want.min(2)).filter(|_| rng.next() >= drop).count() as u64;
+                run_total += ran;
+                if run_total < due {
+                    let late = (t - epoch) * FPS - run_total as f64;
+                    epoch = t - run_total as f64 / FPS;
+                    (ran as f64, late)
+                } else {
+                    (ran as f64, 0.0)
+                }
+            }
+        };
+        ran_sum += ran;
+        let due = dt * FPS * speed;
+        let ran = if feed == Feed::Late { due - late } else { ran };
+        let step = pace.update(dt, speed, ran, due, Some(target), target);
+        if t > seconds - 20.0 {
+            let c = 1200.0 * (step / speed).log2();
+            lo = lo.min(c);
+            hi = hi.max(c);
+            sum += c;
+            n += 1.0;
+        }
+    }
+    // The share of the frames due that were run, over the whole run.
+    let kept = ran_sum / if matches!(frames, Frames::Clock) { t * FPS } else { due_sum };
+    (lo, hi, sum / n, kept)
+}
+
+/// The redraw patterns: name, how frames are decided, the redraws' timing.
+fn redraw_patterns() -> Vec<(&'static str, Frames, Redraws)> {
+    let d = |hz, n| Frames::Display { hz, n };
+    let steady = |hz: f64| Redraws { ms: 1000.0 / hz, jitter: 0.02, exponential: false, stall: 0.0, measured: false };
+    // The mailbox player's redraws as measured (daytona, 300 Hz: median
+    // 2.3 ms, 90% under 7.3 ms, 99% under 16 ms).
+    let mailbox = |stall| Redraws { ms: 3.5, jitter: 0.0, exponential: true, stall, measured: false };
+    vec![
+        ("fifo 60 Hz", d(60.0, 1), steady(60.0)),
+        ("fifo 120 Hz, frame per 2", d(120.0, 2), steady(120.0)),
+        ("fifo 144 Hz", d(144.0, 1), steady(144.0)),
+        ("mailbox, display 60", d(60.0, 1), mailbox(0.0)),
+        ("mailbox, display 60, stalls", d(60.0, 1), mailbox(25.0)),
+        ("mailbox, clock", Frames::Clock, mailbox(0.0)),
+        (
+            "mailbox, clock, as measured",
+            Frames::Clock,
+            Redraws { ms: 0.0, jitter: 0.0, exponential: false, stall: 0.0, measured: true },
+        ),
+        ("mailbox, clock, stalls", Frames::Clock, mailbox(25.0)),
+        ("clock, 60 Hz redraws", Frames::Clock, steady(60.0)),
+    ]
+}
+
+#[test]
+#[ignore = "a report: make pace-sim"]
+fn redraw_pitch_report() {
+    println!("{:<30} {:<8} {:>6} {:>8} {:>8} {:>8}", "redraw pattern", "feed", "target", "min c", "max c", "mean c");
+    for (name, frames, r) in redraw_patterns() {
+        for (which, feed) in [("counted", Feed::Counted), ("late", Feed::Late)] {
+            for target in [0.05, 0.15] {
+                let (lo, hi, mean, _) = redraws(frames, feed, r, 0.0, target, 120.0);
+                println!("{name:<30} {which:<8} {target:>6} {lo:>8.1} {hi:>8.1} {mean:>8.1}");
+            }
+        }
+    }
+}
+
+#[test]
+fn counted_frames_read_as_slowness_at_mailbox_redraws() {
+    // Before: the frames run against the frames due over the redraws' own
+    // time. Redraws at 300 Hz make the frames run lumpy against the smooth
+    // frames due, the pace's noise only counts downward, and the pitch
+    // falls by cents although the game keeps its speed exactly.
+    let (name, frames, r) = redraw_patterns().remove(6);
+    assert_eq!(name, "mailbox, clock, as measured");
+    let (lo, _, mean, _) = redraws(frames, Feed::Counted, r, 0.0, 0.05, 120.0);
+    assert!(lo < -20.0 && mean < -1.0, "{name}: {lo}, mean {mean}");
+}
+
+#[test]
+fn pace_is_unbiased_at_any_redraw_rate() {
+    // The game keeps its speed exactly; the redraws' lumpiness must not read
+    // as slowness, at any rate or timing the redraws come with.
+    for (name, frames, r) in redraw_patterns() {
+        for target in [0.05, 0.15] {
+            let (lo, hi, mean, _) = redraws(frames, Feed::Late, r, 0.0, target, 120.0);
+            assert!(lo > -1.0 && hi < 1.0 && mean.abs() < 0.5, "{name} at {target}: {lo} .. {hi}, mean {mean}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "a report: make pace-sim"]
+fn drop_report() {
+    for (name, frames, r) in redraw_patterns() {
+        for feed in [Feed::Counted, Feed::Late] {
+            let (_, _, mean, kept) = redraws(frames, feed, r, 0.1, 0.05, 120.0);
+            println!(
+                "{name:<30} {} kept {kept:.3} ({:.0} cents) followed {mean:.0}",
+                if feed == Feed::Late { "late   " } else { "counted" },
+                1200.0 * kept.log2()
+            );
+        }
+    }
+}
+
+#[test]
+fn late_frames_are_still_followed() {
+    // One frame in ten lost: the game runs slow (at 85 to 90%, the clock
+    // restarting from each lost frame), and the audio follows what it really
+    // did to within 70 cents (4%; as close as counting the frames run did) at any redraw rate, as it did when counting the
+    // frames run.
+    for (name, frames, r) in redraw_patterns() {
+        let (_, _, mean, kept) = redraws(frames, Feed::Late, r, 0.1, 0.05, 120.0);
+        let want = 1200.0 * kept.log2();
+        assert!(kept < 0.95 && (mean - want).abs() < 70.0, "{name}: mean {mean} cents, game kept {kept}");
+    }
+}

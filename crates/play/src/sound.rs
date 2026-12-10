@@ -49,6 +49,21 @@ pub fn net_feed(ran: f64, due: f64, held: Option<f64>) -> f64 {
     }
 }
 
+/// The frames run to give `Sound::set_speed` for a game that is not a
+/// network one, in a redraw that had `due` frames' time (smooth: the
+/// redraw's seconds times the game's rate) and left `late` of the frames it
+/// owed unrun (the time it dropped, 0 while it kept up): the time less the
+/// time dropped (it can be negative for one redraw: a whole frame lost in a
+/// redraw of a fraction of one; only its sum over redraws counts). Counting the frames run instead sets a whole number
+/// against a smooth one: with redraws faster than the game's frames (the
+/// mailbox present mode: 100 to 400 a redraw second) a frame runs up to a
+/// redraw late, the rate it makes swings by several percent as that beats
+/// against the redraws, and the pace, which only counts downward, read it
+/// as the game running slow (`make pace-sim`, crates/model2/tests/pace_sim.rs).
+pub fn kept_feed(due: f64, late: f64) -> f64 {
+    due - late
+}
+
 /// Most audio queued before the oldest is dropped (seconds).
 const AUDIO_MAX: f64 = 0.25;
 

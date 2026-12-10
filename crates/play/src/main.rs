@@ -3918,6 +3918,14 @@ impl Play {
         // instead of running dry.
         let dt = self.last_emulate.map_or(0.0, |l| (now - l).as_secs_f64());
         self.last_emulate = Some(now);
+        // Frames that fell due and were not run (the time dropped below, by the
+        // clock or by the refreshes missed), not the frames that were: see
+        // `sound::kept_feed`.
+        let late = match self.session.as_ref().map(|s| s.machine.frames) {
+            Some(f) if f < due && self.per_refresh().is_some() => (due - f) as f64,
+            Some(f) if f < due => (now - self.epoch).as_secs_f64() * FPS - f as f64,
+            _ => 0.0,
+        };
         if let Some(s) = self.session.as_mut() {
             if dt > 0.0 {
                 let others = s.link.iter_mut().flat_map(|l| l.sounds.iter_mut().flatten());
@@ -3928,7 +3936,7 @@ impl Play {
                 let due_f = dt * FPS * speed;
                 let ran_f = match &s.net {
                     Some(_) => sound::net_feed(ran as f64 + credit as f64, due_f, held.map(|h| h.as_secs_f64() * FPS)),
-                    None => ran as f64,
+                    None => sound::kept_feed(due_f, late),
                 };
                 for snd in s.sound.iter_mut().chain(others) {
                     snd.set_speed(speed, dt, ran_f, due_f);
