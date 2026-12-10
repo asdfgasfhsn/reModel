@@ -1716,10 +1716,14 @@ fn motion_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &
         );
     }
     let max = run_ahead_max(view.game);
-    if run_ahead_shown(view.game, s.run_ahead) {
-        // What the game takes, and a setting past that (to turn it off).
-        let list: Vec<(u32, &str)> =
-            RUN_AHEAD.iter().copied().filter(|(n, _)| *n <= max || *n == s.run_ahead).collect();
+    // What the game takes: a setting past that (from before, or another
+    // game's) is the most, which is what the player runs (off for a game
+    // with none, whose row is then not shown).
+    if view.game.is_some() {
+        s.run_ahead = s.run_ahead.min(max);
+    }
+    if run_ahead_shown(view.game) {
+        let list: Vec<(u32, &str)> = RUN_AHEAD.iter().copied().filter(|(n, _)| *n <= max).collect();
         let help = run_ahead_help(view.game, view.run_ahead_dropped, view.run_ahead_room, s.run_ahead);
         rows.choose(ui, "Run-ahead", &mut s.run_ahead, &list, &help);
     }
@@ -3087,11 +3091,17 @@ mod tests {
         r.s.geo_chip = true;
         r.open_tab(Tab::Motion).press(1, Nav::Down).press(1, Nav::Right);
         assert_eq!(r.s.run_ahead, 1);
-        // A value above the cap (the command line's) keeps its row to turn
-        // it off.
+        // A value above the cap (another game's, or from before) becomes the
+        // cap: off for a game with none, and stcc's 1, which can be turned off.
         let mut r = Rig::new("topskatr");
-        r.s.run_ahead = 2;
-        r.open_tab(Tab::Motion).press(2, Nav::Down).press(5, Nav::Left);
+        r.s.run_ahead = 3;
+        r.open_tab(Tab::Motion);
+        assert_eq!(r.s.run_ahead, 0);
+        let mut r = Rig::new("stcc");
+        r.s.run_ahead = 3;
+        r.open_tab(Tab::Motion);
+        assert_eq!(r.s.run_ahead, 1);
+        r.press(2, Nav::Down).press(5, Nav::Left);
         assert_eq!(r.s.run_ahead, 0);
     }
 

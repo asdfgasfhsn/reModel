@@ -13,6 +13,16 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- A late redraw no longer costs the game speed when the player is synced to the display (issue #28). A redraw catches up at most 2 frames, and the rest of a long gap's frames were dropped; after a stall of about 50 ms the display shows the queued pictures a millisecond apart, so each stall lost a frame. With stalls every few refreshes the game ran at 83-87% speed and the sound's pitch fell to follow it. Up to 2 frames it had no room for now run in the next redraws, while emulation is cheap (under half a refresh). No game's output changes.
+- The sound queue no longer runs dry at a game's start: it starts at 100 ms and settles to what the redraw gaps need within a second or two. Its margin over the longest recent gap now also counts the audio device's own callback period.
+- The `underrun` log line says when the audio actually ran dry, what was left in the device's queue, and the longest redraw gap since the last line. It used to give the queue after the next redraw's audio went in, so it never showed the low point.
+- `--perf-log` collects what a report on stalls needs. A `machine` line gives the OS and kernel version, the CPU and its threads and cores, and the picture and pacing settings, with no user or host names. Each `gap` line says what was going on (a launcher preview, the menu, the operator bar, the game starting or fading in, run-ahead). At exit it gives a histogram of the gaps and the five worst. A `long draw` line gives the renderer's phases for any draw over 8 ms.
+- Run-ahead is never more than the game can use. A setting above a game's maximum, kept from another game or from before, was run in full: it only juddered and cost a game frame of emulation for each frame ahead (about 7 ms a frame in `overrev`, which can use none). It now runs as the game's maximum, the menu shows that, and a game with none runs without it.
+- The launcher's previews are kept light, so browsing the menus costs the machine little: they draw the attract loop at the board's own resolution with no smooth motion (they used the game's smooth-motion setting, and drew at the size of their frame), besides no run-ahead, anti-aliasing or other enhancement as before.
+- Each game's notes say where it keeps its test-menu settings (EEPROM, the I/O board's record, or backup SRAM). This was observed by running every game, and a test checks the player keeps the same.
+
 ## 0.18.5 (2026-12-10): cleaner sound, Virtua Cop settings kept
 
 - Cleaner sound on 48 kHz audio devices, the common case (issue #24): the step that converts the boards' 44.1 kHz sound to the device's rate interpolated linearly, which mirrored every tone above a few kHz into an unrelated one only 10 to 26 dB quieter (an 8 kHz tone gave a 26 dB-down partial at 11.9 kHz). That reads as grit and as notes slightly off key, in every game with bright sound or music. It is now a 32-tap windowed-sinc filter, whose mirrored partials are below -60 dB; the native player and the browser build share it. No game's output changes (it is after the boards; all state hashes match).

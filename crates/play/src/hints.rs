@@ -61,10 +61,10 @@ pub fn run_ahead_max(game: Option<&romset::Game>) -> u32 {
     game.map_or(MAX_RUN_AHEAD, |g| g.run_ahead_max as u32)
 }
 
-/// Whether the run-ahead row is worth showing: the game has some to offer,
-/// or it is set anyway (so it can be turned off).
-pub fn run_ahead_shown(game: Option<&romset::Game>, set: u32) -> bool {
-    run_ahead_max(game) > 0 || set > 0
+/// Whether the run-ahead row is worth showing: the game has some to offer
+/// (a setting above that is not used: the player runs the game's most).
+pub fn run_ahead_shown(game: Option<&romset::Game>) -> bool {
+    run_ahead_max(game) > 0
 }
 
 /// What the machine costs a displayed frame, measured with no run-ahead:
@@ -234,8 +234,8 @@ mod tests {
         assert!(run_ahead_help(None, false, None, 0).contains("input lag"));
         assert_eq!(run_ahead_max(romset::games::playable("sgt24h")), 3);
         assert_eq!(run_ahead_max(romset::games::playable("hotd")), 0);
-        assert!(!run_ahead_shown(romset::games::playable("hotd"), 0));
-        assert!(run_ahead_shown(romset::games::playable("hotd"), 1), "a stray setting can be turned off");
+        assert!(!run_ahead_shown(romset::games::playable("hotd")));
+        assert!(run_ahead_shown(romset::games::playable("sgt24h")));
         // With an estimate, the line says what the machine can do.
         let sgt = romset::games::playable("sgt24h");
         let h = run_ahead_help(sgt, false, Some(2), 0);

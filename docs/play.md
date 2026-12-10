@@ -216,8 +216,8 @@ smaller size. Like brightness it is the player's, whatever the style: a
 style leaves it as it is. The menu's Advanced page has it as its first
 row, "Render resolution", listing the choices from the most lines to the
 fewest ("67%", "Board ×1"); the focused row's help gives the size on the
-picture ("Draws the 3D at 1280×720 ..."). Photos and the launcher's
-previews are drawn at their own size. With temporal anti-aliasing the same row sets the temporal upscaler's size (below),
+picture ("Draws the 3D at 1280×720 ..."). Photos are drawn at their own size, and the launcher's previews at the
+board's own lines ("Board ×1"). With temporal anti-aliasing the same row sets the temporal upscaler's size (below),
 50% or more; the list leaves out anything smaller.
 
 **Temporal anti-aliasing** (settings `temporal` and `stipple`, below;
@@ -445,7 +445,10 @@ and none are drawn below 69 Hz or when the game is behind (paced by the
 clock).
 
 **Run-ahead** (a setting, below: off up to the game's useful maximum, 3 at
-most; `--run-ahead N` for one run; off by default). Every game takes some frames from reading
+most; `--run-ahead N` for one run; off by default). A setting above the
+game's maximum (one kept from another game, or the command line's) runs
+as that maximum, and a game with none runs without it: more frames only
+judder and cost a game frame of emulation each. Every game takes some frames from reading
 a control to showing what it does: its own input lag, on top of the
 display's. Run-ahead hides up to N frames of it: after each game frame a
 second machine takes a copy of the game's state and runs N more frames
@@ -657,7 +660,15 @@ smoothed cost has stayed over 103% of the frame time for 90 game
 frames (1.5 s), and the display again only after 240 frames (4 s) under
 80%; in between, whichever is on stays. A redraw that comes late runs at
 most 2 frames to catch up (`CATCH_UP`), the rest of the lateness is
-dropped, rather than sprinting several frames in one redraw.
+dropped, rather than sprinting several frames in one redraw. Up to 2 of the
+frames it had no room for (`OWED_MAX`) are run by the next redraw instead of
+lost, while emulation is cheap (under half a refresh): after a stall the
+display presents the queued pictures a millisecond apart, and the gap's
+third frame used to be dropped at each one (83% speed and a falling pitch
+with a 50 ms stall every few refreshes; with a 50 ms stall injected after
+every sixth present, 83-87% speed before, 104% after).
+`--perf-log`'s `gap` lines say where a late redraw's time went, and a
+`long draw` line gives the phases of any draw over 8 ms.
 
 What it did (60 Hz display, 1280x720 window, RTX 2080 Super, interpreted
 i960, native geometrizer, coin-start runs, mean of the status lines from
@@ -1236,7 +1247,10 @@ it headless from power-on to that frame with its sound boards and a fresh
 EEPROM (never the player's), while the poster stays and says how far it has
 got; it's kept as `<data dir>/<set>/preview-native.save` (or
 `preview-chip.save` with the chip geometrizer), in the save state format,
-and made again if it no longer loads. Previews run the i960 on the JIT as games do (with the game's hot-block
+and made again if it no longer loads. Previews are kept light so the menus
+stay quick, whatever the game's settings: no run-ahead, no smooth motion,
+and the picture at the board's own lines, flat shaded, with no
+anti-aliasing, packs, looks or other enhancement. Previews run the i960 on the JIT as games do (with the game's hot-block
 list, if it has one; interpreted, `vstriker`'s preview with smooth motion
 took 21 to 44 ms a frame while the game's own is 3 to 8). Making it takes as long as running
 the game that far as fast as it goes: recompiled, 2-4 s for `stcc`, `sgt24h`

@@ -101,6 +101,7 @@ pub struct PerfLog {
     draws: u32,
     memory: (u64, u64),
     draw_time: Duration,
+    acc: gpu::Phases,
 }
 
 impl Core {
@@ -120,8 +121,28 @@ impl Core {
                 }
             }
         }
-        if log.draws % 300 == 0 {
+        {
             let p = self.renderer.take_phases();
+            if draw > Duration::from_millis(8) {
+                let m = |d: Duration| d.as_secs_f64() * 1e3;
+                println!("long draw     {:.1} ms (phases, ms): shade {:.1} build {:.1} place {:.1} layers {:.1} prep3d {:.1} res3d {:.1} (look_id {:.1}) pass3d {:.1} rest {:.1} submit {:.1}",
+                    m(draw), m(p.shade), m(p.build), m(p.place), m(p.layers), m(p.prep3d), m(p.resources3d), m(p.look_id), m(p.pass3d), m(p.rest), m(p.submit));
+            }
+            let a = &mut log.acc;
+            a.draws += p.draws;
+            a.shade += p.shade;
+            a.build += p.build;
+            a.place += p.place;
+            a.layers += p.layers;
+            a.layers_reused += p.layers_reused;
+            a.prep3d += p.prep3d;
+            a.resources3d += p.resources3d;
+            a.pass3d += p.pass3d;
+            a.rest += p.rest;
+            a.submit += p.submit;
+        }
+        if log.draws % 300 == 0 {
+            let p = std::mem::take(&mut log.acc);
             let n = p.draws.max(1) as f64;
             let ms = |d: Duration| d.as_secs_f64() * 1e3 / n;
             println!(

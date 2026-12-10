@@ -118,7 +118,7 @@ impl PerfLog {
     /// A redraw was handed to drawing (`refresh`: the display's period,
     /// or the game's frame period if not known; `inline`: drawn on this
     /// thread, `--no-overlap`): a `gap` line if it came late.
-    pub fn submitted(&mut self, m: &model2::Machine, refresh: Duration, inline: bool) {
+    pub fn submitted(&mut self, m: &model2::Machine, refresh: Duration, inline: bool, context: &str) {
         let now = Instant::now();
         let spans = spans::take();
         let g = &mut self.gaps;
@@ -141,6 +141,11 @@ impl PerfLog {
         }
         let cause = cause(&t);
         g.by_cause[cause] += 1;
+        let r = gap.as_secs_f64() / refresh.as_secs_f64();
+        g.buckets[[2.0, 3.0, 5.0, 10.0].iter().take_while(|&&b| r >= b).count()] += 1;
+        g.worst_list.push((gap, m.frames, cause, context.to_string()));
+        g.worst_list.sort_by_key(|a| std::cmp::Reverse(a.0));
+        g.worst_list.truncate(5);
         for s in &all {
             match s.kind {
                 Kind::RedrawStart => g.qos_main = s.qos,
@@ -153,13 +158,14 @@ impl PerfLog {
         let parts: Vec<String> =
             CAUSES.iter().zip(t).filter(|(_, v)| ms(*v) >= 0.05).map(|(c, v)| format!("{c} {:.1}", ms(v))).collect();
         println!(
-            "gap           {} frame {}: redraw {:.1} ms after the last ({:.1} refreshes); ms: {}; mostly {}",
+            "gap           {} frame {}: redraw {:.1} ms after the last ({:.1} refreshes); ms: {}; mostly {}; while: {}",
             self.set,
             m.frames,
             ms(gap),
             gap.as_secs_f64() / refresh.as_secs_f64(),
             parts.join(", "),
             CAUSES[cause],
+            context,
         );
     }
 
@@ -192,6 +198,20 @@ impl PerfLog {
                 causes.join(", "),
                 time.join(", ")
             );
+        }
+        if g.count > 0 {
+            let b = g.buckets;
+            out += &format!(
+                "\n              gaps by size (refreshes): 1.5-2: {}, 2-3: {}, 3-5: {}, 5-10: {}, over 10: {}",
+                b[0], b[1], b[2], b[3], b[4]
+            );
+            for (gap, frame, c, what) in &g.worst_list {
+                out += &format!(
+                    "\n              worst: {:.1} ms at frame {frame}, mostly {}, while {what}",
+                    ms(*gap),
+                    CAUSES[*c]
+                );
+            }
         }
         if let Some(main) = qos_name(g.qos_main) {
             out += &format!("; QoS: game's thread {main}");
@@ -257,6 +277,10 @@ struct Gaps {
     /// Time in each cause, and the gaps each was most of.
     time: [Duration; 7],
     by_cause: [u64; 7],
+    /// Gaps by size in refreshes: 1.5-2, 2-3, 3-5, 5-10, over 10.
+    buckets: [u64; 5],
+    /// The five worst: the gap, the frame, its cause, what was going on.
+    worst_list: Vec<(Duration, u64, usize, String)>,
     /// The QoS classes the threads ran at (macOS).
     qos_main: u32,
     qos_draw: u32,

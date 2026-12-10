@@ -442,6 +442,60 @@ pub fn host() -> String {
     format!("{} {}, {}, {threads} threads", std::env::consts::OS, std::env::consts::ARCH, cpu_name())
 }
 
+/// The operating system's name and version and the kernel's, for a report
+/// (no host or user names; nothing is run: files and system calls only).
+pub fn os_details() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+        let name = read("/etc/os-release")
+            .lines()
+            .find_map(|l| l.strip_prefix("PRETTY_NAME="))
+            .map(|v| v.trim_matches('"').to_string())
+            .unwrap_or_else(|| "Linux".into());
+        return format!("{name}, kernel {}", read("/proc/sys/kernel/osrelease").trim());
+    }
+    #[cfg(target_os = "macos")]
+    // SAFETY: sysctlbyname with a buffer and its length.
+    unsafe {
+        let mut buf = [0u8; 64];
+        let mut len = buf.len();
+        let name = c"kern.osrelease";
+        if libc::sysctlbyname(name.as_ptr(), buf.as_mut_ptr().cast(), &mut len, std::ptr::null_mut(), 0) == 0 {
+            let s = String::from_utf8_lossy(&buf[..len]);
+            return format!("macOS, Darwin kernel {}", s.trim_end_matches('\0').trim());
+        }
+    }
+    #[allow(unreachable_code)]
+    std::env::consts::OS.to_string()
+}
+
+/// Physical cores (Linux: distinct package and core ids in /proc/cpuinfo;
+/// elsewhere unknown).
+pub fn physical_cores() -> Option<usize> {
+    #[cfg(target_os = "linux")]
+    {
+        let t = std::fs::read_to_string("/proc/cpuinfo").ok()?;
+        let (mut set, mut phys, mut core) = (std::collections::HashSet::new(), None, None);
+        for l in t.lines().chain(std::iter::once("")) {
+            if l.is_empty() {
+                if let (Some(p), Some(c)) = (phys.take(), core.take()) {
+                    set.insert((p, c));
+                }
+            } else if let Some((k, v)) = l.split_once(':') {
+                match k.trim() {
+                    "physical id" => phys = Some(v.trim().to_string()),
+                    "core id" => core = Some(v.trim().to_string()),
+                    _ => {}
+                }
+            }
+        }
+        return (!set.is_empty()).then_some(set.len());
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
 fn cpu_name() -> String {
     #[cfg(target_os = "linux")]
     if let Ok(t) = std::fs::read_to_string("/proc/cpuinfo") {

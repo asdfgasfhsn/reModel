@@ -424,6 +424,13 @@ fn el_flow_deadline(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
 /// the player's pacing allows; `model2::pacing::MAX_CATCH_UP` bounds it).
 const CATCH_UP: u32 = 2;
 
+/// Frames due but not run (`CATCH_UP`) that the next redraw runs on top of
+/// its own. The display's presents come in bursts after a stall (a late
+/// one, then the ones queued behind it a millisecond apart), and dropping
+/// the frames of a three-refresh gap cost a frame each time: 83% speed
+/// and a falling pitch with a stall every few refreshes.
+const OWED_MAX: u64 = 2;
+
 /// Draws in a row that panicked before the player gives up and quits
 /// (rather than show a frozen window).
 const DRAW_FAILURES_TO_QUIT: u32 = 120;
@@ -1225,6 +1232,9 @@ impl Session {
     /// anti-aliasing), where it goes: the machine drawn, the frames run
     /// ahead while they are. `roms` if at hand, else loaded from `rom`.
     fn set_run_ahead(&mut self, frames: u32, smooth: bool, roms: Option<&romset::RomSet>, rom: &Path) {
+        // More than the game's lag can use only judders and costs a frame's
+        // emulation each: never more than the game takes.
+        let frames = frames.min(self.game.run_ahead_max as u32);
         if frames == 0 || self.preview {
             self.run_ahead = None;
         } else if let Some(ra) = &mut self.run_ahead {
@@ -1307,6 +1317,13 @@ struct Overlay {
     /// When the last pass asked to be run again (egui's repaint delay:
     /// zero for at once, an animation or a hover; long for never).
     repaint: Duration,
+}
+
+/// What the launcher's preview draws with: the attract loop at the board's
+/// own resolution, flat shaded, with no anti-aliasing or other enhancement,
+/// so browsing the menus costs the machine little.
+fn preview_quality() -> gpu::Quality {
+    gpu::Quality { render: gpu::RenderRes::Board(1), ..gpu::Quality::default() }
 }
 
 /// The launcher's preview: the game drawn into a texture egui shows.
@@ -1512,6 +1529,10 @@ struct Play {
     /// following it, and the fraction of one carried over (see `emulate`).
     refreshes: u64,
     refresh_part: f64,
+    /// Frames due at the display's pace that a redraw had no room to run
+    /// (`CATCH_UP`): run by the next one (`OWED_MAX`), so a late redraw and
+    /// the burst after it keep the game's speed.
+    owed: u64,
     /// When `emulate` last ran (for the audio rate control).
     last_emulate: Option<Instant>,
     /// A network game: what the redraw left due and its catch-up room, the
@@ -2110,6 +2131,20 @@ impl Play {
                 }
             }
             if self.opts.perf_log {
+                // The report's header: what the machine and settings are,
+                // with no names, paths or other personal data.
+                let keys = ["preset", "exact", "run_ahead", "smooth", "aa", "temporal", "render", "depth", "shading"];
+                let v = &values;
+                println!(
+                    "machine       reModel {}; {}; {}; settings: {}",
+                    remodel_version::VERSION,
+                    log::os_details(),
+                    log::host(),
+                    keys.iter().map(|k| format!("{k} {}", v.get(k))).collect::<Vec<_>>().join(", "),
+                );
+                if let Some(c) = log::physical_cores() {
+                    println!("machine       {c} physical cores");
+                }
                 s.perf = Some(perf::PerfLog::new(game.id, &s.machine));
             }
             // Photo mode's time scrub: the game's last seconds.
@@ -2117,11 +2152,12 @@ impl Play {
                 s.history = Some(model2::photo::History::new(self.opts.photo_history, 60));
             }
             // A run-ahead the command line asked for beyond what the game's
-            // lag can use only judders: it's kept, and said.
+            // lag can use only judders: it's cut to the most (`set_run_ahead`),
+            // and said.
             if self.settings.cli.contains_key("run_ahead") && values.run_ahead > game.run_ahead_max as u32 {
                 eprintln!(
                     "warning: --run-ahead {} is more than {} can use (at most {}: docs/play.md, \"Run-ahead\"); \
-                     more only judders",
+                     using that",
                     values.run_ahead, game.id, game.run_ahead_max
                 );
             }
@@ -2234,8 +2270,9 @@ impl Play {
         // motion on, that was 2 to 3 times the game's emulation time).
         self.setup_cpu(&mut machine, game, geo, false);
         machine.bus.geo.set_mode(geo);
-        // Previews draw without temporal anti-aliasing: in-betweens only.
-        machine.bus.geo.set_smooth(self.values.smooth_on());
+        // Previews are kept light (the launcher's menus stay quick): no
+        // smooth motion, run-ahead or picture enhancements.
+        machine.bus.geo.set_smooth(false);
         machine.bus.geo.set_keep_last(true);
         let live = match model2::load_session_parts(&mut machine, &r.state) {
             Ok(live) => live,
@@ -2488,8 +2525,8 @@ impl Play {
                 snd.set_mix(new.sfx_db, new.music_db);
             }
         }
-        // Smooth motion's recording: previews draw without temporal.
-        let motion = |v: &GameSettings| if preview { v.smooth_on() } else { v.motion_on() };
+        // Smooth motion's recording: previews have none.
+        let motion = |v: &GameSettings| !preview && v.motion_on();
         if (motion(&old), old.run_ahead) != (motion(&new), new.run_ahead) {
             let rom = self.settings.rom.clone();
             if let Some(s) = self.session.as_mut().filter(|s| s.link.is_none()) {
@@ -3521,6 +3558,7 @@ impl Play {
             if let Some(n) = self.session.as_mut().and_then(|s| s.net.as_mut()) {
                 n.keepalive();
             }
+            self.owed = 0;
             // Paused: keep the clock with the game for when it resumes.
             if let Some(s) = &self.session {
                 self.epoch = now - Duration::from_secs_f64(s.machine.frames as f64 / FPS);
@@ -3544,7 +3582,7 @@ impl Play {
                 let before = self.refreshes;
                 self.refreshes += n;
                 let f = if k == 1.0 { n } else { self.refreshes / 2 - before / 2 };
-                (frames + f, hz * k / FPS)
+                (frames + f + std::mem::take(&mut self.owed), hz * k / FPS)
             }
             None => (((now - self.epoch).as_secs_f64() * FPS) as u64, 1.0),
         };
@@ -3653,6 +3691,15 @@ impl Play {
         self.net_due = due;
         self.net_budget = catch_up - ran;
         self.real_emulate = t_real.elapsed();
+        // Frames the display's pace asked for that there was no room for,
+        // when the game is not itself too slow to follow it.
+        let still_due = due.saturating_sub(self.session.as_ref().map_or(due, |s| s.machine.frames));
+        let hz = self.gpu.as_ref().and_then(|g| g.refresh).unwrap_or(60.0);
+        self.owed = if self.per_refresh().is_some() && self.real_emulate.as_secs_f64() * hz < 0.5 {
+            still_due.min(OWED_MAX)
+        } else {
+            0
+        };
         // Run-ahead: from the newest real frame, the frames shown.
         if let Some(s) = self.session.as_mut().filter(|_| ran > 0) {
             if let Some(ra) = &mut s.run_ahead {
@@ -3694,19 +3741,25 @@ impl Play {
         self.net_log(ran, dt);
         // For the log: the audio running dry, as it happens (once a
         // second at most), with what the game was doing.
-        if let Some(s) = self.session.as_ref().filter(|s| !s.preview) {
-            if let Some(snd) = &s.sound {
+        if let Some(s) = self.session.as_mut().filter(|s| !s.preview) {
+            let (id, frames) = (s.game.id, s.machine.frames);
+            if let Some(snd) = &mut s.sound {
                 let underruns = snd.queue.lock().unwrap().underruns;
                 if underruns > self.underruns_logged
                     && self.underrun_logged_at.is_none_or(|t| t.elapsed().as_secs_f64() >= 1.0)
                 {
+                    // The queue now is after this redraw's audio went in: the
+                    // dry-out was earlier (`ago`), after the gap that caused it
+                    // (`worst`, the longest since the last line).
+                    let (in_queue, ago, worst) = snd.dry_report();
                     println!(
-                        "underrun      {} frame {}: the audio ran dry ({} so far; {:.0} ms queued now, {:.1} ms since the last redraw)",
-                        s.game.id,
-                        s.machine.frames,
+                        "underrun      {} frame {}: the audio ran dry ({} so far; last {} ago; {:.0} ms in the device queue now, longest redraw gap since the last line {:.1} ms)",
+                        id,
+                        frames,
                         underruns,
-                        snd.queued() * 1000.0,
-                        dt * 1000.0
+                        ago.map_or("?".to_string(), |a| format!("{:.0} ms", a * 1000.0)),
+                        in_queue * 1000.0,
+                        worst * 1000.0
                     );
                     self.underruns_logged = underruns;
                     self.underrun_logged_at = Some(Instant::now());
@@ -3849,14 +3902,14 @@ impl Play {
         // rules): the game's settings, not the launcher preview's (flat).
         // Every image (game frame, in-between, late, run-ahead) is shaded
         // by the renderer from the polygons it draws.
-        let mut quality =
-            if s.preview { gpu::Quality::default() } else { self.values.quality(self.temporal_supported) };
+        let mut quality = if s.preview { preview_quality() } else { self.values.quality(self.temporal_supported) };
         // Linked machines draw without temporal anti-aliasing (no motion data) and
         // smooth motion.
         let linked = s.link.is_some();
         if linked {
             quality.temporal = 0;
         }
+        let preview = s.preview;
         let bus = &mut s.shown().bus;
         let span = perf::spans::begin();
         let late = !bus.geo.wait_until(t0 + budget.mul_f64(0.8));
@@ -3873,6 +3926,7 @@ impl Play {
             && !self.sync.behind
             && !self.menu.open
             && !linked
+            && !preview
             && self.values.smooth_on();
         // With smooth shading or material maps, an in-between gets its own
         // lighting side channel (its replay records it as the game frame's
@@ -4272,9 +4326,33 @@ impl Play {
         // `--perf-log`: a gap line if this redraw came late (by the
         // display's refresh, or the game's frame if that isn't known).
         let (refresh, inline) = (Duration::from_secs_f64(1.0 / g.refresh.unwrap_or(FPS)), !g.drawer.overlaps());
+        let (menu_up, operator_up, fading) =
+            (self.menu.visible(), self.operator.is_some(), self.game_fade.is_some() || self.splash.active());
         if let Some(s) = &mut self.session {
             if let Some(p) = &mut s.perf {
-                p.submitted(&s.machine, refresh, inline);
+                let mut ctx = Vec::new();
+                if s.preview {
+                    ctx.push("a launcher preview");
+                }
+                if menu_up {
+                    ctx.push("the menu is up");
+                }
+                if operator_up {
+                    ctx.push("the operator bar is up");
+                }
+                if fading {
+                    ctx.push("the game is fading in");
+                }
+                if s.machine.frames < 400 {
+                    ctx.push("just started");
+                }
+                if s.run_ahead.is_some() {
+                    ctx.push("run-ahead on");
+                }
+                if ctx.is_empty() {
+                    ctx.push("playing");
+                }
+                p.submitted(&s.machine, refresh, inline, &ctx.join(", "));
             }
         }
         if !g.drawer.overlaps() {
@@ -6047,6 +6125,7 @@ fn main() {
         underrun_logged_at: None,
         refreshes: 0,
         refresh_part: 0.0,
+        owed: 0,
         last_emulate: None,
         net_due: 0,
         net_budget: 0,

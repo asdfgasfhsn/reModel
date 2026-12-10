@@ -15,6 +15,10 @@ pub const AUDIO_TARGET: f64 = 0.05;
 /// emptying it, and without the pitch bending to match.
 const AUDIO_TARGET_MAX: f64 = 0.15;
 const GAP_HEADROOM: f64 = 1.25;
+/// The target the queue starts at (seconds): the first seconds of a game
+/// stall the redraws (code and shaders warming up) before the gaps have been
+/// seen; it settles to the gaps' own target within a second or two.
+const AUDIO_TARGET_START: f64 = 0.1;
 /// Seconds the longest recent gap is remembered for.
 const GAP_MEMORY: f64 = 8.0;
 /// A gap between redraws longer than this (seconds) is a hitch, not a
@@ -77,6 +81,12 @@ pub struct Queue {
     rate: f64,
     /// Seconds queued before playing (again) after running dry.
     target: f64,
+    /// The device's callback period (seconds; the longest seen): the queue
+    /// drains in steps this long (one before a gap ends, one more of slack),
+    /// so it must hold two of them more than the gap.
+    period: f64,
+    /// When the audio last ran dry.
+    dry_at: Option<std::time::Instant>,
 }
 
 pub struct Sound {
@@ -104,6 +114,8 @@ pub struct Sound {
     /// line last took them (the step over the game's speed; 1: its own
     /// pitch), for the log (issue #24).
     pitch: Option<(f64, f64)>,
+    /// The longest gap between redraws since the log last said (seconds).
+    worst_gap: f64,
 }
 
 impl Drop for Sound {
@@ -135,7 +147,7 @@ impl Sound {
                 *last = line;
             }
         }
-        let queue = Arc::new(Mutex::new(Queue { rate: rate as f64, target: AUDIO_TARGET, ..Queue::default() }));
+        let queue = Arc::new(Mutex::new(Queue { rate: rate as f64, target: AUDIO_TARGET_START, ..Queue::default() }));
         let q = queue.clone();
         let stream = match supported.sample_format() {
             cpal::SampleFormat::F32 => device.build_output_stream(
@@ -221,8 +233,9 @@ impl Sound {
             ratio,
             pace: Default::default(),
             gap: 0.0,
-            target: AUDIO_TARGET,
+            target: AUDIO_TARGET_START,
             floor: AUDIO_TARGET,
+            worst_gap: 0.0,
             pitch: None,
         })
     }
@@ -247,7 +260,9 @@ impl Sound {
         // patience scales with it.
         if dt > 0.0 && dt <= model2::pacing::Pace::GAP {
             self.gap = (self.gap * (-dt / GAP_MEMORY).exp()).max(dt);
-            let goal = (self.gap * GAP_HEADROOM).clamp(self.floor, AUDIO_TARGET_MAX);
+            self.worst_gap = self.worst_gap.max(dt);
+            let period = self.queue.lock().unwrap().period;
+            let goal = (self.gap * GAP_HEADROOM + 2.0 * period).clamp(self.floor, AUDIO_TARGET_MAX);
             self.target += (goal - self.target) * (dt / TARGET_TAU).min(1.0);
             self.queue.lock().unwrap().target = self.target;
         }
@@ -275,6 +290,18 @@ impl Sound {
     /// The resampler's step now (1: the game at its own speed).
     pub fn step(&self) -> f64 {
         f64::from_bits(self.ratio.load(Ordering::Relaxed))
+    }
+
+    /// For the log: seconds in the device's queue alone, how long ago it last
+    /// ran dry, and the longest redraw gap since this was last called
+    /// (seconds). `queued` counts audio still being made too, and is read
+    /// after the redraw's own audio went in, so it never shows the low point.
+    pub fn dry_report(&mut self) -> (f64, Option<f64>, f64) {
+        let q = self.queue.lock().unwrap();
+        let in_queue = q.samples.len() as f64 / 2.0 / self.rate as f64;
+        let ago = q.dry_at.map(|t| t.elapsed().as_secs_f64());
+        drop(q);
+        (in_queue, ago, std::mem::take(&mut self.worst_gap))
     }
 
     /// Seconds of audio queued or still being made.
@@ -320,6 +347,7 @@ fn fill<T: Copy>(q: &Mutex<Queue>, out: &mut [T], channels: usize, conv: impl Fn
     watch::test_hang(&watch::AUDIO);
     watch::run!(watch::AUDIO, "in the audio callback");
     let mut q = q.lock().unwrap();
+    q.period = q.period.max(out.len() as f64 / channels as f64 / q.rate);
     if !q.primed && q.samples.len() as f64 >= q.target * q.rate * 2.0 {
         q.primed = true;
     }
@@ -342,6 +370,7 @@ fn fill<T: Copy>(q: &Mutex<Queue>, out: &mut [T], channels: usize, conv: impl Fn
     }
     if dry {
         q.underruns += 1;
+        q.dry_at = Some(std::time::Instant::now());
         q.primed = false;
     }
     watch::run!(watch::AUDIO, "waiting for the next audio callback");
