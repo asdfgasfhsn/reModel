@@ -39,6 +39,7 @@ mod controls;
 mod draw;
 mod factory;
 mod focus;
+mod gpustart;
 mod gputime;
 mod hints;
 mod launcher;
@@ -4797,6 +4798,7 @@ impl Play {
         let draw_time = t_draw.elapsed();
         watch::run!(watch::MAIN, "launcher: present");
         self.gpu.as_mut().unwrap().drawer.core().renderer.queue().present(frame);
+        gpustart::presented();
         watch::run!(watch::MAIN, "launcher: after present");
         self.stats.drawn += 1;
         self.stats.drawing += draw_time;
@@ -5820,6 +5822,12 @@ impl ApplicationHandler<Wake> for Play {
     /// unless it wakes the loop first.
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         watch::run!(watch::MAIN, "event loop housekeeping");
+        // A fallback API got a picture on screen: keep it.
+        if let Some(b) = gpustart::take_save() {
+            println!("gpu           {} works; saved as gpu_backend in play-settings.txt", b.name());
+            self.settings.gpu_backend = Some(b);
+            self.settings.save();
+        }
         // However this returns, the loop waits next: a hang if a game or the
         // launcher is up and focused and the wait goes on.
         struct Park(bool);
@@ -5942,6 +5950,7 @@ impl ApplicationHandler<Wake> for Play {
         };
         log::step("window");
         let window = Arc::new(el.create_window(attrs).expect("create window"));
+        gpustart::step("graphics instance", None);
         log::step(&format!(
             "graphics instance (backends {})",
             std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "default for this system".into())
@@ -5949,8 +5958,10 @@ impl ApplicationHandler<Wake> for Play {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
             el.owned_display_handle(),
         )));
+        gpustart::step("graphics surface", None);
         log::step("graphics surface");
         let surface = instance.create_surface(window.clone()).expect("create surface");
+        gpustart::step("graphics adapter", None);
         log::step("graphics adapter");
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -5959,6 +5970,7 @@ impl ApplicationHandler<Wake> for Play {
         }))
         .expect("no GPU adapter");
         let name = gpu::adapter_name(&adapter);
+        gpustart::step("graphics device", Some(adapter.get_info().backend));
         log::step(&format!("graphics device ({name}, {:?} backend)", adapter.get_info().backend));
         // `--perf-log`: timestamp queries for the GPU's time per frame
         // (`gputime`), where the adapter has them.
@@ -6345,6 +6357,7 @@ fn main() {
         }
     };
     let log_path = log::start(&settings::data_dir());
+    gpustart::begin(settings.gpu_backend);
     perf::start_clock();
     println!(
         "reModel       {} on {}; JIT workers {}; {}; data {} ({}){}",

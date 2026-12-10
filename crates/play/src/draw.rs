@@ -627,6 +627,7 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     watch::run!(watch::DRAW, "present");
     let span = spans::begin();
     core.renderer.queue().present(frame);
+    crate::gpustart::presented();
     spans::end(spans::Kind::Present, span);
     Report { missed: false, draw, game, hash, acquire, gpu, failed: None }
 }

@@ -78,7 +78,40 @@ leaves a `crash` line with the exception code, address, module and a
 backtrace, and `crash.dmp` beside the log (attach it too). `starting`
 lines go straight to the file, so they can sit a few lines ahead of the
 player's own output, which comes through a pipe. If it dies in a `graphics`
-step, try another graphics API: `--gpu-backend vulkan`, `dx12` or `gl`. Details: ["Files"](#files).
+step, see ["A crash while starting the graphics"](#startup-crash). Details: ["Files"](#files).
+
+<a id="startup-crash"></a>
+### A crash while starting the graphics
+
+A graphics driver that crashes the whole player while it starts (issue #26:
+an access violation in an Intel Vulkan driver on Windows) can't be caught
+from inside, so the player works around it on the next start. Before the
+graphics steps it writes `gpu-start.txt` in the data folder (the one
+RecompLauncher gave, with `RECOMPLAUNCHER_DATA`) saying which API it is
+trying, and marks it done when the first picture has been presented. If the
+file still says `starting` at the next launch, that start died in the
+driver; when the API was chosen automatically the player logs
+
+    gpu           the last start died in the graphics driver on Vulkan; trying GL (set gpu_backend in play-settings.txt or --gpu-backend to choose)
+
+and tries the next one: DX12, Vulkan, GL on Windows, Vulkan then GL on
+Linux (macOS has Metal only, so no fallback). The API that gets a picture on
+screen is saved as `gpu_backend` in `play-settings.txt`, so later starts use
+it. If every API died, the player goes back to the automatic choice, says so,
+and does not try again until a start works. A crash or quit after the first
+picture never triggers this.
+
+To choose by hand, put `gpu_backend = dx12`, `vulkan`, `gl` or `metal` in
+`play-settings.txt` (`auto`, or no line, is the default), or start with
+`--gpu-backend` or the `WGPU_BACKEND` variable, which come first and are
+never changed by the fallback. This is for a front end that can't pass
+arguments (RecompLauncher). A start killed by hand during the graphics
+steps looks the same as a crash and moves to the next API once; delete
+`gpu-start.txt` to undo it. There is no setting for it in the menus yet.
+For testing without a real crash, `REMODEL_TEST_CRASH_AT="graphics device:vulkan"`
+aborts the player at that step on that API (steps: `graphics instance`,
+`graphics surface`, `graphics adapter`, `graphics device`; without
+`:API`, on any).
 
 ### The Music slider does nothing
 

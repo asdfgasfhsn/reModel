@@ -728,6 +728,10 @@ pub struct Settings {
     /// Games played, most recent first.
     pub recent: Vec<String>,
     pub fullscreen: bool,
+    /// The graphics API (`gpu_backend`; none: automatic). `--gpu-backend`
+    /// and `WGPU_BACKEND` come first; a start that died in the driver
+    /// saves the one that worked (docs/play.md, "Startup crash").
+    pub gpu_backend: Option<crate::gpustart::Backend>,
     /// The launcher's view (carousel or grid), kept for next time.
     pub launcher_view: crate::library::ViewMode,
     /// Where texture packs are kept, as `<root>/<set>/texpack/` (else
@@ -756,6 +760,7 @@ impl Default for Settings {
             game: "topskatr".into(),
             recent: Vec::new(),
             fullscreen: false,
+            gpu_backend: None,
             launcher_view: Default::default(),
             packs_root: None,
             photos_root: None,
@@ -1101,6 +1106,7 @@ impl Settings {
                     s.recent = v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
                 }
                 "fullscreen" => s.fullscreen = matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on"),
+                "gpu_backend" => s.gpu_backend = crate::gpustart::Backend::parse(v),
                 "view" => s.launcher_view = crate::library::ViewMode::parse(v).unwrap_or_default(),
                 // (An old setting: the menus no longer have a scope switch.)
                 "scope" => {}
@@ -1131,6 +1137,9 @@ impl Settings {
             self.launcher_view.name(),
             self.player_name,
         );
+        if let Some(b) = self.gpu_backend {
+            text += &format!("gpu_backend = {}\n", b.name());
+        }
         for (k, v) in [("packs_root", &self.packs_root), ("photos_root", &self.photos_root)] {
             if let Some(v) = v {
                 text += &format!("{k} = {}\n", v.display());
