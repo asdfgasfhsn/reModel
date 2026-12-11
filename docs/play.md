@@ -1612,13 +1612,18 @@ move together by the third of the screen the map is in.
 The 2D HUD's elements are groups of 8x8 tile cells at most one blank cell apart
 (two rows for the vertical). On top of that, a line of text moves as one piece:
 pieces at most three cell rows tall that have cells on one cell row, with at most
-eight blank cells between them there (the spaces of `CREDIT      0` or
+three blank cells between them there (the spaces of `CREDIT      0` or
 `INSERT        COIN(S)`, which a game slides across the screen), are joined, and
 the joined line goes by the third its centre is in, so its words are not pulled
 apart when they fall in different thirds. A line across the whole screen has its
-centre in the middle and stays put. Taller pieces (gauges, frames) never join,
-and a game's HUD split column (`daytona`'s POSITION box and speed gauge) still
-parts pieces on either side of it.
+centre in the middle and stays put. A taller piece (two stacked lines, a gauge,
+a frame) takes a word beside it only across at most two blank cells, and two
+tall pieces never join. A table keeps its columns: when joining would leave two
+pieces of one column (one above the other, overlapping across, at most three
+blank rows apart) in different thirds although each alone was in the same
+third, as in `daytona`'s ranking where a row scrolling in is cut short, those
+joins are undone. A game's HUD split column (`daytona`'s POSITION box and speed
+gauge) still parts pieces on either side of it.
 
 **Continue.** Leaving a game (quitting, "Back to games", or starting
 another) keeps a resume state, `<data dir>/<set>/saves/resume.save` (the

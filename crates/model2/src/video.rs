@@ -1635,8 +1635,7 @@ fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Vec<(Vec<usize>, usize)
     }
     join_text_lines(pieces, split_cell, split_rows, &crossing)
         .into_iter()
-        .map(|members| {
-            let (lo, hi) = members.iter().fold((usize::MAX, 0), |(a, b), &c| (a.min(c % CELLS_X), b.max(c % CELLS_X)));
+        .map(|(members, (lo, hi))| {
             let mid = (lo + hi + 1) * 4; // centre in game pixels
             let offset = third_offset(view, mid as f32);
             (members, offset)
@@ -1655,9 +1654,19 @@ const SPLIT_REACH: i32 = 3;
 /// scoreboard digit and a team badge (`dynabb97`), which are two pieces.
 const WORD_GAP: i32 = 3;
 
+/// The most blank cells between a tall piece and a word beside it for them
+/// to move together (`join_text_lines`): Top Skater's "CREDIT 0" under
+/// "INSERT COIN(S)" has 2; `dynabb97`'s team badge and score digits, 4.
+const TALL_GAP: i32 = 2;
+
 /// The tallest piece, in cell rows, that counts as text (a line, or a short
 /// stack of them). Taller ones (gauges, frames, maps) keep their own third.
 const LINE_ROWS: i32 = 3;
+
+/// The most blank cell rows between two pieces, one above the other and
+/// overlapping across, for them to count as one column of a table
+/// (`join_text_lines`).
+const COLUMN_GAP: i32 = 3;
 
 /// The width, in cells, from which a piece counts as across the whole screen.
 const FULL_WIDTH_CELLS: i32 = 40;
@@ -1669,7 +1678,12 @@ const FULL_WIDTH_CELLS: i32 = 40;
 /// different thirds. A line across the whole screen has its centre in the
 /// middle and stays put. Pieces on either side of the HUD split
 /// ([`View::hud_split`]) are never joined.
-fn join_text_lines(pieces: Vec<Vec<usize>>, split_cell: i32, split_rows: i32, crossing: &[bool]) -> Vec<Vec<usize>> {
+fn join_text_lines(
+    pieces: Vec<Vec<usize>>,
+    split_cell: i32,
+    split_rows: i32,
+    crossing: &[bool],
+) -> Vec<(Vec<usize>, (i32, i32))> {
     // Per piece and cell row: the first and last cell column it has there.
     let spans: Vec<Vec<(i32, i32, i32)>> = pieces
         .iter()
@@ -1701,13 +1715,17 @@ fn join_text_lines(pieces: Vec<Vec<usize>>, split_cell: i32, split_rows: i32, cr
         i
     }
     for i in 0..pieces.len() {
-        if tall(&spans[i]) {
-            continue;
-        }
+        let tall_i = tall(&spans[i]);
         for j in i + 1..pieces.len() {
-            if tall(&spans[j]) {
-                continue;
-            }
+            let tall_j = tall(&spans[j]);
+            // Two tall pieces never join; a tall one (two stacked lines, such
+            // as Top Skater's "INSERT COIN(S)" over "CREDIT") takes a word
+            // beside it only across a tight gap.
+            let reach = match (tall_i, tall_j) {
+                (true, true) => continue,
+                (false, false) => WORD_GAP,
+                _ => TALL_GAP,
+            };
             let near = spans[i].iter().any(|a| {
                 spans[j].iter().any(|b| {
                     if a.0 != b.0 {
@@ -1724,7 +1742,7 @@ fn join_text_lines(pieces: Vec<Vec<usize>>, split_cell: i32, split_rows: i32, cr
                         && a.0 < split_rows
                         && !crossing[a.0 as usize]
                         && (a.2 < split_cell) != (b.2 < split_cell);
-                    gap <= WORD_GAP && !across_split
+                    gap <= reach && !across_split
                 })
             });
             if near {
@@ -1733,15 +1751,82 @@ fn join_text_lines(pieces: Vec<Vec<usize>>, split_cell: i32, split_rows: i32, cr
             }
         }
     }
-    let mut lines: Vec<Vec<usize>> = Vec::new();
+    // A table (a ranking: rank, name and time in columns) must keep its
+    // columns: when a join leaves two pieces of one column in different
+    // thirds although they were in the same third on their own, the lines
+    // they belong to are taken apart again, until no column is broken.
+    let third = |x0: i32, x1: i32| {
+        let mid = ((x0 + x1 + 1) * 4) as f32;
+        if mid < WIDTH as f32 / 3.0 {
+            0
+        } else if mid > WIDTH as f32 * 2.0 / 3.0 {
+            2
+        } else {
+            1
+        }
+    };
+    let bounds: Vec<(i32, i32, i32, i32)> = spans
+        .iter()
+        .map(|s| {
+            s.iter().fold((i32::MAX, i32::MIN, i32::MAX, i32::MIN), |(x0, x1, y0, y1), r| {
+                (x0.min(r.1), x1.max(r.2), y0.min(r.0), y1.max(r.0))
+            })
+        })
+        .collect();
+    let own: Vec<i32> = bounds.iter().map(|b| third(b.0, b.1)).collect();
+    // The cell columns a line goes by: all of it, or, when it holds a tall
+    // piece (a logo, two stacked lines), the widest such piece alone, so a
+    // word that joins a tall piece follows it and does not move it (Daytona's
+    // "(C)SEGA 1994" beside the SEGA logo).
+    let talls: Vec<bool> = spans.iter().map(tall).collect();
+    let extents = |root: &mut Vec<usize>| {
+        let mut all: Vec<(i32, i32)> = vec![(i32::MAX, i32::MIN); pieces.len()];
+        let mut big: Vec<Option<usize>> = vec![None; pieces.len()];
+        for i in 0..pieces.len() {
+            let r = find(root, i);
+            all[r] = (all[r].0.min(bounds[i].0), all[r].1.max(bounds[i].1));
+            let width = |k: usize| bounds[k].1 - bounds[k].0;
+            if talls[i] && big[r].is_none_or(|k| width(i) > width(k)) {
+                big[r] = Some(i);
+            }
+        }
+        (0..pieces.len()).map(|r| big[r].map_or(all[r], |k| (bounds[k].0, bounds[k].1))).collect::<Vec<(i32, i32)>>()
+    };
+    loop {
+        let extent = extents(&mut root);
+        let mut broken = vec![false; pieces.len()];
+        for i in 0..pieces.len() {
+            for k in i + 1..pieces.len() {
+                let (a, b) = (bounds[i], bounds[k]);
+                let column = a.0 <= b.1 && b.0 <= a.1 && (b.2 - a.3).max(a.2 - b.3) <= COLUMN_GAP + 1;
+                if !column || own[i] != own[k] {
+                    continue;
+                }
+                let (ri, rk) = (find(&mut root, i), find(&mut root, k));
+                if ri != rk && third(extent[ri].0, extent[ri].1) != third(extent[rk].0, extent[rk].1) {
+                    broken[ri] = true;
+                    broken[rk] = true;
+                }
+            }
+        }
+        if !broken.iter().any(|&b| b) {
+            break;
+        }
+        let gone: Vec<usize> = (0..pieces.len()).filter(|&i| broken[find(&mut root, i)]).collect();
+        for i in gone {
+            root[i] = i;
+        }
+    }
+    let extent = extents(&mut root);
+    let mut lines: Vec<(Vec<usize>, (i32, i32))> = Vec::new();
     let mut slot = vec![usize::MAX; pieces.len()];
     for (i, members) in pieces.into_iter().enumerate() {
         let r = find(&mut root, i);
         if slot[r] == usize::MAX {
             slot[r] = lines.len();
-            lines.push(Vec::new());
+            lines.push((Vec::new(), extent[r]));
         }
-        lines[slot[r]].extend(members);
+        lines[slot[r]].0.extend(members);
     }
     lines
 }
@@ -2259,6 +2344,69 @@ mod tests {
         // Other games name no column: nothing is split.
         let plain = View::new(1080, 16.0 / 9.0, Hud::Edges).with_hud_windows(&[], &[romset::HUD_SCREEN_POLYS]);
         assert_eq!(plain.hud_split, (0, 0));
+    }
+
+    /// A word beside a tall piece (Daytona's "(C)SEGA 1994" beside the SEGA
+    /// logo) goes with the tall piece; it does not pull the piece away from
+    /// its edge.
+    #[test]
+    fn a_word_beside_a_tall_piece_follows_it() {
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        let mut fill = |cx: usize, cy: usize| {
+            for y in cy * 8..cy * 8 + 8 {
+                for x in cx * 8..cx * 8 + 8 {
+                    hud[y * WIDTH + x] = Some([255, 255, 255]);
+                }
+            }
+        };
+        // The logo: cells 46..=58, rows 40..=44 (right third); the word: one
+        // row, cells 30..=43 (middle third), two blank cells before the logo.
+        for cy in 40..=44 {
+            for cx in 46..=58 {
+                fill(cx, cy);
+            }
+        }
+        for cx in 30..=43 {
+            fill(cx, 43);
+        }
+        let view = View::new(1080, 16.0 / 9.0, Hud::Edges);
+        let els = hud_elements(&hud, &view);
+        assert_eq!(els.len(), 1);
+        assert_eq!(els[0].1, (2.0 * view.pad).round() as usize);
+    }
+
+    /// A table (Daytona's ranking: rank, name, time in columns) keeps its
+    /// columns: when joining each row's rank and name would put one row's
+    /// pair in another third than the next row's (a row's name narrower, or
+    /// cut off while it scrolls in), no row is joined.
+    #[test]
+    fn a_table_keeps_its_columns() {
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        let mut fill = |cx: usize, cy: usize| {
+            for y in cy * 8..cy * 8 + 8 {
+                for x in cx * 8..cx * 8 + 8 {
+                    hud[y * WIDTH + x] = Some([255, 255, 255]);
+                }
+            }
+        };
+        // Rank at cells 17..=19 (left third), name two cells on from 22:
+        // rows at 10 and 14 have a 3-cell name (joined centre in the
+        // middle third), the row at 18 a 2-cell one (joined centre left).
+        for (cy, last) in [(10, 24), (14, 24), (18, 23)] {
+            for cx in 17..=19 {
+                fill(cx, cy);
+            }
+            for cx in 22..=last {
+                fill(cx, cy);
+            }
+        }
+        let view = View::new(1080, 16.0 / 9.0, Hud::Edges);
+        let els = hud_elements(&hud, &view);
+        let shift_of = |cx: usize, cy: usize| els.iter().find(|(m, _)| m.contains(&(cy * CELLS_X + cx))).unwrap().1;
+        for cy in [10, 14, 18] {
+            assert_eq!(shift_of(18, cy), 0, "rank of row {cy}");
+            assert_eq!(shift_of(22, cy), view.pad.round() as usize, "name of row {cy}");
+        }
     }
 
     /// A line of text with wide gaps between its words ("CREDIT      0",
