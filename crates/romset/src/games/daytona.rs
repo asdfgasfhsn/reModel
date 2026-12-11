@@ -47,6 +47,7 @@ pub static DAYTONA: Game = Game {
     }),
     controls: CONTROLS,
     drive_board: None,
+    force_feedback: Some(crate::FfProtocol::Daytona),
     link_board: None,
     parent: None,
     // The operator settings as the I/O board's store holds them (the board

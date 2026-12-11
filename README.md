@@ -140,7 +140,7 @@ Guides:
 - [docs/roms.md](docs/roms.md): the ROM sets, their boards and what each game needs.
 - [docs/variants.md](docs/variants.md): a survey of every clone (revision, region, hack) of the supported games, what each needs, and how they could show as versions of a title.
 - [docs/status.md](docs/status.md): the status table; what is done, in progress and planned.
-- [docs/force-feedback.md](docs/force-feedback.md): design note on force feedback and rumble (research, not implemented).
+- [docs/force-feedback.md](docs/force-feedback.md): force feedback and rumble: what the games send, and the stage 1 pad rumble.
 - [docs/raw-input.md](docs/raw-input.md): design note on raw input for several light guns (research, not implemented).
 - [CHANGELOG.md](CHANGELOG.md): the tagged versions and what each one brought.
 - [docs/architecture.md](docs/architecture.md): the crate layout and what is shared across Model 2.

@@ -931,6 +931,36 @@ machine. The sound slows with the game only when the game stays behind
 for a while (`model2::pacing::Pace`); a single long redraw is taken up by
 the audio queue.
 
+### Rumble
+
+Off by default. The games with a force feedback wheel send it commands; with
+`force_feedback = rumble` the player turns those into the rumble motors of the
+gamepad that drives the cabinet (seat 1's pad, else the one last used), on
+Linux and Windows through gilrs; macOS has no rumble there and the setting is
+ignored (the `ff` startup line says so). There is no menu page yet: put the
+keys in the settings file (`settings.txt` in the data folder, or a game's own
+file) or on the command line:
+
+- `force_feedback = off|rumble` (`--force-feedback`). A change applies on the
+  next start: with it off everywhere (all games, the game's file, the command
+  line) the player does not start gilrs' force feedback thread, which would
+  otherwise send zero rumble to every pad 20 times a second.
+- `ff_gain = auto|0..100` (`--ff-gain`), the strength in percent. `auto` is
+  70 times the controller family's multiplier (`FAMILY_GAINS` in
+  `crates/play/src/ff.rs`, all 1.0 for now).
+
+Games decoded: `stcc` and `indy500` (a level and a side each frame), `srallyc`
+(same idea, other numbers) and `daytona` (short pulses, about 100 ms). Others
+with the setting on print an `ff` line saying their commands are not decoded.
+What each byte means on the real board is not confirmed, so which side a
+force is on and how it should feel are guesses: tune with `--ff-log FILE`, a
+line per game frame with a command (`frame raw=61 decoded=[0.14@-1] now=...
+motors=strong/weak sink=pad|none|off`; it works with no pad, and with the
+setting off `sink=off`). Rumble stops in the Esc menu, photo mode and the
+launcher, when the game ends, on quitting and when the pad is disconnected.
+A pad with no force feedback gets one `ff` line and no rumble. Not tried with
+a real pad yet (see docs/force-feedback.md).
+
 `--sound-log FILE` writes every byte the game sends its sound boards, a
 line each (`topskatr 3144 1234567890 ae`: set, game frame, bus cycle,
 byte; `ctl` for control-register writes). When a sound or a music track

@@ -36,6 +36,7 @@ pub static MANXTT: Game = Game {
     sky: None,
     controls: CONTROLS,
     drive_board: Some(crate::DriveBoard::MotionSlider),
+    force_feedback: None,
     link_board: None,
     parent: None,
     backup_ram: &[],

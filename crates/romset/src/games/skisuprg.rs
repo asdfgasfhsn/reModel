@@ -21,6 +21,7 @@ pub static SKISUPRG: Game = Game {
     sky: None,
     controls: CONTROLS,
     drive_board: Some(DriveBoard::SkiPlatform),
+    force_feedback: None,
     link_board: Some(crate::LinkBoard::Latch),
     parent: None,
     backup_ram: &[],

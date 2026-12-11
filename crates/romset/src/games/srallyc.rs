@@ -46,6 +46,7 @@ pub static SRALLYC: Game = Game {
     sky: None,
     controls: CONTROLS,
     drive_board: None,
+    force_feedback: Some(crate::FfProtocol::Rally),
     link_board: None,
     parent: None,
     backup_ram: &[],

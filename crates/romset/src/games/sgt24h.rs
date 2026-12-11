@@ -29,6 +29,7 @@ pub static SGT24H: Game = Game {
     sky: None,
     controls: CONTROLS,
     drive_board: None,
+    force_feedback: None,
     link_board: None,
     parent: None,
     // The I/O TYPE setting (game assignments, A to E), a 16-bit word at

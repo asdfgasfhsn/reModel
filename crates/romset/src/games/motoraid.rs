@@ -35,6 +35,7 @@ pub static MOTORAID: Game = Game {
     sky: None,
     controls: CONTROLS,
     drive_board: None,
+    force_feedback: None,
     link_board: None,
     parent: None,
     backup_ram: &[],

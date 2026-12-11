@@ -260,6 +260,11 @@ pub struct GameSettings {
     /// The dead zone, sensitivity and curve of the sticks and of the
     /// triggers (the Controls page). The defaults read as they always did.
     pub tuning: Tuning,
+    /// Controller rumble from the game's force feedback commands (off by
+    /// default; docs/force-feedback.md) and its strength in percent
+    /// (`None`: by the controller's family, `ff::FAMILY_GAINS`).
+    pub force_feedback: crate::ff::Mode,
+    pub ff_gain: Option<u8>,
 }
 
 impl Default for GameSettings {
@@ -303,12 +308,14 @@ impl Default for GameSettings {
             free_play: Default::default(),
             net_delay: 0,
             tuning: Tuning::default(),
+            force_feedback: Default::default(),
+            ff_gain: None,
         }
     }
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 47] = [
+pub const KEYS: [&str; 49] = [
     "preset",
     "wide",
     "bezel",
@@ -356,6 +363,8 @@ pub const KEYS: [&str; 47] = [
     "steer_sens",
     "steer_curve",
     "steer_smooth",
+    "force_feedback",
+    "ff_gain",
 ];
 
 /// The anti-aliasing levels (samples a pixel; 0 is off).
@@ -438,6 +447,8 @@ impl GameSettings {
             "steer_sens" => self.tuning.steer.sens.to_string(),
             "steer_curve" => self.tuning.steer.curve.name().to_string(),
             "steer_smooth" => self.tuning.smooth.name().to_string(),
+            "force_feedback" => self.force_feedback.name().to_string(),
+            "ff_gain" => self.ff_gain.map_or("auto".to_string(), |n| n.to_string()),
             _ => String::new(),
         }
     }
@@ -539,6 +550,14 @@ impl GameSettings {
             "steer_sens" => sens(v).map(|n| self.tuning.steer.sens = n).is_some(),
             "steer_curve" => Curve::parse(v).map(|c| self.tuning.steer.curve = c).is_some(),
             "steer_smooth" => crate::steer::Smoothing::parse(v).map(|c| self.tuning.smooth = c).is_some(),
+            "force_feedback" => crate::ff::Mode::parse(v).map(|m| self.force_feedback = m).is_some(),
+            "ff_gain" => match v.trim().to_lowercase().as_str() {
+                "auto" => {
+                    self.ff_gain = None;
+                    true
+                }
+                t => t.parse::<u8>().ok().filter(|n| *n <= 100).map(|n| self.ff_gain = Some(n)).is_some(),
+            },
             "geo" => match model2::geo::GeoMode::parse(v) {
                 Some(model2::geo::GeoMode::Chip) => {
                     self.geo_chip = true;
@@ -1083,6 +1102,16 @@ fn write(path: &Path, text: &str) {
 }
 
 impl Settings {
+    /// Some layer (all games, a game's own, the command line) turns
+    /// controller rumble on: gilrs' force feedback thread is only started
+    /// then (it is built when the player starts).
+    pub fn any_rumble(&self) -> bool {
+        let on = |l: &Layer| {
+            l.get("force_feedback").is_some_and(|v| crate::ff::Mode::parse(v) == Some(crate::ff::Mode::Rumble))
+        };
+        on(&self.defaults) || on(&self.cli) || self.games.values().any(on)
+    }
+
     /// Saved settings, or the defaults.
     pub fn load() -> Settings {
         let s = Settings::parse(&std::fs::read_to_string(path()).unwrap_or_default());
@@ -1559,6 +1588,28 @@ mod tests {
 
     /// `steer_smooth` is kept like the other `steer_*` keys; old files and
     /// bad values get Light.
+    #[test]
+    fn force_feedback_keys() {
+        let mut g = GameSettings::default();
+        assert_eq!((g.get("force_feedback").as_str(), g.get("ff_gain").as_str()), ("off", "auto"));
+        assert!(g.set("force_feedback", "rumble") && g.force_feedback == crate::ff::Mode::Rumble);
+        assert!(g.set("ff_gain", "40") && g.ff_gain == Some(40) && g.get("ff_gain") == "40");
+        assert!(g.set("ff_gain", "auto") && g.ff_gain.is_none());
+        for bad in ["101", "-1", "loud", ""] {
+            assert!(!g.set("ff_gain", bad), "{bad}");
+        }
+        assert!(!g.set("force_feedback", "wheel"));
+        // A per-game value overrides the system one, like the other settings.
+        let mut s = with_game(
+            Settings::parse("force_feedback = rumble\n"),
+            "daytona",
+            &[("force_feedback", "off"), ("ff_gain", "30")],
+        );
+        assert_eq!(s.resolve("srallyc").0.force_feedback, crate::ff::Mode::Rumble);
+        let d = s.resolve("daytona").0;
+        assert_eq!((d.force_feedback, d.ff_gain), (crate::ff::Mode::Off, Some(30)));
+    }
+
     #[test]
     fn steering_smoothing_key() {
         use crate::steer::Smoothing;

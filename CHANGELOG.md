@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Controller rumble, stage 1 of force feedback (issue #25). Off by default; `force_feedback = rumble` in the settings file (per game or for all games) turns the games' force feedback commands into gamepad rumble on Linux and Windows (no macOS). Decoded: Sega Touring Car Championship and Indy 500 (a level and a side a frame), Sega Rally (same family, other numbers) and Daytona USA (short pulses); every reading is a guess from scripted runs, not checked on a cabinet or with a pad. `ff_gain` (auto, or 0 to 100; auto is 70 times a per-controller-family multiplier, all 1.0 for now) sets the strength. `--force-feedback`, `--ff-gain` and `--ff-log FILE` (the bytes, what they decode to, the motor levels) are the command-line forms. Rumble stops in the Esc menu, photo mode and the launcher, when the game ends and when the pad goes away. With the setting off in every layer, gilrs' force feedback thread is not started, so nothing is sent to any pad. No menu page yet; docs/force-feedback.md and docs/play.md, "Rumble".
+
 ## 0.19.0-rc1 (2026-12-11): report a problem, record and replay, perf tooling
 
 A release candidate: a pre-release for trying before 0.19.0. Nobody has played it on real hardware yet. The parts most worth checking are the audio pitch in normal play, the sound around the Esc menu, Report a problem, and on Windows the graphics fallback at startup.

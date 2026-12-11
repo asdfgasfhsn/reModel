@@ -38,6 +38,7 @@ mod cheats;
 mod controls;
 mod draw;
 mod factory;
+mod ff;
 mod focus;
 mod gpustart;
 mod gputime;
@@ -358,6 +359,14 @@ usage: remodel-play [options]
                      the byte in hex (control-register writes marked
                      ctl), to see whether a sound or music command was
                      sent when one is missing (docs/play.md, Slowdowns)
+  --force-feedback off|rumble
+                     controller rumble from the game's force feedback
+                     commands (off by default; docs/force-feedback.md)
+  --ff-gain auto|N   the rumble's strength in percent (auto: by the
+                     controller's family)
+  --ff-log FILE      a line a game frame that has a force feedback
+                     command: the bytes, what they decode to and the
+                     motor magnitudes (for tuning; works with no pad)
   --pack-log FILE    for checking a texture pack: for each frame drawn,
                      every texture, tile pattern and region looked up in
                      the pack and whether its replacement or the original
@@ -534,6 +543,8 @@ struct Options {
     pack_fixes: model2::packlog::Fixes,
     /// `--sound-log`: where to log the sound link's bytes.
     sound_log: Option<PathBuf>,
+    /// `--ff-log`: where to log the force feedback commands.
+    ff_log: Option<PathBuf>,
     /// `--stick-log`: write what the pad's sticks read, a line a frame.
     stick_log: Option<PathBuf>,
     /// `--record-tour`: where to write the played inputs as a tour line.
@@ -650,6 +661,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         pack_log: None,
         pack_fixes: Default::default(),
         sound_log: None,
+        ff_log: None,
         stick_log: None,
         record_tour: None,
         photo: Default::default(),
@@ -929,6 +941,21 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             "--pack-log" => o.pack_log = Some(PathBuf::from(value()?)),
             "--pack-fixes" => o.pack_fixes = model2::packlog::Fixes::parse(&value()?)?,
             "--sound-log" => o.sound_log = Some(PathBuf::from(value()?)),
+            "--ff-log" => o.ff_log = Some(PathBuf::from(value()?)),
+            "--force-feedback" => {
+                let v = value()?;
+                if ff::Mode::parse(&v).is_none() {
+                    return Err("--force-feedback wants off or rumble".into());
+                }
+                cli("force_feedback", &v);
+            }
+            "--ff-gain" => {
+                let v = value()?;
+                if !v.eq_ignore_ascii_case("auto") && !v.parse::<u8>().is_ok_and(|n| n <= 100) {
+                    return Err("--ff-gain wants auto or 0 to 100".into());
+                }
+                cli("ff_gain", &v);
+            }
             "--stick-log" => o.stick_log = Some(PathBuf::from(value()?)),
             "--record-tour" => o.record_tour = Some(PathBuf::from(value()?)),
             "--photo" => {
@@ -1674,6 +1701,9 @@ struct Play {
     frame_log: Option<std::io::BufWriter<std::fs::File>>,
     /// `--sound-log`: the file.
     sound_log: Option<std::io::BufWriter<std::fs::File>>,
+    /// Controller rumble for the running game (`ff`), and `--ff-log`'s file.
+    ff: Option<ff::Run>,
+    ff_log: Option<std::io::BufWriter<std::fs::File>>,
     /// `--stick-log`: the log.
     stick_log: Option<sticklog::StickLog>,
     /// `--record`: the recording of the game being played, and whether
@@ -1985,6 +2015,10 @@ impl Play {
         self.operator = None;
         self.operator_armed = None;
         self.leave_photo();
+        if let Some(f) = &mut self.ff {
+            f.release();
+        }
+        self.ff = None;
         let Some(mut s) = self.session.take() else { return };
         if let Some(r) = &mut self.rec {
             if !s.preview {
@@ -2299,6 +2333,7 @@ impl Play {
                     Err(e) => eprintln!("catalogue: {}: {e}; not observing", st.dir.display()),
                 }
             }
+            self.ff_start(&mut s, &values);
             if self.opts.perf_log || self.rec.is_some() {
                 // The report's header: what the machine and settings are,
                 // with no names, paths or other personal data.
@@ -3360,6 +3395,9 @@ impl Play {
                     }
                     gilrs::EventType::Disconnected => {
                         println!("controller    disconnected: {}", g.gamepad(ev.id).name());
+                        if let Some(f) = &mut self.ff {
+                            f.stop();
+                        }
                         if let Some(seat) = self.seats.unplug(ev.id) {
                             println!("seats         player {} lost their controller", seat + 1);
                         }
@@ -3811,6 +3849,60 @@ impl Play {
         Some((ox + g.origin.0 as f32, oy + g.origin.1 as f32))
     }
 
+    /// Start the game's controller rumble if the setting is on (or
+    /// `--ff-log` asks for the log), and say so in the startup log.
+    fn ff_start(&mut self, s: &mut Session, values: &GameSettings) {
+        self.ff = None;
+        let want = values.force_feedback == ff::Mode::Rumble;
+        if want && cfg!(target_os = "macos") {
+            println!(
+                "ff            force_feedback = rumble: this platform has no rumble through gilrs; setting ignored"
+            );
+            return;
+        }
+        if s.preview || s.link.is_some() || !(want || self.opts.ff_log.is_some()) {
+            return;
+        }
+        let Some(proto) = s.game.force_feedback else {
+            if want {
+                println!(
+                    "ff            {}: force_feedback = rumble, but the game's commands are not decoded; no rumble",
+                    s.game.id
+                );
+            }
+            return;
+        };
+        let run = ff::Run::new(proto, values.force_feedback, values.ff_gain);
+        println!("ff            {}", run.describe(s.game.id));
+        s.machine.bus.ff_tap = Some(Vec::new());
+        self.ff = Some(run);
+    }
+
+    /// After a game frame: the commands the game wrote to its drive board
+    /// become rumble (and a `--ff-log` line), once a frame.
+    fn ff_frame(&mut self) {
+        let Some(run) = &mut self.ff else { return };
+        let Some(s) = self.session.as_mut() else { return };
+        let cmds = s.machine.bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
+        // The pad that drives the cabinet: seat 1's, else the one last used.
+        let pad = match self.seats.held(0) {
+            Some(seats::Who::Pad(id)) => Some(id),
+            _ => self.pad,
+        };
+        let (step, sink) = run.frame(self.gilrs.as_mut(), pad, &cmds);
+        if let (Some(log), false) = (&mut self.ff_log, cmds.is_empty()) {
+            use std::io::Write;
+            let _ = writeln!(log, "{}", ff::log_line(s.machine.frames, &step, sink));
+        }
+    }
+
+    /// Stop all rumble (paused, in the menu, quitting).
+    fn ff_stop(&mut self) {
+        if let Some(f) = &mut self.ff {
+            f.stop();
+        }
+    }
+
     /// Hold the sound output while the game is paused (`Sound::pause`).
     fn pause_sound(&mut self, paused: bool) {
         if let Some(s) = self.session.as_mut() {
@@ -3859,6 +3951,7 @@ impl Play {
             }
             self.owed = 0;
             self.pause_sound(true);
+            self.ff_stop();
             // Paused: keep the clock with the game for when it resumes.
             if let Some(s) = &self.session {
                 self.epoch = now - Duration::from_secs_f64(s.machine.frames as f64 / FPS);
@@ -3986,6 +4079,7 @@ impl Play {
             if let Some(l) = &mut s.link {
                 l.send_sound();
             }
+            self.ff_frame();
             ran += 1;
         }
         if retry {
@@ -6519,7 +6613,10 @@ fn main() {
         log_path.map_or(String::new(), |p| format!(", log {}", p.display()))
     );
     log::step("controllers");
-    let gilrs = Gilrs::new().ok();
+    // gilrs' force feedback thread refreshes zero rumble 20 times a second on
+    // every pad that has it, so it is only built in when some setting asks
+    // for rumble (a change of `force_feedback` applies on the next start).
+    let gilrs = gilrs::GilrsBuilder::new().with_force_feedback(settings.any_rumble()).build().ok();
     if let Some(g) = &gilrs {
         for (_, p) in g.gamepads() {
             println!("controller    {} (used once a button or stick moves)", p.name());
@@ -6599,6 +6696,8 @@ fn main() {
         emulate_redraw: 0.0,
         frame_log: None,
         sound_log: None,
+        ff: None,
+        ff_log: None,
         stick_log: None,
         rec: None,
         rec_used: false,
@@ -6690,6 +6789,16 @@ fn main() {
             Ok(l) => play.stick_log = Some(l),
             Err(e) => {
                 eprintln!("--stick-log: {}: {e}", path.display());
+                log::finish();
+                std::process::exit(1)
+            }
+        }
+    }
+    if let Some(path) = &play.opts.ff_log {
+        match std::fs::File::create(path) {
+            Ok(f) => play.ff_log = Some(std::io::BufWriter::new(f)),
+            Err(e) => {
+                eprintln!("--ff-log: {}: {e}", path.display());
                 log::finish();
                 std::process::exit(1)
             }

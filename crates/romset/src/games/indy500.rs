@@ -32,6 +32,7 @@ pub static INDY500: Game = Game {
     sky: None,
     controls: CONTROLS,
     drive_board: Some(DriveBoard::Wheel),
+    force_feedback: Some(crate::FfProtocol::Wheel),
     link_board: None,
     parent: None,
     backup_ram: &[],

@@ -9,6 +9,7 @@
 
 pub mod bindings;
 pub mod controls;
+pub mod feedback;
 pub mod games;
 pub mod kept;
 pub mod locate;
@@ -29,6 +30,7 @@ pub use bindings::Bindings;
 pub use controls::{
     AnalogInput, ButtonInput, Controls, Gun, GunSource, KeyRamp, PadAxis, PadButton, Reload, Shifter, StickDirs,
 };
+pub use feedback::{Feedback, FfProtocol};
 pub use kept::Kept;
 pub use sha1::sha1_hex;
 pub use variants::{ChipSwap, Variant, VariantKind};
@@ -748,6 +750,9 @@ pub struct Game {
     pub controls: Controls,
     /// A drive (motion or force feedback) board the game needs, if any.
     pub drive_board: Option<DriveBoard>,
+    /// How the game's drive-board commands read as force feedback, if at
+    /// all (`feedback::FfProtocol`; docs/force-feedback.md).
+    pub force_feedback: Option<FfProtocol>,
     /// A communication (link) board the game needs fitted, if any; none
     /// means the slot is empty and reads as no board.
     pub link_board: Option<LinkBoard>,

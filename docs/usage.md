@@ -108,6 +108,7 @@ make stick-log             # play Daytona with a log of the gamepad's sticks (ou
 make play PLAY_ARGS=--smooth   # with in-between frames on a display over 60 Hz (a frame more latency)
 make play GAME=sgt24h PLAY_ARGS="--run-ahead 3"   # show the game 3 frames ahead: less input lag, 4x the emulation
 make play PLAY_ARGS="--bloom 50"   # bloom on the 3D layer's bright parts, 1 to 100 percent (off by default; docs/play.md)
+make play PLAY_ARGS="--force-feedback rumble --ff-gain 60"   # controller rumble from the games' force feedback commands (off by default; docs/play.md, "Rumble"; --ff-log FILE for the decoded commands)
 make play PLAY_ARGS="--render 67"   # render resolution: the 3D drawn at 67% of the screen and scaled up smoothly (screen, 75, 67, 50; board1, board2, ...: the board's 384 lines times N, scaled up with sharp pixels; docs/play.md)
 make play PLAY_ARGS="--temporal on --render 67"   # temporal anti-aliasing, its upscaler drawing at 67% (on alone: full size; --stipple keep; docs/play.md)
 make play PLAY_ARGS="--gpu-backend vulkan"   # pick the graphics API (dx12, vulkan, gl, metal; same as the WGPU_BACKEND variable): for a driver that crashes or misbehaves on the default one, mostly on Windows (docs/play.md, "Reporting a problem"); `gpu_backend = gl` in `play-settings.txt` does the same without arguments, and a start that died in the driver saves the API that worked (docs/play.md, "A crash while starting the graphics")

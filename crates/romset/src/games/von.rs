@@ -30,6 +30,7 @@ pub static VON: Game = Game {
     sky: None,
     controls: CONTROLS,
     drive_board: None,
+    force_feedback: None,
     link_board: Some(crate::LinkBoard::Idle),
     parent: None,
     backup_ram: &[],

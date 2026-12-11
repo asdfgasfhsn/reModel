@@ -1,7 +1,7 @@
 # Force feedback: design note (issue #25)
 
-Status: research and design. Nothing here is implemented; no player code
-was changed. Each claim carries a confidence marker: **[observed]** from our
+Status: sections 1 to 5 are research and design (2026-12-10); stage 1, pad
+rumble, is built (section 6). Each claim carries a confidence marker: **[observed]** from our
 own scripted runs, **[code]** read in our own code or docs, **[src]** read in
 a dependency's source at the version in `Cargo.lock`, **[doc]** from an
 official host-API page, **[unconfirmed]** a hypothesis or not checked.
@@ -161,14 +161,120 @@ default: nothing is sent to a device unless asked.
 Pad rumble can be checked here only to the extent that the API calls return
 without error.
 
-## 6. Prototype
+## 6. Stage 1: pad rumble (built)
 
-None merged or kept. The decode would be a ~30-line function on
-`Drive::Wheel` and the player wiring touches settings, the frame loop and
-gilrs; not small enough to include without review. The temporary logging was
-removed; the tree is unchanged apart from this file.
+Off by default; `force_feedback = rumble` and `ff_gain` in the settings
+(per game or for all games), `--force-feedback`, `--ff-gain` and
+`--ff-log FILE` on the command line; how to use it is in docs/play.md,
+"Rumble". The pieces:
+
+- `crates/romset/src/feedback.rs`: `Feedback { strength 0..1, side -1..1 or
+  none, pulse }` and `FfProtocol::{Wheel, Rally, Daytona}` with each game's
+  byte decoding (the per-game data: `Game::force_feedback` in
+  `crates/romset/src/games/`). A byte not decoded makes no rumble.
+- `Bus::ff_tap` (`crates/model2/src/bus.rs`): when a player switches it on,
+  the command bytes written to the drive register (4, or 17 on the original
+  board) are pushed to it, for games with a drive board model and those
+  without. Not machine state: never saved or hashed, `None` outside the
+  player's rumble, so emulation and the state hashes do not change.
+- `crates/play/src/ff.rs`: `motors` (Feedback to two motor magnitudes: gain,
+  side, clamping), `Driver` (per-frame state: levels held, pulses of 6
+  frames, pause), `Output` (two long-lived infinite gilrs effects, strong
+  and weak, driven by `set_gain` when the value changed) and `Run`.
+  `FAMILY_GAINS` is the table of per-controller-family multipliers (one row
+  per family by vendor/product id or name part; all 1.0 now).
+- The player (`ff_start`, `ff_frame`, `ff_stop` in `crates/play/src/main.rs`):
+  once per game frame after the frame ran; stopped in the paused branch (Esc
+  menu, photo mode, launcher), in `leave_game` (which quitting calls) and on a
+  pad disconnect event. The pad is seat 1's, else the last one used.
+
+Decoding, all **[unconfirmed]** readings of the section 1 data:
+
+| Protocol | Decoded | Not decoded (no rumble) |
+|---|---|---|
+| `Wheel` (`stcc`, `indy500`) | `0x5N`/`0x6N`, N = 1-7 (bit 3 clear): level N/7, side +1 for 5 and -1 for 6 (GUESS which is which; only seen that `0x6N` came with the wheel held left); `0x00`, `0x30`, `0x34`, `0x38`: none | everything else, e.g. `0xA0`, `0x35`, `0xB0`, `0x40`, `0x98` and the `indy500` `0x01`/`0x03` |
+| `Rally` (`srallyc`) | `0xC0`-`0xCF`: right, level low nibble/15; `0x80`-`0x91`: left, level (cmd & 0x1F)/17 (GUESS that the low bits are the level; the `0x9x` scale is a guess); `0x00`, `0x7E`: none | `0xD0`-`0xDF` (seen, `0xDF` often), others |
+| `Daytona` (`daytona`) | `0x20`-`0x27`: a pulse, strength (low 3 bits + 1)/8, no side (GUESS: a pulse); `0x01`, `0x03`: none | `0x38`-`0x3C`, `0x42`, `0x52`, `0x53`, `0x10`, `0x07` ... |
+
+Motor mapping (a guess at what feels right): strength times gain, a
+non-zero request raised to 25% (`MIN_LEVEL`, GUESS: small drive may not
+start a motor and gilrs zeroes under 5%), both motors get it; a side turns
+the motor of the other side down by half (left is the strong motor, right the
+weak one). Pulses last 6 frames (about 100 ms, GUESS; gilrs updates every 50
+ms). Gain: `ff_gain` (auto: 70 percent times the controller family's
+multiplier; a judgement call, not from a source).
+
+Scripted runs (no pad here, so `sink=none` or `off`; real rumble was not felt):
+`--input coin-start,gas=0xff@2300-9000,...` and `--ff-log`, `--gpu-backend
+vulkan` on a headless sway. In the `stcc` run, 6,472 command frames: `0x30`
+2,839, `0x38` 2,056, `0x34` 734, `0x00` 610, `0x61` 183 ...; `daytona` sent a
+single `0x27` pulse in a 9,500-frame run with the wheel held right from frame
+4,500 (the staircase of section 1 did not repeat in the other runs: its
+readings are the thinnest). Not tried with a real pad on Linux or Windows.
+
+Not built: wheels (constant force, spring), menu UI (needs a mockup), a
+gain/test button, the trigger motors, slew limiting beyond the 6-frame pulse.
+
+### Host side, verified (2026-12-11, source reads of gilrs 0.11.2 / gilrs-core 0.6.8, the Linux kernel and SDL's public headers/drivers used as a hardware reference, Microsoft and Valve pages)
+
+- gilrs' force feedback runs on a detached thread ticking every 50 ms: at
+  most 20 updates a second, several `set_gain` calls in one tick collapse to
+  the last, and a pulse set and cleared inside a tick is never played. A
+  pulse is therefore at least 100 ms here. An effect's gain under 0.05 is
+  zeroed (`effect_source.rs`). [src]
+- There is no setter for a base effect's magnitude: the pattern is two
+  long-lived effects (one strong, one weak, infinite) played once and driven
+  by `set_gain`. Dropping an effect handle stops it. [src]
+- gilrs' force feedback is on by default and the thread then sends zero
+  rumble 20 times a second to every FF pad for the process's life. The player
+  builds gilrs with `with_force_feedback(false)` unless some setting layer has
+  `force_feedback = rumble`, so with the default nothing is sent. A change of
+  the setting applies on the next start: gilrs cannot switch it on later
+  without being rebuilt, and rebuilding it under the player's hotplug and
+  seat state was judged not worth the risk. [src]
+- Linux: gilrs uploads one `FF_RUMBLE` effect per pad and rewrites it each
+  tick with a 100 ms length, so rumble stops within 100 ms of the process
+  ending. `is_ff_supported` tests FF_SQUARE/TRIANGLE/SINE/GAIN, not
+  FF_RUMBLE: a wheel offering only those could pass and then do nothing
+  (inferred, not run). It opens the event node for writing: the seat's
+  `uaccess` rule usually grants that, otherwise the `input` group
+  (UNVERIFIED on a live pad). [src]
+- Windows: the default gilrs backend is WGI (`SetVibration` on a
+  `Windows.Gaming.Input.Gamepad`), the optional one XInput. WGI's
+  `is_ff_supported` is a weak check, so the `ff` line logs what happened when
+  the output was made, and a pad with no WGI gamepad object plays silent.
+  Trigger motors are never driven. [src, doc]
+- macOS: no rumble through gilrs; the setting is ignored and the `ff` line
+  says so. [src]
+- Strong is the left, low-frequency motor and weak the right, high-frequency
+  one in the Linux drivers (xpad, hid-playstation, hid-nintendo), SDL's
+  drivers and Microsoft's XInput page. 360 pads have 8-bit and Xbox One pads
+  7-bit motor steps. [src, doc]
+- Families: a DualSense on firmware before 2.24 may feel stronger than an
+  Xbox pad at equal numbers (SDL halves it; 0.5 would match, opt-in, not the
+  default; firmware is not visible through gilrs). Switch pads tested treat
+  any non-zero level as on/off, and take writes at most every 30-50 ms.
+  8BitDo pads in X-input mode go through xpad, in Switch mode have no rumble
+  (UNVERIFIED for each model). [src]
+- No source gives the smallest level or shortest pulse that is felt. The
+  25% minimum level and 100 ms pulse are engineering guesses to tune on
+  hardware. The 70% default gain is a judgement call. Xbox Accessibility
+  Guideline 110 (off switch, strength slider) is why the feature is off by
+  default with a range. [doc]
+- Steam Input's handling of rumble from a non-Steam-API app is not in the
+  pages read: UNVERIFIED, test with a Steam-launched build.
 
 ## Sources
+
+Stage 1 host-side research: gilrs 0.11.2 (`ff/{mod,base_effect,effect_source,server,time}.rs`,
+`gamepad.rs`), gilrs-core 0.6.8 (`platform/{linux,windows_wgi,windows_xinput,macos}`); kernel
+`Documentation/input/ff.rst`, `drivers/input/ff-memless.c`, `drivers/input/joystick/xpad.c`,
+`drivers/hid/hid-{playstation,sony,nintendo}.c`; SDL3's `include/SDL3/SDL_hints.h`,
+`SDL_joystick.h` and `src/joystick/hidapi/SDL_hidapi_{ps4,ps5,switch,xbox360,xboxone}.c` as a
+hardware reference; learn.microsoft.com pages for `XINPUT_VIBRATION`, `XInputSetState`,
+`getting-started-with-xinput`, `Windows.Gaming.Input.GamepadVibration`, Xbox Accessibility
+Guideline 110; partner.steamgames.com `ISteamInput`; local `/usr/lib/udev/rules.d/70-uaccess.rules`.
+
 
 - gilrs 0.11.2 and gilrs-core 0.6.8, `~/.cargo/registry/src/index.crates.io-*`
   (files as cited above).

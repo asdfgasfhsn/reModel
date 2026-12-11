@@ -314,6 +314,12 @@ pub struct Model2Bus {
     /// The cabinet's drive board, if the game has one: commands on I/O
     /// register 4, replies on register 3 (in place of port `inputs[2]`).
     pub drive: Option<Drive>,
+    /// Diagnostics, not machine state (never saved or hashed): when a
+    /// player has switched it on (`Some`), the command bytes the game
+    /// writes to the drive board's register, in order, for it to read and
+    /// clear each frame (force feedback, docs/force-feedback.md). Games
+    /// with no drive board model send theirs here too.
+    pub ff_tap: Option<Vec<u8>>,
     /// The communication board in the expansion slot at `0x1A10000`, if
     /// the game has one fitted (`model2::link`); empty slots read as all
     /// ones.
@@ -568,6 +574,7 @@ impl Model2Bus {
             eeprom: Eeprom::new(),
             controls: &roms.game.controls,
             drive: roms.game.drive_board.map(Drive::new),
+            ff_tap: None,
             link: roms.game.link_board.map(crate::link::Link::new),
             link_trace: None,
             gun: roms
@@ -1005,6 +1012,9 @@ impl Model2Bus {
                     r[reg + k] = b;
                 }
                 if reg + k == 17 {
+                    if let Some(t) = &mut self.ff_tap {
+                        t.push(b);
+                    }
                     if let Some(d) = &mut self.drive {
                         d.command(b);
                     }
@@ -1135,6 +1145,9 @@ impl Model2Bus {
             // Port A: bit 5 DI, bit 6 CS, bit 7 CLK.
             0 => self.eeprom.set_lines(v & 0x40 != 0, v & 0x80 != 0, v & 0x20 != 0),
             4 => {
+                if let Some(t) = &mut self.ff_tap {
+                    t.push(v);
+                }
                 if let Some(d) = &mut self.drive {
                     d.command(v);
                 }
