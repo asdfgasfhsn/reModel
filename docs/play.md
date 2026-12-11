@@ -2674,8 +2674,30 @@ picture keeps the last aim. A gamepad's sticks aim as in `hotd`.
 | fire (`trigger1`) | Space | left button | right trigger, A |
 | missile (`missile1`) | X | right button | left trigger, B |
 
-With a fresh EEPROM the crosshair follows the pointer; the game's GUN
-CALIBRATION in the test menu changes that.
+reModel starts the game with the guns calibrated for a pointer (the
+game's own blank EEPROM leaves the crosshair stuck at the lower left), so
+the crosshair follows the pointer from the first start, including a
+`bel/eeprom.bin` saved by an earlier version. A calibration made in the
+test menu (GUN CALIBRATION) is kept and changes that: to calibrate, push
+each gun to the lower-left and upper-right corners of the picture and pull
+the trigger; to go back, delete `eeprom.bin` (or use "Back to factory
+settings").
+
+### Rail Chase 2 (`rchase2`)
+
+The ride is aimed with a stick, not a mounted gun. The mouse, touch or any
+pointer that shows up as a mouse (a Wiimote on a DolphinBar) is player 1's
+stick: the reticle goes where the pointer is, and the left button fires.
+The pad's left stick and the arrow keys still steer it directly, and win
+while they are held off centre; letting go leaves the reticle where the
+pointer is. One coin is one credit and a one-player ride costs two.
+
+| Control | Keys | Mouse | Gamepad |
+|---|---|---|---|
+| coin | C, 5 | | Back |
+| start (player 1, 2) | Enter or 1, 2 | | Start |
+| aim | arrows | move | left stick, D-pad |
+| shot (`shot`) | X, Space | left button | A, right shoulder |
 
 ## The menu
 

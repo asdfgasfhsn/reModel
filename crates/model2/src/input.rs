@@ -233,8 +233,8 @@ pub fn idle_bytes(controls: &Controls) -> ([u8; 4], [u8; 8]) {
     for a in controls.analogs {
         analog[a.channel as usize] = a.centre;
     }
-    for g in controls.guns {
-        if let romset::GunSource::Analog { x, y } = g.source {
+    for (p, g) in controls.guns.iter().enumerate() {
+        if let (romset::GunSource::Analog { x, y }, false) = (g.source, controls.gun_has_stick(p)) {
             let (rx, ry) = g.raw(0.5, 0.5);
             analog[x as usize] = rx.min(255) as u8;
             analog[y as usize] = ry.min(255) as u8;
@@ -345,7 +345,10 @@ pub fn release_all(bus: &mut Model2Bus) {
         bus.analog[a.channel as usize] = a.centre;
     }
     for p in 0..bus.controls.guns.len() {
-        set_gun(bus, p, Some((0.5, 0.5)));
+        // (A gun that is also a stick rests where the stick does.)
+        if !bus.controls.gun_has_stick(p) {
+            set_gun(bus, p, Some((0.5, 0.5)));
+        }
     }
 }
 
@@ -365,7 +368,14 @@ pub fn set_gun(bus: &mut Model2Bus, player: usize, at: Option<(f32, f32)>) -> bo
         }
         // A mounted gun stays where it was when the pointer leaves the view.
         romset::GunSource::Analog { x, y } => {
-            if let Some((ax, ay)) = at {
+            // A stick on the same channels (`rchase2`) that is off centre this
+            // frame (`apply_player` set it) is what aims.
+            let held = bus
+                .controls
+                .analogs
+                .iter()
+                .any(|a| (a.channel == x || a.channel == y) && bus.analog[a.channel as usize] != a.centre);
+            if let (Some((ax, ay)), false) = (at, held) {
                 let (rx, ry) = gun.raw(ax, ay);
                 bus.analog[x as usize] = rx.min(255) as u8;
                 bus.analog[y as usize] = ry.min(255) as u8;
@@ -668,6 +678,24 @@ mod tests {
         assert_eq!(s.events[1].action, Action::Gun { player: 1, at: None });
         assert!(InputScript::parse("gun1=496:0@1", c).is_err());
         assert!(InputScript::parse("gun1=5@1", c).is_err());
+    }
+
+    /// A pointer drives `rchase2`'s stick channels (X on 1, Y on 3) and
+    /// rests on the stick's centre: no aim, and the middle of the view, are
+    /// not what the stick reads at rest.
+    #[test]
+    fn a_pointer_aims_a_stick_game_through_its_channels() {
+        let c = &romset::games::find("rchase2").unwrap().controls;
+        let (_, idle) = idle_bytes(c);
+        assert_eq!((idle[1], idle[3]), (0x80, 0x80));
+        let s = InputScript::parse("gun1=0:0@1-2,gun1=495:383@3", c).unwrap();
+        let (_, left_top) = s.frame_bytes(1, c).unwrap();
+        assert_eq!((left_top[1], left_top[3]), (0xC0, 0xC0));
+        let (_, right_bottom) = s.frame_bytes(3, c).unwrap();
+        assert_eq!(right_bottom[1], 0x40);
+        assert!(right_bottom[3] < 0x40);
+        // Frames the script doesn't aim stay at rest.
+        assert_eq!(s.frame_bytes(9, c).unwrap().1[1], 0x80);
     }
 
     #[test]

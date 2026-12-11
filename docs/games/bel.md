@@ -38,13 +38,46 @@ says 1998). The sound program is EPL's (`docs/hw/sound.md` §7).
   player 2's pitch (`GunSource::Analog`). One coin a credit by default.
 - *Confirmed (from the test menu):* GUN CALIBRATION asks for each gun at
   its lower-left then upper-right stops: yaw grows to the right and pitch
-  upwards. With the defaults of a fresh EEPROM the crosshair can't reach
-  the view's edges; the manifest's ranges (X −19 to 273, Y 273 to −18,
-  clamped to 0-255) put it on the aimed pixel to within a few pixels,
-  measured from the crosshair lines at three aims.
+  upwards. With the stops calibrated to the ADC's whole range (0 to 255)
+  the manifest's ranges (X −19 to 273, Y 273 to −18, clamped to 0-255) put
+  the crosshair on the aimed pixel to within a few pixels, measured from
+  the crosshair lines at three aims, and again by eye (2026-12-11, issue
+  #34) at (60, 60), (430, 60), (60, 260), (430, 260) and (248, 160): the
+  ring and its lines land on each, the lower aims stopping at the bottom of
+  the picture's frame.
+- *Confirmed (by running it, 2026-12-11, issue #34):* **a blank EEPROM
+  leaves the crosshair stuck.** The game's first boot writes its default
+  record with the guns' four lower stops (record bytes `0x17`-`0x1A`) at
+  `0xFF` and no calibration of its own, and then draws its crosshair (a
+  green ring with full-width lines) pinned at the lower-left corner of the
+  picture whatever the guns read: with a fresh EEPROM, and with the one the
+  player had saved from it, a script aiming at (60, 60) and at (430, 320)
+  gives pictures identical to the pixel for 3,000 frames while the game's
+  RAM does read the two aims (the test menu shows the raw values: 0x11/0xE3
+  and 0xEA/0x1E). A cabinet's operator calibrates the guns in the test
+  menu; a player with a mouse never would. With the four stops at 0 (what
+  GUN CALIBRATION saves when both guns are pushed to the corners) the
+  crosshair follows the aim. The game takes no other mark of calibration
+  into account (the flag byte at `0x26` the menu sets made no difference).
+  The game's record, copy A at `0x00` and copy B at `0x40`: the checksum
+  word (the 16-bit little-endian words from `0x02` to `0x27` summed, which
+  gives `0x819D` for the blank record and `0x81A0` after calibrating, as
+  the game wrote them), a counter, `LMC!`, then the settings. The player
+  therefore starts `bel` from the game's default record with the stops at 0
+  when there is no `eeprom.bin`, and sets them to 0 (checksums fixed, both
+  copies) in a saved one that still has `0xFF` there; a record the game
+  itself would reject is replaced, and a calibration made in the test menu
+  is never touched (`romset::gun_cal`; the CLI's `run` and the benchmarks
+  still start from a blank EEPROM, so their hashes do not move).
+  *Unconfirmed:* that bytes `0x19`-`0x1A` are gun 2's lower stops (the
+  menu shows four MIN values and the game saved all four as 0; gun 2 was
+  not aimed in play), and where the game keeps the upper stops (not found:
+  their default `0xFF` is what the ranges assume).
 - *Seen, unconfirmed:* an `eeprom.bin` written while probing the test
-  menu left the guns not moving in game; a fresh one works. Small blue
-  specks show through some terrain seams.
+  menu left the guns not moving in game (consistent with stops left at
+  odd values by an abandoned calibration: delete `eeprom.bin`, or
+  calibrate to the corners). Small blue specks show through some terrain
+  seams.
 - *Confirmed (by running it):* the coin-start script plays the first
   mission to the game over, scoring hits; `make sound GAME=bel` renders
   the commands with music throughout. `make state-check GAME=bel`

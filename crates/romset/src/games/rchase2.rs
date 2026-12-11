@@ -1,6 +1,6 @@
 use super::rom;
 use crate::controls::{button, AnalogInput};
-use crate::{Board, Controls, Game, PadAxis, PadButton, Role};
+use crate::{Board, Controls, Game, Gun, GunSource, PadAxis, PadButton, Reload, Role};
 
 /// Rail Chase 2 (Sega, 1995), Model 2B-CRX: the program writes both SHARCs'
 /// host windows (`0x8C0000`, `0x840000`) and the 2B sound UART (`0x9C0000`)
@@ -150,7 +150,38 @@ const CONTROLS: Controls = Controls {
             steering: false,
         },
     ],
-    guns: &[],
+    // A pointer (mouse, touch, a Wiimote or lightgun that shows up as a
+    // mouse) moves the reticle by driving the stick's two channels; a stick
+    // or key held off centre wins while it is held. The stick reads high to
+    // the left and upwards, and the reticle's rest (0x80) is not the view's
+    // middle in X, so each range bends there (`x_knee`); measured on the
+    // first stage (docs/games/rchase2.md, "Aiming with a pointer"). The
+    // shot button is the trigger; there is no reloading, the reload
+    // controls just fire.
+    guns: &[
+        Gun {
+            name: "gun1",
+            source: GunSource::Analog { x: 1, y: 3 },
+            x_range: (0xC0, 0x40),
+            y_range: (0xC0, 43),
+            trigger: "shot",
+            reload: Reload::Offscreen,
+            keys_reload: &[],
+            x_knee: Some((0.374, 0x80)),
+            y_knee: Some((0.499, 0x80)),
+        },
+        Gun {
+            name: "gun2",
+            source: GunSource::Analog { x: 0, y: 2 },
+            x_range: (0xC0, 0x40),
+            y_range: (0xC0, 43),
+            trigger: "shot2",
+            reload: Reload::Offscreen,
+            keys_reload: &[],
+            x_knee: Some((0.374, 0x80)),
+            y_knee: Some((0.499, 0x80)),
+        },
+    ],
     shifter: None,
     // Two coins (the one-player ride costs two credits) and start, then a
     // shot every 20 frames with the stick centred.

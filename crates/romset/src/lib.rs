@@ -11,6 +11,7 @@ pub mod bindings;
 pub mod controls;
 pub mod feedback;
 pub mod games;
+pub mod gun_cal;
 pub mod kept;
 pub mod locate;
 pub mod operator;

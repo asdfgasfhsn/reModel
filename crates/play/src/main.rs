@@ -2306,8 +2306,15 @@ impl Play {
                             machine.bus.settings_load(play.settings.store, &image);
                         }
                         None => {
-                            if let Some(bytes) = &mine {
-                                machine.bus.eeprom.load(bytes);
+                            // A game whose guns the cabinet's operator calibrates (`bel`) starts
+                            // calibrated for a pointer unless the player's own file is (gun_cal).
+                            match romset::gun_cal::start_image(game.id, mine.as_deref()) {
+                                Some(image) => machine.bus.eeprom.load(&image),
+                                None => {
+                                    if let Some(bytes) = &mine {
+                                        machine.bus.eeprom.load(bytes);
+                                    }
+                                }
                             }
                             if let (Some(k), Some(image)) = (kept, &kept_file) {
                                 machine.bus.settings_load(k.store(), image);
@@ -3874,12 +3881,17 @@ impl Play {
                     use model2::input::{apply_gun, held, GunState};
                     let (reload0, reload1) = (held(&devices, b.reload(0)), held(&devices, b.reload(1)));
                     let mut stick = self.stick.update(&devices, b);
+                    // A game whose gun is also a stick (`rchase2`) is aimed by the pad's sticks
+                    // and keys directly; only the mouse comes through here.
+                    let by_stick = bus.controls.gun_has_stick(0);
                     if self.mouse_used && !in_menu {
                         let [trigger, reload] = self.mouse_buttons;
                         apply_gun(bus, 0, GunState { at: mouse_aim, trigger, reload: reload || reload0 });
                         stick.reload |= reload1;
-                        apply_gun(bus, 1, stick);
-                    } else {
+                        if !by_stick {
+                            apply_gun(bus, 1, stick);
+                        }
+                    } else if !by_stick {
                         stick.reload |= reload0;
                         apply_gun(bus, 0, stick);
                     }
@@ -3917,7 +3929,12 @@ impl Play {
     /// aims a gun in a gun game (the mouse has the system cursor).
     fn stick_crosshair(&self) -> Option<(f32, f32)> {
         let (g, s) = (self.gpu.as_ref()?, self.session.as_ref()?);
-        if s.game.controls.guns.is_empty() || self.pad.is_none() || s.script.is_some() || s.preview {
+        if s.game.controls.guns.is_empty()
+            || s.game.controls.gun_has_stick(0)
+            || self.pad.is_none()
+            || s.script.is_some()
+            || s.preview
+        {
             return None;
         }
         let (x, y) = self.stick.at;

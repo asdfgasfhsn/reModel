@@ -109,6 +109,39 @@ the wire test the game runs at boot.
   bench gives the same state hash at 4.6x real time. `make jit-lockstep`
   is not needed: the JIT bench gives the same hash too.
 
+## Aiming with a pointer
+
+- *Confirmed (by running it, 2026-12-11, issue #34):* before this, the
+  manifest had no gun for `rchase2`, so a mouse, touch or a pointer that
+  shows up as a mouse (a Wiimote on a DolphinBar) did nothing, and the
+  reticle stayed where the stick rest put it: the player could only steer
+  it with the pad's left stick or the arrow keys. A pointer now drives
+  player 1's stick channels (X channel 1, Y channel 3: `GunSource::Analog`,
+  the shot button as the trigger, no reloading), and a stick or key held off
+  centre wins over it for as long as it is held.
+- *Confirmed (by running it):* the reticle's mapping, measured on the
+  first stage with the stick held at 0xC0, 0xB0, ... 0x40 in turn for 60
+  frames and the reticle's centre read from the picture (496x384 view):
+  **X** 0xC0 is the left edge, 0x80 (rest) is **x = 185**, not the
+  middle, and 0x40 the right edge; the left half is 2.9 pixels a step
+  and the right half 4.8, so the range bends at the rest value (`Gun::
+  x_knee`). **Y**: 0xC0 is the top, 0x80 is y = 191.5 (the middle) at 3.0
+  pixels a step up, and 2.25 pixels a step down, which would reach y = 336
+  at 0x40 (extrapolated from 0x50, which reads 299.5; the reticle shows no
+  lower than about y = 320). Aimed at a
+  grid of 30 points (x 20 to 450, y 30 to 330, 30 frames each) the reticle's
+  centre landed within 2 pixels of the aim in the readings not spoiled by
+  explosions in the same yellow, except at the left edge (an aim at x = 20
+  reads 24 to 26: the bracket is clipped by the view's edge) and below
+  about y = 320, where the reticle stops (aims at y = 330 read 311 to 320).
+  The manifest's ranges (X 0xC0 to 0x40 with the knee at
+  0.374 of the width, Y 0xC0 to 43 with the knee at 0.499) are those.
+- *Unconfirmed:* player 2's stick (channels 0 and 2) with the same
+  mapping; a real pointer (a Wiimote's, a light gun's) rather than the
+  scripted `gun1=X:Y`; whether the in-game lock-on, which follows the
+  reticle, aims correctly with a pointer in later stages (the first stage
+  only was run).
+
 ## Wide views: the sky
 
 Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9
@@ -121,8 +154,8 @@ Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky se
 3. Later stages: the coin-start script stands still and takes damage.
 4. What the real drive board answers, and what the command bytes mean
    (the motion).
-5. Mouse aiming (the stick drives a reticle; a `Gun`-style pointer would
-   need the reticle's mapping measured, as `gunblade`'s).
+5. Player 2's pointer (player 2's stick has the same mapping, channels 0
+   and 2, *unmeasured*); a real light gun or Wiimote through a pointer.
 
 ## Settings persistence
 

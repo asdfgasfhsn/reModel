@@ -74,6 +74,13 @@ pub struct Gun {
     pub reload: Reload,
     /// Keys that reload (the trigger's keys are the trigger button's).
     pub keys_reload: &'static [&'static str],
+    /// Where the game's own mapping bends, for a game whose aim is not one
+    /// straight line from edge to edge (`rchase2`'s stick: the reticle's
+    /// middle is off the view's): a view fraction across (or down) and the
+    /// raw value the game puts there. The range is then two lines, each end
+    /// to the knee.
+    pub x_knee: Option<(f32, i16)>,
+    pub y_knee: Option<(f32, i16)>,
 }
 
 /// Where a board reads a gun's position.
@@ -116,8 +123,16 @@ impl Gun {
     /// The raw X and Y for an aim at `(x, y)` in view coordinates (0 to 1;
     /// clamped to the view; raw values below 0 read 0).
     pub fn raw(&self, x: f32, y: f32) -> (u16, u16) {
-        let map = |(a, b): (i16, i16), t: f32| (a as f32 + t.clamp(0.0, 1.0) * (b as f32 - a as f32)).round() as u16;
-        (map(self.x_range, x), map(self.y_range, y))
+        let map = |(a, b): (i16, i16), knee: Option<(f32, i16)>, t: f32| {
+            let t = t.clamp(0.0, 1.0);
+            let v = match knee {
+                Some((k, m)) if t < k => a as f32 + t / k * (m as f32 - a as f32),
+                Some((k, m)) => m as f32 + (t - k) / (1.0 - k) * (b as f32 - m as f32),
+                None => a as f32 + t * (b as f32 - a as f32),
+            };
+            v.round() as u16
+        };
+        (map(self.x_range, self.x_knee, x), map(self.y_range, self.y_knee, y))
     }
 }
 
@@ -496,6 +511,15 @@ impl Controls {
         self.analogs.iter().find(|a| a.name == name)
     }
 
+    /// Whether player `player`'s gun also has a stick: an analog input on
+    /// its aim channels (`rchase2`: the reticle is the stick's). A pointer
+    /// then aims only while the stick and its keys are at rest, and a
+    /// gamepad's sticks drive the analog directly rather than a cursor.
+    pub fn gun_has_stick(&self, player: usize) -> bool {
+        let Some(GunSource::Analog { x, y }) = self.guns.get(player).map(|g| g.source) else { return false };
+        self.analogs.iter().any(|a| a.channel == x || a.channel == y)
+    }
+
     /// The gun called `name`, with its player index (0 for the first).
     pub fn gun(&self, name: &str) -> Option<(usize, &Gun)> {
         self.guns.iter().enumerate().find(|(_, g)| g.name == name)
@@ -736,6 +760,32 @@ mod tests {
         assert_eq!(gun.raw(-1.0, 2.0), (r(gun.x_range.0), r(gun.y_range.1)));
         let (mx, my) = gun.raw(0.5, 0.5);
         assert!(mx > r(gun.x_range.0) && mx < r(gun.x_range.1) && my > r(gun.y_range.0) && my < r(gun.y_range.1));
+    }
+
+    /// `rchase2`'s reticle sits off the view's middle with the stick at
+    /// rest: the gun's range bends at the stick's centre (measured, see
+    /// docs/games/rchase2.md), so a pointer at the reticle's rest position
+    /// reads the stick's centre and the view's edges read its ends.
+    #[test]
+    fn a_gun_with_a_knee_bends_at_it() {
+        let (_, gun) = crate::games::RCHASE2.controls.gun("gun1").unwrap();
+        assert_eq!(gun.raw(0.0, 0.0), (0xC0, 0xC0));
+        assert_eq!(gun.raw(1.0, 1.0), (0x40, 43));
+        assert_eq!(gun.raw(0.374, 0.499), (0x80, 0x80));
+        let (x1, _) = gun.raw(0.2, 0.5);
+        let (x2, _) = gun.raw(0.7, 0.5);
+        assert!(x1 > 0x80 && x2 < 0x80, "{x1} {x2}");
+        // A gun with no knee stays one line.
+        let (_, g) = crate::games::HOTD.controls.gun("gun1").unwrap();
+        assert!(g.x_knee.is_none() && g.y_knee.is_none());
+    }
+
+    #[test]
+    fn a_stick_gun_is_one_whose_aim_channels_a_stick_also_drives() {
+        use crate::games::{BEL, RCHASE2, TOPSKATR};
+        assert!(RCHASE2.controls.gun_has_stick(0) && RCHASE2.controls.gun_has_stick(1));
+        assert!(!BEL.controls.gun_has_stick(0));
+        assert!(!TOPSKATR.controls.gun_has_stick(0));
     }
 
     #[test]

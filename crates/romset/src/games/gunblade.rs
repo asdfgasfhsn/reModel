@@ -93,6 +93,8 @@ const CONTROLS: Controls = Controls {
             trigger: "trigger1",
             reload: Reload::Offscreen,
             keys_reload: &[],
+            x_knee: None,
+            y_knee: None,
         },
         Gun {
             name: "gun2",
@@ -102,6 +104,8 @@ const CONTROLS: Controls = Controls {
             trigger: "trigger2",
             reload: Reload::Offscreen,
             keys_reload: &[],
+            x_knee: None,
+            y_knee: None,
         },
     ],
     // One coin and start, a shot at EASY on the mission select, then aim at

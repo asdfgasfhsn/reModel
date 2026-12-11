@@ -1817,6 +1817,10 @@ pub async fn start(
     }
     let roms = romset::RomSet::from_chips(game, chips, false).map_err(|e| err(&e))?;
     let mut machine = model2::Machine::new(&roms);
+    // The page keeps no EEPROM: a game whose guns need calibrating starts calibrated for a pointer.
+    if let Some(image) = romset::gun_cal::start_image(game.id, None) {
+        machine.bus.eeprom.load(&image);
+    }
     let remote_geo = geo.is_some();
     let smooth = SMOOTH.with(|s| s.get());
     if !remote_geo {

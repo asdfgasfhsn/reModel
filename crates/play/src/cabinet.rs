@@ -106,6 +106,10 @@ impl Cabinet {
             match f.seats.held(g) {
                 // A pad aims its own gun with the sticks.
                 Some(Who::Pad(_)) => {
+                    // (A gun that is a stick, `rchase2`'s, is aimed by the pad's sticks directly.)
+                    if bus.controls.gun_has_stick(g) {
+                        continue;
+                    }
                     let Some((_, b, d)) = source(Some(g)) else { continue };
                     let mut state = self.sticks[g].update(d, base);
                     state.reload |= held(d, b.reload(g));
@@ -121,7 +125,7 @@ impl Cabinet {
                     if f.mouse.used && !f.in_menu && (who == Some(Who::Keyboard) || kb.is_none()) {
                         let [trigger, r] = f.mouse.buttons;
                         apply_gun(bus, g, GunState { at: f.mouse.aim, trigger, reload: r || reload });
-                    } else if g == 0 {
+                    } else if g == 0 && !bus.controls.gun_has_stick(g) {
                         // No mouse: the loose pad's sticks aim, as in a single player's game.
                         let mut state = f.loose_stick.update(d, base);
                         state.reload |= reload;

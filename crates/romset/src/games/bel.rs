@@ -103,8 +103,10 @@ const CONTROLS: Controls = Controls {
     analogs: &[],
     // Each gun's yaw and pitch are potentiometers on the ADC: yaw grows to
     // the right, pitch upwards. The ranges put the crosshair on the aimed
-    // pixel with a fresh EEPROM's calibration; it can't reach the view's
-    // edges, so they run past 0-255 and clamp. The guns can't point off
+    // pixel with the guns calibrated to the ADC's whole range, which the
+    // player makes the start state (`gun_cal`: the game's own blank
+    // EEPROM leaves the crosshair stuck, docs/games/bel.md); it can't reach
+    // the view's edges, so they run past 0-255 and clamp. The guns can't point off
     // the screen: the reload controls press the missile button instead.
     guns: &[
         Gun {
@@ -115,6 +117,8 @@ const CONTROLS: Controls = Controls {
             trigger: "trigger1",
             reload: Reload::Button("missile1"),
             keys_reload: &[],
+            x_knee: None,
+            y_knee: None,
         },
         Gun {
             name: "gun2",
@@ -124,6 +128,8 @@ const CONTROLS: Controls = Controls {
             trigger: "trigger2",
             reload: Reload::Button("missile2"),
             keys_reload: &[],
+            x_knee: None,
+            y_knee: None,
         },
     ],
     // One coin and start, then aim at the middle and either side in turn,

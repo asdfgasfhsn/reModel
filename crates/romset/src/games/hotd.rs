@@ -103,6 +103,8 @@ const CONTROLS: Controls = Controls {
             trigger: "trigger1",
             reload: Reload::Offscreen,
             keys_reload: &["KeyR"],
+            x_knee: None,
+            y_knee: None,
         },
         Gun {
             name: "gun2",
@@ -112,6 +114,8 @@ const CONTROLS: Controls = Controls {
             trigger: "trigger2",
             reload: Reload::Offscreen,
             keys_reload: &[],
+            x_knee: None,
+            y_knee: None,
         },
     ],
     // Two coins and start, then aim at the middle and either side in turn,

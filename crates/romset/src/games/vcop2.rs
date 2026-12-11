@@ -101,6 +101,8 @@ const CONTROLS: Controls = Controls {
             trigger: "trigger1",
             reload: Reload::Offscreen,
             keys_reload: &["KeyR"],
+            x_knee: None,
+            y_knee: None,
         },
         Gun {
             name: "gun2",
@@ -110,6 +112,8 @@ const CONTROLS: Controls = Controls {
             trigger: "trigger2",
             reload: Reload::Offscreen,
             keys_reload: &[],
+            x_knee: None,
+            y_knee: None,
         },
     ],
     shifter: None,
