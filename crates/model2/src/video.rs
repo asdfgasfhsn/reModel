@@ -1579,15 +1579,32 @@ fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Vec<(Vec<usize>, usize)
     }
     let reach_y = if view.hud_element_windows & (1 << FINE_ROWS) != 0 { 1 } else { 2 };
     let (split_cell, split_rows) = ((view.hud_split.0 / 8) as i32, (view.hud_split.1 / 8) as i32);
-    // The split holds only while its column is clear in the rows it covers:
-    // text that runs across it (a title, "RESULTS") is one piece.
-    let split_cell = if split_cell > 0 && (0..split_rows as usize).all(|cy| !used[cy * CELLS_X + split_cell as usize]) {
-        split_cell
+    // The split holds in the rows where its column is clear: text that runs
+    // across it (a title, "RESULTS", a message under the gauge) is one piece,
+    // but only in its own rows; the rest of the split stays, so POSITION does
+    // not drop back to the gauge's third while such text is up.
+    // A gauge's text that grows (a flashing speed) can reach the column: the
+    // split then moves to the nearest column within SPLIT_REACH cells that is
+    // clear, so POSITION still parts from it.
+    let clear =
+        |c: i32| c > 0 && (c as usize) < CELLS_X && (0..split_rows as usize).all(|cy| !used[cy * CELLS_X + c as usize]);
+    let split_cell = if split_cell > 0 {
+        (0..=SPLIT_REACH).flat_map(|d| [split_cell + d, split_cell - d]).find(|&c| clear(c)).unwrap_or(split_cell)
     } else {
-        0
+        split_cell
+    };
+    let crossing: Vec<bool> = (0..CELLS_Y)
+        .map(|cy| split_cell > 0 && cy < split_rows as usize && used[cy * CELLS_X + split_cell as usize])
+        .collect();
+    let cut = |cy: i32, ny: i32, cx: i32, nx: i32| {
+        split_cell > 0
+            && (cx < split_cell) != (nx < split_cell)
+            && cy.max(ny) < split_rows
+            && !crossing[cy as usize]
+            && !crossing[ny as usize]
     };
     let mut label = vec![usize::MAX; CELLS_X * CELLS_Y];
-    let mut elements = Vec::new();
+    let mut pieces: Vec<Vec<usize>> = Vec::new();
     for start in 0..used.len() {
         if !used[start] || label[start] != usize::MAX {
             continue;
@@ -1604,7 +1621,7 @@ fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Vec<(Vec<usize>, usize)
                         continue;
                     }
                     let n = ny as usize * CELLS_X + nx as usize;
-                    if split_cell > 0 && (cx < split_cell) != (nx < split_cell) && cy.max(ny) < split_rows {
+                    if cut(cy, ny, cx, nx) {
                         continue;
                     }
                     if used[n] && label[n] == usize::MAX {
@@ -1614,11 +1631,119 @@ fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Vec<(Vec<usize>, usize)
                 }
             }
         }
-        let (lo, hi) = members.iter().fold((usize::MAX, 0), |(a, b), &c| (a.min(c % CELLS_X), b.max(c % CELLS_X)));
-        let mid = (lo + hi + 1) * 4; // centre in game pixels
-        elements.push((members, third_offset(view, mid as f32)));
+        pieces.push(members);
     }
-    elements
+    join_text_lines(pieces, split_cell, split_rows, &crossing)
+        .into_iter()
+        .map(|members| {
+            let (lo, hi) = members.iter().fold((usize::MAX, 0), |(a, b), &c| (a.min(c % CELLS_X), b.max(c % CELLS_X)));
+            let mid = (lo + hi + 1) * 4; // centre in game pixels
+            let offset = third_offset(view, mid as f32);
+            (members, offset)
+        })
+        .collect()
+}
+
+/// How far, in cells, a game's HUD split column may move in a frame to find a
+/// clear column ([`hud_elements`]).
+const SPLIT_REACH: i32 = 3;
+
+/// The most blank cells between two words of one line of text for them to
+/// move together (`join_text_lines`). A game slides a line like
+/// "CREDIT      0" across the screen with spaces between its words;
+/// 3 covers the runs seen (2 or 3) and stays under the 4 cells between a
+/// scoreboard digit and a team badge (`dynabb97`), which are two pieces.
+const WORD_GAP: i32 = 3;
+
+/// The tallest piece, in cell rows, that counts as text (a line, or a short
+/// stack of them). Taller ones (gauges, frames, maps) keep their own third.
+const LINE_ROWS: i32 = 3;
+
+/// The width, in cells, from which a piece counts as across the whole screen.
+const FULL_WIDTH_CELLS: i32 = 40;
+
+/// Joins the pieces that are words of one line: pieces at most
+/// [`LINE_ROWS`] cell rows tall that both have cells on one cell row, with at
+/// most [`WORD_GAP`] blank cells between them there, so that a line gets one
+/// third (by its centre) and is not pulled apart when its words fall in
+/// different thirds. A line across the whole screen has its centre in the
+/// middle and stays put. Pieces on either side of the HUD split
+/// ([`View::hud_split`]) are never joined.
+fn join_text_lines(pieces: Vec<Vec<usize>>, split_cell: i32, split_rows: i32, crossing: &[bool]) -> Vec<Vec<usize>> {
+    // Per piece and cell row: the first and last cell column it has there.
+    let spans: Vec<Vec<(i32, i32, i32)>> = pieces
+        .iter()
+        .map(|m| {
+            let mut rows: Vec<(i32, i32, i32)> = Vec::new();
+            for &c in m {
+                let (x, y) = ((c % CELLS_X) as i32, (c / CELLS_X) as i32);
+                match rows.iter_mut().find(|r| r.0 == y) {
+                    Some(r) => (r.1, r.2) = (r.1.min(x), r.2.max(x)),
+                    None => rows.push((y, x, x)),
+                }
+            }
+            rows
+        })
+        .collect();
+    let tall = |s: &Vec<(i32, i32, i32)>| {
+        let (lo, hi) = s.iter().fold((i32::MAX, i32::MIN), |(a, b), r| (a.min(r.0), b.max(r.0)));
+        let (x0, x1) = s.iter().fold((i32::MAX, i32::MIN), |(a, b), r| (a.min(r.1), b.max(r.2)));
+        // A piece across most of the screen is centred whatever it holds, so
+        // a word joining it goes with it, not away from its own neighbours.
+        hi - lo >= LINE_ROWS && x1 - x0 < FULL_WIDTH_CELLS
+    };
+    let mut root: Vec<usize> = (0..pieces.len()).collect();
+    fn find(root: &mut [usize], mut i: usize) -> usize {
+        while root[i] != i {
+            root[i] = root[root[i]];
+            i = root[i];
+        }
+        i
+    }
+    for i in 0..pieces.len() {
+        if tall(&spans[i]) {
+            continue;
+        }
+        for j in i + 1..pieces.len() {
+            if tall(&spans[j]) {
+                continue;
+            }
+            let near = spans[i].iter().any(|a| {
+                spans[j].iter().any(|b| {
+                    if a.0 != b.0 {
+                        return false;
+                    }
+                    let gap = if a.2 < b.1 {
+                        b.1 - a.2 - 1
+                    } else if b.2 < a.1 {
+                        a.1 - b.2 - 1
+                    } else {
+                        0
+                    };
+                    let across_split = split_cell > 0
+                        && a.0 < split_rows
+                        && !crossing[a.0 as usize]
+                        && (a.2 < split_cell) != (b.2 < split_cell);
+                    gap <= WORD_GAP && !across_split
+                })
+            });
+            if near {
+                let (ri, rj) = (find(&mut root, i), find(&mut root, j));
+                root[rj] = ri;
+            }
+        }
+    }
+    let mut lines: Vec<Vec<usize>> = Vec::new();
+    let mut slot = vec![usize::MAX; pieces.len()];
+    for (i, members) in pieces.into_iter().enumerate() {
+        let r = find(&mut root, i);
+        if slot[r] == usize::MAX {
+            slot[r] = lines.len();
+            lines.push(Vec::new());
+        }
+        lines[slot[r]].extend(members);
+    }
+    lines
 }
 
 /// Where the extended layer puts original game pixel x for a HUD element
@@ -2134,6 +2259,166 @@ mod tests {
         // Other games name no column: nothing is split.
         let plain = View::new(1080, 16.0 / 9.0, Hud::Edges).with_hud_windows(&[], &[romset::HUD_SCREEN_POLYS]);
         assert_eq!(plain.hud_split, (0, 0));
+    }
+
+    /// A line of text with wide gaps between its words ("CREDIT      0",
+    /// slid across the screen by the game) moves as one piece by its
+    /// centre; a line across the whole screen stays centred; pieces too far
+    /// apart, on another row or taller than a line keep their own thirds.
+    #[test]
+    fn a_line_of_words_moves_as_one_piece() {
+        let blank = || vec![None; WIDTH * HEIGHT];
+        let fill = |hud: &mut Vec<Option<[u8; 3]>>, cx: usize, cy: usize| {
+            for y in cy * 8..cy * 8 + 8 {
+                for x in cx * 8..cx * 8 + 8 {
+                    hud[y * WIDTH + x] = Some([255, 255, 255]);
+                }
+            }
+        };
+        let view = View::new(1080, 16.0 / 9.0, Hud::Edges);
+        let (mid, far) = (view.pad.round() as usize, (2.0 * view.pad).round() as usize);
+        let shifts = |hud: &Vec<Option<[u8; 3]>>, view: &View| -> Vec<usize> {
+            let mut v: Vec<usize> = hud_elements(hud, view).iter().map(|e| e.1).collect();
+            v.sort();
+            v
+        };
+        // "CREDIT" (cells 30..36) and "0" (cell 39), three blank cells
+        // between: the line's centre is in the middle third; both move by pad.
+        let mut hud = blank();
+        for cx in 30..36 {
+            fill(&mut hud, cx, 40);
+        }
+        fill(&mut hud, 39, 40);
+        assert_eq!(hud_elements(&hud, &view).len(), 1);
+        assert_eq!(shifts(&hud, &view), vec![mid]);
+        // A word gap wider than WORD_GAP: two pieces, each by its own third.
+        let mut apart = blank();
+        for cx in 30..36 {
+            fill(&mut apart, cx, 40);
+        }
+        fill(&mut apart, 36 + WORD_GAP as usize + 1 + 10, 40);
+        assert_eq!(shifts(&apart, &view), vec![mid, far]);
+        // The same words on different rows are not a line.
+        let mut rows = blank();
+        for cx in 30..36 {
+            fill(&mut rows, cx, 40);
+        }
+        for cx in 44..46 {
+            fill(&mut rows, cx, 44);
+        }
+        assert_eq!(hud_elements(&rows, &view).len(), 2);
+        // A line across the whole screen (words in all three thirds) stays
+        // in the middle.
+        let mut wide = blank();
+        for start in [1, 10, 19, 28, 37] {
+            for cx in start..start + 6 {
+                fill(&mut wide, cx, 3);
+            }
+        }
+        assert_eq!(hud_elements(&wide, &view).len(), 1);
+        assert_eq!(shifts(&wide, &view), vec![mid]);
+        // Two lines two cell rows apart are one piece already; a word on the
+        // lower one, past a gap, still goes with it ("INSERT COIN(S)" over
+        // "CREDIT      0").
+        let mut stack = blank();
+        for cx in 30..44 {
+            fill(&mut stack, cx, 40);
+        }
+        for cx in 38..44 {
+            fill(&mut stack, cx, 42);
+        }
+        fill(&mut stack, 47, 42);
+        assert_eq!(hud_elements(&stack, &view).len(), 1);
+        // A tall piece (a gauge, over LINE_ROWS rows) does not join a line beside it.
+        let mut tall = blank();
+        for cy in 20..20 + LINE_ROWS as usize + 1 {
+            for cx in 4..8 {
+                fill(&mut tall, cx, cy);
+            }
+        }
+        for cx in 11..14 {
+            fill(&mut tall, cx, 21);
+        }
+        assert_eq!(hud_elements(&tall, &view).len(), 2);
+        // But a tall piece across the screen is centred anyway: a word beside
+        // it joins it (topskatr's CREDIT line sits under an empty table).
+        let mut table = blank();
+        for cy in 20..26 {
+            for cx in 0..46 {
+                fill(&mut table, cx, cy);
+            }
+        }
+        for cx in 49..53 {
+            fill(&mut table, cx, 22);
+        }
+        assert_eq!(hud_elements(&table, &view).len(), 1);
+        // The HUD split still parts a line's words: POSITION and the gauge.
+        let split = view.with_hud_windows(&[], &[romset::hud_split(344, 96)]);
+        let mut pos = blank();
+        for cx in 36..43 {
+            fill(&mut pos, cx, 8);
+        }
+        for cx in 44..58 {
+            fill(&mut pos, cx, 8);
+        }
+        assert_eq!(hud_elements(&pos, &split).len(), 2);
+        assert_eq!(hud_elements(&pos, &view).len(), 1);
+    }
+
+    /// A gauge whose text grows over the split column (daytona in a crash)
+    /// moves the split to the clear column beside it: POSITION keeps its edge.
+    #[test]
+    fn split_column_moves_to_a_clear_column_beside_it() {
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        let mut fill = |cx: usize, cy: usize| {
+            for y in cy * 8..cy * 8 + 8 {
+                for x in cx * 8..cx * 8 + 8 {
+                    hud[y * WIDTH + x] = Some([255, 255, 255]);
+                }
+            }
+        };
+        for cx in 36..45 {
+            fill(cx, 8);
+        }
+        for cx in 47..58 {
+            fill(cx, 8);
+        }
+        let view =
+            View::new(1080, 16.0 / 9.0, Hud::Edges).with_hud_windows(&[], &[romset::hud_split(344, 96), FINE_ROWS]);
+        let els = hud_elements(&hud, &view);
+        assert_eq!(els.len(), 2);
+        let shift_of = |col: usize| els.iter().find(|(m, _)| m.contains(&(8 * CELLS_X + col))).unwrap().1;
+        assert_eq!(shift_of(40), view.pad.round() as usize);
+        assert_eq!(shift_of(50), (2.0 * view.pad).round() as usize);
+    }
+
+    /// Text that crosses the split column (a message under the gauge)
+    /// joins only the rows it is in: POSITION keeps its edge while it is up.
+    #[test]
+    fn text_across_the_split_column_leaves_position_at_the_edge() {
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        let mut fill = |cx: usize, cy: usize| {
+            for y in cy * 8..cy * 8 + 8 {
+                for x in cx * 8..cx * 8 + 8 {
+                    hud[y * WIDTH + x] = Some([255, 255, 255]);
+                }
+            }
+        };
+        for cx in 36..43 {
+            fill(cx, 5);
+        }
+        for cx in 44..58 {
+            fill(cx, 5);
+        }
+        for cx in 39..57 {
+            fill(cx, 9);
+        }
+        let view =
+            View::new(1080, 16.0 / 9.0, Hud::Edges).with_hud_windows(&[], &[romset::hud_split(344, 96), FINE_ROWS]);
+        let els = hud_elements(&hud, &view);
+        let shift_of = |col: usize| els.iter().find(|(m, _)| m.contains(&(5 * CELLS_X + col))).unwrap().1;
+        assert_eq!(shift_of(40), view.pad.round() as usize);
+        assert_eq!(shift_of(50), (2.0 * view.pad).round() as usize);
     }
 
     /// The radar's polygons (the dark square, the map) move by exactly what

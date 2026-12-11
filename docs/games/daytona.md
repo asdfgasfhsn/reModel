@@ -529,6 +529,12 @@ runs across it (the circuit and mission titles, `RESULTS`) is not cut. The map, 
 marker take their shift from the same function as the tiles (`third_offset`), so the square
 sits inside the corner brackets exactly as in 4:3 at every size. The right-hand HUD keeps its
 4:3 margin from the right edge (about 24 game pixels, as the left HUD keeps its 48).
+*Confirmed (by running it, the `wall-throw` tour at 16:9 with the HUD at the edges, a frame every 10):* in
+13 frames of 1000 (2790 to 5910, while the car scrapes and spins at the wall) POSITION went back to the
+middle offset. The `km/h` readout's cells grow over column 344 (cells 43 and 44 in the readout's row, with
+POSITION's digits from cell 46), so the split was switched off for the frame and the gauge's cell next to
+the digits joined them. Now the split moves to the nearest clear column within three cells (here 45), and
+text across the column that has no clear column beside it joins only its own rows; the 13 frames keep POSITION at the right edge.
 *Unconfirmed:* a scene polygon nearer than 1.5 that lies over the box's new place (the ground
 at the right of a low view, such as view 2) hides it as it would in 4:3.
 *Unconfirmed:* Expert; the clones (`daytonas`, `daytonase`, ...) share the manifest but

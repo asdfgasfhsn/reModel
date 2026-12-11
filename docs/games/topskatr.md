@@ -533,3 +533,8 @@ unchecked). No `SkySpec` needed.
 
 - *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* **the test menu's settings are all in the EEPROM.** GAME ASSIGNMENTS (ADVERTISE SOUND, GAME DIFFICULTY: changed to OFF and 5 / 8) and COIN ASSIGNMENTS (COIN/CREDIT SETTING # 2) changed and the menu left; a new start with only that `eeprom.bin` (no SRAM, no I/O record) shows both pages as set. The SRAM did not change with any setting. The player keeps only the EEPROM for this game, which is enough.
 - *Confirmed:* the game writes the backup SRAM (`0x1D00000`) during attract and play without any menu: a few bytes in blocks `0x0000`, `0x0100`, `0x0F00` and `0x1100` every few frames in attract (they change back and forth: counters or a clock, not settings), and more blocks (`0x0200`, `0x0E00`, `0x1D00`, `0x1E00`) during a coin-start race; it looks like bookkeeping. *Unconfirmed:* what each block holds; high scores were not looked for (no game over reached in a 5500-frame run).
+
+## Wide views: lines of text with the HUD at the edges
+
+- *Confirmed (by running it, 16:9, `--hud edges`):* the attract text the game slides across the screen (`CREDIT      0`, `INSERT        COIN(S)`) has its words in different thirds at times, and each third's edge rule pulled them apart (frames 1500, 2700, 3240 and 4440 of an attract run; a coin-start run at 11880). Joining the cells of a text row (at most three blank cells between words, pieces at most three rows tall) moves a line as one piece by its centre; docs/play.md, "HUD at the edges". Frame 2520 still shows `CREDIT` and `0` apart, but there the game itself has them 11 cells apart (a wider gap than a word space); the HUD centred shows the same.
+
