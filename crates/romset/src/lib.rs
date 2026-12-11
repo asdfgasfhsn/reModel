@@ -623,6 +623,12 @@ pub const HUD_SCREEN_POLYS: usize = 30;
 /// [`HUD_LONE_POLY_WINDOWS`] wants it to cover the whole screen.
 pub const HUD_LONE_BOXED_POLY_WINDOWS: usize = 29;
 
+/// A [`Game::hud_element_windows`] entry that splits the 2D HUD into finer
+/// elements in the vertical (cells one apart up or down join, not two), for
+/// a game whose HUD frame is drawn in pieces a few pixels apart (`daytona`'s
+/// radar corners under its POSITION box); not a window number.
+pub const HUD_FINE_ROWS: usize = 28;
+
 /// Where a game keeps the panorama it streams into a scrolled tile map
 /// a few columns ahead of the scroll (an enhancement reads it: wide views
 /// draw the sides from it, not from the map's stale columns;

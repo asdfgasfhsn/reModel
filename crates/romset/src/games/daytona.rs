@@ -33,8 +33,11 @@ pub static DAYTONA: Game = Game {
     run_ahead_max: 0,
     hud_windows: &[],
     // The mini map: flat polygons at depth 0 in window 0, in every camera
-    // and course tried (docs/games/daytona.md, "Wide views: the mini map").
-    hud_element_windows: &[crate::HUD_SCREEN_POLYS],
+    // and course tried (docs/games/daytona.md, "Wide views: the mini map"),
+    // with the radar square above it; the fine rows keep the radar's corner
+    // tiles apart from the POSITION box above them, so the radar, CONDITION
+    // box and map all go to the edge together.
+    hud_element_windows: &[crate::HUD_SCREEN_POLYS, crate::HUD_FINE_ROWS],
     // The sky panorama in the main data ROM (docs/games/daytona.md, "Wide
     // views: the sky seam"): plane B's first map, one 32-bit pointer to a
     // panorama per course (and one more) in the table at 0x2600020.

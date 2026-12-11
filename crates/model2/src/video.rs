@@ -305,6 +305,14 @@ pub const SCREEN_POLYS: usize = 30;
 /// mirror's frame) in place.
 pub const LONE_BOXED_POLY_WINDOWS: usize = 29;
 
+/// The bit of [`View::hud_element_windows`] (28) that makes the 2D HUD's
+/// elements finer in the vertical: cells join an element only when they are
+/// at most one cell apart up or down (two across, as always), not two. A HUD
+/// whose frame is drawn in pieces a few pixels apart (`daytona`'s radar
+/// corners under the POSITION box) then moves as separate elements, each by
+/// its own third, instead of the pieces riding with the text above them.
+pub const FINE_ROWS: usize = 28;
+
 impl View {
     /// The hardware's own 496x384.
     pub fn native() -> Self {
@@ -1554,6 +1562,7 @@ fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Vec<(Vec<usize>, usize)
             }
         }
     }
+    let reach_y = if view.hud_element_windows & (1 << FINE_ROWS) != 0 { 1 } else { 2 };
     let mut label = vec![usize::MAX; CELLS_X * CELLS_Y];
     let mut elements = Vec::new();
     for start in 0..used.len() {
@@ -1565,7 +1574,7 @@ fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Vec<(Vec<usize>, usize)
         while let Some(c) = stack.pop() {
             members.push(c);
             let (cx, cy) = ((c % CELLS_X) as i32, (c / CELLS_X) as i32);
-            for dy in -2..=2i32 {
+            for dy in -reach_y..=reach_y {
                 for dx in -2..=2i32 {
                     let (nx, ny) = (cx + dx, cy + dy);
                     if nx < 0 || ny < 0 || nx >= CELLS_X as i32 || ny >= CELLS_Y as i32 {
@@ -1685,7 +1694,7 @@ impl HudLayout {
             }
         }
         let element = |p: &crate::raster::Poly| {
-            let named = p.window < LONE_BOXED_POLY_WINDOWS && view.hud_element_windows & (1 << p.window) != 0;
+            let named = p.window < FINE_ROWS && view.hud_element_windows & (1 << p.window) != 0;
             named
                 || (boxed && p.window >= 1 && count[&p.window] == 1)
                 || (lone
@@ -1710,25 +1719,44 @@ impl HudLayout {
 /// under 0.0005; the nearest scene polygon seen is at 0.04).
 const SCREEN_DEPTH: f32 = 1e-3;
 
+/// The sort depth of the radar's flat polygons beside the map (`daytona`'s
+/// dark square and its car marker: the frame's blocks after the map's),
+/// and how far from it they may be.
+const RADAR_DEPTH: f32 = 1.5;
+const RADAR_DEPTH_TOLERANCE: f32 = 1e-3;
+
+/// How far (game pixels) a radar polygon may reach outside the map's
+/// columns and still go with it.
+const RADAR_REACH: f32 = 24.0;
+
 /// The flat polygons at sort depth 0 ([`SCREEN_POLYS`]) move together, by
 /// the third of the screen their group's box centre is in (`View::hud_shift`),
 /// so a map and its markers keep their layout. A depth of 0 comes only
-/// from a game's HUD art: scene polygons sort at their camera depth.
+/// from a game's HUD art: scene polygons sort at their camera depth. The
+/// flat polygons at depth 1.5 over the same columns (the radar square above
+/// the map, drawn by the game in the radar's own frame, whose corners are
+/// tiles) go with them, so the radar, CONDITION box and map stay one column.
 fn anchor_screen_polys(polys: &mut [crate::raster::Poly], view: &View) {
     let screen = |p: &crate::raster::Poly| p.texture.is_none() && p.key.abs() < SCREEN_DEPTH;
-    let (lo, hi) = polys
-        .iter()
-        .filter(|p| screen(p))
-        .flat_map(|p| p.points.iter())
-        .fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.x), a.1.max(v.x)));
-    if lo > hi {
+    let extent = |it: &mut dyn Iterator<Item = &crate::raster::Poly>| {
+        it.flat_map(|p| p.points.iter()).fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v.x), a.1.max(v.x)))
+    };
+    let (map_lo, map_hi) = extent(&mut polys.iter().filter(|p| screen(p)));
+    if map_lo > map_hi {
         return;
     }
+    let radar = |p: &crate::raster::Poly| {
+        p.texture.is_none()
+            && (p.key - RADAR_DEPTH).abs() < RADAR_DEPTH_TOLERANCE
+            && p.points.iter().all(|v| v.x >= map_lo - RADAR_REACH && v.x <= map_hi + RADAR_REACH)
+    };
+    let mine = |p: &crate::raster::Poly| screen(p) || radar(p);
+    let (lo, hi) = extent(&mut polys.iter().filter(|p| mine(p)));
     let dx = view.hud_shift((lo + hi) / 2.0);
     if dx == 0.0 {
         return;
     }
-    for p in polys.iter_mut().filter(|p| screen(p)) {
+    for p in polys.iter_mut().filter(|p| mine(p)) {
         shift_poly(p, dx);
     }
 }
@@ -1968,6 +1996,19 @@ mod tests {
         let x: Vec<f32> = p.iter().map(|p| p.points[0].x).collect();
         assert_eq!(x, [400.0 + pad, 450.0 + pad, 410.0, 420.0, 430.0 + pad]);
         assert_eq!(p[0].prev[0][0] / p[0].prev[0][2], 400.0 + pad);
+        // The radar square above the map (depth 1.5, over the map's
+        // columns) goes with it; one at that depth far from them, a
+        // textured one and a scene one at another depth stay.
+        let mut p = vec![
+            poly(400.0, 0.0, false),
+            poly(380.0, 1.5, false),
+            poly(100.0, 1.5, false),
+            poly(390.0, 1.5, true),
+            poly(390.0, 1.9, false),
+        ];
+        HudLayout::default().anchor(&mut p, &view);
+        let x: Vec<f32> = p.iter().map(|p| p.points[0].x).collect();
+        assert_eq!(x, [400.0 + pad, 380.0 + pad, 100.0, 390.0, 390.0]);
         // Centred: nothing moves.
         let mut q = vec![poly(200.0, 0.0, false)];
         HudLayout::default().anchor(&mut q, &view);
@@ -1977,6 +2018,35 @@ mod tests {
         let mut r = vec![poly(400.0, 0.0, false)];
         HudLayout::default().anchor(&mut r, &view);
         assert_eq!(r[0].points[0].x, 400.0);
+    }
+
+    /// The fine-rows selection ([`FINE_ROWS`]) keeps HUD pieces one blank
+    /// cell row apart in separate elements (`daytona`'s radar corners under
+    /// the POSITION box); without it they are one element and move alike.
+    #[test]
+    fn fine_rows_split_pieces_a_row_apart() {
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        let mut fill = |cx: usize, cy: usize| {
+            for y in cy * 8..cy * 8 + 8 {
+                for x in cx * 8..cx * 8 + 8 {
+                    hud[y * WIDTH + x] = Some([255, 255, 255]);
+                }
+            }
+        };
+        // A box of text on the right at cell row 8, and a corner piece
+        // under it at row 10 (row 9 blank), in the same columns.
+        for cx in 45..58 {
+            fill(cx, 8);
+        }
+        fill(50, 10);
+        let mut view = View::new(1080, 16.0 / 9.0, Hud::Edges);
+        let count = |view: &View| hud_elements(&hud, view).len();
+        assert_eq!(count(&view), 1);
+        view.hud_element_windows = 1 << FINE_ROWS;
+        let split = hud_elements(&hud, &view);
+        assert_eq!(split.len(), 2);
+        // Both are in the right third: each goes out by 2 * pad.
+        assert!(split.iter().all(|(_, s)| *s == (2.0 * view.pad).round() as usize));
     }
 
     /// A lone full-screen polygon window is anchored wherever the game

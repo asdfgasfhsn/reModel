@@ -502,8 +502,21 @@ four V.R. views (view 2 and view 4 pressed in the race) and on the Advanced cour
 (`wheel=0xA4`, a larger map). The manifest's `hud_element_windows` names
 `HUD_SCREEN_POLYS`: untextured polygons with a depth under 0.001 (any window) move together
 by the third of the screen their group's box is in, so the outline and the markers keep
-their layout, with the CONDITION box. The box of gray beside it (the radar's inner square,
-one polygon at depth 1.5 and a marker) is in the middle third, where nothing moves.
+their layout, with the CONDITION box. The radar's inner square (the dark dithered box above CONDITION: one polygon at depth 1.5, in
+the frame's block 3, and its car marker, blocks 4 and 5) is drawn at 1.5, not 0. *Confirmed (by
+running it, frame 3,000 of a Beginner coin-start run at 16:9 with the HUD at the edges):* the
+box stayed in the middle while the CONDITION box and the map went to the edge, and the
+radar's top corners (tiles) stayed with the POSITION box and the speed gauge above, which the
+tile HUD's grouping joins across the one blank cell row between them, so the radar frame came
+apart: the top corners and the box one `pad` from the left of where they started, the bottom
+corners, CONDITION and the map two. (This was in every release since the map was moved with the
+HUD, 0.18.1, commit cb1c7c7; before it the map stayed beside the box and away from CONDITION.) The manifest now
+also names `HUD_FINE_ROWS` (cells join an element only one row apart, not two, for this game),
+which makes the top corners an element of their own that goes out with CONDITION, and the
+selection moves the untextured depth-1.5 polygons over the map's columns (the box and its
+marker) with the map as part of its group. POSITION and the gauge stay together, in the middle.
+*Unconfirmed:* a scene polygon nearer than 1.5 that lies over the box's new place (the ground
+at the right of a low view, such as view 2) hides it as it would in 4:3.
 *Unconfirmed:* Expert; the clones (`daytonas`, `daytonase`, ...) share the manifest but
 were not rendered at a wide view; a depth under 0.001 could in principle meet a scene
 polygon right at the camera, none was seen in the attract, menus, races or results tried.
