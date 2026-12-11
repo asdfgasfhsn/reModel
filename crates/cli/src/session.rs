@@ -3072,8 +3072,10 @@ mod tests {
         let game = romset::games::find("topskatr").unwrap();
         let rom = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rom");
         let roms = RomSet::load(game, &rom, false).ok()?;
-        let out =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../out/scratch/{tag}-test-{}", std::process::id()));
+        // Prefixed with `session-`: the tag `moves` was the folder of the moves.rs test (same
+        // process id), whose spine build then deleted this test's files and vice versa.
+        let out = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../out/scratch/session-{tag}-test-{}", std::process::id()));
         std::fs::create_dir_all(&out).unwrap();
         std::env::set_var("REMODEL_LOCK_DIR", out.join("locks"));
         Some((game, roms, out))
