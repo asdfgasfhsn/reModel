@@ -16,7 +16,8 @@
 
 use gilrs::EventType;
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard};
+#[cfg(not(test))]
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// One game frame (the arcade's 57.52 Hz): a press shorter than this can
@@ -193,20 +194,28 @@ pub struct InputLog {
     pub frame: Duration,
 }
 
+#[cfg(not(test))]
 static LOG: Mutex<Option<InputLog>> = Mutex::new(None);
 
-/// The check's counters (shared: the player feeds them, the page reads them).
-pub fn log() -> MutexGuard<'static, Option<InputLog>> {
+/// Run `f` on the check's counters (shared: the player feeds them, the page
+/// reads them).
+#[cfg(not(test))]
+pub fn with<R>(f: impl FnOnce(&mut InputLog) -> R) -> R {
     let mut g = LOG.lock().unwrap_or_else(|e| e.into_inner());
-    if g.is_none() {
-        *g = Some(InputLog { frame: FRAME, ..Default::default() });
-    }
-    g
+    f(g.get_or_insert_with(|| InputLog { frame: FRAME, ..Default::default() }))
 }
 
-/// Run `f` on the counters.
+// In tests each thread has its own counters: tests run in parallel, and one
+// test's menu closing must not switch off another's check.
+#[cfg(test)]
+thread_local! {
+    static LOG: std::cell::RefCell<InputLog> =
+        std::cell::RefCell::new(InputLog { frame: FRAME, ..Default::default() });
+}
+
+#[cfg(test)]
 pub fn with<R>(f: impl FnOnce(&mut InputLog) -> R) -> R {
-    f(log().as_mut().unwrap())
+    LOG.with(|l| f(&mut l.borrow_mut()))
 }
 
 impl InputLog {
