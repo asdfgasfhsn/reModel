@@ -144,33 +144,71 @@ step, see ["A crash while starting the graphics"](#startup-crash). Details: ["Fi
 
 A graphics driver that crashes the whole player while it starts (issue #26:
 an access violation in an Intel Vulkan driver on Windows) can't be caught
-from inside, so the player works around it on the next start. Before the
-graphics steps it writes `gpu-start.txt` in the data folder (the one
-RecompLauncher gave, with `RECOMPLAUNCHER_DATA`) saying which API it is
-trying, and marks it done when the first picture has been presented. If the
-file still says `starting` at the next launch, that start died in the
-driver; when the API was chosen automatically the player logs
+from inside, so the player works around it in two ways.
 
-    gpu           the last start died in the graphics driver on Vulkan; trying GL (set gpu_backend in play-settings.txt or --gpu-backend to choose)
+**Within one start.** When no API is known to work on this machine (a first
+start, a start that died in a graphics step, or on Linux a change in the
+PCI ids of the graphics hardware), the player probes the APIs before the
+real start: DX12, Vulkan, GL on Windows, Vulkan then GL on Linux (macOS has
+Metal only and is never probed). Each probe is the player's own executable
+run as `remodel-play --gpu-probe API` (a hidden flag): it creates the
+instance, an adapter and the device with nothing on screen and exits, so a
+driver that crashes kills only the probe. The log says what each one did and
+the first that passes is used:
 
-and tries the next one: DX12, Vulkan, GL on Windows, Vulkan then GL on
-Linux (macOS has Metal only, so no fallback). The API that gets a picture on
-screen is saved as `gpu_backend` in `play-settings.txt`, so later starts use
-it. If every API died, the player goes back to the automatic choice, says so,
-and does not try again until a start works. A crash or quit after the first
-picture never triggers this.
+    gpu           no graphics API is known to work on this machine yet: probing Vulkan, OpenGL in a child process each
+    gpu           Vulkan: probe failed, crashed (killed by signal 6); trying OpenGL
+    gpu           OpenGL: probe OK in 180 ms, NAME (DeviceType), driver "..." ...
+    gpu           probing took 420 ms
+
+On Windows a crashed probe reads `crashed (exit code 0xC0000005)`; a probe
+that takes more than 10 seconds is killed and counts as failed. The API that
+passes is recorded in `gpu-start.txt` (`known`, with the GPU and driver) once
+the first picture is on screen, and later starts use it without probing.
+
+Failures that are errors and not crashes are handled in the same process:
+an API with no adapter for the window, a surface it can't present to, or a
+refused device is logged and the next API is tried, for example
+
+    gpu           Vulkan: no adapter for this window (...); trying OpenGL
+
+and when none works the start stops with a line listing every attempt. An
+API that crashed a probe is not tried in the process.
+
+**On the next start.** Before the graphics steps the player writes
+`gpu-start.txt` in the data folder (the one RecompLauncher gave, with
+`RECOMPLAUNCHER_DATA`) saying which API it is trying, and marks it done when
+the first picture has been presented. If the file still says `starting` at
+the next launch, that start died in the driver (say, after a probe passed
+but the real setup crashed); when the API was chosen automatically the
+player logs
+
+    gpu           the last start died in the graphics driver on Vulkan; trying OpenGL (set gpu_backend in play-settings.txt or --gpu-backend to choose)
+
+and probes and tries the APIs that have not died. The API that gets a
+picture on screen is saved as `gpu_backend` in `play-settings.txt`. If every
+API died, the player goes back to the automatic choice, says so, and does
+not try again until a start works. A crash or quit after the first picture
+never triggers this.
 
 To choose by hand, put `gpu_backend = dx12`, `vulkan`, `gl` or `metal` in
 `play-settings.txt` (`auto`, or no line, is the default), or start with
 `--gpu-backend` or the `WGPU_BACKEND` variable, which come first and are
-never changed by the fallback. This is for a front end that can't pass
+never changed by the fallback: neither is probed, and with the flag or the
+variable no other API is tried. This is for a front end that can't pass
 arguments (RecompLauncher). A start killed by hand during the graphics
 steps looks the same as a crash and moves to the next API once; delete
-`gpu-start.txt` to undo it. There is no setting for it in the menus yet.
+`gpu-start.txt` to undo it and to probe again. There is no setting for it in
+the menus yet. Report a problem's `system.txt` has a "Graphics start"
+section: this start's attempts, `gpu-start.txt` before and after, the
+known-good record and where `gpu_backend` came from.
+
 For testing without a real crash, `REMODEL_TEST_CRASH_AT="graphics device:vulkan"`
 aborts the player at that step on that API (steps: `graphics instance`,
-`graphics surface`, `graphics adapter`, `graphics device`; without
-`:API`, on any).
+`graphics surface`, `graphics adapter`, `graphics device`, and in a probe
+`probe instance`, `probe adapter`, `probe device`; without `:API`, on any),
+and `REMODEL_TEST_NO_ADAPTER=vulkan` makes the player's own start (not the
+probe) find no adapter on that API.
 
 ### The Music slider does nothing
 

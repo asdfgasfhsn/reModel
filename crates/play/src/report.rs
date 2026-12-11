@@ -339,6 +339,8 @@ pub fn system_text(game: Option<(&str, &str)>, settings: &str) -> String {
         }
     }
     line("User", "~ (home folder and user name are removed from every file)".into());
+    s.push('\n');
+    s.push_str(&crate::gpustart::report_text());
     s
 }
 

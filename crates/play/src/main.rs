@@ -6026,6 +6026,114 @@ fn on_stop_signal(proxy: winit::event_loop::EventLoopProxy<Wake>) {
     }
 }
 
+/// What a graphics start brings up.
+struct Opened {
+    surface: wgpu::Surface<'static>,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    name: String,
+    /// The timestamp-query features switched on (`--perf-log`).
+    timing: wgpu::Features,
+}
+
+/// Bring up the graphics: for each candidate API in turn (`gpustart`),
+/// the instance, the surface, an adapter that can present to it, and the
+/// device. An error at any step (no adapter, a refused device) is logged
+/// with what is tried next, and the next API is tried in this process; a
+/// crash is for `gpustart`'s probe and its next-start fallback. Stops the
+/// player with every attempt listed when none works.
+fn open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool) -> Opened {
+    // None: `--gpu-backend` or `WGPU_BACKEND` names the API, which is then
+    // the only one.
+    let list: Vec<Option<gpustart::Backend>> = match gpustart::candidates() {
+        Some(v) => v.into_iter().map(Some).collect(),
+        None => vec![None],
+    };
+    for (i, &api) in list.iter().enumerate() {
+        let next = list.get(i + 1).copied().flatten();
+        let fail = |why: String| gpustart::failed(api, &why, next);
+        gpustart::step("graphics instance", api);
+        log::step(&format!(
+            "graphics instance (backends {})",
+            api.map_or_else(
+                || std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "default for this system".into()),
+                |b| b.name().to_string()
+            )
+        ));
+        let instance = gpustart::instance(api, Box::new(el.owned_display_handle()));
+        gpustart::step("graphics surface", api);
+        log::step("graphics surface");
+        let surface = match instance.create_surface(window.clone()) {
+            Ok(s) => s,
+            Err(e) => {
+                fail(format!("can't make a surface for this window ({e})"));
+                continue;
+            }
+        };
+        gpustart::step("graphics adapter", api);
+        log::step("graphics adapter");
+        let found = if gpustart::test_no_adapter(api) {
+            Err("no adapter (REMODEL_TEST_NO_ADAPTER)".to_string())
+        } else {
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: Some(&surface),
+                ..Default::default()
+            }))
+            .map_err(|e| format!("no adapter for this window ({e})"))
+        };
+        let adapter = match found {
+            Ok(a) => a,
+            Err(e) => {
+                fail(e);
+                continue;
+            }
+        };
+        if surface.get_default_config(&adapter, 1, 1).is_none() {
+            fail(format!("{} can't present to this window (no surface configuration)", gpu::adapter_name(&adapter)));
+            continue;
+        }
+        let name = gpu::adapter_name(&adapter);
+        gpustart::step("graphics device", gpustart::Backend::from_wgpu(adapter.get_info().backend));
+        log::step(&format!("graphics device ({name}, {:?} backend)", adapter.get_info().backend));
+        // `--perf-log`: timestamp queries for the GPU's time per frame
+        // (`gputime`), where the adapter has them.
+        let timing = if perf_log {
+            let want = gputime::features();
+            if adapter.features().contains(want) {
+                want
+            } else {
+                perf::emit_setup("gpu time      not available: the adapter lacks timestamp queries (inside encoders)");
+                wgpu::Features::empty()
+            }
+        } else {
+            wgpu::Features::empty()
+        };
+        let device = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("remodel"),
+            required_limits: gpu::limits(&adapter),
+            required_features: gpu::features(&adapter) | timing,
+            // Blocks of 4 to 8 MB for the small things; a larger texture
+            // gets a block of its own, its size exactly. (The default holds
+            // 192 MB in blocks of 128 and 64 MB before the first texture,
+            // and `MemoryUsage`'s 8 to 64 MB blocks hold up to one more
+            // each of what doesn't fill them.)
+            memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (4 << 20)..(8 << 20) },
+            ..Default::default()
+        }));
+        match device {
+            Ok((device, queue)) => {
+                gpustart::worked(&adapter.get_info());
+                return Opened { surface, adapter, device, queue, name, timing };
+            }
+            Err(e) => fail(format!("{name}: the device was refused ({e})")),
+        }
+    }
+    let msg = gpustart::exhausted();
+    panic!("{msg}");
+}
+
 impl ApplicationHandler<Wake> for Play {
     /// `--seconds` is checked here as well as on redraws, and the loop set
     /// to wake at the limit: a hidden window may get almost no redraws
@@ -6163,54 +6271,7 @@ impl ApplicationHandler<Wake> for Play {
         };
         log::step("window");
         let window = Arc::new(el.create_window(attrs).expect("create window"));
-        gpustart::step("graphics instance", None);
-        log::step(&format!(
-            "graphics instance (backends {})",
-            std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "default for this system".into())
-        ));
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
-            el.owned_display_handle(),
-        )));
-        gpustart::step("graphics surface", None);
-        log::step("graphics surface");
-        let surface = instance.create_surface(window.clone()).expect("create surface");
-        gpustart::step("graphics adapter", None);
-        log::step("graphics adapter");
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        }))
-        .expect("no GPU adapter");
-        let name = gpu::adapter_name(&adapter);
-        gpustart::step("graphics device", Some(adapter.get_info().backend));
-        log::step(&format!("graphics device ({name}, {:?} backend)", adapter.get_info().backend));
-        // `--perf-log`: timestamp queries for the GPU's time per frame
-        // (`gputime`), where the adapter has them.
-        let timing = if self.opts.perf_log {
-            let want = gputime::features();
-            if adapter.features().contains(want) {
-                want
-            } else {
-                perf::emit_setup("gpu time      not available: the adapter lacks timestamp queries (inside encoders)");
-                wgpu::Features::empty()
-            }
-        } else {
-            wgpu::Features::empty()
-        };
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("remodel"),
-            required_limits: gpu::limits(&adapter),
-            required_features: gpu::features(&adapter) | timing,
-            // Blocks of 4 to 8 MB for the small things; a larger texture
-            // gets a block of its own, its size exactly. (The default holds
-            // 192 MB in blocks of 128 and 64 MB before the first texture,
-            // and `MemoryUsage`'s 8 to 64 MB blocks hold up to one more
-            // each of what doesn't fill them.)
-            memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (4 << 20)..(8 << 20) },
-            ..Default::default()
-        }))
-        .expect("create device");
+        let Opened { surface, adapter, device, queue, name, timing } = open_gpu(el, &window, self.opts.perf_log);
         let max_msaa = gpu::max_msaa(&adapter);
         let size = window.inner_size();
         let mut config =
@@ -6575,6 +6636,13 @@ impl ApplicationHandler<Wake> for Play {
 }
 
 fn main() {
+    // Hidden: a graphics probe in a child process (`gpustart`).
+    {
+        let mut a = std::env::args().skip(1);
+        if a.next().as_deref() == Some("--gpu-probe") {
+            gpustart::probe_main(&a.next().unwrap_or_default());
+        }
+    }
     watch::start();
     recomp::register();
     model2::set_app_version(remodel_version::VERSION);
