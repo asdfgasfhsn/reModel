@@ -52,6 +52,7 @@ mod menu;
 mod netpage;
 mod netplay;
 mod operator;
+mod pacing;
 mod pack;
 mod pad;
 mod perf;
@@ -1142,6 +1143,14 @@ struct Session {
     /// The game's cheats: its poke table's labelled lines. Which are on is
     /// `machine.bus.holds` (none when a game starts).
     cheat_defs: Vec<romset::pokes::Poke>,
+    /// Every cheat that has been on at some point this session, by label
+    /// (for a report: a cheat turned off again may still have changed the game).
+    cheats_ever: Vec<String>,
+    /// The save states loaded this session (file names, in order; Continue
+    /// is `resume.save`), for a report.
+    states_loaded: Vec<String>,
+    /// How the session paced (`pacing`), for a report.
+    pacing: pacing::Pacing,
 }
 
 /// Where `set`'s JIT hot-block list is kept (docs/jit.md, "Hot-block
@@ -1226,6 +1235,9 @@ impl Session {
             kept: None,
             net: None,
             cheat_defs: romset::pokes::cheats(game),
+            cheats_ever: Vec::new(),
+            states_loaded: Vec::new(),
+            pacing: pacing::Pacing::new(Instant::now()),
         }
     }
 
@@ -1243,6 +1255,11 @@ impl Session {
     /// every frame, here, run-ahead's and photo mode's alike.
     fn set_cheats(&mut self, names: &[String]) {
         self.machine.bus.holds = cheats::holds(&self.cheat_defs, names);
+        for row in cheats::rows(&self.cheat_defs, &self.machine.bus.holds).into_iter().filter(|r| r.on) {
+            if !self.cheats_ever.contains(&row.label) {
+                self.cheats_ever.push(row.label);
+            }
+        }
     }
 
     /// Turn the `i`th cheat on or off; its new state. Not in a network
@@ -1738,6 +1755,8 @@ struct Play {
     owed: u64,
     /// When `emulate` last ran (for the audio rate control).
     last_emulate: Option<Instant>,
+    /// The report pages were open at the last poll (its frame is taken when they open).
+    report_was_open: bool,
     /// Since when the game has been paused (the menu, photo mode), and the
     /// first seconds after it ran again, for `--perf-log` (`ResumeWatch`).
     paused_at: Option<Instant>,
@@ -2668,7 +2687,13 @@ impl Play {
     /// frame being shown is left alone but for a fresh start of its
     /// anti-aliasing history on the next redraw.
     fn thumbnail(&mut self) -> Option<(u32, u32, Vec<u8>)> {
-        let (w, h) = saves::THUMB_SIZE;
+        self.game_frame(saves::THUMB_SIZE)
+    }
+
+    /// The game's frame in at most `size` (4:3, menu and bezel left out),
+    /// RGBA: what `thumbnail` draws, at another size (a report's picture).
+    fn game_frame(&mut self, size: (u32, u32)) -> Option<(u32, u32, Vec<u8>)> {
+        let (w, h) = size;
         if self.photo.is_some() || self.launcher.open {
             return None;
         }
@@ -2779,6 +2804,7 @@ impl Play {
             Ok(()) => {
                 // Exactly the cheats the save was made with: none for one made with none.
                 s.set_cheats(&cheats);
+                s.states_loaded.push(path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()));
                 let marked = !s.machine.bus.holds.is_empty();
                 self.epoch = Instant::now() - Duration::from_secs_f64(s.machine.frames as f64 / FPS);
                 // A jump the motion data doesn't know of; memory the
@@ -2886,6 +2912,15 @@ impl Play {
         let pic = (origin.0, origin.1, view.width as u32, view.height as u32);
         let rect = bezel::layout(w, pic, view.pad, b.size)?;
         Some((rect, (origin.0 as f32, (origin.0 as usize + view.width) as f32)))
+    }
+
+    /// The game's current frame as a PNG for a report (`frame.png`): 640x480,
+    /// the game's own picture without the menu or bezel. None in the
+    /// launcher, photo mode, or when it can't be drawn.
+    fn report_frame_png(&mut self) -> Option<Vec<u8>> {
+        let (w, h, rgba) = self.game_frame((640, 480))?;
+        let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        Some(png::encode_rgb(w as usize, h as usize, &rgb))
     }
 
     /// `--shot`: what the window shows now (the game's current frame,
@@ -3413,6 +3448,19 @@ impl Play {
     fn refresh_report_facts(&self) {
         let mut f = report::facts();
         f.launcher_seen = self.launcher_seen;
+        let before = f.played.take();
+        f.played = self.session.as_ref().filter(|s| !s.preview).map(|s| report::Played {
+            game: s.game.id.to_string(),
+            cheats_on: cheats::rows(&s.cheat_defs, &s.machine.bus.holds)
+                .into_iter()
+                .filter(|r| r.on)
+                .map(|r| r.label)
+                .collect(),
+            cheats_ever: s.cheats_ever.clone(),
+            states: s.states_loaded.clone(),
+            pacing: s.pacing.text(Instant::now(), s.sound.as_ref().map(|snd| snd.queue.lock().unwrap().underruns)),
+            frame: before.filter(|p| p.game == s.game.id).and_then(|p| p.frame),
+        });
         f.pads = self.gilrs.as_ref().map_or_else(Vec::new, |g| g.gamepads().map(|(_, p)| describe_pad(&p)).collect());
         if let Some(g) = &self.gpu {
             let w = &g.window;
@@ -3561,8 +3609,23 @@ impl Play {
         if self.menu.checking() {
             self.check_sample();
         }
-        if self.menu.reporting() && report::due() {
-            self.refresh_report_facts();
+        if self.menu.reporting() {
+            // The report was just opened: the game's own frame now, before the
+            // menu has covered it (the menu is drawn over it, not into it).
+            if !self.report_was_open {
+                self.report_was_open = true;
+                self.refresh_report_facts();
+                let png = self.report_frame_png();
+                if let Some(p) = report::facts().played.as_mut() {
+                    p.frame = png;
+                }
+            }
+            if report::due() {
+                self.refresh_report_facts();
+            }
+        } else if self.report_was_open {
+            self.report_was_open = false;
+            report::facts().played = None;
         }
         self.pad_events += events.len() as u64;
         if !events.is_empty() {
@@ -4045,6 +4108,9 @@ impl Play {
                 n.keepalive();
             }
             self.owed = 0;
+            if let Some(s) = &mut self.session {
+                s.pacing.pause(now);
+            }
             self.paused_at.get_or_insert(now);
             self.resume_watch = None;
             self.pause_sound(true);
@@ -4255,6 +4321,9 @@ impl Play {
         // instead of running dry.
         let dt = self.last_emulate.map_or(0.0, |l| (now - l).as_secs_f64());
         self.last_emulate = Some(now);
+        if let Some(s) = self.session.as_mut().filter(|s| !s.preview) {
+            s.pacing.redraw(now, ran, self.real_emulate, 1000.0 / FPS);
+        }
         // Frames that fell due and were not run (the time dropped below, by the
         // clock or by the refreshes missed), not the frames that were: see
         // `sound::kept_feed`. Those owed to the next redraw (`owed`) still run,
@@ -6875,6 +6944,7 @@ fn main() {
         refresh_part: 0.0,
         owed: 0,
         last_emulate: None,
+        report_was_open: false,
         paused_at: None,
         resume_watch: None,
         net_due: 0,

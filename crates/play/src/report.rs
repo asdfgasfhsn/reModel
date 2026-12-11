@@ -30,6 +30,8 @@ pub struct Kind {
     pub dumps: bool,
     pub check: bool,
     pub perf: bool,
+    /// A picture of the game's frame.
+    pub frame: bool,
 }
 
 pub const KINDS: [Kind; 6] = [
@@ -40,6 +42,7 @@ pub const KINDS: [Kind; 6] = [
         dumps: true,
         check: false,
         perf: false,
+        frame: false,
     },
     Kind {
         label: "Slow or stuttering",
@@ -48,6 +51,7 @@ pub const KINDS: [Kind; 6] = [
         dumps: false,
         check: false,
         perf: true,
+        frame: false,
     },
     Kind {
         label: "Picture",
@@ -56,6 +60,7 @@ pub const KINDS: [Kind; 6] = [
         dumps: false,
         check: false,
         perf: false,
+        frame: true,
     },
     Kind {
         label: "Sound",
@@ -64,6 +69,7 @@ pub const KINDS: [Kind; 6] = [
         dumps: false,
         check: false,
         perf: false,
+        frame: false,
     },
     Kind {
         label: "Controls or input",
@@ -72,6 +78,7 @@ pub const KINDS: [Kind; 6] = [
         dumps: false,
         check: true,
         perf: false,
+        frame: false,
     },
     Kind {
         label: "Something else",
@@ -80,6 +87,7 @@ pub const KINDS: [Kind; 6] = [
         dumps: false,
         check: false,
         perf: false,
+        frame: false,
     },
 ];
 
@@ -112,6 +120,26 @@ pub struct Facts {
     pub launcher_seen: bool,
     /// The set last started and what its ROMs were ([`romset::RomSet::sources_text`]).
     pub roms: Option<(String, String)>,
+    /// What the running game has been through, and how it paced.
+    pub played: Option<Played>,
+}
+
+/// What the player knows of the game it is running, for a report: the
+/// cheats, the save states, the pacing, and a picture of the frame taken
+/// when the report was opened (before the menu covered it).
+#[derive(Clone, Debug, Default)]
+pub struct Played {
+    /// The set this is about.
+    pub game: String,
+    /// The cheats on now, and every one that has been on this session (labels).
+    pub cheats_on: Vec<String>,
+    pub cheats_ever: Vec<String>,
+    /// The save states loaded this session (file names; `resume.save` is Continue).
+    pub states: Vec<String>,
+    /// `pacing::Pacing::text`, as of the last refresh.
+    pub pacing: String,
+    /// The game's frame as a PNG.
+    pub frame: Option<Vec<u8>>,
 }
 
 static FACTS: Mutex<Facts> = Mutex::new(Facts {
@@ -129,6 +157,7 @@ static FACTS: Mutex<Facts> = Mutex::new(Facts {
     cli_game: false,
     launcher_seen: false,
     roms: None,
+    played: None,
 });
 
 /// True about once a second: the player refreshes the window's facts while
@@ -269,6 +298,34 @@ pub fn ram_total() -> Option<u64> {
     None
 }
 
+/// Which cheats are on, and which were this session.
+fn cheats_line(p: &Played) -> String {
+    let names = |v: &[String]| v.join(", ");
+    if p.cheats_ever.is_empty() && p.cheats_on.is_empty() {
+        return "none turned on this session".into();
+    }
+    let gone: Vec<String> = p.cheats_ever.iter().filter(|c| !p.cheats_on.contains(c)).cloned().collect();
+    let mut s =
+        if p.cheats_on.is_empty() { "none on now".to_string() } else { format!("on now: {}", names(&p.cheats_on)) };
+    if !gone.is_empty() {
+        s.push_str(&format!("; turned on earlier and off again: {}", names(&gone)));
+    }
+    s
+}
+
+/// Whether a save state was loaded, or the game continued from one.
+fn states_line(p: &Played) -> String {
+    if p.states.is_empty() {
+        return "none loaded this session (the game ran from power-on)".into();
+    }
+    let what: Vec<String> = p
+        .states
+        .iter()
+        .map(|n| if n == "resume.save" { "Continue (resume.save)".to_string() } else { n.clone() })
+        .collect();
+    format!("loaded this session, in order: {}", what.join(", "))
+}
+
 /// The session's kind and desktop on Linux ("wayland, Hyprland").
 fn session() -> String {
     let get = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
@@ -308,6 +365,18 @@ pub fn system_text(game: Option<(&str, &str)>, settings: &str) -> String {
                 }
             }
             None => line("ROMs", "not loaded in this run (start the game, then report)".into()),
+        }
+    }
+    if let Some((id, _)) = game {
+        match f.played.as_ref().filter(|p| p.game == id) {
+            Some(p) => {
+                line("Cheats", cheats_line(p));
+                line("States", states_line(p));
+            }
+            None => {
+                line("Cheats", "not known (the game is not running in this report)".into());
+                line("States", "not known (the game is not running in this report)".into());
+            }
         }
     }
     let sess = session();
@@ -626,6 +695,10 @@ pub struct Gather<'a> {
     /// The controller check's summary, if it has been run.
     pub check: Option<String>,
     pub system: String,
+    /// The pacing summary (`pacing.txt`), if a game is running.
+    pub pacing: Option<String>,
+    /// The game's frame as a PNG, if a game is running.
+    pub frame: Option<Vec<u8>>,
 }
 
 /// How much of a big log goes in: its last bytes.
@@ -665,6 +738,46 @@ fn kb(n: usize) -> String {
         format!("{} KB", n >> 10)
     } else {
         format!("{:.1} MB", n as f64 / (1 << 20) as f64)
+    }
+}
+
+/// The game's EEPROM and, if it keeps one, its backup RAM or I/O board
+/// record, from its folder in the data folder: binary, as they are.
+fn game_files_item(data: &Path, id: &str, title: &str) -> Item {
+    let dir = data.join(id);
+    let mut names = vec!["eeprom.bin"];
+    if let Some(k) = romset::games::find(id).ok().and_then(romset::Kept::of) {
+        names.push(k.file());
+    }
+    let files: Vec<(String, Vec<u8>)> =
+        names.iter().filter_map(|n| Some((n.to_string(), std::fs::read(dir.join(n)).ok()?))).collect();
+    let present = !files.is_empty();
+    let size = files.iter().map(|f| f.1.len()).sum();
+    Item {
+        id: "nv",
+        name: names.join(" / "),
+        sub: if present {
+            format!("{title}'s own settings: test menu (difficulty, credits, link type) and high scores")
+        } else {
+            "None saved yet: the game has not kept any settings".into()
+        },
+        optional: true,
+        present,
+        on: false,
+        view: if present {
+            format!(
+                "{}\n\nThe settings the game keeps in its test menu (difficulty, credits, link type and so on) and \
+                 its high scores, as last saved when the game was left. They are binary and go into the zip as they \
+                 are; they hold no paths or names of this machine, so they are not redacted. Leave them out if you \
+                 would rather not share your scores.",
+                files.iter().map(|f| format!("{}: {}", f.0, kb(f.1.len()))).collect::<Vec<_>>().join("\n")
+            )
+        } else {
+            format!("None of {} in the game's folder yet.", names.join(" or "))
+        },
+        files,
+        size,
+        changed: 0,
     }
 }
 
@@ -745,6 +858,37 @@ pub fn gather(g: &Gather, redact: &Redactor) -> Vec<Item> {
     if let Some((id, title)) = g.game {
         let text = g.settings.clone().map(|s| format!("[{id}]\n{s}"));
         items.push(text_item("set", "settings.txt", format!("{title}: the settings in use"), true, true, text));
+        items.push(game_files_item(g.data, id, title));
+        items.push(Item {
+            id: "frame",
+            name: "frame.png".into(),
+            sub: "A picture of the game screen when the report was opened".into(),
+            optional: true,
+            present: g.frame.is_some(),
+            on: g.frame.is_some() && kind.frame,
+            view: match &g.frame {
+                Some(png) => format!(
+                    "frame.png: the game's own frame as it was when this report was opened ({}), without the menu \
+                     or the bezel. It is a PNG and goes into the zip as it is. It shows what the game was showing, \
+                     nothing of the desktop.",
+                    kb(png.len())
+                ),
+                None => "No picture: the game is not running (a report from the launcher), or its frame could not \
+                         be drawn."
+                    .into(),
+            },
+            size: g.frame.as_ref().map_or(0, Vec::len),
+            files: g.frame.iter().map(|p| ("frame.png".to_string(), p.clone())).collect(),
+            changed: 0,
+        });
+        items.push(text_item(
+            "pace",
+            "pacing.txt",
+            "How this session paced: frame times, slow frames, audio underruns".into(),
+            true,
+            true,
+            g.pacing.clone(),
+        ));
         let perf = last_perf(g.data);
         let perf_name = perf.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
         let text = perf.as_deref().and_then(|p| read_tail(p, TAIL / 2));
@@ -965,6 +1109,7 @@ mod tests {
         assert!(KINDS[0].dumps && !KINDS[0].perf);
         assert!(KINDS[1].perf);
         assert!(KINDS[4].check);
+        assert_eq!(KINDS.iter().filter(|k| k.frame).count(), 1, "only Picture ticks the frame");
         assert!(!KINDS[5].dumps && !KINDS[5].check && !KINDS[5].perf);
     }
 
@@ -999,10 +1144,12 @@ mod tests {
             settings: Some("speed = exact".into()),
             check: None,
             system: "reModel v0\nUser ~\n".into(),
+            pacing: None,
+            frame: None,
         };
         let items = gather(&g, &Redactor::new("/home/alice", "alice"));
         let ids: Vec<_> = items.iter().map(|i| i.id).collect();
-        assert_eq!(ids, ["log", "prev", "dump", "set", "perf", "ctl", "sys"]);
+        assert_eq!(ids, ["log", "prev", "dump", "set", "nv", "frame", "pace", "perf", "ctl", "sys"]);
         let by = |id| items.iter().find(|i| i.id == id).unwrap();
         assert_eq!(by("log").view, "rom ~/roms\nexit 0\n");
         assert!(by("dump").present && by("dump").on, "a crash ticks the dumps");
@@ -1037,11 +1184,156 @@ mod tests {
         assert!(!system_text(None, "").contains("ROMs"));
     }
 
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("remodel-report-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn game_gather<'a>(dir: &'a Path, kind: usize) -> Gather<'a> {
+        Gather {
+            data: dir,
+            game: Some(("vf2", "Virtua Fighter 2")),
+            kind,
+            settings: Some("x".into()),
+            check: None,
+            system: "s".into(),
+            pacing: None,
+            frame: None,
+        }
+    }
+
+    #[test]
+    fn the_games_own_settings_are_attached_as_they_are_and_never_ticked() {
+        let dir = scratch("nv");
+        let r = Redactor::new("/home/alice", "alice");
+        let none = gather(&game_gather(&dir, 0), &r);
+        let nv = none.iter().find(|i| i.id == "nv").unwrap();
+        assert!(!nv.present && !nv.on && nv.files.is_empty(), "nothing saved: listed, greyed");
+        std::fs::create_dir_all(dir.join("vf2")).unwrap();
+        // Bytes that look like a path stay as they are: binary is not redacted.
+        let eeprom = b"/home/alice\x00\x01\x02".to_vec();
+        std::fs::write(dir.join("vf2/eeprom.bin"), &eeprom).unwrap();
+        let kept = romset::games::find("vf2").ok().and_then(romset::Kept::of).expect("vf2 keeps a second file");
+        std::fs::write(dir.join("vf2").join(kept.file()), [9u8; 4]).unwrap();
+        for kind in 0..KINDS.len() {
+            let items = gather(&game_gather(&dir, kind), &r);
+            let nv = items.iter().find(|i| i.id == "nv").unwrap();
+            assert!(nv.present && nv.optional && !nv.on, "kind {kind}: unticked by default");
+            assert!(nv.sub.contains("test menu") && nv.sub.contains("high scores"), "{}", nv.sub);
+            assert_eq!(nv.changed, 0);
+        }
+        let items = gather(&game_gather(&dir, 0), &r);
+        let nv = items.iter().find(|i| i.id == "nv").unwrap();
+        assert_eq!(nv.files[0], ("eeprom.bin".to_string(), eeprom.clone()));
+        assert_eq!(nv.files[1], (kept.file().to_string(), vec![9u8; 4]));
+        assert_eq!(nv.size, eeprom.len() + 4);
+        // Only with a game.
+        let g = Gather { game: None, ..game_gather(&dir, 0) };
+        assert!(gather(&g, &r).iter().all(|i| i.id != "nv"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_games_frame_is_a_picture_ticked_for_the_picture_kind() {
+        let dir = scratch("frame");
+        let r = Redactor::new("/home/alice", "alice");
+        let png = png::encode_rgb(2, 2, &[7u8; 12]);
+        for (kind, k) in KINDS.iter().enumerate() {
+            let g = Gather { frame: Some(png.clone()), ..game_gather(&dir, kind) };
+            let items = gather(&g, &r);
+            let f = items.iter().find(|i| i.id == "frame").unwrap();
+            assert!(f.present && f.optional, "kind {kind}");
+            assert_eq!(f.on, k.frame);
+            assert_eq!(f.on, kind == 2, "only the Picture kind ticks it");
+            assert_eq!(f.files, vec![("frame.png".to_string(), png.clone())]);
+            assert!(f.sub.contains("picture of the game screen"), "{}", f.sub);
+        }
+        let none = gather(&game_gather(&dir, 2), &r);
+        let f = none.iter().find(|i| i.id == "frame").unwrap();
+        assert!(!f.present && !f.on && f.files.is_empty());
+        // It reads back out of the zip as the same image.
+        let g = Gather { frame: Some(png.clone()), ..game_gather(&dir, 2) };
+        let items = gather(&g, &r);
+        let ticked: Vec<bool> = items.iter().map(|i| i.on).collect();
+        let path = save(&dir, Some("vf2"), &items, &ticked).unwrap();
+        let z = romset::zip::Zip::open(&path).unwrap();
+        assert_eq!(z.read("frame.png").unwrap().unwrap(), png);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_pacing_summary_is_a_redacted_text_file_with_a_game() {
+        let dir = scratch("pace");
+        let r = Redactor::new("/home/alice", "alice");
+        let text = "Session      5 min 00 s since the game started\nAudio        0 underruns /home/alice\n";
+        let g = Gather { pacing: Some(text.into()), ..game_gather(&dir, 1) };
+        let items = gather(&g, &r);
+        let p = items.iter().find(|i| i.id == "pace").unwrap();
+        assert!(p.present && p.on && p.optional);
+        assert_eq!(p.name, "pacing.txt");
+        assert!(p.view.contains("5 min 00 s") && p.view.contains("~") && !p.view.contains("alice"), "{}", p.view);
+        assert_eq!(p.changed, 1);
+        assert_eq!(p.files[0].0, "pacing.txt");
+        let none = gather(&game_gather(&dir, 1), &r);
+        assert!(!none.iter().find(|i| i.id == "pace").unwrap().present);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_system_text_says_which_cheats_and_states_the_session_had() {
+        let played = |cheats_on: &[&str], ever: &[&str], states: &[&str]| Played {
+            game: "vf2".into(),
+            cheats_on: cheats_on.iter().map(|s| s.to_string()).collect(),
+            cheats_ever: ever.iter().map(|s| s.to_string()).collect(),
+            states: states.iter().map(|s| s.to_string()).collect(),
+            ..Played::default()
+        };
+        let text = |p: Option<Played>| {
+            facts().played = p;
+            system_text(Some(("vf2", "Virtua Fighter 2")), "")
+        };
+        let s = text(Some(played(&[], &[], &[])));
+        assert!(s.contains("Cheats    none turned on this session\n"), "{s}");
+        assert!(s.contains("States    none loaded this session"), "{s}");
+        let s = text(Some(played(
+            &["Free credits"],
+            &["Free credits", "Time never runs out"],
+            &["resume.save", "slot2.save"],
+        )));
+        assert!(
+            s.contains("Cheats    on now: Free credits; turned on earlier and off again: Time never runs out\n"),
+            "{s}"
+        );
+        assert!(s.contains("States    loaded this session, in order: Continue (resume.save), slot2.save\n"), "{s}");
+        let s = text(Some(played(&[], &["Free credits"], &[])));
+        assert!(s.contains("Cheats    none on now; turned on earlier and off again: Free credits\n"), "{s}");
+        // Another game, or none running: not guessed.
+        let mut other = played(&["Free credits"], &["Free credits"], &["quick.save"]);
+        other.game = "daytona".into();
+        let s = text(Some(other));
+        assert!(s.contains("Cheats    not known") && !s.contains("quick.save"), "{s}");
+        // The launcher's report has neither line.
+        facts().played = None;
+        let s = system_text(None, "");
+        assert!(!s.contains("Cheats") && !s.contains("States"), "{s}");
+    }
+
     #[test]
     fn the_launcher_report_has_no_game_files() {
         let dir = std::env::temp_dir().join(format!("remodel-report-test2-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let g = Gather { data: &dir, game: None, kind: 5, settings: None, check: None, system: "x".into() };
+        let g = Gather {
+            data: &dir,
+            game: None,
+            kind: 5,
+            settings: None,
+            check: None,
+            system: "x".into(),
+            pacing: Some("p".into()),
+            frame: Some(vec![1]),
+        };
         let ids: Vec<_> = gather(&g, &Redactor::new("/h/u", "uu")).iter().map(|i| i.id).collect();
         assert_eq!(ids, ["log", "prev", "dump", "ctl", "sys"]);
         let _ = std::fs::remove_dir_all(&dir);
