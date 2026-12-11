@@ -76,7 +76,7 @@ mod tests {
         for (i, c) in chips.iter_mut().enumerate() {
             edit(i, c);
         }
-        romset::RomSet { game, program: Vec::new(), chips }
+        romset::RomSet { game, program: Vec::new(), chips, sources: Vec::new() }
     }
 
     #[test]

@@ -93,12 +93,13 @@ person files the report and attaches the file. In the zip:
 | `settings.txt` | the game's settings in use, those it has of its own marked (with a game only) |
 | `perf.log` | the newest `--perf-log` file in `<data>/perf/` (with a game only) |
 | `controllers.txt` | the controller check's summary, if it was run |
-| `system.txt` | reModel version, game, OS and version (Windows 10 or 11 and build, macOS version, the Linux distribution and kernel; session type and desktop on Linux), CPU model, threads and cores, RAM, graphics card (name, backend, device type, driver name and version string, PCI ids), present mode, displays (name, size, refresh, scale, position), window (size, fullscreen), audio device (rate, channels, buffer), controllers (name, GUID, USB ids, how the system names it, mapping), how it was started (RecompLauncher, Steam, AppImage, portable, Flatpak, `--game`; a terminal or another front end cannot be told from the inside), data folder kind and path, the `WGPU_*` variables |
+| `system.txt` | reModel version, game, the game's ROMs (the set and its parent, then each chip: its SHA-1 and CRC-32 (what ROM catalogues list a dump by), the file or `zip:member` it was read from, and whether it is the known-good dump, found under another name by its content, or a different dump used anyway; filled in once the game has been started in this run, also written to `play.log` as a `roms` line), OS and version (Windows 10 or 11 and build, macOS version, the Linux distribution and kernel; session type and desktop on Linux), CPU model, threads and cores, RAM, graphics card (name, backend, device type, driver name and version string, PCI ids), present mode, displays (name, size, refresh, scale, position), window (size, fullscreen), audio device (rate, channels, buffer), controllers (name, GUID, USB ids, how the system names it, mapping), how it was started (RecompLauncher, Steam, AppImage, portable, Flatpak, `--game`; a terminal or another front end cannot be told from the inside), data folder kind and path, the `WGPU_*` variables |
 
 Every text file has the home folder and the user name replaced with `~`
 before it is written (View shows the result and how many places changed;
 a user name under three letters is left to the path rule). The computer's
-name and the ROM folder's contents are never read; the ROM folder's path is
+name is never read, and of the ROM folder only the chips the game loaded
+are named (nothing else in it is listed); the ROM folder's path is
 in the logs and goes through the same replacement. Not detectable, and
 said so in `system.txt`: a terminal start, another front end, Quiver
 Launcher; what Steam Input does is a guess from a device's name.

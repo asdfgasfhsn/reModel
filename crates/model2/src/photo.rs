@@ -725,7 +725,12 @@ mod tests {
     #[test]
     fn inputs_round_trip() {
         let game = romset::games::find("topskatr").unwrap();
-        let roms = romset::RomSet { game, program: vec![0; 0x1000], chips: vec![Vec::new(); game.files.len()] };
+        let roms = romset::RomSet {
+            game,
+            program: vec![0; 0x1000],
+            chips: vec![Vec::new(); game.files.len()],
+            sources: Vec::new(),
+        };
         let mut m = Machine::new(&roms);
         m.bus.inputs = [1, 2, 3, 4];
         m.bus.analog[3] = 77;
@@ -742,7 +747,12 @@ mod tests {
     #[test]
     fn holds_travel_with_the_inputs_and_hold_their_value() {
         let game = romset::games::find("topskatr").unwrap();
-        let roms = romset::RomSet { game, program: vec![0; 0x1000], chips: vec![Vec::new(); game.files.len()] };
+        let roms = romset::RomSet {
+            game,
+            program: vec![0; 0x1000],
+            chips: vec![Vec::new(); game.files.len()],
+            sources: Vec::new(),
+        };
         let mut m = Machine::new(&roms);
         let ram = |m: &mut Machine| u16::from_le_bytes([m.bus.work_ram()[1].1[0x30b0], m.bus.work_ram()[1].1[0x30b1]]);
         m.bus.apply_holds();

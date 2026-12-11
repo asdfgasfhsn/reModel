@@ -322,7 +322,8 @@ mod tests {
     /// without being taken.
     fn machine(game: &str, code: &[u32], idle: &[IdleLoop], on: bool) -> Machine {
         let game = romset::games::find(game).unwrap();
-        let roms = RomSet { game, program: vec![0; 0x1000], chips: vec![Vec::new(); game.files.len()] };
+        let roms =
+            RomSet { game, program: vec![0; 0x1000], chips: vec![Vec::new(); game.files.len()], sources: Vec::new() };
         let mut m = Machine::new(&roms);
         m.bus.geo.set_threaded(false);
         for (i, &w) in code.iter().enumerate() {

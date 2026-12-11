@@ -973,6 +973,35 @@ pub struct RomSet {
     pub program: Vec<u8>,
     /// Raw chip images, in manifest order.
     pub chips: Vec<Vec<u8>>,
+    /// Where each chip came from and whether it is the known-good dump, in
+    /// manifest order ([`RomSet::load`]; empty for a set assembled from
+    /// chips in memory). For problem reports and the log.
+    pub sources: Vec<ChipSource>,
+}
+
+/// How a chip was found ([`RomSet::sources`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChipCheck {
+    /// Where its name says, with the manifest's SHA-1.
+    Good,
+    /// Under another name or in another file, found by its SHA-1.
+    ByContent,
+    /// Where its name says but with another SHA-1, used anyway.
+    Wrong,
+    /// Where its name says; the manifest has no SHA-1 to check it by.
+    Unchecked,
+}
+
+/// One chip of a loaded set: its manifest name, the file or `zip:member` it
+/// was read from, how it checked, and the SHA-1 and CRC-32 of the bytes
+/// read (what ROM catalogues list a dump by).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChipSource {
+    pub name: &'static str,
+    pub from: String,
+    pub check: ChipCheck,
+    pub sha1: String,
+    pub crc32: u32,
 }
 
 /// Where a set's chips can be in a ROM directory: its own folder and zip,
@@ -1019,6 +1048,14 @@ impl Places {
     }
 }
 
+/// The zip or folder a chip's `from` names (`a.zip:member` gives `a.zip`).
+fn container(from: &str) -> String {
+    match from.rfind(".zip:") {
+        Some(i) => from[..i + 4].to_string(),
+        None => Path::new(from).parent().map_or(from.to_string(), |p| p.display().to_string()),
+    }
+}
+
 /// Print `warning` to stderr the first time this process has it (a player
 /// loads a set several times).
 fn warn_once(warning: &str) {
@@ -1056,6 +1093,65 @@ impl RomSet {
         Ok(set)
     }
 
+    /// What was loaded, for a problem report: the set (and its parent), a
+    /// count of the chips by how they checked, then a line per chip with
+    /// where it was read from. Chip names, files and SHA-1s only, no data.
+    pub fn sources_text(&self) -> String {
+        let g = self.game;
+        let mut s = format!("{} ({})", g.id, g.title);
+        if let Some(p) = g.parent {
+            s.push_str(&format!(", a variant of {p}"));
+        }
+        s.push('\n');
+        if self.sources.is_empty() {
+            s.push_str("  chips given in memory, not loaded from files\n");
+            return s;
+        }
+        s.push_str(&format!("  {}\n", self.sources_summary()));
+        let w = self.sources.iter().map(|c| c.name.len()).max().unwrap_or(0);
+        for c in &self.sources {
+            let how = match &c.check {
+                ChipCheck::Good => "known-good".to_string(),
+                ChipCheck::ByContent => "known-good, found by content".to_string(),
+                ChipCheck::Unchecked => "no hash to check".to_string(),
+                ChipCheck::Wrong => {
+                    let want = g.files.iter().find(|f| f.name == c.name).map_or("", |f| f.sha1);
+                    format!("NOT the known-good dump (expected sha1 {want})")
+                }
+            };
+            s.push_str(&format!("  {:<w$}  sha1 {} crc32 {:08x}  {how}  {}\n", c.name, c.sha1, c.crc32, c.from));
+        }
+        s
+    }
+
+    /// One line: how many chips, and how many were not the known-good dump.
+    pub fn sources_summary(&self) -> String {
+        let n = self.sources.len();
+        let count = |f: fn(&ChipCheck) -> bool| self.sources.iter().filter(|c| f(&c.check)).count();
+        let wrong = count(|c| *c == ChipCheck::Wrong);
+        let moved = count(|c| *c == ChipCheck::ByContent);
+        let unchecked = count(|c| *c == ChipCheck::Unchecked);
+        let mut parts = vec![format!("{n} chips")];
+        if wrong == 0 && unchecked == 0 {
+            parts.push("all known-good".into());
+        } else {
+            parts.push(format!("{} known-good", n - wrong - unchecked));
+        }
+        if wrong > 0 {
+            parts.push(format!("{wrong} NOT the known-good dump"));
+        }
+        if unchecked > 0 {
+            parts.push(format!("{unchecked} unchecked"));
+        }
+        if moved > 0 {
+            parts.push(format!("{moved} found by content under another name"));
+        }
+        let mut files: Vec<String> = self.sources.iter().map(|c| container(&c.from)).collect();
+        files.sort();
+        files.dedup();
+        format!("{}; from {}", parts.join(", "), files.join(", "))
+    }
+
     /// [`RomSet::load`] with the hash cache given, and the warnings returned rather than printed.
     pub fn load_with(
         game: &'static Game,
@@ -1067,6 +1163,7 @@ impl RomSet {
         let mut locator = Locator::new(root);
         let mut chips = Vec::with_capacity(game.files.len());
         let mut warnings = Vec::new();
+        let mut sources = Vec::with_capacity(game.files.len());
         for rom in game.files {
             let named = places.find(game.id, rom.name);
             let hashed = !rom.sha1.is_empty();
@@ -1078,11 +1175,23 @@ impl RomSet {
                 _ => false,
             };
             if named_good {
-                chips.push(named.as_ref().unwrap().read().map_err(Error::Zip)?);
+                let c = named.as_ref().unwrap();
+                let data = c.read().map_err(Error::Zip)?;
+                let (check, sha1) = if hashed {
+                    (ChipCheck::Good, rom.sha1.to_string())
+                } else {
+                    (ChipCheck::Unchecked, sha1_hex(&data))
+                };
+                let crc32 = c.listed_crc32().unwrap_or_else(|| png::crc32(&data));
+                sources.push(ChipSource { name: rom.name, from: c.label(), check, sha1, crc32 });
+                chips.push(data);
                 continue;
             }
             if hashed {
-                if let Some((_, data)) = locator.find(rom, cache, true) {
+                if let Some((c, data)) = locator.find(rom, cache, true) {
+                    let crc32 = c.listed_crc32().unwrap_or_else(|| png::crc32(&data));
+                    let (from, sha1) = (c.label(), rom.sha1.to_string());
+                    sources.push(ChipSource { name: rom.name, from, check: ChipCheck::ByContent, sha1, crc32 });
                     chips.push(data);
                     continue;
                 }
@@ -1091,6 +1200,12 @@ impl RomSet {
                 return Err(Error::Missing { name: rom.name, root: root.to_path_buf(), set: game.id });
             };
             let data = c.read().map_err(Error::Zip)?;
+            let actual = match &named_sha1 {
+                Some(Ok(h)) => h.clone(),
+                _ => sha1_hex(&data),
+            };
+            let crc32 = c.listed_crc32().unwrap_or_else(|| png::crc32(&data));
+            sources.push(ChipSource { name: rom.name, from: c.label(), check: ChipCheck::Wrong, sha1: actual, crc32 });
             if let Some(Ok(actual)) = named_sha1 {
                 if verify {
                     return Err(Error::Hash { name: rom.name, file: c.label(), expected: rom.sha1, actual });
@@ -1105,7 +1220,9 @@ impl RomSet {
             }
             chips.push(data);
         }
-        Ok((Self::from_chips(game, chips, verify)?, warnings))
+        let mut set = Self::from_chips(game, chips, verify)?;
+        set.sources = sources;
+        Ok((set, warnings))
     }
 
     /// Assemble a set from chip images already in memory, in manifest
@@ -1130,7 +1247,7 @@ impl RomSet {
             repair_link_bits(lo_chip, hi_chip, d.bit);
         }
         let program = assemble(game, &chips, Role::Program);
-        Ok(RomSet { game, program, chips })
+        Ok(RomSet { game, program, chips, sources: Vec::new() })
     }
 
     /// Assemble a 32-bit region from its interleaved chip pairs.
@@ -1633,6 +1750,17 @@ mod locate_tests {
         let (set, warnings) = load(g, &root, true).unwrap();
         expect(&set, SEEDS);
         assert!(warnings.is_empty());
+        // The report says where each came from and how it checked.
+        let checks: Vec<_> = set.sources.iter().map(|c| c.check.clone()).collect();
+        assert_eq!(checks, [ChipCheck::Good, ChipCheck::ByContent, ChipCheck::Good, ChipCheck::Good]);
+        assert!(set.sources[1].from.ends_with("pack.zip:renamed"), "{:?}", set.sources[1]);
+        // Every chip's hashes are those of its bytes, from a file or a zip member alike.
+        for (c, s) in set.sources.iter().zip(SEEDS) {
+            assert_eq!((c.sha1.as_str(), c.crc32), (sha1_hex(&chip(s)).as_str(), png::crc32(&chip(s))), "{c:?}");
+        }
+        let summary = set.sources_summary();
+        assert!(summary.starts_with("4 chips, all known-good, 1 found by content"), "{summary}");
+        assert!(summary.contains("pack.zip") && summary.contains("t_wrong"), "{summary}");
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1647,6 +1775,13 @@ mod locate_tests {
         fs::write(root.join("t_bad/a.3"), chip(99)).unwrap();
         let (set, warnings) = load(g, &root, false).unwrap();
         assert_eq!(set.chips[2], chip(99));
+        assert_eq!(set.sources[2].check, ChipCheck::Wrong);
+        let text = set.sources_text();
+        assert!(text.contains("3 known-good, 1 NOT the known-good dump"), "{text}");
+        let line = text.lines().find(|l| l.contains("a.3")).unwrap();
+        let want = format!("sha1 {} crc32 {:08x}", sha1_hex(&chip(99)), png::crc32(&chip(99)));
+        assert!(line.contains(&want), "{line}");
+        assert!(line.contains(&format!("NOT the known-good dump (expected sha1 {})", g.files[2].sha1)), "{line}");
         assert_eq!(warnings.len(), 1);
         let w = &warnings[0];
         assert!(

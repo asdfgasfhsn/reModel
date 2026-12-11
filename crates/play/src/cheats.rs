@@ -81,7 +81,12 @@ mod tests {
     #[test]
     fn a_marked_save_reads_back_its_cheats_and_an_old_one_none() {
         let game = romset::games::find("topskatr").unwrap();
-        let roms = romset::RomSet { game, program: vec![0; 0x1000], chips: vec![Vec::new(); game.files.len()] };
+        let roms = romset::RomSet {
+            game,
+            program: vec![0; 0x1000],
+            chips: vec![Vec::new(); game.files.len()],
+            sources: Vec::new(),
+        };
         let mut m = model2::Machine::new(&roms);
         let defs = romset::pokes::cheats(game);
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch/cheats-test");

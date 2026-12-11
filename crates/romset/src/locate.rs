@@ -162,6 +162,14 @@ impl Candidate {
         Some(Candidate { size: m.size, loc: Loc::Member { zip: zip.clone(), name: m.name, crc: m.crc } })
     }
 
+    /// A zip member's CRC-32 from the archive's directory (a file has none to hand).
+    pub fn listed_crc32(&self) -> Option<u32> {
+        match &self.loc {
+            Loc::Member { crc, .. } => Some(*crc),
+            Loc::File { .. } => None,
+        }
+    }
+
     /// Where it is, for messages: the file, or `zip:member`.
     pub fn label(&self) -> String {
         match &self.loc {

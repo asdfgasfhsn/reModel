@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Help > Report a problem: `system.txt` now says which ROMs the game ran from: the set (and its parent for a variant), then each chip with its SHA-1 and CRC-32 (what ROM catalogues list a dump by, so a report can be matched to a known set or dump), the file or `zip:member` it was read from, and whether it is the known-good dump, was found under another name by its content, or is a different dump used anyway. `play.log` gets a one-line summary (`roms`) at each game start. A report on how a game plays (issue #36, Sega Rally's opponents) could not say which version or dump of the game it was about. Chip names, file names and hashes only; no ROM data goes in.
+
 ## 0.19.0-rc2 (2026-12-12): rumble, graphics fallback, pause pacing, HUD at the edges, gun aim
 
 - Wide views, HUD at the edges: `daytona`'s POSITION box no longer drops back to the middle for a moment in a crash. When the speed gauge's text grew over the HUD split column, the split was switched off for that frame and POSITION joined the gauge; the split now moves to the nearest clear column within three cells (and a line of text across it joins only its own rows). Seen in the `wall-throw` tour (13 frames in 1000). Rendering only.

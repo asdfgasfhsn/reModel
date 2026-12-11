@@ -110,6 +110,8 @@ pub struct Facts {
     /// The player was started with `--game`, and the launcher has been shown.
     pub cli_game: bool,
     pub launcher_seen: bool,
+    /// The set last started and what its ROMs were ([`romset::RomSet::sources_text`]).
+    pub roms: Option<(String, String)>,
 }
 
 static FACTS: Mutex<Facts> = Mutex::new(Facts {
@@ -126,6 +128,7 @@ static FACTS: Mutex<Facts> = Mutex::new(Facts {
     pads: Vec::new(),
     cli_game: false,
     launcher_seen: false,
+    roms: None,
 });
 
 /// True about once a second: the player refreshes the window's facts while
@@ -294,6 +297,18 @@ pub fn system_text(game: Option<(&str, &str)>, settings: &str) -> String {
     line("Game", game.map_or("none (the launcher)".to_string(), |(id, title)| format!("{id} ({title})")));
     if !settings.is_empty() {
         line("Settings", settings.to_string());
+    }
+    if let Some((id, _)) = game {
+        match f.roms.as_ref().filter(|(set, _)| set == id) {
+            Some((_, text)) => {
+                let mut lines = text.lines();
+                line("ROMs", lines.next().unwrap_or_default().to_string());
+                for l in lines {
+                    line("", l.to_string());
+                }
+            }
+            None => line("ROMs", "not loaded in this run (start the game, then report)".into()),
+        }
     }
     let sess = session();
     line(
@@ -1006,6 +1021,20 @@ mod tests {
         assert_eq!(z.read("crash.dmp").unwrap().unwrap(), vec![0, 1, 2, 3]);
         assert_eq!(z.read("play.log").unwrap().unwrap(), b"rom ~/roms\nexit 0\n");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_system_text_says_which_roms_the_game_ran_from() {
+        let text = "srallyc (Sega Rally Championship)\n  2 chips, all known-good; from /r/srallyc.zip\n  a.1  known-good  /r/srallyc.zip:a.1\n";
+        facts().roms = Some(("srallyc".into(), text.into()));
+        let s = system_text(Some(("srallyc", "Sega Rally Championship")), "");
+        assert!(s.contains("ROMs      srallyc (Sega Rally Championship)\n"), "{s}");
+        assert!(s.contains("            2 chips, all known-good; from /r/srallyc.zip\n"), "{s}");
+        assert!(s.contains("a.1  known-good  /r/srallyc.zip:a.1"), "{s}");
+        // Another game than the one loaded: no borrowed ROM lines.
+        let other = system_text(Some(("daytona", "Daytona USA")), "");
+        assert!(other.contains("ROMs      not loaded in this run") && !other.contains("srallyc.zip"), "{other}");
+        assert!(!system_text(None, "").contains("ROMs"));
     }
 
     #[test]

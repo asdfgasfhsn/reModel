@@ -801,7 +801,12 @@ mod tests {
     #[test]
     fn a_save_with_cheats_on_is_marked_and_one_without_is_as_before() {
         let game = romset::games::find("topskatr").unwrap();
-        let roms = romset::RomSet { game, program: vec![0; 0x1000], chips: vec![Vec::new(); game.files.len()] };
+        let roms = romset::RomSet {
+            game,
+            program: vec![0; 0x1000],
+            chips: vec![Vec::new(); game.files.len()],
+            sources: Vec::new(),
+        };
         let mut m = Machine::new(&roms);
         let plain = save_session(&mut m, None);
         assert!(plain.starts_with(b"REMODEL-SAVE-3\nmade-by "), "{:?}", &plain[..30]);

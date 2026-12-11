@@ -2384,7 +2384,8 @@ mod tests {
     /// A bus for `game` with no ROM contents (enough for memory and I/O).
     fn bus(game: &str) -> Model2Bus {
         let game = romset::games::find(game).unwrap();
-        let roms = RomSet { game, program: vec![0; 0x1000], chips: vec![Vec::new(); game.files.len()] };
+        let roms =
+            RomSet { game, program: vec![0; 0x1000], chips: vec![Vec::new(); game.files.len()], sources: Vec::new() };
         let mut b = Model2Bus::new(&roms);
         b.geo.set_threaded(false);
         b

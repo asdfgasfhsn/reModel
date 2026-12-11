@@ -2230,6 +2230,8 @@ impl Play {
                 None => None,
             };
             let roms = romset::RomSet::load(game, &self.settings.rom, false).map_err(|e| e.to_string())?;
+            println!("roms          {}: {}", game.id, roms.sources_summary());
+            report::facts().roms = Some((game.id.to_string(), roms.sources_text()));
             let linked = match players {
                 0 | 1 => None,
                 n => Some(
