@@ -68,7 +68,7 @@ pub struct Pacing {
     last: Option<Instant>,
     paused_since: Option<Instant>,
     paused: Duration,
-    /// Time between one redraw that ran frames and the next.
+    /// Time between one redraw and the next (not across a pause).
     pub interval: Hist,
     /// Emulation time per game frame, a redraw's time shared among its frames.
     pub emulate: Hist,
@@ -109,9 +109,10 @@ impl Pacing {
         if let Some(p) = self.paused_since.take() {
             self.paused += now.saturating_duration_since(p);
         }
-        if ran == 0 {
-            return;
-        }
+        // Every redraw counts for the interval, one that ran no frame too: a
+        // display faster than the game (60 Hz against 57.5) has such redraws
+        // by design, and timing only those that ran frames would count each
+        // as a 33 ms stall.
         if let Some(l) = self.last {
             let ms = now.saturating_duration_since(l).as_secs_f64() * 1000.0;
             self.interval.add(ms);
@@ -119,6 +120,9 @@ impl Pacing {
             self.over_50 += (ms > 50.0) as u64;
         }
         self.last = Some(now);
+        if ran == 0 {
+            return;
+        }
         let per = emulate.as_secs_f64() * 1000.0 / ran as f64;
         for _ in 0..ran {
             self.emulate.add(per);
@@ -212,5 +216,17 @@ mod tests {
         assert!(t.contains("Audio        2 underruns"), "{t}");
         assert!(t.contains("median 17.1"), "{t}");
         assert!(p.text(t0, None).contains("no sound"));
+    }
+
+    #[test]
+    fn a_redraw_that_runs_no_frame_is_not_a_stall() {
+        // A 60 Hz display under a 57.5 Hz game: now and then a redraw runs nothing.
+        let t0 = Instant::now();
+        let mut p = Pacing::new(t0);
+        let ms = Duration::from_micros;
+        for i in 0..48u64 {
+            p.redraw(t0 + ms(i * 16_667), if i % 24 == 23 { 0 } else { 1 }, ms(4_000), 17.4);
+        }
+        assert_eq!((p.interval.count, p.over_25, p.frames), (47, 0, 46));
     }
 }
