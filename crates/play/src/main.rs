@@ -1560,6 +1560,78 @@ impl Stats {
     }
 }
 
+/// `--perf-log`: how the game runs in the seconds after a pause, a line
+/// each second (redraws, frames run, redraws that ran none or several, the
+/// audio's step and queue), so a pacing oddity at resume can be told from
+/// the steady state.
+struct ResumeWatch {
+    at: Instant,
+    second: u32,
+    redraws: u32,
+    frames: u32,
+    none: u32,
+    several: u32,
+    step: (f64, f64),
+    queue: (f64, f64),
+}
+
+impl ResumeWatch {
+    const SECONDS: u32 = 6;
+
+    fn new(at: Instant) -> Self {
+        ResumeWatch {
+            at,
+            second: 0,
+            redraws: 0,
+            frames: 0,
+            none: 0,
+            several: 0,
+            step: (f64::MAX, 0.0),
+            queue: (f64::MAX, 0.0),
+        }
+    }
+
+    /// One redraw ran `ran` frames, with the audio at `step` and `queued`
+    /// seconds if there is sound. A line when a second is over; true when
+    /// the watch is.
+    fn redraw(&mut self, now: Instant, ran: u32, sound: Option<(f64, f64)>) -> bool {
+        self.redraws += 1;
+        self.frames += ran;
+        self.none += (ran == 0) as u32;
+        self.several += (ran > 1) as u32;
+        if let Some((step, q)) = sound {
+            self.step = (self.step.0.min(step), self.step.1.max(step));
+            self.queue = (self.queue.0.min(q), self.queue.1.max(q));
+        }
+        if (now - self.at).as_secs_f64() < (self.second + 1) as f64 {
+            return false;
+        }
+        self.second += 1;
+        let audio = if self.queue.0 <= self.queue.1 {
+            format!(
+                "; audio step {:.4} to {:.4}, queue {:.0} to {:.0} ms",
+                self.step.0,
+                self.step.1,
+                self.queue.0 * 1000.0,
+                self.queue.1 * 1000.0
+            )
+        } else {
+            String::new()
+        };
+        perf::emit(&format!(
+            "{}resume +{} s   {} redraws, {} frames run, {} redraws ran none, {} ran several{audio}",
+            perf::stamp(),
+            self.second,
+            self.redraws,
+            self.frames,
+            self.none,
+            self.several
+        ));
+        *self = ResumeWatch { at: self.at, second: self.second, ..ResumeWatch::new(self.at) };
+        self.second >= Self::SECONDS
+    }
+}
+
 /// The launcher's preview as it runs: when it first showed, and since when
 /// it's fading out (the selection moved).
 #[derive(Default)]
@@ -1666,6 +1738,10 @@ struct Play {
     owed: u64,
     /// When `emulate` last ran (for the audio rate control).
     last_emulate: Option<Instant>,
+    /// Since when the game has been paused (the menu, photo mode), and the
+    /// first seconds after it ran again, for `--perf-log` (`ResumeWatch`).
+    paused_at: Option<Instant>,
+    resume_watch: Option<ResumeWatch>,
     /// A network game: what the redraw left due and its catch-up room, the
     /// frames run between redraws not yet counted for the audio, and the last
     /// log line (`REMODEL_NET_LOG`).
@@ -3950,6 +4026,8 @@ impl Play {
                 n.keepalive();
             }
             self.owed = 0;
+            self.paused_at.get_or_insert(now);
+            self.resume_watch = None;
             self.pause_sound(true);
             self.ff_stop();
             // Paused: keep the clock with the game for when it resumes.
@@ -3959,6 +4037,23 @@ impl Play {
             return Ok(0);
         }
         self.pause_sound(false);
+        if let Some(t) = self.paused_at.take().filter(|_| self.opts.perf_log && !retry) {
+            let snd = self.session.as_ref().and_then(|s| s.sound.as_ref());
+            perf::emit(&format!(
+                "{}resume        paused {:.1} s; clock reset (epoch at frame {}, owed {}, {} since the last redraw){}",
+                perf::stamp(),
+                t.elapsed().as_secs_f64(),
+                self.session.as_ref().map_or(0, |s| s.machine.frames),
+                self.owed,
+                self.last_emulate.map_or("no redraw".to_string(), |l| format!("{:.1} s", l.elapsed().as_secs_f64())),
+                snd.map_or(String::new(), |s| format!(
+                    "; audio queue {:.0} ms, step {:.4}",
+                    s.queued() * 1000.0,
+                    s.step()
+                ))
+            ));
+            self.resume_watch = Some(ResumeWatch::new(now));
+        }
         let frames = self.session.as_ref().map_or(0, |s| s.machine.frames);
         // Follow the display (one frame per refresh, or per two) or the clock.
         let (due, speed) = match self.per_refresh() {
@@ -4088,6 +4183,12 @@ impl Play {
             self.net_credit += ran;
             self.net_budget -= ran;
             return Ok(ran);
+        }
+        if let Some(w) = &mut self.resume_watch {
+            let snd = self.session.as_ref().and_then(|s| s.sound.as_ref()).map(|s| (s.step(), s.queued()));
+            if w.redraw(now, ran, snd) {
+                self.resume_watch = None;
+            }
         }
         self.net_due = due;
         self.net_budget = catch_up - ran;
@@ -6749,6 +6850,8 @@ fn main() {
         refresh_part: 0.0,
         owed: 0,
         last_emulate: None,
+        paused_at: None,
+        resume_watch: None,
         net_due: 0,
         net_budget: 0,
         net_credit: 0,
@@ -6909,7 +7012,30 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::refreshes_gone;
+    use super::{refreshes_gone, ResumeWatch};
+
+    #[test]
+    fn resume_watch_counts_a_second_at_a_time_and_ends() {
+        let t0 = std::time::Instant::now();
+        let mut w = ResumeWatch::new(t0);
+        let mut ended_at = None;
+        // 60 redraws a second, one of them running no frame, one two.
+        for i in 0..(ResumeWatch::SECONDS * 60 + 5) {
+            let at = t0 + std::time::Duration::from_secs_f64(i as f64 / 60.0 + 0.001);
+            let ran = match i % 60 {
+                0 => 0,
+                1 => 2,
+                _ => 1,
+            };
+            if w.redraw(at, ran, Some((1.0, 0.05))) {
+                ended_at = Some(i);
+                break;
+            }
+        }
+        // The last of the seconds ends it, at the first redraw past it.
+        assert_eq!(ended_at, Some(ResumeWatch::SECONDS * 60));
+        assert_eq!(w.second, ResumeWatch::SECONDS);
+    }
 
     #[test]
     fn counts_refreshes_gone() {

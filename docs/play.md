@@ -808,6 +808,25 @@ every sixth present, 83-87% speed before, 104% after).
 `--perf-log`'s `gap` lines say where a late redraw's time went, and a
 `long draw` line gives the phases of a draw that delayed a redraw.
 
+**Frame pacing after a pause.** `--perf-log` writes a `resume` line when the
+game runs again after the Esc menu or photo mode, and a `resume +N s` line
+a second for six seconds (redraws, frames run, redraws that ran none or
+several, the audio step's and queue's range). Measured on an NVIDIA card
+(Daytona USA, enhanced, exact speed, smooth motion, Fifo, 3840x2160
+fullscreen on a headless sway, 5 s in the menu): the idle menu lets the GPU
+drop to its lowest power state (P8, 300 MHz), so for the first ~0.4 s the
+GPU takes 30 to 40 ms a frame (10 ms in steady play) and redraws come every
+two refreshes (`gap` lines, `present` the longest part). The clock-paced
+game runs the two frames it is allowed a redraw (`CATCH_UP`), drops the
+rest, and the audio queue (26 to 39 ms at the pause, held as it was) runs dry
+in the first gap, refills to twice its target, and the rate control bends
+the pitch (0.90 to 0.96 of the game's, then +12 to +17 cents for the
+seconds the queue takes to drain at 1%). A pause of 0.3 s showed none of
+it (no underrun, `ran several` once). Not fixed: the clock ramp belongs to
+the driver; resume priming to the queue's target was tried and did not
+keep the audio from running dry. *Unconfirmed:* that this is what the
+reporter on a real display saw.
+
 What it did (60 Hz display, 1280x720 window, RTX 2080 Super, interpreted
 i960, native geometrizer, coin-start runs, mean of the status lines from
 45 to 66 s, with a build that never drops run-ahead, for measuring; Original is the defaults,
