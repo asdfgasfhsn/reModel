@@ -822,9 +822,28 @@ rest, and the audio queue (26 to 39 ms at the pause, held as it was) runs dry
 in the first gap, refills to twice its target, and the rate control bends
 the pitch (0.90 to 0.96 of the game's, then +12 to +17 cents for the
 seconds the queue takes to drain at 1%). A pause of 0.3 s showed none of
-it (no underrun, `ran several` once). Not fixed: the clock ramp belongs to
-the driver; resume priming to the queue's target was tried and did not
-keep the audio from running dry. *Unconfirmed:* that this is what the
+it (no underrun, `ran several` once).
+
+*Fixed* in two parts. (1) The menu over a paused game redraws every refresh,
+so the GPU stays at speed (`menu_idle`). The same run with a 5 s menu: GPU
+P3 at 1200 MHz and 55 W during the pause (P8, 300 MHz, 20 W after it);
+`resume +1 s` 61 redraws, 58 frames, 0 ran several, queue 27 to 52 ms, audio
+step 0.9955 to 1.0000, no underrun; and the `resume +2 s` to `+6 s` lines
+the same, step within 0.9978 to 0.9997. Before: queue 22 to 146 ms, step
+0.904 to 1.002, then 1.0100 for five seconds, one underrun, 4 to 8 redraws
+that ran several. The cost is the paused frame drawn again each refresh:
+about 11 ms of GPU time at 3840x2160 (65% of a 60 Hz refresh) and 35 W more
+than resting, for as long as the menu is open over a game. (2) Playing
+starts again after an underrun (or at the start, or after a state load) at
+one queue target, not two (`Queue::prime`): the target already holds the
+longest recent redraw gap with headroom and two device periods, and a
+second target was an overfill that the rate control drained at 1%, seconds
+at +17 cents. A lone 300 ms stall (`REMODEL_TEST_STALL=300@40`) gives one
+underrun and no second one at one target as at two, the queue back to
+45 to 53 ms in the next status line either way; the two differ only in
+the gap before sound resumes. `REMODEL_TEST_PRIME=N` sets the number of
+targets, for measuring. Photo mode is not changed: it draws a cached
+picture and does no GPU work to keep up. *Unconfirmed:* that this is what the
 reporter on a real display saw.
 
 What it did (60 Hz display, 1280x720 window, RTX 2080 Super, interpreted
@@ -2656,11 +2675,11 @@ the rest of the look), full height, over a soft shadow. Its header has the
 game's name and the page's heading; its foot the button hints (A Select, B
 Back, Esc Resume).
 
-While the menu is open over a paused game and nothing in it changes, the
-player stops redrawing: a key, the mouse, a gamepad (read every 33 ms) or
-the menu's own animations wake it, and it redraws twice a second anyway to
-show what finishes in the background (a texture pack loading). A network
-game's menu, which runs over the game still playing, keeps redrawing.
+While the menu is open over a paused game the player keeps redrawing, a
+frame per refresh like a game frame (the paused game frame drawn again with
+the menu over it). It used to stop redrawing when nothing changed, and the
+GPU rested: see "Frame pacing after a pause". Photo mode still stops
+redrawing when nothing changes (`docs/photo-mode.md`).
 
 The first page lists what to do: **Resume**, **Quick save** (F5), **Quick
 load** (F9), **Save slots** (how many are used), **Photo mode** (F8:

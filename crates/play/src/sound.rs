@@ -38,6 +38,12 @@ pub const NET_SHORT_HOLD_FRAMES: f64 = 6.0;
 /// time a short hold can run it down by, with the redraw gaps' headroom.
 pub const NET_AUDIO_TARGET: f64 = 0.08;
 
+/// Targets queued before playing starts (`Queue::prime`). `REMODEL_TEST_PRIME`
+/// sets it, to measure the choice (docs/play.md, "Frame pacing after a pause").
+fn prime_targets() -> f64 {
+    std::env::var("REMODEL_TEST_PRIME").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0)
+}
+
 /// The frames run to give `Sound::set_speed` for a network game that ran
 /// `ran` of `due` frames in a redraw: all of `due` while the machine is
 /// held for the network (`held`: how many frames long the hold has lasted so
@@ -106,6 +112,12 @@ pub struct Queue {
     /// and leaves the queue as it is, so it is neither drained nor counted
     /// as dry, and plays on from the same place at resume.
     paused: bool,
+    /// Playing (again) starts at this many targets queued. The target already
+    /// holds the longest recent redraw gap with headroom and two device
+    /// periods (`Sound::set_speed`), so one is enough to ride out the gap that
+    /// ran it dry; more is an overfill the rate control drains at 1%, seconds
+    /// of raised pitch.
+    prime: f64,
 }
 
 pub struct Sound {
@@ -170,7 +182,12 @@ impl Sound {
                 *last = line;
             }
         }
-        let queue = Arc::new(Mutex::new(Queue { rate: rate as f64, target: AUDIO_TARGET_START, ..Queue::default() }));
+        let queue = Arc::new(Mutex::new(Queue {
+            rate: rate as f64,
+            target: AUDIO_TARGET_START,
+            prime: prime_targets(),
+            ..Queue::default()
+        }));
         let q = queue.clone();
         let stream = match supported.sample_format() {
             cpal::SampleFormat::F32 => device.build_output_stream(
@@ -398,7 +415,7 @@ fn fill<T: Copy>(q: &Mutex<Queue>, out: &mut [T], channels: usize, conv: impl Fn
         out.iter_mut().for_each(|s| *s = conv(0.0));
         return;
     }
-    if !q.primed && q.samples.len() as f64 >= q.target * q.rate * 2.0 {
+    if !q.primed && q.samples.len() as f64 >= q.target * q.rate * q.prime {
         q.primed = true;
     }
     if !q.primed {

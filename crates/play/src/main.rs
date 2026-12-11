@@ -4037,6 +4037,19 @@ impl Play {
             return Ok(0);
         }
         self.pause_sound(false);
+        // Test hook: `REMODEL_TEST_STALL=MS@SECONDS` stops this thread once, MS
+        // milliseconds, SECONDS into the run (an audio underrun not from a pause).
+        if !retry {
+            static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if let Some((ms, at)) = std::env::var("REMODEL_TEST_STALL").ok().and_then(|v| {
+                let (a, b) = v.split_once('@')?;
+                Some((a.parse::<u64>().ok()?, b.parse::<f64>().ok()?))
+            }) {
+                if self.started.elapsed().as_secs_f64() >= at && !DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(ms));
+                }
+            }
+        }
         if let Some(t) = self.paused_at.take().filter(|_| self.opts.perf_log && !retry) {
             let snd = self.session.as_ref().and_then(|s| s.sound.as_ref());
             perf::emit(&format!(
@@ -5670,12 +5683,11 @@ impl Play {
             && self.session.as_ref().is_some_and(|s| !s.preview && s.net.is_none())
     }
 
-    /// Photo mode or the paused menu: may stop redrawing while nothing
-    /// changes (`idle_wake`).
+    /// Photo mode, the launcher resting or calm: may stop redrawing while
+    /// nothing changes (`idle_wake`). The menu over a paused game does not
+    /// (`menu_idle`).
     fn can_idle(&self) -> bool {
-        self.photo.is_some()
-            || self.menu_paused()
-            || (self.launcher.open && (self.launcher_rested || self.launcher_calm))
+        self.photo.is_some() || (self.launcher.open && (self.launcher_rested || self.launcher_calm))
     }
 
     /// The launcher rests when the window has lost focus or there has been
@@ -5722,28 +5734,22 @@ impl Play {
         self.idle_redraw_at = idle.then(|| now + next);
     }
 
-    /// After a redraw of the menu over a paused game: after `QUIET_REDRAWS`
-    /// with nothing changing (no menu action, no key held, egui not
-    /// animating, no fade or splash), stop redrawing until input, a pad
-    /// event, egui's next repaint or `MENU_HEARTBEAT` (which picks up what
-    /// finishes in the background, such as a texture pack loading).
-    fn menu_idle(&mut self, acted: bool) {
+    /// After a redraw of the menu over a paused game: the next one comes at
+    /// the next refresh, as a game frame's would, and the paused game frame
+    /// is drawn again with it. It is not left to idle: a GPU that rests for
+    /// seconds (NVIDIA drops to its lowest power state) takes a few hundred
+    /// ms to ramp up at resume, and the frames drawn meanwhile run late, drop
+    /// game time and run the audio dry (docs/play.md, "Frame pacing after a
+    /// pause"). The launcher's idling is `launcher_idle`.
+    fn menu_idle(&mut self, _acted: bool) {
         if self.photo.is_some() {
             return;
         }
+        self.idle_wake = None;
+        self.idle_redraw_at = None;
         if !self.menu_paused() {
             self.menu_quiet = 0;
-            self.idle_wake = None;
-            return;
         }
-        let repaint = self.gpu.as_ref().map_or(Duration::ZERO, |g| g.overlay.repaint);
-        let busy =
-            acted || !self.keys.is_empty() || repaint.is_zero() || self.splash.active() || self.menu.capture.is_some();
-        self.menu_quiet = if busy { 0 } else { self.menu_quiet + 1 };
-        let now = Instant::now();
-        let idle = self.menu_quiet >= photo::QUIET_REDRAWS;
-        self.idle_wake = idle.then(|| now + photo::IDLE_POLL);
-        self.idle_redraw_at = idle.then(|| now + repaint.min(MENU_HEARTBEAT));
     }
 
     fn set_menu(&mut self, open: bool) {
