@@ -629,6 +629,21 @@ pub const HUD_LONE_BOXED_POLY_WINDOWS: usize = 29;
 /// radar corners under its POSITION box); not a window number.
 pub const HUD_FINE_ROWS: usize = 28;
 
+/// A [`Game::hud_element_windows`] entry (not a window number) naming a game
+/// pixel column that no 2D HUD element crosses in the rows above a height:
+/// [`hud_split`]`(344, 96)` keeps `daytona`'s speed gauge, which stays
+/// centred, from joining its POSITION box, which goes to the right edge,
+/// across the blank cells between them (the rest of the screen's text is
+/// not cut).
+pub const HUD_SPLIT: usize = 1 << 20;
+
+/// The [`Game::hud_element_windows`] entry that splits the 2D HUD at game
+/// pixel column `x`, in the rows above game pixel `y` (see [`HUD_SPLIT`];
+/// both under 1024).
+pub const fn hud_split(x: usize, y: usize) -> usize {
+    HUD_SPLIT + (y << 10 | x)
+}
+
 /// Where a game keeps the panorama it streams into a scrolled tile map
 /// a few columns ahead of the scroll (an enhancement reads it: wide views
 /// draw the sides from it, not from the map's stale columns;

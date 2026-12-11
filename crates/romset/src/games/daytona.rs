@@ -36,8 +36,9 @@ pub static DAYTONA: Game = Game {
     // and course tried (docs/games/daytona.md, "Wide views: the mini map"),
     // with the radar square above it; the fine rows keep the radar's corner
     // tiles apart from the POSITION box above them, so the radar, CONDITION
-    // box and map all go to the edge together.
-    hud_element_windows: &[crate::HUD_SCREEN_POLYS, crate::HUD_FINE_ROWS],
+    // box and map all go to the edge together. The split keeps POSITION, which
+    // goes to the edge too, apart from the speed gauge, which stays centred.
+    hud_element_windows: &[crate::HUD_SCREEN_POLYS, crate::HUD_FINE_ROWS, crate::hud_split(344, 96)],
     // The sky panorama in the main data ROM (docs/games/daytona.md, "Wide
     // views: the sky seam"): plane B's first map, one 32-bit pointer to a
     // panorama per course (and one more) in the table at 0x2600020.

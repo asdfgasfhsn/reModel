@@ -283,6 +283,10 @@ pub struct View {
     /// the screen it is in, the flat polygons the game draws at depth 0
     /// (a mini map), in any window.
     pub hud_element_windows: u32,
+    /// A line no 2D HUD element crosses, as (game pixel column, rows above
+    /// game pixel y it holds for); (0, 0): none. Cells
+    /// on either side of it never join, however close ([`SPLIT`]).
+    pub hud_split: (usize, usize),
     /// The game's own sky panorama, from its ROM, for the sides of a wide
     /// view (`crate::sky`); None: the sides repeat the map. Not part of the
     /// picture's geometry.
@@ -313,6 +317,15 @@ pub const LONE_BOXED_POLY_WINDOWS: usize = 29;
 /// its own third, instead of the pieces riding with the text above them.
 pub const FINE_ROWS: usize = 28;
 
+/// An entry of a game's element list at or above this is not a window
+/// number: it is `SPLIT` plus `y << 10 | x`, a column x and a height y in
+/// game pixels ([`View::hud_split`]): a line the 2D HUD's elements never
+/// cross, in the rows above y. A game whose HUD draws two pieces a cell or
+/// two apart that belong to different edges (`daytona`'s speed gauge and its
+/// POSITION box) names the column between them, and keeps to the band of
+/// rows they are in so text elsewhere on the screen is not cut.
+pub const SPLIT: usize = romset::HUD_SPLIT;
+
 impl View {
     /// The hardware's own 496x384.
     pub fn native() -> Self {
@@ -325,6 +338,7 @@ impl View {
             hud: Hud::Center,
             hud_windows: 0,
             hud_element_windows: 0,
+            hud_split: (0, 0),
             sky: None,
         }
     }
@@ -337,7 +351,7 @@ impl View {
         let sx = sy * (4.0 / 3.0) / (WIDTH as f32 / HEIGHT as f32);
         let width = (height as f32 * aspect).round() as usize;
         let pad = ((width as f32 / sx - WIDTH as f32) / 2.0).max(0.0);
-        View { width, height, sx, sy, pad, hud, hud_windows: 0, hud_element_windows: 0, sky: None }
+        View { width, height, sx, sy, pad, hud, hud_windows: 0, hud_element_windows: 0, hud_split: (0, 0), sky: None }
     }
 
     /// This view drawn `k` times larger in each direction (`k` x `k`
@@ -352,8 +366,10 @@ impl View {
     /// This view with a game's HUD windows (`romset::Game::hud_windows`
     /// and `hud_element_windows`, as window numbers).
     pub fn with_hud_windows(mut self, thirds: &[usize], element: &[usize]) -> View {
-        let mask = |w: &[usize]| w.iter().fold(0, |m, &w| m | 1 << w);
+        let mask = |w: &[usize]| w.iter().filter(|&&w| w < SPLIT).fold(0, |m, &w| m | 1 << w);
         (self.hud_windows, self.hud_element_windows) = (mask(thirds), mask(element));
+        self.hud_split =
+            element.iter().find(|&&w| w >= SPLIT).map_or((0, 0), |w| ((w - SPLIT) & 1023, (w - SPLIT) >> 10));
         self
     }
 
@@ -1553,7 +1569,6 @@ const CELLS_Y: usize = HEIGHT / 8;
 /// an element stays left, moves right by `2 * pad`, or moves by `pad`, by
 /// which third of the screen its centre is in.
 fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Vec<(Vec<usize>, usize)> {
-    let centre = view.pad.round() as usize;
     let mut used = vec![false; CELLS_X * CELLS_Y];
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
@@ -1563,6 +1578,14 @@ fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Vec<(Vec<usize>, usize)
         }
     }
     let reach_y = if view.hud_element_windows & (1 << FINE_ROWS) != 0 { 1 } else { 2 };
+    let (split_cell, split_rows) = ((view.hud_split.0 / 8) as i32, (view.hud_split.1 / 8) as i32);
+    // The split holds only while its column is clear in the rows it covers:
+    // text that runs across it (a title, "RESULTS") is one piece.
+    let split_cell = if split_cell > 0 && (0..split_rows as usize).all(|cy| !used[cy * CELLS_X + split_cell as usize]) {
+        split_cell
+    } else {
+        0
+    };
     let mut label = vec![usize::MAX; CELLS_X * CELLS_Y];
     let mut elements = Vec::new();
     for start in 0..used.len() {
@@ -1581,6 +1604,9 @@ fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Vec<(Vec<usize>, usize)
                         continue;
                     }
                     let n = ny as usize * CELLS_X + nx as usize;
+                    if split_cell > 0 && (cx < split_cell) != (nx < split_cell) && cy.max(ny) < split_rows {
+                        continue;
+                    }
                     if used[n] && label[n] == usize::MAX {
                         label[n] = start;
                         stack.push(n);
@@ -1590,16 +1616,24 @@ fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Vec<(Vec<usize>, usize)
         }
         let (lo, hi) = members.iter().fold((usize::MAX, 0), |(a, b), &c| (a.min(c % CELLS_X), b.max(c % CELLS_X)));
         let mid = (lo + hi + 1) * 4; // centre in game pixels
-        let s = if mid < WIDTH / 3 {
-            0
-        } else if mid > WIDTH * 2 / 3 {
-            (2.0 * view.pad).round() as usize
-        } else {
-            centre
-        };
-        elements.push((members, s));
+        elements.push((members, third_offset(view, mid as f32)));
     }
     elements
+}
+
+/// Where the extended layer puts original game pixel x for a HUD element
+/// centred at game x `mid` (edges): `x + offset`, whole pixels. Left third
+/// 0, right third `2 * pad`, middle `pad`. The tile HUD and the polygons
+/// that go with it (`HudLayout::anchor`) both take it from here, so a
+/// polygon frame and the tiles round the same way and stay together.
+fn third_offset(view: &View, mid: f32) -> usize {
+    if mid < WIDTH as f32 / 3.0 {
+        0
+    } else if mid > WIDTH as f32 * 2.0 / 3.0 {
+        (2.0 * view.pad).round() as usize
+    } else {
+        view.pad.round() as usize
+    }
 }
 
 /// Horizontal shift (in game pixels) for each 8x8 HUD cell (see
@@ -1752,7 +1786,7 @@ fn anchor_screen_polys(polys: &mut [crate::raster::Poly], view: &View) {
     };
     let mine = |p: &crate::raster::Poly| screen(p) || radar(p);
     let (lo, hi) = extent(&mut polys.iter().filter(|p| mine(p)));
-    let dx = view.hud_shift((lo + hi) / 2.0);
+    let dx = if view.hud == Hud::Edges { third_offset(view, (lo + hi) / 2.0) as f32 - view.pad.round() } else { 0.0 };
     if dx == 0.0 {
         return;
     }
@@ -1982,7 +2016,8 @@ mod tests {
         };
         let mut view = View::new(768, 16.0 / 9.0, Hud::Edges);
         view.hud_element_windows = 1 << SCREEN_POLYS;
-        let pad = view.pad;
+        // The tile HUD's effective shift for the right third: whole pixels.
+        let pad = (2.0 * view.pad).round() - view.pad.round();
         // A map on the right, its marker and an outline piece; a scene
         // polygon of the same place and a textured depth-0 one.
         let mut p = vec![
@@ -2047,6 +2082,111 @@ mod tests {
         assert_eq!(split.len(), 2);
         // Both are in the right third: each goes out by 2 * pad.
         assert!(split.iter().all(|(_, s)| *s == (2.0 * view.pad).round() as usize));
+    }
+    /// A HUD split (the game's `hud_split` entry) keeps two pieces a
+    /// A HUD split column (the game's `hud_split_x` entry) keeps two pieces a
+    /// cell or two apart in separate elements: `daytona`'s gauge stays in the
+    /// middle and its POSITION box goes to the right edge, like the radar.
+    #[test]
+    fn split_column_anchors_position_right_and_leaves_the_gauge() {
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        let mut fill = |cx: usize, cy: usize| {
+            for y in cy * 8..cy * 8 + 8 {
+                for x in cx * 8..cx * 8 + 8 {
+                    hud[y * WIDTH + x] = Some([255, 255, 255]);
+                }
+            }
+        };
+        // The gauge's end at cell columns 36..=42, the POSITION digits from
+        // 44, two cells on: within reach, as in the game.
+        for cx in 36..43 {
+            fill(cx, 8);
+        }
+        for cx in 44..58 {
+            fill(cx, 7);
+            fill(cx, 8);
+        }
+        // A line of text lower down crossing the same column: not cut.
+        for cx in 36..58 {
+            fill(cx, 30);
+        }
+        let view = View::new(1080, 16.0 / 9.0, Hud::Edges);
+        assert_eq!(hud_elements(&hud, &view).len(), 2);
+        let view = view.with_hud_windows(&[], &[romset::hud_split(344, 96)]);
+        assert_eq!(view.hud_split, (344, 96));
+        assert_eq!(view.hud_element_windows, 0);
+        let els = hud_elements(&hud, &view);
+        assert_eq!(els.len(), 3);
+        let low = els.iter().find(|(m, _)| m.contains(&(30 * CELLS_X + 40))).unwrap();
+        assert!(low.0.contains(&(30 * CELLS_X + 50)));
+        let shift_of = |col: usize| els.iter().find(|(m, _)| m.contains(&(8 * CELLS_X + col))).unwrap().1;
+        assert_eq!(shift_of(40), view.pad.round() as usize);
+        assert_eq!(shift_of(50), (2.0 * view.pad).round() as usize);
+        // Text that runs across the column (a title) is not cut: with a
+        // cell of it in the column, the pieces stay one element.
+        let mut crossing = hud.clone();
+        for y in 56..64 {
+            for x in 344..352 {
+                crossing[y * WIDTH + x] = Some([255, 255, 255]);
+            }
+        }
+        assert_eq!(hud_elements(&crossing, &view).len(), 2);
+        // Other games name no column: nothing is split.
+        let plain = View::new(1080, 16.0 / 9.0, Hud::Edges).with_hud_windows(&[], &[romset::HUD_SCREEN_POLYS]);
+        assert_eq!(plain.hud_split, (0, 0));
+    }
+
+    /// The radar's polygons (the dark square, the map) move by exactly what
+    /// the tile frame around them does, not a rounding off.
+    #[test]
+    fn radar_polygons_move_as_much_as_the_corner_tiles() {
+        use crate::raster::{Poly, SVtx};
+        let v = |x, y| SVtx { x, y, iz: 0.5, uz: 0.0, vz: 0.0 };
+        let poly = |x: f32, key: f32| Poly {
+            points: vec![v(x, 10.0), v(x + 10.0, 10.0), v(x + 10.0, 20.0)],
+            key,
+            window: 0,
+            clip: (-1.0, 0.0, WIDTH as f32, HEIGHT as f32),
+            texture: None,
+            colour: [0; 3],
+            luma: 0,
+            checker: false,
+            header: [0; 4],
+            block: 0,
+            at: 0,
+            shadow: false,
+            prev: Vec::new(),
+            lit: Vec::new(),
+            pixel: None,
+            lit_range: [0, 255],
+            fine: false,
+            lamp: None,
+        };
+        // Bracket tiles at cell columns 48 and 57 (the square's corners).
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        for cx in [48usize, 57] {
+            for y in 80..104 {
+                for x in cx * 8..cx * 8 + 8 {
+                    hud[y * WIDTH + x] = Some([255, 255, 255]);
+                }
+            }
+        }
+        for aspect in [16.0 / 9.0, 21.0 / 9.0, 32.0 / 9.0] {
+            for height in [540, 1080, 1440] {
+                let mut view = View::new(height, aspect, Hud::Edges);
+                view.hud_element_windows = (1 << SCREEN_POLYS) | (1 << FINE_ROWS);
+                // The tile elements' shift as the compose puts it (hud_x
+                // samples the layer where the base layer is).
+                let tiles: Vec<usize> = hud_elements(&hud, &view).iter().map(|e| e.1).collect();
+                assert!(tiles.iter().all(|&s| s == tiles[0]));
+                let tile_dx = tiles[0] as f32 - view.pad.round();
+                let mut p = vec![poly(420.0, 0.0), poly(400.0, 1.5), poly(440.0, 1.5)];
+                HudLayout::default().anchor(&mut p, &view);
+                for (q, x) in p.iter().zip([420.0, 400.0, 440.0]) {
+                    assert_eq!(q.points[0].x, x + tile_dx, "{height} {aspect}");
+                }
+            }
+        }
     }
 
     /// A lone full-screen polygon window is anchored wherever the game

@@ -514,7 +514,21 @@ HUD, 0.18.1, commit cb1c7c7; before it the map stayed beside the box and away fr
 also names `HUD_FINE_ROWS` (cells join an element only one row apart, not two, for this game),
 which makes the top corners an element of their own that goes out with CONDITION, and the
 selection moves the untextured depth-1.5 polygons over the map's columns (the box and its
-marker) with the map as part of its group. POSITION and the gauge stay together, in the middle.
+marker) with the map as part of its group. *Confirmed (by running it, same frame, the user's
+look at the result):* that was not enough. POSITION (the label and 40/40) was still joined to
+the speed gauge by the tile grouping (the gauge's `10` and the digits' first cell are one
+blank cell apart in the row of the `km/h` text) and so sat only in the middle offset, one `pad`
+in from where the radar and CONDITION column was, and the box and map were moved by `pad`
+exactly while the tiles went by `round(2 * pad)` less the rounding that keeps the centred
+layer on the base layer (`View::hud_x`), a pixel or so apart. Now the manifest also names
+`hud_split(344, 96)`: the 2D HUD's elements never cross game pixel column 344 in the rows
+above 96, so POSITION is an element of its own that goes to the right edge with the radar
+and CONDITION, and the gauge stays centred (`99`, the arc and the km/h readout are one
+element). The split holds only while that column of cells is clear in those rows, so text that
+runs across it (the circuit and mission titles, `RESULTS`) is not cut. The map, square and
+marker take their shift from the same function as the tiles (`third_offset`), so the square
+sits inside the corner brackets exactly as in 4:3 at every size. The right-hand HUD keeps its
+4:3 margin from the right edge (about 24 game pixels, as the left HUD keeps its 48).
 *Unconfirmed:* a scene polygon nearer than 1.5 that lies over the box's new place (the ground
 at the right of a low view, such as view 2) hides it as it would in 4:3.
 *Unconfirmed:* Expert; the clones (`daytonas`, `daytonase`, ...) share the manifest but
