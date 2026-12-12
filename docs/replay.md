@@ -1,9 +1,9 @@
 # Record and replay
 
-**Stages 1 to 5 are built** (see "Staged build plan": the perf-log file, the
+**Stages 1 to 6 are built** (see "Staged build plan": the perf-log file, the
 recording format and reader, exact headless replay, recording in the player
-with inputs and hashes only, and start states and loads). Stages 6 to 9
-(player events, live replay, the matrix, bisect and pack) are still design. File:line references are as of 0.18.7, from before the build. Open
+with inputs and hashes only, start states and loads, and player events).
+Stages 7 to 9 (live replay, the matrix, bisect and pack) are still design. File:line references are as of 0.18.7, from before the build. Open
 questions are at the end.
 
 What is built, in short:
@@ -87,12 +87,17 @@ loaded mid-session as side files `NAME.start.save`, `NAME.load1.save`,
 EEPROM `NAME.eeprom`, and `NAME.perf.log`. Text, not
 binary: greppable, diffable, an agent can cut it, the tours are text, and it is
 small beside the state file. The first line carries the version: 1 for what stages 1 to 4 wrote
-(power-on, no loads), 2 when a start state or an `l` line is in the file. The
-writer says 1 unless it needs 2 (the player patches the digit in place the
-moment a first state is loaded), so a power-on recording made now still reads
-in 0.19.0; one with a start state or a load says 2 and 0.19.0 refuses it with
-its "this build reads version 1" message. This build reads both; a `start
-state` or an `l` line in a version 1 file, or a version 3, is an error.
+(power-on, no loads), 2 when a start state or an `l` line is in the file, 3
+when a `cheat` event is. The writer says the lowest version that holds the
+file (the player patches the digit in place the moment the first state is
+loaded or the first cheat event is written), so a power-on recording with no
+cheat made now still reads in 0.19.0; one with a start state or a load says 2
+and 0.19.0 refuses it with its "this build reads version 1" message; one with a
+cheat says 3 and a stage 5 build refuses it the same way (it would otherwise
+replay without the cheat and report a divergence). This build reads 1 to 3; a
+`start state` or an `l` line in a version 1 file, a `cheat` event below version
+3, or a version 4, is an error naming the versions it reads. Every other event is
+in any version, since an older reader carries it and an exact replay ignores it.
 
 ```
 remodel-recording 1
@@ -106,14 +111,15 @@ epoch 2026-12-11T14:02:11Z
 ---
 i 0 ff ff ff ff 80 80 80 80 00 00 00 00   # game frame, bus.inputs[4], bus.analog[8]; on change only
 i 311 ef ff ff ff 80 80 ...
-e 12.412 f 701 menu open                   # wall s since first redraw, game frame, event
+e 12.412 f 701 menu open                   # wall s since the player started, game frame, event
 e 12.900 f 701 set exact=true
 e 14.001 f 701 menu close
 e 40.2 f 2310 save slot=3
-e 55.0 f 2310 load slot=3                  # (stage 6: the event; the state itself is the `l` line)
+e 55.0 f 2310 load                         # the event; the state itself is the `l` line
 l 2310 NAME.load1.save frame 1800 hash 7f02...   # a state loaded as frame 2310 was to run
-e 61.8 f 3550 window 1280x720 fullscreen=false
-e 70.0 f 4000 cheat NAME=on
+e 55.1 f 1800 cheat hold-clock=on          # the cheats the loaded state has on, at its frame
+e 61.8 f 3550 window 1280x720
+e 70.0 f 4000 cheat hold-clock=off
 h 600 7f0275251269648e                     # state hash as frame F starts
 x 34500 7f.. wall 600.3                    # end: last frame, hash, wall seconds
 ```
@@ -177,9 +183,40 @@ As built:
   analog channels, so it is recorded too (a counter-read gun's is not: see
   above). `remodel recording to-tour` writes a tour
   line (spines, scenes); `from-tour` makes a recording from one.
-- **`e` lines**: the wall offset (for live replay) and the game frame (for
-  exact replay). Names are the stress runner's actions plus `save`, `load`,
-  `window`, `fullscreen`, `photo open|close`, `cheat`.
+- **`e` lines** (built, stage 6): `e WALL f FRAME TEXT`, the wall seconds since
+  the player started (for live replay) and the game frame the machine was about to
+  run (for exact replay). The text is one event, in a small vocabulary shared
+  with `stress::Action` (`Action::events`, `Action::from_event`), and is safe
+  inside a line: values are percent-escaped (whitespace, `#`, `%` and control
+  characters as `%XX`), so a ` #` never starts a comment in one.
+
+  | Event | Meaning | Exact replay |
+  |---|---|---|
+  | `cheat NAME=on` / `=off` | a cheat of the game's poke table, by its name | **applied** |
+  | `menu open` / `menu close` | the Esc menu (the game pauses) | carried, ignored |
+  | `set KEY=VALUE` | a setting of the running game changed (one line a key that came out different, so a preset is its keys) | carried, ignored |
+  | `fullscreen on` / `off`, `window WxH` | the window | carried, ignored |
+  | `save slot=N` | a state saved (0 is the quick save) | carried, ignored |
+  | `load` | a state loaded; the state is the `l` line | carried, ignored |
+  | `reset` | the game started again from power-on (the next frame is an `l` line) | carried, ignored |
+  | a name this build does not know | from a newer build | carried, ignored, counted |
+
+  **Machine or host.** Only a cheat changes the machine: its value is written
+  into RAM before each frame, after the frame's hash is taken (`Bus::apply_holds`),
+  so an exact replay applies each `cheat` line when the machine reaches its frame
+  and holds the set until the next one. Everything else leaves the machine's state
+  alone, which is why exact replay ignores it: the menu pauses the game, and frames
+  are keyed by the game's frame; the game's controls settings (deadzones, steering
+  smoothing, ...) act before `bus.inputs`, so they are in the `i` bytes already;
+  picture, sound and window settings never reach the machine; and a save or load is
+  the `l` line's business. `run_ahead` is a setting that would matter, and is the
+  one a recording refuses: turning it on (above 0) ends the recording, since a replay
+  does not reproduce it. A part (the start, and each load) begins with the cheats
+  its state has on as `cheat NAME=on` events at its frame, and replay clears the
+  cheats at each part start, so a cheat survives a load only if the state had it.
+  A reader rejects a known event that is malformed (`cheat NAME`, `window 1280`,
+  `set exact`), and an event whose frame is before its part's start, goes back
+  within a part, or is later than the load that ends the part.
 - **`h` lines** every 600 frames (about 10 s; `--hash-every N`) and at `x`: 58 lines for 10 minutes.
 - **Size, 10 min (34 500 frames).** A steering stick that moves every frame
   gives about 35 000 `i` lines of ~40 bytes: ~1.4 MB text, ~150 KB gzipped;
@@ -207,13 +244,15 @@ and interpreter vs JIT (same hashes, docs/uplift-studio.md "Tours").
   is not factory, offering to store it as `NAME.eeprom`); `tour run` already
   forces factory. Operator-menu changes are inputs and land in EEPROM and
   hash deterministically.
-- *Settings that change emulation*: the game `version` (clone), `run_ahead`
-  (out of scope: the recorder warns and marks the recording not exact),
-  cheats/pokes (`apply_holds`, main.rs:3667: events), operator menu and
-  factory reset (inputs/events). The settings table gets a per-key
-  `affects_machine` flag, default true for unknown keys so a new key is safe
-  until reviewed; a change to a flagged key without an event is a recorder
-  bug and aborts the recording.
+- *Settings that change emulation* (settled in stage 6): the game `version`
+  (clone) and `free_play` and the geometrizer (`geo`) act when a game starts, so
+  a session never changes them; `run_ahead` is refused (turning it on ends the
+  recording); cheats/pokes are `cheat` events, which exact replay applies;
+  operator menu and factory reset are inputs and a restart (`reset`, then an
+  `l` line). Every other setting is picture, sound, window or control tuning
+  that acts before `bus.inputs`, so it is carried as a `set` event and ignored
+  by exact replay. No per-key flag was needed: a new key that reached the
+  machine would have to be a new event kind, which is a format version.
 - *Slots.* A slot load is kept in the recording as the machine's own state
   (the user's slot file may change; built). A state saved by another build fails to load: replay says so.
 - *Host-dependent, never compared*: audio output, wall times, GPU, refresh.
@@ -234,8 +273,13 @@ a name with a `/` is used as a path) turns `--perf-log` on and writes its
 lines to the sidecar `NAME.perf.log`. The sampler is `rec::Rec::before_frame`
 at the `before_frame` hook (`Player::emulate`, next to `--record-tour`'s), and
 the file is written as it goes and flushed every 300 frames. It is refused
-when the game would start with run-ahead above 0, or in link or network play. A cheat turned on ends the recording there (`x FRAME -`)
-with a message. Stage 5: `--start-from resume|quick|slotN` (Continue, the quick
+when the game would start with run-ahead above 0, or in link or network play. Stage 6 adds the events above: the player writes them from the places the menu, the settings
+path (`use_values`, which the stress runner and the menu share), `set_prefs`, `resize`, the cheat toggle,
+`save_slot`, `load_file` and the resets already act (`Rec::event`); an event
+that comes after a state was loaded, before the frame that writes its `l`
+line, waits for the line and belongs to the new part. A cheat is
+no longer an end: the cheats on at the first frame (a start state that had them) and after each load are
+written as events, and turning run-ahead on ends the recording instead. Stage 5: `--start-from resume|quick|slotN` (Continue, the quick
 save, a slot; `make record START=`) starts the game from a state and the recording
 keeps that state as `NAME.start.save`; a state loaded mid-session (F9, the menu,
 the pad's quick load) is kept as `NAME.loadN.save` with an `l` line and the
@@ -321,7 +365,7 @@ again after the summaries.
 ## Makefile targets
 
 ```
-record: ## Play GAME= and record it to out/GAME/recordings/NAME.rmrec (RECORD_NAME=, HASH_EVERY=, START=resume|quick|slotN): inputs per frame, state hashes and the perf log (player events come with stage 6); not committed
+record: ## Play GAME= and record it to out/GAME/recordings/NAME.rmrec (RECORD_NAME=, HASH_EVERY=, START=resume|quick|slotN): inputs per frame, state hashes, player events and the perf log; not committed
 replay: release ## Replay RECORDING= exactly, no window, checking its state hashes (exit 1 on divergence)
 replay-live: release ## Replay RECORDING= in the player at real speed with --perf-log (EVENTS=frame|wall; HEADLESS=1 on a private sway)
 replay-matrix: release ## Replay RECORDING= over VARY="present=fifo,mailbox preset=original,fast" and print speed, gaps, underruns and pitch per cell (REPEAT=N)
@@ -356,7 +400,7 @@ bytes only).
 
 ## Staged build plan
 
-Stages 1 to 5 are **built**; the "Check" of each was run:
+Stages 1 to 6 are **built**; the "Check" of each was run:
 
 1. `--frames 600` left one file with a `machine` and a `frame times` line, two
    runs two files, `play.log` unchanged.
@@ -391,6 +435,25 @@ Stages 1 to 5 are **built**; the "Check" of each was run:
    round trip, version 1 files unchanged, malformed starts and loads and every
    prefix of such a file.
 
+6. A `--stress-settings 7:300 --input coin-start --fast --record s6` run of 50 s
+   (`make hidden-play`; Top Skater, 154 changes made) wrote 280 events (249 `set`, 16
+   `window`, 8 `menu`, 7 `fullscreen`) and ended at frame 35675; `remodel replay`
+   ran it in 31 s (20x real time) and checked 120 hashes to the player's own final hash
+   `0f4aecdd0c0b84c7`: `ok`, with "0 applied (cheats), 280 carried and ignored".
+   A cheat cannot be turned on by the stress runner, so cheats were checked against a
+   tour that pokes: `ck|7000f|coin-start,poke=0x5830b0:0x0e10:w@5000-6499` ends on
+   `42024fb3df9c2551` (the same tour without the poke on `292fe5b251a39f51`); the
+   `from-tour` recording of the input with `cheat hold-clock=on` at frame 5000 and `=off` at
+   6500 (version 3) replays to `42024fb3df9c2551`: `ok`, 2 applied. The settings half of
+   the live replay Check, done without a live replay: a unit test replays the recorded
+   `set` events of 4000 seeded stress steps (presets included) onto the settings the
+   run began with and finds the same settings after each step
+   (`recorded_set_events_reproduce_the_settings`). Unit tests also cover
+   every event kind round trip, malformed `e` lines, percent-escaping against the
+   comment rule, events across loads, the version rules (1, 2, 3, and 4 refused),
+   every prefix of a file with events, and the recorder's event plumbing. Not run for
+   real: a cheat toggled from the player's own menu (headless pad nav did not open it).
+
 1. **Perf-log file.** `--perf-log [FILE]`, timestamped default, `make perf-log`.
    Check: a `--frames 600` run leaves one file with a `machine` and a `frame
    times` line; two runs, two files; `play.log` unchanged.
@@ -406,9 +469,10 @@ Stages 1 to 5 are **built**; the "Check" of each was run:
 5. **Start states and loads** (built). Continue, quick resume, slots, mid-session load.
    Built; check: record from a quick save made with `--frames`; one with a
    mid-session load replays exactly.
-6. **Player events** (`e` lines, replay through `stress::Action`). Check:
+6. **Player events** (built). `e` lines, replay through `stress::Action`. Check:
    `--stress-settings 7 --record` replays exactly, and its live replay ends with
-   the same settings dump.
+   the same settings dump (live replay is stage 7: its half is the unit test
+   `recorded_set_events_reproduce_the_settings`, above).
 7. **Live replay** (frame and wall timing, headless-sway helper). Check: a bench
    recording runs at 100% speed to the same final hash; wall-timed events land
    within a refresh of their recorded time; a diverged run is flagged.
@@ -424,8 +488,9 @@ Stages 1 to 5 are **built**; the "Check" of each was run:
   session of many quick loads is large; states could be shared by hash, or
   stored as a delta from the previous one. Not done: ask when a real session
   needs it.
-- A start or load with cheats on is refused or ends the recording. A cheat
-  could be an event that replay applies (stage 6) rather than a stop.
+- Photo mode (which pauses the game and steps it) is not recorded as events, and
+  the operator menu is inputs. A `load` event does not say which slot (the state is
+  in the `l` line); `load slot=N` is in the vocabulary for when a slot is worth naming.
 
 - Text with raw bytes per changed frame (1.4 MB per 10 min of steering) or a
   binary delta form (~100 KB)? **Decided: text** for readability; revisit for

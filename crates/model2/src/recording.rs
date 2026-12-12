@@ -19,7 +19,10 @@
 //!
 //! Header lines are `key value` up to `---`. A `#` after a space starts a
 //! comment. Version 2 adds a start from a saved state and `l` (load) lines;
-//! a recording that uses neither is written as version 1, so 0.19.0 reads it.
+//! version 3 adds `cheat` events, the one player event that changes the
+//! machine (the others are carried and ignored by an exact replay: see
+//! [`PlayerEvent`]). A recording is written as the lowest version that can
+//! hold it, so 0.19.0 reads a plain one and an older build refuses a newer.
 //! A recording a crash cut short has no `x` line and is accepted
 //! (its end is the last hash); a line cut in two is an error, never a panic.
 //! Not read here: gzip (no gzip crate in the workspace's own dependencies).
@@ -28,8 +31,9 @@ use crate::input::{idle_bytes, InputScript, Recorder};
 use romset::Controls;
 use std::fmt::Write as _;
 
-/// The newest version the first line may name (2: a start state, `l` lines).
-pub const VERSION: u32 = 2;
+/// The newest version the first line may name (2: a start state, `l` lines;
+/// 3: `cheat` events).
+pub const VERSION: u32 = 3;
 
 /// The frames' rate of a game, for lengths in seconds (the board's 57.5 Hz).
 const FPS: f64 = 57.5;
@@ -69,6 +73,174 @@ pub struct Event {
     pub wall: f64,
     pub frame: u64,
     pub text: String,
+}
+
+impl Event {
+    /// The event as the player's vocabulary reads it.
+    pub fn parsed(&self) -> Result<PlayerEvent, String> {
+        PlayerEvent::parse(&self.text)
+    }
+}
+
+/// What a player did outside the game's inputs (an `e` line's text).
+///
+/// Only [`PlayerEvent::Cheat`] changes the machine: an exact replay applies
+/// it at its frame (the cheat's value is written into RAM before each frame,
+/// after the frame's hash). Everything else is carried, listed by `recording
+/// info`, and ignored by an exact replay: the menu pauses the game (frames
+/// are keyed by the game's frame, so a pause leaves no mark), settings that
+/// reach the machine through the controls act before `bus.inputs` and are in
+/// the bytes already, saves and loads are covered by `l` lines (the state
+/// itself), and the rest is the picture or the window. A live replay (stage
+/// 7) applies the host ones through `stress::Action`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayerEvent {
+    /// The Esc menu opened (true) or closed.
+    Menu(bool),
+    /// A setting changed to this value (the player's setting names).
+    Set {
+        key: String,
+        value: String,
+    },
+    Fullscreen(bool),
+    /// The window's surface size in pixels.
+    Window(u32, u32),
+    /// Saved to slot N (0 is the quick save).
+    Save(u8),
+    /// A state loaded (from slot N if it was one).
+    Load(Option<u8>),
+    /// The game was started again from power-on.
+    Reset,
+    /// A cheat of the game's poke table, by its name, on or off.
+    Cheat {
+        name: String,
+        on: bool,
+    },
+    /// A kind this build does not know: carried, never applied.
+    Other(String),
+}
+
+/// A value safe in an `e` line: whitespace, `#`, `%` and control characters
+/// as `%XX` (so ` #` never starts a comment inside it).
+pub fn escape_value(v: &str) -> String {
+    let mut s = String::new();
+    for c in v.chars() {
+        if c.is_whitespace() || c.is_control() || c == '#' || c == '%' {
+            let mut buf = [0; 4];
+            for b in c.encode_utf8(&mut buf).bytes() {
+                let _ = write!(s, "%{b:02X}");
+            }
+        } else {
+            s.push(c);
+        }
+    }
+    s
+}
+
+/// The inverse of [`escape_value`]; Err for a `%` not followed by two hex digits.
+pub fn unescape_value(v: &str) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    let b = v.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let h = v.get(i + 1..i + 3).filter(|h| h.bytes().all(|c| c.is_ascii_hexdigit()));
+            let Some(h) = h else { return Err(format!("{v:?}: a % is followed by two hex digits")) };
+            bytes.push(u8::from_str_radix(h, 16).unwrap_or(0));
+            i += 3;
+        } else {
+            bytes.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| format!("{v:?}: not text"))
+}
+
+fn plain_name(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+impl PlayerEvent {
+    /// Read an `e` line's text. A kind this build does not know is `Other`; a
+    /// known one that is malformed is an error.
+    pub fn parse(text: &str) -> Result<PlayerEvent, String> {
+        let f: Vec<&str> = text.split_whitespace().collect();
+        let bad = |what: &str| Err(format!("`{text}`: expected {what}"));
+        let slot = |s: &str| s.strip_prefix("slot=").and_then(|n| n.parse::<u8>().ok());
+        Ok(match f.as_slice() {
+            ["menu", "open"] => PlayerEvent::Menu(true),
+            ["menu", "close"] => PlayerEvent::Menu(false),
+            ["menu", ..] => return bad("`menu open` or `menu close`"),
+            ["set", kv] => match kv.split_once('=') {
+                Some((k, v))
+                    if !k.is_empty()
+                        && k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') =>
+                {
+                    PlayerEvent::Set { key: k.to_string(), value: unescape_value(v)? }
+                }
+                _ => return bad("`set KEY=VALUE`"),
+            },
+            ["set", ..] => return bad("`set KEY=VALUE`"),
+            ["fullscreen", "on"] => PlayerEvent::Fullscreen(true),
+            ["fullscreen", "off"] => PlayerEvent::Fullscreen(false),
+            ["fullscreen", ..] => return bad("`fullscreen on` or `fullscreen off`"),
+            ["window", wh] => match wh.split_once('x').map(|(w, h)| (w.parse::<u32>(), h.parse::<u32>())) {
+                Some((Ok(w), Ok(h))) => PlayerEvent::Window(w, h),
+                _ => return bad("`window WxH`"),
+            },
+            ["window", ..] => return bad("`window WxH`"),
+            ["save", s] => match slot(s) {
+                Some(n) => PlayerEvent::Save(n),
+                None => return bad("`save slot=N`"),
+            },
+            ["save", ..] => return bad("`save slot=N`"),
+            ["load"] => PlayerEvent::Load(None),
+            ["load", s] => match slot(s) {
+                Some(n) => PlayerEvent::Load(Some(n)),
+                None => return bad("`load` or `load slot=N`"),
+            },
+            ["load", ..] => return bad("`load` or `load slot=N`"),
+            ["reset"] => PlayerEvent::Reset,
+            ["reset", ..] => return bad("`reset`"),
+            ["cheat", nv] => match nv.rsplit_once('=') {
+                Some((n, "on")) if plain_name(n) => PlayerEvent::Cheat { name: n.to_string(), on: true },
+                Some((n, "off")) if plain_name(n) => PlayerEvent::Cheat { name: n.to_string(), on: false },
+                _ => return bad("`cheat NAME=on` or `cheat NAME=off`"),
+            },
+            ["cheat", ..] => return bad("`cheat NAME=on` or `cheat NAME=off`"),
+            _ => PlayerEvent::Other(f.join(" ")),
+        })
+    }
+
+    /// The line's text.
+    pub fn text(&self) -> String {
+        match self {
+            PlayerEvent::Menu(o) => format!("menu {}", if *o { "open" } else { "close" }),
+            PlayerEvent::Set { key, value } => format!("set {key}={}", escape_value(value)),
+            PlayerEvent::Fullscreen(o) => format!("fullscreen {}", if *o { "on" } else { "off" }),
+            PlayerEvent::Window(w, h) => format!("window {w}x{h}"),
+            PlayerEvent::Save(n) => format!("save slot={n}"),
+            PlayerEvent::Load(None) => "load".into(),
+            PlayerEvent::Load(Some(n)) => format!("load slot={n}"),
+            PlayerEvent::Reset => "reset".into(),
+            PlayerEvent::Cheat { name, on } => format!("cheat {name}={}", if *on { "on" } else { "off" }),
+            PlayerEvent::Other(t) => t.clone(),
+        }
+    }
+
+    /// Whether an exact replay must apply it (it changes the machine).
+    pub fn changes_machine(&self) -> bool {
+        matches!(self, PlayerEvent::Cheat { .. })
+    }
+}
+
+/// The holds a set of cheats (by the poke table's names) makes, in the
+/// table's order; a name the table does not have is ignored.
+pub fn cheat_holds(defs: &[romset::pokes::Poke], names: &[String]) -> std::sync::Arc<[crate::bus::Hold]> {
+    defs.iter()
+        .filter(|p| names.contains(&p.name))
+        .map(|p| crate::bus::Hold { name: p.name.clone(), addr: p.addr, value: p.value, width: p.width })
+        .collect()
 }
 
 /// How the recording ended.
@@ -242,7 +414,7 @@ impl Recording {
                     ),
                 )
             }
-            _ => return err(1, "the first line should be `remodel-recording 1` (or 2)"),
+            _ => return err(1, "the first line should be `remodel-recording 1` (or 2, 3)"),
         };
         let mut r = Recording::default();
         let mut have_game = false;
@@ -308,9 +480,9 @@ impl Recording {
     fn body_line(&mut self, f: &[&str], n: usize, version: u32) -> Result<(), Error> {
         // Where the current run of lines (since the start or the last load)
         // begins: the frame the machine is at, and the lists' first entries.
-        let (seg_frame, in_from, h_from) = match self.loads.last() {
-            Some(l) => (l.frame, l.inputs_from, l.hashes_from),
-            None => (self.start_state().map_or(0, |s| s.frame), 0, 0),
+        let (seg_frame, in_from, h_from, ev_from) = match self.loads.last() {
+            Some(l) => (l.frame, l.inputs_from, l.hashes_from, l.events_from),
+            None => (self.start_state().map_or(0, |s| s.frame), 0, 0, 0),
         };
         match f[0] {
             "i" => {
@@ -361,11 +533,22 @@ impl Recording {
                 if f.len() < 5 || f[2] != "f" {
                     return err(n, "`e WALL f FRAME TEXT`");
                 }
-                self.events.push(Event {
-                    wall: seconds(f[1], n)?,
-                    frame: number(f[3], n, "a frame")?,
-                    text: f[4..].join(" "),
-                });
+                let frame = number(f[3], n, "a frame")?;
+                if frame < seg_frame {
+                    return err(n, format!("`e` frame {frame} is before the frame {seg_frame} this part starts at"));
+                }
+                if self.events.len() > ev_from && self.events.last().is_some_and(|l| frame < l.frame) {
+                    return err(n, "`e` frames must not go back");
+                }
+                let text = f[4..].join(" ");
+                match PlayerEvent::parse(&text) {
+                    Ok(PlayerEvent::Cheat { .. }) if version < 3 => {
+                        return err(n, "`cheat` events are in version 3 recordings, not version 2");
+                    }
+                    Ok(_) => {}
+                    Err(m) => return err(n, m),
+                }
+                self.events.push(Event { wall: seconds(f[1], n)?, frame, text });
             }
             "x" => {
                 if f.len() < 3 {
@@ -398,6 +581,9 @@ impl Recording {
                 }
                 let at = number(f[1], n, "a frame")?;
                 let mut reach = seg_frame;
+                if self.events.len() > ev_from {
+                    reach = reach.max(self.events.last().map_or(0, |e| e.frame));
+                }
                 if self.inputs.len() > in_from {
                     reach = reach.max(self.inputs.last().map_or(0, |i| i.frame));
                 }
@@ -505,9 +691,21 @@ impl Recording {
         }
     }
 
+    /// The lowest version that can hold it: 1 for a power-on recording that
+    /// loads no state, 2 with a start state or a load, 3 with a `cheat` event.
+    pub fn version(&self) -> u32 {
+        if self.events.iter().any(|e| matches!(e.parsed(), Ok(PlayerEvent::Cheat { .. }))) {
+            3
+        } else if self.loads.is_empty() && self.start_state().is_none() {
+            1
+        } else {
+            2
+        }
+    }
+
     /// The text of the recording.
     pub fn text(&self) -> String {
-        let version = if self.loads.is_empty() && self.start_state().is_none() { 1 } else { VERSION };
+        let version = self.version();
         let mut s = format!("remodel-recording {version}\ngame {}\n", self.game);
         for (k, v) in &self.header {
             let _ = writeln!(s, "{k} {v}");
@@ -618,6 +816,34 @@ impl Recording {
         inputs_in(&self.inputs, cursor, frame, controls)
     }
 
+    /// The events, a line each (`  frame F  menu open  [host]`), the ones an
+    /// exact replay applies marked `machine`; the first 40 and a count of the rest.
+    fn event_listing(&self) -> String {
+        let mut s = String::new();
+        let mut ignored_kinds = 0;
+        for (k, e) in self.events.iter().enumerate() {
+            let (kind, name) = match e.parsed() {
+                Ok(p) if p.changes_machine() => ("machine", p.text()),
+                Ok(PlayerEvent::Other(t)) => {
+                    ignored_kinds += 1;
+                    ("unknown, ignored", t)
+                }
+                Ok(p) => ("host", p.text()),
+                Err(_) => ("unreadable", e.text.clone()),
+            };
+            if k < 40 {
+                let _ = writeln!(s, "  f {:<7} {:>8.3}s  {name}  [{kind}]", e.frame, e.wall);
+            }
+        }
+        if self.events.len() > 40 {
+            let _ = writeln!(s, "  ... {} more", self.events.len() - 40);
+        }
+        if ignored_kinds > 0 {
+            let _ = writeln!(s, "  ({ignored_kinds} events of kinds this build does not know)");
+        }
+        s
+    }
+
     /// A few lines about it, for `recording info`.
     pub fn info(&self) -> String {
         let mut s = format!("game          {}\n", self.game);
@@ -640,6 +866,7 @@ impl Recording {
         }
         let _ = writeln!(s, "input changes {}", self.inputs.len());
         let _ = writeln!(s, "events        {}", self.events.len());
+        s.push_str(&self.event_listing());
         let _ = writeln!(s, "hashes        {}", self.hashes.len());
         match &self.end {
             Some(e) => {
@@ -775,7 +1002,7 @@ mod tests {
         let bad = [
             String::new(),
             "hello\n".into(),
-            "remodel-recording 3\ngame x\n---\n".into(),
+            "remodel-recording 4\ngame x\n---\n".into(),
             "remodel-recording 1\n---\n".into(),
             "remodel-recording 1\ngame topskatr\n".into(),
             ok.replace("i 1100", "i zz"),
@@ -934,6 +1161,142 @@ mod tests {
         for extra in [8, 20, 40, 49] {
             assert!(Recording::parse(&text[..cut + extra]).is_err(), "{extra}");
         }
+    }
+
+    /// A recording with every kind of player event, one cheat among them.
+    fn with_events() -> Recording {
+        let mut r = sample();
+        let ev = |wall: f64, frame: u64, text: &str| Event { wall, frame, text: text.into() };
+        r.events = vec![
+            ev(1.0, 100, "menu open"),
+            ev(1.1, 100, "set exact=true"),
+            ev(1.2, 100, "set look_tuning=a%20b%23c%25"),
+            ev(1.3, 100, "menu close"),
+            ev(2.0, 300, "fullscreen on"),
+            ev(2.5, 300, "window 1280x720"),
+            ev(3.0, 700, "save slot=3"),
+            ev(3.5, 800, "load slot=3"),
+            ev(4.0, 900, "load"),
+            ev(5.0, 1000, "cheat free-play=on"),
+            ev(6.0, 1300, "cheat free-play=off"),
+            ev(7.0, 1400, "reset"),
+            ev(7.5, 1400, "somethingnew a b"),
+        ];
+        r
+    }
+
+    #[test]
+    fn events_round_trip_and_a_cheat_makes_version_3() {
+        let r = with_events();
+        let text = r.text();
+        assert!(text.starts_with("remodel-recording 3\n"), "{text}");
+        let back = Recording::parse(&text).unwrap();
+        assert_eq!(back, r);
+        assert_eq!(back.text(), text);
+        let kinds: Vec<_> = back.events.iter().map(|e| e.parsed().unwrap()).collect();
+        assert_eq!(kinds[0], PlayerEvent::Menu(true));
+        assert_eq!(kinds[2], PlayerEvent::Set { key: "look_tuning".into(), value: "a b#c%".into() });
+        assert_eq!(kinds[9], PlayerEvent::Cheat { name: "free-play".into(), on: true });
+        assert_eq!(kinds[12], PlayerEvent::Other("somethingnew a b".into()));
+        assert_eq!(kinds.iter().filter(|k| k.changes_machine()).count(), 2);
+        for k in &kinds {
+            assert_eq!(&PlayerEvent::parse(&k.text()).unwrap(), k);
+        }
+        let info = back.info();
+        assert!(info.contains("cheat free-play=on  [machine]") && info.contains("menu open  [host]"), "{info}");
+        assert!(info.contains("1 events of kinds this build does not know"), "{info}");
+        // Without the cheats it is version 1, as 0.19.0 wrote and reads it.
+        let mut plain = r.clone();
+        plain.events.retain(|e| !e.text.starts_with("cheat"));
+        assert!(plain.text().starts_with("remodel-recording 1\n"));
+        // A cheat in a version 2 file is an error naming the version.
+        let v2 = text.replacen("remodel-recording 3", "remodel-recording 2", 1);
+        assert!(Recording::parse(&v2).unwrap_err().msg.contains("version 3"));
+        // Newer versions are refused with a clear message.
+        let v4 = text.replacen("remodel-recording 3", "remodel-recording 4", 1);
+        assert!(Recording::parse(&v4).unwrap_err().msg.contains("versions 1 to 3"));
+    }
+
+    #[test]
+    fn event_text_never_starts_a_comment() {
+        for v in ["a #b", "x # y", "#", "50%", "tab\there", "line\nbreak", "ünï cöde #"] {
+            let e = PlayerEvent::Set { key: "k".into(), value: v.into() };
+            let t = e.text();
+            assert!(!t.contains('#') && !t.contains('\n') && !t.contains('\t'), "{t}");
+            let rec = Recording {
+                game: "g".into(),
+                events: vec![Event { wall: 0.0, frame: 0, text: t }],
+                ..Default::default()
+            };
+            let back = Recording::parse(&rec.text()).unwrap();
+            assert_eq!(back.events[0].parsed().unwrap(), e);
+        }
+        assert!(unescape_value("%4").is_err() && unescape_value("%zz").is_err());
+    }
+
+    #[test]
+    fn malformed_events_are_errors() {
+        let ok = with_events().text();
+        let bad = [
+            ok.replace("menu open", "menu sideways"),
+            ok.replace("set exact=true", "set exact"),
+            ok.replace("set exact=true", "set =true"),
+            ok.replace("set exact=true", "set Exact=true"),
+            ok.replace("a%20b", "a%2"),
+            ok.replace("fullscreen on", "fullscreen"),
+            ok.replace("window 1280x720", "window 1280"),
+            ok.replace("window 1280x720", "window axb"),
+            ok.replace("save slot=3", "save"),
+            ok.replace("save slot=3", "save slot=x"),
+            ok.replace("load slot=3", "load 3"),
+            ok.replace("cheat free-play=on", "cheat free-play"),
+            ok.replace("cheat free-play=on", "cheat free-play=maybe"),
+            ok.replace("cheat free-play=on", "cheat =on"),
+            ok.replace("cheat free-play=on", "cheat a/b=on"),
+            ok.replace("reset\n", "reset now\n"),
+            // Frames go back within a part.
+            ok.replace("e 2.000 f 300 fullscreen", "e 2.000 f 50 fullscreen"),
+            ok.replace("e 3.000 f 700 save", "e 3.000 f 99 save"),
+            ok.replace("e 1.000 f 100 menu open", "e 1.000 menu open"),
+        ];
+        for (n, b) in bad.iter().enumerate() {
+            assert!(Recording::parse(b).is_err(), "bad file {n} was accepted:\n{b}");
+        }
+    }
+
+    #[test]
+    fn every_prefix_of_a_recording_with_events_reads_or_errors() {
+        let text = with_events().text();
+        for n in 0..=text.len() {
+            if text.is_char_boundary(n) {
+                let _ = Recording::parse(&text[..n]);
+            }
+        }
+        // Cut inside `cheat NAME=on`: an error, never a half event.
+        let cut = text.find("cheat free-play=on").unwrap();
+        for extra in ["cheat free-play=o".len(), "cheat free-play".len(), "cheat ".len()] {
+            assert!(Recording::parse(&text[..cut + extra]).is_err(), "{extra}");
+        }
+    }
+
+    #[test]
+    fn events_across_loads_belong_to_their_part() {
+        let mut r = with_loads();
+        // Part 1 (frames 500 to 900): an event at 600. Part 2 (from 400): a cheat at 400, and an event at 450.
+        let first = Event { wall: 1.0, frame: 600, text: "menu open".into() };
+        let cheat = Event { wall: 2.0, frame: 400, text: "cheat free-play=on".into() };
+        r.events.insert(0, first);
+        r.events.insert(1, cheat);
+        r.loads[0].events_from = 1;
+        r.loads[1].events_from = 3;
+        let text = r.text();
+        let back = Recording::parse(&text).unwrap();
+        assert_eq!(back, r);
+        let s = back.segments();
+        assert_eq!((s[0].events.clone(), s[1].events.clone(), s[2].events.clone()), (0..1, 1..3, 3..3));
+        // An event of the earlier part past the load's frame, or one before its own part's start.
+        assert!(Recording::parse(&text.replace("e 1.000 f 600", "e 1.000 f 950")).is_err());
+        assert!(Recording::parse(&text.replace("e 2.000 f 400", "e 2.000 f 399")).is_err());
     }
 
     #[test]

@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- Recordings keep player events (issue #31, stage 6): the menu opening and closing, setting changes, fullscreen and window size, saves, loads and resets are `e` lines that `remodel recording info` lists, and a cheat turned on or off is recorded and replayed exactly instead of ending the recording (recordings with a cheat are format version 3; older ones read as before, and an older build refuses a version 3 file with its version message). Exact replay applies the cheats and carries the rest for live replay.
 - Recordings can start from a saved state and keep going through loads (issue #31, stage 5): `make record START=resume|quick|slotN` (`remodel-play --start-from`) starts from Continue, the quick save or a slot, and a state loaded while recording is kept instead of ending the recording; the states are written beside it as `NAME.start.save` and `NAME.loadN.save`, and `remodel replay` loads them and checks their hashes. Recordings without either are still format version 1.
 
 ## 0.19.0 (2026-12-12): rumble, report a problem, graphics fallback, record and replay

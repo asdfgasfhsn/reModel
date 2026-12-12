@@ -957,7 +957,7 @@ It is refused with run-ahead, link and network play. `--start-from
 resume|quick|slotN` starts the game from Continue, the quick save or a slot, and
 the recording keeps that state as `NAME.start.save`; a state loaded during the
 session is kept as `NAME.loadN.save` and the recording goes on (about 1 MB each
-for Top Skater). A cheat turned on ends the recording there. Details and what comes next: docs/replay.md.
+for Top Skater). What you do outside the game's inputs is recorded as events: the menu, setting changes, the window and fullscreen, saves and loads, and cheats, which replay exactly (a cheat turned on is kept, not an end of the recording; a file with a cheat is format version 3). Run-ahead turned on mid-recording ends it. Details and what comes next: docs/replay.md.
 
 ### Slowdowns
 

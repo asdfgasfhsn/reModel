@@ -13,8 +13,12 @@
 //! slot, `--scene`) keeps it as `NAME.start.save`, and each state loaded
 //! mid-session as `NAME.loadN.save` with an `l` line (docs/replay.md): the
 //! states are written by `save_session` from the machine itself, so the
-//! recording does not depend on the player's slot files. Not yet recorded:
-//! player events, link play and run-ahead (both refused when the game starts).
+//! recording does not depend on the player's slot files. Player events
+//! (`e` lines: menu, settings, window, saves and loads, cheats) arrive through
+//! [`Rec::event`]; the cheats on at the start and after each load are written as
+//! `cheat NAME=on` events at that frame. Not recorded: link play (refused when
+//! the game starts) and run-ahead (refused at the start; turning it on mid-way
+//! ends the recording).
 
 use model2::recording::{self, End, Recording};
 use std::io::Write;
@@ -48,6 +52,9 @@ pub struct Rec {
     state: State,
     /// A state was loaded since the last frame (`note_load`).
     loaded: bool,
+    /// Events that came after a load, before the frame that writes its `l`
+    /// line: they belong to the new part, so they wait for the line.
+    pending: Vec<String>,
 }
 
 enum State {
@@ -66,25 +73,45 @@ struct Run {
     last: Option<([u8; 4], [u8; 8])>,
     changes: u64,
     loads: u32,
+    events: u64,
+    /// The version the header says now (1, 2 or 3).
+    version: u8,
     began: Instant,
 }
 
 impl Run {
-    /// Change the first line's `1` to `2` in place (same length).
-    fn set_version_2(&mut self) -> std::io::Result<()> {
+    /// Raise the first line's version digit to `v` in place (same length),
+    /// if it is lower: a recording says the lowest version that holds it.
+    fn need_version(&mut self, v: u8) {
         use std::io::{Seek, SeekFrom};
-        self.out.flush()?;
-        let f = self.out.get_mut();
-        f.seek(SeekFrom::Start("remodel-recording ".len() as u64))?;
-        f.write_all(b"2")?;
-        f.seek(SeekFrom::End(0))?;
-        Ok(())
+        if self.version >= v {
+            return;
+        }
+        let _ = (|| -> std::io::Result<()> {
+            self.out.flush()?;
+            let f = self.out.get_mut();
+            f.seek(SeekFrom::Start("remodel-recording ".len() as u64))?;
+            f.write_all(&[b'0' + v])?;
+            f.seek(SeekFrom::End(0)).map(|_| ())
+        })();
+        self.version = v;
+    }
+
+    /// Write event lines (text only) for `frame` at `wall` seconds.
+    fn write_events(&mut self, wall: f64, frame: u64, texts: &[String]) {
+        for t in texts {
+            if t.starts_with("cheat ") {
+                self.need_version(3);
+            }
+            let _ = writeln!(self.out, "e {wall:.3} f {frame} {t}");
+            self.events += 1;
+        }
     }
 }
 
 impl Rec {
     pub fn new(dir: PathBuf, name: String, every: u64, settings: String) -> Rec {
-        Rec { dir, name, every: every.max(1), settings, state: State::Waiting, loaded: false }
+        Rec { dir, name, every: every.max(1), settings, state: State::Waiting, loaded: false, pending: Vec::new() }
     }
 
     /// Where the sidecar perf log goes.
@@ -102,6 +129,21 @@ impl Rec {
         self.loaded = true;
     }
 
+    /// A player event (`model2::recording::PlayerEvent`'s text), at `wall`
+    /// seconds into the run, with the machine about to run game frame `frame`.
+    /// Before the first frame is run nothing is written (the header's
+    /// settings say how it began); an event that comes after a state loaded,
+    /// before the frame that notes the load, waits and is written after the
+    /// `l` line, as part of the new run of frames.
+    pub fn event(&mut self, wall: f64, frame: u64, text: String) {
+        let State::Running(run) = &mut self.state else { return };
+        if self.loaded || frame != run.next {
+            self.pending.push(text);
+            return;
+        }
+        run.write_events(wall, frame, &[text]);
+    }
+
     /// Called before each game frame, with its inputs applied: note them.
     pub fn before_frame(&mut self, s: &mut crate::Session) {
         match &self.state {
@@ -117,8 +159,8 @@ impl Rec {
         }
         let State::Running(run) = &mut self.state else { return };
         let frame = s.machine.frames;
-        if !s.machine.bus.holds.is_empty() {
-            self.finish(Some(s), Some("a cheat is on".to_string()));
+        if s.run_ahead.is_some() {
+            self.finish(None, Some("run-ahead was turned on, which a replay does not reproduce".to_string()));
             return;
         }
         // A state loaded: the game did not run on from where it was. Keep the
@@ -129,20 +171,30 @@ impl Rec {
             let file = format!("{}.load{}.save", self.name, run.loads);
             match snapshot(&self.dir.join(&file), s) {
                 Ok(hash) => {
-                    if run.loads == 1 {
-                        // The header said version 1 (readable by 0.19.0); loads are version 2.
-                        let _ = run.set_version_2();
-                    }
+                    // The header said version 1 (readable by 0.19.0); loads are version 2.
+                    run.need_version(2);
                     let _ = writeln!(run.out, "{}", recording::load_line(run.next, &file, frame, hash));
                     println!("recording     a state loaded as frame {} was to run: {file}, at frame {frame}", run.next);
                     run.next = frame;
                     run.last = None;
+                    // The part begins with the cheats the loaded state has on,
+                    // then what happened since the load.
+                    let wall = run.began.elapsed().as_secs_f64();
+                    let mut texts = cheat_events(s);
+                    texts.append(&mut self.pending);
+                    run.write_events(wall, frame, &texts);
                 }
                 Err(e) => {
                     self.finish(None, Some(format!("can't keep the loaded state: {e}")));
                     return;
                 }
             }
+        }
+        // Events that waited and no load came (the frame is where it was): now.
+        if !self.pending.is_empty() {
+            let wall = run.began.elapsed().as_secs_f64();
+            let texts = std::mem::take(&mut self.pending);
+            run.write_events(wall, frame, &texts);
         }
         let bytes = (s.machine.bus.inputs, s.machine.bus.analog);
         let mut lines = String::new();
@@ -179,11 +231,9 @@ impl Rec {
             std::fs::write(self.dir.join(&file), &eeprom).map_err(|e| format!("{file}: {e}"))?;
             r.set("eeprom", &format!("file {file}"));
         }
-        let from = if s.machine.frames != 0 {
+        let from_state = s.machine.frames != 0;
+        let from = if from_state {
             // Continue, a slot, a scene: the state the first frame runs from.
-            if !s.machine.bus.holds.is_empty() {
-                return Err("a cheat is on in the state it starts from, which a recording does not hold".into());
-            }
             let file = format!("{}.start.save", self.name);
             let hash = snapshot(&self.dir.join(&file), s)?;
             r.set("start", &recording::start_state_value(&file, s.machine.frames, hash));
@@ -212,8 +262,15 @@ impl Rec {
             last: None,
             changes: 0,
             loads: 0,
+            events: 0,
+            version: 1 + u8::from(from_state),
             began: Instant::now(),
         });
+        // Cheats already on (a state that had them, or the launcher's): events at the first frame.
+        let texts = cheat_events(s);
+        if let State::Running(run) = &mut self.state {
+            run.write_events(0.0, s.machine.frames, &texts);
+        }
         Ok(())
     }
 
@@ -229,13 +286,19 @@ impl Rec {
             eprintln!("--record: ended at frame {}: {w}", run.next);
         }
         let loads = if run.loads > 0 { format!(", {} loads", run.loads) } else { String::new() };
+        let events = if run.events > 0 { format!(", {} events", run.events) } else { String::new() };
         println!(
-            "recording     {} (ends at frame {}, {} input changes{loads})",
+            "recording     {} (ends at frame {}, {} input changes{loads}{events})",
             run.path.display(),
             run.next,
             run.changes
         );
     }
+}
+
+/// `cheat NAME=on` for each cheat the machine holds now.
+fn cheat_events(s: &crate::Session) -> Vec<String> {
+    s.machine.bus.holds.iter().map(|h| format!("cheat {}=on", h.name)).collect()
 }
 
 /// Write the machine's state to `path` as a save file (no sound boards:
@@ -245,4 +308,63 @@ fn snapshot(path: &Path, s: &mut crate::Session) -> Result<u64, String> {
     let data = model2::save_session(&mut s.machine, None);
     std::fs::write(path, data).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(s.machine.bus.state_hash())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A recorder with a file open, as `start` leaves it, for the event
+    /// plumbing (no machine): events at the frame the recorder is at are
+    /// written, others wait; a cheat raises the header's version in place.
+    fn running(name: &str) -> (Rec, PathBuf) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch/rec-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut rec = Rec::new(dir.clone(), name.to_string(), 600, String::new());
+        let r = Recording::new("topskatr", "remodel test");
+        let path = rec.path();
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+        out.write_all(r.text().as_bytes()).unwrap();
+        rec.state = State::Running(Run {
+            out,
+            path: path.clone(),
+            next: 100,
+            last: None,
+            changes: 0,
+            loads: 0,
+            events: 0,
+            version: 1,
+            began: Instant::now(),
+        });
+        (rec, path)
+    }
+
+    #[test]
+    fn events_are_written_at_their_frame_and_a_cheat_makes_the_file_version_3() {
+        let (mut rec, path) = running("events");
+        rec.event(1.0, 100, "menu open".into());
+        rec.event(1.5, 100, "set exact=true".into());
+        // After a load, before the frame that notes it: waits.
+        rec.note_load();
+        rec.event(2.0, 5, "menu close".into());
+        assert_eq!(rec.pending, ["menu close"]);
+        rec.loaded = false;
+        rec.pending.clear();
+        // The machine is not where the recorder is (a jump): waits too.
+        rec.event(2.5, 7, "cheat free-play=on".into());
+        assert_eq!(rec.pending.len(), 1);
+        rec.pending.clear();
+        rec.event(3.0, 100, "cheat free-play=on".into());
+        rec.finish(None, None);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("remodel-recording 3\n"), "{text}");
+        let r = Recording::parse(&text).unwrap();
+        let texts: Vec<_> = r.events.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, ["menu open", "set exact=true", "cheat free-play=on"]);
+        // Events before the first frame are dropped, without a file.
+        let mut waiting = Rec::new(path.parent().unwrap().to_path_buf(), "none".into(), 600, String::new());
+        waiting.event(1.0, 0, "menu open".into());
+        assert!(waiting.pending.is_empty());
+        let _ = std::fs::remove_file(&path);
+    }
 }

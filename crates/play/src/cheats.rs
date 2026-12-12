@@ -13,10 +13,7 @@ use std::sync::Arc;
 /// The holds for the cheats of `defs` named in `names`, in the table's order
 /// (a name the table does not have is ignored).
 pub fn holds(defs: &[Poke], names: &[String]) -> Arc<[Hold]> {
-    defs.iter()
-        .filter(|p| names.contains(&p.name))
-        .map(|p| Hold { name: p.name.clone(), addr: p.addr, value: p.value, width: p.width })
-        .collect()
+    model2::recording::cheat_holds(defs, names)
 }
 
 /// `on` with `name` turned over: its new set, and whether it is on now.

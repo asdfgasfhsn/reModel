@@ -1,7 +1,9 @@
 //! `remodel replay FILE`: run a recording (docs/replay.md) from power-on or its
 //! start state, headless, with the recorded input bytes as each frame starts,
-//! loading the states it loaded mid-session, checking every state hash on the
-//! way and the one at the end.
+//! loading the states it loaded mid-session, applying the player events that
+//! change the machine (cheats; the rest are carried and ignored, see
+//! `model2::recording::PlayerEvent`), checking every state hash on the way and
+//! the one at the end.
 
 use crate::recording_cmd::read;
 use std::path::Path;
@@ -43,6 +45,53 @@ impl Checks<'_> {
             self.checked += 1;
         }
         None
+    }
+}
+
+/// The cheats a replay holds: the events' `cheat NAME=on|off` lines applied
+/// in order as the machine reaches their frame (after the frame's hash, before
+/// its first instruction: where the player's `apply_holds` runs).
+struct Cheats<'a> {
+    defs: Vec<romset::pokes::Poke>,
+    on: Vec<String>,
+    events: &'a [model2::recording::Event],
+    next: usize,
+    /// Events applied that change the machine, and ones carried and ignored.
+    applied: u64,
+    ignored: u64,
+}
+
+impl<'a> Cheats<'a> {
+    /// A part begins: the machine has no cheats until its events say.
+    fn part(&mut self, m: &mut model2::Machine, events: &'a [model2::recording::Event]) {
+        self.on.clear();
+        m.bus.holds = model2::recording::cheat_holds(&self.defs, &[]);
+        self.events = events;
+        self.next = 0;
+    }
+
+    /// Apply the events due at the machine's frame, then the holds.
+    fn at(&mut self, m: &mut model2::Machine) {
+        use model2::recording::PlayerEvent;
+        let mut changed = false;
+        while let Some(e) = self.events.get(self.next).filter(|e| e.frame <= m.frames) {
+            self.next += 1;
+            match e.parsed() {
+                Ok(PlayerEvent::Cheat { name, on }) => {
+                    self.applied += 1;
+                    changed = true;
+                    self.on.retain(|n| *n != name);
+                    if on {
+                        self.on.push(name);
+                    }
+                }
+                _ => self.ignored += 1,
+            }
+        }
+        if changed {
+            m.bus.holds = model2::recording::cheat_holds(&self.defs, &self.on);
+        }
+        m.bus.apply_holds();
     }
 }
 
@@ -126,6 +175,8 @@ pub fn run(o: &crate::Opts) -> ExitCode {
     );
     let started = std::time::Instant::now();
     let mut checks = Checks { rec: &rec, next: 0, end: 0, checked: 0, good: 0 };
+    let mut cheats =
+        Cheats { defs: romset::pokes::cheats(game), on: Vec::new(), events: &[], next: 0, applied: 0, ignored: 0 };
     let mut diverged = None;
     'parts: for (k, seg) in segments.iter().enumerate() {
         // Where this part begins: power-on, the start state, or a load.
@@ -141,6 +192,7 @@ pub fn run(o: &crate::Opts) -> ExitCode {
         }
         (checks.next, checks.end, checks.good) = (seg.hashes.start, seg.hashes.end, seg.frame);
         let inputs = &rec.inputs[seg.inputs.clone()];
+        cheats.part(&mut m, &rec.events[seg.events.clone()]);
         let (mut cursor, mut last_frame) = (0, m.frames);
         let apply = |m: &mut model2::Machine, cursor: &mut usize| {
             let (i, a) = model2::recording::inputs_in(inputs, cursor, m.frames, &game.controls);
@@ -150,6 +202,7 @@ pub fn run(o: &crate::Opts) -> ExitCode {
         let last = k + 1 == segments.len();
         diverged = checks.at(&mut m);
         apply(&mut m, &mut cursor);
+        cheats.at(&mut m);
         while diverged.is_none() {
             let done = match steps {
                 Some(n) if last => m.cpu.icount >= n,
@@ -166,6 +219,7 @@ pub fn run(o: &crate::Opts) -> ExitCode {
                 last_frame = m.frames;
                 diverged = checks.at(&mut m);
                 apply(&mut m, &mut cursor);
+                cheats.at(&mut m);
             }
         }
         break;
@@ -188,6 +242,12 @@ pub fn run(o: &crate::Opts) -> ExitCode {
     println!("state hash    {final_hash:016x}");
     println!("host time     {secs:.2}s ({:.2}x real time)", m.frames as f64 / 57.5 / secs.max(1e-9));
     println!("hashes        {} checked", checks.checked);
+    if cheats.applied + cheats.ignored > 0 {
+        println!(
+            "events        {} applied (cheats), {} carried and ignored (menu, settings, window, saves)",
+            cheats.applied, cheats.ignored
+        );
+    }
     match diverged {
         Some(d) => {
             println!("result        diverged: {d}");

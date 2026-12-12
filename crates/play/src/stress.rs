@@ -43,12 +43,42 @@ pub const CHOICES: &[(&str, &[&str])] = &[
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     /// These settings, together.
-    Set(Vec<(&'static str, &'static str)>),
+    Set(Vec<(&'static str, String)>),
     Preset(Preset),
     /// The surface and the views at this size in pixels.
     Resize(u32, u32),
     Fullscreen(bool),
     Menu(bool),
+}
+
+// Used by live replay (docs/replay.md, stage 7); tested here.
+#[allow(dead_code)]
+impl Action {
+    /// The recording's player events for it (`model2::recording::PlayerEvent`'s
+    /// text), one a line: what a live replay turns back into the action.
+    pub fn events(&self) -> Vec<String> {
+        use model2::recording::PlayerEvent as E;
+        match self {
+            Action::Set(c) => c.iter().map(|(k, v)| E::Set { key: k.to_string(), value: v.clone() }.text()).collect(),
+            Action::Preset(p) => vec![E::Set { key: "preset".into(), value: p.name().to_string() }.text()],
+            Action::Resize(w, h) => vec![E::Window(*w, *h).text()],
+            Action::Fullscreen(on) => vec![E::Fullscreen(*on).text()],
+            Action::Menu(open) => vec![E::Menu(*open).text()],
+        }
+    }
+
+    /// The action a recorded event stands for: None for events that are not
+    /// the menu's or the window's (saves, loads, cheats: the player's own).
+    pub fn from_event(text: &str) -> Option<Action> {
+        use model2::recording::PlayerEvent as E;
+        Some(match E::parse(text).ok()? {
+            E::Set { key, value } => Action::Set(vec![(crate::settings::KEYS.iter().find(|k| **k == key)?, value)]),
+            E::Window(w, h) => Action::Resize(w, h),
+            E::Fullscreen(on) => Action::Fullscreen(on),
+            E::Menu(open) => Action::Menu(open),
+            _ => return None,
+        })
+    }
 }
 
 pub struct Stress {
@@ -114,7 +144,7 @@ impl Stress {
                 (0..1 + self.rand(3))
                     .map(|_| {
                         let (k, vs) = CHOICES[self.rand(CHOICES.len())];
-                        (k, vs[self.rand(vs.len())])
+                        (k, vs[self.rand(vs.len())].to_string())
                     })
                     .collect(),
             ),
@@ -134,6 +164,66 @@ mod tests {
                 assert!(GameSettings::default().set(k, v), "{k} = {v}");
             }
         }
+    }
+
+    /// Every action the stress runner makes is events that read back as it,
+    /// the preset as its name (the player records the keys a preset changed).
+    #[test]
+    fn actions_become_events_and_back() {
+        let mut s = Stress::parse("7:10").unwrap();
+        let mut n = 0;
+        for i in 0..2000 {
+            let Some(a) = s.due(i as f64 * 0.02) else { continue };
+            for e in a.events() {
+                assert!(!e.contains(" #") && !e.contains('\n'), "{e}");
+                assert!(model2::recording::PlayerEvent::parse(&e).is_ok(), "{e}");
+                let back = Action::from_event(&e).unwrap_or_else(|| panic!("{e}"));
+                if !matches!(a, Action::Preset(_)) {
+                    assert_eq!(back.events(), vec![e.clone()]);
+                }
+                n += 1;
+            }
+        }
+        assert!(n > 100);
+        assert_eq!(Action::from_event("cheat free=on"), None);
+        assert_eq!(Action::from_event("set nonsense=1"), None);
+        assert_eq!(Action::from_event("menu open"), Some(Action::Menu(true)));
+    }
+
+    /// What the player records for a setting change is the keys that came out
+    /// different (`set KEY=VALUE`); replaying those events through
+    /// `Action::from_event` on the settings the run began with ends on the
+    /// same settings as the run did, step by step, presets and all.
+    #[test]
+    fn recorded_set_events_reproduce_the_settings() {
+        use crate::settings::{GameSettings, KEYS};
+        let game = romset::games::find("topskatr").unwrap();
+        let mut run = GameSettings::default();
+        let mut replay = run.clone();
+        let mut s = Stress::parse("7:10").unwrap();
+        let mut changes = 0;
+        for i in 0..4000 {
+            let Some(action) = s.due(i as f64 * 0.02) else { continue };
+            let before = run.clone();
+            match &action {
+                Action::Preset(p) => run.apply_preset(*p, Some(game)),
+                Action::Set(c) => c.iter().for_each(|(k, v)| {
+                    run.set(k, v);
+                }),
+                _ => continue,
+            }
+            // The player's recording: each key that differs, as an event.
+            for k in KEYS.iter().filter(|k| run.get(k) != before.get(k)) {
+                let e = model2::recording::PlayerEvent::Set { key: k.to_string(), value: run.get(k) }.text();
+                let Some(Action::Set(c)) = Action::from_event(&e) else { panic!("{e}") };
+                c.iter().for_each(|(k, v)| {
+                    replay.set(k, v);
+                });
+                changes += 1;
+            }
+            assert_eq!(KEYS.map(|k| run.get(k)), KEYS.map(|k| replay.get(k)), "after {action:?}");
+        }
+        assert!(changes > 200);
     }
 
     #[test]

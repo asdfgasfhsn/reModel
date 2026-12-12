@@ -2031,6 +2031,17 @@ impl Play {
     /// Use `set`'s settings (resolved from the layers) from now on.
     fn use_values(&mut self, set: &str) {
         let (v, src) = self.settings.resolve(set);
+        // `--record`: each setting of the running game that is not what it was.
+        if self.rec.is_some() && self.values_for == set && self.session.as_ref().is_some_and(|s| s.game.id == set) {
+            let changed: Vec<String> = KEYS
+                .iter()
+                .filter(|k| v.get(k) != self.values.get(k))
+                .map(|k| format!("set {k}={}", model2::recording::escape_value(&v.get(k))))
+                .collect();
+            for e in changed {
+                self.rec_event(e);
+            }
+        }
         self.values = v;
         self.sources = src;
         if self.values_for != set {
@@ -2700,6 +2711,7 @@ impl Play {
         let name = if slot == 0 { "Quick saved".to_string() } else { format!("Saved to slot {slot}") };
         match result {
             Ok(()) => {
+                self.rec_event(format!("save slot={slot}"));
                 self.keep_thumbnail(&path, slot);
                 self.menu.notify(name);
             }
@@ -2825,6 +2837,7 @@ impl Play {
             Ok(d) => d,
             Err(e) => return self.menu.error(format!("Can't read {}: {e}", path.display())),
         };
+        let before = s.machine.frames;
         // The cheats the state was made with on, which a load turns back on.
         let cheats = model2::save_info(&data[..data.len().min(512)]).map(|i| i.cheats).unwrap_or_default();
         let result = model2::load_session_parts(&mut s.machine, &data).and_then(|live| {
@@ -2849,6 +2862,10 @@ impl Play {
                 // Exactly the cheats the save was made with: none for one made with none.
                 s.set_cheats(&cheats);
                 if let Some(r) = &mut self.rec {
+                    // (The event is the old part's, at the frame it was at; the state is the `l` line.)
+                    if !s.preview && s.link.is_none() {
+                        r.event(self.started.elapsed().as_secs_f64(), before, "load".to_string());
+                    }
                     r.note_load();
                 }
                 s.states_loaded.push(path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()));
@@ -3403,7 +3420,7 @@ impl Play {
                 self.use_values(id);
                 let mut v = self.values.clone();
                 for (k, x) in changes {
-                    v.set(k, x);
+                    v.set(k, &x);
                 }
                 self.edit_values(id, v);
             }
@@ -3411,6 +3428,7 @@ impl Play {
     }
 
     fn resize(&mut self, w: u32, h: u32) {
+        self.rec_event(format!("window {}x{}", w.max(1), h.max(1)));
         if let Some(g) = &mut self.gpu {
             g.config.width = w.max(1);
             g.config.height = h.max(1);
@@ -5190,8 +5208,12 @@ impl Play {
                 }
                 menu::Action::Players => self.open_players_in_game(),
                 menu::Action::Cheat(i) => {
-                    if let Some(s) = &mut self.session {
-                        s.toggle_cheat(i);
+                    let changed = self.session.as_mut().and_then(|s| {
+                        let on = s.toggle_cheat(i)?;
+                        Some(format!("cheat {}={}", s.cheat_defs.get(i)?.name, if on { "on" } else { "off" }))
+                    });
+                    if let Some(e) = changed {
+                        self.rec_event(e);
                     }
                 }
                 menu::Action::Quit => self.quit(el),
@@ -5236,6 +5258,7 @@ impl Play {
         s.save_eeprom();
         let set = s.game.id.to_string();
         let players = s.link.as_ref().map_or(0, |l| l.n());
+        self.rec_event("reset".to_string());
         self.session = None;
         self.set_menu(false);
         self.start_game_n(&set, library::Start::New, players);
@@ -5274,6 +5297,7 @@ impl Play {
             return;
         }
         // (Dropped, not left: leaving a game writes its EEPROM, its settings and a resume state.)
+        self.rec_event("reset".to_string());
         self.session = None;
         self.set_menu(false);
         self.start_game_n(&set, library::Start::New, players);
@@ -5285,6 +5309,7 @@ impl Play {
         if fullscreen == self.settings.fullscreen {
             return;
         }
+        self.rec_event(format!("fullscreen {}", if fullscreen { "on" } else { "off" }));
         if let Some(g) = &self.gpu {
             g.window.set_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)));
         }
@@ -6028,7 +6053,19 @@ impl Play {
         }
     }
 
+    /// `--record`: tell the recording a player event (`model2::recording::PlayerEvent`'s
+    /// text) at the game frame the machine is at. Nothing for a preview, link or
+    /// network play (not recorded), or with no `--record`.
+    fn rec_event(&mut self, text: String) {
+        let frame = self.session.as_ref().filter(|s| !s.preview && s.link.is_none() && s.net.is_none());
+        let (Some(r), Some(frame)) = (&mut self.rec, frame.map(|s| s.machine.frames)) else { return };
+        r.event(self.started.elapsed().as_secs_f64(), frame, text);
+    }
+
     fn set_menu(&mut self, open: bool) {
+        if open != self.menu.open {
+            self.rec_event(format!("menu {}", if open { "open" } else { "close" }));
+        }
         self.menu.open = open;
         // The Esc menu opening, or a game reset, ends operator mode.
         self.operator = None;
