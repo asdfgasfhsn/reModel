@@ -999,11 +999,15 @@ impl Menu {
                         go = Some((Page::Controls, Tab::Display));
                     }
                     // Opens on the Sound tab; Speed and latency is the tab beside it.
-                    if focus.menu_row(
-                        ui,
-                        "Sound and speed",
-                        &format!("{} · {speed} ›", sound.split_once(' ').map_or(sound.as_str(), |(_, level)| level)),
-                    ) {
+                    // The value stays short (the row draws it unclipped beside the
+                    // label): run-ahead alone, or the level and Smooth or Exact.
+                    let level = sound.split_once(' ').map_or(sound.as_str(), |(_, level)| level);
+                    let value = if speed.starts_with("Run-ahead") {
+                        format!("{speed} ›")
+                    } else {
+                        format!("{level} · {} ›", if speed == "Exact speed" { "Exact" } else { speed.as_str() })
+                    };
+                    if focus.menu_row(ui, "Sound and speed", &value) {
                         go = Some((Page::Settings, Tab::Sound));
                     }
                     ui.add_space(6.0 * s);
