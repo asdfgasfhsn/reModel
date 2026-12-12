@@ -51,7 +51,7 @@ pub enum Action {
     Menu(bool),
 }
 
-// Used by live replay (docs/replay.md, stage 7); tested here.
+// `events` and `from_event` are the recording's text and the live replay's (`live`).
 #[allow(dead_code)]
 impl Action {
     /// The recording's player events for it (`model2::recording::PlayerEvent`'s

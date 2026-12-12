@@ -1,9 +1,9 @@
 # Record and replay
 
-**Stages 1 to 6 are built** (see "Staged build plan": the perf-log file, the
+**Stages 1 to 7 are built** (see "Staged build plan": the perf-log file, the
 recording format and reader, exact headless replay, recording in the player
-with inputs and hashes only, start states and loads, and player events).
-Stages 7 to 9 (live replay, the matrix, bisect and pack) are still design. File:line references are as of 0.18.7, from before the build. Open
+with inputs and hashes only, start states and loads, player events, and live
+replay). Stages 8 and 9 (the matrix, bisect and pack) are still design. File:line references are as of 0.18.7, from before the build. Open
 questions are at the end.
 
 What is built, in short:
@@ -15,11 +15,15 @@ remodel replay FILE.rmrec                       # headless, checks every hash; e
 make replay RECORDING=FILE   make replay-check  # one / every recording under out/GAME/recordings/
 remodel recording info FILE | from-tour TOUR | to-tour FILE
 remodel-play --perf-log [FILE]                  # also writes <data>/perf/GAME-STAMP.log
+make replay-live RECORDING=FILE [EVENTS=frame|wall]   # in the real player, at real speed, on a private headless sway
+remodel-play --replay FILE [--events frame|wall]      # the same without the sway and its own data folder
 ```
 
 Code: `crates/model2/src/recording.rs` (format, reader, tour conversion),
 `crates/cli/src/recording_cmd.rs` and `replay.rs`, `crates/play/src/rec.rs`
-(the player's recorder), `crates/play/src/perf.rs` (`emit`, the file).
+(the player's recorder), `crates/play/src/live.rs` (the player's live replay,
+its glue is `Play::live_*` in `main.rs`), `tools/headless-sway`,
+`crates/play/src/perf.rs` (`emit`, the file).
 
 The aim: the user plays a game once in the real player, and we replay that
 session many ways without them: exactly and headless (a regression check),
@@ -185,7 +189,11 @@ As built:
   line (spines, scenes); `from-tour` makes a recording from one.
 - **`e` lines** (built, stage 6): `e WALL f FRAME TEXT`, the wall seconds since
   the player started (for live replay) and the game frame the machine was about to
-  run (for exact replay). The text is one event, in a small vocabulary shared
+  run (for exact replay). The header's `first-frame-wall SECS` (stage 7) says
+  when the first frame ran on that clock, so a live replay can start its own at
+  the first frame: an event is due `WALL - first-frame-wall` seconds after it
+  (a recording made before stage 7 has none, and counts from 0, so its events
+  come late by the player's start-up time). The text is one event, in a small vocabulary shared
   with `stress::Action` (`Action::events`, `Action::from_event`), and is safe
   inside a line: values are percent-escaped (whitespace, `#`, `%` and control
   characters as `%XX`), so a ` #` never starts a comment in one.
@@ -309,15 +317,69 @@ where the menu, settings, `saves.rs` and window handlers already act
    checks every `h`, prints frames, final hash, host speed and `ok` or
    `diverged`; exit 1 on divergence. Used as the regression check across
    builds, like `scene-verify` but from a person's play.
-2. **Live**: `remodel-play --replay FILE --perf-log` in the real player at real
-   speed. Inputs replace `apply_inputs` at the same call site, so the pacer and
-   menu pause behave as in play. Events fire at their game frame
-   (`--events frame`, default: comparable pictures) or at their recorded wall
-   offset from the replay start (`--events wall`: comparable load, a 2 s
-   menu is 2 s). Window, or a private headless sway with its own data dir
-   (never the user's); exits after the last frame with the perf summary.
-   Setting events go through the stress `Action` path (main.rs:3004), so a
-   replayed "exact on" is the menu's.
+2. **Live** (built, stage 7): `remodel-play --replay FILE [--events frame|wall]`
+   (`make replay-live RECORDING=FILE`) plays the recording in the real player,
+   with its window, renderer, sound, pacing and menu, so a perf problem is
+   reproduced without playing. `--replay` takes the game from the recording,
+   starts it with the recording's EEPROM (none of the player's own settings,
+   free play or calibration), loads its start state and the states it loaded,
+   and checks each against the recording; turns `--perf-log` on, to
+   `NAME.live-STAMP.perf.log` beside the recording; and refuses run-ahead, link
+   play and a recording that ends after a number of instructions (a bench
+   tour: `remodel replay` runs those). It replaces `apply_inputs` at the same
+   call site (`Play::live_step`), so the pacer and menu pause behave as in
+   play: the frame's hash is checked, then its cheats and (frame timing) host
+   events, then its input bytes written to the bus. Real keys and pads are
+   ignored. The player's pacing is the player's own: on a 60 Hz output it
+   follows the display and runs the game at 60 frames a second, about 104% of
+   the arcade (`--exact` paces at 57.5; the recording's own settings events
+   are replayed, so a recording made with `exact` on keeps it).
+
+   Host events go through `stress::Action` (`Play::apply_action`, the same code
+   `--stress-settings` uses), so a replayed `set exact=true` is the menu's. Two
+   timings, `--events` (also `--replay-timing`):
+
+   - **frame** (default): each event happens as the machine reaches the game
+     frame it was recorded at, whatever the speed: the same pictures every run.
+     The pause of an open menu is skipped: `menu open` and `menu close` are not
+     replayed (counted in the summary), so the settings changed inside the menu
+     still land and the run is shorter than the session was.
+   - **wall**: each event happens its recorded time after the first frame (a
+     redraw looks at the clock), so a 2 s menu is 2 s with the game paused and
+     the load on the machine is the session's. Each event is printed and goes
+     in the perf log as `replay event f FRAME TEXT (recorded S s, applied S s,
+     +N ms)`, and the summary gives the average and worst lateness.
+
+   Cheats are the machine's, so both timings apply them at their frame. Saves,
+   loads (the `l` line is the load), resets and events this build does not know
+   are carried and counted. A load is made where the recording made it (the
+   part is run out, the state loaded through the player's own `load_file`, its
+   frame and hash checked: a state that does not match ends the replay as
+   failed).
+
+   Divergence: every `h` is checked as the machine reaches its frame, and `x`
+   at the end. A wrong hash prints `replay diverged: frame F expected H got H2;
+   last good frame G, so it went wrong in frames G..F` (to `play.log` and the
+   perf log), the run goes on, and the summary says `result diverged: ...` and
+   the player exits with 1 (`make` then says `Error 1`). A clean run ends
+   `result ok`. Summary lines, in the perf log too: frames and time (and how
+   much was spent with the menu open), the speed as a share of the arcade's
+   while running, the final state hash and hashes checked, events applied,
+   cheats, carried, menu events skipped, and the wall-timed lateness.
+
+   **Where it runs.** `--replay` changes and saves settings, so it refuses to run
+   in the data folder you play with (`out/` in a source tree, or the platform's
+   with no `XDG_DATA_HOME`) unless told with `--replay-here`. `make replay-live`
+   runs it through `tools/headless-sway`: a private headless sway (`WLR_BACKENDS=headless`, one
+   1920x1080@60 output, `SWAY_MODE=WxH@HZ` changes it), the player started from a
+   scratch folder with an `XDG_DATA_HOME` of its own, under `timeout` (`SECS`,
+   default 300) and `tools/capped`, and sway stopped by its PID when the command
+   ends; nothing is left on the desktop and no Hyprland workspace is touched. The
+   run is as long as the recording (a 10 minute one is 10 minutes), takes the
+   `render` lock, and is a real-time GPU run, so keep agent runs short.
+   A direct run: `XDG_DATA_HOME=DIR remodel-play --rom rom --replay FILE`
+   from a folder with no `out/`.
+
 3. **Matrix**: `remodel recording matrix FILE --vary KEY=A,B ...` runs live replay
    once per cell of the cross product (default cap 24), as separate processes
    one at a time under `tools/capped` and the `render` lock. Variants:
@@ -367,7 +429,7 @@ again after the summaries.
 ```
 record: ## Play GAME= and record it to out/GAME/recordings/NAME.rmrec (RECORD_NAME=, HASH_EVERY=, START=resume|quick|slotN): inputs per frame, state hashes, player events and the perf log; not committed
 replay: release ## Replay RECORDING= exactly, no window, checking its state hashes (exit 1 on divergence)
-replay-live: release ## Replay RECORDING= in the player at real speed with --perf-log (EVENTS=frame|wall; HEADLESS=1 on a private sway)
+replay-live: ## Replay RECORDING= in the real player at real speed on a private headless sway with --perf-log (EVENTS=frame|wall, SWAY_MODE=WxH@HZ, SECS=, PLAY_ARGS); every hash checked, exit 1 on divergence (built)
 replay-matrix: release ## Replay RECORDING= over VARY="present=fifo,mailbox preset=original,fast" and print speed, gaps, underruns and pitch per cell (REPEAT=N)
 replay-check: release ## Every recording under out/GAME/recordings/ replayed exactly: the regression check for emulation changes (skips with a note when there are none)
 recordings: ## List out/GAME/recordings/: game, length, build, start, and whether the hashes still hold
@@ -382,7 +444,7 @@ perf-log: release ## Run GAME= for SECS= from a coin-start snapshot with --perf-
 
 ```
 remodel-play --start-from resume|quick|slotN | --record NAME | --hash-every N | --replay FILE
-             --events frame|wall | --perf-log [FILE]
+             --events frame|wall (or --replay-timing) | --replay-here | --perf-log [FILE]
 remodel replay FILE
 remodel recording info|from-tour|to-tour|matrix|bisect FILE
 ```
@@ -395,12 +457,12 @@ output folder, so the file option is `--file`); `remodel recording to-tour FILE
 dropped with a note, and one that pokes is refused (a recording holds input
 bytes only).
 
-`--replay` ignores the real controls and the launcher's resume, and refuses
+`--replay` (built) ignores the real controls and the launcher's resume, and refuses
 `--run-ahead N` > 0 and link play for now.
 
 ## Staged build plan
 
-Stages 1 to 6 are **built**; the "Check" of each was run:
+Stages 1 to 7 are **built**; the "Check" of each was run:
 
 1. `--frames 600` left one file with a `machine` and a `frame times` line, two
    runs two files, `play.log` unchanged.
@@ -454,6 +516,32 @@ Stages 1 to 6 are **built**; the "Check" of each was run:
    every prefix of a file with events, and the recorder's event plumbing. Not run for
    real: a cheat toggled from the player's own menu (headless pad nav did not open it).
 
+7. Live replay, on the headless sway helper, Top Skater, `make replay-live`
+   (the numbers are one run each). *Bench input to the same hash at 100% speed:*
+   the bench tour's input as frames (`--input coin-start recording from-tour
+   --frames 3000 --hash 268f98db844ab7bd`, which is what `remodel replay` ends
+   on) with `PLAY_ARGS=--exact`: 3000 frames in 52.13 s, `100.1% of the
+   arcade's speed while running`, final hash `268f98db844ab7bd`, 1 hash checked,
+   `result ok` (the same on the default pacing is the display's: on the sway's
+   60 Hz output the game ran at 60 frames a second, 103% in the next run). *Wall
+   timing:* a 40 s `--stress-settings 7:700` session (1025 frames, 99 events, the
+   Esc menu open for 21.9 s of it) replayed with `--events wall` in 39.2 s with
+   21.9 s of it the menu open, applied all 99 events with an average of 6.1 ms
+   and at worst 14.7 ms after their recorded time (a refresh is 16.7 ms), and ended on
+   the player's own final hash `b76f5d3477455cc9`; with `--events frame` it
+   applied 97 and skipped the 2 menu events and ran in 17.8 s to the same hash.
+   *A diverged run is flagged:* the bench recording with a wrong `h 1400` line and
+   a 1500 frame end printed `replay diverged: frame 1400: expected
+   0000000000000bad, got a6d201556c92c2be; last good frame 0` in `play.log` and
+   the perf log, finished its frames, said `result diverged` and exited 1. *Loads
+   and cheats:* a recording with a mid-session save and two quick loads (3 parts,
+   1837 frames) replayed live in 32.05 s (99.6%) through its loads with 6 hashes
+   checked, 0 wrong, to the player's own `11d2908bf8dc2d3a`; a recording with
+   `cheat hold-clock` on at frame 1400 and off at 1600 ran live to the hash `remodel
+   replay` gives, `485c875110144f5a`, with its 2 cheats applied. Unit tests in
+   `live.rs` cover the frame and wall event selection, the menu skip, the
+   cursor over parts and loads, hash flagging and the refusals.
+
 1. **Perf-log file.** `--perf-log [FILE]`, timestamped default, `make perf-log`.
    Check: a `--frames 600` run leaves one file with a `machine` and a `frame
    times` line; two runs, two files; `play.log` unchanged.
@@ -473,7 +561,7 @@ Stages 1 to 6 are **built**; the "Check" of each was run:
    `--stress-settings 7 --record` replays exactly, and its live replay ends with
    the same settings dump (live replay is stage 7: its half is the unit test
    `recorded_set_events_reproduce_the_settings`, above).
-7. **Live replay** (frame and wall timing, headless-sway helper). Check: a bench
+7. **Live replay** (built; frame and wall timing, headless-sway helper). Check: a bench
    recording runs at 100% speed to the same final hash; wall-timed events land
    within a refresh of their recorded time; a diverged run is flagged.
 8. **Matrix** (`recording matrix`, TSV, sound counters line). Check: a 2x2 matrix
@@ -504,7 +592,8 @@ Stages 1 to 6 are **built**; the "Check" of each was run:
 - Settings a game keeps outside the EEPROM (Daytona's kept file) are not stored
   with a recording yet: store them as a sidecar like the EEPROM, or refuse?
 - Live replay when the menu was open: replay the pause (wall) or skip it
-  (frame)? Both are offered; frame is the matrix default for comparability.
+  (frame)? **Decided: both are offered**, `--events frame|wall`; frame is the
+  default (and the matrix's, for comparability).
 - Refresh-rate variants: only a headless sway can change the rate. Enough, or
   does the player need a flag feeding the pacer a stated refresh?
 - Sound on a headless sway: a null sink with a fixed clock, or read the sound

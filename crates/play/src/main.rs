@@ -47,6 +47,7 @@ mod inputcheck;
 mod launcher;
 mod library;
 mod link;
+mod live;
 mod log;
 mod menu;
 mod netpage;
@@ -190,6 +191,24 @@ usage: remodel-play [options]
                      as NAME.eeprom if it is not the factory one. Not with
                      run-ahead or link play (refused); the states it starts
                      from and loads are kept beside it (docs/replay.md)
+  --replay FILE      play a recording (--record) back in the player, with its
+                     presentation and pacing, so a stall can be reproduced
+                     without playing by hand: the game, EEPROM, start state,
+                     inputs, cheats and loaded states are the recording's,
+                     your controls are ignored, and the menu, settings and
+                     window events it holds are made as the menu would. Turns
+                     --perf-log on, to NAME.live-STAMP.perf.log beside it.
+                     Every state hash in it is checked as the replay goes:
+                     a wrong one is printed and the run exits 1 at its end.
+                     Changes settings, so it wants a data folder of its own
+                     (`make replay-live` makes one; XDG_DATA_HOME=DIR, or
+                     --replay-here for this folder). Not with run-ahead or
+                     link play (docs/replay.md)
+  --events frame|wall  with --replay, when the recorded menu, settings and
+                     window events happen: at the game frame they were
+                     recorded at (default; the pause of an open menu is
+                     skipped), or at the same time after the first frame
+                     (wall: a 2 s menu is 2 s; --replay-timing is the same)
   --present M        the present mode: fifo (vsync, waits for the
                      compositor), mailbox or immediate (do not wait; for
                      telling a slow compositor from a slow GPU), or auto
@@ -512,6 +531,12 @@ struct Options {
     record: Option<Option<String>>,
     /// `--hash-every N`: frames between the recording's state hashes.
     hash_every: u64,
+    /// `--replay FILE`: a recording played back live (`live`).
+    replay: Option<PathBuf>,
+    /// `--events frame|wall`: when its host events happen.
+    events: live::Timing,
+    /// `--replay-here`: a replay may change this data folder's settings.
+    replay_here: bool,
     /// `--present`: the present mode asked for (None: automatic).
     present: Option<String>,
     /// `--catalogue-dir`, `--catalogue-every`.
@@ -665,6 +690,9 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         perf_log_file: None,
         record: None,
         hash_every: rec::HASH_EVERY,
+        replay: None,
+        events: live::Timing::Frame,
+        replay_here: false,
         start_from: library::Start::New,
         present: None,
         catalogue_dir: None,
@@ -771,6 +799,12 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             "--start-from" => o.start_from = parse_start_from(&value()?)?,
             "--record" => o.record = Some(args.next_if(|n| !n.starts_with('-'))),
             f if f.starts_with("--record=") => o.record = Some(Some(f["--record=".len()..].to_string())),
+            "--replay" => o.replay = Some(PathBuf::from(value()?)),
+            f if f.starts_with("--replay=") => o.replay = Some(PathBuf::from(&f["--replay=".len()..])),
+            "--events" | "--replay-timing" => {
+                o.events = live::Timing::parse(&value()?).ok_or("--events takes frame or wall")?
+            }
+            "--replay-here" => o.replay_here = true,
             "--hash-every" => {
                 o.hash_every =
                     value()?.parse().ok().filter(|&n| n > 0).ok_or("--hash-every wants a number of frames")?
@@ -1837,6 +1871,10 @@ struct Play {
     /// one was made (only the first game of a run is recorded).
     rec: Option<rec::Rec>,
     rec_used: bool,
+    /// `--replay`: the recording being played back (`live`).
+    live: Option<live::Live>,
+    /// The replay's end was reported: the exit code (1 if it diverged).
+    live_exit: Option<i32>,
     /// `--record-tour`: the inputs played so far, from power-on.
     tour_rec: Option<model2::input::Recorder>,
     /// `--record-tour` ended early (see where it is sampled).
@@ -2334,6 +2372,18 @@ impl Play {
                     ));
                 }
             }
+            let replaying = self.live.is_some();
+            if replaying {
+                if linked.is_some() || net_play.is_some() {
+                    return Err("--replay: link play is not replayed yet".into());
+                }
+                if values.run_ahead.min(game.run_ahead_max as u32) > 0 {
+                    return Err(
+                        "--replay: run-ahead is on, and a recording does not reproduce it (turn it off: --run-ahead 0)"
+                            .into(),
+                    );
+                }
+            }
             let (mut machine, jit_list) =
                 self.new_machine(&roms, game, &values, true, linked.is_some() || net_play.is_some());
             let eeprom_factory = machine.bus.eeprom.save();
@@ -2357,13 +2407,21 @@ impl Play {
                 }
             });
             // Free play: the game's own coin setting (for a network session, in the master's settings).
-            let free_play = values.free_play.on(linked.is_some() || net_play.is_some());
+            let free_play = !replaying && values.free_play.on(linked.is_some() || net_play.is_some());
             match linked {
                 None if net.is_some() => {
                     // A network session's settings are the master's, never the player's own.
                     let (sess, p) = net.as_ref().unwrap();
                     let node = p.hosts[sess.me].nodes[0] as usize;
                     link::load_settings(&mut machine.bus, net_play.unwrap(), p.base.as_deref(), node, p.nodes());
+                }
+                // A replay's machine is the recording's: its EEPROM (the factory one, or the
+                // file kept with it), none of this player's settings, free play or calibration.
+                None if replaying => {
+                    if let Some(p) = self.live.as_ref().and_then(|l| l.eeprom_file()) {
+                        let bytes = std::fs::read(&p).map_err(|e| format!("--replay: {}: {e}", p.display()))?;
+                        machine.bus.eeprom.load(&bytes);
+                    }
                 }
                 None => {
                     match link::play_for(game.id).filter(|_| free_play) {
@@ -3390,12 +3448,124 @@ impl Play {
         Some(LinkView { views, cells, empty })
     }
 
+    /// `--replay`: the game has started; load the state the recording starts from.
+    fn live_begin(&mut self) {
+        let Some(l) = &self.live else { return };
+        if self.session.is_none() {
+            return;
+        }
+        perf::emit(&format!("{}replay        {}", perf::stamp(), l.describe()));
+        if let Some((path, frame, hash)) = l.state_to_load() {
+            self.live_load(&path, frame, hash);
+        }
+        // (A recording's cheats are its events', at their frames.)
+        if let Some(s) = &mut self.session {
+            s.set_cheats(&[]);
+        }
+    }
+
+    /// Load a state of the recording and check it is the recording's.
+    fn live_load(&mut self, path: &Path, frame: u64, hash: u64) {
+        self.load_file(path, "Replay: state loaded");
+        let at = self.session.as_mut().map(|s| (s.machine.frames, s.machine.bus.state_hash()));
+        let Some(l) = &mut self.live else { return };
+        if let Err(e) = at.ok_or("no game".to_string()).and_then(|(f, h)| l.loaded(f, h, frame, hash)) {
+            eprintln!("replay        {}: {e}", path.display());
+            perf::emit(&format!("{}replay        failed: {}: {e}", perf::stamp(), path.display()));
+            l.failed = true;
+            l.done = true;
+        }
+    }
+
+    /// `--replay`, once an emulate: the part is run out, so load the next.
+    fn live_boundary(&mut self) {
+        let Some(frames) = self.session.as_ref().filter(|s| !s.preview).map(|s| s.machine.frames) else { return };
+        let Some(l) = self.live.as_mut().filter(|l| !l.done && l.at_load(frames)) else { return };
+        let due = l.next_part();
+        for (text, action) in due {
+            self.live_apply(&text, action);
+        }
+        let Some((path, frame, hash)) = self.live.as_ref().and_then(|l| l.state_to_load()) else { return };
+        self.live_load(&path, frame, hash);
+        if let Some(s) = &mut self.session {
+            // Only the cheats the new part's events turn on.
+            s.set_cheats(&[]);
+        }
+    }
+
+    /// `--replay`, before each frame: the recording's hash for it (checked),
+    /// its cheats and (frame timing) host events, and its input bytes, where
+    /// `apply_inputs` would read the real controls.
+    fn live_step(&mut self) {
+        let (Some(l), Some(s)) = (self.live.as_mut(), self.session.as_mut()) else { return };
+        l.start_clock(Instant::now());
+        let frames = s.machine.frames;
+        if let Some(m) = l.check(frames, || s.machine.bus.state_hash()) {
+            eprintln!("replay        diverged: {m}");
+            perf::emit(&format!("{}replay        diverged: {m}", perf::stamp()));
+        }
+        let (cheats, actions) = l.due_frame(frames);
+        let (inputs, analog) = l.inputs(frames, &s.game.controls);
+        s.machine.bus.inputs = inputs;
+        s.machine.bus.analog = analog;
+        if let Some(names) = cheats {
+            s.set_cheats(&names);
+        }
+        for (text, action) in actions {
+            self.live_apply(&text, action);
+        }
+    }
+
+    /// `--replay`, once a redraw: the clock of a paused menu, and (wall timing)
+    /// the host events whose time has come.
+    fn live_tick(&mut self, now: Instant) {
+        let menu = self.menu.open;
+        let Some(l) = self.live.as_mut() else { return };
+        l.tick(now, menu);
+        if !l.started() || l.done {
+            return;
+        }
+        let due = l.due_wall(l.elapsed(now));
+        for (text, action) in due {
+            self.live_apply(&text, action);
+        }
+    }
+
+    /// One recorded event, made as the menu would, and said.
+    fn live_apply(&mut self, text: &str, action: stress::Action) {
+        perf::emit(&format!(
+            "{}replay        event f {} {text}",
+            perf::stamp(),
+            self.session.as_ref().map_or(0, |s| s.machine.frames)
+        ));
+        self.apply_action(action);
+    }
+
+    /// `--replay`, at its end: the last hash, the summary and the exit code.
+    fn live_finish(&mut self) {
+        let Some(s) = &mut self.session else { return };
+        let (frames, hash) = (s.machine.frames, s.machine.bus.state_hash());
+        let Some(l) = &mut self.live else { return };
+        let (lines, ok) = l.finish(frames, hash, Instant::now());
+        for line in lines {
+            perf::emit(&format!("{}{line}", perf::stamp()));
+        }
+        l.done = true;
+        self.live_exit = Some(if ok { 0 } else { 1 });
+    }
+
     /// `--stress-settings`: make the change that is due, as the menu would.
     fn stress_tick(&mut self, now: Instant) {
         let secs = (now - self.started).as_secs_f64();
         let Some(action) = self.stress.as_mut().and_then(|s| s.due(secs)) else { return };
         let n = self.stress.as_ref().map_or(0, |s| s.count);
         println!("stress        {n} at {secs:.1} s: {action:?}");
+        self.apply_action(action);
+    }
+
+    /// One change as the menu would make it: `--stress-settings`', and a live
+    /// replay's recorded events (`live`).
+    fn apply_action(&mut self, action: stress::Action) {
         match action {
             stress::Action::Menu(open) => self.set_menu(open),
             stress::Action::Fullscreen(on) => self.set_prefs(on),
@@ -3678,6 +3848,7 @@ impl Play {
             events.push((self.opts.nav.pop_front().unwrap().1, true, None));
         }
         self.stress_tick(now);
+        self.live_tick(now);
         if self.menu.checking() {
             self.check_sample();
         }
@@ -4348,6 +4519,10 @@ impl Play {
             ));
             self.resume_watch = Some(ResumeWatch::new(now));
         }
+        // A live replay: the next part's state is loaded where the recording loaded it.
+        if !retry {
+            self.live_boundary();
+        }
         let frames = self.session.as_ref().map_or(0, |s| s.machine.frames);
         // Follow the display (one frame per refresh, or per two) or the clock.
         let (due, speed) = match self.per_refresh() {
@@ -4372,6 +4547,11 @@ impl Play {
         // `--frames`: the game stops at that frame.
         let due =
             self.opts.frames.filter(|_| self.session.as_ref().is_some_and(|s| !s.preview)).map_or(due, |n| due.min(n));
+        // A live replay stops where its part does (a load, or the end).
+        let due = match &self.live {
+            Some(l) if self.session.as_ref().is_some_and(|s| !s.preview) => due.min(l.until()),
+            _ => due,
+        };
         // Late: at most one frame more than due is run to catch up, the rest
         // of the lateness dropped (the clock moves on below), rather than a
         // sprint of several frames in one redraw that shows as the game
@@ -4388,7 +4568,11 @@ impl Play {
         let held = |s: &Session| s.net.as_ref().is_some_and(|n| n.pending);
         while self.session.as_ref().is_some_and(|s| s.machine.frames < due || held(s)) && ran < catch_up {
             if self.session.as_ref().is_some_and(|s| !s.preview && !held(s)) {
-                self.apply_inputs();
+                if self.live.is_some() {
+                    self.live_step();
+                } else {
+                    self.apply_inputs();
+                }
                 // The pad opened the menu: pause now (not in a network game).
                 if self.menu.open && !net_game {
                     break;
@@ -4420,7 +4604,7 @@ impl Play {
             // `--record`: the inputs this frame runs with, and now and then its hash.
             if let Some(r) = &mut self.rec {
                 if !s.preview && s.link.is_none() && s.net.is_none() {
-                    r.before_frame(s);
+                    r.before_frame(s, self.started.elapsed().as_secs_f64());
                 }
             }
             // Photo mode's history: the inputs this frame runs with, and a
@@ -6127,10 +6311,23 @@ impl Play {
         // A scripted network run also stops when its session ends.
         let net_over = self.opts.frames.is_some()
             && self.session.as_ref().is_some_and(|s| s.net.as_ref().is_some_and(|n| n.ended.is_some()));
-        if !at_frame && !net_over && !self.opts.seconds.is_some_and(|s| self.started.elapsed().as_secs_f64() >= s) {
+        let replay_over = self
+            .live
+            .as_ref()
+            .is_some_and(|l| l.done || self.session.as_ref().is_some_and(|s| !s.preview && l.over(s.machine.frames)));
+        if !at_frame
+            && !net_over
+            && !replay_over
+            && !self.opts.seconds.is_some_and(|s| self.started.elapsed().as_secs_f64() >= s)
+        {
             return false;
         }
-        log::reason(if at_frame {
+        if replay_over {
+            self.live_finish();
+        }
+        log::reason(if replay_over {
+            "replay finished"
+        } else if at_frame {
             "--frames reached"
         } else if net_over {
             "network session ended"
@@ -7084,6 +7281,37 @@ fn main() {
             std::process::exit(2);
         }
     };
+    let mut opts = opts;
+    let live = match opts.replay.clone() {
+        None => None,
+        Some(path) => {
+            let r = live::Live::open(&path, opts.events).and_then(|l| {
+                if !opts.replay_here && settings::is_users_data() {
+                    return Err("--replay changes and saves settings, and this is the data folder you play with; \
+                                run it with a folder of its own (make replay-live, or XDG_DATA_HOME=DIR from a folder with no out/) \
+                                or pass --replay-here"
+                        .to_string());
+                }
+                Ok(l)
+            });
+            match r {
+                Ok(l) => {
+                    opts.game = Some(l.game().to_string());
+                    opts.start_from = library::Start::New;
+                    opts.perf_log = true;
+                    if opts.perf_log_file.is_none() {
+                        let stamp = perf::utc_name("live", std::time::SystemTime::now());
+                        opts.perf_log_file = Some(l.dir().join(format!("{}.{stamp}.perf.log", l.name())));
+                    }
+                    Some(l)
+                }
+                Err(e) => {
+                    eprintln!("error: --replay {}: {e}", path.display());
+                    std::process::exit(2);
+                }
+            }
+        }
+    };
     let log_path = log::start(&settings::data_dir());
     gpustart::begin(settings.gpu_backend);
     perf::start_clock();
@@ -7197,6 +7425,8 @@ fn main() {
         stick_log: None,
         rec: None,
         rec_used: false,
+        live,
+        live_exit: None,
         tour_rec: None,
         tour_rec_stopped: false,
         steer_filters: Vec::new(),
@@ -7253,6 +7483,7 @@ fn main() {
                 Some(host) => play.net_lobby_for(&set, Some(host), None),
                 None => {
                     play.start_game_n(&set, play.opts.start_from, players);
+                    play.live_begin();
                     if let Some(name) = play.opts.scene.clone() {
                         play.load_scene(&set, &name);
                     }
@@ -7269,8 +7500,8 @@ fn main() {
     }
     // A scripted run (`--frames`) ends on a game frame: with no game started
     // (a set that isn't there, a bad `--input`) it would wait for ever.
-    if play.opts.frames.is_some() && play.opts.net.is_none() && play.session.is_none() {
-        eprintln!("--frames: no game started, nothing to run");
+    if (play.opts.frames.is_some() || play.live.is_some()) && play.opts.net.is_none() && play.session.is_none() {
+        eprintln!("--frames/--replay: no game started, nothing to run");
         log::finish();
         std::process::exit(1);
     }
@@ -7334,6 +7565,9 @@ fn main() {
         let _ = log.flush();
     }
     log::finish();
+    if let Some(code) = play.live_exit.filter(|c| *c != 0) {
+        std::process::exit(code);
+    }
 }
 
 #[cfg(test)]

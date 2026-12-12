@@ -145,11 +145,14 @@ impl Rec {
     }
 
     /// Called before each game frame, with its inputs applied: note them.
-    pub fn before_frame(&mut self, s: &mut crate::Session) {
+    /// `wall`: seconds since the player started, as the events' are; the first
+    /// frame's goes in the header (`first-frame-wall`) so a live replay can
+    /// start its clock where the recording's first frame ran.
+    pub fn before_frame(&mut self, s: &mut crate::Session, wall: f64) {
         match &self.state {
             State::Over => return,
             State::Waiting => {
-                if let Err(e) = self.start(s) {
+                if let Err(e) = self.start(s, wall) {
                     eprintln!("--record: {e}; nothing recorded");
                     self.state = State::Over;
                     return;
@@ -217,7 +220,7 @@ impl Rec {
     }
 
     /// Open the file and write the header.
-    fn start(&mut self, s: &mut crate::Session) -> Result<(), String> {
+    fn start(&mut self, s: &mut crate::Session, wall: f64) -> Result<(), String> {
         if s.run_ahead.is_some() {
             return Err("run-ahead is on, which a replay does not reproduce (--run-ahead 0)".into());
         }
@@ -243,6 +246,7 @@ impl Rec {
         };
         r.set("settings", &self.settings);
         r.set("epoch", &crate::perf::utc_iso(std::time::SystemTime::now()));
+        r.set("first-frame-wall", &format!("{wall:.3}"));
         let path = self.path();
         let mut out =
             std::io::BufWriter::new(std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?);

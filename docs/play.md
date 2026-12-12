@@ -959,6 +959,26 @@ the recording keeps that state as `NAME.start.save`; a state loaded during the
 session is kept as `NAME.loadN.save` and the recording goes on (about 1 MB each
 for Top Skater). What you do outside the game's inputs is recorded as events: the menu, setting changes, the window and fullscreen, saves and loads, and cheats, which replay exactly (a cheat turned on is kept, not an end of the recording; a file with a cheat is format version 3). Run-ahead turned on mid-recording ends it. Details and what comes next: docs/replay.md.
 
+`--replay FILE` (`make replay-live RECORDING=FILE`) plays a recording back in
+the player itself, with its window, renderer, sound and pacing, so a stall that
+happened in a session can be looked at again without playing it by hand. The
+game, the EEPROM, the state it started from, the inputs, the cheats and the
+states it loaded are the recording's (your controls are ignored), and the
+menu, setting, window and fullscreen events it holds are made as the menu would
+make them. `--events frame` (the default) makes them at the game frame they
+happened at, so every run draws the same pictures, and leaves out the time
+the Esc menu held the game paused; `--events wall` makes them at their recorded
+time after the first frame, a 2 s menu lasting 2 s. `--perf-log` is on, to
+`NAME.live-STAMP.perf.log` beside the recording. Every state hash in the
+recording is checked as the replay goes: a wrong one is printed (`replay
+diverged: frame F ...`, in `play.log` and the perf log) and the player exits
+with 1 at the end, with a summary of the speed (as a share of the arcade's
+57.5 frames a second; on a 60 Hz display the player follows the display unless
+`--exact`), the hashes and the events. It changes and saves settings, so it
+refuses to run in the data folder you play with: `make replay-live` runs it on a
+private headless sway (`tools/headless-sway`) from a scratch folder with a data
+folder of its own, and `--replay-here` allows your own. Not with run-ahead or link play.
+
 ### Slowdowns
 
 `--perf-log` also writes its lines (the `machine` header first, then

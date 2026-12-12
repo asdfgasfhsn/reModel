@@ -950,6 +950,18 @@ pub fn data_why() -> DataWhy {
     resolved().1.clone()
 }
 
+/// The data folder is the one a player plays with by default (`out/` in a
+/// source tree, or the platform's own with no `XDG_DATA_HOME` to move it):
+/// what a live replay (`--replay`), which changes and saves settings,
+/// refuses to run in unless told.
+pub fn is_users_data() -> bool {
+    match data_why() {
+        DataWhy::SourceTree => true,
+        DataWhy::Platform | DataWhy::PortableFailed(_) => std::env::var_os("XDG_DATA_HOME").is_none(),
+        DataWhy::Launcher | DataWhy::Portable(_) => false,
+    }
+}
+
 /// Portable mode: `portable.txt` found and its `data/` folder usable.
 pub fn portable() -> bool {
     matches!(resolved().1, DataWhy::Portable(_))

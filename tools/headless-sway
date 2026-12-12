@@ -1,0 +1,92 @@
+#!/bin/bash
+# Run a command on a private headless sway, so a player can be timed with
+# real presentation and pacing and no window on the desktop.
+#
+#   tools/headless-sway [-r WxH@HZ] [-t SECONDS] [--] COMMAND [ARGS...]
+#
+# Starts `sway` with the headless backend (no monitor, no input devices) and
+# one output of the given size and refresh rate (default 1920x1080@60), runs
+# COMMAND with WAYLAND_DISPLAY pointing at it, stops sway (by its PID) when
+# the command ends, however it ends, and exits with the command's status.
+# Hyprland and its special workspaces are not involved, so a hidden window
+# is not left behind and the player gets every redraw (docs/replay.md).
+#
+# COMMAND runs from a folder of its own, out/scratch/headless-sway/work-*
+# (kept with HEADLESS_KEEP=1), with XDG_DATA_HOME inside it: no out/ there,
+# so the player's data is that folder's and never the checkout's out/ or
+# ~/.local/share/remodel. Give paths as absolute ones. SECONDS (default
+# 300, at most 3600) bounds COMMAND with timeout(1).
+#
+# The player sees a display with no refresh rate it can read, so it paces
+# on the clock at the arcade's 57.5 Hz (docs/play.md), whatever -r says.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+
+mode=1920x1080@60Hz
+limit=300
+while [[ ${1:-} == -* ]]; do
+    case $1 in
+    -r) mode=$2; shift 2 ;;
+    -t) limit=$2; shift 2 ;;
+    --) shift; break ;;
+    *) echo "headless-sway: unknown option $1" >&2; exit 2 ;;
+    esac
+done
+if [[ $# -eq 0 ]] || ! [[ $limit =~ ^[0-9]+$ ]] || (( limit < 1 || limit > 3600 )); then
+    echo "usage: tools/headless-sway [-r WxH@HZ] [-t SECONDS(1..3600)] [--] COMMAND [ARGS...]" >&2
+    exit 2
+fi
+[[ $mode == *Hz ]] || mode=${mode}Hz
+command -v sway > /dev/null || { echo "headless-sway: sway is not installed" >&2; exit 2; }
+
+mkdir -p out/scratch/headless-sway
+work=$(mktemp -d "$root/out/scratch/headless-sway/work-XXXXXX")
+mkdir -p "$work/data"
+display_file=$work/display
+cat > "$work/sway.conf" << EOF
+output HEADLESS-1 resolution $mode position 0 0
+exec_always sh -c 'echo \$WAYLAND_DISPLAY > $display_file'
+EOF
+
+sway_pid=
+cleanup() {
+    if [[ -n $sway_pid ]]; then
+        kill "$sway_pid" 2> /dev/null || true
+        # Give it a moment to remove its socket, then make sure.
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            kill -0 "$sway_pid" 2> /dev/null || break
+            sleep 0.2
+        done
+        kill -9 "$sway_pid" 2> /dev/null || true
+        wait "$sway_pid" 2> /dev/null || true
+    fi
+    [[ -n ${HEADLESS_KEEP:-} ]] || rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# (Not from a Hyprland or sway session's own variables: sway nests otherwise.)
+env -u WAYLAND_DISPLAY -u SWAYSOCK -u HYPRLAND_INSTANCE_SIGNATURE \
+    WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 \
+    timeout -k 5 $((limit + 60)) sway --unsupported-gpu -c "$work/sway.conf" > "$work/sway.log" 2>&1 &
+sway_pid=$!
+
+# Wait for the config's exec to say which socket sway made.
+for ((i = 0; i < 100; i++)); do
+    [[ -s $display_file ]] && break
+    kill -0 "$sway_pid" 2> /dev/null || { cat "$work/sway.log" >&2; echo "headless-sway: sway stopped at start" >&2; exit 1; }
+    sleep 0.1
+done
+[[ -s $display_file ]] || { cat "$work/sway.log" >&2; echo "headless-sway: sway made no display" >&2; exit 1; }
+display=$(cat "$display_file")
+echo "headless-sway: sway $sway_pid on $display, output $mode" >&2
+
+status=0
+(
+    cd "$work"
+    export WAYLAND_DISPLAY=$display XDG_DATA_HOME=$work/data
+    unset SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE
+    exec timeout -k 5 "$limit" "$@"
+) || status=$?
+exit "$status"
