@@ -2822,9 +2822,11 @@ the game starts again from power-on, keeping its EEPROM), **Operator menu**
 (select it twice within four seconds: the pad walks the game's test menu, ending
 the game in progress; "Operator (test) menu" above; greyed out in a network game and in link play) and **Back to
 games** (above it, **Quit reModel** for a game started with `--game`). Under a small "SETTINGS" label come the settings, one level in,
-each showing its value: **Picture** (the style), **Controls**, **Sound**
-(the music level) and **Speed and latency** (run-ahead, or exact speed or
-smooth). The launcher's Settings aren't this page: they are System settings
+each showing its value: **Picture** (the style), **Display** (the aspect,
+"Fit the window" or "4:3"; opens the settings page on its Display tab, with
+the HUD, bezel and fullscreen rows), **Controls** and **Sound and speed**
+(the music level and run-ahead, exact speed or smooth; opens the settings
+page on its Sound tab, with Speed and latency one tab along). The launcher's Settings aren't this page: they are System settings
 (above). The version is at the foot of the list. The rows are 36 points high
 and the page is built to fit 720 points with every optional row showing
 (Photo mode, Cheats, Players, Quit reModel), so nothing scrolls at rest; a
@@ -2889,8 +2891,8 @@ events only, not yet with a real pad.
   A variant of a title (another ROM version) has no cheats: the addresses
   are the title's own program ROM's.
 - **Settings**, in tabs under the page's heading (the Motion tab's is
-  "Speed and latency"; Picture, Sound and Speed and latency are the pause
-  page's own rows, Display and More are one tab away). Each row reads
+  "Speed and latency"; Picture, Display, Controls and Sound and speed are the
+  pause page's own rows, and More is one tab away). Each row reads
   label over value, "◂ ▸" at its right: left and right
   change it (A or a click on the name steps on, round to the first), and a
   help line at the foot says what the row in focus, or under the

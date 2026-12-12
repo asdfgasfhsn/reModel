@@ -1,7 +1,7 @@
 //! The in-game menu (Esc) and short notices, drawn with egui over the game.
 //!
-//! The pause menu is a short list: Resume, Save / Load, Picture, Controls,
-//! Sound, Speed and latency, Photo mode, Back to games, Quit. Save / Load is
+//! The pause menu is a short list: Resume, Save / Load, Picture, Display, Controls,
+//! Sound and speed, Photo mode, Back to games, Quit. Save / Load is
 //! a small screen of its own (the slots). The picture has two pages of their
 //! own (`picture`): a list of styles (Arcade original, Sharp, Smooth modern,
 //! CRT, Custom) applied live to the paused game, with a before/after
@@ -990,15 +990,21 @@ impl Menu {
                     if focus.menu_row(ui, "Picture", &format!("{picture} ›")) {
                         go = Some((Page::Picture, Tab::Display));
                     }
+                    let aspect = if settings.wide { "Fit the window" } else { "4:3" };
+                    if focus.menu_row(ui, "Display", &format!("{aspect} ›")) {
+                        go = Some((Page::Settings, Tab::Display));
+                    }
                     // (From the launcher the game is the one selected.)
                     if (playing || view.game.is_some()) && focus.menu_row(ui, "Controls", "›") {
                         go = Some((Page::Controls, Tab::Display));
                     }
-                    if focus.menu_row(ui, "Sound", &format!("{sound} ›")) {
+                    // Opens on the Sound tab; Speed and latency is the tab beside it.
+                    if focus.menu_row(
+                        ui,
+                        "Sound and speed",
+                        &format!("{} · {speed} ›", sound.split_once(' ').map_or(sound.as_str(), |(_, level)| level)),
+                    ) {
                         go = Some((Page::Settings, Tab::Sound));
-                    }
-                    if focus.menu_row(ui, "Speed and latency", &format!("{speed} ›")) {
-                        go = Some((Page::Settings, Tab::Motion));
                     }
                     ui.add_space(6.0 * s);
                     ui.horizontal(|ui| {
@@ -2132,10 +2138,9 @@ mod tests {
             self
         }
 
-        /// Into the Settings screen (by Sound, then back two tabs), onto its
-        /// first row.
+        /// Into the Settings screen (by the Display row), onto its first row.
         fn open_settings(&mut self) -> &mut Rig {
-            self.press(10, Nav::Down).run(&[&[Nav::Accept], &[], &[Nav::PrevGroup], &[Nav::PrevGroup], &[]]);
+            self.press(9, Nav::Down).run(&[&[Nav::Accept], &[]]);
             assert_eq!(self.menu.tab, Tab::Display);
             self
         }
@@ -2309,8 +2314,8 @@ mod tests {
     #[test]
     fn the_pause_menu_lists_what_to_do_then_the_settings() {
         // Resume, Quick save, Quick load, Save slots, Photo mode, Reset
-        // game, Operator menu, Back to games; then Picture, Controls, Sound,
-        // Speed and latency.
+        // game, Operator menu, Back to games; then Picture, Display,
+        // Controls, Sound and speed.
         let at = |downs: usize| {
             let mut r = Rig::new("topskatr");
             r.press(downs, Nav::Down).run(&[&[Nav::Accept], &[]]);
@@ -2322,10 +2327,13 @@ mod tests {
         assert_eq!(at(4).names(), ["photo"]);
         assert_eq!(at(7).names(), ["games"]);
         assert_eq!(at(8).menu.page, Page::Picture);
-        assert!(at(9).menu.on_controls());
-        let r = at(10);
+        let r = at(9);
+        assert_eq!((r.menu.page, r.menu.tab), (Page::Settings, Tab::Display));
+        assert!(at(10).menu.on_controls());
+        // Sound and speed opens on the Sound tab; Speed and latency is the next tab over.
+        let r = at(11);
         assert_eq!((r.menu.page, r.menu.tab), (Page::Settings, Tab::Sound));
-        assert_eq!((at(11).menu.page, at(11).menu.tab), (Page::Settings, Tab::Motion));
+        assert!(Tab::Sound.step(-1) == Tab::Motion);
         // Report a problem, under HELP, is the last row.
         for downs in [12, 30] {
             assert_eq!(at(downs).menu.page, Page::Report, "{downs}");
@@ -2464,7 +2472,7 @@ mod tests {
         r.size = egui::vec2(1280.0, 720.0);
         r.quit_row = true;
         r.run(&[&[], &[]]);
-        for row in ["Cheats", "Players", "Operator menu", "Quit reModel", "Speed and latency"] {
+        for row in ["Cheats", "Players", "Operator menu", "Quit reModel", "Sound and speed"] {
             assert!(r.shows(row), "{row}: {:?}", r.texts);
         }
         let (content, view) = crate::focus::list_extent(&r.ctx, "pause").expect("the list was drawn");
@@ -3482,7 +3490,7 @@ mod tests {
     impl Rig {
         /// Into the Controls page, onto its first action.
         fn open_controls(&mut self) -> &mut Rig {
-            self.press(9, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+            self.press(10, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
             assert_eq!(self.menu.page, Page::Controls);
             self
         }
