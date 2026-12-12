@@ -9,6 +9,10 @@
 //! `gpu_backend` setting. An API chosen by `--gpu-backend`, `WGPU_BACKEND`
 //! or by hand in the settings is never changed.
 //!
+//! A probe that times out is slow, not crashed: it is logged and the API
+//! stays a candidate (and nothing is recorded as known-good that run).
+//! The candidates are never an empty list.
+//!
 //! A start also copes with the driver within one run. When no API is known
 //! to work on this machine (a first start, the last start died in a
 //! graphics step, the machine's graphics hardware changed), each candidate
@@ -175,11 +179,22 @@ pub struct Marker {
     pub tried: Vec<Backend>,
     /// The API that last got a picture on screen, with the GPU and driver.
     pub known: Option<Known>,
+    /// The `gpu_backend` setting a fallback saved (`saved =`): it is not
+    /// the player's own word, so a start that dies on it still falls back.
+    /// Dropped when the setting no longer matches (changed by hand).
+    pub saved: Option<Backend>,
 }
 
 impl Marker {
     pub fn parse(text: &str) -> Option<Marker> {
-        let mut m = Marker { starting: false, backend: None, chosen: Chosen::Auto, tried: Vec::new(), known: None };
+        let mut m = Marker {
+            starting: false,
+            backend: None,
+            chosen: Chosen::Auto,
+            tried: Vec::new(),
+            known: None,
+            saved: None,
+        };
         let (mut known, mut gpu, mut key) = (None, String::new(), None);
         let mut state = false;
         for line in text.lines() {
@@ -193,6 +208,7 @@ impl Marker {
                 "backend" => m.backend = Backend::parse(v),
                 "chosen" => m.chosen = Chosen::parse(v)?,
                 "tried" => m.tried = v.split(',').filter_map(Backend::parse).collect(),
+                "saved" => m.saved = Backend::parse(v),
                 "known" => known = Backend::parse(v),
                 "known_gpu" => gpu = v.to_string(),
                 "known_key" => key = Some(v.to_string()).filter(|k| !k.is_empty()),
@@ -211,6 +227,9 @@ impl Marker {
             self.chosen.name(),
             self.tried.iter().map(|b| b.name()).collect::<Vec<_>>().join(",")
         );
+        if let Some(b) = self.saved {
+            s += &format!("saved = {}\n", b.name());
+        }
         if let Some(k) = &self.known {
             s += &format!("known = {}\nknown_gpu = {}\n", k.backend.name(), k.gpu.replace(['\n', '\r'], " "));
             if let Some(key) = &k.key {
@@ -278,11 +297,17 @@ pub fn decide(
     if forced {
         return plan(None, Chosen::Forced, vec![], None, vec![]);
     }
-    let died = prev
-        .filter(|m| m.starting && matches!(m.chosen, Chosen::Auto | Chosen::Fallback | Chosen::Known | Chosen::Probed));
+    // A setting a fallback saved is not the player's word: a start that
+    // died on it falls back again.
+    let setting_saved = |m: &Marker| setting.is_some() && m.saved == setting;
+    let died = prev.filter(|m| {
+        m.starting
+            && (matches!(m.chosen, Chosen::Auto | Chosen::Fallback | Chosen::Known | Chosen::Probed)
+                || (m.chosen == Chosen::Setting && setting_saved(m)))
+    });
     // An API written into the settings after an automatic start died is
     // the player's answer to it.
-    let died = died.filter(|m| !(m.chosen != Chosen::Fallback && setting.is_some()));
+    let died = died.filter(|m| !(m.chosen != Chosen::Fallback && setting.is_some() && !setting_saved(m)));
     if let Some(m) = died.filter(|_| order.len() > 1) {
         let mut tried = m.tried.clone();
         if let Some(b) = m.backend.filter(|b| !tried.contains(b)) {
@@ -346,6 +371,9 @@ struct State {
     prev: String,
     /// The API and adapter that worked, to record when a picture is shown.
     learned: Option<Known>,
+    /// A probe timed out (a slow machine, not a crash): which API works
+    /// here is not settled, so nothing is recorded as known-good.
+    unsure: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -392,6 +420,12 @@ pub fn begin(setting: Option<Backend>) {
         chosen: plan.chosen,
         tried: plan.tried.clone(),
         known: prev.as_ref().filter(|m| !m.starting).and_then(|m| m.known.clone()),
+        // Kept while the setting is still what a fallback saved, unless that
+        // start just died.
+        saved: prev
+            .as_ref()
+            .and_then(|m| m.saved)
+            .filter(|b| Some(*b) == setting && !matches!(plan.chosen, Chosen::Fallback | Chosen::GaveUp)),
     };
     // The state first, so the probe's lines are kept for the report.
     *lock() = Some(State {
@@ -405,12 +439,15 @@ pub fn begin(setting: Option<Backend>) {
         attempts: vec![],
         prev: text.as_deref().map(condense).unwrap_or_else(|| "none (first start, or the file was deleted)".into()),
         learned: None,
+        unsure: false,
     });
     let mut pin = plan.backend;
     let mut learned = None;
+    let mut unsure = false;
     if !probe.is_empty() {
-        let (found, crashed) = probe_all(&probe, key.as_deref());
+        let (found, crashed, timed_out) = probe_all(&probe, key.as_deref());
         avoid.extend(crashed);
+        unsure = timed_out;
         if let Some(k) = found {
             pin = Some(k.backend);
             if plan.chosen != Chosen::Fallback {
@@ -426,6 +463,7 @@ pub fn begin(setting: Option<Backend>) {
         s.pin = pin;
         s.avoid = avoid;
         s.learned = learned;
+        s.unsure = unsure;
         s.marker.chosen = plan.chosen;
         s.marker.backend = pin.or(s.marker.backend);
     }
@@ -441,13 +479,25 @@ pub fn candidates() -> Option<Vec<Backend>> {
     if s.forced {
         return None;
     }
-    let mut v: Vec<Backend> = s.pin.into_iter().collect();
-    for &b in order() {
-        if !v.contains(&b) && !s.avoid.contains(&b) {
+    Some(candidate_list(s.pin, &s.avoid, order()))
+}
+
+/// The pinned API first, then the system's others without those to avoid;
+/// never empty: when everything is to be avoided, all are tried anyway (a
+/// slow or odd machine beats not starting), the avoided ones last.
+fn candidate_list(pin: Option<Backend>, avoid: &[Backend], order: &[Backend]) -> Vec<Backend> {
+    let mut v: Vec<Backend> = pin.into_iter().collect();
+    for &b in order {
+        if !v.contains(&b) && !avoid.contains(&b) {
             v.push(b);
         }
     }
-    Some(v)
+    for &b in order {
+        if !v.contains(&b) {
+            v.push(b);
+        }
+    }
+    v
 }
 
 /// The instance for one candidate (none: as the environment says).
@@ -494,7 +544,9 @@ pub fn worked(info: &wgpu::AdapterInfo) {
                 k.gpu
             );
         }
-        s.learned = Some(Known { backend: b, gpu, key: system_key() });
+        if !s.unsure {
+            s.learned = Some(Known { backend: b, gpu, key: system_key() });
+        }
     }
 }
 
@@ -570,15 +622,38 @@ pub fn presented() {
     s.marker.starting = false;
     if s.marker.chosen == Chosen::Fallback {
         s.save = s.marker.backend;
+        s.marker.saved = s.save;
     }
     // A forced or hand-set API says nothing about what works on its own.
-    if !matches!(s.marker.chosen, Chosen::Forced | Chosen::Setting) {
+    if !matches!(s.marker.chosen, Chosen::Forced | Chosen::Setting) && !s.unsure {
         if let Some(k) = s.learned.take() {
             s.marker.known = Some(k);
         }
     }
     s.marker.tried.clear();
     let _ = std::fs::write(marker_path(), s.marker.text());
+}
+
+/// The player is quitting normally. A start that ends before the first
+/// picture (the window closed during a slow start, a `--seconds` or
+/// `--frames` run ending early) is not a crash: the marker must not still
+/// say "starting".
+pub fn quit() {
+    let mut g = lock();
+    let Some(s) = g.as_mut() else { return };
+    if quit_marker(s) {
+        let _ = std::fs::write(marker_path(), s.marker.text());
+    }
+}
+
+/// Clear "starting" on a clean exit; whether the marker changed.
+fn quit_marker(s: &mut State) -> bool {
+    if s.done || !s.marker.starting {
+        return false;
+    }
+    s.marker.starting = false;
+    s.marker.tried.clear();
+    true
 }
 
 /// The API a fallback found working, once, for the main thread to save as
@@ -677,12 +752,14 @@ pub fn probe_main(name: &str) -> ! {
 struct ProbeFail {
     why: String,
     hard: bool,
+    /// Killed after [`PROBE_SECS`]: not hard, but nothing is learned.
+    timeout: bool,
 }
 
 fn probe_one(b: Backend) -> Result<String, ProbeFail> {
     use std::io::Read;
     use std::process::{Command, Stdio};
-    let soft = |why: String| ProbeFail { why, hard: false };
+    let soft = |why: String| ProbeFail { why, hard: false, timeout: false };
     let exe = std::env::current_exe().map_err(|e| soft(format!("can't find the player's own executable ({e})")))?;
     let mut cmd = Command::new(exe);
     cmd.arg("--gpu-probe").arg(b.name()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -699,7 +776,9 @@ fn probe_one(b: Backend) -> Result<String, ProbeFail> {
             Ok(None) if began.elapsed().as_secs() >= PROBE_SECS => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(ProbeFail { why: format!("timed out after {PROBE_SECS} s"), hard: true });
+                // Slow, not crashed (a virus scanner on every child): no
+                // verdict on the API.
+                return Err(ProbeFail { why: format!("timed out after {PROBE_SECS} s"), hard: false, timeout: true });
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
             Err(e) => return Err(soft(format!("can't wait for the probe ({e})"))),
@@ -713,7 +792,7 @@ fn probe_one(b: Backend) -> Result<String, ProbeFail> {
     match (status.code(), last.strip_prefix("ok ")) {
         (Some(0), Some(gpu)) => Ok(gpu.to_string()),
         (Some(PROBE_FAILED), _) => Err(soft(last)),
-        (code, _) => Err(ProbeFail { why: exit_text(code, &status), hard: true }),
+        (code, _) => Err(ProbeFail { why: exit_text(code, &status), hard: true, timeout: false }),
     }
 }
 
@@ -744,13 +823,14 @@ fn exit_text(code: Option<i32>, status: &std::process::ExitStatus) -> String {
 
 /// Probe the candidates in order until one passes. Returns it (with the
 /// adapter it found) and the APIs whose probe took the child down.
-fn probe_all(list: &[Backend], key: Option<&str>) -> (Option<Known>, Vec<Backend>) {
+fn probe_all(list: &[Backend], key: Option<&str>) -> (Option<Known>, Vec<Backend>, bool) {
     let began = std::time::Instant::now();
     println!(
         "gpu           no graphics API is known to work on this machine yet: probing {} in a child process each",
         list.iter().map(|b| b.shown()).collect::<Vec<_>>().join(", ")
     );
     let mut crashed = Vec::new();
+    let mut timed_out = false;
     let mut found = None;
     for (i, &b) in list.iter().enumerate() {
         let t = std::time::Instant::now();
@@ -764,13 +844,14 @@ fn probe_all(list: &[Backend], key: Option<&str>) -> (Option<Known>, Vec<Backend
                 if f.hard {
                     crashed.push(b);
                 }
+                timed_out |= f.timeout;
                 let next = list.get(i + 1).map_or(String::new(), |n| format!("; trying {}", n.shown()));
                 say(format!("{}: probe failed, {}{next}", b.shown(), f.why));
             }
         }
     }
     println!("gpu           probing took {} ms", began.elapsed().as_millis());
-    (found, crashed)
+    (found, crashed, timed_out)
 }
 
 #[cfg(test)]
@@ -782,7 +863,7 @@ mod tests {
     const WIN: &[Backend] = &[Dx12, Vulkan, Gl];
 
     fn died(backend: Option<Backend>, chosen: Chosen, tried: &[Backend]) -> Marker {
-        Marker { starting: true, backend, chosen, tried: tried.to_vec(), known: None }
+        Marker { starting: true, backend, chosen, tried: tried.to_vec(), known: None, saved: None }
     }
 
     fn done_with(b: Backend, key: Option<&str>) -> Marker {
@@ -792,6 +873,7 @@ mod tests {
             chosen: Chosen::Probed,
             tried: vec![],
             known: Some(Known { backend: b, gpu: "Some GPU, driver \"x\" 1.0".into(), key: key.map(str::to_string) }),
+            saved: None,
         }
     }
 
@@ -803,7 +885,8 @@ mod tests {
     fn the_marker_round_trips() {
         let m = died(Some(Vulkan), Chosen::Fallback, &[Dx12]);
         assert_eq!(Marker::parse(&m.text()), Some(m));
-        let m = Marker { starting: false, backend: None, chosen: Chosen::Auto, tried: vec![], known: None };
+        let m =
+            Marker { starting: false, backend: None, chosen: Chosen::Auto, tried: vec![], known: None, saved: None };
         assert_eq!(Marker::parse(&m.text()), Some(m));
         let m = done_with(Gl, Some("0x8086:0x9a49"));
         assert_eq!(Marker::parse(&m.text()), Some(m));
@@ -909,6 +992,7 @@ mod tests {
             attempts: vec![],
             prev: String::new(),
             learned: None,
+            unsure: false,
         });
         let all = if cfg!(windows) {
             vec![Gl, Dx12, Vulkan]
@@ -919,7 +1003,8 @@ mod tests {
         };
         assert_eq!(candidates(), Some(all));
         lock().as_mut().unwrap().avoid = vec![Vulkan];
-        assert!(!candidates().unwrap().contains(&Vulkan));
+        lock().as_mut().unwrap().pin = None;
+        assert_eq!(candidates().unwrap().last(), Some(&Vulkan));
         lock().as_mut().unwrap().forced = true;
         assert_eq!(candidates(), None);
         *lock() = None;
@@ -940,6 +1025,7 @@ mod tests {
             attempts: vec!["Vulkan: probe OK in 200 ms, GPU X".into(), "OpenGL: no adapter; trying Vulkan".into()],
             prev: "state = done; backend = gl".into(),
             learned: None,
+            unsure: false,
         });
         let t = report_text();
         *lock() = None;
@@ -950,6 +1036,81 @@ mod tests {
         assert!(t.contains("marker was   state = done; backend = gl"), "{t}");
         assert!(t.contains("known-good   Vulkan: GPU X"), "{t}");
         assert!(t.contains("passed a probe in this start"), "{t}");
+    }
+
+    fn state(marker: Marker) -> State {
+        State {
+            marker,
+            save: None,
+            done: false,
+            forced: false,
+            setting: None,
+            pin: None,
+            avoid: vec![],
+            attempts: vec![],
+            prev: String::new(),
+            learned: None,
+            unsure: false,
+        }
+    }
+
+    #[test]
+    fn candidates_are_never_empty() {
+        // Everything avoided: all are tried anyway.
+        assert_eq!(candidate_list(None, &[Vulkan, Gl], LIN), vec![Vulkan, Gl]);
+        assert_eq!(candidate_list(None, &[Dx12, Vulkan, Gl], WIN), vec![Dx12, Vulkan, Gl]);
+        // Some avoided: the others first, the avoided last.
+        assert_eq!(candidate_list(None, &[Dx12], WIN), vec![Vulkan, Gl, Dx12]);
+        assert_eq!(candidate_list(Some(Gl), &[Gl, Vulkan], LIN), vec![Gl, Vulkan]);
+        assert_eq!(candidate_list(None, &[], LIN), vec![Vulkan, Gl]);
+    }
+
+    #[test]
+    fn a_timed_out_probe_is_soft() {
+        let f = ProbeFail { why: String::new(), hard: false, timeout: true };
+        assert!(!f.hard && f.timeout);
+        // probe_all counts only hard failures as crashed: a state where
+        // nothing crashed leaves the avoid list empty and everything a candidate.
+        *lock() = Some(state(died(None, Chosen::Auto, &[])));
+        assert_eq!(candidates().unwrap(), order().to_vec());
+        *lock() = None;
+    }
+
+    #[test]
+    fn a_saved_fallback_setting_falls_back_again_when_it_dies() {
+        let mut m = died(Some(Gl), Chosen::Setting, &[]);
+        m.saved = Some(Gl);
+        let p = dec(Some(&m), false, Some(Gl), WIN);
+        assert_eq!((p.backend, p.chosen, p.tried), (Some(Dx12), Chosen::Fallback, vec![Gl]));
+        // A setting by hand (no saved record, or another API) stays authoritative.
+        m.saved = None;
+        let p = dec(Some(&m), false, Some(Gl), WIN);
+        assert_eq!((p.backend, p.chosen), (Some(Gl), Chosen::Setting));
+        m.saved = Some(Vulkan);
+        let p = dec(Some(&m), false, Some(Gl), WIN);
+        assert_eq!((p.backend, p.chosen), (Some(Gl), Chosen::Setting));
+        // A saved setting that did not die is used as it is.
+        let mut ok = died(Some(Gl), Chosen::Setting, &[]);
+        ok.starting = false;
+        ok.saved = Some(Gl);
+        assert_eq!(dec(Some(&ok), false, Some(Gl), WIN).chosen, Chosen::Setting);
+        // The record round-trips.
+        assert_eq!(Marker::parse(&m.text()), Some(m));
+    }
+
+    #[test]
+    fn a_clean_exit_before_the_first_picture_is_not_a_crash() {
+        let mut st = state(died(Some(Vulkan), Chosen::Auto, &[Dx12]));
+        assert!(quit_marker(&mut st));
+        assert!(!st.marker.starting && st.marker.tried.is_empty());
+        // The next start does not fall back.
+        let p = dec(Some(&st.marker), false, None, LIN);
+        assert_ne!(p.chosen, Chosen::Fallback);
+        // Nothing to change after a picture, or when not starting.
+        let mut done = state(died(Some(Vulkan), Chosen::Auto, &[]));
+        done.done = true;
+        assert!(!quit_marker(&mut done));
+        assert!(!quit_marker(&mut st));
     }
 
     #[test]

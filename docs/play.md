@@ -166,7 +166,9 @@ the first that passes is used:
     gpu           probing took 420 ms
 
 On Windows a crashed probe reads `crashed (exit code 0xC0000005)`; a probe
-that takes more than 10 seconds is killed and counts as failed. The API that
+that takes more than 10 seconds is killed and logged as timed out; that is
+a slow machine (say, a virus scanner on every child), not a crash, so the API
+stays a candidate, and nothing is recorded as known-good that start. The API that
 passes is recorded in `gpu-start.txt` (`known`, with the GPU and driver) once
 the first picture is on screen, and later starts use it without probing.
 
@@ -177,7 +179,8 @@ refused device is logged and the next API is tried, for example
     gpu           Vulkan: no adapter for this window (...); trying OpenGL
 
 and when none works the start stops with a line listing every attempt. An
-API that crashed a probe is not tried in the process.
+API that crashed a probe is tried last in the process; when every probe
+crashed, all are tried anyway, since the list is never empty.
 
 **On the next start.** Before the graphics steps the player writes
 `gpu-start.txt` in the data folder (the one RecompLauncher gave, with
@@ -193,7 +196,15 @@ and probes and tries the APIs that have not died. The API that gets a
 picture on screen is saved as `gpu_backend` in `play-settings.txt`. If every
 API died, the player goes back to the automatic choice, says so, and does
 not try again until a start works. A crash or quit after the first picture
-never triggers this.
+never triggers this, and neither does a clean exit before the first
+picture (the window closed during a slow start, a `--seconds` or `--frames`
+run that ended early): the marker is cleared on quitting.
+
+When a fallback saves `gpu_backend`, `gpu-start.txt` also gets `saved = API`,
+so that setting is not mistaken for one chosen by hand: if a start with it
+dies, the player falls back again. A `gpu_backend` line that differs from
+`saved`, or with no `saved` line, is the player's own word and is never
+changed.
 
 To choose by hand, put `gpu_backend = dx12`, `vulkan`, `gl` or `metal` in
 `play-settings.txt` (`auto`, or no line, is the default), or start with
@@ -1057,8 +1068,12 @@ rumble on at start-up the player's own gilrs is built with it. Otherwise the
 first need (Rumble turned on in a game, or Test rumble) builds a second gilrs
 with force feedback that does nothing but rumble: the player's input, pad ids
 and seats stay on the first, and the rumble pad is found in the second by name
-and UUID. The second is let go when no game wants rumble and no test runs, so
-a player that never rumbles never sends anything to a pad.
+and UUID. Once built, the second is kept until the player quits: gilrs 0.11 has
+no way to stop its force feedback thread, and dropping the instance leaves the
+thread running, so a rebuild would leak another. When no game wants rumble and
+no test runs, the rumble effects are stopped and dropped but the thread keeps
+sending zero rumble at 20 Hz to each pad. A player that never uses rumble
+never builds it, so nothing is sent to a pad.
 
 Games decoded: `stcc` and `indy500` (a level and a side each frame), `srallyc`
 (same idea, other numbers) and `daytona` (short pulses, about 100 ms). Others

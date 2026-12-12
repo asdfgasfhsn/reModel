@@ -103,7 +103,13 @@ pub fn family_mult(name: &str, vendor: Option<u16>, product: Option<u16>) -> (f3
 /// it only when a setting asks for rumble at start-up; a rumble wanted later
 /// (turned on in the menu, or Test rumble) builds a second gilrs, with force
 /// feedback, that does nothing but rumble. The player's input stays on the
-/// first, so no pad id, seat or button state is disturbed.
+/// first, so no pad id, seat or button state is disturbed. The second gilrs
+/// is built at most once per process and never dropped: gilrs 0.11's force
+/// feedback thread has no way to stop and a dropped instance leaves it
+/// running (it would keep sending zero rumble to the pad at 20 Hz), so each
+/// rebuild would leak another. When nothing wants rumble the effects are
+/// stopped and dropped; the instance and its thread stay until the player
+/// quits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Host {
     /// The player's gilrs has the force feedback thread.
@@ -123,12 +129,6 @@ pub fn host(main_ff: bool, own_built: bool) -> Host {
         (false, true) => Host::Own,
         (false, false) => Host::Build,
     }
-}
-
-/// Whether to keep the second gilrs: once nothing wants rumble any more it
-/// is dropped, so its thread stops and no pad is sent zero rumble.
-pub fn keep_own(game_rumble: bool, testing: bool) -> bool {
-    game_rumble || testing
 }
 
 /// A pad as two gilrs instances both report it: name and UUID.
@@ -399,12 +399,6 @@ impl Run {
         }
     }
 
-    /// The setting is on, so the run wants a pad (and gilrs' force
-    /// feedback thread).
-    pub fn wants_pad(&self) -> bool {
-        self.mode == Mode::Rumble
-    }
-
     /// Stop the motors and forget what the game asked (paused, left,
     /// quitting).
     pub fn stop(&mut self) {
@@ -551,9 +545,9 @@ mod tests {
         // Not: the first need builds the second gilrs, once.
         assert_eq!(host(false, false), Host::Build);
         assert_eq!(host(false, true), Host::Own);
-        // Never needed, never built; once nothing wants rumble it goes.
-        assert!(!keep_own(false, false));
-        assert!(keep_own(true, false) && keep_own(false, true));
+        // Once built it is kept for the life of the process: gilrs 0.11 has
+        // no way to stop its force feedback thread, so dropping the instance
+        // would leak the thread, and each rebuild another.
     }
 
     #[test]

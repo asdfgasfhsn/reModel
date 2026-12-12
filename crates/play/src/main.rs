@@ -4133,20 +4133,15 @@ impl Play {
         }
     }
 
-    /// Each redraw: Test rumble ends when its time is up, the second gilrs
-    /// is kept up to date (its events dropped) and let go when nothing
-    /// wants rumble.
+    /// Each redraw: Test rumble ends when its time is up and the second
+    /// gilrs is kept up to date (its events dropped). It is never dropped:
+    /// its force feedback thread would outlive it (see `ff::Host`).
     fn ff_housekeeping(&mut self) {
         if self.ff_test.as_ref().is_some_and(|t| Instant::now() >= t.until) {
             self.ff_test = None;
         }
         if let Some(g) = &mut self.ff_own {
             while g.next_event().is_some() {}
-        }
-        let game = self.ff.as_ref().is_some_and(|r| r.wants_pad());
-        if self.ff_own.is_some() && !ff::keep_own(game, self.ff_test.is_some()) {
-            self.ff_own = None;
-            println!("ff            rumble not wanted: stopped the gilrs with force feedback");
         }
     }
 
@@ -7269,6 +7264,7 @@ fn main() {
         }
     }
     event_loop.run_app(&mut play).expect("event loop");
+    gpustart::quit();
     watch::run!(watch::MAIN, "shutting down");
     // The draw thread's last picture, the frame log's last lines.
     drop(play.gpu.take());

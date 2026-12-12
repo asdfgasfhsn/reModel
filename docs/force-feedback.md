@@ -230,7 +230,12 @@ macOS rumble ("Later: macOS rumble", below).
 - gilrs' force feedback is on by default and the thread then sends zero
   rumble 20 times a second to every FF pad for the process's life. The player
   builds gilrs with `with_force_feedback(false)` unless some setting layer has
-  `force_feedback = rumble`, so with the default nothing is sent. A change of
+  `force_feedback = rumble`, so with the default nothing is sent. Once
+  rumble has been used in a session the library's thread runs until the
+  player quits: gilrs 0.11 has no way to stop it (`ff::server::run` is an
+  unconditional loop and `Gilrs` has no `Drop`), so the second gilrs is built
+  at most once per process and kept, and dropping it would only leak the
+  thread, which keeps sending zero rumble, one more with each rebuild. A change of
   the setting applies at once: gilrs cannot switch it on later, so the first
   need (Rumble turned on in the menu, or Test rumble) builds a second gilrs
   with force feedback that only rumbles, leaving the player's own gilrs, pad
