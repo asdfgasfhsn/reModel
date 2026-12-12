@@ -106,6 +106,8 @@ pub struct Dev {
     bucket: (u64, u32),
     pub buttons: BTreeMap<String, Btn>,
     pub axes: BTreeMap<String, AxisStat>,
+    /// Every element that sent an event, by the device's native code.
+    pub raw: BTreeMap<u32, Elem>,
 }
 
 impl Dev {
@@ -121,6 +123,7 @@ impl Dev {
             bucket: (0, 0),
             buttons: BTreeMap::new(),
             axes: BTreeMap::new(),
+            raw: BTreeMap::new(),
         }
     }
 
@@ -152,6 +155,127 @@ impl Dev {
     pub fn presses(&self) -> u32 {
         self.buttons.values().map(|b| b.presses).sum()
     }
+}
+
+/// One element of a device (a button, an axis, a hat half), by its native
+/// code: what gilrs called it and the range of values it sent.
+#[derive(Clone, Debug)]
+pub struct Elem {
+    /// The event kind gilrs delivered it as: an axis or a button.
+    pub axis: bool,
+    /// gilrs' name for it ("LeftStickX", "LeftTrigger2", "Unknown").
+    pub label: String,
+    pub min: f32,
+    pub max: f32,
+    pub last: f32,
+    pub changes: u32,
+}
+
+impl Elem {
+    fn new(axis: bool, label: String, v: f32) -> Elem {
+        Elem { axis, label, min: v, max: v, last: v, changes: 0 }
+    }
+
+    fn change(&mut self, v: f32) {
+        self.changes += 1;
+        self.min = self.min.min(v);
+        self.max = self.max.max(v);
+        self.last = v;
+    }
+}
+
+/// Whether the OS's native `code` is an axis there, if the codes say.
+pub fn native_axis(code: u32) -> Option<bool> {
+    native_axis_on(code, cfg!(windows), cfg!(target_os = "linux"))
+}
+
+/// Windows' raw controllers: `kind << 16 | index`, kind 0 a button, 1 an
+/// axis, 2 a hat's half; Linux evdev: `type << 16 | code`, type 3 (EV_ABS)
+/// an axis, 1 (EV_KEY) a button. Other systems: unknown.
+fn native_axis_on(code: u32, windows: bool, linux: bool) -> Option<bool> {
+    let kind = code >> 16;
+    if windows {
+        match kind {
+            0 => Some(false),
+            1 | 2 => Some(true),
+            _ => None,
+        }
+    } else if linux {
+        match kind {
+            1 => Some(false),
+            3 => Some(true),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// A connected device as the check lists it, whether it sent anything or not.
+#[derive(Clone, Debug, Default)]
+pub struct PadSnap {
+    pub name: String,
+    /// The GUID (hex), as `Dev::id`.
+    pub id: String,
+    /// "346e:0004", or empty.
+    pub usb: String,
+    /// How gilrs maps it, as text.
+    pub mapping: String,
+    /// Every element gilrs holds a state for: native code, is an axis, value.
+    pub elems: Vec<(u32, bool, f32)>,
+}
+
+impl PadSnap {
+    /// Read a gilrs gamepad's identity and the state of every element.
+    pub fn of(p: &gilrs::Gamepad) -> PadSnap {
+        let usb = match (p.vendor_id(), p.product_id()) {
+            (Some(v), Some(d)) => format!("{v:04x}:{d:04x}"),
+            _ => String::new(),
+        };
+        let mapping = match p.mapping_source() {
+            gilrs::MappingSource::SdlMappings => {
+                format!("SDL mapping{}", p.map_name().map(|n| format!(" \"{n}\"")).unwrap_or_default())
+            }
+            gilrs::MappingSource::Driver => "driver default (no SDL mapping)".to_string(),
+            gilrs::MappingSource::None => "none (every element is Unknown)".to_string(),
+        };
+        let st = p.state();
+        let mut elems: Vec<(u32, bool, f32)> = st.buttons().map(|(c, d)| (c.into_u32(), false, d.value())).collect();
+        elems.extend(st.axes().map(|(c, d)| (c.into_u32(), true, d.value())));
+        PadSnap {
+            name: p.name().to_string(),
+            id: p.uuid().iter().map(|b| format!("{b:02x}")).collect(),
+            usb,
+            mapping,
+            elems,
+        }
+    }
+}
+
+/// One raw event as a line of the dump: the time, the device, the native
+/// code (decimal and hex), what gilrs called it, and the value.
+pub fn event_line(secs: f64, name: &str, ev: &EventType) -> Option<String> {
+    Some(match ev {
+        EventType::AxisChanged(a, v, c) => {
+            line(secs, name, "axis", &format!("{a:?}"), c.into_u32(), &format!("value {v:+.4}"))
+        }
+        EventType::ButtonChanged(b, v, c) => {
+            line(secs, name, "button", &format!("{b:?}"), c.into_u32(), &format!("value {v:+.4}"))
+        }
+        EventType::ButtonPressed(b, c) => line(secs, name, "button", &format!("{b:?}"), c.into_u32(), "pressed"),
+        EventType::ButtonReleased(b, c) => line(secs, name, "button", &format!("{b:?}"), c.into_u32(), "released"),
+        EventType::Connected => format!("{secs:8.3}  {name}  connected"),
+        EventType::Disconnected => format!("{secs:8.3}  {name}  disconnected"),
+        _ => return None,
+    })
+}
+
+fn line(secs: f64, name: &str, kind: &str, label: &str, code: u32, what: &str) -> String {
+    format!("{secs:8.3}  {name}  {kind:<6} code {} {label:<14} {what}", code_text(code))
+}
+
+fn code_text(c: u32) -> String {
+    format!("{c} (0x{c:x})")
 }
 
 /// One of the game's own buttons, as the check follows it.
@@ -186,6 +310,8 @@ pub struct InputLog {
     /// A keyboard press within `TOGETHER` of a pad's, or the other way.
     pub together: u32,
     pub steam: bool,
+    /// The connected devices, refreshed while the check is open.
+    pub pads: Vec<PadSnap>,
     last_pad: Option<(Instant, usize, String)>,
     last_key: Option<Instant>,
     /// The latest press of each pad button (by name): when and on which device.
@@ -219,6 +345,11 @@ pub fn with<R>(f: impl FnOnce(&mut InputLog) -> R) -> R {
 }
 
 impl InputLog {
+    /// Counters that are on, for a run with no menu (`--joy-dump`).
+    pub fn counting() -> InputLog {
+        InputLog { on: true, frame: FRAME, ..Default::default() }
+    }
+
     /// Count from now: the page opened or the counters were cleared.
     pub fn clear(&mut self) {
         self.started = Some(Instant::now());
@@ -256,6 +387,61 @@ impl InputLog {
         *self.started.get_or_insert(now)
     }
 
+    /// Record the element an event came from in the device's raw table.
+    fn raw_event(&mut self, name: &str, id: &str, ev: &EventType) {
+        let (axis, label, code, v, counts) = match ev {
+            EventType::AxisChanged(a, v, c) => (true, format!("{a:?}"), c.into_u32(), *v, true),
+            EventType::ButtonChanged(b, v, c) => (false, format!("{b:?}"), c.into_u32(), *v, true),
+            EventType::ButtonPressed(b, c) => (false, format!("{b:?}"), c.into_u32(), 1.0, false),
+            EventType::ButtonReleased(b, c) => (false, format!("{b:?}"), c.into_u32(), 0.0, false),
+            _ => return,
+        };
+        self.raw_note(name, id, axis, label, code, v, counts);
+    }
+
+    /// Note an element's event: `counts` is false for a press or release,
+    /// since every button event comes with its own ButtonChanged.
+    #[allow(clippy::too_many_arguments)]
+    fn raw_note(&mut self, name: &str, id: &str, axis: bool, label: String, code: u32, v: f32, counts: bool) {
+        let i = self.dev(name, "gamepad", id);
+        let e = self.devices[i].raw.entry(code).or_insert_with(|| Elem::new(axis, label.clone(), v));
+        e.axis = axis;
+        e.label = label;
+        if counts {
+            e.change(v);
+        }
+    }
+
+    /// Replace the list of connected devices.
+    pub fn set_pads(&mut self, pads: Vec<PadSnap>) {
+        self.pads = pads;
+    }
+
+    /// The raw tables of every connected device (and of any that sent
+    /// events and went away), as text for `controllers.txt` and the page.
+    pub fn raw_text(&self) -> String {
+        let mut s = String::from(
+            "Raw elements (codes as the system gives them, decimal and hex; values as gilrs scales them: axes -1..1, buttons 0..1)\n",
+        );
+        let mut seen = vec![false; self.devices.len()];
+        for p in &self.pads {
+            let dev = self.devices.iter().position(|d| d.kind == "gamepad" && d.name == p.name && d.id == p.id);
+            if let Some(i) = dev {
+                seen[i] = true;
+            }
+            s.push_str(&raw_device(&p.name, &p.id, &p.usb, &p.mapping, true, dev.map(|i| &self.devices[i]), &p.elems));
+        }
+        for (i, d) in self.devices.iter().enumerate() {
+            if d.kind == "gamepad" && !seen[i] {
+                s.push_str(&raw_device(&d.name, &d.id, "", "", false, Some(d), &[]));
+            }
+        }
+        if self.pads.is_empty() && self.devices.iter().all(|d| d.kind != "gamepad") {
+            s.push_str("  no controller connected\n");
+        }
+        s
+    }
+
     /// A gamepad event. `name` and `id` say which pad.
     pub fn pad_event(&mut self, name: &str, id: &str, ev: &EventType, now: Instant) {
         if !self.on {
@@ -266,6 +452,7 @@ impl InputLog {
         }
         let start = self.start(now);
         let frame = self.frame;
+        self.raw_event(name, id, ev);
         let (label, code, kind) = match ev {
             EventType::ButtonPressed(b, c) => (format!("{b:?}"), c.into_u32(), 1),
             EventType::ButtonReleased(b, c) => (format!("{b:?}"), c.into_u32(), 2),
@@ -443,6 +630,8 @@ impl InputLog {
                 ));
             }
         }
+        s.push('\n');
+        s.push_str(&self.raw_text());
         s.push_str("\nDuplicate events\n");
         let dups = self.duplicates();
         if dups.is_empty() {
@@ -455,12 +644,128 @@ impl InputLog {
     }
 }
 
+/// One device's raw table: its identity line, then each element it has
+/// (from the state gilrs holds, the events seen, or both).
+fn raw_device(
+    name: &str,
+    id: &str,
+    usb: &str,
+    mapping: &str,
+    connected: bool,
+    dev: Option<&Dev>,
+    state: &[(u32, bool, f32)],
+) -> String {
+    let mut s = format!(
+        "  {name}: usb {}, uuid {}, mapping {}{}\n",
+        if usb.is_empty() { "unknown" } else { usb },
+        if id.is_empty() { "unknown" } else { id },
+        if mapping.is_empty() { "unknown" } else { mapping },
+        if connected { "" } else { " (no longer connected)" }
+    );
+    // Every code in either source, axes first.
+    let mut codes: std::collections::BTreeSet<(bool, u32)> = std::collections::BTreeSet::new();
+    for (c, a, _) in state {
+        codes.insert((!*a, *c));
+    }
+    if let Some(d) = dev {
+        for (c, e) in &d.raw {
+            codes.insert((!e.axis, *c));
+        }
+    }
+    if codes.is_empty() {
+        s.push_str("    no elements known\n");
+    }
+    for &(not_axis, c) in &codes {
+        let seen = dev.and_then(|d| d.raw.get(&c));
+        let now = state.iter().find(|(sc, _, _)| *sc == c).map(|e| e.2);
+        let kind = if not_axis { "button" } else { "axis  " };
+        let label = seen.map_or("-", |e| e.label.as_str());
+        let as_button = seen.is_some_and(|e| !e.axis && native_axis(c) == Some(true));
+        s.push_str(&format!("    {kind} code {:<18} gilrs {label:<14}", code_text(c)));
+        match seen {
+            Some(e) => s.push_str(&format!(" range {:+.3}..{:+.3}  changes {:>4}", e.min, e.max, e.changes)),
+            None => s.push_str("  no event seen"),
+        }
+        if let Some(v) = now.or(seen.map(|e| e.last)) {
+            s.push_str(&format!("  now {v:+.3}"));
+        }
+        if as_button {
+            s.push_str("  (an axis, delivered as a button)");
+        }
+        s.push('\n');
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn at(t0: Instant, ms: u64) -> Instant {
         t0 + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn an_elements_range_and_changes_are_tracked() {
+        let mut l = InputLog { on: true, frame: FRAME, ..Default::default() };
+        for v in [0.0, 0.5, -0.25, 1.0, 0.75] {
+            l.raw_note("Wheel", "u1", true, "Unknown".into(), 0x30000, v, true);
+        }
+        // A press and its ButtonChanged are one change.
+        l.raw_note("Wheel", "u1", false, "South".into(), 1 << 16 | 4, 1.0, false);
+        l.raw_note("Wheel", "u1", false, "South".into(), 1 << 16 | 4, 1.0, true);
+        l.raw_note("Wheel", "u1", false, "South".into(), 1 << 16 | 4, 0.0, false);
+        l.raw_note("Wheel", "u1", false, "South".into(), 1 << 16 | 4, 0.0, true);
+        let d = &l.devices[0];
+        let a = &d.raw[&0x30000];
+        assert_eq!((a.min, a.max, a.last, a.changes), (-0.25, 1.0, 0.75, 5));
+        let b = &d.raw[&(1 << 16 | 4)];
+        assert_eq!((b.min, b.max, b.changes, b.axis), (0.0, 1.0, 2, false));
+    }
+
+    #[test]
+    fn native_codes_say_whether_the_system_sent_an_axis() {
+        // Windows raw controllers: kind in the high half.
+        assert_eq!(native_axis_on(3, true, false), Some(false));
+        assert_eq!(native_axis_on(1 << 16 | 3, true, false), Some(true));
+        assert_eq!(native_axis_on(2 << 16 | 1, true, false), Some(true));
+        // evdev: EV_KEY 1, EV_ABS 3.
+        assert_eq!(native_axis_on(1 << 16 | 304, false, true), Some(false));
+        assert_eq!(native_axis_on(3 << 16 | 1, false, true), Some(true));
+        assert_eq!(native_axis_on(3 << 16 | 1, false, false), None);
+    }
+
+    #[test]
+    fn the_raw_table_lists_the_device_and_flags_an_axis_sent_as_a_button() {
+        let mut l = InputLog { on: true, frame: FRAME, ..Default::default() };
+        // A pedal: native axis on Windows (kind 1), delivered as LeftTrigger2.
+        let pedal = 1 << 16 | 3;
+        l.raw_note("MOZA R5", "abcd", false, "LeftTrigger2".into(), pedal, 0.0, true);
+        l.raw_note("MOZA R5", "abcd", false, "LeftTrigger2".into(), pedal, 0.8, true);
+        l.set_pads(vec![PadSnap {
+            name: "MOZA R5".into(),
+            id: "abcd".into(),
+            usb: "346e:0004".into(),
+            mapping: "driver default (no SDL mapping)".into(),
+            elems: vec![(pedal, false, 0.8), (0, false, 0.0), (1 << 16, true, 0.25)],
+        }]);
+        let t = l.raw_text();
+        assert!(t.contains("MOZA R5: usb 346e:0004, uuid abcd, mapping driver default"), "{t}");
+        assert!(t.contains("range +0.000..+0.800  changes    2  now +0.800"), "{t}");
+        assert!(t.contains("no event seen  now +0.000"), "{t}");
+        assert!(t.contains("axis   code 65536 (0x10000)"), "{t}");
+        // The axis-as-button note depends on the system's code layout.
+        assert_eq!(t.contains("an axis, delivered as a button"), cfg!(windows) || native_axis(pedal) == Some(true));
+        // Axes list before buttons.
+        assert!(t.find("axis   code").unwrap() < t.find("button code").unwrap(), "{t}");
+        let s = l.summary("g");
+        assert!(s.contains("Raw elements"), "the summary carries the raw table");
+    }
+
+    #[test]
+    fn a_dump_line_has_time_device_code_label_and_value() {
+        let t = line(1.5, "Wheel", "axis", "Unknown", 65537, "value -0.5000");
+        assert_eq!(t, "   1.500  Wheel  axis   code 65537 (0x10001) Unknown        value -0.5000");
     }
 
     #[test]

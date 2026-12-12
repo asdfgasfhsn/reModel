@@ -121,6 +121,29 @@ virtual pad beside the real pad) or a key and a pad button arrive together
 button counts while it is open; Esc or B leaves. **Add to report** ticks
 `controllers.txt` for the report.
 
+The **Raw events** view (and `controllers.txt`) ends with a raw table for
+every connected device, whether it sent anything or not: name, USB id,
+uuid, and where gilrs got its mapping (an SDL mapping, the driver's default,
+or none). Then one line per element, axes first (an element is listed once
+it has sent an event: the library holds no list of a device's elements
+before that, so move and press everything): the
+native code as the system numbers it (decimal and hex; on Windows
+`kind << 16 | index` with kind 0 a button, 1 an axis, 2 half a hat; on Linux
+the evdev type and code), what gilrs called it (`Unknown` when it has no
+standard name), the range of values seen (axes -1..1, buttons 0..1), the
+value now and the number of changes. An element the system reports as an
+axis but gilrs delivered as a button (a wheel's pedal arriving as
+`LeftTrigger2`) is marked as such. This is what a wheel or other
+non-standard device sends, before any binding for it exists: wheels do not
+drive the game yet.
+
+**`--joy-dump [SECS]`** (`make joy-dump JOY_SECS=N`) is the same without the
+player: it opens no game and no window, lists the devices and prints every
+raw event (time, device, native code, gilrs name, value) for SECS seconds
+(default 20, up to 3600), then the raw table. It takes no other arguments.
+Move and press everything on the device, steering to both ends, each pedal
+fully, every button, and attach the output to an issue.
+
 By hand, attach `play.log` and `play.prev.log` (the session before), from the
 player's data folder: `%APPDATA%\remodel` on Windows (paste it into the
 Explorer address bar), `~/Library/Application Support/remodel` on macOS,

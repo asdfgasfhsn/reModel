@@ -415,6 +415,12 @@ play: ## Play in a native window: the launcher (carousel or grid of the games, l
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) $(if $(filter command line environment,$(origin GAME)),--game $(GAME)) $(if $(PLAYERS),--players $(PLAYERS)) --rom $(ROM) $(if $(filter 0,$(JIT)),--no-jit) $(PLAY_ARGS)
 
+# `make joy-dump`: how long to listen (seconds).
+JOY_SECS ?= 20
+joy-dump: ## Print every raw event of the connected controllers (wheels, pedals, anything gilrs sees) with its native code and value for JOY_SECS= seconds (default 20), no game and no window: what a device sends, for a bug report (docs/play.md, "Controller check")
+	$(call release_build,remodel-play)
+	$(CAP) $(PLAY) --joy-dump $(JOY_SECS)
+
 stick-log: ## Play with a log of the gamepad's sticks, to measure how noisy a pad is: hold the stick still for 5 s, then steer; a CSV line a frame to STICK_LOG (default out/stick-log.csv) and, on quitting, each stick's mean, spread and largest offset at rest (GAME= to pick the game, default daytona; docs/play.md, "Measuring a pad")
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) --game $(if $(filter command line environment,$(origin GAME)),$(GAME),daytona) --rom $(ROM) $(if $(filter 0,$(JIT)),--no-jit) --stick-log $(or $(STICK_LOG),out/stick-log.csv) $(PLAY_ARGS)

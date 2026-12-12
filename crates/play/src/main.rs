@@ -44,6 +44,7 @@ mod gpustart;
 mod gputime;
 mod hints;
 mod inputcheck;
+mod joydump;
 mod launcher;
 mod library;
 mod link;
@@ -167,6 +168,12 @@ usage: remodel-play [options]
   --gpu-backend B    the graphics API: dx12, vulkan, gl or metal (default:
                      the system's best; the WGPU_BACKEND variable does the
                      same). Try another if the player dies at startup
+  --joy-dump [SECS]  open no game: list the controllers (name, usb id, uuid,
+                     mapping) and print every raw event with its native
+                     code and value for SECS seconds (default 20), for a
+                     wheel or other device that cannot be bound. It must
+                     be the only argument (docs/play.md, \"Controller
+                     check\")
   --perf-log [FILE]  print a line for each redraw that took longer to
                      emulate than its frames' share of real time, with
                      what the JITs did in it, and for each that came over
@@ -3752,6 +3759,12 @@ impl Play {
         watch::run!(watch::MAIN, "gamepad poll");
         self.ff_housekeeping();
         if let Some(g) = &mut self.gilrs {
+            // The controller check lists every connected device, with its elements' state.
+            inputcheck::with(|l| {
+                if l.on {
+                    l.set_pads(g.gamepads().map(|(_, p)| inputcheck::PadSnap::of(&p)).collect());
+                }
+            });
             while let Some(ev) = g.next_event() {
                 inputcheck::with(|l| {
                     if l.on {
@@ -7258,6 +7271,20 @@ fn main() {
         let mut a = std::env::args().skip(1);
         if a.next().as_deref() == Some("--gpu-probe") {
             gpustart::probe_main(&a.next().unwrap_or_default());
+        }
+    }
+    // `--joy-dump [SECS]`: no game, no window, no settings.
+    {
+        let mut a = std::env::args().skip(1);
+        if a.next().as_deref() == Some("--joy-dump") {
+            let secs = match a.next() {
+                None => joydump::DEFAULT_SECS,
+                Some(v) => joydump::parse_secs(&v).unwrap_or_else(|e| {
+                    eprintln!("error: {e}");
+                    std::process::exit(2)
+                }),
+            };
+            std::process::exit(joydump::run(secs));
         }
     }
     watch::start();

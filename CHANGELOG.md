@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Raw device dump, for wheels and other devices the player cannot bind yet (issues #39, #22): the Controller check's raw view and `controllers.txt` now list every connected device with its name, USB id, uuid and how gilrs maps it, and every element with its native code, what gilrs called it (including `Unknown`, and an axis such as a pedal delivered as a trigger button), the range of values seen, its value now and how often it changed. `remodel-play --joy-dump [SECS]` (`make joy-dump JOY_SECS=N`) opens no game and no window and prints every raw event for 20 s (or SECS). Nothing is bound or mapped differently yet.
+
 ## 0.19.1 (2026-12-13): Virtua Cop 2 stage 1 music, live replay
 
 - Virtua Cop 2: stage 1's background music now plays (issue #30). The game queues its sound commands in a small ring and the transmit interrupt could fire between two stores of the queue code, so the second command queued in a frame was lost, and stage 1's music is the second. Other lost commands (a stage's second voice, the stage select fade-out's follow-up) come back too.
