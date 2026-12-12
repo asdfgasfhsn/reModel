@@ -3,8 +3,9 @@
 **Untested on a Deck.** The steps below come from the player's own options
 and Steam's Add a Non-Steam Game. Nobody has run them on a real Deck yet.
 If a step is wrong or something doesn't work,
-[open an issue](https://github.com/asdfgasfhsn/reModel/issues) and attach
-`play.log` (under "Files" below).
+[open an issue](https://github.com/asdfgasfhsn/reModel/issues): Esc menu >
+Help > Report a problem saves a zip with the logs and system details to
+attach (or attach `play.log`, under "Files" below).
 
 The Deck runs the Linux AppImage from the
 [releases](https://github.com/asdfgasfhsn/reModel/releases), the same build
@@ -82,4 +83,5 @@ latency**.
 ## Files
 
 Settings, EEPROMs, save states and the log are in `~/.local/share/remodel/`.
-`play.log` is the last session's output: attach it to a bug report.
+`play.log` is the last session's output; Help > Report a problem puts it in
+the zip for a bug report.

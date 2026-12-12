@@ -7,9 +7,12 @@ clean-room, with no game code or data in the repository.
 ## Reporting a bug or asking for a feature
 
 Use the [issue forms](https://github.com/asdfgasfhsn/reModel/issues/new/choose).
-For a crash or a hang, attach `play.log` and `play.prev.log`
-([where they are](docs/play.md#reporting-a-problem)): without them a crash
-usually can't be found. Check the [common questions](docs/play.md#common-questions)
+For a bug in the player, use Esc menu > Help > Report a problem (in the
+launcher: System settings > Report a problem): it saves one zip with the
+logs and system details and opens the issue form with some fields filled
+in; attach the zip. Without it, attach `play.log` and `play.prev.log`
+([where they are](docs/play.md#reporting-a-problem)): for a crash or a hang
+they are what lets it be found. Check the [common questions](docs/play.md#common-questions)
 first; some settings people ask for are already in the Esc menu.
 
 ## Before writing code
