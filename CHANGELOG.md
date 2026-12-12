@@ -13,7 +13,7 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.19.2 (2026-12-13): Display settings in the Esc menu, raw controller dump
 
 - Raw device dump, for wheels and other devices the player cannot bind yet (issues #39, #22): the Controller check's raw view and `controllers.txt` now list every connected device with its name, USB id, uuid and how gilrs maps it, and every element with its native code, what gilrs called it (including `Unknown`, and an axis such as a pedal delivered as a trigger button), the range of values seen, its value now and how often it changed. `remodel-play --joy-dump [SECS]` (`make joy-dump JOY_SECS=N`) opens no game and no window and prints every raw event for 20 s (or SECS). Nothing is bound or mapped differently yet.
 - The Esc menu reaches the Display settings (issue #40): its SETTINGS group is now Picture, Display (showing the aspect), Controls and Sound and speed (showing the volume and speed). Display opens the settings page on its Display tab (aspect, HUD on wide screens, bezel, fullscreen); Sound and speed opens it on the Sound tab, with Speed and latency and More as the tabs beside it. The menu has the same number of rows as before.
