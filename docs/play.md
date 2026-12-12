@@ -1017,17 +1017,46 @@ Off by default. The games with a force feedback wheel send it commands; with
 `force_feedback = rumble` the player turns those into the rumble motors of the
 gamepad that drives the cabinet (seat 1's pad, else the one last used), on
 Linux and Windows through gilrs; macOS has no rumble there and the setting is
-ignored (the `ff` startup line says so). There is no menu page yet: put the
-keys in the settings file (`settings.txt` in the data folder, or a game's own
-file) or on the command line:
+ignored (the `ff` startup line says so). It is set on System settings >
+Controllers (the same page in the Esc menu's side panel and the launcher's
+System settings), in three rows after the Pedal group, or with the keys in the
+settings file (`play-settings.txt` in the data folder, or a game's own file)
+or on the command line:
 
-- `force_feedback = off|rumble` (`--force-feedback`). A change applies on the
-  next start: with it off everywhere (all games, the game's file, the command
-  line) the player does not start gilrs' force feedback thread, which would
-  otherwise send zero rumble to every pad 20 times a second.
-- `ff_gain = auto|0..100` (`--ff-gain`), the strength in percent. `auto` is
-  70 times the controller family's multiplier (`FAMILY_GAINS` in
-  `crates/play/src/ff.rs`, all 1.0 for now).
+- **Rumble** (`force_feedback = off|rumble`, `--force-feedback`). A change
+  applies at once, in a running game too. Like the other Controllers rows, a
+  game can keep its own value.
+- **Rumble strength** (`ff_gain = auto|0..100`, `--ff-gain`), the strength in
+  percent: Auto, then 10% to 100% in tens (a value between, from the file, is
+  kept until the row is stepped). `auto` is 70 times the controller family's
+  multiplier (`FAMILY_GAINS` in `crates/play/src/ff.rs`, all 1.0 for now).
+  Greyed while Rumble is off.
+- **Test rumble**: half a second at the chosen strength on the pad that would
+  get the game's rumble (seat 1's, else the one last used), with Rumble off
+  too, so a pad can be tried first. While it runs the row reads "Rumbling...".
+  It is the one rumble that plays with the menu open, and it stops when it
+  ends.
+
+Under the rows a line says which pad gets the rumble ("Rumble goes to NAME
+(player 1)"), or that no connected controller can rumble (a keyboard, or a pad
+without motors), and whether the game sends force feedback the player decodes
+(or has no wheel, "so there is nothing to rumble"); with no game it is the pad
+alone. On macOS the rows are greyed and the line says rumble is not available
+there yet.
+
+A change made in the menu replaces the command line's value for the rest of
+the run, as on the other pages (the page does not mark a value the command
+line gave).
+
+gilrs' force feedback thread sends zero rumble to every pad 20 times a second
+and can only be started when gilrs is built, so it is started when it is first
+needed. When some setting (all games, a game's file, the command line) has
+rumble on at start-up the player's own gilrs is built with it. Otherwise the
+first need (Rumble turned on in a game, or Test rumble) builds a second gilrs
+with force feedback that does nothing but rumble: the player's input, pad ids
+and seats stay on the first, and the rumble pad is found in the second by name
+and UUID. The second is let go when no game wants rumble and no test runs, so
+a player that never rumbles never sends anything to a pad.
 
 Games decoded: `stcc` and `indy500` (a level and a side each frame), `srallyc`
 (same idea, other numbers) and `daytona` (short pulses, about 100 ms). Others
@@ -1574,7 +1603,8 @@ default that doesn't seem to apply has an explanation.
   are system-only; they are never a game's setting.
 - **Controllers**: the pad-wide tuning, a row each: for Steering, Stick and
   Pedal the dead zone, sensitivity and curve, and Steering smoothing
-  ("Controllers", below). These are the same keys a game's Controls page
+  ("Controllers", below); then Rumble, Rumble strength and Test rumble
+  ("Rumble", below). These are the same keys a game's Controls page
   tunes for that game alone (`steer_dead`, `stick_sens`, ...), so a game that
   has tuned its own keeps them; button layouts are each game's own.
 - **Players**: where who plays is chosen (a placeholder row, "Seats: P1

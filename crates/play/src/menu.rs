@@ -48,7 +48,7 @@ use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Shape, 
 use romset::bindings::{Bindings, Slot};
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime};
-pub use system::{page_keys, Folder, SystemView};
+pub use system::{page_keys, Folder, RumblePad, RumbleView, SystemView};
 
 /// Save slots shown in the menu; slot 0 is the quick slot (F5 / F9).
 pub const SLOTS: u8 = 5;
@@ -82,6 +82,8 @@ pub enum Action {
     Cheat(usize),
     /// The game's bindings changed (save them).
     Bindings,
+    /// Controllers: Test rumble, with the `ff_gain` setting as the page has it.
+    TestRumble(Option<u8>),
     Quit,
 }
 
@@ -294,6 +296,8 @@ pub struct View<'a> {
     /// The game was started from the command line (`--game`) and the
     /// launcher hasn't been shown: Quit reModel comes before Back to games.
     pub quit_row: bool,
+    /// What the Controllers page's rumble rows and their status line say.
+    pub rumble: RumbleView,
     /// The game's cheats (its poke table's labelled lines) and which are on;
     /// none: the game has none, and the menu has no Cheats row.
     pub cheats: &'a [CheatRow],
@@ -396,6 +400,8 @@ struct Rows<'a> {
     factory: bool,
     /// The next row is an action, not a choice: no arrows.
     action: bool,
+    /// The next rows are greyed: they show their value and take no change.
+    dim: bool,
     /// Every row's help line, in the order drawn (a dry run's, for sizing).
     helps: Vec<String>,
 }
@@ -419,6 +425,8 @@ fn row_keys(label: &str) -> &'static [&'static str] {
         "Geometrizer" => &["geo"],
         "Catalogue" => &["catalogue"],
         "Texture filtering" => &["tex_filter"],
+        "Rumble" => &["force_feedback"],
+        "Rumble strength" => &["ff_gain"],
         _ => &[],
     }
 }
@@ -441,6 +449,7 @@ impl<'a> Rows<'a> {
             factory_armed: false,
             factory: false,
             action: false,
+            dim: false,
             helps: Vec::new(),
         }
     }
@@ -472,8 +481,15 @@ impl<'a> Rows<'a> {
         }
         let x = rect.left() + 14.0 * s;
         let label_font = FontId::new(14.0 * s, FontFamily::Proportional);
-        let label_at = p.text(pos2(x, rect.top() + 6.0 * s), Align2::LEFT_TOP, label, label_font, theme::TEXT_DIM);
-        let value_colour = if inherited { theme::TEXT_DIM } else { theme::TEXT };
+        let label_colour = if self.dim { theme::TEXT_DIM.gamma_multiply(0.6) } else { theme::TEXT_DIM };
+        let label_at = p.text(pos2(x, rect.top() + 6.0 * s), Align2::LEFT_TOP, label, label_font, label_colour);
+        let value_colour = if self.dim {
+            theme::TEXT_DIM.gamma_multiply(0.6)
+        } else if inherited {
+            theme::TEXT_DIM
+        } else {
+            theme::TEXT
+        };
         let value_at = p.text(
             pos2(x, rect.top() + 24.0 * s),
             Align2::LEFT_TOP,
@@ -519,7 +535,7 @@ impl<'a> Rows<'a> {
                 break;
             }
             let c = rect.center() + vec2(0.0, 4.0 * s);
-            let color = if on { theme::CYAN } else { DIM.gamma_multiply(0.35) };
+            let color = if on && !self.dim { theme::CYAN } else { DIM.gamma_multiply(0.35) };
             let tip = c + vec2(6.0 * dir, 0.0) * s;
             let back = c - vec2(4.0 * dir, 0.0) * s;
             p.add(Shape::convex_polygon(
@@ -538,14 +554,13 @@ impl<'a> Rows<'a> {
         if r.hovered() {
             self.hovered = Some(help.to_string());
         }
-        if r.clicked() {
-            return match r.interact_pointer_pos() {
+        let step = if r.clicked() {
+            match r.interact_pointer_pos() {
                 Some(at) if left.contains(at) => Step::Dec,
                 Some(at) if right.contains(at) => Step::Inc,
                 _ => Step::Cycle,
-            };
-        }
-        if accepted {
+            }
+        } else if accepted {
             Step::Cycle
         } else if pad < 0 {
             Step::Dec
@@ -553,6 +568,11 @@ impl<'a> Rows<'a> {
             Step::Inc
         } else {
             Step::None
+        };
+        if self.dim {
+            Step::None
+        } else {
+            step
         }
     }
 
@@ -1963,6 +1983,8 @@ mod tests {
         /// The game's cheats as the menu is shown them.
         cheats: Vec<CheatRow>,
         no_picture: bool,
+        /// What the Controllers page's rumble rows are told.
+        rumble: RumbleView,
         /// The game's look (the comic look's file), or None.
         look: Option<model2::look::Look>,
     }
@@ -1988,6 +2010,7 @@ mod tests {
                 link: None,
                 running: false,
                 quit_row: false,
+                rumble: Default::default(),
                 cheats: &[],
                 picture: None,
                 keeps: Keeps { all_games: Preset::Sharp },
@@ -2012,6 +2035,7 @@ mod tests {
                 texts: Vec::new(),
                 running: false,
                 quit_row: false,
+                rumble: Default::default(),
                 cheats: Vec::new(),
                 no_picture: false,
                 look: None,
@@ -2061,6 +2085,7 @@ mod tests {
                 link: None,
                 running: self.running,
                 quit_row: self.quit_row,
+                rumble: self.rumble.clone(),
                 cheats: &self.cheats,
                 picture: (!self.no_picture).then_some([0.0, 0.0, self.size.x, self.size.y]),
                 keeps: Keeps { all_games: Preset::Sharp },
@@ -2163,6 +2188,7 @@ mod tests {
                 Action::Players => "players",
                 Action::Cheat(_) => "cheat",
                 Action::Bindings => "bindings",
+                Action::TestRumble(_) => "test-rumble",
                 Action::Quit => "quit",
             })
             .collect()
@@ -2382,6 +2408,7 @@ mod tests {
                 link: None,
                 running: false,
                 quit_row: false,
+                rumble: Default::default(),
                 cheats: &[],
                 picture: None,
                 keeps: Keeps::default(),
@@ -3286,6 +3313,7 @@ mod tests {
                 link: None,
                 running: false,
                 quit_row: false,
+                rumble: Default::default(),
                 cheats: &[],
                 picture: None,
                 keeps: Keeps::default(),
@@ -3371,6 +3399,7 @@ mod tests {
                 link: None,
                 running: false,
                 quit_row: false,
+                rumble: Default::default(),
                 cheats: &[],
                 picture: None,
                 keeps: Keeps::default(),
@@ -3461,6 +3490,197 @@ mod tests {
         /// The first action row's slot (topskatr, on the keyboard: Coin).
         fn first_slot(&self) -> romset::bindings::Slot {
             controls::rows(&self.b, controls::Device::Keys, crate::controls::PadStyle::Offset, false).0[0].slot
+        }
+    }
+
+    /// A rig on the Controllers page, on its first row.
+    fn controllers_rig(id: &str) -> Rig {
+        let mut r = Rig::new(id);
+        r.menu.open_at(Page::Controllers, Tab::Display);
+        r.frame(&[], Vec::new());
+        r.frame(&[], Vec::new());
+        r
+    }
+
+    /// The rows before Rumble: steering (4), stick (3), pedal (3).
+    const ROWS_BEFORE_RUMBLE: usize = 10;
+
+    fn a_pad() -> RumbleView {
+        RumbleView {
+            pad: Some(RumblePad { name: "Test Pad".into(), player: Some(1) }),
+            game: Some(("Sega Rally Championship".into(), true)),
+            testing: false,
+        }
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn rumble_rows_follow_the_pedal_group() {
+        let r = controllers_rig("srallyc");
+        assert_eq!(r.menu.page, Page::Controllers);
+        for t in ["Pedal curve", "Rumble", "Rumble strength", "Auto (70%)", "Test rumble"] {
+            assert!(r.shows(t), "{t}: {:?}", r.texts);
+        }
+        // Off by default.
+        assert!(r.shows("Off"));
+        assert_eq!(r.s.force_feedback, crate::ff::Mode::Off);
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn rumble_row_turns_it_on_and_off() {
+        let mut r = controllers_rig("srallyc");
+        r.press(ROWS_BEFORE_RUMBLE, Nav::Down).press(1, Nav::Right);
+        assert_eq!(r.s.force_feedback, crate::ff::Mode::Rumble);
+        r.run(&[&[]]);
+        assert!(r.shows("On"));
+        r.press(1, Nav::Left);
+        assert_eq!(r.s.force_feedback, crate::ff::Mode::Off);
+        // A cycles it.
+        r.press(1, Nav::Accept);
+        assert_eq!(r.s.force_feedback, crate::ff::Mode::Rumble);
+        // Both rows are this page's keys, so a game can keep its own.
+        let keys = page_keys(5);
+        assert!(keys.contains(&"force_feedback") && keys.contains(&"ff_gain"));
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn rumble_strength_steps_in_tens() {
+        let mut r = controllers_rig("srallyc");
+        r.press(ROWS_BEFORE_RUMBLE, Nav::Down).press(1, Nav::Right).press(1, Nav::Down);
+        assert_eq!(r.s.ff_gain, None);
+        r.press(1, Nav::Right);
+        assert_eq!(r.s.ff_gain, Some(10));
+        r.press(2, Nav::Right);
+        assert_eq!(r.s.ff_gain, Some(30));
+        r.run(&[&[]]);
+        assert!(r.shows("30%"));
+        r.press(1, Nav::Left);
+        assert_eq!(r.s.ff_gain, Some(20));
+        // Left past 10% is Auto again.
+        r.press(2, Nav::Left);
+        assert_eq!(r.s.ff_gain, None);
+        r.press(1, Nav::Left);
+        assert_eq!(r.s.ff_gain, None);
+        // Right stops at 100%.
+        r.press(12, Nav::Right);
+        assert_eq!(r.s.ff_gain, Some(100));
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn rumble_strength_is_greyed_while_rumble_is_off() {
+        let mut r = controllers_rig("srallyc");
+        r.press(ROWS_BEFORE_RUMBLE + 1, Nav::Down).press(3, Nav::Right);
+        assert_eq!(r.s.ff_gain, None, "no change while Rumble is off");
+        // A on the greyed row changes nothing either.
+        r.press(1, Nav::Accept);
+        assert_eq!(r.s.ff_gain, None);
+        // Switched on, the same presses step it.
+        r.press(1, Nav::Up).press(1, Nav::Right).press(1, Nav::Down).press(1, Nav::Right);
+        assert_eq!(r.s.ff_gain, Some(10));
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn test_rumble_asks_for_the_pad_at_the_chosen_strength() {
+        let mut r = controllers_rig("srallyc");
+        r.rumble = a_pad();
+        r.s.ff_gain = Some(40);
+        // Works with Rumble off.
+        r.press(ROWS_BEFORE_RUMBLE + 2, Nav::Down).press(1, Nav::Accept);
+        assert!(matches!(r.actions[..], [Action::TestRumble(Some(40))]), "{:?}", r.names());
+        // While it runs: "Rumbling…" and no second test.
+        r.actions.clear();
+        r.rumble.testing = true;
+        r.press(1, Nav::Accept);
+        assert!(r.shows("Rumbling…"), "{:?}", r.texts);
+        assert!(r.actions.is_empty());
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn test_rumble_needs_a_pad_that_can_rumble() {
+        let mut r = controllers_rig("srallyc");
+        r.press(ROWS_BEFORE_RUMBLE + 2, Nav::Down).press(1, Nav::Accept);
+        assert!(r.actions.is_empty(), "{:?}", r.names());
+        assert!(r.shows("No connected controller can rumble"), "{:?}", r.texts);
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn the_status_line_names_the_game_and_the_pad() {
+        let mut r = controllers_rig("srallyc");
+        r.rumble = a_pad();
+        r.s.force_feedback = crate::ff::Mode::Rumble;
+        r.run(&[&[]]);
+        assert!(
+            r.shows("Sega Rally Championship sends force feedback. Rumble goes to Test Pad (player 1)."),
+            "{:?}",
+            r.texts
+        );
+        let mut r = controllers_rig("vf2");
+        r.rumble = RumbleView { game: Some(("Virtua Fighter 2".into(), false)), ..a_pad() };
+        r.run(&[&[]]);
+        assert!(r.shows("Virtua Fighter 2 has no force feedback wheel, so there is nothing to rumble"));
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn the_rumble_rows_are_in_the_launchers_controllers_page_too() {
+        let game = romset::games::find("srallyc").unwrap();
+        let mut menu = Menu { open: true, system: true, page: Page::Controllers, ..Default::default() };
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let (mut s, mut fullscreen) = (GameSettings::default(), false);
+        let sv = SystemView { rom: "rom".into(), games: 3, ..Default::default() };
+        let rumble = a_pad();
+        let view = View {
+            playing: None,
+            game: Some(game),
+            saves: &[],
+            max_anisotropy: 16,
+            temporal_supported: true,
+            has_bezel: false,
+            inherit: None,
+            system: Some(&sv),
+            run_ahead_dropped: false,
+            run_ahead_room: None,
+            pack: None,
+            materials: None,
+            look: None,
+            pad: Default::default(),
+            link: None,
+            running: false,
+            quit_row: false,
+            cheats: &[],
+            picture: None,
+            keeps: Keeps::default(),
+            rumble,
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+            ..Default::default()
+        };
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(input.clone(), |ui| {
+                let prefs = Prefs { fullscreen: &mut fullscreen };
+                menu.ui(ui.ctx(), &mut s, prefs, &view, None, &[]);
+            });
+            out.textures_delta.clear();
+            texts = out
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect();
+        }
+        for t in ["Rumble", "Rumble strength", "Test rumble", "Rumble is off. Test Pad can rumble"] {
+            assert!(texts.iter().any(|x| x.contains(t)), "{t}: {texts:?}");
         }
     }
 

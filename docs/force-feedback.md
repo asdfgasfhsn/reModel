@@ -212,8 +212,10 @@ single `0x27` pulse in a 9,500-frame run with the wheel held right from frame
 4,500 (the staircase of section 1 did not repeat in the other runs: its
 readings are the thinnest). Not tried with a real pad on Linux or Windows.
 
-Not built: wheels (constant force, spring), menu UI (needs a mockup), a
-gain/test button, the trigger motors, slew limiting beyond the 6-frame pulse.
+Built since: the menu rows (Rumble, Rumble strength, Test rumble on System
+settings > Controllers, docs/play.md "Rumble"). Not built: wheels (constant
+force, spring), the trigger motors, slew limiting beyond the 6-frame pulse,
+macOS rumble ("Later: macOS rumble", below).
 
 ### Host side, verified (2026-12-11, source reads of gilrs 0.11.2 / gilrs-core 0.6.8, the Linux kernel and SDL's public headers/drivers used as a hardware reference, Microsoft and Valve pages)
 
@@ -229,9 +231,11 @@ gain/test button, the trigger motors, slew limiting beyond the 6-frame pulse.
   rumble 20 times a second to every FF pad for the process's life. The player
   builds gilrs with `with_force_feedback(false)` unless some setting layer has
   `force_feedback = rumble`, so with the default nothing is sent. A change of
-  the setting applies on the next start: gilrs cannot switch it on later
-  without being rebuilt, and rebuilding it under the player's hotplug and
-  seat state was judged not worth the risk. [src]
+  the setting applies at once: gilrs cannot switch it on later, so the first
+  need (Rumble turned on in the menu, or Test rumble) builds a second gilrs
+  with force feedback that only rumbles, leaving the player's own gilrs, pad
+  ids and seats alone; the pad is found in it by name and UUID. A setting
+  with rumble on at start-up builds the player's own gilrs with it. [src]
 - Linux: gilrs uploads one `FF_RUMBLE` effect per pad and rewrites it each
   tick with a 100 ms length, so rumble stops within 100 ms of the process
   ending. `is_ff_supported` tests FF_SQUARE/TRIANGLE/SINE/GAIN, not
@@ -263,6 +267,16 @@ gain/test button, the trigger motors, slew limiting beyond the 6-frame pulse.
   default with a range. [doc]
 - Steam Input's handling of rumble from a non-Steam-API app is not in the
   pages read: UNVERIFIED, test with a Steam-launched build.
+
+### Later: macOS rumble
+
+The menu rows are greyed on macOS. gilrs-core 0.6.8's macOS `set_ff_state` is
+empty, so nothing gilrs can do reaches the pad. A macOS route would bypass
+gilrs: Apple's GameController framework has haptics (a controller's `haptics`
+property, played through Core Haptics engines), driven from a macOS-only
+module next to `ff::Output` with the same two-motor mapping. UNVERIFIED: not
+read beyond the framework's public documentation, which pads expose haptics
+there is not known, and it needs a Mac tester with a pad.
 
 ## Sources
 

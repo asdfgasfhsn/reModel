@@ -65,9 +65,129 @@ pub fn page_keys(page: usize) -> Vec<&'static str> {
             "steer_sens",
             "steer_curve",
             "steer_smooth",
+            "force_feedback",
+            "ff_gain",
         ],
     }
 }
+
+/// What the Controllers page's rumble rows say besides the settings: who
+/// gets the rumble, and what the game sends.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RumbleView {
+    /// The pad the game's rumble goes to, when it can rumble; None: no
+    /// connected controller can.
+    pub pad: Option<RumblePad>,
+    /// The game (its title, and whether it sends force feedback the player
+    /// decodes); None: no game to speak of.
+    pub game: Option<(String, bool)>,
+    /// Test rumble is running.
+    pub testing: bool,
+}
+
+/// The pad that gets the rumble.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RumblePad {
+    pub name: String,
+    /// The seat's number (from 1) when the pad has one; None: it is the
+    /// last one used.
+    pub player: Option<usize>,
+}
+
+/// How the status line under the rumble rows is coloured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RumbleTone {
+    /// Nothing to act on.
+    Dim,
+    /// Rumble will be felt.
+    Good,
+    /// Rumble is on but cannot be felt.
+    Warn,
+}
+
+/// The status line under the rumble rows: its tone and text. `on`: the
+/// Rumble setting; `mac`: this platform has no rumble.
+pub fn rumble_status(v: &RumbleView, on: bool, mac: bool) -> (RumbleTone, String) {
+    if mac {
+        return (
+            RumbleTone::Dim,
+            "Rumble is not available on macOS yet: the controller library has no rumble there.".to_string(),
+        );
+    }
+    if let Some((title, false)) = &v.game {
+        return (
+            RumbleTone::Dim,
+            format!(
+                "{title} has no force feedback wheel, so there is nothing to rumble. The setting applies to the \
+                 games that have one."
+            ),
+        );
+    }
+    let sends = v.game.as_ref().map(|(t, _)| format!("{t} sends force feedback. "));
+    match (&v.pad, on) {
+        (None, _) => (
+            if on { RumbleTone::Warn } else { RumbleTone::Dim },
+            format!(
+                "{}No connected controller can rumble (a keyboard, or a pad without motors). Connect one and it is \
+                 used at once.",
+                if on { sends.unwrap_or_default() } else { String::new() }
+            ),
+        ),
+        (Some(p), true) => {
+            let who = match p.player {
+                Some(n) => format!("player {n}"),
+                None => "last used".to_string(),
+            };
+            (RumbleTone::Good, format!("{}Rumble goes to {} ({who}).", sends.unwrap_or_default(), p.name))
+        }
+        (Some(p), false) => {
+            (RumbleTone::Dim, format!("Rumble is off. {} can rumble: use Test rumble to feel it.", p.name))
+        }
+    }
+}
+
+/// `ff_gain` a step on: Auto, then 10% to 100% in tens. A value off the
+/// tens (from the settings file) steps to the next ten either way.
+pub fn gain_step(cur: Option<u8>, tw: Tweak) -> Option<u8> {
+    let up = |c: Option<u8>| match c {
+        None => Some(10),
+        Some(n) => Some((n / 10 * 10 + 10).min(100)),
+    };
+    let down = |c: Option<u8>| match c {
+        None => None,
+        Some(n) => {
+            let lower = if n % 10 == 0 { n.saturating_sub(10) } else { n / 10 * 10 };
+            (lower >= 10).then_some(lower)
+        }
+    };
+    match tw {
+        Tweak::By(n) if n > 0 => up(cur),
+        Tweak::By(n) if n < 0 => down(cur),
+        Tweak::Cycle => {
+            if cur == Some(100) {
+                None
+            } else {
+                up(cur)
+            }
+        }
+        _ => cur,
+    }
+}
+
+/// What the Rumble strength row reads.
+pub fn gain_text(g: Option<u8>) -> String {
+    match g {
+        None => format!("Auto ({}%)", crate::ff::GAIN_DEFAULT),
+        Some(n) => format!("{n}%"),
+    }
+}
+
+const RUMBLE_HELP: &str = "Turns the game's force feedback wheel commands into controller rumble. Off by default.";
+const GAIN_HELP: &str = "Rumble strength: Auto is 70%. A game that pulls hard can feel strong on small pads; turn it \
+                         down here.";
+const TEST_HELP: &str = "Test rumble: half a second at the chosen strength on the controller named below. It works \
+                         with Rumble off too.";
+const MAC_HELP: &str = "Rumble is not available on macOS yet.";
 
 /// What System settings' pages say besides the settings.
 #[derive(Clone, Debug, Default)]
@@ -372,7 +492,7 @@ impl Menu {
         settings: &mut GameSettings,
         view: &View,
         navs: &[Nav],
-        _actions: &mut Vec<Action>,
+        actions: &mut Vec<Action>,
     ) {
         let s = theme::scale(ctx);
         let nav_mode = self.pad_used || self.keys_used;
@@ -385,15 +505,21 @@ impl Menu {
         let intro = format!("These apply to every controller. Button layouts are each game's own. {note}");
         // The footer: the intro, and room for the longest help of the three.
         let (intro_lines, line_h) = foot_lines(ctx, &intro, s, FOOT_TEXT_W * s);
-        let help_lines = [Tuned::Steer, Tuned::Stick, Tuned::Pedal]
-            .iter()
-            .map(|k| foot_lines(ctx, k.help(), s, FOOT_TEXT_W * s).0)
-            .max()
-            .unwrap_or(1);
+        let helps = [Tuned::Steer, Tuned::Stick, Tuned::Pedal].iter().map(|k| k.help()).chain([
+            RUMBLE_HELP,
+            GAIN_HELP,
+            TEST_HELP,
+            MAC_HELP,
+        ]);
+        let help_lines = helps.map(|h| foot_lines(ctx, h, s, FOOT_TEXT_W * s).0).max().unwrap_or(1);
         let text_h = (intro_lines.min(HELP_MAX_LINES) + help_lines.min(HELP_MAX_LINES)) as f32 * line_h;
         let extra_h = ((FOOT_PAD * 3.0 * s + text_h) / s).ceil();
         let spec = PanelSpec { game: "System", heading: "Controllers", back: true, extra_h };
         let mut tweaks: Vec<(Tuned, usize, Tweak)> = Vec::new();
+        let mac = cfg!(target_os = "macos");
+        let on = settings.force_feedback == crate::ff::Mode::Rumble;
+        let (mut new_on, mut new_gain, mut test) = (on, settings.ff_gain, false);
+        let rumble = &view.rumble;
         let back = back
             | side_panel(ctx, &spec, &hints, |ui, reg| {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(16.0 * s, 0.0))), |ui| {
@@ -433,6 +559,37 @@ impl Menu {
                                 }
                             }
                         }
+                        // Rumble: on or off, how strong, and a test.
+                        rows.dim = mac;
+                        let can = (on, !on);
+                        match rows.row(ui, "Rumble", if on { "On" } else { "Off" }, can, RUMBLE_HELP) {
+                            Step::Dec => new_on = false,
+                            Step::Inc => new_on = true,
+                            Step::Cycle => new_on = !on,
+                            Step::None => {}
+                        }
+                        rows.dim = mac || !on;
+                        let g = settings.ff_gain;
+                        let can = (g.is_some(), g != Some(100));
+                        let step = rows.row(ui, "Rumble strength", &gain_text(g), can, GAIN_HELP);
+                        new_gain = gain_step(g, tweak(step).unwrap_or(Tweak::None));
+                        rows.dim = mac || rumble.pad.is_none();
+                        rows.action = true;
+                        let value = if rumble.testing { "Rumbling…" } else { "›" };
+                        if rows.row(ui, "Test rumble", value, (false, false), TEST_HELP) == Step::Cycle
+                            && !rumble.testing
+                            && rumble.pad.is_some()
+                        {
+                            test = true;
+                        }
+                        rows.action = false;
+                        rows.dim = false;
+                        if rumble.testing {
+                            ui.ctx().request_repaint_after(Duration::from_millis(50));
+                        }
+                        ui.add_space(4.0 * s);
+                        let (tone, text) = rumble_status(rumble, on, mac);
+                        status_line(ui, s, tone, &text);
                     });
                 });
                 ui.painter().hline(
@@ -457,11 +614,38 @@ impl Menu {
                 tune(response_mut(settings, kind), row, tw);
             }
         }
+        settings.force_feedback = if new_on { crate::ff::Mode::Rumble } else { crate::ff::Mode::Off };
+        settings.ff_gain = new_gain;
+        if test && !mac {
+            actions.push(Action::TestRumble(settings.ff_gain));
+        }
         self.sys.controllers.end();
         if back {
             self.back_to_pause();
         }
     }
+}
+
+/// The rumble rows' status line: a dot in the tone's colour and the text,
+/// in a raised box.
+fn status_line(ui: &mut egui::Ui, s: f32, tone: RumbleTone, text: &str) {
+    let width = ui.available_width() - 4.0 * s;
+    let galley = ui.painter().layout(
+        text.to_string(),
+        FontId::new(14.0 * s, FontFamily::Proportional),
+        theme::TEXT_DIM,
+        width - 40.0 * s,
+    );
+    let (rect, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 20.0 * s), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, theme::ROW_RADIUS * s, Color32::from_white_alpha(18));
+    let colour = match tone {
+        RumbleTone::Dim => theme::TEXT_DIM,
+        RumbleTone::Good => theme::GREEN,
+        RumbleTone::Warn => theme::YELLOW,
+    };
+    p.circle_filled(pos2(rect.left() + 16.0 * s, rect.top() + 19.0 * s), 3.5 * s, colour);
+    p.galley(pos2(rect.left() + 30.0 * s, rect.top() + 10.0 * s), galley, theme::TEXT_DIM);
 }
 
 /// How a row's step changes a tuning (A cycles a choice, left and right step).
@@ -482,4 +666,105 @@ fn short_path(path: &str) -> String {
         return path.to_string();
     }
     format!("…{}", path.chars().skip(n - MAX + 1).collect::<String>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pad(player: Option<usize>) -> Option<RumblePad> {
+        Some(RumblePad { name: "Xbox Wireless Controller".into(), player })
+    }
+
+    fn view(pad: Option<RumblePad>, game: Option<(&str, bool)>) -> RumbleView {
+        RumbleView { pad, game: game.map(|(t, d)| (t.to_string(), d)), testing: false }
+    }
+
+    #[test]
+    fn status_for_a_game_that_sends_force_feedback() {
+        let v = view(pad(Some(1)), Some(("Sega Rally", true)));
+        let (tone, text) = rumble_status(&v, true, false);
+        assert_eq!(tone, RumbleTone::Good);
+        assert_eq!(text, "Sega Rally sends force feedback. Rumble goes to Xbox Wireless Controller (player 1).");
+        // The pad is the last one used when no seat has it.
+        let (_, text) = rumble_status(&view(pad(None), Some(("Sega Rally", true))), true, false);
+        assert!(text.ends_with("Rumble goes to Xbox Wireless Controller (last used)."), "{text}");
+    }
+
+    #[test]
+    fn status_with_rumble_off_points_at_the_test() {
+        let v = view(pad(Some(1)), Some(("Sega Rally", true)));
+        let (tone, text) = rumble_status(&v, false, false);
+        assert_eq!(tone, RumbleTone::Dim);
+        assert_eq!(text, "Rumble is off. Xbox Wireless Controller can rumble: use Test rumble to feel it.");
+    }
+
+    #[test]
+    fn status_for_a_game_without_force_feedback() {
+        let v = view(pad(Some(1)), Some(("Virtua Fighter 2", false)));
+        for on in [false, true] {
+            let (tone, text) = rumble_status(&v, on, false);
+            assert_eq!(tone, RumbleTone::Dim);
+            assert!(text.starts_with("Virtua Fighter 2 has no force feedback wheel, so there is nothing to rumble"));
+        }
+    }
+
+    #[test]
+    fn status_without_a_pad_that_can_rumble() {
+        let v = view(None, Some(("Sega Rally", true)));
+        let (tone, text) = rumble_status(&v, true, false);
+        assert_eq!(tone, RumbleTone::Warn);
+        assert!(text.contains("No connected controller can rumble"), "{text}");
+        // Off, it is not a problem to warn about.
+        assert_eq!(rumble_status(&v, false, false).0, RumbleTone::Dim);
+    }
+
+    #[test]
+    fn status_with_no_game_is_the_pad_part_alone() {
+        let (_, text) = rumble_status(&view(pad(Some(1)), None), true, false);
+        assert_eq!(text, "Rumble goes to Xbox Wireless Controller (player 1).");
+        let (_, text) = rumble_status(&view(None, None), true, false);
+        assert!(text.starts_with("No connected controller can rumble"), "{text}");
+    }
+
+    #[test]
+    fn status_on_macos_says_why_not() {
+        let v = view(pad(Some(1)), Some(("Sega Rally", true)));
+        let (tone, text) = rumble_status(&v, true, true);
+        assert_eq!(tone, RumbleTone::Dim);
+        assert_eq!(text, "Rumble is not available on macOS yet: the controller library has no rumble there.");
+    }
+
+    #[test]
+    fn gain_steps_from_auto_to_a_hundred() {
+        assert_eq!(gain_step(None, Tweak::By(1)), Some(10));
+        assert_eq!(gain_step(Some(10), Tweak::By(1)), Some(20));
+        assert_eq!(gain_step(Some(100), Tweak::By(1)), Some(100));
+        assert_eq!(gain_step(Some(20), Tweak::By(-1)), Some(10));
+        assert_eq!(gain_step(Some(10), Tweak::By(-1)), None);
+        assert_eq!(gain_step(None, Tweak::By(-1)), None);
+        // A cycles round: past 100% is Auto.
+        assert_eq!(gain_step(Some(100), Tweak::Cycle), None);
+        assert_eq!(gain_step(None, Tweak::Cycle), Some(10));
+        // Off the tens (from the file): on to the next ten either way.
+        assert_eq!(gain_step(Some(33), Tweak::By(1)), Some(40));
+        assert_eq!(gain_step(Some(33), Tweak::By(-1)), Some(30));
+        assert_eq!(gain_step(Some(5), Tweak::By(-1)), None);
+        assert_eq!(gain_step(Some(95), Tweak::By(1)), Some(100));
+        assert_eq!(gain_text(None), "Auto (70%)");
+        assert_eq!(gain_text(Some(30)), "30%");
+    }
+
+    #[test]
+    fn rumble_settings_round_trip_through_the_file() {
+        let mut g = GameSettings { force_feedback: crate::ff::Mode::Rumble, ff_gain: Some(60), ..Default::default() };
+        let mut back = GameSettings::default();
+        for k in ["force_feedback", "ff_gain"] {
+            assert!(back.set(k, &g.get(k)), "{k}");
+        }
+        assert_eq!((back.force_feedback, back.ff_gain), (crate::ff::Mode::Rumble, Some(60)));
+        g.ff_gain = None;
+        assert_eq!(g.get("ff_gain"), "auto");
+        assert!(back.set("ff_gain", &g.get("ff_gain")) && back.ff_gain.is_none());
+    }
 }

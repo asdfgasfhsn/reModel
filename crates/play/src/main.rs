@@ -1694,6 +1694,14 @@ struct Play {
     gpu: Option<Gpu>,
     keys: HashSet<KeyCode>,
     gilrs: Option<Gilrs>,
+    /// `gilrs` was built with its force feedback thread (a setting asked for
+    /// rumble at start-up).
+    ff_main: bool,
+    /// The second gilrs, built with force feedback the first time rumble is
+    /// wanted without `ff_main` (`ff::Host`); dropped when nothing wants it.
+    ff_own: Option<Gilrs>,
+    /// Test rumble, while it runs.
+    ff_test: Option<FfTest>,
     /// The gamepad last used (a button or stick moved): keyboards' media-key
     /// interfaces show up as gamepads too, so wait to see which one plays.
     pad: Option<gilrs::GamepadId>,
@@ -1975,6 +1983,13 @@ fn describe_display(window: &Window) -> String {
 /// A gain in dB for a linear fade `f` (0..1).
 fn fade_db(f: f32) -> f32 {
     20.0 * f.clamp(0.001, 1.0).log10()
+}
+
+/// Test rumble (Controllers page): the motors on, until `until`.
+struct FfTest {
+    /// Stops the motors when dropped.
+    _out: ff::Output,
+    until: Instant,
 }
 
 impl Play {
@@ -2884,6 +2899,10 @@ impl Play {
                 s.set_link_audio(new.link_audio);
             }
         }
+        // Rumble turned on, off or re-tuned takes effect at once.
+        if (old.force_feedback, old.ff_gain) != (new.force_feedback, new.ff_gain) {
+            self.ff_restart();
+        }
     }
 
     /// Fit a view into `w` x `h` pixels: full size between `ASPECTS`
@@ -2967,6 +2986,7 @@ impl Play {
             let link_views = self.link_views(w, h);
             let at = self.bezel_at(&view, origin, w);
             let slots = self.slot_infos();
+            let rumble = self.rumble_view(self.session.as_ref().map(|s| s.game));
             let pack_text = self.pack_text();
             let materials_text = self.materials_text();
             let look_now = self.look_current();
@@ -3041,6 +3061,7 @@ impl Play {
                 running: false,
                 quit_row: false,
                 cheats: &cheats,
+                rumble,
             };
             let lui = link_ui(Some(&*s), self.gilrs.as_ref(), link_views.as_ref());
             let operator_bar = self.operator.clone();
@@ -3509,6 +3530,7 @@ impl Play {
             self.session.as_ref().map_or(0, |s| seated_players(s, &self.seats))
         };
         watch::run!(watch::MAIN, "gamepad poll");
+        self.ff_housekeeping();
         if let Some(g) = &mut self.gilrs {
             while let Some(ev) = g.next_event() {
                 inputcheck::with(|l| {
@@ -4011,6 +4033,7 @@ impl Play {
     /// `--ff-log` asks for the log), and say so in the startup log.
     fn ff_start(&mut self, s: &mut Session, values: &GameSettings) {
         self.ff = None;
+        s.machine.bus.ff_tap = None;
         let want = values.force_feedback == ff::Mode::Rumble;
         if want && cfg!(target_os = "macos") {
             println!(
@@ -4032,6 +4055,9 @@ impl Play {
         };
         let run = ff::Run::new(proto, values.force_feedback, values.ff_gain);
         println!("ff            {}", run.describe(s.game.id));
+        if want {
+            self.ff_ensure_host();
+        }
         s.machine.bus.ff_tap = Some(Vec::new());
         self.ff = Some(run);
     }
@@ -4039,18 +4065,143 @@ impl Play {
     /// After a game frame: the commands the game wrote to its drive board
     /// become rumble (and a `--ff-log` line), once a frame.
     fn ff_frame(&mut self) {
+        if self.ff.is_none() {
+            return;
+        }
+        let pad = self.ff_pad().and_then(|id| self.ff_host_id(id));
         let Some(run) = &mut self.ff else { return };
         let Some(s) = self.session.as_mut() else { return };
         let cmds = s.machine.bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
-        // The pad that drives the cabinet: seat 1's, else the one last used.
-        let pad = match self.seats.held(0) {
-            Some(seats::Who::Pad(id)) => Some(id),
-            _ => self.pad,
-        };
-        let (step, sink) = run.frame(self.gilrs.as_mut(), pad, &cmds);
+        let host = if self.ff_own.is_some() { self.ff_own.as_mut() } else { self.gilrs.as_mut() };
+        let (step, sink) = run.frame(host, pad, &cmds);
         if let (Some(log), false) = (&mut self.ff_log, cmds.is_empty()) {
             use std::io::Write;
             let _ = writeln!(log, "{}", ff::log_line(s.machine.frames, &step, sink));
+        }
+    }
+
+    /// The pad that drives the cabinet, and so gets its rumble: seat 1's,
+    /// else the one last used.
+    fn ff_pad(&self) -> Option<gilrs::GamepadId> {
+        match self.seats.held(0) {
+            Some(seats::Who::Pad(id)) => Some(id),
+            _ => self.pad,
+        }
+    }
+
+    /// A pad of the player's gilrs as the gilrs that rumbles knows it (the
+    /// second one, when there is one).
+    fn ff_host_id(&self, id: gilrs::GamepadId) -> Option<gilrs::GamepadId> {
+        let Some(own) = &self.ff_own else { return Some(id) };
+        let main = self.gilrs.as_ref()?;
+        let list = |g: &Gilrs| {
+            g.gamepads()
+                .map(|(i, p)| {
+                    let k = seats::pad_key(&p);
+                    (i, (k.name, k.uuid))
+                })
+                .collect::<Vec<_>>()
+        };
+        ff::translate(&list(main), id, &list(own))
+    }
+
+    /// Make sure some gilrs has the force feedback thread (`ff::host`):
+    /// the second one is built the first time it is wanted.
+    fn ff_ensure_host(&mut self) -> bool {
+        match ff::host(self.ff_main, self.ff_own.is_some()) {
+            ff::Host::Main => self.gilrs.is_some(),
+            ff::Host::Own => true,
+            ff::Host::Build => match gilrs::GilrsBuilder::new().with_force_feedback(true).build() {
+                Ok(g) => {
+                    println!("ff            rumble wanted: started a gilrs with force feedback (for rumble only)");
+                    self.ff_own = Some(g);
+                    true
+                }
+                Err(e) => {
+                    println!("ff            could not start gilrs' force feedback: {e}; no rumble");
+                    false
+                }
+            },
+        }
+    }
+
+    /// Each redraw: Test rumble ends when its time is up, the second gilrs
+    /// is kept up to date (its events dropped) and let go when nothing
+    /// wants rumble.
+    fn ff_housekeeping(&mut self) {
+        if self.ff_test.as_ref().is_some_and(|t| Instant::now() >= t.until) {
+            self.ff_test = None;
+        }
+        if let Some(g) = &mut self.ff_own {
+            while g.next_event().is_some() {}
+        }
+        let game = self.ff.as_ref().is_some_and(|r| r.wants_pad());
+        if self.ff_own.is_some() && !ff::keep_own(game, self.ff_test.is_some()) {
+            self.ff_own = None;
+            println!("ff            rumble not wanted: stopped the gilrs with force feedback");
+        }
+    }
+
+    /// The rumble setting or gain changed under a running game: start its
+    /// rumble again with them.
+    fn ff_restart(&mut self) {
+        let Some(mut s) = self.session.take() else { return };
+        let values = self.values.clone();
+        self.ff_start(&mut s, &values);
+        self.session = Some(s);
+    }
+
+    /// Test rumble: half a second at the chosen strength (`gain`, `None`:
+    /// auto) on the pad that would get the game's rumble. The one rumble
+    /// that plays with the menu open.
+    fn ff_test_start(&mut self, gain: Option<u8>) {
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        self.ff_test = None;
+        let Some(id) = self.ff_pad().filter(|_| self.ff_ensure_host()) else {
+            println!("ff            test rumble: no controller to rumble");
+            return;
+        };
+        let Some(id) = self.ff_host_id(id) else {
+            println!("ff            test rumble: the controller is not known to the rumble gilrs");
+            return;
+        };
+        let host = if self.ff_own.is_some() { self.ff_own.as_mut() } else { self.gilrs.as_mut() };
+        let Some(g) = host else { return };
+        let (name, vendor, product) = {
+            let p = g.gamepad(id);
+            (p.name().to_string(), p.vendor_id(), p.product_id())
+        };
+        let gain = ff::gain_for(gain, &name, vendor, product);
+        match ff::Output::new(g, id) {
+            Ok(mut out) => {
+                out.set(ff::test_motors(gain));
+                println!("ff            test rumble on {name}, gain {gain}%");
+                let until = Instant::now() + Duration::from_millis(ff::TEST_MS);
+                self.ff_test = Some(FfTest { _out: out, until });
+            }
+            Err(e) => println!("ff            test rumble on {name}: {e}"),
+        }
+    }
+
+    /// What the Controllers page says about rumble: where it goes and what
+    /// the game sends (nothing while the menu is closed).
+    fn rumble_view(&self, game: Option<&'static romset::Game>) -> menu::RumbleView {
+        if !self.menu.open {
+            return menu::RumbleView::default();
+        }
+        let pad = self.ff_pad().and_then(|id| {
+            let p = self.gilrs.as_ref()?.connected_gamepad(id)?;
+            p.is_ff_supported().then(|| menu::RumblePad {
+                name: p.name().to_string(),
+                player: self.seats.seat_of(seats::Who::Pad(id)).map(|n| n + 1),
+            })
+        });
+        menu::RumbleView {
+            pad,
+            game: game.map(|g| (g.title.to_string(), g.force_feedback.is_some())),
+            testing: self.ff_test.is_some(),
         }
     }
 
@@ -4814,6 +4965,7 @@ impl Play {
             || linked
             || netted
         {
+            let rumble = self.rumble_view(self.session.as_ref().map(|s| s.game));
             let pack_text = self.pack_text();
             let pad_live = self.pad_live();
             let materials_text = self.materials_text();
@@ -4853,6 +5005,7 @@ impl Play {
                 running: self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview),
                 quit_row: self.opts.game.is_some() && !self.launcher_seen,
                 cheats: &cheats,
+                rumble,
             };
             let link_ui = link_ui(self.session.as_ref(), self.gilrs.as_ref(), g.link.as_ref());
             let net_line =
@@ -5029,6 +5182,7 @@ impl Play {
                 }
                 // System settings are the launcher's.
                 menu::Action::SetFolder(..) => {}
+                menu::Action::TestRumble(gain) => self.ff_test_start(gain),
             }
         }
         self.menu_idle(acted);
@@ -5522,6 +5676,7 @@ impl Play {
         let inherit = selected.filter(|_| !system_mode && self.menu.open).map(|g| self.inherit_for(g.id));
         let system_view = (system_mode && self.menu.open).then(|| self.system_view());
         let pad_live = self.pad_live();
+        let rumble = self.rumble_view(selected);
         let game = selected.filter(|_| !system_mode);
         let menu_view = menu::View {
             playing: None,
@@ -5545,6 +5700,7 @@ impl Play {
             running: false,
             quit_row: false,
             cheats: &[],
+            rumble,
         };
         let navs = std::mem::take(&mut self.navs);
         // System settings edit the system's values, a game's page the game's.
@@ -5560,6 +5716,7 @@ impl Play {
         let mut changed = false;
         let (mut reset_keys, mut folders) = (Vec::new(), Vec::new());
         let mut factory = false;
+        let mut rumble_test = None;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
             // The Players screen over everything: it takes the input (and draws first, so
             // it takes the keys before the launcher reads them).
@@ -5587,6 +5744,7 @@ impl Play {
                         .extend(selected.map(|g| launcher::Action::Players { set: g.id.to_string(), link: None })),
                     menu::Action::Quit => actions.push(launcher::Action::Quit),
                     menu::Action::Factory => factory = true,
+                    menu::Action::TestRumble(gain) => rumble_test = Some(gain),
                     // Nothing's running to save, load, reset or photograph.
                     _ => {}
                 }
@@ -5597,6 +5755,9 @@ impl Play {
             }
             actions
         });
+        if let Some(gain) = rumble_test {
+            self.ff_test_start(gain);
+        }
         if changed {
             if let (Some(game), Some(b)) = (selected, &self.launcher_bindings) {
                 settings::save_bindings(game, b);
@@ -6878,8 +7039,10 @@ fn main() {
     log::step("controllers");
     // gilrs' force feedback thread refreshes zero rumble 20 times a second on
     // every pad that has it, so it is only built in when some setting asks
-    // for rumble (a change of `force_feedback` applies on the next start).
-    let gilrs = gilrs::GilrsBuilder::new().with_force_feedback(settings.any_rumble()).build().ok();
+    // for rumble at start-up.
+    // A rumble wanted later builds a second gilrs then (`ff::Host`).
+    let ff_main = settings.any_rumble();
+    let gilrs = gilrs::GilrsBuilder::new().with_force_feedback(ff_main).build().ok();
     if let Some(g) = &gilrs {
         for (_, p) in g.gamepads() {
             println!("controller    {} (used once a button or stick moves)", p.name());
@@ -6915,6 +7078,9 @@ fn main() {
         gpu: None,
         keys: HashSet::new(),
         gilrs,
+        ff_main,
+        ff_own: None,
+        ff_test: None,
         pad: None,
         pad_nav: pad::PadNav::default(),
         navs: Vec::new(),

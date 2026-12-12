@@ -96,6 +96,68 @@ pub fn family_mult(name: &str, vendor: Option<u16>, product: Option<u16>) -> (f3
     (1.0, "default")
 }
 
+/// How the force feedback side of gilrs is had when rumble is first
+/// wanted. gilrs decides at build time whether it starts its force feedback
+/// thread (which refreshes zero rumble 20 times a second on every pad that
+/// has it) and cannot add one later, so the player's own gilrs is built with
+/// it only when a setting asks for rumble at start-up; a rumble wanted later
+/// (turned on in the menu, or Test rumble) builds a second gilrs, with force
+/// feedback, that does nothing but rumble. The player's input stays on the
+/// first, so no pad id, seat or button state is disturbed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Host {
+    /// The player's gilrs has the force feedback thread.
+    Main,
+    /// The second gilrs has been built already.
+    Own,
+    /// Build the second gilrs now.
+    Build,
+}
+
+/// Which gilrs rumble is played through, and whether one must be built:
+/// `main_ff`: the player's gilrs was built with force feedback; `own_built`:
+/// the second one exists.
+pub fn host(main_ff: bool, own_built: bool) -> Host {
+    match (main_ff, own_built) {
+        (true, _) => Host::Main,
+        (false, true) => Host::Own,
+        (false, false) => Host::Build,
+    }
+}
+
+/// Whether to keep the second gilrs: once nothing wants rumble any more it
+/// is dropped, so its thread stops and no pad is sent zero rumble.
+pub fn keep_own(game_rumble: bool, testing: bool) -> bool {
+    game_rumble || testing
+}
+
+/// A pad as two gilrs instances both report it: name and UUID.
+pub type PadIdent = (String, String);
+
+/// The pad in `to` that is the pad `id` of `from`: the two lists are what
+/// two gilrs instances report (id, name and UUID); same-looking pads are
+/// matched in order (the second of two identical pads is the second).
+pub fn translate<I: Copy + PartialEq, J: Copy>(from: &[(I, PadIdent)], id: I, to: &[(J, PadIdent)]) -> Option<J> {
+    let key = &from.iter().find(|(i, _)| *i == id)?.1;
+    let nth = from.iter().filter(|(_, k)| k == key).position(|(i, _)| *i == id)?;
+    to.iter().filter(|(_, k)| k == key).nth(nth).map(|(j, _)| *j)
+}
+
+/// The gain in percent a pad plays at: the setting (`None`: auto) times the
+/// pad's family multiplier.
+pub fn gain_for(setting: Option<u8>, name: &str, vendor: Option<u16>, product: Option<u16>) -> u8 {
+    let (mult, _) = family_mult(name, vendor, product);
+    (setting.unwrap_or(GAIN_DEFAULT) as f32 * mult).round().min(100.0) as u8
+}
+
+/// How long Test rumble runs, in milliseconds.
+pub const TEST_MS: u64 = 500;
+
+/// The motors Test rumble drives: full strength, both, at the gain.
+pub fn test_motors(gain: u8) -> Motors {
+    motors(&Feedback { strength: 1.0, side: None, pulse: false }, gain)
+}
+
 /// The two rumble motors' magnitudes, as gilrs takes them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Motors {
@@ -322,7 +384,7 @@ impl Run {
             (p.name().to_string(), p.vendor_id(), p.product_id(), p.is_ff_supported())
         };
         let (mult, family) = family_mult(&name, vendor, product);
-        self.gain = (self.gain_setting.unwrap_or(GAIN_DEFAULT) as f32 * mult).round().min(100.0) as u8;
+        self.gain = gain_for(self.gain_setting, &name, vendor, product);
         let ids = format!("{:04x}:{:04x}", vendor.unwrap_or(0), product.unwrap_or(0));
         match Output::new(g, id) {
             Ok(o) => {
@@ -335,6 +397,12 @@ impl Run {
             }
             Err(e) => println!("ff            {name} ({ids}, force feedback {ff}): {e}; no rumble"),
         }
+    }
+
+    /// The setting is on, so the run wants a pad (and gilrs' force
+    /// feedback thread).
+    pub fn wants_pad(&self) -> bool {
+        self.mode == Mode::Rumble
     }
 
     /// Stop the motors and forget what the game asked (paused, left,
@@ -473,6 +541,42 @@ mod tests {
         let m = motors(&fb(0.1, None), 100);
         assert_eq!(m.strong, (MIN_LEVEL * 65535.0).round() as u16);
         assert_eq!(motors(&fb(0.1, None), 0), Motors::OFF);
+    }
+
+    #[test]
+    fn the_force_feedback_thread_starts_only_when_needed() {
+        // Built with it at start-up (a setting asked): used as it is.
+        assert_eq!(host(true, false), Host::Main);
+        assert_eq!(host(true, true), Host::Main);
+        // Not: the first need builds the second gilrs, once.
+        assert_eq!(host(false, false), Host::Build);
+        assert_eq!(host(false, true), Host::Own);
+        // Never needed, never built; once nothing wants rumble it goes.
+        assert!(!keep_own(false, false));
+        assert!(keep_own(true, false) && keep_own(false, true));
+    }
+
+    #[test]
+    fn pads_are_found_again_in_another_gilrs() {
+        let k = |n: &str| (n.to_string(), "u".to_string());
+        let from = [(10, k("A")), (11, k("B")), (12, k("A"))];
+        let to = [(0usize, k("B")), (1, k("A")), (2, k("A"))];
+        assert_eq!(translate(&from, 11, &to), Some(0));
+        // Identical pads: the first is the first, the second the second.
+        assert_eq!(translate(&from, 10, &to), Some(1));
+        assert_eq!(translate(&from, 12, &to), Some(2));
+        // One the other does not have, or does not know.
+        assert_eq!(translate(&from, 11, &to[1..]), None);
+        assert_eq!(translate(&from, 99, &to), None);
+    }
+
+    #[test]
+    fn test_rumble_follows_the_gain() {
+        assert_eq!(gain_for(None, "Pad", None, None), GAIN_DEFAULT);
+        assert_eq!(gain_for(Some(40), "Pad", None, None), 40);
+        assert_eq!(test_motors(100), Motors { strong: 65535, weak: 65535 });
+        assert_eq!(test_motors(0), Motors::OFF);
+        assert_eq!(test_motors(50).strong, 32768);
     }
 
     #[test]
