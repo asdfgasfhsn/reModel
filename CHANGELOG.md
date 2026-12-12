@@ -13,7 +13,7 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.19.1 (2026-12-13): Virtua Cop 2 stage 1 music, live replay
 
 - Virtua Cop 2: stage 1's background music now plays (issue #30). The game queues its sound commands in a small ring and the transmit interrupt could fire between two stores of the queue code, so the second command queued in a frame was lost, and stage 1's music is the second. Other lost commands (a stage's second voice, the stage select fade-out's follow-up) come back too.
 - Live replay of recordings (issue #31, stage 7): `remodel-play --replay FILE [--events frame|wall]` (`make replay-live RECORDING=FILE`) plays a recording back in the real player with its real presentation and pacing and `--perf-log` (`NAME.live-STAMP.perf.log` beside it), applying its inputs, cheats, start state, loaded states and menu, setting, window and fullscreen events as the menu would, either at their game frame (default) or at their recorded time; every state hash is checked as it goes and a wrong one is flagged `diverged` in `play.log` and the perf log, with exit code 1. `make replay-live` runs on a private headless sway with a data folder of its own (`tools/headless-sway`, usable for any command). New recordings carry `first-frame-wall` in their header.
