@@ -672,6 +672,7 @@ impl Menu {
         let spec = PanelSpec { game: name, heading: "Controls", back: true, extra_h: FOOT_H };
         let mut acts: Vec<(Slot, RowAct)> = Vec::new();
         let (mut to_device, mut toggle_unbound, mut reset, mut check) = (None, false, false, false);
+        let mut tuning = false;
         let waited = self.capture_since.map_or(0, |(_, at)| at.elapsed().as_secs());
         let armed = self.ctl.armed.is_some();
         let ctl = &mut self.ctl;
@@ -756,17 +757,29 @@ impl Menu {
             ) {
                 reset = true;
             }
+            // Two side by side: the check, and the game's controller tuning and rumble.
+            let half = (w - 8.0 * s) / 2.0;
             if pill(
                 ui,
                 focus,
-                Rect::from_min_size(pos2(x, foot.top() + 56.0 * s), vec2(w, h)),
+                Rect::from_min_size(pos2(x, foot.top() + 56.0 * s), vec2(half, h)),
                 "Controller check",
                 Some(theme::RAISED),
                 true,
             ) {
                 check = true;
             }
-            focus.shift_last(2, SHIFT);
+            if pill(
+                ui,
+                focus,
+                Rect::from_min_size(pos2(x + half + 8.0 * s, foot.top() + 56.0 * s), vec2(half, h)),
+                "Rumble ›",
+                Some(theme::RAISED),
+                true,
+            ) {
+                tuning = true;
+            }
+            focus.shift_last(3, SHIFT);
             let (text, colour) = if conflicts {
                 ("A key or button is on two actions: both get it.", theme::YELLOW)
             } else {
@@ -790,6 +803,12 @@ impl Menu {
         }
         if check {
             self.open_check();
+        }
+        if tuning {
+            // The Controllers page, for this game; B comes back here.
+            self.capture = None;
+            self.page = Page::Controllers;
+            self.sys.from_controls = true;
         }
         if reset {
             if self.ctl.armed.is_some() {

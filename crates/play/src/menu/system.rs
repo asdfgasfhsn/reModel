@@ -268,6 +268,8 @@ pub(super) struct State {
     edit_new: bool,
     /// Opened to quit (Esc on the launcher): the focus goes to Quit reModel.
     pub(super) to_quit: bool,
+    /// The Controllers page was opened from a game's Controls page: B goes back there.
+    pub(super) from_controls: bool,
 }
 
 impl State {
@@ -501,8 +503,19 @@ impl Menu {
         let back = focus.begin(navs).contains(&Nav::Back);
         let mut rows = Rows::new(focus, nav_mode);
         let hints = [(Chip::LeftRight, "Change"), (Chip::B, "Back")];
-        let note = view.system.map(|v| v.controllers_note()).unwrap_or_default();
-        let intro = format!("These apply to every controller. Button layouts are each game's own. {note}");
+        // From a game's menu the values are the game's own; from System
+        // settings, the defaults for every game.
+        let own = (!self.system).then(|| view.playing.or(view.game.map(|g| g.title))).flatten();
+        let intro = match own {
+            Some(title) => format!(
+                "These apply to every controller, for {title} only: System settings sets them for all games. \
+                 Button layouts are in Controls."
+            ),
+            None => {
+                let note = view.system.map(|v| v.controllers_note()).unwrap_or_default();
+                format!("These apply to every controller. Button layouts are each game's own. {note}")
+            }
+        };
         // The footer: the intro, and room for the longest help of the three.
         let (intro_lines, line_h) = foot_lines(ctx, &intro, s, FOOT_TEXT_W * s);
         let helps = [Tuned::Steer, Tuned::Stick, Tuned::Pedal].iter().map(|k| k.help()).chain([
@@ -514,7 +527,7 @@ impl Menu {
         let help_lines = helps.map(|h| foot_lines(ctx, h, s, FOOT_TEXT_W * s).0).max().unwrap_or(1);
         let text_h = (intro_lines.min(HELP_MAX_LINES) + help_lines.min(HELP_MAX_LINES)) as f32 * line_h;
         let extra_h = ((FOOT_PAD * 3.0 * s + text_h) / s).ceil();
-        let spec = PanelSpec { game: "System", heading: "Controllers", back: true, extra_h };
+        let spec = PanelSpec { game: own.unwrap_or("System"), heading: "Controllers", back: true, extra_h };
         let mut tweaks: Vec<(Tuned, usize, Tweak)> = Vec::new();
         let mac = cfg!(target_os = "macos");
         let on = settings.force_feedback == crate::ff::Mode::Rumble;
@@ -621,7 +634,11 @@ impl Menu {
         }
         self.sys.controllers.end();
         if back {
-            self.back_to_pause();
+            if std::mem::take(&mut self.sys.from_controls) {
+                self.page = Page::Controls;
+            } else {
+                self.back_to_pause();
+            }
         }
     }
 }

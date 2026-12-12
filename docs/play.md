@@ -1017,9 +1017,11 @@ Off by default. The games with a force feedback wheel send it commands; with
 `force_feedback = rumble` the player turns those into the rumble motors of the
 gamepad that drives the cabinet (seat 1's pad, else the one last used), on
 Linux and Windows through gilrs; macOS has no rumble there and the setting is
-ignored (the `ff` startup line says so). It is set on System settings >
-Controllers (the same page in the Esc menu's side panel and the launcher's
-System settings), in three rows after the Pedal group, or with the keys in the
+ignored (the `ff` startup line says so). It is set on the Controllers
+page, in three rows after the Pedal group: in the launcher's System settings
+for every game, or in a game with the **Rumble** button on its Controls page
+(Esc menu > Controls, beside Controller check) for that game only (its title
+heads the page, and B goes back to Controls); or with the keys in the
 settings file (`play-settings.txt` in the data folder, or a game's own file)
 or on the command line:
 

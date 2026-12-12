@@ -3493,6 +3493,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_controls_page_leads_to_the_games_controllers_page_and_back() {
+        let mut r = Rig::new("srallyc");
+        r.open_controls();
+        assert!(r.shows("Rumble ›") && r.shows("Controller check"), "{:?}", r.texts);
+        // The button: the game's own Controllers page, its title on top.
+        r.menu.capture = None;
+        r.menu.page = Page::Controllers;
+        r.menu.sys.from_controls = true;
+        r.run(&[&[], &[]]);
+        assert!(r.shows("Sega Rally") && r.shows("Rumble strength"), "{:?}", r.texts);
+        assert!(r.texts.iter().any(|t| t.contains("only: System settings sets them for all games")), "{:?}", r.texts);
+        // B goes back to Controls, then to the pause menu.
+        r.run(&[&[Nav::Back]]);
+        assert_eq!(r.menu.page, Page::Controls);
+        r.run(&[&[Nav::Back]]);
+        assert_eq!(r.menu.page, Page::Pause);
+    }
+
     /// A rig on the Controllers page, on its first row.
     fn controllers_rig(id: &str) -> Rig {
         let mut r = Rig::new(id);
