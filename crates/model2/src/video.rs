@@ -1578,7 +1578,9 @@ fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Vec<(Vec<usize>, usize)
         }
     }
     let reach_y = if view.hud_element_windows & (1 << FINE_ROWS) != 0 { 1 } else { 2 };
-    let (split_cell, split_rows) = ((view.hud_split.0 / 8) as i32, (view.hud_split.1 / 8) as i32);
+    // (Clamped to the grid: a split outside the screen must not index past `used`.)
+    let split_cell = ((view.hud_split.0 / 8) as i32).min(CELLS_X as i32 - 1);
+    let split_rows = ((view.hud_split.1 / 8) as i32).min(CELLS_Y as i32);
     // The split holds in the rows where its column is clear: text that runs
     // across it (a title, "RESULTS", a message under the gauge) is one piece,
     // but only in its own rows; the rest of the split stays, so POSITION does
@@ -2293,8 +2295,18 @@ mod tests {
         // Both are in the right third: each goes out by 2 * pad.
         assert!(split.iter().all(|(_, s)| *s == (2.0 * view.pad).round() as usize));
     }
+
+    /// A split far outside the screen is clamped, not indexed past the grid.
+    #[test]
+    fn split_outside_the_screen_is_clamped() {
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        hud[3 * WIDTH + 5] = Some([255, 255, 255]);
+        let mut view = View::new(1080, 16.0 / 9.0, Hud::Edges);
+        view.hud_split = (WIDTH * 4, HEIGHT * 4);
+        assert_eq!(hud_elements(&hud, &view).len(), 1);
+    }
+
     /// A HUD split (the game's `hud_split` entry) keeps two pieces a
-    /// A HUD split column (the game's `hud_split_x` entry) keeps two pieces a
     /// cell or two apart in separate elements: `daytona`'s gauge stays in the
     /// middle and its POSITION box goes to the right edge, like the radar.
     #[test]

@@ -126,23 +126,25 @@ As built:
 - The reader is strict: unknown line kinds, frames that do not increase, lines
   after `x`, and a header with no `game` or no `---` are errors. No `x` line is
   accepted (a crash; its end is the last `h`).
-- Light-gun aim read through counters (Model 2C's gun interface) is not in
-  `bus.inputs`/`bus.analog`; recordings and replays of those games are refused
-  for now. Analog-read guns are in the bytes.
+- Light-gun aim read through counters (Model 2C's gun interface, and `vcop`'s
+  registers) is not in `bus.inputs`/`bus.analog`; `--record` and `remodel
+  replay` both refuse those games (`hotd`, `gunblade`, `vcop`, ...) for now.
+  Analog-read guns (`bel`) are in the bytes.
 
 - **`i` lines** are the bytes the machine ran frame F with, written when they
   differ from the frame before (`Recorder` already tracks this, input.rs:209).
   Raw bytes, not the tour's `name@from-to` terms: no controls table is
   needed and a changed control map cannot alter meaning. Device tuning
   (deadzones, steering smoothing) acts before `bus.inputs`, so it is already
-  inside the bytes and replay needs none of it. Light-gun aim is two analog
-  channels, so it is recorded too. `remodel recording to-tour` writes a tour
+  inside the bytes and replay needs none of it. An analog-read gun's aim is two
+  analog channels, so it is recorded too (a counter-read gun's is not: see
+  above). `remodel recording to-tour` writes a tour
   line (spines, scenes); `from-tour` makes a recording from one.
 - **`e` lines**: the wall offset (for live replay) and the game frame (for
   exact replay). Names are the stress runner's actions plus `save`, `load`,
   `window`, `fullscreen`, `photo open|close`, `cheat`.
-- **`h` lines** every 600 frames (about 10 s; `--hash-every N`), at every
-  load, and at `x`: 58 lines for 10 minutes.
+- **`h` lines** every 600 frames (about 10 s; `--hash-every N`) and at `x`
+  (a load ends the recording, with its `x` line, rather than getting an `h`): 58 lines for 10 minutes.
 - **Size, 10 min (34 500 frames).** A steering stick that moves every frame
   gives about 35 000 `i` lines of ~40 bytes: ~1.4 MB text, ~150 KB gzipped;
   button-only games a few KB. Plus the start state (about 1 MB; more for 2B

@@ -118,7 +118,7 @@ pub fn default_path(dir: &std::path::Path, game: &str, keep: usize) -> std::path
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "log"))
+        .filter(|e| is_run_log(&e.file_name().to_string_lossy()))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     old.sort();
@@ -127,7 +127,29 @@ pub fn default_path(dir: &std::path::Path, game: &str, keep: usize) -> std::path
     for (_, p) in old.into_iter().take(excess) {
         let _ = std::fs::remove_file(p);
     }
-    dir.join(format!("{}.log", utc_name(game, std::time::SystemTime::now())))
+    let base = utc_name(game, std::time::SystemTime::now());
+    let mut path = dir.join(format!("{base}.log"));
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{base}-{n}.log"));
+        n += 1;
+    }
+    path
+}
+
+/// Whether a file name is one `default_path` makes:
+/// `GAME-YYYYMMDD-HHMMSS.log`, with an optional `-N` before the extension.
+pub fn is_run_log(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".log") else { return false };
+    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    let stem = match stem.rsplit_once('-') {
+        // A `-N` suffix, unless that is the time itself.
+        Some((head, tail)) if !digits(tail, 6) && tail.bytes().all(|b| b.is_ascii_digit()) && !tail.is_empty() => head,
+        _ => stem,
+    };
+    let mut it = stem.rsplitn(3, '-');
+    let (time, date, game) = (it.next(), it.next(), it.next());
+    matches!((game, date, time), (Some(g), Some(d), Some(t)) if !g.is_empty() && digits(d, 8) && digits(t, 6))
 }
 
 /// The JITs' counters at one point, to take differences of.
@@ -695,6 +717,36 @@ pub mod spans {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn run_log_names() {
+        assert!(super::is_run_log("hotd-20261212-101500.log"));
+        assert!(super::is_run_log("hotd-20261212-101500-2.log"));
+        assert!(!super::is_run_log("mine.log"));
+        assert!(!super::is_run_log("hotd-20261212-101500.txt"));
+        assert!(!super::is_run_log("notes-2.log"));
+    }
+
+    #[test]
+    fn default_path_same_second_and_cleanup() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch/perf-test-default-path");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("mine.log"), "x").unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..3 {
+            let p = super::default_path(&dir, "tg", 20);
+            std::fs::write(&p, "x").unwrap();
+            assert!(seen.insert(p));
+        }
+        assert_eq!(seen.len(), 3);
+        // Keep 1: only the run logs are removed, the user's own file stays.
+        let _ = super::default_path(&dir, "tg", 1);
+        assert!(dir.join("mine.log").exists());
+        let n = std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(n, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
     use spans::Span;
 

@@ -301,10 +301,12 @@ impl App {
                 model2::input::apply_gun(bus, player, g);
             }
         }
-        // The pad aims the first gun the page doesn't.
+        // The pad aims the first gun the page doesn't (not a stick gun, `rchase2`'s: apply_player drives that).
         self.stick_player = None;
         if devices.pad.is_some() {
-            if let Some(player) = (0..bus.controls.guns.len()).find(|&p| self.guns[p].is_none()) {
+            if let Some(player) =
+                (0..bus.controls.guns.len()).find(|&p| self.guns[p].is_none() && !bus.controls.gun_has_stick(p))
+            {
                 let mut g = self.stick.update(&devices, b);
                 g.reload |= key_reload(player);
                 model2::input::apply_gun(bus, player, g);

@@ -30,6 +30,9 @@ pub(super) struct State {
     pub kind: usize,
     items: Vec<Item>,
     ticked: Vec<bool>,
+    /// The ticks of items dropped to be read again (after the check, or
+    /// Back), by item id; `enter_items` starts from them.
+    kept: Vec<(&'static str, bool)>,
     /// What View shows: the heading, the text, and the step Back goes to.
     view: Option<(String, String, Step)>,
     saved: Option<Result<PathBuf, String>>,
@@ -154,6 +157,23 @@ fn view_job(text: &str, s: f32, width: f32) -> egui::text::LayoutJob {
     job
 }
 
+impl State {
+    /// Drop the items so they are read again, remembering their ticks.
+    fn forget_items(&mut self) {
+        self.kept = self.items.iter().map(|i| i.id).zip(self.ticked.iter().copied()).collect();
+        self.items.clear();
+    }
+
+    /// The ticks to start the next reading from: the items' own, else the
+    /// ones kept when they were dropped.
+    fn old_ticks(&mut self) -> Vec<(&'static str, bool)> {
+        if self.items.is_empty() {
+            return std::mem::take(&mut self.kept);
+        }
+        self.items.iter().map(|i| i.id).zip(self.ticked.iter().copied()).collect()
+    }
+}
+
 impl Menu {
     /// The controller check is on screen: the player feeds its counters, and
     /// the keys and buttons are the check's, not the menu's.
@@ -193,7 +213,11 @@ impl Menu {
             return;
         }
         self.report.step = Step::Items;
-        self.report.items.clear();
+        self.forget_items();
+    }
+
+    fn forget_items(&mut self) {
+        self.report.forget_items();
     }
 
     fn start_check(&mut self) {
@@ -227,8 +251,7 @@ impl Menu {
             system,
         };
         let items = report::gather(&g, &redact);
-        let old: Vec<(&'static str, bool)> =
-            self.report.items.iter().map(|i| i.id).zip(self.report.ticked.iter().copied()).collect();
+        let old = self.report.old_ticks();
         self.report.ticked = items
             .iter()
             .map(|i| {
@@ -348,6 +371,7 @@ impl Menu {
                 self.start_check();
             } else {
                 self.report.items.clear();
+                self.report.kept.clear();
                 self.report.step = Step::Items;
             }
         } else if back {
@@ -504,7 +528,7 @@ impl Menu {
         } else if save {
             self.save_report(view);
         } else if back {
-            self.report.items.clear();
+            self.forget_items();
             self.report.step = Step::Kind;
         }
     }
@@ -916,4 +940,34 @@ fn warn_row(ui: &mut egui::Ui, text: &str, s: f32) {
             .wrap(),
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &'static str) -> Item {
+        Item {
+            id,
+            name: String::new(),
+            sub: String::new(),
+            optional: true,
+            present: true,
+            on: true,
+            files: Vec::new(),
+            view: String::new(),
+            size: 0,
+            changed: 0,
+        }
+    }
+
+    #[test]
+    fn ticks_survive_dropping_the_items() {
+        let mut st = State { items: vec![item("log"), item("sys")], ticked: vec![false, true], ..State::default() };
+        st.forget_items();
+        assert!(st.items.is_empty());
+        assert_eq!(st.old_ticks(), [("log", false), ("sys", true)]);
+        // Used once.
+        assert!(st.old_ticks().is_empty());
+    }
 }

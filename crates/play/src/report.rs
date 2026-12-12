@@ -422,7 +422,7 @@ pub fn system_text(game: Option<(&str, &str)>, settings: &str) -> String {
             line("Env", format!("{k}={v}"));
         }
     }
-    line("User", "~ (home folder and user name are removed from every file)".into());
+    line("User", "~ (home folder and user name are removed from every text file; crash.dmp and hang.dmp, if included, are not redacted)".into());
     s.push('\n');
     s.push_str(&crate::gpustart::report_text());
     s
@@ -715,15 +715,23 @@ fn read_tail(path: &Path, max: usize) -> Option<String> {
     Some(format!("[the first {cut} bytes of this file are left out]\n{text}"))
 }
 
-/// The newest `.log` in `<data>/perf/` (or the file this run writes).
-fn last_perf(data: &Path) -> Option<PathBuf> {
+/// The file this run writes, else the newest `GAME-YYYYMMDD-HHMMSS.log` of
+/// `game` in `<data>/perf/` (none without a game).
+fn last_perf(data: &Path, game: Option<&str>) -> Option<PathBuf> {
+    let game = game?;
     if let Some(p) = crate::perf::file_path().filter(|p| p.is_file()) {
         return Some(p);
     }
+    let prefix = format!("{game}-");
     std::fs::read_dir(data.join("perf"))
         .ok()?
         .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "log"))
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with(&prefix)
+                && crate::perf::is_run_log(&n)
+                && !n[prefix.len()..].contains(|c: char| c.is_alphabetic())
+        })
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .max()
         .map(|(_, p)| p)
@@ -830,7 +838,7 @@ pub fn gather(g: &Gather, redact: &Redactor) -> Vec<Item> {
         id: "dump",
         name: "crash.dmp / hang.dmp".into(),
         sub: if present {
-            "Memory dumps of the last crash or hang".into()
+            "Stack and thread dumps of the last crash or hang".into()
         } else {
             "Only if the last run crashed or hung".into()
         },
@@ -839,9 +847,10 @@ pub fn gather(g: &Gather, redact: &Redactor) -> Vec<Item> {
         on: present && kind.dumps,
         view: if present {
             format!(
-                "{}\n\nThese are binary and go into the zip as they are. A dump holds a copy of the player's memory \
-                 (what the game was showing, paths on this machine and the user name in them), so it is not \
-                 redacted. Leave it out if you would rather not share that.",
+                "{}\n\nThese are binary and go into the zip as they are. A dump holds the call stacks and \
+                 thread state of the player's threads (and the stack memory they point to, which can hold paths on \
+                 this machine and the user name), but not the whole heap. It is not redacted. Leave it out if you \
+                 would rather not share that.",
                 dumps.iter().map(|d| format!("{}: {}", d.0, kb(d.1.len()))).collect::<Vec<_>>().join("\n")
             )
         } else {
@@ -889,14 +898,14 @@ pub fn gather(g: &Gather, redact: &Redactor) -> Vec<Item> {
             true,
             g.pacing.clone(),
         ));
-        let perf = last_perf(g.data);
+        let perf = last_perf(g.data, g.game.map(|g| g.0));
         let perf_name = perf.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
         let text = perf.as_deref().and_then(|p| read_tail(p, TAIL / 2));
         let mut it = text_item(
             "perf",
             "perf.log",
             match &perf_name {
-                Some(n) => format!("perf/{n}, from a --perf-log run"),
+                Some(n) => format!("perf/{n}, from a --perf-log run of this game"),
                 None => "None yet: run with --perf-log to make one".into(),
             },
             true,
@@ -991,7 +1000,9 @@ pub fn show_file(file: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     let cmd = {
         let mut c = std::process::Command::new("explorer");
-        c.arg(format!("/select,{}", file.display()));
+        use std::os::windows::process::CommandExt;
+        // One raw argument: `/select,"C:\a b\f.zip"`; `arg` would quote the whole of it.
+        c.raw_arg(format!("/select,\"{}\"", file.display()));
         c
     };
     #[cfg(target_os = "macos")]

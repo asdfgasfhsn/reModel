@@ -2265,7 +2265,6 @@ impl Play {
             };
             let roms = romset::RomSet::load(game, &self.settings.rom, false).map_err(|e| e.to_string())?;
             println!("roms          {}: {}", game.id, roms.sources_summary());
-            report::facts().roms = Some((game.id.to_string(), roms.sources_text()));
             let linked = match players {
                 0 | 1 => None,
                 n => Some(
@@ -2291,6 +2290,13 @@ impl Play {
                         "--record: run-ahead is on, and a replay does not reproduce it (turn it off: --run-ahead 0)"
                             .into(),
                     );
+                }
+                if game.controls.guns.iter().any(|g| !matches!(g.source, romset::GunSource::Analog { .. })) {
+                    // The same refusal `remodel replay` makes.
+                    return Err(format!(
+                        "--record: {}: its gun aim is not in the input bytes, so its recordings are not supported yet",
+                        game.id
+                    ));
                 }
                 if !matches!(from, library::Start::New) {
                     return Err("--record: only a game started new (from power-on) is recorded yet".into());
@@ -2498,6 +2504,8 @@ impl Play {
             if s.link.is_none() && s.net.is_none() {
                 s.set_run_ahead(values.run_ahead, values.motion_on(), Some(&roms), &self.settings.rom);
             }
+            // The report's ROM sources, once nothing can fail the start any more.
+            report::facts().roms = Some((game.id.to_string(), roms.sources_text()));
             Ok(s)
         });
         match started {
