@@ -1,17 +1,16 @@
 # Record and replay
 
-**Stages 1 to 4 are built** (see "Staged build plan": the perf-log file, the
-recording format and reader, exact headless replay, and recording in the
-player from power-on, inputs and hashes only). Stages 5 to 9 (start states and
-loads, player events, live replay, the matrix, bisect and pack) are still
-design. File:line references are as of 0.18.7, from before the build. Open
+**Stages 1 to 5 are built** (see "Staged build plan": the perf-log file, the
+recording format and reader, exact headless replay, recording in the player
+with inputs and hashes only, and start states and loads). Stages 6 to 9
+(player events, live replay, the matrix, bisect and pack) are still design. File:line references are as of 0.18.7, from before the build. Open
 questions are at the end.
 
 What is built, in short:
 
 ```
 make record GAME=topskatr                       # play from power-on; out/GAME/recordings/GAME-STAMP.rmrec
-remodel-play --game G --record NAME [--hash-every N]
+remodel-play --game G [--start-from resume|quick|slotN] --record NAME [--hash-every N]
 remodel replay FILE.rmrec                       # headless, checks every hash; exit 1 on divergence
 make replay RECORDING=FILE   make replay-check  # one / every recording under out/GAME/recordings/
 remodel recording info FILE | from-tour TOUR | to-tour FILE
@@ -82,11 +81,18 @@ A text file `out/GAME/recordings/NAME.rmrec` (in a source tree; otherwise
 `<data folder>/GAME/recordings/`, as the player resolves its data folder,
 `crates/play/src/settings.rs`). Gzip (`.rmrec.gz`) is **not built**: no gzip
 crate is among the workspace's own dependencies, so the reader takes plain
-text only for now. Sidecars: the starting state and any loaded
-slots as side files `NAME.start.save`, `NAME.load3.save` (so listing
-recordings never reads a state), and the sidecar `NAME.perf.log`. Text, not
+text only for now. Sidecars (built): the starting state and every state
+loaded mid-session as side files `NAME.start.save`, `NAME.load1.save`,
+`NAME.load2.save`, ... (so listing recordings never reads a state), the
+EEPROM `NAME.eeprom`, and `NAME.perf.log`. Text, not
 binary: greppable, diffable, an agent can cut it, the tours are text, and it is
-small beside the state file. The first line carries the version.
+small beside the state file. The first line carries the version: 1 for what stages 1 to 4 wrote
+(power-on, no loads), 2 when a start state or an `l` line is in the file. The
+writer says 1 unless it needs 2 (the player patches the digit in place the
+moment a first state is loaded), so a power-on recording made now still reads
+in 0.19.0; one with a start state or a load says 2 and 0.19.0 refuses it with
+its "this build reads version 1" message. This build reads both; a `start
+state` or an `l` line in a version 1 file, or a version 3, is an error.
 
 ```
 remodel-recording 1
@@ -104,7 +110,8 @@ e 12.412 f 701 menu open                   # wall s since first redraw, game fra
 e 12.900 f 701 set exact=true
 e 14.001 f 701 menu close
 e 40.2 f 2310 save slot=3
-e 55.0 f 2310 load slot=3 file NAME.load3.save   # a load resets the frame: new keyframe
+e 55.0 f 2310 load slot=3                  # (stage 6: the event; the state itself is the `l` line)
+l 2310 NAME.load1.save frame 1800 hash 7f02...   # a state loaded as frame 2310 was to run
 e 61.8 f 3550 window 1280x720 fullscreen=false
 e 70.0 f 4000 cheat NAME=on
 h 600 7f0275251269648e                     # state hash as frame F starts
@@ -131,6 +138,36 @@ As built:
   replay` both refuse those games (`hotd`, `gunblade`, `vcop`, ...) for now.
   Analog-read guns (`bel`) are in the bytes.
 
+- **Start state** (built): `start state FILE frame F hash H`, FILE a plain
+  file name beside the recording (a `/`, a `\`, or a leading `.` is an error,
+  so a recording cannot point a replay at another folder), F the game frame
+  the machine is at after loading it, H its `Bus::state_hash` then. The file is
+  a normal save file (`model2::save_session`, no sound boards: a replay has
+  none), written by the recorder from the machine as the first frame is about
+  to run, not copied from the player's slot: so a recording is self-contained
+  whatever happens to `quick.save` or `resume.save`, and it is the same format
+  the save slots use, not a second one. Start from Continue, the quick save, a
+  slot or `--scene` gives the same thing, since they all end as a loaded
+  machine. A state with cheats on is refused (a recording holds no pokes).
+  Replay loads it, checks F and H (an error naming the file otherwise: a
+  damaged file, or a state this build's loading reads differently) and counts
+  that as one hash checked.
+- **`l AT FILE frame F hash H`** (built): a state was loaded while playing, as
+  frame AT was about to run. FILE, F and H are as for the start state. The
+  player detects it two ways: `load_file` notes it, and a game frame that does
+  not follow the one before does too, so a load to the very frame it was at, or
+  by some other path, is still caught. The recorder writes the machine as it
+  is at that moment (the same `save_session`), not the slot file. A load starts
+  a new part: the frame numbers of the `i`, `h` and `e` lines after it are the
+  loaded game's own and may be lower than before, so they only have to
+  increase within a part, never reach below F, and the lines before an `l`
+  never reach past AT. The first line after an `l` is an `i` line (the bytes it
+  ran with are written again whatever they were). The part before has no `h`
+  line for AT. Replay runs a part until the machine is about to run AT, loads
+  FILE, checks F and H, and goes on; `x`'s frame is the last part's.
+  Cost: one state file, about 1 MB for Top Skater, per load: a session that
+  quick-loads a hundred times is 100 MB. (Reuse of identical states is a later
+  optimisation, if it is ever needed.)
 - **`i` lines** are the bytes the machine ran frame F with, written when they
   differ from the frame before (`Recorder` already tracks this, input.rs:209).
   Raw bytes, not the tour's `name@from-to` terms: no controls table is
@@ -143,8 +180,7 @@ As built:
 - **`e` lines**: the wall offset (for live replay) and the game frame (for
   exact replay). Names are the stress runner's actions plus `save`, `load`,
   `window`, `fullscreen`, `photo open|close`, `cheat`.
-- **`h` lines** every 600 frames (about 10 s; `--hash-every N`) and at `x`
-  (a load ends the recording, with its `x` line, rather than getting an `h`): 58 lines for 10 minutes.
+- **`h` lines** every 600 frames (about 10 s; `--hash-every N`) and at `x`: 58 lines for 10 minutes.
 - **Size, 10 min (34 500 frames).** A steering stick that moves every frame
   gives about 35 000 `i` lines of ~40 bytes: ~1.4 MB text, ~150 KB gzipped;
   button-only games a few KB. Plus the start state (about 1 MB; more for 2B
@@ -178,8 +214,8 @@ and interpreter vs JIT (same hashes, docs/uplift-studio.md "Tours").
   `affects_machine` flag, default true for unknown keys so a new key is safe
   until reviewed; a change to a flagged key without an event is a recorder
   bug and aborts the recording.
-- *Slots.* A slot load is copied into the recording (the user's slot file may
-  change). A state saved by another build fails to load: replay says so.
+- *Slots.* A slot load is kept in the recording as the machine's own state
+  (the user's slot file may change; built). A state saved by another build fails to load: replay says so.
 - *Host-dependent, never compared*: audio output, wall times, GPU, refresh.
   Only live and matrix measure them.
 
@@ -191,17 +227,20 @@ last good point with finer hashes.
 
 ## Recording in the player
 
-**Built for power-on starts, inputs and hashes only.** `remodel-play --record
+**Built: inputs and hashes, from power-on or a saved state, loads included.** `remodel-play --record
 [NAME] [--hash-every N]` (resolved into `<data>/GAME/recordings/`, which is
 `out/GAME/recordings/` in a source tree; default name `GAME-YYYYMMDD-HHMMSS`;
 a name with a `/` is used as a path) turns `--perf-log` on and writes its
 lines to the sidecar `NAME.perf.log`. The sampler is `rec::Rec::before_frame`
 at the `before_frame` hook (`Player::emulate`, next to `--record-tour`'s), and
 the file is written as it goes and flushed every 300 frames. It is refused
-when the game would start with run-ahead above 0, in link or network play, or
-from Continue or a slot (the run does not start, with the message). A state
-loaded mid-session, or a cheat turned on, ends the recording there (`x FRAME -`)
-with a message. EEPROM: the one the machine has at the first frame is stored as
+when the game would start with run-ahead above 0, or in link or network play. A cheat turned on ends the recording there (`x FRAME -`)
+with a message. Stage 5: `--start-from resume|quick|slotN` (Continue, the quick
+save, a slot; `make record START=`) starts the game from a state and the recording
+keeps that state as `NAME.start.save`; a state loaded mid-session (F9, the menu,
+the pad's quick load) is kept as `NAME.loadN.save` with an `l` line and the
+recording goes on, so a session with many loads replays as it was played.
+The launcher's Continue is the same start; a recording needs `--game` for now. EEPROM: the one the machine has at the first frame is stored as
 `NAME.eeprom` and the header says `eeprom file NAME.eeprom`, unless it equals
 the board's factory one (then `eeprom factory`, which also lets `to-tour` work);
 `remodel replay` loads the file. Settings a game keeps outside the EEPROM
@@ -219,8 +258,10 @@ where the menu, settings, `saves.rs` and window handlers already act
 
 ## Replay
 
-1. **Exact** (built): `remodel replay FILE`, no window, no GPU. From `start`, runs frame
-   by frame applying `i` lines and machine-affecting `e` lines (cheats),
+1. **Exact** (built): `remodel replay FILE`, no window, no GPU. From `start`
+   (power-on, or the state file loaded and checked), runs frame
+   by frame applying `i` lines, loading each `l` line's state where the
+   recording loaded it, and machine-affecting `e` lines (cheats),
    checks every `h`, prints frames, final hash, host speed and `ok` or
    `diverged`; exit 1 on divergence. Used as the regression check across
    builds, like `scene-verify` but from a person's play.
@@ -280,7 +321,7 @@ again after the summaries.
 ## Makefile targets
 
 ```
-record: ## Play GAME= and record it to out/GAME/recordings/NAME.rmrec (RECORD_NAME=, HASH_EVERY=; START=resume|slotN comes with stage 5): inputs per frame, state hashes and the perf log (player events come with stage 6); not committed
+record: ## Play GAME= and record it to out/GAME/recordings/NAME.rmrec (RECORD_NAME=, HASH_EVERY=, START=resume|quick|slotN): inputs per frame, state hashes and the perf log (player events come with stage 6); not committed
 replay: release ## Replay RECORDING= exactly, no window, checking its state hashes (exit 1 on divergence)
 replay-live: release ## Replay RECORDING= in the player at real speed with --perf-log (EVENTS=frame|wall; HEADLESS=1 on a private sway)
 replay-matrix: release ## Replay RECORDING= over VARY="present=fifo,mailbox preset=original,fast" and print speed, gaps, underruns and pitch per cell (REPEAT=N)
@@ -296,7 +337,7 @@ perf-log: release ## Run GAME= for SECS= from a coin-start snapshot with --perf-
 ## CLI flags
 
 ```
-remodel-play --record NAME | --hash-every N | --replay FILE
+remodel-play --start-from resume|quick|slotN | --record NAME | --hash-every N | --replay FILE
              --events frame|wall | --perf-log [FILE]
 remodel replay FILE
 remodel recording info|from-tour|to-tour|matrix|bisect FILE
@@ -315,7 +356,7 @@ bytes only).
 
 ## Staged build plan
 
-Stages 1 to 4 are **built**; the "Check" of each was run:
+Stages 1 to 5 are **built**; the "Check" of each was run:
 
 1. `--frames 600` left one file with a `machine` and a `frame times` line, two
    runs two files, `play.log` unchanged.
@@ -334,6 +375,21 @@ Stages 1 to 4 are **built**; the "Check" of each was run:
 4. `--input coin-start --frames 3000 --fast --record x --record-tour t` replays
    to the same final hash, and `recording to-tour` gives the line
    `--record-tour` wrote (`y|3000f|coin1@1100-1104,start@1250-1254`).
+5. A quick save made with `--nav select+next@3 --frames 600` (the pad's quick
+   save; frame 139). `--start-from quick --input coin1@200-204,start@300-304
+   --frames 1200 --fast --record chk` wrote a recording starting `start state
+   chk.start.save frame 139 hash 36f37ec6eb743ac6` (954 KB), and `remodel replay`
+   ran its 1061 frames in 0.61 s (34x real time), checked 3 hashes (the state,
+   the `h 600`, the end) and ended on the player's own final hash
+   `ebb9d029bb2da24d`. A paced run with a mid-session save and two quick loads
+   (`--nav select+next@3,select+prev@7,select+prev@9 --frames 1500 --record`)
+   wrote two `l` lines and two state files, ended at frame 1500 and 1857
+   frames run; it replayed in 1.4 s to the same final hash `6d33e9c76d0494e3`
+   with 6 hashes checked. Changing the coin press at frame 900 (after both
+   loads) reported `diverged: frame 1200 ... last good frame 600`; removing a
+   state file is an error naming it. Unit tests cover a start state and loads
+   round trip, version 1 files unchanged, malformed starts and loads and every
+   prefix of such a file.
 
 1. **Perf-log file.** `--perf-log [FILE]`, timestamped default, `make perf-log`.
    Check: a `--frames 600` run leaves one file with a `machine` and a `frame
@@ -347,9 +403,9 @@ Stages 1 to 4 are **built**; the "Check" of each was run:
 4. **Recording in the player**, power-on, inputs and hashes only. Check: `--input
    coin-start --frames 3000 --record x` replays (stage 3) to the same hash and
    its inputs equal `--record-tour`'s for the same run.
-5. **Start states and loads.** Continue, quick resume, slots, mid-session load.
-   Check: record from a quick save made with `--frames`; one with a mid-session
-   load replays exactly.
+5. **Start states and loads** (built). Continue, quick resume, slots, mid-session load.
+   Built; check: record from a quick save made with `--frames`; one with a
+   mid-session load replays exactly.
 6. **Player events** (`e` lines, replay through `stress::Action`). Check:
    `--stress-settings 7 --record` replays exactly, and its live replay ends with
    the same settings dump.
@@ -363,6 +419,13 @@ Stages 1 to 4 are **built**; the "Check" of each was run:
    perf log, no state) for an issue.
 
 ## Open questions
+
+- A load costs a state file (about 1 MB for Top Skater, more for 2B games). A
+  session of many quick loads is large; states could be shared by hash, or
+  stored as a delta from the previous one. Not done: ask when a real session
+  needs it.
+- A start or load with cheats on is refused or ends the recording. A cheat
+  could be an event that replay applies (stage 6) rather than a stop.
 
 - Text with raw bytes per changed frame (1.4 MB per 10 min of steering) or a
   binary delta form (~100 KB)? **Decided: text** for readability; revisit for

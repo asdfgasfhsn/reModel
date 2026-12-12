@@ -175,7 +175,12 @@ usage: remodel-play [options]
                      lines are also written to FILE, by default
                      <data>/perf/GAME-YYYYMMDD-HHMMSS.log (the last 20
                      kept); the path is printed at the start and the end
-  --record [NAME]    record the game, played from power-on, as a text file
+  --start-from W     with --game, start from where the game was left
+                     (`resume`, Continue), the quick save (`quick`) or save
+                     slot N (`slot3`) instead of power-on; the default is
+                     power-on. Recordings (--record) keep that state
+  --record [NAME]    record the game, played from power-on or --start-from
+                     a state, as a text file
                      NAME.rmrec in <data>/GAME/recordings/ (default name
                      GAME-YYYYMMDD-HHMMSS; a path with a / is used as it is):
                      the input bytes each frame ran with and a state hash
@@ -183,8 +188,8 @@ usage: remodel-play [options]
                      replay NAME.rmrec` can check the game plays out the same.
                      Turns --perf-log on, to NAME.perf.log; keeps your EEPROM
                      as NAME.eeprom if it is not the factory one. Not with
-                     run-ahead or link play (refused); a loaded state ends it
-                     (docs/replay.md)
+                     run-ahead or link play (refused); the states it starts
+                     from and loads are kept beside it (docs/replay.md)
   --present M        the present mode: fifo (vsync, waits for the
                      compositor), mailbox or immediate (do not wait; for
                      telling a slow compositor from a slow GPU), or auto
@@ -501,7 +506,9 @@ struct Options {
     /// `--perf-log FILE`: where the perf lines are also written (default:
     /// `<data>/perf/GAME-YYYYMMDD-HHMMSS.log`).
     perf_log_file: Option<PathBuf>,
-    /// `--record [NAME]`: record the game from power-on (`rec`); the name, if given.
+    /// `--start-from`: where `--game` starts (default power-on).
+    start_from: library::Start,
+    /// `--record [NAME]`: record the game (`rec`); the name, if given.
     record: Option<Option<String>>,
     /// `--hash-every N`: frames between the recording's state hashes.
     hash_every: u64,
@@ -579,6 +586,21 @@ enum NetMode {
     Join(String),
 }
 
+/// `--start-from`'s value: `resume`, `quick` or `slotN`.
+fn parse_start_from(v: &str) -> Result<library::Start, String> {
+    match v {
+        "resume" => Ok(library::Start::Resume),
+        "quick" => Ok(library::Start::Slot(0)),
+        "new" | "power-on" => Ok(library::Start::New),
+        _ => v
+            .strip_prefix("slot")
+            .and_then(|n| n.parse::<u8>().ok())
+            .filter(|&n| (1..menu::SLOTS).contains(&n))
+            .map(library::Start::Slot)
+            .ok_or_else(|| format!("--start-from {v}: resume, quick, slot1 to slot{} or new", menu::SLOTS - 1)),
+    }
+}
+
 /// `--nav`'s list: NAME[+NAME]@SECONDS[:HELD], pad buttons pressed together
 /// at SECONDS and released HELD seconds later (default 0.08).
 fn parse_nav(list: &str) -> Result<std::collections::VecDeque<(f64, pad::Event)>, String> {
@@ -643,6 +665,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         perf_log_file: None,
         record: None,
         hash_every: rec::HASH_EVERY,
+        start_from: library::Start::New,
         present: None,
         catalogue_dir: None,
         catalogue_every: 60,
@@ -745,6 +768,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                     o.perf_log_file = Some(PathBuf::from(f));
                 }
             }
+            "--start-from" => o.start_from = parse_start_from(&value()?)?,
             "--record" => o.record = Some(args.next_if(|n| !n.starts_with('-'))),
             f if f.starts_with("--record=") => o.record = Some(Some(f["--record=".len()..].to_string())),
             "--hash-every" => {
@@ -2279,7 +2303,7 @@ impl Play {
                 }
                 None => None,
             };
-            // `--record`: only a single game from power-on, and not on run-ahead.
+            // `--record`: only a single game, and not on run-ahead.
             let recording = self.opts.record.is_some() && !self.rec_used;
             if recording {
                 if linked.is_some() || net_play.is_some() {
@@ -2297,9 +2321,6 @@ impl Play {
                         "--record: {}: its gun aim is not in the input bytes, so its recordings are not supported yet",
                         game.id
                     ));
-                }
-                if !matches!(from, library::Start::New) {
-                    return Err("--record: only a game started new (from power-on) is recorded yet".into());
                 }
             }
             let (mut machine, jit_list) =
@@ -2827,6 +2848,9 @@ impl Play {
             Ok(()) => {
                 // Exactly the cheats the save was made with: none for one made with none.
                 s.set_cheats(&cheats);
+                if let Some(r) = &mut self.rec {
+                    r.note_load();
+                }
                 s.states_loaded.push(path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()));
                 let marked = !s.machine.bus.holds.is_empty();
                 self.epoch = Instant::now() - Duration::from_secs_f64(s.machine.frames as f64 / FPS);
@@ -7191,7 +7215,7 @@ fn main() {
                 Some(NetMode::Join(addr)) => play.net_lobby_for(&set, None, Some(addr)),
                 Some(host) => play.net_lobby_for(&set, Some(host), None),
                 None => {
-                    play.start_game_n(&set, library::Start::New, players);
+                    play.start_game_n(&set, play.opts.start_from, players);
                     if let Some(name) = play.opts.scene.clone() {
                         play.load_scene(&set, &name);
                     }

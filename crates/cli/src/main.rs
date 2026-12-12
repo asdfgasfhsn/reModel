@@ -542,8 +542,8 @@ commands:
                        its header and counts; a tour (or --input SCRIPT with
                        --frames N or --steps N) as a recording; a recording
                        as a tour line. --file FILE, --hash HEX, --label NAME
-  replay FILE          run a recording from power-on without a window, with
-                       its input bytes frame by frame, checking every state
+  replay FILE          run a recording from power-on or its start state, no window, with
+                       its input bytes frame by frame, loading the states it loaded, checking every state
                        hash in it; prints frames, final hash, speed and ok or
                        diverged (exit 1). The game is the recording's
   run [STEPS] [SNAP]   boot on the reference interpreter and report what

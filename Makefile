@@ -428,9 +428,9 @@ perf-log: ## Run GAME= (default topskatr) in the player for SECS= (default 30) f
 # Recordings (docs/replay.md): a session as text, replayed headless.
 RECORDING ?=
 RECORD_NAME ?=
-record: ## Play GAME= (default topskatr) from power-on and record it to out/GAME/recordings/RECORD_NAME.rmrec (default name GAME-YYYYMMDD-HHMMSS; HASH_EVERY=N frames between state hashes, default 600): the input bytes each frame ran with and the hashes, with the perf log beside it as NAME.perf.log and your EEPROM as NAME.eeprom if it is not the factory one; replay it with make replay RECORDING=. Not with run-ahead or link play; PLAY_ARGS (docs/replay.md; the recordings are your own play and never committed)
+record: ## Play GAME= (default topskatr) and record it (from power-on, or START=resume|quick|slotN from the game's Continue, quick save or a slot: the state is kept beside the recording, and states you load while playing are kept too) to out/GAME/recordings/RECORD_NAME.rmrec (default name GAME-YYYYMMDD-HHMMSS; HASH_EVERY=N frames between state hashes, default 600): the input bytes each frame ran with and the hashes, with the perf log beside it as NAME.perf.log and your EEPROM as NAME.eeprom if it is not the factory one; replay it with make replay RECORDING=. Not with run-ahead or link play; PLAY_ARGS (docs/replay.md; the recordings are your own play and never committed)
 	$(call release_build,remodel-play)
-	$(CAP) $(PLAY) --game $(GAME) --rom $(ROM) $(if $(filter 0,$(JIT)),--no-jit) --record $(RECORD_NAME) $(if $(HASH_EVERY),--hash-every $(HASH_EVERY)) $(PLAY_ARGS)
+	$(CAP) $(PLAY) --game $(GAME) --rom $(ROM) $(if $(filter 0,$(JIT)),--no-jit) $(if $(START),--start-from $(START)) --record $(RECORD_NAME) $(if $(HASH_EVERY),--hash-every $(HASH_EVERY)) $(PLAY_ARGS)
 
 replay: release ## Replay RECORDING=FILE.rmrec exactly, without a window or GPU (the game is the recording's; JIT on): its input bytes frame by frame, every state hash in it checked; prints frames, final hash, speed and ok or diverged (exit 1, naming the frames it went wrong in; docs/replay.md)
 	@test -n "$(RECORDING)" || { echo "replay: RECORDING=FILE.rmrec is required (make record GAME= makes one)"; exit 2; }

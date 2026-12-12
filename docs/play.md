@@ -953,9 +953,11 @@ with the 600 frames it went wrong in. `--record` turns `--perf-log` on, to
 `NAME.perf.log` beside it, and keeps the EEPROM the game started with as
 `NAME.eeprom` unless it is the factory one (the recording then replays with
 your coins and settings; delete that file to share the recording without them).
-It is refused with run-ahead, link and network play, and a game started from
-Continue or a slot; a state loaded during the session, or a cheat turned on,
-ends the recording there. Details and what comes next: docs/replay.md.
+It is refused with run-ahead, link and network play. `--start-from
+resume|quick|slotN` starts the game from Continue, the quick save or a slot, and
+the recording keeps that state as `NAME.start.save`; a state loaded during the
+session is kept as `NAME.loadN.save` and the recording goes on (about 1 MB each
+for Top Skater). A cheat turned on ends the recording there. Details and what comes next: docs/replay.md.
 
 ### Slowdowns
 

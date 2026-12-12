@@ -1,7 +1,7 @@
-//! `remodel replay FILE`: run a recording (docs/replay.md) from power-on,
-//! headless, with the recorded input bytes as each frame starts, checking
-//! every state hash on the way and the one at the end. Exit 1 on a
-//! divergence. Nothing here draws or plays sound: the machine alone.
+//! `remodel replay FILE`: run a recording (docs/replay.md) from power-on or its
+//! start state, headless, with the recorded input bytes as each frame starts,
+//! loading the states it loaded mid-session, checking every state hash on the
+//! way and the one at the end.
 
 use crate::recording_cmd::read;
 use std::path::Path;
@@ -16,6 +16,8 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
 struct Checks<'a> {
     rec: &'a model2::recording::Recording,
     next: usize,
+    /// One past the last hash of the part being run.
+    end: usize,
     checked: u64,
     /// The last frame whose hash matched (0 before any).
     good: u64,
@@ -25,7 +27,7 @@ impl Checks<'_> {
     /// Compare the hash recorded for the frame the machine is at (as it
     /// starts, before its inputs are applied); Some(what went wrong).
     fn at(&mut self, m: &mut model2::Machine) -> Option<String> {
-        while let Some(&(f, want)) = self.rec.hashes.get(self.next).filter(|h| h.0 <= m.frames) {
+        while let Some(&(f, want)) = self.rec.hashes[..self.end].get(self.next).filter(|h| h.0 <= m.frames) {
             self.next += 1;
             if f < m.frames {
                 continue;
@@ -54,12 +56,6 @@ pub fn run(o: &crate::Opts) -> ExitCode {
         Ok(r) => r,
         Err(e) => return fail(e),
     };
-    if !rec.from_power_on() {
-        return fail(format!(
-            "{file}: only a recording from power-on replays so far (start {})",
-            rec.get("start").unwrap_or("?")
-        ));
-    }
     let game = match romset::games::find(&rec.game) {
         Ok(g) => g,
         Err(e) => return fail(format!("{file}: {e}")),
@@ -91,42 +87,88 @@ pub fn run(o: &crate::Opts) -> ExitCode {
         None => println!("eeprom        factory"),
     }
     let end = rec.end.clone().unwrap_or_default();
-    let (frames, steps) = (rec.frames(), end.steps);
+    let steps = end.steps;
+    let dir = path.parent().unwrap_or(Path::new(""));
+    // A state the recording keeps, loaded into the machine; its frame and hash
+    // must be the ones the recorder saw (else the file or this build's loading
+    // is not the recorder's).
+    let load_state = |m: &mut model2::Machine, file: &str, frame: u64, want: u64| -> Result<(), String> {
+        let p = dir.join(file);
+        let data =
+            std::fs::read(&p).map_err(|e| format!("{}: {e} (a recording's states stay beside it)", p.display()))?;
+        model2::load_session_parts(m, &data).map_err(|e| format!("{}: {e}", p.display()))?;
+        let got = m.bus.state_hash();
+        if m.frames != frame || got != want {
+            return Err(format!(
+                "{}: loaded at frame {} with hash {got:016x}; the recording has frame {frame}, {want:016x}",
+                p.display(),
+                m.frames
+            ));
+        }
+        Ok(())
+    };
+    let segments = rec.segments();
+    let from = match (rec.start_state().is_some(), rec.loads.len()) {
+        (false, 0) => String::new(),
+        (st, n) => format!(
+            " ({}{})",
+            if st { "from a saved state" } else { "from power-on" },
+            if n > 0 { format!(", {n} states loaded") } else { String::new() }
+        ),
+    };
     println!(
-        "replay        {} from {file}: {}",
+        "replay        {} from {file}: {}{from}",
         game.id,
         match steps {
             Some(n) => format!("{n} instructions"),
-            None => format!("{frames} frames"),
+            None => format!("{} frames", rec.frames_run()),
         }
     );
     let started = std::time::Instant::now();
-    let (mut cursor, mut last_frame) = (0, 0);
-    let mut checks = Checks { rec: &rec, next: 0, checked: 0, good: 0 };
-    let apply = |m: &mut model2::Machine, cursor: &mut usize| {
-        let (i, a) = rec.inputs_at(cursor, m.frames, &game.controls);
-        m.bus.inputs = i;
-        m.bus.analog = a;
-    };
-    let mut diverged = checks.at(&mut m);
-    apply(&mut m, &mut cursor);
-    while diverged.is_none() {
-        let done = match steps {
-            Some(n) => m.cpu.icount >= n,
-            None => m.frames >= frames,
+    let mut checks = Checks { rec: &rec, next: 0, end: 0, checked: 0, good: 0 };
+    let mut diverged = None;
+    'parts: for (k, seg) in segments.iter().enumerate() {
+        // Where this part begins: power-on, the start state, or a load.
+        let state = match seg.load {
+            Some(l) => Some((rec.loads[l].file.clone(), rec.loads[l].frame, rec.loads[l].hash)),
+            None => rec.start_state().map(|s| (s.file, s.frame, s.hash)),
         };
-        if done {
-            break;
+        if let Some((f, frame, hash)) = state {
+            if let Err(e) = load_state(&mut m, &f, frame, hash) {
+                return fail(e);
+            }
+            checks.checked += 1;
         }
-        let budget = steps.map_or(u64::MAX / 2, |n| n - m.cpu.icount);
-        if let Err(stop) = m.run_slice(budget) {
-            return fail(format!("the machine stopped at frame {}: {stop:?}", m.frames));
+        (checks.next, checks.end, checks.good) = (seg.hashes.start, seg.hashes.end, seg.frame);
+        let inputs = &rec.inputs[seg.inputs.clone()];
+        let (mut cursor, mut last_frame) = (0, m.frames);
+        let apply = |m: &mut model2::Machine, cursor: &mut usize| {
+            let (i, a) = model2::recording::inputs_in(inputs, cursor, m.frames, &game.controls);
+            m.bus.inputs = i;
+            m.bus.analog = a;
+        };
+        let last = k + 1 == segments.len();
+        diverged = checks.at(&mut m);
+        apply(&mut m, &mut cursor);
+        while diverged.is_none() {
+            let done = match steps {
+                Some(n) if last => m.cpu.icount >= n,
+                _ => m.frames >= seg.until,
+            };
+            if done {
+                continue 'parts;
+            }
+            let budget = steps.filter(|_| last).map_or(u64::MAX / 2, |n| n - m.cpu.icount);
+            if let Err(stop) = m.run_slice(budget) {
+                return fail(format!("the machine stopped at frame {}: {stop:?}", m.frames));
+            }
+            if m.frames != last_frame {
+                last_frame = m.frames;
+                diverged = checks.at(&mut m);
+                apply(&mut m, &mut cursor);
+            }
         }
-        if m.frames != last_frame {
-            last_frame = m.frames;
-            diverged = checks.at(&mut m);
-            apply(&mut m, &mut cursor);
-        }
+        break;
     }
     let secs = started.elapsed().as_secs_f64();
     let final_hash = m.bus.state_hash();
