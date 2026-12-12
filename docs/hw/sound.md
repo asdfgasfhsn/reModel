@@ -992,9 +992,11 @@ INPUT=coin-start STEPS=900000000` and `make sound GAME=bel`.
   enables it. Without a TxRDY interrupt nothing was sent. The board model
   now raises request bit 10 whenever it is enabled, the UART's command
   register has TxEN set and the transmitter took its last byte at least a
-  byte time ago (10 bits at 31.25 kbaud). The other games never enable
-  bit 10, so they're unaffected (their command streams and renders are
-  byte-identical).
+  byte time ago (10 bits at 31.25 kbaud), and not within four instructions of
+  a write to the enable register (`vcop2` enables it too: its queue code
+  writes the enable, then the queue length, and an interrupt in between lost
+  a message; docs/games/vcop2.md). Games that do not enable bit 10 are
+  unaffected (their command streams and renders are byte-identical).
 - **Commands.** The same `A0 xx yy` three-byte messages as the Sega games;
   2,214 bytes boot to game over in a coin-start run. Nothing is written
   to MOBUF.

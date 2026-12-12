@@ -96,6 +96,29 @@ new from the board model.
   32,767, -20 dBFS, RMS -36 to -43 dBFS a 5 s block, no clipping).
   *Unconfirmed:* by ear, and the level: `volume_db` is 0 (a listening
   choice, `srallyc` has 10).
+- *Confirmed (by running it, 2026-12, issue #30):* **stage 1's music was
+  lost** (BEGINNER; the other stages' played). The i960 sends sound
+  commands as 3-byte `A0 cc dd` messages from a 16-entry ring (message
+  queue at `0x5D0610`, count `0x5D05FC`, head `0x5D05E4`, tail `0x5D0600`)
+  drained by the UART's TxRDY interrupt (I/O request bit 10), as `bel`'s.
+  The enqueue code (`0x5A4C0`) writes the interrupt enable (`0xE80004`),
+  *then* stores the new count; the interrupt handler (`0x5A3B0`) resets the
+  ring when it finds the count 0 and idle. reModel raised the interrupt in
+  the very next instruction after the enable write, so the handler ran
+  between the two stores, reset the tail, and the second message queued in
+  a frame was read back from an empty slot: it left as `00 00 00` (the
+  stray zero bytes in `sound-tx.txt`), every time. Stage 1's start queues
+  the stop-note `A0 11 1E` and then the music `A0 10 04` (the stage's
+  script, in the program ROM, pairs a time and a message); the music was
+  the second. The same loss took `A0 12 5A` after the stage select's
+  fade-out `A0 03 20` and `A0 13 2E` after the start's `A0 00 01`. With the
+  TxRDY interrupt following an enable write by four instructions
+  (`UART_IRQ_LATENCY`, `crates/model2/src/bus.rs`) the stream has every
+  message and no stray zeros, `make sound` of a BEGINNER run plays the
+  stage 1 music (1,964 key-ons in the run, 1,355 before; `A0 10 04` alone
+  renders music, 66 key-ons in 20 s).
+  *Unconfirmed:* the four instructions (the game needs more than one; the
+  hardware's latency is not measured) and by ear.
 - *Confirmed (by running it):* the idle loop is the wait for the next
   frame at `0x36FC`-`0x3707`, a poll of the work RAM byte `0x500000` until
   an interrupt handler changes it, as `vf2`'s: 84-85% of a coin-start

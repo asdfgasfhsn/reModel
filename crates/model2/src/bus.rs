@@ -1230,6 +1230,9 @@ impl Model2Bus {
             }
             0x00e8_0004 => {
                 self.irq_enable = v;
+                // The TxRDY line follows an enable write a few instructions
+                // later, not within the next one (`Uart::hold`).
+                self.uart.hold(self.now + UART_IRQ_LATENCY);
                 self.events_dirty = true;
             }
             0x00f0_0000..=0x00f0_000f => {
@@ -2336,6 +2339,15 @@ state::fields!(Timer { reload, started_at, running });
 /// One byte on the sound link: 10 bits at 31.25 kbaud, in 25 MHz cycles.
 const UART_BYTE_CYCLES: u64 = 8_000;
 
+/// Cycles from a write to the interrupt enable register to the UART's TxRDY
+/// interrupt reaching the i960: four instructions. vcop2's (and the Sega
+/// library's) command queue enables the interrupt one instruction before it
+/// stores the new queue length; an interrupt taken in between saw an empty
+/// queue, reset it, and lost the message just queued (the second of two in
+/// one frame, as stage 1's music; docs/games/vcop2.md). The number is a
+/// guess: the game needs more than one instruction, nothing bounds it above.
+const UART_IRQ_LATENCY: u64 = 12;
+
 /// The sound link UART's transmit side (an 8251-type uPD71051), as far as
 /// its TxRDY interrupt needs: bel sends its sound commands a byte per
 /// interrupt (docs/hw/peripherals.md). The first control write after a
@@ -2367,6 +2379,11 @@ impl Uart {
         } else {
             self.tx_enabled = b & 1 != 0;
         }
+    }
+
+    /// Keep TxRDY from raising the interrupt before cycle `until`.
+    fn hold(&mut self, until: u64) {
+        self.ready_at = self.ready_at.max(until);
     }
 
     #[inline]
@@ -2477,6 +2494,31 @@ mod tests {
         assert_eq!((b.read32(0x00e8_0000), b.read32(0x00e8_0004)), (0x400, 0x400));
         b.write32(0x00e8_0004, 1);
         assert_eq!(b.read32(0x00e8_0004), 0, "a masked request isn't enabled");
+    }
+
+    /// The UART's TxRDY interrupt reaches the i960 a few instructions after
+    /// the enable register is written, not at the next one: the sound
+    /// command queue of `vcop2` (and `bel`'s) writes the enable, then the
+    /// new queue length, and an interrupt between the two reset the queue
+    /// and lost the message (stage 1's music in `vcop2`).
+    #[test]
+    fn uart_interrupt_follows_the_enable_write_by_a_few_instructions() {
+        let mut b = bus("vcop2");
+        let mut cpu = i960::cpu::Cpu::default();
+        b.write16(0x01c8_0002, 0x4e); // mode
+        b.write16(0x01c8_0002, 0x37); // command: transmitter on
+        b.write32(0x00e8_0004, 0x401);
+        b.retire_insn(&mut cpu);
+        assert_eq!(b.read32(0x00e8_0000) & IRQ_UART, 0, "not in the very next instruction");
+        for _ in 0..4 {
+            b.retire_insn(&mut cpu);
+        }
+        assert_ne!(b.read32(0x00e8_0000) & IRQ_UART, 0, "a few instructions later");
+        // Writing the enable again holds it off again.
+        b.write32(0x00e8_0000, !IRQ_UART);
+        b.write32(0x00e8_0004, 0x401);
+        b.retire_insn(&mut cpu);
+        assert_eq!(b.read32(0x00e8_0000) & IRQ_UART, 0);
     }
 
     /// `copy_from` leaves the state a load of a save would (the same state
