@@ -504,6 +504,16 @@ mirror's box). Checked at 16:9 (bit-identical to before), 21:9, 32:9.
   (the 3D layer has long been drawn that way); a monitor black level that takes the low end off both
   layers would darken the sky and the backdrop together and keep the seam hidden, and would keep the HUD's
   reds red, but the games' tables for this board give no sign of a floor (`model2.md` 6.1).
+  *Checked (2026-12-14, from the capture's palette RAM, nothing else):* the column is read as the 3D
+  path reads the table (row = the 5-bit component, 256 words a row, column `0x40`); it is the same in
+  all 35 captured frames (no fade), 0, 38, 54, 66 ... 255, a smooth gamma-like curve (close to
+  `255 * (c/31)^0.55`), and past column 63 every row holds one constant, so the layout is right. The
+  HUD reds in tile palette RAM include (31,0,0) and many (31,4-6,0): through the column the latter
+  have green 78-96, orange. No mapping can keep both the backdrop (red 6 must become 96) and these
+  reds pure (green 6 must stay about 49): the same input would need two outputs, and nothing the game
+  writes separates them (one column, no per-plane or per-bank selector found; tile entries carry only
+  bank and priority). So the orange is what the table says; whether the cabinet's monitor shows it
+  so is *unconfirmed*.
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start with gas to frame 6,900, the first stage reached):* no tile sky either: all four tile maps are blank or HUD-only and every scroll register is 0 through the race, so there is no tile-map seam and nothing for `SkySpec`. `srallycb` and `srallyp` were not run (they share the parent's scenery; *unconfirmed*).
 
 ## Memory test
