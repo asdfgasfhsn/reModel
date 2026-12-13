@@ -3973,6 +3973,8 @@ fn run(
     }
     // The original Model 2's settings live on the I/O board: its 128-byte record, as the game
     // left it (to find a program's own defaults and layout; game-derived: stays in out/).
+    // The backup SRAM as it ends (to see which games keep records there; game-derived: stays in out/).
+    let _ = std::fs::write(dir.join("sram-end.bin"), b.backup_ram());
     let io_store = b.io_store_dump(128);
     if !io_store.is_empty() {
         let _ = std::fs::write(dir.join("iostore.bin"), io_store);

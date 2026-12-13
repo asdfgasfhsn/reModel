@@ -3,7 +3,8 @@
 //! `docs/play.md`, "Factory settings".
 //!
 //! The files are the game's `eeprom.bin`, the settings it keeps outside the
-//! EEPROM (`romset::Kept`: `io-settings.bin` or `sram.bin`), its resume
+//! EEPROM (`romset::Kept`: `io-settings.bin` or `sram.bin`; every game's
+//! `sram.bin` is its backup SRAM, with its high scores), its resume
 //! state (Continue), and, for link play, the linked sets' own copies
 //! (`SET-linkN/eeprom-I.bin` and their resume states). Save slots, the
 //! game's controls and reModel's settings are not touched.

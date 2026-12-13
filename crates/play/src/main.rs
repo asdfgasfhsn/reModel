@@ -1234,6 +1234,10 @@ struct Session {
     /// Where the game keeps settings outside its EEPROM, and what that store held at power-on
     /// (the file saved only if the game changed it; none in link or network play).
     kept: Option<(romset::Kept, Vec<u8>)>,
+    /// The backup SRAM as the cabinet's battery keeps it (high scores and best times), for a
+    /// game whose settings store isn't the SRAM already: what it held at power-on (`sram.bin`
+    /// saved only if the game changed it; none in link, network, scripted or replayed play).
+    backup: Option<Vec<u8>>,
     /// The game's cheats: its poke table's labelled lines. Which are on is
     /// `machine.bus.holds` (none when a game starts).
     cheat_defs: Vec<romset::pokes::Poke>,
@@ -1327,6 +1331,7 @@ impl Session {
             link: None,
             free_play: false,
             kept: None,
+            backup: None,
             net: None,
             cheat_defs: romset::pokes::cheats(game),
             cheats_ever: Vec::new(),
@@ -1423,6 +1428,25 @@ impl Session {
             let _ = std::fs::write(self.dir().join("eeprom.bin"), image);
         }
         self.save_kept();
+        self.save_backup();
+    }
+
+    /// Keep the backup SRAM (`sram.bin`) if the game changed it, as a cabinet's battery keeps
+    /// it between sessions. Not for the preview; a free play session still keeps its records
+    /// (the free play bytes patch the EEPROM or the I/O board's record, never the SRAM).
+    fn save_backup(&self) {
+        let Some(loaded) = &self.backup else { return };
+        if self.preview {
+            return;
+        }
+        let image = self.machine.bus.backup_ram().to_vec();
+        if image == *loaded {
+            return;
+        }
+        let _ = std::fs::create_dir_all(self.dir());
+        if let Err(e) = std::fs::write(self.dir().join(romset::kept::Kept::BackupRam.file()), image) {
+            eprintln!("sram.bin: can't keep the game's records: {e}");
+        }
     }
 
     /// Keep the settings the game holds outside its EEPROM (the I/O board's
@@ -2473,6 +2497,28 @@ impl Play {
                     }
                 }
             });
+            // The backup SRAM's records (high scores, best times) for a game whose settings
+            // store isn't the SRAM (that one's whole SRAM is `kept_file` already): single play
+            // only, never a replay or a scripted run.
+            let keeps_backup = kept != Some(romset::Kept::BackupRam)
+                && linked.is_none()
+                && net.is_none()
+                && !replaying
+                && script.is_none();
+            let backup_file = keeps_backup
+                .then(|| std::fs::read(dir.join(romset::kept::Kept::BackupRam.file())).ok())
+                .flatten()
+                .filter(|image| {
+                    let ok = image.len() == romset::kept::SRAM_BYTES;
+                    if !ok {
+                        eprintln!(
+                            "{}: ignored, not {} bytes",
+                            dir.join("sram.bin").display(),
+                            romset::kept::SRAM_BYTES
+                        );
+                    }
+                    ok
+                });
             // Free play: the game's own coin setting (for a network session, in the master's settings).
             let free_play = !replaying && values.free_play.on(linked.is_some() || net_play.is_some());
             match linked {
@@ -2557,10 +2603,15 @@ impl Play {
             // What the store holds at power-on (after the file or free play), to see
             // whether the game changed it.
             let kept_base = kept.map(|k| (k, machine.bus.settings_dump(k.store(), k.size())));
+            if let Some(image) = &backup_file {
+                machine.bus.settings_load(romset::SettingsStore::BackupRam, image);
+            }
+            let backup = keeps_backup.then(|| machine.bus.backup_ram().to_vec());
             let mut s = Session {
                 script,
                 jit_list,
                 kept: kept_base,
+                backup,
                 free_play: free_play && net_play.is_none() && linked.is_none(),
                 eeprom_factory,
                 ..Session::new(game, machine, sound, values.geo_chip)

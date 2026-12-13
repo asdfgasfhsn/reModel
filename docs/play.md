@@ -91,7 +91,7 @@ person files the report and attaches the file. In the zip:
 | `play.log`, `play.prev.log` | the last two sessions' logs (the last 3 MB of each) |
 | `crash.dmp`, `hang.dmp` | Windows only, if present; binary and **not redacted**: a dump holds memory, paths and the user name |
 | `settings.txt` | the game's settings in use, those it has of its own marked (with a game only) |
-| `eeprom.bin`, and `sram.bin` or `io-settings.bin` if the game keeps one | the game's own settings, from its folder in the data folder (with a game only, if it has saved any): the test menu's difficulty, credits and link type, and the high scores. Binary, not redacted (no paths in them), and **never ticked to begin with** |
+| `eeprom.bin`, `sram.bin` (every game's backup SRAM: records, and for some games their settings) and `io-settings.bin` if the game keeps one | the game's own settings, from its folder in the data folder (with a game only, if it has saved any): the test menu's difficulty, credits and link type, and the high scores. Binary, not redacted (no paths in them), and **never ticked to begin with** |
 | `frame.png` | the game's own frame (640x480, no menu or bezel) as it was when the report was opened; ticked for Picture, optional otherwise (with a game running only) |
 | `pacing.txt` | how this session paced, without `--perf-log`: how long it has run and how much of that paused, frames emulated, the time between redraws and the host's emulation time per frame (median, p95, p99, worst, from fixed quarter-millisecond buckets, so nothing grows), frames emulated slower than the game's frame period, redraws over 25 and 50 ms, audio underruns (with a game only) |
 | `perf.log` | this run's `--perf-log` file, else the newest `GAME-YYYYMMDD-HHMMSS.log` of the report's game in `<data>/perf/` (with a game only; no other game's log) |
@@ -2546,8 +2546,8 @@ is cleared." Select it, and "Press again: high scores and records are erased
 too" shows; select it again within four seconds. The player then:
 
 1. deletes the set's `eeprom.bin` and the file for settings kept outside the
-   EEPROM (`io-settings.bin` for `daytona`, `desert`; `sram.bin` for
-   `vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h`), and the
+   EEPROM (`io-settings.bin` for `daytona`, `desert`; `sram.bin`, the
+   backup SRAM with the high scores, for every game), and the
    game's resume state (`saves/resume.save`). For link play it also deletes the
    linked sets' own files (`<set>-linkN/eeprom-I.bin` and their resume state);
 2. with the game running, **drops the session without saving it** and starts
@@ -2573,8 +2573,19 @@ player keeps):* `vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`,
 `von` and `sgt24h` keep their settings in the SRAM, `daytona` and `desert`
 on the I/O board, and every other game in its EEPROM. No game splits its
 settings across stores (`von` writes both; either alone restores them). The
-SRAM of the other games holds counters and bookkeeping (no game was played to
-game over, so high scores are unconfirmed) and is not kept.
+SRAM of the other games holds counters, bookkeeping and, as on a cabinet, the
+high scores and best times, which the cabinet's battery keeps: the player
+keeps the whole SRAM of **every** game in `sram.bin` (read at power-on,
+written where `eeprom.bin` is, only if the game changed it), beside the
+settings file the game may already have (`daytona` and `desert` have
+`io-settings.bin` and `sram.bin`). *Confirmed for `srallyc` (a scripted
+race's result changed the SRAM, never the EEPROM, `docs/games/srallyc.md`,
+"Settings persistence"); unconfirmed for the other games' tables*, which
+nobody has played to a record yet. Link play, network games, scripted
+(`--input`) and replayed runs and the launcher's preview neither read nor
+write it (link play's per-machine SRAM is not kept: only the EEPROMs are);
+the command-line `run` and the benchmarks never read it, so their hashes
+do not depend on what was played.
 
 Leave alone what only a cabinet needs: the GUN SETTING (calibration, which
 the player's own aiming does not use), the link role (LINK ID, LINK TYPE,
@@ -2583,7 +2594,7 @@ game starting alone (Daytona USA waits for a network board that is not
 there). BACKUP RAM CLEAR and ALL INITIALIZE put the game's own defaults back.
 To start from the defaults again, use **Factory settings** (below), or
 delete the set's `eeprom.bin` and the settings file next to it
-(`<set>/io-settings.bin` or `<set>/sram.bin`) with the player closed.
+(`<set>/io-settings.bin` and `<set>/sram.bin`: the SRAM holds the records too) with the player closed.
 
 Link play, network games, the launcher's preview and a game on free play
 never write these files ("Link play" and "Free play" above); a
@@ -3663,7 +3674,7 @@ driver, under the user's cache folder).
 - `<set>/controls.txt`: the game's remapped controls, only what differs
   from its manifest (above, "Remapping").
 - `<set>/eeprom.bin`: the game's EEPROM (settings, records), written on quit or on switching games.
-- `<set>/io-settings.bin` (`daytona`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (`vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h`: the 16 KB backup SRAM): the settings those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults, or use **Factory settings** on the menu's More page, which does so and restarts the game.
+- `<set>/io-settings.bin` (`daytona`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (every game: the 16 KB backup SRAM, with the high scores and best times, and for `vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h` their settings): what those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults, or use **Factory settings** on the menu's More page, which does so and restarts the game.
 - `<set>/saves/quick.save`, `slot1.save` ...: save states, zlib-compressed,
   about 1.2 MB each. They only load into the same program ROMs, and carry
   a format number and the reModel version that wrote them (docs/usage.md,
