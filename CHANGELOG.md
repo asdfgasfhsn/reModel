@@ -12,6 +12,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 `make release` and `make bench-all` against `tools/expected-hashes.txt`, and
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
+## Unreleased
+
+- `--perf-log` with variable refresh: a redraw is judged against the game frame (late over a frame plus a refresh, plus a quarter), not the display refresh, so a clean run no longer logs a `gap` line per frame; the wait for the next frame is its own part, "waiting for the frame", not "drawing"
+
 
 ## Unreleased
 

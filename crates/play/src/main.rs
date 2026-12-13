@@ -5400,7 +5400,7 @@ impl Play {
         // Variable refresh: no redraw (so no present) before the next game frame is due.
         self.waiting = self.vrr_wait(Instant::now());
         if self.waiting.is_some() {
-            perf::spans::mark(perf::spans::Kind::Defer);
+            perf::spans::mark(perf::spans::Kind::FrameWait);
             return;
         }
         // The redraw before took no overlay sample (the launcher, photo mode,
@@ -5586,6 +5586,7 @@ impl Play {
         self.stats.capturing += overhead;
         // Draw it: on the draw thread, while the next redraw emulates, or
         // here and now.
+        let vrr = self.vrr_active();
         let g = self.gpu.as_mut().unwrap();
         let mut game = game;
         if let Some(gj) = game.as_mut().filter(|g| g.link.is_none()) {
@@ -5631,7 +5632,7 @@ impl Play {
                 if ctx.is_empty() {
                     ctx.push("playing");
                 }
-                p.submitted(&s.machine, refresh, inline, &ctx.join(", "));
+                p.submitted(&s.machine, refresh, Duration::from_secs_f64(1.0 / FPS), vrr, inline, &ctx.join(", "));
             }
         }
         if !g.drawer.overlaps() {

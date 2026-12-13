@@ -255,11 +255,24 @@ impl PerfLog {
     /// A redraw was handed to drawing (`refresh`: the display's period,
     /// or the game's frame period if not known; `inline`: drawn on this
     /// thread, `--no-overlap`): a `gap` line if it came late.
-    pub fn submitted(&mut self, m: &model2::Machine, refresh: Duration, inline: bool, context: &str) {
+    ///
+    /// With variable refresh (`vrr`) a redraw is expected once a game frame
+    /// (`frame`), not once a refresh: the gap is judged against that, and
+    /// counted in game frames.
+    pub fn submitted(
+        &mut self,
+        m: &model2::Machine,
+        refresh: Duration,
+        frame: Duration,
+        vrr: bool,
+        inline: bool,
+        context: &str,
+    ) {
         let now = Instant::now();
         spans::set_refresh(refresh);
         let spans = spans::take();
         let g = &mut self.gaps;
+        g.vrr = vrr;
         let geo = std::mem::take(&mut g.geo_emulating);
         let planned = g.idle.take();
         let Some(prev) = g.last.replace(now) else {
@@ -273,9 +286,11 @@ impl PerfLog {
         let prev = counted_from(prev, planned, began, now);
         let gap = now - prev;
         let long = spans::take_long(prev);
-        if gap.as_secs_f64() <= 1.5 * refresh.as_secs_f64() {
+        if gap <= gap_limit(refresh, frame, vrr) {
             return;
         }
+        // What a gap is counted in: refreshes, or game frames with variable refresh.
+        let unit = if vrr { frame } else { refresh };
         // Each span is logged as it ends, so all of those that overlap the
         // gap are here (the redraw before's start, logged with the gap
         // before, is taken to be at its start).
@@ -288,7 +303,7 @@ impl PerfLog {
         }
         let cause = cause(&t);
         g.by_cause[cause] += 1;
-        let r = gap.as_secs_f64() / refresh.as_secs_f64();
+        let r = gap.as_secs_f64() / unit.as_secs_f64();
         g.buckets[[2.0, 3.0, 5.0, 10.0].iter().take_while(|&&b| r >= b).count()] += 1;
         g.note_worst(gap, m.frames, cause, context);
         for s in &all {
@@ -311,12 +326,13 @@ impl PerfLog {
             None => {}
         }
         emit(&format!(
-            "{}gap           {} frame {}: redraw {:.1} ms after the last ({:.1} refreshes); ms: {}; mostly {}; while: {}",
+            "{}gap           {} frame {}: redraw {:.1} ms after the last ({:.1} {}); ms: {}; mostly {}; while: {}",
             stamp(),
             self.set,
             m.frames,
             ms(gap),
-            gap.as_secs_f64() / refresh.as_secs_f64(),
+            gap.as_secs_f64() / unit.as_secs_f64(),
+            if vrr { "game frames" } else { "refreshes" },
             parts.join(", "),
             CAUSES[cause],
             context,
@@ -347,11 +363,12 @@ impl PerfLog {
         let g = &self.gaps;
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
         let mut out = format!(
-            "{}redraw gaps   {}: {} of {} redraws came over 1.5 refreshes late",
+            "{}redraw gaps   {}: {} of {} redraws came {}",
             stamp(),
             self.set,
             g.count,
-            g.redraws
+            g.redraws,
+            if g.vrr { "over a game frame and a refresh, plus a quarter, late" } else { "over 1.5 refreshes late" }
         );
         if g.count > 0 {
             let causes: Vec<String> =
@@ -373,8 +390,13 @@ impl PerfLog {
         if g.count > 0 {
             let b = g.buckets;
             out += &format!(
-                "\n                         gaps by size (refreshes): 1.5-2: {}, 2-3: {}, 3-5: {}, 5-10: {}, over 10: {}",
-                b[0], b[1], b[2], b[3], b[4]
+                "\n                         gaps by size ({}): 1.5-2: {}, 2-3: {}, 3-5: {}, 5-10: {}, over 10: {}",
+                if g.vrr { "game frames" } else { "refreshes" },
+                b[0],
+                b[1],
+                b[2],
+                b[3],
+                b[4]
             );
             for (gap, frame, c, what) in &g.worst_list {
                 out += &format!(
@@ -425,7 +447,8 @@ impl Drop for PerfLog {
 }
 
 /// Where a gap's time went, in [`CAUSES`]' order.
-const CAUSES: [&str; 7] = ["surface", "present", "drawing", "event loop", "emulation", "geometrizer", "other"];
+const CAUSES: [&str; 8] =
+    ["surface", "present", "drawing", "event loop", "emulation", "geometrizer", "other", "waiting for the frame"];
 const SURFACE: usize = 0;
 const PRESENT: usize = 1;
 const DRAWING: usize = 2;
@@ -433,6 +456,8 @@ const EVENT_LOOP: usize = 3;
 const EMULATION: usize = 4;
 const GEOMETRIZER: usize = 5;
 const OTHER: usize = 6;
+/// Variable refresh's deliberate wait for the next game frame to fall due.
+const FRAME_WAIT: usize = 7;
 
 /// The redraw gaps so far.
 #[derive(Default)]
@@ -447,8 +472,8 @@ struct Gaps {
     count: u64,
     worst: Duration,
     /// Time in each cause, and the gaps each was most of.
-    time: [Duration; 7],
-    by_cause: [u64; 7],
+    time: [Duration; 8],
+    by_cause: [u64; 8],
     /// Gaps by size in refreshes: 1.5-2, 2-3, 3-5, 5-10, over 10.
     buckets: [u64; 5],
     /// The five worst: the gap, the frame, its cause, what was going on.
@@ -459,6 +484,8 @@ struct Gaps {
     /// The event loop's deliberate wait (`PerfLog::idling`): when the next
     /// redraw is due.
     idle: Option<Instant>,
+    /// The last redraw was judged under variable refresh.
+    vrr: bool,
 }
 
 impl Gaps {
@@ -494,23 +521,29 @@ use spans::Kind;
 /// the event loop until it delivered the redraw, or other work in it.
 /// Drawn `inline`, the surface's and present's waits are the game
 /// thread's own.
-fn attribute(spans: &[spans::Span], from: Instant, to: Instant, inline: bool, geo: Duration) -> [Duration; 7] {
+fn attribute(spans: &[spans::Span], from: Instant, to: Instant, inline: bool, geo: Duration) -> [Duration; 8] {
     // The redraws, and the waits between them that were for the draw
     // thread (the redraw before deferred itself: `next_start`).
     let mut events: Vec<&spans::Span> = spans.iter().collect();
     events.sort_by_key(|s| s.a);
-    let (mut busy, mut deferred) = (Vec::new(), Vec::new());
-    let (mut open, mut defer, mut idle_from): (Option<Instant>, bool, Option<(Instant, bool)>) = (None, false, None);
+    let (mut busy, mut deferred, mut frame_wait) = (Vec::new(), Vec::new(), Vec::new());
+    // What a wait after a redraw was for: nothing, the draw thread, or
+    // variable refresh's next game frame.
+    let (mut open, mut defer, mut idle_from): (Option<Instant>, Wait, Option<(Instant, Wait)>) =
+        (None, Wait::None, None);
     for s in &events {
         match s.kind {
             Kind::RedrawStart => {
-                if let Some((at, true)) = idle_from.take() {
-                    deferred.push((at, s.a));
+                match idle_from.take() {
+                    Some((at, Wait::Draw)) => deferred.push((at, s.a)),
+                    Some((at, Wait::Frame)) => frame_wait.push((at, s.a)),
+                    _ => {}
                 }
                 open = Some(s.a);
-                defer = false;
+                defer = Wait::None;
             }
-            Kind::Defer => defer = true,
+            Kind::Defer => defer = Wait::Draw,
+            Kind::FrameWait => defer = Wait::Frame,
             Kind::RedrawEnd => {
                 busy.push((open.take().unwrap_or(from), s.a));
                 idle_from = Some((s.a, defer));
@@ -521,26 +554,35 @@ fn attribute(spans: &[spans::Span], from: Instant, to: Instant, inline: bool, ge
     if let Some(at) = open {
         busy.push((at, to));
     }
-    if let Some((at, true)) = idle_from {
-        deferred.push((at, to));
+    match idle_from {
+        Some((at, Wait::Draw)) => deferred.push((at, to)),
+        Some((at, Wait::Frame)) => frame_wait.push((at, to)),
+        _ => {}
     }
     let of =
         |k: Kind| -> Vec<(Instant, Instant)> { spans.iter().filter(|s| s.kind == k).map(|s| (s.a, s.b)).collect() };
     let (emulate, geometry, finish, surface, present) =
         (of(Kind::Emulate), of(Kind::Geometry), of(Kind::Finish), of(Kind::Surface), of(Kind::Present));
     let mut cuts: Vec<Instant> = vec![from, to];
-    for &(a, b) in
-        busy.iter().chain(&deferred).chain(&emulate).chain(&geometry).chain(&finish).chain(&surface).chain(&present)
+    for &(a, b) in busy
+        .iter()
+        .chain(&deferred)
+        .chain(&frame_wait)
+        .chain(&emulate)
+        .chain(&geometry)
+        .chain(&finish)
+        .chain(&surface)
+        .chain(&present)
     {
         cuts.extend([a, b].into_iter().filter(|t| (from..=to).contains(t)));
     }
     cuts.sort();
     cuts.dedup();
     let within = |l: &[(Instant, Instant)], t: Instant| l.iter().any(|&(a, b)| a <= t && t < b);
-    let mut out = [Duration::ZERO; 7];
+    let mut out = [Duration::ZERO; 8];
     for w in cuts.windows(2) {
         let (a, d) = (w[0], w[1] - w[0]);
-        let on_draw = |out: &mut [Duration; 7]| {
+        let on_draw = |out: &mut [Duration; 8]| {
             let i = if within(&surface, a) {
                 SURFACE
             } else if within(&present, a) {
@@ -554,6 +596,8 @@ fn attribute(spans: &[spans::Span], from: Instant, to: Instant, inline: bool, ge
             out[EMULATION] += d;
         } else if within(&geometry, a) {
             out[GEOMETRIZER] += d;
+        } else if within(&frame_wait, a) {
+            out[FRAME_WAIT] += d;
         } else if within(&finish, a) || within(&deferred, a) {
             on_draw(&mut out);
         } else if !within(&busy, a) {
@@ -570,8 +614,29 @@ fn attribute(spans: &[spans::Span], from: Instant, to: Instant, inline: bool, ge
     out
 }
 
+/// What the game's thread waited for after a redraw (`attribute`).
+#[derive(Clone, Copy, PartialEq)]
+enum Wait {
+    None,
+    Draw,
+    Frame,
+}
+
+/// How long after the redraw before a redraw is a gap. A redraw is due once
+/// a refresh (`refresh`), so one over one and a half is late; with variable
+/// refresh once a game frame (`frame`), so one over a frame and a refresh
+/// (a redraw that missed its frame waits for the next refresh), and a quarter
+/// more, as the overlay judges a late picture (`overlay::Pacing::late_ms`).
+fn gap_limit(refresh: Duration, frame: Duration, vrr: bool) -> Duration {
+    if vrr {
+        (frame + refresh).mul_f64(crate::overlay::LATE_MARGIN)
+    } else {
+        refresh.mul_f64(1.5)
+    }
+}
+
 /// The cause that took most of a gap.
-fn cause(t: &[Duration; 7]) -> usize {
+fn cause(t: &[Duration; 8]) -> usize {
     (0..t.len()).max_by_key(|&i| t[i]).unwrap_or(OTHER)
 }
 
@@ -603,6 +668,9 @@ pub mod spans {
         Defer,
         /// Emulating the frames due.
         Emulate,
+        /// The redraw waits on purpose for the next game frame to fall due
+        /// (variable refresh, `vrr_wait`).
+        FrameWait,
         /// Waiting for the geometrizer's frame, to draw it.
         Geometry,
         /// Waiting for the draw thread to finish the frame before.
@@ -804,6 +872,37 @@ mod tests {
         assert_eq!((at(124) - from).as_millis(), 4);
         // No deliberate wait: from the last hand-over.
         assert_eq!(counted_from(prev, None, Some(at(120)), at(124)), prev);
+    }
+
+    #[test]
+    fn variable_refresh_judges_a_gap_by_the_game_frame() {
+        let ms = |m: f64| Duration::from_secs_f64(m / 1000.0);
+        let (refresh, frame) = (ms(1000.0 / 120.0), ms(1000.0 / 57.524));
+        // Off: over 1.5 refreshes is a gap, so the exact-speed 17.4 ms is one.
+        assert!(ms(17.4) > gap_limit(refresh, frame, false));
+        assert!(ms(12.0) <= gap_limit(refresh, frame, false));
+        // On: a clean run's 17.4 and 21 ms are not, a 40 ms hitch is.
+        assert!(ms(17.4) <= gap_limit(refresh, frame, true));
+        assert!(ms(21.0) <= gap_limit(refresh, frame, true));
+        assert!(ms(40.0) > gap_limit(refresh, frame, true));
+    }
+
+    #[test]
+    fn the_wait_for_the_next_frame_is_its_own_cause() {
+        let t0 = Instant::now();
+        let at = |m| t0 + Duration::from_millis(m);
+        let spans = [
+            span(Kind::RedrawEnd, t0, 1, 1),
+            span(Kind::RedrawStart, t0, 2, 2),
+            span(Kind::FrameWait, t0, 2, 2),
+            span(Kind::RedrawEnd, t0, 2, 2),
+            span(Kind::RedrawStart, t0, 17, 17),
+            span(Kind::Emulate, t0, 17, 18),
+        ];
+        let t = attribute(&spans, at(0), at(19), false, Duration::ZERO);
+        assert_eq!(t[FRAME_WAIT].as_millis(), 15);
+        assert_eq!(t[DRAWING].as_millis(), 0);
+        assert_eq!(cause(&t), FRAME_WAIT);
     }
 
     #[test]
