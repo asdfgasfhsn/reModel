@@ -9,6 +9,9 @@
 #                                          apart: not part of a release's gate)
 #   tools/release.sh tag X.Y.Z             check everything, then tag vX.Y.Z (never pushes)
 #
+# A run that checks fewer sets than the list names fails, naming the ones
+# never reached; so does a set with no ROMs unless ALLOW_MISSING_ROMS=1.
+#
 # Environment (the Makefile sets these): ROM (default rom), MAKE, REMODEL
 # (the release binary), DRY_RUN (tag: do all the checks but create no tag),
 # SKIP_BUILD (tag: skip `make check` and `make release`; for testing this
@@ -23,7 +26,7 @@ cd "$(dirname "$0")/.."
 : "${MAKE:=make}"
 : "${DRY_RUN:=}"
 : "${SKIP_BUILD:=}"
-expected=tools/expected-hashes.txt
+expected=${EXPECTED_HASHES:-tools/expected-hashes.txt}
 expected_variants=tools/expected-variant-hashes.txt
 
 # Sets in the list (default: the parents') whose ROMs are there. A clone's
@@ -32,8 +35,17 @@ expected_variants=tools/expected-variant-hashes.txt
 # for those (`variants`) the answer is whether `remodel verify` loads it.
 bench_all() {
     list=${1:-$expected} label=${2:-bench-all}
-    bad=0 ran=0 skipped=
-    while read -r set want; do
+    bad=0 ran=0 skipped= seen=
+    # The expected count comes from the file itself, up front, so a loop
+    # that stops early (a child eating its stdin, a kill, an unreadable
+    # tail of the list) is caught below instead of passing short.
+    total=$(grep -cv '^[[:space:]]*\(#\|$\)' "$list") || total=0
+    [ "$total" -gt 0 ] || { echo "$label: $list lists no sets" >&2; return 1; }
+    # Say so, and fail, when stopped from outside (a timeout's TERM, a hangup).
+    trap 'echo "$label: INTERRUPTED after $ran of $total sets: not a pass" >&2; exit 1' HUP INT TERM PIPE
+    # The list is read on fd 3 and every child gets /dev/null as stdin, so
+    # nothing a game's run does with stdin can eat the rest of the list.
+    while read -r set want <&3; do
         case $set in '' | '#'*) continue ;; esac
         if [ "$label" = bench-variants ]; then
             "${REMODEL:-target/release/remodel}" --game "$set" --rom "$ROM" verify >/dev/null 2>&1 || {
@@ -47,7 +59,8 @@ bench_all() {
                 continue
             fi
         fi
-        got=$($MAKE --no-print-directory bench GAME="$set" ROM="$ROM" | sed -n 's/^state hash *//p' | grep -o '^[0-9a-f]\{16\}' | head -n 1)
+        seen="$seen $set"
+        got=$($MAKE --no-print-directory bench GAME="$set" ROM="$ROM" </dev/null | sed -n 's/^state hash *//p' | grep -o '^[0-9a-f]\{16\}' | head -n 1)
         ran=$((ran + 1))
         if [ "$got" = "$want" ]; then
             echo "$label: $set $got ok"
@@ -55,8 +68,25 @@ bench_all() {
             echo "$label: $set MISMATCH: got ${got:-nothing}, expected $want" >&2
             bad=$((bad + 1))
         fi
-    done <"$list"
-    [ -n "$skipped" ] && echo "$label: no ROMs for:$skipped (not checked)"
+    done 3<"$list"
+    trap - HUP INT TERM PIPE
+    if [ -n "$skipped" ]; then
+        if [ -n "${ALLOW_MISSING_ROMS:-}" ]; then
+            echo "$label: no ROMs for:$skipped (not checked; ALLOW_MISSING_ROMS is set)"
+            total=$((total - $(echo $skipped | wc -w)))
+        else
+            echo "$label: no ROMs for:$skipped (set ALLOW_MISSING_ROMS=1 to skip them)" >&2
+            return 1
+        fi
+    fi
+    if [ "$ran" -ne "$total" ]; then
+        missing=
+        for s in $(grep -v '^[[:space:]]*\(#\|$\)' "$list" | cut -d' ' -f1); do
+            case " $seen $skipped " in *" $s "*) ;; *) missing="$missing $s" ;; esac
+        done
+        echo "$label: checked $ran of $total sets; never reached:$missing" >&2
+        return 1
+    fi
     if [ "$bad" -ne 0 ]; then
         echo "$label: $bad of $ran state hashes differ from $list" >&2
         return 1

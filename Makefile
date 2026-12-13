@@ -181,7 +181,7 @@ fmt: ## Format all Rust code
 fmt-check: ## Fail if any Rust code is unformatted
 	$(CARGO) fmt --all -- --check
 
-check: fmt-check lint lock-test test web-check ## Everything a change must pass before commit
+check: fmt-check lint lock-test release-test test web-check ## Everything a change must pass before commit
 
 # What differs from CHANGED_BASE (unpushed commits, uncommitted edits, new
 # files) decides what check-changed and bench-changed run: tools/changed.py.
@@ -282,6 +282,9 @@ windows: ## List reModel player windows on Hyprland: workspace, hidden or shown,
 
 windows-close: ## Close the reModel player windows on hidden (special) workspaces; ALL=1 closes the visible ones too
 	@python3 tools/windows.py --close $(if $(ALL),--all)
+
+release-test: ## Test tools/release.sh bench-all with a fake remodel and make: a full pass, a child eating its stdin, a failing child, a wrong hash and a missing ROM (fails unless ALLOW_MISSING_ROMS=1)
+	@sh tools/release-test.sh
 
 lock-test: ## Test tools/lock in a private lock folder: two holders of a one-slot class, a bounded wait that expires (exit 3, naming the holder), a dead holder cleared, three renders at once and a fourth waiting, nesting, status, the hand-typed heavy.lock honoured and not deadlocked
 	@sh tools/lock-test.sh
