@@ -933,6 +933,7 @@ impl crate::Play {
         } else {
             false
         };
+        let time_gpu = self.want_gpu_time();
         let g = self.gpu.as_mut().unwrap();
         let window = (g.view.width as u32, g.view.height as u32);
         let size = [g.config.width, g.config.height];
@@ -951,6 +952,7 @@ impl crate::Play {
             config: g.config.clone(),
             overlay: Some(paint),
             hash: self.frame_log.is_some(),
+            time_gpu,
         };
         g.drawer.submit(job);
         if !g.drawer.overlaps() {

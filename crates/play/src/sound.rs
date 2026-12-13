@@ -371,9 +371,12 @@ impl Sound {
     /// aim, underruns since the device started, the resampler's step and
     /// the rates.
     pub fn overlay_facts(&self) -> crate::overlay::Audio {
-        let underruns = self.queue.lock().unwrap().underruns;
+        let (in_queue, underruns) = {
+            let q = self.queue.lock().unwrap();
+            (q.samples.len() as f64 / 2.0 / self.rate as f64, q.underruns)
+        };
         crate::overlay::Audio {
-            queued: self.queued(),
+            queued: in_queue + self.in_flight(),
             aim: self.target,
             underruns,
             ratio: self.step(),
@@ -385,8 +388,12 @@ impl Sound {
     /// Seconds of audio queued or still being made.
     pub fn queued(&self) -> f64 {
         let in_queue = self.queue.lock().unwrap().samples.len() as f64 / 2.0 / self.rate as f64;
-        let in_flight = self.asked.saturating_sub(self.made.load(Ordering::Relaxed));
-        in_queue + in_flight as f64 / model2::audio::RATE as f64
+        in_queue + self.in_flight()
+    }
+
+    /// Seconds of audio asked for and not yet made (no lock).
+    fn in_flight(&self) -> f64 {
+        self.asked.saturating_sub(self.made.load(Ordering::Relaxed)) as f64 / model2::audio::RATE as f64
     }
 
     /// Send the sound link bytes written since the last call.

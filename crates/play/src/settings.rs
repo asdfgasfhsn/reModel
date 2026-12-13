@@ -1193,9 +1193,13 @@ impl Settings {
             self.launcher_view.name(),
             self.player_name,
         );
-        if self.overlay != Default::default() {
-            text +=
-                &format!("overlay = {}\noverlay_corner = {}\n", self.overlay.mode.name(), self.overlay.corner.name());
+        // Only what is not the default.
+        let default = crate::overlay::Setting::default();
+        if self.overlay.mode != default.mode {
+            text += &format!("overlay = {}\n", self.overlay.mode.name());
+        }
+        if self.overlay.corner != default.corner {
+            text += &format!("overlay_corner = {}\n", self.overlay.corner.name());
         }
         if let Some(b) = self.gpu_backend {
             text += &format!("gpu_backend = {}\n", b.name());
@@ -1778,6 +1782,10 @@ mod tests {
         assert_eq!(again.overlay, s.overlay);
         s.overlay.mode = Mode::Off;
         assert_eq!(Settings::parse(&s.text()).overlay.mode, Mode::Off);
+        // Only non-default values are written: a corner alone is no `overlay = off`.
+        assert!(s.text().contains("overlay_corner = right") && !s.text().contains("overlay = "));
+        s.overlay.corner = Corner::Left;
+        assert!(!s.text().contains("overlay"));
         assert_eq!(Settings::parse("overlay = loud\n").overlay, Default::default());
     }
 

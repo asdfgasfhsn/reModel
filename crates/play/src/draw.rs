@@ -538,6 +538,9 @@ pub struct Job {
     pub overlay: Option<OverlayPaint>,
     /// `--frame-log`: hash the picture presented (read back; slow).
     pub hash: bool,
+    /// Take the GPU's time for this frame (`--perf-log`, or the performance
+    /// overlay on): the timer's extra submissions are skipped otherwise.
+    pub time_gpu: bool,
 }
 
 /// What a [`Job`] did.
@@ -597,7 +600,8 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     let t = Instant::now();
     started();
     core.log_perf_begin();
-    if let Some(t) = &mut core.gpu_timer {
+    let time_gpu = job.time_gpu;
+    if let Some(t) = core.gpu_timer.as_mut().filter(|_| time_gpu) {
         t.begin();
     }
     let target = frame.texture.create_view(&Default::default());
@@ -613,10 +617,12 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     }
     let draw = t.elapsed();
     let gpu = match &mut core.gpu_timer {
-        Some(t) => {
+        // Still collects the frames in flight when timing has been turned off.
+        Some(t) if time_gpu => {
             t.end();
             t.collect()
         }
+        Some(t) => t.collect_idle(),
         None => Vec::new(),
     };
     core.log_perf(draw, &gpu);

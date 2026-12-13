@@ -158,6 +158,7 @@ fn feel_steps_cycles_and_starts_custom_from_the_preset() {
     use crate::controls::Tuning;
     use crate::steer::Feel;
     let mut t = Tuning::default();
+    let before = t;
     assert_eq!(t.feel, Feel::Direct);
     tune_feel(&mut t, Tweak::By(-3));
     assert_eq!(t.feel, Feel::Direct);
@@ -165,13 +166,13 @@ fn feel_steps_cycles_and_starts_custom_from_the_preset() {
     assert_eq!(t.feel, Feel::Smooth);
     tune_feel(&mut t, Tweak::By(1));
     assert_eq!(t.feel, Feel::Arcade);
-    // Custom starts from the preset it was chosen on.
+    // Custom starts its rates from the preset it was chosen on.
     tune_feel(&mut t, Tweak::By(1));
-    assert_eq!((t.feel, t.turn, t.back, t.steer.dead), (Feel::Custom, 16, 8, 5));
+    assert_eq!((t.feel, t.turn, t.back), (Feel::Custom, 16, 8));
     tune_feel(&mut t, Tweak::Cycle);
     assert_eq!(t.feel, Feel::Direct);
-    // Direct keeps the player's own rows, now the preset's numbers.
-    assert_eq!(t.steer.dead, 5);
+    // Direct's own rows were never touched on the way.
+    assert_eq!((t.steer, t.smooth), (before.steer, before.smooth));
 }
 
 #[test]

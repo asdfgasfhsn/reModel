@@ -84,7 +84,7 @@ impl Feel {
             Feel::Arcade => {
                 "Full lock takes 16 frames and back to centre 8; the first movement skips the game's own dead zone."
             }
-            Feel::Custom => "Your own dead zone, curve, smoothing and rates; the game's dead zone is skipped.",
+            Feel::Custom => "Your own dead zone, sensitivity, curve and smoothing, plus the two rates; the game's dead zone is skipped.",
         }
     }
 }

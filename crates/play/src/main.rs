@@ -1855,6 +1855,11 @@ struct Play {
     net_due: u64,
     net_budget: u32,
     net_credit: u32,
+    /// Frames the retries ran, for the overlay's count (`net_credit` is
+    /// the sound's).
+    overlay_credit: u32,
+    /// The last redraw took an overlay sample; if not, the next resumes.
+    overlay_fed: bool,
     net_poll_at: Instant,
     net_log_at: Option<Instant>,
     /// Host time per game frame (emulating, waiting for the geometrizer and
@@ -1880,6 +1885,7 @@ struct Play {
     overlay_data: overlay::Collector,
     overlay_audio: Option<overlay::Audio>,
     last_gpu: Option<f32>,
+    last_gpu_at: Instant,
     gpu_timed: bool,
     /// Overlap: emulate the next frame while the draw thread draws, when
     /// the draw is done or at this time, whichever comes first
@@ -2114,6 +2120,11 @@ impl Play {
             for e in changed {
                 self.rec_event(e);
             }
+        }
+        // The A/B flip belongs to the feel it was made on: a changed saved
+        // feel (the Controls page, a settings reload) ends it.
+        if v.tuning.feel != self.values.tuning.feel {
+            self.steer_ab = false;
         }
         self.values = v;
         self.sources = src;
@@ -4097,6 +4108,12 @@ impl Play {
         self.menu.notify(format!("Steering: {}", now.label()));
     }
 
+    /// Whether the GPU's time per frame is wanted now: `--perf-log`, or the
+    /// overlay up. (The timestamp feature can be on without it.)
+    fn want_gpu_time(&self) -> bool {
+        self.opts.perf_log || self.overlay_set.mode != overlay::Mode::Off
+    }
+
     /// F7: the performance overlay Off, Compact, Full, Off. Kept (it is the
     /// Display tab's setting too).
     fn cycle_overlay(&mut self) {
@@ -4120,26 +4137,50 @@ impl Play {
         if o.mode == overlay::Mode::Off || self.overlay_set.mode == overlay::Mode::Off {
             self.overlay_data.reset();
         }
+        // Only the part that changed is saved: a corner change during a
+        // `--overlay full` run must not save Full, which was never chosen.
+        if o.mode != self.overlay_set.mode {
+            self.settings.overlay.mode = o.mode;
+        }
+        if o.corner != self.overlay_set.corner {
+            self.settings.overlay.corner = o.corner;
+        }
         self.overlay_set = o;
-        self.settings.overlay = o;
         self.settings.save();
     }
 
     /// One redraw's sample for the overlay (only while it is on), and the
     /// audio's state beside it.
     fn overlay_sample(&mut self, ran: u32, emulate: Duration) {
+        // The frames a network game's retries ran since the last redraw count
+        // with this one's, however this returns.
+        let ran = ran + std::mem::take(&mut self.overlay_credit);
         if self.overlay_set.mode == overlay::Mode::Off {
             return;
         }
+        // A redraw that took no sample (below) leaves the next as a resume.
+        self.overlay_fed = true;
         let Some(s) = self.session.as_ref().filter(|s| !s.preview && s.link.is_none() && !self.menu.open) else {
             self.overlay_data.pause();
+            self.overlay_fed = false;
             return;
         };
         self.overlay_audio = s.sound.as_ref().map(|snd| snd.overlay_facts());
         if let Some(a) = &self.overlay_audio {
             self.overlay_data.underruns(a.underruns);
         }
-        self.overlay_data.record(Instant::now(), ran, emulate, self.last_draw, self.last_gpu, 1000.0 / FPS);
+        self.overlay_data.record(Instant::now(), ran, emulate, self.last_draw, self.last_gpu, self.overlay_pacing());
+    }
+
+    /// How the game is paced now: the display-locked rate Smooth follows
+    /// (the refresh over the frames each shows), else the exact rate.
+    fn overlay_pacing(&self) -> overlay::Pacing {
+        let refresh = self.gpu.as_ref().and_then(|g| g.refresh);
+        let rate = match (self.per_refresh(), refresh) {
+            (Some(k), Some(hz)) => hz * k,
+            _ => FPS,
+        };
+        overlay::Pacing { rate, refresh }
     }
 
     /// What the overlay shows besides its samples: None when it isn't up (off,
@@ -4165,7 +4206,14 @@ impl Play {
             Some(hz) => format!("{pm} {hz:.0} Hz"),
             None => pm,
         };
-        Some(overlay::Facts { target_fps: FPS, mode, present, audio: self.overlay_audio, gpu_measured: self.gpu_timed })
+        Some(overlay::Facts {
+            target_fps: FPS,
+            late_ms: self.overlay_pacing().late_ms(),
+            mode,
+            present,
+            audio: self.overlay_audio,
+            gpu_measured: self.gpu_timed,
+        })
     }
 
     /// Why the operator menu can't be started now, if it can't.
@@ -4795,6 +4843,7 @@ impl Play {
             // Between redraws: what ran is counted with the next redraw's, and the
             // draw shows it then.
             self.net_credit += ran;
+            self.overlay_credit += ran;
             self.net_budget -= ran;
             return Ok(ran);
         }
@@ -5123,6 +5172,10 @@ impl Play {
         self.last_draw = r.draw;
         if let Some(&ms) = r.gpu.last() {
             self.last_gpu = Some(ms);
+            self.last_gpu_at = Instant::now();
+        } else if self.last_gpu.is_some() && self.last_gpu_at.elapsed() > Duration::from_secs(1) {
+            // Results stopped arriving (timing off): don't show the last as current.
+            self.last_gpu = None;
         }
         if let Some(gr) = r.game {
             if let Some(t) = gr.smooth {
@@ -5283,12 +5336,18 @@ impl Play {
         // launcher), and before it runs (the pad may open the menu).
         self.poll_pads();
         if self.launcher.open {
+            self.overlay_fed = false;
             return self.launcher_frame(el);
         }
         self.waiting = self.next_start();
         if self.waiting.is_some() {
             perf::spans::mark(perf::spans::Kind::Defer);
             return;
+        }
+        // The redraw before took no overlay sample (the launcher, photo mode,
+        // the menu, an early return): the time since isn't the game's.
+        if !std::mem::take(&mut self.overlay_fed) {
+            self.overlay_data.pause();
         }
         let t0 = Instant::now();
         let (ran, emulate_time) = self.run_due();
@@ -5308,6 +5367,7 @@ impl Play {
         let slots = if self.menu.open { self.slot_infos() } else { Vec::new() };
         let crosshair = if self.menu.visible() { None } else { self.stick_crosshair() };
         let bezel_at = self.gpu.as_ref().and_then(|g| self.bezel_at(&g.view, g.origin, g.config.width));
+        let time_gpu = self.want_gpu_time();
         let Some(g) = &mut self.gpu else { return };
         // The frame before, if it is still being drawn: its core (and the
         // copy of its frame) is needed for this one.
@@ -5470,6 +5530,7 @@ impl Play {
             config: g.config.clone(),
             overlay,
             hash: self.frame_log.is_some(),
+            time_gpu,
         };
         g.drawer.submit(job);
         // `--perf-log`: a gap line if this redraw came late (by the
@@ -7043,7 +7104,13 @@ impl ApplicationHandler<Wake> for Play {
         log::step("window");
         let window = Arc::new(el.create_window(attrs).expect("create window"));
         let Opened { surface, adapter, device, queue, name, timing } =
-            open_gpu(el, &window, self.opts.perf_log, self.overlay_set.mode != overlay::Mode::Off);
+            // (Not for `--shot`: a saved overlay never turns the timer on there.)
+            open_gpu(
+                el,
+                &window,
+                self.opts.perf_log,
+                self.overlay_set.mode != overlay::Mode::Off && self.opts.shot.is_none(),
+            );
         let max_msaa = gpu::max_msaa(&adapter);
         let size = window.inner_size();
         let mut config =
@@ -7582,6 +7649,8 @@ fn main() {
         net_due: 0,
         net_budget: 0,
         net_credit: 0,
+        overlay_credit: 0,
+        overlay_fed: false,
         net_poll_at: Instant::now(),
         net_log_at: None,
         sync: sync::Sync::default(),
@@ -7594,6 +7663,7 @@ fn main() {
         overlay_data: overlay::Collector::default(),
         overlay_audio: None,
         last_gpu: None,
+        last_gpu_at: Instant::now(),
         gpu_timed: false,
         waiting: None,
         emulate_redraw: 0.0,

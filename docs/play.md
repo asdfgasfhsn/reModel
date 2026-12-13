@@ -1019,8 +1019,11 @@ or would collide with a game's buttons.
 and refresh rate. **Full** adds the rest:
 
 - **Dot.** Green; yellow when the speed is off 100% by more than 1.5%;
-  red when it is under 90%, or a stall (a gap between new frames over 2.5
-  frame times) or an audio underrun happened in the last five seconds.
+  red when it is under 90%, or a stall (a gap between new frames well past
+  late, below: 1.5 times the late limit, and at least 2.5 frame times) or an
+  audio underrun happened in the last five seconds. Grey until there is a
+  speed reading (just started, or just back from the menu, which restarts
+  the reading so the pause is not in it).
 - **fps / target.** Game frames a second, counted over the last two seconds
   of redraws that showed new frames, against the board's 57.52. In smooth
   mode (one game frame per refresh) it reads the display's rate, so a 60 Hz
@@ -1033,11 +1036,17 @@ and refresh rate. **Full** adds the rest:
 - **Display.** The present mode (Vsync is the automatic one; Fifo,
   FifoRelaxed, Mailbox, Immediate when set with `--present`) and the
   refresh rate where the system reports one.
-- **Late / dropped.** Late: redraws that showed a new frame more than 1.5
-  frame times after the last. Dropped: game frames that fell due in that
-  gap and were never run (the gap's frame count less the frames run, so
-  catching up is not a drop). Counted from the start of the game, not
-  while the menu is open.
+- **Late / dropped.** Late: a picture with new game frames that came longer
+  after the last than healthy pacing ever makes it: a game frame plus one
+  display refresh (an Exact redraw on a faster display that ran nothing waits
+  for the next), times 1.25; 1.5 frames times 1.25 when the display's rate is
+  unknown (42.6 ms for Exact on a 60 Hz display). Dropped: game frames that
+  fell due on the game's clock and never ran: the frames due so far (the exact
+  rate, or in Smooth the display-locked rate it follows) less the frames run,
+  the fraction carried to the next redraw, so catching up is not a drop and a
+  redraw that ran nothing on a 60 or 75 Hz display is nothing. Frames a
+  network game runs between redraws count as run. Counted from the start of
+  the game; time in the menu, the launcher or photo mode is not in either.
 - **Frame time.** The last 240 redraws with new frames. Stacked bars: host
   time emulating (cyan) and drawing (blue, the draw thread's time before
   its present, of the frame drawn before). Lines: the GPU's time for the
@@ -1045,7 +1054,7 @@ and refresh rate. **Full** adds the rest:
   lines at one and at two frame times. The scale is 0 to 45 ms.
 - **Histogram.** The gaps of the last 10 seconds in 1 ms bins (50 ms and
   over in the last), on a log scale, with the 99th percentile; cyan near
-  one frame time, yellow elsewhere, red from 1.5 frame times.
+  one frame time, yellow elsewhere, red from the late limit.
 - **Audio.** Fill of the output queue (what the device holds and what is
   still being made) against its aim, which the bar marks in the middle
   (the aim moves with how unevenly frames come, 50 ms at least); the
@@ -1057,9 +1066,11 @@ and refresh rate. **Full** adds the rest:
 The sources are `--perf-log`'s: the status line's emulate and draw times and
 the GPU timestamps (`gputime`), and the audio queue (`Sound::overlay_facts`).
 The GPU's time needs the adapter's timestamp queries, switched on when the
-device opens: with `--perf-log`, or with the overlay not Off at start. If
-the overlay is first turned on with F7 the GPU line is absent and the
-legend says "GPU (n/a)" until the next start.
+device opens: with `--perf-log`, or with the overlay not Off at start (not
+for `--shot`). If the overlay is first turned on with F7 the GPU line is
+absent and the legend says "GPU (n/a)" until the next start. The timestamps
+are only taken while the overlay is up or `--perf-log` is on, so F7 to Off
+stops their cost, and the GPU reading is dropped a second after results stop.
 
 Samples are kept only while the overlay is on (a ring of 240 for the graph,
 10 seconds for the histogram); `--perf-log`'s output is unchanged. The overlay
@@ -3336,10 +3347,13 @@ hashes hold the game's final value, which the feel does not change.
   back is spent first. Smooth takes 10 frames to full lock and 6 back to
   centre (170 ms and 100 ms, near the key ramp Daytona already uses); Arcade
   16 and 8, a wheel that has to be turned.
-- **Custom** shows the rows for dead zone, curve, smoothing, **Turn in** and
+- **Custom** shows the same rows as Direct (dead zone, sensitivity, curve,
+  smoothing: the player's own, shared with Direct) plus **Turn in** and
   **Return** (frames to full lock and back, 0 for no limit; `steer_turn`,
-  `steer_back`, defaults 10 and 6) and skips the game's dead band; choosing it
-  after Smooth or Arcade starts from that preset's numbers.
+  `steer_back`, defaults 10 and 6) and skips the game's dead band. Choosing it
+  after Smooth or Arcade starts only the two rates from that preset's; the
+  other rows are never rewritten by choosing a preset, so going back to Direct
+  steers as it did.
 
 The order, a frame at a time: dead zone and curve, the One Euro filter, the rate
 limit, then the game input's skip. A game's own dead band is a manifest fact

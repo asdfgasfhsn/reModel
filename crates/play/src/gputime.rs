@@ -134,6 +134,17 @@ impl GpuTimer {
         done.into_iter().map(|d| d.1).collect()
     }
 
+    /// Timing is off for this frame: no submissions, no map, and no poll
+    /// unless a frame is still in flight; results that are ready are read.
+    pub fn collect_idle(&mut self) -> Vec<f32> {
+        self.open = None;
+        if self.slots.iter().any(|s| s.pending.is_some()) {
+            self.collect()
+        } else {
+            Vec::new()
+        }
+    }
+
     /// The first mark, before the frame's first pass.
     pub fn begin(&mut self) {
         self.open = None;

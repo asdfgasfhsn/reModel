@@ -104,11 +104,48 @@ pub const BINS: usize = 50;
 /// below.
 pub const SPEED_TOLERANCE: f64 = 1.5;
 const SPEED_RED: f64 = 90.0;
-/// A frame interval over this many frame times is a stall: the status goes
-/// red for a while.
+/// A frame interval over this many frame times is a stall (at least: see
+/// [`Pacing::stall_ms`]): the status goes red for a while.
 pub const STALL: f64 = 2.5;
-/// A frame interval over this many frame times is late.
-pub const LATE: f64 = 1.5;
+/// Slack on the longest gap healthy pacing produces before a gap is late.
+pub const LATE_MARGIN: f64 = 1.25;
+
+/// How the game is being paced, which says what a healthy run looks like.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pacing {
+    /// Game frames a second on the game's clock: the exact rate, or the
+    /// display-locked rate Smooth follows (the display's refresh over the
+    /// frames it shows each).
+    pub rate: f64,
+    /// The display's refresh rate, Hz, if known.
+    pub refresh: Option<f64>,
+}
+
+impl Pacing {
+    /// One game frame on the game's clock, ms.
+    pub fn frame_ms(&self) -> f64 {
+        1000.0 / self.rate
+    }
+
+    /// The longest gap between pictures with new game frames that healthy
+    /// pacing produces: a game frame plus one display refresh (a redraw that
+    /// ran nothing in between waits for the next), times a margin; without
+    /// the refresh rate, one and a half frames.
+    pub fn late_ms(&self) -> f64 {
+        let f = self.frame_ms();
+        let longest = match self.refresh {
+            Some(hz) if hz > 0.0 => f + 1000.0 / hz,
+            _ => f * 1.5,
+        };
+        longest * LATE_MARGIN
+    }
+
+    /// A gap that turns the status red: well past late, and at least
+    /// `STALL` frame times.
+    pub fn stall_ms(&self) -> f64 {
+        (self.frame_ms() * STALL).max(self.late_ms() * 1.5)
+    }
+}
 
 /// A fixed-size buffer that keeps the newest values.
 #[derive(Clone, Debug)]
@@ -189,12 +226,6 @@ pub fn rate(samples: &[(f64, u32)]) -> Option<f64> {
     Some(frames as f64 / span)
 }
 
-/// Game frames that fell due in an `interval` (ms) and were never run: the
-/// frames the interval holds, less those this redraw ran.
-pub fn frames_missed(interval: f64, ran: u32, frame_ms: f64) -> u32 {
-    ((interval / frame_ms).round().max(0.0) as u32).saturating_sub(ran)
-}
-
 /// The status dot's colour class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -203,9 +234,16 @@ pub enum Status {
     Off,
     /// Recent stalls or audio underruns, or well under speed.
     Bad,
+    /// No speed reading yet.
+    Unknown,
 }
 
-pub fn status(speed_percent: f64, trouble: bool) -> Status {
+/// The status with no speed reading yet (just started, or just back from a
+/// pause) neutral, unless there is trouble.
+pub fn status_of(speed_percent: Option<f64>, trouble: bool) -> Status {
+    let Some(speed_percent) = speed_percent else {
+        return if trouble { Status::Bad } else { Status::Unknown };
+    };
     if trouble || speed_percent < SPEED_RED {
         Status::Bad
     } else if (speed_percent - 100.0).abs() > SPEED_TOLERANCE {
@@ -221,6 +259,7 @@ impl Status {
             Status::Good => theme::GREEN,
             Status::Off => theme::YELLOW,
             Status::Bad => theme::RED,
+            Status::Unknown => theme::TEXT_DIM,
         }
     }
 }
@@ -232,8 +271,16 @@ pub struct Collector {
     frames: Ring<Sample>,
     /// The last `HISTOGRAM_SECS` of samples (capped).
     recent: VecDeque<Sample>,
+    /// Pictures that came later than healthy pacing makes them
+    /// ([`Pacing::late_ms`]).
     pub late: u32,
+    /// Game frames that fell due on the game's clock and never ran.
     pub dropped: u32,
+    /// Frames due less frames run since the clock started (or last
+    /// paused), less those counted dropped: the carried fraction.
+    owed: f64,
+    /// The speed reading only looks at samples from here (seconds).
+    speed_from: f64,
     trouble_until: Option<f64>,
     underruns_seen: Option<u64>,
 }
@@ -247,6 +294,8 @@ impl Default for Collector {
             recent: VecDeque::new(),
             late: 0,
             dropped: 0,
+            owed: 0.0,
+            speed_from: 0.0,
             trouble_until: None,
             underruns_seen: None,
         }
@@ -260,12 +309,16 @@ impl Collector {
     }
 
     /// The game was not running a while (menu, photo mode): the next
-    /// interval starts afresh.
+    /// interval starts afresh, and the speed reading and the dropped-frame
+    /// clock begin again from the next redraw, so the pause is in neither.
     pub fn pause(&mut self) {
         self.last = None;
+        self.owed = 0.0;
+        self.speed_from = f64::INFINITY;
     }
 
-    /// A redraw that ran `ran` new frames (`frame_ms`: one game frame).
+    /// A redraw that ran `ran` new frames, under `pacing`. The first one
+    /// after a start or a pause only starts the clocks.
     pub fn record(
         &mut self,
         now: Instant,
@@ -273,15 +326,26 @@ impl Collector {
         emulate: Duration,
         draw: Duration,
         gpu: Option<f32>,
-        frame_ms: f64,
+        pacing: Pacing,
     ) {
         if ran == 0 {
             return;
         }
-        let last = self.last.replace(now);
-        let Some(last) = last else { return };
-        let at = now.duration_since(self.start).as_secs_f64();
-        let interval = now.duration_since(last).as_secs_f64() * 1000.0;
+        let at = now.saturating_duration_since(self.start).as_secs_f64();
+        let Some(last) = self.last.replace(now) else {
+            self.owed = 0.0;
+            self.speed_from = at;
+            return;
+        };
+        let secs = now.saturating_duration_since(last).as_secs_f64();
+        let interval = secs * 1000.0;
+        // Dropped: whole frames due on the game's clock beyond those run,
+        // the fraction carried to the next redraw. (Ahead of the clock, by
+        // a catch-up, is a small credit, not a debt.)
+        self.owed += secs * pacing.rate - ran as f64;
+        let missed = self.owed.floor().max(0.0);
+        self.dropped += missed as u32;
+        self.owed = (self.owed - missed).max(-1.0);
         let s = Sample {
             at,
             interval: interval as f32,
@@ -290,12 +354,10 @@ impl Collector {
             draw: draw.as_secs_f64() as f32 * 1000.0,
             gpu,
         };
-        if interval > frame_ms * LATE {
+        if interval > pacing.late_ms() {
             self.late += 1;
         }
-        let missed = frames_missed(interval, ran, frame_ms);
-        self.dropped += missed;
-        if interval > frame_ms * STALL {
+        if interval > pacing.stall_ms() {
             self.trouble_until = Some(at + TROUBLE_SECS);
         }
         self.frames.push(s);
@@ -326,14 +388,27 @@ impl Collector {
 
     /// Game frames a second now.
     pub fn fps(&self) -> Option<f64> {
-        let now = self.start.elapsed().as_secs_f64();
-        let v: Vec<(f64, u32)> =
-            self.recent.iter().filter(|s| now - s.at <= SPEED_SECS).map(|s| (s.at, s.ran)).collect();
+        self.fps_at(Instant::now())
+    }
+
+    /// [`Self::fps`] as of `now`: only samples since the last resume count.
+    pub fn fps_at(&self, now: Instant) -> Option<f64> {
+        let now = now.saturating_duration_since(self.start).as_secs_f64();
+        let v: Vec<(f64, u32)> = self
+            .recent
+            .iter()
+            .filter(|s| now - s.at <= SPEED_SECS && s.at >= self.speed_from)
+            .map(|s| (s.at, s.ran))
+            .collect();
         rate(&v)
     }
 
     pub fn trouble(&self) -> bool {
-        self.trouble_until.is_some_and(|t| self.start.elapsed().as_secs_f64() < t)
+        self.trouble_at(Instant::now())
+    }
+
+    pub fn trouble_at(&self, now: Instant) -> bool {
+        self.trouble_until.is_some_and(|t| now.saturating_duration_since(self.start).as_secs_f64() < t)
     }
 }
 
@@ -354,6 +429,8 @@ pub struct Audio {
 /// Everything [`paint`] shows besides the collector's samples.
 pub struct Facts {
     pub target_fps: f64,
+    /// The longest healthy gap between pictures, ms ([`Pacing::late_ms`]).
+    pub late_ms: f64,
     /// "Exact", "Smooth" or "Run-ahead N".
     pub mode: String,
     /// "Fifo 120 Hz".
@@ -383,11 +460,11 @@ pub fn paint(ctx: &egui::Context, setting: Setting, c: &Collector, f: &Facts) {
     let screen = ctx.content_rect();
     let fps = c.fps();
     let speed = fps.map(|r| r / f.target_fps * 100.0);
-    let st = status(speed.unwrap_or(100.0), c.trouble());
+    let st = status_of(speed, c.trouble());
     let fps_text = fps.map_or("--".to_string(), |r| format!("{r:.1}"));
     let speed_text = speed.map_or("--".to_string(), |s| format!("{s:.0}%"));
     let speed_colour = match st {
-        Status::Good => theme::TEXT,
+        Status::Good | Status::Unknown => theme::TEXT,
         Status::Off => theme::YELLOW,
         Status::Bad => {
             if speed.is_some_and(|s| s < SPEED_RED) {
@@ -583,7 +660,7 @@ fn paint_full(
     section(p, em, left, right, y, "Histogram, last 10 s", &p99.map_or("--".into(), |v| format!("99%: {v:.1} ms")));
     y += sec_h + 0.35 * em;
     let h = Rect::from_min_size(pos2(left, y), vec2(inner, hist_h));
-    hist(p, em, h, &intervals, 1000.0 / f.target_fps);
+    hist(p, em, h, &intervals, 1000.0 / f.target_fps, f.late_ms);
     y += hist_h;
 
     // Audio.
@@ -674,8 +751,8 @@ fn graph(p: &Painter, em: f32, r: Rect, c: &Collector, target_fps: f64) {
     }
 }
 
-/// 1 ms bins, logarithmic height; red from 1.5 frame times up.
-fn hist(p: &Painter, em: f32, r: Rect, intervals: &[f32], frame_ms: f64) {
+/// 1 ms bins, logarithmic height; red from the late limit up.
+fn hist(p: &Painter, em: f32, r: Rect, intervals: &[f32], frame_ms: f64, late_ms: f64) {
     p.rect_filled(r, 0.35 * em, Color32::from_white_alpha(9));
     let bins = histogram(intervals);
     let top = (*bins.iter().max().unwrap_or(&1)).max(1) as f32;
@@ -688,7 +765,7 @@ fn hist(p: &Painter, em: f32, r: Rect, intervals: &[f32], frame_ms: f64) {
         }
         let h = ((n as f32 + 1.0).log10() / top) * (r.height() - label_h - 2.0);
         let ms = i as f64;
-        let col = if ms + 1.0 >= frame_ms * LATE {
+        let col = if ms + 1.0 >= late_ms {
             theme::RED
         } else if (ms + 0.5 - frame_ms).abs() < 1.2 {
             theme::CYAN
@@ -781,62 +858,139 @@ mod tests {
     }
 
     #[test]
-    fn missed_frames_are_the_due_ones_not_run() {
-        let f = 1000.0 / 57.524;
-        assert_eq!(frames_missed(f, 1, f), 0);
-        assert_eq!(frames_missed(f * 1.4, 1, f), 0);
-        // A 3-frame gap that ran 1: two were dropped; catching up (ran 3) drops none.
-        assert_eq!(frames_missed(f * 3.0, 1, f), 2);
-        assert_eq!(frames_missed(f * 3.0, 3, f), 0);
-        assert_eq!(frames_missed(5.0, 2, f), 0);
-    }
-
-    #[test]
     fn the_status_colour() {
-        assert_eq!(status(100.0, false), Status::Good);
-        assert_eq!(status(101.4, false), Status::Good);
-        assert_eq!(status(98.6, false), Status::Good);
-        assert_eq!(status(101.6, false), Status::Off);
-        assert_eq!(status(104.3, false), Status::Off);
-        assert_eq!(status(98.0, false), Status::Off);
-        assert_eq!(status(89.0, false), Status::Bad);
-        assert_eq!(status(100.0, true), Status::Bad);
+        assert_eq!(status_of(Some(100.0), false), Status::Good);
+        assert_eq!(status_of(Some(101.4), false), Status::Good);
+        assert_eq!(status_of(Some(98.6), false), Status::Good);
+        assert_eq!(status_of(Some(101.6), false), Status::Off);
+        assert_eq!(status_of(Some(104.3), false), Status::Off);
+        assert_eq!(status_of(Some(98.0), false), Status::Off);
+        assert_eq!(status_of(Some(89.0), false), Status::Bad);
+        assert_eq!(status_of(Some(100.0), true), Status::Bad);
+    }
+
+    const EXACT: f64 = 57.524;
+
+    fn ms(n: f64) -> Duration {
+        Duration::from_secs_f64(n / 1000.0)
+    }
+
+    /// Redraws at `hz` for `secs`, each running the game frames due on a
+    /// clock of `rate` frames a second (as the player's `run_due` does).
+    /// With `hold` = (from, length) seconds the display hangs: no redraw
+    /// in that time, and the one after it runs a single frame, the frames it
+    /// missed dropped. Returns the collector and the time the run ended.
+    fn run(rate: f64, hz: f64, secs: f64, hold: Option<(f64, f64)>) -> (Collector, Instant) {
+        let t0 = Instant::now();
+        let pacing = Pacing { rate, refresh: Some(hz) };
+        let mut c = Collector::default();
+        let d = ms(2.0);
+        let (mut done, mut i) = (0u64, 0u64);
+        let mut now = t0;
+        let mut after_hold = false;
+        loop {
+            let mut t = i as f64 / hz;
+            if let Some((from, len)) = hold {
+                if t > from && t < from + len {
+                    i = ((from + len) * hz).ceil() as u64;
+                    t = i as f64 / hz;
+                    after_hold = true;
+                }
+            }
+            if t > secs {
+                break;
+            }
+            now = t0 + Duration::from_secs_f64(t);
+            let due = (t * rate).floor() as u64;
+            let mut ran = due.saturating_sub(done);
+            if after_hold {
+                ran = ran.min(1);
+                after_hold = false;
+                // The frames missed are not made up: the clock moves on.
+                done = due - ran;
+            }
+            done += ran;
+            c.record(now, ran as u32, d, d, None, pacing);
+            i += 1;
+        }
+        (c, now)
     }
 
     #[test]
-    fn the_collector_counts_late_and_dropped_frames() {
-        let mut c = Collector::default();
-        let f = 1000.0 / 57.524;
-        let t0 = Instant::now();
-        let ms = |n: f64| Duration::from_secs_f64(n / 1000.0);
-        let d = ms(5.0);
-        c.record(t0, 1, d, d, None, f);
-        // The first redraw only starts the clock.
-        assert_eq!(c.frames().len(), 0);
-        let mut t = t0;
-        for _ in 0..10 {
-            t += ms(f);
-            c.record(t, 1, d, d, Some(3.0), f);
+    fn healthy_pacing_is_not_late_or_dropped() {
+        // Exact on 60, 120 and 144 Hz displays (redraws that ran nothing
+        // between), Smooth on 60 and 120 (the display-locked clock).
+        for (rate, hz) in [(EXACT, 60.0), (EXACT, 120.0), (EXACT, 144.0), (60.0, 60.0), (60.0, 120.0)] {
+            let (c, end) = run(rate, hz, 20.0, None);
+            assert_eq!(c.frames().len(), GRAPH_FRAMES);
+            assert_eq!((c.late, c.dropped, c.trouble_at(end)), (0, 0, false), "{rate} on {hz} Hz");
         }
-        assert_eq!((c.late, c.dropped), (0, 0));
-        assert!(!c.trouble());
-        // A stall of three frames that ran one.
-        t += ms(f * 3.0);
-        c.record(t, 1, d, d, None, f);
-        assert_eq!((c.late, c.dropped), (1, 2));
-        assert!(c.trouble());
-        // (A single repeated frame, two frame times, is late and dropped but not a stall.)
-        let mut one = Collector::default();
-        one.record(t0, 1, d, d, None, f);
-        one.record(t0 + ms(f * 2.0), 1, d, d, None, f);
-        assert_eq!((one.late, one.dropped, one.trouble()), (1, 1, false));
-        assert_eq!(c.frames().len(), 11);
-        // No new frames, nothing recorded; a pause forgets the interval.
-        c.record(t + ms(100.0), 0, d, d, None, f);
-        assert_eq!(c.frames().len(), 11);
+    }
+
+    #[test]
+    fn a_real_stall_is_late_and_drops_the_frames_it_cost() {
+        for (rate, hz) in [(EXACT, 60.0), (EXACT, 120.0), (60.0, 60.0), (60.0, 120.0)] {
+            let (c, _) = run(rate, hz, 10.0, Some((5.0, 0.050)));
+            assert_eq!(c.late, 1, "{rate} on {hz} Hz");
+            assert!((1..=3).contains(&c.dropped), "{rate} on {hz} Hz: {}", c.dropped);
+        }
+    }
+
+    #[test]
+    fn late_is_a_gap_past_what_healthy_pacing_makes() {
+        let exact60 = Pacing { rate: EXACT, refresh: Some(60.0) };
+        // A frame and a refresh, with a margin: 42.6 ms.
+        assert!((exact60.late_ms() - 42.57).abs() < 0.1);
+        assert!(exact60.late_ms() > 33.4);
+        assert!(exact60.stall_ms() > exact60.late_ms());
+        // Unknown refresh: a frame and a half.
+        let unknown = Pacing { rate: EXACT, refresh: None };
+        assert!((unknown.late_ms() - 1000.0 / EXACT * 1.5 * LATE_MARGIN).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_first_redraw_only_starts_the_clock_and_a_pause_forgets_the_gap() {
+        let mut c = Collector::default();
+        let p = Pacing { rate: EXACT, refresh: Some(60.0) };
+        let (t0, d) = (Instant::now(), ms(1.0));
+        c.record(t0, 1, d, d, None, p);
+        assert_eq!(c.frames().len(), 0);
+        c.record(t0 + ms(17.4), 1, d, d, None, p);
+        assert_eq!(c.frames().len(), 1);
+        // No new frames, nothing recorded.
+        c.record(t0 + ms(100.0), 0, d, d, None, p);
+        assert_eq!(c.frames().len(), 1);
         c.pause();
-        c.record(t + ms(5000.0), 1, d, d, None, f);
-        assert_eq!(c.frames().len(), 11);
+        c.record(t0 + ms(5000.0), 1, d, d, None, p);
+        assert_eq!((c.frames().len(), c.late, c.dropped), (1, 0, 0));
+    }
+
+    #[test]
+    fn the_speed_after_a_pause_uses_only_what_came_after() {
+        let mut c = Collector::default();
+        let p = Pacing { rate: 60.0, refresh: Some(60.0) };
+        let (t0, d) = (Instant::now(), ms(1.0));
+        let mut t = t0;
+        for _ in 0..90 {
+            c.record(t, 1, d, d, None, p);
+            t += ms(1000.0 / 60.0);
+        }
+        assert!((c.fps_at(t).unwrap() - 60.0).abs() < 1.0);
+        // A short visit to a menu: 0.5 s with nothing recorded.
+        c.pause();
+        t += ms(500.0);
+        // Just resumed: no reading, and so a neutral status.
+        c.record(t, 1, d, d, None, p);
+        assert_eq!(c.fps_at(t), None);
+        assert_eq!(status_of(c.fps_at(t), c.trouble_at(t)), Status::Unknown);
+        for _ in 0..30 {
+            t += ms(1000.0 / 60.0);
+            c.record(t, 1, d, d, None, p);
+        }
+        let fps = c.fps_at(t).unwrap();
+        assert!((fps - 60.0).abs() < 1.0, "{fps}");
+        assert_eq!(status_of(Some(fps / 60.0 * 100.0), c.trouble_at(t)), Status::Good);
+        assert_eq!((c.late, c.dropped), (0, 0));
     }
 
     #[test]

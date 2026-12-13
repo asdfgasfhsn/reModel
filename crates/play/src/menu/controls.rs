@@ -1155,18 +1155,16 @@ impl Menu {
                             Some(r.dead as f32 / Response::MAX_DEAD as f32),
                             (r.dead > 0, r.dead < Response::MAX_DEAD),
                         ));
-                        if feel != Feel::Custom {
-                            rows_list.push((
-                                1,
-                                "Sensitivity",
-                                format!("{}%", r.sens),
-                                Some(
-                                    (r.sens - *Response::SENS.start()) as f32
-                                        / (*Response::SENS.end() - *Response::SENS.start()) as f32,
-                                ),
-                                (r.sens > *Response::SENS.start(), r.sens < *Response::SENS.end()),
-                            ));
-                        }
+                        rows_list.push((
+                            1,
+                            "Sensitivity",
+                            format!("{}%", r.sens),
+                            Some(
+                                (r.sens - *Response::SENS.start()) as f32
+                                    / (*Response::SENS.end() - *Response::SENS.start()) as f32,
+                            ),
+                            (r.sens > *Response::SENS.start(), r.sens < *Response::SENS.end()),
+                        ));
                         rows_list.push((
                             2,
                             "Curve",
@@ -1580,7 +1578,9 @@ pub(super) fn tune_smoothing(m: &mut Smoothing, tw: Tweak) {
 }
 
 /// Apply a change to the steering feel row: a choice. Moving from a preset
-/// to Custom starts the player's own numbers from the preset's.
+/// to Custom starts its two rates from the preset's; the dead zone, curve
+/// and smoothing stay the player's own (they are Direct's too, and a preset
+/// must never rewrite them).
 pub(super) fn tune_feel(t: &mut crate::controls::Tuning, tw: Tweak) {
     let at = Feel::ALL.iter().position(|x| *x == t.feel).unwrap_or(0) as i32;
     let last = Feel::ALL.len() as i32 - 1;
@@ -1592,7 +1592,7 @@ pub(super) fn tune_feel(t: &mut crate::controls::Tuning, tw: Tweak) {
     let to = Feel::ALL[to as usize];
     if to == Feel::Custom && matches!(t.feel, Feel::Smooth | Feel::Arcade) {
         let p = t.shaping();
-        (t.steer, t.smooth, t.turn, t.back) = (p.response, p.smooth, p.turn, p.back);
+        (t.turn, t.back) = (p.turn, p.back);
     }
     t.feel = to;
 }
