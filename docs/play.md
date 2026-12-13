@@ -3432,12 +3432,13 @@ levels can be retuned from it.
 **Steering feel.** The Steering tab of the Steering and rumble page has a **Feel**
 row at the top (the Controls page's summary card names the choice): **Direct**, **Smooth**, **Arcade** or
 **Custom** (`steer_feel`, per game with the system's as its default, like the
-rest; Direct when the key is missing, so an old settings file reads as before).
+rest; Smooth when the key is missing: the default from 0.20.0, chosen in a
+playtest, so a settings file that never set it now reads as Smooth).
 It shapes pad sticks only: a wheel, the keys and their ramps, and every other
 analog input are not touched, and a scripted `--input`, a recording and the bench
 hashes hold the game's final value, which the feel does not change.
 
-- **Direct** is how steering always read: the rows below it (dead zone,
+- **Direct** is how steering read before 0.20.0: the rows below it (dead zone,
   sensitivity, curve, smoothing), nothing else.
 - **Smooth** and **Arcade** fix the numbers (the rows are hidden): a 5% dead
   zone, the Fine curve, Light smoothing, a **rate limit** and the **skip of the
@@ -3495,7 +3496,7 @@ stacked on the game's) to under 7%, and a 10% nudge, which Direct swallows, now
 steers. The lag on that small nudge is the Light smoothing's (it trails a slow,
 small move by several frames); the rate limit adds none, and Smoothing Off in
 Custom removes it. The numbers are for a made-up signal and a playtest decides
-the defaults; Direct stays the default for now.
+the defaults; a Daytona playtest on a DualShock 4 chose Smooth as the default.
 
 **Measuring a pad.** `make stick-log` (or `remodel-play --stick-log FILE`, with
 `--game` for a game) writes one CSV line per game frame while a gamepad is

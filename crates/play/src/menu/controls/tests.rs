@@ -157,9 +157,9 @@ fn smoothing_steps_and_cycles() {
 fn feel_steps_cycles_and_starts_custom_from_the_preset() {
     use crate::controls::Tuning;
     use crate::steer::Feel;
-    let mut t = Tuning::default();
+    assert_eq!(Tuning::default().feel, Feel::Smooth);
+    let mut t = Tuning { feel: Feel::Direct, ..Tuning::default() };
     let before = t;
-    assert_eq!(t.feel, Feel::Direct);
     tune_feel(&mut t, Tweak::By(-3));
     assert_eq!(t.feel, Feel::Direct);
     tune_feel(&mut t, Tweak::By(1));

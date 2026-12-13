@@ -1483,28 +1483,28 @@ mod tests {
     }
 
     /// The steering feel is kept like the other `steer_*` keys: per game or
-    /// for all, Direct (today's reading) without it, bad values ignored.
+    /// for all, Smooth (the default) without it, bad values ignored.
     #[test]
     fn steering_feel_keys() {
         use crate::steer::Feel;
         let mut s = Settings::parse("steer_dead = 5\n");
         let t = s.resolve("daytona").0.tuning;
-        assert_eq!((t.feel, t.turn, t.back), (Feel::Direct, 10, 6));
+        assert_eq!((t.feel, t.turn, t.back), (Feel::Smooth, 10, 6));
         let bad = Settings::parse("steer_feel = silly\nsteer_turn = 99\nsteer_back = x\n");
         let t = with_game(bad, "daytona", &[]).resolve("daytona").0.tuning;
-        assert_eq!((t.feel, t.turn, t.back), (Feel::Direct, 10, 6));
+        assert_eq!((t.feel, t.turn, t.back), (Feel::Smooth, 10, 6));
         let ok = Settings::parse("steer_feel = custom\nsteer_turn = 0\nsteer_back = 12\n");
         let t = with_game(ok, "daytona", &[("steer_feel", "arcade")]).resolve("daytona").0.tuning;
         assert_eq!((t.feel, t.turn, t.back), (Feel::Arcade, 0, 12));
         // Edited for this game only.
         let mut v = s.resolve("daytona").0;
-        v.tuning.feel = Feel::Smooth;
+        v.tuning.feel = Feel::Arcade;
         s.games.insert("daytona".into(), Layer::new());
         let _ = s.apply_edit("daytona", &v, false);
-        assert_eq!(s.games["daytona"].get("steer_feel").map(String::as_str), Some("smooth"));
+        assert_eq!(s.games["daytona"].get("steer_feel").map(String::as_str), Some("arcade"));
         assert!(!s.defaults.contains_key("steer_feel"));
-        assert_eq!(s.resolve("daytona").0.tuning.feel, Feel::Smooth);
-        assert_eq!(s.resolve("srallyc").0.tuning.feel, Feel::Direct);
+        assert_eq!(s.resolve("daytona").0.tuning.feel, Feel::Arcade);
+        assert_eq!(s.resolve("srallyc").0.tuning.feel, Feel::Smooth);
     }
 
     #[test]

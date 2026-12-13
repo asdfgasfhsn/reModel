@@ -3942,7 +3942,7 @@ mod tests {
         let mut r = Rig::new("daytona");
         r.open_controls();
         // The tuning card is gone; a line says what feel and rumble are set to.
-        assert!(r.shows("Steering feel") && r.shows("Direct") && r.shows("Rumble") && r.shows("Off"), "{:?}", r.texts);
+        assert!(r.shows("Steering feel") && r.shows("Smooth") && r.shows("Rumble") && r.shows("Off"), "{:?}", r.texts);
         assert!(r.shows("Change ›") && r.shows("Steering and rumble ›"), "{:?}", r.texts);
         assert!(!r.shows("Dead zone") && !r.shows("Sensitivity") && !r.shows("Rumble ›"), "{:?}", r.texts);
         // With the settings changed it says so.
@@ -3982,6 +3982,10 @@ mod tests {
     #[test]
     fn the_steering_tab_opens_on_feel_and_feel_cycles() {
         let mut r = steering_rig("daytona", steering::SteerTab::Steering);
+        // Smooth is the default; start from Direct to see its rows.
+        assert_eq!(r.s.tuning.feel, crate::steer::Feel::Smooth);
+        r.s.tuning.feel = crate::steer::Feel::Direct;
+        r.run(&[&[]]);
         assert!(r.shows("Steering") && r.shows("Pedals") && r.shows("Sticks") && r.shows("Rumble"), "{:?}", r.texts);
         // Feel first, with what it does, the live bars and Direct's four rows.
         assert!(
@@ -4019,6 +4023,8 @@ mod tests {
     #[test]
     fn the_steering_rows_edit_the_settings() {
         let mut r = steering_rig("daytona", steering::SteerTab::Steering);
+        r.s.tuning.feel = crate::steer::Feel::Direct;
+        r.run(&[&[]]);
         // Down from Feel: dead zone, then sensitivity, curve, smoothing.
         let was = r.s.tuning.steer.dead;
         r.press(1, Nav::Down).run(&[&[Nav::Right], &[Nav::Right], &[Nav::Left]]);

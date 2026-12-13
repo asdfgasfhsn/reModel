@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Smooth is now the default steering feel for pad sticks, chosen in a playtest (it was Direct). A feel you picked yourself is kept; wheels and keys are unchanged.
+
 ## 0.20.0-rc2 (2026-12-14): steering and rumble page, variable refresh
 
 - New setting, Variable refresh (Display tab, or `--vrr [on|off]`), for G-Sync and FreeSync displays: the game runs at its exact speed and each game frame is presented once, as it is made, with no repeats or in-betweens, so the display's refresh follows the game (about 57.5 Hz) instead of staying at its top rate. The performance overlay shows the present rate ("VRR 57.5 Hz"); in `--perf-log`'s status line `fps` is the present rate.

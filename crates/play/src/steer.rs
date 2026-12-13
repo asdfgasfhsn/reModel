@@ -38,10 +38,11 @@ pub enum Smoothing {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Feel {
     /// The tuning rows as they are (dead zone, sensitivity, curve,
-    /// smoothing), nothing else: how steering always read.
-    #[default]
+    /// smoothing), nothing else: how steering read before 0.20.0.
     Direct,
-    /// Gentle rate limit and a skip over the game's dead band.
+    /// Gentle rate limit and a skip over the game's dead band; the default
+    /// from 0.20.0 (playtested).
+    #[default]
     Smooth,
     /// A stronger rate limit, like a wheel that has to be turned.
     Arcade,
@@ -484,7 +485,7 @@ mod tests {
 
     #[test]
     fn off_is_the_tuned_value_and_no_pad_resets() {
-        let mut t = Tuning { smooth: Smoothing::Off, ..Tuning::default() };
+        let mut t = Tuning { feel: Feel::Direct, smooth: Smoothing::Off, ..Tuning::default() };
         let mut f = SteerFilter::default();
         let mut raw = [0.0; 8];
         raw[1] = 0.7;
@@ -533,8 +534,8 @@ mod tests {
     /// rate and no skip.
     #[test]
     fn direct_is_the_old_chain() {
-        let t = Tuning::default();
-        assert_eq!(t.feel, Feel::Direct);
+        assert_eq!(Tuning::default().feel, Feel::Smooth);
+        let t = Tuning { feel: Feel::Direct, ..Tuning::default() };
         let s = t.shaping();
         assert_eq!((s.response, s.smooth, s.turn, s.back, s.skip), (t.steer, t.smooth, 0, 0, false));
         let mut n = Noise(5);
