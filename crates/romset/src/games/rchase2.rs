@@ -108,6 +108,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[PadButton::DPadRight],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         AnalogInput {
             name: "sticky",
@@ -121,6 +122,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[PadButton::DPadDown],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         // Player 2's stick: the same on the next channels, unbound.
         AnalogInput {
@@ -135,6 +137,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         AnalogInput {
             name: "stick2y",
@@ -148,6 +151,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
     ],
     // A pointer (mouse, touch, a Wiimote or lightgun that shows up as a

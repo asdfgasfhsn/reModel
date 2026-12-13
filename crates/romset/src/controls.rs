@@ -207,6 +207,13 @@ pub struct AnalogInput {
     /// one, shapes its pad axis. Aiming and flying axes (stick x/y, roll,
     /// pitch, a bat) are not steering, even though they are bidirectional.
     pub steering: bool,
+    /// The game's own dead band on this input: it reads a channel value
+    /// within this many steps of `centre` as none (Daytona's wheel: 5,
+    /// docs/games/daytona.md). With the player's steering feel on a stick,
+    /// the first movement past the player's dead zone lands just outside
+    /// it ([`AnalogInput::value_past_dead`]). `None`: no dead band known
+    /// (or untraced).
+    pub game_dead: Option<u8>,
 }
 
 /// Keys and buttons moving an analog input as a hand would: frames from
@@ -229,6 +236,35 @@ impl AnalogInput {
     pub fn value(&self, deflection: f32) -> u8 {
         (self.centre as f32 + deflection.clamp(-1.0, 1.0) * self.span as f32).round().clamp(0.0, 255.0) as u8
     }
+
+    /// [`Self::value`] for a stick that steers, skipping the game's own
+    /// dead band ([`Self::game_dead`]): no deflection is the centre; any
+    /// deflection moves at least one step past the band, and full
+    /// deflection is still full. Without a dead band it is `value`.
+    pub fn value_past_dead(&self, deflection: f32) -> u8 {
+        self.value(self.deflection_past_dead(deflection))
+    }
+
+    /// The deflection [`Self::value_past_dead`] reads: the same as
+    /// `deflection`, but starting just outside the game's dead band (what
+    /// the game then receives, as a fraction of the span).
+    pub fn deflection_past_dead(&self, deflection: f32) -> f32 {
+        past_dead(self.game_dead, self.span, deflection)
+    }
+}
+
+/// [`AnalogInput::deflection_past_dead`] from the input's `game_dead` and
+/// `span`.
+pub fn past_dead(game_dead: Option<u8>, span: i16, deflection: f32) -> f32 {
+    let d = deflection.clamp(-1.0, 1.0);
+    let span = span.unsigned_abs() as f32;
+    // (Under half a step, `value` reads the centre too: float dust from a
+    // filter's tail is no movement.)
+    let Some(g) = game_dead.filter(|g| span > *g as f32 + 1.0 && d.abs() * span >= 0.5) else {
+        return if game_dead.is_some() && d.abs() * span < 0.5 { 0.0 } else { d };
+    };
+    let first = g as f32 + 1.0;
+    ((first + d.abs() * (span - first)) / span).copysign(d)
 }
 
 /// Buttons of the W3C standard gamepad, in its index order.
@@ -788,6 +824,35 @@ mod tests {
         assert!(!TOPSKATR.controls.gun_has_stick(0));
     }
 
+    /// Daytona's wheel: the game reads nothing within 5 of 0x80, so the
+    /// first deflection past the player's dead zone lands on 6 (steering 1),
+    /// and full lock stays 80.
+    #[test]
+    fn the_game_dead_band_is_skipped() {
+        let w = crate::games::DAYTONA.controls.analogs.iter().find(|a| a.steering).unwrap();
+        assert_eq!(w.game_dead, Some(5));
+        assert_eq!(w.value_past_dead(0.0), 0x80);
+        // Float dust (under half a step) is no movement; past it the first
+        // step lands outside the band.
+        assert_eq!(w.value_past_dead(0.001), 0x80);
+        assert_eq!(w.value_past_dead(0.007), 0x80 + 7);
+        assert_eq!(w.value_past_dead(-0.007), 0x80 - 7);
+        assert_eq!(w.value_past_dead(1.0), w.value(1.0));
+        assert_eq!(w.value_past_dead(-1.0), w.value(-1.0));
+        let mut last = 0x80;
+        for i in 1..=100 {
+            let v = w.value_past_dead(i as f32 / 100.0);
+            assert!(v >= last && v > 0x80 + 5, "{i}: {v}");
+            last = v;
+        }
+        // Without a dead band (Sega Rally, untraced) it is `value`.
+        let r = crate::games::SRALLYC.controls.analogs.iter().find(|a| a.steering).unwrap();
+        assert_eq!(r.game_dead, None);
+        for d in [-1.0, -0.3, 0.0, 0.01, 0.7] {
+            assert_eq!(r.value_past_dead(d), r.value(d));
+        }
+    }
+
     #[test]
     fn analog_values_follow_span_and_clamp() {
         let a = AnalogInput {
@@ -802,6 +867,7 @@ mod tests {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         };
         assert_eq!(a.value(0.0), 0x80);
         assert_eq!(a.value(1.0), 0x10);

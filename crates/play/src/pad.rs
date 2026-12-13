@@ -152,7 +152,7 @@ enum Held {
 const PAIR: [Button; 2] = [Button::Start, Button::Select];
 
 /// What Select held with another button does (the pad's hotkeys; the
-/// keyboard's own keys are F8, F5, F9).
+/// keyboard's own keys are F8, F5, F9, F6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hotkey {
     /// Select + Y: photo mode.
@@ -163,15 +163,18 @@ pub enum Hotkey {
     QuickLoad,
     /// Select + X: the operator menu (asks twice).
     Operator,
+    /// Select + B: the steering feel, or Direct (A/B).
+    Steering,
 }
 
 impl Hotkey {
     /// The button that makes `self` with Select.
-    pub const ALL: [(Button, Hotkey); 4] = [
+    pub const ALL: [(Button, Hotkey); 5] = [
         (Button::North, Hotkey::Photo),
         (Button::RightTrigger, Hotkey::QuickSave),
         (Button::LeftTrigger, Hotkey::QuickLoad),
         (Button::West, Hotkey::Operator),
+        (Button::East, Hotkey::Steering),
     ];
 
     fn of(b: Button) -> Option<Hotkey> {

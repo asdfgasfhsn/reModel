@@ -118,6 +118,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[PadButton::DPadRight],
             key_ramp: None,
             steering: true,
+            game_dead: None,
         },
         AnalogInput {
             name: "accel",
@@ -131,6 +132,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         AnalogInput {
             name: "turret",
@@ -144,6 +146,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
     ],
     guns: &[],

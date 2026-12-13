@@ -485,6 +485,12 @@ pub trait PlayerInput {
     fn analog_axis(&self, a: romset::PadAxis, _steering: bool) -> f32 {
         self.pad_axis(a)
     }
+    /// Whether a steering input read from axis `a` should skip the game's
+    /// own dead band (`AnalogInput::game_dead`): the player's steering
+    /// feel on a pad stick. Not for wheels, keys or other devices.
+    fn skip_game_dead(&self, _a: romset::PadAxis) -> bool {
+        false
+    }
 }
 
 /// Whether any of `inputs` is held on `p`.
@@ -616,7 +622,7 @@ fn read_player_ramped(
     let analogs = controls.analogs.iter().enumerate().map(|(i, a)| {
         // The first source holding a key decides; a source's key overrides
         // its axis.
-        let (mut keys, mut axis) = (0.0f32, 0.0f32);
+        let (mut keys, mut axis, mut skip) = (0.0f32, 0.0f32, false);
         for (b, p) in sources {
             let k = if held(*p, b.neg(i)) {
                 -1.0
@@ -633,13 +639,20 @@ fn read_player_ramped(
                 let d = b.axis(i).read(|x| p.analog_axis(x, a.steering));
                 if d.abs() > axis.abs() {
                     axis = d;
+                    skip = a.steering && p.skip_game_dead(b.axis(i).axis);
                 }
             }
         }
         if let Some(r) = a.key_ramp {
             keys = ramps.step(i, keys, r);
         }
-        a.value(if keys.abs() >= axis.abs() { keys } else { axis })
+        if keys.abs() >= axis.abs() {
+            a.value(keys)
+        } else if skip {
+            a.value_past_dead(axis)
+        } else {
+            a.value(axis)
+        }
     });
     let buttons = (0..controls.buttons.len()).map(|i| sources.iter().any(|(b, p)| held(*p, b.button(i))));
     (buttons.collect(), analogs.collect())
@@ -651,6 +664,38 @@ mod tests {
 
     fn topskatr() -> &'static Controls {
         &romset::games::find("topskatr").unwrap().controls
+    }
+
+    /// A pad stick that skips the game's dead band reads past it; a source
+    /// that doesn't skip reads as before.
+    #[test]
+    fn a_stick_can_skip_the_games_dead_band() {
+        struct Stick(f32, bool);
+        impl PlayerInput for Stick {
+            fn key(&self, _: &str) -> bool {
+                false
+            }
+            fn pad_button(&self, _: romset::PadButton) -> bool {
+                false
+            }
+            fn pad_axis(&self, _: romset::PadAxis) -> f32 {
+                self.0
+            }
+            fn skip_game_dead(&self, _: romset::PadAxis) -> bool {
+                self.1
+            }
+        }
+        let c = &romset::games::DAYTONA.controls;
+        let b = Bindings::defaults(c);
+        let i = c.analogs.iter().position(|a| a.steering).unwrap();
+        let (_, off) = read_player(c, &[(&b, &Stick(0.01, false))]);
+        let (_, on) = read_player(c, &[(&b, &Stick(0.01, true))]);
+        assert_eq!(off[i], c.analogs[i].value(0.01));
+        assert_eq!(on[i], 0x80 + 7);
+        let (_, full) = read_player(c, &[(&b, &Stick(1.0, true))]);
+        assert_eq!(full[i], c.analogs[i].value(1.0));
+        let (_, rest) = read_player(c, &[(&b, &Stick(0.0, true))]);
+        assert_eq!(rest[i], 0x80);
     }
 
     #[test]

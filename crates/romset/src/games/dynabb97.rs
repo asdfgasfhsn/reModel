@@ -115,6 +115,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         AnalogInput {
             name: "bat2",
@@ -128,6 +129,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
     ],
     guns: &[],

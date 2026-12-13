@@ -117,6 +117,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[PadButton::DPadRight],
             key_ramp: None,
             steering: true,
+            game_dead: None,
         },
         // The board pressed down at the back: the skater crouches and slides.
         AnalogInput {
@@ -131,6 +132,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[PadButton::East],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
     ],
     guns: &[],

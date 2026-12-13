@@ -2229,6 +2229,7 @@ The player's own keys are the same for every game:
 |---|---|
 | Esc | menu (the game pauses while it's open) |
 | F5, F9 | quick save, quick load (in photo mode, F5 saves the frame shown, also one scrubbed back to: `docs/photo-mode.md`, "Time") |
+| F6 | the steering feel, or Direct and back (A/B; "Steering feel", below): a notice says which is on; kept for the game being played, not saved |
 | F8 | photo mode (docs/photo-mode.md): a dock along the bottom edge (tabs Camera, Time, Focus, Look, Effects, Frame; LB and RB switch them, Y hides it, the red shutter takes the photo, B leaves), never a panel over the picture |
 | F11 | fullscreen |
 
@@ -2246,6 +2247,7 @@ Select, then press the second button.** Select held is a "hotkey layer":
 | Y | photo mode, at once | F8 |
 | RB (R1) | quick save, at once | F5 |
 | LB (L1) | quick load, at once | F9 |
+| B | the steering feel, or Direct and back, as F6 does ("Steering feel") | F6 |
 | X | the operator menu: a toast says "Select+X again: operator menu (ends the game in progress)", and a second Select+X within about 3 seconds starts it (below, "Operator (test) menu") | the menu's Operator menu row |
 | (nothing else) | Select tapped alone is the game's: the coin on most games' default bindings | |
 
@@ -3169,7 +3171,7 @@ it) but marked: its chip turns yellow and the row says "also Jump tail",
 the footer says some are doubled, and binding one raises a notice ("Z is
 also Jump tail"), except where the manifest itself binds it so
 (`skisuprg`'s two ski angles share the arrows on purpose). The player's own
-keys (Esc, F5, F8, F9, F11) can't be bound: pressing one while it waits
+keys (Esc, F5, F6, F8, F9, F11) can't be bound: pressing one while it waits
 says so and waits for another.
 
 **Tuning.** A card gives each kind of analog input a **dead zone** (0 to
@@ -3238,6 +3240,70 @@ flick; a lower min cutoff smooths more but trails a slow sweep further
 price of letting more noise through when the stick moves. These are numbers
 for a made-up signal: `--stick-log` below measures a real pad, and the
 levels can be retuned from it.
+
+**Steering feel.** A game with a steering stick has a **Feel** row at the top
+of the Controls page's Steering block: **Direct**, **Smooth**, **Arcade** or
+**Custom** (`steer_feel`, per game with the system's as its default, like the
+rest; Direct when the key is missing, so an old settings file reads as before).
+It shapes pad sticks only: a wheel, the keys and their ramps, and every other
+analog input are not touched, and a scripted `--input`, a recording and the bench
+hashes hold the game's final value, which the feel does not change.
+
+- **Direct** is how steering always read: the rows below it (dead zone,
+  sensitivity, curve, smoothing), nothing else.
+- **Smooth** and **Arcade** fix the numbers (the rows are hidden): a 5% dead
+  zone, the Fine curve, Light smoothing, a **rate limit** and the **skip of the
+  game's dead band**. The rate limit moves the steering toward where the stick
+  points by at most 1/N of the full travel a frame, separately turning in (away
+  from centre) and returning; a move smaller than a step goes straight through,
+  so there is no lag added to a small correction, and across the centre the way
+  back is spent first. Smooth takes 10 frames to full lock and 6 back to
+  centre (170 ms and 100 ms, near the key ramp Daytona already uses); Arcade
+  16 and 8, a wheel that has to be turned.
+- **Custom** shows the rows for dead zone, curve, smoothing, **Turn in** and
+  **Return** (frames to full lock and back, 0 for no limit; `steer_turn`,
+  `steer_back`, defaults 10 and 6) and skips the game's dead band; choosing it
+  after Smooth or Arcade starts from that preset's numbers.
+
+The order, a frame at a time: dead zone and curve, the One Euro filter, the rate
+limit, then the game input's skip. A game's own dead band is a manifest fact
+(`AnalogInput::game_dead`): Daytona reads a wheel byte within 5 of the centre as
+none (docs/games/daytona.md), so the first deflection the stick makes past the
+player's dead zone is given as 6 steps from centre (steering 1 of 75) and full
+lock stays full lock (`AnalogInput::value_past_dead`). Sega Rally's steering read
+is untraced and has none, so there the skip does nothing; the rate limit does.
+With a feel on, a stick let go into the dead zone is at rest once the filter's
+tail is under 5%, so the tail does not show as a few steps of steering.
+
+Under the rows, the live bars show the stick (Raw) and what the game gets (past
+the filter, the rates and the skip) as the stick moves, so the shaping is
+visible; the curve graph shows the feel's dead zone and curve.
+
+**A/B.** F6 (or **Select + B** on a pad) flips the game between its feel and
+Direct, with a notice ("Steering: Smooth", "Steering: Direct"), to feel the
+difference mid-game. It is a switch for the game being played: it does not
+change the saved feel, and the next game, or the same one started again, starts
+with the saved feel. With Direct saved there is nothing to flip to and the notice
+says where to choose. The keys are listed on the Controls page's Shortcuts tab.
+
+Numbers from synthetic sticks at 60 Hz through Daytona's wheel, the game's
+steering (past its own dead zone of 5, 75 at full lock) measured:
+`make steer-feel` prints them (`steer::tests::feel_on_synthetic_sticks`): a flick
+to full in 3 frames, held, and released in 3; a 1 Hz slalom at 80% of the stick;
+10% nudges; 50% held with 3% noise; and a slow sweep for the dead band.
+
+| Feel   | to 90% lock | to centre | overshoot | largest step | dead band | 10% nudge (lag) | slalom peak | slalom lag | hold jitter |
+| ------ | ----------- | --------- | --------- | ------------ | --------- | --------------- | ----------- | ---------- | ----------- |
+| Direct | 4 frames    | 3 frames  | 0%        | 52% of lock  | 21% stick | 0% (none)       | 60%         | 1 frame    | 0.61%       |
+| Smooth | 9 frames    | 5 frames  | 0%        | 17% of lock  | 6.8%      | 4% (7 frames)   | 64%         | 1 frame    | 0.66%       |
+| Arcade | 14 frames   | 7 frames  | 0%        | 13% of lock  | 6.8%      | 4% (7 frames)   | 64%         | 1 frame    | 0.66%       |
+
+The dead band goes from 21% of the stick (Direct: our 8% and the Fine curve
+stacked on the game's) to under 7%, and a 10% nudge, which Direct swallows, now
+steers. The lag on that small nudge is the Light smoothing's (it trails a slow,
+small move by several frames); the rate limit adds none, and Smoothing Off in
+Custom removes it. The numbers are for a made-up signal and a playtest decides
+the defaults; Direct stays the default for now.
 
 **Measuring a pad.** `make stick-log` (or `remodel-play --stick-log FILE`, with
 `--game` for a game) writes one CSV line per game frame while a gamepad is

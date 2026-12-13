@@ -1889,6 +1889,9 @@ struct Play {
     /// The steering smoothing of each player's pad (seat 0 is the
     /// session's own), stepped once an emulated frame.
     steer_filters: Vec<steer::SteerFilter>,
+    /// The quick A/B toggle (F6, Select+B): the steering feel is set aside
+    /// for Direct. Not saved; a new game starts without it.
+    steer_ab: bool,
     /// The Controls page's own, stepped as the page is drawn (at 60 a second
     /// by the clock), and when it was.
     steer_preview: std::cell::RefCell<(steer::SteerFilter, Instant)>,
@@ -2333,6 +2336,7 @@ impl Play {
         log::step(&format!("game {set}"));
         self.leave_game();
         self.steer_filters.clear();
+        self.steer_ab = false;
         self.previews.cancel_all();
         self.use_values(set);
         let values = self.values.clone();
@@ -3670,7 +3674,7 @@ impl Play {
         let b = &s.bindings;
         let n = b.controls().buttons.len();
         let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
-        let tuning = self.values.tuning;
+        let tuning = self.values.tuning.with_feel_bypassed(self.steer_ab);
         let mut dirs = romset::StickDirs::default();
         let dirs = controls::read_sticks(&mut dirs, pad.as_ref(), tuning);
         let gate = pad::Gate::default();
@@ -4022,6 +4026,7 @@ impl Play {
         match hotkey {
             Hotkey::QuickSave => self.save_slot(0),
             Hotkey::QuickLoad => self.load_slot(0),
+            Hotkey::Steering => self.toggle_steering_feel(),
             Hotkey::Photo => {
                 if self.session.as_ref().is_some_and(|s| !s.preview) {
                     self.set_menu(false);
@@ -4043,6 +4048,27 @@ impl Play {
                 }
             }
         }
+    }
+
+    /// F6 and Select+B: flip between the game's steering feel and Direct, to
+    /// hear the difference mid-game. Not saved (the Controls page's choice
+    /// stays); a new game starts with the choice. With Direct chosen there
+    /// is nothing to flip to, and the notice says where to choose.
+    fn toggle_steering_feel(&mut self) {
+        let Some(s) = self.session.as_ref().filter(|s| !s.preview) else { return };
+        let b = &s.bindings;
+        let steers = (0..b.controls().analogs.len())
+            .any(|i| b.controls().analogs[i].steering && controls::is_stick(b.axis(i).axis));
+        if !steers {
+            return self.menu.notify("Steering feel: no steering stick in this game");
+        }
+        let feel = self.values.tuning.feel;
+        if feel == steer::Feel::Direct {
+            return self.menu.notify("Steering: Direct (choose a feel on the Controls page)");
+        }
+        self.steer_ab = !self.steer_ab;
+        let now = if self.steer_ab { steer::Feel::Direct } else { feel };
+        self.menu.notify(format!("Steering: {}", now.label()));
     }
 
     /// Why the operator menu can't be started now, if it can't.
@@ -4112,7 +4138,7 @@ impl Play {
         let Some(s) = &mut self.session else { return };
         if let Some(l) = s.link.as_mut() {
             // Link play: each player drives their machine, by their seat's devices.
-            let tuning = self.values.tuning;
+            let tuning = self.values.tuning.with_feel_bypassed(self.steer_ab);
             let none = HashSet::new();
             let gilrs = self.gilrs.as_ref();
             l.sync(&self.seats);
@@ -4154,7 +4180,7 @@ impl Play {
                 loose_dirs: &mut self.stick_dirs,
                 loose_steer: &mut self.steer_filters[0],
                 loose_stick: &mut self.stick,
-                tuning: self.values.tuning,
+                tuning: self.values.tuning.with_feel_bypassed(self.steer_ab),
                 in_menu: self.menu.open,
                 mouse: cabinet::Mouse { aim: mouse_aim, buttons: self.mouse_buttons, used: self.mouse_used },
             };
@@ -4169,7 +4195,7 @@ impl Play {
         match &s.script {
             Some(script) => script.apply(s.machine.frames, &mut s.machine.bus),
             None => {
-                let tuning = self.values.tuning;
+                let tuning = self.values.tuning.with_feel_bypassed(self.steer_ab);
                 let dirs = controls::read_sticks(&mut self.stick_dirs, pad.as_ref(), tuning);
                 if self.steer_filters.is_empty() {
                     self.steer_filters.push(steer::SteerFilter::default());
@@ -7216,6 +7242,7 @@ impl ApplicationHandler<Wake> for Play {
                         KeyCode::Escape => return self.set_menu(!self.menu.open),
                         KeyCode::F5 => return self.save_slot(0),
                         KeyCode::F9 => return self.load_slot(0),
+                        KeyCode::F6 if !self.menu.open => return self.toggle_steering_feel(),
                         _ => {}
                     }
                 }
@@ -7457,6 +7484,7 @@ fn main() {
         tour_rec: None,
         tour_rec_stopped: false,
         steer_filters: Vec::new(),
+        steer_ab: false,
         steer_preview: std::cell::RefCell::new((steer::SteerFilter::default(), Instant::now())),
         drawing: None,
         proxy: None,

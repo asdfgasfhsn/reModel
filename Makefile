@@ -219,6 +219,9 @@ web-check: ## Type-check the browser build (remodel-web for wasm32: its wasm-onl
 launcher-json: ## Rewrite recomplauncher.json's games (a tile for each title, from romset) and their saves, for RecompLauncher (docs/play.md, "RecompLauncher"); `make test` fails while it is stale
 	$(LOCK_TEST) env UPDATE_LAUNCHER_JSON=1 $(CARGO) test -p remodel-play the_games_list_is_the_titles
 
+steer-feel: ## Print the steering feel table: synthetic stick traces (flick, release, slalom, small nudges, hold with jitter) through Direct, Smooth and Arcade on Daytona's wheel (docs/play.md, "Steering feel")
+	$(LOCK_TEST) $(CARGO) test -p remodel-play feel_on_synthetic_sticks -- --nocapture
+
 launcher-check: ## Check recomplauncher.json against RecompLauncher's JSON schema (SCHEMA=FILE, else fetched from recomplauncher.com; needs `pip install jsonschema`)
 	python3 -I tools/launcher-check.py $(SCHEMA)
 

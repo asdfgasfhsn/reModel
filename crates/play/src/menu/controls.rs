@@ -23,7 +23,7 @@ use crate::controls::{is_stick, Curve, PadLive, PadStyle, Response};
 use crate::focus::Focus;
 use crate::launcher::Nav;
 use crate::settings::GameSettings;
-use crate::steer::Smoothing;
+use crate::steer::{Feel, Smoothing, MAX_RATE};
 use crate::theme::{self, Chip};
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Id, Painter, Pos2, Rect, Sense, Shape as Mesh, Stroke};
 use romset::bindings::{Accepts, Bindings, Input, Slot, Value};
@@ -392,6 +392,16 @@ pub(super) fn part_actions(b: &Bindings, device: Device, art: Art, rows: &[Row])
     (out, loose)
 }
 
+/// A tuning row to draw: its code, label, value, track fraction and which arrows work.
+type TuneRow<'a> = (usize, &'a str, String, Option<f32>, (bool, bool));
+
+/// The steering block's rows, as `tweaks` and the row ids name them (0 to
+/// 2 are `tune`'s: dead zone, sensitivity, curve).
+const ROW_SMOOTH: usize = 3;
+const ROW_FEEL: usize = 4;
+const ROW_TURN: usize = 5;
+const ROW_BACK: usize = 6;
+
 /// The tuning's blocks: sticks and triggers the game reads, with what it
 /// calls them. A game whose analogs aren't bound to any axis has none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -413,7 +423,9 @@ impl Tuned {
     pub(super) fn keys(self) -> &'static [&'static str] {
         match self {
             Tuned::Stick => &["stick_dead", "stick_sens", "stick_curve"],
-            Tuned::Steer => &["steer_dead", "steer_sens", "steer_curve", "steer_smooth"],
+            Tuned::Steer => {
+                &["steer_dead", "steer_sens", "steer_curve", "steer_smooth", "steer_feel", "steer_turn", "steer_back"]
+            }
             Tuned::Pedal => &["pedal_dead", "pedal_sens", "pedal_curve"],
         }
     }
@@ -444,6 +456,10 @@ pub(super) struct Block {
     pub title: String,
     /// The first analog's axis: what the live meter reads.
     pub axis: romset::bindings::Axis,
+    /// The first analog input: its game dead band and span, for what the
+    /// game receives.
+    pub game_dead: Option<u8>,
+    pub span: i16,
 }
 
 pub(super) fn blocks(b: &Bindings) -> Vec<Block> {
@@ -469,7 +485,13 @@ pub(super) fn blocks(b: &Bindings) -> Vec<Block> {
                 axes.push(a.axis.label());
             }
         }
-        out.push(Block { kind, title: format!("{}: {}", names.join(", "), axes.join(", ")), axis: first.1 });
+        out.push(Block {
+            kind,
+            title: format!("{}: {}", names.join(", "), axes.join(", ")),
+            axis: first.1,
+            game_dead: b.controls().analogs[first.0].game_dead,
+            span: b.controls().analogs[first.0].span,
+        });
     }
     out
 }
@@ -518,6 +540,7 @@ pub(super) fn shortcuts(keys: bool) -> &'static [(&'static str, &'static str)] {
             ("F8", "Photo mode"),
             ("F5", "Quick save"),
             ("F9", "Quick load"),
+            ("F6", "Steering feel or Direct"),
             ("F1 / F2", "Service / Test"),
             ("F11", "Fullscreen"),
         ]
@@ -527,6 +550,7 @@ pub(super) fn shortcuts(keys: bool) -> &'static [(&'static str, &'static str)] {
             ("Select + Y", "Photo mode"),
             ("Select + R1", "Quick save"),
             ("Select + L1", "Quick load"),
+            ("Select + B", "Steering feel or Direct"),
             ("Select + X twice", "Operator menu"),
         ]
     }
@@ -1101,53 +1125,81 @@ impl Menu {
                         y = bar.bottom() + 6.0 * s;
                     }
                     let r = response(settings, blk.kind);
-                    // Narrow windows give the rows less, to leave the meter room.
-                    let rows_w = (inner.width() - 218.0 * s).clamp(300.0 * s, 430.0 * s);
-                    // Steering has a fourth row: in a short window the rows
-                    // are closer, to fit the card.
-                    let n_rows = if blk.kind == Tuned::Steer { 4.0 } else { 3.0 };
-                    let row_h = ((inner.bottom() - y) / n_rows).clamp(40.0 * s, 54.0 * s);
-                    let mut at_y = y;
+                    let feel = settings.tuning.feel;
+                    let shaping = settings.tuning.shaping();
                     let smooth = settings.tuning.smooth;
                     let at_smooth = Smoothing::ALL.iter().position(|m| *m == smooth).unwrap_or(0);
-                    let mut rows_list = vec![
-                        (
+                    let rate = |n: u8| {
+                        let text = if n == 0 { "Off".to_string() } else { format!("{n} fr") };
+                        (text, Some(n as f32 / MAX_RATE as f32), (n > 0, n < MAX_RATE))
+                    };
+                    let steers = blk.kind == Tuned::Steer;
+                    let mut rows_list: Vec<TuneRow> = Vec::new();
+                    if steers {
+                        let at = Feel::ALL.iter().position(|f| *f == feel).unwrap_or(0);
+                        rows_list.push((
+                            ROW_FEEL,
+                            "Feel",
+                            feel.label().to_string(),
+                            None,
+                            (at > 0, at + 1 < Feel::ALL.len()),
+                        ));
+                    }
+                    // The presets fix the numbers; Direct and Custom show them.
+                    if !steers || matches!(feel, Feel::Direct | Feel::Custom) {
+                        rows_list.push((
+                            0,
                             "Dead zone",
                             format!("{}%", r.dead),
                             Some(r.dead as f32 / Response::MAX_DEAD as f32),
                             (r.dead > 0, r.dead < Response::MAX_DEAD),
-                        ),
-                        (
-                            "Sensitivity",
-                            format!("{}%", r.sens),
-                            Some(
-                                (r.sens - *Response::SENS.start()) as f32
-                                    / (*Response::SENS.end() - *Response::SENS.start()) as f32,
-                            ),
-                            (r.sens > *Response::SENS.start(), r.sens < *Response::SENS.end()),
-                        ),
-                        (
+                        ));
+                        if feel != Feel::Custom {
+                            rows_list.push((
+                                1,
+                                "Sensitivity",
+                                format!("{}%", r.sens),
+                                Some(
+                                    (r.sens - *Response::SENS.start()) as f32
+                                        / (*Response::SENS.end() - *Response::SENS.start()) as f32,
+                                ),
+                                (r.sens > *Response::SENS.start(), r.sens < *Response::SENS.end()),
+                            ));
+                        }
+                        rows_list.push((
+                            2,
                             "Curve",
                             r.curve.label().to_string(),
                             None,
                             (r.curve != Curve::ALL[0], r.curve != Curve::ALL[Curve::ALL.len() - 1]),
-                        ),
-                    ];
-                    // Steering only: how much a pad stick's shake is smoothed.
-                    if blk.kind == Tuned::Steer {
-                        rows_list.push((
-                            "Smoothing",
-                            smooth.label().to_string(),
-                            None,
-                            (at_smooth > 0, at_smooth + 1 < Smoothing::ALL.len()),
                         ));
+                        // Steering only: how much a pad stick's shake is smoothed.
+                        if steers {
+                            rows_list.push((
+                                ROW_SMOOTH,
+                                "Smoothing",
+                                smooth.label().to_string(),
+                                None,
+                                (at_smooth > 0, at_smooth + 1 < Smoothing::ALL.len()),
+                            ));
+                        }
+                        if steers && feel == Feel::Custom {
+                            let (t, b) = (rate(settings.tuning.turn), rate(settings.tuning.back));
+                            rows_list.push((ROW_TURN, "Turn in", t.0, t.1, t.2));
+                            rows_list.push((ROW_BACK, "Return", b.0, b.1, b.2));
+                        }
                     }
-                    for (i, (label, value, frac, can)) in rows_list.into_iter().enumerate() {
+                    // Narrow windows give the rows less, to leave the meter room.
+                    let rows_w = (inner.width() - 218.0 * s).clamp(300.0 * s, 430.0 * s);
+                    // In a short window the rows are closer, to fit the card.
+                    let row_h = ((inner.bottom() - y) / rows_list.len() as f32).clamp(28.0 * s, 54.0 * s);
+                    let mut at_y = y;
+                    for (code, label, value, frac, can) in rows_list {
                         let rect = Rect::from_min_size(pos2(inner.left(), at_y), vec2(rows_w, row_h - 4.0 * s));
                         let tw = tune_row(
                             ui,
                             focus,
-                            Id::unique(("remodel-controls-tune", i)),
+                            Id::unique(("remodel-controls-tune", code)),
                             rect,
                             label,
                             &value,
@@ -1155,16 +1207,17 @@ impl Menu {
                             can,
                         );
                         if tw != Tweak::None {
-                            tweaks.push((blk.kind, tw, i));
+                            tweaks.push((blk.kind, tw, code));
                         }
                         at_y += row_h;
                     }
                     // The response and the live meter.
                     let right = Rect::from_min_max(pos2(inner.left() + rows_w + 28.0 * s, y), inner.right_bottom());
-                    live_meter(ui.painter(), right, s, &pad_view, blk, r, smooth);
+                    let resp = if steers { shaping.response } else { r };
+                    live_meter(ui.painter(), right, s, &pad_view, blk, resp, smooth, feel, shaping.skip);
                     // One plain sentence on what the tuning is for.
                     let galley = ui.painter().layout(
-                        blk.kind.help().to_string(),
+                        if steers { feel.help() } else { blk.kind.help() }.to_string(),
                         plain(s, 15.0),
                         theme::TEXT_DIM,
                         right.width(),
@@ -1186,10 +1239,12 @@ impl Menu {
             });
         }
         for (kind, tw, row) in tweaks {
-            if kind == Tuned::Steer && row == 3 {
-                tune_smoothing(&mut settings.tuning.smooth, tw);
-            } else {
-                tune(response_mut(settings, kind), row, tw);
+            match (kind, row) {
+                (Tuned::Steer, ROW_SMOOTH) => tune_smoothing(&mut settings.tuning.smooth, tw),
+                (Tuned::Steer, ROW_FEEL) => tune_feel(&mut settings.tuning, tw),
+                (Tuned::Steer, ROW_TURN) => tune_rate(&mut settings.tuning.turn, tw),
+                (Tuned::Steer, ROW_BACK) => tune_rate(&mut settings.tuning.back, tw),
+                _ => tune(response_mut(settings, kind), row, tw),
             }
         }
     }
@@ -1523,6 +1578,33 @@ pub(super) fn tune_smoothing(m: &mut Smoothing, tw: Tweak) {
     *m = Smoothing::ALL[to as usize];
 }
 
+/// Apply a change to the steering feel row: a choice. Moving from a preset
+/// to Custom starts the player's own numbers from the preset's.
+pub(super) fn tune_feel(t: &mut crate::controls::Tuning, tw: Tweak) {
+    let at = Feel::ALL.iter().position(|x| *x == t.feel).unwrap_or(0) as i32;
+    let last = Feel::ALL.len() as i32 - 1;
+    let to = match tw {
+        Tweak::None | Tweak::To(_) => return,
+        Tweak::By(n) => (at + n).clamp(0, last),
+        Tweak::Cycle => (at + 1) % (last + 1),
+    };
+    let to = Feel::ALL[to as usize];
+    if to == Feel::Custom && matches!(t.feel, Feel::Smooth | Feel::Arcade) {
+        let p = t.shaping();
+        (t.steer, t.smooth, t.turn, t.back) = (p.response, p.smooth, p.turn, p.back);
+    }
+    t.feel = to;
+}
+
+/// Apply a change to a rate row (frames across the travel, 0 for no limit).
+pub(super) fn tune_rate(n: &mut u8, tw: Tweak) {
+    match tw {
+        Tweak::By(k) => *n = (*n as i32 + k).clamp(0, MAX_RATE as i32) as u8,
+        Tweak::To(f) => *n = (f.clamp(0.0, 1.0) * MAX_RATE as f32).round() as u8,
+        Tweak::None | Tweak::Cycle => {}
+    }
+}
+
 /// A tuning row: "label ◂ track ▸ value". Left and right on the pad step it
 /// (`Tweak::By`), A cycles a choice; a click on an arrow steps, on or a drag
 /// along the track sets.
@@ -1604,7 +1686,18 @@ fn tune_row(
 
 /// The response curve (the dead zone shaded, the curve, a dot where the
 /// stick is now) and the raw and tuned readings as bars.
-fn live_meter(p: &Painter, area: Rect, s: f32, pad: &PadLive, block: &Block, resp: Response, smooth: Smoothing) {
+#[allow(clippy::too_many_arguments)]
+fn live_meter(
+    p: &Painter,
+    area: Rect,
+    s: f32,
+    pad: &PadLive,
+    block: &Block,
+    resp: Response,
+    smooth: Smoothing,
+    feel: Feel,
+    skip: bool,
+) {
     let graph = Rect::from_min_size(area.min, vec2(104.0 * s, 104.0 * s));
     p.rect_filled(graph, 8.0 * s, Color32::from_rgb(13, 18, 32));
     let at = |x: f32, y: f32| pos2(graph.left() + x * graph.width(), graph.bottom() - y * graph.height());
@@ -1620,7 +1713,12 @@ fn live_meter(p: &Painter, area: Rect, s: f32, pad: &PadLive, block: &Block, res
     let raw = block.axis.read(|a| pad.axis(a));
     let tuned = resp.apply(raw);
     // Steering's second bar is what the game reads: past the smoothing too.
+    // With a feel, the rates and the game's dead band are in it too.
     let (read, read_name) = match (block.kind, smooth) {
+        (Tuned::Steer, _) if feel != Feel::Direct => {
+            let v = block.axis.read(|a| pad.smoothed(a));
+            (if skip { romset::controls::past_dead(block.game_dead, block.span, v) } else { v }, "Game gets")
+        }
         (Tuned::Steer, Smoothing::Off) | (Tuned::Stick | Tuned::Pedal, _) => (tuned, "Tuned"),
         (Tuned::Steer, _) => (block.axis.read(|a| pad.smoothed(a)), "Smoothed"),
     };

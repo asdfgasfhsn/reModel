@@ -99,6 +99,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[PadButton::DPadRight],
             key_ramp: None,
             steering: true,
+            game_dead: None,
         },
         // Throttle lever: 0xFF released, 0x00 fully open (about 100 km/h);
         // it also confirms the course choice.
@@ -114,6 +115,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[PadButton::South],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         // The body's roll sensor. Calibrated like the handlebar and read
         // in play (a lean past +-0x20 from centre triggers something);
@@ -130,6 +132,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         // The body's pitch sensor: shown in the input test, never read in
         // play.
@@ -145,6 +148,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
     ],
     // Three coins, start, the throttle to pick the first course, then the

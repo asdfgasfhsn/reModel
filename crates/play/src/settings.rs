@@ -315,7 +315,7 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 49] = [
+pub const KEYS: [&str; 52] = [
     "preset",
     "wide",
     "bezel",
@@ -363,6 +363,9 @@ pub const KEYS: [&str; 49] = [
     "steer_sens",
     "steer_curve",
     "steer_smooth",
+    "steer_feel",
+    "steer_turn",
+    "steer_back",
     "force_feedback",
     "ff_gain",
 ];
@@ -447,6 +450,9 @@ impl GameSettings {
             "steer_sens" => self.tuning.steer.sens.to_string(),
             "steer_curve" => self.tuning.steer.curve.name().to_string(),
             "steer_smooth" => self.tuning.smooth.name().to_string(),
+            "steer_feel" => self.tuning.feel.name().to_string(),
+            "steer_turn" => self.tuning.turn.to_string(),
+            "steer_back" => self.tuning.back.to_string(),
             "force_feedback" => self.force_feedback.name().to_string(),
             "ff_gain" => self.ff_gain.map_or("auto".to_string(), |n| n.to_string()),
             _ => String::new(),
@@ -463,6 +469,7 @@ impl GameSettings {
         };
         let dead = |v: &str| v.parse::<u8>().ok().filter(|n| *n <= Response::MAX_DEAD);
         let sens = |v: &str| v.parse::<u8>().ok().filter(|n| Response::SENS.contains(n));
+        let rate = |v: &str| v.parse::<u8>().ok().filter(|n| *n <= crate::steer::MAX_RATE);
         let db = |v: &str| v.parse::<f32>().ok().filter(|x| x.is_finite()).map(|x| x.clamp(-40.0, 24.0));
         match key {
             "preset" => Preset::parse(v).map(|p| self.preset = p).is_some(),
@@ -550,6 +557,9 @@ impl GameSettings {
             "steer_sens" => sens(v).map(|n| self.tuning.steer.sens = n).is_some(),
             "steer_curve" => Curve::parse(v).map(|c| self.tuning.steer.curve = c).is_some(),
             "steer_smooth" => crate::steer::Smoothing::parse(v).map(|c| self.tuning.smooth = c).is_some(),
+            "steer_feel" => crate::steer::Feel::parse(v).map(|c| self.tuning.feel = c).is_some(),
+            "steer_turn" => rate(v).map(|n| self.tuning.turn = n).is_some(),
+            "steer_back" => rate(v).map(|n| self.tuning.back = n).is_some(),
             "force_feedback" => crate::ff::Mode::parse(v).map(|m| self.force_feedback = m).is_some(),
             "ff_gain" => match v.trim().to_lowercase().as_str() {
                 "auto" => {
@@ -1641,6 +1651,31 @@ mod tests {
         let _ = s.apply_edit("daytona", &v, true);
         assert_eq!(s.defaults.get("steer_smooth").map(String::as_str), Some("off"));
         assert!(!s.games["daytona"].contains_key("steer_smooth"));
+    }
+
+    /// The steering feel is kept like the other `steer_*` keys: per game or
+    /// for all, Direct (today's reading) without it, bad values ignored.
+    #[test]
+    fn steering_feel_keys() {
+        use crate::steer::Feel;
+        let mut s = Settings::parse("steer_dead = 5\n");
+        let t = s.resolve("daytona").0.tuning;
+        assert_eq!((t.feel, t.turn, t.back), (Feel::Direct, 10, 6));
+        let bad = Settings::parse("steer_feel = silly\nsteer_turn = 99\nsteer_back = x\n");
+        let t = with_game(bad, "daytona", &[]).resolve("daytona").0.tuning;
+        assert_eq!((t.feel, t.turn, t.back), (Feel::Direct, 10, 6));
+        let ok = Settings::parse("steer_feel = custom\nsteer_turn = 0\nsteer_back = 12\n");
+        let t = with_game(ok, "daytona", &[("steer_feel", "arcade")]).resolve("daytona").0.tuning;
+        assert_eq!((t.feel, t.turn, t.back), (Feel::Arcade, 0, 12));
+        // Edited for this game only.
+        let mut v = s.resolve("daytona").0;
+        v.tuning.feel = Feel::Smooth;
+        s.games.insert("daytona".into(), Layer::new());
+        let _ = s.apply_edit("daytona", &v, false);
+        assert_eq!(s.games["daytona"].get("steer_feel").map(String::as_str), Some("smooth"));
+        assert!(!s.defaults.contains_key("steer_feel"));
+        assert_eq!(s.resolve("daytona").0.tuning.feel, Feel::Smooth);
+        assert_eq!(s.resolve("srallyc").0.tuning.feel, Feel::Direct);
     }
 
     #[test]

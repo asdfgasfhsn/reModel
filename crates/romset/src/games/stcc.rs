@@ -110,6 +110,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[PadButton::DPadRight],
             key_ramp: None,
             steering: true,
+            game_dead: None,
         },
         // The pedals read 0x00 released and 0xFF fully down. The gas pedal
         // also confirms a choice on the menus.
@@ -125,6 +126,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         AnalogInput {
             name: "brake",
@@ -138,6 +140,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
     ],
     guns: &[],

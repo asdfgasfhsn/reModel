@@ -106,6 +106,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[PadButton::DPadRight],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         AnalogInput {
             name: "sticky",
@@ -120,6 +121,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[PadButton::DPadDown],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
     ],
     guns: &[],

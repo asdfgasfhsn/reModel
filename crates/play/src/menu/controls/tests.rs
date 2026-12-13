@@ -152,3 +152,45 @@ fn smoothing_steps_and_cycles() {
     tune_smoothing(&mut m, Tweak::Cycle);
     assert_eq!(m, Smoothing::Off);
 }
+
+#[test]
+fn feel_steps_cycles_and_starts_custom_from_the_preset() {
+    use crate::controls::Tuning;
+    use crate::steer::Feel;
+    let mut t = Tuning::default();
+    assert_eq!(t.feel, Feel::Direct);
+    tune_feel(&mut t, Tweak::By(-3));
+    assert_eq!(t.feel, Feel::Direct);
+    tune_feel(&mut t, Tweak::By(1));
+    assert_eq!(t.feel, Feel::Smooth);
+    tune_feel(&mut t, Tweak::By(1));
+    assert_eq!(t.feel, Feel::Arcade);
+    // Custom starts from the preset it was chosen on.
+    tune_feel(&mut t, Tweak::By(1));
+    assert_eq!((t.feel, t.turn, t.back, t.steer.dead), (Feel::Custom, 16, 8, 5));
+    tune_feel(&mut t, Tweak::Cycle);
+    assert_eq!(t.feel, Feel::Direct);
+    // Direct keeps the player's own rows, now the preset's numbers.
+    assert_eq!(t.steer.dead, 5);
+}
+
+#[test]
+fn rates_step_and_clamp() {
+    let mut n = 10;
+    tune_rate(&mut n, Tweak::By(-20));
+    assert_eq!(n, 0);
+    tune_rate(&mut n, Tweak::By(100));
+    assert_eq!(n, MAX_RATE);
+    tune_rate(&mut n, Tweak::To(0.5));
+    assert_eq!(n, MAX_RATE / 2);
+}
+
+#[test]
+fn the_steering_block_carries_the_game_dead_band() {
+    let b = bindings("daytona");
+    let steer = blocks(&b).into_iter().find(|k| k.kind == Tuned::Steer).unwrap();
+    assert_eq!((steer.game_dead, steer.span), (Some(5), 80));
+    let b = bindings("srallyc");
+    let steer = blocks(&b).into_iter().find(|k| k.kind == Tuned::Steer).unwrap();
+    assert_eq!(steer.game_dead, None);
+}

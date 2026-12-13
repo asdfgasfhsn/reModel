@@ -170,6 +170,9 @@ const CONTROLS: Controls = Controls {
             // (0.2 s) and let it back in 6 (docs/games/daytona.md).
             key_ramp: Some(KeyRamp { attack: 12, release: 6 }),
             steering: true,
+            // The game's own dead band on the wheel byte: |value - 0x80| <= 5
+            // steers nothing (docs/games/daytona.md, "an absolute position").
+            game_dead: Some(5),
         },
         AnalogInput {
             name: "gas",
@@ -183,6 +186,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         AnalogInput {
             name: "brake",
@@ -196,6 +200,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
     ],
     guns: &[],

@@ -97,6 +97,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[PadButton::DPadRight],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         AnalogInput {
             name: "swing",
@@ -110,6 +111,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[PadButton::DPadRight],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         // Read and calibrated like the others; the skier's physics adds
         // (value - 0x80) to the speed outside 0x70-0x8F, but no scripted
@@ -126,6 +128,7 @@ const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
     ],
     guns: &[],

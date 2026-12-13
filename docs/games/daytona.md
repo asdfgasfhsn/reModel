@@ -273,6 +273,11 @@ same board.
   within 3 frames of a step, with the wheel still held), which look
   like the game's own tyre model. `srallyc` handles the keys' switch
   well (span 112) without a ramp; its steering code was not traced.
+  The wheel's own dead band (|d| <= 5) is in the manifest as `game_dead: Some(5)`;
+  a pad stick with a steering feel on skips it (docs/play.md, "Steering feel"),
+  so the first deflection past the player's dead zone reads 6 (steering 1).
+  *Not measured on the car yet:* the heading per frame with the rate limit; a
+  playtest decides which feel is the default.
 - *Confirmed (by running it):* **input lag** (`make input-lag GAME=daytona`,
   `wheel=0xD0` held from frame 3300 of a coin-start run with the
   accelerator held, and from 2900): the picture changes in the first frame

@@ -124,6 +124,7 @@ pub(super) const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         AnalogInput {
             name: "brake",
@@ -137,6 +138,7 @@ pub(super) const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         AnalogInput {
             name: "bank",
@@ -156,6 +158,7 @@ pub(super) const CONTROLS: Controls = Controls {
             // 12 frames (0.2 s) and let it back in 8 (docs/games/manxtt.md).
             key_ramp: Some(KeyRamp { attack: 12, release: 8 }),
             steering: true,
+            game_dead: None,
         },
     ],
     guns: &[],

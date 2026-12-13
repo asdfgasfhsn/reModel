@@ -97,6 +97,7 @@ pub(super) const CONTROLS: Controls = Controls {
             pad_pos: &[PadButton::DPadRight],
             key_ramp: None,
             steering: true,
+            game_dead: None,
         },
         // The pedals read 0xFF released and 0x00 fully down (the input
         // test shows the raw value). Pressing the gas pedal confirms a
@@ -113,6 +114,7 @@ pub(super) const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
         AnalogInput {
             name: "brake",
@@ -126,6 +128,7 @@ pub(super) const CONTROLS: Controls = Controls {
             pad_pos: &[],
             key_ramp: None,
             steering: false,
+            game_dead: None,
         },
     ],
     // One coin, start, the gas pedal to confirm the mode, car and gearbox

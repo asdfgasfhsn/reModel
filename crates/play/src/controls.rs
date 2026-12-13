@@ -3,7 +3,7 @@
 //! buttons and axes, mapped here onto winit and gilrs (and back, for
 //! capturing what a player presses to remap a control).
 
-use crate::steer::Smoothing;
+use crate::steer::{Feel, Smoothing};
 use gilrs::{Axis, Button};
 use romset::bindings::Capture;
 use romset::{PadAxis, PadButton, StickDirs};
@@ -113,6 +113,12 @@ pub struct Tuning {
     pub pedal: Response,
     /// How much a steering stick is smoothed ([`crate::steer`]).
     pub smooth: Smoothing,
+    /// The steering feel ([`crate::steer::Feel`]) of a pad stick, and the
+    /// Custom feel's rates: frames to full lock and back to centre (0: no
+    /// limit).
+    pub feel: Feel,
+    pub turn: u8,
+    pub back: u8,
 }
 
 impl Tuning {
@@ -128,7 +134,15 @@ impl Tuning {
 
 impl Default for Tuning {
     fn default() -> Self {
-        Tuning { stick: Response::STICK, steer: Response::STEER, pedal: Response::PEDAL, smooth: Smoothing::default() }
+        Tuning {
+            stick: Response::STICK,
+            steer: Response::STEER,
+            pedal: Response::PEDAL,
+            smooth: Smoothing::default(),
+            feel: Feel::default(),
+            turn: 10,
+            back: 6,
+        }
     }
 }
 
@@ -274,6 +288,10 @@ impl model2::input::PlayerInput for Devices<'_> {
 
     fn analog_axis(&self, a: PadAxis, steering: bool) -> f32 {
         self.axis(a, steering)
+    }
+
+    fn skip_game_dead(&self, a: PadAxis) -> bool {
+        self.pad.is_some() && is_stick(a) && self.tuning.shaping().skip
     }
 }
 
