@@ -54,6 +54,7 @@ mod menu;
 mod netpage;
 mod netplay;
 mod operator;
+mod overlay;
 mod pacing;
 mod pack;
 mod pad;
@@ -111,6 +112,11 @@ usage: remodel-play [options]
                      (the default), or keep its 4:3 picture
   --bezel on|off     the game's bezel beside a 4:3 picture in a wider
                      window (default on)
+  --overlay off|compact|full
+                     the performance overlay over the game: frame rate,
+                     speed, display mode; full adds a frame-time graph,
+                     a histogram and the audio's state. F7 cycles it
+                     (docs/play.md, \"Performance overlay\")
   --players N        link play: N machines of the game (2 to 4, where the
                      game can) linked on one screen, one controller each:
                      the keyboard plays P1, gamepads join P2 up as a
@@ -560,6 +566,8 @@ struct Options {
     scene: Option<String>,
     splash: bool,
     shot: Option<PathBuf>,
+    /// `--overlay`: the performance overlay for this run (never saved).
+    overlay: Option<overlay::Mode>,
     /// `--shot-size`: pixels and display scaling.
     shot_size: ([u32; 2], f32),
     /// `--nav`: gamepad presses and releases at times since the start
@@ -711,6 +719,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         scene: None,
         splash: true,
         shot: None,
+        overlay: None,
         shot_size: ([1920, 1080], 1.0),
         nav: Default::default(),
         stress: None,
@@ -775,6 +784,12 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                     v => return Err(format!("--bezel wants on or off, not {v}")),
                 };
                 cli("bezel", &on.to_string());
+            }
+            "--overlay" => {
+                let v = value()?;
+                o.overlay = Some(
+                    overlay::Mode::parse(&v).ok_or_else(|| format!("--overlay wants off, compact or full, not {v}"))?,
+                );
             }
             "--shot" => o.shot = Some(value()?.into()),
             "--shot-size" => {
@@ -1856,6 +1871,16 @@ struct Play {
     cost_frames: u32,
     /// The host time drawing the last frame drawn (`draw::Report::draw`).
     last_draw: Duration,
+    /// The performance overlay: what is shown now (`--overlay` over the
+    /// saved setting), what it has collected, the audio's state as of the
+    /// last redraw, the GPU's last measured time, and whether the GPU's time
+    /// is measured at all (the device was opened with `--perf-log` or an
+    /// overlay on).
+    overlay_set: overlay::Setting,
+    overlay_data: overlay::Collector,
+    overlay_audio: Option<overlay::Audio>,
+    last_gpu: Option<f32>,
+    gpu_timed: bool,
     /// Overlap: emulate the next frame while the draw thread draws, when
     /// the draw is done or at this time, whichever comes first
     /// (`next_start`); waiting for it now.
@@ -2337,6 +2362,7 @@ impl Play {
         self.leave_game();
         self.steer_filters.clear();
         self.steer_ab = false;
+        self.overlay_data.reset();
         self.previews.cancel_all();
         self.use_values(set);
         let values = self.values.clone();
@@ -3199,7 +3225,7 @@ impl Play {
                 }
                 // The menu as it is (drawing it changes nothing).
                 if menu.open {
-                    let prefs = menu::Prefs { fullscreen: &mut fullscreen };
+                    let prefs = menu::Prefs { fullscreen: &mut fullscreen, overlay: None };
                     menu.ui(ctx, &mut values, prefs, &menu_view, Some(&mut s.bindings), &[]);
                 }
             });
@@ -4069,6 +4095,77 @@ impl Play {
         self.steer_ab = !self.steer_ab;
         let now = if self.steer_ab { steer::Feel::Direct } else { feel };
         self.menu.notify(format!("Steering: {}", now.label()));
+    }
+
+    /// F7: the performance overlay Off, Compact, Full, Off. Kept (it is the
+    /// Display tab's setting too).
+    fn cycle_overlay(&mut self) {
+        if self.launcher.open || self.session.as_ref().is_none_or(|s| s.preview) {
+            return;
+        }
+        let mut o = self.overlay_set;
+        o.mode = o.mode.next();
+        self.set_overlay(o);
+        let linked = self.session.as_ref().is_some_and(|s| s.link.is_some());
+        let note = if linked && o.mode != overlay::Mode::Off { " (not shown in link play)" } else { "" };
+        self.menu.notify(format!("Performance overlay: {}{note}", o.mode.label()));
+    }
+
+    /// The overlay's setting, as the menu or F7 left it: it replaces
+    /// `--overlay`, and is saved.
+    fn set_overlay(&mut self, o: overlay::Setting) {
+        if o == self.overlay_set {
+            return;
+        }
+        if o.mode == overlay::Mode::Off || self.overlay_set.mode == overlay::Mode::Off {
+            self.overlay_data.reset();
+        }
+        self.overlay_set = o;
+        self.settings.overlay = o;
+        self.settings.save();
+    }
+
+    /// One redraw's sample for the overlay (only while it is on), and the
+    /// audio's state beside it.
+    fn overlay_sample(&mut self, ran: u32, emulate: Duration) {
+        if self.overlay_set.mode == overlay::Mode::Off {
+            return;
+        }
+        let Some(s) = self.session.as_ref().filter(|s| !s.preview && s.link.is_none() && !self.menu.open) else {
+            self.overlay_data.pause();
+            return;
+        };
+        self.overlay_audio = s.sound.as_ref().map(|snd| snd.overlay_facts());
+        if let Some(a) = &self.overlay_audio {
+            self.overlay_data.underruns(a.underruns);
+        }
+        self.overlay_data.record(Instant::now(), ran, emulate, self.last_draw, self.last_gpu, 1000.0 / FPS);
+    }
+
+    /// What the overlay shows besides its samples: None when it isn't up (off,
+    /// the menu over it, link play, which draws a window a machine).
+    fn overlay_facts(&self) -> Option<overlay::Facts> {
+        let s = self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
+        if self.overlay_set.mode == overlay::Mode::Off || self.menu.visible() {
+            return None;
+        }
+        let g = self.gpu.as_ref()?;
+        let mode = match &s.run_ahead {
+            Some(ra) => format!("Run-ahead {}", ra.frames()),
+            None if self.per_refresh().is_some() => "Smooth".to_string(),
+            None => "Exact".to_string(),
+        };
+        // (The automatic modes are what the driver picks: vsync or not.)
+        let pm = match g.config.present_mode {
+            wgpu::PresentMode::AutoVsync => "Vsync".to_string(),
+            wgpu::PresentMode::AutoNoVsync => "No vsync".to_string(),
+            m => format!("{m:?}"),
+        };
+        let present = match g.refresh {
+            Some(hz) => format!("{pm} {hz:.0} Hz"),
+            None => pm,
+        };
+        Some(overlay::Facts { target_fps: FPS, mode, present, audio: self.overlay_audio, gpu_measured: self.gpu_timed })
     }
 
     /// Why the operator menu can't be started now, if it can't.
@@ -5024,6 +5121,9 @@ impl Play {
             self.stats.gpu_max = self.stats.gpu_max.max(ms);
         }
         self.last_draw = r.draw;
+        if let Some(&ms) = r.gpu.last() {
+            self.last_gpu = Some(ms);
+        }
         if let Some(gr) = r.game {
             if let Some(t) = gr.smooth {
                 self.stats.smooth += 1;
@@ -5203,6 +5303,8 @@ impl Play {
         if self.photo.is_some() {
             return self.photo_frame();
         }
+        self.overlay_sample(ran, emulate_time);
+        let overlay_facts = self.overlay_facts();
         let slots = if self.menu.open { self.slot_infos() } else { Vec::new() };
         let crosshair = if self.menu.visible() { None } else { self.stick_crosshair() };
         let bezel_at = self.gpu.as_ref().and_then(|g| self.bezel_at(&g.view, g.origin, g.config.width));
@@ -5232,6 +5334,7 @@ impl Play {
             || fade.is_some()
             || linked
             || netted
+            || overlay_facts.is_some()
         {
             let rumble = self.rumble_view(self.session.as_ref().map(|s| s.game));
             let pack_text = self.pack_text();
@@ -5287,6 +5390,8 @@ impl Play {
             let mut players_out = None;
             let mut values = self.values.clone();
             let mut fullscreen = self.settings.fullscreen;
+            let mut overlay_pref = self.overlay_set;
+            let (overlay_now, overlay_data) = (self.overlay_set, &self.overlay_data);
             let no_game = self.session.is_none();
             let mut bindings = self.session.as_mut().map(|s| &mut s.bindings);
             let scale = g.window.scale_factor() as f32;
@@ -5305,6 +5410,9 @@ impl Play {
                 if let Some(line) = &net_line {
                     net_status(ctx, line);
                 }
+                if let Some(facts) = &overlay_facts {
+                    overlay::paint(ctx, overlay_now, overlay_data, facts);
+                }
                 if let Some(mode) = &operator_bar {
                     operator::paint(ctx, mode, operator_picture);
                 }
@@ -5316,7 +5424,7 @@ impl Play {
                 } else {
                     navs.clone()
                 };
-                let prefs = menu::Prefs { fullscreen: &mut fullscreen };
+                let prefs = menu::Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay_pref) };
                 let actions = menu.ui(ctx, &mut values, prefs, &view, bindings.as_deref_mut(), &navs);
                 if let Some(f) = fade {
                     let painter =
@@ -5340,6 +5448,7 @@ impl Play {
                 size: (size[0], size[1]),
             });
             self.set_prefs(fullscreen);
+            self.set_overlay(overlay_pref);
             if let Some(set) = self.session.as_ref().map(|s| s.game.id) {
                 self.edit_values(set, values);
             }
@@ -5989,6 +6098,7 @@ impl Play {
         let animating = launcher.animating() || self.session.is_some() || progress.is_some();
         let g = self.gpu.as_mut().unwrap();
         let mut changed = false;
+        let mut overlay_pref = self.overlay_set;
         let (mut reset_keys, mut folders) = (Vec::new(), Vec::new());
         let mut factory = false;
         let mut rumble_test = None;
@@ -6003,7 +6113,7 @@ impl Play {
                 navs.clone()
             };
             let mut actions = launcher.ui(ctx, navs.clone(), &view);
-            let prefs = menu::Prefs { fullscreen: &mut fullscreen };
+            let prefs = menu::Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay_pref) };
             for action in
                 menu.ui(ctx, &mut values, prefs, &menu_view, bindings.as_mut(), &launcher::Nav::view_as_back(&navs))
             {
@@ -6042,6 +6152,7 @@ impl Play {
             self.factory_settings();
         }
         self.set_prefs(fullscreen);
+        self.set_overlay(overlay_pref);
         for (folder, path) in folders {
             self.set_folder(folder, path);
         }
@@ -6699,7 +6810,7 @@ struct Opened {
 /// with what is tried next, and the next API is tried in this process; a
 /// crash is for `gpustart`'s probe and its next-start fallback. Stops the
 /// player with every attempt listed when none works.
-fn open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool) -> Opened {
+fn open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool, overlay: bool) -> Opened {
     // None: `--gpu-backend` or `WGPU_BACKEND` names the API, which is then
     // the only one.
     let list: Vec<Option<gpustart::Backend>> = match gpustart::candidates() {
@@ -6755,12 +6866,16 @@ fn open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool) -> Opene
         log::step(&format!("graphics device ({name}, {:?} backend)", adapter.get_info().backend));
         // `--perf-log`: timestamp queries for the GPU's time per frame
         // (`gputime`), where the adapter has them.
-        let timing = if perf_log {
+        let timing = if perf_log || overlay {
             let want = gputime::features();
             if adapter.features().contains(want) {
                 want
             } else {
-                perf::emit_setup("gpu time      not available: the adapter lacks timestamp queries (inside encoders)");
+                if perf_log {
+                    perf::emit_setup(
+                        "gpu time      not available: the adapter lacks timestamp queries (inside encoders)",
+                    );
+                }
                 wgpu::Features::empty()
             }
         } else {
@@ -6927,7 +7042,8 @@ impl ApplicationHandler<Wake> for Play {
         };
         log::step("window");
         let window = Arc::new(el.create_window(attrs).expect("create window"));
-        let Opened { surface, adapter, device, queue, name, timing } = open_gpu(el, &window, self.opts.perf_log);
+        let Opened { surface, adapter, device, queue, name, timing } =
+            open_gpu(el, &window, self.opts.perf_log, self.overlay_set.mode != overlay::Mode::Off);
         let max_msaa = gpu::max_msaa(&adapter);
         let size = window.inner_size();
         let mut config =
@@ -7063,6 +7179,7 @@ impl ApplicationHandler<Wake> for Play {
         }
         let overlay = Overlay { ctx, state, repaint: Duration::ZERO };
         let gpu_timer = (!timing.is_empty()).then(|| gputime::GpuTimer::new(renderer.device(), renderer.queue()));
+        self.gpu_timed = gpu_timer.is_some();
         let mut core = draw::Core {
             surface,
             renderer,
@@ -7243,6 +7360,7 @@ impl ApplicationHandler<Wake> for Play {
                         KeyCode::F5 => return self.save_slot(0),
                         KeyCode::F9 => return self.load_slot(0),
                         KeyCode::F6 if !self.menu.open => return self.toggle_steering_feel(),
+                        KeyCode::F7 if !self.menu.open => return self.cycle_overlay(),
                         _ => {}
                     }
                 }
@@ -7399,6 +7517,8 @@ fn main() {
     let splash = splash::Splash::new(opts.splash);
     let launcher_view = settings.launcher_view;
     let stress = opts.stress.as_deref().map(|v| stress::Stress::parse(v).expect("checked when parsed"));
+    let overlay_set =
+        overlay::Setting { mode: opts.overlay.unwrap_or(settings.overlay.mode), corner: settings.overlay.corner };
     let mut play = Play {
         opts,
         settings,
@@ -7470,6 +7590,11 @@ fn main() {
         draw_cost: 0.0,
         cost_frames: 0,
         last_draw: Duration::ZERO,
+        overlay_set,
+        overlay_data: overlay::Collector::default(),
+        overlay_audio: None,
+        last_gpu: None,
+        gpu_timed: false,
         waiting: None,
         emulate_redraw: 0.0,
         frame_log: None,

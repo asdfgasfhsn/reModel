@@ -218,6 +218,8 @@ struct Thumb {
 /// Player-wide settings the menu changes besides the game's.
 pub struct Prefs<'a> {
     pub fullscreen: &'a mut bool,
+    /// The performance overlay (None: no rows for it).
+    pub overlay: Option<&'a mut crate::overlay::Setting>,
 }
 
 /// What a game's pages say about the system's settings (a game's scope):
@@ -1251,7 +1253,14 @@ impl Menu {
                     let mut dry = Rows::new(&mut idle, false);
                     dry.dry = true;
                     let (mut sys, mut full) = (inh.system.clone(), *prefs.fullscreen);
-                    tab_rows(ui, &mut dry, tab, &mut sys, &mut Prefs { fullscreen: &mut full }, view);
+                    tab_rows(
+                        ui,
+                        &mut dry,
+                        tab,
+                        &mut sys,
+                        &mut Prefs { fullscreen: &mut full, overlay: Some(&mut Default::default()) },
+                        view,
+                    );
                     rows.system_text = dry.noted;
                 }
                 rows.focus.scroll_area("settings").show(ui, |ui| {
@@ -1665,7 +1674,14 @@ pub(crate) fn tab_helps(
             .layer_id(egui::LayerId::background())
             .max_rect(Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 100.0))),
     );
-    tab_rows(&mut ui, &mut rows, tab, &mut s, &mut Prefs { fullscreen: &mut full }, view);
+    tab_rows(
+        &mut ui,
+        &mut rows,
+        tab,
+        &mut s,
+        &mut Prefs { fullscreen: &mut full, overlay: Some(&mut Default::default()) },
+        view,
+    );
     let mut helps = std::mem::take(&mut rows.helps);
     if tab == Tab::More {
         helps.push(FACTORY_ARMED.to_string());
@@ -1743,6 +1759,26 @@ fn display_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, prefs:
         rows.toggle(ui, "Bezel", &mut s.bezel, "The cabinet's artwork beside a 4:3 picture in a wider window.");
     }
     rows.toggle(ui, "Fullscreen", &mut *prefs.fullscreen, "Fills the screen (F11 does the same, any time).");
+    if let Some(o) = prefs.overlay.as_deref_mut() {
+        use crate::overlay::{Corner, Mode};
+        let modes: Vec<(Mode, &str)> = Mode::ALL.iter().map(|m| (*m, m.label())).collect();
+        rows.choose(
+            ui,
+            "Performance overlay",
+            &mut o.mode,
+            &modes,
+            "A readout over the game: frame rate against the game's, speed, the display's mode, and with Full a \
+             frame-time graph and the audio's state. F7 cycles it while playing.",
+        );
+        let corners: Vec<(Corner, &str)> = Corner::ALL.iter().map(|c| (*c, c.label())).collect();
+        rows.choose(
+            ui,
+            "Overlay corner",
+            &mut o.corner,
+            &corners,
+            "Which top corner of the window the performance overlay sits in.",
+        );
+    }
     if view.link == Some(2) {
         let list: Vec<(crate::link::Layout, &str)> = crate::link::Layout::ALL.iter().map(|l| (*l, l.label())).collect();
         rows.choose(
@@ -1980,6 +2016,7 @@ mod tests {
         game: &'static romset::Game,
         actions: Vec<Action>,
         fullscreen: bool,
+        overlay: crate::overlay::Setting,
         /// A game's scope (rows tagged System or the game's own), or None.
         inherit: Option<Inherit>,
         dropped: bool,
@@ -2039,6 +2076,7 @@ mod tests {
                 game,
                 actions: Vec::new(),
                 fullscreen: false,
+                overlay: Default::default(),
                 inherit: None,
                 dropped: false,
                 size: egui::vec2(1920.0, 1080.0),
@@ -2105,9 +2143,9 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let Rig { menu, s, b, actions, fullscreen, .. } = self;
+            let Rig { menu, s, b, actions, fullscreen, overlay, .. } = self;
             let mut out = self.ctx.run_ui(input, |ui| {
-                let prefs = Prefs { fullscreen };
+                let prefs = Prefs { fullscreen, overlay: Some(overlay) };
                 actions.extend(menu.ui(ui.ctx(), s, prefs, &view, Some(&mut *b), navs));
             });
             out.textures_delta.clear();
@@ -2430,7 +2468,7 @@ mod tests {
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| {
-                menu.ui(ui.ctx(), &mut s, Prefs { fullscreen: &mut fullscreen }, &view, None, navs);
+                menu.ui(ui.ctx(), &mut s, Prefs { fullscreen: &mut fullscreen, overlay: None }, &view, None, navs);
             });
             out.textures_delta.clear();
             out.shapes
@@ -3047,7 +3085,7 @@ mod tests {
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| {
-                menu.ui(ui.ctx(), &mut s, Prefs { fullscreen: &mut fullscreen }, &view, None, &[]);
+                menu.ui(ui.ctx(), &mut s, Prefs { fullscreen: &mut fullscreen, overlay: None }, &view, None, &[]);
             });
             out.textures_delta.clear();
             r.texts = out
@@ -3335,9 +3373,9 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let Rig { menu, s, fullscreen, .. } = r;
+            let Rig { menu, s, fullscreen, overlay, .. } = r;
             let mut out = r.ctx.run_ui(input, |ui| {
-                menu.ui(ui.ctx(), s, Prefs { fullscreen }, &view, None, navs);
+                menu.ui(ui.ctx(), s, Prefs { fullscreen, overlay: Some(overlay) }, &view, None, navs);
             });
             out.textures_delta.clear();
             assert!(r.ctx.cumulative_frame_nr() > before);
@@ -3422,7 +3460,7 @@ mod tests {
             };
             let mut actions = Vec::new();
             let mut out = ctx.run_ui(input, |ui| {
-                let prefs = Prefs { fullscreen: &mut fullscreen };
+                let prefs = Prefs { fullscreen: &mut fullscreen, overlay: None };
                 actions = menu.ui(ui.ctx(), &mut s, prefs, &view, None, navs);
             });
             out.textures_delta.clear();
@@ -3697,7 +3735,7 @@ mod tests {
         let mut texts = Vec::new();
         for _ in 0..2 {
             let mut out = ctx.run_ui(input.clone(), |ui| {
-                let prefs = Prefs { fullscreen: &mut fullscreen };
+                let prefs = Prefs { fullscreen: &mut fullscreen, overlay: None };
                 menu.ui(ui.ctx(), &mut s, prefs, &view, None, &[]);
             });
             out.textures_delta.clear();

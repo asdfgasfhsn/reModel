@@ -367,6 +367,21 @@ impl Sound {
         (in_queue, ago, std::mem::take(&mut self.worst_gap))
     }
 
+    /// The performance overlay's audio facts (one lock): the queue's fill and
+    /// aim, underruns since the device started, the resampler's step and
+    /// the rates.
+    pub fn overlay_facts(&self) -> crate::overlay::Audio {
+        let underruns = self.queue.lock().unwrap().underruns;
+        crate::overlay::Audio {
+            queued: self.queued(),
+            aim: self.target,
+            underruns,
+            ratio: self.step(),
+            from: model2::audio::RATE,
+            to: self.rate,
+        }
+    }
+
     /// Seconds of audio queued or still being made.
     pub fn queued(&self) -> f64 {
         let in_queue = self.queue.lock().unwrap().samples.len() as f64 / 2.0 / self.rate as f64;

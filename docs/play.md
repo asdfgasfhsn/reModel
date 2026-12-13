@@ -1002,6 +1002,79 @@ refuses to run in the data folder you play with: `make replay-live` runs it on a
 private headless sway (`tools/headless-sway`) from a scratch folder with a data
 folder of its own, and `--replay-here` allows your own. Not with run-ahead or link play.
 
+### Performance overlay
+
+An optional readout over the game, for seeing how it runs without reading
+`--perf-log`. **Off** (the default), **Compact** or **Full**: Esc menu >
+Display > Performance overlay (with **Overlay corner**, top left or top
+right), F7 while playing (Off, Compact, Full, Off; a notice says which),
+or `--overlay off|compact|full` for one run. The menu and F7 save the
+choice (`overlay`, `overlay_corner` in the settings file; an older file
+without them is Off); `--overlay` is not saved. It is player-wide, not a
+game's setting. It is drawn with the menu's look, translucent, in a top
+corner of the window. There is no gamepad combo: every Select chord is taken
+or would collide with a game's buttons.
+
+**Compact** is one line: a dot, `fps / target fps`, speed, mode, present mode
+and refresh rate. **Full** adds the rest:
+
+- **Dot.** Green; yellow when the speed is off 100% by more than 1.5%;
+  red when it is under 90%, or a stall (a gap between new frames over 2.5
+  frame times) or an audio underrun happened in the last five seconds.
+- **fps / target.** Game frames a second, counted over the last two seconds
+  of redraws that showed new frames, against the board's 57.52. In smooth
+  mode (one game frame per refresh) it reads the display's rate, so a 60 Hz
+  screen shows 60 fps and 104%, in yellow. Not the draw rate: smooth
+  motion's in-betweens are not counted.
+- **Speed.** That rate over 57.52, the number `--perf-log`'s status line
+  calls `% speed` (it averages five seconds, this a moving two).
+- **Mode.** Exact, Smooth (the game follows the display's refresh), or
+  Run-ahead N frames.
+- **Display.** The present mode (Vsync is the automatic one; Fifo,
+  FifoRelaxed, Mailbox, Immediate when set with `--present`) and the
+  refresh rate where the system reports one.
+- **Late / dropped.** Late: redraws that showed a new frame more than 1.5
+  frame times after the last. Dropped: game frames that fell due in that
+  gap and were never run (the gap's frame count less the frames run, so
+  catching up is not a drop). Counted from the start of the game, not
+  while the menu is open.
+- **Frame time.** The last 240 redraws with new frames. Stacked bars: host
+  time emulating (cyan) and drawing (blue, the draw thread's time before
+  its present, of the frame drawn before). Lines: the GPU's time for the
+  latest frame (yellow) and the gap since the last new frame (white). Dashed
+  lines at one and at two frame times. The scale is 0 to 45 ms.
+- **Histogram.** The gaps of the last 10 seconds in 1 ms bins (50 ms and
+  over in the last), on a log scale, with the 99th percentile; cyan near
+  one frame time, yellow elsewhere, red from 1.5 frame times.
+- **Audio.** Fill of the output queue (what the device holds and what is
+  still being made) against its aim, which the bar marks in the middle
+  (the aim moves with how unevenly frames come, 50 ms at least); the
+  buffer in ms; underruns since the device started (the log's
+  `underruns`); the resampler's step over the game's own pitch (1.0000: as
+  recorded; the speed's ratio, plus the rate control's correction); the game's
+  44.1 kHz and the device's rate.
+
+The sources are `--perf-log`'s: the status line's emulate and draw times and
+the GPU timestamps (`gputime`), and the audio queue (`Sound::overlay_facts`).
+The GPU's time needs the adapter's timestamp queries, switched on when the
+device opens: with `--perf-log`, or with the overlay not Off at start. If
+the overlay is first turned on with F7 the GPU line is absent and the
+legend says "GPU (n/a)" until the next start.
+
+Samples are kept only while the overlay is on (a ring of 240 for the graph,
+10 seconds for the histogram); `--perf-log`'s output is unchanged. The overlay
+is laid out by egui on the redraw like the menu, so with it on every redraw
+builds the overlay layer: a couple hundred rectangles and two lines (a
+fraction of a millisecond). It does nothing to the game: no emulation
+state is read or changed.
+
+It is not in photo mode, in photo captures, in `--shot` or snapshot output
+(those are drawn on their own paths), nor while the menu is open, nor in
+link play (one window shows several machines; the overlay would belong to
+none of them, so it is left out: F7 says so). The code is
+`crates/play/src/overlay.rs`; the percentile, histogram, rate and status
+colour are pure functions with tests.
+
 ### Slowdowns
 
 `--perf-log` also writes its lines (the `machine` header first, then
@@ -2230,6 +2303,7 @@ The player's own keys are the same for every game:
 | Esc | menu (the game pauses while it's open) |
 | F5, F9 | quick save, quick load (in photo mode, F5 saves the frame shown, also one scrubbed back to: `docs/photo-mode.md`, "Time") |
 | F6 | the steering feel, or Direct and back (A/B; "Steering feel", below): a notice says which is on; kept for the game being played, not saved |
+| F7 | the performance overlay: Off, Compact, Full, Off ("Performance overlay", below); saved |
 | F8 | photo mode (docs/photo-mode.md): a dock along the bottom edge (tabs Camera, Time, Focus, Look, Effects, Frame; LB and RB switch them, Y hides it, the red shutter takes the photo, B leaves), never a panel over the picture |
 | F11 | fullscreen |
 
@@ -2826,7 +2900,7 @@ the game in progress; "Operator (test) menu" above; greyed out in a network game
 games** (above it, **Quit reModel** for a game started with `--game`). Under a small "SETTINGS" label come the settings, one level in,
 each showing its value: **Picture** (the style), **Display** (the aspect,
 "Fit the window" or "4:3"; opens the settings page on its Display tab, with
-the HUD, bezel and fullscreen rows), **Controls** and **Sound and speed**
+the HUD, bezel, fullscreen and performance overlay rows), **Controls** and **Sound and speed**
 (the music level and run-ahead, exact speed or smooth; opens the settings
 page on its Sound tab, with Speed and latency one tab along). The launcher's Settings aren't this page: they are System settings
 (above). The version is at the foot of the list. The rows are 36 points high
@@ -2915,7 +2989,9 @@ events only, not yet with a real pad.
   - **Display**: the aspect (fit the window, the default, drawing the game
     wider than its frame from 4:3 to 32:9; or 4:3, `--aspect 4:3`), where
     the HUD goes on wide windows (shown for fit the window), the bezel
-    (below; shown for 4:3, where there is art), and fullscreen (as F11).
+    (below; shown for 4:3, where there is art), fullscreen (as F11), and the
+    performance overlay (Off, Compact, Full) with its corner ("Performance
+    overlay", above; player-wide, as fullscreen is).
   - **Picture** is a page of its own, not a tab (below, "Picture styles").
   - **Motion**: exact arcade speed (57.524 frames per second) against the
     default of one game frame per display refresh at 60 or 120 Hz, which is
@@ -3171,7 +3247,7 @@ it) but marked: its chip turns yellow and the row says "also Jump tail",
 the footer says some are doubled, and binding one raises a notice ("Z is
 also Jump tail"), except where the manifest itself binds it so
 (`skisuprg`'s two ski angles share the arrows on purpose). The player's own
-keys (Esc, F5, F6, F8, F9, F11) can't be bound: pressing one while it waits
+keys (Esc, F5, F6, F7, F8, F9, F11) can't be bound: pressing one while it waits
 says so and waits for another.
 
 **Tuning.** A card gives each kind of analog input a **dead zone** (0 to

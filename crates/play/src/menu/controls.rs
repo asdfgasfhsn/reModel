@@ -541,6 +541,7 @@ pub(super) fn shortcuts(keys: bool) -> &'static [(&'static str, &'static str)] {
             ("F5", "Quick save"),
             ("F9", "Quick load"),
             ("F6", "Steering feel or Direct"),
+            ("F7", "Performance overlay"),
             ("F1 / F2", "Service / Test"),
             ("F11", "Fullscreen"),
         ]

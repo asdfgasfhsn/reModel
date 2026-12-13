@@ -757,6 +757,8 @@ pub struct Settings {
     /// Games played, most recent first.
     pub recent: Vec<String>,
     pub fullscreen: bool,
+    /// The performance overlay (`overlay`, `overlay_corner`): player-wide.
+    pub overlay: crate::overlay::Setting,
     /// The graphics API (`gpu_backend`; none: automatic). `--gpu-backend`
     /// and `WGPU_BACKEND` come first; a start that died in the driver
     /// saves the one that worked (docs/play.md, "Startup crash").
@@ -789,6 +791,7 @@ impl Default for Settings {
             game: "topskatr".into(),
             recent: Vec::new(),
             fullscreen: false,
+            overlay: Default::default(),
             gpu_backend: None,
             launcher_view: Default::default(),
             packs_root: None,
@@ -1157,6 +1160,8 @@ impl Settings {
                     s.recent = v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
                 }
                 "fullscreen" => s.fullscreen = matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on"),
+                "overlay" => s.overlay.mode = crate::overlay::Mode::parse(v).unwrap_or_default(),
+                "overlay_corner" => s.overlay.corner = crate::overlay::Corner::parse(v).unwrap_or_default(),
                 "gpu_backend" => s.gpu_backend = crate::gpustart::Backend::parse(v),
                 "view" => s.launcher_view = crate::library::ViewMode::parse(v).unwrap_or_default(),
                 // (An old setting: the menus no longer have a scope switch.)
@@ -1188,6 +1193,10 @@ impl Settings {
             self.launcher_view.name(),
             self.player_name,
         );
+        if self.overlay != Default::default() {
+            text +=
+                &format!("overlay = {}\noverlay_corner = {}\n", self.overlay.mode.name(), self.overlay.corner.name());
+        }
         if let Some(b) = self.gpu_backend {
             text += &format!("gpu_backend = {}\n", b.name());
         }
@@ -1751,6 +1760,25 @@ mod tests {
         }
         assert!(!Settings::parse("[fullscreen]\nwindowed=true").fullscreen);
         assert!(!Settings::parse("").fullscreen && !Settings::parse("\r\n\r\n=\n==\n").fullscreen);
+    }
+
+    /// The performance overlay is a player-wide setting: off by default and
+    /// not written then (old files are the same), kept when on, and a
+    /// value it doesn't know reads as the default.
+    #[test]
+    fn the_overlay_setting_round_trips() {
+        use crate::overlay::{Corner, Mode};
+        let old = Settings::parse("game = hotd\nfullscreen = true\nsfx_db = 4\n");
+        assert_eq!(old.overlay, Default::default());
+        assert!(!old.text().contains("overlay"));
+        let mut s = Settings::parse("overlay = Full\noverlay_corner = right\n");
+        assert_eq!((s.overlay.mode, s.overlay.corner), (Mode::Full, Corner::Right));
+        assert!(!s.defaults.contains_key("overlay") && !s.defaults.contains_key("overlay_corner"));
+        let again = Settings::parse(&s.text());
+        assert_eq!(again.overlay, s.overlay);
+        s.overlay.mode = Mode::Off;
+        assert_eq!(Settings::parse(&s.text()).overlay.mode, Mode::Off);
+        assert_eq!(Settings::parse("overlay = loud\n").overlay, Default::default());
     }
 
     #[test]
