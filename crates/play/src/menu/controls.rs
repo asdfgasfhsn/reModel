@@ -4,9 +4,8 @@
 //! buttons it's bound to (the chips of the device being shown: the pad, the
 //! keyboard, or both beside a wheel or gun); beside it, over the paused
 //! game, a picture of the device with this game's actions labelled on its
-//! parts, and for games with a stick or pedals a tuning card: dead zone,
-//! sensitivity and curve, with a live meter of what the stick reads and what
-//! the game gets.
+//! parts, and under it a summary card (steering feel and rumble) with a
+//! button to the Steering and rumble page (`steering`).
 //!
 //! Rebinding: A (or a click) on a row waits for a key, a pad button or a
 //! stick and puts it in place of the row's first binding on this device (a
@@ -14,8 +13,7 @@
 //! clears the device's bindings from the row, and on an empty row brings the
 //! game's own back. A key or button bound to two actions is marked (yellow,
 //! "also ...") and the capture says so. The bindings are kept for the game
-//! (`settings::save_bindings`); the tuning follows the This game only / All
-//! games switch like the Picture page's settings.
+//! (`settings::save_bindings`); the summary names whose values the page edits.
 
 use super::figure::{self, Art, GunPart, Part, Placed, Shape, Spot, Tag, WheelPart};
 use super::{pill, regions, side_panel, Menu, Page, PanelSpec, Regions, View};
@@ -564,6 +562,12 @@ impl Menu {
         self.page == Page::Controls
     }
 
+    /// On a game's Steering and rumble page (not the system's defaults), which
+    /// reads the game's bindings too.
+    pub fn on_game_steering(&self) -> bool {
+        self.page == Page::Steering && !self.system
+    }
+
     /// The device the page shows: the one chosen, else the pad if one is
     /// connected (what the player holds), else the game's own controls (a
     /// wheel or gun) if it has them, else the keyboard.
@@ -825,7 +829,7 @@ impl Menu {
         let (list, _) = rows(b, device, style, self.show_unbound);
         let focused_slot =
             self.ctl.focus.focused().and_then(|f| list.iter().find(|r| row_id(b, r.slot) == f)).map(|r| r.slot);
-        self.controls_left(ctx, settings, b, &reg, device, cabinet, style, &list, focused_slot);
+        self.controls_left(ctx, settings, view, b, &reg, device, cabinet, style, &list, focused_slot);
         self.ctl.focus.end();
         if back {
             self.back_to_pause();
@@ -872,6 +876,7 @@ impl Menu {
         &mut self,
         ctx: &egui::Context,
         settings: &GameSettings,
+        view: &View,
         b: &Bindings,
         reg: &Regions,
         device: Device,
@@ -1052,6 +1057,20 @@ impl Menu {
                     pos2(card_rect.right() - 16.0 * s - 60.0 * s, card_rect.center().y),
                     vec2(120.0 * s, 40.0 * s),
                 );
+                // Whose values these are: the game's own, or the system's.
+                if let Some(inh) = view.inherit {
+                    let own = super::system::page_keys(5).iter().any(|k| inh.is_own(k));
+                    let who = view.playing.or(view.game.map(|g| g.title)).unwrap_or("This game");
+                    let text = if own { format!("{who}'s own") } else { "From System settings".to_string() };
+                    let colour = if own { theme::CYAN_LIGHT } else { theme::TEXT_DIM };
+                    ui.painter().text(
+                        pos2(card_rect.right() - 16.0 * s - 140.0 * s, card_rect.center().y),
+                        Align2::RIGHT_CENTER,
+                        text,
+                        plain(s, 15.0),
+                        colour,
+                    );
+                }
                 change_click = pill(ui, focus, change, "Change ›", Some(theme::RAISED), true);
                 // For the pad's moves it comes after the footer's buttons (Down from
                 // them), wherever the cards lie beside the list.

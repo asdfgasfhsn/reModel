@@ -276,6 +276,8 @@ pub(super) struct State {
     /// The Steering and rumble page's focus and tab.
     pub(super) steering: Focus,
     pub(super) steer_tab: super::steering::SteerTab,
+    /// The page's preview of what the game gets: the filter and when it was last stepped.
+    pub(super) preview: (crate::steer::SteerFilter, Option<Instant>),
     /// The Steering and rumble page was opened from a game's Controls page: B goes back there.
     pub(super) from_controls: bool,
 }

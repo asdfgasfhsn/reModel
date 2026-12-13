@@ -156,6 +156,26 @@ impl Menu {
             .unwrap_or((Axis { axis: PadAxis::LeftStickX, invert: false }, None, 0));
         let pedals = pedal_axes(bindings);
         let pad = view.pad;
+        // What the game would get, from the tuning this page edits (not the
+        // running game's): a filter of the page's own, stepped as the
+        // player's preview is (60 steps a second, a few at most).
+        let smoothed = {
+            let (filter, at) = &mut self.sys.preview;
+            if pad.connected && tab == SteerTab::Steering {
+                let steps = at.map_or(1.0, |t| t.elapsed().as_secs_f32() * 60.0).round().clamp(1.0, 4.0) as u32;
+                *at = Some(Instant::now());
+                let mut out = [0.0; 8];
+                for _ in 0..steps {
+                    out = filter.step(Some(&pad.axes), settings.tuning);
+                }
+                out
+            } else {
+                filter.reset();
+                *at = None;
+                [0.0; 8]
+            }
+        };
+        let smoothed_at = |a: PadAxis| PadAxis::ALL.iter().position(|x| *x == a).map_or(0.0, |i| smoothed[i]);
         let rumble = &view.rumble;
         let mac = cfg!(target_os = "macos");
         let on = settings.force_feedback == crate::ff::Mode::Rumble;
@@ -189,9 +209,9 @@ impl Menu {
                             let shaping = t.shaping();
                             let got = match (t.feel, t.smooth) {
                                 (Feel::Direct, Smoothing::Off) => shaping.response.apply(raw),
-                                (Feel::Direct, _) => axis.read(|a| pad.smoothed(a)),
+                                (Feel::Direct, _) => axis.read(smoothed_at),
                                 _ => {
-                                    let v = axis.read(|a| pad.smoothed(a));
+                                    let v = axis.read(smoothed_at);
                                     if shaping.skip {
                                         romset::controls::past_dead(game_dead, span, v)
                                     } else {

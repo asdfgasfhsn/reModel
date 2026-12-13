@@ -1923,9 +1923,6 @@ struct Play {
     /// The quick A/B toggle (F6, Select+B): the steering feel is set aside
     /// for Direct. Not saved; a new game starts without it.
     steer_ab: bool,
-    /// The Controls page's own, stepped as the page is drawn (at 60 a second
-    /// by the clock), and when it was.
-    steer_preview: std::cell::RefCell<(steer::SteerFilter, Instant)>,
     drawing: Option<(u64, bool, bool)>,
     /// For the draw thread to wake the event loop.
     proxy: Option<winit::event_loop::EventLoopProxy<Wake>>,
@@ -2094,7 +2091,7 @@ fn fade_db(f: f32) -> f32 {
     20.0 * f.clamp(0.001, 1.0).log10()
 }
 
-/// Test rumble (Controllers page): the motors on, until `until`.
+/// Test rumble (Steering and rumble page): the motors on, until `until`.
 struct FfTest {
     /// Stops the motors when dropped.
     _out: ff::Output,
@@ -4401,20 +4398,7 @@ impl Play {
     /// What the pad reads now, for the Controls page.
     fn pad_live(&self) -> controls::PadLive {
         let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
-        let mut live = controls::PadLive::of(pad.as_ref());
-        // The page's smoothed reading: the filter stepped for the time since
-        // the last draw, at 60 steps a second (at most a few at once).
-        let mut p = self.steer_preview.borrow_mut();
-        if live.connected {
-            let steps = (p.1.elapsed().as_secs_f32() * 60.0).round().clamp(1.0, 4.0) as u32;
-            p.1 = Instant::now();
-            for _ in 0..steps {
-                live.smoothed = p.0.step(Some(&live.axes), self.values.tuning);
-            }
-        } else {
-            p.0.reset();
-        }
-        live
+        controls::PadLive::of(pad.as_ref())
     }
 
     /// Where the mouse points in the game's view (fractions), None off it.
@@ -4591,7 +4575,7 @@ impl Play {
         }
     }
 
-    /// What the Controllers page says about rumble: where it goes and what
+    /// What the Steering and rumble page says about rumble: where it goes and what
     /// the game sends (nothing while the menu is closed).
     fn rumble_view(&self, game: Option<&'static romset::Game>) -> menu::RumbleView {
         if !self.menu.open {
@@ -6116,10 +6100,11 @@ impl Play {
         };
         // Settings is the menu's side panel over the launcher, for the
         // selected game (its Controls page edits that game's bindings).
-        if self.menu.open && self.menu.on_controls() && self.launcher_bindings.is_none() {
+        let wants_bindings = self.menu.open && (self.menu.on_controls() || self.menu.on_game_steering());
+        if wants_bindings && self.launcher_bindings.is_none() {
             self.launcher_bindings = selected.map(settings::load_bindings);
         }
-        if !(self.menu.open && self.menu.on_controls()) {
+        if !wants_bindings {
             self.launcher_bindings = None;
         }
         // The launcher's Settings are the system's; a game's own come from
@@ -7691,7 +7676,6 @@ fn main() {
         tour_rec_stopped: false,
         steer_filters: Vec::new(),
         steer_ab: false,
-        steer_preview: std::cell::RefCell::new((steer::SteerFilter::default(), Instant::now())),
         drawing: None,
         proxy: None,
         real_emulate: Duration::ZERO,

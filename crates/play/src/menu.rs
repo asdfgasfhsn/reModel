@@ -2043,6 +2043,8 @@ mod tests {
         no_picture: bool,
         /// What the Steering and rumble page's rumble rows are told.
         rumble: RumbleView,
+        /// What the pad reads.
+        pad: crate::controls::PadLive,
         /// The game's look (the comic look's file), or None.
         look: Option<model2::look::Look>,
     }
@@ -2095,6 +2097,7 @@ mod tests {
                 running: false,
                 quit_row: false,
                 rumble: Default::default(),
+                pad: Default::default(),
                 cheats: Vec::new(),
                 no_picture: false,
                 look: None,
@@ -2140,7 +2143,7 @@ mod tests {
                 pack: None,
                 materials: None,
                 look: self.look.as_ref(),
-                pad: Default::default(),
+                pad: self.pad,
                 link: None,
                 running: self.running,
                 quit_row: self.quit_row,
@@ -3999,6 +4002,21 @@ mod tests {
         r.s.tuning.turn = 10;
         r.run(&[&[], &[Nav::Down], &[Nav::Right], &[Nav::Down], &[Nav::Left]]);
         assert_eq!((r.s.tuning.turn, r.s.tuning.back), (11, 5));
+    }
+
+    #[test]
+    fn game_gets_follows_the_tuning_the_page_edits() {
+        let mut r = Rig::new("daytona");
+        // The stick is at 50%; the page works from its own tuning (Direct, no smoothing).
+        r.pad = crate::controls::PadLive { connected: true, ..Default::default() };
+        r.pad.axes[1] = 0.5;
+        r.s.tuning.feel = crate::steer::Feel::Direct;
+        r.s.tuning.smooth = crate::steer::Smoothing::Off;
+        r.menu.open_at(Page::Steering, Tab::Display);
+        r.run(&[&[], &[]]);
+        assert!(r.shows("+50%"), "{:?}", r.texts);
+        let gets = r.texts.iter().filter(|t| t.starts_with('+')).count();
+        assert_eq!(gets, 2, "{:?}", r.texts);
     }
 
     #[test]

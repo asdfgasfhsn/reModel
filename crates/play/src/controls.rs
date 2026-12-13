@@ -179,10 +179,6 @@ pub struct PadLive {
     pub style: PadStyle,
     /// Each axis' raw deflection (before tuning), in `PadAxis::ALL` order.
     pub axes: [f32; 8],
-    /// Each stick axis' reading past the steering tuning and smoothing
-    /// ([`crate::steer::SteerFilter`], stepped for the page), in the same
-    /// order (0 for the others).
-    pub smoothed: [f32; 8],
 }
 
 impl PadLive {
@@ -190,16 +186,11 @@ impl PadLive {
     pub fn of(pad: Option<&gilrs::Gamepad>) -> PadLive {
         let Some(p) = pad else { return PadLive::default() };
         let axes = raw_axes(p);
-        PadLive { connected: true, style: pad_style(p.name(), p.vendor_id()), axes, smoothed: [0.0; 8] }
+        PadLive { connected: true, style: pad_style(p.name(), p.vendor_id()), axes }
     }
 
     pub fn axis(&self, a: PadAxis) -> f32 {
         PadAxis::ALL.iter().position(|x| *x == a).map_or(0.0, |i| self.axes[i])
-    }
-
-    /// [`Self::axis`] past the steering tuning and smoothing.
-    pub fn smoothed(&self, a: PadAxis) -> f32 {
-        PadAxis::ALL.iter().position(|x| *x == a).map_or(0.0, |i| self.smoothed[i])
     }
 }
 
