@@ -3715,13 +3715,20 @@ impl Play {
     /// (1 at about 60 Hz, 1/2 at about 120 Hz), or None to follow the clock.
     fn per_refresh(&self) -> Option<f64> {
         let hz = self.gpu.as_ref()?.refresh?;
-        pacing::follow(self.vrr_on(), self.values.exact, self.sync.behind, refresh_divisor(hz))
+        pacing::follow(self.vrr_active(), self.values.exact, self.sync.behind, refresh_divisor(hz))
     }
 
     /// Variable refresh is on (`--vrr` over the saved setting): the game
     /// runs on its exact clock and each game frame is presented once.
     fn vrr_on(&self) -> bool {
         self.opts.vrr.unwrap_or(self.settings.vrr)
+    }
+
+    /// Variable refresh applies: it is on and a plain game is running (not
+    /// link or network play, where the machines must keep one speed, nor a
+    /// launcher preview).
+    fn vrr_active(&self) -> bool {
+        self.vrr_on() && self.session.as_ref().is_some_and(|s| !s.preview && s.link.is_none() && s.net.is_none())
     }
 
     /// The Display tab's variable refresh, as the menu left it: it replaces
@@ -3743,7 +3750,7 @@ impl Play {
     /// link, network and preview sessions keep their own pacing).
     fn vrr_wait(&self, now: Instant) -> Option<Instant> {
         let s = self.session.as_ref().filter(|s| !s.preview && s.link.is_none() && s.net.is_none())?;
-        if !self.vrr_on()
+        if !self.vrr_active()
             || self.opts.fast
             || self.launcher.open
             || self.menu.open
@@ -5106,13 +5113,13 @@ impl Play {
     fn capture_game(&mut self, t0: Instant) -> Option<draw::GameJob> {
         self.sync_pack();
         let look = self.look_current();
-        let vrr = self.vrr_on();
+        let vrr = self.vrr_active();
         let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return None };
         // When the geometrizer is the slowest part, drawing the previous
         // frame's polygons lets it run alongside the next frame instead of
         // after it, at the cost of the polygons lagging a frame.
-        let budget = frame_budget(g.refresh, self.values.exact);
-        let period = frame_budget(g.refresh, self.values.exact || self.sync.behind).as_secs_f64();
+        let budget = frame_budget(g.refresh, self.values.exact || vrr);
+        let period = frame_budget(g.refresh, self.values.exact || vrr || self.sync.behind).as_secs_f64();
         let ahead = s.run_ahead.as_ref().is_some_and(|ra| ra.is_ahead_of(&s.machine));
         let switched = ahead != s.drew_ahead;
         s.drew_ahead = ahead;
@@ -5356,7 +5363,7 @@ impl Play {
             return Some(Instant::now() + Duration::from_secs(1));
         };
         // A refresh (one game frame or none at 120 Hz), or a game frame.
-        let budget = g.refresh.filter(|_| !self.vrr_on()).map_or(1.0 / FPS, |hz| 1.0 / hz);
+        let budget = g.refresh.filter(|_| !self.vrr_active()).map_or(1.0 / FPS, |hz| 1.0 / hz);
         let e = self.emulate_redraw;
         let margin = 0.001 + 0.1 * e;
         let at = since + Duration::from_secs_f64((budget - e - margin).max(0.0));
@@ -6424,12 +6431,8 @@ impl Play {
             } else {
                 String::new()
             };
-            // The rate presents were made at (the display follows it with variable refresh).
-            let presents = format!(
-                " · presents {:.1}/s{}",
-                st.drawn as f64 / secs,
-                if self.vrr_on() { " (variable refresh)" } else { "" }
-            );
+            // With variable refresh the `fps` above is the rate presents are made at.
+            let presents = if self.vrr_active() { " · variable refresh" } else { "" };
             perf::emit(&format!(
                 "{}status        {}{status}{perf}{presents}",
                 perf::stamp(),

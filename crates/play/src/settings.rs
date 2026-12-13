@@ -1582,9 +1582,6 @@ mod tests {
         assert!(!Settings::parse("").fullscreen && !Settings::parse("\r\n\r\n=\n==\n").fullscreen);
     }
 
-    /// The performance overlay is a player-wide setting: off by default and
-    /// not written then (old files are the same), kept when on, and a
-    /// value it doesn't know reads as the default.
     /// Variable refresh is player-wide and off by default: old files load
     /// unchanged, and Off is not written.
     #[test]
@@ -1599,6 +1596,9 @@ mod tests {
         assert!(!s.text().contains("vrr"));
     }
 
+    /// The performance overlay is a player-wide setting: off by default and
+    /// not written then (old files are the same), kept when on, and a
+    /// value it doesn't know reads as the default.
     #[test]
     fn the_overlay_setting_round_trips() {
         use crate::overlay::{Corner, Mode};

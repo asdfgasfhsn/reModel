@@ -1103,17 +1103,20 @@ Variable refresh on the player:
 - runs the game on its exact 57.524 Hz clock whatever the display's refresh
   rate (as `--exact`; the display's rate is not followed, and smooth motion's
   in-betweens are off);
-- presents once per game frame, as soon as it is drawn, and does not redraw
+- presents each game frame once, as soon as it is drawn, and does not redraw
   in between: the event loop sleeps until the next frame is due, so no repeats
   are presented (the overlay alone does not change this: it updates with each
-  game frame);
+  game frame). As in exact mode, a frame due more than one frame late is run
+  without being shown;
 - asks for the Fifo present mode at start (unless `--present` says otherwise;
   a change made in the menu applies at the next start).
 
-The menu, the launcher, photo mode, fades and link, network and preview
-sessions redraw as before. On a display that is not variable refresh (or with
-it not turned on) the picture judders: each game frame is held for one to
-three refreshes, as 57.5 frames a second do not fit the refresh. That is
+The menu, the launcher, photo mode and fades redraw as before. Link, network
+and preview sessions do not use the setting at all (machines that play
+together must keep one speed whatever each player's display). On a display that is not variable refresh (or with
+it not turned on) the picture judders: each game frame is held for a whole number of
+refreshes, a few at 120 Hz and more on faster displays (the refresh rate
+over 57.5, rounded either way), as 57.5 frames a second do not fit the refresh. That is
 expected; turn the setting off there. Fullscreen is needed on most systems
 for the compositor or driver to let the game's window set the refresh.
 
@@ -1130,14 +1133,15 @@ for the compositor or driver to let the game's window set the refresh.
   Monitor > Adaptive sync (Always or Automatic); GNOME: variable refresh
   rate is an experimental option (`gsettings set org.gnome.mutter
   experimental-features "['variable-refresh-rate']"`, then Settings >
-  Displays). NVIDIA's Wayland drivers need G-SYNC compatible mode on in the
-  driver and the monitor.
+  Displays). On Wayland it is the compositor that enables variable refresh
+  (nvidia-settings' G-SYNC toggle is X11-only); the monitor's own
+  Adaptive-Sync/FreeSync option must be on in every case.
 
-*Confirming:* with the overlay on (Compact), a line reading "VRR 57.5 Hz"
+*Confirming:* with the overlay on (Compact), the line ends with "VRR 57.5 Hz" (Full: in the Display row), which
 shows the rate the player presents at (presents in the last second); it
-follows the game, not the display. `--perf-log`'s status line ends with
-"presents N/s (variable refresh)", the same figure over the interval, and its
-repeats stay near 0. The monitor's own on-screen display (most have a
+follows the game, not the display. In `--perf-log`'s status line `fps` is
+the present rate (one present per drawn picture), which with variable refresh
+reads about 57.5 and ends with "variable refresh"; its repeats stay near 0. The monitor's own on-screen display (most have a
 refresh-rate readout) should then show about 57 to 58 Hz, not its top rate.
 If it stays at the top rate, the display or compositor has not enabled
 variable refresh for the window, or the window is not fullscreen.

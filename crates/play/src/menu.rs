@@ -1262,7 +1262,11 @@ impl Menu {
                         &mut dry,
                         tab,
                         &mut sys,
-                        &mut Prefs { fullscreen: &mut full, overlay: Some(&mut Default::default()), vrr: None },
+                        &mut Prefs {
+                            fullscreen: &mut full,
+                            overlay: Some(&mut Default::default()),
+                            vrr: Some(&mut false),
+                        },
                         view,
                     );
                     rows.system_text = dry.noted;
@@ -1692,7 +1696,7 @@ pub(crate) fn tab_helps(
         &mut rows,
         tab,
         &mut s,
-        &mut Prefs { fullscreen: &mut full, overlay: Some(&mut Default::default()), vrr: None },
+        &mut Prefs { fullscreen: &mut full, overlay: Some(&mut Default::default()), vrr: Some(&mut false) },
         view,
     );
     let mut helps = std::mem::take(&mut rows.helps);
@@ -1797,9 +1801,8 @@ fn display_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, prefs:
             ui,
             "Variable refresh",
             v,
-            "For a G-Sync or FreeSync display with it turned on in the desktop or the driver, fullscreen: shows each \
-             game frame once, as it is made, at the arcade's exact speed, so the display follows the game. On a \
-             fixed-rate display it judders.",
+            "For a G-Sync or FreeSync display with it on in the desktop or driver, fullscreen: shows each game frame \
+             once, at exact speed, so the display follows the game. Judders on a fixed-rate display.",
         );
     }
     if view.link == Some(2) {
