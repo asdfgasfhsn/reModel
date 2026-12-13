@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Sega Rally: the dark blue arc along the top of the screen in the Forest stage (issue #44) is gone. The sky's backdrop is a tile-layer colour that the game builds to match the top of its 3D sky ring; reModel drew it from the palette's own values instead of through the game's colour table, so it came out darker than the sky. Tile colours now go through the table where it is a curve (Sega Rally and Sega Touring Car): the HUD's reds (tachometer band, headings) are a little more orange than before.
+
 ## 0.20.0-rc3 (2026-12-14): high scores kept, Smooth steering by default
 
 - `--perf-log` with variable refresh: a redraw is judged against the game frame (late over a frame plus a refresh, plus a quarter), not the display refresh, so a clean run no longer logs a `gap` line per frame; the wait for the next frame is its own part, "waiting for the frame", not "drawing"

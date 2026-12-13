@@ -220,8 +220,13 @@ index, and the **low byte of the word** is the 8-bit output level.
 - *Measured (game palette RAM; the reading is unconfirmed on hardware):* the column is a
   straight line from a floor in `vf2` and `fvipers` (63.4 at component 0, 68 at 1, 202 at 31),
   `doa` (63.6, to 255), `topskatr` (39.3) and `lastbrnx` (11.4); a curve in `srallyc` and
-  `stcc`. reModel's tiles don't read it (they use the palette's 5-bit values, §4.1), so the
-  2D layers carry no floor (`model2.md` §6.1).
+  `stcc`. Where it is a straight line from a floor, reModel's tiles don't read it (they use the
+  palette's 5-bit values, so the 2D layers carry no floor, `model2.md` 6.1); where it is a curve
+  (`srallyc`, `stcc`) tile colours go through it (`video::TileTable`), as the 3D layer's colours go
+  through their rows. *Confirmed (by running it, 2026-12-14, issue #44):* in `srallyc`'s Forest stage the
+  tile backdrop (5-bit 6, 11, 24) must come out as the column's 96, 133, 214 to continue the sky
+  polygon ring's top (102, 133, 217); the palette's own values (49, 90, 198) left a dark arc. *Unconfirmed
+  on hardware:* that the column is applied exactly so (MAME's extra gamma is not applied).
 
 If the game has not filled column 0x40 yet, fall back to pal5bit xBGR555.
 

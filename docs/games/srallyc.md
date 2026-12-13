@@ -482,10 +482,28 @@ mirror's box). Checked at 16:9 (bit-identical to before), 21:9, 32:9.
 - *Confirmed (by running it, frame 4000):* the sky is 3D: a ring of textured quads (block 39/69,
   256x256 texture, far keys) with vertices clamped to the geometrizer's +-992 range, over a flat
   blue rectangle (-52..548 by -98..202 game pixels) that shows above the ring's top edge. The
-  dark plain-blue region with diagonal edges at the top is that rectangle and the ring's sloping
-  top edge; the 4:3 view has the same edges (top left), so it is the game's own geometry, not a
-  widening seam. No polygon is cut at the widened clip.
-- *Confirmed (by running it, 2026-12-14, issue #44: scripted race as in the Desert section, save state at frame 8,100 in the Forest stage, rendered 4:3 and 16:9 at 1440 lines):* the "blue shadow at the top of the screen" a macOS player reported on the second stage (Forest) is this same dark blue rectangle and sloping ring top edge, an arc about 50-100 px tall at 1440 lines centred above the START/GOAL bar. It is in the 4:3 picture too, so it is not Metal-specific and not post-processing. *Unconfirmed:* that the cabinet shows it (no hardware reference; the geometry is what the game sends).
+  dark plain-blue region with diagonal edges at the top (before 2026-12-14) was that rectangle and the
+  ring's sloping top edge: the geometry is the game's own and the 4:3 view has the same edges. It was
+  not a widening seam, and no polygon is cut at the widened clip. The *colour* was the bug (next entry).
+- *Confirmed (by running it, 2026-12-14, issue #44: scripted race as in the Desert section, save state
+  at frame 8,100 in the Forest stage, a capture there, `make scene-probe` on pixels at the top):* the
+  "blue shadow at the top of the screen" a macOS player reported on the second stage (Forest) was an arc
+  about 50-100 px tall at 1440 lines above the START/GOAL bar, in the 4:3 picture too. The rectangle is
+  the tile layer's backdrop (palette entry 0, plane B pen 0 under it), the ring is the 3D sky polygon
+  (colour 1, luma 255, luma table 0). The game makes the two match: the ring's top texels go through the
+  colour translation tables' 3D row for colour 1 (lowest level 102, 133, 217), and the backdrop colour
+  (5-bit 6, 11, 24) goes through the tile column `0x40`, which is a curve here (96, 133, 214). reModel drew
+  the tile layer from the palette's own 5-bit values (49, 90, 198), skipping the column, so the backdrop
+  came out much darker than the ring's top: a seam the game never had. Now a tile colour goes through the
+  column when the column is a curve (`video::TileTable`, `docs/hw/tilemap.md` 4.2, `docs/hw/model2.md`
+  6.1), and the sky is one colour from the ring's top to the backdrop (checked at frame 8,100, before and
+  after). Side effect, the same rule on every tile colour of this game and `stcc`: tile colours with low
+  components are lifted like the 3D layer's (the tachometer's red band, the red HUD headings and the
+  BEST TIME heading are orange-red instead of pure red); white, yellow and the digits are unchanged
+  within a few levels. *Unconfirmed on hardware:* that the monitor shows the tables' values as they are
+  (the 3D layer has long been drawn that way); a monitor black level that takes the low end off both
+  layers would darken the sky and the backdrop together and keep the seam hidden, and would keep the HUD's
+  reds red, but the games' tables for this board give no sign of a floor (`model2.md` 6.1).
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start with gas to frame 6,900, the first stage reached):* no tile sky either: all four tile maps are blank or HUD-only and every scroll register is 0 through the race, so there is no tile-map seam and nothing for `SkySpec`. `srallycb` and `srallyp` were not run (they share the parent's scenery; *unconfirmed*).
 
 ## Memory test

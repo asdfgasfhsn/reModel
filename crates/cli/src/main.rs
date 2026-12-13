@@ -3997,8 +3997,13 @@ fn run(
             "taken off"
         };
         println!(
-            "colour floors 3D {} ({applied}), tile column {tile} (tiles read the palette's 5 bits: no floor to take off)",
+            "colour floors 3D {} ({applied}), tile column {tile} ({})",
             fmt(model2::video::solid_floor(b.palette_ram())),
+            if model2::video::TileTable::of(b.palette_ram()).is_curve() {
+                "tiles go through the column: it is a curve"
+            } else {
+                "tiles read the palette's 5 bits: no floor to take off"
+            },
         );
     }
     let _ = std::fs::write(vram.join("render.bin"), b.render_ram());

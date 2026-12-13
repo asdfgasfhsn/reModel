@@ -33,6 +33,65 @@ pub fn rgb(entry: u16) -> [u8; 3] {
     [c(entry), c(entry >> 5), c(entry >> 10)]
 }
 
+/// The colour translation tables' tile column (column `0x40`, the colour
+/// each 5-bit palette component becomes on the tile layer,
+/// `tilemap.md` section 4.2), where it is a curve the 3D layer is drawn
+/// through too.
+///
+/// `srallyc` and `stcc` build the column as a curve (38 at component 1,
+/// 133 at 11, 214 at 24, 255 at 31) and their 3D rows the same way, with no
+/// floor to take off (`model2.md` section 6.1). A tile colour taken from the
+/// palette's own 5-bit value would be darker than the same colour made by
+/// the 3D layer: `srallyc`'s Forest stage fills the sky behind the polygon
+/// ring with a tile-layer colour that the ring's own top rows match only
+/// through this column (issue #44, `docs/games/srallyc.md`). So where the
+/// column is a curve, tile colours go through it.
+///
+/// Not where it is a straight line from a floor ([`tile_floor`]): there the
+/// floor is the monitor's black and taking it off leaves the palette's own
+/// value (`model2.md` section 6.1), and not where the game has not filled
+/// the column yet or it is within a few levels of the palette's own values.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TileTable(Option<[[u8; 32]; 3]>);
+
+impl TileTable {
+    pub fn of(palette: &[u8]) -> TileTable {
+        let mut t = [[0u8; 32]; 3];
+        for (ch, row) in t.iter_mut().enumerate() {
+            for (c, v) in row.iter_mut().enumerate() {
+                match palette.get(0x1_0000 + ch * 0x4000 + (c * 256 + 0x40) * 2) {
+                    Some(&b) => *v = b,
+                    None => return TileTable(None),
+                }
+            }
+            if row[31] < 192 || row.windows(2).any(|w| w[1] < w[0]) {
+                return TileTable(None);
+            }
+        }
+        let differs =
+            t.iter().any(|row| row.iter().enumerate().any(|(c, &v)| v.abs_diff(((c << 3) | (c >> 2)) as u8) > 4));
+        if !differs || tile_floor(palette).is_some() {
+            return TileTable(None);
+        }
+        TileTable(Some(t))
+    }
+
+    /// True where tile colours go through the column.
+    pub fn is_curve(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// A tile palette entry's colour.
+    pub fn rgb(&self, entry: u16) -> [u8; 3] {
+        match &self.0 {
+            Some(t) => {
+                [t[0][(entry & 31) as usize], t[1][((entry >> 5) & 31) as usize], t[2][((entry >> 10) & 31) as usize]]
+            }
+            None => rgb(entry),
+        }
+    }
+}
+
 /// Pen (0-15) of pixel `px` in row `row` of tile `tile`.
 fn pen(tiles: &[u8], tile: usize, row: usize, px: usize) -> u8 {
     let off = CHAR_BASE + (tile & 0x3fff) * 32 + row * 4;
@@ -807,10 +866,11 @@ fn tile_planes(
     enhanced: bool,
     regions: Option<(&RegionGrid, &RegionSet)>,
 ) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>, Vec<[Option<Hit>; 2]>, Vec<Arc<Rgba>>) {
+    let tt = TileTable::of(palette);
     let mut region_reps: Vec<Arc<Rgba>> = Vec::new();
     let mut slice_rep: HashMap<u32, u16> = HashMap::new();
     let mut hits: Vec<[Option<Hit>; 2]> = if enhanced { vec![[None; 2]; WIDTH * HEIGHT] } else { Vec::new() };
-    let backdrop = rgb(rd16(palette, 0));
+    let backdrop = tt.rgb(rd16(palette, 0));
     let mut base = vec![[0u8; 3]; WIDTH * HEIGHT];
     let mut hud = vec![None; WIDTH * HEIGHT];
     for y in 0..HEIGHT {
@@ -838,10 +898,10 @@ fn tile_planes(
             let mut h = None;
             for s in samples.iter().flatten() {
                 if !s.1 {
-                    c = rgb(rd16(palette, (s.0 & 0xfff) * 2));
+                    c = tt.rgb(rd16(palette, (s.0 & 0xfff) * 2));
                 } else if s.0 & 0xf != 0 {
                     // Plane B's pen 0 stays transparent in the high-priority pass.
-                    h = Some(rgb(rd16(palette, (s.0 & 0xfff) * 2)));
+                    h = Some(tt.rgb(rd16(palette, (s.0 & 0xfff) * 2)));
                 }
             }
             base[y * WIDTH + x] = c;
@@ -940,6 +1000,7 @@ fn tile_planes_runs<const HITS: bool>(
     region_cell: &mut dyn FnMut(usize, usize, usize) -> u16,
     mut uses: Option<&mut TileUses>,
 ) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>) {
+    let tt = TileTable::of(palette);
     /// No pixel (transparent or map disabled).
     const NONE: u16 = u16::MAX;
     /// An entry not asked about yet.
@@ -953,8 +1014,8 @@ fn tile_planes_runs<const HITS: bool>(
     };
     /// Priority bit in a packed pixel (palette index in the low 12 bits).
     const PRIORITY: u16 = 0x8000;
-    let pal: Vec<[u8; 3]> = (0..0x1000).map(|i| rgb(rd16(palette, i * 2))).collect();
-    let backdrop = rgb(rd16(palette, 0));
+    let pal: Vec<[u8; 3]> = (0..0x1000).map(|i| tt.rgb(rd16(palette, i * 2))).collect();
+    let backdrop = tt.rgb(rd16(palette, 0));
     let vscroll: [u16; 4] = std::array::from_fn(|m| rd16(tiles, VSCROLL + 2 * m));
     let mut base = vec![backdrop; WIDTH * HEIGHT];
     let mut hud = vec![None; WIDTH * HEIGHT];
@@ -1088,8 +1149,9 @@ fn widen_base(
     has_3d: bool,
     sky: Option<&crate::sky::SkySource>,
 ) -> Vec<[u8; 3]> {
+    let tt = TileTable::of(palette);
     let w = WIDTH + 2 * side;
-    let backdrop = rgb(rd16(palette, 0));
+    let backdrop = tt.rgb(rd16(palette, 0));
     let mut out = vec![if has_3d { backdrop } else { [0; 3] }; w * HEIGHT];
     // The game's own panorama (`crate::sky`), where the map holds it: the
     // sides continue it from the ROM instead of repeating the stale map.
@@ -1146,7 +1208,7 @@ fn widen_base(
                 }
                 if entry & 0x8000 == 0 {
                     let p = pen(tiles, entry, my & 7, mx & 7) as usize;
-                    out[y * w + i] = rgb(rd16(palette, ((((entry & 0x7f80) >> 3) | p) & 0xfff) * 2));
+                    out[y * w + i] = tt.rgb(rd16(palette, ((((entry & 0x7f80) >> 3) | p) & 0xfff) * 2));
                 }
             }
         }
@@ -1196,6 +1258,7 @@ impl Planes {
 
 /// [`layers_2d`] from the frame's [`Planes`].
 pub fn layers_2d_with(planes: &Planes, tiles: &[u8], palette: &[u8], view: &View, has_3d: bool) -> Layers2d {
+    let tt = TileTable::of(palette);
     let (base, hud) = (&planes.base, &planes.hud);
     let shift = hud_shifts(hud, view, has_3d);
     let (hud_ext, ext_w) = place_hud(hud, &shift, view);
@@ -1206,7 +1269,7 @@ pub fn layers_2d_with(planes: &Planes, tiles: &[u8], palette: &[u8], view: &View
         side,
         hud: hud_ext.iter().flat_map(|c| c.map_or([0; 4], |c| [c[0], c[1], c[2], 255])).collect(),
         ext_w,
-        backdrop: rgb(rd16(palette, 0)),
+        backdrop: tt.rgb(rd16(palette, 0)),
         tiles: None,
     }
 }
@@ -1251,6 +1314,7 @@ pub fn layers_2d_replaced_logged(
     regions: Option<RegionLookup<'_>>,
     mut uses: Option<&mut TileUses>,
 ) -> Layers2d {
+    let tt = TileTable::of(palette);
     let mut hits = Vec::new();
     let mut replaced = 0;
     let mut region_replaced = 0;
@@ -1317,7 +1381,7 @@ pub fn layers_2d_replaced_logged(
         }
         let palette = (0..0x1000)
             .map(|i| {
-                let c = rgb(rd16(palette, i * 2));
+                let c = tt.rgb(rd16(palette, i * 2));
                 u32::from_le_bytes([c[0], c[1], c[2], 255])
             })
             .collect();
@@ -1328,7 +1392,7 @@ pub fn layers_2d_replaced_logged(
         side,
         hud: hud_ext.iter().flat_map(|c| c.map_or([0; 4], |c| [c[0], c[1], c[2], 255])).collect(),
         ext_w,
-        backdrop: rgb(rd16(palette, 0)),
+        backdrop: tt.rgb(rd16(palette, 0)),
         tiles: map,
     }
 }
@@ -1340,9 +1404,10 @@ fn compose_impl(
     view: &View,
     hooks: Option<&mut dyn Enhance>,
 ) -> Vec<u8> {
+    let tt = TileTable::of(palette);
     let enhanced = hooks.is_some();
     let mut hooks = hooks;
-    let backdrop = rgb(rd16(palette, 0));
+    let backdrop = tt.rgb(rd16(palette, 0));
     // The pack's regions (none without `uses regions`): matched once.
     let regions = hooks.as_mut().and_then(|h| h.regions()).and_then(|set| {
         let g = match_regions(tiles, palette, &set);
@@ -1361,7 +1426,7 @@ fn compose_impl(
     let side = view.side();
     let wide = widen_base(tiles, palette, &base, side, has_3d, view.sky);
     if let Some(hooks) = hooks {
-        let tl = TileLayers { tiles, palette, backdrop, hits, reps: region_reps, wide, side };
+        let tl = TileLayers { tiles, palette, tt, backdrop, hits, reps: region_reps, wide, side };
         return tl.output(hooks, layer3d, view, &hud, &shift, has_3d);
     }
     let wide_w = WIDTH + 2 * side;
@@ -1402,6 +1467,7 @@ fn compose_impl(
 struct TileLayers<'a> {
     tiles: &'a [u8],
     palette: &'a [u8],
+    tt: TileTable,
     backdrop: [u8; 3],
     hits: Vec<[Option<Hit>; 2]>,
     reps: Vec<Arc<Rgba>>,
@@ -1456,7 +1522,7 @@ impl TileLayers<'_> {
         if p == 0 && !opaque {
             return None;
         }
-        Some(rgb(rd16(self.palette, ((((e & 0x7f80) >> 3) | p) & 0xfff) * 2)))
+        Some(self.tt.rgb(rd16(self.palette, ((((e & 0x7f80) >> 3) | p) & 0xfff) * 2)))
     }
 
     /// Low-priority tiles over the backdrop at game pixel (x, y).
@@ -2116,6 +2182,25 @@ mod tests {
         let curve = tile_column(|c| (255.0 * (c as f32 / 31.0).sqrt()) as u8);
         assert_eq!(super::tile_floor(&curve), None);
         assert_eq!(super::tile_floor(&[]), None);
+    }
+
+    /// Tile colours go through a curved column (`srallyc`'s backdrop, issue
+    /// #44) but not a floored straight line, an unfilled column or a short
+    /// palette: those keep the palette's own 5-bit value.
+    #[test]
+    fn tile_colours_go_through_a_curve_only() {
+        let entry = 6 | 11 << 5 | 24 << 10;
+        let own = super::rgb(entry);
+        let curve = tile_column(|c| (255.0 * (c as f32 / 31.0).sqrt()) as u8);
+        let t = super::TileTable::of(&curve);
+        assert!(t.is_curve());
+        let sqrt = |c: f32| (255.0 * (c / 31.0).sqrt()) as u8;
+        assert_eq!(t.rgb(entry), [sqrt(6.0), sqrt(11.0), sqrt(24.0)]);
+        assert_ne!(t.rgb(entry), own);
+        let vf2 = tile_column(|c| if c == 0 { 0 } else { (63.5 + 4.48 * c as f32).round() as u8 });
+        assert_eq!(super::TileTable::of(&vf2).rgb(entry), own);
+        assert_eq!(super::TileTable::of(&tile_column(|_| 0)).rgb(entry), own);
+        assert_eq!(super::TileTable::of(&[]).rgb(entry), own);
     }
 
     /// The floor comes off covered pixels only, never below 0, with no

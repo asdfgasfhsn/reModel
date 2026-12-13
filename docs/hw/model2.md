@@ -285,10 +285,13 @@ Anything else is drawn as it is. `--table-black off` (the setting
 | `lastbrnx` (2B) | ramp over 40 in the even rows only, odd rows other data | line, 11.4 (17 .. 191) | none |
 | `daytona`, `vcop`, `desert` (original) | the pedestal above | line (above) | none: the whole picture is lifted as before |
 
-Why the tile column's floor is not taken off: reModel draws tiles from the
-palette's own 5-bit values (`video::rgb`, `tilemap.md` §4.1), not through
+Why the tile column's floor is not taken off: where the column is a straight line from a floor,
+reModel draws tiles from the palette's own 5-bit values (`video::rgb`, `tilemap.md` §4.1), not through
 the column, so the 2D layers already have no floor (`doa`'s select screen
-is as it was). `video::tile_floor` finds the column's line for this table and
+is as it was). Where the column is a curve (`srallyc`, `stcc`: no floor to take off
+of the 3D layer either) tile colours go through it (`video::TileTable`, 2026-12-14, issue #44),
+so that the tile backdrop and the 3D sky ring in the Forest stage are one colour as the game
+means them (`games/srallyc.md`, "Wide views: sky shape"). `video::tile_floor` finds the column's line for this table and
 the `run` report ("colour floors"). Unexplained: rows 1 and 28-31 (and
 `lastbrnx`'s odd rows) of the polygon tables hold values that are no ramp
 (`doa`'s row 1 is 155-223, `vf2`'s row 31 64-203); a polygon colour that
