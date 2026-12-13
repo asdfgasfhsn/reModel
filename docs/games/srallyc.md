@@ -485,6 +485,7 @@ mirror's box). Checked at 16:9 (bit-identical to before), 21:9, 32:9.
   dark plain-blue region with diagonal edges at the top is that rectangle and the ring's sloping
   top edge; the 4:3 view has the same edges (top left), so it is the game's own geometry, not a
   widening seam. No polygon is cut at the widened clip.
+- *Confirmed (by running it, 2026-12-14, issue #44: scripted race as in the Desert section, save state at frame 8,100 in the Forest stage, rendered 4:3 and 16:9 at 1440 lines):* the "blue shadow at the top of the screen" a macOS player reported on the second stage (Forest) is this same dark blue rectangle and sloping ring top edge, an arc about 50-100 px tall at 1440 lines centred above the START/GOAL bar. It is in the 4:3 picture too, so it is not Metal-specific and not post-processing. *Unconfirmed:* that the cabinet shows it (no hardware reference; the geometry is what the game sends).
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start with gas to frame 6,900, the first stage reached):* no tile sky either: all four tile maps are blank or HUD-only and every scroll register is 0 through the race, so there is no tile-map seam and nothing for `SkySpec`. `srallycb` and `srallyp` were not run (they share the parent's scenery; *unconfirmed*).
 
 ## Memory test
