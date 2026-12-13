@@ -346,6 +346,10 @@ usage: remodel-play [options]
                      (default: one frame per display refresh when the
                      refresh is 60 or 120 Hz, which is 4.3% fast but smooth)
   --fullscreen       start fullscreen
+  --vrr [on|off]     variable refresh (G-Sync, FreeSync): present each game
+                     frame once, as it is made, at the exact speed, so the
+                     display follows the game; for this run, and the
+                     Display tab saves it (docs/play.md, \"Variable refresh\")
   --seconds N        quit after N seconds (for timing runs)
   --frames N         quit when the game reaches frame N (the game stops
                      there; with --shot, a picture of that frame, to set
@@ -568,6 +572,8 @@ struct Options {
     shot: Option<PathBuf>,
     /// `--overlay`: the performance overlay for this run (never saved).
     overlay: Option<overlay::Mode>,
+    /// `--vrr`: variable refresh for this run (never saved by the flag).
+    vrr: Option<bool>,
     /// `--shot-size`: pixels and display scaling.
     shot_size: ([u32; 2], f32),
     /// `--nav`: gamepad presses and releases at times since the start
@@ -720,6 +726,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         splash: true,
         shot: None,
         overlay: None,
+        vrr: None,
         shot_size: ([1920, 1080], 1.0),
         nav: Default::default(),
         stress: None,
@@ -1053,6 +1060,13 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                     .ok_or("--photo-history wants seconds, 0 to 120")?
             }
             "--fullscreen" => fullscreen = true,
+            "--vrr" => {
+                o.vrr = Some(match args.next_if(|v| !v.starts_with("--")).as_deref() {
+                    None | Some("on") => true,
+                    Some("off") => false,
+                    Some(v) => return Err(format!("--vrr wants on or off, not {v}")),
+                })
+            }
             "--exact" => {
                 cli("exact", "true");
             }
@@ -1883,6 +1897,8 @@ struct Play {
     /// overlay on).
     overlay_set: overlay::Setting,
     overlay_data: overlay::Collector,
+    /// Presents in the last second (the overlay's and the log's present rate).
+    present_rate: pacing::PresentRate,
     overlay_audio: Option<overlay::Audio>,
     last_gpu: Option<f32>,
     last_gpu_at: Instant,
@@ -3239,7 +3255,7 @@ impl Play {
                 }
                 // The menu as it is (drawing it changes nothing).
                 if menu.open {
-                    let prefs = menu::Prefs { fullscreen: &mut fullscreen, overlay: None };
+                    let prefs = menu::Prefs { fullscreen: &mut fullscreen, overlay: None, vrr: None };
                     menu.ui(ctx, &mut values, prefs, &menu_view, Some(&mut s.bindings), &[]);
                 }
             });
@@ -3699,10 +3715,46 @@ impl Play {
     /// (1 at about 60 Hz, 1/2 at about 120 Hz), or None to follow the clock.
     fn per_refresh(&self) -> Option<f64> {
         let hz = self.gpu.as_ref()?.refresh?;
-        if self.values.exact || self.sync.behind {
+        pacing::follow(self.vrr_on(), self.values.exact, self.sync.behind, refresh_divisor(hz))
+    }
+
+    /// Variable refresh is on (`--vrr` over the saved setting): the game
+    /// runs on its exact clock and each game frame is presented once.
+    fn vrr_on(&self) -> bool {
+        self.opts.vrr.unwrap_or(self.settings.vrr)
+    }
+
+    /// The Display tab's variable refresh, as the menu left it: it replaces
+    /// `--vrr`, and is saved.
+    fn set_vrr(&mut self, on: bool) {
+        if on == self.vrr_on() {
+            return;
+        }
+        self.opts.vrr = None;
+        self.settings.vrr = on;
+        self.present_rate.clear();
+        self.settings.save();
+    }
+
+    /// With variable refresh, when the next game frame is due, if it is not
+    /// yet: a redraw before then would present a repeat (and keep the
+    /// display at its top rate). None when not playing plainly (a menu, the
+    /// launcher, photo mode or a fade needs redraws without a new frame;
+    /// link, network and preview sessions keep their own pacing).
+    fn vrr_wait(&self, now: Instant) -> Option<Instant> {
+        let s = self.session.as_ref().filter(|s| !s.preview && s.link.is_none() && s.net.is_none())?;
+        if !self.vrr_on()
+            || self.opts.fast
+            || self.launcher.open
+            || self.menu.open
+            || self.menu.visible()
+            || self.photo.is_some()
+            || self.splash.active()
+            || self.game_fade.is_some()
+        {
             return None;
         }
-        refresh_divisor(hz)
+        pacing::next_frame_at(now, self.epoch, s.machine.frames, FPS)
     }
 
     /// The controller check: what each of the game's buttons holds now,
@@ -4214,6 +4266,7 @@ impl Play {
             late_ms: self.overlay_pacing().late_ms(),
             mode,
             present,
+            vrr: self.vrr_on().then(|| self.present_rate.rate(Instant::now())),
             audio: self.overlay_audio,
             gpu_measured: self.gpu_timed,
         })
@@ -5053,6 +5106,7 @@ impl Play {
     fn capture_game(&mut self, t0: Instant) -> Option<draw::GameJob> {
         self.sync_pack();
         let look = self.look_current();
+        let vrr = self.vrr_on();
         let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return None };
         // When the geometrizer is the slowest part, drawing the previous
         // frame's polygons lets it run alongside the next frame instead of
@@ -5092,12 +5146,11 @@ impl Play {
         // display faster than the game, and not when it's already behind.
         // (Not `refresh_divisor`: that finds the displays the game follows, 60 and
         // 120 Hz; this is every display with room for in-betweens, 75 Hz up.)
-        let fast = g.refresh.is_none_or(|hz| hz > FPS * 1.2)
+        let fast = pacing::in_betweens(vrr, self.values.smooth_on(), g.refresh, FPS)
             && !self.sync.behind
             && !self.menu.open
             && !linked
-            && !preview
-            && self.values.smooth_on();
+            && !preview;
         // With smooth shading or material maps, an in-between gets its own
         // lighting side channel (its replay records it as the game frame's
         // was), so it is shaded at the level of the frames around it.
@@ -5154,6 +5207,7 @@ impl Play {
             return;
         }
         self.stats.drawn += 1;
+        self.present_rate.note(Instant::now());
         self.stats.drawing += r.draw;
         self.stats.note_acquire(r.acquire, g.refresh);
         for &ms in &r.gpu {
@@ -5302,7 +5356,7 @@ impl Play {
             return Some(Instant::now() + Duration::from_secs(1));
         };
         // A refresh (one game frame or none at 120 Hz), or a game frame.
-        let budget = g.refresh.map_or(1.0 / FPS, |hz| 1.0 / hz);
+        let budget = g.refresh.filter(|_| !self.vrr_on()).map_or(1.0 / FPS, |hz| 1.0 / hz);
         let e = self.emulate_redraw;
         let margin = 0.001 + 0.1 * e;
         let at = since + Duration::from_secs_f64((budget - e - margin).max(0.0));
@@ -5336,6 +5390,12 @@ impl Play {
             perf::spans::mark(perf::spans::Kind::Defer);
             return;
         }
+        // Variable refresh: no redraw (so no present) before the next game frame is due.
+        self.waiting = self.vrr_wait(Instant::now());
+        if self.waiting.is_some() {
+            perf::spans::mark(perf::spans::Kind::Defer);
+            return;
+        }
         // The redraw before took no overlay sample (the launcher, photo mode,
         // the menu, an early return): the time since isn't the game's.
         if !std::mem::take(&mut self.overlay_fed) {
@@ -5360,6 +5420,7 @@ impl Play {
         let crosshair = if self.menu.visible() { None } else { self.stick_crosshair() };
         let bezel_at = self.gpu.as_ref().and_then(|g| self.bezel_at(&g.view, g.origin, g.config.width));
         let time_gpu = self.want_gpu_time();
+        let vrr_now = self.vrr_on();
         let Some(g) = &mut self.gpu else { return };
         // The frame before, if it is still being drawn: its core (and the
         // copy of its frame) is needed for this one.
@@ -5446,6 +5507,7 @@ impl Play {
             let mut values = self.values.clone();
             let mut fullscreen = self.settings.fullscreen;
             let mut overlay_pref = self.overlay_set;
+            let mut vrr_pref = vrr_now;
             let (overlay_now, overlay_data) = (self.overlay_set, &self.overlay_data);
             let no_game = self.session.is_none();
             let mut bindings = self.session.as_mut().map(|s| &mut s.bindings);
@@ -5479,7 +5541,11 @@ impl Play {
                 } else {
                     navs.clone()
                 };
-                let prefs = menu::Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay_pref) };
+                let prefs = menu::Prefs {
+                    fullscreen: &mut fullscreen,
+                    overlay: Some(&mut overlay_pref),
+                    vrr: Some(&mut vrr_pref),
+                };
                 let actions = menu.ui(ctx, &mut values, prefs, &view, bindings.as_deref_mut(), &navs);
                 if let Some(f) = fade {
                     let painter =
@@ -5504,6 +5570,7 @@ impl Play {
             });
             self.set_prefs(fullscreen);
             self.set_overlay(overlay_pref);
+            self.set_vrr(vrr_pref);
             if let Some(set) = self.session.as_ref().map(|s| s.game.id) {
                 self.edit_values(set, values);
             }
@@ -6143,6 +6210,7 @@ impl Play {
             cheats: &[],
             rumble,
         };
+        let vrr_now = self.vrr_on();
         let navs = std::mem::take(&mut self.navs);
         // System settings edit the system's values, a game's page the game's.
         let mut values = if system_mode { self.settings.system_for("") } else { self.values.clone() };
@@ -6156,6 +6224,7 @@ impl Play {
         let g = self.gpu.as_mut().unwrap();
         let mut changed = false;
         let mut overlay_pref = self.overlay_set;
+        let mut vrr_pref = vrr_now;
         let (mut reset_keys, mut folders) = (Vec::new(), Vec::new());
         let mut factory = false;
         let mut rumble_test = None;
@@ -6170,7 +6239,8 @@ impl Play {
                 navs.clone()
             };
             let mut actions = launcher.ui(ctx, navs.clone(), &view);
-            let prefs = menu::Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay_pref) };
+            let prefs =
+                menu::Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay_pref), vrr: Some(&mut vrr_pref) };
             for action in
                 menu.ui(ctx, &mut values, prefs, &menu_view, bindings.as_mut(), &launcher::Nav::view_as_back(&navs))
             {
@@ -6210,6 +6280,7 @@ impl Play {
         }
         self.set_prefs(fullscreen);
         self.set_overlay(overlay_pref);
+        self.set_vrr(vrr_pref);
         for (folder, path) in folders {
             self.set_folder(folder, path);
         }
@@ -6353,8 +6424,14 @@ impl Play {
             } else {
                 String::new()
             };
+            // The rate presents were made at (the display follows it with variable refresh).
+            let presents = format!(
+                " · presents {:.1}/s{}",
+                st.drawn as f64 / secs,
+                if self.vrr_on() { " (variable refresh)" } else { "" }
+            );
             perf::emit(&format!(
-                "{}status        {}{status}{perf}",
+                "{}status        {}{status}{perf}{presents}",
                 perf::stamp(),
                 if self.launcher.open { "launcher · " } else { "" }
             ));
@@ -7133,6 +7210,8 @@ impl ApplicationHandler<Wake> for Play {
             // for watching: mailbox, which a window nobody sees can't stall
             // (vsynced, it gets about a frame a second).
             _ if self.opts.frames.is_some() => Some(wgpu::PresentMode::Mailbox),
+            // Variable refresh: plain vsync, which the display's refresh follows.
+            _ if self.vrr_on() => Some(wgpu::PresentMode::Fifo),
             _ => None,
         };
         let unpaced = wanted.filter(|m| caps.present_modes.contains(m));
@@ -7680,6 +7759,7 @@ fn main() {
         proxy: None,
         real_emulate: Duration::ZERO,
         stats: Stats::new(),
+        present_rate: Default::default(),
         started: Instant::now(),
         stress,
         pack: PackState::default(),

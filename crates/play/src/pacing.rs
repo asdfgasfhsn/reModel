@@ -174,9 +174,125 @@ fn clock(d: Duration) -> String {
     }
 }
 
+/// Variable refresh: how a game follows the display, and when its next
+/// frame is due. Pure, so the decisions are tested without a window.
+///
+/// Game frames per display refresh when the game follows the display
+/// (`refresh_divisor`'s answer), or None to follow the clock. Variable
+/// refresh always follows the clock: the display follows the player.
+pub fn follow(vrr: bool, exact: bool, behind: bool, divisor: Option<f64>) -> Option<f64> {
+    if vrr || exact || behind {
+        None
+    } else {
+        divisor
+    }
+}
+
+/// Smooth motion's in-betweens: only on a display faster than the game
+/// (`hz` over `fps` by a fifth), and never with variable refresh, which
+/// presents the game's own frames and nothing between them.
+pub fn in_betweens(vrr: bool, smooth: bool, hz: Option<f64>, fps: f64) -> bool {
+    smooth && !vrr && hz.is_none_or(|hz| hz > fps * 1.2)
+}
+
+/// With variable refresh: when to wake for the next game frame, None if it
+/// is due now. `frames` have run on the clock that started at `epoch` and
+/// ticks `fps` a second; the frame after them is due `(frames + 1) / fps`
+/// in. A redraw before then would present a repeat.
+pub fn next_frame_at(now: Instant, epoch: Instant, frames: u64, fps: f64) -> Option<Instant> {
+    let at = epoch + Duration::from_secs_f64((frames + 1) as f64 / fps);
+    (now < at).then_some(at)
+}
+
+/// Presents in the last second, for the overlay's present rate.
+#[derive(Default)]
+pub struct PresentRate {
+    at: std::collections::VecDeque<Instant>,
+}
+
+impl PresentRate {
+    pub fn note(&mut self, now: Instant) {
+        self.at.push_back(now);
+        while self.at.front().is_some_and(|t| now.saturating_duration_since(*t) > Duration::from_secs(1)) {
+            self.at.pop_front();
+        }
+    }
+
+    /// Presents a second over the last second, once a few have been seen
+    /// (None when the last present is over a second ago).
+    pub fn rate(&self, now: Instant) -> Option<f64> {
+        let last = self.at.back()?;
+        if now.saturating_duration_since(*last) > Duration::from_secs(1) || self.at.len() < 4 {
+            return None;
+        }
+        let span = last.saturating_duration_since(*self.at.front()?).as_secs_f64();
+        (span > 0.0).then(|| (self.at.len() - 1) as f64 / span)
+    }
+
+    pub fn clear(&mut self) {
+        self.at.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variable_refresh_never_follows_the_display_or_fills_in_between() {
+        const FPS: f64 = 57.524;
+        for hz in [60.0, 75.0, 120.0, 144.0, 240.0] {
+            let divisor = [1.0, 0.5].into_iter().find(|k| (0.95..=1.1).contains(&(hz * k / FPS)));
+            assert_eq!(follow(true, false, false, divisor), None, "{hz} Hz");
+            assert!(!in_betweens(true, true, Some(hz), FPS), "{hz} Hz");
+        }
+        // Off, as before: 60 and 120 Hz follow the display, 144 Hz gets in-betweens.
+        assert_eq!(follow(false, false, false, Some(1.0)), Some(1.0));
+        assert!(in_betweens(false, true, Some(144.0), FPS) && !in_betweens(false, true, Some(60.0), FPS));
+    }
+
+    #[test]
+    fn variable_refresh_wakes_for_each_frame_and_never_repeats() {
+        const FPS: f64 = 57.524;
+        let t0 = Instant::now();
+        // Redraws offered at any rate: each either runs the next frame or is told
+        // to wait until it is due, so presents are frames and the rate is the game's.
+        for step_us in [16_667u64, 8_333, 6_944, 100] {
+            let (mut frames, mut presents) = (0u64, 0u64);
+            let mut now = t0;
+            while now < t0 + Duration::from_secs(10) {
+                match next_frame_at(now, t0, frames, FPS) {
+                    Some(at) => {
+                        assert!(at > now);
+                        now += Duration::from_micros(step_us);
+                    }
+                    None => {
+                        frames += 1;
+                        presents += 1;
+                        now += Duration::from_micros(step_us);
+                    }
+                }
+            }
+            assert_eq!(presents, frames, "{step_us} us: one present a frame");
+            assert!((frames as f64 / 10.0 - FPS).abs() < 0.2, "{step_us} us: {frames} frames in 10 s");
+        }
+    }
+
+    #[test]
+    fn the_present_rate_is_presents_in_the_last_second() {
+        let t0 = Instant::now();
+        let mut r = PresentRate::default();
+        assert_eq!(r.rate(t0), None);
+        let step = Duration::from_secs_f64(1.0 / 57.5);
+        let mut now = t0;
+        for _ in 0..120 {
+            now += step;
+            r.note(now);
+        }
+        assert!((r.rate(now).unwrap() - 57.5).abs() < 0.5);
+        // Nothing for a while: the rate is gone, not stuck at its last value.
+        assert_eq!(r.rate(now + Duration::from_secs(3)), None);
+    }
 
     #[test]
     fn percentiles_come_off_the_buckets() {

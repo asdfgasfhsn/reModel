@@ -222,6 +222,8 @@ pub struct Prefs<'a> {
     pub fullscreen: &'a mut bool,
     /// The performance overlay (None: no rows for it).
     pub overlay: Option<&'a mut crate::overlay::Setting>,
+    /// Variable refresh (None: no row for it).
+    pub vrr: Option<&'a mut bool>,
 }
 
 /// What a game's pages say about the system's settings (a game's scope):
@@ -1260,7 +1262,7 @@ impl Menu {
                         &mut dry,
                         tab,
                         &mut sys,
-                        &mut Prefs { fullscreen: &mut full, overlay: Some(&mut Default::default()) },
+                        &mut Prefs { fullscreen: &mut full, overlay: Some(&mut Default::default()), vrr: None },
                         view,
                     );
                     rows.system_text = dry.noted;
@@ -1690,7 +1692,7 @@ pub(crate) fn tab_helps(
         &mut rows,
         tab,
         &mut s,
-        &mut Prefs { fullscreen: &mut full, overlay: Some(&mut Default::default()) },
+        &mut Prefs { fullscreen: &mut full, overlay: Some(&mut Default::default()), vrr: None },
         view,
     );
     let mut helps = std::mem::take(&mut rows.helps);
@@ -1788,6 +1790,16 @@ fn display_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, prefs:
             &mut o.corner,
             &corners,
             "Which top corner of the window the performance overlay sits in.",
+        );
+    }
+    if let Some(v) = prefs.vrr.as_deref_mut() {
+        rows.toggle(
+            ui,
+            "Variable refresh",
+            v,
+            "For a G-Sync or FreeSync display with it turned on in the desktop or the driver, fullscreen: shows each \
+             game frame once, as it is made, at the arcade's exact speed, so the display follows the game. On a \
+             fixed-rate display it judders.",
         );
     }
     if view.link == Some(2) {
@@ -2028,6 +2040,7 @@ mod tests {
         actions: Vec<Action>,
         fullscreen: bool,
         overlay: crate::overlay::Setting,
+        vrr: bool,
         /// A game's scope (rows tagged System or the game's own), or None.
         inherit: Option<Inherit>,
         dropped: bool,
@@ -2090,6 +2103,7 @@ mod tests {
                 actions: Vec::new(),
                 fullscreen: false,
                 overlay: Default::default(),
+                vrr: false,
                 inherit: None,
                 dropped: false,
                 size: egui::vec2(1920.0, 1080.0),
@@ -2157,9 +2171,9 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let Rig { menu, s, b, actions, fullscreen, overlay, .. } = self;
+            let Rig { menu, s, b, actions, fullscreen, overlay, vrr, .. } = self;
             let mut out = self.ctx.run_ui(input, |ui| {
-                let prefs = Prefs { fullscreen, overlay: Some(overlay) };
+                let prefs = Prefs { fullscreen, overlay: Some(overlay), vrr: Some(vrr) };
                 actions.extend(menu.ui(ui.ctx(), s, prefs, &view, Some(&mut *b), navs));
             });
             out.textures_delta.clear();
@@ -2482,7 +2496,14 @@ mod tests {
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| {
-                menu.ui(ui.ctx(), &mut s, Prefs { fullscreen: &mut fullscreen, overlay: None }, &view, None, navs);
+                menu.ui(
+                    ui.ctx(),
+                    &mut s,
+                    Prefs { fullscreen: &mut fullscreen, overlay: None, vrr: None },
+                    &view,
+                    None,
+                    navs,
+                );
             });
             out.textures_delta.clear();
             out.shapes
@@ -3102,7 +3123,14 @@ mod tests {
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| {
-                menu.ui(ui.ctx(), &mut s, Prefs { fullscreen: &mut fullscreen, overlay: None }, &view, None, &[]);
+                menu.ui(
+                    ui.ctx(),
+                    &mut s,
+                    Prefs { fullscreen: &mut fullscreen, overlay: None, vrr: None },
+                    &view,
+                    None,
+                    &[],
+                );
             });
             out.textures_delta.clear();
             r.texts = out
@@ -3390,9 +3418,9 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let Rig { menu, s, fullscreen, overlay, .. } = r;
+            let Rig { menu, s, fullscreen, overlay, vrr, .. } = r;
             let mut out = r.ctx.run_ui(input, |ui| {
-                menu.ui(ui.ctx(), s, Prefs { fullscreen, overlay: Some(overlay) }, &view, None, navs);
+                menu.ui(ui.ctx(), s, Prefs { fullscreen, overlay: Some(overlay), vrr: Some(vrr) }, &view, None, navs);
             });
             out.textures_delta.clear();
             assert!(r.ctx.cumulative_frame_nr() > before);
@@ -3477,7 +3505,7 @@ mod tests {
             };
             let mut actions = Vec::new();
             let mut out = ctx.run_ui(input, |ui| {
-                let prefs = Prefs { fullscreen: &mut fullscreen, overlay: None };
+                let prefs = Prefs { fullscreen: &mut fullscreen, overlay: None, vrr: None };
                 actions = menu.ui(ui.ctx(), &mut s, prefs, &view, None, navs);
             });
             out.textures_delta.clear();
@@ -3760,7 +3788,7 @@ mod tests {
         let mut texts = Vec::new();
         for _ in 0..2 {
             let mut out = ctx.run_ui(input.clone(), |ui| {
-                let prefs = Prefs { fullscreen: &mut fullscreen, overlay: None };
+                let prefs = Prefs { fullscreen: &mut fullscreen, overlay: None, vrr: None };
                 menu.ui(ui.ctx(), &mut s, prefs, &view, None, &[]);
             });
             out.textures_delta.clear();

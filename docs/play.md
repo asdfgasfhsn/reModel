@@ -1035,7 +1035,8 @@ and refresh rate. **Full** adds the rest:
   Run-ahead N frames.
 - **Display.** The present mode (Vsync is the automatic one; Fifo,
   FifoRelaxed, Mailbox, Immediate when set with `--present`) and the
-  refresh rate where the system reports one.
+  refresh rate where the system reports one; with variable refresh on,
+  also "VRR 57.5 Hz", the rate presents are made at ("Variable refresh").
 - **Late / dropped.** Late: a picture with new game frames that came longer
   after the last than healthy pacing ever makes it: a game frame plus one
   display refresh (an Exact redraw on a faster display that ran nothing waits
@@ -1085,6 +1086,81 @@ link play (one window shows several machines; the overlay would belong to
 none of them, so it is left out: F7 says so). The code is
 `crates/play/src/overlay.rs`; the percentile, histogram, rate and status
 colour are pure functions with tests.
+
+### Variable refresh
+
+For a G-Sync, FreeSync or HDMI VRR display. **Off** by default: Esc menu >
+Display > Variable refresh (saved as `vrr = true` in the settings file, which
+an older file without it loads as Off), or `--vrr [on|off]` for one run
+(`--vrr` alone is on; the flag is not saved). It is player-wide.
+
+Normally the player presents on every display refresh, repeating a game frame
+when there is no new one (`--perf-log`'s status line counts them: "120 fps (63
+repeats ...)" at 120 Hz), so a variable-refresh display, which follows the
+rate frames arrive at, has nothing to follow and stays at its top rate. With
+Variable refresh on the player:
+
+- runs the game on its exact 57.524 Hz clock whatever the display's refresh
+  rate (as `--exact`; the display's rate is not followed, and smooth motion's
+  in-betweens are off);
+- presents once per game frame, as soon as it is drawn, and does not redraw
+  in between: the event loop sleeps until the next frame is due, so no repeats
+  are presented (the overlay alone does not change this: it updates with each
+  game frame);
+- asks for the Fifo present mode at start (unless `--present` says otherwise;
+  a change made in the menu applies at the next start).
+
+The menu, the launcher, photo mode, fades and link, network and preview
+sessions redraw as before. On a display that is not variable refresh (or with
+it not turned on) the picture judders: each game frame is held for one to
+three refreshes, as 57.5 frames a second do not fit the refresh. That is
+expected; turn the setting off there. Fullscreen is needed on most systems
+for the compositor or driver to let the game's window set the refresh.
+
+*Turning it on in the display:*
+
+- **Windows**: Settings > System > Display > Graphics > "Variable refresh
+  rate" (for windowed games on some versions); NVIDIA Control Panel > Set up
+  G-SYNC, enabled for fullscreen (and windowed) mode; AMD Software > Display >
+  AMD FreeSync. The monitor's own menu must have Adaptive-Sync/FreeSync on.
+- **Linux**: Hyprland 0.57 and later is configured in Lua:
+  `hl.config({ misc = { vrr = 2 } })` (1 always, 2 only for fullscreen
+  windows; older versions: `misc { vrr = 2 }`); sway: `output * adaptive_sync
+  on` (or one output's name); KDE Plasma: System Settings > Display &
+  Monitor > Adaptive sync (Always or Automatic); GNOME: variable refresh
+  rate is an experimental option (`gsettings set org.gnome.mutter
+  experimental-features "['variable-refresh-rate']"`, then Settings >
+  Displays). NVIDIA's Wayland drivers need G-SYNC compatible mode on in the
+  driver and the monitor.
+
+*Confirming:* with the overlay on (Compact), a line reading "VRR 57.5 Hz"
+shows the rate the player presents at (presents in the last second); it
+follows the game, not the display. `--perf-log`'s status line ends with
+"presents N/s (variable refresh)", the same figure over the interval, and its
+repeats stay near 0. The monitor's own on-screen display (most have a
+refresh-rate readout) should then show about 57 to 58 Hz, not its top rate.
+If it stays at the top rate, the display or compositor has not enabled
+variable refresh for the window, or the window is not fullscreen.
+
+*Measured (2026-12-13, a private headless sway, `daytona`, 30 s, `--fullscreen
+--perf-log`):* see the table below. A headless sway has no variable refresh and
+paces its outputs on its own clock: the numbers show how often the player
+presents, which is what a real variable-refresh display follows, not what a
+monitor shows.
+
+| Output | Setting | Presents a second (mean of the status lines) | Repeats in the last 5 s |
+| --- | --- | --- | --- |
+| 2560x1440 at 120 Hz | `--vrr on` | 57.5 | 0 |
+| 2560x1440 at 120 Hz | `--vrr off --exact` | 110.6 | 51 |
+| 2560x1440 at 60 Hz | `--vrr on` | 55.9 | 0 |
+| 2560x1440 at 60 Hz | `--vrr off --exact` | 56.3 | 1 |
+
+At 120 Hz the player presents the game's 57.5 frames a second with the
+setting on and the refresh rate (less what the sway's own clock drops) with it
+off, which is the difference a variable-refresh display follows. At 60 Hz both
+are about 56 here: the headless output's frame callbacks come a little under
+60 a second, so presents are limited by the output and not by the game, and
+the speed stays 99 to 101%.
 
 ### Slowdowns
 
@@ -3006,7 +3082,8 @@ events only, not yet with a real pad.
     the HUD goes on wide windows (shown for fit the window), the bezel
     (below; shown for 4:3, where there is art), fullscreen (as F11), and the
     performance overlay (Off, Compact, Full) with its corner ("Performance
-    overlay", above; player-wide, as fullscreen is).
+    overlay", above; player-wide, as fullscreen is), and variable refresh
+    ("Variable refresh", below; player-wide).
   - **Picture** is a page of its own, not a tab (below, "Picture styles").
   - **Motion**: exact arcade speed (57.524 frames per second) against the
     default of one game frame per display refresh at 60 or 120 Hz, which is

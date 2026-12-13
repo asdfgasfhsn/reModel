@@ -759,6 +759,9 @@ pub struct Settings {
     pub fullscreen: bool,
     /// The performance overlay (`overlay`, `overlay_corner`): player-wide.
     pub overlay: crate::overlay::Setting,
+    /// Variable refresh (`vrr`): player-wide. Presents only when a new game
+    /// frame exists, for a G-Sync or FreeSync display. Off by default.
+    pub vrr: bool,
     /// The graphics API (`gpu_backend`; none: automatic). `--gpu-backend`
     /// and `WGPU_BACKEND` come first; a start that died in the driver
     /// saves the one that worked (docs/play.md, "Startup crash").
@@ -792,6 +795,7 @@ impl Default for Settings {
             recent: Vec::new(),
             fullscreen: false,
             overlay: Default::default(),
+            vrr: false,
             gpu_backend: None,
             launcher_view: Default::default(),
             packs_root: None,
@@ -1061,6 +1065,7 @@ impl Settings {
                     s.recent = v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
                 }
                 "fullscreen" => s.fullscreen = parse_bool(v) == Some(true),
+                "vrr" => s.vrr = parse_bool(v) == Some(true),
                 "overlay" => s.overlay.mode = crate::overlay::Mode::parse(v).unwrap_or_default(),
                 "overlay_corner" => s.overlay.corner = crate::overlay::Corner::parse(v).unwrap_or_default(),
                 "gpu_backend" => s.gpu_backend = crate::gpustart::Backend::parse(v),
@@ -1101,6 +1106,9 @@ impl Settings {
         }
         if self.overlay.corner != default.corner {
             text += &format!("overlay_corner = {}\n", self.overlay.corner.name());
+        }
+        if self.vrr {
+            text += "vrr = true\n";
         }
         if let Some(b) = self.gpu_backend {
             text += &format!("gpu_backend = {}\n", b.name());
@@ -1577,6 +1585,20 @@ mod tests {
     /// The performance overlay is a player-wide setting: off by default and
     /// not written then (old files are the same), kept when on, and a
     /// value it doesn't know reads as the default.
+    /// Variable refresh is player-wide and off by default: old files load
+    /// unchanged, and Off is not written.
+    #[test]
+    fn the_vrr_setting_round_trips() {
+        let old = Settings::parse("game = hotd\nfullscreen = true\nsfx_db = 4\n");
+        assert!(!old.vrr && !old.text().contains("vrr"));
+        let mut s = Settings::parse("vrr = true\n");
+        assert!(s.vrr && !s.defaults.contains_key("vrr"));
+        assert!(Settings::parse(&s.text()).vrr);
+        assert!(!Settings::parse("vrr = maybe\n").vrr);
+        s.vrr = false;
+        assert!(!s.text().contains("vrr"));
+    }
+
     #[test]
     fn the_overlay_setting_round_trips() {
         use crate::overlay::{Corner, Mode};

@@ -435,9 +435,17 @@ pub struct Facts {
     pub mode: String,
     /// "Fifo 120 Hz".
     pub present: String,
+    /// Variable refresh is on: the rate presents are made at (a second), if known.
+    pub vrr: Option<Option<f64>>,
     pub audio: Option<Audio>,
     /// Whether the GPU's time is being measured.
     pub gpu_measured: bool,
+}
+
+/// With variable refresh on: "VRR 57.5 Hz", the rate the player presents at
+/// (the display follows it), or "VRR" until it is known.
+fn vrr_text(rate: Option<f64>) -> String {
+    rate.map_or("VRR".to_string(), |r| format!("VRR {r:.1} Hz"))
 }
 
 fn mono(size: f32) -> FontId {
@@ -479,7 +487,7 @@ pub fn paint(ctx: &egui::Context, setting: Setting, c: &Collector, f: &Facts) {
             let pad = vec2(0.9 * em, 0.45 * em);
             let font = mono(1.15 * em);
             // The pieces, laid out left to right, then the panel behind them.
-            let parts: [(String, Color32); 7] = [
+            let mut parts: Vec<(String, Color32)> = vec![
                 (fps_text, theme::TEXT),
                 (format!(" / {:.2} fps", f.target_fps), theme::TEXT_2),
                 (" · ".into(), theme::TEXT_DIM),
@@ -488,6 +496,9 @@ pub fn paint(ctx: &egui::Context, setting: Setting, c: &Collector, f: &Facts) {
                 (f.mode.clone(), theme::TEXT_2),
                 (format!(" · {}", f.present), theme::TEXT_2),
             ];
+            if let Some(r) = f.vrr {
+                parts.push((format!(" · {}", vrr_text(r)), theme::TEXT_2));
+            }
             let galleys: Vec<_> =
                 parts.iter().map(|(t, col)| painter.layout_no_wrap(t.clone(), font.clone(), *col)).collect();
             let dot = 0.65 * em;
@@ -613,7 +624,11 @@ fn paint_full(
         p.text(pos2(right, y), Align2::RIGHT_TOP, v, mono(em), col);
     };
     kv(y, "Mode", f.mode.clone(), theme::TEXT);
-    kv(y + 1.25 * em, "Display", f.present.clone(), theme::TEXT);
+    let display = match f.vrr {
+        Some(r) => format!("{} · {}", f.present, vrr_text(r)),
+        None => f.present.clone(),
+    };
+    kv(y + 1.25 * em, "Display", display, theme::TEXT);
     let both = if c.dropped > 0 {
         theme::RED
     } else if c.late > 0 {
