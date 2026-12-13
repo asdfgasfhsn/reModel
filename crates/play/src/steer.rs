@@ -74,17 +74,25 @@ impl Feel {
         Feel::ALL.into_iter().find(|c| c.name() == s)
     }
 
-    /// One plain sentence for the Controls page.
-    pub fn help(self) -> &'static str {
+    /// What the feel does, in a sentence or two for the Steering and rumble
+    /// page; a preset's frames are its [`Tuning::shaping`]'s.
+    pub fn help(self) -> String {
+        let p = Tuning { feel: self, ..Tuning::default() }.shaping();
         match self {
-            Feel::Direct => "The rows below, and nothing else: the stick steers as fast as it moves.",
-            Feel::Smooth => {
-                "Full lock takes 10 frames and back to centre 6; the first movement skips the game's own dead zone."
+            Feel::Direct => "The stick goes straight to the game, through your dead zone, sensitivity, curve and \
+                             smoothing. How steering read before 0.20."
+                .to_string(),
+            Feel::Smooth | Feel::Arcade => {
+                let name = if self == Feel::Smooth { "Big flicks ease in" } else { "Heavier, like a cabinet wheel" };
+                format!(
+                    "{name}: full lock in {} frames, back to centre in {}. Small corrections stay instant, and the \
+                     game's own dead zone is skipped.",
+                    p.turn, p.back
+                )
             }
-            Feel::Arcade => {
-                "Full lock takes 16 frames and back to centre 8; the first movement skips the game's own dead zone."
-            }
-            Feel::Custom => "Your own dead zone, sensitivity, curve and smoothing, plus the two rates; the game's dead zone is skipped.",
+            Feel::Custom => "Your own dead zone, sensitivity, curve and smoothing, plus how fast it turns in and \
+                             returns. The game's own dead zone is skipped."
+                .to_string(),
         }
     }
 }

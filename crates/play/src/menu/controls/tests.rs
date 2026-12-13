@@ -124,13 +124,13 @@ fn tweaks_stay_in_range_and_snap() {
     assert_eq!(r.dead, 0);
     tune(&mut r, 0, Tweak::By(100));
     assert_eq!(r.dead, Response::MAX_DEAD);
-    tune(&mut r, 0, Tweak::To(0.5));
-    assert_eq!(r.dead, 20);
+    tune(&mut r, 0, Tweak::By(-5));
+    assert_eq!(r.dead, Response::MAX_DEAD - 5);
     tune(&mut r, 1, Tweak::By(1));
     assert_eq!(r.sens, 105);
-    tune(&mut r, 1, Tweak::To(0.0));
+    tune(&mut r, 1, Tweak::By(-100));
     assert_eq!(r.sens, 50);
-    tune(&mut r, 1, Tweak::To(2.0));
+    tune(&mut r, 1, Tweak::By(100));
     assert_eq!(r.sens, 150);
     tune(&mut r, 2, Tweak::Cycle);
     assert_eq!(r.curve, Curve::Fine);
@@ -182,8 +182,8 @@ fn rates_step_and_clamp() {
     assert_eq!(n, 0);
     tune_rate(&mut n, Tweak::By(100));
     assert_eq!(n, MAX_RATE);
-    tune_rate(&mut n, Tweak::To(0.5));
-    assert_eq!(n, MAX_RATE / 2);
+    tune_rate(&mut n, Tweak::Cycle);
+    assert_eq!(n, MAX_RATE, "a rate is stepped, not cycled");
 }
 
 #[test]

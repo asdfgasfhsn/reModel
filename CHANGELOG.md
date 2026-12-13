@@ -16,6 +16,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 ## Unreleased
 
 - The Controls page opens on the Pad tab when a pad is connected, instead of the game's wheel or gun picture.
+- Steering and rumble is one page now, in four tabs: Steering (Feel first, with a line on what it does, the live Stick and Game gets bars and, for Direct and Custom, the dead zone, sensitivity, curve, smoothing and Custom's two rates), Pedals, Sticks and Rumble. It replaces the Controllers page of System settings, which had thirteen tuning rows above Rumble, and the tuning card under the Controls page's picture, which had the steering Feel row: the picture now has the room, with a one-line summary of the steering feel and rumble and a **Change** button, and the footer button reads **Steering and rumble**. System settings sets the defaults for every game; from a game's Controls page it is that game's own, as before. LB and RB switch tabs.
 
 ## 0.20.0-rc1 (2026-12-13): steering feel, performance overlay, code clean-up
 

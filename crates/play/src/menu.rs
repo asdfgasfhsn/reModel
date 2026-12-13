@@ -17,7 +17,7 @@
 //! changing a row makes it the game's own and X (Delete) on it gives it
 //! back to the system. Opened from the launcher's Settings (`Menu::system`)
 //! they are the system's: the defaults every game starts from, with the
-//! Folders, Controllers and Players pages that belong to no game (`system`).
+//! Folders, Steering and rumble and Players pages that belong to no game (`system`).
 //!
 //! Its Controls page (also the launcher's) remaps the game's keys and
 //! gamepad bindings (`romset::bindings`): click a binding, then press what
@@ -42,6 +42,7 @@ mod figure;
 mod picture;
 mod players;
 mod report;
+mod steering;
 mod system;
 use crate::theme::{self, Chip, Level, Toasts};
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Shape, Stroke};
@@ -82,7 +83,7 @@ pub enum Action {
     Cheat(usize),
     /// The game's bindings changed (save them).
     Bindings,
-    /// Controllers: Test rumble, with the `ff_gain` setting as the page has it.
+    /// Steering and rumble: Test rumble, with the `ff_gain` setting as the page has it.
     TestRumble(Option<u8>),
     Quit,
 }
@@ -102,8 +103,9 @@ pub enum Page {
     Controls,
     /// System settings: the ROM, texture pack and photo folders.
     Folders,
-    /// System settings: the tuning every controller has.
-    Controllers,
+    /// Steering and rumble: the tuning every controller has (steering feel,
+    /// pedals, sticks) and rumble; a game's own from its Controls page.
+    Steering,
     /// System settings: who plays (`players`).
     Players,
     /// The game's cheats (`cheats`).
@@ -298,7 +300,7 @@ pub struct View<'a> {
     /// The game was started from the command line (`--game`) and the
     /// launcher hasn't been shown: Quit reModel comes before Back to games.
     pub quit_row: bool,
-    /// What the Controllers page's rumble rows and their status line say.
+    /// What the Steering and rumble page's rumble rows and their status line say.
     pub rumble: RumbleView,
     /// The game's cheats (its poke table's labelled lines) and which are on;
     /// none: the game has none, and the menu has no Cheats row.
@@ -750,7 +752,7 @@ impl Menu {
         settings: &mut GameSettings,
         prefs: Prefs,
         view: &View,
-        bindings: Option<&mut Bindings>,
+        mut bindings: Option<&mut Bindings>,
         navs: &[Nav],
     ) -> Vec<Action> {
         let mut actions = Vec::new();
@@ -798,7 +800,7 @@ impl Menu {
             return actions;
         }
         if self.page == Page::Controls {
-            match bindings {
+            match bindings.as_deref_mut() {
                 Some(b) => {
                     if self.controls_page(ctx, settings, view, b, navs) {
                         actions.push(Action::Bindings);
@@ -820,7 +822,7 @@ impl Menu {
             Page::Picture => self.picture_page(ctx, settings, view, navs, &mut actions),
             Page::Advanced => self.advanced_page(ctx, settings, view, navs),
             Page::Folders => self.folders_page(ctx, view, navs, &mut actions),
-            Page::Controllers => self.controllers_page(ctx, settings, view, navs, &mut actions),
+            Page::Steering => self.steering_page(ctx, settings, view, bindings.as_deref(), navs, &mut actions),
             Page::Players => self.players_page(ctx, view, navs, &mut actions),
             Page::Cheats => self.cheats_page(ctx, view, navs, &mut actions),
             Page::Report => self.report_page(ctx, settings, view, navs, &mut actions),
@@ -1462,15 +1464,24 @@ pub(crate) fn side_panel(
 
 /// The settings' tab strip: the one clicked is chosen.
 fn tabs(ui: &mut egui::Ui, tab: &mut Tab) {
+    let labels: Vec<&str> = Tab::ALL.iter().map(|t| t.label()).collect();
+    let mut at = Tab::ALL.iter().position(|t| t == tab).unwrap_or(0);
+    tab_strip(ui, "settings-tab", &labels, &mut at);
+    *tab = Tab::ALL[at];
+}
+
+/// A strip of tabs (the settings page's, and Steering and rumble's): the
+/// labels in a row, the chosen one underlined; a click chooses.
+fn tab_strip(ui: &mut egui::Ui, id: &str, labels: &[&str], at: &mut usize) {
     let s = theme::scale(ui.ctx());
     let font = FontId::new(15.0 * s, theme::semibold());
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0 * s), Sense::hover());
     let mut x = rect.left() + 8.0 * s;
-    for (i, t) in Tab::ALL.iter().enumerate() {
-        let w = ui.painter().layout_no_wrap(t.label().to_string(), font.clone(), theme::TEXT).size().x;
+    for (i, label) in labels.iter().enumerate() {
+        let w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), theme::TEXT).size().x;
         let r = Rect::from_min_size(pos2(x - 6.0 * s, rect.top()), vec2(w + 12.0 * s, rect.height()));
-        let resp = ui.interact(r, ui.make_persistent_id(("settings-tab", i)), Sense::click());
-        let on = *t == *tab;
+        let resp = ui.interact(r, ui.make_persistent_id((id, i)), Sense::click());
+        let on = i == *at;
         let colour = if on {
             theme::TEXT
         } else if resp.hovered() {
@@ -1478,13 +1489,13 @@ fn tabs(ui: &mut egui::Ui, tab: &mut Tab) {
         } else {
             theme::TEXT_DIM
         };
-        ui.painter().text(pos2(x, rect.center().y - 1.0 * s), Align2::LEFT_CENTER, t.label(), font.clone(), colour);
+        ui.painter().text(pos2(x, rect.center().y - 1.0 * s), Align2::LEFT_CENTER, label, font.clone(), colour);
         if on {
             let y = rect.bottom() - 4.0 * s;
             ui.painter().rect_filled(Rect::from_min_size(pos2(x, y), vec2(w, 3.0 * s)), 1.5 * s, theme::CYAN);
         }
         if resp.clicked() {
-            *tab = *t;
+            *at = i;
         }
         x += w + 18.0 * s;
     }
@@ -2030,7 +2041,7 @@ mod tests {
         /// The game's cheats as the menu is shown them.
         cheats: Vec<CheatRow>,
         no_picture: bool,
-        /// What the Controllers page's rumble rows are told.
+        /// What the Steering and rumble page's rumble rows are told.
         rumble: RumbleView,
         /// The game's look (the comic look's file), or None.
         look: Option<model2::look::Look>,
@@ -2578,6 +2589,9 @@ mod tests {
             }
             for kind in [controls::Tuned::Stick, controls::Tuned::Steer, controls::Tuned::Pedal] {
                 check(kind.help(), &mut long);
+            }
+            for help in [steering::FEEL_HELP, steering::RATE_HELP] {
+                check(help, &mut long);
             }
             check(FACTORY_HELP, &mut long);
             check(FACTORY_ARMED, &mut long);
@@ -3477,7 +3491,9 @@ mod tests {
         run(&mut menu, &[]);
         let (_, texts) = run(&mut menu, &[]);
         let has = |t: &[String], n: &str| t.iter().any(|x| x.contains(n));
-        for page in ["Folders", "Picture", "Display", "Motion", "Sound", "Controllers", "Players", "Quit reModel"] {
+        for page in
+            ["Folders", "Picture", "Display", "Motion", "Sound", "Steering and rumble", "Players", "Quit reModel"]
+        {
             assert!(has(&texts, page), "{page}: {texts:?}");
         }
         assert!(
@@ -3502,14 +3518,14 @@ mod tests {
         assert!(!menu.editing() && menu.page == Page::Folders);
         run(&mut menu, &[Nav::Back]);
         assert_eq!(menu.page, Page::Pause);
-        // Controllers and Players: their pages.
+        // Steering and rumble, and Players: their pages.
         for _ in 0..6 {
             run(&mut menu, &[Nav::Down]);
         }
         run(&mut menu, &[Nav::Accept]);
         let (_, texts) = run(&mut menu, &[]);
-        assert_eq!(menu.page, Page::Controllers);
-        assert!(has(&texts, "Steering dead zone") && has(&texts, "Steering smoothing"), "{texts:?}");
+        assert_eq!(menu.page, Page::Steering);
+        assert!(has(&texts, "STEERING AND RUMBLE") && has(&texts, "Feel") && has(&texts, "Pedals"), "{texts:?}");
         run(&mut menu, &[Nav::Back]);
         run(&mut menu, &[Nav::Down]);
         run(&mut menu, &[Nav::Accept]);
@@ -3544,16 +3560,14 @@ mod tests {
     }
 
     #[test]
-    fn the_controls_page_leads_to_the_games_controllers_page_and_back() {
+    fn the_controls_page_leads_to_the_games_steering_and_rumble_page_and_back() {
         let mut r = Rig::new("srallyc");
         r.open_controls();
-        assert!(r.shows("Rumble ›") && r.shows("Controller check"), "{:?}", r.texts);
-        // The button: the game's own Controllers page, its title on top.
-        r.menu.capture = None;
-        r.menu.page = Page::Controllers;
-        r.menu.sys.from_controls = true;
+        assert!(r.shows("Steering and rumble ›") && r.shows("Controller check"), "{:?}", r.texts);
+        // The button: the game's own page, its title on top.
+        click(&mut r, egui::pos2(1350.0 - 42.0 - 24.0 - 90.0, 1080.0 - 42.0 - 48.0));
         r.run(&[&[], &[]]);
-        assert!(r.shows("Sega Rally") && r.shows("Rumble strength"), "{:?}", r.texts);
+        assert!(r.shows("Sega Rally") && r.shows("Feel"), "{:?}", r.texts);
         assert!(r.texts.iter().any(|t| t.contains("only: System settings sets them for all games")), "{:?}", r.texts);
         // B goes back to Controls, then to the pause menu.
         r.run(&[&[Nav::Back]]);
@@ -3562,17 +3576,23 @@ mod tests {
         assert_eq!(r.menu.page, Page::Pause);
     }
 
-    /// A rig on the Controllers page, on its first row.
-    fn controllers_rig(id: &str) -> Rig {
+    /// A rig on the Steering and rumble page's tab `tab`, on its first row.
+    fn steering_rig(id: &str, tab: steering::SteerTab) -> Rig {
         let mut r = Rig::new(id);
-        r.menu.open_at(Page::Controllers, Tab::Display);
+        r.menu.open_at(Page::Steering, Tab::Display);
+        r.menu.sys.steer_tab = tab;
         r.frame(&[], Vec::new());
         r.frame(&[], Vec::new());
         r
     }
 
-    /// The rows before Rumble: steering (4), stick (3), pedal (3).
-    const ROWS_BEFORE_RUMBLE: usize = 10;
+    /// A rig on the Rumble tab.
+    fn controllers_rig(id: &str) -> Rig {
+        steering_rig(id, steering::SteerTab::Rumble)
+    }
+
+    /// The rows before Rumble on its tab: none.
+    const ROWS_BEFORE_RUMBLE: usize = 0;
 
     fn a_pad() -> RumbleView {
         RumbleView {
@@ -3584,12 +3604,13 @@ mod tests {
 
     #[test]
     #[cfg(not(target_os = "macos"))]
-    fn rumble_rows_follow_the_pedal_group() {
+    fn the_rumble_tab_has_the_rumble_rows_only() {
         let r = controllers_rig("srallyc");
-        assert_eq!(r.menu.page, Page::Controllers);
-        for t in ["Pedal curve", "Rumble", "Rumble strength", "Auto (70%)", "Test rumble"] {
+        assert_eq!(r.menu.page, Page::Steering);
+        for t in ["Rumble", "Rumble strength", "Auto (70%)", "Test rumble"] {
             assert!(r.shows(t), "{t}: {:?}", r.texts);
         }
+        assert!(!r.shows("Pedal curve") && !r.shows("Dead zone"), "{:?}", r.texts);
         // Off by default.
         assert!(r.shows("Off"));
         assert_eq!(r.s.force_feedback, crate::ff::Mode::Off);
@@ -3697,9 +3718,10 @@ mod tests {
 
     #[test]
     #[cfg(not(target_os = "macos"))]
-    fn the_rumble_rows_are_in_the_launchers_controllers_page_too() {
+    fn the_rumble_rows_are_in_the_launchers_steering_and_rumble_page_too() {
         let game = romset::games::find("srallyc").unwrap();
-        let mut menu = Menu { open: true, system: true, page: Page::Controllers, ..Default::default() };
+        let mut menu = Menu { open: true, system: true, page: Page::Steering, ..Default::default() };
+        menu.sys.steer_tab = steering::SteerTab::Rumble;
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let (mut s, mut fullscreen) = (GameSettings::default(), false);
@@ -3809,8 +3831,9 @@ mod tests {
         r.run(&[&[Nav::Continue]]);
         assert!(!r.b.is_default(first));
         r.s.tuning.stick.dead = 30;
-        // Down to the last widget (the controller check), and up to the reset button.
-        r.press(40, Nav::Down).press(1, Nav::Up).run(&[&[Nav::Accept]]);
+        // Down to the last widget (the summary's Change pill), and up past the footer's pair to
+        // the reset button.
+        r.press(40, Nav::Down).press(2, Nav::Up).run(&[&[Nav::Accept]]);
         assert!(r.menu.ctl.armed.is_some() && !r.b.is_default(first), "the first press only asks");
         r.run(&[&[], &[Nav::Accept]]);
         assert!(r.b.is_default(first));
@@ -3867,30 +3890,183 @@ mod tests {
         assert_eq!(controls::devices(None).len(), 3);
     }
 
+    /// A click at `at`: the pointer moves there, presses and lets go.
+    fn click(r: &mut Rig, at: egui::Pos2) {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        r.frame(&[], vec![egui::Event::PointerMoved(at)]);
+        r.frame(&[], vec![button(true)]);
+        r.frame(&[], vec![button(false)]);
+    }
+
     #[test]
-    fn tuning_rows_step_with_the_pad_and_follow_the_settings() {
+    fn the_controls_page_has_a_summary_card_and_its_change_pill_opens_the_page() {
         let mut r = Rig::new("daytona");
         r.open_controls();
-        let dead = egui::Id::unique(("remodel-controls-tune", 0));
-        r.menu.ctl.focus.focus_to(dead);
-        let was = r.s.tuning.steer.dead;
-        r.run(&[&[Nav::Right], &[Nav::Right], &[Nav::Left]]);
-        assert_eq!(r.s.tuning.steer.dead, was + 1);
-        // The curve is a choice: A moves on to the next.
-        r.menu.ctl.focus.focus_to(egui::Id::unique(("remodel-controls-tune", 2)));
-        r.run(&[&[], &[Nav::Accept]]);
-        assert_eq!(r.s.tuning.steer.curve, crate::controls::Curve::Gentle);
-        assert!(r.shows("Dead zone") && r.shows("Sensitivity") && r.shows("Curve"));
-        // Steering has the smoothing row too (Light until changed), stepped like a choice.
-        assert!(r.shows("Smoothing") && r.shows("Light"));
-        r.menu.ctl.focus.focus_to(egui::Id::unique(("remodel-controls-tune", 3)));
-        r.run(&[&[], &[Nav::Right]]);
-        assert_eq!(r.s.tuning.smooth, crate::steer::Smoothing::Medium);
-        r.run(&[&[Nav::Accept], &[Nav::Accept]]);
-        assert_eq!(r.s.tuning.smooth, crate::steer::Smoothing::Off);
-        // The pedals are the other block.
-        r.menu.ctl.block = 1;
+        // The tuning card is gone; a line says what feel and rumble are set to.
+        assert!(r.shows("Steering feel") && r.shows("Direct") && r.shows("Rumble") && r.shows("Off"), "{:?}", r.texts);
+        assert!(r.shows("Change ›") && r.shows("Steering and rumble ›"), "{:?}", r.texts);
+        assert!(!r.shows("Dead zone") && !r.shows("Sensitivity") && !r.shows("Rumble ›"), "{:?}", r.texts);
+        // With the settings changed it says so.
+        r.s.tuning.feel = crate::steer::Feel::Arcade;
+        r.s.force_feedback = crate::ff::Mode::Rumble;
+        r.s.ff_gain = Some(60);
+        r.run(&[&[]]);
+        assert!(r.shows("Arcade") && r.shows("On · 60%"), "{:?}", r.texts);
+        // The window is 1920x1080 points here (scale 1.5): the card is at the foot of the
+        // left side, the pill at its right end.
+        click(&mut r, egui::pos2(1350.0 - 42.0 - 24.0 - 90.0, 1080.0 - 42.0 - 48.0));
+        assert_eq!(r.menu.page, Page::Steering);
+        assert!(r.menu.sys.from_controls);
+        r.run(&[&[]]);
+        assert!(r.shows("STEERING AND RUMBLE") && r.shows("DAYTONA"), "{:?}", r.texts);
+        // B goes back to Controls.
+        r.run(&[&[Nav::Back]]);
+        assert_eq!(r.menu.page, Page::Controls);
+        // From the pad: Down to the end of the page reaches the Change pill, A opens the page.
+        let mut r = Rig::new("daytona");
+        r.open_controls();
+        r.press(80, Nav::Down).press(1, Nav::Accept);
+        assert_eq!(r.menu.page, Page::Steering);
+    }
+
+    #[test]
+    fn the_summary_names_the_steering_feel_only_for_games_that_steer() {
+        let mut r = Rig::new("srallyc");
+        r.open_controls();
+        assert!(r.shows("Steering feel"), "{:?}", r.texts);
+        let mut r = Rig::new("vf2");
+        r.menu.page = Page::Controls;
         r.run(&[&[], &[]]);
-        assert!(r.shows("Pedals") && r.shows("Steering"));
+        assert!(!r.shows("Steering feel") && r.shows("Rumble") && r.shows("Change ›"), "{:?}", r.texts);
+    }
+
+    #[test]
+    fn the_steering_tab_opens_on_feel_and_feel_cycles() {
+        let mut r = steering_rig("daytona", steering::SteerTab::Steering);
+        assert!(r.shows("Steering") && r.shows("Pedals") && r.shows("Sticks") && r.shows("Rumble"), "{:?}", r.texts);
+        // Feel first, with what it does, the live bars and Direct's four rows.
+        assert!(
+            r.shows("Feel") && r.shows("Direct") && r.shows("The stick goes straight to the game"),
+            "{:?}",
+            r.texts
+        );
+        assert!(r.shows("Stick") && r.shows("Game gets"), "{:?}", r.texts);
+        for t in ["Dead zone", "Sensitivity", "Curve", "Smoothing"] {
+            assert!(r.shows(t), "{t}: {:?}", r.texts);
+        }
+        assert!(!r.shows("Turn in") && !r.shows("Return"), "{:?}", r.texts);
+        // A on Feel (the first row) goes on: Smooth and Arcade show no rows, with their numbers.
+        r.press(1, Nav::Accept).run(&[&[]]);
+        assert_eq!(r.s.tuning.feel, crate::steer::Feel::Smooth);
+        assert!(r.shows("Big flicks ease in: full lock in 10 frames, back to centre in 6."), "{:?}", r.texts);
+        assert!(!r.shows("Dead zone") && !r.shows("Smoothing"), "{:?}", r.texts);
+        r.press(1, Nav::Accept).run(&[&[]]);
+        assert_eq!(r.s.tuning.feel, crate::steer::Feel::Arcade);
+        assert!(r.shows("full lock in 16 frames, back to centre in 8"), "{:?}", r.texts);
+        assert!(!r.shows("Dead zone"), "{:?}", r.texts);
+        // Custom adds the two rates, from the preset's.
+        r.press(1, Nav::Accept).run(&[&[]]);
+        assert_eq!(r.s.tuning.feel, crate::steer::Feel::Custom);
+        for t in ["Dead zone", "Sensitivity", "Curve", "Smoothing", "Turn in", "Return", "16 frames", "8 frames"] {
+            assert!(r.shows(t), "{t}: {:?}", r.texts);
+        }
+        // And round to Direct; Left and Right step too.
+        r.press(1, Nav::Accept);
+        assert_eq!(r.s.tuning.feel, crate::steer::Feel::Direct);
+        r.press(1, Nav::Right).press(1, Nav::Left);
+        assert_eq!(r.s.tuning.feel, crate::steer::Feel::Direct);
+    }
+
+    #[test]
+    fn the_steering_rows_edit_the_settings() {
+        let mut r = steering_rig("daytona", steering::SteerTab::Steering);
+        // Down from Feel: dead zone, then sensitivity, curve, smoothing.
+        let was = r.s.tuning.steer.dead;
+        r.press(1, Nav::Down).run(&[&[Nav::Right], &[Nav::Right], &[Nav::Left]]);
+        assert_eq!(r.s.tuning.steer.dead, was + 1);
+        r.press(2, Nav::Down).run(&[&[Nav::Accept]]);
+        assert_eq!(r.s.tuning.steer.curve, crate::controls::Curve::Gentle);
+        assert!(r.shows("Light"));
+        r.press(1, Nav::Down).run(&[&[Nav::Right]]);
+        assert_eq!(r.s.tuning.smooth, crate::steer::Smoothing::Medium);
+        // Custom's rates step by a frame.
+        r.s.tuning.feel = crate::steer::Feel::Custom;
+        r.s.tuning.turn = 10;
+        r.run(&[&[], &[Nav::Down], &[Nav::Right], &[Nav::Down], &[Nav::Left]]);
+        assert_eq!((r.s.tuning.turn, r.s.tuning.back), (11, 5));
+    }
+
+    #[test]
+    fn pedals_and_sticks_have_their_own_tabs() {
+        let mut r = steering_rig("daytona", steering::SteerTab::Steering);
+        r.run(&[&[Nav::NextGroup], &[]]);
+        assert_eq!(r.menu.sys.steer_tab, steering::SteerTab::Pedals);
+        for t in ["Pedal dead zone", "Pedal sensitivity", "Pedal curve", "Gas", "Brake"] {
+            assert!(r.shows(t), "{t}: {:?}", r.texts);
+        }
+        assert!(!r.shows("Feel"), "{:?}", r.texts);
+        let was = r.s.tuning.pedal.dead;
+        r.run(&[&[Nav::Right]]);
+        assert_eq!(r.s.tuning.pedal.dead, was + 1);
+        r.run(&[&[Nav::NextGroup], &[]]);
+        assert_eq!(r.menu.sys.steer_tab, steering::SteerTab::Sticks);
+        for t in ["Stick dead zone", "Stick sensitivity", "Stick curve", "Daytona USA has no sticks to tune"] {
+            assert!(r.shows(t), "{t}: {:?}", r.texts);
+        }
+        let was = r.s.tuning.stick.dead;
+        r.run(&[&[Nav::Right]]);
+        assert_eq!(r.s.tuning.stick.dead, was + 1);
+    }
+
+    #[test]
+    fn lb_and_rb_and_clicks_switch_tabs() {
+        let mut r = steering_rig("daytona", steering::SteerTab::Steering);
+        use steering::SteerTab::*;
+        for want in [Pedals, Sticks, Rumble, Steering] {
+            r.run(&[&[Nav::NextGroup], &[]]);
+            assert_eq!(r.menu.sys.steer_tab, want);
+        }
+        r.run(&[&[Nav::PrevGroup], &[]]);
+        assert_eq!(r.menu.sys.steer_tab, Rumble);
+        // Each tab starts on its first row.
+        assert!(r.shows("Rumble strength") && r.shows("Test rumble"), "{:?}", r.texts);
+        // A click on a tab: the strip is under the header (84 points, scale 1.5) at the
+        // panel's left edge (1350), the Pedals tab second, after Steering's 100 or so.
+        click(&mut r, egui::pos2(1545.0, (84.0 + 19.0) * 1.5));
+        assert_eq!(r.menu.sys.steer_tab, Pedals);
+    }
+
+    #[test]
+    fn the_page_fits_at_720p_with_custom_feel_and_every_tab() {
+        for tab in steering::SteerTab::ALL {
+            let mut r = steering_rig("daytona", tab);
+            r.size = egui::vec2(1280.0, 720.0);
+            r.s.tuning.feel = crate::steer::Feel::Custom;
+            r.run(&[&[], &[]]);
+            // The footer's intro and the tab strip are on screen; the rows scroll if need be.
+            assert!(
+                r.shows("STEERING AND RUMBLE") && r.shows("These apply to every controller"),
+                "{tab:?}: {:?}",
+                r.texts
+            );
+        }
+    }
+
+    #[test]
+    fn the_shortcuts_still_name_f6_for_the_steering_feel() {
+        let mut r = Rig::new("daytona");
+        r.open_controls();
+        r.menu.ctl.device = Some(controls::Device::Shortcuts);
+        r.run(&[&[]]);
+        assert!(r.shows("F6") && r.shows("Steering feel or Direct"), "{:?}", r.texts);
+        assert!(r.shows("Select + B"), "{:?}", r.texts);
+        // The page's own help says how to compare.
+        let r = steering_rig("daytona", steering::SteerTab::Steering);
+        assert!(r.shows("F6 (Select+B) flips to Direct and back"), "{:?}", r.texts);
     }
 }

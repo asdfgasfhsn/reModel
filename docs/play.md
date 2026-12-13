@@ -1157,16 +1157,18 @@ Off by default. The games with a force feedback wheel send it commands; with
 `force_feedback = rumble` the player turns those into the rumble motors of the
 gamepad that drives the cabinet (seat 1's pad, else the one last used), on
 Linux and Windows through gilrs; macOS has no rumble there and the setting is
-ignored (the `ff` startup line says so). It is set on the Controllers
-page, in three rows after the Pedal group: in the launcher's System settings
-for every game, or in a game with the **Rumble** button on its Controls page
-(Esc menu > Controls, beside Controller check) for that game only (its title
-heads the page, and B goes back to Controls); or with the keys in the
+ignored (the `ff` startup line says so). It is set on the **Rumble** tab of
+the Steering and rumble page ("Steering and rumble", below): in the launcher's
+System settings > Steering and rumble for every game, or in a game with the
+**Steering and rumble ›** button on its Controls page (Esc menu > Controls,
+beside Controller check, or the **Change ›** button of the summary card under
+the picture) for that game only (its title heads the page, and B goes back to
+Controls); or with the keys in the
 settings file (`play-settings.txt` in the data folder, or a game's own file)
 or on the command line:
 
 - **Rumble** (`force_feedback = off|rumble`, `--force-feedback`). A change
-  applies at once, in a running game too. Like the other Controllers rows, a
+  applies at once, in a running game too. Like the page's other rows, a
   game can keep its own value.
 - **Rumble strength** (`ff_gain = auto|0..100`, `--ff-gain`), the strength in
   percent: Auto, then 10% to 100% in tens (a value between, from the file, is
@@ -1724,8 +1726,8 @@ emulated like the game would be (it costs what the game costs).
 **Settings** (the menu button, Tab, on the home screen, or the hint bar's
 **System settings**) open **System settings**, in the same side panel as the
 Esc menu (below, "The menu"): an index of **Folders**, **Picture**,
-**Display**, **Motion**, **Sound**, **More**, **Controllers** and **Players**,
-and **Quit reModel**. Esc (B on a pad, or the hint bar's **Quit**) on the
+**Display**, **Motion**, **Sound**, **More**, **Steering and rumble** and
+**Players**, and **Quit reModel**. Esc (B on a pad, or the hint bar's **Quit**) on the
 home screen opens it with Quit reModel chosen: Enter quits, Esc again backs
 out. They belong to no
 game: Picture, Display, Motion, Sound and More are the same pages a game has
@@ -1747,12 +1749,14 @@ default that doesn't seem to apply has an explanation.
   `reModel/<set>/`. A folder is saved as `packs_root` and `photos_root` in
   `play-settings.txt`. Changing a folder doesn't move what is in it. Folders
   are system-only; they are never a game's setting.
-- **Controllers**: the pad-wide tuning, a row each: for Steering, Stick and
-  Pedal the dead zone, sensitivity and curve, and Steering smoothing
-  ("Controllers", below); then Rumble, Rumble strength and Test rumble
-  ("Rumble", below). These are the same keys a game's Controls page
-  tunes for that game alone (`steer_dead`, `stick_sens`, ...), so a game that
-  has tuned its own keeps them; button layouts are each game's own.
+- **Steering and rumble**: the pad-wide tuning in four tabs (LB and RB, or a
+  click, switch): **Steering** (Feel first, then its rows), **Pedals**,
+  **Sticks** and **Rumble** ("Steering and rumble", below, and "Rumble"). From
+  here the page sets the defaults for every game (its footer names the games
+  that keep their own); the same page from a game's Controls page sets that game's
+  alone. They are the same keys (`steer_feel`, `steer_dead`, `stick_sens`,
+  `force_feedback`, ...), so a game that has tuned its own keeps them; button
+  layouts are each game's own.
 - **Players**: where who plays is chosen (a placeholder row, "Seats: P1
   keyboard, pads join by pressing a button", until seats exist).
 
@@ -3214,8 +3218,10 @@ and says so; the next sample is taken at once).
 
 The Esc menu's **Controls** page (from the launcher's Settings too, for
 the selected game) is a side panel with the game's actions, and over the
-paused game beside it a picture of the device and, for games that read a
-stick or pedals, the tuning. It is the Picture page's layout.
+paused game beside it a picture of the device and, under it, a summary card:
+the steering feel (for a game with a steering input) and rumble, with a
+**Change** button that opens the Steering and rumble page. It is the Picture
+page's layout.
 
 **The actions.** Each row is one input of the game with its bindings as
 chips, for the device chosen at the top: **Pad**, **Keyboard**, or for a
@@ -3261,14 +3267,29 @@ also Jump tail"), except where the manifest itself binds it so
 keys (Esc, F5, F6, F7, F8, F9, F11) can't be bound: pressing one while it waits
 says so and waits for another.
 
-**Tuning.** A card gives each kind of analog input a **dead zone** (0 to
-40%), a **sensitivity** (50 to 150%) and a **curve** (Linear; Fine, a little
-finer than Linear around the middle; Gentle, which counts small movements for
-less; Quick, for more), with a graph of the response and bars for what the
-stick reads raw and what the game gets, live. The kinds, shown only for the
-inputs the game has: **Steering** (a stick that steers), **Stick** (any other
-stick: aiming, flying) and **Pedals** (triggers). The pad steps a row with
-left and right, the mouse drags the track.
+**Steering and rumble.** The summary card under the picture says "Steering
+feel Smooth" (only for a game with a steering input) and "Rumble On · Auto
+(70%)" or "Rumble Off"; its **Change ›** button, and the **Steering and
+rumble ›** button in the footer beside Controller check, open the page for
+this game (B comes back to Controls). Its four tabs, LB and RB between them:
+
+- **Steering**: **Feel** first (Direct, Smooth, Arcade, Custom; left and right
+  step, A cycles), a line on what the chosen feel does, the live **Stick** (raw)
+  and **Game gets** bars, then the rows the feel uses: Direct shows **Dead
+  zone** (0 to 40%), **Sensitivity** (50 to 150%), **Curve** (Linear; Fine, a
+  little finer than Linear around the middle; Gentle, which counts small
+  movements for less; Quick, for more) and **Smoothing**; Custom adds **Turn
+  in** and **Return**; Smooth and Arcade show none (their numbers are fixed).
+- **Pedals**: **Pedal dead zone**, **sensitivity** and **curve**, with live
+  bars for the game's pedals (Gas, Brake) after the tuning.
+- **Sticks**: the same three rows for any other stick (aiming, flying).
+- **Rumble**: Rumble, Rumble strength, Test rumble and the status line
+  ("Rumble", above).
+
+A game without that kind of input says so on its tab ("Daytona USA has no
+sticks to tune") and the rows keep their values. The page edits the game's
+settings; from System settings (no game) it edits the defaults every game
+starts from, and its live bars read the left stick and the two triggers.
 
 What steers is marked in the manifest, not guessed: `AnalogInput::steering`
 is set on the wheel of `daytona`, `srallyc`, `indy500`, `stcc`, `overrev` and
@@ -3290,14 +3311,13 @@ past the dead zone: half way along the travel it gives 0.31, where
 Linear gives 0.5 and Gentle (`u^2`) 0.25. A stick used as d-pad directions
 (`StickDirs`) still takes the dead zone as a threshold. Tuning follows the
 per-game keys, as the Picture page's settings are (for the game on its
-Controls page, "From the system" or "<Game>'s own" at the card's top right;
-for every game in System settings, Controllers), and is kept with the settings as `steer_dead`, `steer_sens`, `steer_curve`,
+Controls page's Change button; for every game in System settings, Steering and
+rumble), and is kept with the settings as `steer_dead`, `steer_sens`, `steer_curve`,
 `steer_smooth`, `stick_dead`, `stick_sens`, `stick_curve` and `pedal_dead`, `pedal_sens`,
 `pedal_curve`; a settings file without the `steer_` keys gets the steering
-defaults. In a window too narrow for it the card leaves out the raw and tuned
-bars (and the sentence of help). **Steering smoothing.** A pad stick wanders by a percent or two when held
+defaults. **Steering smoothing.** A pad stick wanders by a percent or two when held
 still, and a game that points its wheels at the wheel's position every frame
-(`daytona`) turns that into car twitch. The Steering block's fourth row,
+(`daytona`) turns that into car twitch. The Steering tab's fourth row,
 **Smoothing** (Off, Light, Medium, Strong; Light by default; `steer_smooth`,
 per game, with the system's as its default, like the rest), runs a One Euro filter (Casiez,
 Roussel and Vogel, CHI 2012) on each steering stick past the tuning above: an
@@ -3307,7 +3327,7 @@ frame with a fixed time step of one frame, so the same inputs give the same
 output, and its state is dropped on starting a game, loading a state and
 leaving the menu. It reads pad sticks only: keys and their ramps, scripted
 `--input` (so the bench hashes) and the sticks of games that aim are not
-touched. The Controls page's "Smoothed" bar is its output.
+touched. The Steering tab's "Game gets" bar is its output.
 
 The levels come from a synthetic stick at 60 Hz (`steer::tests`,
 `levels_on_a_synthetic_stick`): holding at 0.5 with uniform +-3% noise (the
@@ -3328,8 +3348,8 @@ price of letting more noise through when the stick moves. These are numbers
 for a made-up signal: `--stick-log` below measures a real pad, and the
 levels can be retuned from it.
 
-**Steering feel.** A game with a steering stick has a **Feel** row at the top
-of the Controls page's Steering block: **Direct**, **Smooth**, **Arcade** or
+**Steering feel.** The Steering tab of the Steering and rumble page has a **Feel**
+row at the top (the Controls page's summary card names the choice): **Direct**, **Smooth**, **Arcade** or
 **Custom** (`steer_feel`, per game with the system's as its default, like the
 rest; Direct when the key is missing, so an old settings file reads as before).
 It shapes pad sticks only: a wheel, the keys and their ramps, and every other
@@ -3365,9 +3385,10 @@ is untraced and has none, so there the skip does nothing; the rate limit does.
 With a feel on, a stick let go into the dead zone is at rest once the filter's
 tail is under 5%, so the tail does not show as a few steps of steering.
 
-Under the rows, the live bars show the stick (Raw) and what the game gets (past
-the filter, the rates and the skip) as the stick moves, so the shaping is
-visible; the curve graph shows the feel's dead zone and curve.
+Under Feel and its one-line description, the live bars show the **Stick** (raw)
+and what the **Game gets** (past the filter, the rates and the skip) as the
+stick moves, so the shaping is visible. A game with no steering input says so
+there, and Feel changes nothing in it.
 
 **A/B.** F6 (or **Select + B** on a pad) flips the game between its feel and
 Direct, with a notice ("Steering: Smooth", "Steering: Direct"), to feel the

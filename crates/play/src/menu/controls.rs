@@ -25,7 +25,7 @@ use crate::launcher::Nav;
 use crate::settings::GameSettings;
 use crate::steer::{Feel, Smoothing, MAX_RATE};
 use crate::theme::{self, Chip};
-use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Id, Painter, Pos2, Rect, Sense, Shape as Mesh, Stroke};
+use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Id, Painter, Rect, Sense, Shape as Mesh, Stroke};
 use romset::bindings::{Accepts, Bindings, Input, Slot, Value};
 use romset::{Game, Kind, PadAxis, PadButton};
 use std::collections::HashMap;
@@ -38,13 +38,13 @@ const FOOT_H: f32 = 148.0;
 const SHIFT: f32 = 100_000.0;
 /// Reset asks twice within this long.
 const RESET_CONFIRM: Duration = Duration::from_secs(4);
-/// The picture card's height and the tuning card's top, in design points.
-const ART_H: f32 = 360.0;
+/// The summary card's height under the picture card, in design points.
+const SUMMARY_H: f32 = 64.0;
 const MARGIN: f32 = 28.0;
 /// Text on this page is never smaller than this (design points).
 const TEXT_SIZE: f32 = 16.0;
 
-/// The card behind a picture or the tuning.
+/// The card behind a picture or the summary.
 const CARD: Color32 = Color32::from_rgba_premultiplied(7, 10, 19, 214);
 
 /// What the page shows pictures and chips of.
@@ -84,6 +84,15 @@ pub fn cabinet_art(game: Option<&Game>) -> Option<Art> {
     }
 }
 
+/// What the summary card says of rumble: "Off", or "On" and the strength.
+fn rumble_summary(s: &GameSettings) -> String {
+    if s.force_feedback == crate::ff::Mode::Rumble {
+        format!("On · {}", super::system::gain_text(s.ff_gain))
+    } else {
+        "Off".to_string()
+    }
+}
+
 /// What the page keeps between frames.
 #[derive(Default)]
 pub(super) struct State {
@@ -92,8 +101,6 @@ pub(super) struct State {
     pub(super) device: Option<Device>,
     /// The pad picture chosen by hand (else by the connected pad).
     pub(super) layout: Option<PadStyle>,
-    /// The tuning block shown, when a game has a stick's and pedals'.
-    pub(super) block: usize,
     /// Reset was selected once, and wants a second.
     pub(super) armed: Option<Instant>,
     textures: HashMap<Art, egui::TextureHandle>,
@@ -392,16 +399,6 @@ pub(super) fn part_actions(b: &Bindings, device: Device, art: Art, rows: &[Row])
     (out, loose)
 }
 
-/// A tuning row to draw: its code, label, value, track fraction and which arrows work.
-type TuneRow<'a> = (usize, &'a str, String, Option<f32>, (bool, bool));
-
-/// The steering block's rows, as `tweaks` and the row ids name them (0 to
-/// 2 are `tune`'s: dead zone, sensitivity, curve).
-const ROW_SMOOTH: usize = 3;
-const ROW_FEEL: usize = 4;
-const ROW_TURN: usize = 5;
-const ROW_BACK: usize = 6;
-
 /// The tuning's blocks: sticks and triggers the game reads, with what it
 /// calls them. A game whose analogs aren't bound to any axis has none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -415,21 +412,6 @@ pub(super) enum Tuned {
 }
 
 impl Tuned {
-    fn bidirectional(self) -> bool {
-        self != Tuned::Pedal
-    }
-
-    /// The settings keys the kind's tuning is kept in.
-    pub(super) fn keys(self) -> &'static [&'static str] {
-        match self {
-            Tuned::Stick => &["stick_dead", "stick_sens", "stick_curve"],
-            Tuned::Steer => {
-                &["steer_dead", "steer_sens", "steer_curve", "steer_smooth", "steer_feel", "steer_turn", "steer_back"]
-            }
-            Tuned::Pedal => &["pedal_dead", "pedal_sens", "pedal_curve"],
-        }
-    }
-
     pub(super) fn help(self) -> &'static str {
         match self {
             Tuned::Stick => "Nothing is read inside the dead zone; past it the reading rises smoothly.",
@@ -438,14 +420,6 @@ impl Tuned {
                  Smoothing calms a shaky stick; stronger adds a little lag."
             }
             Tuned::Pedal => "Over 100% reaches full before the trigger is all the way down.",
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Tuned::Stick => "Stick",
-            Tuned::Steer => "Steering",
-            Tuned::Pedal => "Pedals",
         }
     }
 }
@@ -782,8 +756,8 @@ impl Menu {
             ) {
                 reset = true;
             }
-            // Two side by side: the check, and the game's controller tuning and rumble.
-            let half = (w - 8.0 * s) / 2.0;
+            // Two side by side: the check, and the game's steering and rumble.
+            let half = (w - 8.0 * s) * 0.44;
             if pill(
                 ui,
                 focus,
@@ -797,8 +771,8 @@ impl Menu {
             if pill(
                 ui,
                 focus,
-                Rect::from_min_size(pos2(x + half + 8.0 * s, foot.top() + 56.0 * s), vec2(half, h)),
-                "Rumble ›",
+                Rect::from_min_size(pos2(x + half + 8.0 * s, foot.top() + 56.0 * s), vec2(w - half - 8.0 * s, h)),
+                "Steering and rumble ›",
                 Some(theme::RAISED),
                 true,
             ) {
@@ -830,10 +804,8 @@ impl Menu {
             self.open_check();
         }
         if tuning {
-            // The Controllers page, for this game; B comes back here.
             self.capture = None;
-            self.page = Page::Controllers;
-            self.sys.from_controls = true;
+            self.open_steering();
         }
         if reset {
             if self.ctl.armed.is_some() {
@@ -853,7 +825,7 @@ impl Menu {
         let (list, _) = rows(b, device, style, self.show_unbound);
         let focused_slot =
             self.ctl.focus.focused().and_then(|f| list.iter().find(|r| row_id(b, r.slot) == f)).map(|r| r.slot);
-        self.controls_left(ctx, settings, view, b, &reg, device, cabinet, style, &list, focused_slot);
+        self.controls_left(ctx, settings, b, &reg, device, cabinet, style, &list, focused_slot);
         self.ctl.focus.end();
         if back {
             self.back_to_pause();
@@ -887,13 +859,19 @@ impl Menu {
         }
     }
 
-    /// The picture card and the tuning card, left of the panel.
+    /// The Steering and rumble page, for this game; B comes back here.
+    fn open_steering(&mut self) {
+        self.page = Page::Steering;
+        self.sys.from_controls = true;
+        self.sys.fresh();
+    }
+
+    /// The picture card and the summary card, left of the panel.
     #[allow(clippy::too_many_arguments)]
     fn controls_left(
         &mut self,
         ctx: &egui::Context,
-        settings: &mut GameSettings,
-        view: &View,
+        settings: &GameSettings,
         b: &Bindings,
         reg: &Regions,
         device: Device,
@@ -923,25 +901,28 @@ impl Menu {
             }
         }
         let tex = art.and_then(|a| self.ctl.textures.get(&a)).map(|t| t.id());
-        let blocks = blocks(b);
-        self.ctl.block = self.ctl.block.min(blocks.len().saturating_sub(1));
-        let (mut layout_click, mut block_pick) = (false, None);
-        let mut tweaks: Vec<(Tuned, Tweak, usize)> = Vec::new();
+        // What the summary card says: the steering feel (a game with a
+        // steering input) and the rumble.
+        let mut summary: Vec<(&str, String)> = Vec::new();
+        if blocks(b).iter().any(|k| k.kind == Tuned::Steer) {
+            summary.push(("Steering feel", settings.tuning.feel.label().to_string()));
+        }
+        summary.push(("Rumble", rumble_summary(settings)));
+        let (mut layout_click, mut change_click) = (false, false);
         let ctl = &mut self.ctl;
         let focus = &mut ctl.focus;
-        let block_at = ctl.block;
         let layout_text = match style {
             PadStyle::Offset => "Layout: offset sticks",
             PadStyle::SideBySide => "Layout: sticks side by side",
         };
-        let pad_view = view.pad;
         egui::Area::new(Id::unique("remodel-controls-left")).order(egui::Order::Middle).fixed_pos(left.min).show(
             ctx,
             |ui| {
                 // A scrim over the game's picture, and the pointer's own.
                 ui.allocate_rect(left, Sense::click_and_drag());
                 ui.painter().rect_filled(left, 0.0, Color32::from_black_alpha(150));
-                let art_card = Rect::from_min_size(cards.min, vec2(cards.width(), ART_H * s));
+                let art_card =
+                    Rect::from_min_max(cards.min, pos2(cards.right(), cards.bottom() - (SUMMARY_H + 12.0) * s));
                 card(ui.painter(), art_card, s);
                 let status = match focused.and_then(|f| list.iter().find(|r| r.slot == f)) {
                     Some(r) if !r.caps.is_empty() => {
@@ -1048,203 +1029,43 @@ impl Menu {
                     }
                     layout_click = focus.register(ui, &r);
                 }
-                // The tuning.
-                if !blocks.is_empty() {
-                    let top = art_card.bottom() + 12.0 * s;
-                    let card_rect = Rect::from_min_max(
-                        pos2(cards.left(), top),
-                        pos2(cards.right(), cards.bottom().max(top + 200.0 * s)),
-                    );
-                    card(ui.painter(), card_rect, s);
-                    let blk = &blocks[block_at];
-                    let inner = card_rect.shrink2(vec2(16.0 * s, 10.0 * s));
-                    // The title, and where it's kept.
-                    let title_row = Rect::from_min_size(inner.min, vec2(inner.width(), 48.0 * s));
-                    // Where it's from: the system's, or the game's own.
-                    let (own, game_name) = match view.inherit {
-                        Some(i) => {
-                            (blk.kind.keys().iter().any(|k| i.is_own(k)), view.playing.or(view.game.map(|g| g.title)))
-                        }
-                        None => (false, None),
-                    };
-                    let from = match (view.inherit.is_some(), own) {
-                        (false, _) => String::new(),
-                        (true, true) => format!("{}'s own", game_name.unwrap_or("This game")),
-                        (true, false) => "From the system".to_string(),
-                    };
-                    let switch_w = 260.0 * s;
-                    let switch = Rect::from_min_size(
-                        pos2(title_row.right() - switch_w, title_row.top() + 2.0 * s),
-                        vec2(switch_w, 44.0 * s),
-                    );
-                    let p = ui.painter();
-                    let font = semibold(s, 20.0);
-                    let t = fit(p, &blk.title, &font, title_row.width() - switch_w - 16.0 * s);
-                    p.text(
-                        pos2(title_row.left() + 4.0 * s, title_row.center().y),
+                // The summary: what steering feel and rumble are set to, and
+                // the page that changes them.
+                let top = art_card.bottom() + 12.0 * s;
+                let card_rect = Rect::from_min_max(pos2(cards.left(), top), cards.right_bottom());
+                card(ui.painter(), card_rect, s);
+                let mut at = pos2(card_rect.left() + 18.0 * s, card_rect.center().y);
+                let p = ui.painter();
+                for (name, value) in &summary {
+                    let name_at =
+                        p.text(at, Align2::LEFT_CENTER, name, plain(s, TEXT_SIZE), theme::TEXT_DIM).right_center();
+                    let value_at = p.text(
+                        name_at + vec2(10.0 * s, 0.0),
                         Align2::LEFT_CENTER,
-                        t,
-                        font,
+                        value,
+                        semibold(s, 18.0),
                         theme::TEXT,
                     );
-                    let tag = fit(p, &from, &plain(s, 15.0), switch_w);
-                    let colour = if own { theme::CYAN_LIGHT } else { theme::TEXT_DIM };
-                    if own {
-                        p.circle_filled(
-                            pos2(
-                                switch.right()
-                                    - p.layout_no_wrap(tag.clone(), plain(s, 15.0), colour).size().x
-                                    - 12.0 * s,
-                                switch.center().y,
-                            ),
-                            3.0 * s,
-                            theme::CYAN,
-                        );
-                    }
-                    p.text(pos2(switch.right(), switch.center().y), Align2::RIGHT_CENTER, tag, plain(s, 15.0), colour);
-                    let mut y = title_row.bottom();
-                    if blocks.len() > 1 {
-                        let bar =
-                            Rect::from_min_size(pos2(inner.left(), y), vec2(130.0 * s * blocks.len() as f32, 44.0 * s));
-                        let labels: Vec<String> = blocks.iter().map(|k| k.kind.label().to_string()).collect();
-                        let (resp, id) = choice_bar(ui, bar, "controls-block", &labels, block_at);
-                        let (pad, accepted) = focus.stepper(ui, &resp);
-                        if focus.is_on(id) {
-                            theme::focus_ring(ui.painter(), bar, s, theme::ROW_RADIUS);
-                        }
-                        if resp.clicked() {
-                            block_pick = resp
-                                .interact_pointer_pos()
-                                .map(|p| ((p.x - bar.left()) / (bar.width() / labels.len() as f32)) as usize);
-                        }
-                        if pad != 0 {
-                            block_pick = Some((block_at as i32 + pad).clamp(0, labels.len() as i32 - 1) as usize);
-                        }
-                        if accepted {
-                            block_pick = Some((block_at + 1) % labels.len());
-                        }
-                        y = bar.bottom() + 6.0 * s;
-                    }
-                    let r = response(settings, blk.kind);
-                    let feel = settings.tuning.feel;
-                    let shaping = settings.tuning.shaping();
-                    let smooth = settings.tuning.smooth;
-                    let at_smooth = Smoothing::ALL.iter().position(|m| *m == smooth).unwrap_or(0);
-                    let rate = |n: u8| {
-                        let text = if n == 0 { "Off".to_string() } else { format!("{n} fr") };
-                        (text, Some(n as f32 / MAX_RATE as f32), (n > 0, n < MAX_RATE))
-                    };
-                    let steers = blk.kind == Tuned::Steer;
-                    let mut rows_list: Vec<TuneRow> = Vec::new();
-                    if steers {
-                        let at = Feel::ALL.iter().position(|f| *f == feel).unwrap_or(0);
-                        rows_list.push((
-                            ROW_FEEL,
-                            "Feel",
-                            feel.label().to_string(),
-                            None,
-                            (at > 0, at + 1 < Feel::ALL.len()),
-                        ));
-                    }
-                    // The presets fix the numbers; Direct and Custom show them.
-                    if !steers || matches!(feel, Feel::Direct | Feel::Custom) {
-                        rows_list.push((
-                            0,
-                            "Dead zone",
-                            format!("{}%", r.dead),
-                            Some(r.dead as f32 / Response::MAX_DEAD as f32),
-                            (r.dead > 0, r.dead < Response::MAX_DEAD),
-                        ));
-                        rows_list.push((
-                            1,
-                            "Sensitivity",
-                            format!("{}%", r.sens),
-                            Some(
-                                (r.sens - *Response::SENS.start()) as f32
-                                    / (*Response::SENS.end() - *Response::SENS.start()) as f32,
-                            ),
-                            (r.sens > *Response::SENS.start(), r.sens < *Response::SENS.end()),
-                        ));
-                        rows_list.push((
-                            2,
-                            "Curve",
-                            r.curve.label().to_string(),
-                            None,
-                            (r.curve != Curve::ALL[0], r.curve != Curve::ALL[Curve::ALL.len() - 1]),
-                        ));
-                        // Steering only: how much a pad stick's shake is smoothed.
-                        if steers {
-                            rows_list.push((
-                                ROW_SMOOTH,
-                                "Smoothing",
-                                smooth.label().to_string(),
-                                None,
-                                (at_smooth > 0, at_smooth + 1 < Smoothing::ALL.len()),
-                            ));
-                        }
-                        if steers && feel == Feel::Custom {
-                            let (t, b) = (rate(settings.tuning.turn), rate(settings.tuning.back));
-                            rows_list.push((ROW_TURN, "Turn in", t.0, t.1, t.2));
-                            rows_list.push((ROW_BACK, "Return", b.0, b.1, b.2));
-                        }
-                    }
-                    // Narrow windows give the rows less, to leave the meter room.
-                    let rows_w = (inner.width() - 218.0 * s).clamp(300.0 * s, 430.0 * s);
-                    // In a short window the rows are closer, to fit the card.
-                    let row_h = ((inner.bottom() - y) / rows_list.len() as f32).clamp(28.0 * s, 54.0 * s);
-                    let mut at_y = y;
-                    for (code, label, value, frac, can) in rows_list {
-                        let rect = Rect::from_min_size(pos2(inner.left(), at_y), vec2(rows_w, row_h - 4.0 * s));
-                        let tw = tune_row(
-                            ui,
-                            focus,
-                            Id::unique(("remodel-controls-tune", code)),
-                            rect,
-                            label,
-                            &value,
-                            frac,
-                            can,
-                        );
-                        if tw != Tweak::None {
-                            tweaks.push((blk.kind, tw, code));
-                        }
-                        at_y += row_h;
-                    }
-                    // The response and the live meter.
-                    let right = Rect::from_min_max(pos2(inner.left() + rows_w + 28.0 * s, y), inner.right_bottom());
-                    let resp = if steers { shaping.response } else { r };
-                    live_meter(ui.painter(), right, s, &pad_view, blk, resp, smooth, feel, shaping.skip);
-                    // One plain sentence on what the tuning is for.
-                    let galley = ui.painter().layout(
-                        if steers { feel.help() } else { blk.kind.help() }.to_string(),
-                        plain(s, 15.0),
-                        theme::TEXT_DIM,
-                        right.width(),
-                    );
-                    let at = pos2(right.left(), right.top() + 116.0 * s);
-                    if at.y + galley.size().y <= right.bottom() {
-                        ui.painter().galley(at, galley, theme::TEXT_DIM);
-                    }
+                    at = value_at.right_center() + vec2(28.0 * s, 0.0);
                 }
+                let change = Rect::from_center_size(
+                    pos2(card_rect.right() - 16.0 * s - 60.0 * s, card_rect.center().y),
+                    vec2(120.0 * s, 40.0 * s),
+                );
+                change_click = pill(ui, focus, change, "Change ›", Some(theme::RAISED), true);
+                // For the pad's moves it comes after the footer's buttons (Down from
+                // them), wherever the cards lie beside the list.
+                focus.shift_last(1, 2.0 * SHIFT);
             },
         );
-        if let Some(i) = block_pick {
-            self.ctl.block = i.min(blocks.len().saturating_sub(1));
+        if change_click {
+            self.open_steering();
         }
         if layout_click {
             self.ctl.layout = Some(match style {
                 PadStyle::Offset => PadStyle::SideBySide,
                 PadStyle::SideBySide => PadStyle::Offset,
             });
-        }
-        for (kind, tw, row) in tweaks {
-            match (kind, row) {
-                (Tuned::Steer, ROW_SMOOTH) => tune_smoothing(&mut settings.tuning.smooth, tw),
-                (Tuned::Steer, ROW_FEEL) => tune_feel(&mut settings.tuning, tw),
-                (Tuned::Steer, ROW_TURN) => tune_rate(&mut settings.tuning.turn, tw),
-                (Tuned::Steer, ROW_BACK) => tune_rate(&mut settings.tuning.back, tw),
-                _ => tune(response_mut(settings, kind), row, tw),
-            }
         }
     }
 }
@@ -1533,8 +1354,6 @@ pub(super) enum Tweak {
     None,
     /// Steps (left and right on the pad, the arrows).
     By(i32),
-    /// To this fraction of the track (the pointer).
-    To(f32),
     /// On to the next choice (A).
     Cycle,
 }
@@ -1544,13 +1363,8 @@ pub(super) fn tune(r: &mut Response, row: usize, tw: Tweak) {
     match (row, tw) {
         (_, Tweak::None) => {}
         (0, Tweak::By(n)) => r.dead = (r.dead as i32 + n).clamp(0, Response::MAX_DEAD as i32) as u8,
-        (0, Tweak::To(f)) => r.dead = (f.clamp(0.0, 1.0) * Response::MAX_DEAD as f32).round() as u8,
         (1, Tweak::By(n)) => {
             r.sens = (r.sens as i32 + 5 * n).clamp(*Response::SENS.start() as i32, *Response::SENS.end() as i32) as u8
-        }
-        (1, Tweak::To(f)) => {
-            let (lo, hi) = (*Response::SENS.start() as f32, *Response::SENS.end() as f32);
-            r.sens = ((lo + f.clamp(0.0, 1.0) * (hi - lo)) / 5.0).round() as u8 * 5;
         }
         (2, Tweak::By(n)) => {
             let at = Curve::ALL.iter().position(|c| *c == r.curve).unwrap_or(0) as i32;
@@ -1570,7 +1384,7 @@ pub(super) fn tune_smoothing(m: &mut Smoothing, tw: Tweak) {
     let at = Smoothing::ALL.iter().position(|x| x == m).unwrap_or(0) as i32;
     let last = Smoothing::ALL.len() as i32 - 1;
     let to = match tw {
-        Tweak::None | Tweak::To(_) => return,
+        Tweak::None => return,
         Tweak::By(n) => (at + n).clamp(0, last),
         Tweak::Cycle => (at + 1) % (last + 1),
     };
@@ -1585,7 +1399,7 @@ pub(super) fn tune_feel(t: &mut crate::controls::Tuning, tw: Tweak) {
     let at = Feel::ALL.iter().position(|x| *x == t.feel).unwrap_or(0) as i32;
     let last = Feel::ALL.len() as i32 - 1;
     let to = match tw {
-        Tweak::None | Tweak::To(_) => return,
+        Tweak::None => return,
         Tweak::By(n) => (at + n).clamp(0, last),
         Tweak::Cycle => (at + 1) % (last + 1),
     };
@@ -1601,164 +1415,7 @@ pub(super) fn tune_feel(t: &mut crate::controls::Tuning, tw: Tweak) {
 pub(super) fn tune_rate(n: &mut u8, tw: Tweak) {
     match tw {
         Tweak::By(k) => *n = (*n as i32 + k).clamp(0, MAX_RATE as i32) as u8,
-        Tweak::To(f) => *n = (f.clamp(0.0, 1.0) * MAX_RATE as f32).round() as u8,
         Tweak::None | Tweak::Cycle => {}
-    }
-}
-
-/// A tuning row: "label ◂ track ▸ value". Left and right on the pad step it
-/// (`Tweak::By`), A cycles a choice; a click on an arrow steps, on or a drag
-/// along the track sets.
-#[allow(clippy::too_many_arguments)]
-fn tune_row(
-    ui: &mut egui::Ui,
-    focus: &mut Focus,
-    id: Id,
-    rect: Rect,
-    label: &str,
-    value: &str,
-    frac: Option<f32>,
-    can: (bool, bool),
-) -> Tweak {
-    let s = theme::scale(ui.ctx());
-    let r = ui.interact(rect, id, Sense::click_and_drag());
-    let (pad, accepted) = focus.stepper(ui, &r);
-    let p = ui.painter().clone();
-    if focus.is_on(id) {
-        theme::focus_ring(&p, rect, s, theme::ROW_RADIUS);
-    } else if r.hovered() {
-        p.rect_filled(rect, theme::ROW_RADIUS * s, Color32::from_white_alpha(14));
-    }
-    let cy = rect.center().y;
-    p.text(pos2(rect.left() + 14.0 * s, cy), Align2::LEFT_CENTER, label, semibold(s, TEXT_SIZE), theme::TEXT_2);
-    let arrow = 30.0 * s;
-    let value_w = 78.0 * s;
-    let left = Rect::from_min_size(pos2(rect.left() + 138.0 * s, rect.top()), vec2(arrow, rect.height()));
-    let right =
-        Rect::from_min_size(pos2(rect.right() - value_w - arrow - 8.0 * s, rect.top()), vec2(arrow, rect.height()));
-    let track =
-        Rect::from_min_max(pos2(left.right() + 4.0 * s, cy - 3.0 * s), pos2(right.left() - 4.0 * s, cy + 3.0 * s));
-    for (rc, dir, on) in [(left, -1.0, can.0), (right, 1.0, can.1)] {
-        let c = rc.center();
-        let colour = if on { theme::CYAN } else { theme::TEXT_DIM.gamma_multiply(0.4) };
-        let tip = c + vec2(7.0 * dir, 0.0) * s;
-        let back = c - vec2(5.0 * dir, 0.0) * s;
-        p.add(Mesh::convex_polygon(
-            vec![tip, back + vec2(0.0, -8.0 * s), back + vec2(0.0, 8.0 * s)],
-            colour,
-            Stroke::NONE,
-        ));
-    }
-    match frac {
-        Some(f) => {
-            p.rect_filled(track, 3.0 * s, Color32::from_white_alpha(30));
-            let fill = Rect::from_min_size(track.min, vec2(track.width() * f.clamp(0.0, 1.0), track.height()));
-            p.rect_filled(fill, 3.0 * s, theme::CYAN);
-            p.circle_filled(pos2(fill.right(), cy), 8.0 * s, theme::TEXT);
-        }
-        None => {
-            // A choice: its name in the middle of the track's place.
-            let _ = track;
-        }
-    }
-    p.text(pos2(rect.right() - 10.0 * s, cy), Align2::RIGHT_CENTER, value, semibold(s, 20.0), theme::TEXT);
-    let mut out = Tweak::None;
-    if r.clicked() || r.dragged() {
-        if let Some(at) = r.interact_pointer_pos() {
-            let wide = track.expand2(vec2(6.0 * s, 14.0 * s));
-            if r.clicked() && left.contains(at) {
-                out = Tweak::By(-1);
-            } else if r.clicked() && right.contains(at) {
-                out = Tweak::By(1);
-            } else if frac.is_some() && wide.contains(at) {
-                out = Tweak::To((at.x - track.left()) / track.width());
-            } else if frac.is_none() && r.clicked() {
-                out = Tweak::Cycle;
-            }
-        }
-    }
-    if pad != 0 {
-        out = Tweak::By(pad);
-    } else if accepted && frac.is_none() {
-        out = Tweak::Cycle;
-    }
-    out
-}
-
-/// The response curve (the dead zone shaded, the curve, a dot where the
-/// stick is now) and the raw and tuned readings as bars.
-#[allow(clippy::too_many_arguments)]
-fn live_meter(
-    p: &Painter,
-    area: Rect,
-    s: f32,
-    pad: &PadLive,
-    block: &Block,
-    resp: Response,
-    smooth: Smoothing,
-    feel: Feel,
-    skip: bool,
-) {
-    let graph = Rect::from_min_size(area.min, vec2(104.0 * s, 104.0 * s));
-    p.rect_filled(graph, 8.0 * s, Color32::from_rgb(13, 18, 32));
-    let at = |x: f32, y: f32| pos2(graph.left() + x * graph.width(), graph.bottom() - y * graph.height());
-    let dead = resp.dead as f32 / 100.0;
-    p.rect_filled(
-        Rect::from_min_max(graph.left_top(), pos2(at(dead, 0.0).x, graph.bottom())),
-        0.0,
-        Color32::from_rgba_unmultiplied(255, 77, 94, 46),
-    );
-    p.line_segment([at(0.0, 0.0), at(1.0, 1.0)], Stroke::new(1.0, Color32::from_white_alpha(36)));
-    let pts: Vec<Pos2> = (0..=48).map(|i| i as f32 / 48.0).map(|x| at(x, resp.apply(x))).collect();
-    p.add(Mesh::line(pts, Stroke::new(2.5 * s, theme::CYAN)));
-    let raw = block.axis.read(|a| pad.axis(a));
-    let tuned = resp.apply(raw);
-    // Steering's second bar is what the game reads: past the smoothing too.
-    // With a feel, the rates and the game's dead band are in it too.
-    let (read, read_name) = match (block.kind, smooth) {
-        (Tuned::Steer, _) if feel != Feel::Direct => {
-            let v = block.axis.read(|a| pad.smoothed(a));
-            (if skip { romset::controls::past_dead(block.game_dead, block.span, v) } else { v }, "Game gets")
-        }
-        (Tuned::Steer, Smoothing::Off) | (Tuned::Stick | Tuned::Pedal, _) => (tuned, "Tuned"),
-        (Tuned::Steer, _) => (block.axis.read(|a| pad.smoothed(a)), "Smoothed"),
-    };
-    if pad.connected {
-        let c = at(raw.abs().min(1.0), tuned.abs().min(1.0));
-        p.circle_filled(c, 6.0 * s, theme::TEXT);
-        p.circle_stroke(c, 8.0 * s, Stroke::new(2.0 * s, theme::CYAN));
-    }
-    // The bars: -1 to 1 for a stick, 0 to 1 for a trigger.
-    let x0 = graph.right() + 16.0 * s;
-    let w = area.right() - x0;
-    // In a narrow window the graph alone fits.
-    if w < 110.0 * s {
-        return;
-    }
-    let font = plain(s, TEXT_SIZE);
-    for (i, (name, v, colour)) in
-        [("Raw", raw, Color32::from_white_alpha(120)), (read_name, read, theme::CYAN)].into_iter().enumerate()
-    {
-        let y = area.top() + i as f32 * 54.0 * s;
-        let pct = match (pad.connected, block.kind.bidirectional()) {
-            (false, _) => "no pad".to_string(),
-            (true, true) => format!("{:+.0}%", v * 100.0),
-            (true, false) => format!("{:.0}%", v * 100.0),
-        };
-        p.text(pos2(x0, y), Align2::LEFT_TOP, name, font.clone(), theme::TEXT_DIM);
-        p.text(pos2(x0 + w, y), Align2::RIGHT_TOP, pct, font.clone(), theme::TEXT);
-        let bar = Rect::from_min_size(pos2(x0, y + 26.0 * s), vec2(w, 14.0 * s));
-        p.rect_filled(bar, 7.0 * s, Color32::from_white_alpha(26));
-        let (lo, hi) = if block.kind.bidirectional() {
-            ((bar.center().x), bar.center().x + v.clamp(-1.0, 1.0) * bar.width() / 2.0)
-        } else {
-            (bar.left(), bar.left() + v.clamp(0.0, 1.0) * bar.width())
-        };
-        let fill = Rect::from_x_y_ranges(lo.min(hi)..=lo.max(hi), bar.y_range());
-        p.rect_filled(fill, 7.0 * s, colour);
-        if block.kind.bidirectional() {
-            p.vline(bar.center().x, bar.y_range(), Stroke::new(1.5 * s, Color32::from_white_alpha(90)));
-        }
     }
 }
 

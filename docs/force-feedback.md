@@ -213,7 +213,7 @@ single `0x27` pulse in a 9,500-frame run with the wheel held right from frame
 readings are the thinnest). Not tried with a real pad on Linux or Windows.
 
 Built since: the menu rows (Rumble, Rumble strength, Test rumble on System
-settings > Controllers, docs/play.md "Rumble"). Not built: wheels (constant
+settings > Steering and rumble, docs/play.md "Rumble"). Not built: wheels (constant
 force, spring), the trigger motors, slew limiting beyond the 6-frame pulse,
 macOS rumble ("Later: macOS rumble", below).
 

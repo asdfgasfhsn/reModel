@@ -2,11 +2,11 @@
 //! Settings (≡) opens. An index of pages (`Menu::system_page`), each the
 //! same page a game has (Picture, Display, Motion, Sound, More) but writing
 //! the defaults every game starts from, and the pages that belong to no
-//! game: Folders (ROM, texture packs, photos), Controllers (the tuning every
-//! pad has) and Players (`players`). Each defaults page's footer says which
+//! game: Folders (ROM, texture packs, photos), Steering and rumble
+//! (`steering`) and Players (`players`). Each defaults page's footer says which
 //! games keep their own values for it.
 
-use super::controls::{response, response_mut, tune, tune_smoothing, Tuned, Tweak};
+use super::controls::Tweak;
 use super::*;
 use crate::settings::PICTURE_KEYS;
 
@@ -45,7 +45,7 @@ impl Folder {
 pub const KEEP_PAGES: usize = 6;
 
 /// The settings a page of System settings is, by `KEEP_PAGES` index
-/// (Picture, Display, Motion, Sound, More, Controllers): a game has its own
+/// (Picture, Display, Motion, Sound, More, Steering and rumble): a game has its own
 /// values for the page when its layer has any of them.
 pub fn page_keys(page: usize) -> Vec<&'static str> {
     match page {
@@ -74,7 +74,7 @@ pub fn page_keys(page: usize) -> Vec<&'static str> {
     }
 }
 
-/// What the Controllers page's rumble rows say besides the settings: who
+/// What the Steering and rumble page's rumble rows say besides the settings: who
 /// gets the rumble, and what the game sends.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RumbleView {
@@ -185,12 +185,15 @@ pub fn gain_text(g: Option<u8>) -> String {
     }
 }
 
-const RUMBLE_HELP: &str = "Turns the game's force feedback wheel commands into controller rumble. Off by default.";
-const GAIN_HELP: &str = "Rumble strength: Auto is 70%. A game that pulls hard can feel strong on small pads; turn it \
+pub(super) const RUMBLE_HELP: &str =
+    "Turns the game's force feedback wheel commands into controller rumble. Off by default.";
+pub(super) const GAIN_HELP: &str =
+    "Rumble strength: Auto is 70%. A game that pulls hard can feel strong on small pads; turn it \
                          down here.";
-const TEST_HELP: &str = "Test rumble: half a second at the chosen strength on the controller named below. It works \
+pub(super) const TEST_HELP: &str =
+    "Test rumble: half a second at the chosen strength on the controller named below. It works \
                          with Rumble off too.";
-const MAC_HELP: &str = "Rumble is not available on macOS yet.";
+pub(super) const MAC_HELP: &str = "Rumble is not available on macOS yet.";
 
 /// What System settings' pages say besides the settings.
 #[derive(Clone, Debug, Default)]
@@ -228,7 +231,7 @@ impl SystemView {
         keepers_text(&self.keepers[0])
     }
 
-    /// The Controllers page's.
+    /// The Steering and rumble page's.
     pub fn controllers_note(&self) -> String {
         keepers_text(&self.keepers[5])
     }
@@ -264,14 +267,16 @@ pub fn keepers_text(titles: &[String]) -> String {
 pub(super) struct State {
     index: Focus,
     folders: Focus,
-    controllers: Focus,
     pub(super) players: Focus,
     /// A folder's path being typed, and the text field wants the focus.
     edit: Option<(Folder, String)>,
     edit_new: bool,
     /// Opened to quit (Esc on the launcher): the focus goes to Quit reModel.
     pub(super) to_quit: bool,
-    /// The Controllers page was opened from a game's Controls page: B goes back there.
+    /// The Steering and rumble page's focus and tab.
+    pub(super) steering: Focus,
+    pub(super) steer_tab: super::steering::SteerTab,
+    /// The Steering and rumble page was opened from a game's Controls page: B goes back there.
     pub(super) from_controls: bool,
 }
 
@@ -279,7 +284,8 @@ impl State {
     /// A page has just opened.
     pub(super) fn fresh(&mut self) {
         self.folders = Focus::default();
-        self.controllers = Focus::default();
+        self.steering = Focus::default();
+        self.steer_tab = Default::default();
         self.players = Focus::default();
         self.edit = None;
     }
@@ -338,7 +344,7 @@ impl Menu {
                         ("Motion", speed, Page::Settings, Tab::Motion),
                         ("Sound", sound, Page::Settings, Tab::Sound),
                         ("More", String::new(), Page::Settings, Tab::More),
-                        ("Controllers", String::new(), Page::Controllers, Tab::Display),
+                        ("Steering and rumble", String::new(), Page::Steering, Tab::Display),
                         ("Players", String::new(), Page::Players, Tab::Display),
                     ];
                     for (label, value, page, tab) in pages {
@@ -486,195 +492,6 @@ impl Menu {
         if back {
             self.back_to_pause();
         }
-    }
-
-    /// Controllers: the tuning every pad has (a stick that aims, a stick
-    /// that steers, the triggers), as rows. A game's own is on its Controls
-    /// page.
-    pub(super) fn controllers_page(
-        &mut self,
-        ctx: &egui::Context,
-        settings: &mut GameSettings,
-        view: &View,
-        navs: &[Nav],
-        actions: &mut Vec<Action>,
-    ) {
-        let s = theme::scale(ctx);
-        let nav_mode = self.pad_used || self.keys_used;
-        let focus = &mut self.sys.controllers;
-        focus.show = nav_mode;
-        let back = focus.begin(navs).contains(&Nav::Back);
-        let mut rows = Rows::new(focus, nav_mode);
-        let hints = [(Chip::LeftRight, "Change"), (Chip::B, "Back")];
-        // From a game's menu the values are the game's own; from System
-        // settings, the defaults for every game.
-        let own = (!self.system).then(|| view.playing.or(view.game.map(|g| g.title))).flatten();
-        let intro = match own {
-            Some(title) => format!(
-                "These apply to every controller, for {title} only: System settings sets them for all games. \
-                 Button layouts are in Controls."
-            ),
-            None => {
-                let note = view.system.map(|v| v.controllers_note()).unwrap_or_default();
-                format!("These apply to every controller. Button layouts are each game's own. {note}")
-            }
-        };
-        // The footer: the intro, and room for the longest help of the three.
-        let (intro_lines, line_h) = foot_lines(ctx, &intro, s, FOOT_TEXT_W * s);
-        let helps = [Tuned::Steer, Tuned::Stick, Tuned::Pedal].iter().map(|k| k.help()).chain([
-            RUMBLE_HELP,
-            GAIN_HELP,
-            TEST_HELP,
-            MAC_HELP,
-        ]);
-        let help_lines = helps.map(|h| foot_lines(ctx, h, s, FOOT_TEXT_W * s).0).max().unwrap_or(1);
-        let text_h = (intro_lines.min(HELP_MAX_LINES) + help_lines.min(HELP_MAX_LINES)) as f32 * line_h;
-        let extra_h = ((FOOT_PAD * 3.0 * s + text_h) / s).ceil();
-        let spec = PanelSpec { game: own.unwrap_or("System"), heading: "Controllers", back: true, extra_h };
-        let mut tweaks: Vec<(Tuned, usize, Tweak)> = Vec::new();
-        let mac = cfg!(target_os = "macos");
-        let on = settings.force_feedback == crate::ff::Mode::Rumble;
-        let (mut new_on, mut new_gain, mut test) = (on, settings.ff_gain, false);
-        let rumble = &view.rumble;
-        let back = back
-            | side_panel(ctx, &spec, &hints, |ui, reg| {
-                ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(16.0 * s, 0.0))), |ui| {
-                    rows.focus.scroll_area("controllers").show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 6.0 * s;
-                        ui.add_space(6.0 * s);
-                        let groups = [(Tuned::Steer, "Steering"), (Tuned::Stick, "Stick"), (Tuned::Pedal, "Pedal")];
-                        for (kind, name) in groups {
-                            let r = response(settings, kind);
-                            let names = ["dead zone", "sensitivity", "curve"];
-                            let values = [format!("{}%", r.dead), format!("{}%", r.sens), r.curve.label().to_string()];
-                            let can = [
-                                (r.dead > 0, r.dead < crate::controls::Response::MAX_DEAD),
-                                (
-                                    r.sens > *crate::controls::Response::SENS.start(),
-                                    r.sens < *crate::controls::Response::SENS.end(),
-                                ),
-                                (
-                                    r.curve != crate::controls::Curve::ALL[0],
-                                    r.curve != crate::controls::Curve::ALL[crate::controls::Curve::ALL.len() - 1],
-                                ),
-                            ];
-                            for i in 0..3 {
-                                let label = format!("{name} {}", names[i]);
-                                let step = rows.row(ui, &label, &values[i], can[i], kind.help());
-                                if let Some(tw) = tweak(step) {
-                                    tweaks.push((kind, i, tw));
-                                }
-                            }
-                            if kind == Tuned::Steer {
-                                let m = settings.tuning.smooth;
-                                let at = crate::steer::Smoothing::ALL.iter().position(|x| *x == m).unwrap_or(0);
-                                let can = (at > 0, at + 1 < crate::steer::Smoothing::ALL.len());
-                                let step = rows.row(ui, "Steering smoothing", m.label(), can, kind.help());
-                                if let Some(tw) = tweak(step) {
-                                    tweaks.push((kind, 3, tw));
-                                }
-                            }
-                        }
-                        // Rumble: on or off, how strong, and a test.
-                        rows.dim = mac;
-                        let can = (on, !on);
-                        match rows.row(ui, "Rumble", if on { "On" } else { "Off" }, can, RUMBLE_HELP) {
-                            Step::Dec => new_on = false,
-                            Step::Inc => new_on = true,
-                            Step::Cycle => new_on = !on,
-                            Step::None => {}
-                        }
-                        rows.dim = mac || !on;
-                        let g = settings.ff_gain;
-                        let can = (g.is_some(), g != Some(100));
-                        let step = rows.row(ui, "Rumble strength", &gain_text(g), can, GAIN_HELP);
-                        new_gain = gain_step(g, tweak(step).unwrap_or(Tweak::None));
-                        rows.dim = mac || rumble.pad.is_none();
-                        rows.action = true;
-                        let value = if rumble.testing { "Rumbling…" } else { "›" };
-                        if rows.row(ui, "Test rumble", value, (false, false), TEST_HELP) == Step::Cycle
-                            && !rumble.testing
-                            && rumble.pad.is_some()
-                        {
-                            test = true;
-                        }
-                        rows.action = false;
-                        rows.dim = false;
-                        if rumble.testing {
-                            ui.ctx().request_repaint_after(Duration::from_millis(50));
-                        }
-                        ui.add_space(4.0 * s);
-                        let (tone, text) = rumble_status(rumble, on, mac);
-                        status_line(ui, s, tone, &text);
-                    });
-                });
-                ui.painter().hline(
-                    reg.extra.x_range(),
-                    reg.extra.top(),
-                    Stroke::new(1.0, Color32::from_white_alpha(20)),
-                );
-                let area = reg.extra.shrink2(vec2(16.0 * s, FOOT_PAD * s));
-                let mut y = area.top();
-                for text in [intro.clone(), rows.help()] {
-                    let galley = foot_galley(ui.painter(), &text, s, area.width());
-                    let h = galley.size().y;
-                    ui.painter().galley(pos2(area.left(), y), galley, theme::TEXT_DIM);
-                    y += h + FOOT_PAD * s;
-                }
-                false
-            });
-        for (kind, row, tw) in tweaks {
-            if kind == Tuned::Steer && row == 3 {
-                tune_smoothing(&mut settings.tuning.smooth, tw);
-            } else {
-                tune(response_mut(settings, kind), row, tw);
-            }
-        }
-        settings.force_feedback = if new_on { crate::ff::Mode::Rumble } else { crate::ff::Mode::Off };
-        settings.ff_gain = new_gain;
-        if test && !mac {
-            actions.push(Action::TestRumble(settings.ff_gain));
-        }
-        self.sys.controllers.end();
-        if back {
-            if std::mem::take(&mut self.sys.from_controls) {
-                self.page = Page::Controls;
-            } else {
-                self.back_to_pause();
-            }
-        }
-    }
-}
-
-/// The rumble rows' status line: a dot in the tone's colour and the text,
-/// in a raised box.
-fn status_line(ui: &mut egui::Ui, s: f32, tone: RumbleTone, text: &str) {
-    let width = ui.available_width() - 4.0 * s;
-    let galley = ui.painter().layout(
-        text.to_string(),
-        FontId::new(14.0 * s, FontFamily::Proportional),
-        theme::TEXT_DIM,
-        width - 40.0 * s,
-    );
-    let (rect, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 20.0 * s), Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(rect, theme::ROW_RADIUS * s, Color32::from_white_alpha(18));
-    let colour = match tone {
-        RumbleTone::Dim => theme::TEXT_DIM,
-        RumbleTone::Good => theme::GREEN,
-        RumbleTone::Warn => theme::YELLOW,
-    };
-    p.circle_filled(pos2(rect.left() + 16.0 * s, rect.top() + 19.0 * s), 3.5 * s, colour);
-    p.galley(pos2(rect.left() + 30.0 * s, rect.top() + 10.0 * s), galley, theme::TEXT_DIM);
-}
-
-/// How a row's step changes a tuning (A cycles a choice, left and right step).
-fn tweak(step: Step) -> Option<Tweak> {
-    match step {
-        Step::None => None,
-        Step::Dec => Some(Tweak::By(-1)),
-        Step::Inc => Some(Tweak::By(1)),
-        Step::Cycle => Some(Tweak::Cycle),
     }
 }
 
