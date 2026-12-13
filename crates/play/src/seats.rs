@@ -319,10 +319,14 @@ impl Seats<gilrs::GamepadId> {
     }
 }
 
+/// A gamepad's UUID as lower-case hex (what saved seat keys hold).
+pub fn uuid_hex(p: &gilrs::Gamepad) -> String {
+    p.uuid().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// A gamepad's key: gilrs' name and UUID.
 pub fn pad_key(p: &gilrs::Gamepad) -> PadKey {
-    let uuid: String = p.uuid().iter().map(|b| format!("{b:02x}")).collect();
-    PadKey { name: p.name().to_string(), uuid }
+    PadKey { name: p.name().to_string(), uuid: uuid_hex(p) }
 }
 
 /// A line of detail under a gamepad's name: how it is connected, and its charge.

@@ -233,11 +233,7 @@ impl Asset<'_> {
 
 /// FNV-1a over a file's bytes: the identity `stale` compares.
 pub fn hash_bytes(b: &[u8]) -> u64 {
-    let mut h = 0xcbf29ce484222325u64;
-    for &x in b {
-        h = (h ^ x as u64).wrapping_mul(0x100000001b3);
-    }
-    h
+    linknet::fnv(linknet::FNV_START, b)
 }
 
 pub fn hash_hex(h: u64) -> String {

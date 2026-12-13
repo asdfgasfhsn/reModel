@@ -195,7 +195,7 @@ impl Core {
             let p = self.renderer.take_phases();
             if draw > Duration::from_millis(8) {
                 let line = long_draw_line(draw, &p);
-                if draw > spans::refresh().unwrap_or(Duration::from_secs_f64(1.0 / 57.5)) {
+                if draw > spans::refresh().unwrap_or(Duration::from_secs_f64(1.0 / model2::pacing::FPS)) {
                     crate::perf::emit(&format!("{}{line}", crate::perf::stamp()));
                 } else {
                     spans::note_long(line);
@@ -664,7 +664,7 @@ pub fn run_guarded(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
 }
 
 fn fnv(data: &[u8]) -> u64 {
-    data.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+    linknet::fnv(linknet::FNV_START, data)
 }
 
 /// The draw thread's side of [`Drawer`].

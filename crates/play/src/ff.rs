@@ -33,9 +33,8 @@ impl Mode {
 
     pub fn parse(v: &str) -> Option<Mode> {
         match v.trim().to_lowercase().as_str() {
-            "off" | "false" | "no" | "0" => Some(Mode::Off),
-            "rumble" | "on" | "true" | "yes" => Some(Mode::Rumble),
-            _ => None,
+            "rumble" => Some(Mode::Rumble),
+            w => crate::settings::parse_bool(w).map(|on| if on { Mode::Rumble } else { Mode::Off }),
         }
     }
 }

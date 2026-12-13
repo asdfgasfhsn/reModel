@@ -39,11 +39,7 @@ pub fn default_dir(game: &str) -> PathBuf {
 }
 
 fn fnv(s: &str) -> u64 {
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    for b in s.bytes() {
-        h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h
+    linknet::fnv(linknet::FNV_START, s.as_bytes())
 }
 
 /// What the cache of tour `t` is valid for: the game, the tour's line and

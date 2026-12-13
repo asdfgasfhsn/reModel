@@ -189,20 +189,15 @@ pub fn recipes(game: &Game, project: Option<&Path>) -> Result<Vec<Recipe>, Strin
 
 // ------------------------------------------------------------ local copies
 
-/// Where scene copies live: `REMODEL_DATA`, else `out/` in a source tree,
-/// else the user's data folder (as the player's saves).
+/// Where scene copies live: `REMODEL_DATA`, else the player's data folder
+/// (`romset::datadir`: RecompLauncher's, a portable one, `out/` in a source
+/// checkout, the user's data folder).
 pub fn data_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("REMODEL_DATA") {
         return PathBuf::from(d);
     }
-    if Path::new("out").is_dir() {
-        return PathBuf::from("out");
-    }
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("remodel")
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| romset::datadir::resolve().0).clone()
 }
 
 pub fn scenes_dir(game: &Game) -> PathBuf {

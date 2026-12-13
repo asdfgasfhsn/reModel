@@ -33,11 +33,7 @@ const TOP: usize = 20;
 
 /// FNV-1a of a tour's line, to notice that it changed since its map.
 pub fn fnv(s: &str) -> String {
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    for b in s.bytes() {
-        h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    format!("{h:016x}")
+    format!("{:016x}", linknet::fnv(linknet::FNV_START, s.as_bytes()))
 }
 
 /// One tour's map.

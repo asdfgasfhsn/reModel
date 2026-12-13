@@ -331,6 +331,17 @@ pub fn hash_recs(recs: &[&NodeRec]) -> u64 {
 mod tests {
     use super::*;
 
+    /// The published FNV-1a 64 test vectors: hashes the tools persist (state
+    /// stamps, tour maps, spine keys, gate stamps) must never change.
+    #[test]
+    fn fnv_known_vectors() {
+        assert_eq!(fnv(FNV_START, b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv(FNV_START, b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fnv(FNV_START, b"foobar"), 0x8594_4171_f739_67e8);
+        // Folding in pieces equals folding the whole.
+        assert_eq!(fnv(fnv(FNV_START, b"foo"), b"bar"), fnv(FNV_START, b"foobar"));
+    }
+
     fn rec(seed: u8, started: bool) -> NodeRec {
         let tx = (0..448u32).map(|i| if i % 7 == 0 { (i as u8).wrapping_mul(seed) } else { 0 }).collect();
         NodeRec {

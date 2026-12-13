@@ -9,6 +9,7 @@
 
 pub mod bindings;
 pub mod controls;
+pub mod datadir;
 pub mod feedback;
 pub mod games;
 pub mod gun_cal;

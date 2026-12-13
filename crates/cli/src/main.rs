@@ -702,10 +702,30 @@ debugging (environment variables for `run`):
                        stream sizes and the chip's PC and step count
 ";
 
-fn parse_num(s: &str) -> Option<u32> {
+/// A number written in decimal or as `0x` hex.
+pub(crate) fn parse_u64(s: &str) -> Option<u64> {
     match s.strip_prefix("0x") {
-        Some(h) => u32::from_str_radix(h, 16).ok(),
+        Some(h) => u64::from_str_radix(h, 16).ok(),
         None => s.parse().ok(),
+    }
+}
+
+fn parse_num(s: &str) -> Option<u32> {
+    parse_u64(s).and_then(|v| u32::try_from(v).ok())
+}
+
+#[cfg(test)]
+mod parse_tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_decimal_or_0x_hex() {
+        assert_eq!(parse_u64("1234"), Some(1234));
+        assert_eq!(parse_u64("0x1F"), Some(31));
+        assert_eq!(parse_u64("0x"), None);
+        assert_eq!(parse_u64("-1"), None);
+        assert_eq!(parse_num("0xFFFFFFFF"), Some(u32::MAX));
+        assert_eq!(parse_num("4294967296"), None);
     }
 }
 

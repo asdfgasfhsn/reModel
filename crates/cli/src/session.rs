@@ -382,12 +382,7 @@ pub fn args_from_pairs(v: &Verb, pairs: &[String]) -> Result<Value, Answer> {
     Ok(Value::Object(o))
 }
 
-fn num(s: &str) -> Option<u64> {
-    match s.strip_prefix("0x") {
-        Some(h) => u64::from_str_radix(h, 16).ok(),
-        None => s.parse().ok(),
-    }
-}
+use crate::parse_u64 as num;
 
 fn name_ok(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')

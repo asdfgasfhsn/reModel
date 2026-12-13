@@ -87,12 +87,7 @@ pub struct Run {
     pub to: u64,
 }
 
-fn num(s: &str) -> Option<u64> {
-    match s.strip_prefix("0x") {
-        Some(h) => u64::from_str_radix(h, 16).ok(),
-        None => s.parse().ok(),
-    }
-}
+use crate::parse_u64 as num;
 
 /// The runs in a recording's terms (`name@a-b`, `name=0xNN@a-b`). Pokes,
 /// repeating terms and guns are not runs.

@@ -67,14 +67,11 @@ pub struct NetPlay {
     window: StallWindow,
     /// The longest wait of the last few seconds, for the status line.
     recent: Vec<(Instant, Duration)>,
-    /// The hosts that have left (the others carry on without them), and the latest
-    /// notice for the status line with the time it came.
+    /// The hosts that have left (the others carry on without them).
     pub gone: Vec<usize>,
-    flash: Option<(String, Instant)>,
+    /// Notices (a player left, a connection lost) not yet shown as toasts.
+    toasts: Vec<String>,
 }
-
-/// How long a notice stays in the status line.
-const FLASH: Duration = Duration::from_secs(8);
 
 impl NetPlay {
     pub fn new(sess: linknet::Session, params: &Params, play: &romset::LinkPlay) -> NetPlay {
@@ -95,7 +92,7 @@ impl NetPlay {
             window: StallWindow::default(),
             recent: Vec::new(),
             gone: Vec::new(),
-            flash: None,
+            toasts: Vec::new(),
         }
     }
 
@@ -106,6 +103,11 @@ impl NetPlay {
         let r = self.boundary_inner(m);
         self.collect_notices();
         r
+    }
+
+    /// The notices since the last call, for the menu's toasts.
+    pub fn take_toasts(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.toasts)
     }
 
     /// While the machine is paused (a menu over the game): keep the session alive.
@@ -133,7 +135,7 @@ impl NetPlay {
                         (true, true) => format!("{name}'s connection was lost - racing on alone"),
                     };
                     println!("net link play: {what}");
-                    self.flash = Some((what, Instant::now()));
+                    self.toasts.push(what);
                 }
                 Notice::DelayChange { from, old, d, announced_at } => {
                     println!("net link play: delay {old} -> {d} frames from frame {from} (announced with frame {announced_at})");
@@ -207,10 +209,6 @@ impl NetPlay {
             .collect();
         let who = if others.is_empty() { "alone".to_string() } else { others.join(", ") };
         let left: Vec<&str> = self.gone.iter().filter_map(|&i| self.names.get(i)).map(|n| n.as_str()).collect();
-        let notice = match &self.flash {
-            Some((t, at)) if at.elapsed() < FLASH => format!("{t}   "),
-            _ => String::new(),
-        };
         let players = self.nodes - self.gone.len();
         let head = if players == 1 { "1 player".to_string() } else { format!("{players} players") };
         // D follows the network unless it was pinned: a change announced and not yet reached shows as the step.
@@ -219,7 +217,7 @@ impl NetPlay {
             None => self.delay.to_string(),
         };
         format!(
-            "{notice}Link  {head} ({})  Delay {delay} frames  round trip {rtt}  {}{}{}",
+            "Link  {head} ({})  Delay {delay} frames  round trip {rtt}  {}{}{}",
             who,
             match self.window.share() {
                 Some(p) => format!("held {:.0}% of frames (last {:.0} s)", p * 100.0, StallWindow::SPAN),

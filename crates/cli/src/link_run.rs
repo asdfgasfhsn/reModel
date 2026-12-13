@@ -292,14 +292,6 @@ fn parse(o: &Opts) -> Result<Args, String> {
     Ok(a)
 }
 
-/// Fold bytes into an FNV-1a style 64-bit hash.
-fn fold(mut h: u64, bytes: &[u8]) -> u64 {
-    for &b in bytes {
-        h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
-    }
-    h
-}
-
 pub fn run(o: &Opts, roms: &RomSet) -> ExitCode {
     let a = match parse(o) {
         Ok(a) => a,
@@ -707,7 +699,7 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<(), String> {
         m.bus.geo.sync();
         let sh = m.bus.state_hash();
         say(&mut log, format!("node {i}        state hash {sh:016x} ({} frames, ip {:#x})", m.frames, m.cpu.ip));
-        h = fold(h, &sh.to_le_bytes());
+        h = linknet::fnv(h, &sh.to_le_bytes());
         if a.coverage {
             let cov: String = m.coverage.iter().map(|x| format!("{x:08x}\n")).collect();
             let _ = std::fs::write(dir.join(format!("coverage-{i}.txt")), cov);
@@ -734,7 +726,7 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<(), String> {
         }
     }
     let buses: Vec<&mut model2::bus::Model2Bus> = ms.iter_mut().map(|m| &mut m.bus).collect();
-    h = fold(h, &hub.save(&buses));
+    h = linknet::fnv(h, &hub.save(&buses));
     say(&mut log, format!("combined hash {h:016x}"));
     say(
         &mut log,

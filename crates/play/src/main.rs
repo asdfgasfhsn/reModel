@@ -2033,10 +2033,16 @@ impl Bezel {
 /// Host time one game frame may take: a refresh when following the
 /// display (two at about 120 Hz), else the game's frame period.
 fn frame_budget(refresh: Option<f64>, exact: bool) -> Duration {
-    let per_refresh = refresh
-        .filter(|_| !exact)
-        .and_then(|hz| [1.0, 0.5].into_iter().find(|k| (0.95..=1.1).contains(&(hz * k / FPS))).map(|k| 1.0 / (hz * k)));
+    let per_refresh = refresh.filter(|_| !exact).and_then(|hz| refresh_divisor(hz).map(|k| 1.0 / (hz * k)));
     Duration::from_secs_f64(per_refresh.unwrap_or(1.0 / FPS))
+}
+
+/// Game frames per display refresh when the game can follow a display of
+/// `hz`: 1 within about 5% below to 10% above the game's rate (60 Hz), 1/2
+/// at about twice that (120 Hz); None for any other rate (the game then
+/// follows the clock, or the in-between frames fill the gap).
+fn refresh_divisor(hz: f64) -> Option<f64> {
+    [1.0, 0.5].into_iter().find(|k| (0.95..=1.1).contains(&(hz * k / FPS)))
 }
 
 /// The refresh rate (Hz) of the monitor `window` is on, if known.
@@ -3699,7 +3705,7 @@ impl Play {
         if self.values.exact || self.sync.behind {
             return None;
         }
-        [1.0, 0.5].into_iter().find(|k| (0.95..=1.1).contains(&(hz * k / FPS)))
+        refresh_divisor(hz)
     }
 
     /// The controller check: what each of the game's buttons holds now,
@@ -5100,6 +5106,8 @@ impl Play {
         // Smooth motion's in-betweens: by its setting, not just its
         // recording (which temporal anti-aliasing turns on too); only on a
         // display faster than the game, and not when it's already behind.
+        // (Not `refresh_divisor`: that finds the displays the game follows, 60 and
+        // 120 Hz; this is every display with room for in-betweens, 75 Hz up.)
         let fast = g.refresh.is_none_or(|hz| hz > FPS * 1.2)
             && !self.sync.behind
             && !self.menu.open
@@ -5439,6 +5447,9 @@ impl Play {
                 rumble,
             };
             let link_ui = link_ui(self.session.as_ref(), self.gilrs.as_ref(), g.link.as_ref());
+            for t in self.session.as_mut().and_then(|s| s.net.as_mut()).map(|n| n.take_toasts()).unwrap_or_default() {
+                self.menu.warn(t);
+            }
             let net_line =
                 self.session.as_ref().filter(|s| !s.preview).and_then(|s| s.net.as_ref()).map(|n| n.status());
             let operator_bar = self.operator.clone().filter(|_| !self.menu.open);
@@ -7822,7 +7833,25 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{refreshes_gone, ResumeWatch};
+    use super::{refresh_divisor, refreshes_gone, ResumeWatch};
+
+    /// The game follows 60 Hz displays a frame a refresh, 120 Hz ones a frame
+    /// every other refresh, and nothing else.
+    #[test]
+    fn refresh_divisor_follows_60_and_120_only() {
+        for (hz, want) in [
+            (50.0, None),
+            (57.5, Some(1.0)),
+            (60.0, Some(1.0)),
+            (75.0, None),
+            (100.0, None),
+            (120.0, Some(0.5)),
+            (144.0, None),
+            (240.0, None),
+        ] {
+            assert_eq!(refresh_divisor(hz), want, "{hz} Hz");
+        }
+    }
 
     #[test]
     fn resume_watch_counts_a_second_at_a_time_and_ends() {
