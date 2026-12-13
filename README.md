@@ -37,7 +37,7 @@ reModel is free. If you'd like to support its development, there's
 
 ## Games
 
-Thirty-four games run, on the original Model 2 and the 2A, 2B and 2C boards. "Plays" means playable with
+Thirty-four games run (31 titles and three clones with sets of their own), on the original Model 2 and the 2A, 2B and 2C boards. "Plays" means playable with
 sound in the native player; the details, and what each game needed, are in
 [docs/games/](docs/games/README.md).
 
@@ -109,7 +109,7 @@ From source: requires a Rust toolchain (stable) and `make`.
 
 ```sh
 make help                          # every target, always current
-make check                         # format, clippy, unit tests (no ROMs needed)
+make check                         # format, clippy, tools/lock test, unit tests, browser-build type-check (no ROMs needed)
 # put your ROM sets in ./rom, as MAME keeps them (rom/topskatr.zip or rom/topskatr/)
 make verify                        # check the chips against known-good hashes
 make scan                          # list the sets found in rom/

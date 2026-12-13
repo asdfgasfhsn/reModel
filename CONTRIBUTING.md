@@ -47,7 +47,8 @@ These are not negotiable; a pull request that breaks them can't be merged.
 You need a stable Rust toolchain and `make`. `make help` lists every
 target; [docs/usage.md](docs/usage.md) has worked examples.
 
-- `make check` (format, clippy, unit tests) needs no ROMs and must pass.
+- `make check` (format check, clippy, the `tools/lock` test, unit tests and
+  the browser build's type-check) needs no ROMs and must pass.
 - With your own ROM sets in `rom/`, `make bench-all` and `make
   bench-variants` run each game for a fixed time and compare a hash of its
   state. A change meant to keep behaviour the same must keep them; a change

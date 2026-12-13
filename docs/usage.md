@@ -11,6 +11,7 @@ make                  # list every target
 make check            # format check, clippy, unit tests, the browser build type-checked (no ROMs needed); `make ci` is the same
 make changed          # what a change since origin/main (CHANGED_BASE=...) can affect: crates to test, web-check, lock-test, benchmarks (tools/changed.py)
 make check-changed    # make check on the affected crates only (those touched and every crate depending on them); make check stays the full gate
+make web-check         # type-check the browser build (remodel-web for wasm32, which lint and test do not compile); part of make check, skipped with a note without the wasm toolchain
 make bench-changed    # bench-all and bench-variants, only when the change can move a state hash (emulator, CLI, renderer, recompiler, benchmark files)
 make build            # debug build of the whole workspace
 make release          # optimised build of the remodel CLI (RECOMP=1: with the recompiled code)
@@ -101,8 +102,9 @@ make release-tag VERSION=0.8.0   # cut a release (below, "Versions and releases"
 make geo-check GAME=sgt24h   # native geometrizer beside the chip (2B SHARC, 2C TGP) on a coin-start run, raster streams compared each frame, both timed
 make geo-fuzz GAME=sgt24h    # random display lists through the chip's program and the native geometrizer, compared (FUZZ_FRAMES, FUZZ_SEED)
 make play                 # the launcher: pick a game (live attract previews, settings, Continue), then play; on the JITs (JIT=0: without them)
-make play GAME=hotd       # straight into a game (Esc or pad Guide or Start+Select menu, F5/F9 quick save/load, F11 fullscreen)
+make play GAME=hotd       # straight into a game (Esc or pad Guide or Start+Select menu, F5/F9 quick save/load, F6 steering feel, F7 overlay, F8 photo mode, F11 fullscreen; docs/play.md, "Keys")
 make play GAME=srallyc PLAYERS=2   # link play: 2 to 4 linked machines of the game on one split screen, one controller each (keyboard P1, gamepads join with a button press; --players N, the launcher's Link play button; docs/play.md, "Link play")
+make play GAME=srallyc PLAYERS=3 PLAY_ARGS="--input coin-start --input2 coin-start --input3 coin-start"   # a scripted run of the link-play seats: --input is every seat's script unless --input2, --input3 or --input4 give that seat its own (docs/play.md, "Link play")
 make play GAME=srallyc PLAY_ARGS="--host"   # network link play: host (the lobby shows this machine's address; --net-players N starts by itself); PLAY_ARGS="--join HOST:PORT" on the other machines, or the launcher's Link play, Host or Join a network game (docs/play.md, "Network link play")
 make joy-dump              # print every raw event of the connected controllers (wheels and pedals included) with native code and value for JOY_SECS= seconds (default 20), no game and no window (docs/play.md, "Controller check")
 make stick-log             # play Daytona with a log of the gamepad's sticks (out/stick-log.csv), and a summary of how noisy each is at rest on quitting (docs/play.md, "Measuring a pad")

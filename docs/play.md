@@ -1927,7 +1927,7 @@ keyboard out of the seats for the run (it is not forgotten), so pads take the
 seats from P1 (four pads for four
 players, where P1 would otherwise be the keyboard). A seat nobody holds has
 neutral controls. Scripted runs: `--input` is every player's script unless
-`--input2` to `--input4` say another for that player.
+`--input2`, `--input3` or `--input4` say another for that player.
 
 **Sound.** Each machine's sound board runs on its own thread and its own audio
 stream, mixed by the system. The `link_audio` setting (the menu's Sound tab,
@@ -3621,7 +3621,8 @@ it ("A copy to hand out").
   (with each game's saves), and `make test` fails while it is stale.
   `make launcher-check` validates the file against the launcher's schema
   (`pip install jsonschema`). The launcher takes at most 32 games in a
-  release; there are 31 titles.
+  release; there are 31 titles (34 games count the three clones with
+  sets of their own, which have no tile of their own).
 - A launcher that rewrites `play-settings.txt` as an INI file is read the
   same: `[section]` headers and `;` or `#` comments are skipped, spaces
   around `=` are optional, CRLF line ends and a byte order mark are fine,

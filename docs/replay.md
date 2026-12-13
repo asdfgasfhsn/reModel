@@ -380,7 +380,7 @@ where the menu, settings, `saves.rs` and window handlers already act
    A direct run: `XDG_DATA_HOME=DIR remodel-play --rom rom --replay FILE`
    from a folder with no `out/`.
 
-3. **Matrix**: `remodel recording matrix FILE --vary KEY=A,B ...` runs live replay
+3. **Matrix (design, not built)**: `remodel recording matrix FILE --vary KEY=A,B ...` runs live replay
    once per cell of the cross product (default cap 24), as separate processes
    one at a time under `tools/capped` and the `render` lock. Variants:
    `REMODEL_PRESENT` (fifo, mailbox, immediate), `--preset`, `--exact`,
@@ -388,7 +388,7 @@ where the menu, settings, `saves.rs` and window handlers already act
    sway output mode; on a real display only the current rate, other cells
    skipped with a note).
 
-## Matrix output
+## Matrix output (design, not built)
 
 A table to stdout, `out/GAME/recordings/NAME.matrix.tsv` (a row a cell) and
 each cell's perf log in `NAME.matrix/CELL.perf.log`:

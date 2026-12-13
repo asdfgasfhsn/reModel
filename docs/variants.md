@@ -535,7 +535,7 @@ copy-and-edit; the survey says what the thin form is:
   whose timing differs, `vf2o/a/b` for one). A variant has none until its own are made; an `inherit_tours` flag set
   only after a check is the safe way.
 
-A tool to make this cheap: the survey's override, productised as
+A tool to make this cheap (a design: `--swap` is not parsed yet): the survey's override, productised as
 `remodel --swap parent-chip=variant-chip,... run`, plus a `remodel
 idle-find` that searches a variant's program for the parent's loop bytes (it
 found 13 of 14 here) and falls back to naming the hottest loop of a run (how
