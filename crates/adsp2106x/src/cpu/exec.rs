@@ -966,14 +966,4 @@ impl Sharc {
     pub fn jit_write(&mut self, pm: bool, addr: u32, v: u64, ext: &mut impl Bus) {
         let _ = self.store(pm, addr, v, None, ext);
     }
-
-    /// A universal register as the DM bus carries it, and written from it.
-    #[doc(hidden)]
-    pub fn jit_ureg_read(&self, code: u8) -> u64 {
-        self.ureg_read(code)
-    }
-    #[doc(hidden)]
-    pub fn jit_ureg_write(&mut self, code: u8, v: u64) {
-        self.ureg_write(code, v)
-    }
 }

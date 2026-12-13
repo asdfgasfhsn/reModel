@@ -10,7 +10,6 @@
 //! first. Every parameter has a default, so a look file names only what it
 //! changes. `tag` lines give a texture or surface its own treatment.
 
-use crate::enhance::TexInfo;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -509,15 +508,6 @@ impl Look {
             self.unknown.len(),
             if self.unknown.len() == 1 { "" } else { "s" }
         ))
-    }
-
-    /// The tag for a texture: its image's (`tex_..`), else its surface's
-    /// (`surf_..`).
-    pub fn tag_for(&self, info: &TexInfo) -> Option<&Tag> {
-        if self.tags.is_empty() {
-            return None;
-        }
-        self.tags.get(&info.name()).or_else(|| self.tags.get(&info.surface_name()))
     }
 
     /// Apply `NAME=VALUE` overrides (`--look-set`); the first bad one is

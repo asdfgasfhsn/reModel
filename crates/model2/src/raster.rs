@@ -526,21 +526,6 @@ pub fn same_hue(a: [u8; 3], b: [u8; 3]) -> bool {
     (0..3).all(|k| (a[k] as f32 / ma as f32 - b[k] as f32 / mb as f32).abs() <= 0.25)
 }
 
-/// Smooth shading (`Poly::lit`): the lumas `[lo, hi]` (inclusive, around
-/// the polygon's own `luma`) over which its colour keeps its hue. The
-/// colour translation tables are the game's and need not be brightness
-/// ramps: a game may map the top levels of a colour to another hue
-/// (topskatr's ramp boards: white at luma 255, red a few levels below), so
-/// that the polygon's luma in effect picks its colour. A lit pixel's luma
-/// is clamped into this range, so shading changes a pixel's level, never
-/// its hue (`lighting-check` J). Untextured: the columns (`luma / 4`)
-/// around its own whose colour has the hue of its own. Textured: the same
-/// for each level a texel can take (a value of its luma table, at indices
-/// `index` (inclusive): those its texels can reach), intersected.
-pub fn hue_range(src: &Sources, colour: [u32; 3], texture: Option<&Texture>, luma: u32, index: (u32, u32)) -> [u8; 2] {
-    hue_range_with(&mut HueCache::default(), src, colour, texture, luma, index)
-}
-
 /// What [`hue_range`] works out that many polygons of a frame share: per
 /// colour, the span of columns of its own hue around each column; per luma
 /// table and indices, the distinct levels.

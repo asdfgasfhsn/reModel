@@ -286,11 +286,6 @@ impl Session {
         self.peers() > 0 && self.live_peers() == 0
     }
 
-    /// Whether host `h` has left.
-    pub fn has_left(&self, h: usize) -> bool {
-        self.dep.get(h).is_some_and(|d| d.is_some())
-    }
-
     /// The agreed drop frame of host `h`, once it has left and the survivors agree.
     pub fn drop_frame(&self, h: usize) -> Option<u64> {
         self.dep.get(h)?.as_ref()?.decided

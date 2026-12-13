@@ -51,8 +51,23 @@ pub enum Action {
     Menu(bool),
 }
 
-// `events` and `from_event` are the recording's text and the live replay's (`live`).
-#[allow(dead_code)]
+impl Action {
+    /// The action a recorded event stands for: None for events that are not
+    /// the menu's or the window's (saves, loads, cheats: the player's own).
+    pub fn from_event(text: &str) -> Option<Action> {
+        use model2::recording::PlayerEvent as E;
+        Some(match E::parse(text).ok()? {
+            E::Set { key, value } => Action::Set(vec![(crate::settings::KEYS.iter().find(|k| **k == key)?, value)]),
+            E::Window(w, h) => Action::Resize(w, h),
+            E::Fullscreen(on) => Action::Fullscreen(on),
+            E::Menu(open) => Action::Menu(open),
+            _ => return None,
+        })
+    }
+}
+
+// The recording's text; only the tests turn an action into events.
+#[cfg(test)]
 impl Action {
     /// The recording's player events for it (`model2::recording::PlayerEvent`'s
     /// text), one a line: what a live replay turns back into the action.
@@ -65,19 +80,6 @@ impl Action {
             Action::Fullscreen(on) => vec![E::Fullscreen(*on).text()],
             Action::Menu(open) => vec![E::Menu(*open).text()],
         }
-    }
-
-    /// The action a recorded event stands for: None for events that are not
-    /// the menu's or the window's (saves, loads, cheats: the player's own).
-    pub fn from_event(text: &str) -> Option<Action> {
-        use model2::recording::PlayerEvent as E;
-        Some(match E::parse(text).ok()? {
-            E::Set { key, value } => Action::Set(vec![(crate::settings::KEYS.iter().find(|k| **k == key)?, value)]),
-            E::Window(w, h) => Action::Resize(w, h),
-            E::Fullscreen(on) => Action::Fullscreen(on),
-            E::Menu(open) => Action::Menu(open),
-            _ => return None,
-        })
     }
 }
 

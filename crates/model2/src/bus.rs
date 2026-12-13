@@ -1652,15 +1652,6 @@ impl Model2Bus {
         self.mems[m].data.get(off..off + 0x4000)
     }
 
-    /// The hub's write of received block `k` (`0x1A121C0 + 0x1C0 * k`).
-    pub fn link_rx_write(&mut self, k: usize, block: &[u8]) {
-        if let Some((m, off)) = self.find(crate::link::RAM) {
-            let at = off + crate::link::RX + crate::link::BLOCK * k;
-            self.mems[m].data[at..at + block.len()].copy_from_slice(block);
-            self.mems[m].mark_all();
-        }
-    }
-
     /// The hub's ready byte (`0x1A10000`), ID (`0x1A10002`) and node count
     /// (`0x1A10003`); while not ready the byte reads 0.
     pub fn link_set_ready(&mut self, ready: bool, id: u8, total: u8) {

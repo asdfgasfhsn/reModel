@@ -1447,21 +1447,6 @@ fn has_every_chip(game: &Game, locator: &mut Locator, cache: &mut HashCache) -> 
     chips.iter().all(|&(n, f)| n > 0 && locator.find(f, cache, false).is_some())
 }
 
-/// Whether every chip `variant` swaps in is in ROM directory `root`
-/// (its own folder or zip, else the parent's, else by content).
-pub fn variant_available(variant: &'static Variant, root: &Path) -> bool {
-    let Some(game) = variants::resolve(variant) else { return false };
-    let places = Places::open(root, game);
-    let mut cache = HashCache::user();
-    let mut locator = Locator::new(root);
-    let found = variant.own_chips(game).all(|f| {
-        places.as_ref().is_ok_and(|p| p.has(variant.id, f.name))
-            || (!f.sha1.is_empty() && locator.find(f, &mut cache, false).is_some())
-    });
-    cache.save();
-    found
-}
-
 /// Concatenate the interleaved pairs of chips with `role`, in manifest order.
 fn assemble(game: &Game, chips: &[Vec<u8>], role: Role) -> Vec<u8> {
     let mut out = Vec::new();

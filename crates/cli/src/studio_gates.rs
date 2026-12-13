@@ -203,7 +203,6 @@ pub fn check_assets(dir: &Path, names: &[String], from: Option<Src>) -> Result<V
 /// What `project approve` asks before approving: the assets among `names`
 /// (draft images) with a gate at `error`, with those gates. Empty: all may be
 /// approved.
-#[allow(dead_code)] // called by `project approve` (item 6); tested below
 pub fn refusals(dir: &Path, names: &[String]) -> Result<Vec<Checked>, Answer> {
     Ok(check_assets(dir, names, Some(Src::Draft))?.into_iter().filter(|c| c.verdict() == Verdict::Error).collect())
 }

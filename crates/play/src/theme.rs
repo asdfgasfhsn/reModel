@@ -6,8 +6,6 @@
 //!
 //! Headings are Exo 2 Black Italic in capitals, everything else Inter; both
 //! are bundled (`assets/fonts/`, SIL OFL 1.1).
-// The screens still to be moved onto this (see docs/play.md) use the rest.
-#![allow(dead_code)]
 
 use egui::{
     pos2, vec2, Align2, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Id, Painter, Rect, Response,
@@ -170,17 +168,6 @@ pub fn heading(ctx: &Context, text: &str, size: f32) -> RichText {
     RichText::new(text.to_uppercase()).font(FontId::new(px(ctx, size), display())).color(TEXT)
 }
 
-/// A panel: the dark, nearly opaque card with its cyan edge.
-pub fn panel_frame(ctx: &Context) -> egui::Frame {
-    let s = scale(ctx);
-    egui::Frame::new()
-        .fill(PANEL_FILL)
-        .stroke(Stroke::new(1.0, PANEL_EDGE))
-        .corner_radius(CARD_RADIUS * s)
-        .inner_margin(egui::Margin::same((20.0 * s) as i8))
-        .shadow(shadow(12, 36, 140))
-}
-
 /// The focus ring round `r`: a 4 point cyan outline standing outside it
 /// (drawn over any clip, so a row at a list's edge keeps its ring), and a
 /// faint cyan fill inside.
@@ -197,13 +184,7 @@ pub fn menu_row_focus(p: &Painter, r: Rect, s: f32) {
     p.rect_filled(bar, 2.0 * s, CYAN);
 }
 
-/// A full-width menu row: `label` on the left, `hint` (a shortcut, a value)
-/// dim on the right. `focused` is whatever the pad or keyboard is on.
-pub fn menu_row(ui: &mut Ui, label: &str, hint: &str, focused: bool) -> Response {
-    menu_row_h(ui, label, hint, focused, ROW_H)
-}
-
-/// `menu_row`, `h` design points tall. In a disabled `ui` the text is dim.
+/// A menu row, `h` design points tall. In a disabled `ui` the text is dim.
 pub fn menu_row_h(ui: &mut Ui, label: &str, hint: &str, focused: bool, h: f32) -> Response {
     let id = ui.make_persistent_id(("menu-row", label));
     menu_row_with(ui, id, label, hint, focused, h)
@@ -272,37 +253,6 @@ pub fn menu_row2_inset(ui: &mut Ui, id: egui::Id, title: &str, sub: &str, focuse
     r
 }
 
-/// A segmented control (a pill of choices): the one clicked, if any. The
-/// selected segment is filled cyan.
-pub fn segmented(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
-    let s = scale(ui.ctx());
-    let font = FontId::new(15.0 * s, semibold());
-    let widths: Vec<f32> = labels
-        .iter()
-        .map(|l| ui.painter().layout_no_wrap(l.to_string(), font.clone(), TEXT).size().x + 30.0 * s)
-        .collect();
-    let (rect, _) = ui.allocate_exact_size(vec2(widths.iter().sum::<f32>() + 8.0 * s, 38.0 * s), Sense::hover());
-    ui.painter().rect_filled(rect, 999.0, RAISED);
-    let (mut x, mut clicked) = (rect.left() + 4.0 * s, None);
-    let base = ui.make_persistent_id(labels.join("|"));
-    for (i, (label, w)) in labels.iter().zip(&widths).enumerate() {
-        let seg = Rect::from_min_size(pos2(x, rect.top() + 4.0 * s), vec2(*w, rect.height() - 8.0 * s));
-        let r = ui.interact(seg, base.with(i), Sense::click());
-        let on = i == selected;
-        if on {
-            ui.painter().rect_filled(seg, 999.0, CYAN);
-        } else if r.hovered() {
-            ui.painter().rect_filled(seg, 999.0, Color32::from_white_alpha(18));
-        }
-        ui.painter().text(seg.center(), Align2::CENTER_CENTER, label, font.clone(), if on { INK } else { TEXT });
-        if r.clicked() {
-            clicked = Some(i);
-        }
-        x += w;
-    }
-    clicked
-}
-
 /// A button hint's cap: a face button, the menu button or a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chip<'a> {
@@ -322,6 +272,7 @@ pub enum Chip<'a> {
 }
 
 impl<'a> Chip<'a> {
+    #[cfg(test)]
     /// The chip for a button's name as the menus spell it.
     pub fn named(name: &'a str) -> Chip<'a> {
         match name {
