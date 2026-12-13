@@ -1063,13 +1063,14 @@ impl Menu {
                     let who = view.playing.or(view.game.map(|g| g.title)).unwrap_or("This game");
                     let text = if own { format!("{who}'s own") } else { "From System settings".to_string() };
                     let colour = if own { theme::CYAN_LIGHT } else { theme::TEXT_DIM };
-                    ui.painter().text(
-                        pos2(card_rect.right() - 16.0 * s - 140.0 * s, card_rect.center().y),
-                        Align2::RIGHT_CENTER,
-                        text,
-                        plain(s, 15.0),
-                        colour,
-                    );
+                    // After the left text, in the room before the button; cut short
+                    // with "…" or left out when the card is too narrow.
+                    let room = change.left() - 16.0 * s - at.x;
+                    if room >= 60.0 * s {
+                        let font = plain(s, 15.0);
+                        let text = fit(ui.painter(), &text, &font, room);
+                        ui.painter().text(at, Align2::LEFT_CENTER, text, font, colour);
+                    }
                 }
                 change_click = pill(ui, focus, change, "Change ›", Some(theme::RAISED), true);
                 // For the pad's moves it comes after the footer's buttons (Down from
