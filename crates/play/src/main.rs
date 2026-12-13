@@ -1439,12 +1439,7 @@ impl Session {
         if self.preview {
             return;
         }
-        let image = self.machine.bus.backup_ram().to_vec();
-        if image == *loaded {
-            return;
-        }
-        let _ = std::fs::create_dir_all(self.dir());
-        if let Err(e) = std::fs::write(self.dir().join(romset::kept::Kept::BackupRam.file()), image) {
+        if let Err(e) = write_backup(&self.dir(), loaded, self.machine.bus.backup_ram()) {
             eprintln!("sram.bin: can't keep the game's records: {e}");
         }
     }
@@ -2499,26 +2494,20 @@ impl Play {
             });
             // The backup SRAM's records (high scores, best times) for a game whose settings
             // store isn't the SRAM (that one's whole SRAM is `kept_file` already): single play
-            // only, never a replay or a scripted run.
-            let keeps_backup = kept != Some(romset::Kept::BackupRam)
-                && linked.is_none()
-                && net.is_none()
-                && !replaying
-                && script.is_none();
-            let backup_file = keeps_backup
-                .then(|| std::fs::read(dir.join(romset::kept::Kept::BackupRam.file())).ok())
-                .flatten()
-                .filter(|image| {
-                    let ok = image.len() == romset::kept::SRAM_BYTES;
-                    if !ok {
-                        eprintln!(
-                            "{}: ignored, not {} bytes",
-                            dir.join("sram.bin").display(),
-                            romset::kept::SRAM_BYTES
-                        );
-                    }
-                    ok
-                });
+            // only, never a replay, a recording (its header holds the EEPROM only: the replay
+            // would start from a blank SRAM) or a scripted run.
+            let keeps_backup = backup_kept(
+                kept != Some(romset::Kept::BackupRam),
+                linked.is_some(),
+                net.is_some(),
+                replaying,
+                script.is_some(),
+                recording,
+            );
+            let backup_file = keeps_backup.then(|| read_backup(&dir)).flatten();
+            if backup_file.is_some() {
+                println!("kept          sram.bin loaded ({} KB)", romset::kept::SRAM_BYTES / 1024);
+            }
             // Free play: the game's own coin setting (for a network session, in the master's settings).
             let free_play = !replaying && values.free_play.on(linked.is_some() || net_play.is_some());
             match linked {
@@ -7947,6 +7936,68 @@ fn main() {
     log::finish();
     if let Some(code) = play.live_exit.filter(|c| *c != 0) {
         std::process::exit(code);
+    }
+}
+
+/// Whether a session keeps the backup SRAM in `sram.bin` (`other_store`: the game's settings
+/// aren't in the SRAM already): single play only, never a link, network, replayed, recorded
+/// or scripted session, whose machine must start the way the recording or script says.
+fn backup_kept(other_store: bool, linked: bool, net: bool, replaying: bool, script: bool, recording: bool) -> bool {
+    other_store && !(linked || net || replaying || script || recording)
+}
+
+/// The backup SRAM file in `dir` (`sram.bin`), if there is one of the SRAM's size.
+fn read_backup(dir: &Path) -> Option<Vec<u8>> {
+    let path = dir.join(romset::kept::Kept::BackupRam.file());
+    let image = std::fs::read(&path).ok()?;
+    if image.len() != romset::kept::SRAM_BYTES {
+        eprintln!("{}: ignored, not {} bytes", path.display(), romset::kept::SRAM_BYTES);
+        return None;
+    }
+    Some(image)
+}
+
+/// Write `now` as `dir`'s `sram.bin` unless it is what the game started with (`loaded`).
+fn write_backup(dir: &Path, loaded: &[u8], now: &[u8]) -> std::io::Result<()> {
+    if now == loaded || now.len() != romset::kept::SRAM_BYTES {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join(romset::kept::Kept::BackupRam.file()), now)
+}
+
+#[cfg(test)]
+mod backup_tests {
+    use super::*;
+
+    #[test]
+    fn it_leaves_the_sram_alone_in_recorded_replayed_and_scripted_sessions() {
+        assert!(backup_kept(true, false, false, false, false, false));
+        assert!(!backup_kept(false, false, false, false, false, false));
+        for i in 0..5 {
+            let mut f = [false; 5];
+            f[i] = true;
+            assert!(!backup_kept(true, f[0], f[1], f[2], f[3], f[4]), "flag {i}");
+        }
+    }
+
+    #[test]
+    fn it_keeps_the_sram_only_when_changed_and_reads_only_the_right_size() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch/backup-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let start = vec![0u8; romset::kept::SRAM_BYTES];
+        assert_eq!(read_backup(&dir), None);
+        write_backup(&dir, &start, &start).unwrap();
+        assert!(!dir.join("sram.bin").exists(), "unchanged: no file");
+        let mut now = start.clone();
+        now[0x2f0] = 0x7f;
+        write_backup(&dir, &start, &now).unwrap();
+        assert_eq!(read_backup(&dir), Some(now.clone()));
+        write_backup(&dir, &start, &now[..100]).unwrap();
+        assert_eq!(read_backup(&dir), Some(now), "a wrong size is never written");
+        std::fs::write(dir.join("sram.bin"), [0u8; 100]).unwrap();
+        assert_eq!(read_backup(&dir), None, "a wrong size is ignored");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

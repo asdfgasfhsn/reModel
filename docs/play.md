@@ -2582,7 +2582,7 @@ settings file the game may already have (`daytona` and `desert` have
 race's result changed the SRAM, never the EEPROM, `docs/games/srallyc.md`,
 "Settings persistence"); unconfirmed for the other games' tables*, which
 nobody has played to a record yet. Link play, network games, scripted
-(`--input`) and replayed runs and the launcher's preview neither read nor
+(`--input`), recorded and replayed runs and the launcher's preview neither read nor
 write it (link play's per-machine SRAM is not kept: only the EEPROMs are);
 the command-line `run` and the benchmarks never read it, so their hashes
 do not depend on what was played.
@@ -2596,10 +2596,18 @@ To start from the defaults again, use **Factory settings** (below), or
 delete the set's `eeprom.bin` and the settings file next to it
 (`<set>/io-settings.bin` and `<set>/sram.bin`: the SRAM holds the records too) with the player closed.
 
-Link play, network games, the launcher's preview and a game on free play
-never write these files ("Link play" and "Free play" above); a
-game on free play (the `free_play` setting) starts from the settings file
-with only its FREE PLAY choice patched in memory. A file that is not the
+Link play, network games and the launcher's preview never write these
+files ("Link play" and "Free play" above); a game on free play (the
+`free_play` setting) starts from the settings file with only its FREE PLAY
+choice patched in memory, and writes back neither the settings file nor
+`eeprom.bin`'s free play bytes, but it does keep the SRAM's records (`sram.bin`
+holds no free play patch). A recorded session (`--record`) neither reads nor
+writes `sram.bin`, because the recording's header holds only the EEPROM and a
+replay starts from a blank SRAM: it starts, and replays, from power-on fill.
+Loading an older save slot replaces the SRAM with the slot's, and on exit
+that older SRAM is written to `sram.bin`, so records set since the slot was
+made are lost (the settings of the games that keep them in SRAM behave the
+same way). A file that is not the
 size of the store, or (for `daytona` and `von`, whose record is described)
 whose checksum is wrong, is ignored with a line in the log and the game
 starts from its defaults.
