@@ -590,15 +590,15 @@ impl Menu {
         self.page == Page::Controls
     }
 
-    /// The device the page shows: the one chosen, else the game's own
-    /// controls (a wheel or gun) if it has them, the pad if one is
-    /// connected, else the keyboard.
+    /// The device the page shows: the one chosen, else the pad if one is
+    /// connected (what the player holds), else the game's own controls (a
+    /// wheel or gun) if it has them, else the keyboard.
     pub(super) fn device(&self, cabinet: Option<Art>, pad: &PadLive) -> Device {
         let all = devices(cabinet);
         match self.ctl.device.filter(|d| all.contains(d)) {
             Some(d) => d,
-            None if cabinet.is_some() => Device::Cabinet,
             None if pad.connected => Device::Pad,
+            None if cabinet.is_some() => Device::Cabinet,
             None => Device::Keys,
         }
     }

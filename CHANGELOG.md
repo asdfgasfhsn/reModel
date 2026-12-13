@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- The Controls page opens on the Pad tab when a pad is connected, instead of the game's wheel or gun picture.
+
 ## 0.20.0-rc1 (2026-12-13): steering feel, performance overlay, code clean-up
 
 - The command line (`remodel scene` and the other tools that keep local copies) now finds the player's data folder: a portable install (`portable.txt`) and RecompLauncher's `RECOMPLAUNCHER_DATA` folder are used as the player uses them, not only `out/` and the user's data folder. `REMODEL_DATA` still overrides. Network link play's "player left" notices now show as the menu's toasts.
