@@ -502,3 +502,31 @@ interpolated frames (now done on the CPU: `geometrizer.md`, "Smooth
 motion"; a GPU pass would make each in-between nearly free), run-ahead and rollback (the geometrizer state is a few kilobytes,
 saved and restored with the machine), full-precision geometry, and MSAA in
 the renderer, without the SHARC.
+
+**Status: parked (2026-12-14).** The native geometrizer (CPU) is done for
+every game and already cheap on a desktop: about 0.2-0.4 ms a frame on the
+2C and 1.4-1.8 ms on the 2B (`docs/play.md`). Moving it to GPU compute
+would gain a desktop almost nothing; the win would be phones and the
+browser, where the CPU is the limit. Risks found when weighing it:
+
+- *Exactness.* Smooth motion, run-ahead and the checks rely on the native
+  geometrizer being bit-exact with the chips. Doing the chips' rounding in
+  integer arithmetic (above) is fiddly, and every GPU vendor (NVIDIA, AMD,
+  Intel, Apple, phone GPUs) must agree, which one machine's tests cannot
+  show: it needs a test matrix of devices. The fallback is the
+  full-precision "enhanced" mode, judged by the size of the difference.
+- *Readback.* Reading results back to the CPU costs a frame of latency in
+  the browser, so the gain only comes once everything after the
+  geometrizer stays on the GPU: the renderers (which parse the raster
+  stream on the CPU today), the z-sort and smooth motion change with it.
+- *WebGPU limits:* 128 MB storage buffers by default, 65,535 workgroups a
+  dimension, no 64-bit maths (all workable, above).
+- *Two paths to keep:* the CPU geometrizer stays as the reference and for
+  devices without good compute support.
+- *Size:* weeks, not days.
+
+**First step when it is picked up again:** measure the browser build and
+see whether the geometrizer is its bottleneck at all (not measured yet,
+above). If it is not, this stays parked. Ray tracing does not need it
+(`docs/enhancements.md`, "Ray tracing": the side channel of the CPU
+geometrizer already gives what traced shadows and reflections use).
