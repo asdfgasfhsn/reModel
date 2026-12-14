@@ -3231,7 +3231,16 @@ impl Play {
         self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
         let window = w as f32 / h.max(1) as f32;
         let pa = if self.values.wide { window.clamp(ASPECTS.0, ASPECTS.1) } else { ASPECTS.0 };
-        Some((f, f.plan(self.values.bezel_wide, pa, self.values.surround)?))
+        let mut plan = f.plan(self.values.bezel_wide, pa, self.values.surround)?;
+        // A sidecar's `wide = spill` with Surround on Art needs the surface
+        // copy the spill reads; without it the fill is dark.
+        if plan.fill == bezel_frame::Fill::Spill
+            && self.values.surround == surround::Mode::Art
+            && !self.gpu.as_ref().is_some_and(|g| g.copy_src_offered)
+        {
+            plan.fill = bezel_frame::Fill::Dark;
+        }
+        Some((f, plan))
     }
 
     /// The tier 0 signals a frame's bindings can use (`surround::SIGNALS`):

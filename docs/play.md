@@ -3629,17 +3629,18 @@ the picture most of the window's height), **Frame only** draws a plain frame
 in the art's colour, **Hide** draws none (the built-in strips, if any). A
 `stretch = no` frame draws Frame only where Stretch would stretch.
 
-*Ultra-wide displays.* The frame's middle slices stretch at most 1.34 times
-(the picture is at most 1.34 times wider than the art's window, so 16:9 in
-a frame made for 4:3 is not held back). On a wider display (21:9, 32:9)
-the picture, and with it the game's view, stops at that shape, the frame
-keeps its proportions, stays centred, and **`wide`** fills the space on
-each side:
+*Ultra-wide displays.* A stretched picture is capped in shape: it is at
+most 1.34 times wider than the art's window is (so 16:9 in a frame made for
+4:3 is not held back). On a wider display (21:9, 32:9) the picture, and with
+it the game's view, stops at that shape, the frame keeps its proportions,
+stays centred, and **`wide`** fills the space on each side:
 
-- `dark`: the plain backdrop (with the spill on, the spill is covered).
+- `dark`: the plain backdrop (with the spill on, the spill is covered
+  beside the frame; the frame's top and bottom edges still feather into it).
 - `spill`: the surround's spill, feathered into the frame's edge. With
   Surround on Art, a sidecar saying `wide = spill` turns the spill on
-  beside the frame.
+  beside the frame, when the display's surface can be copied (otherwise
+  the fill is dark).
 - `mirror`: the frame's own side borders flipped outwards, back and forth,
   and darkened with distance. No file needed.
 - `wings`: side panel pictures. `wing = both FILE` draws FILE as it is on
@@ -3649,14 +3650,23 @@ each side:
   scaled to the window's height and repeated outwards, flipped each time,
   to fill the side; a soft shadow lies where it meets the frame. With
   `marquee = FILE`, a sign (at most 12% of the height) is drawn above the
-  frame, centred, and the frame is laid out below it; there is none where
-  the sides are under 4% of the width. A wing or marquee that cannot be
-  read is logged and `wide` falls back to its default. Files are PNG, WebP
-  or JPEG, scaled down once to 2048 pixels a side.
+  frame, centred, and the frame is laid out below it.
 
-Nothing changes up to the limit (4:3, 16:9, and 21:9 on frames whose
-window is wide enough). A game in its wide view on a very wide display is
-this case: a picture about 16:9 in the frame with the fill beside it. There
+Wings and the marquee are read only when the sidecar says `wide = wings`,
+and are drawn only once the picture has been held to the cap, or when the
+frame leaves a fifth of the window's width on each side; below that the
+frame is drawn as without them (the fill is spill with Surround Spill or
+Both, else dark), and nothing is reserved for the marquee. Files are PNG,
+WebP or JPEG, scaled down once to 2048 pixels a side. A wing must be at
+most as wide as tall and at most 8 times as tall as wide, a marquee between
+1 and 12 times as wide as tall; one that fails this or cannot be read is
+logged (`bezel: FILE: ...`) and left out. With no wing loaded `wide = wings`
+is the default fill; with one, the other side has the default fill; with no
+marquee loaded none is drawn.
+
+Nothing changes up to the cap (4:3, 16:9, and 21:9 on frames whose window
+is wide enough). A game in its wide view on a very wide display is the
+capped case: a picture about 16:9 in the frame with the fill beside it. There
 is no menu row for the fill yet (open question: whether it belongs beside
 "When wide").
 

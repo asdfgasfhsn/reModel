@@ -623,9 +623,23 @@ struct Extras {
 /// Wings and the marquee are scaled down once to this on a side.
 const EXTRA_SIDE: usize = 2048;
 
-fn load_pic(dir: &Path, name: &str) -> Option<Pic> {
+/// The picture shapes (width over height) a wing and a marquee may have: a
+/// side panel is at most as wide as tall, a sign at most 12 times as wide as
+/// tall. Anything else is refused, so a sliver cannot ask for a huge image.
+const WING_SHAPE: [f32; 2] = [1.0 / 8.0, 1.0];
+const MARQUEE_SHAPE: [f32; 2] = [1.0, 12.0];
+
+fn load_pic(dir: &Path, name: &str, shape: [f32; 2]) -> Option<Pic> {
     let bytes = std::fs::read(dir.join(name)).map_err(|e| eprintln!("bezel: {name}: {e}")).ok()?;
     let pic = crate::art::decode_file(&bytes).map_err(|e| eprintln!("bezel: {name}: {e}")).ok()?;
+    let ar = pic.size[0] as f32 / pic.size[1].max(1) as f32;
+    if !(shape[0]..=shape[1]).contains(&ar) {
+        eprintln!(
+            "bezel: {name}: {}x{} is not a shape for this use (width over height {:.2} to {:.2})",
+            pic.size[0], pic.size[1], shape[0], shape[1]
+        );
+        return None;
+    }
     let k = (EXTRA_SIDE as f32 / pic.size[0].max(pic.size[1]) as f32).min(1.0);
     if k >= 1.0 {
         return Some(Pic { size: pic.size, rgba: pic.rgba });
@@ -635,9 +649,15 @@ fn load_pic(dir: &Path, name: &str) -> Option<Pic> {
 }
 
 impl Extras {
+    /// Only with `wide = wings`; nothing is read otherwise. A wing or marquee
+    /// that cannot be read is logged and left out.
     fn load(dir: &Path, side: &Sidecar) -> Extras {
-        let wings = [0, 1].map(|i| side.wings[i].as_ref().and_then(|w| Some((load_pic(dir, &w.file)?, w.inner_left))));
-        Extras { wings, marquee: side.marquee.as_deref().and_then(|m| load_pic(dir, m)) }
+        if side.wide != Some(Fill::Wings) {
+            return Extras::default();
+        }
+        let wings = [0, 1]
+            .map(|i| side.wings[i].as_ref().and_then(|w| Some((load_pic(dir, &w.file, WING_SHAPE)?, w.inner_left))));
+        Extras { wings, marquee: side.marquee.as_deref().and_then(|m| load_pic(dir, m, MARQUEE_SHAPE)) }
     }
 }
 
@@ -658,6 +678,10 @@ pub struct Plan {
     pub aspect: f32,
     /// What fills the space beside the frame.
     pub fill: Fill,
+    /// What does when `fill` is wings but the frame is below its limit.
+    pub base: Fill,
+    /// The picture was held to the stretch limit (the display is wider).
+    pub capped: bool,
 }
 
 /// The frame for `game`: the player's pick (a file name in `dir`, "" for
@@ -998,15 +1022,21 @@ fn paint_wings(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], extras: &Extras)
             continue;
         }
         let ww = ((pic.size[0] as f32 * h as f32 / pic.size[1] as f32).round() as usize).max(1);
-        let scaled = resample_rect(&pic.rgba, pic.size[0], [0, 0, pic.size[0], pic.size[1]], [ww, h]);
+        // Only the columns that are drawn: the repeats reuse the first `ww`,
+        // and a space narrower than the panel shows just its inner part.
+        let need = ww.min(space);
+        let take = ((need as f32 * pic.size[0] as f32 / ww as f32).ceil() as usize).clamp(1, pic.size[0]);
+        let src =
+            if *inner_left { [0, 0, take, pic.size[1]] } else { [pic.size[0] - take, 0, pic.size[0], pic.size[1]] };
+        let scaled = resample_rect(&pic.rgba, pic.size[0], src, [need, h]);
         for y in 0..h {
             for j in 0..space {
                 let m = j % (2 * ww);
                 let idx = if m < ww { m } else { 2 * ww - 1 - m };
-                let col = if *inner_left { idx } else { ww - 1 - idx };
+                let col = if *inner_left { idx } else { need - 1 - idx };
                 let t = (1.0 - j as f32 / shadow).clamp(0.0, 1.0);
                 let k = 1.0 - 0.6 * t * t;
-                let s = &scaled[(y * ww + col) * 4..(y * ww + col) * 4 + 4];
+                let s = &scaled[(y * need + col) * 4..(y * need + col) * 4 + 4];
                 let x = if side == 0 { seam[0] - 1 - j } else { seam[1] + j };
                 put(px, w, x, y, [s[0] * k, s[1] * k, s[2] * k, s[3]]);
             }
@@ -1090,6 +1120,12 @@ fn compose_in(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: bo
             }
         }
     }
+    if !backdrop_too {
+        // The spill is behind: the frame's edges fade into it. A fill that
+        // covers the sides keeps them hard, and the top and bottom still fade.
+        let sides = dress.fill == Fill::Spill;
+        feather(&mut px, w, h, l.fr, [l.pic[0] - l.fr[0], l.pic[1] - l.fr[1]], sides);
+    }
     match dress.fill {
         Fill::Mirror => paint_mirror(&mut px, w, h, l.fr, pic),
         Fill::Wings => {
@@ -1102,7 +1138,6 @@ fn compose_in(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: bo
                 over(&mut px, w, h, &layer, mw, mh, x0, 0);
             }
         }
-        Fill::Spill if !backdrop_too => feather(&mut px, w, h, l.fr, [l.pic[0] - l.fr[0], l.pic[1] - l.fr[1]]),
         _ => {}
     }
     egui::ColorImage::from_rgba_premultiplied([w, h], &px)
@@ -1111,8 +1146,10 @@ fn compose_in(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: bo
 /// Fade the frame's outer edges into what is behind it (the spill): over 3%
 /// of the window's width, but at most 40% of the border there, on each edge
 /// that lies inside the window. `px` is premultiplied, so fading scales all
-/// four channels. `border`: the frame's left and top border widths.
-fn feather(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], border: [f32; 2]) {
+/// four channels. `border`: the frame's left and top border widths. Without
+/// `sides` the left and right edges are left alone (a fill covers them), and
+/// the top and bottom fade only across the frame's own width.
+fn feather(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], border: [f32; 2], sides: bool) {
     let fw = (w as f32 * 0.03).max(1.0);
     let (bx, by) = ((border[0].max(0.0) * 0.4).min(fw), (border[1].max(0.0) * 0.4).min(fw));
     let (x0, x1, y0, y1) = (fr[0], fr[0] + fr[2], fr[1], fr[1] + fr[3]);
@@ -1124,7 +1161,7 @@ fn feather(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], border: [f32; 2]) {
             1.0
         }
     };
-    let (lx, rx) = (x0 > 1.0, x1 < w as f32 - 1.0);
+    let (lx, rx) = (sides && x0 > 1.0, sides && x1 < w as f32 - 1.0);
     let (ty, by_edge) = (y0 > 1.0, y1 < h as f32 - 1.0);
     if !(lx || rx || ty || by_edge) {
         return;
@@ -1132,6 +1169,9 @@ fn feather(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], border: [f32; 2]) {
     for y in 0..h {
         let fy = edge(y as f32 + 0.5 - y0, by, ty).min(edge(y1 - y as f32 - 0.5, by, by_edge));
         for x in 0..w {
+            if !sides && (x as f32 + 0.5 < x0 || x as f32 + 0.5 > x1) {
+                continue;
+            }
             let k = edge(x as f32 + 0.5 - x0, bx, lx).min(edge(x1 - x as f32 - 0.5, bx, rx)).min(fy);
             if k < 1.0 {
                 let o = (y * w + x) * 4;
@@ -1158,7 +1198,8 @@ impl Frame {
             }
         };
         let aspect = if fit == Fit::Stretch { pa.min(self.art.win.aspect() * STRETCH_LIMIT) } else { pa };
-        Some(Plan { fit, aspect, fill: self.fill(surround) })
+        let base = if surround.spill() { Fill::Spill } else { Fill::Dark };
+        Some(Plan { fit, aspect, fill: self.fill(surround), base, capped: aspect < pa - 1e-3 })
     }
 
     /// What fills the space beside the frame: the sidecar's `wide`, else
@@ -1174,15 +1215,29 @@ impl Frame {
         }
     }
 
-    /// Pixels reserved above the frame for the marquee: only with wings and
-    /// side space to speak of, at most 12% of the height and a size that
-    /// keeps the sign well inside the frame's width.
-    fn top(&self, plan: Plan, w: u32, h: u32) -> f32 {
-        let Some(m) = self.extras.marquee.as_ref().filter(|_| plan.fill == Fill::Wings) else { return 0.0 };
-        let l = layout(&self.art, plan.fit, w as f32, h as f32, plan.aspect);
-        if l.fr[0] < w as f32 * 0.04 {
-            return 0.0;
+    /// The fill in effect in a `w` x `h` window: wings (and the marquee) only
+    /// once the picture has been held to the stretch limit, or the frame
+    /// leaves a fifth of the width on each side; else the plan's base fill.
+    fn fill_in(&self, plan: Plan, w: u32, h: u32) -> Fill {
+        if plan.fill != Fill::Wings {
+            return plan.fill;
         }
+        let room = layout(&self.art, plan.fit, w as f32, h as f32, plan.aspect).fr[0] >= w as f32 * 0.2;
+        if plan.capped || room {
+            Fill::Wings
+        } else {
+            plan.base
+        }
+    }
+
+    /// Pixels reserved above the frame for the marquee: only with wings
+    /// in effect, at most 12% of the height and a size that keeps the sign
+    /// well inside the frame's width.
+    fn top(&self, plan: Plan, w: u32, h: u32) -> f32 {
+        let Some(m) = self.extras.marquee.as_ref().filter(|_| self.fill_in(plan, w, h) == Fill::Wings) else {
+            return 0.0;
+        };
+        let l = layout(&self.art, plan.fit, w as f32, h as f32, plan.aspect);
         let ar = m.size[0] as f32 / m.size[1] as f32;
         (h as f32 * 0.12).min(l.fr[2] * 0.6 / ar).floor()
     }
@@ -1206,8 +1261,13 @@ impl Frame {
     pub fn image(&mut self, plan: Plan, w: u32, h: u32, backdrop_too: bool) -> Image {
         let pic = self.picture(plan, w, h).map(|v| v as i32);
         let top = self.top(plan, w, h);
-        let key =
-            Key(plan.fit, pic, [(plan.aspect * 1000.0) as i32, plan.fill as i32, top as i32, 0], [w, h], backdrop_too);
+        let key = Key(
+            plan.fit,
+            pic,
+            [(plan.aspect * 1000.0) as i32, self.fill_in(plan, w, h) as i32, top as i32, 0],
+            [w, h],
+            backdrop_too,
+        );
         if let Some(c) = self.cache.as_ref().filter(|c| c.0 != key && c.0 .3 != key.3) {
             // The window is being resized: keep the last frame (the GPU
             // stretches it) until the size has held for a moment.
@@ -1225,7 +1285,7 @@ impl Frame {
         }
         if self.cache.as_ref().is_none_or(|c| c.0 != key) {
             self.settling = None;
-            let dress = Dress { fill: plan.fill, extras: Some(&self.extras), top };
+            let dress = Dress { fill: self.fill_in(plan, w, h), extras: Some(&self.extras), top };
             let img = compose_in(&self.art, plan.fit, w as usize, h as usize, plan.aspect, backdrop_too, &dress);
             let id = IMAGE_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.cache = Some((key, Image { id, pixels: std::sync::Arc::new(img) }));
@@ -1535,6 +1595,71 @@ mod tests {
         assert_eq!(g.fill(Mode::Art), Fill::Dark);
         assert_eq!(g.fill(Mode::Both), Fill::Spill);
         assert_eq!(g.top(g.plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap(), w, h), 0.0);
+    }
+
+    #[test]
+    fn wings_and_the_marquee_wait_for_the_limit() {
+        let f = wide_frame("wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
+        // 16:9 on a 4:3-window frame is below the limit: no wings, no marquee.
+        let plan = f.plan(Wide::Stretch, 16.0 / 9.0, Mode::Art).unwrap();
+        assert!(!plan.capped);
+        assert_eq!(f.fill_in(plan, 1920, 1080), Fill::Dark);
+        assert_eq!(f.top(plan, 1920, 1080), 0.0);
+        // Past it they are in effect, and with the spill the base is spill.
+        let plan = f.plan(Wide::Stretch, 32.0 / 9.0, Mode::Both).unwrap();
+        assert!(plan.capped);
+        assert_eq!(f.fill_in(plan, 3840, 1080), Fill::Wings);
+        let low = f.plan(Wide::Stretch, 16.0 / 9.0, Mode::Both).unwrap();
+        assert_eq!(f.fill_in(low, 1920, 1080), Fill::Spill);
+    }
+
+    #[test]
+    fn extreme_wing_shapes_are_refused_and_narrow_space_draws_only_what_it_shows() {
+        let d = dir("wings");
+        let wide = png::encode_rgba(2048, 1, &vec![255u8; 2048 * 4]);
+        std::fs::write(d.join("sliver.png"), wide).unwrap();
+        std::fs::write(d.join("ok.png"), png::encode_rgba(20, 100, &vec![200u8; 20 * 100 * 4])).unwrap();
+        assert!(load_pic(&d, "sliver.png", WING_SHAPE).is_none());
+        assert!(load_pic(&d, "sliver.png", MARQUEE_SHAPE).is_none(), "wider than 12:1 is no sign");
+        std::fs::write(d.join("sign.png"), png::encode_rgba(600, 100, &vec![255u8; 600 * 100 * 4])).unwrap();
+        assert!(load_pic(&d, "sign.png", MARQUEE_SHAPE).is_some());
+        assert!(load_pic(&d, "ok.png", WING_SHAPE).is_some());
+        assert!(load_pic(&d, "ok.png", MARQUEE_SHAPE).is_none());
+        // Extras are read only for `wide = wings`.
+        let (with, _) = Sidecar::parse("wide = wings\nwing = both ok.png\nmarquee = sign.png\n");
+        let e = Extras::load(&d, &with);
+        assert!(e.wings[0].is_some() && e.wings[1].is_some() && e.marquee.is_some());
+        let (without, _) = Sidecar::parse("wing = both ok.png\n");
+        let e = Extras::load(&d, &without);
+        assert!(e.wings.iter().all(|w| w.is_none()) && e.marquee.is_none());
+        let (bad, _) = Sidecar::parse("wide = wings\nwing = left sliver.png\n");
+        assert!(Extras::load(&d, &bad).wings.iter().all(|w| w.is_none()));
+        // A panel 8 times as tall as wide, in 30 pixels of room, paints those
+        // 30 columns (the scaled width is 135, the room 30).
+        let pic = |w: usize, h: usize| Pic { size: [w, h], rgba: vec![200; w * h * 4] };
+        let ex = Extras { wings: [None, Some((pic(10, 80), true))], marquee: None };
+        let (w, h) = (330usize, 1080usize);
+        let mut px = vec![0u8; w * h * 4];
+        paint_wings(&mut px, w, h, [30.0, 0.0, 270.0, 1080.0], &ex);
+        assert!(px[(500 * w + 310) * 4 + 3] > 0, "right wing in its room");
+        assert_eq!(px[(500 * w + 10) * 4 + 3], 0, "no left wing");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn a_fill_that_covers_the_sides_still_fades_the_top_and_bottom() {
+        let (w, h) = (100usize, 60usize);
+        let mut px = vec![255u8; w * h * 4];
+        feather(&mut px, w, h, [20.0, 10.0, 60.0, 40.0], [8.0, 8.0], false);
+        let a = |x: usize, y: usize| px[(y * w + x) * 4 + 3];
+        assert!(a(50, 10) < 255, "the top edge fades");
+        assert!(a(50, 49) < 255, "the bottom edge fades");
+        assert_eq!(a(20, 30), 255, "the left edge is hard");
+        assert_eq!(a(79, 30), 255, "the right edge is hard");
+        assert_eq!(a(5, 5), 255, "outside the frame's width is left alone");
+        let mut px = vec![255u8; w * h * 4];
+        feather(&mut px, w, h, [20.0, 10.0, 60.0, 40.0], [8.0, 8.0], true);
+        assert!(px[(30 * w + 20) * 4 + 3] < 255, "with sides, the left edge fades too");
     }
 
     #[test]
