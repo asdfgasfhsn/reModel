@@ -174,7 +174,8 @@ and a thin band inside its edge (3.5% of the picture's height and 2 pixels),
 so the picture's middle costs nothing. With the spill or the lighting on it
 also copies the picture's rectangle out of the surface (`COPY_SRC`) and
 reduces it to a 64 x 48 eased copy in a second, tiny pass; the copy and the
-small copy are made every second draw (the ease is 0.12 s and sums the time).
+small copy are made every second draw (the ease is 0.12 s and sums the time;
+`--shot-frames` makes them every draw).
 The lighting (docs/play.md, "Bezel lighting") is the same pass: the frame's
 pixels read the small copy, with a 4 x 4 mean, the glow's blur (12 taps) and,
 from Cabinet, the reflection's blur (12 more); the glass's shadow and glare

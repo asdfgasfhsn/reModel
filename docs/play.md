@@ -3586,8 +3586,8 @@ All of it is drawn by one wgpu pass over the window, after the game's picture
 and before the menu, and it is only drawn: emulation, the HUD and the light
 guns see the picture rectangle, the area round it still counts as off the
 screen, and state hashes are the same with any of it on or off. None of it
-is drawn in link play or in the launcher's previews, photo mode paints no
-frame, and the web build has none.
+is drawn in link play or in the launcher's previews, photo mode paints none
+of it, and the web build has none.
 
 ### Bezel settings
 
@@ -3601,9 +3601,9 @@ section under the Screen rows. The rows are, in the menu's order:
    `--surround`.
 2. **Frame lighting**: Auto, Off, Subtle, Cabinet, Showroom ("Bezel
    lighting", below). Shown where the game has Bezel rows (built-in art or a
-   frame found; in System settings always), Surround is Art or Both and
-   Bezel is not Off. In Both it lights a frame only, so with no frame the
-   row is shown and does nothing. Key `lighting =
+   frame found; in System settings always), Bezel is not Off and Surround
+   is Art, or Both with a frame (in Both it lights a frame only, so with no
+   frame the row is hidden). Key `lighting =
    auto|off|subtle|cabinet|showroom` (`auto`, the default, is the frame's own
    suggestion, else Subtle), `--lighting`.
 3. **Bezel**: Off, Auto (the lookup in "Your own frames"), or one of the
