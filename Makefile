@@ -313,6 +313,9 @@ verify: release ## Check every chip in ROM= against known-good hashes
 scan: release ## List the sets in ROM= (MAME zips or folders) and check the supported ones
 	$(RUN) scan
 
+colour-survey: release ## Each game's colour translation tables as it fills them (tile column 0x40: unfilled, identity, line from a floor, curve; the 3D tables' shape; whether they change between the checkpoints): a line a game from runs of coin-start to each of CHECKPOINTS="n n" (instruction counts, default 100000000 300000000 800000000); GAMES="a b" for some, JIT=1; (docs/hw/model2.md, "Colour")
+	python3 -I tools/colour-survey.py --remodel $(REMODEL) --rom $(ROM) --capped $(CAP) $(if $(GAMES),--games "$(GAMES)") $(if $(CHECKPOINTS),--steps "$(CHECKPOINTS)") $(if $(JIT),--jit)
+
 boot: release ## Print the i960 boot record and system-table entry points
 	$(RUN) boot
 

@@ -426,6 +426,9 @@ in the level, the filtering between levels and the microtexture's blend stay unc
   carry one; none is among the registers and fields documented here (found
   by reading these tables and reModel's renderers, not by a hunt through
   each game's code).
+  Re-checked 2026-12-14 (colour-path audit, `model2.md` 6.2): reModel has no fog code; the 12 outdoor games' pictures (`daytona`,
+  `sgt24h`, `indy500`, `manxtt`, `srallyc` first stage, `stcc`, `topskatr`, `motoraid`, `waverunr`, `skisuprg`, `desert`, `von`) show no
+  seam between distant scenery and a mismatched haze. One frame each; the other `srallyc` stages were not looked at.
 - **Gamma:** MAME then applies a guessed gamma (MH-3: out = max(0, (v − 64)·255/191)). It is
   calibration, not hardware. The games' tables carry their own calibration: on the original
   Model 2 they are built over a black pedestal (`daytona` 100.5 or 69.5 by cabinet, `vcop`

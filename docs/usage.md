@@ -37,6 +37,7 @@ make sharc-test       # ADSP-21062 (SHARC) tests, plus the 2B programs if captur
 make games            # the games with manifests
 make verify           # check every chip
 make scan             # list the sets in rom/ (MAME zips or folders) and check the supported ones
+make colour-survey     # each game's colour translation tables (tile column shape, 3D tables, fades), one line a game
 make boot             # boot record and system-table entry points
 make analyze          # code discovery -> out/topskatr/program.lst
 make disasm ADDR=0x6f0 COUNT=64

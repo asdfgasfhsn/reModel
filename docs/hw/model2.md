@@ -304,6 +304,74 @@ once they have held still for 30 frames, so a fade never switches the floor
 on and off. Nothing of it is in the machine's state (the hashes are
 unchanged).
 
+### 6.2 Colour-path audit (2026-12-14, after issue #44)
+
+`make colour-survey` (`tools/colour-survey.py`) runs every set in `rom/` (coin-start, to 100M, 300M and
+800M i960 steps) and describes what the game leaves in the colour translation tables of palette RAM. All
+*measured*, the same read as the 3D path's (row = the 5-bit component, 256 words a row, the low byte).
+The tile column is `0x40`; "line" is a straight line from a floor `P` at component 1 (component 0 is 0).
+
+| Tile column 0x40 | Sets |
+|---|---|
+| curve (38 133 214 255 at 1, 11, 24, 31) | `srallyc`, `srallycb`, `srallyp`, `stcc`, `stcca`, `stccb`, `manxtt`, `manxttc`, `dynamcop`, `dyndeka2`, `skisuprg` |
+| curve, other shapes | `dynabb97` (34 127 223 255), `hotd` (22 91 189 255), `rchase2` (97 177 232 255), `von`, `vonj` (70 160 226 255), `pltkids`, `pltkidsa` (8 88 192 248) |
+| line, `P` 100.5 / 116 / 69.5 (the pedestal) | `daytona` and its variants, `dayton93`, `desert`, `vcop`, `vcop2` (`daytonase`: 69.5) |
+| line, `P` 63 (68 .. 202 at 31) | `vf2` (all), `fvipers`, `bel` |
+| line, `P` 64 (70 .. 255) | `doa`, `doaa`, `indy500` (+variants), `overrev`, `overrevb`, `sgt24h`, `skytargt`, `zerogun` (all) |
+| line, other `P` | `topskatr` (39), `gunblade` (39), `lastbrnx` (11), `schamp`, `sfight` (22), `vstriker` (54) |
+| identity (the palette's own values) | `motoraid`, `segawski`, `waverunr` |
+
+Between the three checkpoints the tables are constant in `srallyc`, `stcc`, `daytona`, `vcop`, `desert`, `rchase2`,
+`waverunr`, `gunblade`, `zerogun`; the other games rewrite them (a fade, or the menu's tables against the
+race's); a fade written to the tile column on its way is not seen (*unchecked*: the sampled points missed
+`srallyc`'s fade at frame 2700).
+
+*Measured relation between the tile column and the 3D rows* (not in the earlier notes): in `daytona` and
+`desert` the tile column is the 3D table's column 32 exactly (`vcop`: columns 30-32, its tables being rewritten; `skytargt`: neither) (half luma: `(c*s + 2P/64) >> 1` against `(c*l*s + P) >> 6`
+at `l` = 32); in `doa`, `indy500`, `sgt24h`, `overrev`, `zerogun` and `von` it is the 3D table's
+top column 63 exactly, for every component. So the game builds the tile colour for 5-bit `c` as a polygon of
+colour `c` at a fixed light, and nothing else reads it. In `srallyc` it is within 3 levels of the 3D rows' top columns
+(#44).
+
+Every path a colour takes to the screen in reModel, and what the games' data says:
+
+| Path | Through | Verdict |
+|---|---|---|
+| 3D flat polygon colour | `Sources::translate(ch, c, luma >> 2)`, then the floor off where the tables are a clean ramp (`solid_floor`) or the whole frame lifted on the original board | consistent |
+| 3D texture | texel to the luma table (`render_ram + 0x400000`) times the polygon's luma, then `translate`; fine interpolation between columns (`fine_translate`, smooth shading) | consistent |
+| Fog, depth cue | none in the code; none found in the data: the command set has no fog, no polygon field varies with distance, and 12 outdoor games' pictures (below) show no distant scenery meeting a different haze colour | consistent; *unconfirmed* that the hardware has none (`geometrizer.md` 5.4) |
+| Tiles, curve column | `video::TileTable` (#44) | consistent |
+| Tiles, line column, original board (`daytona`, `desert`, `vcop*`) | the palette's own 5-bit value (`video::rgb`), then the **whole frame** lifted by the pedestal | **bug (high confidence, fix below)** |
+| Tiles, line column, floor kept (`doa`, `indy500`, `sgt24h`, `overrev*`, `skytargt`, `zerogun`, `topskatr`, `gunblade`, `lastbrnx`, `schamp`, `vstriker`) | the palette's own 5-bit value | **suspect**, *unconfirmed* |
+| Tiles, line column, 3D floor taken off (`vf2`, `fvipers`, `bel`) | the palette's own 5-bit value; 3D drawn less its floor | suspect, not changed: through the column less the floor the backdrop is half as bright as now (a local run), which looks wrong |
+| Tiles, identity column (`motoraid`, `segawski`, `waverunr`) | the palette's own value | consistent (nothing to apply) |
+| Backdrop (palette entry 0) | `TileTable`, as the tiles | consistent |
+| HUD (high-priority tiles) | as the tiles | as the tiles above |
+| Replaced tiles (texture packs) | the pack's own image; `TileInfo::image` (the dump) reads the 5-bit value | by design: a pack's colours are its own; dumps of the curve games are the pre-#44 colours |
+| Wide-view margins and the sky panorama (`sky.rs`, `widen_base`) | tile colours as above | as the tiles |
+| Sprites, a separate overlay | none: the board has tile layers and the 3D layer only | n/a |
+| Line scroll, colour offset registers | line scroll moves tiles only (`tilemap.md` 2.3); no colour offset register is written by any game here | n/a |
+| Final stage | `lift_black` (original board, whole frame), `lower_floor` (3D only), then the player's own brightness, gamma and black level | the lift is the issue in the third row |
+
+**The original board's tiles are lifted twice as hard as its 3D layer.** `black_pedestal` finds the pedestal and `lift_black`
+stretches the *finished frame*, tiles included, `(v - P) * 255 / (255 - P)`. The 3D layer's colours come
+out of the tables, which already hold the pedestal, so the lift takes it off. A tile colour is taken from the
+palette's own `c * 8.2` and has no pedestal on it, so the lift takes `P` (100.5, or 69.5) off nothing: every tile
+colour with a component under about 12 (of 31) becomes 0 in that channel, and the rest are darker than the game
+means. Through the column the lift gives exactly the colour of a polygon of that colour at half light (above).
+Local run (video.rs, `TileTable::of` made to return any filled column, not committed; sheets
+`out/scratch/colour-audit/sheets/exp-pedestal.png`): `daytona`'s sky goes from a flat (0, 0, 255) blue to a gradient
+with the pale blue near the horizon, `desert`'s sky and HUD likewise; `vcop` moves 1.4% of its picture. That
+`daytona`'s sky is a gradient on the real machine is *unconfirmed*; the evidence is the game's own mapping, and that a
+tile colour crushed to a channel of 0 in the middle of a sky is not what a game's colour table is for.
+**Proposed fix, not applied:** `TileTable::of` (`crates/model2/src/video.rs:58`) returns the column also where
+`black_pedestal(palette)` is `Some` (skip the `tile_floor` test for that case only); `lift_black` then
+takes the pedestal off as for the 3D layer. Pictures that move: `daytona` (all variants), `dayton93`, `desert`,
+`vcop`, `vcop2`; no other game (`black_pedestal` is `None` elsewhere); no state hash.
+The same change for the floor-kept line columns (`doa` and the rest) moves tile colours by up to +55 for the
+darkest components and by little elsewhere (`sheets/exp-linegames-1500.png`); the data says the same as for
+`daytona` (the column is a 3D top column) but no picture decides it, so it is *not* proposed.
+
 ## 7. What is left
 
 - The shifter in play (its bits are from the code), the drive board and

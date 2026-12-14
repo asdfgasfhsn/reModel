@@ -228,6 +228,10 @@ index, and the **low byte of the word** is the 8-bit output level.
   polygon ring's top (102, 133, 217); the palette's own values (49, 90, 198) left a dark arc. *Unconfirmed
   on hardware:* that the column is applied exactly so (MAME's extra gamma is not applied).
 
+- *Measured (2026-12-14, `make colour-survey`, `model2.md` 6.2):* in 6 games the column is exactly the 3D tables' top
+  column (63), in `daytona` and `desert` exactly their column 32; in `srallyc` within 3 levels of the top columns.
+  The column is the colour of a polygon of that 5-bit colour at a fixed light.
+
 If the game has not filled column 0x40 yet, fall back to pal5bit xBGR555.
 
 ## 5. Screen geometry
