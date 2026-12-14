@@ -22,6 +22,7 @@ mod crt;
 mod look;
 mod materials;
 mod photo;
+pub mod pipes;
 mod scale;
 mod temporal;
 mod tiles;
@@ -703,13 +704,12 @@ const KEEP_FRAMES: u64 = 120;
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    raster_shader: wgpu::ShaderModule,
-    raster_pipeline_layout: wgpu::PipelineLayout,
-    /// Raster pipelines by sample count, mode, variant, temporal (the
-    /// `_t` entry points, two targets) and shading (1: the `_l` entry
-    /// points, for frames with a smooth-shaded polygon), made when first
-    /// needed.
-    raster: HashMap<(u32, Mode, Variant, bool, u8), wgpu::RenderPipeline>,
+    /// The raster pipelines (3D pass and the look's ID pass), made when
+    /// first needed or ahead ([`Renderer::warm`]).
+    pipes: pipes::Raster,
+    /// What [`Renderer::warm`] last built for: the quality, whether there
+    /// is a texture pack, and a look.
+    warmed: Option<(Quality, bool, bool)>,
     /// Smooth shading's rules for the `present_bus*` calls: the game's,
     /// and its HUD windows (a bit each).
     light_rules: (&'static romset::Shading, u64),
@@ -720,10 +720,8 @@ pub struct Renderer {
     light_side: Option<std::sync::Arc<model2::light::Frame>>,
     /// The last frame's shading, kept for a repeat of the same frame.
     light_cache: Option<LightCache>,
-    /// Group 0 of the temporal pipelines (`raster_layout` and binding 5),
-    /// and their pipeline layouts by variant.
+    /// Group 0 of the temporal pipelines (`raster_layout` and binding 5).
     raster_layout_t: wgpu::BindGroupLayout,
-    pipeline_layouts_t: [wgpu::PipelineLayout; 5],
     /// Temporal anti-aliasing state (`Quality::temporal`).
     temporal: Temporal,
     quality: Quality,
@@ -805,15 +803,11 @@ pub struct Renderer {
     /// The `miss` overlay ([`Renderer::set_overlay_miss`]).
     overlay_miss: bool,
     pack_layout: wgpu::BindGroupLayout,
-    pack_pipeline_layout: wgpu::PipelineLayout,
     pack_filtered_layout: wgpu::BindGroupLayout,
-    pack_filtered_pipeline_layout: wgpu::PipelineLayout,
     /// Group 1 of the material pipelines (`Variant::Mat`, `MatFiltered`):
     /// the image, the sampler (filtered only), the material.
     mat_layout: wgpu::BindGroupLayout,
-    mat_pipeline_layout: wgpu::PipelineLayout,
     mat_filtered_layout: wgpu::BindGroupLayout,
-    mat_filtered_pipeline_layout: wgpu::PipelineLayout,
     /// The luma table indices of textures (`raster::texel_indices`), kept
     /// across frames while render RAM is unchanged.
     texels: std::cell::RefCell<model2::raster::TexelCache>,
@@ -856,8 +850,6 @@ pub struct Renderer {
     look: Option<std::sync::Arc<model2::look::Look>>,
     look_tags: look::LookTags,
     ink: look::Ink,
-    /// Raster pipelines of the look's ID pass, by mode and variant.
-    raster_id: HashMap<(Mode, Variant), wgpu::RenderPipeline>,
     /// While the ID pass is encoded: no material maps (it only needs
     /// cut-outs and depth).
     no_materials: bool,
@@ -987,9 +979,18 @@ fn lit_entry(fs: &str, lit: bool) -> String {
 
 /// The raster shader with the depth buffer's constants filled in.
 fn raster_source() -> String {
-    include_str!("raster.wgsl")
+    let source = include_str!("raster.wgsl")
         .replace("@DEPTH_BIAS@", &format!("{:?}", model2::raster::DEPTH_BIAS))
-        .replace("@DEPTH_SCALE@", &format!("{:?}", model2::raster::DEPTH_SCALE))
+        .replace("@DEPTH_SCALE@", &format!("{:?}", model2::raster::DEPTH_SCALE));
+    // A measurement of cold builds (`cost::pipelines`): code no driver
+    // cache has seen, which draws the same.
+    match pipes::NONCE.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => source,
+        n => source.replace(
+            "if i >= arrayLength(&render_ram) {",
+            &format!("if i >= arrayLength(&render_ram) || i == {}u {{", n | 1 << 31),
+        ),
+    }
 }
 
 /// Limits to ask for: the portable defaults, with storage buffers (render
@@ -1130,6 +1131,14 @@ impl Renderer {
                     })
                 },
             );
+        let layouts = [
+            pipeline_layout,
+            pack_pipeline_layout,
+            pack_filtered_pipeline_layout,
+            mat_pipeline_layout,
+            mat_filtered_pipeline_layout,
+        ];
+        let pipes = pipes::Raster::new(device.clone(), shader, layouts, pipeline_layouts_t);
         let temporal = Temporal::new(&device);
         let compose_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("compose"),
@@ -1159,15 +1168,13 @@ impl Renderer {
         Renderer {
             device,
             queue,
-            raster_shader: shader,
-            raster_pipeline_layout: pipeline_layout,
-            raster: HashMap::new(),
+            pipes,
+            warmed: None,
             light_rules: (&romset::Shading::DEFAULT, 0),
             light_stats: None,
             light_side: None,
             light_cache: None,
             raster_layout_t,
-            pipeline_layouts_t,
             temporal,
             quality: Quality::default(),
             max_msaa: 4,
@@ -1207,13 +1214,9 @@ impl Renderer {
             pack_reopen: false,
             overlay_miss: false,
             pack_layout,
-            pack_pipeline_layout,
             pack_filtered_layout,
-            pack_filtered_pipeline_layout,
             mat_layout,
-            mat_pipeline_layout,
             mat_filtered_layout,
-            mat_filtered_pipeline_layout,
             texels: Default::default(),
             samplers: None,
             max_anisotropy: 16,
@@ -1235,7 +1238,6 @@ impl Renderer {
             look: None,
             look_tags: Default::default(),
             ink,
-            raster_id: HashMap::new(),
             no_materials: false,
             look_used: 0,
             share_ids: false,
@@ -1380,6 +1382,66 @@ impl Renderer {
         }
         self.quality = q;
         self.quality
+    }
+
+    /// Build the raster pipelines that frames of this quality, texture pack
+    /// and look can need and that aren't there yet, on a thread of their
+    /// own: those for a lit polygon or a replaced texture are otherwise
+    /// built by the first frame with one, in the middle of a game. Call it
+    /// before each draw: it does nothing until one of them changes. The
+    /// pictures are the same without it.
+    pub fn warm(&mut self) {
+        let now = (self.quality, self.pack.is_some(), self.look.as_ref().is_some_and(|l| l.active()));
+        if self.warmed == Some(now) {
+            return;
+        }
+        self.warmed = Some(now);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pipes.ahead(self.wanted());
+    }
+
+    /// What [`Renderer::warm`] builds: what the first frame needs first.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn wanted(&self) -> Vec<pipes::Key> {
+        let q = self.quality;
+        let temporal = q.temporal > 0;
+        let samples = if temporal { 1 } else { q.msaa.max(1) };
+        let modes: &[Mode] = match q.depth {
+            true => &[Mode::Test, Mode::DepthWrite, Mode::Background, Mode::Clear],
+            false => &[Mode::Plain],
+        };
+        let mip = q.tex_filter.mipmapped();
+        let mut variants = vec![Variant::Original];
+        if self.pack.is_some() {
+            variants.push(if mip { Variant::PackFiltered } else { Variant::Pack });
+            if q.materials {
+                variants.push(if mip { Variant::MatFiltered } else { Variant::Mat });
+            }
+        }
+        let mut keys = Vec::new();
+        for &variant in &variants {
+            for lit in [false, true] {
+                if lit && (q.shading == Shading::Flat || variant.material()) {
+                    continue;
+                }
+                for &mode in modes {
+                    // As `encode_3d` asks: depth alone is never lit.
+                    let once = matches!(mode, Mode::DepthWrite | Mode::Clear);
+                    if lit && once || variant.material() && mode == Mode::Clear {
+                        continue;
+                    }
+                    keys.push(pipes::Key::Raster { samples, mode, variant, temporal, lit });
+                }
+            }
+        }
+        if self.look.as_ref().is_some_and(|l| l.active()) {
+            for &variant in variants.iter().filter(|v| !v.material()) {
+                for mode in [Mode::Test, Mode::DepthWrite, Mode::Background, Mode::Clear] {
+                    keys.push(pipes::Key::Id { mode, variant });
+                }
+            }
+        }
+        keys
     }
 
     /// Draw with `quality` for the duration of `f` (some `present_*` calls)
@@ -1817,255 +1879,6 @@ impl Renderer {
     /// shading off.
     pub fn light_effective(&self) -> Option<Shading> {
         Some(self.light_stats?.effective(self.light_options()?.shading))
-    }
-
-    /// The raster pipeline for `samples`, `mode` and `variant`, and
-    /// `temporal`: the `_t` entry points, with the aux target; `shading`
-    /// 1: the smooth-shading (`_l`) fragment entry points.
-    fn raster_pipeline(
-        &mut self,
-        samples: u32,
-        mode: Mode,
-        variant: Variant,
-        temporal: bool,
-        shading: u8,
-    ) -> wgpu::RenderPipeline {
-        // The material entry points are the same lit or not.
-        let shading = if variant.material() { 0 } else { shading };
-        let key = (samples, mode, variant, temporal, shading);
-        if let Some(p) = self.raster.get(&key) {
-            return p.clone();
-        }
-        // The test is in favour of the game's order (raster::depth_test_value).
-        let mut constants = Vec::new();
-        if mode == Mode::Test {
-            constants.push(("DEPTH_FACTOR", f64::from(1.0 + model2::raster::DEPTH_TOLERANCE)));
-        }
-        if temporal {
-            let p = self.raster_pipeline_t(mode, variant, &constants, shading != 0);
-            self.raster.insert(key, p.clone());
-            return p;
-        }
-        let (vs, fs) = match (mode, variant) {
-            (Mode::Clear, _) => ("vs_clear", "fs_clear"),
-            (Mode::Test | Mode::DepthWrite, Variant::Original) => ("vs", "fs_depth"),
-            (_, Variant::Original) => ("vs", "fs"),
-            (Mode::Test | Mode::DepthWrite, Variant::Pack) => ("vs", "fs_pack_depth"),
-            (_, Variant::Pack) => ("vs", "fs_pack"),
-            (Mode::Test | Mode::DepthWrite, Variant::PackFiltered) => ("vs_pack", "fs_packf_depth"),
-            (_, Variant::PackFiltered) => ("vs_pack", "fs_packf"),
-            (Mode::Test | Mode::DepthWrite, Variant::Mat) => ("vs", "fs_mat_depth"),
-            (_, Variant::Mat) => ("vs", "fs_mat"),
-            (Mode::Test | Mode::DepthWrite, Variant::MatFiltered) => ("vs_pack", "fs_matf_depth"),
-            (_, Variant::MatFiltered) => ("vs_pack", "fs_matf"),
-        };
-        // The material entry points light lit polygons themselves.
-        let fs = lit_entry(fs, shading != 0 && mode != Mode::Clear && !variant.material());
-        let layout = match variant {
-            Variant::Original => &self.raster_pipeline_layout,
-            Variant::Pack => &self.pack_pipeline_layout,
-            Variant::PackFiltered => &self.pack_filtered_pipeline_layout,
-            Variant::Mat => &self.mat_pipeline_layout,
-            Variant::MatFiltered => &self.mat_filtered_pipeline_layout,
-        };
-        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x3, 2 => Uint32];
-        let buffers = [Some(wgpu::VertexBufferLayout {
-            array_stride: VERTEX_BYTES,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &attributes,
-        })];
-        let depth_stencil = (mode != Mode::Plain).then(|| wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: Some(matches!(mode, Mode::DepthWrite | Mode::Clear)),
-            depth_compare: Some(if matches!(mode, Mode::Test | Mode::DepthWrite) {
-                wgpu::CompareFunction::GreaterEqual
-            } else {
-                wgpu::CompareFunction::Always
-            }),
-            stencil: Default::default(),
-            bias: Default::default(),
-        });
-        let fs_options = wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() };
-        let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("raster"),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module: &self.raster_shader,
-                entry_point: Some(vs),
-                compilation_options: Default::default(),
-                buffers: if mode == Mode::Clear { &[] } else { &buffers },
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil,
-            multisample: wgpu::MultisampleState { count: samples, mask: !0, alpha_to_coverage_enabled: false },
-            fragment: Some(wgpu::FragmentState {
-                module: &self.raster_shader,
-                entry_point: Some(&fs),
-                compilation_options: fs_options,
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: FORMAT,
-                    blend: None,
-                    write_mask: if matches!(mode, Mode::Clear | Mode::DepthWrite) {
-                        wgpu::ColorWrites::empty()
-                    } else {
-                        wgpu::ColorWrites::ALL
-                    },
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        self.raster.insert(key, p.clone());
-        p
-    }
-
-    /// The look's ID pass pipeline for `mode` (Test, DepthWrite or Clear)
-    /// and `variant` (Original, Pack or PackFiltered): the `fs_id*` entry
-    /// points into the ID target and the 1/z target, with the depth rules
-    /// of the 3D pass.
-    fn id_pipeline(&mut self, mode: Mode, variant: Variant) -> wgpu::RenderPipeline {
-        let key = (mode, variant);
-        if let Some(p) = self.raster_id.get(&key) {
-            return p.clone();
-        }
-        let mut constants = Vec::new();
-        if mode == Mode::Test {
-            constants.push(("DEPTH_FACTOR", f64::from(1.0 + model2::raster::DEPTH_TOLERANCE)));
-        }
-        let (vs, fs) = match (mode, variant) {
-            (Mode::Clear, _) => ("vs_clear", "fs_id_clear"),
-            (_, Variant::Original) => ("vs", "fs_id"),
-            (_, Variant::Pack) => ("vs", "fs_id_pack"),
-            (_, Variant::PackFiltered) => ("vs_pack", "fs_id_packf"),
-            _ => unreachable!("the ID pass has no materials"),
-        };
-        let layout = match variant {
-            Variant::Original => &self.raster_pipeline_layout,
-            Variant::Pack => &self.pack_pipeline_layout,
-            _ => &self.pack_filtered_pipeline_layout,
-        };
-        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x3, 2 => Uint32];
-        let buffers = [Some(wgpu::VertexBufferLayout {
-            array_stride: VERTEX_BYTES,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &attributes,
-        })];
-        let depth_stencil = Some(wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: Some(matches!(mode, Mode::DepthWrite | Mode::Clear)),
-            depth_compare: Some(if matches!(mode, Mode::Test | Mode::DepthWrite) {
-                wgpu::CompareFunction::GreaterEqual
-            } else {
-                wgpu::CompareFunction::Always
-            }),
-            stencil: Default::default(),
-            bias: Default::default(),
-        });
-        let writes = if matches!(mode, Mode::Clear | Mode::DepthWrite) {
-            wgpu::ColorWrites::empty()
-        } else {
-            wgpu::ColorWrites::ALL
-        };
-        let targets = [look::ID_FORMAT, look::IZ_FORMAT]
-            .map(|format| Some(wgpu::ColorTargetState { format, blend: None, write_mask: writes }));
-        let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("raster id"),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module: &self.raster_shader,
-                entry_point: Some(vs),
-                compilation_options: Default::default(),
-                buffers: if mode == Mode::Clear { &[] } else { &buffers },
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &self.raster_shader,
-                entry_point: Some(fs),
-                compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        self.raster_id.insert(key, p.clone());
-        p
-    }
-
-    /// A temporal raster pipeline (one sample): `vs_t` and the `_t`
-    /// fragment entry points, 36-byte vertices, the colour target with
-    /// premultiplied blending (for blended stipple) and the aux target.
-    fn raster_pipeline_t(
-        &mut self,
-        mode: Mode,
-        variant: Variant,
-        constants: &[(&str, f64)],
-        lit: bool,
-    ) -> wgpu::RenderPipeline {
-        let depth = matches!(mode, Mode::Test | Mode::DepthWrite);
-        let (vs, fs) = match (mode, variant) {
-            (Mode::Clear, _) => ("vs_clear", "fs_clear"),
-            (_, Variant::Original) => ("vs_t", if depth { "fs_depth_t" } else { "fs_t" }),
-            (_, Variant::Pack) => ("vs_t", if depth { "fs_pack_depth_t" } else { "fs_pack_t" }),
-            (_, Variant::PackFiltered) => ("vs_t", if depth { "fs_packf_depth_t" } else { "fs_packf_t" }),
-            (_, Variant::Mat) => ("vs_t", if depth { "fs_mat_depth_t" } else { "fs_mat_t" }),
-            (_, Variant::MatFiltered) => ("vs_t", if depth { "fs_matf_depth_t" } else { "fs_matf_t" }),
-        };
-        let fs = lit_entry(fs, lit && mode != Mode::Clear && !variant.material());
-        let layout = &self.pipeline_layouts_t[variant.index()];
-        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x3, 2 => Uint32, 3 => Float32x3];
-        let buffers = [Some(wgpu::VertexBufferLayout {
-            array_stride: VERTEX_BYTES_T,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &attributes,
-        })];
-        let depth_stencil = (mode != Mode::Plain).then(|| wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: Some(matches!(mode, Mode::DepthWrite | Mode::Clear)),
-            depth_compare: Some(if depth {
-                wgpu::CompareFunction::GreaterEqual
-            } else {
-                wgpu::CompareFunction::Always
-            }),
-            stencil: Default::default(),
-            bias: Default::default(),
-        });
-        let fs_options = wgpu::PipelineCompilationOptions { constants, ..Default::default() };
-        let writes = if matches!(mode, Mode::Clear | Mode::DepthWrite) {
-            wgpu::ColorWrites::empty()
-        } else {
-            wgpu::ColorWrites::ALL
-        };
-        let targets = [
-            Some(wgpu::ColorTargetState {
-                format: FORMAT,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: writes,
-            }),
-            Some(wgpu::ColorTargetState { format: temporal::AUX_FORMAT, blend: None, write_mask: writes }),
-        ];
-        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("raster t"),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module: &self.raster_shader,
-                entry_point: Some(vs),
-                compilation_options: Default::default(),
-                buffers: if mode == Mode::Clear { &[] } else { &buffers },
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &self.raster_shader,
-                entry_point: Some(&fs),
-                compilation_options: fs_options,
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
     }
 
     pub fn device(&self) -> &wgpu::Device {
@@ -2735,26 +2548,24 @@ impl Renderer {
         let depth_view = depth.as_ref().map(|t| t.create_view(&Default::default()));
         let is_t = temporal.is_some();
         // Depth-only draws need no luma: never lit.
-        let shading = |m: Mode| (lit_frame && m != Mode::DepthWrite) as u8;
+        let lit = |m: Mode| lit_frame && m != Mode::DepthWrite;
+        let raster =
+            |mode, variant, lit| self.pipes.get(pipes::Key::Raster { samples, mode, variant, temporal: is_t, lit });
+        let id = |mode| self.pipes.get(pipes::Key::Id { mode, variant });
         let pipelines: Vec<(Mode, wgpu::RenderPipeline)> = if id_pass {
-            [Mode::Test, Mode::DepthWrite, Mode::Background].map(|m| (m, self.id_pipeline(m, variant))).into()
+            [Mode::Test, Mode::DepthWrite, Mode::Background].map(|m| (m, id(m))).into()
         } else if q.depth {
-            [Mode::Test, Mode::DepthWrite, Mode::Background]
-                .map(|m| (m, self.raster_pipeline(samples, m, variant, is_t, shading(m))))
-                .into()
+            [Mode::Test, Mode::DepthWrite, Mode::Background].map(|m| (m, raster(m, variant, lit(m)))).into()
         } else {
-            vec![(Mode::Plain, self.raster_pipeline(samples, Mode::Plain, variant, is_t, shading(Mode::Plain)))]
+            vec![(Mode::Plain, raster(Mode::Plain, variant, lit(Mode::Plain)))]
         };
         // The material pipelines, for the runs with a material.
         let mat_pipelines: Vec<(Mode, wgpu::RenderPipeline)> = match slots.mat_variant {
-            Some(v) => pipelines.iter().map(|(m, _)| (*m, self.raster_pipeline(samples, *m, v, is_t, 0))).collect(),
+            Some(v) => pipelines.iter().map(|(m, _)| (*m, raster(*m, v, false))).collect(),
             None => Vec::new(),
         };
-        let clear_pipeline = if id_pass {
-            Some(self.id_pipeline(Mode::Clear, variant))
-        } else {
-            q.depth.then(|| self.raster_pipeline(samples, Mode::Clear, variant, is_t, 0))
-        };
+        let clear_pipeline =
+            if id_pass { Some(id(Mode::Clear)) } else { q.depth.then(|| raster(Mode::Clear, variant, false)) };
         let dummy = (variant != Variant::Original).then(|| self.pack_dummy(variant));
         self.pack_stats.draws = runs.len() as u32;
         let colour = Some(wgpu::RenderPassColorAttachment {
@@ -3235,27 +3046,35 @@ impl Renderer {
             bind_group_layouts: &[Some(&self.compose_layout)],
             immediate_size: 0,
         });
-        let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("compose"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &self.compose_shader,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
+        let p = crate::pipes::build(
+            &self.device,
+            "compose",
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("compose"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &self.compose_shader,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.compose_shader,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
             },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &self.compose_shader,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
         self.compose = Some((format, p.clone()));
         p
     }

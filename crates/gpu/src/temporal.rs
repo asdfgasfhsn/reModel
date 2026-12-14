@@ -818,31 +818,35 @@ impl Renderer {
                     bind_group_layouts: &[Some(&self.temporal.sharpen_layout)],
                     immediate_size: 0,
                 });
-                let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("sharpen"),
-                    layout: Some(&layout),
-                    vertex: wgpu::VertexState {
-                        module: &self.temporal.shader,
-                        entry_point: Some("vs"),
-                        compilation_options: Default::default(),
-                        buffers: &[],
+                let p = crate::pipes::build(
+                    &self.device,
+                    "sharpen",
+                    &wgpu::RenderPipelineDescriptor {
+                        label: Some("sharpen"),
+                        layout: Some(&layout),
+                        vertex: wgpu::VertexState {
+                            module: &self.temporal.shader,
+                            entry_point: Some("vs"),
+                            compilation_options: Default::default(),
+                            buffers: &[],
+                        },
+                        primitive: wgpu::PrimitiveState::default(),
+                        depth_stencil: None,
+                        multisample: wgpu::MultisampleState::default(),
+                        fragment: Some(wgpu::FragmentState {
+                            module: &self.temporal.shader,
+                            entry_point: Some("fs_sharpen"),
+                            compilation_options: Default::default(),
+                            targets: &[Some(wgpu::ColorTargetState {
+                                format: HISTORY_FORMAT,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            })],
+                        }),
+                        multiview_mask: None,
+                        cache: None,
                     },
-                    primitive: wgpu::PrimitiveState::default(),
-                    depth_stencil: None,
-                    multisample: wgpu::MultisampleState::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module: &self.temporal.shader,
-                        entry_point: Some("fs_sharpen"),
-                        compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: HISTORY_FORMAT,
-                            blend: None,
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                    }),
-                    multiview_mask: None,
-                    cache: None,
-                });
+                );
                 self.temporal.sharpen = Some(p.clone());
                 p
             }
@@ -897,31 +901,35 @@ impl Renderer {
                     bind_group_layouts: &[Some(&self.temporal.layout)],
                     immediate_size: 0,
                 });
-                let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("resolve"),
-                    layout: Some(&layout),
-                    vertex: wgpu::VertexState {
-                        module: &self.temporal.shader,
-                        entry_point: Some("vs"),
-                        compilation_options: Default::default(),
-                        buffers: &[],
+                let p = crate::pipes::build(
+                    &self.device,
+                    "resolve",
+                    &wgpu::RenderPipelineDescriptor {
+                        label: Some("resolve"),
+                        layout: Some(&layout),
+                        vertex: wgpu::VertexState {
+                            module: &self.temporal.shader,
+                            entry_point: Some("vs"),
+                            compilation_options: Default::default(),
+                            buffers: &[],
+                        },
+                        primitive: wgpu::PrimitiveState::default(),
+                        depth_stencil: None,
+                        multisample: wgpu::MultisampleState::default(),
+                        fragment: Some(wgpu::FragmentState {
+                            module: &self.temporal.shader,
+                            entry_point: Some(entry),
+                            compilation_options: Default::default(),
+                            targets: &[Some(wgpu::ColorTargetState {
+                                format,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            })],
+                        }),
+                        multiview_mask: None,
+                        cache: None,
                     },
-                    primitive: wgpu::PrimitiveState::default(),
-                    depth_stencil: None,
-                    multisample: wgpu::MultisampleState::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module: &self.temporal.shader,
-                        entry_point: Some(entry),
-                        compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format,
-                            blend: None,
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                    }),
-                    multiview_mask: None,
-                    cache: None,
-                });
+                );
                 self.temporal.resolve[k] = Some(p.clone());
                 p
             }
