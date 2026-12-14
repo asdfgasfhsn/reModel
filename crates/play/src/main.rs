@@ -1896,6 +1896,13 @@ struct Play {
     bezel_list: (Option<&'static str>, bool, Vec<String>),
     /// The surround's spec when there is no frame: one shared, not made each draw.
     no_spec: Arc<surround::Spec>,
+    /// The surround takes the spill beside a wide frame (a sidecar's `wide =
+    /// spill` with Surround on Art): held with a margin, so a resize across
+    /// the threshold does not flicker it.
+    spill_up: bool,
+    /// Redraws left in which the surface is still copyable after a surround
+    /// job last read the picture (so it is not reconfigured at each flicker).
+    copy_hold: u32,
     gpu: Option<Gpu>,
     keys: HashSet<KeyCode>,
     gilrs: Option<Gilrs>,
@@ -3312,13 +3319,17 @@ impl Play {
     fn surround_job(&mut self, w: u32, h: u32, pic: [u32; 4], pad: f32, snap: bool) -> Option<surround_gpu::Job> {
         let mut mode = self.values.surround;
         // A frame whose sidecar says `wide = spill` has the spill beside it
-        // even with Surround on Art, once the frame leaves room there.
-        if mode == surround::Mode::Art
-            && self
+        // even with Surround on Art, once the frame leaves room there (taken
+        // from 4 px of room, kept down to 1: a resize across it does not flicker).
+        if mode == surround::Mode::Art {
+            let room = self
                 .frame_plan(w, h)
-                .is_some_and(|(f, p)| p.fill == bezel_frame::Fill::Spill && f.side_space(p, w, h) > 2.0)
-        {
-            mode = surround::Mode::Both;
+                .filter(|(_, p)| p.fill == bezel_frame::Fill::Spill)
+                .map(|(f, p)| f.side_space(p, w, h));
+            self.spill_up = room.is_some_and(|r| r > if self.spill_up { 1.0 } else { 4.0 });
+            if self.spill_up {
+                mode = surround::Mode::Both;
+            }
         }
         let s = self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
         if mode == surround::Mode::Off {
@@ -3334,35 +3345,60 @@ impl Play {
         let bezel = self.values.bezel;
         let frame = self.frame.as_mut().filter(|_| bezel);
         let spec = frame.as_ref().map(|f| f.sidecar.spec.clone()).unwrap_or_else(|| self.no_spec.clone());
-        let (image, lamps, gloss) = match (plan, frame) {
+        let (image, lamps, gloss, wall) = match (plan, frame) {
             (Some(plan), Some(f)) => {
                 // A still takes its own size at once; a window's frame is
                 // composed on a worker and the last one drawn meanwhile.
                 let imgs = if snap { f.still(plan, w, h, !spill) } else { f.images(plan, w, h, !spill) };
-                (imgs.as_ref().map(|i| i.frame.clone()), f.lamp_rects(plan, w, h), imgs.and_then(|i| i.gloss))
+                // A dark fill beside the frame is the wall the screen lights.
+                let wall =
+                    if plan.fill == bezel_frame::Fill::Dark && imgs.is_some() { f.side_space(plan, w, h) } else { 0.0 };
+                (imgs.as_ref().map(|i| i.frame.clone()), f.lamp_rects(plan, w, h), imgs.and_then(|i| i.gloss), wall)
             }
-            _ => (None, Vec::new(), None),
+            _ => (None, Vec::new(), None, 0.0),
         };
         // The built-in strips, when they are lit: this pass draws them, not egui.
         let strip = self.strip_rect(w, pic, pad, snap).and_then(|r| self.bezel.as_ref().map(|b| (b.strip.clone(), r)));
         let strip = strip.filter(|_| image.is_none());
-        let light = self.lighting_for(image.is_some() || strip.is_some(), snap);
+        // (The frame's lighting suggestion is for the frame, not the strips drawn
+        // when it is hidden.)
+        let light = self.lighting_for(image.is_some() || strip.is_some(), snap, image.is_some());
         let strip = strip.filter(|_| light != bezel_frame::Lighting::Off);
         if !spill && image.is_none() && strip.is_none() {
             return None;
         }
         // `--shot-frames`: each draw is one game frame later.
         let dt = self.opts.shot_frames.as_ref().map(|_| 1.0 / FPS as f32);
-        Some(surround_gpu::Job { mode, pic, spec, game, frame: image, lamps, signals, light, strip, gloss, snap, dt })
+        // The streaks and bound values stand still while the game is (the menu
+        // over it, photo mode); a network game runs on under its menu.
+        let net_game = self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview);
+        let paused = (self.menu.open && !net_game) || self.paused_at.is_some() || self.photo.is_some();
+        Some(surround_gpu::Job {
+            mode,
+            pic,
+            spec,
+            game,
+            frame: image,
+            lamps,
+            signals,
+            light,
+            strip,
+            gloss,
+            snap,
+            dt,
+            paused,
+            wall,
+        })
     }
 
     /// The level the frame (or the strips) is lit at: the player's pick, else
     /// the frame's suggestion, else Subtle; Off where nothing is drawn or the
     /// picture cannot be copied for the glow (`bezel_light`). `art`: a frame or
-    /// the strips are drawn.
-    fn lighting_for(&self, art: bool, snap: bool) -> bezel_frame::Lighting {
+    /// the strips are drawn; `framed`: it is the player's frame (not the strips,
+    /// which a hidden frame leaves), so its suggestion counts.
+    fn lighting_for(&self, art: bool, snap: bool, framed: bool) -> bezel_frame::Lighting {
         let can_copy = snap || self.gpu.as_ref().is_some_and(|g| g.copy_src_offered);
-        let suggested = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.lighting);
+        let suggested = self.frame.as_ref().filter(|_| self.values.bezel && framed).and_then(|f| f.sidecar.lighting);
         bezel_light::effective(self.values.lighting, suggested, art && can_copy && self.photo.is_none())
     }
 
@@ -3374,28 +3410,22 @@ impl Play {
                 && self.values.surround == surround::Mode::Art
                 && self.session.as_ref().is_some_and(|s| !s.preview && s.link.is_none())
         })?;
-        if self.lighting_for(true, snap) == bezel_frame::Lighting::Off {
+        if self.lighting_for(true, snap, false) == bezel_frame::Lighting::Off {
             return None;
         }
         bezel::layout(w, (pic[0], pic[1], pic[2], pic[3]), pad, b.size)
     }
 
-    /// The surface is copyable (`COPY_SRC`) just while the surround's spill
-    /// or `--frame-log` reads it back; reconfigured when that changes.
+    /// The surface is copyable (`COPY_SRC`) just while a surround job reads
+    /// the picture back (the spill, the lighting; `copy_hold` keeps it a
+    /// little after the last one) or `--frame-log` does; reconfigured when
+    /// that changes. A picture that fills the window, a hidden frame and Off
+    /// never ask.
     fn sync_surface_copy(&mut self) {
         let want_log = self.opts.frame_log.is_some();
-        let wide_spill = self.values.surround == surround::Mode::Art
-            && self.frame.as_ref().is_some_and(|f| f.sidecar.wide == Some(bezel_frame::Fill::Spill));
-        // (The lighting reads the picture for the glow, as the spill does.)
-        // Only where the level in force is not Off and a frame or the strips are drawn.
-        let art = self.values.surround.art()
-            && self.values.bezel
-            && (self.frame.is_some() || self.bezel.is_some())
-            && self.session.as_ref().is_some_and(|s| !s.preview && s.link.is_none());
-        let lit = self.lighting_for(art, true) != bezel_frame::Lighting::Off;
-        let spill = self.values.surround.spill() || lit || wide_spill;
+        let hold = self.copy_hold > 0;
         let Some(g) = &mut self.gpu else { return };
-        let want = want_log || (g.copy_src_offered && spill);
+        let want = want_log || (g.copy_src_offered && hold);
         if want == g.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
             return;
         }
@@ -5888,6 +5918,12 @@ impl Play {
             )
         });
         let surround_job = pic_rect.and_then(|(w, h, pic, pad)| self.surround_job(w, h, pic, pad, false));
+        // A job that reads the picture keeps the surface copyable for a while (about 2 s).
+        let wants = pic_rect.zip(surround_job.as_ref()).is_some_and(|((w, h, ..), j)| j.wants_copy([w, h]));
+        self.copy_hold = if wants { 120 } else { self.copy_hold.saturating_sub(1) };
+        if wants {
+            self.sync_surface_copy();
+        }
         let time_gpu = self.want_gpu_time();
         let vrr_now = self.vrr_on();
         let Some(g) = &mut self.gpu else { return };
@@ -8167,6 +8203,8 @@ fn main() {
         bezel: None,
         bezel_list: (None, false, Vec::new()),
         no_spec: Arc::default(),
+        spill_up: false,
+        copy_hold: 0,
         frame: None,
         frame_for: None,
         frame_load: None,

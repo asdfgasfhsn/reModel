@@ -5,10 +5,13 @@
 //   fs_down  averages the picture's copy into 64 x 48 cells and eases them
 //            towards it from the frame before, change-capped (the flash
 //            limit: the spill never strobes, whatever the game draws);
-//   fs_main  draws outside the picture's rectangle: the spill (each edge
-//            row carried outwards, or the whole picture as ambient light),
-//            speed streaks (procedural, from the time and one rate), then
-//            the frame's art over it all, then the lamps as light.
+//   fs_main  draws outside the picture's rectangle (and a thin band just
+//            inside it, for the glass): the spill (each edge row carried
+//            outwards, or the whole picture as ambient light), speed streaks
+//            (procedural, from the time and one rate), then the frame's art
+//            over it all, then the lamps as light. The host scissors the
+//            draw to those borders (surround_gpu.rs), so the picture's
+//            middle never runs it.
 // Colours are display values (the surface isn't sRGB), blended premultiplied.
 
 const MAX_LAMPS: u32 = 16u;
@@ -29,7 +32,9 @@ struct Params {
     lamp_rect: array<vec4f, 16>,
     lamp_col: array<vec4f, 16>,
     // Lighting (surround_light.wgsl): glow, reflection, glare and room light
-    // strengths; the screen shadow's, then spare; the built-in strips' rectangle.
+    // strengths; the screen shadow's, the width of the dark fill on each
+    // side of the frame (0: none) and the wall glow's strength; the built-in
+    // strips' rectangle.
     lit: vec4f,
     lit2: vec4f,
     strip: vec4f,
@@ -46,11 +51,33 @@ struct Params {
 
 const CELLS: vec2f = vec2f(64.0, 48.0);
 
-@vertex
-fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+fn tri(i: u32) -> vec4f {
     let x = f32((i << 1u) & 2u);
     let y = f32(i & 2u);
     return vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
+}
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    return tri(i);
+}
+
+// The main pass's vertex stage also reads what is the same all over the
+// target, once: the picture's mean colour (surround_light.wgsl).
+struct MainIn {
+    @builtin(position) pos: vec4f,
+    @location(0) @interpolate(flat) mean: vec3f,
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) i: u32) -> MainIn {
+    var o: MainIn;
+    o.pos = tri(i);
+    o.mean = vec3f(0.0);
+    if ((u32(pr.misc.w) & 32u) != 0u) {
+        o.mean = picture_mean();
+    }
+    return o;
 }
 
 // ---- the small copy ------------------------------------------------------
@@ -175,8 +202,8 @@ fn lamp_light(p: vec2f) -> vec3f {
 }
 
 @fragment
-fn fs_main(@builtin(position) fp: vec4f) -> @location(0) vec4f {
-    let p = fp.xy;
+fn fs_main(in: MainIn) -> @location(0) vec4f {
+    let p = in.pos.xy;
     let flags = u32(pr.misc.w);
     let inside = p.x >= pr.pic.x && p.x < pr.pic.x + pr.pic.z && p.y >= pr.pic.y && p.y < pr.pic.y + pr.pic.w;
     // Premultiplied; what the surround is made of outside the picture.
@@ -194,15 +221,18 @@ fn fs_main(@builtin(position) fp: vec4f) -> @location(0) vec4f {
     }
     var frame = vec4f(0.0);
     if ((flags & 8u) != 0u) {
-        frame = textureLoad(tex_b, vec2i(p), 0);
+        // Scaled to the target: while a resize settles, the last image is
+        // stretched over the new window.
+        frame = textureSampleLevel(tex_b, smp, p / pr.size, 0.0);
     }
     if ((flags & 16u) != 0u) {
         frame = strip_art(p, inside);
     }
     if ((flags & 32u) != 0u) {
-        frame = lit_frame(p, frame, flags);
+        frame = lit_frame(p, frame, flags, in.mean);
         if (inside) {
-            // The glass: the frame's lip shades the picture's edge, a glare lies across it.
+            // The glass (only its thin band is drawn): the frame's lip shades the
+            // picture's edge, a glare lies along it.
             base = glass(p, flags);
         }
     }
@@ -210,7 +240,8 @@ fn fs_main(@builtin(position) fp: vec4f) -> @location(0) vec4f {
     // Streaks are over the spill and under the art.
     let under = vec4f(streak, 0.0);
     res = vec4f(res.rgb + under.rgb * (1.0 - frame.a), res.a);
-    let glow = lamp_light(p);
+    // A lamp's glow does not reach into the picture.
+    let glow = select(lamp_light(p), vec3f(0.0), inside);
     res = vec4f(res.rgb + glow, res.a);
     if (res.a <= 0.0 && max(res.r, max(res.g, res.b)) <= 0.0) { discard; }
     return res;

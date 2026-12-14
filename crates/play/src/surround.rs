@@ -104,12 +104,26 @@ pub struct Lamp {
     pub color: [f32; 3],
 }
 
+/// What a bind's target is, resolved when the sidecar is read (not by name
+/// each frame).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Slot {
+    Streaks,
+    Spill,
+    /// A lamp, by its index in the spec.
+    Lamp(usize),
+}
+
 /// A binding (`bind = TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS]`).
 #[derive(Clone, PartialEq, Debug)]
 pub struct Bind {
     /// `streaks` (its rate), `spill` (its brightness) or a lamp's name.
     pub target: String,
     pub signal: String,
+    /// The target resolved (None: it names nothing, see `unknown_targets`).
+    pub slot: Option<Slot>,
+    /// The signal's index in `SIGNALS`.
+    pub sig: usize,
     /// The signal's range and the range it maps to.
     pub remap: [f32; 4],
     /// The smoothing time constant, milliseconds.
@@ -141,7 +155,22 @@ pub const SIGNALS: [&str; 13] = [
     "lamp.leader",
 ];
 
+/// The first of `SIGNALS` the game's lamps drive (they hold their peak).
+const FIRST_LAMP_SIGNAL: usize = 7;
+
 impl Spec {
+    /// Resolve every bind's target against the lamps (a lamp may be declared
+    /// after the binds that name it).
+    fn resolve(&mut self) {
+        for b in &mut self.binds {
+            b.slot = match b.target.as_str() {
+                "streaks" => Some(Slot::Streaks),
+                "spill" => Some(Slot::Spill),
+                t => self.lamps.iter().position(|l| l.name == t).map(Slot::Lamp),
+            };
+        }
+    }
+
     /// Targets of binds that name nothing: not `streaks`, `spill` or a lamp.
     pub fn unknown_targets(&self) -> Vec<&str> {
         let mut v: Vec<&str> = Vec::new();
@@ -189,6 +218,7 @@ impl Spec {
                     return Err(format!("lamp: {} is already there", l.name));
                 }
                 self.lamps.push(l);
+                self.resolve();
             }
             "bind" => {
                 let b = parse_bind(v)?;
@@ -196,6 +226,7 @@ impl Spec {
                     return Err(format!("bind: at most {MAX_BINDS}"));
                 }
                 self.binds.push(b);
+                self.resolve();
             }
             _ => return Err(format!("unknown key {key}")),
         }
@@ -270,7 +301,8 @@ fn parse_bind(v: &str) -> Result<Bind, String> {
     if i != rest.len() {
         return Err(bad("something left over"));
     }
-    Ok(Bind { target: target.into(), signal: signal.into(), remap, smooth_ms })
+    let sig = SIGNALS.iter().position(|s| *s == signal).expect("checked above");
+    Ok(Bind { target: target.into(), signal: signal.into(), slot: None, sig, remap, smooth_ms })
 }
 
 /// The tier 0 input signals this redraw (0 to 1 each; `gas` is None where the
@@ -290,6 +322,11 @@ pub struct Signals {
 }
 
 impl Signals {
+    /// The signal `SIGNALS[i]`.
+    pub fn at(&self, i: usize) -> Option<f32> {
+        self.get(SIGNALS[i])
+    }
+
     pub fn get(&self, name: &str) -> Option<f32> {
         match name {
             "game.speed" => self.speed,
@@ -404,10 +441,10 @@ impl Binder {
 
     /// The first bind for `target` whose signal the game provides, mapped:
     /// None if there is none (the target keeps its default).
-    fn wanted(spec: &Spec, signals: &Signals, target: &str) -> Option<(f32, f32, bool)> {
-        spec.binds.iter().filter(|b| b.target == target).find_map(|b| {
-            let v = signals.get(&b.signal)?;
-            Some((remap(v, b.remap), b.smooth_ms, b.signal.starts_with("lamp.")))
+    fn wanted(spec: &Spec, signals: &Signals, slot: Slot) -> Option<(f32, f32, bool)> {
+        spec.binds.iter().filter(|b| b.slot == Some(slot)).find_map(|b| {
+            let v = signals.at(b.sig)?;
+            Some((remap(v, b.remap), b.smooth_ms, b.sig >= FIRST_LAMP_SIGNAL))
         })
     }
 
@@ -416,8 +453,8 @@ impl Binder {
         let first = !self.started;
         self.started = true;
         let dt = dt.clamp(0.0, 0.25);
-        let go = |cur: &mut f32, held: &mut f32, target: &str, default: f32, range: f32| {
-            let (mut to, ms, from_lamp) = Self::wanted(spec, signals, target).unwrap_or((default, 0.0, false));
+        let go = |cur: &mut f32, held: &mut f32, slot: Slot, default: f32, range: f32| {
+            let (mut to, ms, from_lamp) = Self::wanted(spec, signals, slot).unwrap_or((default, 0.0, false));
             to = to.clamp(0.0, range);
             if from_lamp {
                 // Peak-hold: the value falls from its peak over LAMP_HOLD, not at once.
@@ -429,12 +466,23 @@ impl Binder {
             *cur = if first { to } else { smooth_step(*cur, to, dt, ms, range) };
         };
         let mut none = 0.0;
-        go(&mut self.out.rate, &mut none, "streaks", STREAKS_IDLE, RATE_MAX);
-        go(&mut self.out.spill, &mut none, "spill", 1.0, SPILL_MAX);
-        for (i, l) in spec.lamps.iter().enumerate().take(MAX_LAMPS) {
-            go(&mut self.out.lamps[i], &mut self.held[i], &l.name, 0.0, LAMP_MAX);
+        go(&mut self.out.rate, &mut none, Slot::Streaks, STREAKS_IDLE, RATE_MAX);
+        go(&mut self.out.spill, &mut none, Slot::Spill, 1.0, SPILL_MAX);
+        for i in 0..spec.lamps.len().min(MAX_LAMPS) {
+            go(&mut self.out.lamps[i], &mut self.held[i], Slot::Lamp(i), 0.0, LAMP_MAX);
         }
         &self.out
+    }
+}
+
+/// The seconds the streaks' clock and the bindings move by in a draw that
+/// took `dt`: none while the game is paused (the menu open, photo mode, no
+/// game), so the streaks hold still instead of running under the menu.
+pub fn anim_dt(dt: f32, paused: bool) -> f32 {
+    if paused {
+        0.0
+    } else {
+        dt
     }
 }
 
@@ -504,6 +552,46 @@ mod tests {
         for i in 0..3 {
             assert!(hi[i] - lo[i] < 0.5, "target {i} swings {} of its range", hi[i] - lo[i]);
         }
+    }
+
+    /// Streaks and bound values stand still while paused, and go on after.
+    #[test]
+    fn streaks_pause_with_the_game() {
+        assert_eq!(anim_dt(0.016, true), 0.0);
+        assert_eq!(anim_dt(0.016, false), 0.016);
+        let (s, _) = spec(&[("lamp", "go 1,2,3,4 #fff"), ("bind", "go input.start smooth 500")]);
+        let mut b = Binder::default();
+        let mut clock = 0.0f32;
+        let on = Signals { start: 1.0, ..Default::default() };
+        b.step(&s, &Signals::default(), 0.016);
+        for _ in 0..30 {
+            let dt = anim_dt(0.016, true);
+            clock += dt;
+            assert_eq!(b.step(&s, &on, dt).lamps[0], 0.0, "a paused binder does not move");
+        }
+        assert_eq!(clock, 0.0);
+        for _ in 0..30 {
+            clock += anim_dt(0.016, false);
+            b.step(&s, &on, anim_dt(0.016, false));
+        }
+        assert!(clock > 0.4 && b.step(&s, &on, 0.0).lamps[0] > 0.0);
+    }
+
+    /// Targets and signals are resolved when the lines are read, whatever the order.
+    #[test]
+    fn binds_are_resolved_at_load() {
+        let (s, bad) = spec(&[
+            ("bind", "go game.speed"),
+            ("bind", "streaks input.gas"),
+            ("bind", "nosuch input.start"),
+            ("lamp", "go 1,2,3,4 #fff"),
+        ]);
+        assert!(bad.is_empty());
+        assert_eq!(s.binds[0].slot, Some(Slot::Lamp(0)));
+        assert_eq!(s.binds[1].slot, Some(Slot::Streaks));
+        assert_eq!(s.binds[2].slot, None);
+        assert_eq!(SIGNALS[s.binds[0].sig], "game.speed");
+        assert_eq!(SIGNALS[FIRST_LAMP_SIGNAL], "lamp.start");
     }
 
     #[test]

@@ -23,14 +23,17 @@ pub struct Strengths {
     pub room: f32,
     /// The frame's lip darkening the picture's edge.
     pub shadow: f32,
+    /// The picture's edge colour on the wall beside the frame, on a dark
+    /// fill (a wide display): the screen lighting a dim room.
+    pub wall: f32,
 }
 
 impl Strengths {
-    pub const NONE: Strengths = Strengths { glow: 0.0, reflection: 0.0, glare: 0.0, room: 0.0, shadow: 0.0 };
+    pub const NONE: Strengths = Strengths { glow: 0.0, reflection: 0.0, glare: 0.0, room: 0.0, shadow: 0.0, wall: 0.0 };
 
-    /// The pass's parameters: `lit` (glow, reflection, glare, room), `lit2` (shadow).
+    /// The pass's parameters: `lit` (glow, reflection, glare, room), `lit2` (shadow, the dark fill's width (set by the pass), the wall glow).
     pub fn params(&self) -> ([f32; 4], [f32; 4]) {
-        ([self.glow, self.reflection, self.glare, self.room], [self.shadow, 0.0, 0.0, 0.0])
+        ([self.glow, self.reflection, self.glare, self.room], [self.shadow, 0.0, self.wall, 0.0])
     }
 }
 
@@ -39,11 +42,15 @@ pub fn strengths(level: Lighting) -> Strengths {
     match level {
         Lighting::Off => Strengths::NONE,
         // Glow and shadow, and a little of the room light: no glare, no reflection.
-        Lighting::Subtle => Strengths { glow: 0.45, reflection: 0.0, glare: 0.0, room: 0.30, shadow: 0.28 },
+        Lighting::Subtle => Strengths { glow: 0.45, reflection: 0.0, glare: 0.0, room: 0.30, shadow: 0.28, wall: 0.18 },
         // All five, moderate.
-        Lighting::Cabinet => Strengths { glow: 0.80, reflection: 0.20, glare: 0.10, room: 0.60, shadow: 0.38 },
+        Lighting::Cabinet => {
+            Strengths { glow: 0.80, reflection: 0.20, glare: 0.10, room: 0.60, shadow: 0.38, wall: 0.38 }
+        }
         // A dark room, everything up.
-        Lighting::Showroom => Strengths { glow: 1.25, reflection: 0.38, glare: 0.18, room: 1.0, shadow: 0.50 },
+        Lighting::Showroom => {
+            Strengths { glow: 1.25, reflection: 0.38, glare: 0.18, room: 1.0, shadow: 0.50, wall: 0.62 }
+        }
     }
 }
 
@@ -67,7 +74,7 @@ mod tests {
         let all: Vec<Strengths> = Lighting::ALL.iter().map(|l| strengths(*l)).collect();
         for w in all.windows(2) {
             let (a, b) = (w[0], w[1]);
-            assert!(b.glow > a.glow && b.room > a.room && b.shadow > a.shadow);
+            assert!(b.glow > a.glow && b.room > a.room && b.shadow > a.shadow && b.wall > a.wall);
             assert!(b.reflection >= a.reflection && b.glare >= a.glare);
         }
         // Subtle has no glare or reflection (some find them in the way).

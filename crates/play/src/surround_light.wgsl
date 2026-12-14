@@ -12,7 +12,11 @@
 //   reflection   a blurred, mirrored picture on the glossy part of the frame;
 //   room light   the frame's overall brightness following the picture's mean;
 //   shadow       the frame's lip darkening the picture's edge;
-//   glare        a static soft highlight across the glass.
+//   glare        a static soft highlight along the glass's rim (the thin band
+//                inside the window; the picture's middle is never touched);
+//   wall glow    on a dark fill beside the frame (a wide display): the
+//                picture's edge colour falling on the wall, fading with
+//                distance from the frame, in place of the room light.
 
 const LUMA: vec3f = vec3f(0.299, 0.587, 0.114);
 
@@ -23,7 +27,8 @@ fn pic_dist(p: vec2f) -> f32 {
     return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0);
 }
 
-// The picture's mean colour from the small copy: a 4 x 4 grid of taps.
+// The picture's mean colour from the small copy: a 4 x 4 grid of taps (the
+// vertex stage takes it once and passes it on, flat).
 fn picture_mean() -> vec3f {
     var sum = vec3f(0.0);
     for (var j = 0; j < 4; j++) {
@@ -45,10 +50,32 @@ fn strip_art(p: vec2f, inside: bool) -> vec4f {
     return c;
 }
 
+// How far `p` is from the frame's outer edge on the dark fill (pixels), or
+// -1 where it is not on the fill: the wall (pr.lit2.y is the fill's width at
+// each side).
+fn wall_dist(p: vec2f) -> f32 {
+    let s = pr.lit2.y;
+    if (s <= 2.0 || pr.lit2.z <= 0.0) { return -1.0; }
+    if (p.x < s) { return s - p.x; }
+    let right = pr.size.x - s;
+    if (p.x >= right) { return p.x - right + 1.0; }
+    return -1.0;
+}
+
+// A soft shoulder for the lit frame: as it was below the knee, then
+// approaching white without reaching it, so a pale frame beside a white
+// picture keeps its detail instead of clipping flat.
+fn soft_clip(x: vec3f) -> vec3f {
+    let knee = 0.65;
+    let h = 1.0 - knee;
+    let u = max(x - vec3f(knee), vec3f(0.0));
+    return min(x, vec3f(knee)) + h * u / (u + vec3f(h));
+}
+
 // How glossy the frame is at `p`: the optional mask, else a band along the window.
 fn gloss_at(p: vec2f, d: f32, flags: u32) -> f32 {
     if ((flags & 64u) != 0u) {
-        let m = textureLoad(tex_c, vec2i(p), 0);
+        let m = textureSampleLevel(tex_c, smp, p / pr.size, 0.0);
         return clamp(m.r / max(m.a, 0.004), 0.0, 1.0);
     }
     return 1.0 - smoothstep(0.0, 0.07 * pr.pic.w, d);
@@ -62,16 +89,25 @@ fn gloss_at(p: vec2f, d: f32, flags: u32) -> f32 {
 // and, past 1, all scaled down together, so the pixel never changes faster
 // than the copy itself, whatever the level (the room light's and the glow's
 // static parts are unscaled).
-fn lit_frame(p: vec2f, f: vec4f, flags: u32) -> vec4f {
+fn lit_frame(p: vec2f, f: vec4f, flags: u32, mean_rgb: vec3f) -> vec4f {
     let a = f.a;
     if (a <= 0.0) { return f; }
+    // The dark fill beside the frame: the screen's light on the wall, no room light.
+    let wd = wall_dist(p);
+    if (wd >= 0.0) {
+        let wc = clamp(p, pr.pic.xy, pr.pic.xy + pr.pic.zw);
+        let wuv = (wc - pr.pic.xy) / max(pr.pic.zw, vec2f(1.0));
+        // One term, its gain at most the level's strength (under 1): follows the flash limit.
+        let g_wall = a * pr.lit2.z * exp(-wd / (0.2 * max(pr.size.y, 1.0)));
+        return vec4f(f.rgb + blur(wuv, 0.10) * g_wall, a);
+    }
     let d = max(pic_dist(p), 0.0);
     let dn = d / max(pr.pic.w, 1.0);
     let c = clamp(p, pr.pic.xy, pr.pic.xy + pr.pic.zw);
     let uv = (c - pr.pic.xy) / max(pr.pic.zw, vec2f(1.0));
     let surface = dot(f.rgb / a, LUMA);
     // Room light: the frame's brightness follows the picture's mean (the copy is eased).
-    let mean = dot(picture_mean(), LUMA);
+    let mean = dot(mean_rgb, LUMA);
     let room = pr.lit.w;
     let g_room = 0.75 * room * max(f.r, max(f.g, f.b));
     // Glow: the nearest edge's colour, strongest at the window; a dark surface takes a little less.
@@ -88,14 +124,13 @@ fn lit_frame(p: vec2f, f: vec4f, flags: u32) -> vec4f {
     let k = min(1.0, 1.0 / max(g_room + g_glow + g_refl, 1e-4));
     let rgb = f.rgb * (1.0 - 0.30 * room)
         + k * (f.rgb * (0.75 * room * mean) + glow_col * g_glow + refl * g_refl);
-    return vec4f(rgb, a);
+    return vec4f(soft_clip(rgb / a) * a, a);
 }
 
 // Whether a frame or strip is beside the picture's edge at `q` (just outside it).
 fn frame_beside(q: vec2f, flags: u32) -> f32 {
     if ((flags & 8u) != 0u) {
-        let dims = vec2f(textureDimensions(tex_b));
-        return textureLoad(tex_b, vec2i(clamp(q, vec2f(0.0), dims - 1.0)), 0).a;
+        return textureSampleLevel(tex_b, smp, clamp(q, vec2f(0.0), pr.size - 1.0) / pr.size, 0.0).a;
     }
     if ((flags & 16u) != 0u) {
         let r = pr.strip;
@@ -113,6 +148,9 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
     let w = 0.035 * pr.pic.w;
     let lo = pr.pic.xy;
     let hi = pr.pic.xy + pr.pic.zw;
+    // How far inside the nearest edge: the glass is only the band w wide.
+    let depth = min(min(p.x - lo.x, hi.x - p.x), min(p.y - lo.y, hi.y - p.y));
+    if (depth >= w) { return vec4f(0.0); }
     // Each edge: its distance inside, whether art is just outside it.
     let e_l = (1.0 - smoothstep(0.0, w, p.x - lo.x)) * frame_beside(vec2f(lo.x - 3.0, p.y), flags);
     let e_r = (1.0 - smoothstep(0.0, w, hi.x - p.x)) * frame_beside(vec2f(hi.x + 3.0, p.y), flags);
@@ -121,9 +159,11 @@ fn glass(p: vec2f, flags: u32) -> vec4f {
     // Deeper at the top (the lip, light from above), lighter at the sides and the bottom.
     let edge = max(max(e_t, 0.55 * max(e_l, e_r)), 0.4 * e_b);
     let shade = pr.lit2.x * edge * edge * 1.3;
-    // Glare: a soft band lying across the glass from the top left, no input.
+    // Glare: a soft band lying across the glass from the top left, no input;
+    // only its end at the rim shows (the glass's band), never the picture's middle.
     let t = dot(uv, normalize(vec2f(0.8, 0.6)));
     let x = (t - 0.42) / 0.17;
-    let glare = pr.lit.z * exp(-x * x) * (1.0 - 0.6 * uv.y);
+    let rim = 1.0 - smoothstep(0.0, w, depth);
+    let glare = pr.lit.z * 1.5 * exp(-x * x) * (1.0 - 0.6 * uv.y) * rim;
     return vec4f(vec3f(glare), clamp(shade, 0.0, 0.9));
 }

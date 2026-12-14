@@ -500,9 +500,24 @@ fn set_overlay_textures(core: &mut Core, o: &OverlayPaint) {
 
 /// Paint `o` over `target` and submit.
 pub fn paint_overlay(core: &mut Core, o: &OverlayPaint, target: &wgpu::TextureView) {
+    paint_overlay_after(core, o, target, None);
+}
+
+/// [`paint_overlay`], with the surround pass for `surround` (its job and the
+/// target's texture) encoded first into the same command buffer: one submit
+/// for both.
+pub fn paint_overlay_after(
+    core: &mut Core,
+    o: &OverlayPaint,
+    target: &wgpu::TextureView,
+    surround: Option<(&crate::surround_gpu::Job, &wgpu::Texture)>,
+) {
     set_overlay_textures(core, o);
     let (device, queue) = (core.renderer.device(), core.renderer.queue());
     let mut enc = device.create_command_encoder(&Default::default());
+    if let Some((job, texture)) = surround {
+        core.surround.encode(device, queue, &mut enc, texture, job);
+    }
     let extra = core.egui.update_buffers(device, queue, &mut enc, &o.jobs, &o.screen);
     {
         let load = if o.clear { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load };
@@ -616,11 +631,15 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     if let Some(p) = &job.photo {
         crate::photo::draw(core, p, &target, &job.view, job.origin, job.config.format);
     }
-    if let (Some(sj), None) = (&job.surround, &job.photo) {
-        core.surround.draw(core.renderer.device(), core.renderer.queue(), &frame.texture, sj);
+    let sj = job.surround.as_ref().filter(|_| job.photo.is_none());
+    match (&job.overlay, sj) {
+        // The surround pass shares the overlay's command buffer.
+        (Some(o), sj) => paint_overlay_after(core, o, &target, sj.map(|j| (j, &frame.texture))),
+        (None, Some(sj)) => core.surround.draw(core.renderer.device(), core.renderer.queue(), &frame.texture, sj),
+        (None, None) => {}
     }
-    if let Some(o) = &job.overlay {
-        paint_overlay(core, o, &target);
+    if sj.is_none() {
+        core.surround.idle();
     }
     let draw = t.elapsed();
     let gpu = match &mut core.gpu_timer {

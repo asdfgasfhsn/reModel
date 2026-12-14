@@ -115,6 +115,8 @@ fn job(mode: Mode) -> Job {
         gloss: None,
         snap: true,
         dt: None,
+        paused: false,
+        wall: 0.0,
     }
 }
 
@@ -238,6 +240,9 @@ fn the_spill_does_not_jump_with_the_picture() {
     // First draw takes the black picture at once; the next, a white one.
     let black = target(&device, &queue, 320, 240, |_, _| [0, 0, 0, 255]);
     s.draw(&device, &queue, &black, &j);
+    // (The small copy is made every second draw: one more black, then the white is taken.)
+    j.snap = false;
+    s.draw(&device, &queue, &black, &j);
     let white =
         target(&device, &queue, 320, 240, |x, _| if (80..240).contains(&x) { [255; 4] } else { [0, 0, 0, 255] });
     j.snap = false;
@@ -288,6 +293,8 @@ fn surround_pass_cost() {
             ("opaque frame, subtle", Mode::Art, true, false, Lighting::Subtle),
             ("opaque frame, cabinet", Mode::Art, true, false, Lighting::Cabinet),
             ("opaque frame, showroom", Mode::Art, true, false, Lighting::Showroom),
+            ("strips, subtle", Mode::Art, false, false, Lighting::Subtle),
+            ("strips, showroom", Mode::Art, false, false, Lighting::Showroom),
         ] {
             let opaque = name.starts_with("opaque");
             let t = target(&device, &queue, w, h, |x, y| [(x / 8) as u8, (y / 8) as u8, 90, 255]);
@@ -299,6 +306,10 @@ fn surround_pass_cost() {
             j.light = light;
             if streaks {
                 Arc::make_mut(&mut j.spec).layers.push(Layer::Streaks);
+            }
+            if name.starts_with("strips") {
+                let img = Image::fresh(Arc::new(egui::ColorImage::filled([160, 120], egui::Color32::from_gray(100))));
+                j.strip = Some((img, [0.0, 0.0, w as f32, h as f32]));
             }
             if art {
                 j.frame = Some(if opaque {
@@ -382,8 +393,9 @@ fn the_frame_is_lit_by_the_picture() {
     let edge = at(&sub, 320, 82, 100);
     assert!(edge[2] < 255 - 15, "shadow at the edge: {edge:?}");
     assert_eq!(at(&sub, 320, 160, 60)[..3], [0, 0, 255], "the middle is untouched");
+    // The glare is only at the glass's rim (the sky's top edge, red on blue), never in the middle.
     let glare_spot = |px: &[u8]| {
-        (20..220).flat_map(|y| (100..220).map(move |x| (x, y))).map(|(x, y)| at(px, 320, x, y)[0] as u32).sum::<u32>()
+        (0..9).flat_map(|y| (100..230).map(move |x| (x, y))).map(|(x, y)| at(px, 320, x, y)[0] as u32).sum::<u32>()
     };
     assert_eq!(glare_spot(&sub), glare_spot(&off), "no glare in Subtle");
     let cab = run(&mut s, Lighting::Cabinet, &|_| {});
@@ -455,13 +467,15 @@ fn the_strips_are_drawn_and_lit_by_the_pass() {
     assert!(near[2] > near[0] + 15, "lit by the sky beside them: {near:?}");
 }
 
-/// The flash limit holds on the lit frame (docs/play.md, "Bezel lighting"): a
-/// picture flashing white and black every frame moves a mid-grey frame's pixel by
-/// at most `MAX_SWING * dt` of a range a frame, at the strongest level (the
-/// glow's and room light's gains together would be well over 1 without the
-/// pass scaling them down).
-#[test]
-fn the_lit_frame_follows_the_flash_limit() {
+/// The flash limit (docs/play.md, "Bezel lighting") holds on the lit frame: a
+/// picture flashing white and black every frame moves a mid-grey frame's pixel
+/// by at most `MAX_SWING * dt` of a range, at the strongest level (the glow's
+/// and room light's gains together would be well over 1 without the pass
+/// scaling them down). The small copy is made every second draw and eases over
+/// the time of both, so the pixel is compared two draws apart. `wall`: the
+/// pixel is on a dark fill's wall glow (the left 40 px) rather than on the
+/// frame.
+fn flash_limit(wall: bool) {
     let Some((device, queue)) = gpu(false) else { return };
     let mut s = Surround::new(&device, FORMAT);
     let pic = [80u32, 0, 160, 240];
@@ -472,10 +486,12 @@ fn the_lit_frame_follows_the_flash_limit() {
         }
     }
     let frame = Image { id: 5, pixels: Arc::new(frame) };
-    let mut last: Option<(Instant, f32)> = None;
+    let spot = if wall { (30, 100) } else { (60, 100) };
+    let mut seen: Vec<(Instant, f32)> = Vec::new();
     let mut moved = 0.0f32;
-    for i in 0..12 {
-        let white = i % 2 == 0;
+    for i in 0..14 {
+        // (Two draws a state: the copy is made every second draw, so a flash a draw would alias.)
+        let white = (i / 2) % 2 == 0;
         let t = target(&device, &queue, 320, 240, |x, _| {
             if (80..240).contains(&x) && white {
                 [128, 128, 128, 255]
@@ -488,23 +504,234 @@ fn the_lit_frame_follows_the_flash_limit() {
         j.frame = Some(frame.clone());
         j.light = Lighting::Showroom;
         j.snap = false;
+        j.wall = if wall { 40.0 } else { 0.0 };
         let now = Instant::now();
         s.draw(&device, &queue, &t, &j);
-        let px = at(&read(&device, &queue, &t), 320, 60, 100);
+        let px = at(&read(&device, &queue, &t), 320, spot.0, spot.1);
         // Every channel of the pixel.
         let v = px[0].max(px[1]).max(px[2]) as f32 / 255.0;
-        if let Some((then, prev)) = last {
+        if i >= 2 {
+            let (then, prev) = seen[i - 2];
             let dt = now.duration_since(then).as_secs_f32().min(0.25);
             let cap = crate::surround::MAX_SWING * dt;
             moved = moved.max((v - prev).abs());
             assert!(
                 (v - prev).abs() <= cap * 1.05 + 3.0 / 255.0,
-                "frame {i}: the pixel moved {:.3} in {dt:.3} s (the limit is {cap:.3})",
+                "draw {i}: the pixel moved {:.3} in {dt:.3} s (the limit is {cap:.3})",
                 (v - prev).abs()
             );
         }
-        last = Some((now, v));
+        seen.push((now, v));
         std::thread::sleep(std::time::Duration::from_millis(80));
     }
-    assert!(moved > 0.1, "the frame does follow the picture ({moved:.3})");
+    assert!(moved > 0.05, "the frame does follow the picture ({moved:.3})");
+}
+
+#[test]
+fn the_lit_frame_follows_the_flash_limit() {
+    flash_limit(false);
+}
+
+#[test]
+fn the_wall_glow_follows_the_flash_limit() {
+    flash_limit(true);
+}
+
+/// The small copy is made every second draw (the first at once, and the
+/// ease then covers both draws' time).
+#[test]
+fn the_small_copy_is_made_every_second_draw() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut s = Surround::new(&device, FORMAT);
+    let mut j = job(Mode::Spill);
+    j.dt = Some(0.05);
+    let black = target(&device, &queue, 320, 240, |_, _| [0, 0, 0, 255]);
+    let white =
+        target(&device, &queue, 320, 240, |x, _| if (80..240).contains(&x) { [255; 4] } else { [0, 0, 0, 255] });
+    let mut v = Vec::new();
+    for i in 0..5 {
+        j.snap = i == 0;
+        let t = if i == 0 { &black } else { &white };
+        s.draw(&device, &queue, t, &j);
+        v.push(at(&read(&device, &queue, t), 320, 70, 120)[0]);
+    }
+    assert!(v[0] < 6, "the first draw takes the black picture: {v:?}");
+    assert_eq!(v[1], v[0], "a draw between does not make the copy: {v:?}");
+    assert!(v[2] > v[1] + 20, "the next takes it, eased: {v:?}");
+    // The ease covers both draws: 0.1 s is a cap of 0.25 of the range.
+    assert!(v[2] < 80, "but capped: {v:?}");
+    assert_eq!(v[3], v[2], "{v:?}");
+    assert!(v[4] > v[3], "{v:?}");
+}
+
+/// Only the borders are drawn: the picture's middle is the game's, at every
+/// level, with a frame round it or none, and with the glare on.
+#[test]
+fn the_picture_middle_is_untouched() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut s = Surround::new(&device, FORMAT);
+    let pic = [80, 0, 160, 240];
+    let before = read(&device, &queue, &scene(&device, &queue));
+    let mut run = |light, frame: Option<Image>| {
+        let t = scene(&device, &queue);
+        let mut j = job(Mode::Both);
+        j.frame = frame;
+        j.light = light;
+        s.draw(&device, &queue, &t, &j);
+        read(&device, &queue, &t)
+    };
+    // The middle: 14 px in from the picture's edge (the band is 11).
+    let middle = |px: &[u8]| -> Vec<[u8; 4]> {
+        (14..226).flat_map(|y| (94..226).map(move |x| (x, y))).map(|(x, y)| at(px, 320, x, y)).collect()
+    };
+    let was = middle(&before);
+    for level in [Lighting::Off, Lighting::Subtle, Lighting::Cabinet, Lighting::Showroom] {
+        let out = run(level, Some(frame_round(320, 240, pic)));
+        assert!(middle(&out) == was, "{level:?}: the picture's middle changed");
+        // (Something is drawn at the edge, as before.)
+        if level != Lighting::Off {
+            assert_ne!(at(&out, 320, 82, 100), at(&before, 320, 82, 100), "{level:?}: the glass's shadow");
+        }
+    }
+    // Showroom and Off give the same middle.
+    let off = run(Lighting::Off, Some(frame_round(320, 240, pic)));
+    let show = run(Lighting::Showroom, Some(frame_round(320, 240, pic)));
+    assert!(middle(&off) == middle(&show));
+    // Art that does have something over the middle is drawn there.
+    let mut img = egui::ColorImage::filled([320, 240], egui::Color32::TRANSPARENT);
+    for y in 100..120 {
+        for x in 150..170 {
+            img.pixels[y * 320 + x] = egui::Color32::from_rgb(0, 200, 0);
+        }
+    }
+    let out = run(Lighting::Off, Some(Image { id: 44, pixels: Arc::new(img) }));
+    assert_eq!(at(&out, 320, 160, 110)[..3], [0, 200, 0]);
+}
+
+/// The border rectangles cover the target but for the picture's middle.
+#[test]
+fn the_border_rectangles_leave_the_middle() {
+    let covered = |rs: &[[u32; 4]], x: u32, y: u32| {
+        rs.iter().filter(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]).count()
+    };
+    let rs = regions([320, 240], [80, 0, 160, 240], 11, false);
+    for (x, y) in [(0, 0), (319, 239), (70, 100), (85, 100), (160, 5), (160, 235), (235, 100), (319, 100)] {
+        assert_eq!(covered(&rs, x, y), 1, "({x}, {y}) is drawn once");
+    }
+    for (x, y) in [(95, 100), (160, 120), (228, 12), (160, 228)] {
+        assert_eq!(covered(&rs, x, y), 0, "({x}, {y}) is the middle");
+    }
+    // Art over the picture's middle, or a picture too small for one: all of it.
+    assert_eq!(regions([320, 240], [80, 0, 160, 240], 11, true), vec![[0, 0, 320, 240]]);
+    assert_eq!(regions([320, 240], [80, 0, 20, 20], 11, false), vec![[0, 0, 320, 240]]);
+    // A picture past the target is kept within it.
+    for r in regions([320, 240], [0, 0, 400, 300], 11, false) {
+        assert!(r[0] + r[2] <= 320 && r[1] + r[3] <= 240);
+    }
+}
+
+/// On a dark fill (a wide display) the screen lights the wall: the picture's
+/// edge colour near the frame, fading with distance, more at each level,
+/// nothing at Off, and no even room light on the far wall.
+#[test]
+fn the_dark_fill_glows_near_the_frame() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut s = Surround::new(&device, FORMAT);
+    let pic = [240u32, 0, 160, 240];
+    let mut dark = egui::ColorImage::filled([640, 240], egui::Color32::from_gray(12));
+    for y in 0..240 {
+        for x in 240..400 {
+            dark.pixels[y * 640 + x] = egui::Color32::TRANSPARENT;
+        }
+    }
+    let dark = Image { id: 8, pixels: Arc::new(dark) };
+    let mut run = |light, wall: f32, bright: bool| {
+        let t = target(&device, &queue, 640, 240, |x, y| {
+            if (240..400).contains(&x) {
+                if bright && y < 120 {
+                    [60, 90, 255, 255]
+                } else if bright {
+                    [200, 200, 200, 255]
+                } else {
+                    [0, 0, 0, 255]
+                }
+            } else {
+                [0, 0, 0, 255]
+            }
+        });
+        let mut j = job(Mode::Art);
+        j.pic = pic;
+        j.frame = Some(dark.clone());
+        j.light = light;
+        j.wall = wall;
+        s.draw(&device, &queue, &t, &j);
+        read(&device, &queue, &t)
+    };
+    let off = run(Lighting::Off, 160.0, true);
+    assert_eq!(at(&off, 640, 150, 40), [12, 12, 12, 255]);
+    let mut near = Vec::new();
+    for level in [Lighting::Subtle, Lighting::Cabinet, Lighting::Showroom] {
+        let px = run(level, 160.0, true);
+        let (n, f) = (at(&px, 640, 156, 40), at(&px, 640, 3, 40));
+        assert!(n[2] > 12 + 10, "{level:?}: the sky's blue on the wall by the frame: {n:?}");
+        assert!(n[2] > n[0] + 8, "{level:?}: it is the sky's colour: {n:?}");
+        assert!(f[2] < 12 + 12 && f[2] < n[2] / 2, "{level:?}: dark far out: {f:?} against {n:?}");
+        // The right wall too, mirrored.
+        assert!(at(&px, 640, 483, 40)[2] > 12 + 10);
+        near.push(n[2]);
+    }
+    assert!(near[0] < near[1] && near[1] < near[2], "stronger at each level: {near:?}");
+    assert!(near[2] > 12 + 50, "Showroom is clearly lit: {near:?}");
+    // A dark picture lights nothing (no room light on the wall either).
+    let black = run(Lighting::Showroom, 160.0, false);
+    assert_eq!(at(&black, 640, 156, 40)[..3], [12, 12, 12]);
+    assert_eq!(at(&black, 640, 3, 40)[..3], [12, 12, 12]);
+}
+
+/// The streaks run with the clock and stand still while the game is paused.
+#[test]
+fn streaks_stand_still_while_paused() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let run = |paused: bool| {
+        let mut s = Surround::new(&device, FORMAT);
+        let mut j = job(Mode::Spill);
+        Arc::make_mut(&mut j.spec).layers.push(Layer::Streaks);
+        j.snap = false;
+        j.dt = Some(0.1);
+        j.paused = paused;
+        let mut last = Vec::new();
+        let mut changed = Vec::new();
+        for i in 0..5 {
+            let t = scene(&device, &queue);
+            s.draw(&device, &queue, &t, &j);
+            let px = read(&device, &queue, &t);
+            // (The first draws take the picture at once; the streaks are what changes after.)
+            if i > 1 {
+                changed.push(px != last);
+            }
+            last = px;
+        }
+        changed
+    };
+    assert!(run(false).iter().any(|c| *c), "the streaks move with the clock");
+    assert!(run(true).iter().all(|c| !*c), "and stand still paused");
+}
+
+/// What the pass holds is freed, and made again by the next draw.
+#[test]
+fn the_pass_frees_what_it_holds() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut s = Surround::new(&device, FORMAT);
+    let t = scene(&device, &queue);
+    let mut j = job(Mode::Both);
+    j.frame = Some(frame_round(320, 240, [80, 0, 160, 240]));
+    s.draw(&device, &queue, &t, &j);
+    assert!(s.art.is_some() && s.copy.is_some());
+    s.idle();
+    assert!(s.art.is_some(), "not freed while in use");
+    s.last_used = Instant::now().checked_sub(Duration::from_secs(3)).expect("an old instant");
+    s.idle();
+    assert!(s.art.is_none() && s.copy.is_none() && s.gloss.is_none());
+    s.draw(&device, &queue, &t, &j);
+    assert!(s.art.is_some() && s.copy.is_some(), "made again");
 }

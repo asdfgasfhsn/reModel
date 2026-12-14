@@ -199,6 +199,21 @@ only). Lighting is on by default with a frame (Subtle), so a frame costs
 did. With the built-in strips lit, the pass also draws them (one filtered read
 each pixel beside the picture).
 
+The border-only draw (the main pass is scissored to the area outside the picture and a 3.5% band inside it; the copy and small copy are made every second draw, the mean over both) against the full-window pass before it (ms, mean):
+
+| | 1080p before | 1080p after | 4K before | 4K after |
+|---|---|---|---|---|
+| spill rows | 0.135 | 0.096 | 0.367 | 0.263 |
+| spill rows + streaks | 0.157 | 0.117 | 0.440 | 0.333 |
+| art only | 0.033 | 0.019 | 0.104 | 0.057 |
+| both + streaks + 5 lamps | 0.207 | 0.149 | 0.628 | 0.454 |
+| opaque frame, lighting off | 0.036 | 0.023 | 0.113 | 0.065 |
+| opaque frame, subtle | 0.244 | 0.130 | 0.790 | 0.377 |
+| opaque frame, cabinet | 0.305 | 0.192 | 0.993 | 0.569 |
+| opaque frame, showroom | 0.277 | 0.164 | 0.993 | 0.569 |
+| strips, subtle | 0.182 | 0.101 | 0.617 | 0.324 |
+| strips, showroom | 0.232 | 0.147 | 0.793 | 0.491 |
+
 So the whole surround is under 0.2 ms at 1080p and under 0.7 ms at 4K, 1% or
 less of a 60 Hz frame and well under the cost of one anti-aliasing step above.
 The art-only row has a see-through image (nothing written); an opaque frame

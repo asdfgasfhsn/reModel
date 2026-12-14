@@ -1,14 +1,18 @@
 //! The surround pass on the GPU (`surround.wgsl`; docs/play.md, "Bezels"):
 //! after the game's picture is composed into the target and before the menu,
 //! a copy of the picture is reduced to a small eased, change-capped one, and
-//! one full-target pass draws round the picture: the spill, speed streaks,
-//! the frame's art and the lamps.
+//! the border pass draws round the picture (scissored to the area outside it
+//! and a thin band inside, so the picture's middle costs nothing): the spill,
+//! speed streaks, the frame's art and the lamps.
 //!
 //! The target needs `COPY_SRC` (the window's surface asks for it where it
 //! can): the picture is copied out of it, since a surface cannot be sampled.
+//! The copy and the small eased one are made every second draw (the ease is
+//! 0.12 s; the elapsed time is summed), and what the pass holds is freed when
+//! no draw has needed it for a while ([`Surround::release`]).
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::bezel_frame::{Image, Lighting};
 use crate::bezel_light;
@@ -50,7 +54,54 @@ pub struct Job {
     /// The time since the last draw, when it is the game's and not the
     /// clock's (`--shot-frames`: one game frame per draw). None: the clock.
     pub dt: Option<f32>,
+    /// The game is paused (the menu is open, photo mode): the streaks and
+    /// the bound values stand still.
+    pub paused: bool,
+    /// The width in pixels of the dark fill on each side of the frame (0:
+    /// the sides are not a dark fill): lit as a wall by the screen.
+    pub wall: f32,
 }
+
+/// The border pass reaches this far inside the picture's edge: the glass's
+/// band (0.035 of the picture's height) and 2 pixels.
+fn band(pic_h: u32) -> u32 {
+    (0.035 * pic_h as f32).ceil() as u32 + 2
+}
+
+/// The rectangles (x, y, width, height) the border pass draws in: the target
+/// but for the picture's middle, which is `band` pixels in from its edge.
+/// `full`: just the target (art over the picture's middle, or a picture too
+/// small for a middle).
+fn regions(target: [u32; 2], pic: [u32; 4], band: u32, full: bool) -> Vec<[u32; 4]> {
+    let [tw, th] = target;
+    let (x0, y0) = (pic[0].saturating_add(band), pic[1].saturating_add(band));
+    let x1 = pic[0].saturating_add(pic[2]).saturating_sub(band);
+    let y1 = pic[1].saturating_add(pic[3]).saturating_sub(band);
+    if full || x1 <= x0 || y1 <= y0 || x0 >= tw || y0 >= th {
+        return vec![[0, 0, tw, th]];
+    }
+    let (x1, y1) = (x1.min(tw), y1.min(th));
+    [[0, 0, tw, y0], [0, y1, tw, th - y1], [0, y0, x0, y1 - y0], [x1, y0, tw - x1, y1 - y0]]
+        .into_iter()
+        .filter(|r| r[2] > 0 && r[3] > 0)
+        .collect()
+}
+
+impl Job {
+    /// This job reads the picture back out of the target (the spill or the
+    /// lighting) when the picture does not fill the window.
+    pub fn wants_copy(&self, target: [u32; 2]) -> bool {
+        (self.mode.spill() || self.light != Lighting::Off) && !fills(self.pic, target)
+    }
+}
+
+/// The picture is none, or fills the target.
+fn fills(pic: [u32; 4], target: [u32; 2]) -> bool {
+    pic[2] == 0 || pic[3] == 0 || (pic[0] == 0 && pic[1] == 0 && pic[2] >= target[0] && pic[3] >= target[1])
+}
+
+/// How long the pass holds its textures with no draw that needs them.
+const IDLE_RELEASE: Duration = Duration::from_secs(2);
 
 pub struct Surround {
     down: wgpu::RenderPipeline,
@@ -66,6 +117,9 @@ pub struct Surround {
     copy: Option<(wgpu::Texture, [u32; 2], wgpu::TextureFormat, wgpu::TextureView)>,
     /// The frame's art: its image id, texture and view.
     art: Option<(u64, wgpu::Texture, wgpu::TextureView)>,
+    /// Whether the art (by image id and picture) has anything in the
+    /// picture's middle, beyond the glass's band: then the pass draws it all.
+    art_inside: Option<(u64, [u32; 4], bool)>,
     /// The gloss mask: likewise.
     gloss: Option<(u64, wgpu::Texture, wgpu::TextureView)>,
     none_view: wgpu::TextureView,
@@ -74,13 +128,18 @@ pub struct Surround {
     down_binds: [Option<wgpu::BindGroup>; 2],
     main_binds: [Option<((u64, u64), wgpu::BindGroup)>; 2],
     /// What the state below was made for.
-    seen: Option<(&'static str, Mode, Arc<Spec>)>,
+    seen: Option<(&'static str, Arc<Spec>)>,
     binder: Binder,
     /// Seconds drawn so far (the streaks' clock).
     clock: f32,
     last: Option<Instant>,
     /// The small copy has been made at least once.
     primed: bool,
+    /// Draws since the small copy was made, and the seconds they took.
+    skipped: u32,
+    copy_dt: f32,
+    /// The last draw that used the pass's textures.
+    last_used: Instant,
 }
 
 fn texture(
@@ -116,7 +175,7 @@ impl Surround {
         });
         let tex_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
             ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable: true },
                 view_dimension: wgpu::TextureViewDimension::D2,
@@ -129,7 +188,7 @@ impl Surround {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -139,7 +198,7 @@ impl Surround {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
@@ -153,13 +212,13 @@ impl Surround {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = |label: &str, entry: &str, format, blend| {
+        let pipeline = |label: &str, vs: &str, entry: &str, format, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vs"),
+                    entry_point: Some(vs),
                     compilation_options: Default::default(),
                     buffers: &[],
                 },
@@ -176,7 +235,7 @@ impl Surround {
                 cache: None,
             })
         };
-        let down = pipeline("surround small copy", "fs_down", SMALL_FORMAT, None);
+        let down = pipeline("surround small copy", "vs", "fs_down", SMALL_FORMAT, None);
         // Premultiplied over what the game drew.
         let over = wgpu::BlendState {
             color: wgpu::BlendComponent {
@@ -186,7 +245,7 @@ impl Surround {
             },
             alpha: wgpu::BlendComponent::OVER,
         };
-        let main = pipeline("surround", "fs_main", format, Some(over));
+        let main = pipeline("surround", "vs_main", "fs_main", format, Some(over));
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -223,6 +282,7 @@ impl Surround {
             cur: 0,
             copy: None,
             art: None,
+            art_inside: None,
             gloss: None,
             none_view,
             down_binds: [None, None],
@@ -232,15 +292,51 @@ impl Surround {
             clock: 0.0,
             last: None,
             primed: false,
+            skipped: 0,
+            copy_dt: 0.0,
+            last_used: Instant::now(),
         }
     }
 
-    fn params(&mut self, job: &Job, target: [u32; 2], dt: f32, snap: bool, light: Lighting) -> [f32; PARAMS_F32] {
+    /// Free the art, gloss and picture copy (the game ended, or nothing has
+    /// been drawn for a while); the next draw makes what it needs again and
+    /// takes the picture at once.
+    pub fn release(&mut self) {
+        self.art = None;
+        self.art_inside = None;
+        self.gloss = None;
+        self.copy = None;
+        self.down_binds = [None, None];
+        self.main_binds = [None, None];
+        self.seen = None;
+        self.primed = false;
+        self.cur = 0;
+    }
+
+    /// Nothing is drawn this redraw: frees what is held once that has been
+    /// so for [`IDLE_RELEASE`].
+    pub fn idle(&mut self) {
+        let held = self.art.is_some() || self.gloss.is_some() || self.copy.is_some();
+        if held && self.last_used.elapsed() > IDLE_RELEASE {
+            self.release();
+        }
+    }
+
+    /// `anim_dt`: what the clock and bindings advance by; `ease_dt`: the time
+    /// the small copy's ease covers.
+    fn params(
+        &mut self,
+        job: &Job,
+        target: [u32; 2],
+        (anim_dt, ease_dt): (f32, f32),
+        snap: bool,
+        light: Lighting,
+    ) -> [f32; PARAMS_F32] {
         let mut p = [0.0f32; PARAMS_F32];
         p[0] = target[0] as f32;
         p[1] = target[1] as f32;
         p[4..8].copy_from_slice(&job.pic.map(|v| v as f32));
-        let out = self.binder.step(&job.spec, &job.signals, dt);
+        let out = self.binder.step(&job.spec, &job.signals, anim_dt);
         let mut flags = 0u32;
         if job.mode.spill() {
             flags |= match job.spec.spill().unwrap_or(SpillStyle::Rows) {
@@ -264,6 +360,7 @@ impl Surround {
             let (lit, lit2) = bezel_light::strengths(light).params();
             p[144..148].copy_from_slice(&lit);
             p[148..152].copy_from_slice(&lit2);
+            p[149] = job.wall;
         }
         if let Some((_, r)) = &job.strip {
             p[152..156].copy_from_slice(r);
@@ -272,7 +369,7 @@ impl Surround {
         p[9] = out.rate;
         p[10] = out.spill;
         p[11] = flags as f32;
-        let (a, cap) = surround::ease_params(dt);
+        let (a, cap) = surround::ease_params(ease_dt);
         let n = if job.frame.is_some() { job.lamps.len().min(job.spec.lamps.len()).min(MAX_LAMPS) } else { 0 };
         p[12] = a;
         p[13] = cap;
@@ -309,30 +406,39 @@ impl Surround {
         let now = Instant::now();
         let dt = job.dt.unwrap_or_else(|| self.last.map_or(0.0, |t| now.duration_since(t).as_secs_f32())).min(0.25);
         self.last = Some(now);
-        self.clock = (self.clock + dt) % 3600.0;
         // Nothing to draw round a picture that is the whole window, or none.
-        if job.pic[2] == 0
-            || job.pic[3] == 0
-            || (job.pic[0] == 0 && job.pic[1] == 0 && job.pic[2] >= tw && job.pic[3] >= th)
-        {
+        if fills(job.pic, [tw, th]) {
+            self.idle();
             return;
         }
-        // A new game, mode or sidecar starts from its own picture, not the last one's.
-        let same = self.seen.as_ref().is_some_and(|(g, m, sp)| {
-            *g == job.game && *m == job.mode && (Arc::ptr_eq(sp, &job.spec) || **sp == *job.spec)
-        });
+        self.last_used = now;
+        // The streaks' clock and the bindings stand still while paused.
+        let anim_dt = surround::anim_dt(dt, job.paused);
+        self.clock = (self.clock + anim_dt) % 3600.0;
+        // A new game or sidecar starts from its own picture, not the last one's
+        // (a mode change, as the surround's Art taking the spill beside a wide
+        // frame, does not).
+        let same = self
+            .seen
+            .as_ref()
+            .is_some_and(|(g, sp)| *g == job.game && (Arc::ptr_eq(sp, &job.spec) || **sp == *job.spec));
         if !same {
             self.binder.reset();
             self.primed = false;
             self.cur = 0;
             self.main_binds = [None, None];
-            self.seen = Some((job.game, job.mode, job.spec.clone()));
+            self.seen = Some((job.game, job.spec.clone()));
         }
-        let snap = job.snap || !self.primed;
         // Lighting reads the picture's small copy, so it needs the target copyable.
         let copyable = target.usage().contains(wgpu::TextureUsages::COPY_SRC);
         let light = if copyable { job.light } else { Lighting::Off };
-        let params = self.params(job, [tw, th], dt, snap, light);
+        let wants_copy = (job.mode.spill() || light != Lighting::Off) && copyable;
+        // The copy and the small copy every second draw (the ease sums the time);
+        // the first after a reset, and a still, take the picture at once.
+        let snap = job.snap || !self.primed;
+        self.copy_dt = if wants_copy { self.copy_dt + dt } else { 0.0 };
+        let copy_now = wants_copy && (snap || self.skipped >= 1);
+        let params = self.params(job, [tw, th], (anim_dt, self.copy_dt), snap, light);
         let mut bytes = [0u8; PARAMS_F32 * 4];
         for (o, f) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(params.iter()) {
             o.copy_from_slice(&f.to_le_bytes());
@@ -356,10 +462,9 @@ impl Surround {
                 wgpu::TextureFormat::Rgba8Unorm,
                 wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             );
-            let bytes: Vec<u8> = img.pixels.pixels.iter().flat_map(|c| c.to_array()).collect();
             queue.write_texture(
                 t.as_image_copy(),
-                &bytes,
+                img.pixels.as_raw(),
                 wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w as u32 * 4), rows_per_image: None },
                 t.size(),
             );
@@ -370,9 +475,21 @@ impl Surround {
         if upload(&mut self.art, art_img, "surround art") | upload(&mut self.gloss, gloss_img, "surround gloss") {
             self.main_binds = [None, None];
         }
+        // Whether the frame's art has anything in the picture's middle (once per image and picture).
+        let band = band(job.pic[3]);
+        if let Some(img) = job.frame.as_ref() {
+            if self.art_inside.is_none_or(|(id, pic, _)| id != img.id || pic != job.pic) {
+                self.art_inside = Some((img.id, job.pic, art_over_middle(img, job.pic, band)));
+            }
+        }
+        let full = job.frame.is_some() && self.art_inside.is_some_and(|(_, _, inside)| inside);
         // (A target that cannot be copied from leaves the spill black.)
-        if (job.mode.spill() || light != Lighting::Off) && copyable {
+        if copy_now {
             self.encode_small(device, enc, target, job.pic);
+            self.skipped = 0;
+            self.copy_dt = 0.0;
+        } else {
+            self.skipped += 1;
         }
         let ids = (self.art.as_ref().map_or(0, |a| a.0), self.gloss.as_ref().map_or(0, |a| a.0));
         if self.main_binds[self.cur].as_ref().is_none_or(|(id, _)| *id != ids) {
@@ -408,7 +525,11 @@ impl Surround {
         });
         pass.set_pipeline(&self.main);
         pass.set_bind_group(0, bind, &[]);
-        pass.draw(0..3, 0..1);
+        // Only the borders: outside the picture and the glass's band inside it.
+        for r in regions([tw, th], job.pic, band, full) {
+            pass.set_scissor_rect(r[0], r[1], r[2], r[3]);
+            pass.draw(0..3, 0..1);
+        }
     }
 
     /// Copy the picture out of `target` and make the next small copy of it.
@@ -479,6 +600,16 @@ impl Surround {
         self.cur = next;
         self.primed = true;
     }
+}
+
+/// Whether `img` (the frame's art for a window) has anything in the picture
+/// beyond `band` pixels from its edge.
+fn art_over_middle(img: &Image, pic: [u32; 4], band: u32) -> bool {
+    let [w, h] = img.pixels.size;
+    let (x0, y0) = ((pic[0] + band) as usize, (pic[1] + band) as usize);
+    let x1 = ((pic[0] + pic[2]).saturating_sub(band) as usize).min(w);
+    let y1 = ((pic[1] + pic[3]).saturating_sub(band) as usize).min(h);
+    (y0..y1).any(|y| x0 < x1 && img.pixels.pixels[y * w + x0..y * w + x1].iter().any(|c| c.a() > 0))
 }
 
 #[cfg(test)]

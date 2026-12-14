@@ -3723,7 +3723,8 @@ drawn by egui, unlit).
 | **Room light**: the frame's brightness follows the picture's mean (Subtle: 0.91 of its authored brightness with a black picture, 1.135 with a white one; the range is 0.225 at Subtle, 0.45 at Cabinet, 0.75 at Showroom) | 0.30 | 0.60 | 1.0 |
 | **Screen shadow**: the frame's lip darkens the picture's edge, deeper at the top | 0.28 | 0.38 | 0.50 |
 | **Reflection**: a blurred, mirrored picture on the frame's glossy parts | none | 0.20 | 0.38 |
-| **Glare**: a soft, static highlight across the glass | none | 0.10 | 0.18 |
+| **Glare**: a soft, static highlight along the glass's rim (the thin band inside the window, 3.5% of the picture's height; the picture's middle is never touched) | none | 0.10 | 0.18 |
+| **Wall glow**: on a dark fill beside the frame (a display wider than the frame's stretch limit, `wide = dark` or the default with Surround on Art), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
 
 The strengths are in `crates/play/src/bezel_light.rs`; the effects are
 `surround_light.wgsl`, drawn by the surround pass. *Gloss.* The reflection shows
@@ -3741,8 +3742,13 @@ adds up the gains with which a frame pixel follows the copy (the room light's
 range times the pixel's brightness, the glow's strength there, the
 reflection's) and, where the sum is over 1, scales the moving parts down
 together, so a lit pixel never changes faster than the copy does, at any level
-(`the_lit_frame_follows_the_flash_limit` drives a white and black flash at
-Showroom and checks it). The shadow and glare are static. It is only drawn:
+(`the_lit_frame_follows_the_flash_limit` and `the_wall_glow_follows_the_flash_limit`
+drive a white and black flash at Showroom and check it; the wall glow is one term
+of gain at most 0.62). The copy is made every second redraw (its ease covers both
+redraws' time), so a flash a redraw long is seen by half the copies. The lit frame
+is soft-clipped (as it was below 0.65 of white, then approaching white without
+reaching it), so a pale frame by a white picture keeps its detail. The shadow and
+glare are static. It is only drawn:
 state hashes are the same at every level.
 
 ### Surround layers (version 1, experimental)
