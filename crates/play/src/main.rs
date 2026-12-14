@@ -2686,7 +2686,11 @@ impl Play {
             }
             // Photo mode's time scrub: the game's last seconds.
             if self.opts.photo_history > 0.0 && s.link.is_none() && s.net.is_none() {
-                s.history = Some(model2::photo::History::new(self.opts.photo_history, 60));
+                let mut h = model2::photo::History::new(self.opts.photo_history, 60);
+                if s.run_ahead.is_none() {
+                    h.copy_through(&roms, &mut s.machine);
+                }
+                s.history = Some(h);
             }
             // A run-ahead the command line asked for beyond what the game's
             // lag can use only judders: it's cut to the most (`set_run_ahead`),
@@ -4884,6 +4888,9 @@ impl Play {
             // Photo mode's history: the inputs this frame runs with, and a
             // save state now and then (nothing in the machine changes).
             if let Some(h) = &mut s.history {
+                if s.run_ahead.is_some() && h.copies() {
+                    h.stop_copying();
+                }
                 h.before_frame(&mut s.machine);
             }
             // The cheats that are on, held as a tour's pokes are (after the
@@ -6709,12 +6716,12 @@ impl Play {
             if let Some(h) = s.history.as_mut().filter(|h| h.taken > 0) {
                 let held = h.bytes();
                 println!(
-                    "photo history {} save states, {:.2} ms each on the game's thread and {:.2} ms to pack, {:.1} MB held (a save state is {:.1} MB)",
+                    "photo history {} save states, {:.2} ms each on the game's thread and {:.2} ms to write and pack on its own, {:.1} MB held (a save state is {:.1} MB)",
                     h.taken,
                     h.cost.as_secs_f64() * 1000.0 / h.taken as f64,
                     h.pack_cost().as_secs_f64() * 1000.0 / h.taken as f64,
                     held as f64 / (1 << 20) as f64,
-                    h.raw_len as f64 / (1 << 20) as f64
+                    h.raw_len() as f64 / (1 << 20) as f64
                 );
             }
             if let Some(d) = &s.machine.bus.drive {
