@@ -612,6 +612,51 @@ struct LightCache {
     shaded: std::sync::Arc<model2::light::Shaded>,
 }
 
+/// What the kept 3D layer was drawn from: a frame with the same is
+/// composed over it again without drawing the 3D ([`Renderer::draw_bus`]).
+/// A display faster than the game shows each frame two or three times, a
+/// paused game's menu the same one until it closes, and some games draw a
+/// new picture only every other frame.
+#[derive(Default)]
+struct Drawn3d {
+    /// The polygon list and the texture points the frame came with.
+    stream: Vec<u32>,
+    points: Vec<u16>,
+    key: Drawn3dKey,
+    /// It had polygons.
+    has_3d: bool,
+}
+
+/// The rest of it, by value.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Drawn3dKey {
+    /// Render RAM's and palette RAM's versions, and the 2D layers'
+    /// generation (the tiles' contents, which place HUD polygons).
+    versions: (u64, u64),
+    layers: u64,
+    quality: Quality,
+    size: (usize, usize),
+    /// The view's numbers and the screen offsets, as bits.
+    view: [u32; 7],
+    hud: Option<model2::video::Hud>,
+    hud_split: (usize, usize),
+}
+
+impl Drawn3dKey {
+    fn of(versions: (u64, u64), layers: u64, quality: Quality, view: &View, src: &Sources) -> Self {
+        let bits = [view.sx, view.sy, view.pad, src.xoff, src.yoff].map(f32::to_bits);
+        Drawn3dKey {
+            versions,
+            layers,
+            quality,
+            size: (view.width, view.height),
+            view: [bits[0], bits[1], bits[2], bits[3], bits[4], view.hud_windows, view.hud_element_windows],
+            hud: Some(view.hud),
+            hud_split: view.hud_split,
+        }
+    }
+}
+
 /// Where a draw's host time went, summed over the draws since the last
 /// [`Renderer::take_phases`] (`Renderer::set_profile`; off by default).
 #[derive(Clone, Copy, Debug, Default)]
@@ -629,6 +674,8 @@ pub struct Phases {
     pub layers: std::time::Duration,
     /// Draws that found them the same (`layers` is then the comparing).
     pub layers_reused: u32,
+    /// Draws composed over the last one's 3D layer, nothing in it changed.
+    pub reused3d: u32,
     /// `encode_3d` before its buffers: the vertices, the polygon table,
     /// runs, pack slots.
     pub prep3d: std::time::Duration,
@@ -710,6 +757,10 @@ pub struct Renderer {
     /// What [`Renderer::warm`] last built for: the quality, whether there
     /// is a texture pack, and a look.
     warmed: Option<(Quality, bool, bool)>,
+    /// What the `3d layer` texture holds, if a frame can be composed over
+    /// it again, and that the frame being encoded is.
+    drawn3d: Option<Drawn3d>,
+    reuse3d: bool,
     /// Smooth shading's rules for the `present_bus*` calls: the game's,
     /// and its HUD windows (a bit each).
     light_rules: (&'static romset::Shading, u64),
@@ -1170,6 +1221,8 @@ impl Renderer {
             queue,
             pipes,
             warmed: None,
+            drawn3d: None,
+            reuse3d: false,
             light_rules: (&romset::Shading::DEFAULT, 0),
             light_stats: None,
             light_side: None,
@@ -1930,6 +1983,7 @@ impl Renderer {
     pub fn forget_ram(&mut self) {
         self.ram = [None, None];
         self.keys.clear();
+        self.drawn3d = None;
     }
 
     /// What each of `placed` binds in group 1 ([`Slots`]): looks textures up
@@ -3097,6 +3151,16 @@ impl Renderer {
     ) {
         let (w, h) = (view.width as u32, view.height as u32);
         self.frames += 1;
+        // A frame composed over the last one's 3D layer (`draw_bus`); any
+        // other may change what that texture holds.
+        let reuse = std::mem::take(&mut self.reuse3d);
+        if !reuse {
+            self.drawn3d = None;
+        }
+        let has_3d = match &self.drawn3d {
+            Some(d) => d.has_3d,
+            None => !placed.is_empty(),
+        };
         let t_frame = self.tick();
         let in3d = self.phases.prep3d + self.phases.resources3d + self.phases.pass3d;
         let versions = self.versions;
@@ -3116,7 +3180,9 @@ impl Renderer {
             // Smaller than the output: drawn at its own size, then scaled up
             // (the shaders keep working in output pixels, `fpx`).
             let size = self.quality.render.size(w, h);
-            if size == (w, h) {
+            if reuse {
+                // Drawn already.
+            } else if size == (w, h) {
                 self.encode_3d(enc, polys, placed, src, view, &layer3d_view, None, None, None);
             } else {
                 let small = self.kept_texture("3d small", size.0, size.1, usage);
@@ -3150,7 +3216,7 @@ impl Renderer {
         // Bloom of the finished 3D layer; a 1x1 stand-in when off (the
         // shader never reads it then).
         let bloom_strength = self.quality.bloom as f32 / 100.0;
-        let bloom_view = if self.quality.bloom > 0 && !placed.is_empty() {
+        let bloom_view = if self.quality.bloom > 0 && has_3d {
             self.bloom_used = self.frames;
             self.bloom.encode(&self.device, enc, &layer3d_view, w, h, self.bloom_extra)
         } else {
@@ -3167,10 +3233,10 @@ impl Renderer {
         let crt_view = crt.then(|| self.crt.input(&self.device, w, h, format));
         let compose_origin = if crt { (0, 0) } else { origin };
         let mut params = le([view.sx, view.sy, view.pad].map(f32::to_le_bytes));
-        params.extend(le([!placed.is_empty() as u32, layers.ext_w as u32, layers.side as u32].map(u32::to_le_bytes)));
+        params.extend(le([has_3d as u32, layers.ext_w as u32, layers.side as u32].map(u32::to_le_bytes)));
         params.extend(le([compose_origin.0 as f32, compose_origin.1 as f32].map(f32::to_le_bytes)));
         params.extend(le([b[0], b[1], b[2], 1.0].map(f32::to_le_bytes)));
-        let bloom_strength = if self.quality.bloom > 0 && !placed.is_empty() { bloom_strength } else { 0.0 };
+        let bloom_strength = if self.quality.bloom > 0 && has_3d { bloom_strength } else { 0.0 };
         let black = self.black / 255.0;
         params.extend(le([bloom_strength, black, w as f32, h as f32].map(f32::to_le_bytes)));
         params.extend(le(self.quality.screen_params().map(f32::to_le_bytes)));
@@ -3457,6 +3523,30 @@ impl Renderer {
         origin: (u32, u32),
     ) {
         let src = b.sources(points);
+        // The same polygons, memory and view as the last frame: its 3D
+        // layer again. Not where what is drawn depends on more than those.
+        let plain = self.pack.is_none()
+            && self.look.is_none()
+            && self.quality.shading == Shading::Flat
+            && self.photo_hide == (false, false)
+            && self.photo_depth.is_none()
+            && self.photo_near == 0.0;
+        let last = self.drawn3d.take().filter(|_| plain);
+        let layers = last.as_ref().map(|d| self.layers_cached(b.tiles, b.palette, view, d.has_3d));
+        let key = |r: &Self| {
+            r.layers_generation.map(|g| Drawn3dKey::of(b.versions, g, r.quality, view, &src)).filter(|_| plain)
+        };
+        if let (Some(d), Some(layers), Some(key)) = (&last, &layers, key(self)) {
+            if d.key == key && d.stream == stream && d.points == points {
+                self.light_side = None;
+                self.black = b.black;
+                self.floor3d = self.board_floor(&b);
+                self.drawn3d = last;
+                self.reuse3d = true;
+                self.phases.reused3d += self.profile as u32;
+                return self.submit_frame(&[], &[], &src, view, layers, target, format, origin);
+            }
+        }
         let (mut polys, _) = self.build_polys(stream, &src, None, Some(b.versions.0));
         let t = self.tick();
         self.hud_layout(b.tiles, b.palette, view).anchor(&mut polys, view);
@@ -3464,14 +3554,44 @@ impl Renderer {
         self.photo_drop_hud(&polys, &mut placed, view);
         self.lap(t, |p| &mut p.place);
         let t = self.tick();
-        let layers = self.layers_cached(b.tiles, b.palette, view, !placed.is_empty());
+        let layers = match (layers, &last) {
+            (Some(l), Some(d)) if d.has_3d != placed.is_empty() => l,
+            _ => self.layers_cached(b.tiles, b.palette, view, !placed.is_empty()),
+        };
         self.lap(t, |p| &mut p.layers);
+        // The buffers of the frame before, for this one's copies.
+        let drawn = key(self).map(|key| {
+            let mut d = last.unwrap_or_default();
+            (d.key, d.has_3d) = (key, !placed.is_empty());
+            d.stream.clear();
+            d.stream.extend_from_slice(stream);
+            d.points.clear();
+            d.points.extend_from_slice(points);
+            d
+        });
         let (render, palette) = b.versions;
         self.set_ram_versions(render, palette);
         self.black = b.black;
         self.floor3d = self.board_floor(&b);
+        self.submit_frame(&polys, &placed, &src, view, &layers, target, format, origin);
+        self.drawn3d = drawn;
+    }
+
+    /// `encode_frame` in commands of its own, submitted.
+    #[allow(clippy::too_many_arguments)]
+    fn submit_frame(
+        &mut self,
+        polys: &[Poly],
+        placed: &[Placed],
+        src: &Sources,
+        view: &View,
+        layers: &Layers2d,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        origin: (u32, u32),
+    ) {
         let mut enc = self.device.create_command_encoder(&Default::default());
-        self.encode_frame(&mut enc, &polys, &placed, &src, view, &layers, target, format, origin);
+        self.encode_frame(&mut enc, polys, placed, src, view, layers, target, format, origin);
         let t = self.tick();
         self.queue.submit([enc.finish()]);
         self.lap(t, |p| &mut p.submit);
