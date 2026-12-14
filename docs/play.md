@@ -3608,8 +3608,8 @@ skipped ...`), as is a PNG or WebP with no see-through window.
 | `lamp` | `NAME x,y,w,h #rrggbb` | a lamp in the art (below); may repeat |
 | `bind` | `TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS]` | a value for a layer or lamp from a signal (below); may repeat |
 
-A `#` starts a comment at the start of a line or before a space; a colour
-`#rrggbb` or `#rgb` is not one.
+A `#` starts a comment, except the colour of a `lamp` line (its third
+field, `#rrggbb` or `#rgb`); a hex-looking word anywhere else is a comment.
 
 *Picture shapes.* The picture is 4:3 with Aspect "4:3", else the window's
 own shape (between 4:3 and 32:9). Where it has the shape of the frame's
@@ -3686,9 +3686,12 @@ notice, and nothing is promised to frames made for it.
 smoothed with a time constant of MS milliseconds (default 0, at most 5000).
 That is all a binding can do: no expressions, no timers. Where several
 lines name one target, the first whose signal the running game has is used,
-so a frame works on a game that lacks a signal. A bound value also moves by
-at most 8 a second whatever the binding says, so a lamp cannot be made to
-strobe from a mashed button. A lamp with no usable bind stays off. Limits:
+so a frame works on a game that lacks a signal. A bound value is also held
+to its target's range (streaks 0 to 1, spill 0 to 1.5, a lamp 0 to 1) and
+moves by at most 2.5 of that range a second, whatever the binding says (the
+spill's limit above), so neither a lamp nor the spill's brightness can be
+made to strobe from a mashed button. A bind whose target is not `streaks`,
+`spill` or a lamp of the file is logged and does nothing. A lamp with no usable bind stays off. Limits:
 16 layers, 16 lamps, 32 binds; a line that does not read is logged
 (`bezel: FILE.txt: ...`) and skipped.
 

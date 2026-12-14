@@ -19,7 +19,7 @@ use super::{CREASES, RELIEF};
 use crate::focus::Focus;
 use crate::hints::{style_line, style_tag, BLOOM, BLOOM_HELP, CRT, CRT_HELP};
 use crate::launcher::{Nav, DIM};
-use crate::settings::{GameSettings, Preset, PICTURE_KEYS, PRESET_KEYS, SCREEN_KEYS};
+use crate::settings::{GameSettings, Preset, BEZEL_KEYS, PICTURE_KEYS, PRESET_KEYS, SCREEN_KEYS};
 use crate::theme::{self, Chip};
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Shape, Stroke, StrokeKind};
 
@@ -197,7 +197,7 @@ impl Menu {
         }
         if reset {
             actions.push(super::Action::ResetKeys(
-                ["preset"].into_iter().chain(PICTURE_KEYS).chain(SCREEN_KEYS).collect(),
+                ["preset"].into_iter().chain(PICTURE_KEYS).chain(SCREEN_KEYS).chain(BEZEL_KEYS).collect(),
             ));
         }
         if toggled {
@@ -563,9 +563,14 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
         return;
     }
     // Off, Auto, then each frame; the value as an index into that list.
-    let names: Vec<String> =
-        ["Off", "Auto"].into_iter().map(String::from).chain(view.bezel_files.iter().cloned()).collect();
-    let mut at = match (st.bezel, view.bezel_files.iter().position(|f| *f == st.bezel_frame)) {
+    // A file named by --bezel or a settings file that the list does not
+    // have (it may not apply to this game) still shows as itself.
+    let mut files = view.bezel_files.to_vec();
+    if !st.bezel_frame.is_empty() && !files.contains(&st.bezel_frame) {
+        files.push(st.bezel_frame.clone());
+    }
+    let names: Vec<String> = ["Off", "Auto"].into_iter().map(String::from).chain(files.iter().cloned()).collect();
+    let mut at = match (st.bezel, files.iter().position(|f| *f == st.bezel_frame)) {
         (false, _) => 0,
         (true, Some(i)) => i + 2,
         (true, None) => 1,
@@ -581,7 +586,7 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
     };
     if adv.choose(ui, "Bezel", d, &mut at, &options, help, "") {
         st.bezel = at != 0;
-        st.bezel_frame = if at >= 2 { view.bezel_files[at - 2].clone() } else { String::new() };
+        st.bezel_frame = if at >= 2 { files[at - 2].clone() } else { String::new() };
     }
     if !view.bezel_files.is_empty() || view.system.is_some() {
         let d = adv.differs(st, &["bezel_wide"]);

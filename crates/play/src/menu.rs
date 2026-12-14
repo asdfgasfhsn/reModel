@@ -247,7 +247,11 @@ impl Inherit {
     /// The game's own picture (a style or any row it sets) differs.
     pub fn own_picture(&self) -> bool {
         self.is_own("preset")
-            || crate::settings::PICTURE_KEYS.iter().chain(&crate::settings::SCREEN_KEYS).any(|k| self.is_own(k))
+            || crate::settings::PICTURE_KEYS
+                .iter()
+                .chain(&crate::settings::SCREEN_KEYS)
+                .chain(&crate::settings::BEZEL_KEYS)
+                .any(|k| self.is_own(k))
     }
 }
 

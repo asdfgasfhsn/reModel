@@ -805,7 +805,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                     "off" => {
                         cli("bezel", "false");
                     }
-                    v if !v.contains(['/', '\\']) && !v.is_empty() => {
+                    v if bezel_frame::plain_name(v) => {
                         cli("bezel", "true");
                         cli("bezel_frame", v);
                     }
@@ -1621,6 +1621,8 @@ struct Gpu {
     pack_stats: gpu::PackStats,
     /// Link play: each machine's view and where it is in the window.
     link: Option<LinkView>,
+    /// The surface can be copied from (the surround's spill needs it).
+    copy_src_offered: bool,
     /// `--perf-log`: the window size and fullscreen state last logged.
     noted: (u32, u32, bool),
 }
@@ -1843,6 +1845,12 @@ struct Play {
     frame: Option<bezel_frame::Frame>,
     /// What `frame` was looked up for: game, bezel on, the pick.
     frame_for: Option<(String, bool, String)>,
+    /// The frames the Bezel row lists: the game they were listed for, whether
+    /// the menu was showing then, and the names (read from disk when the
+    /// game changes or the menu opens, not at every draw).
+    bezel_list: (Option<&'static str>, bool, Vec<String>),
+    /// The surround's spec when there is no frame: one shared, not made each draw.
+    no_spec: Arc<surround::Spec>,
     gpu: Option<Gpu>,
     keys: HashSet<KeyCode>,
     gilrs: Option<Gilrs>,
@@ -3146,6 +3154,7 @@ impl Play {
             }
         }
         let frame_changed = !preview && self.refresh_frame();
+        self.sync_surface_copy();
         if frame_changed
             || old.hud_edges != new.hud_edges
             || old.wide != new.wide
@@ -3198,6 +3207,8 @@ impl Play {
     /// window" the window's own shape (between `ASPECTS`).
     fn frame_plan(&self, w: u32, h: u32) -> Option<(&bezel_frame::Frame, bezel_frame::Plan)> {
         let f = self.frame.as_ref().filter(|_| self.values.bezel && self.values.surround.art())?;
+        // Photo mode paints no frame, so its picture is not fitted into one.
+        self.photo.is_none().then_some(())?;
         self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
         let window = w as f32 / h.max(1) as f32;
         let pa = if self.values.wide { window.clamp(ASPECTS.0, ASPECTS.1) } else { ASPECTS.0 };
@@ -3230,12 +3241,16 @@ impl Play {
         if mode == surround::Mode::Off {
             return None;
         }
+        if pic[2] == 0 || pic[3] == 0 {
+            return None;
+        }
+        let game = s.game.id;
         let signals = Self::surround_signals(&s.machine);
         let plan = self.frame_plan(w, h).map(|(_, p)| p);
         let spill = mode.spill();
         let bezel = self.values.bezel;
         let frame = self.frame.as_mut().filter(|_| bezel);
-        let spec = frame.as_ref().map(|f| f.sidecar.spec.clone()).unwrap_or_default();
+        let spec = frame.as_ref().map(|f| f.sidecar.spec.clone()).unwrap_or_else(|| self.no_spec.clone());
         let (image, lamps) = match (plan, frame) {
             (Some(plan), Some(f)) => (Some(f.image(plan, w, h, !spill)), f.lamp_rects(plan, w, h)),
             _ => (None, Vec::new()),
@@ -3243,7 +3258,22 @@ impl Play {
         if !spill && image.is_none() {
             return None;
         }
-        Some(surround_gpu::Job { mode, pic, spec, frame: image, lamps, signals, snap })
+        Some(surround_gpu::Job { mode, pic, spec, game, frame: image, lamps, signals, snap })
+    }
+
+    /// The surface is copyable (`COPY_SRC`) just while the surround's spill
+    /// or `--frame-log` reads it back; reconfigured when that changes.
+    fn sync_surface_copy(&mut self) {
+        let want_log = self.opts.frame_log.is_some();
+        let spill = self.values.surround.spill();
+        let Some(g) = &mut self.gpu else { return };
+        let want = want_log || (g.copy_src_offered && spill);
+        if want == g.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
+            return;
+        }
+        g.config.usage.set(wgpu::TextureUsages::COPY_SRC, want);
+        let core = g.drawer.core();
+        core.surface.configure(core.renderer.device(), &g.config);
     }
 
     /// Look the player's frame up again if the game or the Bezel settings
@@ -3270,8 +3300,16 @@ impl Play {
     }
 
     /// The names the Bezel row lists for `game`: the frames that apply.
-    fn bezel_files(game: Option<&romset::Game>) -> Vec<String> {
-        game.map_or(Vec::new(), |g| bezel_frame::listed(&bezel_frame::dir(), g))
+    fn bezel_files(&mut self) -> Vec<String> {
+        let game = self.session.as_ref().map(|s| s.game);
+        let shown = self.menu.visible();
+        let id = game.map(|g| g.id);
+        if self.bezel_list.0 != id || (shown && !self.bezel_list.1) {
+            let names = game.map_or(Vec::new(), |g| bezel_frame::listed(&bezel_frame::dir(), g));
+            self.bezel_list = (id, shown, names);
+        }
+        self.bezel_list.1 = shown;
+        self.bezel_list.2.clone()
     }
 
     /// Where the bezel goes in a window `w` pixels wide showing `view` at
@@ -3348,7 +3386,7 @@ impl Play {
             let materials_text = self.materials_text();
             let look_now = self.look_current();
             let has_bezel = self.bezel.is_some();
-            let bezel_files = Self::bezel_files(self.session.as_ref().map(|s| s.game));
+            let bezel_files = self.bezel_files();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let inherit = self.session.as_ref().map(|s| s.game.id).map(|id| self.inherit_for(id));
             let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return Err("no game".into()) };
@@ -5617,6 +5655,7 @@ impl Play {
         if self.refresh_frame() {
             self.refit();
         }
+        self.sync_surface_copy();
         let frame_plan =
             self.gpu.as_ref().and_then(|g| self.frame_plan(g.config.width, g.config.height)).map(|(_, p)| p);
         let bezel_at = self
@@ -5664,7 +5703,7 @@ impl Play {
             let materials_text = self.materials_text();
             let look_now = self.look_current();
             let has_bezel = self.bezel.is_some();
-            let bezel_files = Self::bezel_files(self.session.as_ref().map(|s| s.game));
+            let bezel_files = self.bezel_files();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let keeps = match self.session.as_ref().map(|s| s.game.id) {
                 Some(id) => menu::Keeps { all_games: self.settings.all_games_preset(id) },
@@ -7436,7 +7475,9 @@ impl ApplicationHandler<Wake> for Play {
         }
         // `--frame-log` reads each picture back.
         // The surround pass copies the picture out of the surface.
-        if self.opts.frame_log.is_some() || caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
+        // (Only with a spill on: Art, Off and a plain window do not copy.)
+        let copy_src_offered = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
+        if self.opts.frame_log.is_some() || (copy_src_offered && self.values.surround.spill()) {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
         }
         log::step("graphics surface setup");
@@ -7569,6 +7610,7 @@ impl ApplicationHandler<Wake> for Play {
             drawer,
             pack_stats: gpu::PackStats::default(),
             link: None,
+            copy_src_offered,
             noted: (config_size.0, config_size.1, config_fullscreen),
         });
     }
@@ -7896,6 +7938,8 @@ fn main() {
         launcher_bindings: None,
         splash,
         bezel: None,
+        bezel_list: (None, false, Vec::new()),
+        no_spec: Arc::default(),
         frame: None,
         frame_for: None,
         gpu: None,

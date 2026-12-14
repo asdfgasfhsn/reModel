@@ -7,6 +7,7 @@
 //! The target needs `COPY_SRC` (the window's surface asks for it where it
 //! can): the picture is copied out of it, since a surface cannot be sampled.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::bezel_frame::Image;
@@ -27,7 +28,9 @@ pub struct Job {
     pub mode: Mode,
     /// The picture in the target: x, y, width, height.
     pub pic: [u32; 4],
-    pub spec: Spec,
+    pub spec: Arc<Spec>,
+    /// The game: a different one starts the surround afresh.
+    pub game: &'static str,
     /// The frame's art for this window (None: no art is drawn).
     pub frame: Option<Image>,
     /// The spec's lamps in window pixels (with `frame`).
@@ -43,12 +46,21 @@ pub struct Surround {
     layout: wgpu::BindGroupLayout,
     uniforms: wgpu::Buffer,
     sampler: wgpu::Sampler,
-    small: [wgpu::Texture; 2],
+    _small: [wgpu::Texture; 2],
     /// Which of `small` holds the latest copy.
     cur: usize,
-    copy: Option<(wgpu::Texture, [u32; 2], wgpu::TextureFormat)>,
-    art: Option<(u64, wgpu::Texture)>,
-    none: wgpu::Texture,
+    small_views: [wgpu::TextureView; 2],
+    /// The picture's copy, its size and format, its view.
+    copy: Option<(wgpu::Texture, [u32; 2], wgpu::TextureFormat, wgpu::TextureView)>,
+    /// The frame's art: its image id, texture and view.
+    art: Option<(u64, wgpu::Texture, wgpu::TextureView)>,
+    none_view: wgpu::TextureView,
+    /// Bind groups kept while what they bind is: the small copy's by `cur`
+    /// (until the picture copy is remade), the pass's by `cur` and art id.
+    down_binds: [Option<wgpu::BindGroup>; 2],
+    main_binds: [Option<(u64, wgpu::BindGroup)>; 2],
+    /// What the state below was made for.
+    seen: Option<(&'static str, Mode, Arc<Spec>)>,
     binder: Binder,
     born: Instant,
     last: Option<Instant>,
@@ -179,17 +191,24 @@ impl Surround {
             wgpu::TextureFormat::Rgba8Unorm,
             wgpu::TextureUsages::TEXTURE_BINDING,
         );
+        let small = [mk("surround small a"), mk("surround small b")];
+        let small_views = [view(&small[0]), view(&small[1])];
+        let none_view = view(&none);
         Surround {
             down,
             main,
             layout,
             uniforms,
             sampler,
-            small: [mk("surround small a"), mk("surround small b")],
+            _small: small,
+            small_views,
             cur: 0,
             copy: None,
             art: None,
-            none,
+            none_view,
+            down_binds: [None, None],
+            main_binds: [None, None],
+            seen: None,
             binder: Binder::default(),
             born: Instant::now(),
             last: None,
@@ -202,7 +221,7 @@ impl Surround {
         p[0] = target[0] as f32;
         p[1] = target[1] as f32;
         p[4..8].copy_from_slice(&job.pic.map(|v| v as f32));
-        let out = self.binder.step(&job.spec, &job.signals, dt).clone();
+        let out = self.binder.step(&job.spec, &job.signals, dt);
         let mut flags = 0u32;
         if job.mode.spill() {
             flags |= match job.spec.spill().unwrap_or(SpillStyle::Rows) {
@@ -227,7 +246,9 @@ impl Surround {
         p[14] = snap as u8 as f32;
         p[15] = n as f32;
         for i in 0..n {
-            p[16 + i * 4..20 + i * 4].copy_from_slice(&job.lamps[i]);
+            // A lamp of no size is a pixel (the shader divides by its size).
+            let r = job.lamps[i];
+            p[16 + i * 4..20 + i * 4].copy_from_slice(&[r[0], r[1], r[2].max(1.0), r[3].max(1.0)]);
             let c = job.spec.lamps[i].color;
             p[80 + i * 4..84 + i * 4].copy_from_slice(&[c[0], c[1], c[2], out.lamps[i]]);
         }
@@ -255,13 +276,35 @@ impl Surround {
         let now = Instant::now();
         let dt = self.last.map_or(0.0, |t| now.duration_since(t).as_secs_f32()).min(0.25);
         self.last = Some(now);
+        // Nothing to draw round a picture that is the whole window, or none.
+        if job.pic[2] == 0
+            || job.pic[3] == 0
+            || (job.pic[0] == 0 && job.pic[1] == 0 && job.pic[2] >= tw && job.pic[3] >= th)
+        {
+            return;
+        }
+        // A new game, mode or sidecar starts from its own picture, not the last one's.
+        let same = self.seen.as_ref().is_some_and(|(g, m, sp)| {
+            *g == job.game && *m == job.mode && (Arc::ptr_eq(sp, &job.spec) || **sp == *job.spec)
+        });
+        if !same {
+            self.binder.reset();
+            self.primed = false;
+            self.cur = 0;
+            self.main_binds = [None, None];
+            self.seen = Some((job.game, job.mode, job.spec.clone()));
+        }
         let snap = job.snap || !self.primed;
         let params = self.params(job, [tw, th], dt, snap);
-        queue.write_buffer(&self.uniforms, 0, &params.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>());
+        let mut bytes = [0u8; PARAMS_F32 * 4];
+        for (o, f) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(params.iter()) {
+            o.copy_from_slice(&f.to_le_bytes());
+        }
+        queue.write_buffer(&self.uniforms, 0, &bytes);
         // The frame's art, uploaded when it is new.
         match &job.frame {
             Some(img) => {
-                if self.art.as_ref().is_none_or(|(id, _)| *id != img.id) {
+                if self.art.as_ref().is_none_or(|(id, _, _)| *id != img.id) {
                     let [w, h] = img.pixels.size;
                     let t = texture(
                         device,
@@ -281,29 +324,40 @@ impl Surround {
                         },
                         t.size(),
                     );
-                    self.art = Some((img.id, t));
+                    let v = view(&t);
+                    self.art = Some((img.id, t, v));
+                    self.main_binds = [None, None];
                 }
             }
-            None => self.art = None,
+            None => {
+                if self.art.take().is_some() {
+                    self.main_binds = [None, None];
+                }
+            }
         }
         // (A target that cannot be copied from leaves the spill black.)
         if job.mode.spill() && target.usage().contains(wgpu::TextureUsages::COPY_SRC) {
             self.encode_small(device, enc, target, job.pic);
         }
-        let art_view = view(self.art.as_ref().map_or(&self.none, |(_, t)| t));
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("surround"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&view(&self.small[self.cur])),
-                },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&art_view) },
-            ],
-        });
+        let art_id = self.art.as_ref().map_or(0, |a| a.0);
+        if self.main_binds[self.cur].as_ref().is_none_or(|(id, _)| *id != art_id) {
+            let art_view = self.art.as_ref().map_or(&self.none_view, |a| &a.2);
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("surround"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&self.small_views[self.cur]),
+                    },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(art_view) },
+                ],
+            });
+            self.main_binds[self.cur] = Some((art_id, bind));
+        }
+        let bind = &self.main_binds[self.cur].as_ref().expect("made above").1;
         let target_view = view(target);
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("surround"),
@@ -316,7 +370,7 @@ impl Surround {
             ..Default::default()
         });
         pass.set_pipeline(&self.main);
-        pass.set_bind_group(0, &bind, &[]);
+        pass.set_bind_group(0, bind, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -333,9 +387,12 @@ impl Surround {
         let y = pic[1].min(th.saturating_sub(1));
         let (w, h) = (pic[2].min(tw - x).max(1), pic[3].min(th - y).max(1));
         let format = target.format();
-        if self.copy.as_ref().is_none_or(|(_, s, f)| *s != [w, h] || *f != format) {
+        if self.copy.as_ref().is_none_or(|(_, s, f, _)| *s != [w, h] || *f != format) {
             let usage = wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING;
-            self.copy = Some((texture(device, "surround picture", [w, h], format, usage), [w, h], format));
+            let t = texture(device, "surround picture", [w, h], format, usage);
+            let v = view(&t);
+            self.copy = Some((t, [w, h], format, v));
+            self.down_binds = [None, None];
         }
         let copy = &self.copy.as_ref().expect("made above").0;
         enc.copy_texture_to_texture(
@@ -349,24 +406,28 @@ impl Surround {
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
         let next = 1 - self.cur;
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("surround small copy"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&view(copy)) },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&view(&self.small[self.cur])),
-                },
-            ],
-        });
-        let small_view = view(&self.small[next]);
+        if self.down_binds[self.cur].is_none() {
+            let copy_view = &self.copy.as_ref().expect("made above").3;
+            self.down_binds[self.cur] = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("surround small copy"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(copy_view) },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&self.small_views[self.cur]),
+                    },
+                ],
+            }));
+        }
+        let bind = self.down_binds[self.cur].as_ref().expect("made above");
+        let small_view = &self.small_views[next];
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("surround small copy"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &small_view,
+                view: small_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
@@ -374,7 +435,7 @@ impl Surround {
             ..Default::default()
         });
         pass.set_pipeline(&self.down);
-        pass.set_bind_group(0, &bind, &[]);
+        pass.set_bind_group(0, bind, &[]);
         pass.draw(0..3, 0..1);
         drop(pass);
         self.cur = next;

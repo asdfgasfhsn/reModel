@@ -28,8 +28,70 @@ pub struct Picture {
     pub rgba: Vec<u8>,
 }
 
+/// The longest side a picture file may have: a bigger header is refused
+/// before anything is decoded (16384 square is already a gigabyte).
+pub const MAX_FILE_SIDE: usize = 16384;
+
+/// The smallest side a cover may have: under it there is nothing to crop.
+pub const MIN_COVER_SIDE: usize = 16;
+
+/// A PNG, WebP or JPEG file's size from its header, without decoding.
+pub fn header_size(b: &[u8]) -> Option<[usize; 2]> {
+    let be32 = |o: usize| Some(u32::from_be_bytes(b.get(o..o + 4)?.try_into().ok()?) as usize);
+    let le16 = |o: usize| Some(u16::from_le_bytes(b.get(o..o + 2)?.try_into().ok()?) as usize);
+    let le24 = |o: usize| Some(*b.get(o)? as usize | (*b.get(o + 1)? as usize) << 8 | (*b.get(o + 2)? as usize) << 16);
+    if b.starts_with(b"\x89PNG") {
+        return Some([be32(16)?, be32(20)?]);
+    }
+    if b.starts_with(&[0xFF, 0xD8]) {
+        // Walk the segments to a start-of-frame marker.
+        let mut i = 2;
+        while i + 4 <= b.len() {
+            if b[i] != 0xFF {
+                i += 1;
+                continue;
+            }
+            let m = b[i + 1];
+            if m == 0xFF {
+                i += 1;
+                continue;
+            }
+            if (0xC0..=0xCF).contains(&m) && !matches!(m, 0xC4 | 0xC8 | 0xCC) {
+                return Some([be16(b, i + 7)?, be16(b, i + 5)?]);
+            }
+            if m == 0xD8 || m == 0x01 || (0xD0..=0xD7).contains(&m) {
+                i += 2;
+            } else {
+                i += 2 + be16(b, i + 2)?;
+            }
+        }
+        return None;
+    }
+    if b.len() > 30 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        return match &b[12..16] {
+            b"VP8X" => Some([le24(24)? + 1, le24(27)? + 1]),
+            b"VP8L" => {
+                let v = u32::from_le_bytes(b.get(21..25)?.try_into().ok()?);
+                Some([(v & 0x3FFF) as usize + 1, ((v >> 14) & 0x3FFF) as usize + 1])
+            }
+            b"VP8 " => Some([le16(26)? & 0x3FFF, le16(28)? & 0x3FFF]),
+            _ => None,
+        };
+    }
+    None
+}
+
+fn be16(b: &[u8], o: usize) -> Option<usize> {
+    Some(u16::from_be_bytes(b.get(o..o + 2)?.try_into().ok()?) as usize)
+}
+
 /// Decode a PNG, WebP or JPEG file by what it starts with.
 pub fn decode_file(bytes: &[u8]) -> Result<Picture, String> {
+    if let Some([w, h]) = header_size(bytes) {
+        if w.max(h) > MAX_FILE_SIDE {
+            return Err(format!("{w}x{h} pixels is over the {MAX_FILE_SIDE} a side the player decodes"));
+        }
+    }
     if bytes.starts_with(b"\x89PNG") {
         let i = png::decode(bytes)?;
         return Ok(Picture { size: [i.width, i.height], rgba: i.rgba });
@@ -58,13 +120,24 @@ pub fn cover(game: &romset::Game, dir: &std::path::Path) -> Option<egui::ColorIm
         for ext in ["png", "webp", "jpg", "jpeg"] {
             let path = dir.join(format!("{stem}.{ext}"));
             let Ok(bytes) = std::fs::read(&path) else { continue };
-            match decode_file(&bytes) {
-                Ok(p) => return Some(crop_2_3(p)),
+            match decode_file(&bytes).and_then(cover_of) {
+                Ok(c) => return Some(c),
                 Err(e) => eprintln!("cover {}: {e}", path.display()),
             }
         }
     }
     None
+}
+
+/// `p` as a cover, unless it is too small to crop.
+fn cover_of(p: Picture) -> Result<egui::ColorImage, String> {
+    if p.size[0].min(p.size[1]) < MIN_COVER_SIDE {
+        return Err(format!(
+            "{}x{} pixels is too small for a cover (at least {MIN_COVER_SIDE} a side)",
+            p.size[0], p.size[1]
+        ));
+    }
+    Ok(crop_2_3(p))
 }
 
 /// `p` cut to 2:3 from the middle, scaled down to at most 1536 tall.
@@ -130,6 +203,27 @@ impl Loader {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tiny_and_huge_pictures_are_refused() {
+        let tiny = png::encode_rgba(2, 1, &[255; 8]);
+        let p = super::decode_file(&tiny).unwrap();
+        assert!(super::cover_of(p).is_err());
+        let ok = png::encode_rgba(32, 48, &vec![255; 32 * 48 * 4]);
+        assert_eq!(super::header_size(&ok), Some([32, 48]));
+        assert!(super::cover_of(super::decode_file(&ok).unwrap()).is_ok());
+        // A header claiming 20000 x 10: refused before decoding (the data is not there).
+        let mut big = png::encode_rgba(32, 48, &vec![255; 32 * 48 * 4]);
+        big[16..20].copy_from_slice(&20000u32.to_be_bytes());
+        assert_eq!(super::header_size(&big), Some([20000, 48]));
+        assert!(super::decode_file(&big).err().is_some_and(|e| e.contains("a side")));
+        // WebP and JPEG headers.
+        let mut webp = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0".to_vec();
+        webp.extend_from_slice(&[0x1F, 0x4E, 0x00, 0x09, 0x00, 0x00, 0, 0]);
+        assert_eq!(super::header_size(&webp), Some([20000, 10]));
+        let jpg = [0xFF, 0xD8, 0xFF, 0xC0, 0, 17, 8, 0x4E, 0x20, 0x00, 0x0A, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1];
+        assert_eq!(super::header_size(&jpg), Some([10, 20000]));
+    }
+
     #[test]
     fn covers_are_found_by_set_then_parent_and_cropped() {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch/test-covers");

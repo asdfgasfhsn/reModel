@@ -1043,6 +1043,8 @@ impl crate::Play {
         m.frame = m.live;
         self.keys.clear();
         self.photo = Some(m);
+        // Photo mode paints no frame: the picture fits the window plainly.
+        self.refit();
         if let Some(g) = &mut self.gpu {
             // The game's temporal history and the like sit unused while
             // photos are drawn, at the window's size or a photo's.
@@ -1091,6 +1093,7 @@ impl crate::Play {
             println!("photo         {line}");
         }
         self.keys.clear();
+        self.refit();
         if let Some(g) = &mut self.gpu {
             let core = g.drawer.core();
             core.forget_frame();

@@ -124,14 +124,16 @@ pub const PRESET_KEYS: [&str; 18] = [
     "run_ahead",
 ];
 
+/// The Picture page's bezel rows: the frame (or the cabinet's art), what to
+/// do when the picture is shaped unlike it, and the surround. The player's,
+/// whatever the style.
+pub const BEZEL_KEYS: [&str; 4] = ["bezel", "bezel_frame", "bezel_wide", "surround"];
+
 /// The rows that are the player's, whatever the style: the render
 /// resolution (what the GPU can do) and the Picture page's Screen section,
 /// brightness, gamma and black level (`gpu::Quality`). Not in
 /// `PICTURE_KEYS` or `PRESET_KEYS`: changing them leaves the style as it
 /// is, and choosing a style leaves them.
-pub const BEZEL_KEYS: [&str; 4] = ["bezel", "bezel_frame", "bezel_wide", "surround"];
-
-/// The Screen rows of the Picture page.
 pub const SCREEN_KEYS: [&str; 4] = ["render", "brightness", "gamma", "black_level"];
 
 /// A `gamma` setting: 0.80 to 1.40 in steps of 0.05, as hundredths.
@@ -511,7 +513,7 @@ impl GameSettings {
                 _ => false,
             },
             "bezel_frame" => {
-                let ok = !v.contains(['/', '\\']);
+                let ok = v.trim().is_empty() || crate::bezel_frame::plain_name(v.trim());
                 if ok {
                     self.bezel_frame = v.trim().to_string();
                 }

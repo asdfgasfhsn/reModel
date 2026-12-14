@@ -75,7 +75,7 @@ fn small(uv: vec2f) -> vec3f {
 
 // A disc of taps round `uv` (picture units), radius `r` of the picture's height.
 fn blur(uv: vec2f, r: f32) -> vec3f {
-    let aspect = pr.pic.z / pr.pic.w;
+    let aspect = pr.pic.z / max(pr.pic.w, 1.0);
     var sum = small(uv) * 1.5;
     var wsum = 1.5;
     for (var k = 0; k < 11; k++) {
@@ -96,8 +96,8 @@ fn spill(p: vec2f, flags: u32) -> vec3f {
     let lo = pr.pic.xy;
     let hi = pr.pic.xy + pr.pic.zw;
     let c = clamp(p, lo, hi);
-    let dist = length(p - c) / pr.pic.w;          // picture heights from the edge
-    let uv = (c - lo) / pr.pic.zw;
+    let dist = length(p - c) / max(pr.pic.w, 1.0);          // picture heights from the edge
+    let uv = (c - lo) / max(pr.pic.zw, vec2f(1.0));
     var col = vec3f(0.0);
     if ((flags & 1u) != 0u) {
         // Rows: the edge carried outwards; the blur widens and the light falls with distance.
@@ -120,8 +120,8 @@ fn spill(p: vec2f, flags: u32) -> vec3f {
 fn streaks(p: vec2f, rate: f32, t: f32) -> vec3f {
     let centre = pr.pic.xy + pr.pic.zw * 0.5;
     let v = p - centre;
-    let rho = length(v) / (pr.pic.w * 0.5);      // half-picture heights from the middle
-    let n = 96.0;
+    let rho = length(v) / (max(pr.pic.w, 1.0) * 0.5);      // half-picture heights from the middle
+    let n = 64.0;
     let a = (atan2(v.y, v.x) / 6.2831853 + 0.5) * n;
     var lit = 0.0;
     for (var k = 0; k < 2; k++) {
@@ -136,12 +136,12 @@ fn streaks(p: vec2f, rate: f32, t: f32) -> vec3f {
         let head = 0.9 + 3.6 * pow(s, 1.7);
         let len = (0.12 + 0.9 * rate) * (0.4 + 0.35 * head);
         let along = head - rho;
-        let width = (1.2 + 0.0016 * rho * pr.pic.w) / (6.2831853 * max(rho, 0.2) * pr.pic.w * 0.5 / n);
+        let width = (0.8 + 0.001 * rho * pr.pic.w) / (6.2831853 * max(rho, 0.2) * max(pr.pic.w, 1.0) * 0.5 / n);
         let lateral = 1.0 - smoothstep(0.0, width, abs(f));
         let trail = pow(clamp(1.0 - along / len, 0.0, 1.0), 1.4) * step(0.0, along);
-        lit = max(lit, lateral * trail * step(0.4, h3) * smoothstep(0.95, 1.5, rho));
+        lit = max(lit, lateral * trail * step(0.55, h3) * smoothstep(0.95, 1.5, rho));
     }
-    return vec3f(lit * clamp(rate * 1.4, 0.0, 1.0));
+    return vec3f(lit * 0.8 * clamp(rate * 1.4, 0.0, 1.0));
 }
 
 // ---- lamps ---------------------------------------------------------------
@@ -159,7 +159,7 @@ fn lamp_light(p: vec2f) -> vec3f {
         let col = pr.lamp_col[i].rgb;
         // The body lit, and its glow on what is round it.
         let body = (1.0 - smoothstep(-2.0, 1.0, d)) * 0.5;
-        let glow = max(exp(-max(d, 0.0) / (0.5 * min(r.z, r.w))) - 0.05, 0.0) * 0.34;
+        let glow = max(exp(-max(d, 0.0) / (0.5 * max(min(r.z, r.w), 1.0))) - 0.05, 0.0) * 0.34;
         add += col * (body + glow) * v;
     }
     return add;
@@ -178,7 +178,7 @@ fn fs_main(@builtin(position) fp: vec4f) -> @location(0) vec4f {
             base = vec4f(vec3f(0.012) * pr.misc.z + spill(p, flags), 1.0);
         }
         if ((flags & 4u) != 0u) {
-            let uv = (clamp(p, pr.pic.xy, pr.pic.xy + pr.pic.zw) - pr.pic.xy) / pr.pic.zw;
+            let uv = (clamp(p, pr.pic.xy, pr.pic.xy + pr.pic.zw) - pr.pic.xy) / max(pr.pic.zw, vec2f(1.0));
             let tint = clamp(small(uv) * 1.6 + vec3f(0.22), vec3f(0.0), vec3f(1.0));
             streak = streaks(p, pr.misc.y, pr.misc.x) * tint;
         }

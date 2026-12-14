@@ -105,7 +105,8 @@ fn job(mode: Mode) -> Job {
     Job {
         mode,
         pic: [80, 0, 160, 240],
-        spec: Spec::default(),
+        spec: Arc::new(Spec::default()),
+        game: "test",
         frame: None,
         lamps: Vec::new(),
         signals: Signals::default(),
@@ -141,7 +142,7 @@ fn spill_carries_the_rows_outwards() {
     let mut s = Surround::new(&device, FORMAT);
     let t = scene(&device, &queue);
     let mut j = job(Mode::Spill);
-    j.spec.layers.push(Layer::Spill(SpillStyle::Ambient));
+    Arc::make_mut(&mut j.spec).layers.push(Layer::Spill(SpillStyle::Ambient));
     s.draw(&device, &queue, &t, &j);
     let px = read(&device, &queue, &t);
     assert!(at(&px, 320, 70, 40)[2] > 40);
@@ -197,8 +198,8 @@ fn a_lamp_lights_where_it_is_put() {
     let mut j = job(Mode::Art);
     j.frame = Some(transparent(320, 240));
     j.lamps = vec![[10.0, 10.0, 24.0, 24.0]];
-    j.spec.lamps = vec![Lamp { name: "go".into(), rect: [0.0; 4], color: [1.0, 0.5, 0.0] }];
-    j.spec.add("bind", "go input.start").unwrap();
+    Arc::make_mut(&mut j.spec).lamps = vec![Lamp { name: "go".into(), rect: [0.0; 4], color: [1.0, 0.5, 0.0] }];
+    Arc::make_mut(&mut j.spec).add("bind", "go input.start").unwrap();
     s.draw(&device, &queue, &t, &j);
     assert_eq!(read(&device, &queue, &t), before, "unlit, the lamp is nothing");
     let mut s = Surround::new(&device, FORMAT);
@@ -276,17 +277,21 @@ fn surround_pass_cost() {
             j.pic = [(w - pic_h * 4 / 3) / 2, (h - pic_h) / 2, pic_h * 4 / 3, pic_h];
             j.snap = false;
             if streaks {
-                j.spec.layers.push(Layer::Streaks);
+                Arc::make_mut(&mut j.spec).layers.push(Layer::Streaks);
             }
             if art {
                 j.frame = Some(transparent(w as usize, h as usize));
                 if streaks {
                     for i in 0..5 {
                         j.lamps.push([100.0 + 150.0 * i as f32, h as f32 - 200.0, 120.0, 120.0]);
-                        j.spec.lamps.push(Lamp { name: format!("l{i}"), rect: [0.0; 4], color: [1.0, 0.8, 0.3] });
+                        Arc::make_mut(&mut j.spec).lamps.push(Lamp {
+                            name: format!("l{i}"),
+                            rect: [0.0; 4],
+                            color: [1.0, 0.8, 0.3],
+                        });
                     }
                     j.signals.start = 1.0;
-                    j.spec.add("bind", "l0 input.start").unwrap();
+                    Arc::make_mut(&mut j.spec).add("bind", "l0 input.start").unwrap();
                 }
             }
             let mut ms = Vec::new();

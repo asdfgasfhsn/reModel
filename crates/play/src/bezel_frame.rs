@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 /// Frames larger than this on a side are scaled down once, on load.
 pub const MAX_SIDE: usize = 4096;
 
+/// How long a new window size must hold before the frame is composed for it.
+const RESIZE_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
+
 /// How the frame meets a picture whose shape differs from its window's
 /// (the "When wide" row; `bezel_wide` in the settings files).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -100,7 +103,7 @@ pub struct Sidecar {
     pub lighting: Option<Lighting>,
     /// Version 1 (experimental): the layers, lamps and bindings
     /// (`layer`, `lamp`, `bind`; `crate::surround`).
-    pub spec: crate::surround::Spec,
+    pub spec: std::sync::Arc<crate::surround::Spec>,
 }
 
 impl Default for Sidecar {
@@ -109,21 +112,22 @@ impl Default for Sidecar {
     }
 }
 
-/// `line` without its comment: from a `#` at the start or before a space
-/// (`# note`, `x = 1 # note`), but not a colour (`#ff8800` and `#f80`,
-/// ending the word).
+/// `line` without its comment: from the first `#`, except the colour of a
+/// `lamp` line (its third field: `lamp = name x,y,w,h #ff8800`). A hex-like
+/// word elsewhere (`# cafe`, `#bad`) is a comment.
 fn strip_comment(line: &str) -> &str {
-    for (i, c) in line.char_indices() {
-        if c != '#' {
-            continue;
-        }
-        let word = line[i + 1..].split(char::is_whitespace).next().unwrap_or("");
-        let colour = matches!(word.len(), 3 | 6) && word.chars().all(|c| c.is_ascii_hexdigit());
-        if i == 0 || !colour {
-            return &line[..i];
-        }
+    let colour_at = line.split_once('=').filter(|(k, _)| k.trim().eq_ignore_ascii_case("lamp")).and_then(|(_, v)| {
+        let base = line.len() - v.len();
+        let mut fields = v.split_whitespace();
+        let (_, _, c) = (fields.next()?, fields.next()?, fields.next()?);
+        let off = c.as_ptr() as usize - line.as_ptr() as usize;
+        let hex = c.strip_prefix('#')?;
+        (off >= base && matches!(hex.len(), 3 | 6) && hex.chars().all(|c| c.is_ascii_hexdigit())).then_some(off)
+    });
+    match line.char_indices().find(|&(i, c)| c == '#' && Some(i) != colour_at) {
+        Some((i, _)) => &line[..i],
+        None => line,
     }
-    line
 }
 
 impl Sidecar {
@@ -152,7 +156,7 @@ impl Sidecar {
                     good
                 }
                 "lighting" => Lighting::parse(&v).map(|l| s.lighting = Some(l)).is_some(),
-                "layer" | "lamp" | "bind" => match s.spec.add(&k, &v) {
+                "layer" | "lamp" | "bind" => match std::sync::Arc::make_mut(&mut s.spec).add(&k, &v) {
                     Ok(()) => true,
                     Err(e) => {
                         bad.push(e);
@@ -167,6 +171,9 @@ impl Sidecar {
             if !ok {
                 bad.push(format!("{k}: cannot read '{v}'"));
             }
+        }
+        for t in s.spec.unknown_targets() {
+            bad.push(format!("bind: {t} is not streaks, spill or a lamp of this file"));
         }
         (s, bad)
     }
@@ -212,18 +219,19 @@ pub fn find_window(w: usize, h: usize, rgba: &[u8]) -> Option<Window> {
     let (sw, sh) = (w / 2, h / 2);
     let clear = |x: usize, y: usize| rgba[((y * 2) * w + x * 2) * 4 + 3] < 128;
     let mut seen = vec![false; sw * sh];
-    let mut best: Option<(usize, [usize; 4])> = None;
+    let mut best: Option<((bool, bool, usize), [usize; 4])> = None;
     let mut stack = Vec::new();
     for sy in 0..sh {
         for sx in 0..sw {
             if seen[sy * sw + sx] || !clear(sx, sy) {
                 continue;
             }
-            let (mut n, mut bb) = (0, [sx, sy, sx, sy]);
+            let (mut n, mut bb, mut centre) = (0, [sx, sy, sx, sy], false);
             seen[sy * sw + sx] = true;
             stack.push((sx, sy));
             while let Some((x, y)) = stack.pop() {
                 n += 1;
+                centre |= x == sw / 2 && y == sh / 2;
                 bb = [bb[0].min(x), bb[1].min(y), bb[2].max(x), bb[3].max(y)];
                 for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
                     if nx < sw && ny < sh && !seen[ny * sw + nx] && clear(nx, ny) {
@@ -232,17 +240,28 @@ pub fn find_window(w: usize, h: usize, rgba: &[u8]) -> Option<Window> {
                     }
                 }
             }
-            if best.is_none_or(|b| n > b.0) {
-                best = Some((n, bb));
+            // The area holding the image's centre first, then one clear of
+            // the image border (transparent padding outside a frame is not
+            // its window), then the largest.
+            let inside = bb[0] > 0 && bb[1] > 0 && bb[2] + 1 < sw && bb[3] + 1 < sh;
+            let rank = (
+                centre || (bb[0] <= sw / 2 && sw / 2 <= bb[2] && bb[1] <= sh / 2 && sh / 2 <= bb[3] && inside),
+                inside,
+                n,
+            );
+            if best.is_none_or(|b| rank > b.0) {
+                best = Some((rank, bb));
             }
         }
     }
     let (_, [x0, y0, x1, y1]) = best?;
     // The corner radius: how far along the top row the window is closed.
     let mut r = 0;
-    while x0 + r < x1 && !clear(x0 + r, y0 + 1) {
+    while y0 < y1 && y0 + 1 < sh && x0 + r < x1 && !clear(x0 + r, y0 + 1) {
         r += 1;
     }
+    // A corner cannot be rounder than half the window's shorter side.
+    r = r.min((x1 - x0 + 1).min(y1 - y0 + 1) / 2);
     Some(Window {
         x0: (x0 * 2) as f32,
         y0: (y0 * 2) as f32,
@@ -253,18 +272,18 @@ pub fn find_window(w: usize, h: usize, rgba: &[u8]) -> Option<Window> {
 }
 
 /// `src` (straight RGBA, `from` pixels) scaled to `to` pixels with a filter:
-/// an area average going down, bilinear going up.
+/// an area average going down, bilinear going up. Row by row, so a big
+/// source does not need a big float buffer.
 pub fn resample(src: &[u8], from: [usize; 2], to: [usize; 2]) -> Vec<u8> {
-    let f = resample_rect(src, from[0], [0, 0, from[0], from[1]], to);
-    f.as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|p| {
+    let mut out = Vec::with_capacity(to[0] * to[1] * 4);
+    resample_rows(src, from[0], [0, 0, from[0], from[1]], to, |row| {
+        out.extend(row.as_chunks::<4>().0.iter().flat_map(|p| {
             let a = p[3];
             let un = |c: f32| if a > 0.0 { (c / a * 255.0).round().clamp(0.0, 255.0) as u8 } else { 0 };
             [un(p[0]), un(p[1]), un(p[2]), (a * 255.0).round().clamp(0.0, 255.0) as u8]
-        })
-        .collect()
+        }));
+    });
+    out
 }
 
 /// For each of `n` output samples over source range `lo..hi`: the first
@@ -299,13 +318,22 @@ fn taps(lo: usize, hi: usize, n: usize) -> Vec<(usize, Vec<f32>)> {
 /// The source rectangle `r` (x0, y0, x1, y1) of `src` (`sw` wide), scaled to
 /// `to` pixels, as premultiplied RGBA floats in 0..=1.
 fn resample_rect(src: &[u8], sw: usize, r: [usize; 4], to: [usize; 2]) -> Vec<f32> {
+    let mut out = Vec::with_capacity(to[0] * to[1] * 4);
+    resample_rows(src, sw, r, to, |row| out.extend_from_slice(row));
+    out
+}
+
+/// `resample_rect`, handing each output row (premultiplied floats) to `emit`
+/// top to bottom: only the few source rows an output row needs are held,
+/// each scaled across once.
+fn resample_rows(src: &[u8], sw: usize, r: [usize; 4], to: [usize; 2], mut emit: impl FnMut(&[f32])) {
     let (dw, dh) = (to[0], to[1]);
-    let (rw, rh) = (r[2] - r[0], r[3] - r[1]);
+    let rh = r[3] - r[1];
     let xt = taps(r[0], r[2], dw);
-    // Horizontal pass: each source row of the rectangle to `dw` pixels.
-    let mut mid = vec![0.0f32; dw * rh * 4];
-    for y in 0..rh {
+    let yt = taps(0, rh, dh);
+    let across = |y: usize| -> Vec<f32> {
         let row = &src[((r[1] + y) * sw) * 4..((r[1] + y + 1) * sw) * 4];
+        let mut mid = vec![0.0f32; dw * 4];
         for (x, (k0, w)) in xt.iter().enumerate() {
             let mut acc = [0.0f32; 4];
             for (j, wt) in w.iter().enumerate() {
@@ -316,23 +344,30 @@ fn resample_rect(src: &[u8], sw: usize, r: [usize; 4], to: [usize; 2]) -> Vec<f3
                 acc[2] += wt * p[2] as f32 / 255.0 * a;
                 acc[3] += wt * a;
             }
-            mid[(y * dw + x) * 4..(y * dw + x) * 4 + 4].copy_from_slice(&acc);
+            mid[x * 4..x * 4 + 4].copy_from_slice(&acc);
         }
-    }
-    let yt = taps(0, rh, dh);
-    let mut out = vec![0.0f32; dw * dh * 4];
-    for (y, (k0, w)) in yt.iter().enumerate() {
-        for x in 0..dw {
-            let mut acc = [0.0f32; 4];
-            for (j, wt) in w.iter().enumerate() {
-                let m = &mid[((k0 + j) * dw + x) * 4..((k0 + j) * dw + x) * 4 + 4];
-                (0..4).for_each(|c| acc[c] += wt * m[c]);
+        mid
+    };
+    // Source rows already scaled across: (index, row), oldest first.
+    let mut held: std::collections::VecDeque<(usize, Vec<f32>)> = std::collections::VecDeque::new();
+    let mut line = vec![0.0f32; dw * 4];
+    for (k0, w) in &yt {
+        while held.front().is_some_and(|h| h.0 < *k0) {
+            held.pop_front();
+        }
+        line.fill(0.0);
+        for (j, wt) in w.iter().enumerate() {
+            let k = k0 + j;
+            if !held.iter().any(|h| h.0 == k) {
+                held.push_back((k, across(k)));
             }
-            out[(y * dw + x) * 4..(y * dw + x) * 4 + 4].copy_from_slice(&acc);
+            let m = &held.iter().find(|h| h.0 == k).expect("held").1;
+            for (o, v) in line.iter_mut().zip(m) {
+                *o += wt * v;
+            }
         }
+        emit(&line);
     }
-    let _ = rw;
-    out
 }
 
 /// Why a file in the bezels folder is not used as a frame, or the frame.
@@ -442,6 +477,8 @@ pub struct Frame {
     pub art: Art,
     pub sidecar: Sidecar,
     cache: Option<(Key, Image)>,
+    /// A window size the cache is not for yet, and since when it has been asked for.
+    settling: Option<([u32; 2], std::time::Instant)>,
 }
 
 #[derive(PartialEq)]
@@ -469,7 +506,7 @@ pub struct Plan {
 /// frames are logged and skipped.
 pub fn lookup(dir: &Path, game: &romset::Game, pick: &str) -> Option<Frame> {
     let mut order: Vec<PathBuf> = Vec::new();
-    if !pick.is_empty() && !pick.contains(['/', '\\']) {
+    if !pick.is_empty() && plain_name(pick) {
         let p = dir.join(pick);
         if p.is_file() {
             order.push(p);
@@ -483,12 +520,20 @@ pub fn lookup(dir: &Path, game: &romset::Game, pick: &str) -> Option<Frame> {
             Ok((art, sidecar)) => {
                 let name = p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
                 eprintln!("bezel: {} uses {name}", game.id);
-                return Some(Frame { name, art, sidecar, cache: None });
+                return Some(Frame { name, art, sidecar, cache: None, settling: None });
             }
             Err(e) => eprintln!("bezel: skipped {e}"),
         }
     }
     None
+}
+
+/// Whether `name` is one plain file name: a single normal path component,
+/// no separators, drive prefix, `..` or root.
+pub fn plain_name(name: &str) -> bool {
+    let mut c = Path::new(name).components();
+    matches!((c.next(), c.next()), (Some(std::path::Component::Normal(n)), None) if n == name)
+        && !name.contains(['/', '\\', ':'])
 }
 
 /// Where the player's bezels live.
@@ -550,10 +595,13 @@ pub fn layout(art: &Art, fit: Fit, w: f32, h: f32, pa: f32) -> Layout {
         }
         s0 *= k;
     }
-    let r = f.r * s0;
+    // The corner stays within half the window's shorter side, so the slices
+    // keep their order.
+    let fr_r = f.r.min((f.x1 - f.x0).min(f.y1 - f.y0) / 2.0);
+    let r = fr_r * s0;
     let (l, rt, t, b) = (f.x0 * s0, (aw - f.x1) * s0, f.y0 * s0, (ah - f.y1) * s0);
-    let u = [0.0, (f.x0 + f.r) / aw, (f.x1 - f.r) / aw, 1.0];
-    let v = [0.0, (f.y0 + f.r) / ah, (f.y1 - f.r) / ah, 1.0];
+    let u = [0.0, (f.x0 + fr_r) / aw, (f.x1 - fr_r) / aw, 1.0];
+    let v = [0.0, (f.y0 + fr_r) / ah, (f.y1 - fr_r) / ah, 1.0];
     let (fr, win, pic);
     if fit == Fit::Stretch {
         let ph = (h - t - b).min((w - l - rt) / pa);
@@ -662,6 +710,11 @@ fn over(out: &mut [u8], w: usize, h: usize, layer: &[f32], dw: usize, dh: usize,
     }
 }
 
+/// Whether every pixel of the rectangle `r` (x0, y0, x1, y1) is fully clear.
+fn clear_rect(rgba: &[u8], w: usize, r: [usize; 4]) -> bool {
+    (r[1]..r[3]).all(|y| rgba[(y * w + r[0]) * 4..(y * w + r[2]) * 4].as_chunks::<4>().0.iter().all(|p| p[3] == 0))
+}
+
 /// The whole window's bezel as one premultiplied RGBA image: backdrop (with
 /// `backdrop_too`: the surround's spill takes its place without), then the
 /// frame over it (the picture's opening stays clear).
@@ -692,12 +745,53 @@ pub fn compose(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: b
                 if dw == 0 || dh == 0 || u[i + 1] <= u[i] || v[j + 1] <= v[j] {
                     continue;
                 }
-                let layer = resample_rect(&art.rgba, aw, [u[i], v[j], u[i + 1], v[j + 1]], [dw, dh]);
+                let src = [u[i], v[j], u[i + 1], v[j + 1]];
+                // The picture's opening is clear: nothing to scale or draw.
+                if (i, j) == (1, 1) && clear_rect(&art.rgba, aw, src) {
+                    continue;
+                }
+                let layer = resample_rect(&art.rgba, aw, src, [dw, dh]);
                 over(&mut px, w, h, &layer, dw, dh, xs[i], ys[j]);
             }
         }
     }
+    if !backdrop_too {
+        feather(&mut px, w, h, l.fr, [l.pic[0] - l.fr[0], l.pic[1] - l.fr[1]]);
+    }
     egui::ColorImage::from_rgba_premultiplied([w, h], &px)
+}
+
+/// Fade the frame's outer edges into what is behind it (the spill): over 3%
+/// of the window's width, but at most 40% of the border there, on each edge
+/// that lies inside the window. `px` is premultiplied, so fading scales all
+/// four channels. `border`: the frame's left and top border widths.
+fn feather(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], border: [f32; 2]) {
+    let fw = (w as f32 * 0.03).max(1.0);
+    let (bx, by) = ((border[0].max(0.0) * 0.4).min(fw), (border[1].max(0.0) * 0.4).min(fw));
+    let (x0, x1, y0, y1) = (fr[0], fr[0] + fr[2], fr[1], fr[1] + fr[3]);
+    let edge = |d: f32, f: f32, inside: bool| {
+        if inside && f >= 1.0 {
+            let t = (d / f).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        } else {
+            1.0
+        }
+    };
+    let (lx, rx) = (x0 > 1.0, x1 < w as f32 - 1.0);
+    let (ty, by_edge) = (y0 > 1.0, y1 < h as f32 - 1.0);
+    if !(lx || rx || ty || by_edge) {
+        return;
+    }
+    for y in 0..h {
+        let fy = edge(y as f32 + 0.5 - y0, by, ty).min(edge(y1 - y as f32 - 0.5, by, by_edge));
+        for x in 0..w {
+            let k = edge(x as f32 + 0.5 - x0, bx, lx).min(edge(x1 - x as f32 - 0.5, bx, rx)).min(fy);
+            if k < 1.0 {
+                let o = (y * w + x) * 4;
+                px[o..o + 4].iter_mut().for_each(|c| *c = (*c as f32 * k).round() as u8);
+            }
+        }
+    }
 }
 
 impl Frame {
@@ -727,7 +821,23 @@ impl Frame {
     pub fn image(&mut self, plan: Plan, w: u32, h: u32, backdrop_too: bool) -> Image {
         let pic = self.picture(plan, w, h).map(|v| v as i32);
         let key = Key(plan.fit, pic, [(plan.aspect * 1000.0) as i32, 0, 0, 0], [w, h], backdrop_too);
+        if let Some(c) = self.cache.as_ref().filter(|c| c.0 != key && c.0 .3 != key.3) {
+            // The window is being resized: keep the last frame (the GPU
+            // stretches it) until the size has held for a moment.
+            let now = std::time::Instant::now();
+            let since = match self.settling {
+                Some((s, t)) if s == key.3 => t,
+                _ => {
+                    self.settling = Some((key.3, now));
+                    now
+                }
+            };
+            if now.duration_since(since) < RESIZE_SETTLE {
+                return c.1.clone();
+            }
+        }
         if self.cache.as_ref().is_none_or(|c| c.0 != key) {
+            self.settling = None;
             let img = compose(&self.art, plan.fit, w as usize, h as usize, plan.aspect, backdrop_too);
             let id = IMAGE_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.cache = Some((key, Image { id, pixels: std::sync::Arc::new(img) }));
@@ -803,6 +913,81 @@ mod tests {
     /// The nine slices at 4:3, 16:9 and 21:9: the picture has the asked
     /// shape, the corners keep their size, nothing leaves the window.
     #[test]
+    fn a_window_in_the_last_rows_does_not_panic() {
+        for h in [20usize, 21] {
+            let mut px = vec![255u8; 40 * h * 4];
+            for y in h - 2..h {
+                for x in 4..36 {
+                    px[(y * 40 + x) * 4 + 3] = 0;
+                }
+            }
+            let _ = find_window(40, h, &px);
+        }
+        // Only the last half-res row of an even height.
+        let mut px = vec![255u8; 40 * 20 * 4];
+        for x in 4..36 {
+            px[(18 * 40 + x) * 4 + 3] = 0;
+        }
+        assert!(find_window(40, 20, &px).is_some());
+    }
+
+    #[test]
+    fn a_curved_window_keeps_its_slices_in_order() {
+        // A window as round as it is tall: a pill.
+        let (w, h) = (400usize, 200usize);
+        let mut px = vec![255u8; w * h * 4];
+        for y in 60..140usize {
+            for x in 60..340usize {
+                let (cx, cy) = (
+                    x as f32
+                        - if x < 100 {
+                            100.0
+                        } else if x > 300 {
+                            300.0
+                        } else {
+                            x as f32
+                        },
+                    y as f32 - 100.0,
+                );
+                if cx * cx + cy * cy < 40.0 * 40.0 {
+                    px[(y * w + x) * 4 + 3] = 0;
+                }
+            }
+        }
+        let win = find_window(w, h, &px).unwrap();
+        assert!(win.r <= (win.y1 - win.y0) / 2.0, "{win:?}");
+        let a = Art { size: [w, h], rgba: px, win, avg: [50.0; 3] };
+        for (ww, hh, pa) in [(1920.0, 1080.0, 2.0), (1920.0, 1080.0, 21.0 / 9.0)] {
+            let l = layout(&a, Fit::Stretch, ww, hh, pa);
+            assert!(l.u[1] <= l.u[2] && l.v[1] <= l.v[2] && l.x[1] <= l.x[2] && l.y[1] <= l.y[2], "{l:?}");
+        }
+        // A radius larger than the window is held to half of it.
+        let mut b = art(400, 200, (100, 50, 300, 150));
+        b.win.r = 500.0;
+        let l = layout(&b, Fit::Made, 800.0, 400.0, 2.0);
+        assert!(l.u[1] <= l.u[2] && l.v[1] <= l.v[2] && l.x[1] <= l.x[2] && l.y[1] <= l.y[2], "{l:?}");
+    }
+
+    #[test]
+    fn transparent_padding_around_a_frame_is_not_its_window() {
+        // 100 px of see-through padding all round, then a frame with a smaller window.
+        let (w, h) = (600usize, 400usize);
+        let mut px = vec![0u8; w * h * 4];
+        for y in 100..300 {
+            for x in 100..500 {
+                px[(y * w + x) * 4..(y * w + x) * 4 + 4].copy_from_slice(&[255, 255, 255, 255]);
+            }
+        }
+        for y in 150..250 {
+            for x in 150..450 {
+                px[(y * w + x) * 4 + 3] = 0;
+            }
+        }
+        let win = find_window(w, h, &px).unwrap();
+        assert_eq!((win.x0, win.y0, win.x1, win.y1), (150.0, 150.0, 450.0, 250.0));
+    }
+
+    #[test]
     fn nine_slices_fit_every_shape() {
         let a = art(1600, 900, (200, 100, 1400, 800));
         let s = (1920.0f32 / 1600.0).min(1080.0 / 900.0);
@@ -835,6 +1020,7 @@ mod tests {
             art: art(1600, 900, (200, 100, 1400, 800)),
             sidecar: Sidecar { stretch, ..Default::default() },
             cache: None,
+            settling: None,
         };
         let win = 1200.0 / 700.0;
         let f = mk(true);
@@ -844,6 +1030,22 @@ mod tests {
         assert_eq!(f.plan(Wide::Frame, 21.0 / 9.0).unwrap().fit, Fit::Procedural);
         assert_eq!(f.plan(Wide::Hide, 21.0 / 9.0), None);
         assert_eq!(mk(false).plan(Wide::Stretch, 21.0 / 9.0).unwrap().fit, Fit::Procedural);
+    }
+
+    #[test]
+    fn comments_are_not_colours_and_unknown_bind_targets_are_said() {
+        let (s, bad) = Sidecar::parse(
+            "lamp = go 1,2,3,4 #cafe01 # kept\nlamp = b 1,2,3,4 #f80 #bad\n#cafe01\nbind = go input.start # #bad\n",
+        );
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(s.spec.lamps.len(), 2);
+        assert_eq!(s.spec.lamps[1].color, [1.0, 136.0 / 255.0, 0.0]);
+        let (_, bad) = Sidecar::parse("lamp = go 1,2,3,4 #fff\nbind = gone input.start\n");
+        assert!(bad.iter().any(|m| m.contains("gone")), "{bad:?}");
+        // A hex word where the colour is not: a comment, so the lamp lacks its colour.
+        let (s, bad) = Sidecar::parse("lamp = go 1,2,3,4 #bad\nlamp = x 1,2,3,4 #bad1\n");
+        assert_eq!(s.spec.lamps.len(), 1);
+        assert_eq!(bad.len(), 1, "{bad:?}");
     }
 
     #[test]
@@ -902,6 +1104,23 @@ mod tests {
     }
 
     #[test]
+    fn the_frames_outer_edge_fades_into_the_spill() {
+        let a = art(1600, 900, (200, 100, 1400, 800));
+        let (w, h) = (1280usize, 360usize);
+        let with = compose(&a, Fit::Stretch, w, h, 21.0 / 9.0, true);
+        let without = compose(&a, Fit::Stretch, w, h, 21.0 / 9.0, false);
+        let l = layout(&a, Fit::Stretch, w as f32, h as f32, 21.0 / 9.0);
+        assert!(l.fr[0] > 2.0, "the frame is narrower than the window: {:?}", l.fr);
+        let y = h / 2;
+        let at = |img: &egui::ColorImage, x: usize| img.pixels[y * w + x].a();
+        let x0 = l.fr[0].ceil() as usize;
+        assert_eq!(at(&with, x0), 255, "with its backdrop the edge is whole");
+        assert!(at(&without, x0) < 40, "the edge starts clear: {}", at(&without, x0));
+        assert!(at(&without, x0 + 6) > at(&without, x0));
+        assert_eq!(at(&without, x0 + 60), 255, "inside, past the fade");
+    }
+
+    #[test]
     fn the_picture_opening_stays_clear_in_the_composite() {
         let a = art(1600, 900, (200, 100, 1400, 800));
         let (w, h) = (640usize, 360usize);
@@ -954,6 +1173,11 @@ mod tests {
         assert_eq!(lookup(&d, game, "").unwrap().name, "daytona.png");
         // The player's pick wins; a pick that is not there falls back to the lookup.
         assert_eq!(lookup(&d, game, "default.png").unwrap().name, "default.png");
+        for bad in ["../default.png", "/etc/passwd", "C:x.png", "a/b.png", "..", ".", "a\\b.png"] {
+            assert!(!plain_name(bad), "{bad}");
+            assert_eq!(lookup(&d, game, bad).unwrap().name, "daytona.png", "{bad}");
+        }
+        assert!(plain_name("kind-racing.png"));
         assert_eq!(lookup(&d, game, "missing.png").unwrap().name, "daytona.png");
         assert_eq!(listed(&d, game).first().map(String::as_str), Some("daytona.png"));
         std::fs::remove_dir_all(&d).ok();

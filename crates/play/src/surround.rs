@@ -120,6 +120,18 @@ pub struct Spec {
 pub const SIGNALS: [&str; 6] = ["input.start", "input.view1", "input.view2", "input.view3", "input.view4", "input.gas"];
 
 impl Spec {
+    /// Targets of binds that name nothing: not `streaks`, `spill` or a lamp.
+    pub fn unknown_targets(&self) -> Vec<&str> {
+        let mut v: Vec<&str> = Vec::new();
+        for b in &self.binds {
+            let t = b.target.as_str();
+            if !matches!(t, "streaks" | "spill") && !self.lamps.iter().any(|l| l.name == t) && !v.contains(&t) {
+                v.push(t);
+            }
+        }
+        v
+    }
+
     /// The layers that draw: with none declared, the spill the Surround
     /// setting asks for is rows.
     pub fn spill(&self) -> Option<SpillStyle> {
@@ -273,16 +285,25 @@ pub fn remap(v: f32, r: [f32; 4]) -> f32 {
     r[2] + t * (r[3] - r[2])
 }
 
-/// A bound value changes by at most this much a second, whatever the
-/// binding asks: a lamp driven by a mashed button cannot strobe.
-pub const MAX_SLEW: f32 = 8.0;
+/// A bound value changes by at most this many full ranges a second,
+/// whatever the binding asks: the same swing limit as the small copy
+/// (`MAX_SWING`), so a lamp driven by a mashed button, or a spill
+/// brightness bound to one, cannot strobe.
+pub const MAX_SLEW: f32 = MAX_SWING;
+
+/// The ranges bound values are held to: streaks' rate, the spill's
+/// brightness, a lamp.
+pub const RATE_MAX: f32 = 1.0;
+pub const SPILL_MAX: f32 = 1.5;
+pub const LAMP_MAX: f32 = 1.0;
 
 /// One step of a smoothed value `from` towards `to` over `dt` seconds with
-/// the time constant `smooth_ms`, and slew limited.
-pub fn smooth_step(from: f32, to: f32, dt: f32, smooth_ms: f32) -> f32 {
+/// the time constant `smooth_ms`, slew limited to `MAX_SLEW` times `range`
+/// a second and kept within `0..=range`.
+pub fn smooth_step(from: f32, to: f32, dt: f32, smooth_ms: f32, range: f32) -> f32 {
     let a = if smooth_ms <= 0.0 { 1.0 } else { 1.0 - (-dt / (smooth_ms / 1000.0)).exp() };
-    let cap = MAX_SLEW * dt;
-    from + ((to - from) * a).clamp(-cap, cap)
+    let cap = MAX_SLEW * range * dt;
+    (from + ((to - from) * a).clamp(-cap, cap)).clamp(0.0, range)
 }
 
 /// What the bindings come to: the values the shader reads.
@@ -313,6 +334,12 @@ pub struct Binder {
 pub const STREAKS_IDLE: f32 = 0.25;
 
 impl Binder {
+    /// Forget the values: the next step takes them at once (a new game,
+    /// mode or sidecar must not ease in from the last one's).
+    pub fn reset(&mut self) {
+        *self = Binder::default();
+    }
+
     /// The first bind for `target` whose signal the game provides, mapped:
     /// None if there is none (the target keeps its default).
     fn wanted(spec: &Spec, signals: &Signals, target: &str) -> Option<(f32, f32)> {
@@ -327,14 +354,15 @@ impl Binder {
         let first = !self.started;
         self.started = true;
         let dt = dt.clamp(0.0, 0.25);
-        let go = |cur: &mut f32, target: &str, default: f32| {
+        let go = |cur: &mut f32, target: &str, default: f32, range: f32| {
             let (to, ms) = Self::wanted(spec, signals, target).unwrap_or((default, 0.0));
-            *cur = if first { to } else { smooth_step(*cur, to, dt, ms) };
+            let to = to.clamp(0.0, range);
+            *cur = if first { to } else { smooth_step(*cur, to, dt, ms, range) };
         };
-        go(&mut self.out.rate, "streaks", STREAKS_IDLE);
-        go(&mut self.out.spill, "spill", 1.0);
+        go(&mut self.out.rate, "streaks", STREAKS_IDLE, RATE_MAX);
+        go(&mut self.out.spill, "spill", 1.0, SPILL_MAX);
         for (i, l) in spec.lamps.iter().enumerate().take(MAX_LAMPS) {
-            go(&mut self.out.lamps[i], &l.name, 0.0);
+            go(&mut self.out.lamps[i], &l.name, 0.0, LAMP_MAX);
         }
         &self.out
     }
@@ -373,6 +401,50 @@ mod tests {
         let mut s = Spec::default();
         let bad = lines.iter().filter_map(|(k, v)| s.add(k, v).err()).collect();
         (s, bad)
+    }
+
+    /// A 4 Hz square wave on a bound input (a mashed button) swings no
+    /// target a full range, whatever its remap asks for.
+    #[test]
+    fn bound_values_are_swing_limited_and_in_range() {
+        let (s, bad) = spec(&[
+            ("lamp", "go 1,2,3,4 #fff"),
+            ("bind", "go input.start 0 1 0 40"),
+            ("bind", "spill input.start 0 1 -3 9"),
+            ("bind", "streaks input.start 0 1 0 5"),
+        ]);
+        assert!(bad.is_empty(), "{bad:?}");
+        let dt = 1.0 / 60.0;
+        let mut b = Binder::default();
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for f in 0..240u32 {
+            let on = ((f * 8 / 60) % 2) as f32;
+            let sig = Signals { start: on, ..Default::default() };
+            let o = b.step(&s, &sig, dt).clone();
+            assert!((0.0..=LAMP_MAX).contains(&o.lamps[0]) && (0.0..=SPILL_MAX).contains(&o.spill));
+            assert!((0.0..=RATE_MAX).contains(&o.rate));
+            if f >= 60 {
+                let v = [o.lamps[0] / LAMP_MAX, o.spill / SPILL_MAX, o.rate / RATE_MAX];
+                for i in 0..3 {
+                    lo[i] = lo[i].min(v[i]);
+                    hi[i] = hi[i].max(v[i]);
+                }
+            }
+        }
+        for i in 0..3 {
+            assert!(hi[i] - lo[i] < 0.5, "target {i} swings {} of its range", hi[i] - lo[i]);
+        }
+    }
+
+    #[test]
+    fn a_reset_binder_takes_values_at_once() {
+        let (s, _) = spec(&[("lamp", "go 1,2,3,4 #fff"), ("bind", "go input.start")]);
+        let mut b = Binder::default();
+        b.step(&s, &Signals::default(), 0.016);
+        b.reset();
+        assert_eq!(b.step(&s, &Signals { start: 1.0, ..Default::default() }, 0.016).lamps[0], 1.0);
+        let (s2, _) = spec(&[("lamp", "a 1,2,3,4 #fff"), ("bind", "nosuch input.start"), ("bind", "a input.start")]);
+        assert_eq!(s2.unknown_targets(), ["nosuch"]);
     }
 
     #[test]
