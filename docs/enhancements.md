@@ -72,7 +72,7 @@ through DirectX 8/9's fixed-function pipeline.
 | Picture | CRT look (scanlines for the game's 384 lines, mask, glow, vignette, slight curve) | done, opt-in, player and CLI flag `--crt`; GPU only (below) |
 | Lighting | Better fog (smooth per-pixel fog from the game's own fog) | not done: the games send no fog, so there is nothing to smooth (below, "Fog") |
 | Lighting | Shadows, HDR tonemapping | idea; tonemapping skipped, the games' output isn't HDR |
-| Lighting | Hybrid ray tracing (shadows, reflections, AO) | idea |
+| Lighting | Hybrid ray tracing (shadows, reflections, AO) | idea; feasibility studied 2026-12-14 (below, "Ray tracing") |
 | Lighting | Path tracing with denoising | idea (research) |
 | Audio | Replacement soundtracks | done (`docs/mods.md`) |
 | Audio | Live soundtracks: streaming services, in-game titles, album art on billboards | planned (`docs/mods.md`) |
@@ -1515,6 +1515,34 @@ same pipeline. Platform: wgpu's ray queries are experimental and
 native-only; WebGPU has no ray tracing yet, so this would be native only
 at first. Lights and materials have to be invented (the games define a
 light direction and ambient, nothing physical), which is pack content.
+
+#### Feasibility study (2026-12-14, research only, nothing built)
+
+A desk study read our renderer docs and public sources (no other
+renderer's code). Its findings, *unverified* where marked:
+
+- **What we have:** the native geometrizer's side channel already gives
+  polygons in view space (not screen space), per-polygon normals and the
+  lighting entry, and one light vector per object block (one light per
+  scene on the three games tried). There is no world space and no camera
+  matrix: every transform includes the camera. View space is enough to
+  rebuild one acceleration structure per frame (about 5,000 triangles).
+- **The stack:** the wgpu version we pin has experimental ray queries on
+  Vulkan, DirectX 12 and Metal (macOS 15+), checked in wgpu's own source;
+  its docs still list Vulkan only. DirectX 12 and Metal in practice:
+  *unverified*. The browser build gets none (WebGPU has no ray tracing).
+  Build costs for our scenes: *unmeasured*.
+- **Tiers:** screen-space effects first are not worth it (the ambient
+  occlusion spike, `docs/uplift/lighting.md` E1, was correct but nearly
+  invisible and over 10 ms). A weekend: hard sun shadows traced on saved
+  frames from the CLI (Vulkan). About a month: an opt-in "traced shadows"
+  setting in the native player (soft edges through the temporal history),
+  then reflections in one to two weeks more. A project: real-time path
+  tracing with per-game packs, which need materials, lights and geometry
+  the games cull.
+- **First demo:** traced shadows from the game's own light on Top Skater
+  (on the Daytona frame checked, the light is behind the camera), against
+  the shadow-map spike; Daytona's car and wet-road reflections second.
 
 ## Open questions
 
