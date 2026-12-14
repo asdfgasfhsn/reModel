@@ -371,7 +371,17 @@ impl Default for Outputs {
 pub struct Binder {
     out: Outputs,
     started: bool,
+    /// Each lamp's held peak (see `LAMP_HOLD`).
+    held: [f32; MAX_LAMPS],
 }
+
+/// A lamp fed by a game's lamp output (`lamp.*`) holds its peak and lets it
+/// fall over this many seconds, about two periods of the cabinet's 8-frames
+/// on, 8 off view-lamp blink (0.27 s at 57.5 Hz). A blinking lamp then reads
+/// as lit with a small ripple instead of 0 and 1 at 3.75 Hz, which is more
+/// flashes a second than the general limit of three allows; the fall
+/// (1 / 0.55 = 1.8 ranges a second) and the rise stay under `MAX_SLEW`.
+pub const LAMP_HOLD: f32 = 0.55;
 
 /// What a streaks layer runs at with nothing bound to it: a slow crawl.
 pub const STREAKS_IDLE: f32 = 0.25;
@@ -385,10 +395,10 @@ impl Binder {
 
     /// The first bind for `target` whose signal the game provides, mapped:
     /// None if there is none (the target keeps its default).
-    fn wanted(spec: &Spec, signals: &Signals, target: &str) -> Option<(f32, f32)> {
+    fn wanted(spec: &Spec, signals: &Signals, target: &str) -> Option<(f32, f32, bool)> {
         spec.binds.iter().filter(|b| b.target == target).find_map(|b| {
             let v = signals.get(&b.signal)?;
-            Some((remap(v, b.remap), b.smooth_ms))
+            Some((remap(v, b.remap), b.smooth_ms, b.signal.starts_with("lamp.")))
         })
     }
 
@@ -397,15 +407,23 @@ impl Binder {
         let first = !self.started;
         self.started = true;
         let dt = dt.clamp(0.0, 0.25);
-        let go = |cur: &mut f32, target: &str, default: f32, range: f32| {
-            let (to, ms) = Self::wanted(spec, signals, target).unwrap_or((default, 0.0));
-            let to = to.clamp(0.0, range);
+        let go = |cur: &mut f32, held: &mut f32, target: &str, default: f32, range: f32| {
+            let (mut to, ms, from_lamp) = Self::wanted(spec, signals, target).unwrap_or((default, 0.0, false));
+            to = to.clamp(0.0, range);
+            if from_lamp {
+                // Peak-hold: the value falls from its peak over LAMP_HOLD, not at once.
+                *held = if first { to } else { to.max(*held - range * dt / LAMP_HOLD) };
+                to = *held;
+            } else {
+                *held = 0.0;
+            }
             *cur = if first { to } else { smooth_step(*cur, to, dt, ms, range) };
         };
-        go(&mut self.out.rate, "streaks", STREAKS_IDLE, RATE_MAX);
-        go(&mut self.out.spill, "spill", 1.0, SPILL_MAX);
+        let mut none = 0.0;
+        go(&mut self.out.rate, &mut none, "streaks", STREAKS_IDLE, RATE_MAX);
+        go(&mut self.out.spill, &mut none, "spill", 1.0, SPILL_MAX);
         for (i, l) in spec.lamps.iter().enumerate().take(MAX_LAMPS) {
-            go(&mut self.out.lamps[i], &l.name, 0.0, LAMP_MAX);
+            go(&mut self.out.lamps[i], &mut self.held[i], &l.name, 0.0, LAMP_MAX);
         }
         &self.out
     }
@@ -512,6 +530,37 @@ mod tests {
         assert_eq!((o.rate, o.lamps[0]), (0.6, 1.0));
         assert_eq!(Signals::default().get("lamp.leader"), None);
         assert_eq!(own.get("lamp.view4"), Some(0.0));
+    }
+
+    /// A cabinet view lamp (8 frames on, 8 off at 57.5 Hz) bound to its lamp
+    /// signal reads as lit, with a small ripple, and never swings faster than
+    /// the slew limit.
+    #[test]
+    fn a_blinking_lamp_reads_as_lit_within_the_flash_limit() {
+        let (s, bad) = spec(&[("lamp", "v 0,0,10,10 #fff"), ("bind", "v lamp.view1 0 1 0 1 smooth 0")]);
+        assert!(bad.is_empty(), "{bad:?}");
+        let dt = 1.0 / 57.5;
+        let mut b = Binder::default();
+        let (mut lo, mut hi, mut prev) = (f32::MAX, f32::MIN, 0.0f32);
+        for f in 0..600u32 {
+            let on = ((f / 8) % 2 == 0) as u8 as f32;
+            let sig = Signals { lamp: [None, Some(on), None, None, None, None], ..Default::default() };
+            let v = b.step(&s, &sig, dt).lamps[0];
+            assert!(f == 0 || (v - prev).abs() <= MAX_SLEW * dt + 1e-5, "frame {f}: {prev} to {v}");
+            prev = v;
+            if f >= 120 {
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+        }
+        assert!(lo > 0.6 && hi > 0.95, "lit while blinking: {lo}..{hi}");
+        // Off for good, it falls to 0 within the hold and a little more.
+        let off = Signals { lamp: [None, Some(0.0), None, None, None, None], ..Default::default() };
+        let mut v = 1.0;
+        for _ in 0..60 {
+            v = b.step(&s, &off, dt).lamps[0];
+        }
+        assert_eq!(v, 0.0);
     }
 
     #[test]

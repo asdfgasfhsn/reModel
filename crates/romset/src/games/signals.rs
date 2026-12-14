@@ -53,7 +53,7 @@ pub const LAMPS: [&str; 6] = ["start", "view1", "view2", "view3", "view4", "lead
 
 fn number(s: &str) -> Option<u32> {
     let s = s.trim();
-    match s.strip_prefix("0x") {
+    match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         Some(h) => u32::from_str_radix(h, 16).ok(),
         None => s.parse().ok(),
     }
@@ -90,7 +90,10 @@ pub fn parse(text: &str) -> Result<Table, String> {
                 _ => return Err(bad("the kind is signed, or float with width l")),
             };
             let max: f32 = b.parse().map_err(|_| bad("MAX is a number"))?;
-            if !(max.is_finite() && max > 0.0) || parts.len() > 3 {
+            if parts.len() > 3 {
+                return Err(bad("extra ':' fields after the kind (want ADDR:WIDTH[:signed|:float])"));
+            }
+            if !(max.is_finite() && max > 0.0) {
                 return Err(bad("MAX is above 0"));
             }
             t.speed = Some(SpeedDef { addr, width, kind, max });
@@ -148,7 +151,8 @@ mod tests {
 
     #[test]
     fn tables_parse_and_reject() {
-        let t = parse("# c\ngame.speed|0x500010:w|330|km/h\nlamp.start|15|0x04|test\nlamp.view1|15|8|test\n").unwrap();
+        let t =
+            parse("# c\ngame.speed|0x500010:w|330|km/h\nlamp.start|15|0x04|test\nlamp.view1|15|0X08|test\n").unwrap();
         assert_eq!(t.speed, Some(SpeedDef { addr: 0x500010, width: 2, kind: Kind::Unsigned, max: 330.0 }));
         assert_eq!(
             t.lamps,
@@ -160,6 +164,7 @@ mod tests {
         for bad in [
             "game.speed|0x10:q|1|n",
             "game.speed|0x10:w:float|1|n",
+            "game.speed|0x10:w:signed:x|1|n",
             "game.speed|0x10:w|0|n",
             "game.speed|0x10:w|1|",
             "game.speed|0x10:w|1|n\ngame.speed|0x10:w|1|n",
@@ -183,7 +188,7 @@ mod tests {
         }
         let d = crate::games::find("daytona").unwrap();
         let t = parse(crate::games::signals_text(d)).unwrap();
-        assert_eq!(t.lamps.len(), 6);
+        assert_eq!(t.lamps.len(), 5);
         let addr = t.speed.unwrap().addr;
         assert!(crate::games::values(d).contains(&format!("speed|{addr:#x}:w|")));
     }

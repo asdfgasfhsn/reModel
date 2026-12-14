@@ -3754,18 +3754,20 @@ absent in games without one). The picture-derived light is not a signal a
 bind can name yet: it is what the spill and streaks are made from.
 
 *Signals, tier 1 (from the game).* `game.speed` (the car's speed, 0 to 1 of
-the maximum the game's table gives) and `lamp.start`, `lamp.view1` to
-`lamp.view4`, `lamp.leader` (0 or 1: the cabinet lamps as the game's output
-register holds them). They are read on this machine from work RAM and the
-output register after the frame, for display only: nothing reads back into
-the game, so state hashes do not move, and the cost is one word and a few
-bytes per redraw. The surround runs for a game playing alone, so network
-play has nothing to send. Per game, in `crates/romset/src/games/signals/`
+the maximum the game's table gives) and `lamp.view1` to `lamp.view4`,
+`lamp.leader` (and `lamp.start` where a game's table has it; 0 or 1: the
+cabinet lamps as the game's output register holds them). They are read on
+this machine, at each redraw, from work RAM and the output register as the
+game last left them, for display only: nothing reads back into the game, so
+state hashes do not move, and the read is a word and a few bytes (not
+measured). The surround runs for a game playing alone, so network play has
+nothing to send. Per game, in `crates/romset/src/games/signals/`
 (`docs/games/daytona.md`, "Surround signals"): Daytona has the speed and
-all six lamps (confirmed); Sega Rally has only a `lamp.view1` that is
-unconfirmed. A signal the game does not have is absent, and a bind names
-its fallback by listing the stand-in after it (the first bind whose signal
-exists wins):
+the four view lamps and leader (confirmed); its start lamp is left out
+because it was never seen lit outside the lamp test, and Sega Rally has no
+table yet (one unconfirmed lamp is commented out). A signal the game does
+not have is absent, and a bind names its fallback by listing the stand-in
+after it (the first bind whose signal exists wins):
 
 ```
 bind = streaks game.speed 0.1 0.9 0.1 1 smooth 250
@@ -3774,12 +3776,14 @@ bind = start lamp.start
 bind = start input.start 0 1 0.12 1 smooth 60
 ```
 
-The lamps blink as the cabinet's do (Daytona's selected view lamp 8 frames
-on, 8 off), and the 2.5-ranges-a-second limit above smooths that to a
-shimmer rather than a strobe; give a lamp bind a `smooth` of 0 to keep it
-that way. Daytona's start lamp was never seen lit outside its lamp test, so
-`lamp.start` stays dark in play; keep `input.start` as its fallback only
-for games with no table.
+The lamps blink as the cabinet's do (Daytona's chosen view lamp 8 frames
+on, 8 off, 3.75 Hz), which is more flashes a second than the general limit
+of three. A bind fed by a `lamp.*` signal therefore **holds its peak and
+lets it fall over 0.55 s** (about two blink periods), then goes through the
+usual smoothing and the 2.5-ranges-a-second cap: a blinking lamp reads as
+lit with a ripple of about a quarter of its range, and a lamp that goes off
+for good fades out in about half a second. Binds fed by `input.*` are not
+held.
 
 *Example* (a sidecar for a racing frame, art not shipped):
 

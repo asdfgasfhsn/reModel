@@ -3256,7 +3256,7 @@ impl Play {
         // here, on this machine, so network play needs nothing sent).
         let table = surround::game_table(game);
         let regs = bus.output_regs();
-        let lamp = ["start", "view1", "view2", "view3", "view4", "leader"].map(|n| table.lamp_of(n, regs));
+        let lamp = romset::games::signals::LAMPS.map(|n| table.lamp_of(n, regs));
         surround::Signals {
             start: down("start"),
             // (Sega Rally and others have one `view` button: it is View 1.)

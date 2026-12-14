@@ -367,7 +367,7 @@ layers"); the data is `crates/romset/src/games/signals/daytona.txt`.
   after a credit.
 - *Unconfirmed:* when START lights. In attract with and without a credit,
   the circuit and mission selects and the race it stayed 0 in every run
-  tried (to frame 8400), so the signal reads dark in play. LEADER `0x80`
+  tried (to frame 8400), so the table leaves `lamp.start` out (a table line would make the signal always exist and always read 0, and the surround would never fall back to the Start button). LEADER `0x80`
   blinks (32 frames on, 32 off) in parts of attract with no credit and stops
   once a coin is in; its purpose there is not known.
 
