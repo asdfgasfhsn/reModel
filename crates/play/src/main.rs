@@ -2304,9 +2304,10 @@ impl Play {
                 core.forget_frame();
             }
         }
-        if let Some(p) = &s.perf {
+        if let Some(p) = s.perf.as_ref().filter(|p| p.logs()) {
             perf::emit(&p.summary());
             perf::emit(&p.gaps_summary());
+            perf::emit(&perf::pipelines_text());
             if let Some(path) = perf::file_path() {
                 println!("perf log      {}", path.display());
             }
@@ -2682,8 +2683,8 @@ impl Play {
                 if let Some(c) = log::physical_cores() {
                     perf::emit(&format!("machine       {c} physical cores"));
                 }
-                s.perf = Some(perf::PerfLog::new(game.id, &s.machine));
             }
+            s.perf = Some(perf::PerfLog::new(game.id, &s.machine, self.opts.perf_log || self.rec.is_some()));
             // Photo mode's time scrub: the game's last seconds.
             if self.opts.photo_history > 0.0 && s.link.is_none() && s.net.is_none() {
                 let mut h = model2::photo::History::new(self.opts.photo_history, 60);
@@ -3853,7 +3854,9 @@ impl Play {
                 .collect(),
             cheats_ever: s.cheats_ever.clone(),
             states: s.states_loaded.clone(),
-            pacing: s.pacing.text(Instant::now(), s.sound.as_ref().map(|snd| snd.queue.lock().unwrap().underruns)),
+            pacing: s.pacing.text(Instant::now(), s.sound.as_ref().map(|snd| snd.queue.lock().unwrap().underruns))
+                + "\n"
+                + &s.perf.as_ref().map_or(String::new(), perf::PerfLog::late_text),
             frame: before.filter(|p| p.game == s.game.id).and_then(|p| p.frame),
         });
         f.pads = self.gilrs.as_ref().map_or_else(Vec::new, |g| g.gamepads().map(|(_, p)| describe_pad(&p)).collect());
