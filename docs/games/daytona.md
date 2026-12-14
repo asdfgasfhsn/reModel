@@ -338,6 +338,7 @@ same board.
   immediate write that loads a whole register is the nearest reading); the
   game's use only needs the 0.25. *Unconfirmed:* what the hardware does when
   a car does leave the ground cells some other way.
+
 ## Surround signals
 
 What the bezel surround reads while the game runs (`docs/play.md`, "Surround
@@ -352,8 +353,9 @@ layers"); the data is `crates/romset/src/games/signals/daytona.txt`.
   gearbox, or in a linked race. The surround's maximum, 320, is the top
   speed seen rounded up, not a game limit.
 - *Confirmed (OUTPUT TEST, LAMP, by running it):* **the lamps** are output
-  register 15 (`0x1C0001E`), one bit each: coin counter bit 0 (a pulse of
-  about 6 frames at each coin, not a lamp), START `0x04`, VR1 `0x08`, VR2
+  register 15 (`0x1C0001E`), one bit each: bit 0 (a pulse of
+  about 6 frames at each coin, not a lamp; that it is the coin counter is
+  *unconfirmed*), START `0x04`, VR1 `0x08`, VR2
   `0x10`, VR3 `0x20`, VR4 `0x40`, LEADER `0x80`. The test menu reaches the
   page with OUTPUT TEST (five service presses from the top), the view 4 button
   once (cursor up from EXIT) and start; it steps the six lamps every 21

@@ -3,11 +3,14 @@
 //! board or as the default, and drawn round the game picture at any picture
 //! shape. The window is found from the art's alpha (or a sidecar's `window`).
 //!
-//! It is drawn with egui under the menu, from one texture the size of the
-//! window that this module composes on the CPU (the nine slices, each
+//! It is drawn by the surround pass (`surround_gpu`, after the game's picture
+//! and before the menu) from one image the size of the window that this
+//! module composes on the CPU, on a worker thread (the nine slices, each
 //! resampled with a filter, so a frame much larger than the window does not
-//! shimmer). Emulation, the HUD and the light guns see only the picture
-//! rectangle `picture` gives the player; the frame is off the screen.
+//! shimmer). A window shows no frame for the first moments of a game, and
+//! the last image, scaled, while a resized window settles; a still (`--shot`)
+//! composes at once. Emulation, the HUD and the light guns see only the
+//! picture rectangle `picture` gives the player; the frame is off the screen.
 
 use std::path::{Path, PathBuf};
 

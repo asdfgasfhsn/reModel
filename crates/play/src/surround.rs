@@ -424,7 +424,7 @@ pub struct Binder {
 /// A lamp fed by a game's lamp output (`lamp.*`) holds its peak and lets it
 /// fall over this many seconds, about two periods of the cabinet's 8-frames
 /// on, 8 off view-lamp blink (0.27 s at 57.5 Hz). A blinking lamp then reads
-/// as lit with a small ripple instead of 0 and 1 at 3.75 Hz, which is more
+/// as lit with a small ripple instead of 0 and 1 at 3.59 Hz (57.5 / 16), which is more
 /// flashes a second than the general limit of three allows; the fall
 /// (1 / 0.55 = 1.8 ranges a second) and the rise stay under `MAX_SLEW`.
 pub const LAMP_HOLD: f32 = 0.55;

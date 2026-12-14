@@ -166,40 +166,26 @@ resolve filters.
 ## The surround pass
 
 The player draws what is round the game's picture (the frame's art, the
-spill of the picture outwards, speed streaks, lamps; docs/play.md, "Bezels")
-in one pass over the window, after the picture and before the menu
-(`crates/play/src/surround_gpu.rs`, `surround.wgsl`). With the spill on it also
-copies the picture's rectangle out of the surface (`COPY_SRC`) and reduces it to a
-64 x 48 eased copy in a second, tiny pass. Both are measured with timestamp
-queries round the pass alone (the encoder's, not a frame's):
-`cargo test -p remodel-play --release -- --ignored --nocapture
-surround_pass_cost`. RTX 2080 SUPER, Vulkan, 140 runs each, a 4:3 picture
-covering 90% of the height (ms, the mean; the median and 95th percentile are
-within 2% of it):
+spill of the picture outwards, speed streaks, lamps, the frame's lighting;
+docs/play.md, "Bezels") in one pass over the window, after the picture and
+before the menu (`crates/play/src/surround_gpu.rs`, `surround.wgsl`,
+`surround_light.wgsl`). The pass is scissored to the area outside the picture
+and a thin band inside its edge (3.5% of the picture's height and 2 pixels),
+so the picture's middle costs nothing. With the spill or the lighting on it
+also copies the picture's rectangle out of the surface (`COPY_SRC`) and
+reduces it to a 64 x 48 eased copy in a second, tiny pass; the copy and the
+small copy are made every second draw (the ease is 0.12 s and sums the time).
+The lighting (docs/play.md, "Bezel lighting") is the same pass: the frame's
+pixels read the small copy, with a 4 x 4 mean, the glow's blur (12 taps) and,
+from Cabinet, the reflection's blur (12 more); the glass's shadow and glare
+are arithmetic. Cabinet and Showroom differ in strengths only.
 
-| | 1080p | 4K |
-|---|---|---|
-| Spill rows (copy, small copy, spill) | 0.134 | 0.393 |
-| Spill rows + streaks | 0.155 | 0.465 |
-| Art only (the frame image over the window) | 0.031 | 0.102 |
-| Both + streaks + 5 lamps | 0.193 | 0.618 |
-| Opaque frame, lighting Off | 0.036 | 0.112 |
-| Opaque frame, lighting Subtle (copy, small copy, lit pass) | 0.259 | 0.789 |
-| Opaque frame, lighting Cabinet | 0.282 | 0.994 |
-| Opaque frame, lighting Showroom | 0.281 | 0.998 |
-
-The lighting (docs/play.md, "Bezel lighting"; `surround_light.wgsl`, same pass)
-is the last four rows, a 90%-height 4:3 picture in a grey opaque frame. It is
-the spill's copy and small copy (about 0.13 ms at 1080p, 0.37 ms at 4K) plus
-the frame's pixels reading the small copy: a 4 x 4 mean, the glow's blur (12
-taps) and, from Cabinet, the reflection's blur (12 more), and the glass's shadow
-and glare, which are arithmetic. Cabinet and Showroom cost the same (strengths
-only). Lighting is on by default with a frame (Subtle), so a frame costs
-0.26 ms at 1080p and 0.79 ms at 4K instead of 0.04 and 0.11; Off costs what it
-did. With the built-in strips lit, the pass also draws them (one filtered read
-each pixel beside the picture).
-
-The border-only draw (the main pass is scissored to the area outside the picture and a 3.5% band inside it; the copy and small copy are made every second draw, the mean over both) against the full-window pass before it (ms, mean):
+Both passes are measured with timestamp queries round the pass alone (the
+encoder's, not a frame's): `cargo test -p remodel-play --release -- --ignored
+--nocapture surround_pass_cost`, a 4:3 picture covering 90% of the height, a
+grey opaque frame for the "opaque frame" rows, 140 runs each (ms, the mean).
+The table sets the border-only draw (after) against the full-window pass it
+replaced (before):
 
 | | 1080p before | 1080p after | 4K before | 4K after |
 |---|---|---|---|---|
@@ -214,15 +200,20 @@ The border-only draw (the main pass is scissored to the area outside the picture
 | strips, subtle | 0.182 | 0.101 | 0.617 | 0.324 |
 | strips, showroom | 0.232 | 0.147 | 0.793 | 0.491 |
 
-So the whole surround is under 0.2 ms at 1080p and under 0.7 ms at 4K, 1% or
-less of a 60 Hz frame and well under the cost of one anti-aliasing step above.
-The art-only row has a see-through image (nothing written); an opaque frame
-adds the write of the window, about as much again. Off, or Art with no frame,
-runs no pass at all. The surface being asked for `COPY_SRC` is the one change
-to what every player pays (the surface asks for it only where its
-capabilities list it; whether it costs the compositor anything on other
-drivers is not measured here), and a target that cannot be copied from leaves
-the spill black and the rest drawn.
+So the whole surround, lit, is about 0.2 ms at 1080p at most and about 0.6 ms
+at 4K, or 1.2% and 3.4% of a 60 Hz frame. Lighting is on by default with a
+frame (Subtle), so a frame costs 0.13 ms at 1080p and 0.38 ms at 4K instead
+of 0.02 and 0.07 with it Off; Off costs what it did. The art-only row has a
+see-through image (nothing written); an opaque frame adds the write of the
+window. Surround Off, or Art with no frame and no lit strips (Lighting Off
+leaves the strips to egui), runs no pass at all; with lit strips the pass
+runs and draws them (one filtered read each pixel beside the picture).
+The surface being asked for `COPY_SRC` is the one change to what every player
+pays: it is asked for only while a job reads the picture back (the spill, the
+lighting; kept a little after the last job) or `--frame-log` does, and only
+where the surface's capabilities list it. Whether it costs the compositor
+anything on other drivers is not measured here, and a target that cannot be
+copied from leaves the spill black and the lighting off, the rest drawn.
 
 ## Texture packs
 

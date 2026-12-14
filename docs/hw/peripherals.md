@@ -202,7 +202,7 @@ In counter mode, reads of port G come from four 16-bit counters. The low 3 bits 
 | B (1) | in | IN0: coin 1/2, test, service, plus cabinet buttons. **When ctrlmode=1**: bit 5 = EEPROM **DO**, bits 7, 6 and 4 read as 1, bits 3:0 are still IN0 |
 | C (2) | in | IN1 |
 | D (3) | in | IN2 |
-| F (5) | out | lamps (start and select lamps per MAN's output test; exact bits unknown). `srallyc` (*observed*, `docs/games/srallyc.md`): bit 0 a 6-frame pulse at each coin (a coin counter), bit 5 blinks in a race (32 frames on, 32 off), taken to be the view lamp (*unconfirmed*) |
+| F (5) | out | lamps (start and select lamps per MAN's output test). Bits known only for `srallyc`, and only as seen (`docs/games/srallyc.md`, "Surround signals"): bit 0 a 6-frame pulse at each coin (a coin counter, *unconfirmed*), bit 5 blinking in a race (32 frames on, 32 off), taken to be the view lamp (*unconfirmed*); the other bits are *unknown* |
 | G (6) | in | DIP SW3, 8 positions. SW1 and SW2 are on-board push buttons |
 | AN0 | in | **CURVING** (board tilt) |
 | AN1 | in | **SLIDE** (board left/right swing) |

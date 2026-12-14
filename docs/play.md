@@ -1914,12 +1914,7 @@ or the menu over a game, left from the pad:
 `--frames N` ends the run when the game reaches frame N (it stops there),
 so `--shot` pictures that frame: with `--input coin-start` the same frame
 the CLI's `--capture` saves, for `gpu-check` to draw beside it.
-`--shot-frames DIR[:FROM]` (needs `--fast`, refused without it; use `--frames`) shoots every
-game frame from FROM on to `DIR/NNNNNN.png`, one game frame per draw, the
-surround easing by the game's time rather than the clock's, for a clip:
-`ffmpeg -framerate 57.5 -start_number FROM -i DIR/%06d.png -pix_fmt yuv420p clip.mp4`.
-A 1280x720 frame takes about 0.4 s.
-It's drawn with egui (`crates/play/src/launcher.rs`; what it lists, the
+The launcher is drawn with egui (`crates/play/src/launcher.rs`; what it lists, the
 filters, the sort and the quick resume are in `library.rs`), its layout,
 navigation, filters and hints tested headless (`cargo test -p remodel-play`).
 
@@ -3032,9 +3027,10 @@ the game starts again from power-on, keeping its EEPROM), **Operator menu**
 (select it twice within four seconds: the pad walks the game's test menu, ending
 the game in progress; "Operator (test) menu" above; greyed out in a network game and in link play) and **Back to
 games** (above it, **Quit reModel** for a game started with `--game`). Under a small "SETTINGS" label come the settings, one level in,
-each showing its value: **Picture** (the style), **Display** (the aspect,
+each showing its value: **Picture** (the style; opens the Picture page, which
+has the Bezel rows), **Display** (the aspect,
 "Fit the window" or "4:3"; opens the settings page on its Display tab, with
-the HUD, bezel, fullscreen and performance overlay rows), **Controls** and **Sound and speed**
+the HUD, fullscreen and performance overlay rows), **Controls** and **Sound and speed**
 (the music level and run-ahead, exact speed or smooth; opens the settings
 page on its Sound tab, with Speed and latency one tab along). The launcher's Settings aren't this page: they are System settings
 (above). The version is at the foot of the list. The rows are 36 points high
@@ -3567,22 +3563,71 @@ state hashes don't change.
 
 ## Bezels
 
-A bezel is artwork round or beside the game's picture. There are two
-kinds: the cabinet-style side strips built into the player, and frames you
-bring yourself.
+A bezel is artwork round or beside the game's picture. Three things can be
+drawn there, and the **Surround** row of the Picture page (below) picks
+which:
 
-**Built-in strips.** With the 4:3 aspect in a wider window the game's bezel
-fills the sides: original artwork, one per game (`assets/bezels/README.md`;
-a clone uses its parent's), as tall as the picture and centred on it. A
-wide view draws the game there instead, so it shows none, nor does a window
-4:3 or taller. They are built into the binary (`crates/play/build.rs`) and
-drawn by `crates/play/src/bezel.rs`.
+- **The built-in strips** (Surround Art only): with the 4:3 aspect in a wider
+  window the game's own bezel fills the sides: original artwork, one per game
+  (`assets/bezels/README.md`; a clone uses its parent's), as tall as the
+  picture and centred on it. A wide view draws the game there instead, so it
+  shows none, nor does a window 4:3 or taller. They are built into the binary
+  (`crates/play/build.rs`) and drawn by `crates/play/src/bezel.rs`, or by the
+  surround pass when they are lit ("Bezel lighting", below). Surround Both
+  draws no strips: with no frame of your own, Both is the spill alone.
+- **Your own frame** (Surround Art or Both): a PNG or WebP with a see-through
+  window the game shows in, drawn at any picture shape, including a window
+  4:3 or taller. It replaces the strips. "Your own frames", below, says how
+  to make one.
+- **The spill** (Surround Spill or Both): the game's own picture carried
+  outwards ("Surround layers", below).
 
-**Your own frames** (`crates/play/src/bezel_frame.rs`). A frame is a PNG or
-WebP with a see-through window the game shows in. Put frames in
-`<data>/bezels/` (the data folder is as in "Files", below). The player
-looks for the first of these that exists, each as `.png`, `.webp`, `.jpg`
-or `.jpeg`:
+All of it is drawn by one wgpu pass over the window, after the game's picture
+and before the menu, and it is only drawn: emulation, the HUD and the light
+guns see the picture rectangle, the area round it still counts as off the
+screen, and state hashes are the same with any of it on or off. None of it
+is drawn in link play or in the launcher's previews, photo mode paints no
+frame, and the web build has none.
+
+### Bezel settings
+
+The Picture page of the Esc menu (and of System settings) has a Bezel
+section under the Screen rows. The rows are, in the menu's order:
+
+1. **Surround** (always shown): **Art** (the default: the frame, or the
+   built-in strips, as before), **Spill** (the game's own picture carried
+   outwards instead of art), **Both** (the frame over the spill), **Off**
+   (nothing round the picture). Key `surround = art|spill|both|off`,
+   `--surround`.
+2. **Frame lighting**: Auto, Off, Subtle, Cabinet, Showroom ("Bezel
+   lighting", below). Shown where the game has Bezel rows (built-in art or a
+   frame found; in System settings always), Surround is Art or Both and
+   Bezel is not Off. In Both it lights a frame only, so with no frame the
+   row is shown and does nothing. Key `lighting =
+   auto|off|subtle|cabinet|showroom` (`auto`, the default, is the frame's own
+   suggestion, else Subtle), `--lighting`.
+3. **Bezel**: Off, Auto (the lookup in "Your own frames"), or one of the
+   frames found that apply to this game, by file name. Shown where the game
+   has Bezel rows. Keys `bezel = true|false` (`on` and `auto` also read as
+   true, `off` as false; `--bezel on|off|auto`) and `bezel_frame = FILE`
+   (a plain file name in the bezels folder; empty for Auto; `--bezel FILE`
+   sets both).
+4. **When wide**: Stretch, Frame only, Hide ("Picture shapes", below). Shown
+   when there are frames for the game (and in System settings). Key
+   `bezel_wide = stretch|frame|hide` (`procedural` also reads as `frame`),
+   `--bezel-wide`.
+
+These moved from the Display page, which no longer has a Bezel row.
+The five keys (`bezel`, `bezel_frame`, `bezel_wide`, `surround`, `lighting`)
+are the player's whatever the picture style: choosing a style does not set
+them, and the Picture page's reset drops them with the rest.
+
+### Your own frames
+
+**Where.** Frames go in `<data>/bezels/` (the data folder is as in "Files",
+below). With Surround Art or Both, Bezel not Off, and a game playing alone,
+the player looks for the first of these that exists, each as `.png`, `.webp`,
+`.jpg` or `.jpeg`:
 
 1. `<set>`: one game (`daytona.png`)
 2. its parent set, then its title (a version of a game uses the game's)
@@ -3590,44 +3635,177 @@ or `.jpeg`:
 4. `board-<model2|model2a|model2b|model2c>`: the game's board
 5. `default`
 
-A frame you pick for the game in the menu (below) comes before all of these.
-With none found, the built-in strips are used as before. A frame replaces
-the strips and draws at any picture shape, including a window 4:3 or taller.
+A frame you pick for the game in the menu (or `--bezel FILE`) comes before
+all of these, and any file name works for it; if it is not in the folder,
+or cannot be used, the lookup above goes on without it. With none found, the
+built-in strips are used.
 
-The window is the largest connected area with alpha under 50%; its corner
-radius is read from the art. Frames over 4096 pixels on a side are scaled
-down once when loaded, and the frame is scaled to the window with a filter
-(an area average going down), so it does not shimmer. A JPEG has no alpha,
-so it cannot be a frame: it is skipped and the reason is logged (`bezel:
-skipped ...`), as is a PNG or WebP with no see-through window.
+**File rules.**
 
-*Sidecar.* A text file with the frame's name and `.txt` beside it
-(`kind-racing.txt`), `key = value` lines, `#` for comments:
+- PNG or WebP, with alpha. A JPEG has no alpha, so it cannot be a frame: it
+  is skipped, with the reason logged, and the menu does not list it.
+- The window is the bounding box of one see-through area (alpha under 50%):
+  by preference the one that holds the image's centre, then one clear of the
+  image's edge (transparent padding outside a frame is not its window), then
+  the largest. Its corner radius is read from the art. A PNG or WebP with no
+  see-through area is skipped, unless its sidecar gives `window`.
+- A window whose shape (width over height) is under 0.2 or over 8 is
+  refused, and so is a `window` line that lies outside the picture.
+- Frames over 4096 pixels on a side are scaled down once when loaded (the
+  sidecar's coordinates are scaled with them). The frame is scaled to the
+  window with a filter (an area average going down, bilinear going up), so
+  it does not shimmer. A window under 32 pixels on a side gets no frame.
+- A text file with the frame's name and `.txt` beside it (`kind-racing.txt`)
+  is its sidecar ("Sidecar reference", below).
+
+**When changes take effect.** The frame is looked up, decoded and its
+sidecar read when a game starts and when the game's Bezel or frame setting
+changes, not when a file changes. Editing a PNG, a `.txt` or a file it names
+(a wing, a marquee, a gloss mask) takes effect after the game is restarted,
+or after Bezel is set to Off and back. The Bezel row's list of frames is read
+again each time the menu opens (so a frame you have just saved is there to
+pick). A window being resized keeps its last frame image until the size has held
+for 150 ms; a new picture shape composes the frame again at once.
+
+**Composing.** The frame is looked up and composed on worker threads, into
+one image the size of the window (with its gloss mask, for the same size),
+which the player filters and keeps until the window or picture shape
+changes. A game therefore has no frame for its first moments, and a window
+being resized shows the last image, stretched to the new size, until the new
+one is ready.
+`--shot` and `--shot-frames` compose at once and show the frame.
+
+**Log messages.** What the frame code says goes to stderr, so to the
+terminal and to `<data>/play.log` (and to a problem report). The lines start
+`bezel:`:
+
+- `bezel: daytona uses kind-racing.png`: the frame in use.
+- `bezel: skipped FILE: ...`: a file that cannot be a frame, and why (a JPEG,
+  no see-through window, a window shape that is not a picture's).
+- `bezel: FILE.txt: ...`: a sidecar line that did not read (an unknown key, a
+  value that does not parse, a bind to a target that does not exist). One
+  line each; entries dropped for the limits are one line in all.
+- `bezel: PICK is not in DIR; using the automatic choice`: a picked file
+  that is missing.
+- `bezel: gloss NAME: ...` and `bezel: NAME: ...`: a gloss mask, wing or
+  marquee that could not be read or has a shape it may not have.
+- `bezel: composed 1920x1080 in 40 ms`: each composition, and how long it took.
+
+A frame that is not there at all says nothing. A cover that cannot be used
+is logged as `cover PATH: ...`.
+
+**A worked example.** A frame for every game, with a 4:3 window in a
+1920x1080 picture:
+
+1. Make a 1920x1080 RGBA PNG in any image editor. Cut a 4:3 window in it,
+   1200x900 pixels with its top left at 360,90, to alpha 0, with rounded
+   corners if you like (the radius is read from the shape). Draw the frame
+   round it.
+2. Save it as `<data>/bezels/default.png`, and beside it `default.txt`:
+
+   ```
+   # beside default.png: three notes on how to use it
+   lighting = cabinet
+   keep     = bottom 700-1220
+   wide     = mirror
+   ```
+
+   `lighting` suggests a level for this frame. `keep` holds the bottom
+   border's part from pixel 700 to 1220 across (a row of buttons) at its size
+   when the frame stretches. `wide` says what fills the sides on a display
+   wider than the frame can stretch to. Without a sidecar, the alpha alone
+   gives the window and the defaults apply.
+3. Look at it without watching the window: `--shot` draws the last frame as
+   a 1920x1080 window would show it (`--shot-size WxH[@S]` sets another
+   size), bezel included, to a PNG. Both shapes of picture, the 4:3 one the
+   window was made for and the window-shaped one it stretches to:
+
+   ```
+   remodel-play --game daytona --aspect 4:3 --no-sound --no-splash --input coin-start --seconds 20 --bezel default.png --shot frame-43.png
+   remodel-play --game daytona --aspect fit --no-sound --no-splash --input coin-start --seconds 20 --bezel default.png --shot frame-fit.png
+   ```
+
+   In the source tree the data folder is `out/` and the run goes through
+   `tools/capped`. `--bezel-wide frame` and `--shot-size 3440x1440` show the
+   other cases. The log says which frame was used, and what in the sidecar
+   did not read.
+
+`--shot FILE` (with `--seconds`, or `--frames`) is the way to check a frame
+without watching the window, and `--shot-frames DIR[:FROM]` (needs `--fast`, and
+`--frames` to say when to stop; refused without `--fast`) shoots every game
+frame from FROM on to `DIR/NNNNNN.png`, one game frame per draw, the
+surround easing by the game's time rather than the clock's, for a clip:
+`ffmpeg -framerate 57.5 -start_number FROM -i DIR/%06d.png -pix_fmt yuv420p clip.mp4`.
+A 1280x720 frame takes about 0.4 s.
+
+**Art size and where to put the window.**
+
+- Make the art at the size you will see it: 1920x1080 for a 1080p display,
+  3840x2160 for 4K. Art smaller than the window is scaled up (soft); art
+  larger is averaged down. Past 4096 a side it is scaled down on loading
+  anyway, and a bigger frame takes longer to compose (the log says how long).
+- A frame fits the window as a whole, centred. The opening may sit anywhere
+  in it: a deck under the picture and thin borders above are fine. When
+  stretched, the picture is the opening, taking the picture's shape; when the
+  picture has the window's shape (within 4%) the art is drawn as made, and the
+  picture is the largest of its shape that fits the opening.
+- When the picture's shape is not the window's, the borders' middles
+  stretch and the corners stay at size (the corner is the window's corner
+  radius, read from the art, past the window's edge). Put detail in the
+  corners and in `keep` spans; keep the stretching middles plain or
+  repeating.
+- The borders may shrink, to half at most, to keep the picture 72% of the
+  window's height; past that it stays small. Make the window most of the
+  art's height.
+
+### Sidecar reference
+
+`key = value` lines, `#` for comments (except the colour of a `lamp` line,
+which may keep its `#`: a `#` followed by 3 or 6 hex digits as the third
+field). Keys and values are not case sensitive, but file names keep their
+case, and a value may be in double quotes. A line that does not read is
+logged (`bezel: FILE.txt: ...`) and skipped. A file name in a sidecar is one
+plain name beside the frame, no folders.
 
 | Key | Values | Meaning |
 |---|---|---|
-| `stretch` | `yes` (default), `no` | `no`: when the picture's shape is not the window's, draw the plain generated frame instead of stretching the art |
-| `keep` | `top` or `bottom`, then `X0-X1` spans (commas between) | parts of the top or bottom border, in the art's pixels across, that keep their size when the frame stretches (a deck, a row of buttons); the parts between them take the stretch. More than one line adds spans |
-| `window` | `x,y,w,h` | the window in the art's pixels, when the alpha does not show it; that area is cut out of the art |
-| `lighting` | `off`, `subtle`, `cabinet`, `showroom` | the level this frame suggests (below); the player's own pick in the menu wins |
-| `gloss` | a file name beside the frame | an image as large as the art whose brightness says how glossy each part of the frame is (below); PNG, WebP or JPEG |
-| `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer (version 1, experimental: below); may repeat |
-| `wide` | `dark`, `spill`, `mirror`, `wings` | what fills the space beside the frame on a display wider than it can stretch to (below); default `spill` with Surround Spill or Both, else `dark` |
-| `wing` | `left\|right\|both FILE [mirror]` | a side panel picture for `wide = wings` (below); `FILE` is a plain name beside the frame; may repeat |
+| `stretch` | `yes`, `true`, `on` (default); `no`, `false`, `off` | `no`: when the picture's shape is not the window's, draw the plain generated frame instead of stretching the art |
+| `window` | `x,y,w,h` | the window in the art's pixels (as decoded), when the alpha does not show it; width and height above 0. That area is cut out of the art, and its corners are square (no radius is read from the art) |
+| `lighting` | `off`, `subtle`, `cabinet`, `showroom` | the level this frame suggests ("Bezel lighting"); the player's own pick in the menu wins |
+| `gloss` | a file beside the frame | an image as large as the art whose brightness says how glossy each part is ("Bezel lighting"); PNG, WebP or JPEG |
+| `keep` | `top` or `bottom`, then `X0-X1` spans (commas between) | parts of the top or bottom border, in the art's pixels across, that keep their size when the frame stretches (a deck, a row of buttons); the parts between them take the stretch. A span is finite, from 0 up, with X1 above X0. More than one line adds spans. If the gaps would have to shrink below a fifth of their size, the border stretches evenly instead |
+| `wide` | `dark`, `spill`, `mirror`, `wings` | what fills the space beside the frame on a display wider than it can stretch to ("Picture shapes"); default `spill` with Surround Spill or Both, else `dark` |
+| `wing` | `left\|right\|both FILE [mirror]` | a side panel picture for `wide = wings`; may repeat |
 | `marquee` | `FILE` | a picture above the frame, drawn with wings |
-| `lamp` | `NAME x,y,w,h #rrggbb` | a lamp in the art (below); may repeat |
-| `bind` | `TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS]` | a value for a layer or lamp from a signal (below); may repeat |
+| `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
+| `lamp` | `NAME x,y,w,h COLOUR` | a lamp in the art ("Surround layers"); may repeat |
+| `bind` | `TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS]` | a value for a layer or lamp from a signal ("Surround layers"); may repeat |
 
-A `#` starts a comment, except the colour of a `lamp` line (its third
-field, `#rrggbb` or `#rgb`); a hex-looking word anywhere else is a comment.
+Names and values:
 
-*Picture shapes.* The picture is 4:3 with Aspect "4:3", else the window's
-own shape (between 4:3 and 32:9). Where it has the shape of the frame's
-window (within 4%) the art is drawn as it was made. Otherwise **When wide**
-decides: **Stretch** (the default) keeps the corners at their size and
-stretches the edges (nine slices; the borders may shrink to half to keep
-the picture most of the window's height), **Frame only** draws a plain frame
-in the art's colour, **Hide** draws none (the built-in strips, if any). A
+- A lamp's `NAME` is letters, digits, `_` and `-`, is not `streaks` or
+  `spill`, and is not used by another lamp. Its rectangle is finite, with a
+  positive width and height, and every coordinate within 65536. Its colour is
+  `#rrggbb` or `#rgb`; the `#` may be left out.
+- `smooth` takes 0 to 5000 milliseconds. A bind needs a target that is
+  `streaks`, `spill` or a lamp of the file, and a signal from the list in
+  "Surround layers".
+
+Limits: 16 layers, 16 lamps, 32 binds and 16 `keep` spans for each of the
+top and bottom borders; wings and the marquee are scaled down once to 2048
+pixels on a side. Entries past a limit are dropped and reported in one line
+(`bezel: FILE.txt: N entries over the limits ... were ignored`), however many
+there are.
+
+### Picture shapes and ultra-wide displays
+
+The picture is 4:3 with Aspect "4:3", else the window's own shape (between
+4:3 and 32:9). Where it has the shape of the frame's window (within 4%) the
+art is drawn as it was made. Otherwise **When wide** decides: **Stretch**
+(the default) keeps the corners at their size and stretches the edges (nine
+slices; the borders may shrink to half to keep the picture most of the
+window's height), **Frame only** draws a plain frame in the art's colour,
+**Hide** draws none (the built-in strips, if any, with Surround Art). A
 `stretch = no` frame draws Frame only where Stretch would stretch.
 
 *Ultra-wide displays.* A stretched picture is capped in shape: it is at
@@ -3638,6 +3816,7 @@ stays centred, and **`wide`** fills the space on each side:
 
 - `dark`: the plain backdrop (with the spill on, the spill is covered
   beside the frame; the frame's top and bottom edges still feather into it).
+  With lighting, the wall is lit ("Bezel lighting").
 - `spill`: the surround's spill, feathered into the frame's edge. With
   Surround on Art, a sidecar saying `wide = spill` turns the spill on
   beside the frame, when the display's surface can be copied (otherwise
@@ -3658,12 +3837,11 @@ and are drawn only once the picture has been held to the cap, or when the
 frame leaves a fifth of the window's width on each side; below that the
 frame is drawn as without them (the fill is spill with Surround Spill or
 Both, else dark), and nothing is reserved for the marquee. Files are PNG,
-WebP or JPEG, scaled down once to 2048 pixels a side. A wing must be at
-most as wide as tall and at most 8 times as tall as wide, a marquee between
-1 and 12 times as wide as tall; one that fails this or cannot be read is
-logged (`bezel: FILE: ...`) and left out. With no wing loaded `wide = wings`
-is the default fill; with one, the other side has the default fill; with no
-marquee loaded none is drawn.
+WebP or JPEG. A wing must be at most as wide as tall and at most 8 times as
+tall as wide, a marquee between 1 and 12 times as wide as tall; one that
+fails this or cannot be read is logged (`bezel: FILE: ...`) and left out.
+With no wing loaded `wide = wings` is the default fill; with one, the other
+side has the default fill; with no marquee loaded none is drawn.
 
 Nothing changes up to the cap (4:3, 16:9, and 21:9 on frames whose window
 is wide enough). A game in its wide view on a very wide display is the
@@ -3671,51 +3849,21 @@ capped case: a picture about 16:9 in the frame with the fill beside it. There
 is no menu row for the fill yet (open question: whether it belongs beside
 "When wide").
 
-*Covers* are separate artwork: `<data>/covers/<set>.png|webp|jpg` (a
-version uses its game's) shows on the launcher's tile in place of the
-built-in poster, cut to the tile's 2:3 from the middle.
-
-*Settings.* The Picture page of the Esc menu (and of System settings) has a
-Bezel section, moved from Display:
-
-- **Bezel**: Off, Auto (the lookup above), or one of the frames found that
-  apply to this game, by file name. Keys `bezel = true|false` (`on`, `auto`
-  and `off` also read; `--bezel on|off|auto`) and `bezel_frame = FILE`
-  (empty for Auto; `--bezel FILE` sets both).
-- **When wide**: Stretch, Frame only, Hide. Key `bezel_wide =
-  stretch|frame|hide`, `--bezel-wide`. Shown when there are frames.
-- **Surround** (first row of the section, always shown): **Art** (the
-  default: the frame or the built-in strips, as before), **Spill** (the
-  game's own picture carried outwards instead of art), **Both** (the frame
-  over the spill), **Off** (nothing round the picture). Key `surround =
-  art|spill|both|off`, `--surround`.
-- **Frame lighting** (next row, shown where a frame or the strips are drawn:
-  Surround Art or Both, Bezel not Off): Auto, Off, Subtle, Cabinet, Showroom;
-  see "Bezel lighting" below. Key `lighting = auto|off|subtle|cabinet|showroom`
-  (`auto`, the default, is the frame's own suggestion, else Subtle),
-  `--lighting`.
-
-The frame is composed on the CPU, on a worker thread, into one image the
-size of the window (with its gloss mask, for the same size), which the player
-filters and keeps until the window or picture shape changes; the last one is
-drawn meanwhile (the first few frames of a game have none, and a window
-resized settles for 150 ms first). It is drawn by the surround pass (below)
-after the game's picture and before the menu. It's only drawn: emulation, the HUD and the light guns see
-the picture rectangle, and the frame still counts as off the screen.
-
 ### Bezel lighting
 
-On a cabinet the screen lights the plastic round it. With a frame drawn (Surround
-Art or Both), and with today's built-in side strips, the surround pass lights it
-from the game's picture. The level is the **Frame lighting** row of the Picture page's
-Bezel section: **Subtle** (the default once a frame is on), **Cabinet**,
-**Showroom**, or **Off**, which draws exactly what was drawn before. A frame's
-sidecar may suggest a level (`lighting = cabinet`); **Auto**, the default, takes
-it (the row shows it, "Auto (Cabinet)"), else Subtle, and the player's own pick
-wins. `--lighting auto` goes back to it. Nothing is lit where nothing is
-drawn (Surround Spill or Off, a link-play window, photo mode) or where the window
-surface cannot be copied from (the glow needs the picture; the strips are then
-drawn by egui, unlit).
+On a cabinet the screen lights the plastic round it. With a frame drawn
+(Surround Art or Both), or the built-in side strips (Surround Art), the
+surround pass lights it from the game's picture. The level is the **Frame
+lighting** row of the Picture page's Bezel section: **Subtle** (the default
+once a frame is on), **Cabinet**, **Showroom**, or **Off**, which draws
+exactly what was drawn before. A frame's sidecar may suggest a level
+(`lighting = cabinet`); **Auto**, the default, takes it (the row shows it,
+"Auto (Cabinet)"), else Subtle, and the player's own pick wins. `--lighting
+auto` goes back to it. Nothing is lit where nothing is drawn (Surround Spill
+or Off, a link-play window, photo mode) or where the window surface cannot be
+copied from (the glow needs the picture; the strips are then drawn by egui,
+unlit). A hidden frame's suggestion does not apply to the strips drawn
+instead.
 
 | Effect | Subtle | Cabinet | Showroom |
 |---|---|---|---|
@@ -3723,33 +3871,32 @@ drawn by egui, unlit).
 | **Room light**: the frame's brightness follows the picture's mean (Subtle: 0.91 of its authored brightness with a black picture, 1.135 with a white one; the range is 0.225 at Subtle, 0.45 at Cabinet, 0.75 at Showroom) | 0.30 | 0.60 | 1.0 |
 | **Screen shadow**: the frame's lip darkens the picture's edge, deeper at the top | 0.28 | 0.38 | 0.50 |
 | **Reflection**: a blurred, mirrored picture on the frame's glossy parts | none | 0.20 | 0.38 |
-| **Glare**: a soft, static highlight along the glass's rim (the thin band inside the window, 3.5% of the picture's height; the picture's middle is never touched) | none | 0.10 | 0.18 |
+| **Glare**: a soft, static highlight along the glass's rim | none | 0.10 | 0.18 |
 | **Wall glow**: on a dark fill beside the frame (a display wider than the frame's stretch limit, `wide = dark` or the default with Surround on Art), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
 
 The strengths are in `crates/play/src/bezel_light.rs`; the effects are
-`surround_light.wgsl`, drawn by the surround pass. *Gloss.* The reflection shows
-where the frame is glossy: by default a band along the window (7% of the
-picture's height); with `gloss = NAME` in the sidecar, where that image is bright
-(its luminance; it is scaled like the art, to the art's size if it differs, and
-the frame's see-through window is not glossy). A plain generated frame uses the
-default band. The built-in strips are lit too: with lighting on, the pass draws
-them in place of egui, under the same effects (reflection on the default band).
+`surround_light.wgsl`, drawn by the surround pass.
 
-*Photosensitivity.* Every moving effect (glow, room light, reflection) reads the
-surround's small copy of the picture, which is eased (0.12 s) and change-capped
-(2.5 full ranges a second; "Surround layers", below). On top of that, the pass
-adds up the gains with which a frame pixel follows the copy (the room light's
-range times the pixel's brightness, the glow's strength there, the
-reflection's) and, where the sum is over 1, scales the moving parts down
-together, so a lit pixel never changes faster than the copy does, at any level
-(`the_lit_frame_follows_the_flash_limit` and `the_wall_glow_follows_the_flash_limit`
-drive a white and black flash at Showroom and check it; the wall glow is one term
-of gain at most 0.62). The copy is made every second redraw (its ease covers both
-redraws' time), so a flash a redraw long is seen by half the copies. The lit frame
-is soft-clipped (as it was below 0.65 of white, then approaching white without
-reaching it), so a pale frame by a white picture keeps its detail. The shadow and
-glare are static. It is only drawn:
-state hashes are the same at every level.
+*Gloss.* The reflection shows where the frame is glossy: by default a band
+along the window (7% of the picture's height); with `gloss = NAME` in the
+sidecar, where that image is bright (its luminance; it is scaled like the
+art, to the art's size if it differs, and the frame's see-through window is
+not glossy). A plain generated frame uses the default band. The built-in
+strips are lit too: with lighting on, the pass draws them in place of egui,
+under the same effects (reflection on the default band).
+
+*The picture is not touched.* The pass reads a small copy of the picture and
+draws round it; it draws on the picture itself only in a thin band along its
+edge (the glass's band, 3.5% of the picture's height plus 2 pixels), where
+the screen shadow and the glare lie. The picture's middle is never drawn on
+(the pass is scissored to the area outside it and that band), and nothing
+reaches the emulated machine, so state hashes are the same at every level.
+
+*The lit frame* is soft-clipped: as it was below 0.65 of white, then
+approaching white without reaching it, so a pale frame by a white picture
+keeps its detail instead of clipping flat.
+
+How fast any of this may change is in "Flash limits", below.
 
 ### Surround layers (version 1, experimental)
 
@@ -3764,18 +3911,18 @@ notice, and nothing is promised to frames made for it.
 *What it draws,* back to front, outside the picture rectangle:
 
 1. **Spill** (Spill and Both). A copy of the picture is cut into 64 x 48
-   cells, eased towards the picture with a 0.12 s time constant and **limited
-   in how fast it can change** (at most 2.5 full ranges a second, so a
-   picture flashing black and white at any rate moves the spill by under a
-   third of the range: the surround does not strobe whatever the game
-   draws). `spill rows` (the default) carries each edge row or column of
-   the picture outwards, blurred more and dimmer with distance: sky stays
-   sky and the road stays road. `spill ambient` is the whole picture, heavily
-   blurred, as light. With several `layer = spill ...` lines the last wins.
+   cells and eased towards the picture, limited in how fast it can change
+   ("Flash limits"). `spill rows` (the default) carries each edge row or
+   column of the picture outwards, blurred more and dimmer with distance:
+   sky stays sky and the road stays road. `spill ambient` is the whole
+   picture, heavily blurred, as light. With several `layer = spill ...` lines
+   the last wins.
 2. **Streaks** (`layer = streaks`, with Spill or Both): lines leaving the
    picture's middle, drawn in the shader from the time and one rate, tinted
    by the picture's edge. The rate is the `streaks` target (below); unbound
-   it is a slow crawl (0.25).
+   it is a slow crawl (0.25). The streaks, and every bound value, stand still
+   while the game does (the menu open over it, photo mode; a network game runs
+   on under its menu).
 3. **The frame's art** (Art and Both), over the spill and the streaks, as
    before: the same pixels as the CPU image gave when it was drawn by the
    menu's layer.
@@ -3797,14 +3944,10 @@ That is all a binding can do: no expressions, no timers. Where several
 lines name one target, the first whose signal the running game has is used,
 so a frame works on a game that lacks a signal. A bound value is also held
 to its target's range (streaks 0 to 1, spill 0 to 1.5, a lamp 0 to 1) and
-moves by at most 2.5 of that range a second, whatever the binding says (the
-spill's limit above), so neither a lamp nor the spill's brightness can be
-made to strobe from a mashed button. A bind whose target is not `streaks`,
-`spill` or a lamp of the file is logged and does nothing. A lamp with no usable bind stays off. Limits:
-16 layers, 16 lamps, 32 binds, 16 `keep` spans a band (entries past a
-limit are dropped and logged as one line); a lamp rectangle must be finite,
-with a positive size and coordinates within 65536; a line that does not read
-is logged (`bezel: FILE.txt: ...`) and skipped.
+moves by at most 2.5 of that range a second ("Flash limits"). A bind whose
+target is not `streaks`, `spill` or a lamp of the file is logged and does
+nothing. A lamp with no usable bind stays off. The limits on layers, lamps
+and binds are in "Sidecar reference".
 
 *Signals, tier 0 (from the controls).*
 `input.start`, `input.view1` to `input.view4` (0 or 1: the buttons the
@@ -3825,10 +3968,12 @@ measured). The surround runs for a game playing alone, so network play has
 nothing to send. Per game, in `crates/romset/src/games/signals/`
 (`docs/games/daytona.md`, "Surround signals"): Daytona has the speed and
 the four view lamps and leader (confirmed); its start lamp is left out
-because it was never seen lit outside the lamp test, and Sega Rally has no
-table yet (one unconfirmed lamp is commented out). A signal the game does
-not have is absent, and a bind names its fallback by listing the stand-in
-after it (the first bind whose signal exists wins):
+because it was never seen lit outside the lamp test. Sega Rally has no
+active signal: its one candidate, a view lamp seen blinking on output port 5
+bit 5, is commented out in its table as *unconfirmed*
+(`docs/games/srallyc.md`, "Surround signals"). A signal the game does not
+have is absent, and a bind names its fallback by listing the stand-in after
+it (the first bind whose signal exists wins):
 
 ```
 bind = streaks game.speed 0.1 0.9 0.1 1 smooth 250
@@ -3837,14 +3982,8 @@ bind = start lamp.start
 bind = start input.start 0 1 0.12 1 smooth 60
 ```
 
-The lamps blink as the cabinet's do (Daytona's chosen view lamp 8 frames
-on, 8 off, 3.75 Hz), which is more flashes a second than the general limit
-of three. A bind fed by a `lamp.*` signal therefore **holds its peak and
-lets it fall over 0.55 s** (about two blink periods), then goes through the
-usual smoothing and the 2.5-ranges-a-second cap: a blinking lamp reads as
-lit with a ripple of about a quarter of its range, and a lamp that goes off
-for good fades out in about half a second. Binds fed by `input.*` are not
-held.
+A bind fed by a `lamp.*` signal holds its peak (see "Flash limits").
+Binds fed by `input.*` are not held.
 
 *Example* (a sidecar for a racing frame, art not shipped):
 
@@ -3861,18 +4000,69 @@ bind  = view1 lamp.view1
 bind  = view1 input.view1 0 1 0.12 1 smooth 60
 ```
 
-*Costs and limits.* The surface is asked for `COPY_SRC` (where the GPU
-offers it) so the pass can copy the picture out of it; without it the spill
-is dark and the rest still draws. The pass runs on the window only (not in
-link play or the launcher's previews) and the web build does not have it.
-Its GPU time is in `docs/gpu.md` ("The surround pass"). Image lamps (a lamp
-drawn from a picture) and `bind` targets for layer images are not in this
-slice.
+### Flash limits
 
-`--shot FILE` (with `--seconds`) draws the last frame as a 1920x1080 window
-would show it, bezel included, to a PNG: for checking without looking at
-the window, e.g.
-`remodel-play --game hotd --aspect 4:3 --no-sound --seconds 20 --input coin-start --shot out/hotd.png`.
+Nothing the surround draws can strobe, whatever the game draws or the
+player presses. The limits, all in `crates/play/src/surround.rs` and
+`surround_light.wgsl`, all held by tests:
+
+- **The small copy** of the picture that the spill and the lighting are made
+  from eases towards the picture with a 0.12 s time constant and changes by
+  at most 2.5 full ranges a second (0.4 s from black to white). A picture
+  flashing black and white faster than 3 Hz moves the copy by under a third
+  of the range. A slower flash does swing it fully, in about 0.4 s: that is
+  at most one full swing in 0.8 s, which is no more than the general limit
+  of three flashes a second. The copy is made every second redraw (its ease
+  covers both redraws' time), so a flash a redraw long is seen by half of
+  the copies.
+- **Lit frame.** Every moving lighting effect (glow, room light,
+  reflection, wall glow) reads that copy. On top of that, the pass adds up
+  the gains with which a frame pixel follows the copy (the room light's
+  range times the pixel's brightness, the glow's strength there, the
+  reflection's) and, where the sum is over 1, scales the moving parts down
+  together, so a lit pixel never changes faster than the copy does, at any
+  level (`the_lit_frame_follows_the_flash_limit` and
+  `the_wall_glow_follows_the_flash_limit` drive a white and black flash at
+  Showroom and check it; the wall glow is one term of gain at most 0.62). The
+  screen shadow and the glare are static.
+- **Bound values** (lamps, the spill's brightness, the streaks' rate) are
+  held to their range and move by at most 2.5 of it a second, whatever the
+  binding says, so a mashed button cannot make one strobe.
+- **Lamps fed by the game's output** (`lamp.*`) blink as the cabinet's do:
+  Daytona's chosen view lamp is 8 frames on, 8 off, 3.59 Hz at 57.5 Hz,
+  which is more flashes a second than the general limit of three. A bind fed
+  by a `lamp.*` signal therefore **holds its peak and lets it fall over
+  0.55 s** (about two blink periods), then goes through the usual smoothing
+  and the 2.5-ranges-a-second cap: a blinking lamp reads as lit with a ripple
+  of about a quarter of its range, and a lamp that goes off for good fades out
+  in about half a second.
+
+### Costs and limits
+
+The surface is asked for `COPY_SRC` (where the GPU offers it) only while a
+pass reads the picture back (the spill, the lighting, kept a little after
+the last one) or `--frame-log` does, so the pass can copy the picture out of
+it; a picture that fills the window, a hidden frame and Surround Off never
+ask. Without it the spill is dark, the lighting is off (the strips are drawn
+by egui, unlit) and the rest still draws. The pass runs on the window only
+(not in link play or the launcher's previews) and the web build does not
+have it. The border pass is scissored to the area outside the picture (and
+the thin band inside its edge), so the picture's middle costs nothing. Its
+GPU time is in `docs/gpu.md` ("The surround pass"); composing a frame is on
+the CPU, off the main thread, and logged. Image lamps (a lamp drawn from a
+picture) and `bind` targets for layer images are not in this slice.
+
+### Covers
+
+*Covers* are separate artwork: `<data>/covers/<set>.png`, `.webp`, `.jpg` or
+`.jpeg` (a version of a game uses its game's: the set, its parent, then its
+title, are tried in turn) shows on the launcher's tile in place of the
+built-in poster, cut to the tile's 2:3 from the middle and scaled down to at
+most 1536 pixels tall. An image under 16 pixels on a side is refused. A cover
+that cannot be read is logged as `cover PATH: reason` and the poster stays.
+Covers are read when the launcher's game list is built: at start, when the
+launcher is opened again from a game, and when the ROM folder is scanned
+again; a new cover is picked up then, not while the carousel is showing.
 
 ## Files
 
@@ -3991,6 +4181,11 @@ driver, under the user's cache folder).
 - `reports/report-GAME-YYYYMMDD-HHMMSS.zip`: what Help > Report a problem saved (above, ["Reporting a problem"](#reporting-a-problem)); never deleted by the player.
 - `<set>/controls.txt`: the game's remapped controls, only what differs
   from its manifest (above, "Remapping").
+- `bezels/`: your own bezel frames, `<set>.png`, `kind-racing.webp`,
+  `default.png` and so on, each with an optional `.txt` sidecar, and the
+  wing, marquee and gloss pictures a sidecar names (above, "Bezels").
+- `covers/`: your own launcher covers, `<set>.png|webp|jpg|jpeg` (above,
+  "Covers").
 - `<set>/eeprom.bin`: the game's EEPROM (settings, records), written on quit or on switching games.
 - `<set>/io-settings.bin` (`daytona`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (every game: the 16 KB backup SRAM, with the high scores and best times of the games that keep them there, and for `vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h` their settings): what those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults, or use **Factory settings** on the menu's More page, which does so and restarts the game.
 - `<set>/saves/quick.save`, `slot1.save` ...: save states, zlib-compressed,
