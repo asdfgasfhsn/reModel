@@ -3602,6 +3602,7 @@ skipped ...`), as is a PNG or WebP with no see-through window.
 | Key | Values | Meaning |
 |---|---|---|
 | `stretch` | `yes` (default), `no` | `no`: when the picture's shape is not the window's, draw the plain generated frame instead of stretching the art |
+| `keep` | `top` or `bottom`, then `X0-X1` spans (commas between) | parts of the top or bottom border, in the art's pixels across, that keep their size when the frame stretches (a deck, a row of buttons); the parts between them take the stretch. More than one line adds spans |
 | `window` | `x,y,w,h` | the window in the art's pixels, when the alpha does not show it; that area is cut out of the art |
 | `lighting` | `off`, `subtle`, `cabinet`, `showroom` | read and kept for later; nothing is drawn from it yet |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer (version 1, experimental: below); may repeat |

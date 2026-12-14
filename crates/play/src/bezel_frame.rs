@@ -101,6 +101,10 @@ pub struct Sidecar {
     /// say where the window is.
     pub window: Option<[f32; 4]>,
     pub lighting: Option<Lighting>,
+    /// `keep = top|bottom X0-X1, ...`: spans of the top and bottom borders,
+    /// in art pixels across, that keep their size when the frame stretches
+    /// (a deck, a row of buttons); the parts between them take the stretch.
+    pub keep: [Vec<[f32; 2]>; 2],
     /// Version 1 (experimental): the layers, lamps and bindings
     /// (`layer`, `lamp`, `bind`; `crate::surround`).
     pub spec: std::sync::Arc<crate::surround::Spec>,
@@ -108,7 +112,7 @@ pub struct Sidecar {
 
 impl Default for Sidecar {
     fn default() -> Self {
-        Sidecar { stretch: true, window: None, lighting: None, spec: Default::default() }
+        Sidecar { stretch: true, window: None, lighting: None, keep: Default::default(), spec: Default::default() }
     }
 }
 
@@ -156,6 +160,7 @@ impl Sidecar {
                     good
                 }
                 "lighting" => Lighting::parse(&v).map(|l| s.lighting = Some(l)).is_some(),
+                "keep" => parse_keep(&v).map(|(band, spans)| s.keep[band].extend(spans)).is_some(),
                 "layer" | "lamp" | "bind" => match std::sync::Arc::make_mut(&mut s.spec).add(&k, &v) {
                     Ok(()) => true,
                     Err(e) => {
@@ -177,6 +182,25 @@ impl Sidecar {
         }
         (s, bad)
     }
+}
+
+/// `top 470-1100, 1150-1230`: the band (0 top, 1 bottom) and its spans.
+fn parse_keep(v: &str) -> Option<(usize, Vec<[f32; 2]>)> {
+    let (band, rest) = v.split_once(char::is_whitespace)?;
+    let band = match band {
+        "top" => 0,
+        "bottom" => 1,
+        _ => return None,
+    };
+    let spans = rest
+        .split(',')
+        .map(|r| {
+            let (a, b) = r.trim().split_once('-')?;
+            let (a, b): (f32, f32) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+            (a.is_finite() && b.is_finite() && a >= 0.0 && b > a).then_some([a, b])
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!spans.is_empty()).then_some((band, spans))
 }
 
 fn yes_no(v: &str) -> Option<bool> {
@@ -211,6 +235,8 @@ pub struct Art {
     pub win: Window,
     /// Average colour of the opaque pixels.
     pub avg: [f32; 3],
+    /// The sidecar's `keep` spans (top, bottom), in these pixels.
+    pub keep: [Vec<[f32; 2]>; 2],
 }
 
 /// The largest see-through rectangle: the bounding box of the biggest
@@ -388,7 +414,10 @@ pub fn load_art(path: &Path) -> Result<(Art, Sidecar), String> {
     for n in notes {
         eprintln!("bezel: {}: {n}", side.display());
     }
+    let decoded_w = pic.size[0].max(1) as f32;
     let mut art = from_pixels(&name, pic.size, pic.rgba, sidecar.window)?;
+    let k = art.size[0] as f32 / decoded_w;
+    art.keep = sidecar.keep.clone().map(|b| b.into_iter().map(|s| s.map(|v| v * k)).collect());
     if art.win.aspect() < 0.2 || art.win.aspect() > 8.0 {
         return Err(format!("{name}: the window's shape is not a picture's"));
     }
@@ -434,7 +463,7 @@ pub fn from_pixels(name: &str, size: [usize; 2], mut rgba: Vec<u8>, window: Opti
         n += 1.0;
     }
     let avg = [0, 1, 2].map(|i| (sum[i] / n.max(1.0)) as f32);
-    Ok(Art { size, rgba, win, avg })
+    Ok(Art { size, rgba, win, avg, keep: Default::default() })
 }
 
 /// The names a game's frame may have, best first, without extension: its
@@ -565,6 +594,65 @@ pub struct Layout {
     pub v: [f32; 4],
     /// Corner radius of the picture opening, in window pixels.
     pub rad: f32,
+    /// The top and bottom bands' middle column split at the `keep` spans:
+    /// inner edges (x in the window, u in the art) between x[1] and x[2].
+    /// Empty: the column stretches evenly.
+    pub bands: [Vec<[f32; 2]>; 2],
+}
+
+impl Layout {
+    /// Row `j`'s column edges: x in the window and u in the art.
+    pub fn columns(&self, j: usize) -> (Vec<f32>, Vec<f32>) {
+        let inner: &[[f32; 2]] = match j {
+            0 => &self.bands[0],
+            2 => &self.bands[1],
+            _ => &[],
+        };
+        let mut x = vec![self.x[0], self.x[1]];
+        let mut u = vec![self.u[0], self.u[1]];
+        for e in inner {
+            x.push(e[0]);
+            u.push(e[1]);
+        }
+        x.extend([self.x[2], self.x[3]]);
+        u.extend([self.u[2], self.u[3]]);
+        (x, u)
+    }
+}
+
+/// The inner edges of a band's middle column that keep `spans` (art pixels)
+/// at scale `s` and stretch the rest: the column runs from art `a` to `b`
+/// and from window `x1` to `x2`. Empty when nothing to keep, or when the
+/// gaps would be squeezed below a fifth of their size.
+fn keep_edges(spans: &[[f32; 2]], a: f32, b: f32, x1: f32, x2: f32, s: f32, aw: f32) -> Vec<[f32; 2]> {
+    let mut sp: Vec<[f32; 2]> = spans.iter().map(|p| [p[0].max(a), p[1].min(b)]).filter(|p| p[1] > p[0]).collect();
+    sp.sort_by(|p, q| p[0].total_cmp(&q[0]));
+    let mut merged: Vec<[f32; 2]> = Vec::new();
+    for p in sp {
+        match merged.last_mut() {
+            Some(m) if p[0] <= m[1] => m[1] = m[1].max(p[1]),
+            _ => merged.push(p),
+        }
+    }
+    let kept: f32 = merged.iter().map(|p| p[1] - p[0]).sum();
+    let gaps = (b - a) - kept;
+    if merged.is_empty() || gaps < 1.0 {
+        return Vec::new();
+    }
+    let g = (x2 - x1 - kept * s) / gaps;
+    if g < 0.2 * s {
+        return Vec::new();
+    }
+    let (mut x, mut at) = (x1, a);
+    let mut out = Vec::new();
+    for p in merged {
+        x += (p[0] - at) * g;
+        out.push([x, p[0] / aw]);
+        x += (p[1] - p[0]) * s;
+        out.push([x, p[1] / aw]);
+        at = p[1];
+    }
+    out
 }
 
 fn contain(a: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> [f32; 4] {
@@ -581,7 +669,16 @@ pub fn layout(art: &Art, fit: Fit, w: f32, h: f32, pa: f32) -> Layout {
         let m = (h * 0.055).max(8.0);
         let pic = contain(pa, m, m, w - m, h - m);
         let fr = [pic[0] - m, pic[1] - m, pic[2] + 2.0 * m, pic[3] + 2.0 * m];
-        return Layout { pic, fr, x: [0.0; 4], y: [0.0; 4], u: flat, v: flat, rad: h * 0.016 };
+        return Layout {
+            pic,
+            fr,
+            x: [0.0; 4],
+            y: [0.0; 4],
+            u: flat,
+            v: flat,
+            rad: h * 0.016,
+            bands: Default::default(),
+        };
     }
     let (aw, ah) = (art.size[0] as f32, art.size[1] as f32);
     let f = art.win;
@@ -620,7 +717,9 @@ pub fn layout(art: &Art, fit: Fit, w: f32, h: f32, pa: f32) -> Layout {
     }
     let x = [fr[0], win[0] + r, win[2] - r, fr[0] + fr[2]];
     let y = [fr[1], win[1] + r, win[3] - r, fr[1] + fr[3]];
-    Layout { pic, fr, x, y, u, v, rad: r }
+    let (a, b) = (u[1] * aw, u[2] * aw);
+    let bands = art.keep.clone().map(|k| keep_edges(&k, a, b, x[1], x[2], s0, aw));
+    Layout { pic, fr, x, y, u, v, rad: r, bands }
 }
 
 /// The picture rectangle in whole pixels (x, y, width, height).
@@ -736,11 +835,13 @@ pub fn compose(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: b
         over(&mut px, w, h, &layer, fw, fh, l.fr[0].round() as isize, l.fr[1].round() as isize);
     } else {
         let [aw, ah] = art.size;
-        let edge = |a: &[f32; 4], n: usize| a.map(|v| ((v * n as f32).round() as usize).min(n));
-        let (u, v) = (edge(&l.u, aw), edge(&l.v, ah));
-        let (xs, ys) = (l.x.map(|v| v.round() as isize), l.y.map(|v| v.round() as isize));
+        let v = l.v.map(|t| ((t * ah as f32).round() as usize).min(ah));
+        let ys = l.y.map(|t| t.round() as isize);
         for j in 0..3 {
-            for i in 0..3 {
+            let (cx, cu) = l.columns(j);
+            let u: Vec<usize> = cu.iter().map(|t| ((t * aw as f32).round() as usize).min(aw)).collect();
+            let xs: Vec<isize> = cx.iter().map(|t| t.round() as isize).collect();
+            for i in 0..xs.len() - 1 {
                 let (dw, dh) = ((xs[i + 1] - xs[i]).max(0) as usize, (ys[j + 1] - ys[j]).max(0) as usize);
                 if dw == 0 || dh == 0 || u[i + 1] <= u[i] || v[j + 1] <= v[j] {
                     continue;
@@ -856,9 +957,9 @@ impl Frame {
         let l = layout(&self.art, plan.fit, w as f32, h as f32, plan.aspect);
         let [aw, ah] = self.art.size.map(|v| v as f32);
         // Art pixel -> window pixel along an axis, through the slices.
-        let map = |v: f32, size: f32, at: &[f32; 4], uv: &[f32; 4]| {
+        let map = |v: f32, size: f32, at: &[f32], uv: &[f32]| {
             let u = (v / size).clamp(0.0, 1.0);
-            let i = (0..3).rev().find(|&i| u >= uv[i]).unwrap_or(0);
+            let i = (0..at.len() - 1).rev().find(|&i| u >= uv[i]).unwrap_or(0);
             let span = (uv[i + 1] - uv[i]).max(1e-6);
             at[i] + (u - uv[i]) / span * (at[i + 1] - at[i])
         };
@@ -868,7 +969,16 @@ impl Frame {
             .iter()
             .map(|lamp| {
                 let [x, y, lw, lh] = lamp.rect;
-                let (x0, x1) = (map(x, aw, &l.x, &l.u), map(x + lw, aw, &l.x, &l.u));
+                // The lamp's row: its middle against the window's top and bottom.
+                let mid = (y + lh / 2.0) / ah;
+                let (cx, cu) = l.columns(if mid < l.v[1] {
+                    0
+                } else if mid > l.v[2] {
+                    2
+                } else {
+                    1
+                });
+                let (x0, x1) = (map(x, aw, &cx, &cu), map(x + lw, aw, &cx, &cu));
                 let (y0, y1) = (map(y, ah, &l.y, &l.v), map(y + lh, ah, &l.y, &l.v));
                 [x0, y0, x1 - x0, y1 - y0]
             })
@@ -893,7 +1003,7 @@ mod tests {
     fn art(w: usize, h: usize, win: (usize, usize, usize, usize)) -> Art {
         let px = frame(w, h, win);
         let win = find_window(w, h, &px).unwrap();
-        Art { size: [w, h], rgba: px, win, avg: [50.0; 3] }
+        Art { size: [w, h], rgba: px, win, avg: [50.0; 3], keep: Default::default() }
     }
 
     #[test]
@@ -956,7 +1066,7 @@ mod tests {
         }
         let win = find_window(w, h, &px).unwrap();
         assert!(win.r <= (win.y1 - win.y0) / 2.0, "{win:?}");
-        let a = Art { size: [w, h], rgba: px, win, avg: [50.0; 3] };
+        let a = Art { size: [w, h], rgba: px, win, avg: [50.0; 3], keep: Default::default() };
         for (ww, hh, pa) in [(1920.0, 1080.0, 2.0), (1920.0, 1080.0, 21.0 / 9.0)] {
             let l = layout(&a, Fit::Stretch, ww, hh, pa);
             assert!(l.u[1] <= l.u[2] && l.v[1] <= l.v[2] && l.x[1] <= l.x[2] && l.y[1] <= l.y[2], "{l:?}");
@@ -985,6 +1095,31 @@ mod tests {
         }
         let win = find_window(w, h, &px).unwrap();
         assert_eq!((win.x0, win.y0, win.x1, win.y1), (150.0, 150.0, 450.0, 250.0));
+    }
+
+    #[test]
+    fn kept_spans_hold_their_size() {
+        let mut a = art(1600, 900, (200, 100, 1400, 800));
+        a.keep[1] = vec![[600.0, 1000.0]];
+        let s = (1920.0f32 / 1600.0).min(1080.0 / 900.0);
+        for (w, h, pa) in [(1920.0, 1080.0, 16.0 / 9.0), (2560.0, 1080.0, 21.0 / 9.0)] {
+            let l = layout(&a, Fit::Stretch, w, h, pa);
+            let (x, u) = l.columns(2);
+            assert_eq!((x.len(), u.len()), (6, 6));
+            assert!(x.windows(2).all(|p| p[1] >= p[0]), "{x:?}");
+            // The kept span: its art width at the borders' scale, never more than the fit's.
+            let kept = x[3] - x[2];
+            let border = (l.pic[1] - l.fr[1]) / 100.0;
+            assert!((kept - 400.0 * border).abs() < 0.5 && border <= s + 1e-3, "{kept} {border}");
+            assert_eq!((u[2], u[3]), (600.0 / 1600.0, 1000.0 / 1600.0));
+            // The top band still stretches evenly.
+            assert_eq!(l.columns(0).0.len(), 4);
+            assert_eq!(*x.last().unwrap(), l.fr[0] + l.fr[2]);
+        }
+        let (sc, bad) =
+            Sidecar::parse("keep = bottom 470-1100, 1150-1230\nkeep = top 5-9\nkeep = middle 1-2\nkeep = bottom 9-3\n");
+        assert_eq!(sc.keep, [vec![[5.0, 9.0]], vec![[470.0, 1100.0], [1150.0, 1230.0]]]);
+        assert_eq!(bad.len(), 2, "{bad:?}");
     }
 
     #[test]
@@ -1206,6 +1341,9 @@ mod tests {
         // A PNG with no see-through window is skipped too.
         put(&d, "default.png", false);
         assert!(lookup(&d, game, "").is_none());
-        std::fs::remove_dir_all(d.parent().unwrap()).ok();
+        // Only this test's folders: the lookup test runs alongside in the same parent.
+        for name in ["parent", "jpeg"] {
+            std::fs::remove_dir_all(d.parent().unwrap().join(name)).ok();
+        }
     }
 }
