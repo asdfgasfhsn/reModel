@@ -3611,6 +3611,9 @@ skipped ...`), as is a PNG or WebP with no see-through window.
 | `window` | `x,y,w,h` | the window in the art's pixels, when the alpha does not show it; that area is cut out of the art |
 | `lighting` | `off`, `subtle`, `cabinet`, `showroom` | read and kept for later; nothing is drawn from it yet |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer (version 1, experimental: below); may repeat |
+| `wide` | `dark`, `spill`, `mirror`, `wings` | what fills the space beside the frame on a display wider than it can stretch to (below); default `spill` with Surround Spill or Both, else `dark` |
+| `wing` | `left\|right\|both FILE [mirror]` | a side panel picture for `wide = wings` (below); `FILE` is a plain name beside the frame; may repeat |
+| `marquee` | `FILE` | a picture above the frame, drawn with wings |
 | `lamp` | `NAME x,y,w,h #rrggbb` | a lamp in the art (below); may repeat |
 | `bind` | `TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS]` | a value for a layer or lamp from a signal (below); may repeat |
 
@@ -3625,6 +3628,37 @@ stretches the edges (nine slices; the borders may shrink to half to keep
 the picture most of the window's height), **Frame only** draws a plain frame
 in the art's colour, **Hide** draws none (the built-in strips, if any). A
 `stretch = no` frame draws Frame only where Stretch would stretch.
+
+*Ultra-wide displays.* The frame's middle slices stretch at most 1.34 times
+(the picture is at most 1.34 times wider than the art's window, so 16:9 in
+a frame made for 4:3 is not held back). On a wider display (21:9, 32:9)
+the picture, and with it the game's view, stops at that shape, the frame
+keeps its proportions, stays centred, and **`wide`** fills the space on
+each side:
+
+- `dark`: the plain backdrop (with the spill on, the spill is covered).
+- `spill`: the surround's spill, feathered into the frame's edge. With
+  Surround on Art, a sidecar saying `wide = spill` turns the spill on
+  beside the frame.
+- `mirror`: the frame's own side borders flipped outwards, back and forth,
+  and darkened with distance. No file needed.
+- `wings`: side panel pictures. `wing = both FILE` draws FILE as it is on
+  the right of the frame (its left edge against the frame) and flipped on
+  the left; `left FILE` and `right FILE` set one side; a trailing `mirror`
+  flips what is drawn, for a file made the other way round. The picture is
+  scaled to the window's height and repeated outwards, flipped each time,
+  to fill the side; a soft shadow lies where it meets the frame. With
+  `marquee = FILE`, a sign (at most 12% of the height) is drawn above the
+  frame, centred, and the frame is laid out below it; there is none where
+  the sides are under 4% of the width. A wing or marquee that cannot be
+  read is logged and `wide` falls back to its default. Files are PNG, WebP
+  or JPEG, scaled down once to 2048 pixels a side.
+
+Nothing changes up to the limit (4:3, 16:9, and 21:9 on frames whose
+window is wide enough). A game in its wide view on a very wide display is
+this case: a picture about 16:9 in the frame with the fill beside it. There
+is no menu row for the fill yet (open question: whether it belongs beside
+"When wide").
 
 *Covers* are separate artwork: `<data>/covers/<set>.png|webp|jpg` (a
 version uses its game's) shows on the launcher's tile in place of the

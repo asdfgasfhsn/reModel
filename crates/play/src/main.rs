@@ -3231,7 +3231,7 @@ impl Play {
         self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
         let window = w as f32 / h.max(1) as f32;
         let pa = if self.values.wide { window.clamp(ASPECTS.0, ASPECTS.1) } else { ASPECTS.0 };
-        Some((f, f.plan(self.values.bezel_wide, pa)?))
+        Some((f, f.plan(self.values.bezel_wide, pa, self.values.surround)?))
     }
 
     /// The tier 0 signals a frame's bindings can use (`surround::SIGNALS`):
@@ -3255,7 +3255,16 @@ impl Play {
     /// at `pic` (None: nothing; the egui strips, if any, are the surround).
     /// `snap`: a still, which takes the picture at once.
     fn surround_job(&mut self, w: u32, h: u32, pic: [u32; 4], snap: bool) -> Option<surround_gpu::Job> {
-        let mode = self.values.surround;
+        let mut mode = self.values.surround;
+        // A frame whose sidecar says `wide = spill` has the spill beside it
+        // even with Surround on Art, once the frame leaves room there.
+        if mode == surround::Mode::Art
+            && self
+                .frame_plan(w, h)
+                .is_some_and(|(f, p)| p.fill == bezel_frame::Fill::Spill && f.side_space(p, w, h) > 2.0)
+        {
+            mode = surround::Mode::Both;
+        }
         let s = self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
         if mode == surround::Mode::Off {
             return None;
@@ -3286,7 +3295,9 @@ impl Play {
     /// or `--frame-log` reads it back; reconfigured when that changes.
     fn sync_surface_copy(&mut self) {
         let want_log = self.opts.frame_log.is_some();
-        let spill = self.values.surround.spill();
+        let wide_spill = self.values.surround == surround::Mode::Art
+            && self.frame.as_ref().is_some_and(|f| f.sidecar.wide == Some(bezel_frame::Fill::Spill));
+        let spill = self.values.surround.spill() || wide_spill;
         let Some(g) = &mut self.gpu else { return };
         let want = want_log || (g.copy_src_offered && spill);
         if want == g.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {

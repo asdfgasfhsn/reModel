@@ -59,6 +59,70 @@ impl Wide {
     }
 }
 
+/// The frame's stretch limit: its middle slices stretch at most this much
+/// (the picture is at most this much wider than the art's window); past it
+/// the frame keeps its proportions and `Fill` takes the space beyond.
+/// 4/3, so a 16:9 picture in a 4:3 window's frame is not held back.
+pub const STRETCH_LIMIT: f32 = 4.0 / 3.0 + 0.01;
+
+/// What fills the space beside a frame that has reached its stretch limit
+/// (a display wider than the frame can be stretched to; sidecar `wide`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fill {
+    /// The plain backdrop.
+    Dark,
+    /// The surround's spill, feathered into the frame's edge.
+    Spill,
+    /// The frame's own side borders, mirrored outwards and darkened.
+    Mirror,
+    /// Side panel pictures from the sidecar (`wing`), a marquee above.
+    Wings,
+}
+
+impl Fill {
+    pub fn parse(s: &str) -> Option<Fill> {
+        Some(match s.trim() {
+            "dark" => Fill::Dark,
+            "spill" => Fill::Spill,
+            "mirror" => Fill::Mirror,
+            "wings" => Fill::Wings,
+            _ => return None,
+        })
+    }
+}
+
+/// A `wing` line's picture: a plain file name beside the frame, and which of
+/// its edges is against the frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WingSpec {
+    pub file: String,
+    /// The file's left edge is the one next to the frame.
+    pub inner_left: bool,
+}
+
+/// `left|right|both FILE [mirror]`. The file is drawn as it is on the right
+/// of the frame (its left edge against it) and flipped on the left, so
+/// `both` is symmetric; `mirror` flips what is drawn, for a file made the
+/// other way round. Result: left, right.
+fn parse_wing(raw: &str) -> Option<[Option<WingSpec>; 2]> {
+    let (side, rest) = raw.split_once(char::is_whitespace)?;
+    let rest = rest.trim();
+    let (file, flip) = match rest.rsplit_once(char::is_whitespace) {
+        Some((f, m)) if m.eq_ignore_ascii_case("mirror") => (f.trim(), true),
+        _ => (rest, false),
+    };
+    if !plain_name(file) {
+        return None;
+    }
+    let spec = |inner_left: bool| Some(WingSpec { file: file.to_string(), inner_left: inner_left != flip });
+    match side.to_ascii_lowercase().as_str() {
+        "left" => Some([spec(false), None]),
+        "right" => Some([None, spec(true)]),
+        "both" => Some([spec(true), spec(true)]),
+        _ => None,
+    }
+}
+
 /// What a frame is drawn as for one picture shape.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fit {
@@ -105,6 +169,14 @@ pub struct Sidecar {
     /// in art pixels across, that keep their size when the frame stretches
     /// (a deck, a row of buttons); the parts between them take the stretch.
     pub keep: [Vec<[f32; 2]>; 2],
+    /// `wide = dark|spill|mirror|wings`: what fills the space beside a frame
+    /// past its stretch limit. None: spill with the surround's Spill or
+    /// Both, else dark.
+    pub wide: Option<Fill>,
+    /// `wing` lines: left and right side panels.
+    pub wings: [Option<WingSpec>; 2],
+    /// `marquee = FILE`: a picture above the frame, with wings.
+    pub marquee: Option<String>,
     /// Version 1 (experimental): the layers, lamps and bindings
     /// (`layer`, `lamp`, `bind`; `crate::surround`).
     pub spec: std::sync::Arc<crate::surround::Spec>,
@@ -112,7 +184,16 @@ pub struct Sidecar {
 
 impl Default for Sidecar {
     fn default() -> Self {
-        Sidecar { stretch: true, window: None, lighting: None, keep: Default::default(), spec: Default::default() }
+        Sidecar {
+            stretch: true,
+            window: None,
+            lighting: None,
+            keep: Default::default(),
+            wide: None,
+            wings: [None, None],
+            marquee: None,
+            spec: Default::default(),
+        }
     }
 }
 
@@ -148,7 +229,8 @@ impl Sidecar {
                 }
                 continue;
             };
-            let (k, v) = (k.trim().to_ascii_lowercase(), v.trim().trim_matches('"').to_ascii_lowercase());
+            let raw = v.trim().trim_matches('"');
+            let (k, v) = (k.trim().to_ascii_lowercase(), raw.to_ascii_lowercase());
             let ok = match k.as_str() {
                 "stretch" => yes_no(&v).map(|b| s.stretch = b).is_some(),
                 "window" => {
@@ -161,6 +243,15 @@ impl Sidecar {
                 }
                 "lighting" => Lighting::parse(&v).map(|l| s.lighting = Some(l)).is_some(),
                 "keep" => parse_keep(&v).map(|(band, spans)| s.keep[band].extend(spans)).is_some(),
+                "wide" => Fill::parse(&v).map(|f| s.wide = Some(f)).is_some(),
+                "wing" => parse_wing(raw)
+                    .map(|w| {
+                        for (slot, new) in s.wings.iter_mut().zip(w) {
+                            *slot = new.or(slot.take());
+                        }
+                    })
+                    .is_some(),
+                "marquee" => plain_name(raw).then(|| s.marquee = Some(raw.to_string())).is_some(),
                 "layer" | "lamp" | "bind" => match std::sync::Arc::make_mut(&mut s.spec).add(&k, &v) {
                     Ok(()) => true,
                     Err(e) => {
@@ -505,6 +596,8 @@ pub struct Frame {
     pub name: String,
     pub art: Art,
     pub sidecar: Sidecar,
+    /// The pictures the sidecar's `wing` and `marquee` lines name.
+    extras: Extras,
     cache: Option<(Key, Image)>,
     /// A window size the cache is not for yet, and since when it has been asked for.
     settling: Option<([u32; 2], std::time::Instant)>,
@@ -512,6 +605,41 @@ pub struct Frame {
 
 #[derive(PartialEq)]
 struct Key(Fit, [i32; 4], [i32; 4], [u32; 2], bool);
+
+/// A picture beside the frame: straight RGBA.
+struct Pic {
+    size: [usize; 2],
+    rgba: Vec<u8>,
+}
+
+/// The side panels and the marquee, loaded beside the frame.
+#[derive(Default)]
+struct Extras {
+    /// Left, right, with the file's edge that meets the frame.
+    wings: [Option<(Pic, bool)>; 2],
+    marquee: Option<Pic>,
+}
+
+/// Wings and the marquee are scaled down once to this on a side.
+const EXTRA_SIDE: usize = 2048;
+
+fn load_pic(dir: &Path, name: &str) -> Option<Pic> {
+    let bytes = std::fs::read(dir.join(name)).map_err(|e| eprintln!("bezel: {name}: {e}")).ok()?;
+    let pic = crate::art::decode_file(&bytes).map_err(|e| eprintln!("bezel: {name}: {e}")).ok()?;
+    let k = (EXTRA_SIDE as f32 / pic.size[0].max(pic.size[1]) as f32).min(1.0);
+    if k >= 1.0 {
+        return Some(Pic { size: pic.size, rgba: pic.rgba });
+    }
+    let to = [(pic.size[0] as f32 * k).round().max(1.0) as usize, (pic.size[1] as f32 * k).round().max(1.0) as usize];
+    Some(Pic { rgba: resample(&pic.rgba, pic.size, to), size: to })
+}
+
+impl Extras {
+    fn load(dir: &Path, side: &Sidecar) -> Extras {
+        let wings = [0, 1].map(|i| side.wings[i].as_ref().and_then(|w| Some((load_pic(dir, &w.file)?, w.inner_left))));
+        Extras { wings, marquee: side.marquee.as_deref().and_then(|m| load_pic(dir, m)) }
+    }
+}
 
 /// The frame composed for a window: premultiplied RGBA, and a number that
 /// changes whenever the pixels do (the surround pass uploads on change).
@@ -528,6 +656,8 @@ static IMAGE_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 pub struct Plan {
     pub fit: Fit,
     pub aspect: f32,
+    /// What fills the space beside the frame.
+    pub fill: Fill,
 }
 
 /// The frame for `game`: the player's pick (a file name in `dir`, "" for
@@ -549,7 +679,8 @@ pub fn lookup(dir: &Path, game: &romset::Game, pick: &str) -> Option<Frame> {
             Ok((art, sidecar)) => {
                 let name = p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
                 eprintln!("bezel: {} uses {name}", game.id);
-                return Some(Frame { name, art, sidecar, cache: None, settling: None });
+                let extras = Extras::load(p.parent().unwrap_or(Path::new(".")), &sidecar);
+                return Some(Frame { name, art, sidecar, extras, cache: None, settling: None });
             }
             Err(e) => eprintln!("bezel: skipped {e}"),
         }
@@ -722,9 +853,23 @@ pub fn layout(art: &Art, fit: Fit, w: f32, h: f32, pa: f32) -> Layout {
     Layout { pic, fr, x, y, u, v, rad: r, bands }
 }
 
-/// The picture rectangle in whole pixels (x, y, width, height).
+/// `layout` in the window below its top `top` pixels (a marquee's).
+fn layout_top(art: &Art, fit: Fit, w: f32, h: f32, pa: f32, top: f32) -> Layout {
+    let mut l = layout(art, fit, w, h - top, pa);
+    l.pic[1] += top;
+    l.fr[1] += top;
+    l.y = l.y.map(|v| v + top);
+    l
+}
+
+#[cfg(test)]
 pub fn picture(art: &Art, fit: Fit, w: u32, h: u32, pa: f32) -> [u32; 4] {
-    let l = layout(art, fit, w as f32, h as f32, pa);
+    picture_top(art, fit, w, h, pa, 0.0)
+}
+
+/// The picture rectangle in whole pixels (x, y, width, height).
+fn picture_top(art: &Art, fit: Fit, w: u32, h: u32, pa: f32, top: f32) -> [u32; 4] {
+    let l = layout_top(art, fit, w as f32, h as f32, pa, top);
     let ph = l.pic[3].round().max(1.0) as u32;
     let pw = (ph as f32 * pa).round() as u32;
     let cx = l.pic[0] + l.pic[2] / 2.0;
@@ -817,10 +962,99 @@ fn clear_rect(rgba: &[u8], w: usize, r: [usize; 4]) -> bool {
 /// The whole window's bezel as one premultiplied RGBA image: backdrop (with
 /// `backdrop_too`: the surround's spill takes its place without), then the
 /// frame over it (the picture's opening stays clear).
+#[cfg(test)]
 pub fn compose(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: bool) -> egui::ColorImage {
-    let l = layout(art, fit, w as f32, h as f32, pa);
-    let pic = picture(art, fit, w as u32, h as u32, pa).map(|v| v as f32);
+    compose_in(art, fit, w, h, pa, backdrop_too, &Dress { fill: Fill::Spill, extras: None, top: 0.0 })
+}
+
+/// What goes beside the frame when it is composed.
+struct Dress<'a> {
+    fill: Fill,
+    extras: Option<&'a Extras>,
+    /// Pixels reserved above the frame for the marquee.
+    top: f32,
+}
+
+/// `px` (premultiplied, `w` x `h`) at (x, y): `c` (premultiplied floats 0..=1)
+/// over it.
+fn put(px: &mut [u8], w: usize, x: usize, y: usize, c: [f32; 4]) {
+    let o = &mut px[(y * w + x) * 4..(y * w + x) * 4 + 4];
+    let k = 1.0 - c[3];
+    for i in 0..4 {
+        o[i] = (c[i] * 255.0 + o[i] as f32 * k).round().clamp(0.0, 255.0) as u8;
+    }
+}
+
+/// Side panels: the picture scaled to the window's height, its edge against
+/// the frame, repeated outwards flipped each time (so the seams match) over
+/// the whole side space; a soft shadow where the frame meets it.
+fn paint_wings(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], extras: &Extras) {
+    let seam = [fr[0].round().max(0.0) as usize, (fr[0] + fr[2]).round().min(w as f32) as usize];
+    let shadow = (w as f32 * 0.025).max(1.0);
+    for (side, wing) in extras.wings.iter().enumerate() {
+        let Some((pic, inner_left)) = wing else { continue };
+        let space = if side == 0 { seam[0] } else { w - seam[1] };
+        if space < 2 {
+            continue;
+        }
+        let ww = ((pic.size[0] as f32 * h as f32 / pic.size[1] as f32).round() as usize).max(1);
+        let scaled = resample_rect(&pic.rgba, pic.size[0], [0, 0, pic.size[0], pic.size[1]], [ww, h]);
+        for y in 0..h {
+            for j in 0..space {
+                let m = j % (2 * ww);
+                let idx = if m < ww { m } else { 2 * ww - 1 - m };
+                let col = if *inner_left { idx } else { ww - 1 - idx };
+                let t = (1.0 - j as f32 / shadow).clamp(0.0, 1.0);
+                let k = 1.0 - 0.6 * t * t;
+                let s = &scaled[(y * ww + col) * 4..(y * ww + col) * 4 + 4];
+                let x = if side == 0 { seam[0] - 1 - j } else { seam[1] + j };
+                put(px, w, x, y, [s[0] * k, s[1] * k, s[2] * k, s[3]]);
+            }
+        }
+    }
+}
+
+/// The frame's own side borders flipped outwards (back and forth across the
+/// border's width), darkened more with distance. Run after the frame is drawn.
+fn paint_mirror(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], pic: [f32; 4]) {
+    let (x0, x1) = (fr[0].round().max(0.0) as usize, (fr[0] + fr[2]).round().min(w as f32) as usize);
+    let left = ((pic[0] - fr[0]).round().max(0.0) as usize).min(x1.saturating_sub(x0) / 2);
+    let right = ((fr[0] + fr[2] - pic[0] - pic[2]).round().max(0.0) as usize).min(x1.saturating_sub(x0) / 2);
+    for (side, (band, space)) in [(left, x0), (right, w - x1)].into_iter().enumerate() {
+        if band < 4 || space == 0 {
+            continue;
+        }
+        for y in 0..h {
+            for j in 0..space {
+                let m = j % (2 * band);
+                let idx = if m < band { m } else { 2 * band - 1 - m };
+                let (sx, dx) = if side == 0 { (x0 + idx, x0 - 1 - j) } else { (x1 - 1 - idx, x1 + j) };
+                let k = 0.62 * (1.0 - 0.55 * (j as f32 / space as f32));
+                let o = (y * w + sx) * 4;
+                let s = [px[o], px[o + 1], px[o + 2], px[o + 3]].map(|v| v as f32 / 255.0);
+                put(px, w, dx, y, [s[0] * k, s[1] * k, s[2] * k, s[3]]);
+            }
+        }
+    }
+}
+
+fn compose_in(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: bool, dress: &Dress) -> egui::ColorImage {
+    let l = layout_top(art, fit, w as f32, h as f32, pa, dress.top);
+    let pic = picture_top(art, fit, w as u32, h as u32, pa, dress.top).map(|v| v as f32);
     let mut px = if backdrop_too { backdrop(w, h, pic, art.avg) } else { vec![0; w * h * 4] };
+    let (side_l, side_r) = (l.fr[0].round().max(0.0) as usize, (l.fr[0] + l.fr[2]).round().min(w as f32) as usize);
+    if dress.fill == Fill::Dark && !backdrop_too {
+        // Explicitly dark beside the frame, though the spill is on: cover it.
+        let bd = backdrop(w, h, pic, art.avg);
+        for y in 0..h {
+            let row = y * w * 4;
+            px[row..row + side_l * 4].copy_from_slice(&bd[row..row + side_l * 4]);
+            px[row + side_r * 4..row + w * 4].copy_from_slice(&bd[row + side_r * 4..row + w * 4]);
+        }
+    }
+    if let (Fill::Wings, Some(e)) = (dress.fill, dress.extras) {
+        paint_wings(&mut px, w, h, l.fr, e);
+    }
     if fit == Fit::Procedural {
         let (fw, fh, plain) = plain_frame(l.fr, pic, l.rad, art.avg);
         let layer: Vec<f32> = plain
@@ -856,8 +1090,20 @@ pub fn compose(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: b
             }
         }
     }
-    if !backdrop_too {
-        feather(&mut px, w, h, l.fr, [l.pic[0] - l.fr[0], l.pic[1] - l.fr[1]]);
+    match dress.fill {
+        Fill::Mirror => paint_mirror(&mut px, w, h, l.fr, pic),
+        Fill::Wings => {
+            // The marquee sits above the frame, centred on it.
+            if let Some(m) = dress.extras.and_then(|e| e.marquee.as_ref()).filter(|_| dress.top >= 1.0) {
+                let mh = dress.top.round() as usize;
+                let mw = ((m.size[0] as f32 * mh as f32 / m.size[1] as f32).round() as usize).max(1);
+                let layer = resample_rect(&m.rgba, m.size[0], [0, 0, m.size[0], m.size[1]], [mw, mh]);
+                let x0 = (l.fr[0] + l.fr[2] / 2.0 - mw as f32 / 2.0).round() as isize;
+                over(&mut px, w, h, &layer, mw, mh, x0, 0);
+            }
+        }
+        Fill::Spill if !backdrop_too => feather(&mut px, w, h, l.fr, [l.pic[0] - l.fr[0], l.pic[1] - l.fr[1]]),
+        _ => {}
     }
     egui::ColorImage::from_rgba_premultiplied([w, h], &px)
 }
@@ -898,8 +1144,10 @@ fn feather(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], border: [f32; 2]) {
 impl Frame {
     /// How the frame is drawn for a picture of aspect `pa`: as authored
     /// where the picture has the window's shape, else by `wide` (and the
-    /// frame's own `stretch = no`). None: no frame (Hide).
-    pub fn plan(&self, wide: Wide, pa: f32) -> Option<Plan> {
+    /// frame's own `stretch = no`). A stretched picture is at most
+    /// `STRETCH_LIMIT` times wider than the art's window; the space beyond
+    /// is the fill's. None: no frame (Hide).
+    pub fn plan(&self, wide: Wide, pa: f32, surround: crate::surround::Mode) -> Option<Plan> {
         let fit = if (pa / self.art.win.aspect() - 1.0).abs() < 0.04 {
             Fit::Made
         } else {
@@ -909,11 +1157,47 @@ impl Frame {
                 Wide::Hide => return None,
             }
         };
-        Some(Plan { fit, aspect: pa })
+        let aspect = if fit == Fit::Stretch { pa.min(self.art.win.aspect() * STRETCH_LIMIT) } else { pa };
+        Some(Plan { fit, aspect, fill: self.fill(surround) })
+    }
+
+    /// What fills the space beside the frame: the sidecar's `wide`, else
+    /// spill with the surround's Spill or Both, else dark. Wings without a
+    /// loaded picture count as unset.
+    pub fn fill(&self, surround: crate::surround::Mode) -> Fill {
+        let has_wings = self.extras.wings.iter().any(|w| w.is_some());
+        match self.sidecar.wide {
+            Some(Fill::Wings) if has_wings => Fill::Wings,
+            Some(f) if f != Fill::Wings => f,
+            _ if surround.spill() => Fill::Spill,
+            _ => Fill::Dark,
+        }
+    }
+
+    /// Pixels reserved above the frame for the marquee: only with wings and
+    /// side space to speak of, at most 12% of the height and a size that
+    /// keeps the sign well inside the frame's width.
+    fn top(&self, plan: Plan, w: u32, h: u32) -> f32 {
+        let Some(m) = self.extras.marquee.as_ref().filter(|_| plan.fill == Fill::Wings) else { return 0.0 };
+        let l = layout(&self.art, plan.fit, w as f32, h as f32, plan.aspect);
+        if l.fr[0] < w as f32 * 0.04 {
+            return 0.0;
+        }
+        let ar = m.size[0] as f32 / m.size[1] as f32;
+        (h as f32 * 0.12).min(l.fr[2] * 0.6 / ar).floor()
+    }
+
+    fn layout(&self, plan: Plan, w: u32, h: u32) -> Layout {
+        layout_top(&self.art, plan.fit, w as f32, h as f32, plan.aspect, self.top(plan, w, h))
+    }
+
+    /// The width of the space on each side of the frame, in pixels.
+    pub fn side_space(&self, plan: Plan, w: u32, h: u32) -> f32 {
+        self.layout(plan, w, h).fr[0].max(0.0)
     }
 
     pub fn picture(&self, plan: Plan, w: u32, h: u32) -> [u32; 4] {
-        picture(&self.art, plan.fit, w, h, plan.aspect)
+        picture_top(&self.art, plan.fit, w, h, plan.aspect, self.top(plan, w, h))
     }
 
     /// The bezel for a window of `w` x `h` pixels, composed once and kept
@@ -921,7 +1205,9 @@ impl Frame {
     /// dark backdrop (the spill replaces that in the surround's Both).
     pub fn image(&mut self, plan: Plan, w: u32, h: u32, backdrop_too: bool) -> Image {
         let pic = self.picture(plan, w, h).map(|v| v as i32);
-        let key = Key(plan.fit, pic, [(plan.aspect * 1000.0) as i32, 0, 0, 0], [w, h], backdrop_too);
+        let top = self.top(plan, w, h);
+        let key =
+            Key(plan.fit, pic, [(plan.aspect * 1000.0) as i32, plan.fill as i32, top as i32, 0], [w, h], backdrop_too);
         if let Some(c) = self.cache.as_ref().filter(|c| c.0 != key && c.0 .3 != key.3) {
             // The window is being resized: keep the last frame (the GPU
             // stretches it) until the size has held for a moment.
@@ -939,7 +1225,8 @@ impl Frame {
         }
         if self.cache.as_ref().is_none_or(|c| c.0 != key) {
             self.settling = None;
-            let img = compose(&self.art, plan.fit, w as usize, h as usize, plan.aspect, backdrop_too);
+            let dress = Dress { fill: plan.fill, extras: Some(&self.extras), top };
+            let img = compose_in(&self.art, plan.fit, w as usize, h as usize, plan.aspect, backdrop_too, &dress);
             let id = IMAGE_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.cache = Some((key, Image { id, pixels: std::sync::Arc::new(img) }));
         }
@@ -954,7 +1241,7 @@ impl Frame {
         if plan.fit == Fit::Procedural {
             return Vec::new();
         }
-        let l = layout(&self.art, plan.fit, w as f32, h as f32, plan.aspect);
+        let l = self.layout(plan, w, h);
         let [aw, ah] = self.art.size.map(|v| v as f32);
         // Art pixel -> window pixel along an axis, through the slices.
         let map = |v: f32, size: f32, at: &[f32], uv: &[f32]| {
@@ -989,6 +1276,7 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::surround::Mode;
 
     fn frame(w: usize, h: usize, win: (usize, usize, usize, usize)) -> Vec<u8> {
         let mut px = vec![255u8; w * h * 4];
@@ -1154,17 +1442,141 @@ mod tests {
             name: "f.png".into(),
             art: art(1600, 900, (200, 100, 1400, 800)),
             sidecar: Sidecar { stretch, ..Default::default() },
+            extras: Extras::default(),
             cache: None,
             settling: None,
         };
         let win = 1200.0 / 700.0;
         let f = mk(true);
-        assert_eq!(f.plan(Wide::Stretch, win).unwrap().fit, Fit::Made);
-        assert_eq!(f.plan(Wide::Hide, win).unwrap().fit, Fit::Made, "a picture of its shape needs no stretch");
-        assert_eq!(f.plan(Wide::Stretch, 21.0 / 9.0).unwrap().fit, Fit::Stretch);
-        assert_eq!(f.plan(Wide::Frame, 21.0 / 9.0).unwrap().fit, Fit::Procedural);
-        assert_eq!(f.plan(Wide::Hide, 21.0 / 9.0), None);
-        assert_eq!(mk(false).plan(Wide::Stretch, 21.0 / 9.0).unwrap().fit, Fit::Procedural);
+        assert_eq!(f.plan(Wide::Stretch, win, Mode::Art).unwrap().fit, Fit::Made);
+        assert_eq!(
+            f.plan(Wide::Hide, win, Mode::Art).unwrap().fit,
+            Fit::Made,
+            "a picture of its shape needs no stretch"
+        );
+        assert_eq!(f.plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap().fit, Fit::Stretch);
+        assert_eq!(f.plan(Wide::Frame, 21.0 / 9.0, Mode::Art).unwrap().fit, Fit::Procedural);
+        assert_eq!(f.plan(Wide::Hide, 21.0 / 9.0, Mode::Art), None);
+        assert_eq!(mk(false).plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap().fit, Fit::Procedural);
+    }
+
+    fn wide_frame(sidecar: &str) -> Frame {
+        let pic = |w: usize, h: usize| Pic { size: [w, h], rgba: vec![200; w * h * 4] };
+        let (sidecar, bad) = Sidecar::parse(sidecar);
+        assert!(bad.is_empty(), "{bad:?}");
+        let extras = Extras {
+            wings: [0, 1].map(|i| sidecar.wings[i].as_ref().map(|w| (pic(40, 100), w.inner_left))),
+            marquee: sidecar.marquee.as_ref().map(|_| pic(120, 20)),
+        };
+        // A frame with a 4:3 window (1200 x 900 inside 1600 x 1100).
+        Frame {
+            name: "f.png".into(),
+            art: art(1600, 1100, (200, 100, 1400, 1000)),
+            sidecar,
+            extras,
+            cache: None,
+            settling: None,
+        }
+    }
+
+    #[test]
+    fn the_stretch_limit_holds_and_the_sides_are_clear_on_every_display() {
+        let f = wide_frame("");
+        for (w, h) in [(1440u32, 1080u32), (1920, 1080), (2560, 1080), (3440, 1440), (3840, 1080)] {
+            let pa = (w as f32 / h as f32).clamp(4.0 / 3.0, 32.0 / 9.0);
+            let plan = f.plan(Wide::Stretch, pa, Mode::Art).unwrap();
+            // The picture is never wider than the limit lets the window stretch.
+            assert!(plan.aspect <= 4.0 / 3.0 * STRETCH_LIMIT + 1e-3 || plan.fit == Fit::Made, "{w}x{h}");
+            if pa <= 16.0 / 9.0 + 1e-3 {
+                assert!((plan.aspect - pa).abs() < 1e-4 || plan.fit == Fit::Made, "{w}x{h} unchanged to 16:9");
+            } else {
+                assert!(plan.aspect < pa, "{w}x{h} capped");
+            }
+            let l = f.layout(plan, w, h);
+            let pic = f.picture(plan, w, h).map(|v| v as f32);
+            // Inside the window, the picture inside its frame, the frame centred.
+            assert!(l.fr[0] >= -0.5 && l.fr[0] + l.fr[2] <= w as f32 + 0.5, "{w}x{h}");
+            assert!(pic[0] >= l.fr[0] && pic[0] + pic[2] <= l.fr[0] + l.fr[2] + 1.0, "{w}x{h}");
+            assert!((l.fr[0] - (w as f32 - l.fr[0] - l.fr[2])).abs() < 1.5, "{w}x{h} centred");
+            // The view the game draws has the capped shape.
+            assert!((pic[2] / pic[3] - plan.aspect).abs() < 0.01, "{w}x{h}");
+            assert!((f.side_space(plan, w, h) - l.fr[0]).abs() < 1e-3);
+        }
+        let narrow = f.plan(Wide::Stretch, 32.0 / 9.0, Mode::Art).unwrap();
+        assert!(f.side_space(narrow, 3840, 1080) > 1500.0 * 0.5, "32:9 leaves wide sides");
+    }
+
+    #[test]
+    fn wings_sit_beside_the_frame_and_a_marquee_above_it_without_touching_the_picture() {
+        let f = wide_frame("wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
+        let plan = f.plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap();
+        assert_eq!(plan.fill, Fill::Wings);
+        let (w, h) = (2560u32, 1080u32);
+        let top = f.top(plan, w, h);
+        assert!(top > 0.0 && top <= h as f32 * 0.12, "{top}");
+        let l = f.layout(plan, w, h);
+        let pic = f.picture(plan, w, h).map(|v| v as f32);
+        // The frame and its picture are below the marquee's band.
+        assert!(l.fr[1] >= top - 0.5 && pic[1] >= top);
+        let img = f.layout(plan, w, h);
+        assert_eq!(img.pic[1], l.pic[1]);
+        // Wings fill the side space: pixels beside the frame are opaque, the
+        // opening is clear, and the marquee covers part of the top band.
+        let mut f = f;
+        let image = f.image(plan, w, h, true);
+        let px = &image.pixels.pixels;
+        let at = |x: f32, y: f32| px[y as usize * w as usize + x as usize];
+        assert_eq!(at(l.fr[0] / 2.0, h as f32 / 2.0).a(), 255, "left wing");
+        assert_eq!(at(l.fr[0] + l.fr[2] + 4.0, h as f32 / 2.0).a(), 255, "right wing");
+        assert_eq!(at(pic[0] + pic[2] / 2.0, pic[1] + pic[3] / 2.0).a(), 0, "picture opening");
+        assert_eq!(at(w as f32 / 2.0, 2.0).a(), 255, "marquee");
+        // Without wings loaded the fill falls back.
+        let g = wide_frame("wide = wings\n");
+        assert_eq!(g.fill(Mode::Art), Fill::Dark);
+        assert_eq!(g.fill(Mode::Both), Fill::Spill);
+        assert_eq!(g.top(g.plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap(), w, h), 0.0);
+    }
+
+    #[test]
+    fn the_fill_defaults_and_each_fill_leaves_the_picture_clear() {
+        let f = wide_frame("");
+        assert_eq!(
+            (f.fill(Mode::Art), f.fill(Mode::Spill), f.fill(Mode::Both)),
+            (Fill::Dark, Fill::Spill, Fill::Spill)
+        );
+        for fill in ["dark", "spill", "mirror"] {
+            let mut f = wide_frame(&format!("wide = {fill}\n"));
+            let plan = f.plan(Wide::Stretch, 32.0 / 9.0, Mode::Art).unwrap();
+            let (w, h) = (3840u32, 1080u32);
+            let pic = f.picture(plan, w, h).map(|v| v as f32);
+            let image = f.image(plan, w, h, fill == "dark");
+            let c = image.pixels.pixels[(h as usize / 2) * w as usize + w as usize / 2];
+            assert_eq!(c.a(), 0, "{fill}: the picture opening stays clear");
+            let side = image.pixels.pixels[(h as usize / 2) * w as usize + 10];
+            match fill {
+                "mirror" | "dark" => assert!(side.a() > 0, "{fill}: side is painted"),
+                _ => assert_eq!(side.a(), 0, "spill: the surround draws the side"),
+            }
+            assert!(pic[0] > 500.0);
+        }
+    }
+
+    #[test]
+    fn the_wide_and_wing_keys_read_and_keep_file_case() {
+        let (s, bad) = Sidecar::parse("wide = Wings\nwing = both Side.PNG\nmarquee = Top Sign.webp\n");
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(s.wide, Some(Fill::Wings));
+        let w = |i: usize| s.wings[i].clone().unwrap();
+        assert_eq!((w(0).file.as_str(), w(0).inner_left, w(1).inner_left), ("Side.PNG", true, true));
+        assert_eq!(s.marquee.as_deref(), Some("Top Sign.webp"));
+        let (s, _) = Sidecar::parse("wing = left a.png\nwing = right b.png mirror\n");
+        let w = |i: usize| s.wings[i].clone().unwrap();
+        assert_eq!((w(0).file.as_str(), w(0).inner_left), ("a.png", false));
+        assert_eq!((w(1).file.as_str(), w(1).inner_left), ("b.png", false));
+        let (s, bad) =
+            Sidecar::parse("wide = tiled\nwing = up a.png\nwing = left ../a.png\nwing = left\nmarquee = a/b.png\n");
+        assert_eq!(bad.len(), 5, "{bad:?}");
+        assert_eq!((s.wide, s.wings, s.marquee), (None, [None, None], None));
     }
 
     #[test]
