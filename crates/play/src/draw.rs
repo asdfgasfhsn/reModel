@@ -23,6 +23,8 @@ pub struct Core {
     /// thread).
     pub egui: egui_wgpu::Renderer,
     pub backdrop: backdrop::Backdrop,
+    /// The surround pass (`surround_gpu`): spill, streaks, the frame's art, lamps.
+    pub surround: crate::surround_gpu::Surround,
     /// The frame being drawn, copied from the machine shown.
     pub frame: gpu::BoardFrame,
     /// Photo mode: the geometry of its last picture, kept while the
@@ -536,6 +538,8 @@ pub struct Job {
     /// it was lost).
     pub config: wgpu::SurfaceConfiguration,
     pub overlay: Option<OverlayPaint>,
+    /// What is drawn round the picture, after it and before the overlay.
+    pub surround: Option<crate::surround_gpu::Job>,
     /// `--frame-log`: hash the picture presented (read back; slow).
     pub hash: bool,
     /// Take the GPU's time for this frame (`--perf-log`, or the performance
@@ -611,6 +615,9 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
     });
     if let Some(p) = &job.photo {
         crate::photo::draw(core, p, &target, &job.view, job.origin, job.config.format);
+    }
+    if let (Some(sj), None) = (&job.surround, &job.photo) {
+        core.surround.draw(core.renderer.device(), core.renderer.queue(), &frame.texture, sj);
     }
     if let Some(o) = &job.overlay {
         paint_overlay(core, o, &target);

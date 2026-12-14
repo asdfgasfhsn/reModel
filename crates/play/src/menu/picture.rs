@@ -530,24 +530,38 @@ fn screen_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut
     }
 }
 
-/// Whether the Picture page has a Bezel section: the game has built-in art
-/// or the player's frames, or it is System settings (any game's).
+/// Whether the Picture page has Bezel rows: the game has built-in art or the
+/// player's frames, or it is System settings (any game's).
 pub(super) fn has_bezel_rows(view: &View) -> bool {
     view.has_bezel || !view.bezel_files.is_empty() || view.system.is_some()
 }
 
-/// The Bezel section under the Screen rows: Off, Auto or one of the player's
+/// The Bezel section under the Screen rows: the Surround, then Off, Auto or one of the player's
 /// frames that apply to the game (`view.bezel_files`), and what a frame
 /// does when the picture's shape is not its window's (`BEZEL_KEYS`).
 fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut GameSettings, view: &View) {
     use crate::bezel_frame::Wide;
-    if !has_bezel_rows(view) {
-        return;
-    }
     group(ui, "BEZEL");
     let base = GameSettings::default();
     let mut adv =
         Adv { focus: &mut *focus, nav_mode, base: &base, value_w: 120.0 * theme::scale(ui.ctx()), widest: 0.0 };
+    // What is drawn round the picture (docs/play.md, "Bezels").
+    let d = adv.differs(st, &["surround"]);
+    let modes: Vec<(crate::surround::Mode, &str)> =
+        crate::surround::Mode::ALL.iter().map(|m| (*m, m.label())).collect();
+    adv.choose(
+        ui,
+        "Surround",
+        d,
+        &mut st.surround,
+        &modes,
+        "Art draws the frame or the cabinet's strips, as before. Spill carries the game's own picture outwards \
+         instead; Both puts the frame over it; Off draws nothing round the picture.",
+        "",
+    );
+    if !has_bezel_rows(view) {
+        return;
+    }
     // Off, Auto, then each frame; the value as an index into that list.
     let names: Vec<String> =
         ["Off", "Auto"].into_iter().map(String::from).chain(view.bezel_files.iter().cloned()).collect();

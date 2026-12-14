@@ -74,6 +74,8 @@ mod splash;
 mod steer;
 mod sticklog;
 mod stress;
+mod surround;
+mod surround_gpu;
 mod sync;
 mod theme;
 mod watch;
@@ -119,6 +121,9 @@ usage: remodel-play [options]
   --bezel-wide stretch|frame|hide
                      a frame for a picture shaped unlike its window:
                      stretched, a plain frame, or none (default stretch)
+  --surround art|spill|both|off
+                     round the picture: the frame's art (default), the
+                     game's own picture carried outwards, both, or nothing
   --overlay off|compact|full
                      the performance overlay over the game: frame rate,
                      speed, display mode; full adds a frame-time graph,
@@ -813,6 +818,13 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                     return Err(format!("--bezel-wide wants stretch, frame or hide, not {v}"));
                 }
                 cli("bezel_wide", &v);
+            }
+            "--surround" => {
+                let v = value()?;
+                if surround::Mode::parse(&v).is_none() {
+                    return Err(format!("--surround wants art, spill, both or off, not {v}"));
+                }
+                cli("surround", &v);
             }
             "--overlay" => {
                 let v = value()?;
@@ -3138,6 +3150,7 @@ impl Play {
             || old.hud_edges != new.hud_edges
             || old.wide != new.wide
             || old.bezel_wide != new.bezel_wide
+            || old.surround != new.surround
             || old.link_layout != new.link_layout
         {
             self.refit();
@@ -3184,11 +3197,53 @@ impl Play {
     /// this picture shape. The picture is 4:3, or with Aspect "Fit the
     /// window" the window's own shape (between `ASPECTS`).
     fn frame_plan(&self, w: u32, h: u32) -> Option<(&bezel_frame::Frame, bezel_frame::Plan)> {
-        let f = self.frame.as_ref().filter(|_| self.values.bezel)?;
+        let f = self.frame.as_ref().filter(|_| self.values.bezel && self.values.surround.art())?;
         self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
         let window = w as f32 / h.max(1) as f32;
         let pa = if self.values.wide { window.clamp(ASPECTS.0, ASPECTS.1) } else { ASPECTS.0 };
         Some((f, f.plan(self.values.bezel_wide, pa)?))
+    }
+
+    /// The tier 0 signals a frame's bindings can use (`surround::SIGNALS`):
+    /// the player's controls as the game's ports hold them.
+    fn surround_signals(machine: &model2::Machine) -> surround::Signals {
+        let bus = &machine.bus;
+        let c = bus.controls;
+        let down = |name: &str| c.button(name).map_or(0.0, |b| (bus.inputs[b.port as usize] & b.bit == 0) as u8 as f32);
+        let gas = c.analog("gas").map(|a| {
+            ((bus.analog[a.channel as usize] as f32 - a.centre as f32) / a.span.max(1) as f32).clamp(0.0, 1.0)
+        });
+        surround::Signals {
+            start: down("start"),
+            // (Sega Rally and others have one `view` button: it is View 1.)
+            view: [down("view1").max(down("view")), down("view2"), down("view3"), down("view4")],
+            gas,
+        }
+    }
+
+    /// What the surround pass draws for a `w` x `h` window with the picture
+    /// at `pic` (None: nothing; the egui strips, if any, are the surround).
+    /// `snap`: a still, which takes the picture at once.
+    fn surround_job(&mut self, w: u32, h: u32, pic: [u32; 4], snap: bool) -> Option<surround_gpu::Job> {
+        let mode = self.values.surround;
+        let s = self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
+        if mode == surround::Mode::Off {
+            return None;
+        }
+        let signals = Self::surround_signals(&s.machine);
+        let plan = self.frame_plan(w, h).map(|(_, p)| p);
+        let spill = mode.spill();
+        let bezel = self.values.bezel;
+        let frame = self.frame.as_mut().filter(|_| bezel);
+        let spec = frame.as_ref().map(|f| f.sidecar.spec.clone()).unwrap_or_default();
+        let (image, lamps) = match (plan, frame) {
+            (Some(plan), Some(f)) => (Some(f.image(plan, w, h, !spill)), f.lamp_rects(plan, w, h)),
+            _ => (None, Vec::new()),
+        };
+        if !spill && image.is_none() {
+            return None;
+        }
+        Some(surround_gpu::Job { mode, pic, spec, frame: image, lamps, signals, snap })
     }
 
     /// Look the player's frame up again if the game or the Bezel settings
@@ -3222,10 +3277,11 @@ impl Play {
     /// Where the bezel goes in a window `w` pixels wide showing `view` at
     /// `origin` (None: not shown), and the picture's left and right edges.
     fn bezel_at(&self, view: &model2::video::View, origin: (u32, u32), w: u32) -> Option<([f32; 4], (f32, f32))> {
-        let b = self
-            .bezel
-            .as_ref()
-            .filter(|_| self.values.bezel && self.session.as_ref().is_some_and(|s| !s.preview && s.link.is_none()))?;
+        let b = self.bezel.as_ref().filter(|_| {
+            self.values.bezel
+                && self.values.surround == surround::Mode::Art
+                && self.session.as_ref().is_some_and(|s| !s.preview && s.link.is_none())
+        })?;
         let pic = (origin.0, origin.1, view.width as u32, view.height as u32);
         let rect = bezel::layout(w, pic, view.pad, b.size)?;
         Some((rect, (origin.0 as f32, (origin.0 as usize + view.width) as f32)))
@@ -3283,6 +3339,7 @@ impl Play {
             let (view, origin) = self.fit(w, h);
             let link_views = self.link_views(w, h);
             let frame_plan = self.frame_plan(w, h).map(|(_, p)| p);
+            let sjob = self.surround_job(w, h, [origin.0, origin.1, view.width as u32, view.height as u32], true);
             // A frame of the player's, drawn for this picture, replaces the strips.
             let at = if frame_plan.is_some() { None } else { self.bezel_at(&view, origin, w) };
             let slots = self.slot_infos();
@@ -3336,7 +3393,7 @@ impl Play {
                 r.present_bus(&mut s.shown().bus, None, &view, &target, format, origin);
             }
             s.drew_ahead = s.run_ahead.as_ref().is_some_and(|ra| ra.is_ahead_of(&s.machine));
-            let (bezel, menu, frame) = (&mut self.bezel, &mut self.menu, &mut self.frame);
+            let (bezel, menu) = (&mut self.bezel, &mut self.menu);
             let cheats = s.cheat_rows();
             let mut values = self.values.clone();
             let mut fullscreen = self.settings.fullscreen;
@@ -3367,12 +3424,13 @@ impl Play {
             };
             let lui = link_ui(Some(&*s), self.gilrs.as_ref(), link_views.as_ref());
             let operator_bar = self.operator.clone();
+            if let Some(sj) = &sjob {
+                let core = g.drawer.core();
+                core.surround.draw(core.renderer.device(), core.renderer.queue(), &texture, sj);
+            }
             draw_overlay(g, &target, false, [w, h], Some(ppp), |ctx| {
                 if let (Some(b), Some((rect, pic))) = (bezel.as_mut(), at) {
                     b.paint(ctx, rect, pic, w as f32, ctx.pixels_per_point());
-                }
-                if let (Some(f), Some(plan)) = (frame.as_mut(), frame_plan) {
-                    f.paint(ctx, plan, w, h, ctx.pixels_per_point());
                 }
                 if let Some((cells, views, empty, seats, title)) = &lui {
                     link_labels(ctx, ctx.pixels_per_point(), cells, views, *empty, seats, title);
@@ -5566,6 +5624,10 @@ impl Play {
             .as_ref()
             .filter(|_| frame_plan.is_none())
             .and_then(|g| self.bezel_at(&g.view, g.origin, g.config.width));
+        let pic_rect = self.gpu.as_ref().map(|g| {
+            (g.config.width, g.config.height, [g.origin.0, g.origin.1, g.view.width as u32, g.view.height as u32])
+        });
+        let surround_job = pic_rect.and_then(|(w, h, pic)| self.surround_job(w, h, pic, false));
         let time_gpu = self.want_gpu_time();
         let vrr_now = self.vrr_on();
         let Some(g) = &mut self.gpu else { return };
@@ -5591,7 +5653,6 @@ impl Play {
             || self.splash.active()
             || crosshair.is_some()
             || bezel_at.is_some()
-            || frame_plan.is_some()
             || fade.is_some()
             || linked
             || netted
@@ -5650,7 +5711,7 @@ impl Play {
             let operator_bar = self.operator.clone().filter(|_| !self.menu.open);
             let operator_picture = view.picture;
             let navs = launcher::Nav::view_as_back(&std::mem::take(&mut self.navs));
-            let (menu, splash, bezel, frame) = (&mut self.menu, &mut self.splash, &mut self.bezel, &mut self.frame);
+            let (menu, splash, bezel) = (&mut self.menu, &mut self.splash, &mut self.bezel);
             let (players, held, keys_text, launcher) =
                 (&mut self.players, &mut self.seats, self.players_keys.as_str(), &self.launcher);
             let mut players_out = None;
@@ -5667,9 +5728,6 @@ impl Play {
             (paint, actions) = run_overlay(g, no_game, size, None, |ctx| {
                 if let (Some(b), Some((rect, pic))) = (bezel.as_mut(), bezel_at) {
                     b.paint(ctx, rect, pic, size[0] as f32, scale);
-                }
-                if let (Some(f), Some(plan)) = (frame.as_mut(), frame_plan) {
-                    f.paint(ctx, plan, size[0], size[1], scale);
                 }
                 if let Some((x, y)) = crosshair {
                     draw_crosshair(ctx, egui::pos2(x / scale, y / scale));
@@ -5745,6 +5803,7 @@ impl Play {
             origin: g.origin,
             config: g.config.clone(),
             overlay,
+            surround: surround_job,
             hash: self.frame_log.is_some(),
             time_gpu,
         };
@@ -7376,7 +7435,8 @@ impl ApplicationHandler<Wake> for Play {
             config.present_mode = m;
         }
         // `--frame-log` reads each picture back.
-        if self.opts.frame_log.is_some() {
+        // The surround pass copies the picture out of the surface.
+        if self.opts.frame_log.is_some() || caps.usages.contains(wgpu::TextureUsages::COPY_SRC) {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
         }
         log::step("graphics surface setup");
@@ -7444,6 +7504,7 @@ impl ApplicationHandler<Wake> for Play {
         );
         let egui = egui_wgpu::Renderer::new(&device, config.format, Default::default());
         let backdrop = backdrop::Backdrop::new(&device, config.format);
+        let surround = surround_gpu::Surround::new(&device, config.format);
         let mut renderer = gpu::Renderer::from_device(device, queue, name);
         renderer.set_max_msaa(max_msaa);
         self.max_anisotropy = gpu::max_anisotropy(&adapter);
@@ -7478,6 +7539,7 @@ impl ApplicationHandler<Wake> for Play {
             renderer,
             egui,
             backdrop,
+            surround,
             frame: gpu::BoardFrame::default(),
             photo_shots: None,
             photo_drawn: None,

@@ -163,6 +163,37 @@ as without it: for `topskatr`, 0.04% coverage and 8.9% colour (1.6% over
 the texture-coordinate differences described above plus the two
 resolve filters.
 
+## The surround pass
+
+The player draws what is round the game's picture (the frame's art, the
+spill of the picture outwards, speed streaks, lamps; docs/play.md, "Bezels")
+in one pass over the window, after the picture and before the menu
+(`crates/play/src/surround_gpu.rs`, `surround.wgsl`). With the spill on it also
+copies the picture's rectangle out of the surface (`COPY_SRC`) and reduces it to a
+64 x 48 eased copy in a second, tiny pass. Both are measured with timestamp
+queries round the pass alone (the encoder's, not a frame's):
+`cargo test -p remodel-play --release -- --ignored --nocapture
+surround_pass_cost`. RTX 2080 SUPER, Vulkan, 140 runs each, a 4:3 picture
+covering 90% of the height (ms, the mean; the median and 95th percentile are
+within 2% of it):
+
+| | 1080p | 4K |
+|---|---|---|
+| Spill rows (copy, small copy, spill) | 0.134 | 0.393 |
+| Spill rows + streaks | 0.155 | 0.465 |
+| Art only (the frame image over the window) | 0.031 | 0.102 |
+| Both + streaks + 5 lamps | 0.193 | 0.618 |
+
+So the whole surround is under 0.2 ms at 1080p and under 0.7 ms at 4K, 1% or
+less of a 60 Hz frame and well under the cost of one anti-aliasing step above.
+The art-only row has a see-through image (nothing written); an opaque frame
+adds the write of the window, about as much again. Off, or Art with no frame,
+runs no pass at all. The surface being asked for `COPY_SRC` is the one change
+to what every player pays (the surface asks for it only where its
+capabilities list it; whether it costs the compositor anything on other
+drivers is not measured here), and a target that cannot be copied from leaves
+the spill black and the rest drawn.
+
 ## Texture packs
 
 `set_pack` takes a `model2::enhance::TexturePack` (the player's directory

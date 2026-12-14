@@ -129,7 +129,7 @@ pub const PRESET_KEYS: [&str; 18] = [
 /// brightness, gamma and black level (`gpu::Quality`). Not in
 /// `PICTURE_KEYS` or `PRESET_KEYS`: changing them leaves the style as it
 /// is, and choosing a style leaves them.
-pub const BEZEL_KEYS: [&str; 3] = ["bezel", "bezel_frame", "bezel_wide"];
+pub const BEZEL_KEYS: [&str; 4] = ["bezel", "bezel_frame", "bezel_wide", "surround"];
 
 /// The Screen rows of the Picture page.
 pub const SCREEN_KEYS: [&str; 4] = ["render", "brightness", "gamma", "black_level"];
@@ -165,6 +165,9 @@ pub struct GameSettings {
     pub bezel_frame: String,
     /// What a frame does for a picture shaped unlike its window.
     pub bezel_wide: crate::bezel_frame::Wide,
+    /// What is drawn round the picture: the frame's art (today's), the
+    /// game's own picture carried outwards, both, or neither.
+    pub surround: crate::surround::Mode,
     pub exact: bool,
     /// Smooth motion (`model2::smooth`; the native geometrizer only).
     pub smooth: bool,
@@ -287,6 +290,7 @@ impl Default for GameSettings {
             bezel: true,
             bezel_frame: String::new(),
             bezel_wide: Default::default(),
+            surround: Default::default(),
             exact: false,
             smooth: false,
             run_ahead: 0,
@@ -326,12 +330,13 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 54] = [
+pub const KEYS: [&str; 55] = [
     "preset",
     "wide",
     "bezel",
     "bezel_frame",
     "bezel_wide",
+    "surround",
     "hud_edges",
     "exact",
     "smooth",
@@ -412,6 +417,7 @@ impl GameSettings {
             "bezel" => self.bezel.to_string(),
             "bezel_frame" => self.bezel_frame.clone(),
             "bezel_wide" => self.bezel_wide.name().to_string(),
+            "surround" => self.surround.name().to_string(),
             "exact" => self.exact.to_string(),
             "smooth" => self.smooth.to_string(),
             "run_ahead" => self.run_ahead.to_string(),
@@ -512,6 +518,7 @@ impl GameSettings {
                 ok
             }
             "bezel_wide" => crate::bezel_frame::Wide::parse(v).map(|w| self.bezel_wide = w).is_some(),
+            "surround" => crate::surround::Mode::parse(v).map(|m| self.surround = m).is_some(),
             "exact" => flag(v).map(|x| self.exact = x).is_some(),
             "smooth" => flag(v).map(|x| self.smooth = x).is_some(),
             "run_ahead" => v.parse::<u32>().ok().filter(|n| *n <= MAX_RUN_AHEAD).map(|n| self.run_ahead = n).is_some(),

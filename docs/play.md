@@ -1848,7 +1848,7 @@ without anti-aliasing and the rest); they show in the game.
 Settings come in layers, lowest first, as in the
 browser build: the built-in defaults, the defaults for all games, the
 game's own, then the command line (`--mix`, `--hud`, `--aspect`, `--bezel`,
-`--bezel-wide`, `--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
+`--bezel-wide`, `--surround`, `--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
 never saved, unless a setting it gave is changed in the launcher or menu
 (that change is then kept as any other). A layer keeps only what it sets. **System settings write the all-games layer,
 and a game's settings pages (its page's Game settings, the Esc menu in play)
@@ -3604,6 +3604,12 @@ skipped ...`), as is a PNG or WebP with no see-through window.
 | `stretch` | `yes` (default), `no` | `no`: when the picture's shape is not the window's, draw the plain generated frame instead of stretching the art |
 | `window` | `x,y,w,h` | the window in the art's pixels, when the alpha does not show it; that area is cut out of the art |
 | `lighting` | `off`, `subtle`, `cabinet`, `showroom` | read and kept for later; nothing is drawn from it yet |
+| `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer (version 1, experimental: below); may repeat |
+| `lamp` | `NAME x,y,w,h #rrggbb` | a lamp in the art (below); may repeat |
+| `bind` | `TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS]` | a value for a layer or lamp from a signal (below); may repeat |
+
+A `#` starts a comment at the start of a line or before a space; a colour
+`#rrggbb` or `#rgb` is not one.
 
 *Picture shapes.* The picture is 4:3 with Aspect "4:3", else the window's
 own shape (between 4:3 and 32:9). Where it has the shape of the frame's
@@ -3627,12 +3633,99 @@ Bezel section, moved from Display:
   (empty for Auto; `--bezel FILE` sets both).
 - **When wide**: Stretch, Frame only, Hide. Key `bezel_wide =
   stretch|frame|hide`, `--bezel-wide`. Shown when there are frames.
+- **Surround** (first row of the section, always shown): **Art** (the
+  default: the frame or the built-in strips, as before), **Spill** (the
+  game's own picture carried outwards instead of art), **Both** (the frame
+  over the spill), **Off** (nothing round the picture). Key `surround =
+  art|spill|both|off`, `--surround`.
 
-The frame is drawn with egui under the menu, as one image the size of the
-window that the player filters on the CPU and keeps until the window or
-picture shape changes; a wgpu pass was not worth its size before the
-lighting needs one. It's only drawn: emulation, the HUD and the light guns
-see the picture rectangle, and the frame still counts as off the screen.
+The frame is composed on the CPU into one image the size of the window,
+which the player filters and keeps until the window or picture shape changes,
+and is drawn by the surround pass (below) after the game's picture and
+before the menu. It's only drawn: emulation, the HUD and the light guns see
+the picture rectangle, and the frame still counts as off the screen.
+
+### Surround layers (version 1, experimental)
+
+The surround pass (`crates/play/src/surround.rs`, `surround_gpu.rs`,
+`surround.wgsl`) is one wgpu pass over the window after the picture is
+composed. It is render only: nothing it does reaches the emulated machine,
+so state hashes are the same with the surround on, off or any style (the
+benchmarks' 25 hashes match). The sidecar format here is **version 1 and
+experimental**: line names, signal names and the look can change without
+notice, and nothing is promised to frames made for it.
+
+*What it draws,* back to front, outside the picture rectangle:
+
+1. **Spill** (Spill and Both). A copy of the picture is cut into 64 x 48
+   cells, eased towards the picture with a 0.12 s time constant and **limited
+   in how fast it can change** (at most 2.5 full ranges a second, so a
+   picture flashing black and white at any rate moves the spill by under a
+   third of the range: the surround does not strobe whatever the game
+   draws). `spill rows` (the default) carries each edge row or column of
+   the picture outwards, blurred more and dimmer with distance: sky stays
+   sky and the road stays road. `spill ambient` is the whole picture, heavily
+   blurred, as light. With several `layer = spill ...` lines the last wins.
+2. **Streaks** (`layer = streaks`, with Spill or Both): lines leaving the
+   picture's middle, drawn in the shader from the time and one rate, tinted
+   by the picture's edge. The rate is the `streaks` target (below); unbound
+   it is a slow crawl (0.25).
+3. **The frame's art** (Art and Both), over the spill and the streaks, as
+   before: the same pixels as the CPU image gave when it was drawn by the
+   menu's layer.
+4. **Lamps** (with the art): each `lamp` is a lit rounded shape at a place
+   in the art (art pixels, like `window`, carried through the same slices as
+   the art, so they stay on their buttons when the frame stretches), its
+   brightness the value bound to its name, drawn as light added over the
+   frame with a glow round it. A plain generated frame has none.
+
+*Bindings.* `bind = TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS]`:
+`TARGET` is `streaks` (its rate), `spill` (its brightness) or a lamp's name;
+`SIGNAL` is one of the list below. The signal is mapped from `in_lo..in_hi`
+(default `0 1`) to `out_lo..out_hi` (default `0 1`) and clamped, then
+smoothed with a time constant of MS milliseconds (default 0, at most 5000).
+That is all a binding can do: no expressions, no timers. Where several
+lines name one target, the first whose signal the running game has is used,
+so a frame works on a game that lacks a signal. A bound value also moves by
+at most 8 a second whatever the binding says, so a lamp cannot be made to
+strobe from a mashed button. A lamp with no usable bind stays off. Limits:
+16 layers, 16 lamps, 32 binds; a line that does not read is logged
+(`bezel: FILE.txt: ...`) and skipped.
+
+*Signals (tier 0, from the controls; nothing here reads game memory).*
+`input.start`, `input.view1` to `input.view4` (0 or 1: the buttons the
+game's own controls name, as the game's ports hold them, so a pad, keys or
+an `--input` script count alike; a game with one `view` button, as Sega
+Rally, has it as `input.view1`), and `input.gas` (the accelerator 0 to 1;
+absent in games without one). The picture-derived light is not a signal a
+bind can name yet: it is what the spill and streaks are made from.
+
+*Stand-ins, until the game's own values are mapped.* **Streaks follow
+`input.gas`**, not the car's speed: Daytona's speed address is not
+confirmed, and none is looked for in this step. **Lamps echo the player's
+own buttons**, not the cabinet's lamp outputs, whose bits are not mapped
+yet. Both are bound by name in the sidecar, so a frame keeps working when
+the stand-ins are replaced by the real values.
+
+*Example* (a sidecar for a racing frame, art not shipped):
+
+```
+layer = spill rows
+layer = streaks
+lamp  = start 1200,768,160,160 #fff0c8
+lamp  = view1 308,778,140,140 #ff4a4a
+bind  = streaks input.gas 0 1 0.1 1 smooth 350
+bind  = start input.start 0 1 0.12 1 smooth 60
+bind  = view1 input.view1 0 1 0.12 1 smooth 60
+```
+
+*Costs and limits.* The surface is asked for `COPY_SRC` (where the GPU
+offers it) so the pass can copy the picture out of it; without it the spill
+is dark and the rest still draws. The pass runs on the window only (not in
+link play or the launcher's previews) and the web build does not have it.
+Its GPU time is in `docs/gpu.md` ("The surround pass"). Image lamps (a lamp
+drawn from a picture) and `bind` targets for layer images are not in this
+slice.
 
 `--shot FILE` (with `--seconds`) draws the last frame as a 1920x1080 window
 would show it, bezel included, to a PNG: for checking without looking at

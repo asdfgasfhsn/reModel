@@ -421,6 +421,7 @@ fn row_keys(label: &str) -> &'static [&'static str] {
     match label {
         "Aspect" => &["wide"],
         "HUD position" => &["hud_edges"],
+        "Surround" => &["surround"],
         "Bezel" => &["bezel", "bezel_frame"],
         "When wide" => &["bezel_wide"],
         "Link play layout" => &["link_layout"],
@@ -2236,8 +2237,8 @@ mod tests {
 
         /// Into the Advanced page, onto its first row.
         fn open_advanced(&mut self) -> &mut Rig {
-            // Six styles, the three Screen rows, Compare, Advanced.
-            self.open_picture().press(10, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+            // Six styles, the Screen rows, Surround, Compare, Advanced.
+            self.open_picture().press(11, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
             assert_eq!(self.menu.page, Page::Advanced);
             self
         }
@@ -2876,7 +2877,7 @@ mod tests {
         // Built-in art only: Off and Auto, no When wide row.
         let mut r = Rig::new("daytona");
         r.has_bezel = true;
-        r.open_picture().press(9, Nav::Down).press(1, Nav::Left);
+        r.open_picture().press(10, Nav::Down).press(1, Nav::Left);
         assert!(r.shows("Bezel") && r.shows("Auto") && !r.shows("When wide"), "{:?}", r.texts);
         assert!(!r.s.bezel, "Left from Auto is Off");
         assert_eq!(r.s.get("bezel"), "false");
@@ -2885,7 +2886,7 @@ mod tests {
         // Frames found for the game: each is a choice, in order.
         let mut r = Rig::new("daytona");
         r.bezel_files = vec!["kind-racing.png".into(), "default.png".into()];
-        r.open_picture().press(9, Nav::Down).press(1, Nav::Right);
+        r.open_picture().press(10, Nav::Down).press(1, Nav::Right);
         assert!(r.s.bezel && r.s.bezel_frame == "kind-racing.png", "{:?}", r.s.bezel_frame);
         r.run(&[&[]]);
         assert!(r.shows("kind-racing.png") && r.shows("When wide"), "{:?}", r.texts);
@@ -2904,8 +2905,32 @@ mod tests {
         let mut r = Rig::new("daytona");
         r.size = egui::vec2(1280.0, 720.0);
         r.bezel_files = vec!["kind-racing.png".into()];
-        r.open_picture().press(9, Nav::Down);
+        r.open_picture().press(10, Nav::Down);
         assert!(r.shows("Bezel") && r.shows("Auto"), "{:?}", r.texts);
+    }
+
+    /// The Picture page's Surround row: always there, first in the Bezel
+    /// section, Art by default; Right steps Art, Spill, Both, Off.
+    #[test]
+    fn the_picture_page_has_the_surround_row() {
+        use crate::surround::Mode;
+        let mut r = Rig::new("daytona");
+        assert_eq!(r.s.surround, Mode::Art);
+        r.open_picture().press(9, Nav::Down);
+        assert!(r.shows("Surround") && r.shows("Art"), "{:?}", r.texts);
+        r.press(1, Nav::Right);
+        assert_eq!(r.s.surround, Mode::Spill);
+        assert_eq!(r.s.get("surround"), "spill");
+        r.press(1, Nav::Right);
+        assert_eq!(r.s.surround, Mode::Both);
+        r.press(1, Nav::Right);
+        assert_eq!(r.s.surround, Mode::Off);
+        r.run(&[&[]]);
+        assert!(r.shows("Off"), "{:?}", r.texts);
+        r.press(3, Nav::Left);
+        assert_eq!(r.s.surround, Mode::Art);
+        // Choosing a style leaves it alone: it is one of the bezel keys.
+        assert!(crate::settings::BEZEL_KEYS.contains(&"surround"));
     }
 
     #[test]
@@ -3211,7 +3236,7 @@ mod tests {
         r.open_picture();
         assert_eq!(r.menu.wipe_rect(), None, "off");
         // Six styles, the Screen rows, then Compare.
-        r.press(9, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
+        r.press(10, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
         assert!(r.menu.picture.compare);
         // The picture is the window (1920x1080: 1.5x), the panel 570 wide.
         let visible = 1920.0 - 570.0;
@@ -3253,7 +3278,7 @@ mod tests {
     #[test]
     fn compare_drags_with_the_pointer() {
         let mut r = Rig::new("topskatr");
-        r.open_picture().press(9, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
+        r.open_picture().press(10, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
         let at = egui::pos2(300.0, 200.0);
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
@@ -3330,7 +3355,7 @@ mod tests {
         assert_eq!(r.s.preset, Preset::Enhanced);
         // Advanced: with temporal on the rows are Resolution, Temporal
         // smoothing, Lighting, Glow, ...: right on Glow (the fourth).
-        r.press(8, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
+        r.press(9, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
         assert_eq!(r.menu.page, Page::Advanced);
         r.press(3, Nav::Down).press(1, Nav::Right);
         assert_eq!((r.s.preset, r.s.bloom), (Preset::Custom, 25));

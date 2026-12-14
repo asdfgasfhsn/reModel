@@ -98,12 +98,32 @@ pub struct Sidecar {
     /// say where the window is.
     pub window: Option<[f32; 4]>,
     pub lighting: Option<Lighting>,
+    /// Version 1 (experimental): the layers, lamps and bindings
+    /// (`layer`, `lamp`, `bind`; `crate::surround`).
+    pub spec: crate::surround::Spec,
 }
 
 impl Default for Sidecar {
     fn default() -> Self {
-        Sidecar { stretch: true, window: None, lighting: None }
+        Sidecar { stretch: true, window: None, lighting: None, spec: Default::default() }
     }
+}
+
+/// `line` without its comment: from a `#` at the start or before a space
+/// (`# note`, `x = 1 # note`), but not a colour (`#ff8800` and `#f80`,
+/// ending the word).
+fn strip_comment(line: &str) -> &str {
+    for (i, c) in line.char_indices() {
+        if c != '#' {
+            continue;
+        }
+        let word = line[i + 1..].split(char::is_whitespace).next().unwrap_or("");
+        let colour = matches!(word.len(), 3 | 6) && word.chars().all(|c| c.is_ascii_hexdigit());
+        if i == 0 || !colour {
+            return &line[..i];
+        }
+    }
+    line
 }
 
 impl Sidecar {
@@ -113,7 +133,7 @@ impl Sidecar {
         let mut s = Sidecar::default();
         let mut bad = Vec::new();
         for line in text.lines() {
-            let line = line.split('#').next().unwrap_or("").trim();
+            let line = strip_comment(line).trim();
             let Some((k, v)) = line.split_once('=') else {
                 if !line.is_empty() {
                     bad.push(format!("not key = value: {line}"));
@@ -132,6 +152,13 @@ impl Sidecar {
                     good
                 }
                 "lighting" => Lighting::parse(&v).map(|l| s.lighting = Some(l)).is_some(),
+                "layer" | "lamp" | "bind" => match s.spec.add(&k, &v) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        bad.push(e);
+                        continue;
+                    }
+                },
                 _ => {
                     bad.push(format!("unknown key {k}"));
                     continue;
@@ -414,11 +441,21 @@ pub struct Frame {
     pub name: String,
     pub art: Art,
     pub sidecar: Sidecar,
-    cache: Option<(Key, egui::TextureHandle)>,
+    cache: Option<(Key, Image)>,
 }
 
 #[derive(PartialEq)]
-struct Key(Fit, [i32; 4], [i32; 4], [u32; 2]);
+struct Key(Fit, [i32; 4], [i32; 4], [u32; 2], bool);
+
+/// The frame composed for a window: premultiplied RGBA, and a number that
+/// changes whenever the pixels do (the surround pass uploads on change).
+#[derive(Clone)]
+pub struct Image {
+    pub id: u64,
+    pub pixels: std::sync::Arc<egui::ColorImage>,
+}
+
+static IMAGE_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// How a frame is drawn in a window: the fit, and the picture's aspect.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -625,12 +662,13 @@ fn over(out: &mut [u8], w: usize, h: usize, layer: &[f32], dw: usize, dh: usize,
     }
 }
 
-/// The whole window's bezel as one premultiplied RGBA image: backdrop, then
-/// the frame over it (the picture's opening stays clear).
-pub fn compose(art: &Art, fit: Fit, w: usize, h: usize, pa: f32) -> egui::ColorImage {
+/// The whole window's bezel as one premultiplied RGBA image: backdrop (with
+/// `backdrop_too`: the surround's spill takes its place without), then the
+/// frame over it (the picture's opening stays clear).
+pub fn compose(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: bool) -> egui::ColorImage {
     let l = layout(art, fit, w as f32, h as f32, pa);
     let pic = picture(art, fit, w as u32, h as u32, pa).map(|v| v as f32);
-    let mut px = backdrop(w, h, pic, art.avg);
+    let mut px = if backdrop_too { backdrop(w, h, pic, art.avg) } else { vec![0; w * h * 4] };
     if fit == Fit::Procedural {
         let (fw, fh, plain) = plain_frame(l.fr, pic, l.rad, art.avg);
         let layer: Vec<f32> = plain
@@ -683,19 +721,48 @@ impl Frame {
         picture(&self.art, plan.fit, w, h, plan.aspect)
     }
 
-    /// Paint the bezel behind the menu: pixels `w` x `h`, `scale` pixels per point.
-    pub fn paint(&mut self, ctx: &egui::Context, plan: Plan, w: u32, h: u32, scale: f32) {
+    /// The bezel for a window of `w` x `h` pixels, composed once and kept
+    /// until the window or picture shape changes. `backdrop_too`: with its
+    /// dark backdrop (the spill replaces that in the surround's Both).
+    pub fn image(&mut self, plan: Plan, w: u32, h: u32, backdrop_too: bool) -> Image {
         let pic = self.picture(plan, w, h).map(|v| v as i32);
-        let key = Key(plan.fit, pic, [(plan.aspect * 1000.0) as i32, 0, 0, 0], [w, h]);
+        let key = Key(plan.fit, pic, [(plan.aspect * 1000.0) as i32, 0, 0, 0], [w, h], backdrop_too);
         if self.cache.as_ref().is_none_or(|c| c.0 != key) {
-            let img = compose(&self.art, plan.fit, w as usize, h as usize, plan.aspect);
-            let tex = ctx.load_texture("bezel-frame", img, egui::TextureOptions::LINEAR);
-            self.cache = Some((key, tex));
+            let img = compose(&self.art, plan.fit, w as usize, h as usize, plan.aspect, backdrop_too);
+            let id = IMAGE_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.cache = Some((key, Image { id, pixels: std::sync::Arc::new(img) }));
         }
-        let Some((_, tex)) = &self.cache else { return };
-        let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        let to = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(w as f32 / scale, h as f32 / scale));
-        ctx.layer_painter(egui::LayerId::background()).image(tex.id(), to, whole, egui::Color32::WHITE);
+        self.cache.as_ref().map(|c| c.1.clone()).expect("just made")
+    }
+
+    /// Where the sidecar's lamps are in a `w` x `h` window: x, y, width,
+    /// height in pixels, in the spec's order (the art's pixels carried
+    /// through the same slices as the art; a plain generated frame has no
+    /// art, so no lamps).
+    pub fn lamp_rects(&self, plan: Plan, w: u32, h: u32) -> Vec<[f32; 4]> {
+        if plan.fit == Fit::Procedural {
+            return Vec::new();
+        }
+        let l = layout(&self.art, plan.fit, w as f32, h as f32, plan.aspect);
+        let [aw, ah] = self.art.size.map(|v| v as f32);
+        // Art pixel -> window pixel along an axis, through the slices.
+        let map = |v: f32, size: f32, at: &[f32; 4], uv: &[f32; 4]| {
+            let u = (v / size).clamp(0.0, 1.0);
+            let i = (0..3).rev().find(|&i| u >= uv[i]).unwrap_or(0);
+            let span = (uv[i + 1] - uv[i]).max(1e-6);
+            at[i] + (u - uv[i]) / span * (at[i + 1] - at[i])
+        };
+        self.sidecar
+            .spec
+            .lamps
+            .iter()
+            .map(|lamp| {
+                let [x, y, lw, lh] = lamp.rect;
+                let (x0, x1) = (map(x, aw, &l.x, &l.u), map(x + lw, aw, &l.x, &l.u));
+                let (y0, y1) = (map(y, ah, &l.y, &l.v), map(y + lh, ah, &l.y, &l.v));
+                [x0, y0, x1 - x0, y1 - y0]
+            })
+            .collect()
     }
 }
 
@@ -838,7 +905,7 @@ mod tests {
     fn the_picture_opening_stays_clear_in_the_composite() {
         let a = art(1600, 900, (200, 100, 1400, 800));
         let (w, h) = (640usize, 360usize);
-        let img = compose(&a, Fit::Stretch, w, h, 21.0 / 9.0);
+        let img = compose(&a, Fit::Stretch, w, h, 21.0 / 9.0, true);
         let pic = picture(&a, Fit::Stretch, w as u32, h as u32, 21.0 / 9.0);
         let at = |x: u32, y: u32| img.pixels[y as usize * w + x as usize];
         assert_eq!(at(pic[0] + pic[2] / 2, pic[1] + pic[3] / 2).a(), 0);

@@ -951,6 +951,7 @@ impl crate::Play {
             origin: g.origin,
             config: g.config.clone(),
             overlay: Some(paint),
+            surround: None,
             hash: self.frame_log.is_some(),
             time_gpu,
         };
