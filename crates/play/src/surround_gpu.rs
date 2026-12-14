@@ -38,6 +38,9 @@ pub struct Job {
     pub signals: Signals,
     /// Take the picture at once rather than easing: a still (`--shot`).
     pub snap: bool,
+    /// The time since the last draw, when it is the game's and not the
+    /// clock's (`--shot-frames`: one game frame per draw). None: the clock.
+    pub dt: Option<f32>,
 }
 
 pub struct Surround {
@@ -62,7 +65,8 @@ pub struct Surround {
     /// What the state below was made for.
     seen: Option<(&'static str, Mode, Arc<Spec>)>,
     binder: Binder,
-    born: Instant,
+    /// Seconds drawn so far (the streaks' clock).
+    clock: f32,
     last: Option<Instant>,
     /// The small copy has been made at least once.
     primed: bool,
@@ -210,7 +214,7 @@ impl Surround {
             main_binds: [None, None],
             seen: None,
             binder: Binder::default(),
-            born: Instant::now(),
+            clock: 0.0,
             last: None,
             primed: false,
         }
@@ -235,7 +239,7 @@ impl Surround {
         if job.frame.is_some() {
             flags |= 8;
         }
-        p[8] = self.born.elapsed().as_secs_f32() % 3600.0;
+        p[8] = self.clock;
         p[9] = out.rate;
         p[10] = out.spill;
         p[11] = flags as f32;
@@ -274,8 +278,9 @@ impl Surround {
     ) {
         let (tw, th) = (target.width(), target.height());
         let now = Instant::now();
-        let dt = self.last.map_or(0.0, |t| now.duration_since(t).as_secs_f32()).min(0.25);
+        let dt = job.dt.unwrap_or_else(|| self.last.map_or(0.0, |t| now.duration_since(t).as_secs_f32())).min(0.25);
         self.last = Some(now);
+        self.clock = (self.clock + dt) % 3600.0;
         // Nothing to draw round a picture that is the whole window, or none.
         if job.pic[2] == 0
             || job.pic[3] == 0

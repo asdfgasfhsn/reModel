@@ -373,6 +373,11 @@ usage: remodel-play [options]
   --shot FILE        with --seconds or --frames: at the end, draw the last
                      frame (the game, bezel included, or the launcher) as
                      a window would show it to a PNG
+  --shot-frames DIR[:FROM]
+                     with --fast and --frames: a --shot of every game frame
+                     from FROM (default 0) to DIR/NNNNNN.png, the surround
+                     easing by the game's time; for clips (ffmpeg -framerate
+                     57.5 -i DIR/%06d.png ...)
   --shot-size WxH[@S] the --shot window's size in pixels (default 1920x1080)
                      and its display scaling (e.g. 3840x2160@2)
   --stress-settings SEED[:MS]
@@ -582,6 +587,9 @@ struct Options {
     scene: Option<String>,
     splash: bool,
     shot: Option<PathBuf>,
+    /// `--shot-frames DIR[:FROM]`: a `--shot` of every game frame from
+    /// FROM (default 0) into DIR, one game frame per draw.
+    shot_frames: Option<(PathBuf, u64)>,
     /// `--overlay`: the performance overlay for this run (never saved).
     overlay: Option<overlay::Mode>,
     /// `--vrr`: variable refresh for this run (never saved by the flag).
@@ -737,6 +745,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         scene: None,
         splash: true,
         shot: None,
+        shot_frames: None,
         overlay: None,
         vrr: None,
         shot_size: ([1920, 1080], 1.0),
@@ -833,6 +842,16 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                 );
             }
             "--shot" => o.shot = Some(value()?.into()),
+            "--shot-frames" => {
+                let v = value()?;
+                let (dir, from) = match v.rsplit_once(':') {
+                    Some((d, f)) if !d.is_empty() && f.bytes().all(|b| b.is_ascii_digit()) && !f.is_empty() => {
+                        (d.to_string(), f.parse().map_err(|_| "bad --shot-frames FROM")?)
+                    }
+                    _ => (v, 0),
+                };
+                o.shot_frames = Some((dir.into(), from));
+            }
             "--shot-size" => {
                 let v = value()?;
                 let (size, scale) = v.split_once('@').unwrap_or((&v, "1"));
@@ -3258,7 +3277,9 @@ impl Play {
         if !spill && image.is_none() {
             return None;
         }
-        Some(surround_gpu::Job { mode, pic, spec, game, frame: image, lamps, signals, snap })
+        // `--shot-frames`: each draw is one game frame later.
+        let dt = self.opts.shot_frames.as_ref().map(|_| 1.0 / FPS as f32);
+        Some(surround_gpu::Job { mode, pic, spec, game, frame: image, lamps, signals, snap, dt })
     }
 
     /// The surface is copyable (`COPY_SRC`) just while the surround's spill
@@ -3377,7 +3398,9 @@ impl Play {
             let (view, origin) = self.fit(w, h);
             let link_views = self.link_views(w, h);
             let frame_plan = self.frame_plan(w, h).map(|(_, p)| p);
-            let sjob = self.surround_job(w, h, [origin.0, origin.1, view.width as u32, view.height as u32], true);
+            // `--shot-frames` eases from frame to frame, as a window does.
+            let snap = self.opts.shot_frames.is_none();
+            let sjob = self.surround_job(w, h, [origin.0, origin.1, view.width as u32, view.height as u32], snap);
             // A frame of the player's, drawn for this picture, replaces the strips.
             let at = if frame_plan.is_some() { None } else { self.bezel_at(&view, origin, w) };
             let slots = self.slot_infos();
@@ -4989,6 +5012,8 @@ impl Play {
         let (due, speed) = match self.per_refresh() {
             _ if retry => (self.net_due, 1.0),
             // `--fast`: as fast as it goes.
+            // `--shot-frames`: one frame per draw, each one shot.
+            _ if self.opts.fast && self.opts.shot_frames.is_some() => (frames + 1, 1.0),
             _ if self.opts.fast => (frames + MAX_CATCH_UP as u64, 1.0),
             // A frame per refresh gone by since the last redraw, not per
             // redraw: a redraw that comes late (the surface waited past a
@@ -5603,9 +5628,30 @@ impl Play {
         if self.launcher.open {
             return;
         }
+        let before = self.session.as_ref().map(|s| s.machine.frames);
         self.run_due();
+        self.shot_frame(before);
         self.photo_script();
         self.status();
+    }
+
+    /// `--shot-frames`: a shot of the frame just run, if one was.
+    fn shot_frame(&mut self, before: Option<u64>) {
+        let Some((dir, from)) = self.opts.shot_frames.clone() else { return };
+        let Some(n) = self.session.as_ref().filter(|s| !s.preview).map(|s| s.machine.frames) else { return };
+        if before == Some(n) || n < from {
+            return;
+        }
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            eprintln!("--shot-frames: {}: {e}", dir.display());
+            self.opts.shot_frames = None;
+            return;
+        }
+        let path = dir.join(format!("{n:06}.png"));
+        if let Err(e) = self.shot(&path) {
+            eprintln!("--shot-frames: {e}");
+            self.opts.shot_frames = None;
+        }
     }
 
     /// One redraw: run the game, draw it and the menu, report status.

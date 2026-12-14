@@ -1914,6 +1914,11 @@ or the menu over a game, left from the pad:
 `--frames N` ends the run when the game reaches frame N (it stops there),
 so `--shot` pictures that frame: with `--input coin-start` the same frame
 the CLI's `--capture` saves, for `gpu-check` to draw beside it.
+`--shot-frames DIR[:FROM]` (with `--fast` and `--frames`) shoots every
+game frame from FROM on to `DIR/NNNNNN.png`, one game frame per draw, the
+surround easing by the game's time rather than the clock's, for a clip:
+`ffmpeg -framerate 57.5 -start_number FROM -i DIR/%06d.png -pix_fmt yuv420p clip.mp4`.
+A 1280x720 frame takes about 0.4 s.
 It's drawn with egui (`crates/play/src/launcher.rs`; what it lists, the
 filters, the sort and the quick resume are in `library.rs`), its layout,
 navigation, filters and hints tested headless (`cargo test -p remodel-play`).

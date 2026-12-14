@@ -111,6 +111,7 @@ fn job(mode: Mode) -> Job {
         lamps: Vec::new(),
         signals: Signals::default(),
         snap: true,
+        dt: None,
     }
 }
 
