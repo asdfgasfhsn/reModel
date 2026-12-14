@@ -759,6 +759,8 @@ pub struct Renderer {
     /// What [`Renderer::warm`] last built for: the quality, whether there
     /// is a texture pack, and a look.
     warmed: Option<(Quality, bool, bool)>,
+    /// What it builds at the next draw.
+    warm_later: Vec<pipes::Key>,
     /// What the `3d layer` texture holds, if a frame can be composed over
     /// it again, and that the frame being encoded is.
     drawn3d: Option<Drawn3d>,
@@ -1225,6 +1227,7 @@ impl Renderer {
             queue,
             pipes,
             warmed: None,
+            warm_later: Vec::new(),
             drawn3d: None,
             reuse3d: false,
             marks: None,
@@ -1446,16 +1449,31 @@ impl Renderer {
     /// and look can need and that aren't there yet, on a thread of their
     /// own: those for a lit polygon or a replaced texture are otherwise
     /// built by the first frame with one, in the middle of a game. Call it
-    /// before each draw: it does nothing until one of them changes. The
-    /// pictures are the same without it.
+    /// before each draw: it does nothing until one of them changes. Those
+    /// the draw itself needs start at once, side by side; the others wait
+    /// for the draw after, so as not to hold this one up. The pictures are
+    /// the same without it.
     pub fn warm(&mut self) {
         let now = (self.quality, self.pack.is_some(), self.look.as_ref().is_some_and(|l| l.active()));
-        if self.warmed == Some(now) {
+        let same = self.warmed == Some(now);
+        if same && self.warm_later.is_empty() {
             return;
         }
         self.warmed = Some(now);
         #[cfg(not(target_arch = "wasm32"))]
-        self.pipes.ahead(self.wanted());
+        if same {
+            self.pipes.ahead(std::mem::take(&mut self.warm_later));
+        } else {
+            let first = |k: &pipes::Key| match *k {
+                pipes::Key::Raster { variant, lit, .. } => !lit && variant == Variant::Original,
+                pipes::Key::Id { variant, .. } => variant == Variant::Original,
+            };
+            let (at_once, later): (Vec<_>, Vec<_>) = self.wanted().into_iter().partition(first);
+            for k in at_once {
+                self.pipes.ahead(vec![k]);
+            }
+            self.warm_later = later;
+        }
     }
 
     /// What [`Renderer::warm`] builds: what the first frame needs first.
