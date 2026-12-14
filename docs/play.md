@@ -1848,7 +1848,7 @@ without anti-aliasing and the rest); they show in the game.
 Settings come in layers, lowest first, as in the
 browser build: the built-in defaults, the defaults for all games, the
 game's own, then the command line (`--mix`, `--hud`, `--aspect`, `--bezel`,
-`--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
+`--bezel-wide`, `--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
 never saved, unless a setting it gave is changed in the launcher or menu
 (that change is then kept as any other). A layer keeps only what it sets. **System settings write the all-games layer,
 and a game's settings pages (its page's Game settings, the Esc menu in play)
@@ -3117,8 +3117,7 @@ events only, not yet with a real pad.
   which games keep their own.
   - **Display**: the aspect (fit the window, the default, drawing the game
     wider than its frame from 4:3 to 32:9; or 4:3, `--aspect 4:3`), where
-    the HUD goes on wide windows (shown for fit the window), the bezel
-    (below; shown for 4:3, where there is art), fullscreen (as F11), and the
+    the HUD goes on wide windows (shown for fit the window), fullscreen (as F11), and the
     performance overlay (Off, Compact, Full) with its corner ("Performance
     overlay", above; player-wide, as fullscreen is), and variable refresh
     ("Variable refresh", below; player-wide).
@@ -3563,16 +3562,77 @@ state hashes don't change.
 
 ## Bezels
 
-With the 4:3 aspect in a wider window, the game's bezel fills the sides:
-original cabinet-style artwork, one per game (`assets/bezels/README.md`;
-a clone uses its parent's), as tall as the picture and centred on it. It's
-on by default (Display, "Bezel", or `--bezel off`). A wide view draws the
-game there instead, so it shows no bezel, nor does a window 4:3 or taller.
-Every bezel is built into the binary (`crates/play/build.rs` embeds each
-`assets/bezels/<set>.webp`, decoded with `image-webp`) and drawn with egui
-under the menu (`crates/play/src/bezel.rs`). It's only drawn: emulation,
-the HUD and the light guns don't see it, and the area beside the picture
-still counts as off the screen.
+A bezel is artwork round or beside the game's picture. There are two
+kinds: the cabinet-style side strips built into the player, and frames you
+bring yourself.
+
+**Built-in strips.** With the 4:3 aspect in a wider window the game's bezel
+fills the sides: original artwork, one per game (`assets/bezels/README.md`;
+a clone uses its parent's), as tall as the picture and centred on it. A
+wide view draws the game there instead, so it shows none, nor does a window
+4:3 or taller. They are built into the binary (`crates/play/build.rs`) and
+drawn by `crates/play/src/bezel.rs`.
+
+**Your own frames** (`crates/play/src/bezel_frame.rs`). A frame is a PNG or
+WebP with a see-through window the game shows in. Put frames in
+`<data>/bezels/` (the data folder is as in "Files", below). The player
+looks for the first of these that exists, each as `.png`, `.webp`, `.jpg`
+or `.jpeg`:
+
+1. `<set>`: one game (`daytona.png`)
+2. its parent set, then its title (a version of a game uses the game's)
+3. `kind-<racing|fighting|shooting|sports>`: the game's kind
+4. `board-<model2|model2a|model2b|model2c>`: the game's board
+5. `default`
+
+A frame you pick for the game in the menu (below) comes before all of these.
+With none found, the built-in strips are used as before. A frame replaces
+the strips and draws at any picture shape, including a window 4:3 or taller.
+
+The window is the largest connected area with alpha under 50%; its corner
+radius is read from the art. Frames over 4096 pixels on a side are scaled
+down once when loaded, and the frame is scaled to the window with a filter
+(an area average going down), so it does not shimmer. A JPEG has no alpha,
+so it cannot be a frame: it is skipped and the reason is logged (`bezel:
+skipped ...`), as is a PNG or WebP with no see-through window.
+
+*Sidecar.* A text file with the frame's name and `.txt` beside it
+(`kind-racing.txt`), `key = value` lines, `#` for comments:
+
+| Key | Values | Meaning |
+|---|---|---|
+| `stretch` | `yes` (default), `no` | `no`: when the picture's shape is not the window's, draw the plain generated frame instead of stretching the art |
+| `window` | `x,y,w,h` | the window in the art's pixels, when the alpha does not show it; that area is cut out of the art |
+| `lighting` | `off`, `subtle`, `cabinet`, `showroom` | read and kept for later; nothing is drawn from it yet |
+
+*Picture shapes.* The picture is 4:3 with Aspect "4:3", else the window's
+own shape (between 4:3 and 32:9). Where it has the shape of the frame's
+window (within 4%) the art is drawn as it was made. Otherwise **When wide**
+decides: **Stretch** (the default) keeps the corners at their size and
+stretches the edges (nine slices; the borders may shrink to half to keep
+the picture most of the window's height), **Frame only** draws a plain frame
+in the art's colour, **Hide** draws none (the built-in strips, if any). A
+`stretch = no` frame draws Frame only where Stretch would stretch.
+
+*Covers* are separate artwork: `<data>/covers/<set>.png|webp|jpg` (a
+version uses its game's) shows on the launcher's tile in place of the
+built-in poster, cut to the tile's 2:3 from the middle.
+
+*Settings.* The Picture page of the Esc menu (and of System settings) has a
+Bezel section, moved from Display:
+
+- **Bezel**: Off, Auto (the lookup above), or one of the frames found that
+  apply to this game, by file name. Keys `bezel = true|false` (`on`, `auto`
+  and `off` also read; `--bezel on|off|auto`) and `bezel_frame = FILE`
+  (empty for Auto; `--bezel FILE` sets both).
+- **When wide**: Stretch, Frame only, Hide. Key `bezel_wide =
+  stretch|frame|hide`, `--bezel-wide`. Shown when there are frames.
+
+The frame is drawn with egui under the menu, as one image the size of the
+window that the player filters on the CPU and keeps until the window or
+picture shape changes; a wgpu pass was not worth its size before the
+lighting needs one. It's only drawn: emulation, the HUD and the light guns
+see the picture rectangle, and the frame still counts as off the screen.
 
 `--shot FILE` (with `--seconds`) draws the last frame as a 1920x1080 window
 would show it, bezel included, to a PNG: for checking without looking at

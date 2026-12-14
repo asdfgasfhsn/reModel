@@ -2821,6 +2821,8 @@ dependencies = [
  "wgpu",
  "windows-sys 0.61.2",
  "winit",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

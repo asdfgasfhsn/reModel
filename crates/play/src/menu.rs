@@ -265,8 +265,11 @@ pub struct View<'a> {
     pub max_anisotropy: u8,
     /// The GPU can do temporal anti-aliasing (`gpu::temporal_supported`).
     pub temporal_supported: bool,
-    /// The game has bezel art.
+    /// The game has the built-in bezel art.
     pub has_bezel: bool,
+    /// The player's frames that apply to the game (file names in the bezels
+    /// folder, in lookup order): the Bezel row's choices.
+    pub bezel_files: &'a [String],
     /// A game's scope: the system's settings and the game's own (None in
     /// System settings, or with no game).
     pub inherit: Option<&'a Inherit>,
@@ -418,7 +421,8 @@ fn row_keys(label: &str) -> &'static [&'static str] {
     match label {
         "Aspect" => &["wide"],
         "HUD position" => &["hud_edges"],
-        "Bezel" => &["bezel"],
+        "Bezel" => &["bezel", "bezel_frame"],
+        "When wide" => &["bezel_wide"],
         "Link play layout" => &["link_layout"],
         "Exact arcade speed" => &["exact"],
         "Smooth motion" => &["smooth"],
@@ -1761,7 +1765,7 @@ fn display_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, prefs:
         &mut s.wide,
         &[(true, "Fit the window"), (false, "4:3")],
         "Fit the window draws the game wider than its 4:3 frame to fill the window. 4:3 keeps the original shape, \
-         with the bezel beside it in a wider window.",
+         with the cabinet's bezel beside it in a wider window.",
     );
     if s.wide {
         rows.choose(
@@ -1772,8 +1776,6 @@ fn display_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, prefs:
             "Where the score, speed and other displays go on a wide screen: out at the edges, or together in the \
              middle as in the original.",
         );
-    } else if view.has_bezel || view.system.is_some() {
-        rows.toggle(ui, "Bezel", &mut s.bezel, "The cabinet's artwork beside a 4:3 picture in a wider window.");
     }
     rows.toggle(ui, "Fullscreen", &mut *prefs.fullscreen, "Fills the screen (F11 does the same, any time).");
     if let Some(o) = prefs.overlay.as_deref_mut() {
@@ -2063,6 +2065,9 @@ mod tests {
         pad: crate::controls::PadLive,
         /// The game's look (the comic look's file), or None.
         look: Option<model2::look::Look>,
+        /// The Picture page's Bezel rows: built-in art, the player's frames.
+        has_bezel: bool,
+        bezel_files: Vec<String>,
     }
 
     impl Rig {
@@ -2074,7 +2079,8 @@ mod tests {
                 saves: &[],
                 max_anisotropy: 16,
                 temporal_supported: true,
-                has_bezel: true,
+                has_bezel: false,
+                bezel_files: &[],
                 inherit: None,
                 system: None,
                 run_ahead_dropped: false,
@@ -2118,6 +2124,8 @@ mod tests {
                 cheats: Vec::new(),
                 no_picture: false,
                 look: None,
+                has_bezel: false,
+                bezel_files: Vec::new(),
             };
             // One frame to lay it out.
             rig.frame(&[], Vec::new());
@@ -2152,7 +2160,8 @@ mod tests {
                 saves: &saves,
                 max_anisotropy: 16,
                 temporal_supported: true,
-                has_bezel: true,
+                has_bezel: self.has_bezel,
+                bezel_files: &self.bezel_files,
                 inherit: self.inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: self.dropped,
@@ -2478,6 +2487,7 @@ mod tests {
                 max_anisotropy: 16,
                 temporal_supported: true,
                 has_bezel: false,
+                bezel_files: &[],
                 inherit: None,
                 system: Some(&sv),
                 run_ahead_dropped: false,
@@ -2830,33 +2840,72 @@ mod tests {
     #[test]
     fn rows_change_with_left_and_right() {
         let mut r = Rig::new("topskatr");
-        let (wide, bezel) = (r.s.wide, r.s.bezel);
-        assert!(wide);
+        assert!(r.s.wide);
         // Aspect: right to 4:3 (left again at the end of the choices does
-        // nothing); then the bezel shows in place of the HUD row: A turns it.
+        // nothing); the HUD row goes, Left back to Fit the window brings it.
         r.open_settings().run(&[&[Nav::Right], &[Nav::Right]]);
         assert!(!r.s.wide);
-        r.run(&[&[Nav::Down], &[Nav::Accept]]);
-        assert_eq!(r.s.bezel, !bezel);
-        // Left back to Fit the window: the HUD row replaces the bezel's.
-        r.run(&[&[Nav::Up], &[Nav::Left], &[Nav::Left]]);
+        r.run(&[&[Nav::Left], &[Nav::Left]]);
         assert!(r.s.wide);
         r.run(&[&[Nav::Down], &[Nav::Right]]);
         assert!(!r.s.hud_edges, "At the edges is the first choice: right goes on to Centred");
     }
 
     #[test]
-    fn hud_and_bezel_rows_follow_the_aspect() {
+    fn hud_row_follows_the_aspect() {
         let mut r = Rig::new("topskatr");
         // Fit the window: HUD position is the second row (centred with
         // right); the third is Fullscreen.
         r.open_settings().run(&[&[Nav::Down], &[Nav::Right], &[Nav::Down], &[Nav::Accept]]);
         assert!(!r.s.hud_edges);
         assert!(r.fullscreen);
-        // 4:3 with no bezel art: neither row; Fullscreen is the second.
+        // 4:3: no HUD row; Fullscreen is the second.
         let mut r = Rig::new("topskatr");
         r.open_settings().run(&[&[Nav::Right], &[Nav::Down], &[Nav::Accept]]);
         assert!(!r.s.wide && r.s.hud_edges);
+    }
+
+    /// The Picture page's Bezel rows (moved from Display): none for a game
+    /// with no art and no frames; Off, Auto and the frames found, and how a
+    /// frame goes when wide; the settings keys they stand for.
+    #[test]
+    fn the_picture_page_has_the_bezel_rows() {
+        let mut r = Rig::new("daytona");
+        r.open_picture();
+        assert!(!r.shows("Bezel") && !r.shows("When wide"), "{:?}", r.texts);
+        // Built-in art only: Off and Auto, no When wide row.
+        let mut r = Rig::new("daytona");
+        r.has_bezel = true;
+        r.open_picture().press(9, Nav::Down).press(1, Nav::Left);
+        assert!(r.shows("Bezel") && r.shows("Auto") && !r.shows("When wide"), "{:?}", r.texts);
+        assert!(!r.s.bezel, "Left from Auto is Off");
+        assert_eq!(r.s.get("bezel"), "false");
+        r.press(1, Nav::Right);
+        assert!(r.s.bezel && r.s.bezel_frame.is_empty());
+        // Frames found for the game: each is a choice, in order.
+        let mut r = Rig::new("daytona");
+        r.bezel_files = vec!["kind-racing.png".into(), "default.png".into()];
+        r.open_picture().press(9, Nav::Down).press(1, Nav::Right);
+        assert!(r.s.bezel && r.s.bezel_frame == "kind-racing.png", "{:?}", r.s.bezel_frame);
+        r.run(&[&[]]);
+        assert!(r.shows("kind-racing.png") && r.shows("When wide"), "{:?}", r.texts);
+        r.press(1, Nav::Right);
+        assert_eq!(r.s.bezel_frame, "default.png");
+        r.press(3, Nav::Left);
+        assert!(!r.s.bezel, "Off");
+        // When wide: Stretch, Frame only, Hide.
+        r.press(1, Nav::Down).press(1, Nav::Right);
+        assert_eq!(r.s.bezel_wide, crate::bezel_frame::Wide::Frame);
+        r.run(&[&[]]);
+        assert!(r.shows("Frame only"));
+        r.press(1, Nav::Right);
+        assert_eq!(r.s.get("bezel_wide"), "hide");
+        // A 720p window shows them too.
+        let mut r = Rig::new("daytona");
+        r.size = egui::vec2(1280.0, 720.0);
+        r.bezel_files = vec!["kind-racing.png".into()];
+        r.open_picture().press(9, Nav::Down);
+        assert!(r.shows("Bezel") && r.shows("Auto"), "{:?}", r.texts);
     }
 
     #[test]
@@ -3400,6 +3449,7 @@ mod tests {
                 max_anisotropy: 16,
                 temporal_supported: true,
                 has_bezel: false,
+                bezel_files: &[],
                 inherit: None,
                 system: None,
                 run_ahead_dropped: false,
@@ -3486,6 +3536,7 @@ mod tests {
                 max_anisotropy: 16,
                 temporal_supported: true,
                 has_bezel: false,
+                bezel_files: &[],
                 inherit: None,
                 system: Some(&sv),
                 run_ahead_dropped: false,
@@ -3768,6 +3819,7 @@ mod tests {
             max_anisotropy: 16,
             temporal_supported: true,
             has_bezel: false,
+            bezel_files: &[],
             inherit: None,
             system: Some(&sv),
             run_ahead_dropped: false,

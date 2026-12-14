@@ -129,6 +129,9 @@ pub const PRESET_KEYS: [&str; 18] = [
 /// brightness, gamma and black level (`gpu::Quality`). Not in
 /// `PICTURE_KEYS` or `PRESET_KEYS`: changing them leaves the style as it
 /// is, and choosing a style leaves them.
+pub const BEZEL_KEYS: [&str; 3] = ["bezel", "bezel_frame", "bezel_wide"];
+
+/// The Screen rows of the Picture page.
 pub const SCREEN_KEYS: [&str; 4] = ["render", "brightness", "gamma", "black_level"];
 
 /// A `gamma` setting: 0.80 to 1.40 in steps of 0.05, as hundredths.
@@ -154,8 +157,14 @@ pub struct GameSettings {
     /// Draw the game wider than its 4:3 frame to fill a wide window (else
     /// the 4:3 picture, with the bezel beside it if `bezel`).
     pub wide: bool,
-    /// The game's bezel art beside a 4:3 picture in a wider window.
+    /// The game's bezel: the player's frame (`bezel_frame`) or the built-in
+    /// art beside a 4:3 picture in a wider window. False: none (Off).
     pub bezel: bool,
+    /// The frame the player picked, a file name in the bezels folder; empty
+    /// for Auto (the lookup by set, kind, board).
+    pub bezel_frame: String,
+    /// What a frame does for a picture shaped unlike its window.
+    pub bezel_wide: crate::bezel_frame::Wide,
     pub exact: bool,
     /// Smooth motion (`model2::smooth`; the native geometrizer only).
     pub smooth: bool,
@@ -276,6 +285,8 @@ impl Default for GameSettings {
             hud_edges: true,
             wide: true,
             bezel: true,
+            bezel_frame: String::new(),
+            bezel_wide: Default::default(),
             exact: false,
             smooth: false,
             run_ahead: 0,
@@ -315,10 +326,12 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 52] = [
+pub const KEYS: [&str; 54] = [
     "preset",
     "wide",
     "bezel",
+    "bezel_frame",
+    "bezel_wide",
     "hud_edges",
     "exact",
     "smooth",
@@ -397,6 +410,8 @@ impl GameSettings {
             "hud_edges" => self.hud_edges.to_string(),
             "wide" => self.wide.to_string(),
             "bezel" => self.bezel.to_string(),
+            "bezel_frame" => self.bezel_frame.clone(),
+            "bezel_wide" => self.bezel_wide.name().to_string(),
             "exact" => self.exact.to_string(),
             "smooth" => self.smooth.to_string(),
             "run_ahead" => self.run_ahead.to_string(),
@@ -477,7 +492,26 @@ impl GameSettings {
             "music_db" => db(v).map(|x| self.music_db = x).is_some(),
             "hud_edges" => flag(v).map(|x| self.hud_edges = x).is_some(),
             "wide" => flag(v).map(|x| self.wide = x).is_some(),
-            "bezel" => flag(v).map(|x| self.bezel = x).is_some(),
+            // `on` and `auto` are the Auto row, `off` the Off row.
+            "bezel" => match v {
+                "true" | "on" | "auto" => {
+                    self.bezel = true;
+                    true
+                }
+                "false" | "off" => {
+                    self.bezel = false;
+                    true
+                }
+                _ => false,
+            },
+            "bezel_frame" => {
+                let ok = !v.contains(['/', '\\']);
+                if ok {
+                    self.bezel_frame = v.trim().to_string();
+                }
+                ok
+            }
+            "bezel_wide" => crate::bezel_frame::Wide::parse(v).map(|w| self.bezel_wide = w).is_some(),
             "exact" => flag(v).map(|x| self.exact = x).is_some(),
             "smooth" => flag(v).map(|x| self.smooth = x).is_some(),
             "run_ahead" => v.parse::<u32>().ok().filter(|n| *n <= MAX_RUN_AHEAD).map(|n| self.run_ahead = n).is_some(),

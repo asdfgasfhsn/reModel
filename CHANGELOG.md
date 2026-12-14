@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Your own bezels and covers (issue #27): frames (PNG or WebP with a see-through window) in `<data>/bezels/` by game, kind, board or `default.png`, drawn round the picture at any shape (stretched nine-slice by default; a `.txt` beside a frame can ask for a plain one or give the window), and covers in `<data>/covers/` for the launcher's tiles. The Bezel row moved from Display to the Picture page and gained Off, Auto and each frame found, plus a "When wide" row (`bezel_frame`, `bezel_wide`, `--bezel FILE`, `--bezel-wide`). `bezel = true|false` still works. See docs/play.md, "Bezels".
+
 ## 0.20.0 (2026-12-14): steering feel, variable refresh, high scores kept, colour fixes
 
 Everything since 0.19.2. The three release candidates below (0.20.0-rc1 to rc3) have the details; the list after this one is what changed since rc3.

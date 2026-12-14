@@ -111,8 +111,14 @@ usage: remodel-play [options]
                      element to the nearest screen edge (default edges)
   --aspect fit|4:3   fit the window, drawing the game wider than its frame
                      (the default), or keep its 4:3 picture
-  --bezel on|off     the game's bezel beside a 4:3 picture in a wider
-                     window (default on)
+  --bezel auto|off|FILE
+                     the game's bezel: your frame from the bezels folder
+                     (by set, kind, board), else the built-in art beside a
+                     4:3 picture; off; or one file in that folder
+                     (default auto; on is auto)
+  --bezel-wide stretch|frame|hide
+                     a frame for a picture shaped unlike its window:
+                     stretched, a plain frame, or none (default stretch)
   --overlay off|compact|full
                      the performance overlay over the game: frame rate,
                      speed, display mode; full adds a frame-time graph,
@@ -577,10 +583,6 @@ struct Options {
     vrr: Option<bool>,
     /// `--shot-size`: pixels and display scaling.
     shot_size: ([u32; 2], f32),
-    /// Prototype, hidden: `--bezel-frame`, `--bezel-fit`, `--bezel-shape`.
-    bezel_frame: Option<PathBuf>,
-    bezel_fit: Option<bezel_frame::Fit>,
-    bezel_shape: Option<f32>,
     /// `--nav`: gamepad presses and releases at times since the start
     /// (seconds), in order.
     nav: std::collections::VecDeque<(f64, pad::Event)>,
@@ -733,9 +735,6 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         overlay: None,
         vrr: None,
         shot_size: ([1920, 1080], 1.0),
-        bezel_frame: None,
-        bezel_fit: None,
-        bezel_shape: None,
         nav: Default::default(),
         stress: None,
         texture_pack: None,
@@ -793,12 +792,27 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                 cli("wide", &wide.to_string());
             }
             "--bezel" => {
-                let on = match value()?.as_str() {
-                    "on" => true,
-                    "off" => false,
-                    v => return Err(format!("--bezel wants on or off, not {v}")),
-                };
-                cli("bezel", &on.to_string());
+                // on or auto: Auto; off: none; else a file in the bezels folder.
+                match value()?.as_str() {
+                    "on" | "auto" => {
+                        cli("bezel", "true");
+                    }
+                    "off" => {
+                        cli("bezel", "false");
+                    }
+                    v if !v.contains(['/', '\\']) && !v.is_empty() => {
+                        cli("bezel", "true");
+                        cli("bezel_frame", v);
+                    }
+                    v => return Err(format!("--bezel wants off, auto or a file name in the bezels folder, not {v}")),
+                }
+            }
+            "--bezel-wide" => {
+                let v = value()?;
+                if bezel_frame::Wide::parse(&v).is_none() {
+                    return Err(format!("--bezel-wide wants stretch, frame or hide, not {v}"));
+                }
+                cli("bezel_wide", &v);
             }
             "--overlay" => {
                 let v = value()?;
@@ -807,16 +821,6 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                 );
             }
             "--shot" => o.shot = Some(value()?.into()),
-            "--bezel-frame" => o.bezel_frame = Some(value()?.into()),
-            "--bezel-fit" => {
-                o.bezel_fit = Some(
-                    bezel_frame::Fit::parse(&value()?).ok_or("--bezel-fit wants made, stretch, procedural or hide")?,
-                );
-            }
-            "--bezel-shape" => {
-                o.bezel_shape =
-                    Some(bezel_frame::parse_shape(&value()?).ok_or("--bezel-shape wants 4:3, 16:9 or 21:9")?);
-            }
             "--shot-size" => {
                 let v = value()?;
                 let (size, scale) = v.split_once('@').unwrap_or((&v, "1"));
@@ -1822,8 +1826,11 @@ struct Play {
     /// The game's bezel art: decoded when the game starts, a texture once
     /// it's first drawn.
     bezel: Option<Bezel>,
-    /// Prototype cut-out frame (`--bezel-frame`), hidden.
+    /// The player's own frame for the game (`bezel_frame`), looked up when
+    /// the game starts and again when the Bezel setting changes.
     frame: Option<bezel_frame::Frame>,
+    /// What `frame` was looked up for: game, bezel on, the pick.
+    frame_for: Option<(String, bool, String)>,
     gpu: Option<Gpu>,
     keys: HashSet<KeyCode>,
     gilrs: Option<Gilrs>,
@@ -2741,6 +2748,7 @@ impl Play {
                 }
                 self.session = Some(s);
                 self.epoch = Instant::now();
+                self.refresh_frame();
                 self.refit();
                 let key = self.session.as_ref().map_or(set.to_string(), |s| s.key());
                 match from {
@@ -3125,7 +3133,13 @@ impl Play {
                 self.menu.notify("The geometrizer changes when the game next starts");
             }
         }
-        if old.hud_edges != new.hud_edges || old.wide != new.wide || old.link_layout != new.link_layout {
+        let frame_changed = !preview && self.refresh_frame();
+        if frame_changed
+            || old.hud_edges != new.hud_edges
+            || old.wide != new.wide
+            || old.bezel_wide != new.bezel_wide
+            || old.link_layout != new.link_layout
+        {
             self.refit();
         }
         if old.link_audio != new.link_audio && !preview {
@@ -3144,11 +3158,11 @@ impl Play {
     /// top-left corner.
     fn fit(&self, w: u32, h: u32) -> (model2::video::View, (u32, u32)) {
         let aspect = w as f32 / h.max(1) as f32;
-        if let Some((f, pa)) = self.frame_aspect(w, h) {
-            // The prototype frame decides where the picture goes.
-            let [px, py, _, ph] = f.picture(w, h, pa);
+        if let Some((f, plan)) = self.frame_plan(w, h) {
+            // The player's frame decides where the picture goes.
+            let [px, py, _, ph] = f.picture(plan, w, h);
             let hud = if self.values.hud_edges { model2::video::Hud::Edges } else { model2::video::Hud::Center };
-            let mut view = model2::video::View::new(ph as usize, pa, hud);
+            let mut view = model2::video::View::new(ph as usize, plan.aspect, hud);
             if let Some(s) = &self.session {
                 view = view.with_hud_windows(s.game.hud_windows, s.game.hud_element_windows).with_sky(s.machine.sky());
             }
@@ -3165,20 +3179,49 @@ impl Play {
         (view, origin)
     }
 
-    /// The prototype frame, and the picture's aspect in a `w` x `h` window,
-    /// when it is drawn: a game playing alone, frame fit not `hide`.
-    fn frame_aspect(&self, w: u32, h: u32) -> Option<(&bezel_frame::Frame, f32)> {
-        let f = self.frame.as_ref().filter(|f| f.on())?;
+    /// The player's frame and how it is drawn in a `w` x `h` window, when it
+    /// is: a game playing alone, Bezel not Off, the frame not hidden for
+    /// this picture shape. The picture is 4:3, or with Aspect "Fit the
+    /// window" the window's own shape (between `ASPECTS`).
+    fn frame_plan(&self, w: u32, h: u32) -> Option<(&bezel_frame::Frame, bezel_frame::Plan)> {
+        let f = self.frame.as_ref().filter(|_| self.values.bezel)?;
         self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
-        Some((f, f.aspect(self.values.wide, w, h, ASPECTS)))
+        let window = w as f32 / h.max(1) as f32;
+        let pa = if self.values.wide { window.clamp(ASPECTS.0, ASPECTS.1) } else { ASPECTS.0 };
+        Some((f, f.plan(self.values.bezel_wide, pa)?))
+    }
+
+    /// Look the player's frame up again if the game or the Bezel settings
+    /// it depends on are not what it was looked up for. True if it changed.
+    fn refresh_frame(&mut self) -> bool {
+        let want = self
+            .session
+            .as_ref()
+            .filter(|s| !s.preview && s.link.is_none())
+            .map(|s| s.game.id)
+            .filter(|_| self.values.bezel);
+        let key = want.map(|id| (id.to_string(), true, self.values.bezel_frame.clone()));
+        if key == self.frame_for {
+            return false;
+        }
+        self.frame = match (want, &key) {
+            (Some(id), Some((_, _, pick))) => {
+                romset::games::find(id).ok().and_then(|g| bezel_frame::lookup(&bezel_frame::dir(), g, pick))
+            }
+            _ => None,
+        };
+        self.frame_for = key;
+        true
+    }
+
+    /// The names the Bezel row lists for `game`: the frames that apply.
+    fn bezel_files(game: Option<&romset::Game>) -> Vec<String> {
+        game.map_or(Vec::new(), |g| bezel_frame::listed(&bezel_frame::dir(), g))
     }
 
     /// Where the bezel goes in a window `w` pixels wide showing `view` at
     /// `origin` (None: not shown), and the picture's left and right edges.
     fn bezel_at(&self, view: &model2::video::View, origin: (u32, u32), w: u32) -> Option<([f32; 4], (f32, f32))> {
-        if self.frame.as_ref().is_some_and(|f| f.on()) {
-            return None;
-        }
         let b = self
             .bezel
             .as_ref()
@@ -3239,14 +3282,16 @@ impl Play {
             self.sync_pack();
             let (view, origin) = self.fit(w, h);
             let link_views = self.link_views(w, h);
-            let at = self.bezel_at(&view, origin, w);
-            let frame_pa = self.frame_aspect(w, h).map(|(_, pa)| pa);
+            let frame_plan = self.frame_plan(w, h).map(|(_, p)| p);
+            // A frame of the player's, drawn for this picture, replaces the strips.
+            let at = if frame_plan.is_some() { None } else { self.bezel_at(&view, origin, w) };
             let slots = self.slot_infos();
             let rumble = self.rumble_view(self.session.as_ref().map(|s| s.game));
             let pack_text = self.pack_text();
             let materials_text = self.materials_text();
             let look_now = self.look_current();
             let has_bezel = self.bezel.is_some();
+            let bezel_files = Self::bezel_files(self.session.as_ref().map(|s| s.game));
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let inherit = self.session.as_ref().map(|s| s.game.id).map(|id| self.inherit_for(id));
             let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return Err("no game".into()) };
@@ -3303,6 +3348,7 @@ impl Play {
                 picture: Some([origin.0 as f32, origin.1 as f32, view.width as f32, view.height as f32]),
                 keeps,
                 has_bezel,
+                bezel_files: &bezel_files,
                 inherit: inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: s.run_ahead_dropped,
@@ -3325,8 +3371,8 @@ impl Play {
                 if let (Some(b), Some((rect, pic))) = (bezel.as_mut(), at) {
                     b.paint(ctx, rect, pic, w as f32, ctx.pixels_per_point());
                 }
-                if let (Some(f), Some(pa)) = (frame.as_mut(), frame_pa) {
-                    f.paint(ctx, w, h, pa, ctx.pixels_per_point());
+                if let (Some(f), Some(plan)) = (frame.as_mut(), frame_plan) {
+                    f.paint(ctx, plan, w, h, ctx.pixels_per_point());
                 }
                 if let Some((cells, views, empty, seats, title)) = &lui {
                     link_labels(ctx, ctx.pixels_per_point(), cells, views, *empty, seats, title);
@@ -5510,9 +5556,16 @@ impl Play {
         let overlay_facts = self.overlay_facts();
         let slots = if self.menu.open { self.slot_infos() } else { Vec::new() };
         let crosshair = if self.menu.visible() { None } else { self.stick_crosshair() };
-        let bezel_at = self.gpu.as_ref().and_then(|g| self.bezel_at(&g.view, g.origin, g.config.width));
-        let frame_pa =
-            self.gpu.as_ref().and_then(|g| self.frame_aspect(g.config.width, g.config.height)).map(|(_, pa)| pa);
+        if self.refresh_frame() {
+            self.refit();
+        }
+        let frame_plan =
+            self.gpu.as_ref().and_then(|g| self.frame_plan(g.config.width, g.config.height)).map(|(_, p)| p);
+        let bezel_at = self
+            .gpu
+            .as_ref()
+            .filter(|_| frame_plan.is_none())
+            .and_then(|g| self.bezel_at(&g.view, g.origin, g.config.width));
         let time_gpu = self.want_gpu_time();
         let vrr_now = self.vrr_on();
         let Some(g) = &mut self.gpu else { return };
@@ -5538,6 +5591,7 @@ impl Play {
             || self.splash.active()
             || crosshair.is_some()
             || bezel_at.is_some()
+            || frame_plan.is_some()
             || fade.is_some()
             || linked
             || netted
@@ -5549,6 +5603,7 @@ impl Play {
             let materials_text = self.materials_text();
             let look_now = self.look_current();
             let has_bezel = self.bezel.is_some();
+            let bezel_files = Self::bezel_files(self.session.as_ref().map(|s| s.game));
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let keeps = match self.session.as_ref().map(|s| s.game.id) {
                 Some(id) => menu::Keeps { all_games: self.settings.all_games_preset(id) },
@@ -5569,6 +5624,7 @@ impl Play {
                 picture,
                 keeps,
                 has_bezel,
+                bezel_files: &bezel_files,
                 inherit: inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: self.session.as_ref().is_some_and(|s| s.run_ahead_dropped),
@@ -5612,8 +5668,8 @@ impl Play {
                 if let (Some(b), Some((rect, pic))) = (bezel.as_mut(), bezel_at) {
                     b.paint(ctx, rect, pic, size[0] as f32, scale);
                 }
-                if let (Some(f), Some(pa)) = (frame.as_mut(), frame_pa) {
-                    f.paint(ctx, size[0], size[1], pa, scale);
+                if let (Some(f), Some(plan)) = (frame.as_mut(), frame_plan) {
+                    f.paint(ctx, plan, size[0], size[1], scale);
                 }
                 if let Some((x, y)) = crosshair {
                     draw_crosshair(ctx, egui::pos2(x / scale, y / scale));
@@ -6291,6 +6347,7 @@ impl Play {
             max_anisotropy: self.max_anisotropy,
             temporal_supported: self.temporal_supported,
             has_bezel: game.is_some_and(|g| bezel::art_set(g).is_some()),
+            bezel_files: &[],
             inherit: inherit.as_ref(),
             system: system_view.as_ref(),
             run_ahead_dropped: game
@@ -7752,19 +7809,6 @@ fn main() {
     report::facts().cli_game = opts.game.is_some();
     let splash = splash::Splash::new(opts.splash);
     let launcher_view = settings.launcher_view;
-    let frame = match (opts.bezel_fit, &opts.bezel_frame) {
-        (None, None) => None,
-        (fit, path) => {
-            let fit = fit.unwrap_or(bezel_frame::Fit::Made);
-            match bezel_frame::Frame::new(path.as_deref(), fit, opts.bezel_shape) {
-                Ok(f) => Some(f),
-                Err(e) => {
-                    eprintln!("--bezel-frame: {e}");
-                    std::process::exit(2);
-                }
-            }
-        }
-    };
     let stress = opts.stress.as_deref().map(|v| stress::Stress::parse(v).expect("checked when parsed"));
     let overlay_set =
         overlay::Setting { mode: opts.overlay.unwrap_or(settings.overlay.mode), corner: settings.overlay.corner };
@@ -7790,7 +7834,8 @@ fn main() {
         launcher_bindings: None,
         splash,
         bezel: None,
-        frame,
+        frame: None,
+        frame_for: None,
         gpu: None,
         keys: HashSet::new(),
         gilrs,

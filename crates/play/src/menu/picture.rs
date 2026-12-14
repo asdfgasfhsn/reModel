@@ -159,6 +159,7 @@ impl Menu {
                         }
                     }
                     screen_section(ui, focus, nav_mode, settings);
+                    bezel_section(ui, focus, nav_mode, settings, view);
                 });
             });
             let foot = reg.extra;
@@ -525,6 +526,61 @@ fn screen_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut
             "Turn down until the two darkest steps just merge.",
             FontId::new(14.0 * s, FontFamily::Proportional),
             theme::TEXT_2,
+        );
+    }
+}
+
+/// Whether the Picture page has a Bezel section: the game has built-in art
+/// or the player's frames, or it is System settings (any game's).
+pub(super) fn has_bezel_rows(view: &View) -> bool {
+    view.has_bezel || !view.bezel_files.is_empty() || view.system.is_some()
+}
+
+/// The Bezel section under the Screen rows: Off, Auto or one of the player's
+/// frames that apply to the game (`view.bezel_files`), and what a frame
+/// does when the picture's shape is not its window's (`BEZEL_KEYS`).
+fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut GameSettings, view: &View) {
+    use crate::bezel_frame::Wide;
+    if !has_bezel_rows(view) {
+        return;
+    }
+    group(ui, "BEZEL");
+    let base = GameSettings::default();
+    let mut adv =
+        Adv { focus: &mut *focus, nav_mode, base: &base, value_w: 120.0 * theme::scale(ui.ctx()), widest: 0.0 };
+    // Off, Auto, then each frame; the value as an index into that list.
+    let names: Vec<String> =
+        ["Off", "Auto"].into_iter().map(String::from).chain(view.bezel_files.iter().cloned()).collect();
+    let mut at = match (st.bezel, view.bezel_files.iter().position(|f| *f == st.bezel_frame)) {
+        (false, _) => 0,
+        (true, Some(i)) => i + 2,
+        (true, None) => 1,
+    };
+    let options: Vec<(usize, &str)> = names.iter().enumerate().map(|(i, n)| (i, n.as_str())).collect();
+    let d = adv.differs(st, &["bezel", "bezel_frame"]);
+    let help = if view.bezel_files.is_empty() {
+        "Auto draws the cabinet's own artwork beside a 4:3 picture in a wider window. Your own frames go in the \
+         bezels folder (docs/play.md, Bezels)."
+    } else {
+        "Auto uses the first frame found for the game: its set, then its kind, its board, then default.png. Or pick \
+         one of the files in the bezels folder that apply."
+    };
+    if adv.choose(ui, "Bezel", d, &mut at, &options, help, "") {
+        st.bezel = at != 0;
+        st.bezel_frame = if at >= 2 { view.bezel_files[at - 2].clone() } else { String::new() };
+    }
+    if !view.bezel_files.is_empty() || view.system.is_some() {
+        let d = adv.differs(st, &["bezel_wide"]);
+        let wides: Vec<(Wide, &str)> = Wide::ALL.iter().map(|w| (*w, w.label())).collect();
+        adv.choose(
+            ui,
+            "When wide",
+            d,
+            &mut st.bezel_wide,
+            &wides,
+            "For a picture shaped unlike the frame's window: Stretch keeps the corners and stretches the edges; \
+             Frame only draws a plain frame; Hide shows none.",
+            "",
         );
     }
 }
