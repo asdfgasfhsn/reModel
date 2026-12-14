@@ -253,9 +253,6 @@ pub fn run(roms: &RomSet, m: &mut model2::Machine, script: &InputScript, o: &Opt
     let quality = r.set_quality(o.quality);
     r.set_look(o.look.clone().map(std::sync::Arc::new));
     r.set_light_rules(&roms.game.shading, model2::light::window_mask(roms.game.hud_windows));
-    if o.warm {
-        r.warm();
-    }
     println!("gpu           {} (ready in {:.0} ms)", r.adapter(), ms(t.elapsed()));
     println!(
         "view          {}x{}, {} draw{} a frame; {quality:?}",
@@ -313,6 +310,10 @@ pub fn run(roms: &RomSet, m: &mut model2::Machine, script: &InputScript, o: &Opt
             c.ram = m.bus.video_ram_versions().0 != versions.0;
             for _ in 0..o.draws {
                 let t = Instant::now();
+                // Before every draw, as the player does.
+                if o.warm {
+                    r.warm();
+                }
                 r.present_board(&frame, None, None, &o.view, &target, format, (0, 0));
                 let took = t.elapsed();
                 for b in crate::pipes::since(t) {
