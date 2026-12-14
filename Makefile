@@ -277,6 +277,12 @@ hidden-play: ## Agents: run the player unseen for SECS (required, at most 600) o
 	@test -n "$(SECS)" || { echo "hidden-play: SECS= is required (1..600)"; exit 2; }
 	PLAY=$(PLAY) tools/hidden-play $(SECS) $(if $(GAME),--game $(GAME)) --rom $(abspath $(ROM)) $(PLAY_ARGS)
 
+# What one game's frames cost: every frame of a scripted run.
+COST_FRAMES ?= 4000
+COST_OPTS   ?= from=2400
+frame-cost: release ## What each frame of GAME='s scripted run costs with no window: emulation, the geometrizer, the draw on the CPU and the GPU's time, by blocks of frames, the worst frames, the pipelines built, and how often the game draws a new picture (COST_FRAMES, COST_OPTS="from=2400 block=600 aa=4 temporal=100 render=50 hash=20 draws=2 csv=FILE"; docs/play.md, "What a frame costs"; needs a GPU)
+	$(LOCK_RENDER) $(RUN) $(VIEW) --jit --no-diagnostics --input $(BENCH_INPUT) frame-cost $(COST_FRAMES) $(COST_OPTS)
+
 windows: ## List reModel player windows on Hyprland: workspace, hidden or shown, age and GPU memory (each holds about 300 MiB; forgotten hidden ones fill the card)
 	@python3 tools/windows.py
 

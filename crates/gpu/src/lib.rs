@@ -18,6 +18,8 @@
 
 mod bloom;
 mod board;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cost;
 mod crt;
 mod look;
 mod materials;
@@ -761,6 +763,8 @@ pub struct Renderer {
     /// it again, and that the frame being encoded is.
     drawn3d: Option<Drawn3d>,
     reuse3d: bool,
+    /// A measurement's timestamps ([`Renderer::set_marks`]).
+    marks: Option<wgpu::QuerySet>,
     /// Smooth shading's rules for the `present_bus*` calls: the game's,
     /// and its HUD windows (a bit each).
     light_rules: (&'static romset::Shading, u64),
@@ -1223,6 +1227,7 @@ impl Renderer {
             warmed: None,
             drawn3d: None,
             reuse3d: false,
+            marks: None,
             light_rules: (&romset::Shading::DEFAULT, 0),
             light_stats: None,
             light_side: None,
@@ -3133,6 +3138,22 @@ impl Renderer {
         p
     }
 
+    /// Timestamp `i` of the query set a measurement gave
+    /// ([`Renderer::set_marks`]): 0 and 1 around the frame's passes, 2 after
+    /// the 3D layer, 3 after the passes over it (ink, bloom).
+    fn mark(&self, enc: &mut wgpu::CommandEncoder, i: u32) {
+        if let Some(set) = &self.marks {
+            enc.write_timestamp(set, i);
+        }
+    }
+
+    /// Write timestamps 0 to 3 of `set` around and between a frame's passes
+    /// (`cost::Timer`). Needs
+    /// `TIMESTAMP_QUERY_INSIDE_ENCODERS`.
+    pub fn set_marks(&mut self, set: Option<wgpu::QuerySet>) {
+        self.marks = set;
+    }
+
     /// Encode a whole frame into `target` (an output of `format`, the size
     /// of `view`; use a non-sRGB format: colours are already display
     /// values): the 3D layer of `placed`, with the 2D `layers` around it.
@@ -3161,6 +3182,7 @@ impl Renderer {
             Some(d) => d.has_3d,
             None => !placed.is_empty(),
         };
+        self.mark(enc, 0);
         let t_frame = self.tick();
         let in3d = self.phases.prep3d + self.phases.resources3d + self.phases.pass3d;
         let versions = self.versions;
@@ -3194,6 +3216,7 @@ impl Renderer {
             }
             layer3d_view
         };
+        self.mark(enc, 2);
         // The look's ink pass over the finished 3D layer (the ID pass
         // draws the polygons again, so the frame's RAM versions are put
         // back for it).
@@ -3223,6 +3246,7 @@ impl Renderer {
             let usage = wgpu::TextureUsages::TEXTURE_BINDING;
             self.kept_texture("bloom none", 1, 1, usage).create_view(&Default::default())
         };
+        self.mark(enc, 3);
         let generation = self.layers_generation.take();
         let base = self.upload(0, generation, "base", &layers.base, (WIDTH + 2 * layers.side) as u32, HEIGHT as u32);
         let hud = self.upload(1, generation, "hud", &layers.hud, layers.ext_w as u32, HEIGHT as u32);
@@ -3290,6 +3314,7 @@ impl Renderer {
             let strength = self.quality.crt as f32 / 100.0;
             self.crt.encode(&self.device, enc, target, format, origin, (w, h), strength, HEIGHT as f32);
         }
+        self.mark(enc, 1);
         if let Some(t) = t_frame {
             // Everything but the 3D layer's own encoding, which lapped
             // itself.
