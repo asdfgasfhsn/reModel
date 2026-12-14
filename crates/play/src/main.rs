@@ -59,6 +59,7 @@ mod pacing;
 mod pack;
 mod pad;
 mod perf;
+mod perfcheck;
 mod photo;
 mod preview;
 mod rec;
@@ -189,6 +190,12 @@ usage: remodel-play [options]
                      lines are also written to FILE, by default
                      <data>/perf/GAME-YYYYMMDD-HHMMSS.log (the last 20
                      kept); the path is printed at the start and the end
+  --perf-check [FILE] an unattended performance check of this machine, about
+                     seven minutes: a few games played by themselves and
+                     the picture settings timed, in one file to send back.
+                     It must be the first argument; --perf-check --help
+                     lists its options (docs/usage.md, \"Performance
+                     check\")
   --start-from W     with --game, start from where the game was left
                      (`resume`, Continue), the quick save (`quick`) or save
                      slot N (`slot3`) instead of power-on; the default is
@@ -7626,6 +7633,16 @@ fn main() {
                 }),
             };
             std::process::exit(joydump::run(secs));
+        }
+    }
+    // `--perf-check`: the player runs itself (`perfcheck`); `--perf-sweep`
+    // is its part without a window.
+    {
+        let a: Vec<String> = std::env::args().skip(1).collect();
+        match a.first().map(String::as_str) {
+            Some("--perf-check") => std::process::exit(perfcheck::run(&a[1..])),
+            Some("--perf-sweep") if a.len() == 3 => std::process::exit(perfcheck::sweep(&a[1], &a[2])),
+            _ => {}
         }
     }
     watch::start();
