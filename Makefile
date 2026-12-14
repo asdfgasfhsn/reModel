@@ -691,6 +691,16 @@ LOOK_OPTS ?=
 look-render: release ## Draw the captured frames (CAPTURE=DIR, default OUT/capture) on the GPU without and with a look: LOOK=comic (the built-in Comic defaults) or a look.txt or directory with one; PACK=DIR adds a texture pack, LOOK_SET="outline_weight=3 toon_steps=2" sets parameters, VIEW sets the view (default 1080p 16:9), LOOK_OPTS="--frames 2100,3300 --bench 20" selects frames and times the cost; writes FRAME-plain/-look/-sheet.png to LOOK_OUT (default OUT/look-render); for agents tuning a look (docs/texture-packs.md, "Looks"; needs a GPU)
 	$(LOCK_RENDER) $(RUN) $(VIEW) $(if $(PACK),--texture-pack $(PACK)) $(GPU_OPTS) --look $(LOOK) $(foreach s,$(LOOK_SET),--look-set $(s)) look-render $(or $(CAPTURE),$(OUT)/capture) $(LOOK_OUT) $(LOOK_OPTS)
 
+# Picture regression baseline (tools/look-baseline.sh, docs/usage.md).
+LOOK_DIR  ?= out/look-baseline
+LOOK_JOBS ?= 8
+BASE     ?=
+look-baseline: release ## Render a fixed set of pictures of every game in ROM (attract, credit and two play frames of its coin-start, software renderer, 496x384, each twice to spot a picture that differs run to run) into LOOK_DIR (default out/look-baseline) with a manifest of game, frame, settings, commit and hash; BASE=COMMIT builds and renders that commit instead; GAMES="a b" only those; LOOK_JOBS=N renders at once (default 8; CPU only: takes an `emulate` slot, no GPU); several minutes (docs/usage.md, "Picture regression baseline")
+	@$(LOCK) emulate --wait $(LOCK_WAIT) -- env REMODEL=$(REMODEL) ROM=$(ROM) CAP=$(CAP) LOOK_DIR=$(LOOK_DIR) BASE=$(BASE) GAMES="$(GAMES)" JOBS=$(LOOK_JOBS) VERIFY=$(or $(VERIFY),1) sh tools/look-baseline.sh baseline
+
+look-diff: release ## Did this tree change any game's picture? Render the baseline's set again, list the pictures that differ (moved pixels, differing pixels, largest and mean difference) by game, and write baseline | now | difference sheets and an overview to LOOK_DIR/diff; always exits 0 and says "no pictures changed" or how many did (a review aid, not a gate; run it before pushing renderer changes)
+	@$(LOCK) emulate --wait $(LOCK_WAIT) -- env REMODEL=$(REMODEL) ROM=$(ROM) CAP=$(CAP) LOOK_DIR=$(LOOK_DIR) JOBS=$(LOOK_JOBS) VERIFY=$(or $(VERIFY),1) sh tools/look-baseline.sh diff
+
 # Named scenes (docs/uplift-studio.md, "Scenes"): SCENE=NAME, SCENE_OPTS="--json --project DIR".
 SCENE      ?=
 SCENE_OPTS ?=

@@ -147,6 +147,8 @@ make site-deploy          # publish it: out/site force-pushed as the single comm
 make dist                 # player to hand out (interpreter and JIT, no recompiled code, no ROMs) -> out/dist/remodel-VERSION-TARGET.tar.gz (.zip on Windows; DIST_TARGET= another target)
 make app                  # macOS: universal reModel.app, ad-hoc signed, in a .dmg and a .zip (with recomplauncher.json) -> out/dist/remodel-VERSION-macos-universal.dmg, .zip
 make appimage             # Linux x86_64: the player as an AppImage (pinned appimagetool, fetched once into out/tools) -> out/dist/remodel-VERSION-linux-x86_64.AppImage
+make look-baseline         # the picture set of every game in rom/ into out/look-baseline (the baseline for look-diff; BASE=COMMIT for another commit; "Picture regression baseline" below)
+make look-diff             # render it again and list the games whose pictures moved, with sheets in out/look-baseline/diff (always exits 0)
 make launcher-json        # rewrite recomplauncher.json's games (a tile for each title, from romset) and their saves; `make test` fails while it is stale
 make launcher-check       # validate recomplauncher.json against RecompLauncher's schema (SCHEMA=FILE, else fetched; pip install jsonschema)
 make capture              # save renderer inputs from a run into a race -> out/topskatr/capture
@@ -311,6 +313,51 @@ game when files with every chip's SHA-1 are anywhere in the folder.
   a zip member is shared with other members of the same CRC-32 and size; a
   chip picked by content is read and hashed again before it is used.
 
+## Picture regression baseline
+
+`make check`'s GPU tests compare renderers with each other, not a picture
+with last week's, so a change to how colours, tiles or polygons are drawn can
+move several games' pictures and pass (the colour-table fix of issue #44 did).
+Two targets answer "did this change any game's picture?" in a few minutes:
+
+```sh
+make look-baseline            # before the change: the picture set of every game in rom/ -> out/look-baseline/
+make look-diff                # after it: render again, list what moved, write sheets to out/look-baseline/diff/
+make look-baseline BASE=COMMIT   # the baseline of another commit (built in a throwaway worktree under out/scratch/look-base/)
+make look-baseline GAMES="srallyc stcc" LOOK_JOBS=4   # only some games, 4 renders at once (look-diff renders the baseline's games)
+```
+
+The set is four pictures a game from the CLI's `shot`: the manifest's attract
+frame with no input, and frames 1200, 2000 and 3000 of the game's
+`coin-start` script (credit, then what the game shows by then: menus, a race,
+a fight, with their HUDs and tiles). They are the software renderer's at the
+board's native 496x384 with the default picture settings, from power-on with
+no EEPROM read or kept, so they do not depend on earlier runs or saves. A baseline
+picture is rendered twice, and in a diff so is each that differs from the
+baseline's; one that differs between the two (none found so far) is
+marked unstable in `manifest.tsv` and left out of the comparison. The manifest
+holds the game, picture, frame, input, settings, commit (a `+dirty` suffix for
+uncommitted changes) and SHA-256 of each PNG. The pictures are made from your
+ROMs and stay in `out/`, git-ignored; never commit them. A game with no ROM set
+is skipped with a note.
+
+`look-diff` re-renders into `out/look-baseline/now/`, skips pictures with the
+same hash, and for the others prints the pixels that moved (a channel off by
+more than 8), the pixels that differ at all, the largest and the mean
+difference, sorted by how much moved, and ends with "no pictures changed" or
+"N pictures in M games changed". Each changed picture gets a sheet
+`diff/GAME-PICTURE.png` (baseline, now, difference times 8 with any difference
+at least dim), and `diff/overview.png` shows them as rows at half size. It
+always exits 0: a review aid, not a gate. It sees what the software renderer
+draws from the machine's state, so changes that only touch the GPU renderer, the
+player or the menus need `make gpu-check` and a look at the player. The
+renders take an `emulate` lock slot and run `LOOK_JOBS` (default 8) at once.
+
+Run `make look-diff` before pushing a change to the renderer, the colour or
+palette code, the tile or sky layers, the geometrizers or the game
+manifests, and say in the commit which games it moved on purpose; an
+intended change gets a fresh `make look-baseline` after it.
+
 ## Shared machine: locks, worktrees, a pinned binary
 
 Several agents (or an agent and a person) share one machine. `tools/lock`
@@ -322,7 +369,7 @@ different things does not queue:
 | `build` | 1 | `make build`, `release`, `lint`, `web-check`, `recomp`, `agent-bin`: memory and the cargo target directory |
 | `test` | 1 | `make test` and `check`, `jit-test`, `sharc-test`, ...: the GPU tests and long runs (with `build`) |
 | `render` | 3 | the GPU render targets (`look-render`, `gpu-check`, `pack-check`, `depth-check`, `lighting-check`, `temporal-probe`) |
-| `emulate` | 3 | for callers that want it (`tools/lock emulate -- ...`); no target takes it yet |
+| `emulate` | 3 | `look-baseline` and `look-diff` (CPU renders of every game, several at once); other callers that want it (`tools/lock emulate -- ...`) |
 
 `tools/lock CLASS[,CLASS] [--wait SECS] -- COMMAND` runs the command holding
 a slot (a class already held by an ancestor is not taken again, so targets

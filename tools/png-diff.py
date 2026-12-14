@@ -91,4 +91,5 @@ def main():
     print(f"{cols * h} {differ} {top}")
 
 
-main()
+if __name__ == "__main__":
+    main()

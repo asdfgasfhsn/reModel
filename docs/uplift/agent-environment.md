@@ -228,8 +228,8 @@ holder within a second.
 
 All four **built, 2026-11-21**:
 
-1. `tools/lock` with `build`, `test` and `render` (and `emulate`, which no
-   target takes yet), wired into the Makefile's targets, with `status` and
+1. `tools/lock` with `build`, `test` and `render` (and `emulate`, which only
+   `look-baseline` and `look-diff` take), wired into the Makefile's targets, with `status` and
    bounded waits. Built as designed in section 2, with the transition
    described in [../usage.md](../usage.md): `build` and `test` also take
    `out/heavy.lock` until nobody types it. `make lock-test` is the testing
