@@ -727,6 +727,15 @@ fn opt_bool(args: &mut std::iter::Peekable<impl Iterator<Item = String>>) -> boo
     }
 }
 
+/// `--shot-frames` shoots each game frame the `--fast` loop runs; a window
+/// draws on its own schedule and would shoot none or many, so it is refused.
+fn shot_frames_need_fast(shot_frames: bool, fast: bool) -> Result<(), String> {
+    if shot_frames && !fast {
+        return Err("--shot-frames needs --fast (and --frames): it shoots each frame the fast loop runs".into());
+    }
+    Ok(())
+}
+
 fn options(s: &mut Settings) -> Result<Options, String> {
     let mut o = Options {
         sound: true,
@@ -1221,6 +1230,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
     if s.cli.get("materials").is_some_and(|v| v == "true") && s.cli.get("geo").is_some_and(|v| v == "chip") {
         eprintln!("--materials: no effect with --geo chip (the lighting they need comes from the native geometrizer)");
     }
+    shot_frames_need_fast(o.shot_frames.is_some(), o.fast)?;
     if o.scene.is_some() && o.game.is_none() {
         return Err("--scene needs --game: a scene belongs to one game".into());
     }
@@ -1877,6 +1887,9 @@ struct Play {
     frame: Option<bezel_frame::Frame>,
     /// What `frame` was looked up for: game, bezel on, the pick.
     frame_for: Option<(String, bool, String)>,
+    /// A lookup of `frame_for`'s frame running on a thread (decoding a PNG
+    /// or WebP takes long enough to show as a hitch).
+    frame_load: Option<std::sync::mpsc::Receiver<Option<bezel_frame::Frame>>>,
     /// The frames the Bezel row lists: the game they were listed for, whether
     /// the menu was showing then, and the names (read from disk when the
     /// game changes or the menu opens, not at every draw).
@@ -2264,8 +2277,14 @@ impl Play {
                 .filter(|k| v.get(k) != self.values.get(k))
                 .map(|k| format!("{k} {} -> {}", self.values.get(k), v.get(k)))
                 .collect();
-            println!("settings      {set}: {} (saved for this game)", changed.join(", "));
-            self.settings.edit(set, &v);
+            if self.stress.is_some() {
+                // `--stress-settings`: the changes are not the player's.
+                println!("settings      {set}: {} (not saved: stress run)", changed.join(", "));
+                self.settings.edit_unsaved(set, &v);
+            } else {
+                println!("settings      {set}: {} (saved for this game)", changed.join(", "));
+                self.settings.edit(set, &v);
+            }
         }
         self.use_values(set);
     }
@@ -3317,8 +3336,10 @@ impl Play {
         let spec = frame.as_ref().map(|f| f.sidecar.spec.clone()).unwrap_or_else(|| self.no_spec.clone());
         let (image, lamps, gloss) = match (plan, frame) {
             (Some(plan), Some(f)) => {
-                let gloss = f.gloss_image(plan, w, h);
-                (Some(f.image(plan, w, h, !spill)), f.lamp_rects(plan, w, h), gloss)
+                // A still takes its own size at once; a window's frame is
+                // composed on a worker and the last one drawn meanwhile.
+                let imgs = if snap { f.still(plan, w, h, !spill) } else { f.images(plan, w, h, !spill) };
+                (imgs.as_ref().map(|i| i.frame.clone()), f.lamp_rects(plan, w, h), imgs.and_then(|i| i.gloss))
             }
             _ => (None, Vec::new(), None),
         };
@@ -3393,17 +3414,67 @@ impl Play {
             .map(|s| s.game.id)
             .filter(|_| self.values.bezel);
         let key = want.map(|id| (id.to_string(), true, self.values.bezel_frame.clone()));
+        // Asked redraws when a composition (or the lookup) is done.
+        let wake: Option<bezel_frame::Wake> = self.gpu.as_ref().map(|g| {
+            let w = g.window.clone();
+            Arc::new(move || w.request_redraw()) as bezel_frame::Wake
+        });
         if key == self.frame_for {
-            return false;
+            // A lookup that has finished: the frame, for the next draw.
+            let done = self.frame_load.as_ref().map(|rx| rx.try_recv());
+            return match done {
+                Some(Ok(frame)) => {
+                    self.frame_load = None;
+                    self.frame = frame;
+                    if let Some(f) = &mut self.frame {
+                        f.wake = wake;
+                    }
+                    true
+                }
+                Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                    self.frame_load = None;
+                    false
+                }
+                _ => false,
+            };
         }
-        self.frame = match (want, &key) {
-            (Some(id), Some((_, _, pick))) => {
-                romset::games::find(id).ok().and_then(|g| bezel_frame::lookup(&bezel_frame::dir(), g, pick))
-            }
-            _ => None,
+        let same_game = key.as_ref().zip(self.frame_for.as_ref()).is_some_and(|(a, b)| a.0 == b.0);
+        self.frame_for = key.clone();
+        self.frame_load = None;
+        let (Some(id), Some((_, _, pick))) = (want, &key) else {
+            self.frame = None;
+            return true;
         };
-        self.frame_for = key;
-        true
+        let Some(game) = romset::games::find(id).ok() else {
+            self.frame = None;
+            return true;
+        };
+        // A still (`--shot`, `--shot-frames`) needs its frame at once; a
+        // window decodes on a thread and draws without it until it is there.
+        if self.opts.shot.is_some() || self.opts.shot_frames.is_some() {
+            self.frame = bezel_frame::lookup(&bezel_frame::dir(), game, pick);
+            if let Some(f) = &mut self.frame {
+                f.wake = wake;
+            }
+            return true;
+        }
+        let pick = pick.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new().name("bezel lookup".into()).spawn(move || {
+            let _ = tx.send(bezel_frame::lookup(&bezel_frame::dir(), game, &pick));
+            if let Some(wake) = wake {
+                wake();
+            }
+        });
+        if spawned.is_ok() {
+            self.frame_load = Some(rx);
+        }
+        // Another game's frame is not drawn for this one; a new pick for the
+        // same game keeps the old frame until the new one is decoded.
+        if !same_game || spawned.is_err() {
+            self.frame = None;
+        }
+        !same_game || spawned.is_err()
     }
 
     /// The names the Bezel row lists for `game`: the frames that apply.
@@ -6173,7 +6244,10 @@ impl Play {
             g.window.set_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)));
         }
         self.settings.fullscreen = fullscreen;
-        self.settings.save();
+        // (A stress run's fullscreen toggles are not the player's choice.)
+        if self.stress.is_none() {
+            self.settings.save();
+        }
     }
 
     /// The launcher's preview: drop it when the selection has moved (after
@@ -8095,6 +8169,7 @@ fn main() {
         no_spec: Arc::default(),
         frame: None,
         frame_for: None,
+        frame_load: None,
         gpu: None,
         keys: HashSet::new(),
         gilrs,
@@ -8332,6 +8407,18 @@ fn write_backup(dir: &Path, loaded: &[u8], now: &[u8]) -> std::io::Result<()> {
     }
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join(romset::kept::Kept::BackupRam.file()), now)
+}
+
+#[cfg(test)]
+mod shot_option_tests {
+    #[test]
+    fn shot_frames_without_fast_is_refused_with_a_reason() {
+        assert!(super::shot_frames_need_fast(false, false).is_ok());
+        assert!(super::shot_frames_need_fast(false, true).is_ok());
+        assert!(super::shot_frames_need_fast(true, true).is_ok());
+        let e = super::shot_frames_need_fast(true, false).unwrap_err();
+        assert!(e.contains("--shot-frames needs --fast"), "{e}");
+    }
 }
 
 #[cfg(test)]

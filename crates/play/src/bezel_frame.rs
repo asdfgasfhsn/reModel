@@ -17,6 +17,13 @@ pub const MAX_SIDE: usize = 4096;
 /// How long a new window size must hold before the frame is composed for it.
 const RESIZE_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 
+/// A window with a side under this is given no frame (nothing to compose,
+/// and the slices of a tiny window are degenerate).
+pub const MIN_SIDE: u32 = 32;
+
+/// Spans a sidecar's `keep` may name for each band.
+pub const MAX_KEEP: usize = 16;
+
 /// How the frame meets a picture whose shape differs from its window's
 /// (the "When wide" row; `bezel_wide` in the settings files).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -247,6 +254,9 @@ impl Sidecar {
     pub fn parse(text: &str) -> (Sidecar, Vec<String>) {
         let mut s = Sidecar::default();
         let mut bad = Vec::new();
+        // Entries dropped for the limits (lamps, binds, layers, kept spans):
+        // said once, not once each.
+        let mut over = 0usize;
         for line in text.lines() {
             let line = strip_comment(line).trim();
             let Some((k, v)) = line.split_once('=') else {
@@ -268,7 +278,13 @@ impl Sidecar {
                     good
                 }
                 "lighting" => Lighting::parse(&v).map(|l| s.lighting = Some(l)).is_some(),
-                "keep" => parse_keep(&v).map(|(band, spans)| s.keep[band].extend(spans)).is_some(),
+                "keep" => parse_keep(&v)
+                    .map(|(band, spans)| {
+                        let room = MAX_KEEP.saturating_sub(s.keep[band].len());
+                        over += spans.len().saturating_sub(room);
+                        s.keep[band].extend(spans.into_iter().take(room));
+                    })
+                    .is_some(),
                 "wide" => Fill::parse(&v).map(|f| s.wide = Some(f)).is_some(),
                 "wing" => parse_wing(raw)
                     .map(|w| {
@@ -288,6 +304,10 @@ impl Sidecar {
                 }
                 "layer" | "lamp" | "bind" => match std::sync::Arc::make_mut(&mut s.spec).add(&k, &v) {
                     Ok(()) => true,
+                    Err(e) if crate::surround::is_limit(&e) => {
+                        over += 1;
+                        continue;
+                    }
                     Err(e) => {
                         bad.push(e);
                         continue;
@@ -304,6 +324,14 @@ impl Sidecar {
         }
         for t in s.spec.unknown_targets() {
             bad.push(format!("bind: {t} is not streaks, spill or a lamp of this file"));
+        }
+        if over > 0 {
+            bad.push(format!(
+                "{over} entries over the limits ({} layers, {} lamps, {} binds, {MAX_KEEP} kept spans a band) were ignored",
+                crate::surround::MAX_LAYERS,
+                crate::surround::MAX_LAMPS,
+                crate::surround::MAX_BINDS
+            ));
         }
         (s, bad)
     }
@@ -532,7 +560,7 @@ pub fn load_art(path: &Path) -> Result<(Art, Sidecar), String> {
     }
     let pic = crate::art::decode_file(&bytes).map_err(|e| format!("{name}: {e}"))?;
     let side = path.with_extension("txt");
-    let (sidecar, notes) = match std::fs::read_to_string(&side) {
+    let (mut sidecar, notes) = match std::fs::read_to_string(&side) {
         Ok(t) => Sidecar::parse(&t),
         Err(_) => (Sidecar::default(), Vec::new()),
     };
@@ -543,6 +571,10 @@ pub fn load_art(path: &Path) -> Result<(Art, Sidecar), String> {
     let mut art = from_pixels(&name, pic.size, pic.rgba, sidecar.window)?;
     let k = art.size[0] as f32 / decoded_w;
     art.keep = sidecar.keep.clone().map(|b| b.into_iter().map(|s| s.map(|v| v * k)).collect());
+    // The lamps are in the art's pixels as decoded, like `window` and `keep`.
+    if k != 1.0 {
+        std::sync::Arc::make_mut(&mut sidecar.spec).lamps.iter_mut().for_each(|l| l.rect = l.rect.map(|v| v * k));
+    }
     if art.win.aspect() < 0.2 || art.win.aspect() > 8.0 {
         return Err(format!("{name}: the window's shape is not a picture's"));
     }
@@ -623,26 +655,86 @@ pub fn files(dir: &Path, game: &romset::Game) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Wakes the window's event loop (a redraw), from the worker that finished
+/// a composition.
+pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 /// A frame in use.
 pub struct Frame {
     /// The file's name, as the menu lists it (tests read it).
     #[allow(dead_code)]
     pub name: String,
-    pub art: Art,
+    pub art: std::sync::Arc<Art>,
     pub sidecar: Sidecar,
     /// The pictures the sidecar's `wing` and `marquee` lines name.
-    extras: Extras,
-    cache: Option<(Key, Image)>,
-    /// The gloss mask as art (its luma in the colour, the art's alpha), and
-    /// the mask composed for the window like `cache`.
-    gloss: Option<Art>,
-    gloss_cache: Option<(Key, Image)>,
+    extras: std::sync::Arc<Extras>,
+    /// The gloss mask as art (its luma in the colour, the art's alpha).
+    gloss: Option<std::sync::Arc<Art>>,
+    /// The last composition the window drew (for `images`).
+    cache: Option<Ready>,
+    /// The composition being made on a worker, and what it is for.
+    pending: Option<(Key, std::sync::mpsc::Receiver<Composed>)>,
+    /// A key whose composition failed (a panic on the worker): not retried.
+    failed: Option<Key>,
     /// A window size the cache is not for yet, and since when it has been asked for.
     settling: Option<([u32; 2], std::time::Instant)>,
+    /// The last composition a still asked for (`still`), kept apart from the
+    /// window's, so a shot at another size does not disturb it.
+    still: Option<Ready>,
+    /// Asked to redraw when a composition is ready.
+    pub wake: Option<Wake>,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 struct Key(Fit, [i32; 4], [i32; 4], [u32; 2], bool);
+
+/// A composition kept: the bezel and its gloss mask, made together for one key.
+struct Ready {
+    key: Key,
+    images: Images,
+}
+
+/// The frame composed for a window, with the gloss mask (when the frame has
+/// one) composed with it, for the same size.
+#[derive(Clone)]
+pub struct Images {
+    pub frame: Image,
+    pub gloss: Option<Image>,
+}
+
+/// What a worker hands back.
+struct Composed {
+    frame: egui::ColorImage,
+    gloss: Option<egui::ColorImage>,
+}
+
+/// Everything a composition reads, owned (or shared) so it can run on a thread.
+struct Job {
+    art: std::sync::Arc<Art>,
+    gloss: Option<std::sync::Arc<Art>>,
+    extras: std::sync::Arc<Extras>,
+    fit: Fit,
+    size: [u32; 2],
+    aspect: f32,
+    backdrop_too: bool,
+    fill: Fill,
+    top: f32,
+}
+
+impl Job {
+    fn run(&self) -> Composed {
+        let [w, h] = self.size.map(|v| v as usize);
+        let dress = Dress { fill: self.fill, extras: Some(&self.extras), top: self.top };
+        let frame = compose_in(&self.art, self.fit, w, h, self.aspect, self.backdrop_too, &dress);
+        // The mask is placed as the art is (a marquee moves both down); no
+        // fills beside it, and no backdrop.
+        let gloss = self.gloss.as_ref().map(|m| {
+            let dress = Dress { fill: Fill::Spill, extras: None, top: self.top };
+            compose_in(m, self.fit, w, h, self.aspect, false, &dress)
+        });
+        Composed { frame, gloss }
+    }
+}
 
 /// A picture beside the frame: straight RGBA.
 struct Pic {
@@ -751,21 +843,30 @@ pub fn lookup(dir: &Path, game: &romset::Game, pick: &str) -> Option<Frame> {
                 eprintln!("bezel: {} uses {name}", game.id);
                 let extras = Extras::load(p.parent().unwrap_or(Path::new(".")), &sidecar);
                 let gloss = load_gloss(&p, &sidecar, &art);
-                return Some(Frame {
-                    name,
-                    art,
-                    sidecar,
-                    extras,
-                    cache: None,
-                    gloss,
-                    gloss_cache: None,
-                    settling: None,
-                });
+                return Some(Frame::new(name, art, sidecar, extras, gloss));
             }
             Err(e) => eprintln!("bezel: skipped {e}"),
         }
     }
     None
+}
+
+impl Frame {
+    fn new(name: String, art: Art, sidecar: Sidecar, extras: Extras, gloss: Option<Art>) -> Frame {
+        Frame {
+            name,
+            art: art.into(),
+            sidecar,
+            extras: extras.into(),
+            gloss: gloss.map(Into::into),
+            cache: None,
+            pending: None,
+            failed: None,
+            settling: None,
+            still: None,
+            wake: None,
+        }
+    }
 }
 
 /// The sidecar's gloss mask beside the frame at `frame`, as an `Art` the
@@ -1015,45 +1116,82 @@ fn plain_frame(fr: [f32; 4], pic: [f32; 4], rad: f32, avg: [f32; 3]) -> (usize, 
     (w, h, px)
 }
 
-/// The window's backdrop, premultiplied RGBA: dark and soft, tinted by the
-/// art, the picture rectangle cut out.
-fn backdrop(w: usize, h: usize, pic: [f32; 4], avg: [f32; 3]) -> Vec<u8> {
+/// The window's backdrop, premultiplied RGBA, written into the columns
+/// `cols` of `px` (`w` x `h`): dark and soft, tinted by the art, the
+/// picture rectangle cut out.
+fn backdrop_cols(px: &mut [u8], w: usize, h: usize, pic: [f32; 4], avg: [f32; 3], cols: std::ops::Range<usize>) {
     let tint = avg.map(|c| 6.0 + c * 0.07);
-    let mut px = Vec::with_capacity(w * h * 4);
     for y in 0..h {
-        for x in 0..w {
+        for x in cols.clone() {
             let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
             let (dx, dy) = ((fx - w as f32 / 2.0) / (w as f32 / 2.0), (fy - h as f32 / 2.0) / (h as f32 / 2.0));
             let k = (1.0 - 0.55 * (dx * dx * 0.6 + dy * dy * 0.9)).clamp(0.25, 1.0);
             let inside = fx > pic[0] && fx < pic[0] + pic[2] && fy > pic[1] && fy < pic[1] + pic[3];
             let c = tint.map(|t| (t * k * 1.6) as u8);
-            px.extend_from_slice(&[c[0], c[1], c[2], if inside { 0 } else { 255 }]);
+            let o = (y * w + x) * 4;
+            px[o..o + 4].copy_from_slice(&[c[0], c[1], c[2], if inside { 0 } else { 255 }]);
         }
     }
+}
+
+/// The whole window's backdrop (test reference for `backdrop_cols`).
+#[cfg(test)]
+fn backdrop(w: usize, h: usize, pic: [f32; 4], avg: [f32; 3]) -> Vec<u8> {
+    let mut px = vec![0; w * h * 4];
+    backdrop_cols(&mut px, w, h, pic, avg, 0..w);
     px
 }
 
-/// `layer` (premultiplied floats, `dw` x `dh`) laid over `out` (premultiplied
-/// RGBA bytes, `w` x `h`) with its top left at (`x0`, `y0`), clipped.
+/// One row of premultiplied floats laid over `out` at (`x0`, `y`), clipped.
+fn over_row(out: &mut [u8], w: usize, h: usize, row: &[f32], x0: isize, y: isize) {
+    if y < 0 || y >= h as isize {
+        return;
+    }
+    let dw = row.len() / 4;
+    let (lo, hi) = ((-x0).clamp(0, dw as isize) as usize, (w as isize - x0).clamp(0, dw as isize) as usize);
+    for lx in lo..hi {
+        let x = (x0 + lx as isize) as usize;
+        let s = &row[lx * 4..lx * 4 + 4];
+        let o = &mut out[(y as usize * w + x) * 4..(y as usize * w + x) * 4 + 4];
+        let k = 1.0 - s[3];
+        for c in 0..4 {
+            o[c] = (s[c] * 255.0 + o[c] as f32 * k).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// The source rectangle `r` of `src` (`sw` wide) scaled to `dw` x `dh` and
+/// laid over `out` at (`x0`, `y0`), a row at a time: no buffer of the whole
+/// slice (a slice of a 4K window is megapixels of floats).
 #[allow(clippy::too_many_arguments)]
-fn over(out: &mut [u8], w: usize, h: usize, layer: &[f32], dw: usize, dh: usize, x0: isize, y0: isize) {
-    for ly in 0..dh {
-        let y = y0 + ly as isize;
-        if y < 0 || y >= h as isize {
-            continue;
+fn over_slice(
+    out: &mut [u8],
+    w: usize,
+    h: usize,
+    src: &[u8],
+    sw: usize,
+    r: [usize; 4],
+    [dw, dh]: [usize; 2],
+    x0: isize,
+    y0: isize,
+) {
+    let mut ly = 0isize;
+    resample_rows(src, sw, r, [dw, dh], |row| {
+        over_row(out, w, h, row, x0, y0 + ly);
+        ly += 1;
+    });
+}
+
+/// `plain` (straight RGBA, `fw` x `fh`) laid over `out` at (`x0`, `y0`).
+#[allow(clippy::too_many_arguments)]
+fn over_plain(out: &mut [u8], w: usize, h: usize, plain: &[u8], fw: usize, x0: isize, y0: isize) {
+    let mut row = vec![0.0f32; fw * 4];
+    for (ly, src) in plain.chunks_exact(fw * 4).enumerate() {
+        for (d, p) in row.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
+            let a = p[3] as f32 / 255.0;
+            d.copy_from_slice(&[p[0] as f32 / 255.0 * a, p[1] as f32 / 255.0 * a, p[2] as f32 / 255.0 * a, a]);
         }
-        for lx in 0..dw {
-            let x = x0 + lx as isize;
-            if x < 0 || x >= w as isize {
-                continue;
-            }
-            let s = &layer[(ly * dw + lx) * 4..(ly * dw + lx) * 4 + 4];
-            let o = &mut out[(y as usize * w + x as usize) * 4..(y as usize * w + x as usize) * 4 + 4];
-            let k = 1.0 - s[3];
-            for c in 0..4 {
-                o[c] = (s[c] * 255.0 + o[c] as f32 * k).round().clamp(0.0, 255.0) as u8;
-            }
-        }
+        over_row(out, w, h, &row, x0, y0 + ly as isize);
     }
 }
 
@@ -1148,34 +1286,31 @@ fn paint_mirror(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], pic: [f32; 4]) 
 }
 
 fn compose_in(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: bool, dress: &Dress) -> egui::ColorImage {
+    if w < MIN_SIDE as usize || h < MIN_SIDE as usize {
+        return egui::ColorImage::filled([w, h], egui::Color32::TRANSPARENT);
+    }
     let l = layout_top(art, fit, w as f32, h as f32, pa, dress.top);
     let pic = picture_top(art, fit, w as u32, h as u32, pa, dress.top).map(|v| v as f32);
-    let mut px = if backdrop_too { backdrop(w, h, pic, art.avg) } else { vec![0; w * h * 4] };
-    let (side_l, side_r) = (l.fr[0].round().max(0.0) as usize, (l.fr[0] + l.fr[2]).round().min(w as f32) as usize);
+    let mut px = vec![0u8; w * h * 4];
+    if backdrop_too {
+        backdrop_cols(&mut px, w, h, pic, art.avg, 0..w);
+    }
+    // The frame's left and right edges, kept inside the window and in order
+    // (a frame wider than a small window would otherwise cut past its ends).
+    let side_l = (l.fr[0].round().max(0.0) as usize).min(w);
+    let side_r = ((l.fr[0] + l.fr[2]).round().max(0.0) as usize).clamp(side_l, w);
     if dress.fill == Fill::Dark && !backdrop_too {
-        // Explicitly dark beside the frame, though the spill is on: cover it.
-        let bd = backdrop(w, h, pic, art.avg);
-        for y in 0..h {
-            let row = y * w * 4;
-            px[row..row + side_l * 4].copy_from_slice(&bd[row..row + side_l * 4]);
-            px[row + side_r * 4..row + w * 4].copy_from_slice(&bd[row + side_r * 4..row + w * 4]);
-        }
+        // Explicitly dark beside the frame, though the spill is on: only
+        // those columns are made.
+        backdrop_cols(&mut px, w, h, pic, art.avg, 0..side_l);
+        backdrop_cols(&mut px, w, h, pic, art.avg, side_r..w);
     }
     if let (Fill::Wings, Some(e)) = (dress.fill, dress.extras) {
         paint_wings(&mut px, w, h, l.fr, e);
     }
     if fit == Fit::Procedural {
-        let (fw, fh, plain) = plain_frame(l.fr, pic, l.rad, art.avg);
-        let layer: Vec<f32> = plain
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|p| {
-                let a = p[3] as f32 / 255.0;
-                [p[0] as f32 / 255.0 * a, p[1] as f32 / 255.0 * a, p[2] as f32 / 255.0 * a, a]
-            })
-            .collect();
-        over(&mut px, w, h, &layer, fw, fh, l.fr[0].round() as isize, l.fr[1].round() as isize);
+        let (fw, _fh, plain) = plain_frame(l.fr, pic, l.rad, art.avg);
+        over_plain(&mut px, w, h, &plain, fw, l.fr[0].round() as isize, l.fr[1].round() as isize);
     } else {
         let [aw, ah] = art.size;
         let v = l.v.map(|t| ((t * ah as f32).round() as usize).min(ah));
@@ -1194,8 +1329,7 @@ fn compose_in(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: bo
                 if (i, j) == (1, 1) && clear_rect(&art.rgba, aw, src) {
                     continue;
                 }
-                let layer = resample_rect(&art.rgba, aw, src, [dw, dh]);
-                over(&mut px, w, h, &layer, dw, dh, xs[i], ys[j]);
+                over_slice(&mut px, w, h, &art.rgba, aw, src, [dw, dh], xs[i], ys[j]);
             }
         }
     }
@@ -1212,9 +1346,8 @@ fn compose_in(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: bo
             if let Some(m) = dress.extras.and_then(|e| e.marquee.as_ref()).filter(|_| dress.top >= 1.0) {
                 let mh = dress.top.round() as usize;
                 let mw = ((m.size[0] as f32 * mh as f32 / m.size[1] as f32).round() as usize).max(1);
-                let layer = resample_rect(&m.rgba, m.size[0], [0, 0, m.size[0], m.size[1]], [mw, mh]);
                 let x0 = (l.fr[0] + l.fr[2] / 2.0 - mw as f32 / 2.0).round() as isize;
-                over(&mut px, w, h, &layer, mw, mh, x0, 0);
+                over_slice(&mut px, w, h, &m.rgba, m.size[0], [0, 0, m.size[0], m.size[1]], [mw, mh], x0, 0);
             }
         }
         _ => {}
@@ -1245,17 +1378,32 @@ fn feather(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], border: [f32; 2], si
     if !(lx || rx || ty || by_edge) {
         return;
     }
-    for y in 0..h {
+    // Only the bands the fades reach are visited (the rest is 1): the
+    // frame's rows and columns, and in them a band along each edge. What
+    // lies outside the frame is not touched (the spill's side is clear).
+    let lim = |v: f32, max: usize| (v.max(0.0) as usize).min(max);
+    let (xa, xb) = (lim(x0.floor(), w), lim(x1.ceil(), w));
+    let (ya, yb) = (lim(y0.floor(), h), lim(y1.ceil(), h));
+    let (left_end, right_start) = (lim((x0 + bx).ceil() + 1.0, w), lim((x1 - bx).floor() - 1.0, w));
+    for y in ya..yb {
         let fy = edge(y as f32 + 0.5 - y0, by, ty).min(edge(y1 - y as f32 - 0.5, by, by_edge));
-        for x in 0..w {
-            if !sides && (x as f32 + 0.5 < x0 || x as f32 + 0.5 > x1) {
-                continue;
+        let columns = |r: std::ops::Range<usize>, px: &mut [u8]| {
+            for x in r {
+                if !sides && (x as f32 + 0.5 < x0 || x as f32 + 0.5 > x1) {
+                    continue;
+                }
+                let k = edge(x as f32 + 0.5 - x0, bx, lx).min(edge(x1 - x as f32 - 0.5, bx, rx)).min(fy);
+                if k < 1.0 {
+                    let o = (y * w + x) * 4;
+                    px[o..o + 4].iter_mut().for_each(|c| *c = (*c as f32 * k).round() as u8);
+                }
             }
-            let k = edge(x as f32 + 0.5 - x0, bx, lx).min(edge(x1 - x as f32 - 0.5, bx, rx)).min(fy);
-            if k < 1.0 {
-                let o = (y * w + x) * 4;
-                px[o..o + 4].iter_mut().for_each(|c| *c = (*c as f32 * k).round() as u8);
-            }
+        };
+        if fy < 1.0 {
+            columns(xa..xb, px);
+        } else {
+            columns(xa..left_end.clamp(xa, xb), px);
+            columns(right_start.clamp(xa, xb).max(left_end.clamp(xa, xb))..xb, px);
         }
     }
 }
@@ -1334,22 +1482,74 @@ impl Frame {
         picture_top(&self.art, plan.fit, w, h, plan.aspect, self.top(plan, w, h))
     }
 
-    /// The bezel for a window of `w` x `h` pixels, composed once and kept
-    /// until the window or picture shape changes. `backdrop_too`: with its
-    /// dark backdrop (the spill replaces that in the surround's Both).
-    pub fn image(&mut self, plan: Plan, w: u32, h: u32, backdrop_too: bool) -> Image {
+    fn key(&self, plan: Plan, w: u32, h: u32, backdrop_too: bool) -> Key {
         let pic = self.picture(plan, w, h).map(|v| v as i32);
         let top = self.top(plan, w, h);
-        let key = Key(
+        Key(
             plan.fit,
             pic,
             [(plan.aspect * 1000.0) as i32, self.fill_in(plan, w, h) as i32, top as i32, 0],
             [w, h],
             backdrop_too,
-        );
-        if let Some(c) = self.cache.as_ref().filter(|c| c.0 != key && c.0 .3 != key.3) {
-            // The window is being resized: keep the last frame (the GPU
-            // stretches it) until the size has held for a moment.
+        )
+    }
+
+    fn job(&self, plan: Plan, w: u32, h: u32, backdrop_too: bool) -> Job {
+        Job {
+            art: self.art.clone(),
+            // (A plain generated frame has no art for the mask to follow.)
+            gloss: self.gloss.clone().filter(|_| plan.fit != Fit::Procedural),
+            extras: self.extras.clone(),
+            fit: plan.fit,
+            size: [w, h],
+            aspect: plan.aspect,
+            backdrop_too,
+            fill: self.fill_in(plan, w, h),
+            top: self.top(plan, w, h),
+        }
+    }
+
+    fn ready(key: Key, done: Composed) -> Ready {
+        let frame = Image::fresh(std::sync::Arc::new(done.frame));
+        let gloss = done.gloss.map(|g| Image::fresh(std::sync::Arc::new(g)));
+        Ready { key, images: Images { frame, gloss } }
+    }
+
+    /// The bezel for a window of `w` x `h` pixels, and its gloss mask, for
+    /// drawing now. They are composed on a worker thread, together, for one
+    /// key (the exact picture, fit, fill and window size), and kept until
+    /// that changes; until a new one is ready the last one is returned (None
+    /// before the first: the first few frames of a game have no frame).
+    /// While a window is being resized the last one is kept until the size
+    /// has held for `RESIZE_SETTLE`. `backdrop_too`: with its dark backdrop
+    /// (the spill replaces that in the surround's Both). The images carry
+    /// their own size (`pixels.size`), which is the window's when they are
+    /// for it and the earlier one's while a new one is made.
+    pub fn images(&mut self, plan: Plan, w: u32, h: u32, backdrop_too: bool) -> Option<Images> {
+        if w < MIN_SIDE || h < MIN_SIDE {
+            return None;
+        }
+        let key = self.key(plan, w, h, backdrop_too);
+        // A finished composition: kept if it is the one asked for now.
+        if let Some((k, rx)) = self.pending.take() {
+            match rx.try_recv() {
+                Ok(done) if k == key => self.cache = Some(Self::ready(k, done)),
+                Ok(_) => {}
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.pending = Some((k, rx)),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.failed = Some(k),
+            }
+        }
+        if self.cache.as_ref().is_some_and(|c| c.key == key) {
+            self.settling = None;
+            return self.cache.as_ref().map(|c| c.images.clone());
+        }
+        let stale = self.cache.as_ref().map(|c| c.images.clone());
+        if self.pending.is_some() || self.failed.as_ref() == Some(&key) {
+            return stale;
+        }
+        if self.cache.as_ref().is_some_and(|c| c.key.3 != key.3) {
+            // The window is being resized: keep the last frame (the surround
+            // pass scales it to the window) until the size has held a moment.
             let now = std::time::Instant::now();
             let since = match self.settling {
                 Some((s, t)) if s == key.3 => t,
@@ -1359,49 +1559,65 @@ impl Frame {
                 }
             };
             if now.duration_since(since) < RESIZE_SETTLE {
-                return c.1.clone();
+                return stale;
             }
         }
-        if self.cache.as_ref().is_none_or(|c| c.0 != key) {
-            self.settling = None;
-            let dress = Dress { fill: self.fill_in(plan, w, h), extras: Some(&self.extras), top };
-            let img = compose_in(&self.art, plan.fit, w as usize, h as usize, plan.aspect, backdrop_too, &dress);
-            let id = IMAGE_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            self.cache = Some((key, Image { id, pixels: std::sync::Arc::new(img) }));
+        self.settling = None;
+        let job = self.job(plan, w, h, backdrop_too);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let wake = self.wake.clone();
+        let spawned = std::thread::Builder::new().name("bezel compose".into()).spawn(move || {
+            let t = std::time::Instant::now();
+            let done = job.run();
+            eprintln!("bezel: composed {}x{} in {:.0} ms", job.size[0], job.size[1], t.elapsed().as_secs_f64() * 1e3);
+            let _ = tx.send(done);
+            if let Some(wake) = wake {
+                wake();
+            }
+        });
+        match spawned {
+            Ok(_) => self.pending = Some((key, rx)),
+            Err(e) => {
+                eprintln!("bezel: cannot start the composing thread: {e}");
+                self.failed = Some(key);
+            }
         }
-        self.cache.as_ref().map(|c| c.1.clone()).expect("just made")
+        stale
     }
 
-    /// The gloss mask composed for a window (red, premultiplied by the art's
-    /// alpha), when the sidecar has one and the fit draws art. Follows
-    /// `image`: while a resize settles it keeps the last one.
-    pub fn gloss_image(&mut self, plan: Plan, w: u32, h: u32) -> Option<Image> {
-        let mask = self.gloss.as_ref().filter(|_| plan.fit != Fit::Procedural)?;
-        let pic = self.picture(plan, w, h).map(|v| v as i32);
-        let top = self.top(plan, w, h);
-        let key = Key(plan.fit, pic, [(plan.aspect * 1000.0) as i32, 0, top as i32, 0], [w, h], false);
-        if self.settling.is_some() && self.gloss_cache.as_ref().is_some_and(|c| c.0 != key) {
-            return self.gloss_cache.as_ref().map(|c| c.1.clone());
+    /// The bezel and its mask for a still (`--shot`, a snapshot): composed
+    /// here and now for exactly this size (no settling), kept in a cache of
+    /// its own so the window's is not disturbed.
+    pub fn still(&mut self, plan: Plan, w: u32, h: u32, backdrop_too: bool) -> Option<Images> {
+        if w < MIN_SIDE || h < MIN_SIDE {
+            return None;
         }
-        if self.gloss_cache.as_ref().is_none_or(|c| c.0 != key) {
-            // Placed as the art is (a marquee moves both down); no fills beside it.
-            let dress = Dress { fill: Fill::Spill, extras: None, top };
-            let img = compose_in(mask, plan.fit, w as usize, h as usize, plan.aspect, false, &dress);
-            let id = IMAGE_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            self.gloss_cache = Some((key, Image { id, pixels: std::sync::Arc::new(img) }));
+        let key = self.key(plan, w, h, backdrop_too);
+        if self.still.as_ref().is_none_or(|c| c.key != key) {
+            let done = self.job(plan, w, h, backdrop_too).run();
+            self.still = Some(Self::ready(key, done));
         }
-        self.gloss_cache.as_ref().map(|c| c.1.clone())
+        self.still.as_ref().map(|c| c.images.clone())
+    }
+
+    /// Whether a composition is being made (the window will be woken).
+    #[allow(dead_code)]
+    pub fn busy(&self) -> bool {
+        self.pending.is_some()
     }
 
     /// Where the sidecar's lamps are in a `w` x `h` window: x, y, width,
     /// height in pixels, in the spec's order (the art's pixels carried
     /// through the same slices as the art; a plain generated frame has no
-    /// art, so no lamps).
+    /// art, so no lamps). A lamp over the picture is cut to its largest part
+    /// outside it (or put out of the window if none), so it does not light
+    /// the game's own picture.
     pub fn lamp_rects(&self, plan: Plan, w: u32, h: u32) -> Vec<[f32; 4]> {
         if plan.fit == Fit::Procedural {
             return Vec::new();
         }
         let l = self.layout(plan, w, h);
+        let pic = self.picture(plan, w, h).map(|v| v as f32);
         let [aw, ah] = self.art.size.map(|v| v as f32);
         // Art pixel -> window pixel along an axis, through the slices.
         let map = |v: f32, size: f32, at: &[f32], uv: &[f32]| {
@@ -1427,10 +1643,34 @@ impl Frame {
                 });
                 let (x0, x1) = (map(x, aw, &cx, &cu), map(x + lw, aw, &cx, &cu));
                 let (y0, y1) = (map(y, ah, &l.y, &l.v), map(y + lh, ah, &l.y, &l.v));
-                [x0, y0, x1 - x0, y1 - y0]
+                outside([x0, y0, x1 - x0, y1 - y0], pic)
             })
             .collect()
     }
+}
+
+/// Where a lamp is put when none of it is outside the picture.
+const PARKED: [f32; 4] = [-1.0e6, -1.0e6, 1.0, 1.0];
+
+/// `r` (x, y, w, h) cut to its largest rectangle outside `pic`: `r` itself
+/// when they do not overlap, `PARKED` when `r` is inside `pic`.
+fn outside(r: [f32; 4], pic: [f32; 4]) -> [f32; 4] {
+    let (x1, y1, px1, py1) = (r[0] + r[2], r[1] + r[3], pic[0] + pic[2], pic[1] + pic[3]);
+    if x1 <= pic[0] || r[0] >= px1 || y1 <= pic[1] || r[1] >= py1 {
+        return r;
+    }
+    // The parts left, right, above and below the picture.
+    let parts = [
+        [r[0], r[1], pic[0] - r[0], r[3]],
+        [px1, r[1], x1 - px1, r[3]],
+        [r[0], r[1], r[2], pic[1] - r[1]],
+        [r[0], py1, r[2], y1 - py1],
+    ];
+    parts
+        .into_iter()
+        .filter(|p| p[2] > 0.5 && p[3] > 0.5)
+        .max_by(|a, b| (a[2] * a[3]).total_cmp(&(b[2] * b[3])))
+        .unwrap_or(PARKED)
 }
 
 #[cfg(test)]
@@ -1598,15 +1838,9 @@ mod tests {
 
     #[test]
     fn plan_follows_the_picture_shape_the_setting_and_the_sidecar() {
-        let mk = |stretch| Frame {
-            name: "f.png".into(),
-            art: art(1600, 900, (200, 100, 1400, 800)),
-            sidecar: Sidecar { stretch, ..Default::default() },
-            extras: Extras::default(),
-            cache: None,
-            gloss: None,
-            gloss_cache: None,
-            settling: None,
+        let mk = |stretch| {
+            let sidecar = Sidecar { stretch, ..Default::default() };
+            Frame::new("f.png".into(), art(1600, 900, (200, 100, 1400, 800)), sidecar, Extras::default(), None)
         };
         let win = 1200.0 / 700.0;
         let f = mk(true);
@@ -1631,16 +1865,7 @@ mod tests {
             marquee: sidecar.marquee.as_ref().map(|_| pic(120, 20)),
         };
         // A frame with a 4:3 window (1200 x 900 inside 1600 x 1100).
-        Frame {
-            name: "f.png".into(),
-            art: art(1600, 1100, (200, 100, 1400, 1000)),
-            sidecar,
-            extras,
-            cache: None,
-            gloss: None,
-            gloss_cache: None,
-            settling: None,
-        }
+        Frame::new("f.png".into(), art(1600, 1100, (200, 100, 1400, 1000)), sidecar, extras, None)
     }
 
     #[test]
@@ -1687,7 +1912,7 @@ mod tests {
         // Wings fill the side space: pixels beside the frame are opaque, the
         // opening is clear, and the marquee covers part of the top band.
         let mut f = f;
-        let image = f.image(plan, w, h, true);
+        let image = f.still(plan, w, h, true).unwrap().frame;
         let px = &image.pixels.pixels;
         let at = |x: f32, y: f32| px[y as usize * w as usize + x as usize];
         assert_eq!(at(l.fr[0] / 2.0, h as f32 / 2.0).a(), 255, "left wing");
@@ -1778,7 +2003,7 @@ mod tests {
             let plan = f.plan(Wide::Stretch, 32.0 / 9.0, Mode::Art).unwrap();
             let (w, h) = (3840u32, 1080u32);
             let pic = f.picture(plan, w, h).map(|v| v as f32);
-            let image = f.image(plan, w, h, fill == "dark");
+            let image = f.still(plan, w, h, fill == "dark").unwrap().frame;
             let c = image.pixels.pixels[(h as usize / 2) * w as usize + w as usize / 2];
             assert_eq!(c.a(), 0, "{fill}: the picture opening stays clear");
             let side = image.pixels.pixels[(h as usize / 2) * w as usize + 10];
@@ -1905,6 +2130,345 @@ mod tests {
         let at = |x: u32, y: u32| img.pixels[y as usize * w + x as usize];
         assert_eq!(at(pic[0] + pic[2] / 2, pic[1] + pic[3] / 2).a(), 0);
         assert_eq!(at(0, 0).a(), 255);
+    }
+
+    /// `cargo test -p remodel-play --release compose_timing -- --ignored --nocapture`:
+    /// how long one composition takes at 1080p and 4K (the worker's time).
+    #[test]
+    #[ignore]
+    fn compose_timing() {
+        let a = art(2048, 1536, (256, 128, 1792, 1408));
+        for (w, h) in [(1920usize, 1080usize), (3840, 2160)] {
+            for (name, fit, backdrop) in [
+                ("stretch", Fit::Stretch, false),
+                ("stretch+backdrop", Fit::Stretch, true),
+                ("plain", Fit::Procedural, false),
+            ] {
+                let t = std::time::Instant::now();
+                let img = compose(&a, fit, w, h, 16.0 / 9.0, backdrop);
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                eprintln!("compose {w}x{h} {name}: {ms:.1} ms ({} px)", img.pixels.len());
+            }
+        }
+    }
+
+    // Composition off the main thread, settling, stills and guards.
+
+    /// A frame with a gloss mask the art's size (so the mask follows the
+    /// art's placement) and a lamp.
+    fn glossy(sidecar: &str) -> Frame {
+        let (sidecar, bad) = Sidecar::parse(sidecar);
+        assert!(bad.is_empty(), "{bad:?}");
+        let a = art(1600, 900, (200, 100, 1400, 800));
+        let mask = Art { size: a.size, rgba: a.rgba.clone(), win: a.win, avg: a.avg, keep: Default::default() };
+        Frame::new("g.png".into(), a, sidecar, Extras::default(), Some(mask))
+    }
+
+    fn plan_of(f: &Frame, w: u32, h: u32) -> Plan {
+        f.plan(Wide::Stretch, w as f32 / h as f32, Mode::Both).unwrap()
+    }
+
+    /// `images` until it has the window's own size (or give up).
+    fn wait_for(f: &mut Frame, w: u32, h: u32) -> Images {
+        let plan = plan_of(f, w, h);
+        for _ in 0..2000 {
+            if let Some(i) = f.images(plan, w, h, false).filter(|i| i.frame.pixels.size == [w as usize, h as usize]) {
+                return i;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("no composition for {w}x{h}");
+    }
+
+    /// The pre-band `feather`, as it was: every pixel visited.
+    fn feather_reference(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], border: [f32; 2], sides: bool) {
+        let fw = (w as f32 * 0.03).max(1.0);
+        let (bx, by) = ((border[0].max(0.0) * 0.4).min(fw), (border[1].max(0.0) * 0.4).min(fw));
+        let (x0, x1, y0, y1) = (fr[0], fr[0] + fr[2], fr[1], fr[1] + fr[3]);
+        let edge = |d: f32, f: f32, inside: bool| {
+            if inside && f >= 1.0 {
+                let t = (d / f).clamp(0.0, 1.0);
+                t * t * (3.0 - 2.0 * t)
+            } else {
+                1.0
+            }
+        };
+        let (lx, rx) = (sides && x0 > 1.0, sides && x1 < w as f32 - 1.0);
+        let (ty, by_edge) = (y0 > 1.0, y1 < h as f32 - 1.0);
+        for y in 0..h {
+            let fy = edge(y as f32 + 0.5 - y0, by, ty).min(edge(y1 - y as f32 - 0.5, by, by_edge));
+            for x in 0..w {
+                if !sides && (x as f32 + 0.5 < x0 || x as f32 + 0.5 > x1) {
+                    continue;
+                }
+                let k = edge(x as f32 + 0.5 - x0, bx, lx).min(edge(x1 - x as f32 - 0.5, bx, rx)).min(fy);
+                if k < 1.0 {
+                    let o = (y * w + x) * 4;
+                    px[o..o + 4].iter_mut().for_each(|c| *c = (*c as f32 * k).round() as u8);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn feather_visits_only_its_bands_and_matches_the_full_scan() {
+        let (w, h) = (400usize, 260usize);
+        // Opaque inside the frame, clear outside (as a spill-fill composite is).
+        for (fr, sides) in [
+            ([60.0, 30.0, 280.0, 200.0], true),
+            ([60.0, 30.0, 280.0, 200.0], false),
+            ([0.0, 30.0, 400.0, 200.0], true),
+            ([10.5, 0.0, 380.2, 260.0], true),
+            ([100.3, 40.7, 120.0, 90.0], false),
+        ] {
+            let mut a = vec![0u8; w * h * 4];
+            for y in 0..h {
+                for x in 0..w {
+                    let inside = x as f32 + 0.5 >= fr[0]
+                        && x as f32 + 0.5 <= fr[0] + fr[2]
+                        && y as f32 + 0.5 >= fr[1]
+                        && y as f32 + 0.5 <= fr[1] + fr[3];
+                    if inside {
+                        a[(y * w + x) * 4..(y * w + x) * 4 + 4].copy_from_slice(&[200, 150, 100, 255]);
+                    }
+                }
+            }
+            let mut b = a.clone();
+            feather(&mut a, w, h, fr, [40.0, 30.0], sides);
+            feather_reference(&mut b, w, h, fr, [40.0, 30.0], sides);
+            assert!(a == b, "{fr:?} sides {sides}");
+        }
+    }
+
+    #[test]
+    fn dark_fill_makes_only_the_side_columns_of_the_backdrop() {
+        let a = art(1600, 900, (200, 100, 1400, 800));
+        let (w, h) = (1280usize, 360usize);
+        let dress = Dress { fill: Fill::Dark, extras: None, top: 0.0 };
+        let img = compose_in(&a, Fit::Stretch, w, h, 21.0 / 9.0, false, &dress);
+        let l = layout(&a, Fit::Stretch, w as f32, h as f32, 21.0 / 9.0);
+        let pic = picture(&a, Fit::Stretch, w as u32, h as u32, 21.0 / 9.0).map(|v| v as f32);
+        let bd = backdrop(w, h, pic, a.avg);
+        let x_in = (l.fr[0] / 2.0) as usize;
+        let at = |x: usize, y: usize| img.pixels[y * w + x].to_array();
+        assert_eq!(
+            at(x_in, 100),
+            [bd[(100 * w + x_in) * 4], bd[(100 * w + x_in) * 4 + 1], bd[(100 * w + x_in) * 4 + 2], 255]
+        );
+        assert_eq!(at(w - 3, 5)[3], 255, "the right side too");
+    }
+
+    #[test]
+    fn a_streamed_slice_equals_the_buffered_one() {
+        let src: Vec<u8> = (0..60 * 40 * 4).map(|i| (i * 7 % 251) as u8).collect();
+        for (x0, y0, to) in [(5isize, 3isize, [30usize, 20usize]), (-8, -4, [50, 70]), (40, 25, [60, 30])] {
+            let (w, h) = (64usize, 48usize);
+            let mut a = vec![9u8; w * h * 4];
+            let mut b = a.clone();
+            over_slice(&mut a, w, h, &src, 60, [2, 1, 58, 39], to, x0, y0);
+            let layer = resample_rect(&src, 60, [2, 1, 58, 39], to);
+            for (ly, row) in layer.chunks_exact(to[0] * 4).enumerate() {
+                over_row(&mut b, w, h, row, x0, y0 + ly as isize);
+            }
+            assert!(a == b, "{x0},{y0}");
+        }
+    }
+
+    #[test]
+    fn a_tiny_window_composes_nothing_and_never_panics() {
+        let a = art(1600, 900, (200, 100, 1400, 800));
+        let marquee_extras = Extras::default();
+        for fit in [Fit::Made, Fit::Stretch, Fit::Procedural] {
+            for fill in [Fill::Spill, Fill::Dark, Fill::Mirror, Fill::Wings] {
+                for (w, h) in [(1usize, 1usize), (10, 10), (15, 400), (400, 15), (31, 31), (32, 32), (33, 40), (40, 33)]
+                {
+                    for backdrop_too in [false, true] {
+                        let dress = Dress { fill, extras: Some(&marquee_extras), top: 0.0 };
+                        let img = compose_in(&a, fit, w, h, 21.0 / 9.0, backdrop_too, &dress);
+                        assert_eq!(img.size, [w, h]);
+                        if w < MIN_SIDE as usize || h < MIN_SIDE as usize {
+                            assert!(img.pixels.iter().all(|p| p.a() == 0), "{w}x{h} is blank");
+                        }
+                    }
+                }
+            }
+        }
+        let mut f = wide_frame("wide = dark\n");
+        let plan = f.plan(Wide::Frame, 21.0 / 9.0, Mode::Art).unwrap();
+        assert_eq!(plan.fit, Fit::Procedural);
+        assert!(f.images(plan, 12, 12, false).is_none());
+        assert!(f.still(plan, 20, 400, false).is_none());
+    }
+
+    #[test]
+    fn lamps_are_finite_sane_and_a_summary_says_what_was_dropped() {
+        let ok = "lamp = a 10,20,30,40 #ff0000\n";
+        assert_eq!(Sidecar::parse(ok).0.spec.lamps.len(), 1);
+        for bad in [
+            "lamp = a nan,0,10,10 #fff",
+            "lamp = a 0,nan,10,10 #fff",
+            "lamp = a 0,0,nan,10 #fff",
+            "lamp = a 0,0,10,nan #fff",
+            "lamp = a inf,0,10,10 #fff",
+            "lamp = a 0,0,inf,10 #fff",
+            "lamp = a 0,0,10,-inf #fff",
+            "lamp = a 0,0,0,10 #fff",
+            "lamp = a 1e30,0,10,10 #fff",
+            "lamp = a 0,0,1e30,10 #fff",
+        ] {
+            let (s, notes) = Sidecar::parse(bad);
+            assert!(s.spec.lamps.is_empty(), "{bad}");
+            assert_eq!(notes.len(), 1, "{bad}: {notes:?}");
+        }
+        // Past the limits: one summary line, not one per entry; the limits hold.
+        let mut text = String::new();
+        for i in 0..40 {
+            text += &format!("lamp = l{i} 1,1,5,5 #fff\n");
+        }
+        for _ in 0..60 {
+            text += "bind = streaks lamp.start\n";
+        }
+        for _ in 0..30 {
+            text += "layer = streaks\n";
+        }
+        for i in 0..40 {
+            text += &format!("keep = top {}-{}\n", i * 10, i * 10 + 5);
+        }
+        let (s, notes) = Sidecar::parse(&text);
+        assert_eq!(s.spec.lamps.len(), crate::surround::MAX_LAMPS);
+        assert_eq!(s.spec.binds.len(), crate::surround::MAX_BINDS);
+        assert_eq!(s.spec.layers.len(), crate::surround::MAX_LAYERS);
+        assert_eq!(s.keep[0].len(), MAX_KEEP);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("over the limits"), "{notes:?}");
+        // A long `keep` line is capped too.
+        let line = (0..50).map(|i| format!("{}-{}", i * 10, i * 10 + 5)).collect::<Vec<_>>().join(", ");
+        let (s, notes) = Sidecar::parse(&format!("keep = bottom {line}\n"));
+        assert_eq!(s.keep[1].len(), MAX_KEEP);
+        assert_eq!(notes.len(), 1);
+    }
+
+    #[test]
+    fn lamps_scale_with_a_frame_that_was_scaled_down_on_load() {
+        let d = dir("lampscale");
+        let (w, h) = (4600usize, 1000usize);
+        let mut px = vec![255u8; w * h * 4];
+        for y in 100..900 {
+            for x in 300..4300 {
+                px[(y * w + x) * 4 + 3] = 0;
+            }
+        }
+        std::fs::write(d.join("f.png"), png::encode_rgba(w, h, &px)).unwrap();
+        std::fs::write(d.join("f.txt"), "lamp = a 2000,500,100,50 #ff0000\nwindow = 300,100,4000,800\n").unwrap();
+        let (art, side) = load_art(&d.join("f.png")).unwrap();
+        let k = art.size[0] as f32 / w as f32;
+        assert!(k < 1.0);
+        let r = side.spec.lamps[0].rect;
+        for (got, want) in r.iter().zip([2000.0, 500.0, 100.0, 50.0]) {
+            assert!((got - want * k).abs() < 1e-3, "{r:?}");
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn a_lamp_over_the_picture_is_cut_to_outside_it() {
+        let pic = [100.0, 100.0, 200.0, 100.0];
+        // Clear of it: as it was.
+        assert_eq!(outside([10.0, 10.0, 20.0, 20.0], pic), [10.0, 10.0, 20.0, 20.0]);
+        // Half over its left edge: the part left of it.
+        let r = outside([80.0, 120.0, 40.0, 20.0], pic);
+        assert_eq!(r, [80.0, 120.0, 20.0, 20.0]);
+        // Over a corner: the larger of the two parts, not touching the picture.
+        let r = outside([280.0, 180.0, 60.0, 60.0], pic);
+        assert!(r[0] >= 300.0 || r[1] >= 200.0, "{r:?}");
+        // Inside: put out of the window.
+        assert_eq!(outside([150.0, 120.0, 10.0, 10.0], pic), PARKED);
+        // Whatever the rect, nothing returned overlaps the picture.
+        for x in (0..400).step_by(37) {
+            for y in (0..300).step_by(29) {
+                let r = outside([x as f32, y as f32, 55.0, 45.0], pic);
+                let over = r[0] < 300.0 && r[0] + r[2] > 100.0 && r[1] < 200.0 && r[1] + r[3] > 100.0;
+                assert!(!over, "{x},{y}: {r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_is_composed_on_a_worker_and_the_last_one_is_drawn_meanwhile() {
+        let mut f = glossy("");
+        let woken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let w2 = woken.clone();
+        f.wake = Some(std::sync::Arc::new(move || {
+            w2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+        let plan = plan_of(&f, 640, 360);
+        // The first draw has no frame yet (it is being composed).
+        assert!(f.images(plan, 640, 360, false).is_none());
+        assert!(f.busy());
+        let first = wait_for(&mut f, 640, 360);
+        assert!(woken.load(std::sync::atomic::Ordering::SeqCst) >= 1, "the window is woken when it is done");
+        // The same key is not composed again.
+        let again = f.images(plan, 640, 360, false).unwrap();
+        assert_eq!(first.frame.id, again.frame.id);
+        // The image's own size travels with it, and the pixels are contiguous bytes.
+        assert_eq!(first.frame.pixels.size, [640, 360]);
+        assert_eq!(first.frame.pixels.as_raw().len(), 640 * 360 * 4);
+    }
+
+    #[test]
+    fn a_resize_keeps_the_old_pair_until_it_settles_and_the_gloss_stays_with_the_frame() {
+        let mut f = glossy("");
+        let a = wait_for(&mut f, 640, 360);
+        assert_eq!(a.gloss.as_ref().unwrap().pixels.size, [640, 360]);
+        let plan = plan_of(&f, 800, 450);
+        // New size: the old frame AND its gloss, together, while it settles.
+        let t = std::time::Instant::now();
+        let during = f.images(plan, 800, 450, false).expect("the old one");
+        assert_eq!(during.frame.id, a.frame.id);
+        assert_eq!(during.gloss.as_ref().unwrap().id, a.gloss.as_ref().unwrap().id);
+        assert!(f.settling.is_some());
+        // Back to the cached size before it settles: the settle is over.
+        let plan_a = plan_of(&f, 640, 360);
+        let back = f.images(plan_a, 640, 360, false).unwrap();
+        assert_eq!(back.frame.id, a.frame.id);
+        assert!(f.settling.is_none(), "a matching key clears the settle");
+        // Settled at the new size: both are made for it, and at every call
+        // the frame and gloss have one size.
+        f.images(plan, 800, 450, false);
+        std::thread::sleep(RESIZE_SETTLE + std::time::Duration::from_millis(30));
+        let mut got = None;
+        for _ in 0..2000 {
+            let i = f.images(plan, 800, 450, false).unwrap();
+            assert_eq!(i.frame.pixels.size, i.gloss.as_ref().unwrap().pixels.size, "gloss in step with the frame");
+            if i.frame.pixels.size == [800, 450] {
+                got = Some(i);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let got = got.expect("composed after the settle");
+        assert_ne!(got.frame.id, a.frame.id);
+        assert!(f.settling.is_none());
+        assert!(t.elapsed() >= RESIZE_SETTLE);
+    }
+
+    #[test]
+    fn a_still_takes_its_own_size_at_once_and_leaves_the_windows_cache_alone() {
+        let mut f = glossy("");
+        let live = wait_for(&mut f, 640, 360);
+        let plan = plan_of(&f, 1000, 562);
+        let s = f.still(plan, 1000, 562, false).unwrap();
+        assert_eq!(s.frame.pixels.size, [1000, 562]);
+        assert_eq!(s.gloss.as_ref().unwrap().pixels.size, [1000, 562]);
+        assert!(f.settling.is_none(), "a still does not settle");
+        assert!(f.pending.is_none());
+        // The same still again is the kept one.
+        assert_eq!(f.still(plan, 1000, 562, false).unwrap().frame.id, s.frame.id);
+        // The window's pair is as it was.
+        let plan_live = plan_of(&f, 640, 360);
+        let again = f.images(plan_live, 640, 360, false).unwrap();
+        assert_eq!(again.frame.id, live.frame.id);
+        assert!(f.settling.is_none());
     }
 
     // The lookup.

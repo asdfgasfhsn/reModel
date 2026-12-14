@@ -1263,6 +1263,13 @@ impl Settings {
         }
     }
 
+    /// [`Settings::edit`] kept in memory only: nothing is written to the
+    /// settings files (`--stress-settings`, whose changes are not the
+    /// player's).
+    pub fn edit_unsaved(&mut self, set: &str, new: &GameSettings) {
+        self.apply_edit(set, new, false);
+    }
+
     /// The system settings (the defaults for all games) with `new`'s
     /// changes: System settings edits these, and no game's own change.
     pub fn edit_system(&mut self, new: &GameSettings) {
@@ -1427,6 +1434,27 @@ pub fn save_bindings(game: &romset::Game, b: &romset::Bindings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unsaved_edit_changes_the_settings_and_writes_no_file() {
+        let before = |s: &mut Settings| {
+            (
+                std::fs::read_to_string(path()).ok(),
+                std::fs::read_to_string(game_path("daytona")).ok(),
+                s.resolve("daytona").0,
+            )
+        };
+        let mut s = Settings::default();
+        let (main0, game0, v0) = before(&mut s);
+        let mut v = v0.clone();
+        v.bezel = !v.bezel;
+        v.surround = crate::surround::Mode::Off;
+        s.edit_unsaved("daytona", &v);
+        let (main1, game1, v1) = before(&mut s);
+        assert_eq!((main0, game0), (main1, game1), "no file was written");
+        assert_eq!(v1.bezel, v.bezel);
+        assert_eq!(v1.surround, crate::surround::Mode::Off);
+    }
 
     #[test]
     fn bool_words() {

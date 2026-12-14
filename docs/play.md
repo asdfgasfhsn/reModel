@@ -1914,7 +1914,7 @@ or the menu over a game, left from the pad:
 `--frames N` ends the run when the game reaches frame N (it stops there),
 so `--shot` pictures that frame: with `--input coin-start` the same frame
 the CLI's `--capture` saves, for `gpu-check` to draw beside it.
-`--shot-frames DIR[:FROM]` (with `--fast` and `--frames`) shoots every
+`--shot-frames DIR[:FROM]` (needs `--fast`, refused without it; use `--frames`) shoots every
 game frame from FROM on to `DIR/NNNNNN.png`, one game frame per draw, the
 surround easing by the game's time rather than the clock's, for a clip:
 `ffmpeg -framerate 57.5 -start_number FROM -i DIR/%06d.png -pix_fmt yuv420p clip.mp4`.
@@ -3695,10 +3695,12 @@ Bezel section, moved from Display:
   (`auto`, the default, is the frame's own suggestion, else Subtle),
   `--lighting`.
 
-The frame is composed on the CPU into one image the size of the window,
-which the player filters and keeps until the window or picture shape changes,
-and is drawn by the surround pass (below) after the game's picture and
-before the menu. It's only drawn: emulation, the HUD and the light guns see
+The frame is composed on the CPU, on a worker thread, into one image the
+size of the window (with its gloss mask, for the same size), which the player
+filters and keeps until the window or picture shape changes; the last one is
+drawn meanwhile (the first few frames of a game have none, and a window
+resized settles for 150 ms first). It is drawn by the surround pass (below)
+after the game's picture and before the menu. It's only drawn: emulation, the HUD and the light guns see
 the picture rectangle, and the frame still counts as off the screen.
 
 ### Bezel lighting
@@ -3775,7 +3777,10 @@ notice, and nothing is promised to frames made for it.
    in the art (art pixels, like `window`, carried through the same slices as
    the art, so they stay on their buttons when the frame stretches), its
    brightness the value bound to its name, drawn as light added over the
-   frame with a glow round it. A plain generated frame has none.
+   frame with a glow round it. A plain generated frame has none. A lamp
+   whose rectangle overlaps the game's picture is cut to its largest part
+   outside it (a lamp wholly inside is put out); its glow can still reach
+   into the picture.
 
 *Bindings.* `bind = TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS]`:
 `TARGET` is `streaks` (its rate), `spill` (its brightness) or a lamp's name;
@@ -3790,8 +3795,10 @@ moves by at most 2.5 of that range a second, whatever the binding says (the
 spill's limit above), so neither a lamp nor the spill's brightness can be
 made to strobe from a mashed button. A bind whose target is not `streaks`,
 `spill` or a lamp of the file is logged and does nothing. A lamp with no usable bind stays off. Limits:
-16 layers, 16 lamps, 32 binds; a line that does not read is logged
-(`bezel: FILE.txt: ...`) and skipped.
+16 layers, 16 lamps, 32 binds, 16 `keep` spans a band (entries past a
+limit are dropped and logged as one line); a lamp rectangle must be finite,
+with a positive size and coordinates within 65536; a line that does not read
+is logged (`bezel: FILE.txt: ...`) and skipped.
 
 *Signals, tier 0 (from the controls).*
 `input.start`, `input.view1` to `input.view4` (0 or 1: the buttons the
@@ -4057,14 +4064,15 @@ A user reported that the player "can lock up when changing settings"
 `make settings-stress` are the hunt for it: every MS milliseconds (default
 250), from 4 s into a run, the player makes one change the way the menu
 would, from SEED so a run that hung can be repeated: one to three picture
-and pacing settings at once (wide, bezel, HUD placement, exact, smooth
+and pacing settings at once (wide, bezel, the frame pick, bezel When wide, surround, lighting, HUD placement, exact, smooth
 motion, run-ahead 0 to 3, anti-aliasing, render resolution, temporal, stipple, depth buffer,
 shading, crease, finer levels, brightness balance, texture pack and
 filtering, materials, bloom, CRT, look, the mix), a whole picture style,
 the surface and views at a size (from 1x1 to 3440x1440), fullscreen on or
 off, or the Esc menu open or closed. Each change is a `stress N at S s:`
-line in the log, beside the `settings` line the menu would write, and the
-changes are saved (in the run's own profile, never yours).
+line in the log, beside the `settings` line the menu would write; the
+changes (and fullscreen toggles) are kept in memory only, so nothing a stress
+run does is written to a settings file, yours or the run's.
 `tools/settings-stress.sh` runs each of `GAMES` (default srallyc daytona
 topskatr vf2 vcop2 lastbrnx) with each of `SEEDS` for `SECS` seconds in a
 clean profile, and calls a run that makes no change for `STALL` seconds

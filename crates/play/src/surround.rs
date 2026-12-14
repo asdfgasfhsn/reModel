@@ -70,6 +70,14 @@ pub const MAX_LAYERS: usize = 16;
 pub const MAX_LAMPS: usize = 16;
 pub const MAX_BINDS: usize = 32;
 
+/// Lamp rectangles (art pixels) stay within this, so no sum of them overflows.
+const MAX_COORD: f32 = 65536.0;
+
+/// Whether `e`, from `Spec::add`, says a limit was reached.
+pub fn is_limit(e: &str) -> bool {
+    e.contains(": at most ")
+}
+
 /// A spill style.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SpillStyle {
@@ -206,7 +214,8 @@ fn parse_lamp(v: &str) -> Result<Lamp, String> {
         return Err(format!("lamp: '{name}' is not a usable name"));
     }
     let n: Vec<f32> = p[1].split(',').filter_map(|x| x.trim().parse().ok()).collect();
-    if n.len() != 4 || p[1].split(',').count() != 4 || n[2] <= 0.0 || n[3] <= 0.0 {
+    let sane = n.len() == 4 && n.iter().all(|v| v.is_finite() && v.abs() <= MAX_COORD) && n[2] > 0.0 && n[3] > 0.0;
+    if !sane || p[1].split(',').count() != 4 {
         return Err(bad());
     }
     let color = parse_color(p[2]).ok_or_else(|| format!("lamp: colour '{}' is not #rrggbb", p[2]))?;
