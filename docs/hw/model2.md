@@ -68,7 +68,7 @@ as the 2C's chip does).
 | 9, 10 | `0x1C00012`, `0x1C00014` | switches (the fourth view button is reg 9 bit 0; the gear lever is reg 9 bits 4-6, read through a table at `0x230D1C`: a 4-position H gate as on `srallyc`; reg 10 is read as 16 bits in the test menu: DIP switches, *unconfirmed*). `vcop`: reg 9 bits 0 and 1 are the two guns' triggers (its input test) |
 | 11 | `0x1C00016` | **DIP switches** (`vcop`, *confirmed* from the code, `0x25E0`): bit 7 clear sets automatic reloading, bit 6 the enemies' look (GAME SYSTEM shows both, neither can be changed there), bit 5 a flag at `0x501700` (*unknown*). The model reads `0xFF`, every switch off (active low, as the inputs): manual reloading, which the off-screen shot needs. *Unconfirmed:* the factory setting |
 | 14 | `0x1C0001C` | switches, read with reg 8 as one 16-bit input word |
-| 15 | `0x1C0001E` | an output latch the game sets and clears bits of (lamps, *unconfirmed*) |
+| 15 | `0x1C0001E` | an output latch the game sets and clears bits of. `daytona`'s (*confirmed* by its OUTPUT TEST, LAMP page, `docs/games/daytona.md`, "Surround signals"): bit 0 coin counter pulse, bit 2 START lamp, bits 3-6 VR1-VR4 lamps, bit 7 LEADER lamp; the other games' are *unconfirmed* |
 | 17 | `0x1C00022` | a byte queue the game feeds from a 256-byte ring (the drive board's commands, *unconfirmed*) |
 | 18 | `0x1C00024` | written 0 and 1 at start-up |
 | 26-29 | `0x1C00034`-`0x1C0003A` | written "S", "E", "G", "A" at start-up |

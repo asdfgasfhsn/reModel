@@ -1,0 +1,4 @@
+# Sega Rally Championship's surround signals (docs/games/srallyc.md): see
+# crates/romset/src/games/signals.rs. Found by running the game; the lamp is
+# a hypothesis (no lamp test was driven).
+lamp.view1|5|0x20|UNCONFIRMED. Output port 5 (the 315-5649's port F) bit 5 blinks (32 frames on, 32 off) from the start of the race (frame 2640 of coin-start) and does not change when the view button is pressed (frames 3000 and 3400). By analogy with Daytona, where the blinking bit is the lit view lamp, it is taken to be the view lamp. Bit 0 of the same port is a pulse of about 6 frames at each coin (a coin counter) and is not used here

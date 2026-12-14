@@ -3745,7 +3745,7 @@ made to strobe from a mashed button. A bind whose target is not `streaks`,
 16 layers, 16 lamps, 32 binds; a line that does not read is logged
 (`bezel: FILE.txt: ...`) and skipped.
 
-*Signals (tier 0, from the controls; nothing here reads game memory).*
+*Signals, tier 0 (from the controls).*
 `input.start`, `input.view1` to `input.view4` (0 or 1: the buttons the
 game's own controls name, as the game's ports hold them, so a pad, keys or
 an `--input` script count alike; a game with one `view` button, as Sega
@@ -3753,12 +3753,33 @@ Rally, has it as `input.view1`), and `input.gas` (the accelerator 0 to 1;
 absent in games without one). The picture-derived light is not a signal a
 bind can name yet: it is what the spill and streaks are made from.
 
-*Stand-ins, until the game's own values are mapped.* **Streaks follow
-`input.gas`**, not the car's speed: Daytona's speed address is not
-confirmed, and none is looked for in this step. **Lamps echo the player's
-own buttons**, not the cabinet's lamp outputs, whose bits are not mapped
-yet. Both are bound by name in the sidecar, so a frame keeps working when
-the stand-ins are replaced by the real values.
+*Signals, tier 1 (from the game).* `game.speed` (the car's speed, 0 to 1 of
+the maximum the game's table gives) and `lamp.start`, `lamp.view1` to
+`lamp.view4`, `lamp.leader` (0 or 1: the cabinet lamps as the game's output
+register holds them). They are read on this machine from work RAM and the
+output register after the frame, for display only: nothing reads back into
+the game, so state hashes do not move, and the cost is one word and a few
+bytes per redraw. The surround runs for a game playing alone, so network
+play has nothing to send. Per game, in `crates/romset/src/games/signals/`
+(`docs/games/daytona.md`, "Surround signals"): Daytona has the speed and
+all six lamps (confirmed); Sega Rally has only a `lamp.view1` that is
+unconfirmed. A signal the game does not have is absent, and a bind names
+its fallback by listing the stand-in after it (the first bind whose signal
+exists wins):
+
+```
+bind = streaks game.speed 0.1 0.9 0.1 1 smooth 250
+bind = streaks input.gas 0 1 0.1 1 smooth 350
+bind = start lamp.start
+bind = start input.start 0 1 0.12 1 smooth 60
+```
+
+The lamps blink as the cabinet's do (Daytona's selected view lamp 8 frames
+on, 8 off), and the 2.5-ranges-a-second limit above smooths that to a
+shimmer rather than a strobe; give a lamp bind a `smooth` of 0 to keep it
+that way. Daytona's start lamp was never seen lit outside its lamp test, so
+`lamp.start` stays dark in play; keep `input.start` as its fallback only
+for games with no table.
 
 *Example* (a sidecar for a racing frame, art not shipped):
 
@@ -3767,8 +3788,11 @@ layer = spill rows
 layer = streaks
 lamp  = start 1200,768,160,160 #fff0c8
 lamp  = view1 308,778,140,140 #ff4a4a
+bind  = streaks game.speed 0.1 0.9 0.1 1 smooth 250
 bind  = streaks input.gas 0 1 0.1 1 smooth 350
+bind  = start lamp.start
 bind  = start input.start 0 1 0.12 1 smooth 60
+bind  = view1 lamp.view1
 bind  = view1 input.view1 0 1 0.12 1 smooth 60
 ```
 

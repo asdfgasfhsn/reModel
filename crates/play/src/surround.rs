@@ -117,7 +117,21 @@ pub struct Spec {
 }
 
 /// The signals tier 0 offers a binding (docs/play.md).
-pub const SIGNALS: [&str; 6] = ["input.start", "input.view1", "input.view2", "input.view3", "input.view4", "input.gas"];
+pub const SIGNALS: [&str; 13] = [
+    "input.start",
+    "input.view1",
+    "input.view2",
+    "input.view3",
+    "input.view4",
+    "input.gas",
+    "game.speed",
+    "lamp.start",
+    "lamp.view1",
+    "lamp.view2",
+    "lamp.view3",
+    "lamp.view4",
+    "lamp.leader",
+];
 
 impl Spec {
     /// Targets of binds that name nothing: not `streaks`, `spill` or a lamp.
@@ -258,11 +272,24 @@ pub struct Signals {
     pub start: f32,
     pub view: [f32; 4],
     pub gas: Option<f32>,
+    /// The game's own speed, 0 to 1 of the manifest's maximum (None where
+    /// the game has no speed word found).
+    pub speed: Option<f32>,
+    /// The lamps the game drives (start, view 1 to 4, leader), 0 or 1 each;
+    /// None where the game's lamp bits are not known.
+    pub lamp: [Option<f32>; 6],
 }
 
 impl Signals {
     pub fn get(&self, name: &str) -> Option<f32> {
         match name {
+            "game.speed" => self.speed,
+            "lamp.start" => self.lamp[0],
+            "lamp.view1" => self.lamp[1],
+            "lamp.view2" => self.lamp[2],
+            "lamp.view3" => self.lamp[3],
+            "lamp.view4" => self.lamp[4],
+            "lamp.leader" => self.lamp[5],
             "input.start" => Some(self.start),
             "input.view1" => Some(self.view[0]),
             "input.view2" => Some(self.view[1]),
@@ -272,6 +299,22 @@ impl Signals {
             _ => None,
         }
     }
+}
+
+/// The game's signal table (speed word, lamp bits), parsed once and kept for
+/// the game last asked about. A table that does not parse is an empty one.
+pub fn game_table(game: &romset::Game) -> std::sync::Arc<romset::games::signals::Table> {
+    use std::sync::{Arc, Mutex};
+    static LAST: Mutex<Option<(&'static str, Arc<romset::games::signals::Table>)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((id, t)) = last.as_ref() {
+        if *id == game.id {
+            return t.clone();
+        }
+    }
+    let t = Arc::new(romset::games::signals::parse(romset::games::signals_text(game)).unwrap_or_default());
+    *last = Some((game.id, t.clone()));
+    t
 }
 
 /// `v` mapped from the range `r[0]..r[1]` to `r[2]..r[3]`, clamped to it. An
@@ -445,6 +488,30 @@ mod tests {
         assert_eq!(b.step(&s, &Signals { start: 1.0, ..Default::default() }, 0.016).lamps[0], 1.0);
         let (s2, _) = spec(&[("lamp", "a 1,2,3,4 #fff"), ("bind", "nosuch input.start"), ("bind", "a input.start")]);
         assert_eq!(s2.unknown_targets(), ["nosuch"]);
+    }
+
+    /// The game's own signals win where the game has them, and the input
+    /// stand-ins take over where it has not.
+    #[test]
+    fn game_signals_fall_back_to_input() {
+        let (s, bad) = spec(&[
+            ("lamp", "start 0,0,10,10 #fff"),
+            ("bind", "streaks game.speed 0 1 0 1"),
+            ("bind", "streaks input.gas 0 1 0 0.6"),
+            ("bind", "start lamp.start"),
+            ("bind", "start input.start"),
+        ]);
+        assert!(bad.is_empty(), "{bad:?}");
+        let mut b = Binder::default();
+        let own = Signals { gas: Some(1.0), speed: Some(0.5), lamp: [Some(0.0); 6], start: 1.0, ..Default::default() };
+        let o = b.step(&s, &own, 0.016).clone();
+        assert_eq!((o.rate, o.lamps[0]), (0.5, 0.0));
+        let mut b = Binder::default();
+        let stand_in = Signals { gas: Some(1.0), start: 1.0, ..Default::default() };
+        let o = b.step(&s, &stand_in, 0.016).clone();
+        assert_eq!((o.rate, o.lamps[0]), (0.6, 1.0));
+        assert_eq!(Signals::default().get("lamp.leader"), None);
+        assert_eq!(own.get("lamp.view4"), Some(0.0));
     }
 
     #[test]

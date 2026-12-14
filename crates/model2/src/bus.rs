@@ -1302,6 +1302,16 @@ impl Model2Bus {
         [(0x20_0000, &self.mems[CODE_RAMS[0]].data[..]), (0x50_0000, &self.mems[CODE_RAMS[1]].data[..])]
     }
 
+    /// The output registers the game last wrote, for display only (the
+    /// surround's lamp signals): the original Model 2's I/O registers
+    /// 0-63 where the board has them, else the 315-5649's 16 ports.
+    pub fn output_regs(&self) -> &[u8] {
+        match &self.m2_io {
+            Some(r) => &r[..],
+            None => &self.io_latch[..],
+        }
+    }
+
     /// Write every held cheat's value (what a tour's held poke does, once a
     /// frame before it runs). Nothing with no cheat on.
     pub fn apply_holds(&mut self) {

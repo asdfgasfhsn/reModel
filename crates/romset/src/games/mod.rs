@@ -22,6 +22,7 @@ mod rchase2;
 mod schamp;
 mod segawski;
 mod sgt24h;
+pub mod signals;
 mod skisuprg;
 mod skytargt;
 mod srallyc;
@@ -122,6 +123,18 @@ pub fn pokes(game: &Game) -> &'static str {
 pub fn values(game: &Game) -> &'static str {
     match game.id {
         "topskatr" => include_str!("values/topskatr.txt"),
+        "daytona" => include_str!("values/daytona.txt"),
+        _ => "",
+    }
+}
+
+/// The set's surround signals (`games/signals/`, parsed by [`signals::parse`]):
+/// the work-RAM word that is the speed and the output register bits that
+/// drive the lamps, found by running the game. Empty where there are none.
+pub fn signals_text(game: &Game) -> &'static str {
+    match game.id {
+        "daytona" => include_str!("signals/daytona.txt"),
+        "srallyc" => include_str!("signals/srallyc.txt"),
         _ => "",
     }
 }

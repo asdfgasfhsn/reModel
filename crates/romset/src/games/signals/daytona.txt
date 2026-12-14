@@ -1,0 +1,10 @@
+# Daytona USA's surround signals (docs/games/daytona.md, "Surround signals"):
+# game.speed|ADDR:WIDTH|MAX|note and lamp.NAME|REG|MASK|note, see
+# crates/romset/src/games/signals.rs. Found by running the game.
+game.speed|0x505198:w|320|The speedometer's number in km/h, a 16-bit word in work RAM. Confirmed: read equal to the speedometer digits at six frames of the coin-start race with the accelerator held from frame 2100 (frame 2300 287, 2400 293, 2500 304, 2600 311, 2700 318, 2800 270; Beginner course, automatic). A fixed address in this run; not checked on the other courses. MAX 320 is the top speed seen (318) rounded up, not a limit the game states
+lamp.start|15|0x04|Output register 15 (0x1C0001E) bit 2. Confirmed from the OUTPUT TEST screen's LAMP page (test menu, OUTPUT TEST, LAMP), which lights START, VR1, VR2, VR3, VR4 and LEADER in turn every 21 frames: START read 0x04. Not seen lit outside that test: in attract with a credit in, the credit screens and the race it stayed 0
+lamp.view1|15|0x08|Bit 3 of output register 15. Confirmed: the LAMP test's VR1 step read 0x08, and in a race pressing view 1 made 0x08 the blinking bit (8 frames on, 8 off)
+lamp.view2|15|0x10|Bit 4. Confirmed as view1 (LAMP test VR2; pressing view 2 in a race)
+lamp.view3|15|0x20|Bit 5. Confirmed as view1 (LAMP test VR3; pressing view 3 in a race). It is also the bit that blinks from the start of a race before any view is pressed
+lamp.view4|15|0x40|Bit 6. Confirmed as view1 (LAMP test VR4; pressing view 4 in a race)
+lamp.leader|15|0x80|Bit 7. Confirmed by the LAMP test's LEADER step (0x80). In attract with no credit it blinks too (about 32 frames on, 32 off, in some attract screens and not after a coin goes in)

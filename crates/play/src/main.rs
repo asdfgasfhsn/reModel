@@ -3245,18 +3245,25 @@ impl Play {
 
     /// The tier 0 signals a frame's bindings can use (`surround::SIGNALS`):
     /// the player's controls as the game's ports hold them.
-    fn surround_signals(machine: &model2::Machine) -> surround::Signals {
+    fn surround_signals(machine: &model2::Machine, game: &romset::Game) -> surround::Signals {
         let bus = &machine.bus;
         let c = bus.controls;
         let down = |name: &str| c.button(name).map_or(0.0, |b| (bus.inputs[b.port as usize] & b.bit == 0) as u8 as f32);
         let gas = c.analog("gas").map(|a| {
             ((bus.analog[a.channel as usize] as f32 - a.centre as f32) / a.span.max(1) as f32).clamp(0.0, 1.0)
         });
+        // The game's own: its speed word and the lamps it drives (read
+        // here, on this machine, so network play needs nothing sent).
+        let table = surround::game_table(game);
+        let regs = bus.output_regs();
+        let lamp = ["start", "view1", "view2", "view3", "view4", "leader"].map(|n| table.lamp_of(n, regs));
         surround::Signals {
             start: down("start"),
             // (Sega Rally and others have one `view` button: it is View 1.)
             view: [down("view1").max(down("view")), down("view2"), down("view3"), down("view4")],
             gas,
+            speed: table.speed_of(&bus.work_ram()),
+            lamp,
         }
     }
 
@@ -3282,7 +3289,7 @@ impl Play {
             return None;
         }
         let game = s.game.id;
-        let signals = Self::surround_signals(&s.machine);
+        let signals = Self::surround_signals(&s.machine, s.game);
         let plan = self.frame_plan(w, h).map(|(_, p)| p);
         let spill = mode.spill();
         let bezel = self.values.bezel;
