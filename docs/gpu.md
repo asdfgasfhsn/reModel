@@ -183,7 +183,7 @@ are arithmetic. Cabinet and Showroom differ in strengths only.
 Both passes are measured with timestamp queries round the pass alone (the
 encoder's, not a frame's): `cargo test -p remodel-play --release -- --ignored
 --nocapture surround_pass_cost`, a 4:3 picture covering 90% of the height, a
-grey opaque frame for the "opaque frame" rows, 140 runs each (ms, the mean).
+grey opaque frame for the "opaque frame" rows, 140 runs each on an RTX 2080 SUPER, Vulkan (ms, the mean).
 The table sets the border-only draw (after) against the full-window pass it
 replaced (before):
 
