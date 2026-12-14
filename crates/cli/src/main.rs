@@ -3420,6 +3420,8 @@ fn render(m: &model2::Machine, stream: Option<&[u32]>, path: &std::path::Path) -
         model2::video::lower_floor(&mut rgb3d, &covered, floor);
     }
     let layer3d = Some((&rgb3d[..], &covered[..]));
+    // Tiles through the tile column where the frame is lifted below.
+    let view = view.with_black_lift(b.black_level() > 0.0);
     let mut rgb = match packs.as_mut() {
         Some(p) => {
             let rgb = model2::video::compose_enhanced(b.tile_ram(), b.palette_ram(), layer3d, &view, p);
@@ -3999,7 +4001,9 @@ fn run(
         println!(
             "colour floors 3D {} ({applied}), tile column {tile} ({})",
             fmt(model2::video::solid_floor(b.palette_ram())),
-            if model2::video::TileTable::of(b.palette_ram()).is_curve() {
+            if model2::video::TileTable::of(b.palette_ram(), b.black_level() > 0.0).is_pedestal() {
+                "tiles go through the column: the board lifts its pedestal from the whole picture"
+            } else if model2::video::TileTable::of(b.palette_ram(), false).is_curve() {
                 "tiles go through the column: it is a curve"
             } else {
                 "tiles read the palette's 5 bits: no floor to take off"

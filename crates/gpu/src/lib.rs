@@ -681,6 +681,8 @@ impl MemoryReport {
 struct TileCache {
     tiles: Vec<u8>,
     palette: Vec<u8>,
+    /// `View::black_lift` they were made with.
+    lifted: bool,
     planes: std::sync::Arc<model2::video::Planes>,
     layers: Option<CachedLayers>,
 }
@@ -1584,13 +1586,15 @@ impl Renderer {
 
     /// The tile planes of `tiles` and `palette`, worked out again only if
     /// they differ from the last frame's.
-    fn tile_cache(&mut self, tiles: &[u8], palette: &[u8]) -> &mut TileCache {
-        let same = self.tile_cache.as_ref().is_some_and(|c| c.tiles == tiles && c.palette == palette);
+    fn tile_cache(&mut self, tiles: &[u8], palette: &[u8], lifted: bool) -> &mut TileCache {
+        let same =
+            self.tile_cache.as_ref().is_some_and(|c| c.lifted == lifted && c.tiles == tiles && c.palette == palette);
         if !same {
             self.tile_cache = Some(TileCache {
                 tiles: tiles.to_vec(),
                 palette: palette.to_vec(),
-                planes: std::sync::Arc::new(model2::video::Planes::of(tiles, palette)),
+                lifted,
+                planes: std::sync::Arc::new(model2::video::Planes::of(tiles, palette, lifted)),
                 layers: None,
             });
         }
@@ -1603,7 +1607,7 @@ impl Renderer {
         if !model2::video::HudLayout::needed(view) {
             return Default::default();
         }
-        let planes = self.tile_cache(tiles, palette).planes.clone();
+        let planes = self.tile_cache(tiles, palette, view.black_lift).planes.clone();
         model2::video::HudLayout::with_planes(&planes, view)
     }
 
@@ -1619,7 +1623,7 @@ impl Renderer {
             return std::sync::Arc::new(self.layers_2d(tiles, palette, view, has_3d));
         }
         let key = (view.pad, view.sx, view.sy, view.hud);
-        let cache = self.tile_cache(tiles, palette);
+        let cache = self.tile_cache(tiles, palette, view.black_lift);
         let hit = cache
             .layers
             .as_ref()
@@ -3549,6 +3553,9 @@ impl Renderer {
         format: wgpu::TextureFormat,
         origin: (u32, u32),
     ) {
+        // Tiles go through the colour tables' tile column where the board
+        // lifts a black pedestal from the frame (`TileTable`).
+        let view = &view.with_black_lift(b.black > 0.0);
         self.set_log_frame(b.frame);
         // The side channel of the geometrizer's own frame, unless one was
         // passed in (`set_light_frame`); other geometry has none.

@@ -249,7 +249,10 @@ board (`Model2Bus::black_level`, `video::black_pedestal` and `lift_black`:
 the finished frame, software and GPU alike, stretched as `(v - P) * 255 /
 (255 - P)`), with the pedestal read from the game's own tile column when
 it is such a straight line (until the game writes its tables there is
-none, and tables of another shape change nothing). *Unconfirmed:* what the
+none, and tables of another shape change nothing). The 2D layers go through
+the same pedestal: on this board tile colours are taken from the game's tile
+column (which carries it) so the lift returns them to a straight ramp (6.2).
+*Unconfirmed:* what the
 board's video output itself does (a monitor set up for the cabinet is
 the likely reading).
 
@@ -341,7 +344,7 @@ Every path a colour takes to the screen in reModel, and what the games' data say
 | 3D texture | texel to the luma table (`render_ram + 0x400000`) times the polygon's luma, then `translate`; fine interpolation between columns (`fine_translate`, smooth shading) | consistent |
 | Fog, depth cue | none in the code; none found in the data: the command set has no fog, no polygon field varies with distance, and 12 outdoor games' pictures (below) show no distant scenery meeting a different haze colour | consistent; *unconfirmed* that the hardware has none (`geometrizer.md` 5.4) |
 | Tiles, curve column | `video::TileTable` (#44) | consistent |
-| Tiles, line column, original board (`daytona`, `desert`, `vcop*`) | the palette's own 5-bit value (`video::rgb`), then the **whole frame** lifted by the pedestal | **bug (high confidence, fix below)** |
+| Tiles, line column, original board (`daytona`, `desert`, `vcop*`) | the tile column (`TileTable`, pedestal case), then the **whole frame** lifted by the pedestal | fixed 2026-12-14 (before: the palette's own value, crushed by the lift) |
 | Tiles, line column, floor kept (`doa`, `indy500`, `sgt24h`, `overrev*`, `skytargt`, `zerogun`, `topskatr`, `gunblade`, `lastbrnx`, `schamp`, `vstriker`) | the palette's own 5-bit value | **suspect**, *unconfirmed* |
 | Tiles, line column, 3D floor taken off (`vf2`, `fvipers`, `bel`) | the palette's own 5-bit value; 3D drawn less its floor | suspect, not changed: through the column less the floor the backdrop is half as bright as now (a local run), which looks wrong |
 | Tiles, identity column (`motoraid`, `segawski`, `waverunr`) | the palette's own value | consistent (nothing to apply) |
@@ -364,10 +367,13 @@ Local run (video.rs, `TileTable::of` made to return any filled column, not commi
 with the pale blue near the horizon, `desert`'s sky and HUD likewise; `vcop` moves 1.4% of its picture. That
 `daytona`'s sky is a gradient on the real machine is *unconfirmed*; the evidence is the game's own mapping, and that a
 tile colour crushed to a channel of 0 in the middle of a sky is not what a game's colour table is for.
-**Proposed fix, not applied:** `TileTable::of` (`crates/model2/src/video.rs:58`) returns the column also where
-`black_pedestal(palette)` is `Some` (skip the `tile_floor` test for that case only); `lift_black` then
-takes the pedestal off as for the 3D layer. Pictures that move: `daytona` (all variants), `dayton93`, `desert`,
-`vcop`, `vcop2`; no other game (`black_pedestal` is `None` elsewhere); no state hash.
+**Fix (applied 2026-12-14):** `TileTable::of(palette, lifted)` (`crates/model2/src/video.rs`) returns the column also
+where `black_pedestal(palette)` is `Some` *and* the board lifts the frame (`Model2Bus::black_level() > 0`, carried to
+the tile code as `View::black_lift`); `lift_black` then takes the pedestal off as for the 3D layer. The board matters:
+`black_pedestal` also matches the 64..255 lines of `doa`, `indy500`, `sgt24h`, `overrev`, `zerogun`, which get no frame
+lift, and routing their tiles through the column would wash them out. Pictures that move (`make look-diff`):
+`daytona` (all variants), `dayton93`, `desert`, `vcop`, `vcop2`; no other game; no state hash. *Unconfirmed:* the
+visual result on hardware (the evidence is the game's own mapping, above).
 The same change for the floor-kept line columns (`doa` and the rest) moves tile colours by up to +55 for the
 darkest components and by little elsewhere (`sheets/exp-linegames-1500.png`); the data says the same as for
 `daytona` (the column is a 3D top column) but no picture decides it, so it is *not* proposed.

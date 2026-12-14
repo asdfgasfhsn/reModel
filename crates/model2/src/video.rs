@@ -35,55 +35,84 @@ pub fn rgb(entry: u16) -> [u8; 3] {
 
 /// The colour translation tables' tile column (column `0x40`, the colour
 /// each 5-bit palette component becomes on the tile layer,
-/// `tilemap.md` section 4.2), where it is a curve the 3D layer is drawn
-/// through too.
+/// `tilemap.md` section 4.2), where tile colours go through it.
 ///
-/// `srallyc` and `stcc` build the column as a curve (38 at component 1,
-/// 133 at 11, 214 at 24, 255 at 31) and their 3D rows the same way, with no
-/// floor to take off (`model2.md` section 6.1). A tile colour taken from the
-/// palette's own 5-bit value would be darker than the same colour made by
-/// the 3D layer: `srallyc`'s Forest stage fills the sky behind the polygon
-/// ring with a tile-layer colour that the ring's own top rows match only
-/// through this column (issue #44, `docs/games/srallyc.md`). So where the
-/// column is a curve, tile colours go through it.
+/// Two cases:
 ///
-/// Not where it is a straight line from a floor ([`tile_floor`]): there the
-/// floor is the monitor's black and taking it off leaves the palette's own
-/// value (`model2.md` section 6.1), and not where the game has not filled
-/// the column yet or it is within a few levels of the palette's own values.
+/// - A curve the 3D layer is drawn through too. `srallyc` and `stcc` build
+///   the column as a curve (38 at component 1, 133 at 11, 214 at 24, 255 at
+///   31) and their 3D rows the same way, with no floor to take off
+///   (`model2.md` section 6.1). A tile colour taken from the palette's own
+///   5-bit value would be darker than the same colour made by the 3D layer:
+///   `srallyc`'s Forest stage fills the sky behind the polygon ring with a
+///   tile-layer colour that the ring's own top rows match only through this
+///   column (issue #44, `docs/games/srallyc.md`).
+/// - A straight line over a black pedestal on the original Model 2 board
+///   (`lifted`: the renderers lift the whole finished frame by the pedestal,
+///   [`lift_black`], `Model2Bus::black_level`). The 3D layer carries the
+///   pedestal through the tables and the lift cancels it; a tile drawn from
+///   the palette's own value has none, so the lift would crush every
+///   component below about 12 of 31 to 0 (`daytona`'s sky). Through the
+///   column (which carries the pedestal, as the 3D table's column 32 does)
+///   the lift makes tiles a straight ramp again (`model2.md` section 6.2).
+///
+/// Not where the column is a straight line from a floor on a board with no
+/// lift ([`tile_floor`]; `doa`, `vf2`: the floor there is the monitor's
+/// black and taking it off leaves the palette's own value, `model2.md`
+/// section 6.1), and not where the game has not filled the column yet or it
+/// is within a few levels of the palette's own values.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct TileTable(Option<[[u8; 32]; 3]>);
+pub struct TileTable {
+    table: Option<[[u8; 32]; 3]>,
+    /// The column is the original board's pedestal line, lifted afterwards.
+    pedestal: bool,
+}
 
 impl TileTable {
-    pub fn of(palette: &[u8]) -> TileTable {
+    /// The column of `palette`'s colour tables, if it is all there.
+    fn column(palette: &[u8]) -> Option<[[u8; 32]; 3]> {
         let mut t = [[0u8; 32]; 3];
         for (ch, row) in t.iter_mut().enumerate() {
             for (c, v) in row.iter_mut().enumerate() {
-                match palette.get(0x1_0000 + ch * 0x4000 + (c * 256 + 0x40) * 2) {
-                    Some(&b) => *v = b,
-                    None => return TileTable(None),
-                }
+                *v = *palette.get(0x1_0000 + ch * 0x4000 + (c * 256 + 0x40) * 2)?;
             }
-            if row[31] < 192 || row.windows(2).any(|w| w[1] < w[0]) {
-                return TileTable(None);
-            }
+        }
+        Some(t)
+    }
+
+    /// The table for `palette`. `lifted`: the board lifts its finished
+    /// frame by the black pedestal (`Model2Bus::black_level() > 0`, which
+    /// [`View::black_lift`] carries): a pedestal-like line on a board with
+    /// no lift is not the pedestal case.
+    pub fn of(palette: &[u8], lifted: bool) -> TileTable {
+        let Some(t) = Self::column(palette) else { return TileTable::default() };
+        if lifted && black_pedestal(palette).is_some() {
+            return TileTable { table: Some(t), pedestal: true };
+        }
+        if t.iter().any(|row| row[31] < 192 || row.windows(2).any(|w| w[1] < w[0])) {
+            return TileTable::default();
         }
         let differs =
             t.iter().any(|row| row.iter().enumerate().any(|(c, &v)| v.abs_diff(((c << 3) | (c >> 2)) as u8) > 4));
         if !differs || tile_floor(palette).is_some() {
-            return TileTable(None);
+            return TileTable::default();
         }
-        TileTable(Some(t))
+        TileTable { table: Some(t), pedestal: false }
     }
 
     /// True where tile colours go through the column.
     pub fn is_curve(&self) -> bool {
-        self.0.is_some()
+        self.table.is_some()
+    }
+
+    /// True where they do because the board lifts a pedestal from the frame.
+    pub fn is_pedestal(&self) -> bool {
+        self.pedestal
     }
 
     /// A tile palette entry's colour.
     pub fn rgb(&self, entry: u16) -> [u8; 3] {
-        match &self.0 {
+        match &self.table {
             Some(t) => {
                 [t[0][(entry & 31) as usize], t[1][((entry >> 5) & 31) as usize], t[2][((entry >> 10) & 31) as usize]]
             }
@@ -350,6 +379,12 @@ pub struct View {
     /// view (`crate::sky`); None: the sides repeat the map. Not part of the
     /// picture's geometry.
     pub sky: Option<&'static crate::sky::SkySource>,
+    /// The board lifts its finished frame by a black pedestal
+    /// (`Model2Bus::black_level() > 0`, the original Model 2): tile colours
+    /// then go through the colour tables' tile column ([`TileTable`]). Not
+    /// part of the picture's geometry; false for a capture, which carries
+    /// no lift.
+    pub black_lift: bool,
 }
 
 /// The bit of [`View::hud_element_windows`] (window number 31, which no
@@ -399,6 +434,7 @@ impl View {
             hud_element_windows: 0,
             hud_split: (0, 0),
             sky: None,
+            black_lift: false,
         }
     }
 
@@ -410,7 +446,19 @@ impl View {
         let sx = sy * (4.0 / 3.0) / (WIDTH as f32 / HEIGHT as f32);
         let width = (height as f32 * aspect).round() as usize;
         let pad = ((width as f32 / sx - WIDTH as f32) / 2.0).max(0.0);
-        View { width, height, sx, sy, pad, hud, hud_windows: 0, hud_element_windows: 0, hud_split: (0, 0), sky: None }
+        View {
+            width,
+            height,
+            sx,
+            sy,
+            pad,
+            hud,
+            hud_windows: 0,
+            hud_element_windows: 0,
+            hud_split: (0, 0),
+            sky: None,
+            black_lift: false,
+        }
     }
 
     /// This view drawn `k` times larger in each direction (`k` x `k`
@@ -429,6 +477,13 @@ impl View {
         (self.hud_windows, self.hud_element_windows) = (mask(thirds), mask(element));
         self.hud_split =
             element.iter().find(|&&w| w >= SPLIT).map_or((0, 0), |w| ((w - SPLIT) & 1023, (w - SPLIT) >> 10));
+        self
+    }
+
+    /// This view for a board that lifts its frame by a black pedestal
+    /// (`Model2Bus::black_level() > 0`): tiles go through the tile column.
+    pub fn with_black_lift(mut self, lifted: bool) -> View {
+        self.black_lift = lifted;
         self
     }
 
@@ -863,10 +918,11 @@ pub fn tile_pixels(tiles: &[u8], palette: &[u8]) -> TilePixels {
 fn tile_planes(
     tiles: &[u8],
     palette: &[u8],
+    lifted: bool,
     enhanced: bool,
     regions: Option<(&RegionGrid, &RegionSet)>,
 ) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>, Vec<[Option<Hit>; 2]>, Vec<Arc<Rgba>>) {
-    let tt = TileTable::of(palette);
+    let tt = TileTable::of(palette, lifted);
     let mut region_reps: Vec<Arc<Rgba>> = Vec::new();
     let mut slice_rep: HashMap<u32, u16> = HashMap::new();
     let mut hits: Vec<[Option<Hit>; 2]> = if enhanced { vec![[None; 2]; WIDTH * HEIGHT] } else { Vec::new() };
@@ -975,8 +1031,8 @@ pub struct TileMap {
 /// `tile_planes` without hits, and several times faster: the plane modes,
 /// scroll registers and mask words are read once per line, and pixels are
 /// produced in runs that share a map and a tile row. Same results.
-fn tile_planes_fast(tiles: &[u8], palette: &[u8]) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>) {
-    tile_planes_runs::<false>(tiles, palette, &mut Vec::new(), &mut |_| NO_CELL, &mut |_, _, _| NO_CELL, None)
+fn tile_planes_fast(tiles: &[u8], palette: &[u8], lifted: bool) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>) {
+    tile_planes_runs::<false>(tiles, palette, lifted, &mut Vec::new(), &mut |_| NO_CELL, &mut |_, _, _| NO_CELL, None)
 }
 
 /// A tile pixel's word in [`TileMap::hits`]: bits 0-11 its palette index
@@ -995,12 +1051,13 @@ pub const NO_CELL: u16 = 0xfff;
 fn tile_planes_runs<const HITS: bool>(
     tiles: &[u8],
     palette: &[u8],
+    lifted: bool,
     hits: &mut Vec<u32>,
     cell_of: &mut dyn FnMut(usize) -> u16,
     region_cell: &mut dyn FnMut(usize, usize, usize) -> u16,
     mut uses: Option<&mut TileUses>,
 ) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>) {
-    let tt = TileTable::of(palette);
+    let tt = TileTable::of(palette, lifted);
     /// No pixel (transparent or map disabled).
     const NONE: u16 = u16::MAX;
     /// An entry not asked about yet.
@@ -1144,12 +1201,13 @@ fn tile_planes_runs<const HITS: bool>(
 fn widen_base(
     tiles: &[u8],
     palette: &[u8],
+    lifted: bool,
     base: &[[u8; 3]],
     side: usize,
     has_3d: bool,
     sky: Option<&crate::sky::SkySource>,
 ) -> Vec<[u8; 3]> {
-    let tt = TileTable::of(palette);
+    let tt = TileTable::of(palette, lifted);
     let w = WIDTH + 2 * side;
     let backdrop = tt.rgb(rd16(palette, 0));
     let mut out = vec![if has_3d { backdrop } else { [0; 3] }; w * HEIGHT];
@@ -1229,41 +1287,43 @@ pub fn sky_scroll(tiles: &[u8]) -> (usize, usize) {
 /// (`remodel gpu-check` runs this over captured frames).
 #[doc(hidden)]
 pub fn tile_planes_check(tiles: &[u8], palette: &[u8]) -> usize {
-    let (b0, h0, _, _) = tile_planes(tiles, palette, false, None);
-    let (b1, h1) = tile_planes_fast(tiles, palette);
+    let (b0, h0, _, _) = tile_planes(tiles, palette, false, false, None);
+    let (b1, h1) = tile_planes_fast(tiles, palette, false);
     b0.iter().zip(&b1).filter(|(a, b)| a != b).count() + h0.iter().zip(&h1).filter(|(a, b)| a != b).count()
 }
 
 /// The 2D layers for `view`. `has_3d`: whether the frame draws any 3D
 /// (moves the HUD to the edges and fills the sides with the backdrop).
 pub fn layers_2d(tiles: &[u8], palette: &[u8], view: &View, has_3d: bool) -> Layers2d {
-    layers_2d_with(&Planes::of(tiles, palette), tiles, palette, view, has_3d)
+    layers_2d_with(&Planes::of(tiles, palette, view.black_lift), tiles, palette, view, has_3d)
 }
 
 /// The two tile layers of a frame before the view's part (what
 /// [`layers_2d`] and [`HudLayout`] both start from): the base picture and
 /// the high-priority HUD pixels, 496x384. Worked out once for the same
-/// `tiles` and `palette` by a caller that keeps it.
+/// `tiles`, `palette` and `lifted` ([`View::black_lift`]) by a caller that
+/// keeps it.
 pub struct Planes {
     base: Vec<[u8; 3]>,
     hud: Vec<Option<[u8; 3]>>,
 }
 
 impl Planes {
-    pub fn of(tiles: &[u8], palette: &[u8]) -> Planes {
-        let (base, hud) = tile_planes_fast(tiles, palette);
+    pub fn of(tiles: &[u8], palette: &[u8], lifted: bool) -> Planes {
+        let (base, hud) = tile_planes_fast(tiles, palette, lifted);
         Planes { base, hud }
     }
 }
 
 /// [`layers_2d`] from the frame's [`Planes`].
 pub fn layers_2d_with(planes: &Planes, tiles: &[u8], palette: &[u8], view: &View, has_3d: bool) -> Layers2d {
-    let tt = TileTable::of(palette);
+    let lifted = view.black_lift;
+    let tt = TileTable::of(palette, lifted);
     let (base, hud) = (&planes.base, &planes.hud);
     let shift = hud_shifts(hud, view, has_3d);
     let (hud_ext, ext_w) = place_hud(hud, &shift, view);
     let side = view.side();
-    let base = widen_base(tiles, palette, base, side, has_3d, view.sky);
+    let base = widen_base(tiles, palette, lifted, base, side, has_3d, view.sky);
     Layers2d {
         base: base.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
         side,
@@ -1314,7 +1374,8 @@ pub fn layers_2d_replaced_logged(
     regions: Option<RegionLookup<'_>>,
     mut uses: Option<&mut TileUses>,
 ) -> Layers2d {
-    let tt = TileTable::of(palette);
+    let lifted = view.black_lift;
+    let tt = TileTable::of(palette, lifted);
     let mut hits = Vec::new();
     let mut replaced = 0;
     let mut region_replaced = 0;
@@ -1336,6 +1397,7 @@ pub fn layers_2d_replaced_logged(
     let (base, hud) = tile_planes_runs::<true>(
         tiles,
         palette,
+        lifted,
         &mut hits,
         &mut |e| match tile_info(tiles, palette, e).and_then(|info| cell(&info)) {
             Some(c) if c < NO_CELL => {
@@ -1361,7 +1423,7 @@ pub fn layers_2d_replaced_logged(
     let shift = hud_shifts(&hud, view, has_3d);
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view);
     let side = view.side();
-    let wide = widen_base(tiles, palette, &base, side, has_3d, view.sky);
+    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d, view.sky);
     let map = (replaced > 0).then(|| {
         // As `TileLayers::output`: pen-0 pixels are kept too (a replacement
         // may cover them) unless a drawn pixel lands on the same spot.
@@ -1404,7 +1466,8 @@ fn compose_impl(
     view: &View,
     hooks: Option<&mut dyn Enhance>,
 ) -> Vec<u8> {
-    let tt = TileTable::of(palette);
+    let lifted = view.black_lift;
+    let tt = TileTable::of(palette, lifted);
     let enhanced = hooks.is_some();
     let mut hooks = hooks;
     let backdrop = tt.rgb(rd16(palette, 0));
@@ -1414,9 +1477,9 @@ fn compose_impl(
         g.any.then_some((g, set))
     });
     let (base, hud, hits, region_reps) = if enhanced {
-        tile_planes(tiles, palette, true, regions.as_ref().map(|(g, s)| (g, &**s)))
+        tile_planes(tiles, palette, lifted, true, regions.as_ref().map(|(g, s)| (g, &**s)))
     } else {
-        let (base, hud) = tile_planes_fast(tiles, palette);
+        let (base, hud) = tile_planes_fast(tiles, palette, lifted);
         (base, hud, Vec::new(), Vec::new())
     };
     let has_3d = layer3d.is_some_and(|(_, cov)| cov.iter().any(|&c| c));
@@ -1424,7 +1487,7 @@ fn compose_impl(
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view);
 
     let side = view.side();
-    let wide = widen_base(tiles, palette, &base, side, has_3d, view.sky);
+    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d, view.sky);
     if let Some(hooks) = hooks {
         let tl = TileLayers { tiles, palette, tt, backdrop, hits, reps: region_reps, wide, side };
         return tl.output(hooks, layer3d, view, &hud, &shift, has_3d);
@@ -1947,7 +2010,7 @@ impl HudLayout {
         if !Self::needed(view) {
             return HudLayout::default();
         }
-        Self::with_planes(&Planes::of(tiles, palette), view)
+        Self::with_planes(&Planes::of(tiles, palette, view.black_lift), view)
     }
 
     /// Whether `view` moves any polygons with the HUD (else the layout is
@@ -2192,15 +2255,57 @@ mod tests {
         let entry = 6 | 11 << 5 | 24 << 10;
         let own = super::rgb(entry);
         let curve = tile_column(|c| (255.0 * (c as f32 / 31.0).sqrt()) as u8);
-        let t = super::TileTable::of(&curve);
+        let t = super::TileTable::of(&curve, false);
         assert!(t.is_curve());
         let sqrt = |c: f32| (255.0 * (c / 31.0).sqrt()) as u8;
         assert_eq!(t.rgb(entry), [sqrt(6.0), sqrt(11.0), sqrt(24.0)]);
         assert_ne!(t.rgb(entry), own);
         let vf2 = tile_column(|c| if c == 0 { 0 } else { (63.5 + 4.48 * c as f32).round() as u8 });
-        assert_eq!(super::TileTable::of(&vf2).rgb(entry), own);
-        assert_eq!(super::TileTable::of(&tile_column(|_| 0)).rgb(entry), own);
-        assert_eq!(super::TileTable::of(&[]).rgb(entry), own);
+        assert_eq!(super::TileTable::of(&vf2, false).rgb(entry), own);
+        assert_eq!(super::TileTable::of(&tile_column(|_| 0), false).rgb(entry), own);
+        assert_eq!(super::TileTable::of(&[], false).rgb(entry), own);
+    }
+
+    /// On the original board (`lifted`) a column that is a line over a
+    /// black pedestal (`daytona` TWIN: 100) takes tile colours through it,
+    /// so the frame lift makes them a straight ramp again, not crushed; the
+    /// same column with no lift (another board's `doa`-like line from 64)
+    /// keeps the palette's own values.
+    #[test]
+    fn tile_colours_go_through_a_pedestal_column_where_lifted() {
+        let line =
+            |p: f32| tile_column(move |c| if c == 0 { 0 } else { (p + (255.0 - p) * c as f32 / 31.0).round() as u8 });
+        let twin = line(100.0);
+        // A dark sky component (3 of 31), a mid one and a bright one.
+        let entry = 3 | 12 << 5 | 28 << 10;
+        let own = super::rgb(entry);
+        let t = super::TileTable::of(&twin, true);
+        assert!(t.is_curve() && t.is_pedestal());
+        let through = t.rgb(entry);
+        assert_ne!(through, own);
+        // Through the column the pedestal is there for the lift to take off.
+        assert!(through.iter().all(|&v| v >= 100));
+        let mut lifted = through;
+        super::lift_black(&mut lifted, 100.0);
+        for (got, c) in lifted.iter().zip([3.0f32, 12.0, 28.0]) {
+            assert!((*got as f32 - c * 255.0 / 31.0).abs() < 4.0, "{lifted:?}");
+        }
+        assert!(lifted[0] > 0, "component 3 must not be crushed to 0");
+        // The same palette's own value would have been crushed.
+        let mut crushed = own;
+        super::lift_black(&mut crushed, 100.0);
+        assert_eq!(crushed[0], 0);
+        // No lift on the board: the palette's own value, as for a floor.
+        let t = super::TileTable::of(&twin, false);
+        assert!(!t.is_pedestal());
+        assert_eq!(t.rgb(entry), own);
+        let doa = line(64.0);
+        assert_eq!(super::TileTable::of(&doa, false).rgb(entry), own);
+        // Lifted, but a column that is no pedestal line (a curve): the
+        // curve case, not the pedestal one.
+        let curve = tile_column(|c| (255.0 * (c as f32 / 31.0).sqrt()) as u8);
+        assert!(!super::TileTable::of(&curve, true).is_pedestal());
+        assert!(super::TileTable::of(&curve, true).is_curve());
     }
 
     /// The floor comes off covered pixels only, never below 0, with no
@@ -2880,12 +2985,13 @@ mod tests {
         let palette: Vec<u8> = (0..0x2000).map(|i| (i * 7) as u8).collect();
         for seed in 0..4 {
             let tiles = random_tiles(seed);
-            let (base0, hud0, hits0, _) = tile_planes(&tiles, &palette, true, None);
+            let (base0, hud0, hits0, _) = tile_planes(&tiles, &palette, false, true, None);
             let mut hits = Vec::new();
             let mut asked = HashMap::new();
             let (base1, hud1) = tile_planes_runs::<true>(
                 &tiles,
                 &palette,
+                false,
                 &mut hits,
                 &mut |e| {
                     *asked.entry(e).or_insert(0) += 1;
@@ -3393,8 +3499,8 @@ mod tests {
         let side = 40;
         let w = WIDTH + 2 * side;
         let widen = |tiles: &[u8], has_3d| {
-            let (base, _) = tile_planes_fast(tiles, &palette);
-            widen_base(tiles, &palette, &base, side, has_3d, None)
+            let (base, _) = tile_planes_fast(tiles, &palette, false);
+            widen_base(tiles, &palette, false, &base, side, has_3d, None)
         };
         // Unscrolled: a page laid out for the frame; the sides stay backdrop.
         let out = widen(&tiles, true);
@@ -3437,8 +3543,8 @@ mod tests {
         palette[4..6].copy_from_slice(&0x03e0u16.to_le_bytes());
         let (red, green) = ([255, 0, 0], [0, 255, 0]);
         let side = 450;
-        let (base, _) = tile_planes_fast(&tiles, &palette);
-        let out = widen_base(&tiles, &palette, &base, side, true, None);
+        let (base, _) = tile_planes_fast(&tiles, &palette, false);
+        let out = widen_base(&tiles, &palette, false, &base, side, true, None);
         // The frame itself: red left of the split, green right of it.
         assert_eq!((out[side + 99], out[side + 100]), (red, green));
         // The ring: u = x - 100 runs 512 pixels in each map in turn. Left of the frame, u from

@@ -228,6 +228,11 @@ index, and the **low byte of the word** is the 8-bit output level.
   polygon ring's top (102, 133, 217); the palette's own values (49, 90, 198) left a dark arc. *Unconfirmed
   on hardware:* that the column is applied exactly so (MAME's extra gamma is not applied).
 
+- *Applied (2026-12-14, `model2.md` 6.2):* on the original Model 2 board (`daytona`, `desert`, `vcop` and their
+  variants), where the game builds its tables over a black pedestal and reModel lifts the whole frame by it, tile
+  colours go through this column too (it carries the pedestal), so the lift makes them a straight ramp again instead
+  of crushing every component under about 12 of 31 to 0 (`daytona`'s sky). Other boards' pedestal-like lines
+  (`doa` and the rest) keep the palette's own values. *Unconfirmed:* the picture on hardware.
 - *Measured (2026-12-14, `make colour-survey`, `model2.md` 6.2):* in 6 games the column is exactly the 3D tables' top
   column (63), in `daytona` and `desert` exactly their column 32; in `srallyc` within 3 levels of the top columns.
   The column is the colour of a polygon of that 5-bit colour at a fixed light.

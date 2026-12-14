@@ -215,4 +215,4 @@ show only in other stages. No fix is asked for on this evidence.
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 9 `service` presses and `test` (the TEST MODE list; MEMORY TEST is ninth). Result: ROM-board IC6-15 and CPU-board RAM IC12-IC59 all GOOD.
 
-- *Suspect (2026-12-14, `docs/hw/model2.md` 6.2):* same as `daytona.md`: tile colours skip the tile column before the pedestal lift; small here (1.4% of a play frame).
+- *Fixed (2026-12-14, `docs/hw/model2.md` 6.2):* same as `daytona.md`: tile colours used to skip the tile column before the pedestal lift and now go through it; small here (1.4% of a play frame; *unconfirmed* on hardware).

@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- Daytona USA, Desert Tank and Virtua Cop (the original Model 2 board): tile colours (the sky, the HUD) no longer lose their dark components. The game builds its colours over a black pedestal that reModel takes off the whole frame; the 3D layer carries the pedestal through the game's tables, but tiles were drawn from the palette's own values and lost every component under about 12 of 31 (Daytona's sky was flat blue). Tiles now go through the game's tile column on this board, so the sky is a gradient. The look on real hardware is unconfirmed.
 - Sega Rally: the dark blue arc along the top of the screen in the Forest stage (issue #44) is gone. The sky's backdrop is a tile-layer colour that the game builds to match the top of its 3D sky ring; reModel drew it from the palette's own values instead of through the game's colour table, so it came out darker than the sky. Tile colours now go through the table where it is a curve (Sega Rally and Sega Touring Car): the HUD's reds (tachometer band, headings) are a little more orange than before.
 
 ## 0.20.0-rc3 (2026-12-14): high scores kept, Smooth steering by default
