@@ -1890,6 +1890,8 @@ struct Play {
     /// A lookup of `frame_for`'s frame running on a thread (decoding a PNG
     /// or WebP takes long enough to show as a hitch).
     frame_load: Option<std::sync::mpsc::Receiver<Option<bezel_frame::Frame>>>,
+    /// The thread that decodes frames (the latest request only).
+    frame_lookups: bezel_frame::Lookups,
     /// The frames the Bezel row lists: the game they were listed for, whether
     /// the menu was showing then, and the names (read from disk when the
     /// game changes or the menu opens, not at every draw).
@@ -2287,7 +2289,7 @@ impl Play {
             if self.stress.is_some() {
                 // `--stress-settings`: the changes are not the player's.
                 println!("settings      {set}: {} (not saved: stress run)", changed.join(", "));
-                self.settings.edit_unsaved(set, &v);
+                self.settings.edit(set, &v);
             } else {
                 println!("settings      {set}: {} (saved for this game)", changed.join(", "));
                 self.settings.edit(set, &v);
@@ -3326,13 +3328,18 @@ impl Play {
                 .frame_plan(w, h)
                 .filter(|(_, p)| p.fill == bezel_frame::Fill::Spill)
                 .map(|(f, p)| f.side_space(p, w, h));
-            self.spill_up = room.is_some_and(|r| r > if self.spill_up { 1.0 } else { 4.0 });
-            if self.spill_up {
+            let up = room.is_some_and(|r| r > if self.spill_up { 1.0 } else { 4.0 });
+            // A still must not change the window's hysteresis.
+            if !snap {
+                self.spill_up = up;
+            }
+            if up {
                 mode = surround::Mode::Both;
             }
         }
         let s = self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
-        if mode == surround::Mode::Off {
+        // Photo mode paints no frame and no surround (it has its own draw).
+        if mode == surround::Mode::Off || self.photo.is_some() {
             return None;
         }
         if pic[2] == 0 || pic[3] == 0 {
@@ -3345,14 +3352,25 @@ impl Play {
         let bezel = self.values.bezel;
         let frame = self.frame.as_mut().filter(|_| bezel);
         let spec = frame.as_ref().map(|f| f.sidecar.spec.clone()).unwrap_or_else(|| self.no_spec.clone());
+        let mut frame_middle = false;
         let (image, lamps, gloss, wall) = match (plan, frame) {
             (Some(plan), Some(f)) => {
                 // A still takes its own size at once; a window's frame is
                 // composed on a worker and the last one drawn meanwhile.
                 let imgs = if snap { f.still(plan, w, h, !spill) } else { f.images(plan, w, h, !spill) };
-                // A dark fill beside the frame is the wall the screen lights.
-                let wall =
-                    if plan.fill == bezel_frame::Fill::Dark && imgs.is_some() { f.side_space(plan, w, h) } else { 0.0 };
+                // A dark fill beside the frame is the wall the screen lights: the image's own
+                // (the fill and side width it was composed with), scaled when it is still the
+                // window's earlier size.
+                let wall = imgs.as_ref().map_or(0.0, |i| {
+                    let old_w = i.frame.pixels.size[0].max(1) as f32;
+                    if i.fill == bezel_frame::Fill::Dark {
+                        i.side * w as f32 / old_w
+                    } else {
+                        0.0
+                    }
+                });
+                let middle = imgs.as_ref().is_some_and(|i| i.covers_middle);
+                frame_middle = middle;
                 (imgs.as_ref().map(|i| i.frame.clone()), f.lamp_rects(plan, w, h), imgs.and_then(|i| i.gloss), wall)
             }
             _ => (None, Vec::new(), None, 0.0),
@@ -3388,6 +3406,7 @@ impl Play {
             dt,
             paused,
             wall,
+            frame_middle,
         })
     }
 
@@ -3462,8 +3481,9 @@ impl Play {
                     true
                 }
                 Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                    // The lookup failed: its pick has no frame (not the earlier pick's).
                     self.frame_load = None;
-                    false
+                    self.frame.take().is_some()
                 }
                 _ => false,
             };
@@ -3488,23 +3508,18 @@ impl Play {
             }
             return true;
         }
-        let pick = pick.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let spawned = std::thread::Builder::new().name("bezel lookup".into()).spawn(move || {
-            let _ = tx.send(bezel_frame::lookup(&bezel_frame::dir(), game, &pick));
-            if let Some(wake) = wake {
-                wake();
-            }
-        });
-        if spawned.is_ok() {
+        // One thread decodes, the latest request only.
+        let asked = self.frame_lookups.ask(game, pick, wake);
+        let spawned_ok = asked.is_ok();
+        if let Ok(rx) = asked {
             self.frame_load = Some(rx);
         }
         // Another game's frame is not drawn for this one; a new pick for the
         // same game keeps the old frame until the new one is decoded.
-        if !same_game || spawned.is_err() {
+        if !same_game || !spawned_ok {
             self.frame = None;
         }
-        !same_game || spawned.is_err()
+        !same_game || !spawned_ok
     }
 
     /// The names the Bezel row lists for `game`: the frames that apply.
@@ -3608,6 +3623,7 @@ impl Play {
             let look_now = self.look_current();
             let has_bezel = self.bezel.is_some();
             let light_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.lighting);
+            let has_frame = self.frame.is_some() && self.values.bezel;
             let bezel_files = self.bezel_files();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let inherit = self.session.as_ref().map(|s| s.game.id).map(|id| self.inherit_for(id));
@@ -3667,6 +3683,7 @@ impl Play {
                 has_bezel,
                 bezel_files: &bezel_files,
                 light_hint,
+                has_frame,
                 inherit: inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: s.run_ahead_dropped,
@@ -5884,6 +5901,9 @@ impl Play {
         let t0 = Instant::now();
         let (ran, emulate_time) = self.run_due();
         if self.launcher.open {
+            // No surround job reads the picture here: leaving a game gives the copy up.
+            self.copy_hold = 0;
+            self.sync_surface_copy();
             return;
         }
         if let Some(s) = self.session.as_mut().filter(|s| s.jit_saved.elapsed() > Duration::from_secs(30)) {
@@ -5961,6 +5981,7 @@ impl Play {
             let look_now = self.look_current();
             let has_bezel = self.bezel.is_some();
             let light_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.lighting);
+            let has_frame = self.frame.is_some() && self.values.bezel;
             let bezel_files = self.bezel_files();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let keeps = match self.session.as_ref().map(|s| s.game.id) {
@@ -5984,6 +6005,7 @@ impl Play {
                 has_bezel,
                 bezel_files: &bezel_files,
                 light_hint,
+                has_frame,
                 inherit: inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: self.session.as_ref().is_some_and(|s| s.run_ahead_dropped),
@@ -6280,10 +6302,7 @@ impl Play {
             g.window.set_fullscreen(fullscreen.then_some(Fullscreen::Borderless(None)));
         }
         self.settings.fullscreen = fullscreen;
-        // (A stress run's fullscreen toggles are not the player's choice.)
-        if self.stress.is_none() {
-            self.settings.save();
-        }
+        self.settings.save();
     }
 
     /// The launcher's preview: drop it when the selection has moved (after
@@ -6709,6 +6728,7 @@ impl Play {
             has_bezel: game.is_some_and(|g| bezel::art_set(g).is_some()),
             bezel_files: &[],
             light_hint: None,
+            has_frame: false,
             inherit: inherit.as_ref(),
             system: system_view.as_ref(),
             run_ahead_dropped: game
@@ -8177,6 +8197,8 @@ fn main() {
     let splash = splash::Splash::new(opts.splash);
     let launcher_view = settings.launcher_view;
     let stress = opts.stress.as_deref().map(|v| stress::Stress::parse(v).expect("checked when parsed"));
+    // A stress run's changes are not the player's: no path writes them.
+    settings.no_write = stress.is_some();
     let overlay_set =
         overlay::Setting { mode: opts.overlay.unwrap_or(settings.overlay.mode), corner: settings.overlay.corner };
     let mut play = Play {
@@ -8208,6 +8230,7 @@ fn main() {
         frame: None,
         frame_for: None,
         frame_load: None,
+        frame_lookups: Default::default(),
         gpu: None,
         keys: HashSet::new(),
         gilrs,

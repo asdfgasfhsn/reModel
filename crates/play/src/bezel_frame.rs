@@ -686,6 +686,93 @@ pub struct Frame {
     still: Option<Ready>,
     /// Asked to redraw when a composition is ready.
     pub wake: Option<Wake>,
+    /// Set when the frame is dropped: a composition still running for it
+    /// stops (before it starts, and before the gloss mask).
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// One thread that decodes the frames the window asks for, keeping only
+/// the latest request: a pick changed again before the thread gets to the
+/// earlier one drops it, so decodes never pile up (one runs, one waits).
+#[derive(Default)]
+pub struct Lookups {
+    shared: std::sync::Arc<(std::sync::Mutex<LookupSlot>, std::sync::Condvar)>,
+    started: bool,
+}
+
+#[derive(Default)]
+struct LookupSlot {
+    next: Option<LookupRequest>,
+    closed: bool,
+}
+
+struct LookupRequest {
+    game: &'static romset::Game,
+    pick: String,
+    tx: std::sync::mpsc::Sender<Option<Frame>>,
+    wake: Option<Wake>,
+}
+
+impl Lookups {
+    /// Ask for `game`'s frame for `pick` in the bezel folder: the receiver
+    /// gets it (or a disconnect if a later request replaced this one).
+    /// Err: the thread could not be started.
+    pub fn ask(
+        &mut self,
+        game: &'static romset::Game,
+        pick: &str,
+        wake: Option<Wake>,
+    ) -> Result<std::sync::mpsc::Receiver<Option<Frame>>, ()> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        if !self.started {
+            let shared = self.shared.clone();
+            std::thread::Builder::new()
+                .name("bezel lookup".into())
+                .spawn(move || Self::work(&shared))
+                .map_err(|e| eprintln!("bezel: cannot start the lookup thread: {e}"))?;
+            self.started = true;
+        }
+        let (lock, cv) = &*self.shared;
+        lock.lock().unwrap_or_else(|e| e.into_inner()).next = Some(LookupRequest { game, pick: pick.into(), tx, wake });
+        cv.notify_one();
+        Ok(rx)
+    }
+
+    fn work(shared: &(std::sync::Mutex<LookupSlot>, std::sync::Condvar)) {
+        let (lock, cv) = shared;
+        loop {
+            let req = {
+                let mut slot = lock.lock().unwrap_or_else(|e| e.into_inner());
+                loop {
+                    if let Some(r) = slot.next.take() {
+                        break r;
+                    }
+                    if slot.closed {
+                        return;
+                    }
+                    slot = cv.wait(slot).unwrap_or_else(|e| e.into_inner());
+                }
+            };
+            let _ = req.tx.send(lookup(&dir(), req.game, &req.pick));
+            if let Some(wake) = req.wake {
+                wake();
+            }
+        }
+    }
+}
+
+impl Drop for Lookups {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.shared;
+        lock.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        cv.notify_one();
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -703,12 +790,33 @@ struct Ready {
 pub struct Images {
     pub frame: Image,
     pub gloss: Option<Image>,
+    /// The art has something in the picture's middle (beyond the glass's
+    /// band), for the picture this was composed for: the surround pass then
+    /// draws the whole window. Found on the worker.
+    pub covers_middle: bool,
+    /// The fill composed beside the frame, and the width of each side's
+    /// space in pixels at the composed size (the wall the screen lights).
+    pub fill: Fill,
+    pub side: f32,
 }
 
 /// What a worker hands back.
 struct Composed {
     frame: egui::ColorImage,
     gloss: Option<egui::ColorImage>,
+    covers_middle: bool,
+    fill: Fill,
+    side: f32,
+}
+
+/// Whether `img` (premultiplied, for a window) has anything in the picture
+/// `pic` beyond `band` pixels from its edge.
+pub fn art_over_middle(img: &egui::ColorImage, pic: [u32; 4], band: u32) -> bool {
+    let [w, h] = img.size;
+    let (x0, y0) = ((pic[0] + band) as usize, (pic[1] + band) as usize);
+    let x1 = ((pic[0] + pic[2]).saturating_sub(band) as usize).min(w);
+    let y1 = ((pic[1] + pic[3]).saturating_sub(band) as usize).min(h);
+    (y0..y1).any(|y| x0 < x1 && img.pixels[y * w + x0..y * w + x1].iter().any(|c| c.a() > 0))
 }
 
 /// Everything a composition reads, owned (or shared) so it can run on a thread.
@@ -722,20 +830,29 @@ struct Job {
     backdrop_too: bool,
     fill: Fill,
     top: f32,
+    /// The picture in the window, and the side space (for `Images`).
+    pic: [u32; 4],
+    side: f32,
 }
 
 impl Job {
     fn run(&self) -> Composed {
+        self.run_until(&std::sync::atomic::AtomicBool::new(false))
+    }
+
+    /// [`Job::run`], skipping the gloss mask once `stop` is set.
+    fn run_until(&self, stop: &std::sync::atomic::AtomicBool) -> Composed {
         let [w, h] = self.size.map(|v| v as usize);
         let dress = Dress { fill: self.fill, extras: Some(&self.extras), top: self.top };
         let frame = compose_in(&self.art, self.fit, w, h, self.aspect, self.backdrop_too, &dress);
         // The mask is placed as the art is (a marquee moves both down); no
         // fills beside it, and no backdrop.
-        let gloss = self.gloss.as_ref().map(|m| {
+        let gloss = self.gloss.as_ref().filter(|_| !stop.load(std::sync::atomic::Ordering::Relaxed)).map(|m| {
             let dress = Dress { fill: Fill::Spill, extras: None, top: self.top };
             compose_in(m, self.fit, w, h, self.aspect, false, &dress)
         });
-        Composed { frame, gloss }
+        let covers_middle = art_over_middle(&frame, self.pic, crate::surround_gpu::band(self.pic[3]));
+        Composed { frame, gloss, covers_middle, fill: self.fill, side: self.side }
     }
 }
 
@@ -868,6 +985,7 @@ impl Frame {
             settling: None,
             still: None,
             wake: None,
+            stop: Default::default(),
         }
     }
 }
@@ -1509,13 +1627,16 @@ impl Frame {
             backdrop_too,
             fill: self.fill_in(plan, w, h),
             top: self.top(plan, w, h),
+            pic: self.picture(plan, w, h),
+            side: self.side_space(plan, w, h),
         }
     }
 
     fn ready(key: Key, done: Composed) -> Ready {
         let frame = Image::fresh(std::sync::Arc::new(done.frame));
         let gloss = done.gloss.map(|g| Image::fresh(std::sync::Arc::new(g)));
-        Ready { key, images: Images { frame, gloss } }
+        let (covers_middle, fill, side) = (done.covers_middle, done.fill, done.side);
+        Ready { key, images: Images { frame, gloss, covers_middle, fill, side } }
     }
 
     /// The bezel for a window of `w` x `h` pixels, and its gloss mask, for
@@ -1569,9 +1690,13 @@ impl Frame {
         let job = self.job(plan, w, h, backdrop_too);
         let (tx, rx) = std::sync::mpsc::channel();
         let wake = self.wake.clone();
+        let stop = self.stop.clone();
         let spawned = std::thread::Builder::new().name("bezel compose".into()).spawn(move || {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
             let t = std::time::Instant::now();
-            let done = job.run();
+            let done = job.run_until(&stop);
             eprintln!("bezel: composed {}x{} in {:.0} ms", job.size[0], job.size[1], t.elapsed().as_secs_f64() * 1e3);
             let _ = tx.send(done);
             if let Some(wake) = wake {
@@ -2553,5 +2678,38 @@ mod tests {
         for name in ["parent", "jpeg"] {
             std::fs::remove_dir_all(d.parent().unwrap().join(name)).ok();
         }
+    }
+
+    /// The worker finds out whether the art covers the picture's middle,
+    /// and carries the fill and side space it composed with.
+    #[test]
+    fn images_carry_the_middle_check_the_fill_and_the_side_width() {
+        let mut f = glossy("");
+        let img = wait_for(&mut f, 640, 360);
+        assert!(!img.covers_middle, "a frame has a hole for the picture");
+        let plan = plan_of(&f, 640, 360);
+        assert_eq!(img.fill, f.fill_in(plan, 640, 360));
+        assert_eq!(img.side, f.side_space(plan, 640, 360));
+        let mut solid = egui::ColorImage::filled([100, 100], egui::Color32::from_gray(9));
+        assert!(art_over_middle(&solid, [10, 10, 80, 80], 4));
+        solid.pixels.fill(egui::Color32::TRANSPARENT);
+        solid.pixels[50 * 100 + 50] = egui::Color32::WHITE;
+        assert!(art_over_middle(&solid, [10, 10, 80, 80], 4), "one pixel counts");
+        solid.pixels[50 * 100 + 50] = egui::Color32::TRANSPARENT;
+        solid.pixels[11 * 100 + 11] = egui::Color32::WHITE;
+        assert!(!art_over_middle(&solid, [10, 10, 80, 80], 4), "the band does not count");
+    }
+
+    /// The lookup thread answers the latest request, and keeps answering.
+    #[test]
+    fn the_lookup_thread_answers_the_latest_request() {
+        let game = romset::games::find("daytona").unwrap();
+        let mut l = Lookups::default();
+        let _first = l.ask(game, "", None).unwrap();
+        let last = l.ask(game, "", None).unwrap();
+        let got = last.recv_timeout(std::time::Duration::from_secs(30)).map(|_| ());
+        assert!(got.is_ok(), "the latest request is answered: {got:?}");
+        let again = l.ask(game, "", None).unwrap();
+        assert!(again.recv_timeout(std::time::Duration::from_secs(30)).is_ok());
     }
 }

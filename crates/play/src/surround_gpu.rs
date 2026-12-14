@@ -60,11 +60,14 @@ pub struct Job {
     /// The width in pixels of the dark fill on each side of the frame (0:
     /// the sides are not a dark fill): lit as a wall by the screen.
     pub wall: f32,
+    /// The frame's art has something in the picture's middle (found when it
+    /// was composed): the pass draws the whole window.
+    pub frame_middle: bool,
 }
 
 /// The border pass reaches this far inside the picture's edge: the glass's
 /// band (0.035 of the picture's height) and 2 pixels.
-fn band(pic_h: u32) -> u32 {
+pub(crate) fn band(pic_h: u32) -> u32 {
     (0.035 * pic_h as f32).ceil() as u32 + 2
 }
 
@@ -119,7 +122,6 @@ pub struct Surround {
     art: Option<(u64, wgpu::Texture, wgpu::TextureView)>,
     /// Whether the art (by image id and picture) has anything in the
     /// picture's middle, beyond the glass's band: then the pass draws it all.
-    art_inside: Option<(u64, [u32; 4], bool)>,
     /// The gloss mask: likewise.
     gloss: Option<(u64, wgpu::Texture, wgpu::TextureView)>,
     none_view: wgpu::TextureView,
@@ -282,7 +284,6 @@ impl Surround {
             cur: 0,
             copy: None,
             art: None,
-            art_inside: None,
             gloss: None,
             none_view,
             down_binds: [None, None],
@@ -303,7 +304,6 @@ impl Surround {
     /// takes the picture at once.
     pub fn release(&mut self) {
         self.art = None;
-        self.art_inside = None;
         self.gloss = None;
         self.copy = None;
         self.down_binds = [None, None];
@@ -437,7 +437,7 @@ impl Surround {
         // the first after a reset, and a still, take the picture at once.
         let snap = job.snap || !self.primed;
         self.copy_dt = if wants_copy { self.copy_dt + dt } else { 0.0 };
-        let copy_now = wants_copy && (snap || self.skipped >= 1);
+        let copy_now = copy_due(wants_copy, snap, job.dt.is_some(), self.skipped);
         let params = self.params(job, [tw, th], (anim_dt, self.copy_dt), snap, light);
         let mut bytes = [0u8; PARAMS_F32 * 4];
         for (o, f) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(params.iter()) {
@@ -475,14 +475,11 @@ impl Surround {
         if upload(&mut self.art, art_img, "surround art") | upload(&mut self.gloss, gloss_img, "surround gloss") {
             self.main_binds = [None, None];
         }
-        // Whether the frame's art has anything in the picture's middle (once per image and picture).
         let band = band(job.pic[3]);
-        if let Some(img) = job.frame.as_ref() {
-            if self.art_inside.is_none_or(|(id, pic, _)| id != img.id || pic != job.pic) {
-                self.art_inside = Some((img.id, job.pic, art_over_middle(img, job.pic, band)));
-            }
-        }
-        let full = job.frame.is_some() && self.art_inside.is_some_and(|(_, _, inside)| inside);
+        // Art over the picture's middle (worked out when it was composed), or art for
+        // another window size (a resize settling: its picture is not this one's)
+        // draws the whole window.
+        let full = full_window(job, [tw, th]);
         // (A target that cannot be copied from leaves the spill black.)
         if copy_now {
             self.encode_small(device, enc, target, job.pic);
@@ -602,14 +599,18 @@ impl Surround {
     }
 }
 
-/// Whether `img` (the frame's art for a window) has anything in the picture
-/// beyond `band` pixels from its edge.
-fn art_over_middle(img: &Image, pic: [u32; 4], band: u32) -> bool {
-    let [w, h] = img.pixels.size;
-    let (x0, y0) = ((pic[0] + band) as usize, (pic[1] + band) as usize);
-    let x1 = ((pic[0] + pic[2]).saturating_sub(band) as usize).min(w);
-    let y1 = ((pic[1] + pic[3]).saturating_sub(band) as usize).min(h);
-    (y0..y1).any(|y| x0 < x1 && img.pixels.pixels[y * w + x0..y * w + x1].iter().any(|c| c.a() > 0))
+/// The picture is copied out of the target this draw: a still, a draw with
+/// the game's own time (`--shot-frames`: every draw, so each shot shows the
+/// current ease) and otherwise every second draw.
+fn copy_due(wants_copy: bool, snap: bool, game_time: bool, skipped: u32) -> bool {
+    wants_copy && (snap || game_time || skipped >= 1)
+}
+
+/// The border pass draws the whole window: the frame's art covers the
+/// picture's middle (found when it was composed), or it is for another
+/// window size (a resize settling), whose picture is not this one's.
+fn full_window(job: &Job, target: [u32; 2]) -> bool {
+    job.frame.as_ref().is_some_and(|img| job.frame_middle || img.pixels.size != target.map(|v| v as usize))
 }
 
 #[cfg(test)]

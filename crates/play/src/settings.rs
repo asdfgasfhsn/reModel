@@ -841,6 +841,10 @@ pub struct Settings {
     games: BTreeMap<String, Layer>,
     /// The command line's, for this run only (never saved).
     pub cli: Layer,
+    /// Nothing is written to the settings files (`--stress-settings`, whose
+    /// changes are not the player's): [`Settings::save`] and the game's own
+    /// file both skip.
+    pub no_write: bool,
 }
 
 impl Default for Settings {
@@ -861,6 +865,7 @@ impl Default for Settings {
             defaults: Layer::new(),
             games: BTreeMap::new(),
             cli: Layer::new(),
+            no_write: false,
         }
     }
 }
@@ -1188,6 +1193,9 @@ impl Settings {
 
     /// Keep the settings (not the command line's).
     pub fn save(&self) {
+        if self.no_write {
+            return;
+        }
         write(&path(), &self.text());
     }
 
@@ -1261,13 +1269,6 @@ impl Settings {
         if game {
             self.save_game(set);
         }
-    }
-
-    /// [`Settings::edit`] kept in memory only: nothing is written to the
-    /// settings files (`--stress-settings`, whose changes are not the
-    /// player's).
-    pub fn edit_unsaved(&mut self, set: &str, new: &GameSettings) {
-        self.apply_edit(set, new, false);
     }
 
     /// The system settings (the defaults for all games) with `new`'s
@@ -1377,6 +1378,9 @@ impl Settings {
     }
 
     fn save_game(&mut self, set: &str) {
+        if self.no_write {
+            return;
+        }
         let own = self.game_layer(set).clone();
         let p = game_path(set);
         if own.is_empty() {
@@ -1436,24 +1440,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_unsaved_edit_changes_the_settings_and_writes_no_file() {
-        let before = |s: &mut Settings| {
+    fn a_no_write_settings_writes_no_file_by_any_path() {
+        let files = || {
             (
                 std::fs::read_to_string(path()).ok(),
                 std::fs::read_to_string(game_path("daytona")).ok(),
-                s.resolve("daytona").0,
+                std::fs::read_to_string(game_path("hotd")).ok(),
             )
         };
-        let mut s = Settings::default();
-        let (main0, game0, v0) = before(&mut s);
+        let mut s = Settings { no_write: true, ..Settings::default() };
+        let before = files();
+        let v0 = s.resolve("daytona").0;
         let mut v = v0.clone();
         v.bezel = !v.bezel;
         v.surround = crate::surround::Mode::Off;
-        s.edit_unsaved("daytona", &v);
-        let (main1, game1, v1) = before(&mut s);
-        assert_eq!((main0, game0), (main1, game1), "no file was written");
-        assert_eq!(v1.bezel, v.bezel);
-        assert_eq!(v1.surround, crate::surround::Mode::Off);
+        s.edit("daytona", &v);
+        s.edit_system(&v);
+        s.fullscreen = !s.fullscreen;
+        s.played("daytona");
+        s.save();
+        s.reset_keys("daytona", &["bezel"]);
+        s.reset_game("daytona");
+        s.reset_game("hotd");
+        assert_eq!(before, files(), "no file was written");
+        // The edit itself still applied in memory before the resets.
+        let mut t = Settings { no_write: true, ..Settings::default() };
+        t.edit("daytona", &v);
+        assert_eq!(t.resolve("daytona").0.bezel, v.bezel);
+        assert_eq!(before, files());
     }
 
     #[test]

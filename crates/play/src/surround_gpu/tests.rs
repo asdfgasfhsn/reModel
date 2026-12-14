@@ -117,6 +117,7 @@ fn job(mode: Mode) -> Job {
         dt: None,
         paused: false,
         wall: 0.0,
+        frame_middle: false,
     }
 }
 
@@ -537,10 +538,10 @@ fn the_wall_glow_follows_the_flash_limit() {
     flash_limit(true);
 }
 
-/// The small copy is made every second draw (the first at once, and the
-/// ease then covers both draws' time).
+/// With the game's own time (`--shot-frames`) the small copy is made every
+/// draw, the ease stepping each time.
 #[test]
-fn the_small_copy_is_made_every_second_draw() {
+fn the_small_copy_is_made_every_draw_with_the_games_time() {
     let Some((device, queue)) = gpu(false) else { return };
     let mut s = Surround::new(&device, FORMAT);
     let mut j = job(Mode::Spill);
@@ -556,12 +557,8 @@ fn the_small_copy_is_made_every_second_draw() {
         v.push(at(&read(&device, &queue, t), 320, 70, 120)[0]);
     }
     assert!(v[0] < 6, "the first draw takes the black picture: {v:?}");
-    assert_eq!(v[1], v[0], "a draw between does not make the copy: {v:?}");
-    assert!(v[2] > v[1] + 20, "the next takes it, eased: {v:?}");
-    // The ease covers both draws: 0.1 s is a cap of 0.25 of the range.
-    assert!(v[2] < 80, "but capped: {v:?}");
-    assert_eq!(v[3], v[2], "{v:?}");
-    assert!(v[4] > v[3], "{v:?}");
+    // `--shot-frames` (a game time given) copies every draw, so each shows the ease.
+    assert!(v.windows(2).all(|p| p[1] > p[0] + 20), "every draw takes the copy: {v:?}");
 }
 
 /// Only the borders are drawn: the picture's middle is the game's, at every
@@ -572,14 +569,16 @@ fn the_picture_middle_is_untouched() {
     let mut s = Surround::new(&device, FORMAT);
     let pic = [80, 0, 160, 240];
     let before = read(&device, &queue, &scene(&device, &queue));
-    let mut run = |light, frame: Option<Image>| {
+    let mut run_art = |light, frame: Option<Image>, middle: bool| {
         let t = scene(&device, &queue);
         let mut j = job(Mode::Both);
         j.frame = frame;
+        j.frame_middle = middle;
         j.light = light;
         s.draw(&device, &queue, &t, &j);
         read(&device, &queue, &t)
     };
+    let mut run = |light, frame: Option<Image>| run_art(light, frame, false);
     // The middle: 14 px in from the picture's edge (the band is 11).
     let middle = |px: &[u8]| -> Vec<[u8; 4]> {
         (14..226).flat_map(|y| (94..226).map(move |x| (x, y))).map(|(x, y)| at(px, 320, x, y)).collect()
@@ -604,7 +603,7 @@ fn the_picture_middle_is_untouched() {
             img.pixels[y * 320 + x] = egui::Color32::from_rgb(0, 200, 0);
         }
     }
-    let out = run(Lighting::Off, Some(Image { id: 44, pixels: Arc::new(img) }));
+    let out = run_art(Lighting::Off, Some(Image { id: 44, pixels: Arc::new(img) }), true);
     assert_eq!(at(&out, 320, 160, 110)[..3], [0, 200, 0]);
 }
 
@@ -734,4 +733,24 @@ fn the_pass_frees_what_it_holds() {
     assert!(s.art.is_none() && s.copy.is_none() && s.gloss.is_none());
     s.draw(&device, &queue, &t, &j);
     assert!(s.art.is_some() && s.copy.is_some(), "made again");
+}
+
+#[test]
+fn shot_frames_copy_every_draw_and_a_window_every_second() {
+    assert!(!copy_due(true, false, false, 0));
+    assert!(copy_due(true, false, false, 1));
+    assert!(copy_due(true, false, true, 0), "--shot-frames copies every draw");
+    assert!(copy_due(true, true, false, 0));
+    assert!(!copy_due(false, true, true, 5), "nothing to copy for");
+}
+
+#[test]
+fn art_for_another_size_or_over_the_middle_draws_the_whole_window() {
+    let mut j = job(Mode::Both);
+    assert!(!full_window(&j, [320, 240]), "no art: borders only");
+    j.frame = Some(frame_round(320, 240, j.pic));
+    assert!(!full_window(&j, [320, 240]), "art with a hole for the picture");
+    assert!(full_window(&j, [640, 480]), "old art during a resize settle");
+    j.frame_middle = true;
+    assert!(full_window(&j, [320, 240]), "art over the middle");
 }

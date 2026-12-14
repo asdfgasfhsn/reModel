@@ -561,7 +561,10 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
     );
     // The frame lit by the picture (docs/play.md, "Bezel lighting"): Auto (the
     // frame's suggestion, else Subtle), or a level. Only where it does something.
-    if has_bezel_rows(view) && st.surround.art() && st.bezel {
+    if has_bezel_rows(view)
+        && st.bezel
+        && (st.surround == crate::surround::Mode::Art || (st.surround.art() && view.has_frame))
+    {
         use crate::bezel_frame::Lighting;
         let d = adv.differs(st, &["lighting"]);
         let auto = match view.light_hint {

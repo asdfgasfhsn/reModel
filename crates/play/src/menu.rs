@@ -276,6 +276,8 @@ pub struct View<'a> {
     pub bezel_files: &'a [String],
     /// The level the frame in use suggests (its sidecar), for the Lighting row.
     pub light_hint: Option<crate::bezel_frame::Lighting>,
+    /// A frame of the player's is in use (Surround Both draws it, but not the strips).
+    pub has_frame: bool,
     /// A game's scope: the system's settings and the game's own (None in
     /// System settings, or with no game).
     pub inherit: Option<&'a Inherit>,
@@ -2090,6 +2092,7 @@ mod tests {
                 has_bezel: false,
                 bezel_files: &[],
                 light_hint: None,
+                has_frame: false,
                 inherit: None,
                 system: None,
                 run_ahead_dropped: false,
@@ -2172,6 +2175,7 @@ mod tests {
                 has_bezel: self.has_bezel,
                 bezel_files: &self.bezel_files,
                 light_hint: None,
+                has_frame: false,
                 inherit: self.inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: self.dropped,
@@ -2499,6 +2503,7 @@ mod tests {
                 has_bezel: false,
                 bezel_files: &[],
                 light_hint: None,
+                has_frame: false,
                 inherit: None,
                 system: Some(&sv),
                 run_ahead_dropped: false,
@@ -2970,6 +2975,12 @@ mod tests {
         let mut r = Rig::new("daytona");
         r.has_bezel = true;
         r.s.surround = crate::surround::Mode::Spill;
+        r.open_picture();
+        assert!(!r.shows("Frame lighting"), "{:?}", r.texts);
+        // Both draws a frame but not the strips: the row needs a frame.
+        let mut r = Rig::new("daytona");
+        r.has_bezel = true;
+        r.s.surround = crate::surround::Mode::Both;
         r.open_picture();
         assert!(!r.shows("Frame lighting"), "{:?}", r.texts);
     }
@@ -3517,6 +3528,7 @@ mod tests {
                 has_bezel: false,
                 bezel_files: &[],
                 light_hint: None,
+                has_frame: false,
                 inherit: None,
                 system: None,
                 run_ahead_dropped: false,
@@ -3605,6 +3617,7 @@ mod tests {
                 has_bezel: false,
                 bezel_files: &[],
                 light_hint: None,
+                has_frame: false,
                 inherit: None,
                 system: Some(&sv),
                 run_ahead_dropped: false,
@@ -3889,6 +3902,7 @@ mod tests {
             has_bezel: false,
             bezel_files: &[],
             light_hint: None,
+            has_frame: false,
             inherit: None,
             system: Some(&sv),
             run_ahead_dropped: false,
