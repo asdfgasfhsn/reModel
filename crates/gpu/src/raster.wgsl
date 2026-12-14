@@ -91,19 +91,28 @@ fn palette8(o: u32) -> u32 {
     return (palette[o >> 2u] >> ((o & 3u) * 8u)) & 0xffu;
 }
 
-// 4bpp texel at sheet coordinates (x, y) in `bank`.
+// 4bpp texel at sheet coordinates (x, y) in `bank`: one read of the word
+// that holds it (a sheet is 512 halfwords to a pair of rows, each halfword
+// 2x2 texels).
 fn texel(bank: u32, x_in: u32, y_in: u32) -> u32 {
-    var x = x_in;
-    var y = y_in;
-    if x >= 1024u {
-        x = x - 1024u;
-        y = y ^ 1024u;
+    let y = y_in ^ select(0u, 1024u, x_in >= 1024u);
+    let half = ((y & 2047u) >> 1u) * 512u + ((x_in & 1023u) >> 1u);
+    let i = (bank & 1u) * 0x80000u + (half >> 1u);
+    if i >= arrayLength(&render_ram) {
+        return 0u;
     }
-    let word = ((y & 2047u) / 2u) * 512u + (x & 1023u) / 2u;
-    let o = (bank & 1u) * 0x200000u + word * 2u;
-    let w = render8(o) | (render8(o + 1u) << 8u);
-    let shift = 12u - 4u * ((x & 1u) + 2u * (y & 1u));
-    return (w >> shift) & 15u;
+    return (render_ram[i] >> ((half & 1u) * 16u + 12u - 4u * ((x_in & 1u) + 2u * (y & 1u)))) & 15u;
+}
+
+// `wrap` for a side of a power of two, as all the game's textures have
+// (32 << 0-7, raster.rs): masks in place of divisions, which integrated
+// GPUs feel four times a pixel.
+fn wrap2(c: i32, size: u32, mirror: bool) -> u32 {
+    let m = u32(c) & (2u * size - 1u);
+    if mirror {
+        return select(m, 2u * size - 1u - m, m >= size);
+    }
+    return m & (size - 1u);
 }
 
 fn wrap(c: i32, size: u32, mirror: bool) -> u32 {
@@ -130,25 +139,29 @@ fn filtered_texel(p: Poly, u_in: f32, v_in: f32) -> i32 {
     let mx = (p.flags & 2u) != 0u;
     let my = (p.flags & 4u) != 0u;
     let translucent = (p.flags & 8u) != 0u;
+    let x0 = p.tex.x + wrap2(u0, p.tex.z, mx);
+    let x1 = p.tex.x + wrap2(u0 + 1, p.tex.z, mx);
+    let y0 = p.tex.y + wrap2(v0, p.tex.w, my);
+    let y1 = p.tex.y + wrap2(v0 + 1, p.tex.w, my);
+    let t = vec4u(texel(p.bank, x0, y0), texel(p.bank, x1, y0), texel(p.bank, x0, y1), texel(p.bank, x1, y1));
+    let w = vec4f((1.0 - fu) * (1.0 - fv), fu * (1.0 - fv), (1.0 - fu) * fv, fu * fv);
     var sum = 0.0;
     var weight = 0.0;
-    for (var k = 0; k < 4; k++) {
-        let du = k & 1;
-        let dv = k >> 1;
-        var w: f32;
-        switch k {
-            case 0: { w = (1.0 - fu) * (1.0 - fv); }
-            case 1: { w = fu * (1.0 - fv); }
-            case 2: { w = (1.0 - fu) * fv; }
-            default: { w = fu * fv; }
-        }
-        let tx = p.tex.x + wrap(u0 + du, p.tex.z, mx);
-        let ty = p.tex.y + wrap(v0 + dv, p.tex.w, my);
-        let t = texel(p.bank, tx, ty);
-        if !(translucent && t == 15u) {
-            sum += f32(t) * w;
-            weight += w;
-        }
+    if !(translucent && t.x == 15u) {
+        sum += f32(t.x) * w.x;
+        weight += w.x;
+    }
+    if !(translucent && t.y == 15u) {
+        sum += f32(t.y) * w.y;
+        weight += w.y;
+    }
+    if !(translucent && t.z == 15u) {
+        sum += f32(t.z) * w.z;
+        weight += w.z;
+    }
+    if !(translucent && t.w == 15u) {
+        sum += f32(t.w) * w.w;
+        weight += w.w;
     }
     if weight < 0.5 {
         return -1;
