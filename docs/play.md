@@ -1848,7 +1848,7 @@ without anti-aliasing and the rest); they show in the game.
 Settings come in layers, lowest first, as in the
 browser build: the built-in defaults, the defaults for all games, the
 game's own, then the command line (`--mix`, `--hud`, `--aspect`, `--bezel`,
-`--bezel-wide`, `--surround`, `--lighting`, `--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
+`--bezel-wide`, `--bezel-fill`, `--surround`, `--lighting`, `--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
 never saved, unless a setting it gave is changed in the launcher or menu
 (that change is then kept as any other). A layer keeps only what it sets. **System settings write the all-games layer,
 and a game's settings pages (its page's Game settings, the Esc menu in play)
@@ -3616,9 +3616,20 @@ section under the Screen rows. The rows are, in the menu's order:
    when there are frames for the game (and in System settings). Key
    `bezel_wide = stretch|frame|hide` (`procedural` also reads as `frame`),
    `--bezel-wide`.
+5. **Wide fill**: Auto, Dark, Spill, Wings: what fills the sides of
+   an ultra-wide display once the picture is held at the frame's stretch
+   limit ("Picture shapes and ultra-wide displays"). Auto is the frame's own
+   `wide`, else the default (spill with Surround Spill or Both, else dark;
+   the row says which, as "Auto (Spill)"). Wings is offered only when the
+   frame has a wing loaded (in System settings always); chosen with none
+   loaded it acts as Auto. Shown where a frame is in use, Bezel is not Off,
+   Surround is Art or Both and When wide is not Hide (in System settings
+   whenever those last three hold); it does not depend on the window's
+   shape, so it is there before going fullscreen. Key `bezel_fill =
+   auto|dark|spill|wings`, `--bezel-fill`.
 
 These moved from the Display page, which no longer has a Bezel row.
-The five keys (`bezel`, `bezel_frame`, `bezel_wide`, `surround`, `lighting`)
+The six keys (`bezel`, `bezel_frame`, `bezel_wide`, `bezel_fill`, `surround`, `lighting`)
 are the player's whatever the picture style: choosing a style does not set
 them, and the Picture page's reset drops them with the rest.
 
@@ -3707,7 +3718,7 @@ is logged as `cover PATH: ...`.
    # beside default.png: three notes on how to use it
    lighting = cabinet
    keep     = bottom 700-1220
-   wide     = mirror
+   wide     = dark
    ```
 
    `lighting` suggests a level for this frame. `keep` holds the bottom
@@ -3774,7 +3785,7 @@ plain name beside the frame, no folders.
 | `lighting` | `off`, `subtle`, `cabinet`, `showroom` | the level this frame suggests ("Bezel lighting"); the player's own pick in the menu wins |
 | `gloss` | a file beside the frame | an image as large as the art whose brightness says how glossy each part is ("Bezel lighting"); PNG, WebP or JPEG |
 | `keep` | `top` or `bottom`, then `X0-X1` spans (commas between) | parts of the top or bottom border, in the art's pixels across, that keep their size when the frame stretches (a deck, a row of buttons); the parts between them take the stretch. A span is finite, from 0 up, with X1 above X0. More than one line adds spans. If the gaps would have to shrink below a fifth of their size, the border stretches evenly instead |
-| `wide` | `dark`, `spill`, `mirror`, `wings` | what fills the space beside the frame on a display wider than it can stretch to ("Picture shapes"); default `spill` with Surround Spill or Both, else `dark` |
+| `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can stretch to ("Picture shapes"); default `spill` with Surround Spill or Both, else `dark` |
 | `wing` | `left\|right\|both FILE [mirror]` | a side panel picture for `wide = wings`; may repeat |
 | `marquee` | `FILE` | a picture above the frame, drawn with wings |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
@@ -3812,7 +3823,9 @@ window's height), **Frame only** draws a plain frame in the art's colour,
 most 1.34 times wider than the art's window is (so 16:9 in a frame made for
 4:3 is not held back). On a wider display (21:9, 32:9) the picture, and with
 it the game's view, stops at that shape, the frame keeps its proportions,
-stays centred, and **`wide`** fills the space on each side:
+stays centred, and a fill takes the space on each side. It is the
+sidecar's **`wide`**, or the player's **Wide fill** row (`bezel_fill`, see
+the end of this section), which beats the sidecar:
 
 - `dark`: the plain backdrop (with the spill on, the spill is covered
   beside the frame; the frame's top and bottom edges still feather into it).
@@ -3821,33 +3834,43 @@ stays centred, and **`wide`** fills the space on each side:
   Surround on Art, a sidecar saying `wide = spill` turns the spill on
   beside the frame, when the display's surface can be copied (otherwise
   the fill is dark).
-- `mirror`: the frame's own side borders flipped outwards, back and forth,
-  and darkened with distance. No file needed.
 - `wings`: side panel pictures. `wing = both FILE` draws FILE as it is on
   the right of the frame (its left edge against the frame) and flipped on
   the left; `left FILE` and `right FILE` set one side; a trailing `mirror`
-  flips what is drawn, for a file made the other way round. The picture is
-  scaled to the window's height and repeated outwards, flipped each time,
-  to fill the side; a soft shadow lies where it meets the frame. With
+  flips what is drawn, for a file made the other way round. One copy of
+  the picture is scaled to the window's height and drawn against the frame,
+  with a soft shadow where they meet; its outer third fades into the dark
+  wall, which is the rest of the side (as `dark`, lit by the picture with
+  lighting; the lit wall also lies under the wing). A side narrower than the
+  picture shows its inner part. With
   `marquee = FILE`, a sign (at most 12% of the height) is drawn above the
   frame, centred, and the frame is laid out below it.
 
-Wings and the marquee are read only when the sidecar says `wide = wings`,
-and are drawn only once the picture has been held to the cap, or when the
+Wings and the marquee are read from any sidecar that has `wing` and
+`marquee` lines (each is scaled down once to a small size when the frame is
+loaded); `wide = wings` only makes Wings the Auto fill, and the Wide fill row
+can pick Wings on any frame that ships wing art. They are drawn only once the picture has been held to the cap, or when the
 frame leaves a fifth of the window's width on each side; below that the
 frame is drawn as without them (the fill is spill with Surround Spill or
 Both, else dark), and nothing is reserved for the marquee. Files are PNG,
 WebP or JPEG. A wing must be at most as wide as tall and at most 8 times as
 tall as wide, a marquee between 1 and 12 times as wide as tall; one that
 fails this or cannot be read is logged (`bezel: FILE: ...`) and left out.
-With no wing loaded `wide = wings` is the default fill; with one, the other
-side has the default fill; with no marquee loaded none is drawn.
+With no wing loaded `wide = wings` falls back to the default fill; with one,
+the other side has the default fill; with no marquee loaded none is drawn.
 
 Nothing changes up to the cap (4:3, 16:9, and 21:9 on frames whose window
 is wide enough). A game in its wide view on a very wide display is the
-capped case: a picture about 16:9 in the frame with the fill beside it. There
-is no menu row for the fill yet (open question: whether it belongs beside
-"When wide").
+capped case: a picture about 16:9 in the frame with the fill beside it.
+
+The **Wide fill** row on the Picture page (Auto, Dark, Spill, Wings;
+`bezel_fill = auto|dark|spill|wings`, `--bezel-fill`) picks the fill
+over the sidecar's `wide`; Auto leaves it to the sidecar. Spill keeps the
+rules above (it needs the surface copy with Surround Art, else the fill is
+dark, and with Art the spill is turned on beside the frame). Wings needs a
+wing loaded (a `wing` line in the sidecar, whatever its `wide` says), so a
+frame without wing art offers no Wings; chosen anyway it acts as Auto.
+There was a Mirror fill; it was removed, and a sidecar's `wide = mirror` is logged as `bezel:` and ignored (the default fill is used). Changing the row composes the frame again. See "Bezel settings".
 
 ### Bezel lighting
 
@@ -4265,7 +4288,7 @@ A user reported that the player "can lock up when changing settings"
 `make settings-stress` are the hunt for it: every MS milliseconds (default
 250), from 4 s into a run, the player makes one change the way the menu
 would, from SEED so a run that hung can be repeated: one to three picture
-and pacing settings at once (wide, bezel, the frame pick, bezel When wide, surround, lighting, HUD placement, exact, smooth
+and pacing settings at once (wide, bezel, the frame pick, bezel When wide, Wide fill, surround, lighting, HUD placement, exact, smooth
 motion, run-ahead 0 to 3, anti-aliasing, render resolution, temporal, stipple, depth buffer,
 shading, crease, finer levels, brightness balance, texture pack and
 filtering, materials, bloom, CRT, look, the mix), a whole picture style,

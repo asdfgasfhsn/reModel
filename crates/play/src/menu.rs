@@ -278,6 +278,10 @@ pub struct View<'a> {
     pub light_hint: Option<crate::bezel_frame::Lighting>,
     /// A frame of the player's is in use (Surround Both draws it, but not the strips).
     pub has_frame: bool,
+    /// The fill the frame in use asks for (its sidecar `wide`), for the Wide fill row.
+    pub fill_hint: Option<crate::bezel_frame::Fill>,
+    /// The frame in use has a wing loaded: Wings is a choice.
+    pub has_wings: bool,
     /// A game's scope: the system's settings and the game's own (None in
     /// System settings, or with no game).
     pub inherit: Option<&'a Inherit>,
@@ -433,6 +437,7 @@ fn row_keys(label: &str) -> &'static [&'static str] {
         "Frame lighting" => &["lighting"],
         "Bezel" => &["bezel", "bezel_frame"],
         "When wide" => &["bezel_wide"],
+        "Wide fill" => &["bezel_fill"],
         "Link play layout" => &["link_layout"],
         "Exact arcade speed" => &["exact"],
         "Smooth motion" => &["smooth"],
@@ -2078,6 +2083,10 @@ mod tests {
         /// The Picture page's Bezel rows: built-in art, the player's frames.
         has_bezel: bool,
         bezel_files: Vec<String>,
+        /// A frame is in use (the Wide fill row), and its sidecar's fill and wings.
+        has_frame: bool,
+        fill_hint: Option<crate::bezel_frame::Fill>,
+        has_wings: bool,
     }
 
     impl Rig {
@@ -2093,6 +2102,8 @@ mod tests {
                 bezel_files: &[],
                 light_hint: None,
                 has_frame: false,
+                fill_hint: None,
+                has_wings: false,
                 inherit: None,
                 system: None,
                 run_ahead_dropped: false,
@@ -2138,6 +2149,9 @@ mod tests {
                 look: None,
                 has_bezel: false,
                 bezel_files: Vec::new(),
+                has_frame: false,
+                fill_hint: None,
+                has_wings: false,
             };
             // One frame to lay it out.
             rig.frame(&[], Vec::new());
@@ -2175,7 +2189,9 @@ mod tests {
                 has_bezel: self.has_bezel,
                 bezel_files: &self.bezel_files,
                 light_hint: None,
-                has_frame: false,
+                has_frame: self.has_frame,
+                fill_hint: self.fill_hint,
+                has_wings: self.has_wings,
                 inherit: self.inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: self.dropped,
@@ -2504,6 +2520,8 @@ mod tests {
                 bezel_files: &[],
                 light_hint: None,
                 has_frame: false,
+                fill_hint: None,
+                has_wings: false,
                 inherit: None,
                 system: Some(&sv),
                 run_ahead_dropped: false,
@@ -2922,6 +2940,61 @@ mod tests {
         r.bezel_files = vec!["kind-racing.png".into()];
         r.open_picture().press(11, Nav::Down);
         assert!(r.shows("Bezel") && r.shows("Auto"), "{:?}", r.texts);
+    }
+
+    /// The Wide fill row, right after When wide: only with a frame in use,
+    /// Bezel on, Surround drawing art and When wide not Hide; Auto first,
+    /// Wings only with a wing loaded; Auto can be had again.
+    #[test]
+    fn the_picture_page_has_the_wide_fill_row() {
+        use crate::bezel_frame::{Fill, Wide};
+        let rig = |frame: bool| {
+            let mut r = Rig::new("daytona");
+            r.bezel_files = vec!["kind-racing.png".into()];
+            r.has_frame = frame;
+            r
+        };
+        // No frame in use (none loaded): no row, though When wide is there.
+        let mut r = rig(false);
+        r.open_picture();
+        assert!(!r.shows("Wide fill"), "{:?}", r.texts);
+        // A frame: the row, Auto, then Dark, Spill (no wing: no Wings).
+        let mut r = rig(true);
+        r.fill_hint = Some(Fill::Spill);
+        r.open_picture().press(11, Nav::Down).press(1, Nav::Right);
+        r.run(&[&[]]);
+        assert!(r.shows("Wide fill") && r.shows("Auto (Spill)"), "{:?}", r.texts);
+        assert_eq!((r.s.bezel_fill, r.s.get("bezel_fill")), (None, "auto".to_string()));
+        r.press(2, Nav::Down).press(1, Nav::Right);
+        assert_eq!(r.s.bezel_fill, Some(Fill::Dark));
+        r.press(1, Nav::Right);
+        assert_eq!(r.s.get("bezel_fill"), "spill");
+        r.press(2, Nav::Right);
+        assert_ne!(r.s.bezel_fill, Some(Fill::Wings), "no wing loaded: no Wings choice");
+        r.press(5, Nav::Left);
+        assert_eq!(r.s.bezel_fill, None, "Auto again");
+        assert!(crate::settings::BEZEL_KEYS.contains(&"bezel_fill"));
+        // With a wing, Wings is the last choice.
+        let mut r = rig(true);
+        r.has_wings = true;
+        r.open_picture().press(11, Nav::Down).press(1, Nav::Right);
+        r.press(2, Nav::Down).press(3, Nav::Right);
+        assert_eq!(r.s.bezel_fill, Some(Fill::Wings));
+        // Hidden: Bezel Off, When wide Hide, Surround Spill or Off.
+        let hidden = |f: &dyn Fn(&mut Rig)| {
+            let mut r = rig(true);
+            f(&mut r);
+            r.open_picture();
+            !r.shows("Wide fill")
+        };
+        assert!(hidden(&|r| r.s.bezel = false));
+        assert!(hidden(&|r| r.s.bezel_wide = Wide::Hide));
+        assert!(hidden(&|r| r.s.surround = crate::surround::Mode::Spill));
+        assert!(hidden(&|r| r.s.surround = crate::surround::Mode::Off));
+        let mut r = rig(true);
+        r.s.surround = crate::surround::Mode::Both;
+        r.open_picture();
+        assert!(r.shows("Wide fill"), "{:?}", r.texts);
     }
 
     /// The Picture page's Surround row: always there, first in the Bezel
@@ -3529,6 +3602,8 @@ mod tests {
                 bezel_files: &[],
                 light_hint: None,
                 has_frame: false,
+                fill_hint: None,
+                has_wings: false,
                 inherit: None,
                 system: None,
                 run_ahead_dropped: false,
@@ -3618,6 +3693,8 @@ mod tests {
                 bezel_files: &[],
                 light_hint: None,
                 has_frame: false,
+                fill_hint: None,
+                has_wings: false,
                 inherit: None,
                 system: Some(&sv),
                 run_ahead_dropped: false,
@@ -3903,6 +3980,8 @@ mod tests {
             bezel_files: &[],
             light_hint: None,
             has_frame: false,
+            fill_hint: None,
+            has_wings: false,
             inherit: None,
             system: Some(&sv),
             run_ahead_dropped: false,

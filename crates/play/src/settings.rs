@@ -127,7 +127,7 @@ pub const PRESET_KEYS: [&str; 18] = [
 /// The Picture page's bezel rows: the frame (or the cabinet's art), what to
 /// do when the picture is shaped unlike it, and the surround. The player's,
 /// whatever the style.
-pub const BEZEL_KEYS: [&str; 5] = ["bezel", "bezel_frame", "bezel_wide", "surround", "lighting"];
+pub const BEZEL_KEYS: [&str; 6] = ["bezel", "bezel_frame", "bezel_wide", "bezel_fill", "surround", "lighting"];
 
 /// The rows that are the player's, whatever the style: the render
 /// resolution (what the GPU can do) and the Picture page's Screen section,
@@ -167,6 +167,9 @@ pub struct GameSettings {
     pub bezel_frame: String,
     /// What a frame does for a picture shaped unlike its window.
     pub bezel_wide: crate::bezel_frame::Wide,
+    /// What fills the sides of an ultra-wide display beside a frame held at
+    /// its stretch limit; None: the frame's own `wide`, else the default.
+    pub bezel_fill: Option<crate::bezel_frame::Fill>,
     /// What is drawn round the picture: the frame's art (today's), the
     /// game's own picture carried outwards, both, or neither.
     pub surround: crate::surround::Mode,
@@ -295,6 +298,7 @@ impl Default for GameSettings {
             bezel: true,
             bezel_frame: String::new(),
             bezel_wide: Default::default(),
+            bezel_fill: None,
             surround: Default::default(),
             lighting: None,
             exact: false,
@@ -336,12 +340,13 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 56] = [
+pub const KEYS: [&str; 57] = [
     "preset",
     "wide",
     "bezel",
     "bezel_frame",
     "bezel_wide",
+    "bezel_fill",
     "surround",
     "lighting",
     "hud_edges",
@@ -424,6 +429,7 @@ impl GameSettings {
             "bezel" => self.bezel.to_string(),
             "bezel_frame" => self.bezel_frame.clone(),
             "bezel_wide" => self.bezel_wide.name().to_string(),
+            "bezel_fill" => self.bezel_fill.map_or("auto", crate::bezel_frame::Fill::name).to_string(),
             "surround" => self.surround.name().to_string(),
             "lighting" => self.lighting.map_or("auto", crate::bezel_frame::Lighting::name).to_string(),
             "exact" => self.exact.to_string(),
@@ -526,6 +532,13 @@ impl GameSettings {
                 ok
             }
             "bezel_wide" => crate::bezel_frame::Wide::parse(v).map(|w| self.bezel_wide = w).is_some(),
+            "bezel_fill" => match v.trim() {
+                "auto" => {
+                    self.bezel_fill = None;
+                    true
+                }
+                v => crate::bezel_frame::Fill::parse(v).map(|f| self.bezel_fill = Some(f)).is_some(),
+            },
             "surround" => crate::surround::Mode::parse(v).map(|m| self.surround = m).is_some(),
             "lighting" => match v.trim() {
                 "auto" => {
@@ -1438,6 +1451,33 @@ pub fn save_bindings(game: &romset::Game, b: &romset::Bindings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `bezel_fill = auto|dark|spill|wings`: reads, names itself back,
+    /// is refused otherwise, is layered like any key (the flag's value is the
+    /// command line's layer) and is one of the bezel keys.
+    #[test]
+    fn the_bezel_fill_key_parses_and_layers() {
+        use crate::bezel_frame::Fill;
+        let mut g = GameSettings::default();
+        assert_eq!((g.bezel_fill, g.get("bezel_fill")), (None, "auto".to_string()));
+        for f in Fill::ALL {
+            assert!(g.set("bezel_fill", f.name()), "{}", f.name());
+            assert_eq!((g.bezel_fill, g.get("bezel_fill")), (Some(f), f.name().to_string()));
+        }
+        assert!(g.set("bezel_fill", "auto") && g.bezel_fill.is_none());
+        let before = g.clone();
+        assert!(!g.set("bezel_fill", "tiled") && g == before, "an unknown fill changes nothing");
+        assert!(!g.set("bezel_fill", "mirror") && g == before, "mirror was removed");
+        assert!(BEZEL_KEYS.contains(&"bezel_fill") && KEYS.contains(&"bezel_fill"));
+        let mut s = Settings { no_write: true, ..Settings::default() };
+        s.defaults.insert("bezel_fill".into(), "dark".into());
+        assert_eq!(s.resolve("daytona").0.bezel_fill, Some(Fill::Dark), "all games");
+        s.cli.insert("bezel_fill".into(), "spill".into());
+        let (v, why) = s.resolve("daytona");
+        assert_eq!(v.bezel_fill, Some(Fill::Spill), "--bezel-fill beats it");
+        let at = KEYS.iter().position(|k| *k == "bezel_fill").unwrap();
+        assert_eq!(why[at], Source::CommandLine);
+    }
 
     #[test]
     fn a_no_write_settings_writes_no_file_by_any_path() {

@@ -83,18 +83,34 @@ pub enum Fill {
     Dark,
     /// The surround's spill, feathered into the frame's edge.
     Spill,
-    /// The frame's own side borders, mirrored outwards and darkened.
-    Mirror,
     /// Side panel pictures from the sidecar (`wing`), a marquee above.
     Wings,
 }
 
 impl Fill {
+    /// The fills the "Wide fill" row offers besides Auto, in its order.
+    pub const ALL: [Fill; 3] = [Fill::Dark, Fill::Spill, Fill::Wings];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Fill::Dark => "dark",
+            Fill::Spill => "spill",
+            Fill::Wings => "wings",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Fill::Dark => "Dark",
+            Fill::Spill => "Spill",
+            Fill::Wings => "Wings",
+        }
+    }
+
     pub fn parse(s: &str) -> Option<Fill> {
         Some(match s.trim() {
             "dark" => Fill::Dark,
             "spill" => Fill::Spill,
-            "mirror" => Fill::Mirror,
             "wings" => Fill::Wings,
             _ => return None,
         })
@@ -201,7 +217,7 @@ pub struct Sidecar {
     /// in art pixels across, that keep their size when the frame stretches
     /// (a deck, a row of buttons); the parts between them take the stretch.
     pub keep: [Vec<[f32; 2]>; 2],
-    /// `wide = dark|spill|mirror|wings`: what fills the space beside a frame
+    /// `wide = dark|spill|wings`: what fills the space beside a frame
     /// past its stretch limit. None: spill with the surround's Spill or
     /// Both, else dark.
     pub wide: Option<Fill>,
@@ -288,6 +304,11 @@ impl Sidecar {
                         s.keep[band].extend(spans.into_iter().take(room));
                     })
                     .is_some(),
+                // The mirror fill was removed: said, and the default fill used.
+                "wide" if v == "mirror" => {
+                    bad.push("wide = mirror was removed; using the default fill".to_string());
+                    true
+                }
                 "wide" => Fill::parse(&v).map(|f| s.wide = Some(f)).is_some(),
                 "wing" => parse_wing(raw)
                     .map(|w| {
@@ -899,12 +920,11 @@ fn load_pic(dir: &Path, name: &str, shape: [f32; 2]) -> Option<Pic> {
 }
 
 impl Extras {
-    /// Only with `wide = wings`; nothing is read otherwise. A wing or marquee
-    /// that cannot be read is logged and left out.
+    /// Whatever the sidecar's `wing` and `marquee` lines name, whatever its
+    /// `wide` says (the player's Wide fill may ask for Wings; `wide` only sets
+    /// the Auto default). Each is scaled down once to a small size. A wing or
+    /// marquee that cannot be read is logged and left out.
     fn load(dir: &Path, side: &Sidecar) -> Extras {
-        if side.wide != Some(Fill::Wings) {
-            return Extras::default();
-        }
         let wings = [0, 1]
             .map(|i| side.wings[i].as_ref().and_then(|w| Some((load_pic(dir, &w.file, WING_SHAPE)?, w.inner_left))));
         Extras { wings, marquee: side.marquee.as_deref().and_then(|m| load_pic(dir, m, MARQUEE_SHAPE)) }
@@ -1347,9 +1367,11 @@ fn put(px: &mut [u8], w: usize, x: usize, y: usize, c: [f32; 4]) {
     }
 }
 
-/// Side panels: the picture scaled to the window's height, its edge against
-/// the frame, repeated outwards flipped each time (so the seams match) over
-/// the whole side space; a soft shadow where the frame meets it.
+/// Side panels: one copy of the picture scaled to the window's height, its
+/// edge against the frame; a soft shadow where the frame meets it. Its outer
+/// part fades into what is under it (the dark fill, laid first by the
+/// caller) over `WING_FADE` of its width; beyond it the side is that dark
+/// fill. A side narrower than the panel shows the inner part, unfaded.
 fn paint_wings(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], extras: &Extras) {
     let seam = [fr[0].round().max(0.0) as usize, (fr[0] + fr[2]).round().min(w as f32) as usize];
     let shadow = (w as f32 * 0.025).max(1.0);
@@ -1360,50 +1382,38 @@ fn paint_wings(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], extras: &Extras)
             continue;
         }
         let ww = ((pic.size[0] as f32 * h as f32 / pic.size[1] as f32).round() as usize).max(1);
-        // Only the columns that are drawn: the repeats reuse the first `ww`,
-        // and a space narrower than the panel shows just its inner part.
+        // Only the columns that are drawn: a space narrower than the panel
+        // shows just its inner part.
         let need = ww.min(space);
         let take = ((need as f32 * pic.size[0] as f32 / ww as f32).ceil() as usize).clamp(1, pic.size[0]);
         let src =
             if *inner_left { [0, 0, take, pic.size[1]] } else { [pic.size[0] - take, 0, pic.size[0], pic.size[1]] };
         let scaled = resample_rect(&pic.rgba, pic.size[0], src, [need, h]);
         for y in 0..h {
-            for j in 0..space {
-                let m = j % (2 * ww);
-                let idx = if m < ww { m } else { 2 * ww - 1 - m };
-                let col = if *inner_left { idx } else { need - 1 - idx };
+            for j in 0..need {
+                let col = if *inner_left { j } else { need - 1 - j };
                 let t = (1.0 - j as f32 / shadow).clamp(0.0, 1.0);
                 let k = 1.0 - 0.6 * t * t;
+                // The fade is for a whole panel; a cropped one ends at the window.
+                let f = if need < ww { 1.0 } else { wing_fade(j as f32 / ww as f32) };
+                let k = k * f;
                 let s = &scaled[(y * need + col) * 4..(y * need + col) * 4 + 4];
                 let x = if side == 0 { seam[0] - 1 - j } else { seam[1] + j };
-                put(px, w, x, y, [s[0] * k, s[1] * k, s[2] * k, s[3]]);
+                // (Premultiplied: scaling all four fades it toward what is under it.)
+                put(px, w, x, y, [s[0] * k, s[1] * k, s[2] * k, s[3] * f]);
             }
         }
     }
 }
 
-/// The frame's own side borders flipped outwards (back and forth across the
-/// border's width), darkened more with distance. Run after the frame is drawn.
-fn paint_mirror(px: &mut [u8], w: usize, h: usize, fr: [f32; 4], pic: [f32; 4]) {
-    let (x0, x1) = (fr[0].round().max(0.0) as usize, (fr[0] + fr[2]).round().min(w as f32) as usize);
-    let left = ((pic[0] - fr[0]).round().max(0.0) as usize).min(x1.saturating_sub(x0) / 2);
-    let right = ((fr[0] + fr[2] - pic[0] - pic[2]).round().max(0.0) as usize).min(x1.saturating_sub(x0) / 2);
-    for (side, (band, space)) in [(left, x0), (right, w - x1)].into_iter().enumerate() {
-        if band < 4 || space == 0 {
-            continue;
-        }
-        for y in 0..h {
-            for j in 0..space {
-                let m = j % (2 * band);
-                let idx = if m < band { m } else { 2 * band - 1 - m };
-                let (sx, dx) = if side == 0 { (x0 + idx, x0 - 1 - j) } else { (x1 - 1 - idx, x1 + j) };
-                let k = 0.62 * (1.0 - 0.55 * (j as f32 / space as f32));
-                let o = (y * w + sx) * 4;
-                let s = [px[o], px[o + 1], px[o + 2], px[o + 3]].map(|v| v as f32 / 255.0);
-                put(px, w, dx, y, [s[0] * k, s[1] * k, s[2] * k, s[3]]);
-            }
-        }
-    }
+/// The share of a wing's width, from the frame, where it starts to fade.
+const WING_FADE_FROM: f32 = 0.65;
+
+/// How much of a wing is kept `t` (0 at the frame, 1 at its outer edge) of
+/// the way out: all of it up to `WING_FADE_FROM`, then a smooth ramp to none.
+fn wing_fade(t: f32) -> f32 {
+    let u = ((t - WING_FADE_FROM) / (1.0 - WING_FADE_FROM)).clamp(0.0, 1.0);
+    1.0 - u * u * (3.0 - 2.0 * u)
 }
 
 fn compose_in(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: bool, dress: &Dress) -> egui::ColorImage {
@@ -1427,6 +1437,15 @@ fn compose_in(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: bo
         backdrop_cols(&mut px, w, h, pic, art.avg, side_r..w);
     }
     if let (Fill::Wings, Some(e)) = (dress.fill, dress.extras) {
+        // The dark fill under each wing and beyond it (a side with no wing is left as it is).
+        if !backdrop_too {
+            for (side, wing) in e.wings.iter().enumerate() {
+                if wing.is_some() {
+                    let cols = if side == 0 { 0..side_l } else { side_r..w };
+                    backdrop_cols(&mut px, w, h, pic, art.avg, cols);
+                }
+            }
+        }
         paint_wings(&mut px, w, h, l.fr, e);
     }
     if fit == Fit::Procedural {
@@ -1460,18 +1479,14 @@ fn compose_in(art: &Art, fit: Fit, w: usize, h: usize, pa: f32, backdrop_too: bo
         let sides = dress.fill == Fill::Spill;
         feather(&mut px, w, h, l.fr, [l.pic[0] - l.fr[0], l.pic[1] - l.fr[1]], sides);
     }
-    match dress.fill {
-        Fill::Mirror => paint_mirror(&mut px, w, h, l.fr, pic),
-        Fill::Wings => {
-            // The marquee sits above the frame, centred on it.
-            if let Some(m) = dress.extras.and_then(|e| e.marquee.as_ref()).filter(|_| dress.top >= 1.0) {
-                let mh = dress.top.round() as usize;
-                let mw = ((m.size[0] as f32 * mh as f32 / m.size[1] as f32).round() as usize).max(1);
-                let x0 = (l.fr[0] + l.fr[2] / 2.0 - mw as f32 / 2.0).round() as isize;
-                over_slice(&mut px, w, h, &m.rgba, m.size[0], [0, 0, m.size[0], m.size[1]], [mw, mh], x0, 0);
-            }
+    if dress.fill == Fill::Wings {
+        // The marquee sits above the frame, centred on it.
+        if let Some(m) = dress.extras.and_then(|e| e.marquee.as_ref()).filter(|_| dress.top >= 1.0) {
+            let mh = dress.top.round() as usize;
+            let mw = ((m.size[0] as f32 * mh as f32 / m.size[1] as f32).round() as usize).max(1);
+            let x0 = (l.fr[0] + l.fr[2] / 2.0 - mw as f32 / 2.0).round() as isize;
+            over_slice(&mut px, w, h, &m.rgba, m.size[0], [0, 0, m.size[0], m.size[1]], [mw, mh], x0, 0);
         }
-        _ => {}
     }
     egui::ColorImage::from_rgba_premultiplied([w, h], &px)
 }
@@ -1535,7 +1550,20 @@ impl Frame {
     /// frame's own `stretch = no`). A stretched picture is at most
     /// `STRETCH_LIMIT` times wider than the art's window; the space beyond
     /// is the fill's. None: no frame (Hide).
+    #[cfg(test)]
     pub fn plan(&self, wide: Wide, pa: f32, surround: crate::surround::Mode) -> Option<Plan> {
+        self.plan_fill(wide, pa, surround, None)
+    }
+
+    /// `plan` with the player's "Wide fill" choice (`bezel_fill`; None is
+    /// Auto: the sidecar's `wide`, else the default).
+    pub fn plan_fill(
+        &self,
+        wide: Wide,
+        pa: f32,
+        surround: crate::surround::Mode,
+        choice: Option<Fill>,
+    ) -> Option<Plan> {
         let fit = if (pa / self.art.win.aspect() - 1.0).abs() < 0.04 {
             Fit::Made
         } else {
@@ -1547,15 +1575,28 @@ impl Frame {
         };
         let aspect = if fit == Fit::Stretch { pa.min(self.art.win.aspect() * STRETCH_LIMIT) } else { pa };
         let base = if surround.spill() { Fill::Spill } else { Fill::Dark };
-        Some(Plan { fit, aspect, fill: self.fill(surround), base, capped: aspect < pa - 1e-3 })
+        Some(Plan { fit, aspect, fill: self.fill_for(surround, choice), base, capped: aspect < pa - 1e-3 })
     }
 
     /// What fills the space beside the frame: the sidecar's `wide`, else
     /// spill with the surround's Spill or Both, else dark. Wings without a
     /// loaded picture count as unset.
+    #[cfg(test)]
     pub fn fill(&self, surround: crate::surround::Mode) -> Fill {
-        let has_wings = self.extras.wings.iter().any(|w| w.is_some());
-        match self.sidecar.wide {
+        self.fill_for(surround, None)
+    }
+
+    /// A wing is loaded (the "Wide fill" row offers Wings only then).
+    pub fn has_wings(&self) -> bool {
+        self.extras.wings.iter().any(|w| w.is_some())
+    }
+
+    /// `fill` under the player's choice, which beats the sidecar's `wide`;
+    /// Wings with none loaded counts as Auto.
+    pub fn fill_for(&self, surround: crate::surround::Mode, choice: Option<Fill>) -> Fill {
+        let has_wings = self.has_wings();
+        let wanted = choice.filter(|c| *c != Fill::Wings || has_wings).or(self.sidecar.wide);
+        match wanted {
             Some(Fill::Wings) if has_wings => Fill::Wings,
             Some(f) if f != Fill::Wings => f,
             _ if surround.spill() => Fill::Spill,
@@ -1996,6 +2037,37 @@ mod tests {
         Frame::new("f.png".into(), art(1600, 1100, (200, 100, 1400, 1000)), sidecar, extras, None)
     }
 
+    /// The player's Wide fill beats the sidecar's `wide`; Auto (None) leaves
+    /// it; Wings with no wing loaded counts as Auto; the plan, and so the
+    /// compose key, follows it.
+    #[test]
+    fn the_players_wide_fill_beats_the_sidecar_and_wings_need_a_wing() {
+        let f = wide_frame("wide = spill\n");
+        let win = 32.0 / 9.0;
+        let plan = |f: &Frame, c| f.plan_fill(Wide::Stretch, win, Mode::Art, c).unwrap();
+        assert_eq!(plan(&f, None).fill, Fill::Spill, "Auto: the frame's own");
+        assert_eq!(plan(&f, Some(Fill::Dark)).fill, Fill::Dark);
+        // Wings with none loaded: as Auto, here the sidecar's spill.
+        assert!(!f.has_wings());
+        assert_eq!(plan(&f, Some(Fill::Wings)).fill, Fill::Spill);
+        assert_eq!(wide_frame("").fill_for(Mode::Both, Some(Fill::Wings)), Fill::Spill);
+        assert_eq!(wide_frame("").fill_for(Mode::Art, Some(Fill::Wings)), Fill::Dark);
+        // With a wing the choice is honoured, and beats a sidecar `dark`.
+        let w = wide_frame("wide = dark\nwing = both Wing.png\n");
+        assert!(w.has_wings());
+        assert_eq!(plan(&w, None).fill, Fill::Dark);
+        assert_eq!(plan(&w, Some(Fill::Wings)).fill, Fill::Wings);
+        // `plan` is Auto.
+        assert_eq!(f.plan(Wide::Stretch, win, Mode::Art), Some(plan(&f, None)));
+        // The compose key changes with the choice.
+        let (pw, ph) = (3840, 1080);
+        let key = |c| f.key(plan(&f, c), pw, ph, true);
+        assert_ne!(key(None), key(Some(Fill::Dark)));
+        assert_ne!(key(Some(Fill::Dark)), key(Some(Fill::Spill)));
+        assert_eq!(key(None), key(Some(Fill::Wings)), "Wings without a wing is Auto");
+        assert_eq!(key(Some(Fill::Dark)), key(Some(Fill::Dark)));
+    }
+
     #[test]
     fn the_stretch_limit_holds_and_the_sides_are_clear_on_every_display() {
         let f = wide_frame("");
@@ -2054,6 +2126,37 @@ mod tests {
         assert_eq!(g.top(g.plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap(), w, h), 0.0);
     }
 
+    /// At 32:9 a wing is drawn once, fading into the dark wall: the outermost
+    /// columns are the dark fill exactly, and nothing repeats beyond the wing.
+    #[test]
+    fn a_wing_is_drawn_once_and_fades_into_the_dark_wall() {
+        let mut f = wide_frame("wide = wings\nwing = both Wing.png\n");
+        let plan = f.plan(Wide::Stretch, 32.0 / 9.0, Mode::Art).unwrap();
+        let (w, h) = (3840usize, 1080usize);
+        let l = f.layout(plan, w as u32, h as u32);
+        let pic = f.picture(plan, w as u32, h as u32).map(|v| v as f32);
+        let dark = backdrop(w, h, pic, f.art.avg);
+        let image = f.still(plan, w as u32, h as u32, false).unwrap().frame;
+        let at = |x: usize, y: usize| image.pixels.pixels[y * w + x].to_array();
+        let want =
+            |x: usize, y: usize| [dark[(y * w + x) * 4], dark[(y * w + x) * 4 + 1], dark[(y * w + x) * 4 + 2], 255];
+        // The wing is 40:100 at the window's height.
+        let ww = 432usize;
+        let (left, right) = (l.fr[0].round() as usize, (l.fr[0] + l.fr[2]).round() as usize);
+        assert!(left > ww * 2, "the side holds more than two wings at 32:9 ({left})");
+        for y in [0, 200, h / 2, h - 1] {
+            for x in [0, 1, left - ww - 1, left - 2 * ww, w - 1, right + ww + 1, right + 2 * ww] {
+                assert_eq!(at(x, y), want(x, y), "dark wall at {x},{y}");
+            }
+        }
+        // The wing is there against the frame, fades toward its outer edge,
+        // and its far end is nearly the wall.
+        let y = h / 2;
+        assert_ne!(at(left - ww / 2, y), want(left - ww / 2, y), "wing body");
+        let gap = |x: usize| at(x, y).iter().zip(want(x, y)).map(|(a, b)| (*a as i32 - b as i32).abs()).sum::<i32>();
+        assert!(gap(left - 8) > gap(left - ww + 8) && gap(left - ww + 8) < gap(left - ww / 2), "it fades out");
+    }
+
     #[test]
     fn wings_and_the_marquee_wait_for_the_limit() {
         let f = wide_frame("wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
@@ -2082,12 +2185,16 @@ mod tests {
         assert!(load_pic(&d, "sign.png", MARQUEE_SHAPE).is_some());
         assert!(load_pic(&d, "ok.png", WING_SHAPE).is_some());
         assert!(load_pic(&d, "ok.png", MARQUEE_SHAPE).is_none());
-        // Extras are read only for `wide = wings`.
+        // Extras are read for whatever `wing` and `marquee` lines there are, `wide` or not.
         let (with, _) = Sidecar::parse("wide = wings\nwing = both ok.png\nmarquee = sign.png\n");
         let e = Extras::load(&d, &with);
         assert!(e.wings[0].is_some() && e.wings[1].is_some() && e.marquee.is_some());
-        let (without, _) = Sidecar::parse("wing = both ok.png\n");
+        let (without, _) = Sidecar::parse("wide = dark\nwing = both ok.png\nmarquee = sign.png\n");
         let e = Extras::load(&d, &without);
+        assert!(e.wings[0].is_some() && e.wings[1].is_some() && e.marquee.is_some());
+        assert_eq!(without.wide, Some(Fill::Dark), "and `wide` still only sets the Auto default");
+        let (none, _) = Sidecar::parse("wide = wings\n");
+        let e = Extras::load(&d, &none);
         assert!(e.wings.iter().all(|w| w.is_none()) && e.marquee.is_none());
         let (bad, _) = Sidecar::parse("wide = wings\nwing = left sliver.png\n");
         assert!(Extras::load(&d, &bad).wings.iter().all(|w| w.is_none()));
@@ -2126,7 +2233,7 @@ mod tests {
             (f.fill(Mode::Art), f.fill(Mode::Spill), f.fill(Mode::Both)),
             (Fill::Dark, Fill::Spill, Fill::Spill)
         );
-        for fill in ["dark", "spill", "mirror"] {
+        for fill in ["dark", "spill"] {
             let mut f = wide_frame(&format!("wide = {fill}\n"));
             let plan = f.plan(Wide::Stretch, 32.0 / 9.0, Mode::Art).unwrap();
             let (w, h) = (3840u32, 1080u32);
@@ -2136,11 +2243,20 @@ mod tests {
             assert_eq!(c.a(), 0, "{fill}: the picture opening stays clear");
             let side = image.pixels.pixels[(h as usize / 2) * w as usize + 10];
             match fill {
-                "mirror" | "dark" => assert!(side.a() > 0, "{fill}: side is painted"),
+                "dark" => assert!(side.a() > 0, "{fill}: side is painted"),
                 _ => assert_eq!(side.a(), 0, "spill: the surround draws the side"),
             }
             assert!(pic[0] > 500.0);
         }
+    }
+
+    /// `wide = mirror` (removed) is said, and leaves the default fill.
+    #[test]
+    fn a_sidecar_wide_mirror_is_said_and_falls_back() {
+        let (s, bad) = Sidecar::parse("wide = mirror\nstretch = no\n");
+        assert_eq!((s.wide, s.stretch), (None, false), "the rest of the file still reads");
+        assert_eq!(bad.len(), 1, "{bad:?}");
+        assert!(bad[0].contains("mirror") && bad[0].contains("removed"), "{bad:?}");
     }
 
     #[test]
@@ -2407,7 +2523,7 @@ mod tests {
         let a = art(1600, 900, (200, 100, 1400, 800));
         let marquee_extras = Extras::default();
         for fit in [Fit::Made, Fit::Stretch, Fit::Procedural] {
-            for fill in [Fill::Spill, Fill::Dark, Fill::Mirror, Fill::Wings] {
+            for fill in [Fill::Spill, Fill::Dark, Fill::Wings] {
                 for (w, h) in [(1usize, 1usize), (10, 10), (15, 400), (400, 15), (31, 31), (32, 32), (33, 40), (40, 33)]
                 {
                     for backdrop_too in [false, true] {

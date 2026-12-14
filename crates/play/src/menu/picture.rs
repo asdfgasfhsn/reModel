@@ -626,7 +626,47 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
              Frame only draws a plain frame; Hide shows none.",
             "",
         );
+        // What fills the sides of an ultra-wide display (docs/play.md, "Picture
+        // shapes and ultra-wide displays"): only where a frame is drawn and not
+        // hidden. Not judged by the window's shape: the player may be about to
+        // go fullscreen. (System settings has no frame to ask: always there.)
+        if wide_fill_row(st, view) {
+            use crate::bezel_frame::Fill;
+            let d = adv.differs(st, &["bezel_fill"]);
+            let auto = match view.fill_hint {
+                Some(f) => format!("Auto ({})", f.label()),
+                None => "Auto".to_string(),
+            };
+            let mut fills: Vec<(Option<Fill>, &str)> = vec![(None, auto.as_str())];
+            let wings = view.has_wings || view.system.is_some();
+            fills.extend(
+                Fill::ALL
+                    .iter()
+                    .filter(|f| **f != Fill::Wings || wings || st.bezel_fill == Some(**f))
+                    .map(|f| (Some(*f), f.label())),
+            );
+            adv.choose(
+                ui,
+                "Wide fill",
+                d,
+                &mut st.bezel_fill,
+                &fills,
+                "What fills the sides of a display wider than the frame stretches. Auto takes the frame's own \
+                 choice. Dark is plain; Spill carries the picture outwards; Wings shows the frame's side pictures.",
+                "",
+            );
+        }
     }
+}
+
+/// Whether the Wide fill row shows: a frame is in use (or this is System
+/// settings, which has none to ask), Bezel is not Off, Surround draws art
+/// (Art or Both) and When wide is not Hide.
+pub(super) fn wide_fill_row(st: &GameSettings, view: &View) -> bool {
+    st.bezel
+        && st.surround.art()
+        && st.bezel_wide != crate::bezel_frame::Wide::Hide
+        && (view.has_frame || view.system.is_some())
 }
 
 /// The Compare row: a switch, and with it on the pad's left and right move

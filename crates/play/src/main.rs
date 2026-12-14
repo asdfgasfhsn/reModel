@@ -122,6 +122,10 @@ usage: remodel-play [options]
   --bezel-wide stretch|frame|hide
                      a frame for a picture shaped unlike its window:
                      stretched, a plain frame, or none (default stretch)
+  --bezel-fill auto|dark|spill|wings
+                     what fills the sides of an ultra-wide display beside a
+                     frame at its stretch limit: dark, the game's spill,
+                     or the frame's wing pictures (default auto: the frame's own `wide`)
   --surround art|spill|both|off
                      round the picture: the frame's art (default), the
                      game's own picture carried outwards, both, or nothing
@@ -842,6 +846,13 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                     return Err(format!("--bezel-wide wants stretch, frame or hide, not {v}"));
                 }
                 cli("bezel_wide", &v);
+            }
+            "--bezel-fill" => {
+                let v = value()?;
+                if v != "auto" && !bezel_frame::Fill::parse(&v).is_some() {
+                    return Err(format!("--bezel-fill wants auto, dark, spill or wings, not {v}"));
+                }
+                cli("bezel_fill", &v);
             }
             "--surround" => {
                 let v = value()?;
@@ -3225,6 +3236,7 @@ impl Play {
             || old.hud_edges != new.hud_edges
             || old.wide != new.wide
             || old.bezel_wide != new.bezel_wide
+            || old.bezel_fill != new.bezel_fill
             || old.surround != new.surround
             || old.lighting != new.lighting
             || old.link_layout != new.link_layout
@@ -3279,7 +3291,7 @@ impl Play {
         self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
         let window = w as f32 / h.max(1) as f32;
         let pa = if self.values.wide { window.clamp(ASPECTS.0, ASPECTS.1) } else { ASPECTS.0 };
-        let mut plan = f.plan(self.values.bezel_wide, pa, self.values.surround)?;
+        let mut plan = f.plan_fill(self.values.bezel_wide, pa, self.values.surround, self.values.bezel_fill)?;
         // A sidecar's `wide = spill` with Surround on Art needs the surface
         // copy the spill reads; without it the fill is dark.
         if plan.fill == bezel_frame::Fill::Spill
@@ -3363,7 +3375,7 @@ impl Play {
                 // window's earlier size.
                 let wall = imgs.as_ref().map_or(0.0, |i| {
                     let old_w = i.frame.pixels.size[0].max(1) as f32;
-                    if i.fill == bezel_frame::Fill::Dark {
+                    if matches!(i.fill, bezel_frame::Fill::Dark | bezel_frame::Fill::Wings) {
                         i.side * w as f32 / old_w
                     } else {
                         0.0
@@ -3624,6 +3636,8 @@ impl Play {
             let has_bezel = self.bezel.is_some();
             let light_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.lighting);
             let has_frame = self.frame.is_some() && self.values.bezel;
+            let fill_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.wide);
+            let has_wings = self.frame.as_ref().is_some_and(|f| f.has_wings());
             let bezel_files = self.bezel_files();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let inherit = self.session.as_ref().map(|s| s.game.id).map(|id| self.inherit_for(id));
@@ -3684,6 +3698,8 @@ impl Play {
                 bezel_files: &bezel_files,
                 light_hint,
                 has_frame,
+                fill_hint,
+                has_wings,
                 inherit: inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: s.run_ahead_dropped,
@@ -5982,6 +5998,8 @@ impl Play {
             let has_bezel = self.bezel.is_some();
             let light_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.lighting);
             let has_frame = self.frame.is_some() && self.values.bezel;
+            let fill_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.wide);
+            let has_wings = self.frame.as_ref().is_some_and(|f| f.has_wings());
             let bezel_files = self.bezel_files();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let keeps = match self.session.as_ref().map(|s| s.game.id) {
@@ -6006,6 +6024,8 @@ impl Play {
                 bezel_files: &bezel_files,
                 light_hint,
                 has_frame,
+                fill_hint,
+                has_wings,
                 inherit: inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: self.session.as_ref().is_some_and(|s| s.run_ahead_dropped),
@@ -6729,6 +6749,8 @@ impl Play {
             bezel_files: &[],
             light_hint: None,
             has_frame: false,
+            fill_hint: None,
+            has_wings: false,
             inherit: inherit.as_ref(),
             system: system_view.as_ref(),
             run_ahead_dropped: game
