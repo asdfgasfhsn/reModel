@@ -134,16 +134,38 @@ pub enum Fit {
     Procedural,
 }
 
-/// The lighting a frame asks for. Kept for later: nothing draws it yet.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// How strongly the frame is lit by the game's picture (docs/play.md,
+/// "Bezel lighting"; `crate::bezel_light`). A sidecar may suggest one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Lighting {
     Off,
+    #[default]
     Subtle,
     Cabinet,
     Showroom,
 }
 
 impl Lighting {
+    pub const ALL: [Lighting; 4] = [Lighting::Off, Lighting::Subtle, Lighting::Cabinet, Lighting::Showroom];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Lighting::Off => "off",
+            Lighting::Subtle => "subtle",
+            Lighting::Cabinet => "cabinet",
+            Lighting::Showroom => "showroom",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Lighting::Off => "Off",
+            Lighting::Subtle => "Subtle",
+            Lighting::Cabinet => "Cabinet",
+            Lighting::Showroom => "Showroom",
+        }
+    }
+
     pub fn parse(s: &str) -> Option<Lighting> {
         Some(match s {
             "off" => Lighting::Off,
@@ -177,6 +199,9 @@ pub struct Sidecar {
     pub wings: [Option<WingSpec>; 2],
     /// `marquee = FILE`: a picture above the frame, with wings.
     pub marquee: Option<String>,
+    /// `gloss = NAME`: an image beside the frame, as large as the art, whose
+    /// brightness says how glossy each part is (the reflection's mask).
+    pub gloss: Option<String>,
     /// Version 1 (experimental): the layers, lamps and bindings
     /// (`layer`, `lamp`, `bind`; `crate::surround`).
     pub spec: std::sync::Arc<crate::surround::Spec>,
@@ -192,6 +217,7 @@ impl Default for Sidecar {
             wide: None,
             wings: [None, None],
             marquee: None,
+            gloss: None,
             spec: Default::default(),
         }
     }
@@ -252,6 +278,14 @@ impl Sidecar {
                     })
                     .is_some(),
                 "marquee" => plain_name(raw).then(|| s.marquee = Some(raw.to_string())).is_some(),
+                "gloss" => {
+                    // (A file name keeps its case.)
+                    let ok = plain_name(raw);
+                    if ok {
+                        s.gloss = Some(raw.to_string());
+                    }
+                    ok
+                }
                 "layer" | "lamp" | "bind" => match std::sync::Arc::make_mut(&mut s.spec).add(&k, &v) {
                     Ok(()) => true,
                     Err(e) => {
@@ -599,6 +633,10 @@ pub struct Frame {
     /// The pictures the sidecar's `wing` and `marquee` lines name.
     extras: Extras,
     cache: Option<(Key, Image)>,
+    /// The gloss mask as art (its luma in the colour, the art's alpha), and
+    /// the mask composed for the window like `cache`.
+    gloss: Option<Art>,
+    gloss_cache: Option<(Key, Image)>,
     /// A window size the cache is not for yet, and since when it has been asked for.
     settling: Option<([u32; 2], std::time::Instant)>,
 }
@@ -669,6 +707,14 @@ pub struct Image {
     pub pixels: std::sync::Arc<egui::ColorImage>,
 }
 
+impl Image {
+    /// An image of pixels made elsewhere (the built-in strips), with its own id.
+    pub fn fresh(pixels: std::sync::Arc<egui::ColorImage>) -> Image {
+        let id = IMAGE_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Image { id, pixels }
+    }
+}
+
 static IMAGE_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// How a frame is drawn in a window: the fit, and the picture's aspect.
@@ -704,12 +750,45 @@ pub fn lookup(dir: &Path, game: &romset::Game, pick: &str) -> Option<Frame> {
                 let name = p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
                 eprintln!("bezel: {} uses {name}", game.id);
                 let extras = Extras::load(p.parent().unwrap_or(Path::new(".")), &sidecar);
-                return Some(Frame { name, art, sidecar, extras, cache: None, settling: None });
+                let gloss = load_gloss(&p, &sidecar, &art);
+                return Some(Frame {
+                    name,
+                    art,
+                    sidecar,
+                    extras,
+                    cache: None,
+                    gloss,
+                    gloss_cache: None,
+                    settling: None,
+                });
             }
             Err(e) => eprintln!("bezel: skipped {e}"),
         }
     }
     None
+}
+
+/// The sidecar's gloss mask beside the frame at `frame`, as an `Art` the
+/// frame's size with the mask's luma in its colour and the art's alpha (so it
+/// is composed like the art). Problems are logged and the mask is dropped.
+fn load_gloss(frame: &Path, side: &Sidecar, art: &Art) -> Option<Art> {
+    let name = side.gloss.as_ref()?;
+    let path = frame.with_file_name(name);
+    let bytes = std::fs::read(&path).map_err(|e| eprintln!("bezel: gloss {name}: {e}")).ok()?;
+    let pic = crate::art::decode_file(&bytes).map_err(|e| eprintln!("bezel: gloss {name}: {e}")).ok()?;
+    if pic.size[0] == 0 || pic.size[1] == 0 || pic.size[0] * pic.size[1] * 4 != pic.rgba.len() {
+        return None;
+    }
+    // The art may have been scaled down once on loading: so is the mask.
+    let rgba = if pic.size == art.size { pic.rgba } else { resample(&pic.rgba, pic.size, art.size) };
+    let mut out = Vec::with_capacity(rgba.len());
+    for (m, a) in rgba.as_chunks::<4>().0.iter().zip(art.rgba.as_chunks::<4>().0) {
+        // The mask's luma where it is opaque (a see-through mask pixel is not glossy).
+        let l = (0.299 * m[0] as f32 + 0.587 * m[1] as f32 + 0.114 * m[2] as f32) * (m[3] as f32 / 255.0);
+        let l = l.round().clamp(0.0, 255.0) as u8;
+        out.extend_from_slice(&[l, l, l, a[3]]);
+    }
+    Some(Art { size: art.size, rgba: out, win: art.win, avg: art.avg, keep: art.keep.clone() })
 }
 
 /// Whether `name` is one plain file name: a single normal path component,
@@ -1293,6 +1372,27 @@ impl Frame {
         self.cache.as_ref().map(|c| c.1.clone()).expect("just made")
     }
 
+    /// The gloss mask composed for a window (red, premultiplied by the art's
+    /// alpha), when the sidecar has one and the fit draws art. Follows
+    /// `image`: while a resize settles it keeps the last one.
+    pub fn gloss_image(&mut self, plan: Plan, w: u32, h: u32) -> Option<Image> {
+        let mask = self.gloss.as_ref().filter(|_| plan.fit != Fit::Procedural)?;
+        let pic = self.picture(plan, w, h).map(|v| v as i32);
+        let top = self.top(plan, w, h);
+        let key = Key(plan.fit, pic, [(plan.aspect * 1000.0) as i32, 0, top as i32, 0], [w, h], false);
+        if self.settling.is_some() && self.gloss_cache.as_ref().is_some_and(|c| c.0 != key) {
+            return self.gloss_cache.as_ref().map(|c| c.1.clone());
+        }
+        if self.gloss_cache.as_ref().is_none_or(|c| c.0 != key) {
+            // Placed as the art is (a marquee moves both down); no fills beside it.
+            let dress = Dress { fill: Fill::Spill, extras: None, top };
+            let img = compose_in(mask, plan.fit, w as usize, h as usize, plan.aspect, false, &dress);
+            let id = IMAGE_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.gloss_cache = Some((key, Image { id, pixels: std::sync::Arc::new(img) }));
+        }
+        self.gloss_cache.as_ref().map(|c| c.1.clone())
+    }
+
     /// Where the sidecar's lamps are in a `w` x `h` window: x, y, width,
     /// height in pixels, in the spec's order (the art's pixels carried
     /// through the same slices as the art; a plain generated frame has no
@@ -1504,6 +1604,8 @@ mod tests {
             sidecar: Sidecar { stretch, ..Default::default() },
             extras: Extras::default(),
             cache: None,
+            gloss: None,
+            gloss_cache: None,
             settling: None,
         };
         let win = 1200.0 / 700.0;
@@ -1535,6 +1637,8 @@ mod tests {
             sidecar,
             extras,
             cache: None,
+            gloss: None,
+            gloss_cache: None,
             settling: None,
         }
     }

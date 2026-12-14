@@ -127,7 +127,7 @@ pub const PRESET_KEYS: [&str; 18] = [
 /// The Picture page's bezel rows: the frame (or the cabinet's art), what to
 /// do when the picture is shaped unlike it, and the surround. The player's,
 /// whatever the style.
-pub const BEZEL_KEYS: [&str; 4] = ["bezel", "bezel_frame", "bezel_wide", "surround"];
+pub const BEZEL_KEYS: [&str; 5] = ["bezel", "bezel_frame", "bezel_wide", "surround", "lighting"];
 
 /// The rows that are the player's, whatever the style: the render
 /// resolution (what the GPU can do) and the Picture page's Screen section,
@@ -170,6 +170,9 @@ pub struct GameSettings {
     /// What is drawn round the picture: the frame's art (today's), the
     /// game's own picture carried outwards, both, or neither.
     pub surround: crate::surround::Mode,
+    /// How strongly the frame is lit by the picture; None: the frame's own
+    /// suggestion (its sidecar), else Subtle (`bezel_light`).
+    pub lighting: Option<crate::bezel_frame::Lighting>,
     pub exact: bool,
     /// Smooth motion (`model2::smooth`; the native geometrizer only).
     pub smooth: bool,
@@ -293,6 +296,7 @@ impl Default for GameSettings {
             bezel_frame: String::new(),
             bezel_wide: Default::default(),
             surround: Default::default(),
+            lighting: None,
             exact: false,
             smooth: false,
             run_ahead: 0,
@@ -332,13 +336,14 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 55] = [
+pub const KEYS: [&str; 56] = [
     "preset",
     "wide",
     "bezel",
     "bezel_frame",
     "bezel_wide",
     "surround",
+    "lighting",
     "hud_edges",
     "exact",
     "smooth",
@@ -420,6 +425,7 @@ impl GameSettings {
             "bezel_frame" => self.bezel_frame.clone(),
             "bezel_wide" => self.bezel_wide.name().to_string(),
             "surround" => self.surround.name().to_string(),
+            "lighting" => self.lighting.map_or("auto", crate::bezel_frame::Lighting::name).to_string(),
             "exact" => self.exact.to_string(),
             "smooth" => self.smooth.to_string(),
             "run_ahead" => self.run_ahead.to_string(),
@@ -521,6 +527,13 @@ impl GameSettings {
             }
             "bezel_wide" => crate::bezel_frame::Wide::parse(v).map(|w| self.bezel_wide = w).is_some(),
             "surround" => crate::surround::Mode::parse(v).map(|m| self.surround = m).is_some(),
+            "lighting" => match v.trim() {
+                "auto" => {
+                    self.lighting = None;
+                    true
+                }
+                v => crate::bezel_frame::Lighting::parse(v).map(|l| self.lighting = Some(l)).is_some(),
+            },
             "exact" => flag(v).map(|x| self.exact = x).is_some(),
             "smooth" => flag(v).map(|x| self.smooth = x).is_some(),
             "run_ahead" => v.parse::<u32>().ok().filter(|n| *n <= MAX_RUN_AHEAD).map(|n| self.run_ahead = n).is_some(),

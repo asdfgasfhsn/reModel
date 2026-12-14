@@ -559,6 +559,28 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
          instead; Both puts the frame over it; Off draws nothing round the picture.",
         "",
     );
+    // The frame lit by the picture (docs/play.md, "Bezel lighting"): Auto (the
+    // frame's suggestion, else Subtle), or a level. Only where it does something.
+    if has_bezel_rows(view) && st.surround.art() && st.bezel {
+        use crate::bezel_frame::Lighting;
+        let d = adv.differs(st, &["lighting"]);
+        let auto = match view.light_hint {
+            Some(l) => format!("Auto ({})", l.label()),
+            None => "Auto".to_string(),
+        };
+        let mut levels: Vec<(Option<Lighting>, &str)> = vec![(None, auto.as_str())];
+        levels.extend(Lighting::ALL.iter().map(|l| (Some(*l), l.label())));
+        adv.choose(
+            ui,
+            "Frame lighting",
+            d,
+            &mut st.lighting,
+            &levels,
+            "The frame lit by the game's picture. Auto takes the frame's own choice, else Subtle: glow, room \
+             light and an edge shadow. Cabinet adds reflection and glare; Showroom turns it all up.",
+            "",
+        );
+    }
     if !has_bezel_rows(view) {
         return;
     }

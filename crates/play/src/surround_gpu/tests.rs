@@ -110,9 +110,23 @@ fn job(mode: Mode) -> Job {
         frame: None,
         lamps: Vec::new(),
         signals: Signals::default(),
+        light: Lighting::Off,
+        strip: None,
+        gloss: None,
         snap: true,
         dt: None,
     }
+}
+
+/// A grey opaque frame with the picture's rectangle cut out.
+fn frame_round(w: usize, h: usize, pic: [u32; 4]) -> Image {
+    let mut img = egui::ColorImage::filled([w, h], egui::Color32::from_gray(110));
+    for y in pic[1] as usize..(pic[1] + pic[3]) as usize {
+        for x in pic[0] as usize..(pic[0] + pic[2]) as usize {
+            img.pixels[y * w + x] = egui::Color32::TRANSPARENT;
+        }
+    }
+    Image { id: 3, pixels: Arc::new(img) }
 }
 
 fn transparent(w: usize, h: usize) -> Image {
@@ -265,23 +279,33 @@ fn surround_pass_cost() {
         mapped_at_creation: false,
     });
     for (w, h) in [(1920u32, 1080u32), (3840, 2160)] {
-        for (name, mode, art, streaks) in [
-            ("spill rows", Mode::Spill, false, false),
-            ("spill rows + streaks", Mode::Spill, false, true),
-            ("art only", Mode::Art, true, false),
-            ("both + streaks + 5 lamps", Mode::Both, true, true),
+        for (name, mode, art, streaks, light) in [
+            ("spill rows", Mode::Spill, false, false, Lighting::Off),
+            ("spill rows + streaks", Mode::Spill, false, true, Lighting::Off),
+            ("art only", Mode::Art, true, false, Lighting::Off),
+            ("both + streaks + 5 lamps", Mode::Both, true, true, Lighting::Off),
+            ("opaque frame, lighting off", Mode::Art, true, false, Lighting::Off),
+            ("opaque frame, subtle", Mode::Art, true, false, Lighting::Subtle),
+            ("opaque frame, cabinet", Mode::Art, true, false, Lighting::Cabinet),
+            ("opaque frame, showroom", Mode::Art, true, false, Lighting::Showroom),
         ] {
+            let opaque = name.starts_with("opaque");
             let t = target(&device, &queue, w, h, |x, y| [(x / 8) as u8, (y / 8) as u8, 90, 255]);
             let mut s = Surround::new(&device, FORMAT);
             let pic_h = h * 9 / 10;
             let mut j = job(mode);
             j.pic = [(w - pic_h * 4 / 3) / 2, (h - pic_h) / 2, pic_h * 4 / 3, pic_h];
             j.snap = false;
+            j.light = light;
             if streaks {
                 Arc::make_mut(&mut j.spec).layers.push(Layer::Streaks);
             }
             if art {
-                j.frame = Some(transparent(w as usize, h as usize));
+                j.frame = Some(if opaque {
+                    frame_round(w as usize, h as usize, j.pic)
+                } else {
+                    transparent(w as usize, h as usize)
+                });
                 if streaks {
                     for i in 0..5 {
                         j.lamps.push([100.0 + 150.0 * i as f32, h as f32 - 200.0, 120.0, 120.0]);
@@ -325,4 +349,162 @@ fn surround_pass_cost() {
             );
         }
     }
+}
+
+/// The lighting (docs/play.md, "Bezel lighting"): Off draws nothing more; the
+/// frame takes the picture's edge colour and brightness; the glass is shaded
+/// at its edge and, from Cabinet, has a glare; the gloss mask decides where
+/// the reflection shows; the strips the pass draws are lit too.
+#[test]
+fn the_frame_is_lit_by_the_picture() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut s = Surround::new(&device, FORMAT);
+    let pic = [80, 0, 160, 240];
+    let run = |s: &mut Surround, light: Lighting, tweak: &dyn Fn(&mut Job)| {
+        let t = scene(&device, &queue);
+        let mut j = job(Mode::Art);
+        j.frame = Some(frame_round(320, 240, pic));
+        j.light = light;
+        tweak(&mut j);
+        s.draw(&device, &queue, &t, &j);
+        read(&device, &queue, &t)
+    };
+    let off = run(&mut s, Lighting::Off, &|_| {});
+    assert_eq!(at(&off, 320, 70, 40), [110, 110, 110, 255], "Off: the frame as it was");
+    assert_eq!(at(&off, 320, 82, 100), [0, 0, 255, 255], "Off: the picture as it was");
+    let sub = run(&mut s, Lighting::Subtle, &|_| {});
+    // The frame beside the sky takes its blue; beside the grey road it does not.
+    let (sky, road, far) = (at(&sub, 320, 76, 40), at(&sub, 320, 76, 200), at(&sub, 320, 2, 40));
+    assert!(sky[2] as i32 - sky[0] as i32 > 25, "blue on the frame by the sky: {sky:?}");
+    assert!(road[2].abs_diff(road[0]) < 12, "grey by the road: {road:?}");
+    assert!(sky[2] > far[2], "less with distance: {sky:?} {far:?}");
+    // The lip's shadow darkens the picture's edge, not its middle; Subtle has no glare.
+    let edge = at(&sub, 320, 82, 100);
+    assert!(edge[2] < 255 - 15, "shadow at the edge: {edge:?}");
+    assert_eq!(at(&sub, 320, 160, 60)[..3], [0, 0, 255], "the middle is untouched");
+    let glare_spot = |px: &[u8]| {
+        (20..220).flat_map(|y| (100..220).map(move |x| (x, y))).map(|(x, y)| at(px, 320, x, y)[0] as u32).sum::<u32>()
+    };
+    assert_eq!(glare_spot(&sub), glare_spot(&off), "no glare in Subtle");
+    let cab = run(&mut s, Lighting::Cabinet, &|_| {});
+    assert!(glare_spot(&cab) > glare_spot(&off), "a glare in Cabinet (red on a blue sky)");
+    let show = run(&mut s, Lighting::Showroom, &|_| {});
+    assert!(at(&show, 320, 76, 40)[2] as i32 - at(&show, 320, 76, 40)[0] as i32 >= sky[2] as i32 - sky[0] as i32);
+    // The frame's brightness follows the picture's mean: a white picture lights it more than a black one.
+    let bright = {
+        let t = target(
+            &device,
+            &queue,
+            320,
+            240,
+            |x, _| if (80..240).contains(&x) { [255, 255, 255, 255] } else { [0; 4] },
+        );
+        let mut j = job(Mode::Art);
+        j.frame = Some(frame_round(320, 240, pic));
+        j.light = Lighting::Cabinet;
+        s.draw(&device, &queue, &t, &j);
+        read(&device, &queue, &t)
+    };
+    let dark = {
+        let t = target(&device, &queue, 320, 240, |_, _| [0, 0, 0, 255]);
+        let mut j = job(Mode::Art);
+        j.frame = Some(frame_round(320, 240, pic));
+        j.light = Lighting::Cabinet;
+        s.draw(&device, &queue, &t, &j);
+        read(&device, &queue, &t)
+    };
+    assert!(at(&bright, 320, 10, 100)[0] > at(&dark, 320, 10, 100)[0] + 20, "room light");
+    assert!(at(&dark, 320, 10, 100)[0] < 110, "a dark room dims the frame");
+    // Gloss: a mask of black takes the reflection away, white gives it the lot.
+    let mask = |v: u8| {
+        let mut img = egui::ColorImage::filled([320, 240], egui::Color32::from_gray(v));
+        for y in 0..240 {
+            for x in 80..240 {
+                img.pixels[y * 320 + x] = egui::Color32::TRANSPARENT;
+            }
+        }
+        Image { id: 10 + v as u64, pixels: Arc::new(img) }
+    };
+    let none = run(&mut s, Lighting::Cabinet, &|j| j.gloss = Some(mask(0)));
+    let all = run(&mut s, Lighting::Cabinet, &|j| j.gloss = Some(mask(255)));
+    let default_band = run(&mut s, Lighting::Cabinet, &|_| {});
+    // Far from the window (x = 8) a mask of white reflects where the default band does not reach.
+    assert!(at(&all, 320, 8, 40)[2] > at(&default_band, 320, 8, 40)[2], "the mask decides");
+    assert!(at(&none, 320, 76, 200)[0] < at(&default_band, 320, 76, 200)[0], "a black mask: no reflection");
+}
+
+/// The strips the pass draws (the built-in art, in place of egui) are lit like a frame.
+#[test]
+fn the_strips_are_drawn_and_lit_by_the_pass() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut s = Surround::new(&device, FORMAT);
+    let strip = Image { id: 77, pixels: Arc::new(egui::ColorImage::filled([160, 120], egui::Color32::from_gray(100))) };
+    let mut run = |light| {
+        let t = scene(&device, &queue);
+        let mut j = job(Mode::Art);
+        j.strip = Some((strip.clone(), [0.0, 0.0, 320.0, 240.0]));
+        j.light = light;
+        s.draw(&device, &queue, &t, &j);
+        read(&device, &queue, &t)
+    };
+    let off = run(Lighting::Off);
+    assert_eq!(at(&off, 320, 20, 100)[..3], [100, 100, 100], "drawn at their rectangle, outside the picture");
+    assert_eq!(at(&off, 320, 160, 200), [128, 128, 128, 255], "the picture is not covered");
+    let cab = run(Lighting::Cabinet);
+    let near = at(&cab, 320, 76, 40);
+    assert!(near[2] > near[0] + 15, "lit by the sky beside them: {near:?}");
+}
+
+/// The flash limit holds on the lit frame (docs/play.md, "Bezel lighting"): a
+/// picture flashing white and black every frame moves a mid-grey frame's pixel by
+/// at most `MAX_SWING * dt` of a range a frame, at the strongest level (the
+/// glow's and room light's gains together would be well over 1 without the
+/// pass scaling them down).
+#[test]
+fn the_lit_frame_follows_the_flash_limit() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut s = Surround::new(&device, FORMAT);
+    let pic = [80u32, 0, 160, 240];
+    let mut frame = egui::ColorImage::filled([320, 240], egui::Color32::from_gray(140));
+    for y in 0..240 {
+        for x in 80..240 {
+            frame.pixels[y * 320 + x] = egui::Color32::TRANSPARENT;
+        }
+    }
+    let frame = Image { id: 5, pixels: Arc::new(frame) };
+    let mut last: Option<(Instant, f32)> = None;
+    let mut moved = 0.0f32;
+    for i in 0..12 {
+        let white = i % 2 == 0;
+        let t = target(&device, &queue, 320, 240, |x, _| {
+            if (80..240).contains(&x) && white {
+                [128, 128, 128, 255]
+            } else {
+                [0, 0, 0, 255]
+            }
+        });
+        let mut j = job(Mode::Art);
+        j.pic = pic;
+        j.frame = Some(frame.clone());
+        j.light = Lighting::Showroom;
+        j.snap = false;
+        let now = Instant::now();
+        s.draw(&device, &queue, &t, &j);
+        let px = at(&read(&device, &queue, &t), 320, 60, 100);
+        // Every channel of the pixel.
+        let v = px[0].max(px[1]).max(px[2]) as f32 / 255.0;
+        if let Some((then, prev)) = last {
+            let dt = now.duration_since(then).as_secs_f32().min(0.25);
+            let cap = crate::surround::MAX_SWING * dt;
+            moved = moved.max((v - prev).abs());
+            assert!(
+                (v - prev).abs() <= cap * 1.05 + 3.0 / 255.0,
+                "frame {i}: the pixel moved {:.3} in {dt:.3} s (the limit is {cap:.3})",
+                (v - prev).abs()
+            );
+        }
+        last = Some((now, v));
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+    assert!(moved > 0.1, "the frame does follow the picture ({moved:.3})");
 }

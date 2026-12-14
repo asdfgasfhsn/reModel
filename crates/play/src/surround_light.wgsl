@@ -1,0 +1,129 @@
+// The surround's lighting (docs/play.md, "Bezel lighting"): the cabinet's
+// frame lit by the game's picture. Concatenated after surround.wgsl (which
+// has the Params block, `small` and `blur`), used by its fs_main.
+//
+// Everything here reads the eased, change-capped small copy of the picture
+// (fs_down), or nothing at all, so no effect can change faster than the
+// spill's own limit. The strengths are pr.lit / pr.lit2, set by the level
+// (Subtle, Cabinet, Showroom; bezel_light.rs).
+//
+//   glow         the picture's nearest edge colour on the frame, falling off
+//                with distance from the window;
+//   reflection   a blurred, mirrored picture on the glossy part of the frame;
+//   room light   the frame's overall brightness following the picture's mean;
+//   shadow       the frame's lip darkening the picture's edge;
+//   glare        a static soft highlight across the glass.
+
+const LUMA: vec3f = vec3f(0.299, 0.587, 0.114);
+
+// The signed distance from the picture's rectangle, pixels (positive outside).
+fn pic_dist(p: vec2f) -> f32 {
+    let hs = pr.pic.zw * 0.5;
+    let q = abs(p - (pr.pic.xy + hs)) - hs;
+    return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0);
+}
+
+// The picture's mean colour from the small copy: a 4 x 4 grid of taps.
+fn picture_mean() -> vec3f {
+    var sum = vec3f(0.0);
+    for (var j = 0; j < 4; j++) {
+        for (var i = 0; i < 4; i++) {
+            sum += small((vec2f(f32(i), f32(j)) + 0.5) / 4.0);
+        }
+    }
+    return sum / 16.0;
+}
+
+// The built-in strips' art at `p` (beside the picture only; premultiplied, as egui draws it): the art
+// is as tall as the picture and centred on it (bezel.rs).
+fn strip_art(p: vec2f, inside: bool) -> vec4f {
+    let r = pr.strip;
+    if (inside || p.x < r.x || p.x >= r.x + r.z || p.y < r.y || p.y >= r.y + r.w) {
+        return vec4f(0.0);
+    }
+    let c = textureSampleLevel(tex_b, smp, (p - r.xy) / max(r.zw, vec2f(1.0)), 0.0);
+    return c;
+}
+
+// How glossy the frame is at `p`: the optional mask, else a band along the window.
+fn gloss_at(p: vec2f, d: f32, flags: u32) -> f32 {
+    if ((flags & 64u) != 0u) {
+        let m = textureLoad(tex_c, vec2i(p), 0);
+        return clamp(m.r / max(m.a, 0.004), 0.0, 1.0);
+    }
+    return 1.0 - smoothstep(0.0, 0.07 * pr.pic.w, d);
+}
+
+// The frame (premultiplied) at `p`, lit (over the picture too, where its
+// feathered edge overlaps it).
+//
+// Flash limit: the small copy changes at most MAX_SWING a second a channel
+// (surround.rs). Each term below follows it with a gain; the gains are summed
+// and, past 1, all scaled down together, so the pixel never changes faster
+// than the copy itself, whatever the level (the room light's and the glow's
+// static parts are unscaled).
+fn lit_frame(p: vec2f, f: vec4f, flags: u32) -> vec4f {
+    let a = f.a;
+    if (a <= 0.0) { return f; }
+    let d = max(pic_dist(p), 0.0);
+    let dn = d / max(pr.pic.w, 1.0);
+    let c = clamp(p, pr.pic.xy, pr.pic.xy + pr.pic.zw);
+    let uv = (c - pr.pic.xy) / max(pr.pic.zw, vec2f(1.0));
+    let surface = dot(f.rgb / a, LUMA);
+    // Room light: the frame's brightness follows the picture's mean (the copy is eased).
+    let mean = dot(picture_mean(), LUMA);
+    let room = pr.lit.w;
+    let g_room = 0.75 * room * max(f.r, max(f.g, f.b));
+    // Glow: the nearest edge's colour, strongest at the window; a dark surface takes a little less.
+    let glow_col = blur(uv, 0.04 + 0.16 * dn);
+    let g_glow = a * pr.lit.x * exp(-dn * 6.0) * (0.55 + 0.9 * surface);
+    // Reflection: the picture mirrored about the window's edge, blurred, on the glossy part.
+    var refl = vec3f(0.0);
+    var g_refl = 0.0;
+    if (pr.lit.y > 0.0 && d > 0.5) {
+        let mirror = (2.0 * c - p - pr.pic.xy) / max(pr.pic.zw, vec2f(1.0));
+        refl = blur(mirror, 0.03 + 0.10 * dn);
+        g_refl = a * pr.lit.y * gloss_at(p, d, flags);
+    }
+    let k = min(1.0, 1.0 / max(g_room + g_glow + g_refl, 1e-4));
+    let rgb = f.rgb * (1.0 - 0.30 * room)
+        + k * (f.rgb * (0.75 * room * mean) + glow_col * g_glow + refl * g_refl);
+    return vec4f(rgb, a);
+}
+
+// Whether a frame or strip is beside the picture's edge at `q` (just outside it).
+fn frame_beside(q: vec2f, flags: u32) -> f32 {
+    if ((flags & 8u) != 0u) {
+        let dims = vec2f(textureDimensions(tex_b));
+        return textureLoad(tex_b, vec2i(clamp(q, vec2f(0.0), dims - 1.0)), 0).a;
+    }
+    if ((flags & 16u) != 0u) {
+        let r = pr.strip;
+        let inside_rect = q.x >= r.x && q.x < r.x + r.z && q.y >= r.y && q.y < r.y + r.w;
+        return select(0.0, 1.0, inside_rect);
+    }
+    return 0.0;
+}
+
+// The glass inside the window, over the picture: premultiplied, the shadow
+// as alpha on black, the glare as light (alpha 0 adds). The shadow is cast
+// only by an edge with a frame (or strip) beside it.
+fn glass(p: vec2f, flags: u32) -> vec4f {
+    let uv = (p - pr.pic.xy) / max(pr.pic.zw, vec2f(1.0));
+    let w = 0.035 * pr.pic.w;
+    let lo = pr.pic.xy;
+    let hi = pr.pic.xy + pr.pic.zw;
+    // Each edge: its distance inside, whether art is just outside it.
+    let e_l = (1.0 - smoothstep(0.0, w, p.x - lo.x)) * frame_beside(vec2f(lo.x - 3.0, p.y), flags);
+    let e_r = (1.0 - smoothstep(0.0, w, hi.x - p.x)) * frame_beside(vec2f(hi.x + 3.0, p.y), flags);
+    let e_t = (1.0 - smoothstep(0.0, w, p.y - lo.y)) * frame_beside(vec2f(p.x, lo.y - 3.0), flags);
+    let e_b = (1.0 - smoothstep(0.0, w, hi.y - p.y)) * frame_beside(vec2f(p.x, hi.y + 3.0), flags);
+    // Deeper at the top (the lip, light from above), lighter at the sides and the bottom.
+    let edge = max(max(e_t, 0.55 * max(e_l, e_r)), 0.4 * e_b);
+    let shade = pr.lit2.x * edge * edge * 1.3;
+    // Glare: a soft band lying across the glass from the top left, no input.
+    let t = dot(uv, normalize(vec2f(0.8, 0.6)));
+    let x = (t - 0.42) / 0.17;
+    let glare = pr.lit.z * exp(-x * x) * (1.0 - 0.6 * uv.y);
+    return vec4f(vec3f(glare), clamp(shade, 0.0, 0.9));
+}

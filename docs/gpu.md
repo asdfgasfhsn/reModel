@@ -183,6 +183,21 @@ within 2% of it):
 | Spill rows + streaks | 0.155 | 0.465 |
 | Art only (the frame image over the window) | 0.031 | 0.102 |
 | Both + streaks + 5 lamps | 0.193 | 0.618 |
+| Opaque frame, lighting Off | 0.036 | 0.112 |
+| Opaque frame, lighting Subtle (copy, small copy, lit pass) | 0.259 | 0.789 |
+| Opaque frame, lighting Cabinet | 0.282 | 0.994 |
+| Opaque frame, lighting Showroom | 0.281 | 0.998 |
+
+The lighting (docs/play.md, "Bezel lighting"; `surround_light.wgsl`, same pass)
+is the last four rows, a 90%-height 4:3 picture in a grey opaque frame. It is
+the spill's copy and small copy (about 0.13 ms at 1080p, 0.37 ms at 4K) plus
+the frame's pixels reading the small copy: a 4 x 4 mean, the glow's blur (12
+taps) and, from Cabinet, the reflection's blur (12 more), and the glass's shadow
+and glare, which are arithmetic. Cabinet and Showroom cost the same (strengths
+only). Lighting is on by default with a frame (Subtle), so a frame costs
+0.26 ms at 1080p and 0.79 ms at 4K instead of 0.04 and 0.11; Off costs what it
+did. With the built-in strips lit, the pass also draws them (one filtered read
+each pixel beside the picture).
 
 So the whole surround is under 0.2 ms at 1080p and under 0.7 ms at 4K, 1% or
 less of a 60 Hz frame and well under the cost of one anti-aliasing step above.

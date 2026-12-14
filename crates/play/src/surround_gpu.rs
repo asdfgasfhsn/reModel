@@ -10,14 +10,15 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::bezel_frame::Image;
+use crate::bezel_frame::{Image, Lighting};
+use crate::bezel_light;
 use crate::surround::{self, Binder, Mode, Signals, Spec, SpillStyle, MAX_LAMPS};
 
 /// The small copy's size.
 pub const CELLS: (u32, u32) = (64, 48);
 
-/// Floats in the shader's `Params` block (576 bytes).
-const PARAMS_F32: usize = 144;
+/// Floats in the shader's `Params` block (624 bytes).
+const PARAMS_F32: usize = 156;
 
 const SMALL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -36,6 +37,14 @@ pub struct Job {
     /// The spec's lamps in window pixels (with `frame`).
     pub lamps: Vec<[f32; 4]>,
     pub signals: Signals,
+    /// How the frame is lit by the picture (`bezel_light`); Off draws none.
+    pub light: Lighting,
+    /// The built-in strips' art and where it goes (x, y, width, height in
+    /// pixels): drawn by the pass, in place of egui, so the strips are lit
+    /// too. Never with `frame`.
+    pub strip: Option<(Image, [f32; 4])>,
+    /// The frame's gloss mask for this window (with `frame`).
+    pub gloss: Option<Image>,
     /// Take the picture at once rather than easing: a still (`--shot`).
     pub snap: bool,
     /// The time since the last draw, when it is the game's and not the
@@ -57,11 +66,13 @@ pub struct Surround {
     copy: Option<(wgpu::Texture, [u32; 2], wgpu::TextureFormat, wgpu::TextureView)>,
     /// The frame's art: its image id, texture and view.
     art: Option<(u64, wgpu::Texture, wgpu::TextureView)>,
+    /// The gloss mask: likewise.
+    gloss: Option<(u64, wgpu::Texture, wgpu::TextureView)>,
     none_view: wgpu::TextureView,
     /// Bind groups kept while what they bind is: the small copy's by `cur`
     /// (until the picture copy is remade), the pass's by `cur` and art id.
     down_binds: [Option<wgpu::BindGroup>; 2],
-    main_binds: [Option<(u64, wgpu::BindGroup)>; 2],
+    main_binds: [Option<((u64, u64), wgpu::BindGroup)>; 2],
     /// What the state below was made for.
     seen: Option<(&'static str, Mode, Arc<Spec>)>,
     binder: Binder,
@@ -99,7 +110,9 @@ impl Surround {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("surround"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("surround.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("surround.wgsl"), include_str!("surround_light.wgsl")).into(),
+            ),
         });
         let tex_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -132,6 +145,7 @@ impl Surround {
                 },
                 tex_entry(2),
                 tex_entry(3),
+                tex_entry(4),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -209,6 +223,7 @@ impl Surround {
             cur: 0,
             copy: None,
             art: None,
+            gloss: None,
             none_view,
             down_binds: [None, None],
             main_binds: [None, None],
@@ -220,7 +235,7 @@ impl Surround {
         }
     }
 
-    fn params(&mut self, job: &Job, target: [u32; 2], dt: f32, snap: bool) -> [f32; PARAMS_F32] {
+    fn params(&mut self, job: &Job, target: [u32; 2], dt: f32, snap: bool, light: Lighting) -> [f32; PARAMS_F32] {
         let mut p = [0.0f32; PARAMS_F32];
         p[0] = target[0] as f32;
         p[1] = target[1] as f32;
@@ -238,6 +253,20 @@ impl Surround {
         }
         if job.frame.is_some() {
             flags |= 8;
+        } else if job.strip.is_some() {
+            flags |= 16;
+        }
+        if light != Lighting::Off {
+            flags |= 32;
+            if job.gloss.is_some() && job.frame.is_some() {
+                flags |= 64;
+            }
+            let (lit, lit2) = bezel_light::strengths(light).params();
+            p[144..148].copy_from_slice(&lit);
+            p[148..152].copy_from_slice(&lit2);
+        }
+        if let Some((_, r)) = &job.strip {
+            p[152..156].copy_from_slice(r);
         }
         p[8] = self.clock;
         p[9] = out.rate;
@@ -300,53 +329,55 @@ impl Surround {
             self.seen = Some((job.game, job.mode, job.spec.clone()));
         }
         let snap = job.snap || !self.primed;
-        let params = self.params(job, [tw, th], dt, snap);
+        // Lighting reads the picture's small copy, so it needs the target copyable.
+        let copyable = target.usage().contains(wgpu::TextureUsages::COPY_SRC);
+        let light = if copyable { job.light } else { Lighting::Off };
+        let params = self.params(job, [tw, th], dt, snap, light);
         let mut bytes = [0u8; PARAMS_F32 * 4];
         for (o, f) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(params.iter()) {
             o.copy_from_slice(&f.to_le_bytes());
         }
         queue.write_buffer(&self.uniforms, 0, &bytes);
-        // The frame's art, uploaded when it is new.
-        match &job.frame {
-            Some(img) => {
-                if self.art.as_ref().is_none_or(|(id, _, _)| *id != img.id) {
-                    let [w, h] = img.pixels.size;
-                    let t = texture(
-                        device,
-                        "surround art",
-                        [w as u32, h as u32],
-                        wgpu::TextureFormat::Rgba8Unorm,
-                        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                    );
-                    let bytes: Vec<u8> = img.pixels.pixels.iter().flat_map(|c| c.to_array()).collect();
-                    queue.write_texture(
-                        t.as_image_copy(),
-                        &bytes,
-                        wgpu::TexelCopyBufferLayout {
-                            offset: 0,
-                            bytes_per_row: Some(w as u32 * 4),
-                            rows_per_image: None,
-                        },
-                        t.size(),
-                    );
-                    let v = view(&t);
-                    self.art = Some((img.id, t, v));
-                    self.main_binds = [None, None];
-                }
+        // The frame's art (or the strips'), and its gloss mask, uploaded when new.
+        let art_img = job.frame.as_ref().or(job.strip.as_ref().map(|s| &s.0));
+        let gloss_img = job.gloss.as_ref().filter(|_| job.frame.is_some());
+        let upload = |slot: &mut Option<(u64, wgpu::Texture, wgpu::TextureView)>, img: Option<&Image>, label: &str| {
+            let Some(img) = img else {
+                return slot.take().is_some();
+            };
+            if slot.as_ref().is_some_and(|(id, _, _)| *id == img.id) {
+                return false;
             }
-            None => {
-                if self.art.take().is_some() {
-                    self.main_binds = [None, None];
-                }
-            }
+            let [w, h] = img.pixels.size;
+            let t = texture(
+                device,
+                label,
+                [w as u32, h as u32],
+                wgpu::TextureFormat::Rgba8Unorm,
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            );
+            let bytes: Vec<u8> = img.pixels.pixels.iter().flat_map(|c| c.to_array()).collect();
+            queue.write_texture(
+                t.as_image_copy(),
+                &bytes,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w as u32 * 4), rows_per_image: None },
+                t.size(),
+            );
+            let v = view(&t);
+            *slot = Some((img.id, t, v));
+            true
+        };
+        if upload(&mut self.art, art_img, "surround art") | upload(&mut self.gloss, gloss_img, "surround gloss") {
+            self.main_binds = [None, None];
         }
         // (A target that cannot be copied from leaves the spill black.)
-        if job.mode.spill() && target.usage().contains(wgpu::TextureUsages::COPY_SRC) {
+        if (job.mode.spill() || light != Lighting::Off) && copyable {
             self.encode_small(device, enc, target, job.pic);
         }
-        let art_id = self.art.as_ref().map_or(0, |a| a.0);
-        if self.main_binds[self.cur].as_ref().is_none_or(|(id, _)| *id != art_id) {
+        let ids = (self.art.as_ref().map_or(0, |a| a.0), self.gloss.as_ref().map_or(0, |a| a.0));
+        if self.main_binds[self.cur].as_ref().is_none_or(|(id, _)| *id != ids) {
             let art_view = self.art.as_ref().map_or(&self.none_view, |a| &a.2);
+            let gloss_view = self.gloss.as_ref().map_or(&self.none_view, |a| &a.2);
             let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("surround"),
                 layout: &self.layout,
@@ -358,9 +389,10 @@ impl Surround {
                         resource: wgpu::BindingResource::TextureView(&self.small_views[self.cur]),
                     },
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(art_view) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(gloss_view) },
                 ],
             });
-            self.main_binds[self.cur] = Some((art_id, bind));
+            self.main_binds[self.cur] = Some((ids, bind));
         }
         let bind = &self.main_binds[self.cur].as_ref().expect("made above").1;
         let target_view = view(target);
@@ -424,6 +456,7 @@ impl Surround {
                         binding: 3,
                         resource: wgpu::BindingResource::TextureView(&self.small_views[self.cur]),
                     },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.none_view) },
                 ],
             }));
         }

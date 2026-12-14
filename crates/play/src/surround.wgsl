@@ -19,13 +19,20 @@ struct Params {
     // The picture's rectangle: x, y, width, height in pixels.
     pic: vec4f,
     // Time in seconds, streaks' rate, the spill's brightness, flags (bit 0
-    // rows, bit 1 ambient, bit 2 streaks, bit 3 a frame image).
+    // rows, bit 1 ambient, bit 2 streaks, bit 3 a frame image, bit 4 the
+    // built-in strips' art (instead, in tex_b), bit 5 lighting on, bit 6 a
+    // gloss mask).
     misc: vec4f,
     // Easing, per-channel cap, snap (1: take the picture at once), lamps.
     ease: vec4f,
     // Each lamp's rectangle in pixels, and its colour with its value.
     lamp_rect: array<vec4f, 16>,
     lamp_col: array<vec4f, 16>,
+    // Lighting (surround_light.wgsl): glow, reflection, glare and room light
+    // strengths; the screen shadow's, then spare; the built-in strips' rectangle.
+    lit: vec4f,
+    lit2: vec4f,
+    strip: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> pr: Params;
@@ -34,6 +41,8 @@ struct Params {
 @group(0) @binding(2) var tex_a: texture_2d<f32>;
 // The small copy before, for fs_down; the frame's art for fs_main.
 @group(0) @binding(3) var tex_b: texture_2d<f32>;
+// The frame's gloss mask (window-sized; red, premultiplied by the art's alpha).
+@group(0) @binding(4) var tex_c: texture_2d<f32>;
 
 const CELLS: vec2f = vec2f(64.0, 48.0);
 
@@ -186,6 +195,16 @@ fn fs_main(@builtin(position) fp: vec4f) -> @location(0) vec4f {
     var frame = vec4f(0.0);
     if ((flags & 8u) != 0u) {
         frame = textureLoad(tex_b, vec2i(p), 0);
+    }
+    if ((flags & 16u) != 0u) {
+        frame = strip_art(p, inside);
+    }
+    if ((flags & 32u) != 0u) {
+        frame = lit_frame(p, frame, flags);
+        if (inside) {
+            // The glass: the frame's lip shades the picture's edge, a glare lies across it.
+            base = glass(p, flags);
+        }
     }
     var res = frame + base * (1.0 - frame.a);
     // Streaks are over the spill and under the art.

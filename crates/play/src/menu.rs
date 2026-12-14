@@ -274,6 +274,8 @@ pub struct View<'a> {
     /// The player's frames that apply to the game (file names in the bezels
     /// folder, in lookup order): the Bezel row's choices.
     pub bezel_files: &'a [String],
+    /// The level the frame in use suggests (its sidecar), for the Lighting row.
+    pub light_hint: Option<crate::bezel_frame::Lighting>,
     /// A game's scope: the system's settings and the game's own (None in
     /// System settings, or with no game).
     pub inherit: Option<&'a Inherit>,
@@ -426,6 +428,7 @@ fn row_keys(label: &str) -> &'static [&'static str] {
         "Aspect" => &["wide"],
         "HUD position" => &["hud_edges"],
         "Surround" => &["surround"],
+        "Frame lighting" => &["lighting"],
         "Bezel" => &["bezel", "bezel_frame"],
         "When wide" => &["bezel_wide"],
         "Link play layout" => &["link_layout"],
@@ -2086,6 +2089,7 @@ mod tests {
                 temporal_supported: true,
                 has_bezel: false,
                 bezel_files: &[],
+                light_hint: None,
                 inherit: None,
                 system: None,
                 run_ahead_dropped: false,
@@ -2167,6 +2171,7 @@ mod tests {
                 temporal_supported: true,
                 has_bezel: self.has_bezel,
                 bezel_files: &self.bezel_files,
+                light_hint: None,
                 inherit: self.inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: self.dropped,
@@ -2493,6 +2498,7 @@ mod tests {
                 temporal_supported: true,
                 has_bezel: false,
                 bezel_files: &[],
+                light_hint: None,
                 inherit: None,
                 system: Some(&sv),
                 run_ahead_dropped: false,
@@ -2881,7 +2887,7 @@ mod tests {
         // Built-in art only: Off and Auto, no When wide row.
         let mut r = Rig::new("daytona");
         r.has_bezel = true;
-        r.open_picture().press(10, Nav::Down).press(1, Nav::Left);
+        r.open_picture().press(11, Nav::Down).press(1, Nav::Left);
         assert!(r.shows("Bezel") && r.shows("Auto") && !r.shows("When wide"), "{:?}", r.texts);
         assert!(!r.s.bezel, "Left from Auto is Off");
         assert_eq!(r.s.get("bezel"), "false");
@@ -2890,7 +2896,7 @@ mod tests {
         // Frames found for the game: each is a choice, in order.
         let mut r = Rig::new("daytona");
         r.bezel_files = vec!["kind-racing.png".into(), "default.png".into()];
-        r.open_picture().press(10, Nav::Down).press(1, Nav::Right);
+        r.open_picture().press(11, Nav::Down).press(1, Nav::Right);
         assert!(r.s.bezel && r.s.bezel_frame == "kind-racing.png", "{:?}", r.s.bezel_frame);
         r.run(&[&[]]);
         assert!(r.shows("kind-racing.png") && r.shows("When wide"), "{:?}", r.texts);
@@ -2909,7 +2915,7 @@ mod tests {
         let mut r = Rig::new("daytona");
         r.size = egui::vec2(1280.0, 720.0);
         r.bezel_files = vec!["kind-racing.png".into()];
-        r.open_picture().press(10, Nav::Down);
+        r.open_picture().press(11, Nav::Down);
         assert!(r.shows("Bezel") && r.shows("Auto"), "{:?}", r.texts);
     }
 
@@ -2935,6 +2941,37 @@ mod tests {
         assert_eq!(r.s.surround, Mode::Art);
         // Choosing a style leaves it alone: it is one of the bezel keys.
         assert!(crate::settings::BEZEL_KEYS.contains(&"surround"));
+    }
+
+    /// The Frame lighting row: only where a frame or the strips are drawn;
+    /// Auto first (the frame's suggestion, else Subtle), then the levels;
+    /// Auto can be had again.
+    #[test]
+    fn the_picture_page_has_the_frame_lighting_row() {
+        use crate::bezel_frame::Lighting;
+        // No art, no frames: no row (and the rows below keep their places).
+        let mut r = Rig::new("daytona");
+        r.open_picture();
+        assert!(!r.shows("Frame lighting"), "{:?}", r.texts);
+        // Built-in art: the row is there, Auto, and Right steps Off, Subtle, ...
+        let mut r = Rig::new("daytona");
+        r.has_bezel = true;
+        r.open_picture().press(10, Nav::Down);
+        assert!(r.shows("Frame lighting") && r.shows("Auto"), "{:?}", r.texts);
+        assert_eq!((r.s.lighting, r.s.get("lighting")), (None, "auto".to_string()));
+        r.press(1, Nav::Right);
+        assert_eq!(r.s.lighting, Some(Lighting::Off));
+        r.press(3, Nav::Right);
+        assert_eq!(r.s.lighting, Some(Lighting::Showroom));
+        r.press(4, Nav::Left);
+        assert_eq!(r.s.lighting, None, "Auto again");
+        assert!(crate::settings::BEZEL_KEYS.contains(&"lighting"));
+        // Spill only draws no art: nothing to light, no row.
+        let mut r = Rig::new("daytona");
+        r.has_bezel = true;
+        r.s.surround = crate::surround::Mode::Spill;
+        r.open_picture();
+        assert!(!r.shows("Frame lighting"), "{:?}", r.texts);
     }
 
     #[test]
@@ -3479,6 +3516,7 @@ mod tests {
                 temporal_supported: true,
                 has_bezel: false,
                 bezel_files: &[],
+                light_hint: None,
                 inherit: None,
                 system: None,
                 run_ahead_dropped: false,
@@ -3566,6 +3604,7 @@ mod tests {
                 temporal_supported: true,
                 has_bezel: false,
                 bezel_files: &[],
+                light_hint: None,
                 inherit: None,
                 system: Some(&sv),
                 run_ahead_dropped: false,
@@ -3849,6 +3888,7 @@ mod tests {
             temporal_supported: true,
             has_bezel: false,
             bezel_files: &[],
+            light_hint: None,
             inherit: None,
             system: Some(&sv),
             run_ahead_dropped: false,

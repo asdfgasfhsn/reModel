@@ -1848,7 +1848,7 @@ without anti-aliasing and the rest); they show in the game.
 Settings come in layers, lowest first, as in the
 browser build: the built-in defaults, the defaults for all games, the
 game's own, then the command line (`--mix`, `--hud`, `--aspect`, `--bezel`,
-`--bezel-wide`, `--surround`, `--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
+`--bezel-wide`, `--surround`, `--lighting`, `--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
 never saved, unless a setting it gave is changed in the launcher or menu
 (that change is then kept as any other). A layer keeps only what it sets. **System settings write the all-games layer,
 and a game's settings pages (its page's Game settings, the Esc menu in play)
@@ -3609,7 +3609,8 @@ skipped ...`), as is a PNG or WebP with no see-through window.
 | `stretch` | `yes` (default), `no` | `no`: when the picture's shape is not the window's, draw the plain generated frame instead of stretching the art |
 | `keep` | `top` or `bottom`, then `X0-X1` spans (commas between) | parts of the top or bottom border, in the art's pixels across, that keep their size when the frame stretches (a deck, a row of buttons); the parts between them take the stretch. More than one line adds spans |
 | `window` | `x,y,w,h` | the window in the art's pixels, when the alpha does not show it; that area is cut out of the art |
-| `lighting` | `off`, `subtle`, `cabinet`, `showroom` | read and kept for later; nothing is drawn from it yet |
+| `lighting` | `off`, `subtle`, `cabinet`, `showroom` | the level this frame suggests (below); the player's own pick in the menu wins |
+| `gloss` | a file name beside the frame | an image as large as the art whose brightness says how glossy each part of the frame is (below); PNG, WebP or JPEG |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer (version 1, experimental: below); may repeat |
 | `wide` | `dark`, `spill`, `mirror`, `wings` | what fills the space beside the frame on a display wider than it can stretch to (below); default `spill` with Surround Spill or Both, else `dark` |
 | `wing` | `left\|right\|both FILE [mirror]` | a side panel picture for `wide = wings` (below); `FILE` is a plain name beside the frame; may repeat |
@@ -3688,12 +3689,59 @@ Bezel section, moved from Display:
   game's own picture carried outwards instead of art), **Both** (the frame
   over the spill), **Off** (nothing round the picture). Key `surround =
   art|spill|both|off`, `--surround`.
+- **Frame lighting** (next row, shown where a frame or the strips are drawn:
+  Surround Art or Both, Bezel not Off): Auto, Off, Subtle, Cabinet, Showroom;
+  see "Bezel lighting" below. Key `lighting = auto|off|subtle|cabinet|showroom`
+  (`auto`, the default, is the frame's own suggestion, else Subtle),
+  `--lighting`.
 
 The frame is composed on the CPU into one image the size of the window,
 which the player filters and keeps until the window or picture shape changes,
 and is drawn by the surround pass (below) after the game's picture and
 before the menu. It's only drawn: emulation, the HUD and the light guns see
 the picture rectangle, and the frame still counts as off the screen.
+
+### Bezel lighting
+
+On a cabinet the screen lights the plastic round it. With a frame drawn (Surround
+Art or Both), and with today's built-in side strips, the surround pass lights it
+from the game's picture. The level is the **Frame lighting** row of the Picture page's
+Bezel section: **Subtle** (the default once a frame is on), **Cabinet**,
+**Showroom**, or **Off**, which draws exactly what was drawn before. A frame's
+sidecar may suggest a level (`lighting = cabinet`); **Auto**, the default, takes
+it (the row shows it, "Auto (Cabinet)"), else Subtle, and the player's own pick
+wins. `--lighting auto` goes back to it. Nothing is lit where nothing is
+drawn (Surround Spill or Off, a link-play window, photo mode) or where the window
+surface cannot be copied from (the glow needs the picture; the strips are then
+drawn by egui, unlit).
+
+| Effect | Subtle | Cabinet | Showroom |
+|---|---|---|---|
+| **Glow**: the picture's nearest edge colour on the frame, strongest at the window, falling off by a factor of e every sixth of the picture's height | 0.45 | 0.80 | 1.25 |
+| **Room light**: the frame's brightness follows the picture's mean (Subtle: 0.91 of its authored brightness with a black picture, 1.135 with a white one; the range is 0.225 at Subtle, 0.45 at Cabinet, 0.75 at Showroom) | 0.30 | 0.60 | 1.0 |
+| **Screen shadow**: the frame's lip darkens the picture's edge, deeper at the top | 0.28 | 0.38 | 0.50 |
+| **Reflection**: a blurred, mirrored picture on the frame's glossy parts | none | 0.20 | 0.38 |
+| **Glare**: a soft, static highlight across the glass | none | 0.10 | 0.18 |
+
+The strengths are in `crates/play/src/bezel_light.rs`; the effects are
+`surround_light.wgsl`, drawn by the surround pass. *Gloss.* The reflection shows
+where the frame is glossy: by default a band along the window (7% of the
+picture's height); with `gloss = NAME` in the sidecar, where that image is bright
+(its luminance; it is scaled like the art, to the art's size if it differs, and
+the frame's see-through window is not glossy). A plain generated frame uses the
+default band. The built-in strips are lit too: with lighting on, the pass draws
+them in place of egui, under the same effects (reflection on the default band).
+
+*Photosensitivity.* Every moving effect (glow, room light, reflection) reads the
+surround's small copy of the picture, which is eased (0.12 s) and change-capped
+(2.5 full ranges a second; "Surround layers", below). On top of that, the pass
+adds up the gains with which a frame pixel follows the copy (the room light's
+range times the pixel's brightness, the glow's strength there, the
+reflection's) and, where the sum is over 1, scales the moving parts down
+together, so a lit pixel never changes faster than the copy does, at any level
+(`the_lit_frame_follows_the_flash_limit` drives a white and black flash at
+Showroom and checks it). The shadow and glare are static. It is only drawn:
+state hashes are the same at every level.
 
 ### Surround layers (version 1, experimental)
 
