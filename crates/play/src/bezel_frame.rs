@@ -1637,7 +1637,7 @@ pub(crate) mod testkit {
             let mut rgba = Vec::with_capacity(art.rgba.len());
             for (i, a) in art.rgba.as_chunks::<4>().0.iter().enumerate() {
                 let (x, y) = (i % art.size[0], i / art.size[0]);
-                let l = ((x * 255 / art.size[0]) as u8 / 2 + if (y / 40) % 2 == 0 { 120 } else { 0 }).min(255);
+                let l = (x * 255 / art.size[0]) as u8 / 2 + if (y / 40) % 2 == 0 { 120 } else { 0 };
                 rgba.extend_from_slice(&[l, l, l, a[3]]);
             }
             Tex::from_gloss(art.size, &rgba)
