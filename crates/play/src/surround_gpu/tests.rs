@@ -754,3 +754,66 @@ fn art_for_another_size_or_over_the_middle_draws_the_whole_window() {
     j.frame_middle = true;
     assert!(full_window(&j, [320, 240]), "art over the middle");
 }
+
+/// A flat picture stays flat: at every level, in Art and Both, with a lamp lit
+/// beside the picture, nothing the pass draws steps inside the picture at the
+/// glass band's inner edge, and the middle is the picture exactly.
+#[test]
+fn the_glass_fades_out_with_no_step_at_the_bands_edge() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut s = Surround::new(&device, FORMAT);
+    let (tw, th) = (640u32, 480u32);
+    let pic = [120u32, 90, 400, 300];
+    let in_pic = |x: u32, y: u32| x >= pic[0] && x < pic[0] + pic[2] && y >= pic[1] && y < pic[1] + pic[3];
+    let depth = |x: u32, y: u32| (x - pic[0]).min(pic[0] + pic[2] - 1 - x).min(y - pic[1]).min(pic[1] + pic[3] - 1 - y);
+    let band = band(pic[3]);
+    for mode in [Mode::Art, Mode::Both] {
+        for light in [Lighting::Off, Lighting::Subtle, Lighting::Cabinet, Lighting::Showroom] {
+            for lamp_near in [false, true] {
+                let t =
+                    target(&device, &queue, tw, th, |x, y| if in_pic(x, y) { [128, 128, 128, 255] } else { [0; 4] });
+                let mut j = job(mode);
+                j.pic = pic;
+                j.light = light;
+                // The art's cut-out holds a little colour at alpha 0, as a real frame's does.
+                let mut art = (*frame_round(tw as usize, th as usize, pic).pixels).clone();
+                for y in pic[1]..pic[1] + pic[3] {
+                    for x in pic[0]..pic[0] + pic[2] {
+                        art.pixels[(y * tw + x) as usize] = egui::Color32::from_rgba_premultiplied(9, 9, 10, 0);
+                    }
+                }
+                j.frame = Some(Image { id: 77, pixels: Arc::new(art) });
+                if lamp_near {
+                    // A lit lamp on the frame just outside the picture's left edge, level with its middle.
+                    j.lamps = vec![[96.0, 220.0, 20.0, 20.0]];
+                    Arc::make_mut(&mut j.spec).lamps =
+                        vec![Lamp { name: "go".into(), rect: [0.0; 4], color: [1.0, 1.0, 1.0] }];
+                    Arc::make_mut(&mut j.spec).add("bind", "go input.start").unwrap();
+                    j.signals.start = 1.0;
+                }
+                s.draw(&device, &queue, &t, &j);
+                let px = read(&device, &queue, &t);
+                let what = format!("{mode:?} {light:?} lamp {lamp_near}");
+                // The middle is the input, exactly.
+                for y in pic[1]..pic[1] + pic[3] {
+                    for x in pic[0]..pic[0] + pic[2] {
+                        if depth(x, y) >= band {
+                            assert_eq!(at(&px, tw, x, y), [128, 128, 128, 255], "{what}: ({x}, {y}) changed");
+                        }
+                    }
+                }
+                // No step between neighbours at the band's inner edge, along a row and a column across it.
+                let (my, mx) = (pic[1] + pic[3] / 2, pic[0] + pic[2] / 2);
+                let g = |x: u32, y: u32| at(&px, tw, x, y)[0] as i32;
+                for d in band - 4..band + 4 {
+                    let (xl, xr) = (pic[0] + d, pic[0] + pic[2] - 1 - d);
+                    assert!((g(xl, my) - g(xl + 1, my)).abs() <= 2, "{what}: row step at x = {xl}");
+                    assert!((g(xr, my) - g(xr - 1, my)).abs() <= 2, "{what}: row step at x = {xr}");
+                    let (yt, yb) = (pic[1] + d, pic[1] + pic[3] - 1 - d);
+                    assert!((g(mx, yt) - g(mx, yt + 1)).abs() <= 2, "{what}: column step at y = {yt}");
+                    assert!((g(mx, yb) - g(mx, yb - 1)).abs() <= 2, "{what}: column step at y = {yb}");
+                }
+            }
+        }
+    }
+}

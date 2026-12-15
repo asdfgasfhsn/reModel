@@ -228,6 +228,13 @@ fn fs_main(in: MainIn) -> @location(0) vec4f {
     if ((flags & 16u) != 0u) {
         frame = strip_art(p, inside);
     }
+    if (inside) {
+        // Over the picture the art is only what it covers: premultiplied
+        // colour never exceeds its alpha. (The window's cut-out can hold a
+        // little colour at alpha 0, which as light would brighten the
+        // picture over the glass's band and stop at its edge: a step.)
+        frame = vec4f(min(frame.rgb, vec3f(frame.a)), frame.a);
+    }
     if ((flags & 32u) != 0u) {
         frame = lit_frame(p, frame, flags, in.mean);
         if (inside) {
