@@ -13,6 +13,17 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## 0.21.0-rc1 (2026-12-16): faster Model 2B games, fewer first-use stalls
+
+A release candidate: the copro now runs behind the main CPU (below), a change to how the emulation is scheduled that wants playing before 0.21.0. Every benchmark hash and save state is unchanged.
+
+- Games run faster on the CPU, Model 2B most (`docs/performance.md`): the geometry processor runs behind the main CPU and catches up only when the CPU could see its work, and compiled blocks run on into the next without returning to the dispatcher. Zero Gunner 2 and Pilot Kids about 3 times faster (their geometrizer program now runs natively, as other 2B games' already did), Fighting Vipers, Sega Ring Fight (`schamp`), Last Bronx and Behind Enemy Lines 1.2 to 1.3 times, most others 1.05 to 1.2 times.
+- Fewer stalls the first time a setting is used: GPU pipelines a setting will need (smooth shading, a texture pack) are built ahead on their own thread. With a cold driver cache Sega Rally's first lit frame took 158 to 525 ms to draw on an Iris Xe; now 8 to 41 ms (`docs/play.md`, "Pipelines ahead of their use").
+- Cheaper drawing: a redraw of the same game frame reuses the 3D layer already drawn, and the texture filter reads each texel's word once (on an Iris Xe, Daytona USA at 1080p went from 9.8 to 6.2 ms a frame).
+- Photo mode's history no longer writes a save state on the game's thread each frame: it keeps a copy of the machine and saves on its worker.
+- Sound: the sound programs' words are read whole (the same sound, a little cheaper).
+- New: `make perf-check` (`remodel-play --perf-check`), an unattended 7 to 8 minute performance check of a machine that writes one file to send back with a report; it opens fullscreen windows. `make frame-cost` measures what each frame of a scripted run costs. A performance report's `pacing.txt` lists the worst late redraws and where their time went.
+
 ## 0.20.0 (2026-12-14): steering feel, variable refresh, high scores kept, colour fixes
 
 Everything since 0.19.2. The three release candidates below (0.20.0-rc1 to rc3) have the details; the list after this one is what changed since rc3.
