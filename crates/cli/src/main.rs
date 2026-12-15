@@ -2582,12 +2582,15 @@ fn cmd_lockstep(o: &Opts, roms: &RomSet) -> ExitCode {
     let mut reference = model2::Machine::new(roms);
     reference.disable_native();
     reference.disable_native_sharc();
+    reference.bus.run_copro_every_retire();
     if !native.is_native() {
         eprintln!("error: this build has no recompiled i960 code for {} (try --jit)", roms.game.id);
         return ExitCode::FAILURE;
     }
-    // Model 2B: the SHARCs too, the copro after every block, the
-    // geometrizer (inline, so its frame has run) every frame.
+    // The copro too (2B's and 2C's), after every comparison of the i960, and
+    // 2B's geometrizer (inline, so its frame has run) every frame. The
+    // reference runs its copro on every retire, so the copro running behind
+    // (docs/jit.md) is under test as well.
     native.bus.geo.set_threaded(false);
     reference.bus.geo.set_threaded(false);
     // --input: the same inputs into both, at each new frame.
@@ -2603,7 +2606,15 @@ fn cmd_lockstep(o: &Opts, roms: &RomSet) -> ExitCode {
         let ip = native.cpu.ip;
         let before = native.cpu.r;
         let frame = native.frames;
-        let a = native.run_block();
+        // Three ways of running, a frame each in turn: block by block (a
+        // difference is pinned to its block), as many blocks as run on from
+        // one another, and the whole frame as the player runs it, with the
+        // idle loops skipped and the copro as far behind as it gets.
+        let (a, how) = match frame % 3 {
+            0 => (native.run_block(), "block"),
+            1 => (native.run_chain(), "blocks run on"),
+            _ => (native.run_slice(u64::MAX), "frame"),
+        };
         if native.frames != frame {
             script.apply(native.frames, &mut native.bus);
         }
@@ -2624,12 +2635,14 @@ fn cmd_lockstep(o: &Opts, roms: &RomSet) -> ExitCode {
             || n.pc != r.pc
             || n.locals != r.locals
         {
-            println!("diverged after {} instructions, in the block at {ip:#x}:", r.icount);
-            let mut pc = ip;
-            for _ in 0..a.as_ref().map_or(1, |&n| n) {
-                let i = img.decode(pc);
-                println!("  {pc:08x}  {i}");
-                pc = i.next();
+            println!("diverged after {} instructions, in the {how} from {ip:#x}:", r.icount);
+            if how == "block" {
+                let mut pc = ip;
+                for _ in 0..a.as_ref().map_or(1, |&n| n) {
+                    let i = img.decode(pc);
+                    println!("  {pc:08x}  {i}");
+                    pc = i.next();
+                }
             }
             println!("  results: recompiled {a:?}, interpreter {b:?}");
             println!("  ip {:#x} / {:#x}  ac {:#x} / {:#x}  pc {:#x} / {:#x}", n.ip, r.ip, n.ac, r.ac, n.pc, r.pc);
@@ -2645,8 +2658,13 @@ fn cmd_lockstep(o: &Opts, roms: &RomSet) -> ExitCode {
             }
             return ExitCode::FAILURE;
         }
-        if let Err(e) = sharc_lockstep(&native, &reference, &mut sharcs_reported, &mut checked_frame) {
-            println!("diverged after {} i960 instructions (frame {}): {e}", r.icount, native.frames);
+        if let Err(e) = copro_lockstep(&native, &reference, native.frames != frame)
+            .and_then(|()| sharc_lockstep(&native, &reference, &mut sharcs_reported, &mut checked_frame))
+        {
+            println!(
+                "diverged after {} i960 instructions (frame {}, {how} from {ip:#x}): {e}",
+                r.icount, native.frames
+            );
             return ExitCode::FAILURE;
         }
     }
@@ -4185,6 +4203,46 @@ fn report_2c(dir: &std::path::Path, b: &model2::Model2Bus, geo: &model2::geo::En
         let cov: String = (0..4096).filter(|&a| geo.tgp.counts[a] > 0).map(|a| format!("{a:03x}\n")).collect();
         let _ = std::fs::write(dir.join("geo-coverage.txt"), cov);
     }
+}
+
+/// `lockstep`: the FIFOs of the copro (2B's SHARC, 2C's MB86235) and 2C's
+/// registers must match whenever the i960s are compared, and at a frame's
+/// end (`frame_end`) 2C's whole state and buffer RAM, which the copro writes.
+fn copro_lockstep(native: &model2::Machine, reference: &model2::Machine, frame_end: bool) -> Result<(), String> {
+    let (n, r) = (&native.bus, &reference.bus);
+    if let (Some(a), Some(b)) = (n.sharc.as_deref(), r.sharc.as_deref()) {
+        if a.fifo_in != b.fifo_in || a.fifo_out != b.fifo_out {
+            return Err(format!(
+                "copro SHARC's FIFOs: recompiled {} in, {} out; interpreter {} in, {} out",
+                a.fifo_in.len(),
+                a.fifo_out.len(),
+                b.fifo_in.len(),
+                b.fifo_out.len()
+            ));
+        }
+    }
+    let (a, b) = (&n.tgp, &r.tgp);
+    if a.steps != b.steps || a.pc != b.pc || a.fifo_in != b.fifo_in || a.fifo_out != b.fifo_out {
+        return Err(format!(
+            "copro MB86235: recompiled {} steps at pc {:#x}, {} in, {} out; interpreter {} steps at pc {:#x}, {} in, {} out",
+            a.steps,
+            a.pc,
+            a.fifo_in.len(),
+            a.fifo_out.len(),
+            b.steps,
+            b.pc,
+            b.fifo_in.len(),
+            b.fifo_out.len()
+        ));
+    }
+    if frame_end && state::to_bytes(a) != state::to_bytes(b) {
+        return Err(format!("copro MB86235 state differs at the frame's end (pc {:#x}, {} steps)", a.pc, a.steps));
+    }
+    if frame_end && n.buffer_ram() != r.buffer_ram() {
+        let at = n.buffer_ram().iter().zip(r.buffer_ram()).position(|(a, b)| a != b).unwrap_or(0);
+        return Err(format!("buffer RAM differs at the frame's end, from byte {at:#x}"));
+    }
+    Ok(())
 }
 
 /// `lockstep` on Model 2B: the copro SHARCs' registers, pipeline and

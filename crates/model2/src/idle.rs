@@ -298,10 +298,12 @@ impl Machine {
                 return Ok(());
             }
             if self.native.is_some() {
-                self.dispatch(limit - done)?;
+                // One block at a time: run on from it, the pass could
+                // leave the loop unseen.
+                self.dispatch_one(limit - done)?;
             } else {
                 self.idle.ips.push(ip);
-                self.step()?;
+                self.step_behind()?;
             }
         }
     }

@@ -220,7 +220,7 @@ make temporal-check GAME=sgt24h TEMPORAL_OPTS="--dump 770,842,16,4"   # the reso
 ./target/release/remodel --game sgt24h --depth temporal-check SEQ   # with the depth buffer in every GPU column and the reference (--depth goes before the command)
 ./target/release/remodel --game sgt24h [--height 2160] temporal-check SEQ --bench 30   # GPU time a frame: plain, MSAA 4x, TAA, 67%, 50%, and the temporal targets' memory
 make lockstep RECOMP=1    # recompiled vs interpreted i960 (and 2B SHARCs), block by block, until they differ
-make jit-lockstep GAME=srallyc   # the i960 JIT vs the interpreter, block by block, through a coin-start run (JIT_STEPS, default 300M)
+make jit-lockstep GAME=srallyc   # the i960 JIT vs the interpreter, by blocks, chains of them and whole frames, through a coin-start run (JIT_STEPS, default 300M)
 make jit-copro-lockstep GAME=vf2 # the copro JITs (MB86234, MB86235) vs their interpreters, run by run, through a coin-start run
 make jit-test                    # the JITs' unit tests: hand-made and random programs on each JIT and its interpreter
 make music                # after a `run` into a race: the music board's music -> out/topskatr/music.wav (GAME=stcc too)

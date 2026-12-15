@@ -270,6 +270,8 @@ pub struct Jit<H> {
     /// Addresses a block must stop before (the machine's idle loops: it
     /// looks at them between blocks).
     stops: BTreeSet<u32>,
+    /// From the first stop to just past the last (empty: no stops).
+    stop_range: std::ops::Range<u32>,
     config: Config,
     stats: Stats,
     /// Instructions left to the interpreter in translated blocks, by
@@ -315,6 +317,7 @@ impl<H: JitHost + 'static> Jit<H> {
             blocks: Vec::new(),
             table: Vec::new(),
             stops: BTreeSet::new(),
+            stop_range: 0..0,
             config,
             stats: Stats::default(),
             fallback_kinds: BTreeMap::new(),
@@ -372,6 +375,10 @@ impl<H: JitHost + 'static> Jit<H> {
     /// Blocks stop before these addresses (they still start at them).
     pub fn set_stops(&mut self, stops: impl IntoIterator<Item = u32>) {
         self.stops = stops.into_iter().collect();
+        self.stop_range = match (self.stops.first(), self.stops.last()) {
+            (Some(&a), Some(&b)) => a..b + 1,
+            _ => 0..0,
+        };
     }
 
     fn slot(&mut self, ip: u32) -> &mut Slot {
@@ -389,8 +396,13 @@ impl<H: JitHost + 'static> Jit<H> {
     /// "Translation off the game's thread"), and interpreted until its
     /// code is ready. Interrupts must have been taken first, as for a
     /// recompiled block.
+    /// With `chain`, the blocks after it too, one after another, while
+    /// nothing would stop the caller's loop between them: each ends quiet
+    /// ([`JitHost::quiet`]: no interrupt due, no event, the budget lasting),
+    /// the next is translated, its code in RAM unchanged, and it isn't at a
+    /// stop (an idle loop's start, which the caller looks at).
     #[inline]
-    pub fn run(&mut self, cpu: &mut Cpu, host: &mut H) -> Option<Result<(), Stop>> {
+    pub fn run(&mut self, cpu: &mut Cpu, host: &mut H, chain: bool) -> Option<Result<(), Stop>> {
         let ip = cpu.ip;
         if ip >= CODE_SPAN || ip & 3 != 0 {
             self.stats.interpreted += 1;
@@ -443,17 +455,47 @@ impl<H: JitHost + 'static> Jit<H> {
         // dispatcher took one) is taken after the first instruction.
         let quiet = if cpu.interrupt_due() { 0 } else { host.quiet() };
         let mut ctx = Ctx { gens, fast, quiet, granted: quiet, fault: None };
-        let code = self.blocks[id as usize].code;
-        // SAFETY: the block was made for `H` by `emit`, from instructions
-        // it owns; it only touches the CPU and host through the helpers
-        // below, the CPU's fields by offset and the host's plain memory
-        // through `fast`.
-        let r = unsafe { code(cpu, host as *mut H as *mut u8, &mut ctx) };
+        let r = loop {
+            let code = self.blocks[id as usize].code;
+            // SAFETY: the block was made for `H` by `emit`, from
+            // instructions it owns; it only touches the CPU and host
+            // through the helpers below, the CPU's fields by offset and the
+            // host's plain memory through `fast`.
+            let r = unsafe { code(cpu, host as *mut H as *mut u8, &mut ctx) };
+            if r != 0 || !chain || ctx.quiet == 0 {
+                break r;
+            }
+            match self.next_chained(cpu.ip, host) {
+                Some(next) => id = next,
+                None => break r,
+            }
+        };
         settle(cpu, host, &mut ctx);
         match r {
             0 => Some(Ok(())),
             _ => Some(Err(ctx.fault.expect("a faulting helper leaves its fault"))),
         }
+    }
+
+    /// The block at `ip` if the one before can go straight on to it:
+    /// translated, not at a stop, and its code in RAM still there.
+    #[inline]
+    fn next_chained(&mut self, ip: u32, host: &mut H) -> Option<u32> {
+        if ip >= CODE_SPAN || ip & 3 != 0 || self.stops_at(ip) {
+            return None;
+        }
+        let Slot::Block(id) = *self.slot(ip) else { return None };
+        if self.blocks[id as usize].ram.is_some() && !self.still_there(id, host) {
+            return None;
+        }
+        self.through = (0, 0);
+        self.stats.runs += 1;
+        Some(id)
+    }
+
+    #[inline]
+    fn stops_at(&self, ip: u32) -> bool {
+        self.stop_range.contains(&ip) && self.stops.contains(&ip)
     }
 
     /// A start with no block yet: queue it if it isn't, install what the
@@ -1603,6 +1645,9 @@ unsafe extern "C" fn step<H: JitHost>(c: *mut Cpu, h: *mut u8, ctx: *mut Ctx, ne
         h.retire(c);
         return 1;
     }
+    if flags & STEP_LEAVE == 0 && retire_if_quiet(c, h, ctx) {
+        return 0;
+    }
     if !h.retire(c) || c.interrupt_due() || flags & STEP_LEAVE != 0 {
         c.ip = next;
         return 1;
@@ -1613,13 +1658,35 @@ unsafe extern "C" fn step<H: JitHost>(c: *mut Cpu, h: *mut u8, ctx: *mut Ctx, ne
     0
 }
 
+/// Retire an instruction the block has just run (settled, counted in
+/// `icount`) if its retire is quiet ([`JitHost::quiet`]) and no interrupt
+/// is due, granting the block the quiet retires after it; false, with
+/// nothing done, if not. What `retire`, then `quiet` would do, without the
+/// work that retire would only find nothing to do in.
+#[inline(always)]
+fn retire_if_quiet<H: JitHost>(c: &mut Cpu, h: &mut H, ctx: &mut Ctx) -> bool {
+    if c.interrupt_due() {
+        return false;
+    }
+    let quiet = h.quiet();
+    if quiet == 0 {
+        return false;
+    }
+    h.retire_quiet(c, 1);
+    ctx.quiet = quiet - 1;
+    ctx.granted = quiet - 1;
+    true
+}
+
 /// After a block's last instruction, when it isn't quiet: count and retire
 /// it, and put the IP at `next` unless it set it (a control transfer) or
 /// moved it.
 unsafe extern "C" fn step_last<H: JitHost>(c: *mut Cpu, h: *mut u8, ctx: *mut Ctx, next: u32, flags: u32) -> u32 {
-    let (c, h, _) = unsafe { enter::<H>(c, h, ctx) };
+    let (c, h, ctx) = unsafe { enter::<H>(c, h, ctx) };
     c.icount += 1;
-    h.retire(c);
+    if !retire_if_quiet(c, h, ctx) {
+        h.retire(c);
+    }
     if flags & STEP_ENDS == 0 && (flags & STEP_MOVED == 0 || c.ip == next) {
         c.ip = next;
     }

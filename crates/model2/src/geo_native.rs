@@ -1,7 +1,8 @@
 //! A native geometrizer: the display-list program that the 2B games
 //! upload to their geometrizer SHARC (`overrevb`, `sgt24h`, `dynabb97`,
 //! `doa`, `schamp`, and earlier versions of it: `indy500` and `fvipers`,
-//! and before that `vstriker`, and `lastbrnx`'s extension of it),
+//! and before that `vstriker`, `lastbrnx`'s extension of it, and the
+//! version `zerogun` and `pltkids` share),
 //! implemented in Rust from its behaviour
 //! (docs/hw/geometrizer-2b.md). It takes the same inputs as the SHARC (the
 //! list from buffer RAM, the polygon memory, its own state from earlier
@@ -103,6 +104,12 @@ pub enum Program {
     /// aliases of 0x0A-0x0C. Its fn 0x1B (a clipped polygon's points into
     /// the ring) isn't implemented: no run of the game sends it.
     Lastbrnx,
+    /// `zerogun`'s and `pltkids`': `vstriker`'s program scheduled more
+    /// loosely (NOPs between its words), with its program-memory data words
+    /// at `0x22000`, objects' texture addresses sent unmasked, a zero word
+    /// after each polygon block, and the fast-RAM code's fault in the computed-normal modes' triangles
+    /// ([`Program::splits_edge`]) in the polygon memory code too.
+    Zerogun,
 }
 
 impl Program {
@@ -110,6 +117,7 @@ impl Program {
     pub fn pm_base(self) -> u32 {
         match self {
             Program::Vstriker => 0x2_0c00,
+            Program::Zerogun => 0x2_2000,
             Program::Shared2B | Program::Indy500 | Program::Lastbrnx => 0x2_1000,
         }
     }
@@ -117,7 +125,30 @@ impl Program {
     /// In the computed-normal modes the first vertex's y is scaled by the
     /// x focal length (a bug the later version fixes).
     fn y0_by_fx(self) -> bool {
-        matches!(self, Program::Indy500 | Program::Vstriker)
+        matches!(self, Program::Indy500 | Program::Vstriker | Program::Zerogun)
+    }
+
+    /// The bits of an object's or direct data's texture point and header
+    /// addresses that are sent.
+    fn address_mask(self) -> u32 {
+        if self == Program::Zerogun {
+            u32::MAX
+        } else {
+            0xff_ffff
+        }
+    }
+
+    /// A zero word is sent after each polygon block.
+    fn ends_blocks(self) -> bool {
+        self == Program::Zerogun
+    }
+
+    /// In the computed-normal modes a triangle with link type 0 or 2 moves
+    /// only x of the next edge's first vertex, the other moves past a jump
+    /// that isn't delayed: every version's fast-RAM code (`fast`), and
+    /// `zerogun`'s polygon memory code.
+    fn splits_edge(self, fast: bool) -> bool {
+        fast || self == Program::Zerogun
     }
 }
 
@@ -127,6 +158,7 @@ pub const PROGRAMS: &[(u64, Program)] = &[
     (0x1ee9_9ebc_8a45_8237, Program::Indy500),
     (0x9b6f_b0e1_100b_f66e, Program::Vstriker),
     (0x9082_2719_cbee_82cd, Program::Lastbrnx),
+    (0x8c50_2dff_b7ce_9a1e, Program::Zerogun),
 ];
 
 /// The code hash a program image is recognised by: [`adsp2106x::cpu::code_hash`]
@@ -424,11 +456,14 @@ impl Program {
             Program::Indy500 => 1,
             Program::Vstriker => 2,
             Program::Lastbrnx => 3,
+            Program::Zerogun => 4,
         }
     }
 
     pub fn from_id(id: u8) -> Option<Self> {
-        [Program::Shared2B, Program::Indy500, Program::Vstriker, Program::Lastbrnx].into_iter().find(|p| p.id() == id)
+        [Program::Shared2B, Program::Indy500, Program::Vstriker, Program::Lastbrnx, Program::Zerogun]
+            .into_iter()
+            .find(|p| p.id() == id)
     }
 }
 
@@ -534,6 +569,7 @@ impl Native {
     /// One frame: the list from the read pointer until END (the SHARC's
     /// frame protocol: two handshakes after an upload, then a list a frame).
     pub fn run_frame(&mut self, io: &mut Io) {
+        let mut first = false;
         if self.boot_frames > 0 {
             // The first frame passes one handshake; the second the other,
             // and then the list.
@@ -542,11 +578,15 @@ impl Native {
                 return;
             }
             self.dm[TESTED] = 0;
+            first = true;
         }
         if self.stop.is_some() {
             return;
         }
-        self.dm[LAST_ATTR] = 0x3_0100;
+        // `zerogun`'s resets it only where it starts over for a new frame.
+        if !(first && self.program == Program::Zerogun) {
+            self.dm[LAST_ATTR] = 0x3_0100;
+        }
         loop {
             let w = io.rd();
             let fnc = (w >> 23) & 0x1f;
@@ -836,8 +876,9 @@ impl Native {
         let tpa = io.rd();
         let tha = io.rd();
         io.emit(cmd.wrapping_sub(1));
-        io.emit(tpa & 0xff_ffff);
-        io.emit(tha & 0xff_ffff);
+        let mask = self.program.address_mask();
+        io.emit(tpa & mask);
+        io.emit(tha & mask);
         for _ in 0..6 {
             let v = io.rd();
             io.emit(v >> 8);
@@ -860,8 +901,11 @@ impl Native {
             }
             attr = io.rd();
             if attr & 3 == 0 {
-                return;
+                break;
             }
+        }
+        if self.program.ends_blocks() {
+            io.emit(0);
         }
     }
 
@@ -899,8 +943,9 @@ impl Native {
         let obc = io.rd();
         io.object(oba);
         io.emit(cmd);
-        io.emit(tpa & 0xff_ffff);
-        io.emit(tha & 0xff_ffff);
+        let mask = self.program.address_mask();
+        io.emit(tpa & mask);
+        io.emit(tha & mask);
         let src = if oba & 1 << 24 != 0 { Source::Internal(oba.wrapping_add(0xff03_0100)) } else { Source::Poly(oba) };
         let mode = self.dm[MODE_WORD];
         let c = Ctx {
@@ -939,6 +984,12 @@ impl Native {
             self.dm[RING..RING + 3].copy_from_slice(&p1);
             (self.computed_normals(io, &c, src, polygons, specular), 6)
         };
+        // (The fast-RAM code of the given-normal modes sends none after a
+        // terminator.)
+        let fast = matches!(src, Source::Internal(_));
+        if self.program.ends_blocks() && !(fast && mode & 2 == 0 && done < polygons) {
+            io.emit(0);
+        }
         // The program reads each polygon's first words while it finishes
         // the one before: the address latch is left a few words into the
         // polygon after the last one drawn.
@@ -1070,7 +1121,8 @@ impl Native {
                 let s = max(sub(mul(n[2], add(dotl, dotl)), c.l[2]), 0);
                 lum = add(mul(specular_power(s, control), scale), lum);
             }
-            let luma = (sat_add(clip(fix(lum), 0xff), back) << 23) >> 8;
+            let luma = sat_add(clip(fix(lum), 0xff), back);
+            let luma = if self.program == Program::Zerogun { luma << 15 } else { (luma << 23) >> 8 };
             let dist = mul(mul(coef, abs(dotp)), c.lod);
             io.emit(luma);
             io.emit(dist >> 8);
@@ -1099,7 +1151,7 @@ impl Native {
                 // (its last two moves sit past a jump that isn't delayed):
                 // the edge keeps the old y and z, and both pointers are
                 // left one word on.
-                (0 | 2, false) if fast => {
+                (0 | 2, false) if self.program.splits_edge(fast) => {
                     set_p0(self, r, 1);
                     r = (r + 2) % 9;
                     q += 1;
@@ -1297,6 +1349,28 @@ mod tests {
         assert_eq!(out[11], v(20.0));
         assert_eq!(out[12..18], [v(2.0), v(3.0), v(10.0), v(0.0), v(3.0), v(10.0)]);
         assert_eq!(out.len(), 18);
+    }
+
+    /// `zerogun`'s version sends texture addresses whole and a zero word
+    /// after a polygon block, whichever way it ends; the others neither.
+    #[test]
+    fn zeroguns_blocks() {
+        let mut rom = vec![f(0.0); 6];
+        rom.extend([1, f(0.0), f(0.0), f(1.0)]);
+        rom.extend([f(1.0), f(1.0), f(0.0), f(0.0), f(1.0), f(0.0)]);
+        rom.push(0);
+        let blocks = |program, count| {
+            let mut n = Native::new(program, NO_CHECK_KEY);
+            frame(&mut n, &[cmd(0x0f)], &[]);
+            frame(&mut n, &[cmd(0x01), 0x7712_3456, 0x8865_4321, 0x80_0000, count, cmd(0x0f)], &rom)
+        };
+        for count in [0, 1] {
+            let (z, v) = (blocks(Program::Zerogun, count), blocks(Program::Vstriker, count));
+            assert_eq!(z[1..3], [0x7712_3456, 0x8865_4321]);
+            assert_eq!(v[1..3], [0x12_3456, 0x65_4321]);
+            assert_eq!((z.len(), z.last()), (v.len() + 1, Some(&0)));
+            assert_eq!(z[3..v.len()], v[3..]);
+        }
     }
 
     /// `lastbrnx`'s ring: fn 0x1A switches the recording flag, fn 0x1C sends

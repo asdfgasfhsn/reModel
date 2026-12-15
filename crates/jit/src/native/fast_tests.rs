@@ -320,9 +320,12 @@ fn compare(seed: u64, steps: u64, bug: Option<Bug>, background: bool) -> Result<
     let mut r2 = Rng(seed ^ 0x5555);
     let (mut a, mut ha) = (cpu_for(&mut r2, start), Mapped::new(&code, None));
     let hot = r.below(3);
+    // Blocks run on from one to the next (compared after each chain), or
+    // one by one.
+    let chain = r.below(2) == 1;
     let mut jit = Jit::<Mapped>::new(Config { hot, background, ..Config::default() }).unwrap();
     while b.icount < steps {
-        match jit.run(&mut b, &mut hb) {
+        match jit.run(&mut b, &mut hb, chain) {
             Some(Err(_)) => break,
             Some(Ok(())) => {}
             None => {

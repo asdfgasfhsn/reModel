@@ -144,6 +144,14 @@ impl Machine {
     }
 
     pub fn step(&mut self) -> Result<(), Stop> {
+        let r = self.step_behind();
+        self.bus.sync_copro();
+        r
+    }
+
+    /// [`Machine::step`], leaving the copro behind (`Model2Bus::sync_copro`)
+    /// where it may run so: for loops that bring it up to date at their end.
+    fn step_behind(&mut self) -> Result<(), Stop> {
         // Interrupt entry happens inside `step`, so attribute bus accesses
         // to the instruction actually executed (approximate on IRQ entry).
         self.bus.cur_ip = self.cpu.ip;
@@ -284,10 +292,13 @@ impl Machine {
                 if native {
                     self.dispatch(left)?;
                 } else {
-                    self.step()?;
+                    self.step_behind()?;
                 }
             }
         }
+        // Leave the copro where it would be had it run on every retire, for
+        // whoever looks at the machine between slices.
+        self.bus.sync_copro();
         Ok(self.cpu.icount - start)
     }
 
@@ -295,17 +306,43 @@ impl Machine {
     /// instruction). Returns how many instructions ran.
     pub fn run_block(&mut self) -> Result<u64, Stop> {
         let start = self.cpu.icount;
-        self.dispatch(u64::MAX)?;
+        self.dispatch_one(u64::MAX)?;
+        self.bus.sync_copro();
         Ok(self.cpu.icount - start)
     }
 
+    /// Run translated blocks one after another for as long as the JIT goes
+    /// on by itself, as [`Machine::run_slice`] does between its looks at
+    /// the idle loops (or one interpreted instruction). Returns how many
+    /// instructions ran.
+    pub fn run_chain(&mut self) -> Result<u64, Stop> {
+        let start = self.cpu.icount;
+        self.dispatch(u64::MAX)?;
+        self.bus.sync_copro();
+        Ok(self.cpu.icount - start)
+    }
+
+    /// Blocks from the CPU's IP on, up to `budget` instructions (the JIT's
+    /// run on from one to the next where it can), or an instruction.
     fn dispatch(&mut self, budget: u64) -> Result<(), Stop> {
+        self.run_blocks(budget, true)
+    }
+
+    /// One block from the CPU's IP, or an instruction.
+    fn dispatch_one(&mut self, budget: u64) -> Result<(), Stop> {
+        self.run_blocks(budget, false)
+    }
+
+    #[inline(always)]
+    fn run_blocks(&mut self, budget: u64, chain: bool) -> Result<(), Stop> {
         self.bus.budget = budget;
         self.cpu.take_interrupts(&mut self.bus);
         let ip = self.cpu.ip;
+        #[cfg(target_arch = "wasm32")]
+        let _ = chain; // no JIT in the browser
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(j) = self.jit.as_deref_mut() {
-            match j.run(&mut self.cpu, &mut self.bus) {
+            match j.run(&mut self.cpu, &mut self.bus, chain) {
                 Some(r) => r?,
                 None => self.interpret_one(ip)?,
             }
@@ -352,6 +389,7 @@ impl Machine {
     /// doubling and faulted in page by page.
     pub fn save_state_into(&mut self, mut buf: Vec<u8>) -> Vec<u8> {
         use state::State as _;
+        self.bus.sync_copro();
         self.bus.geo.sync();
         buf.clear();
         let mut w = state::Writer { buf };

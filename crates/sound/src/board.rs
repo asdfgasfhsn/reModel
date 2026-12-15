@@ -59,6 +59,11 @@ impl BoardBus {
     fn rom8(data: &[u8], off: u32) -> Option<u8> {
         data.get(off as usize).copied()
     }
+
+    fn rom16(data: &[u8], off: u32) -> Option<u16> {
+        let o = off as usize;
+        data.get(o..o + 2).map(|b| u16::from_be_bytes([b[0], b[1]]))
+    }
 }
 
 impl m68k::Bus for BoardBus {
@@ -99,6 +104,19 @@ impl m68k::Bus for BoardBus {
                 u16::from_be_bytes([self.scsp.ram[a], self.scsp.ram[a + 1]])
             }
             0x10_0000..0x11_0000 => self.scsp.read_reg(addr & 0xfff, true),
+            // The program (nearly every fetch) and the samples in one go,
+            // as two `read8`s give them; a word off their end goes there.
+            ROM_BASE..SAMPLE_BASE => match Self::rom16(&self.rom, addr - ROM_BASE) {
+                Some(w) => w,
+                None => (self.read8(addr) as u16) << 8 | self.read8(addr + 1) as u16,
+            },
+            SAMPLE_BASE.. => match Self::rom16(&self.samples, addr - SAMPLE_BASE) {
+                Some(w) => {
+                    self.stats.sample_rom_reads += 2;
+                    w
+                }
+                None => (self.read8(addr) as u16) << 8 | self.read8(addr + 1) as u16,
+            },
             _ => (self.read8(addr) as u16) << 8 | self.read8(addr + 1) as u16,
         }
     }
