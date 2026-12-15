@@ -105,6 +105,9 @@ struct Region {
     code: Option<RegionFn>,
     /// The modes it was translated for: it runs only in them.
     mode: emit::Mode,
+    /// Its code for other modes it has run in, taken up again when the core
+    /// goes back to them (a program may switch modes many times a frame).
+    others: Vec<(emit::Mode, RegionFn)>,
     /// Dropped (overwritten, or its translation failed): its table
     /// entries are cold again.
     dead: bool,
@@ -122,6 +125,9 @@ impl Region {
 const COLD: u32 = 0;
 const NEVER: u32 = 1;
 const FIRST: u32 = 2;
+
+/// The most modes besides its current one a region keeps code for.
+const MAX_OTHERS: usize = 8;
 
 /// The JIT for the program a SHARC holds: found again by the hash of its
 /// code (`code_hash` over what `codegen::discover` reaches), so a state
@@ -292,20 +298,34 @@ impl SharcJit {
     }
 
     /// Can region `r` run, the core's modes being as they are? If not, it
-    /// is dropped, to be translated again for them when next reached.
+    /// takes up the code it has for them, or is translated for them too.
     #[inline]
     fn in_mode(&mut self, s: &Sharc, r: u32) -> bool {
         if self.regions[r as usize].mode == emit::Mode::of(s) {
             return true;
         }
-        self.mode_changed(r);
-        false
+        self.change_mode(r, emit::Mode::of(s))
     }
 
-    #[cold]
-    fn mode_changed(&mut self, r: u32) {
-        self.stats.discarded += 1;
-        self.drop_region(r as usize);
+    /// Change region `r` (which has code) to `mode`: true if it has run in
+    /// it before, else its translation is queued.
+    #[inline(never)]
+    fn change_mode(&mut self, r: u32, mode: emit::Mode) -> bool {
+        let g = &mut self.regions[r as usize];
+        let old = std::mem::replace(&mut g.mode, mode);
+        let code = g.code.take().expect("a region with code");
+        if let Some((m, c)) = g.others.iter_mut().find(|(m, _)| *m == mode) {
+            g.code = Some(std::mem::replace(c, code));
+            *m = old;
+            return true;
+        }
+        if g.others.len() >= MAX_OTHERS {
+            g.others.remove(0);
+            self.stats.discarded += 1;
+        }
+        g.others.push((old, code));
+        self.submit(r, Urgency::Now);
+        false
     }
 
     /// The interpreter's single step.
@@ -418,6 +438,7 @@ impl SharcJit {
         let region = &mut self.regions[r];
         region.dead = true;
         region.code = None;
+        region.others.clear();
         for i in region.words.iter() {
             if let Some(k) = word_index(i.addr) {
                 self.table[k] = COLD;
@@ -477,8 +498,14 @@ impl SharcJit {
         }
         s.watch_words(words.iter().map(|i| i.addr));
         let mode = emit::Mode::of(s);
-        self.regions.push(Region { start, words: words.clone(), code: None, mode, dead: false });
-        let end = start + words.len() as u32;
+        self.regions.push(Region { start, words, code: None, mode, others: Vec::new(), dead: false });
+        self.submit(r, urgency);
+    }
+
+    /// Queue the translation of region `r` for its mode.
+    fn submit(&mut self, r: u32, urgency: Urgency) {
+        let g = &self.regions[r as usize];
+        let (start, end, words, mode) = (g.start, g.end(), g.words.clone(), g.mode);
         // Words the pipeline may reach other than as the plain sequence: a
         // branch's two delay slots, a loop's last two words.
         let mut general = Vec::new();

@@ -392,6 +392,13 @@ fn compare(seed: u64, programs: usize, len: u32, steps: u64) {
         while want.steps < steps {
             let n = runs[(p + k) % runs.len()];
             k += 1;
+            // Back and forth between two modes: the regions keep code for
+            // both (`Region::others`).
+            if p % 4 == 0 && k % 3 == 0 {
+                let m1 = want.mode1 ^ ::adsp2106x::cpu::TRUNC;
+                want.set_mode1(m1);
+                got.set_mode1(m1);
+            }
             let (pc, at) = (want.pc, want.steps);
             wb.end = want.steps + n;
             gb.end = got.steps + n;

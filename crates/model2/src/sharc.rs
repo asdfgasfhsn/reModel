@@ -461,12 +461,12 @@ impl state::State for Copro {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use adsp2106x::cpu::{C6, DMAC6, EPB0, II6, IM6};
 
     /// Boot `words` (from 0x20000) the way the 2B i960 does.
-    fn upload(c: &mut Copro, words: &[u64]) {
+    pub(crate) fn upload(c: &mut Copro, words: &[u64]) {
         c.control(true);
         let w32 = |c: &mut Copro, reg, v: u32| {
             c.host_write(reg, v & 0xffff);

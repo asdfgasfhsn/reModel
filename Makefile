@@ -860,7 +860,7 @@ SMOOTH_SNAP ?= 500
 smooth-frames: release ## Smooth motion's in-betweens: a coin-start run (BENCH_STEPS, INPUT) on the native geometrizer; every SMOOTH_SNAP-th frame also drawn at SMOOTH_T of the way from the frame before (out/GAME/frames/FRAME-tTT.png, FRAME-prev.png), in-betweens timed
 	$(RUN) --geo native --smooth $(SMOOTH_T) --input $(or $(INPUT),$(BENCH_INPUT)) run $(BENCH_STEPS) $(SMOOTH_SNAP)
 
-lockstep: ## Run the recompiled code beside the interpreter (i960 block by block; Model 2B's SHARCs too) and stop at the first difference (RECOMP=1, STEPS, INPUT)
+lockstep: ## Run the recompiled code beside the interpreter (i960 by blocks and whole frames; the copro and Model 2B's geometrizer too) and stop at the first difference (RECOMP=1, STEPS, INPUT)
 	$(MAKE) release RECOMP=1
 	$(RECOMP_REMODEL) --game $(GAME) --rom $(ROM) $(if $(INPUT),--input $(INPUT)) lockstep $(STEPS)
 
@@ -1001,7 +1001,7 @@ camera-scan: release ## Photo mode's true camera, a spike (docs/photo-mode.md): 
 bench: release ## Timed fixed run into a race from a blank EEPROM: speed vs real time and the state hash (must not change with speed-ups, nor with what earlier runs saved; JIT=1: on the i960 JIT, with its counters)
 	$(RUN) --no-diagnostics --fresh-eeprom --input $(BENCH_INPUT) run $(BENCH_STEPS) | grep -E '^(instructions|emulated|host time|frame times|idle skip|jit|state hash)'
 
-jit-lockstep: release ## The i960 JIT beside the interpreter, block by block, through a coin-start run (JIT_STEPS, default 300M; INPUT), stopping at the first difference; no recompiled build needed (docs/jit.md)
+jit-lockstep: release ## The i960 JIT beside the interpreter (registers, the copro's state, buffer RAM), by blocks, chains of blocks and whole frames in turn, through a coin-start run (JIT_STEPS, default 300M; INPUT), stopping at the first difference; no recompiled build needed (docs/jit.md)
 	$(CAP) $(REMODEL) --game $(GAME) --rom $(ROM) --jit --input $(or $(INPUT),$(BENCH_INPUT)) lockstep $(JIT_STEPS)
 
 jit-copro-lockstep: release ## The copro JITs (Model 2A's MB86234, 2C's MB86235 copro and geometrizer) each beside its interpreter through a coin-start run (JIT_STEPS i960 instructions, default 300M; INPUT), compared after every run of the chip, stopping at the first difference (docs/jit.md)
