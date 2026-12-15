@@ -514,6 +514,15 @@ commands:
                       host time per shown frame with run-ahead AHEAD (0: off):
                       the real frame, copy, frames ahead, memory copied,
                       how often the inputs change (docs/run-ahead.md)
+  frame-cost FRAMES [from=F] [block=N] [draws=N] [csv=FILE] [aa=4|8]
+             [temporal=50..100] [render=50|1x..] [depth=on] [bloom=N] [crt=N]
+             [shading=vertex|pixel] [look=comic] [tex=mip|2..16]
+                      what each frame of a scripted run (--input) costs with
+                      no window: emulation, the geometrizer's wait, the draw
+                      on the CPU and the GPU, by blocks of N frames, the worst
+                      frames and the pipelines built, and how often the game
+                      draws a new picture (docs/play.md); --height,
+                      --aspect choose the size, --jit as the player runs
   camera-scan FRAME GAP
                        photo mode's true camera (docs/photo-mode.md): run to
                        FRAME and GAP frames on (with --input) on the native
@@ -1306,6 +1315,7 @@ fn main() -> ExitCode {
         "run-ahead-check" => cmd_run_ahead_check(&o, roms),
         "camera-scan" => cmd_camera_scan(&o, roms),
         "run-ahead-profile" => cmd_run_ahead_profile(&o, roms),
+        "frame-cost" => cmd_frame_cost(&o, roms),
         "latency" => cmd_latency(&o, roms),
         "run" => cmd_run(&o, roms),
         "tour" => tour::run(&o, roms),
@@ -2743,6 +2753,29 @@ fn cmd_run_ahead_profile(o: &Opts, roms: &RomSet) -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+fn cmd_frame_cost(o: &Opts, roms: &RomSet) -> ExitCode {
+    match gpu::cost::options(&o.args, o.input.as_deref().unwrap_or(""), VIEW.get().copied(), roms).and_then(
+        |(script, opts)| {
+            let mut m = machine(roms);
+            if o.interp {
+                m.disable_native();
+            }
+            m.bus.geo.set_threaded(!o.single_thread);
+            if let Some(path) = LOAD_STATE.get() {
+                let d = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                model2::load_session(&mut m, None, &d)?;
+            }
+            gpu::cost::run(roms, &mut m, &script, &opts)
+        },
+    ) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn cmd_latency(o: &Opts, roms: &RomSet) -> ExitCode {

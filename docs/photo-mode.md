@@ -163,6 +163,11 @@ things that read it:
   (`model2::photo::History`): every fourth is kept whole (LZ4), the ones
   between as the bytes that changed since the one before (XOR, then LZ4),
   so a restore unpacks at most four. It keeps `--photo-history` seconds of them.
+  The game's thread only copies what was written since the last one into
+  a second machine (`History::copy_through`, about a millisecond); the
+  worker writes the 16 to 23 MB state from that copy. With run-ahead on,
+  whose own copy needs the same record of what was written, the game's
+  thread writes the state itself.
   Taking a state waits for the geometrizer's frame in progress, which
   changes only when the main thread waits, not what the machine computes.
 - **Photo mode's own machine** (`model2::photo::Studio`), built from the same

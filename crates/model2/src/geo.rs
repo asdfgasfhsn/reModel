@@ -1422,15 +1422,7 @@ impl Engine {
     fn copy_from(&mut self, src: &Engine) {
         let native = self.mode == GeoMode::Native && (src.native.is_some() || src.native_tgp.is_some());
         if !native {
-            self.tgp.copy_from(&src.tgp);
-            #[cfg(not(target_arch = "wasm32"))]
-            self.tgp_jit.reset();
-            if let (Some(to), Some(from)) = (&mut self.sharc, &src.sharc) {
-                to.copy_from(from, &mut self.copy_buf);
-                self.sharc_native = src.sharc_native;
-                #[cfg(not(target_arch = "wasm32"))]
-                self.sharc_jit.copied();
-            }
+            self.copy_chip_from(src);
         }
         self.native.clone_from(&src.native);
         self.native_tgp.clone_from(&src.native_tgp);
@@ -1451,6 +1443,19 @@ impl Engine {
         if let Some(s) = &mut self.smooth {
             s.pending = None;
             s.stale = true;
+        }
+    }
+
+    /// The geometrizer's chip (its program and memory) from `src`.
+    fn copy_chip_from(&mut self, src: &Engine) {
+        self.tgp.copy_from(&src.tgp);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tgp_jit.reset();
+        if let (Some(to), Some(from)) = (&mut self.sharc, &src.sharc) {
+            to.copy_from(from, &mut self.copy_buf);
+            self.sharc_native = src.sharc_native;
+            #[cfg(not(target_arch = "wasm32"))]
+            self.sharc_jit.copied();
         }
     }
 
@@ -2039,6 +2044,13 @@ impl Geometrizer {
         self.sync();
         let Slot::Idle(to) = &mut self.engine else { unreachable!() };
         to.copy_from(src.engine_mut());
+    }
+
+    /// After [`Geometrizer::copy_from`], the chip's own state too, which
+    /// that leaves out while the native geometrizer runs the frames: a save
+    /// state written from the copy needs the program in it.
+    pub(crate) fn copy_chip_from(&mut self, src: &mut Geometrizer) {
+        self.engine_mut().copy_chip_from(src.engine_mut());
     }
 
     /// Run frames the way `src` does: inline or on a thread, keeping the

@@ -19,6 +19,8 @@ make lock-status      # who holds the build, test, render and emulate locks and 
 make windows          # list reModel player windows (Hyprland): workspace, hidden or shown, age, GPU memory
 make windows-close    # close the player windows on hidden (special) workspaces; ALL=1 the visible ones too
 make hidden-play SECS=30 GAME=vf2   # agents: run the player unseen for a fixed time and wait for it to end
+make perf-check       # unattended performance check of this machine, 7 to 8 minutes, one file to send back ("Performance check" below); AGAINST=PLAYER compares two builds
+make frame-cost GAME=daytona   # what each frame of a scripted run costs with no window, and the worst of them (docs/play.md, "What a frame costs")
 make agent-setup      # a new worktree: link rom/, copy the EEPROMs, make out/scratch/agent-NAME, write out/agent.env (ART=1: pinned binary); prints what is available as JSON
 make agent-bin        # build once and keep a read-only remodel in out/bin/COMMIT/ for agents that never build
 make lock-test        # tools/lock's own tests (a private lock folder; part of make check)
@@ -358,6 +360,53 @@ Run `make look-diff` before pushing a change to the renderer, the colour or
 palette code, the tile or sky layers, the geometrizers or the game
 manifests, and say in the commit which games it moved on purpose; an
 intended change gets a fresh `make look-baseline` after it.
+
+## Performance check
+
+```sh
+make perf-check                                  # or, with only the player's program:
+remodel-play --perf-check --rom /path/to/roms
+```
+
+Runs by itself for 7 to 8 minutes and leaves one text file,
+`remodel-perf-check-DATE.txt`, in the folder it was started from: the file
+to send back. Start it, leave the machine alone (no other windows over the
+game; on a laptop, plugged in) and wait for `Done`. The games open and
+close fullscreen by themselves, without sound.
+
+What it does, the player running itself:
+
+- Without a window, for two of the games: the same 24 frames drawn at each
+  picture setting, at 720p to 2160p, at the lower 3D resolutions (75%, 50%,
+  the board's own lines) and with each preset: the GPU's time (by pass where
+  it has timestamp queries; the whole frame by the clock otherwise, as on
+  Apple GPUs), the CPU's, and how long the GPU pipelines take to build,
+  both new to the driver and known to it.
+- In the player, 40 seconds each with vsync: three games (one for each kind
+  of board, the first found in the ROM folder of Daytona USA, Virtua Fighter
+  2, ...; Fighting Vipers, Zero Gunner, ...; Top Skater, The House of the
+  Dead, ...) at the default settings, the first once more (its code
+  translated before), at 67% and 50% 3D resolution and with Smooth modern's
+  settings. Each with `--perf-log`: the backend, the present mode, the
+  display's rate, late redraws by cause and the worst ones, the slowest
+  frames with the code translated in them, the pipelines built.
+
+The games run in data folders of their own in the system's temporary
+folder: your settings, saves and EEPROMs are neither read nor changed. The
+file has no names and no paths, and nothing from the ROMs. A check that is
+stopped early leaves what it had found by then.
+
+Options: `PERF_FILE=` the file, `PERF_ARGS="--secs 20"` the seconds a game
+is played, `--games daytona,fvipers` which ones, `--no-sweep` only the
+games, `--windowed`. To compare two builds, `AGAINST=/path/to/the/other/remodel-play`
+(`--against`): each game is played 20 seconds with one build and then the
+other, with the default settings and Smooth modern's, about as long in all.
+The other build needs nothing new in it (any from 0.19 has the
+`--perf-log` this reads).
+
+Tried on Linux only (Vulkan, an NVIDIA and an Intel integrated GPU).
+Nothing in it is Linux's own (no shell, Python or `tools/` script takes part
+but `make`'s), but it has not been run on macOS or Windows yet.
 
 ## Shared machine: locks, worktrees, a pinned binary
 

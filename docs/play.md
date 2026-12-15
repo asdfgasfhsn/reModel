@@ -93,7 +93,7 @@ person files the report and attaches the file. In the zip:
 | `settings.txt` | the game's settings in use, those it has of its own marked (with a game only) |
 | `eeprom.bin`, `sram.bin` (every game's backup SRAM: records where a game keeps them there, and for some games their settings) and `io-settings.bin` if the game keeps one | the game's own settings, from its folder in the data folder (with a game only, if it has saved any): the test menu's difficulty, credits and link type, and the high scores. Binary, not redacted (no paths in them), and **never ticked to begin with** |
 | `frame.png` | the game's own frame (640x480, no menu or bezel) as it was when the report was opened; ticked for Picture, optional otherwise (with a game running only) |
-| `pacing.txt` | how this session paced, without `--perf-log`: how long it has run and how much of that paused, frames emulated, the time between redraws and the host's emulation time per frame (median, p95, p99, worst, from fixed quarter-millisecond buckets, so nothing grows), frames emulated slower than the game's frame period, redraws over 25 and 50 ms, audio underruns (with a game only) |
+| `pacing.txt` | how this session paced, without `--perf-log`: how long it has run and how much of that paused, frames emulated, the time between redraws and the host's emulation time per frame (median, p95, p99, worst, from fixed quarter-millisecond buckets, so nothing grows), frames emulated slower than the game's frame period, redraws over 25 and 50 ms, audio underruns; then how many redraws came late and why, the twelve worst and the twelve slowest frames to emulate ("Late redraws in a report", below) (with a game only) |
 | `perf.log` | this run's `--perf-log` file, else the newest `GAME-YYYYMMDD-HHMMSS.log` of the report's game in `<data>/perf/` (with a game only; no other game's log) |
 | `controllers.txt` | the controller check's summary, if it was run |
 | `system.txt` | reModel version, game, the game's ROMs (the set and its parent, then each chip: its SHA-1 and CRC-32 (what ROM catalogues list a dump by), the file or `zip:member` it was read from, and whether it is the known-good dump, found under another name by its content, or a different dump used anyway; filled in once the game has been started in this run, also written to `play.log` as a `roms` line), OS and version (Windows 10 or 11 and build, macOS version, the Linux distribution and kernel; session type and desktop on Linux), CPU model, threads and cores, RAM, graphics card (name, backend, device type, driver name and version string, PCI ids), present mode, displays (name, size, refresh, scale, position), window (size, fullscreen), audio device (rate, channels, buffer), controllers (name, GUID, USB ids, how the system names it, mapping), the cheats on now and any that were on earlier in the session (by name), and the save states loaded this session (a slot, the quick save, or Continue; none means the game ran from power-on), how it was started (RecompLauncher, Steam, AppImage, portable, Flatpak, `--game`; a terminal or another front end cannot be told from the inside), data folder kind and path, the `WGPU_*` variables |
@@ -1189,8 +1189,7 @@ stall can be matched to what was going on (the menu opened, a game loaded):
 [  912.0s] frame times   topskatr: 21034 frames emulated, ms: median 4.10, p99 9.80, p99.9 18.20, worst 23.8; over 8 ms 310, over 16.7 ms 9; 9 slow redraws
 ```
 
-It also times the redraws (`perf::spans`, off without it): one handed
-over to drawing more than 1.5 refreshes after the one before prints a
+It also times the redraws (`perf::spans`): one handed over to drawing more than 1.5 refreshes after the one before prints a
 `gap` line with where the time between the two went, and leaving the game
 a `redraw gaps` line:
 
@@ -1210,6 +1209,8 @@ it delivered the redraw); `emulation` (the frames due and run-ahead's);
 and `other` (the rest of the redraw: the overlay, the copy). With
 `--no-overlap` the surface's wait and the present are the game thread's
 own. On macOS the summary gives each thread's quality-of-service class.
+Leaving the game also prints a `pipelines` line: the GPU pipelines built
+while something waited for them, and those built ahead on their own thread.
 The first redraw's gap is the game's start. While the event loop waits on
 purpose (the Esc menu over the paused game redraws every 500 ms at most,
 an idle launcher likewise) the wait is not a gap: the count starts at the
@@ -1230,6 +1231,29 @@ thrown away; one with none of those is the game, the geometrizer or the
 machine. The sound slows with the game only when the game stays behind
 for a while (`model2::pacing::Pace`); a single long redraw is taken up by
 the audio queue.
+
+**Late redraws in a report.** The times are taken whether or not
+`--perf-log` is on; without it nothing is printed, and only the twelve
+worst late redraws and the twelve slowest frames are kept. Report a problem
+writes them into `pacing.txt` (the numbers are an example):
+
+```
+Late         31 of 41210 redraws came over 1.5 refreshes late
+  mostly     surface 24, drawing 5, emulation 2
+  by size    1.5-2 refreshes: 20, 2-3: 7, 3-5: 3, 5-10: 1, over 10: 0
+The worst (time since the player started, the gap, where its ms went):
+     312.4 s  frame 8124      96.0 ms  drawing 88.1, emulation 4.0; 2 GPU pipelines built, 80.2 ms; playing
+The slowest frames to emulate (ms each):
+     312.2 s  frame 8110      21.3 ms  214 blocks of code translated, 3.1 ms installing; 48211 instructions interpreted
+```
+
+How to read it: `surface` is a wait for a free image, so for the display,
+or for a GPU still busy with earlier frames (it looks the same from here;
+`GPU` ms are added only when they are measured, with the overlay or
+`--perf-log` on); `drawing` with pipelines built is a first use of a
+picture setting; `emulation` with many blocks translated is code the game
+had not run before. It holds times, frame numbers and what the player was
+doing ("the menu is up"), nothing about the person or the machine.
 
 ### Rumble
 
@@ -1348,7 +1372,7 @@ With `--perf-log` the draw thread says where a draw's host time goes and
 what the renderer holds on the GPU:
 
 ```
-[  301.6s] draw phases   300 draws, ms each: draw 6.66 (shading 0.83, build 1.15, place 1.14, layers 0.41, 3d prep 1.69, 3d buffers 0.23, 3d pass 0.02, rest of the frame 0.28, submit 0.54); 2D layers reused in 132
+[  301.6s] draw phases   300 draws, ms each: draw 6.66 (shading 0.83, build 1.15, place 1.14, layers 0.41, 3d prep 1.69, 3d buffers 0.23, 3d pass 0.02, rest of the frame 0.28, submit 0.54); 2D layers reused in 132, the 3D layer in 0
 [    2.1s] gpu memory    357.1 MB allocated, 371.6 MB reserved; 3d aux a 63.8 MB; 3d aux b 63.8 MB; history a 63.8 MB; history b 63.8 MB; 3d depth t 31.9 MB; 3d layer t 31.9 MB; bloom level 23.6 MB (x5); ...
 ```
 
@@ -1359,7 +1383,8 @@ repeat), `build` (the display list into polygons), `place` (the HUD's
 polygons moved, the polygons sorted, clipped and placed on the screen; with
 the HUD at the edges also the tile planes of a new frame, see below),
 `layers` (the 2D tile layers on the CPU, or found the same as the draw
-before's, then only compared; the count says how often), `3d prep` (vertices and the polygon table), `3d
+before's, then only compared; the counts say how often, and how often the
+whole 3D layer was kept), `3d prep` (vertices and the polygon table), `3d
 buffers` (their buffers and bind group, pipelines), `3d pass` (encoding the
 render pass: draws are batched, so it is small), the rest of the frame
 (temporal resolve, bloom, 2D uploads, the compose pass) and `submit`. They
@@ -1374,6 +1399,29 @@ Vulkan and DX12; not the browser): bytes in live allocations by label, and
 wgpu's staging buffers come and go on their own and don't count), so after
 a change of settings but not every few seconds.
 
+**Drawing a repeat.** A display faster than the game shows each game frame
+more than once. With the same frame, view and settings, and with none of
+textures from a pack, a look, smooth shading, photo mode or temporal
+anti-aliasing, the renderer keeps the 3D layer it drew and only composes
+the picture again (`Drawn3d` in `crates/gpu/src/lib.rs`): on a 160 Hz display with smooth
+motion off that is about two draws in three. The redraws and the presents
+come as before. `3d pass` is then 0.
+
+**Pipelines ahead of their use.** The renderer builds a GPU pipeline the
+first time a setting needs it, and with a driver that has not seen it
+before that can take over a tenth of a second. Where a draw would need it
+only later (smooth shading's pipelines, at the first lit frame; a texture
+pack's, at the first replaced texture) it is built on a thread of its own
+when the setting changes or the game starts (`Renderer::warm`,
+`crates/gpu/src/pipes.rs`); what the first frame needs starts at
+once, side by side, and the rest at the draw after; a draw that needs one
+sooner waits for that build and does not start a second. With a cold
+driver cache `srallyc`'s first lit frame (1363 of the coin-start run)
+took 158 to 525 ms to draw on an Iris Xe and 363 to 449 ms on an RTX
+A2000, and 8 to 41 and 14 to 32 ms with it (four rounds each). There is no pipeline cache file: wgpu
+offers one only on Vulkan, whose drivers keep their own (a second start
+builds everything in 1 to 7 ms here).
+
 A hidden window gets a redraw a second under vsync (on Wayland with the
 NVIDIA driver the compositor does not hand its swapchain images back at
 all, so the acquire times out; the player skips those draws and configures
@@ -1385,7 +1433,7 @@ presents in mailbox mode and does not wait for the compositor. To time
 drawing without a visible window otherwise, `--present immediate` (or `mailbox`;
 the `REMODEL_PRESENT` variable does the same) sets that present mode where the surface offers it: the game then runs at its
 pace and redraws as fast as it can (most of those are repeats of a game
-frame; a repeat does everything but the emulation). The draw times
+frame; see "Drawing a repeat"). The draw times
 are then those of a draw with warm caches on an idle GPU: not what a
 vsynced 4K window pays when the GPU is the slower side.
 
@@ -1502,6 +1550,37 @@ Ideas not done:
   replay);
 - the hand-over copy (1 MB of tile RAM every frame, render RAM only when
   its version changed) is on the game's thread.
+
+### What a frame costs
+
+`make frame-cost GAME=` runs a game's scripted input with no window and
+draws every frame at 1080p: emulation, the geometrizer, the draw on the
+CPU and the GPU's own time, by blocks of frames and for the worst frames,
+the pipelines each built, and how often the game drew a new picture.
+`COST_OPTS` sets the picture (`render=50`, `aa=4`, `temporal=100`,
+`crt=60`, `look=comic`), `hash=N` hashes every Nth picture to compare two
+builds, `warm=off` leaves the pipelines to the first draw that needs them
+and `csv=FILE` keeps every frame.
+
+GPU milliseconds a frame, frames 2400 to 3000 of the scripted runs, 1080p,
+Default settings, on a laptop's Intel Iris Xe (a shared machine, whose GPU
+clock moves with its load: compare the two columns, not the games), before and after the texture filter stopped
+reading each texel's word twice (the same pictures, bit for bit):
+
+| Game | Before: median | p99 | After: median | p99 |
+|---|---|---|---|---|
+| `daytona` | 9.8 | 14.6 | 6.2 | 8.7 |
+| `zerogun` | 15.6 | 18.9 | 9.6 | 11.3 |
+| `fvipers` (two runs) | 5.0, 8.9 | 10.7, 12.4 | 5.6, 5.6 | 7.3, 7.3 |
+
+And by setting, `daytona` at 1080p unless said (the medians of 24 frames
+from 2400): Default 6.1 (720p 3.0, 1440p 10.4, 4K 14.6), 75% internal
+resolution 2.4, 50% 1.6, Sharp 5.3, the CRT screen 8.5, Smooth modern 12 to 14, Comic
+15.5. So on an integrated GPU of this kind Default holds 60 at 1080p, Smooth
+modern and Comic are at the limit, and a lower internal resolution is
+what buys room. An RTX A2000 laptop GPU takes 0.6 ms for Default and 2.0
+for Smooth modern or Comic. `make perf-check` measures the same on another
+machine (`docs/usage.md`, "Performance check").
 
 ### Run-ahead cost
 

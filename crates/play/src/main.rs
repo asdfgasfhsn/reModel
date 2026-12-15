@@ -59,6 +59,7 @@ mod pacing;
 mod pack;
 mod pad;
 mod perf;
+mod perfcheck;
 mod photo;
 mod preview;
 mod rec;
@@ -189,6 +190,12 @@ usage: remodel-play [options]
                      lines are also written to FILE, by default
                      <data>/perf/GAME-YYYYMMDD-HHMMSS.log (the last 20
                      kept); the path is printed at the start and the end
+  --perf-check [FILE] an unattended performance check of this machine, about
+                     seven minutes: a few games played by themselves and
+                     the picture settings timed, in one file to send back.
+                     It must be the first argument; --perf-check --help
+                     lists its options (docs/usage.md, \"Performance
+                     check\")
   --start-from W     with --game, start from where the game was left
                      (`resume`, Continue), the quick save (`quick`) or save
                      slot N (`slot3`) instead of power-on; the default is
@@ -2304,9 +2311,10 @@ impl Play {
                 core.forget_frame();
             }
         }
-        if let Some(p) = &s.perf {
+        if let Some(p) = s.perf.as_ref().filter(|p| p.logs()) {
             perf::emit(&p.summary());
             perf::emit(&p.gaps_summary());
+            perf::emit(&perf::pipelines_text());
             if let Some(path) = perf::file_path() {
                 println!("perf log      {}", path.display());
             }
@@ -2682,11 +2690,15 @@ impl Play {
                 if let Some(c) = log::physical_cores() {
                     perf::emit(&format!("machine       {c} physical cores"));
                 }
-                s.perf = Some(perf::PerfLog::new(game.id, &s.machine));
             }
+            s.perf = Some(perf::PerfLog::new(game.id, &s.machine, self.opts.perf_log || self.rec.is_some()));
             // Photo mode's time scrub: the game's last seconds.
             if self.opts.photo_history > 0.0 && s.link.is_none() && s.net.is_none() {
-                s.history = Some(model2::photo::History::new(self.opts.photo_history, 60));
+                let mut h = model2::photo::History::new(self.opts.photo_history, 60);
+                if s.run_ahead.is_none() {
+                    h.copy_through(&roms, &mut s.machine);
+                }
+                s.history = Some(h);
             }
             // A run-ahead the command line asked for beyond what the game's
             // lag can use only judders: it's cut to the most (`set_run_ahead`),
@@ -3849,7 +3861,9 @@ impl Play {
                 .collect(),
             cheats_ever: s.cheats_ever.clone(),
             states: s.states_loaded.clone(),
-            pacing: s.pacing.text(Instant::now(), s.sound.as_ref().map(|snd| snd.queue.lock().unwrap().underruns)),
+            pacing: s.pacing.text(Instant::now(), s.sound.as_ref().map(|snd| snd.queue.lock().unwrap().underruns))
+                + "\n"
+                + &s.perf.as_ref().map_or(String::new(), perf::PerfLog::late_text),
             frame: before.filter(|p| p.game == s.game.id).and_then(|p| p.frame),
         });
         f.pads = self.gilrs.as_ref().map_or_else(Vec::new, |g| g.gamepads().map(|(_, p)| describe_pad(&p)).collect());
@@ -4884,6 +4898,9 @@ impl Play {
             // Photo mode's history: the inputs this frame runs with, and a
             // save state now and then (nothing in the machine changes).
             if let Some(h) = &mut s.history {
+                if s.run_ahead.is_some() && h.copies() {
+                    h.stop_copying();
+                }
                 h.before_frame(&mut s.machine);
             }
             // The cheats that are on, held as a tour's pokes are (after the
@@ -6709,12 +6726,12 @@ impl Play {
             if let Some(h) = s.history.as_mut().filter(|h| h.taken > 0) {
                 let held = h.bytes();
                 println!(
-                    "photo history {} save states, {:.2} ms each on the game's thread and {:.2} ms to pack, {:.1} MB held (a save state is {:.1} MB)",
+                    "photo history {} save states, {:.2} ms each on the game's thread and {:.2} ms to write and pack on its own, {:.1} MB held (a save state is {:.1} MB)",
                     h.taken,
                     h.cost.as_secs_f64() * 1000.0 / h.taken as f64,
                     h.pack_cost().as_secs_f64() * 1000.0 / h.taken as f64,
                     held as f64 / (1 << 20) as f64,
-                    h.raw_len as f64 / (1 << 20) as f64
+                    h.raw_len() as f64 / (1 << 20) as f64
                 );
             }
             if let Some(d) = &s.machine.bus.drive {
@@ -7616,6 +7633,16 @@ fn main() {
                 }),
             };
             std::process::exit(joydump::run(secs));
+        }
+    }
+    // `--perf-check`: the player runs itself (`perfcheck`); `--perf-sweep`
+    // is its part without a window.
+    {
+        let a: Vec<String> = std::env::args().skip(1).collect();
+        match a.first().map(String::as_str) {
+            Some("--perf-check") => std::process::exit(perfcheck::run(&a[1..])),
+            Some("--perf-sweep") if a.len() == 3 => std::process::exit(perfcheck::sweep(&a[1], &a[2])),
+            _ => {}
         }
     }
     watch::start();

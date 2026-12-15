@@ -14,6 +14,11 @@
 //! leaving the game a `redraw gaps` summary, so a stutter with a fast
 //! emulation can be told apart as the display's, the draw thread's or the
 //! event loop's.
+//!
+//! All of that is counted whether or not `--perf-log` is on ([`PerfLog::new`]
+//! with `log` false prints nothing): Report a problem puts the worst of the
+//! late redraws in `pacing.txt` ([`PerfLog::late_text`]), so a report of a
+//! hitch says where its time went. What is kept is bounded.
 
 use std::time::{Duration, Instant};
 
@@ -30,7 +35,12 @@ pub fn stamp() -> String {
 
 /// [`stamp`] for a moment that has passed.
 fn stamp_at(t: Instant) -> String {
-    stamp_of(t.saturating_duration_since(*START.get_or_init(Instant::now)))
+    stamp_of(since_start(t))
+}
+
+/// From the player's start to `t`.
+fn since_start(t: Instant) -> Duration {
+    t.saturating_duration_since(*START.get_or_init(Instant::now))
 }
 
 fn stamp_of(t: Duration) -> String {
@@ -93,6 +103,28 @@ pub fn open_file(path: &std::path::Path) -> std::io::Result<()> {
     *FILE.lock().unwrap() = Some(f);
     *PATH.lock().unwrap() = Some(path.to_path_buf());
     Ok(())
+}
+
+/// The `pipelines` line: the GPU pipelines built since the player started
+/// (the last 128), and how many of them a draw had to wait for.
+pub fn pipelines_text() -> String {
+    let all = gpu::pipes::since(*START.get_or_init(Instant::now));
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let sum = |ahead: bool| -> (usize, Duration) {
+        let v = all.iter().filter(|b| b.ahead == ahead);
+        v.fold((0, Duration::ZERO), |(n, d), b| (n + 1, d + b.took))
+    };
+    let (drawing, ahead) = (sum(false), sum(true));
+    let longest = all.iter().max_by_key(|b| b.took);
+    format!(
+        "{}pipelines     {} built while drawing or opening the window, {:.1} ms; {} ahead on their own thread, {:.1} ms{}",
+        stamp(),
+        drawing.0,
+        ms(drawing.1),
+        ahead.0,
+        ms(ahead.1),
+        longest.map_or(String::new(), |b| format!("; longest {:.1} ms ({})", ms(b.took), b.what))
+    )
 }
 
 /// `GAME-YYYYMMDD-HHMMSS` for `t` (UTC): a name for a run's files.
@@ -196,13 +228,51 @@ pub struct PerfLog {
     frames: Vec<f32>,
     slow: u32,
     gaps: Gaps,
+    /// `--perf-log`: print the lines, and keep every frame's time for the
+    /// summary.
+    log: bool,
+    /// The frames emulated over their budget (a redraw's together), the
+    /// slowest.
+    slow_worst: Vec<SlowFrame>,
+    /// Blocks translated and the time installing them since the last
+    /// hand-over, for the gap it may be.
+    installed: (u64, Duration),
+}
+
+/// How many of the worst redraws and of the slowest frames are kept.
+const KEPT: usize = 12;
+
+/// A redraw whose frames took longer to emulate than they last.
+struct SlowFrame {
+    per: Duration,
+    frame: u64,
+    at: Duration,
+    blocks: u64,
+    install: Duration,
+    interpreted: u64,
 }
 
 impl PerfLog {
-    pub fn new(set: &'static str, m: &model2::Machine) -> Self {
+    /// `log`: `--perf-log`, print; otherwise only keep what
+    /// [`PerfLog::late_text`] says.
+    pub fn new(set: &'static str, m: &model2::Machine, log: bool) -> Self {
         spans::start();
         let gaps = Gaps { geo_waited: m.bus.geo.waited, ..Gaps::default() };
-        PerfLog { set, last: Snapshot::of(m), frames: Vec::new(), slow: 0, gaps }
+        PerfLog {
+            set,
+            last: Snapshot::of(m),
+            frames: Vec::new(),
+            slow: 0,
+            gaps,
+            log,
+            slow_worst: Vec::new(),
+            installed: Default::default(),
+        }
+    }
+
+    /// Whether the lines are printed.
+    pub fn logs(&self) -> bool {
+        self.log
     }
 
     /// One redraw: `ran` frames emulated in `emulate`, `queued` the audio
@@ -218,12 +288,30 @@ impl PerfLog {
         let now = Snapshot::of(m);
         let ms = emulate.as_secs_f64() * 1000.0;
         let per = ms / ran as f64;
-        self.frames.extend(std::iter::repeat_n(per as f32, ran as usize));
+        if self.log {
+            self.frames.extend(std::iter::repeat_n(per as f32, ran as usize));
+        }
         let budget = 1000.0 / model2::pacing::FPS;
+        let d = |a: u64, b: u64| a.saturating_sub(b);
+        let (l, n) = (self.last, now);
+        let blocks = d(n.blocks, l.blocks) + d(n.copro_blocks, l.copro_blocks);
+        let install = n.link.saturating_sub(l.link);
+        self.installed.0 += blocks;
+        self.installed.1 += install;
         if per > budget {
             self.slow += 1;
-            let d = |a: u64, b: u64| a.saturating_sub(b);
-            let (l, n) = (self.last, now);
+            self.slow_worst.push(SlowFrame {
+                per: emulate / ran,
+                frame: m.frames,
+                at: since_start(Instant::now()),
+                blocks,
+                install,
+                interpreted: d(n.interpreted, l.interpreted),
+            });
+            self.slow_worst.sort_by_key(|s| std::cmp::Reverse(s.per));
+            self.slow_worst.truncate(KEPT);
+        }
+        if per > budget && self.log {
             let jit = if m.jit_on() {
                 format!(
                     "; i960 JIT: +{} blocks ({:.2} ms installing), {} instructions interpreted, {} dropped, {} thrown away; \
@@ -274,6 +362,7 @@ impl PerfLog {
         let g = &mut self.gaps;
         g.vrr = vrr;
         let geo = std::mem::take(&mut g.geo_emulating);
+        let installed = std::mem::take(&mut self.installed);
         let planned = g.idle.take();
         let Some(prev) = g.last.replace(now) else {
             spans::take_long(now);
@@ -305,7 +394,19 @@ impl PerfLog {
         g.by_cause[cause] += 1;
         let r = gap.as_secs_f64() / unit.as_secs_f64();
         g.buckets[[2.0, 3.0, 5.0, 10.0].iter().take_while(|&&b| r >= b).count()] += 1;
-        g.note_worst(gap, m.frames, cause, context);
+        let pipelines = gpu::pipes::since(prev).into_iter().filter(|b| !b.ahead);
+        g.note_worst(Late {
+            gap,
+            frame: m.frames,
+            cause,
+            context: context.to_string(),
+            at: since_start(now),
+            time: t,
+            gpu: crate::gputime::near(prev).and_then(|(v, inside)| inside.then_some(v)),
+            blocks: installed.0,
+            install: installed.1,
+            pipelines: pipelines.fold((0, Duration::ZERO), |(n, d), b| (n + 1, d + b.took)),
+        });
         for s in &all {
             match s.kind {
                 Kind::RedrawStart => g.qos_main = s.qos,
@@ -313,6 +414,9 @@ impl PerfLog {
                 Kind::Surface if !inline => g.qos_draw = s.qos,
                 _ => {}
             }
+        }
+        if !self.log {
+            return;
         }
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
         let mut parts: Vec<String> =
@@ -398,11 +502,13 @@ impl PerfLog {
                 b[3],
                 b[4]
             );
-            for (gap, frame, c, what) in &g.worst_list {
+            for l in g.worst_list.iter().take(5) {
                 out += &format!(
-                    "\n                         worst: {:.1} ms at frame {frame}, mostly {}, while {what}",
-                    ms(*gap),
-                    CAUSES[*c]
+                    "\n                         worst: {:.1} ms at frame {}, mostly {}, while {}",
+                    ms(l.gap),
+                    l.frame,
+                    CAUSES[l.cause],
+                    l.context
                 );
             }
         }
@@ -413,6 +519,70 @@ impl PerfLog {
             }
         }
         out
+    }
+
+    /// For `pacing.txt`: how many redraws came late and why, the worst of
+    /// them with what each spent its time on, and the slowest frames.
+    pub fn late_text(&self) -> String {
+        let g = &self.gaps;
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        let mut s = format!(
+            "Late         {} of {} redraws came {}\n",
+            g.count,
+            g.redraws,
+            if g.vrr { "over a game frame and a refresh, plus a quarter, late" } else { "over 1.5 refreshes late" }
+        );
+        if g.count > 0 {
+            let causes: Vec<String> =
+                CAUSES.iter().zip(g.by_cause).filter(|(_, n)| *n > 0).map(|(c, n)| format!("{c} {n}")).collect();
+            s += &format!("  mostly     {}\n", causes.join(", "));
+            let b = g.buckets;
+            s += &format!(
+                "  by size    1.5-2 refreshes: {}, 2-3: {}, 3-5: {}, 5-10: {}, over 10: {}\n",
+                b[0], b[1], b[2], b[3], b[4]
+            );
+            s += "The worst (time since the player started, the gap, where its ms went):\n";
+        }
+        for l in &g.worst_list {
+            let time: Vec<String> = CAUSES
+                .iter()
+                .zip(l.time)
+                .filter(|(_, v)| ms(*v) >= 0.5)
+                .map(|(c, v)| format!("{c} {:.1}", ms(v)))
+                .collect();
+            s += &format!(
+                "  {:>8.1} s  frame {:<7} {:6.1} ms  {}",
+                l.at.as_secs_f64(),
+                l.frame,
+                ms(l.gap),
+                time.join(", ")
+            );
+            if l.pipelines.0 > 0 {
+                s += &format!("; {} GPU pipelines built, {:.1} ms", l.pipelines.0, ms(l.pipelines.1));
+            }
+            if l.blocks > 0 {
+                s += &format!("; {} blocks of code translated, {:.1} ms installing", l.blocks, ms(l.install));
+            }
+            if let Some(v) = l.gpu {
+                s += &format!("; GPU {v:.1} ms");
+            }
+            s += &format!("; {}\n", l.context);
+        }
+        if !self.slow_worst.is_empty() {
+            s += "The slowest frames to emulate (ms each):\n";
+        }
+        for f in &self.slow_worst {
+            s += &format!(
+                "  {:>8.1} s  frame {:<7} {:6.1} ms  {} blocks of code translated, {:.1} ms installing; {} instructions interpreted\n",
+                f.at.as_secs_f64(),
+                f.frame,
+                ms(f.per),
+                f.blocks,
+                ms(f.install),
+                f.interpreted
+            );
+        }
+        s
     }
 
     /// The `frame times` line: host milliseconds of emulation per frame.
@@ -476,8 +646,8 @@ struct Gaps {
     by_cause: [u64; 8],
     /// Gaps by size in refreshes: 1.5-2, 2-3, 3-5, 5-10, over 10.
     buckets: [u64; 5],
-    /// The five worst: the gap, the frame, its cause, what was going on.
-    worst_list: Vec<(Duration, u64, usize, String)>,
+    /// The worst of them.
+    worst_list: Vec<Late>,
     /// The QoS classes the threads ran at (macOS).
     qos_main: u32,
     qos_draw: u32,
@@ -488,17 +658,42 @@ struct Gaps {
     vrr: bool,
 }
 
+/// A redraw that came late.
+#[derive(Default)]
+struct Late {
+    gap: Duration,
+    frame: u64,
+    /// What took most of it, and what was going on.
+    cause: usize,
+    context: String,
+    /// When, since the player started.
+    at: Duration,
+    time: [Duration; 8],
+    /// The GPU's time (ms) for a frame in it, where that is measured.
+    gpu: Option<f32>,
+    /// Code translated since the redraw before, and the time installing it.
+    blocks: u64,
+    install: Duration,
+    /// GPU pipelines built in it, and their time.
+    pipelines: (u32, Duration),
+}
+
 impl Gaps {
-    /// Add a gap to the worst five. A run of redraws that were late for the
+    /// Add a gap to the worst ones. A run of redraws that were late for the
     /// same reason (the same frame, the same cause and what was going on:
     /// a paused game's menu) is one entry, its longest.
-    fn note_worst(&mut self, gap: Duration, frame: u64, cause: usize, context: &str) {
-        match self.worst_list.iter_mut().find(|w| w.1 == frame && w.2 == cause && w.3 == context) {
-            Some(w) => w.0 = w.0.max(gap),
-            None => self.worst_list.push((gap, frame, cause, context.to_string())),
+    fn note_worst(&mut self, late: Late) {
+        match self
+            .worst_list
+            .iter_mut()
+            .find(|w| w.frame == late.frame && w.cause == late.cause && w.context == late.context)
+        {
+            Some(w) if w.gap < late.gap => *w = late,
+            Some(_) => {}
+            None => self.worst_list.push(late),
         }
-        self.worst_list.sort_by_key(|a| std::cmp::Reverse(a.0));
-        self.worst_list.truncate(5);
+        self.worst_list.sort_by_key(|l| std::cmp::Reverse(l.gap));
+        self.worst_list.truncate(KEPT);
     }
 }
 
@@ -652,8 +847,8 @@ fn qos_name(q: u32) -> Option<&'static str> {
     })
 }
 
-/// The redraws' timing, from the game's thread and the draw thread: off
-/// (a check of a flag) unless `--perf-log` has a game running.
+/// The redraws' timing, from the game's thread and the draw thread: on
+/// while a game runs (a dozen short spans a redraw), else a check of a flag.
 pub mod spans {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
@@ -818,6 +1013,41 @@ mod tests {
     use super::*;
     use spans::Span;
 
+    /// Without `--perf-log` a late redraw is kept, with its time by part,
+    /// for a report; the list stays short however many there are.
+    #[test]
+    fn a_report_names_the_worst_late_redraws() {
+        let game = romset::games::find("vf2").unwrap();
+        let chips = vec![Vec::new(); game.files.len()];
+        let roms = romset::RomSet { game, program: vec![0; 0x1000], chips, sources: Vec::new() };
+        let mut m = model2::Machine::new(&roms);
+        let mut p = PerfLog::new("vf2", &m, false);
+        assert!(p.late_text().starts_with("Late         0 of 0 redraws"));
+        let ms = Duration::from_millis;
+        for i in 0..40u64 {
+            p.gaps.redraws += 1;
+            p.gaps.count += 1;
+            let mut time = [Duration::ZERO; 8];
+            time[OTHER] = ms(30 + i);
+            p.gaps.note_worst(Late {
+                gap: ms(30 + i),
+                frame: 100 + i,
+                cause: OTHER,
+                context: "playing".into(),
+                time,
+                pipelines: (1, ms(9)),
+                ..Late::default()
+            });
+            m.frames += 1;
+            p.redraw(&m, 1, ms(20 + i), None);
+        }
+        let t = p.late_text();
+        assert!(t.contains("frame 139 ") && t.contains("other 69.0; 1 GPU pipelines built, 9.0 ms; playing"), "{t}");
+        assert!(!t.contains("frame 120 "), "only the worst");
+        assert_eq!(t.lines().filter(|l| l.contains(" s  frame ")).count(), 2 * KEPT);
+        assert!(p.frames.is_empty(), "every frame's time is kept for --perf-log only");
+    }
+
     fn span(kind: Kind, t0: Instant, a: u64, b: u64) -> Span {
         let ms = |m| t0 + Duration::from_millis(m);
         Span { kind, a: ms(a), b: ms(b), qos: 0 }
@@ -910,11 +1140,13 @@ mod tests {
         let mut g = Gaps::default();
         let ms = Duration::from_millis;
         for gap in [30, 80, 50] {
-            g.note_worst(ms(gap), 7, OTHER, "the menu is up");
+            let late =
+                Late { gap: ms(gap), frame: 7, cause: OTHER, context: "the menu is up".into(), ..Late::default() };
+            g.note_worst(late);
         }
-        g.note_worst(ms(40), 9, OTHER, "playing");
+        g.note_worst(Late { gap: ms(40), frame: 9, cause: OTHER, context: "playing".into(), ..Late::default() });
         assert_eq!(g.worst_list.len(), 2);
-        assert_eq!(g.worst_list[0].0, ms(80));
+        assert_eq!(g.worst_list[0].gap, ms(80));
     }
 
     #[test]
