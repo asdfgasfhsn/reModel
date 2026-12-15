@@ -107,7 +107,16 @@ impl m68k::Bus for Bus {
         self.read(a)
     }
     fn read16(&mut self, a: u32) -> u16 {
-        (self.read(a) as u16) << 8 | self.read(a | 1) as u16
+        // The program's and the RAM's two bytes at once (what two `read`s
+        // give).
+        let m = a & 0xff_ffff;
+        let pair = |b: &[u8], o: u32| u16::from_be_bytes([b[o as usize], b[o as usize + 1]]);
+        match m {
+            _ if m & 1 != 0 => (self.read(a) as u16) << 8 | self.read(a | 1) as u16,
+            0..=0x1ffff => pair(&self.rom, m),
+            0xf00000..=0xf1ffff => pair(&self.ram, m - RAM_BASE),
+            _ => (self.read(a) as u16) << 8 | self.read(a | 1) as u16,
+        }
     }
     fn write8(&mut self, a: u32, v: u8) {
         self.write(a, v)
