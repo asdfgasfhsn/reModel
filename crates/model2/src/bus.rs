@@ -2297,7 +2297,7 @@ macro_rules! bus_state {
 impl Model2Bus {
     fn save_parts(&self, w: &mut state::Writer, parts: Parts) {
         use state::State as _;
-        debug_assert_eq!(self.copro_owed, 0, "a state taken with the copro behind (sync_copro first)");
+        assert_eq!(self.copro_owed, 0, "a state taken with the copro behind (sync_copro first)");
         let (bus, all) = (self, parts == Parts::All);
         bus_state!(save, bus, w, all);
     }

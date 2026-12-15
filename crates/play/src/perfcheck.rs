@@ -329,7 +329,8 @@ pub fn sweep(id: &str, rom: &str) -> i32 {
         let roms = romset::RomSet::load(game, Path::new(rom), false).map_err(|e| e.to_string())?;
         let script = model2::input::InputScript::parse("coin-start", &game.controls)?;
         let mut m = model2::Machine::new(&roms);
-        // No JIT here: the interpreter, slower to the first frame.
+        // The JIT on, as the player has it; if it cannot start, the error is
+        // ignored and the interpreter runs (slower to the first frame).
         let _ = m.enable_jit(Default::default());
         gpu::cost::sweep(&roms, &mut m, &script, 2400, &mut |l| println!("{l}"))
     };

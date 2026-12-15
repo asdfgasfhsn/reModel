@@ -703,9 +703,12 @@ fn texture_from_header(h: [u16; 4]) -> Option<Texture> {
     if h[0] & (1 << 14) == 0 {
         return None;
     }
+    let (w, th) = (32 << (h[0] & 7), 32 << ((h[0] >> 3) & 7));
+    // raster.wgsl's `wrap2` needs power-of-two sizes.
+    debug_assert!(u32::is_power_of_two(w) && u32::is_power_of_two(th));
     Some(Texture {
-        w: 32 << (h[0] & 7),
-        h: 32 << ((h[0] >> 3) & 7),
+        w,
+        h: th,
         mirror_x: h[0] & (1 << 8) != 0,
         mirror_y: h[0] & (1 << 9) != 0,
         translucent: h[0] & (1 << 13) != 0,

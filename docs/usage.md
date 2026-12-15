@@ -392,7 +392,10 @@ What it does, the player running itself:
   frames with the code translated in them, the pipelines built.
 
 The games run in data folders of their own in the system's temporary
-folder: your settings, saves and EEPROMs are neither read nor changed. The
+folder (`TMPDIR` on Linux and macOS moves it): with `make perf-check` or
+`--rom`, your settings, saves and EEPROMs are neither read nor changed. A
+direct `remodel-play --perf-check` without `--rom` reads your saved settings
+for the ROM folder, and only that. The
 file has no names and no paths, and nothing from the ROMs. A check that is
 stopped early leaves what it had found by then.
 

@@ -1043,10 +1043,13 @@ fn raster_source() -> String {
     // cache has seen, which draws the same.
     match pipes::NONCE.load(std::sync::atomic::Ordering::Relaxed) {
         0 => source,
-        n => source.replace(
-            "if i >= arrayLength(&render_ram) {",
-            &format!("if i >= arrayLength(&render_ram) || i == {}u {{", n | 1 << 31),
-        ),
+        n => {
+            const SITE: &str = "if i >= arrayLength(&render_ram) {";
+            // A shader edit that loses the site would make cold builds
+            // measure warm ones.
+            assert!(source.contains(SITE), "raster.wgsl lost the line the cold-build measurement alters");
+            source.replace(SITE, &format!("if i >= arrayLength(&render_ram) || i == {}u {{", n | 1 << 31))
+        }
     }
 }
 

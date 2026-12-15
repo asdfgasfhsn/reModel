@@ -277,7 +277,7 @@ hidden-play: ## Agents: run the player unseen for SECS (required, at most 600) o
 	@test -n "$(SECS)" || { echo "hidden-play: SECS= is required (1..600)"; exit 2; }
 	PLAY=$(PLAY) tools/hidden-play $(SECS) $(if $(GAME),--game $(GAME)) --rom $(abspath $(ROM)) $(PLAY_ARGS)
 
-perf-check: ## Unattended performance check of this machine, 7 to 8 minutes (macOS, Linux, Windows): a few games played by themselves in the real player and the picture settings timed without a window, into one file to send back (PERF_FILE=, default remodel-perf-check-DATE.txt here); AGAINST=PLAYER compares another build's remodel-play; PERF_ARGS="--secs 20 --games daytona,fvipers --no-sweep --windowed" (docs/usage.md, "Performance check")
+perf-check: ## Unattended performance check of this machine, 7 to 8 minutes (macOS, Linux, Windows): a few games played by themselves in the real player and the picture settings timed without a window, into one file to send back (PERF_FILE=, default remodel-perf-check-DATE.txt here); AGAINST=PLAYER compares another build's remodel-play; PERF_ARGS="--secs 20 --games daytona,fvipers --no-sweep --windowed" Opens fullscreen player windows (agents: run it on a headless sway, and TMPDIR=out/scratch/... for its data folders, which go in the system temp dir otherwise); (docs/usage.md, "Performance check")
 	$(call release_build,remodel-play)
 	tools/capped $(PLAY) --perf-check $(PERF_FILE) $(if $(wildcard $(ROM)/.),--rom $(abspath $(ROM))) $(if $(AGAINST),--against $(AGAINST)) $(PERF_ARGS)
 

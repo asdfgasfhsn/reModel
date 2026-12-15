@@ -285,7 +285,9 @@ it computes is the same, the fx bug included, except that:
   code's fault too: a triangle with link type 0 or 2 moves only P0'.x and
   leaves the ring and the edge pointer one word on;
 - the computed-normal modes shift the luma by 15 as the given-normal ones
-  do, without the mask to 24 bits (it differs only for negative values);
+  do, without the mask to 24 bits (it differs only for negative values, and
+  only while luma plus back stays under 0x200, which an 8-bit back value
+  keeps);
 - the word that keeps the last attribute is reset when the program starts
   over for a new frame, not before the first list.
 

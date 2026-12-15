@@ -102,8 +102,9 @@ share, host seconds, medians of 5 alternating rounds:
 | SHARC JIT enters blocks around short loops | 10.54 | 10.65 | 2.10 | 4.63 |
 | blocks run on, retires re-granted, SHARC code kept per mode | 10.10 | 9.51 | 2.03 | 4.05 |
 
-Running behind costs the 2A game `vf2` 3% (not looked into: its copro
-already ran only at accesses); the last step more than wins it back.
+The 2A game `vf2` does not run behind (its copro already ran only at
+accesses); its 3% cost in the second row is the extra checks of the new
+path, not looked into further, and the last step more than wins it back.
 
 **Psikyo's geometrizer program, natively** (`crates/model2/src/geo_native.rs`):
 `zerogun` and `pltkids` were the only supported games left on the

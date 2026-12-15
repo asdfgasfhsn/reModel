@@ -65,6 +65,14 @@ pub(crate) const TGP_WORDS_PER_INSN: u64 = 2;
 /// transfers control, ends a frame or uses up `Model2Bus::budget`.
 pub type Block = fn(&mut Cpu, &mut Model2Bus) -> Result<(), Stop>;
 
+// SAFETY (photo.rs, `unsafe impl Send for Shadow`): a `Machine` is moved to
+// another thread there as a whole, which is sound only while the one thing
+// in it that is not `Send` is the i960's decoded-instruction cache (`Rc`s
+// inside `cpu`), none of it shared with another machine. Adding a field
+// that holds shared non-`Send` state (an `Rc`, a handle another machine
+// also has) breaks that. The compile-time guard in `tests`
+// (`machine_fields_are_send_but_the_cpu`) stops compiling on a new field
+// until it is looked at.
 pub struct Machine {
     pub cpu: Cpu,
     pub bus: Model2Bus,
@@ -800,6 +808,45 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The guard for `photo::Shadow`'s `unsafe impl Send`: every field of
+    /// `Machine` is named here (a new one will not compile until it is added
+    /// and judged), and all but `cpu` and `bus` (raw pointers into its own memory pages and
+    /// the remote geometrizer's closure, see photo.rs) must be `Send` on their own. Checked
+    /// at compile time; never called.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(dead_code)]
+    fn machine_fields_are_send_but_the_cpu(m: &Machine) {
+        fn send<T: Send>(_: &T) {}
+        let Machine {
+            cpu: _,
+            bus: _,
+            frames,
+            program_hash,
+            game_id,
+            sky_spec,
+            native,
+            jit,
+            jit_list,
+            coverage,
+            indirect,
+            frame_profile,
+            loads,
+            idle,
+        } = m;
+        send(frames);
+        send(program_hash);
+        send(game_id);
+        send(sky_spec);
+        send(native);
+        send(jit);
+        send(jit_list);
+        send(coverage);
+        send(indirect);
+        send(frame_profile);
+        send(loads);
+        send(idle);
+    }
 
     #[test]
     fn coverage_counts_each_address_once_in_order() {

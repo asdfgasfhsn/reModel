@@ -325,7 +325,10 @@ struct Job {
 /// The history's second machine, on its way to the worker and back.
 struct Shadow(Box<Machine>);
 
-// SAFETY: what keeps a `Machine` from being `Send` points only into the
+// SAFETY: invariant, guarded in `lib.rs` (the SAFETY note above `Machine` and
+// its compile-time test): the only non-`Send` part of a `Machine` is the
+// i960's instruction cache (`Rc`s in `cpu`), shared with no other machine.
+// What keeps a `Machine` from being `Send` points only into the
 // machine itself: its decoded instructions' `Rc`s, and the pointers of its
 // own memory's pages. `History::copy_through` makes this one itself, gives
 // no part of it to anyone, sets up no JIT and no remote geometrizer (the one
