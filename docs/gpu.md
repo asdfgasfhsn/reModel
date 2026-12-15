@@ -223,7 +223,12 @@ The bake is held to the CPU composition it replaced by a test, and since then
 to stored small reference renders
 (`crates/play/src/surround_gpu/frame_refs/`), on synthetic art: no pixel of
 the 23 cases differs by more than 1 of 255 (slice seams included; 2 allowed),
-the gloss mask by more than 3 (4 allowed). A cheaper first version, up to
+the gloss mask by more than 3 (4 allowed). On four real frames at 1920 x 1080,
+3840 x 1080 and 3840 x 2160 `--shot` against the CPU composition's differs by
+1 at most, except one frame with a soft alpha edge at its opening: a one-pixel
+line along the picture's bottom and right edge differs by 10 at most, because
+the CPU image left the backdrop's colour at alpha 0 there and the shader has
+none (art colour never exceeds its alpha over the picture). A cheaper first version, up to
 8 x 8 bilinear taps from a mip chain read every frame, differed by up to 17 and
 cost 2 to 4 times as much a frame; it was dropped for the bake.
 
