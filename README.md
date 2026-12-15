@@ -147,6 +147,7 @@ Guides:
 - [docs/recompiler.md](docs/recompiler.md): the static recompiler.
 - [docs/jit.md](docs/jit.md): the JITs (a spike): the i960's and the copro programs' code translated at run time, opt-in.
 - [docs/idle-skip.md](docs/idle-skip.md): fast-forwarding exactly through the games' idle loops.
+- [docs/performance.md](docs/performance.md): how fast the games run on the player's path, per game (median, p99 and worst frame), and what made it faster.
 - [docs/gpu.md](docs/gpu.md): the GPU renderer.
 - [docs/enhancements.md](docs/enhancements.md): visual enhancements, done and planned (smooth shading, material maps, temporal anti-aliasing, ...).
 - [docs/texture-packs.md](docs/texture-packs.md): texture dumps and packs, the pack format and material maps.
