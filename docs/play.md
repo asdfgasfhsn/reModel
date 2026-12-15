@@ -3681,9 +3681,9 @@ very next frame, with no wait.
 **Drawing.** The frame is looked up and decoded on a worker thread when a
 game starts (the first moments of a game, until it is there, have no frame).
 Its art, gloss mask, wings and marquee are uploaded once, as loaded, and the
-GPU draws the frame from them each frame for the window's size (docs/gpu.md,
-"The surround pass"): nothing is composed on the CPU, nothing is kept at the
-window's size, and a resized window, a new picture shape and `--shot` or
+GPU filters them into the window's size when the size or layout changes
+(a few milliseconds, docs/gpu.md, "The surround pass"): nothing is composed
+on the CPU or waited for, and a resized window, a new picture shape and `--shot` or
 `--shot-frames` at any size all show the right frame at once.
 
 **Log messages.** What the frame code says goes to stderr, so to the

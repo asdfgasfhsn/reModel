@@ -201,40 +201,50 @@ replaced (before):
 | strips, subtle | 0.182 | 0.101 | 0.617 | 0.324 |
 | strips, showroom | 0.232 | 0.147 | 0.793 | 0.491 |
 
-The frame's art is drawn by this pass too (`surround_frame.wgsl`). The
-player uploads the art, the gloss mask, the wings and the marquee once, as
-loaded (premultiplied, with mips; the gloss as two 8-bit channels), and each
-draw gives the shader the layout for the window's size (the slice edges, the
-picture, the fills, the wing and marquee rectangles, 220 floats). For each
-pixel the shader finds its slice (the keep spans split the top and bottom
-bands), maps the pixel to a texel of the source art, and reads it with up to
-8 x 8 linear taps at a mip level chosen from the scale (so a big down-scale
-averages instead of shimmering), the taps kept inside the slice so a corner
-does not bleed into its neighbour. The plain "Frame only" frame, the backdrop,
-the wings with their fade, the marquee and the feather are arithmetic in the
-same shader. Nothing is composed on the CPU, so a resize is right on the next
-frame and `--shot` at any size draws the same way.
-It is held to the CPU composition it replaced by a test (worst difference 17
-of 255 anywhere and 16 away from slice edges, on synthetic art), and since
-then to stored small reference renders (`crates/play/src/surround_gpu/frame_refs/`).
-What drawing it costs, `surround_pass_cost` on the same card (ms, the mean;
-"drawn" rows use the real layout, art 1920 x 1080, the 32:9 row a window of
-that height; the "opaque" rows above are now a texture read too):
+The frame's art is drawn on the GPU too (`surround_frame.wgsl`). The player
+uploads the art, the gloss mask, the wings and the marquee once, as loaded
+(premultiplied, no mips; the gloss as two 8-bit channels). For each window size
+and layout (the slice edges, the picture, the fills, the wing and marquee
+rectangles: 220 floats from `Frame::draw`) the pass first **bakes** the frame:
+one pass over the window (`fs_bake`) finds each pixel's slice (the keep spans
+split the top and bottom bands), maps it to the source art and filters it
+exactly (linear going up, the area average of the pixel's box going down, kept
+inside its slice so nothing bleeds in), with the backdrop, the wings and their
+fade, the marquee, the plain "Frame only" frame and the feather, into a
+window-sized `Rgba8Unorm` texture (and the gloss into an `R8Unorm` one). A
+frame then reads that texture once a pixel, so the sampling quality of a
+scaled frame costs nothing per frame. The bake runs again only when the size
+or the layout changes, on the GPU and with no CPU work, so a resize is right
+on the next frame and `--shot` at any size draws the same way. It costs the
+window's size in video memory (4 bytes a pixel, 33 MB at 4K; 1 more with a
+gloss mask), the CPU image's size, but on the GPU and made without waiting.
+
+The bake is held to the CPU composition it replaced by a test, and since then
+to stored small reference renders
+(`crates/play/src/surround_gpu/frame_refs/`), on synthetic art: no pixel of
+the 23 cases differs by more than 1 of 255 (slice seams included; 2 allowed),
+the gloss mask by more than 3 (4 allowed). A cheaper first version, up to
+8 x 8 bilinear taps from a mip chain read every frame, differed by up to 17 and
+cost 2 to 4 times as much a frame; it was dropped for the bake.
+
+Costs, `surround_pass_cost` on the same card (ms, the mean; "drawn" rows
+take a real `Frame::draw` layout, art 1920 x 1080, the 32:9 row a window of
+that height, so 3840 x 1080 and 7680 x 2160), the per-frame draw alone:
 
 | | 1080p | 4K |
 |---|---|---|
-| art only (see-through, was 0.019 / 0.060) | 0.076 | 0.227 |
-| opaque frame, subtle (was 0.129 / 0.373) | 0.261 | 0.692 |
-| opaque frame, showroom (was 0.190 / 0.563) | 0.277 | 0.819 |
-| drawn frame, subtle | 0.231 | 0.699 |
-| drawn frame, showroom | 0.265 | 0.876 |
-| drawn wings at 32:9, subtle (3840 x 1080, 7680 x 2160) | 0.477 | 1.616 |
+| art only (was 0.019 / 0.060) | 0.015 | 0.054 |
+| opaque frame, subtle (was 0.129 / 0.373) | 0.122 | 0.359 |
+| opaque frame, showroom (was 0.190 / 0.563) | 0.182 | 0.545 |
+| drawn frame, subtle | 0.125 | 0.411 |
+| drawn frame, showroom | 0.187 | 0.636 |
+| drawn wings at 32:9, subtle (3840 x 1080, 7680 x 2160) | 0.287 | 1.043 |
 
-So the frame costs about 0.1 ms more at 1080p and 0.3 ms more at 4K than the
-single filtered read of a ready-made image did (0.2 to 0.3 ms at 1080p, 0.7
-to 0.9 at 4K, 1.4% and 4.2% of a 60 Hz frame at most), and nothing is paid
-on the CPU any more. At 32:9 (the dark and spill fills, and the wings at
-twice the pixels) the pass costs in proportion to the window's area.
+The first draw at a new size also bakes (`surround_resize_cost`, layout, bake
+and draw to completion, median of runs on a machine with a desktop running):
+0.7 ms at 1080p, about 4 ms at 4K, about 6 ms for wings at 3840 x 1080 and
+about 17 ms at 7680 x 2160 (worst about twice that). Nothing waits for it:
+that frame is right.
 
 So the whole surround, lit, is about 0.2 ms at 1080p at most and about 0.6 ms
 at 4K, or 1.2% and 3.4% of a 60 Hz frame. Lighting is on by default with a

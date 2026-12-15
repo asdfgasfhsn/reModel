@@ -5,7 +5,7 @@
 //!
 //! It is drawn by the surround pass (`surround_gpu`, after the game's picture
 //! and before the menu) from the art's own pictures, uploaded once as they were
-//! loaded (premultiplied, with mips): this module lays the frame out for the
+//! loaded (premultiplied): this module lays the frame out for the
 //! window's size (`Frame::draw`: the slice edges, the picture, the fills, the
 //! wings and marquee) and the shader (`surround_frame.wgsl`) finds each pixel's
 //! texel from that. Nothing is composed or waited for: a resized window's next
@@ -861,9 +861,8 @@ impl TexFormat {
     }
 }
 
-/// One source picture for the GPU: premultiplied, level 0 first and each
-/// level a box average of the one before (so a frame drawn much smaller than
-/// its art does not shimmer).
+/// One source picture for the GPU: premultiplied, at the size it was loaded
+/// (the shader averages what it needs from it: `surround_frame.wgsl`).
 pub struct Tex {
     pub size: [u32; 2],
     pub format: TexFormat,
@@ -871,7 +870,7 @@ pub struct Tex {
 }
 
 impl Tex {
-    /// `rgba` (straight, `size` pixels) premultiplied, with its mips.
+    /// `rgba` (straight, `size` pixels) premultiplied.
     pub fn from_rgba(size: [usize; 2], rgba: &[u8]) -> Tex {
         let mut l0 = Vec::with_capacity(rgba.len());
         for p in rgba.as_chunks::<4>().0 {
@@ -893,27 +892,7 @@ impl Tex {
     }
 
     pub fn chain(size: [usize; 2], format: TexFormat, l0: Vec<u8>) -> Tex {
-        let ch = format.channels();
-        let mut levels = vec![l0];
-        let (mut w, mut h) = (size[0].max(1), size[1].max(1));
-        while w > 1 || h > 1 {
-            let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-            let src = levels.last().expect("a level");
-            let mut next = Vec::with_capacity(nw * nh * ch);
-            for y in 0..nh {
-                let (y0, y1) = ((y * 2).min(h - 1), (y * 2 + 1).min(h - 1));
-                for x in 0..nw {
-                    let (x0, x1) = ((x * 2).min(w - 1), (x * 2 + 1).min(w - 1));
-                    for c in 0..ch {
-                        let at = |xx: usize, yy: usize| src[(yy * w + xx) * ch + c] as u32;
-                        next.push(((at(x0, y0) + at(x1, y0) + at(x0, y1) + at(x1, y1) + 2) / 4) as u8);
-                    }
-                }
-            }
-            levels.push(next);
-            (w, h) = (nw, nh);
-        }
-        Tex { size: [size[0].max(1) as u32, size[1].max(1) as u32], format, levels }
+        Tex { size: [size[0].max(1) as u32, size[1].max(1) as u32], format, levels: vec![l0] }
     }
 }
 

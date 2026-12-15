@@ -189,15 +189,14 @@ struct Diff {
     total: usize,
 }
 
-/// What is allowed: filtering differences (the shader averages a few bilinear
-/// taps from a mip level; the CPU averaged exact boxes) of at most this many
-/// 255ths a channel, premultiplied, except within one pixel of a slice seam,
-/// the frame's edges or a picture's edge, where the two may sit half a pixel
-/// apart and `SEAM_TOL` holds. Measured on this matrix: 16 and 17.
-const TOL: u32 = 20;
-const SEAM_TOL: u32 = 28;
+/// What is allowed: the shader's exact area average and the CPU's, both
+/// rounded to 8 bits, differ by at most this many 255ths a channel
+/// (premultiplied) anywhere, slice seams included (measured: 1). The gloss
+/// mask goes through a division by the feathered alpha and is allowed more.
+const TOL: u32 = 2;
+const GLOSS_TOL: u32 = 4;
 
-fn compare(gpu: &[u8], cpu: &[u8], w: u32, seams: &[Vec<f32>; 2]) -> Diff {
+fn compare(gpu: &[u8], cpu: &[u8], w: u32, seams: &[Vec<f32>; 2], tol: u32) -> Diff {
     let mut d = Diff::default();
     let near = |v: f32, list: &[f32]| list.iter().any(|e| (v - e).abs() <= 1.0);
     let mut sum = 0u64;
@@ -218,7 +217,7 @@ fn compare(gpu: &[u8], cpu: &[u8], w: u32, seams: &[Vec<f32>; 2]) -> Diff {
             d.at = (x, y);
             d.pair = (*g, c);
         }
-        if diff > TOL {
+        if diff > tol {
             d.over += 1;
         }
     }
@@ -228,7 +227,7 @@ fn compare(gpu: &[u8], cpu: &[u8], w: u32, seams: &[Vec<f32>; 2]) -> Diff {
 
 fn report(name: &str, what: &str, d: &Diff) {
     eprintln!(
-        "{name:34} {what:6} max {:3} (anywhere {:3}) mean {:.3} over {TOL}: {} of {} at {:?} {:?}",
+        "{name:34} {what:6} max {:3} (anywhere {:3}) mean {:.3} over tolerance: {} of {} at {:?} {:?}",
         d.max, d.max_all, d.mean, d.over, d.total, d.at, d.pair
     );
 }
@@ -261,7 +260,7 @@ fn slug(name: &str) -> String {
 fn check(device: &wgpu::Device, queue: &wgpu::Queue, c: &Case, want: &Want, worst: &mut Diff) {
     let (f, plan, size, backdrop) = built(c);
     let got = render(device, queue, &f, plan, size, backdrop);
-    let d = compare(&got.rgba, &want.frame, size[0], &got.seams);
+    let d = compare(&got.rgba, &want.frame, size[0], &got.seams, TOL);
     report(c.name, "frame", &d);
     dump(c.name, size[0], size[1], &got.rgba, &want.frame);
     if let (Some(g), Some(m)) = (&got.gloss, &want.gloss) {
@@ -271,12 +270,12 @@ fn check(device: &wgpu::Device, queue: &wgpu::Queue, c: &Case, want: &Want, wors
             have.extend_from_slice(&[if on { ratio(p[0], p[1]) } else { 0 }, 0, 0, 255]);
             want.extend_from_slice(&[w[0], 0, 0, 255]);
         }
-        let gd = compare(&have, &want, size[0], &got.seams);
+        let gd = compare(&have, &want, size[0], &got.seams, GLOSS_TOL);
         report(c.name, "gloss", &gd);
         dump(&format!("{} gloss", c.name), size[0], size[1], &have, &want);
-        assert!(gd.over == 0 && gd.max_all <= SEAM_TOL, "{}: the gloss mask differs: {gd:?}", c.name);
+        assert!(gd.over == 0 && gd.max_all <= GLOSS_TOL, "{}: the gloss mask differs: {gd:?}", c.name);
     }
-    assert!(d.over == 0 && d.max_all <= SEAM_TOL, "{}: {d:?}", c.name);
+    assert!(d.over == 0 && d.max_all <= TOL, "{}: {d:?}", c.name);
     worst.max = worst.max.max(d.max);
     worst.max_all = worst.max_all.max(d.max_all);
 }

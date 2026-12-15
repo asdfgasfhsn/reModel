@@ -46,17 +46,18 @@ struct Params {
 @group(0) @binding(2) var tex_a: texture_2d<f32>;
 // The small copy before, for fs_down; the built-in strips' art for fs_main.
 @group(0) @binding(3) var tex_b: texture_2d<f32>;
-// The player's frame (surround_frame.wgsl): a sampler that filters across mips
-// and along a stretched slice; the art, its gloss mask (red: the mask's luma
-// times the art's alpha, green: that alpha), the two wings and the marquee,
-// as loaded and with mips; and the layout for this window.
-@group(0) @binding(4) var asmp: sampler;
+// The player's frame (surround_frame.wgsl): the art, its gloss mask (red: the
+// mask's luma times the art's alpha, green: that alpha), the two wings and the
+// marquee, as loaded; the layout for this window; and what is baked from them
+// for this window's size (the bezel, premultiplied, and the gloss).
 @group(0) @binding(5) var t_art: texture_2d<f32>;
 @group(0) @binding(6) var t_gloss: texture_2d<f32>;
 @group(0) @binding(7) var t_wl: texture_2d<f32>;
 @group(0) @binding(8) var t_wr: texture_2d<f32>;
 @group(0) @binding(9) var t_mq: texture_2d<f32>;
 @group(0) @binding(10) var<storage, read> fp: FrameP;
+@group(0) @binding(11) var t_cache: texture_2d<f32>;
+@group(0) @binding(12) var t_cgloss: texture_2d<f32>;
 
 const CELLS: vec2f = vec2f(64.0, 48.0);
 
@@ -230,7 +231,7 @@ fn fs_main(in: MainIn) -> @location(0) vec4f {
     }
     var frame = vec4f(0.0);
     if ((flags & 8u) != 0u) {
-        frame = bezel_at(p, true);
+        frame = bezel_at(p);
     }
     if ((flags & 16u) != 0u) {
         frame = strip_art(p, inside);

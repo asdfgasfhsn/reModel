@@ -869,3 +869,47 @@ fn the_glass_fades_out_with_no_step_at_the_bands_edge() {
         }
     }
 }
+
+/// What a resize costs the frame: the first draw at a new window size lays
+/// the frame out (CPU) and bakes it (GPU); the time to have that draw done
+/// (`cargo test -p remodel-play --release -- --ignored --nocapture
+/// surround_resize_cost`; docs/gpu.md).
+#[test]
+#[ignore = "a measurement"]
+fn surround_resize_cost() {
+    use crate::bezel_frame::{testkit, Fill, Wide};
+    let Some((device, queue)) = gpu(false) else { return };
+    for (name, sizes, wings) in [
+        ("frame, 1080p", [(1920u32, 1080u32), (1921, 1080)], false),
+        ("frame, 4K", [(3840, 2160), (3841, 2160)], false),
+        ("wings 32:9, 3840x1080", [(3840, 1080), (3841, 1080)], true),
+        ("wings 32:9, 7680x2160", [(7680, 2160), (7681, 2160)], true),
+    ] {
+        let sidecar = if wings { "wing = both Wing.png\nmarquee = Sign.png\n" } else { "" };
+        let f = testkit::frame([1920, 1080], sidecar);
+        let mut s = Surround::new(&device, FORMAT);
+        let mut ms = Vec::new();
+        for i in 0..24 {
+            let (w, h) = sizes[i % 2];
+            let t = target(&device, &queue, w, h, |_, _| [0, 0, 0, 255]);
+            let fill = wings.then_some(Fill::Wings);
+            let plan = f.plan_fill(Wide::Stretch, w as f32 / h as f32, Mode::Art, fill).unwrap();
+            let mut j = job(Mode::Art);
+            j.pic = f.picture(plan, w, h);
+            j.snap = false;
+            let start = Instant::now();
+            j.frame = Some(f.draw(plan, w, h, true).unwrap());
+            s.draw(&device, &queue, &t, &j);
+            let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+            if i >= 4 {
+                ms.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        ms.sort_by(|a, b| a.total_cmp(b));
+        println!(
+            "resize {name:24} layout + bake + draw: median {:.2} ms, worst {:.2} ms",
+            ms[ms.len() / 2],
+            ms[ms.len() - 1]
+        );
+    }
+}

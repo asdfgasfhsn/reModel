@@ -25,6 +25,9 @@ pub const CELLS: (u32, u32) = (64, 48);
 const PARAMS_F32: usize = 156;
 
 const SMALL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// The baked frame (premultiplied, like the CPU's image was), and its gloss.
+const BAKE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const BAKE_GLOSS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
 /// What one redraw's surround is made of (decided on the main thread).
 #[derive(Clone)]
@@ -105,10 +108,12 @@ const IDLE_RELEASE: Duration = Duration::from_secs(2);
 pub struct Surround {
     down: wgpu::RenderPipeline,
     main: wgpu::RenderPipeline,
+    /// The frame's bake for a window size, and its gloss mask's.
+    bake: wgpu::RenderPipeline,
+    bake_gloss: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     uniforms: wgpu::Buffer,
     sampler: wgpu::Sampler,
-    art_sampler: wgpu::Sampler,
     _small: [wgpu::Texture; 2],
     /// Which of `small` holds the latest copy.
     cur: usize,
@@ -121,6 +126,9 @@ pub struct Surround {
     frame_tex: Option<FrameTex>,
     /// The frame's layout for this window (`FrameP`).
     frame_buf: wgpu::Buffer,
+    /// The frame baked for this window's size and layout.
+    baked: Option<Baked>,
+    bakes: u64,
     /// What a binding with nothing to bind is given.
     none_view: wgpu::TextureView,
     /// Bind groups kept while what they bind is: the small copy's by `cur`
@@ -140,6 +148,19 @@ pub struct Surround {
     copy_dt: f32,
     /// The last draw that used the pass's textures.
     last_used: Instant,
+}
+
+/// The frame as laid out and filtered for one window size, on the GPU: made
+/// by a pass over the window from the sources whenever the size or the layout
+/// changes (milliseconds, no CPU work), read once a pixel each frame.
+struct Baked {
+    /// A new number whenever the textures are made again.
+    id: u64,
+    /// What it was made from: the sources, the window and the layout.
+    key: (u64, [u32; 2], Vec<f32>),
+    _tex: wgpu::Texture,
+    view: wgpu::TextureView,
+    gloss: Option<(wgpu::Texture, wgpu::TextureView)>,
 }
 
 /// A frame's sources on the GPU: the art, gloss mask, wings and marquee.
@@ -218,12 +239,6 @@ impl Surround {
                 },
                 tex_entry(2),
                 tex_entry(3),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
                 frag_tex_entry(5),
                 frag_tex_entry(6),
                 frag_tex_entry(7),
@@ -239,6 +254,8 @@ impl Surround {
                     },
                     count: None,
                 },
+                frag_tex_entry(11),
+                frag_tex_entry(12),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -280,19 +297,11 @@ impl Surround {
             alpha: wgpu::BlendComponent::OVER,
         };
         let main = pipeline("surround", "vs_main", "fs_main", format, Some(over));
+        let bake = pipeline("surround bake", "vs", "fs_bake", BAKE_FORMAT, None);
+        let bake_gloss = pipeline("surround bake gloss", "vs", "fs_bake_gloss", BAKE_GLOSS_FORMAT, None);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            ..Default::default()
-        });
-        // The frame's sources: linear, from an explicit mip level (the shader
-        // takes several taps for a slice drawn much smaller than its art).
-        let art_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
@@ -324,10 +333,11 @@ impl Surround {
         Surround {
             down,
             main,
+            bake,
+            bake_gloss,
             layout,
             uniforms,
             sampler,
-            art_sampler,
             _small: small,
             small_views,
             cur: 0,
@@ -335,6 +345,8 @@ impl Surround {
             art: None,
             frame_tex: None,
             frame_buf,
+            baked: None,
+            bakes: 0,
             none_view,
             down_binds: [None, None],
             main_binds: [None, None],
@@ -355,6 +367,7 @@ impl Surround {
     pub fn release(&mut self) {
         self.art = None;
         self.frame_tex = None;
+        self.baked = None;
         self.copy = None;
         self.down_binds = [None, None];
         self.main_binds = [None, None];
@@ -366,7 +379,7 @@ impl Surround {
     /// Nothing is drawn this redraw: frees what is held once that has been
     /// so for [`IDLE_RELEASE`].
     pub fn idle(&mut self) {
-        let held = self.art.is_some() || self.frame_tex.is_some() || self.copy.is_some();
+        let held = self.art.is_some() || self.frame_tex.is_some() || self.baked.is_some() || self.copy.is_some();
         if held && self.last_used.elapsed() > IDLE_RELEASE {
             self.release();
         }
@@ -528,8 +541,12 @@ impl Surround {
                 changed = true;
             }
         }
-        if let Some(d) = &job.frame {
-            queue.write_buffer(&self.frame_buf, 0, &f32_bytes(&d.params[..]));
+        match &job.frame {
+            Some(d) => {
+                queue.write_buffer(&self.frame_buf, 0, &f32_bytes(&d.params[..]));
+                changed |= self.bake_frame(device, enc, d, [tw, th]);
+            }
+            None => changed |= self.baked.take().is_some(),
         }
         if changed {
             self.main_binds = [None, None];
@@ -546,11 +563,20 @@ impl Surround {
         } else {
             self.skipped += 1;
         }
-        let ids = (self.art.as_ref().map_or(0, |a| a.0), self.frame_tex.as_ref().map_or(0, |f| f.id));
+        let ids = (
+            self.art.as_ref().map_or(0, |a| a.0),
+            self.frame_tex.as_ref().map_or(0, |f| f.id) ^ (self.baked.as_ref().map_or(0, |b| b.id) << 40),
+        );
         if self.main_binds[self.cur].as_ref().is_none_or(|(id, _)| *id != ids) {
             let art_view = self.art.as_ref().map_or(&self.none_view, |a| &a.2);
-            let bind =
-                self.bind_group(device, "surround", &self.small_views[self.cur], art_view, self.frame_tex.as_ref());
+            let bind = self.bind_group(
+                device,
+                "surround",
+                &self.small_views[self.cur],
+                art_view,
+                self.frame_tex.as_ref(),
+                self.baked.as_ref(),
+            );
             self.main_binds[self.cur] = Some((ids, bind));
         }
         let bind = &self.main_binds[self.cur].as_ref().expect("made above").1;
@@ -574,9 +600,69 @@ impl Surround {
         }
     }
 
+    /// Bake the frame for this window's size and layout, unless it is already
+    /// (the cache is made again only when they change). True when the textures
+    /// are new (the pass's bindings must be made again).
+    fn bake_frame(
+        &mut self,
+        device: &wgpu::Device,
+        enc: &mut wgpu::CommandEncoder,
+        d: &Draw,
+        target: [u32; 2],
+    ) -> bool {
+        let key = (d.sources.id, target, d.params.to_vec());
+        if self.baked.as_ref().is_some_and(|b| b.key == key) {
+            return false;
+        }
+        let want_gloss = d.gloss;
+        let remake = self.baked.as_ref().is_none_or(|b| b.key.1 != target || b.gloss.is_some() != want_gloss);
+        if remake {
+            let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+            let tex = texture(device, "surround baked frame", target, BAKE_FORMAT, usage);
+            let v = view(&tex);
+            let gloss = want_gloss.then(|| {
+                let g = texture(device, "surround baked gloss", target, BAKE_GLOSS_FORMAT, usage);
+                let gv = view(&g);
+                (g, gv)
+            });
+            self.bakes += 1;
+            self.baked = Some(Baked { id: self.bakes, key, _tex: tex, view: v, gloss });
+        } else if let Some(b) = &mut self.baked {
+            b.key = key;
+        }
+        // The bake reads the sources and the layout, not the cache itself.
+        let bind =
+            self.bind_group(device, "surround bake", &self.none_view, &self.none_view, self.frame_tex.as_ref(), None);
+        let b = self.baked.as_ref().expect("made above");
+        let mut run = |label, pipeline: &wgpu::RenderPipeline, v: &wgpu::TextureView| {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some(label),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: v,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.draw(0..3, 0..1);
+        };
+        run("surround bake", &self.bake, &b.view);
+        if let Some((_, gv)) = &b.gloss {
+            run("surround bake gloss", &self.bake_gloss, gv);
+        }
+        remake
+    }
+
     /// The pass's bindings: `a` and `b` are the textures of bindings 2 and 3
     /// (the copy and the small copy for the downsample; the small copy and
-    /// the strips' art for the border pass), `frame` the player's frame.
+    /// the strips' art for the border pass), `frame` the player's frame and
+    /// `cache` what is baked from it for the window's size.
     fn bind_group(
         &self,
         device: &wgpu::Device,
@@ -584,6 +670,7 @@ impl Surround {
         a: &wgpu::TextureView,
         b: &wgpu::TextureView,
         frame: Option<&FrameTex>,
+        cache: Option<&Baked>,
     ) -> wgpu::BindGroup {
         let src = |i: usize| frame.and_then(|f| f.views[i].as_ref()).unwrap_or(&self.none_view);
         let tex = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
@@ -595,13 +682,14 @@ impl Surround {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 tex(2, a),
                 tex(3, b),
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.art_sampler) },
                 tex(5, src(0)),
                 tex(6, src(1)),
                 tex(7, src(2)),
                 tex(8, src(3)),
                 tex(9, src(4)),
                 wgpu::BindGroupEntry { binding: 10, resource: self.frame_buf.as_entire_binding() },
+                tex(11, cache.map_or(&self.none_view, |c| &c.view)),
+                tex(12, cache.and_then(|c| c.gloss.as_ref()).map_or(&self.none_view, |g| &g.1)),
             ],
         })
     }
@@ -640,8 +728,14 @@ impl Surround {
         let next = 1 - self.cur;
         if self.down_binds[self.cur].is_none() {
             let copy_view = &self.copy.as_ref().expect("made above").3;
-            self.down_binds[self.cur] =
-                Some(self.bind_group(device, "surround small copy", copy_view, &self.small_views[self.cur], None));
+            self.down_binds[self.cur] = Some(self.bind_group(
+                device,
+                "surround small copy",
+                copy_view,
+                &self.small_views[self.cur],
+                None,
+                None,
+            ));
         }
         let bind = self.down_binds[self.cur].as_ref().expect("made above");
         let small_view = &self.small_views[next];

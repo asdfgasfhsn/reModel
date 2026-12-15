@@ -3,12 +3,14 @@
 // has the Params block, the bindings and `over`-able premultiplied colours),
 // used by its fs_main and by the lighting's glass and gloss.
 //
-// Nothing is composed on the CPU: for each pixel the shader finds which slice
+// Nothing is composed on the CPU: for each baked pixel the shader finds which slice
 // of the art (a nine-slice, its top and bottom bands cut again at the sidecar's
 // `keep` spans) the pixel is in, and which texel of the art that is, from the
 // slice edges the host lays out for this window size (FrameP). The art is
-// uploaded once, premultiplied with mips, at the size it was loaded at; a
+// uploaded once, premultiplied, at the size it was loaded at; a
 // slice is filtered inside its own texels (no bleeding from the next slice).
+// The whole bezel is worked out once for each window size into a cache the
+// pass reads (`fs_bake`, `bezel_at`).
 // Under the frame: the dark backdrop, or the side columns of it, and the
 // wings (one panel a side, faded into the dark wall); over it, the marquee.
 // The frame's outer edges feather into the spill behind.
@@ -57,28 +59,46 @@ fn over4(s: vec4f, o: vec4f) -> vec4f {
     return s + o * (1.0 - s.a);
 }
 
-// `t` at texel position `c`, one pixel covering `g` texels, kept inside the
-// texels `lo`..`hi` (no bleeding in from outside). Linear going up. Going
-// down, a box of `g` texels is averaged from bilinear taps on the mip level
-// whose texels are about half the box (at most 8 a side, so a big down-scale
-// takes a coarser level): close to the area average the CPU composed, without
-// the shimmer of a single tap.
+// One axis of a filter, by index `k` from its first texel: the texel and its
+// weight. A pixel covering `g` texels of 1 or less is read linearly (a tent
+// a texel either side of its centre), else as the exact area average of its
+// box `c - g/2 .. c + g/2` (what each source texel contributes by how much of
+// it the box covers), kept inside the slice `lo .. hi`: nothing bleeds in.
+fn ax_n(g: f32) -> u32 {
+    return select(2u, min(u32(ceil(g)) + 1u, 130u), g > 1.0);
+}
+
+fn ax_at(k: u32, c: f32, lo: f32, hi: f32, g: f32) -> vec2f {
+    if (g > 1.0) {
+        let a = max(c - 0.5 * g, lo);
+        let b = max(min(c + 0.5 * g, hi), a + 0.0001);
+        let i = floor(a) + f32(k);
+        return vec2f(i, max(min(i + 1.0, b) - max(i, a), 0.0) / (b - a));
+    }
+    let cc = clamp(c, lo + 0.5, max(hi - 0.5, lo + 0.5));
+    let i = floor(cc - 0.5) + f32(k);
+    return vec2f(i, max(1.0 - abs(i + 0.5 - cc), 0.0));
+}
+
+// `t` at texel position `c`, one pixel covering `g` texels, inside the texels
+// `lo`..`hi`: linear going up, the area average going down (so the frame is
+// the same as one scaled on the CPU). Done once for a window size, into the
+// cache the pass draws from (`fs_bake`), so the taps cost nothing a frame.
 fn tex_box(t: texture_2d<f32>, c: vec2f, lo: vec2f, hi: vec2f, g: vec2f) -> vec4f {
-    let ts = vec2f(textureDimensions(t));
-    let gmin = max(min(g.x, g.y), 1.0);
-    let lod = max(max(floor(log2(gmin)) - 1.0, ceil(log2(max(g.x, g.y) / 8.0))), 0.0);
-    let texel = exp2(lod);
-    let n = clamp(ceil(g / texel - 0.01), vec2f(1.0), vec2f(8.0));
-    let l = lo + vec2f(0.5 * texel);
-    let h = max(hi - vec2f(0.5 * texel), l);
+    let nx = ax_n(g.x);
+    let ny = ax_n(g.y);
     var sum = vec4f(0.0);
-    for (var j = 0u; j < u32(n.y); j++) {
-        for (var i = 0u; i < u32(n.x); i++) {
-            let off = ((vec2f(f32(i), f32(j)) + 0.5) / n - 0.5) * g;
-            sum += textureSampleLevel(t, asmp, clamp(c + off, l, h) / ts, lod);
+    for (var j = 0u; j < ny; j++) {
+        let wy = ax_at(j, c.y, lo.y, hi.y, g.y);
+        if (wy.y <= 0.0) { continue; }
+        for (var i = 0u; i < nx; i++) {
+            let wx = ax_at(i, c.x, lo.x, hi.x, g.x);
+            if (wx.y <= 0.0) { continue; }
+            let at = vec2i(i32(clamp(wx.x, lo.x, hi.x - 1.0)), i32(clamp(wy.x, lo.y, hi.y - 1.0)));
+            sum += textureLoad(t, at, 0) * (wx.y * wy.y);
         }
     }
-    return sum / (n.x * n.y);
+    return sum;
 }
 
 // Where in the art `p` falls: the texel position, the slice's texel box and
@@ -239,10 +259,9 @@ fn feather_k(p: vec2f) -> f32 {
     return min(fx, fy);
 }
 
-// The whole window's bezel at `p`, premultiplied: what the CPU composed into
-// an image before. `marquee`: with the sign above (not needed to tell
-// whether the frame is beside the picture).
-fn bezel_at(p: vec2f, marquee: bool) -> vec4f {
+// The whole window's bezel at `p`, premultiplied, worked out from the sources
+// (the backdrop, the wings, the frame, its feather, the marquee over it).
+fn bezel_bake(p: vec2f) -> vec4f {
     let kind = u32(fp.kind.x);
     if (kind == 0u) { return vec4f(0.0); }
     let back = u32(fp.kind.y);
@@ -266,8 +285,31 @@ fn bezel_at(p: vec2f, marquee: bool) -> vec4f {
         f = f * feather_k(p);
     }
     o = over4(f, o);
-    if (marquee && (flags & 2u) != 0u) {
+    if ((flags & 2u) != 0u) {
         o = over4(marquee_at(p), o);
     }
     return o;
+}
+
+// The window's bezel as it was baked for this size (`fs_bake`): one read a pixel.
+fn bezel_at(p: vec2f) -> vec4f {
+    return textureLoad(t_cache, vec2i(floor(p)), 0);
+}
+
+// ---- the bake: the frame for one window size, into the cache -----------------
+// Run when the window's size or the layout changes (the target is the window's
+// size, so a pixel's position is the window's).
+
+@fragment
+fn fs_bake(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    return bezel_bake(pos.xy);
+}
+
+// How glossy the art is at each pixel, where the mask is the art (else 0).
+@fragment
+fn fs_bake_gloss(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let h = slice_hit(pos.xy);
+    if (!h.ok) { return vec4f(0.0); }
+    let m = tex_box(t_gloss, h.c, h.lo, h.hi, h.g);
+    return vec4f(clamp(m.r / max(m.g, 0.004), 0.0, 1.0), 0.0, 0.0, 1.0);
 }
