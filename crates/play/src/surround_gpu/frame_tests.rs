@@ -233,42 +233,120 @@ fn report(name: &str, what: &str, d: &Diff) {
     );
 }
 
-/// Every case of the matrix: the shader's picture is the CPU's, within the
-/// filtering tolerance.
+/// What the CPU composition drew for a case (premultiplied RGBA), and the
+/// gloss mask's value where the mask is there (red: its value; green: 255
+/// where the composed mask's alpha reaches half, else 0).
+struct Want {
+    frame: Vec<u8>,
+    gloss: Option<Vec<u8>>,
+}
+
+/// The mask's value where there is art, as the lighting reads it (red over
+/// alpha). The composed mask is feathered with the frame, which scales both
+/// and leaves the ratio; where its alpha is under half the ratio is noise.
+fn ratio(r: u8, a: u8) -> u8 {
+    (r as f32 / a.max(1) as f32 * 255.0).round().min(255.0) as u8
+}
+
+fn reference_dir() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/surround_gpu/frame_refs")
+}
+
+fn slug(name: &str) -> String {
+    name.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect()
+}
+
+/// The shader's picture of a case against `want`: the frame, and its gloss
+/// mask where it has one.
+fn check(device: &wgpu::Device, queue: &wgpu::Queue, c: &Case, want: &Want, worst: &mut Diff) {
+    let (f, plan, size, backdrop) = built(c);
+    let got = render(device, queue, &f, plan, size, backdrop);
+    let d = compare(&got.rgba, &want.frame, size[0], &got.seams);
+    report(c.name, "frame", &d);
+    dump(c.name, size[0], size[1], &got.rgba, &want.frame);
+    if let (Some(g), Some(m)) = (&got.gloss, &want.gloss) {
+        let (mut have, mut want) = (Vec::new(), Vec::new());
+        for (p, w) in g.as_chunks::<4>().0.iter().zip(m.as_chunks::<4>().0) {
+            let on = w[1] != 0;
+            have.extend_from_slice(&[if on { ratio(p[0], p[1]) } else { 0 }, 0, 0, 255]);
+            want.extend_from_slice(&[w[0], 0, 0, 255]);
+        }
+        let gd = compare(&have, &want, size[0], &got.seams);
+        report(c.name, "gloss", &gd);
+        dump(&format!("{} gloss", c.name), size[0], size[1], &have, &want);
+        assert!(gd.over == 0 && gd.max_all <= SEAM_TOL, "{}: the gloss mask differs: {gd:?}", c.name);
+    }
+    assert!(d.over == 0 && d.max_all <= SEAM_TOL, "{}: {d:?}", c.name);
+    worst.max = worst.max.max(d.max);
+    worst.max_all = worst.max_all.max(d.max_all);
+}
+
+/// Every case of the matrix: the shader's picture is the reference's (the
+/// CPU composition's, stored small in `frame_refs/`), within the filtering
+/// tolerance.
+#[test]
+fn the_shader_draws_the_reference_frames() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut worst = Diff::default();
+    for c in cases() {
+        let load = |what: &str| {
+            let path = reference_dir().join(format!("{}{what}.png", slug(c.name)));
+            let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            png::decode(&bytes).expect("a reference PNG").rgba
+        };
+        let want = Want { frame: load(""), gloss: c.sidecar.contains("gloss").then(|| load("-gloss")) };
+        check(&device, &queue, &c, &want, &mut worst);
+    }
+    eprintln!("worst: {} away from seams, {} anywhere", worst.max, worst.max_all);
+}
+
+/// The CPU composition itself against the shader, on the same matrix.
 #[test]
 fn the_shader_draws_what_the_cpu_composed() {
     let Some((device, queue)) = gpu(false) else { return };
     let mut worst = Diff::default();
     for c in cases() {
-        let (f, plan, size, backdrop) = built(&c);
-        let got = render(&device, &queue, &f, plan, size, backdrop);
-        let (cpu, cpu_gloss) = testkit::cpu(&f, plan, size[0], size[1], backdrop);
-        let cpu_bytes: Vec<u8> = cpu.pixels.iter().flat_map(|p| p.to_array()).collect();
-        let d = compare(&got.rgba, &cpu_bytes, size[0], &got.seams);
-        report(c.name, "frame", &d);
-        dump(c.name, size[0], size[1], &got.rgba, &cpu_bytes);
-        if let (Some(g), Some(m)) = (&got.gloss, &cpu_gloss) {
-            // The mask's value where there is art (red over alpha, as the lighting reads it): the
-            // composed mask is feathered with the frame, which scales both and leaves the ratio.
-            let ratio = |r: u8, a: u8| if a >= 128 { (r as f32 / a as f32 * 255.0).round() as u8 } else { 0 };
-            let want: Vec<u8> = m.pixels.iter().flat_map(|p| [ratio(p.r(), p.a()), 0, 0, 255]).collect();
-            let have: Vec<u8> = g
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(m.pixels.iter())
-                .flat_map(|(p, c)| [ratio(p[0], if c.a() >= 128 { p[1] } else { 0 }), 0, 0, 255])
-                .collect();
-            let gd = compare(&have, &want, size[0], &got.seams);
-            report(c.name, "gloss", &gd);
-            dump(&format!("{} gloss", c.name), size[0], size[1], &have, &want);
-            assert!(gd.over == 0 && gd.max_all <= SEAM_TOL, "{}: the gloss mask differs: {gd:?}", c.name);
-        }
-        assert!(d.over == 0 && d.max_all <= SEAM_TOL, "{}: {d:?}", c.name);
-        worst.max = worst.max.max(d.max);
-        worst.max_all = worst.max_all.max(d.max_all);
+        check(&device, &queue, &c, &cpu_want(&c), &mut worst);
     }
     eprintln!("worst: {} away from seams, {} anywhere", worst.max, worst.max_all);
+}
+
+fn cpu_want(c: &Case) -> Want {
+    let (f, plan, size, backdrop) = built(c);
+    let (cpu, gloss) = testkit::cpu(&f, plan, size[0], size[1], backdrop);
+    let frame = cpu.pixels.iter().flat_map(|p| p.to_array()).collect();
+    let gloss = gloss.map(|m| {
+        m.pixels
+            .iter()
+            .flat_map(|p| [if p.a() >= 128 { ratio(p.r(), p.a()) } else { 0 }, (p.a() >= 128) as u8 * 255, 0, 255])
+            .collect()
+    });
+    Want { frame, gloss }
+}
+
+/// Writes the references: `cargo test -p remodel-play --release --
+/// --ignored write_references` (from the CPU composition, while it exists).
+#[test]
+#[ignore = "writes the stored references"]
+fn write_references() {
+    let dir = reference_dir();
+    std::fs::create_dir_all(&dir).expect("a folder");
+    for c in cases() {
+        let want = cpu_want(&c);
+        let [w, h] = c.size;
+        std::fs::write(
+            dir.join(format!("{}.png", slug(c.name))),
+            png::encode_rgba(w as usize, h as usize, &want.frame),
+        )
+        .expect("written");
+        if let Some(g) = &want.gloss {
+            std::fs::write(
+                dir.join(format!("{}-gloss.png", slug(c.name))),
+                png::encode_rgba(w as usize, h as usize, g),
+            )
+            .expect("written");
+        }
+    }
 }
 
 /// With `REMODEL_FRAME_DUMP=DIR`: each case's two pictures and their
