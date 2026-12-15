@@ -3364,28 +3364,16 @@ impl Play {
         let bezel = self.values.bezel;
         let frame = self.frame.as_mut().filter(|_| bezel);
         let spec = frame.as_ref().map(|f| f.sidecar.spec.clone()).unwrap_or_else(|| self.no_spec.clone());
-        let mut frame_middle = false;
-        let (image, lamps, gloss, wall) = match (plan, frame) {
+        // The frame is laid out for this window's size, whatever it is now: the pass
+        // draws it from its sources, so a resize needs nothing made. A dark fill
+        // beside it is the wall the screen lights.
+        let (image, lamps, wall) = match (plan, frame) {
             (Some(plan), Some(f)) => {
-                // A still takes its own size at once; a window's frame is
-                // composed on a worker and the last one drawn meanwhile.
-                let imgs = if snap { f.still(plan, w, h, !spill) } else { f.images(plan, w, h, !spill) };
-                // A dark fill beside the frame is the wall the screen lights: the image's own
-                // (the fill and side width it was composed with), scaled when it is still the
-                // window's earlier size.
-                let wall = imgs.as_ref().map_or(0.0, |i| {
-                    let old_w = i.frame.pixels.size[0].max(1) as f32;
-                    if matches!(i.fill, bezel_frame::Fill::Dark | bezel_frame::Fill::Wings) {
-                        i.side * w as f32 / old_w
-                    } else {
-                        0.0
-                    }
-                });
-                let middle = imgs.as_ref().is_some_and(|i| i.covers_middle);
-                frame_middle = middle;
-                (imgs.as_ref().map(|i| i.frame.clone()), f.lamp_rects(plan, w, h), imgs.and_then(|i| i.gloss), wall)
+                let draw = f.draw(plan, w, h, !spill);
+                let wall = draw.as_ref().map_or(0.0, |d| d.side);
+                (draw, f.lamp_rects(plan, w, h), wall)
             }
-            _ => (None, Vec::new(), None, 0.0),
+            _ => (None, Vec::new(), 0.0),
         };
         // The built-in strips, when they are lit: this pass draws them, not egui.
         let strip = self.strip_rect(w, pic, pad, snap).and_then(|r| self.bezel.as_ref().map(|b| (b.strip.clone(), r)));
@@ -3413,12 +3401,10 @@ impl Play {
             signals,
             light,
             strip,
-            gloss,
             snap,
             dt,
             paused,
             wall,
-            frame_middle,
         })
     }
 

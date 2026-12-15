@@ -9,7 +9,7 @@
 //            inside it, for the glass): the spill (each edge row carried
 //            outwards, or the whole picture as ambient light), speed streaks
 //            (procedural, from the time and one rate), then the frame's art
-//            over it all, then the lamps as light. The host scissors the
+//            (surround_frame.wgsl: drawn here from its sources) over it all, then the lamps as light. The host scissors the
 //            draw to those borders (surround_gpu.rs), so the picture's
 //            middle never runs it.
 // Colours are display values (the surface isn't sRGB), blended premultiplied.
@@ -22,7 +22,7 @@ struct Params {
     // The picture's rectangle: x, y, width, height in pixels.
     pic: vec4f,
     // Time in seconds, streaks' rate, the spill's brightness, flags (bit 0
-    // rows, bit 1 ambient, bit 2 streaks, bit 3 a frame image, bit 4 the
+    // rows, bit 1 ambient, bit 2 streaks, bit 3 a frame, bit 4 the
     // built-in strips' art (instead, in tex_b), bit 5 lighting on, bit 6 a
     // gloss mask).
     misc: vec4f,
@@ -44,10 +44,19 @@ struct Params {
 @group(0) @binding(1) var smp: sampler;
 // The picture's copy (full size) for fs_down; the small copy for fs_main.
 @group(0) @binding(2) var tex_a: texture_2d<f32>;
-// The small copy before, for fs_down; the frame's art for fs_main.
+// The small copy before, for fs_down; the built-in strips' art for fs_main.
 @group(0) @binding(3) var tex_b: texture_2d<f32>;
-// The frame's gloss mask (window-sized; red, premultiplied by the art's alpha).
-@group(0) @binding(4) var tex_c: texture_2d<f32>;
+// The player's frame (surround_frame.wgsl): a sampler that filters across mips
+// and along a stretched slice; the art, its gloss mask (red: the mask's luma
+// times the art's alpha, green: that alpha), the two wings and the marquee,
+// as loaded and with mips; and the layout for this window.
+@group(0) @binding(4) var asmp: sampler;
+@group(0) @binding(5) var t_art: texture_2d<f32>;
+@group(0) @binding(6) var t_gloss: texture_2d<f32>;
+@group(0) @binding(7) var t_wl: texture_2d<f32>;
+@group(0) @binding(8) var t_wr: texture_2d<f32>;
+@group(0) @binding(9) var t_mq: texture_2d<f32>;
+@group(0) @binding(10) var<storage, read> fp: FrameP;
 
 const CELLS: vec2f = vec2f(64.0, 48.0);
 
@@ -221,9 +230,7 @@ fn fs_main(in: MainIn) -> @location(0) vec4f {
     }
     var frame = vec4f(0.0);
     if ((flags & 8u) != 0u) {
-        // Scaled to the target: while a resize settles, the last image is
-        // stretched over the new window.
-        frame = textureSampleLevel(tex_b, smp, p / pr.size, 0.0);
+        frame = bezel_at(p, true);
     }
     if ((flags & 16u) != 0u) {
         frame = strip_art(p, inside);

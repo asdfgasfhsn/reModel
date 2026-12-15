@@ -1,4 +1,5 @@
 use super::*;
+use crate::bezel_frame::{TexFormat, FRAME_F32};
 use crate::surround::{Lamp, Layer};
 use std::sync::Arc;
 
@@ -6,7 +7,7 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// A device for a test, or None (said on stderr) where there is no GPU or
 /// `REMODEL_GPU_TESTS=0`.
-fn gpu(timestamps: bool) -> Option<(wgpu::Device, wgpu::Queue)> {
+pub(super) fn gpu(timestamps: bool) -> Option<(wgpu::Device, wgpu::Queue)> {
     if std::env::var("REMODEL_GPU_TESTS").is_ok_and(|v| v == "0") {
         eprintln!("GPU tests off (REMODEL_GPU_TESTS=0): skipped");
         return None;
@@ -32,7 +33,7 @@ fn gpu(timestamps: bool) -> Option<(wgpu::Device, wgpu::Queue)> {
     Some((device, queue))
 }
 
-fn target(
+pub(super) fn target(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     w: u32,
@@ -55,7 +56,7 @@ fn target(
     t
 }
 
-fn read(device: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture) -> Vec<u8> {
+pub(super) fn read(device: &wgpu::Device, queue: &wgpu::Queue, t: &wgpu::Texture) -> Vec<u8> {
     let (w, h) = (t.width(), t.height());
     let row = (w * 4).div_ceil(256) * 256;
     let buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -101,7 +102,7 @@ fn scene(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
     })
 }
 
-fn job(mode: Mode) -> Job {
+pub(super) fn job(mode: Mode) -> Job {
     Job {
         mode,
         pic: [80, 0, 160, 240],
@@ -112,17 +113,58 @@ fn job(mode: Mode) -> Job {
         signals: Signals::default(),
         light: Lighting::Off,
         strip: None,
-        gloss: None,
         snap: true,
         dt: None,
         paused: false,
         wall: 0.0,
-        frame_middle: false,
     }
 }
 
+/// A frame (`Draw`) that puts `img` (the window's size, premultiplied) on the
+/// window pixel for pixel: one slice mapped one to one, no feather, nothing
+/// else. `gloss`: a mask the same way (its red is its luma times alpha).
+pub(super) fn draw_of(img: &Image, gloss: Option<&Image>) -> Draw {
+    static IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1_000_000);
+    let [w, h] = img.pixels.size;
+    let bytes = |i: &Image| i.pixels.as_raw().to_vec();
+    let gloss_tex = gloss.map(|g| {
+        let rg: Vec<u8> = g.pixels.pixels.iter().flat_map(|c| [c.r(), c.a()]).collect();
+        crate::bezel_frame::Tex::chain([w, h], TexFormat::Rg, rg)
+    });
+    let sources = crate::bezel_frame::Sources {
+        id: IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        art: Some(crate::bezel_frame::Tex::chain([w, h], TexFormat::Rgba, bytes(img))),
+        gloss: gloss_tex,
+        wings: [None, None],
+        marquee: None,
+        depth: 0.0,
+    };
+    let (wf, hf) = (w as f32, h as f32);
+    let mut p = [0.0f32; FRAME_F32];
+    p[0] = 1.0;
+    p[3] = gloss.is_some() as u8 as f32;
+    p[8..12].copy_from_slice(&[0.0, 0.0, wf, hf]);
+    p[28..32].copy_from_slice(&[0.0, 0.0, hf, hf]);
+    p[32..36].copy_from_slice(&[0.0, 0.0, hf, hf]);
+    // The middle row is the only one: its columns [0, 0, w, w].
+    p[64..67].copy_from_slice(&[0.0, 4.0, 0.0]);
+    p[140..148].copy_from_slice(&[0.0, 0.0, 0.0, 0.0, wf, wf, wf, wf]);
+    Draw {
+        sources: Arc::new(sources),
+        params: Arc::new(p),
+        middle: false,
+        fill: crate::bezel_frame::Fill::Spill,
+        side: 0.0,
+        gloss: gloss.is_some(),
+    }
+}
+
+fn frame_round(w: usize, h: usize, pic: [u32; 4]) -> Draw {
+    draw_of(&frame_round_img(w, h, pic), None)
+}
+
 /// A grey opaque frame with the picture's rectangle cut out.
-fn frame_round(w: usize, h: usize, pic: [u32; 4]) -> Image {
+fn frame_round_img(w: usize, h: usize, pic: [u32; 4]) -> Image {
     let mut img = egui::ColorImage::filled([w, h], egui::Color32::from_gray(110));
     for y in pic[1] as usize..(pic[1] + pic[3]) as usize {
         for x in pic[0] as usize..(pic[0] + pic[2]) as usize {
@@ -132,8 +174,8 @@ fn frame_round(w: usize, h: usize, pic: [u32; 4]) -> Image {
     Image { id: 3, pixels: Arc::new(img) }
 }
 
-fn transparent(w: usize, h: usize) -> Image {
-    Image { id: 1, pixels: Arc::new(egui::ColorImage::filled([w, h], egui::Color32::TRANSPARENT)) }
+fn transparent(w: usize, h: usize) -> Draw {
+    draw_of(&Image { id: 1, pixels: Arc::new(egui::ColorImage::filled([w, h], egui::Color32::TRANSPARENT)) }, None)
 }
 
 /// Spill carries the picture's own rows outwards: sky stays sky, road stays
@@ -186,7 +228,7 @@ fn the_frame_is_drawn_over_the_picture_and_the_spill() {
             img.pixels[y * 320 + x] = egui::Color32::from_rgb(200, 0, 0);
         }
     }
-    let frame = Image { id: 2, pixels: Arc::new(img) };
+    let frame = draw_of(&Image { id: 2, pixels: Arc::new(img) }, None);
     let t = scene(&device, &queue);
     let mut j = job(Mode::Art);
     j.frame = Some(frame.clone());
@@ -438,8 +480,9 @@ fn the_frame_is_lit_by_the_picture() {
         }
         Image { id: 10 + v as u64, pixels: Arc::new(img) }
     };
-    let none = run(&mut s, Lighting::Cabinet, &|j| j.gloss = Some(mask(0)));
-    let all = run(&mut s, Lighting::Cabinet, &|j| j.gloss = Some(mask(255)));
+    let masked = |v: u8| draw_of(&frame_round_img(320, 240, pic), Some(&mask(v)));
+    let none = run(&mut s, Lighting::Cabinet, &|j| j.frame = Some(masked(0)));
+    let all = run(&mut s, Lighting::Cabinet, &|j| j.frame = Some(masked(255)));
     let default_band = run(&mut s, Lighting::Cabinet, &|_| {});
     // Far from the window (x = 8) a mask of white reflects where the default band does not reach.
     assert!(at(&all, 320, 8, 40)[2] > at(&default_band, 320, 8, 40)[2], "the mask decides");
@@ -486,7 +529,7 @@ fn flash_limit(wall: bool) {
             frame.pixels[y * 320 + x] = egui::Color32::TRANSPARENT;
         }
     }
-    let frame = Image { id: 5, pixels: Arc::new(frame) };
+    let frame = draw_of(&Image { id: 5, pixels: Arc::new(frame) }, None);
     let spot = if wall { (30, 100) } else { (60, 100) };
     let mut seen: Vec<(Instant, f32)> = Vec::new();
     let mut moved = 0.0f32;
@@ -569,16 +612,18 @@ fn the_picture_middle_is_untouched() {
     let mut s = Surround::new(&device, FORMAT);
     let pic = [80, 0, 160, 240];
     let before = read(&device, &queue, &scene(&device, &queue));
-    let mut run_art = |light, frame: Option<Image>, middle: bool| {
+    let mut run_art = |light, frame: Option<Draw>, middle: bool| {
         let t = scene(&device, &queue);
         let mut j = job(Mode::Both);
-        j.frame = frame;
-        j.frame_middle = middle;
+        j.frame = frame.map(|mut d| {
+            d.middle = middle;
+            d
+        });
         j.light = light;
         s.draw(&device, &queue, &t, &j);
         read(&device, &queue, &t)
     };
-    let mut run = |light, frame: Option<Image>| run_art(light, frame, false);
+    let mut run = |light, frame: Option<Draw>| run_art(light, frame, false);
     // The middle: 14 px in from the picture's edge (the band is 11).
     let middle = |px: &[u8]| -> Vec<[u8; 4]> {
         (14..226).flat_map(|y| (94..226).map(move |x| (x, y))).map(|(x, y)| at(px, 320, x, y)).collect()
@@ -603,7 +648,7 @@ fn the_picture_middle_is_untouched() {
             img.pixels[y * 320 + x] = egui::Color32::from_rgb(0, 200, 0);
         }
     }
-    let out = run_art(Lighting::Off, Some(Image { id: 44, pixels: Arc::new(img) }), true);
+    let out = run_art(Lighting::Off, Some(draw_of(&Image { id: 44, pixels: Arc::new(img) }, None)), true);
     assert_eq!(at(&out, 320, 160, 110)[..3], [0, 200, 0]);
 }
 
@@ -643,7 +688,7 @@ fn the_dark_fill_glows_near_the_frame() {
             dark.pixels[y * 640 + x] = egui::Color32::TRANSPARENT;
         }
     }
-    let dark = Image { id: 8, pixels: Arc::new(dark) };
+    let dark = draw_of(&Image { id: 8, pixels: Arc::new(dark) }, None);
     let mut run = |light, wall: f32, bright: bool| {
         let t = target(&device, &queue, 640, 240, |x, y| {
             if (240..400).contains(&x) {
@@ -725,14 +770,14 @@ fn the_pass_frees_what_it_holds() {
     let mut j = job(Mode::Both);
     j.frame = Some(frame_round(320, 240, [80, 0, 160, 240]));
     s.draw(&device, &queue, &t, &j);
-    assert!(s.art.is_some() && s.copy.is_some());
+    assert!(s.frame_tex.is_some() && s.copy.is_some());
     s.idle();
-    assert!(s.art.is_some(), "not freed while in use");
+    assert!(s.frame_tex.is_some(), "not freed while in use");
     s.last_used = Instant::now().checked_sub(Duration::from_secs(3)).expect("an old instant");
     s.idle();
-    assert!(s.art.is_none() && s.copy.is_none() && s.gloss.is_none());
+    assert!(s.frame_tex.is_none() && s.copy.is_none());
     s.draw(&device, &queue, &t, &j);
-    assert!(s.art.is_some() && s.copy.is_some(), "made again");
+    assert!(s.frame_tex.is_some() && s.copy.is_some(), "made again");
 }
 
 #[test]
@@ -745,14 +790,13 @@ fn shot_frames_copy_every_draw_and_a_window_every_second() {
 }
 
 #[test]
-fn art_for_another_size_or_over_the_middle_draws_the_whole_window() {
+fn art_over_the_middle_draws_the_whole_window() {
     let mut j = job(Mode::Both);
-    assert!(!full_window(&j, [320, 240]), "no art: borders only");
+    assert!(!full_window(&j), "no art: borders only");
     j.frame = Some(frame_round(320, 240, j.pic));
-    assert!(!full_window(&j, [320, 240]), "art with a hole for the picture");
-    assert!(full_window(&j, [640, 480]), "old art during a resize settle");
-    j.frame_middle = true;
-    assert!(full_window(&j, [320, 240]), "art over the middle");
+    assert!(!full_window(&j), "art with a hole for the picture");
+    j.frame.as_mut().expect("a frame").middle = true;
+    assert!(full_window(&j), "art over the middle");
 }
 
 /// A flat picture stays flat: at every level, in Art and Both, with a lamp lit
@@ -776,13 +820,13 @@ fn the_glass_fades_out_with_no_step_at_the_bands_edge() {
                 j.pic = pic;
                 j.light = light;
                 // The art's cut-out holds a little colour at alpha 0, as a real frame's does.
-                let mut art = (*frame_round(tw as usize, th as usize, pic).pixels).clone();
+                let mut art = (*frame_round_img(tw as usize, th as usize, pic).pixels).clone();
                 for y in pic[1]..pic[1] + pic[3] {
                     for x in pic[0]..pic[0] + pic[2] {
                         art.pixels[(y * tw + x) as usize] = egui::Color32::from_rgba_premultiplied(9, 9, 10, 0);
                     }
                 }
-                j.frame = Some(Image { id: 77, pixels: Arc::new(art) });
+                j.frame = Some(draw_of(&Image { id: 77, pixels: Arc::new(art) }, None));
                 if lamp_near {
                     // A lit lamp on the frame just outside the picture's left edge, level with its middle.
                     j.lamps = vec![[96.0, 220.0, 20.0, 20.0]];

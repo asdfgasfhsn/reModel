@@ -1,0 +1,273 @@
+// The frame's art, drawn from its source pictures (bezel_frame.rs, `Draw`;
+// docs/gpu.md, "The surround pass"). Concatenated after surround.wgsl (which
+// has the Params block, the bindings and `over`-able premultiplied colours),
+// used by its fs_main and by the lighting's glass and gloss.
+//
+// Nothing is composed on the CPU: for each pixel the shader finds which slice
+// of the art (a nine-slice, its top and bottom bands cut again at the sidecar's
+// `keep` spans) the pixel is in, and which texel of the art that is, from the
+// slice edges the host lays out for this window size (FrameP). The art is
+// uploaded once, premultiplied with mips, at the size it was loaded at; a
+// slice is filtered inside its own texels (no bleeding from the next slice).
+// Under the frame: the dark backdrop, or the side columns of it, and the
+// wings (one panel a side, faded into the dark wall); over it, the marquee.
+// The frame's outer edges feather into the spill behind.
+//
+// Everything is premultiplied, as the surround's blend is.
+
+struct FrameP {
+    // 1 art or 2 plain frame (0 none), the backdrop (bit 0 left columns, bit 1
+    // right, bit 2 all over), the wings drawn (bit 0 left, bit 1 right), flags
+    // (bit 0 gloss, 1 marquee, 2 feather, 3 feather the sides too).
+    kind: vec4f,
+    // The picture (whole pixels), the frame's outer rectangle, and the side
+    // columns: left, right edge of the frame, the wings' seams.
+    pic: vec4f,
+    fr: vec4f,
+    side: vec4f,
+    // The backdrop's tint and the plain frame's corner radius; the plain
+    // frame's colour and its outer radius; the plain frame's rounded
+    // rectangle (x, y, width, height).
+    tint: vec4f,
+    plain: vec4f,
+    po: vec4f,
+    // The slices' rows: window y and art y of each edge.
+    ys: vec4f,
+    vs: vec4f,
+    // The feather: its widths (x, y), then which edges fade.
+    fe: vec4f,
+    fb: vec4f,
+    // Each wing: its size, its scale across (texels a pixel), whether its
+    // left edge is at the frame; the shadow width and the columns each
+    // draws; each panel's width at the window's height; the marquee's rectangle.
+    wl: vec4f,
+    wr: vec4f,
+    wm: vec4f,
+    ww: vec4f,
+    mq: vec4f,
+    // How many edges the top, middle and bottom rows have.
+    cnt: vec4f,
+    // Each row's column edges: x in the window and x in the art.
+    top: array<vec2f, 36>,
+    mid: array<vec2f, 4>,
+    bot: array<vec2f, 36>,
+}
+
+fn over4(s: vec4f, o: vec4f) -> vec4f {
+    return s + o * (1.0 - s.a);
+}
+
+// `t` at texel position `c`, one pixel covering `g` texels, kept inside the
+// texels `lo`..`hi` (no bleeding in from outside). Linear going up. Going
+// down, a box of `g` texels is averaged from bilinear taps on the mip level
+// whose texels are about half the box (at most 8 a side, so a big down-scale
+// takes a coarser level): close to the area average the CPU composed, without
+// the shimmer of a single tap.
+fn tex_box(t: texture_2d<f32>, c: vec2f, lo: vec2f, hi: vec2f, g: vec2f) -> vec4f {
+    let ts = vec2f(textureDimensions(t));
+    let gmin = max(min(g.x, g.y), 1.0);
+    let lod = max(max(floor(log2(gmin)) - 1.0, ceil(log2(max(g.x, g.y) / 8.0))), 0.0);
+    let texel = exp2(lod);
+    let n = clamp(ceil(g / texel - 0.01), vec2f(1.0), vec2f(8.0));
+    let l = lo + vec2f(0.5 * texel);
+    let h = max(hi - vec2f(0.5 * texel), l);
+    var sum = vec4f(0.0);
+    for (var j = 0u; j < u32(n.y); j++) {
+        for (var i = 0u; i < u32(n.x); i++) {
+            let off = ((vec2f(f32(i), f32(j)) + 0.5) / n - 0.5) * g;
+            sum += textureSampleLevel(t, asmp, clamp(c + off, l, h) / ts, lod);
+        }
+    }
+    return sum / (n.x * n.y);
+}
+
+// Where in the art `p` falls: the texel position, the slice's texel box and
+// how many texels a pixel covers.
+struct Hit {
+    ok: bool,
+    c: vec2f,
+    lo: vec2f,
+    hi: vec2f,
+    g: vec2f,
+}
+
+fn edge_at(row: u32, i: u32) -> vec2f {
+    if (row == 0u) { return fp.top[i]; }
+    if (row == 1u) { return fp.mid[i]; }
+    return fp.bot[i];
+}
+
+fn slice_hit(p: vec2f) -> Hit {
+    var h: Hit;
+    h.ok = false;
+    let py = floor(p.y);
+    var row = 3u;
+    for (var j = 0u; j < 3u; j++) {
+        if (py >= fp.ys[j] && py < fp.ys[j + 1u]) {
+            row = j;
+            break;
+        }
+    }
+    if (row == 3u) { return h; }
+    let v0 = fp.vs[row];
+    let v1 = fp.vs[row + 1u];
+    if (v1 <= v0) { return h; }
+    let y0 = fp.ys[row];
+    let gy = (v1 - v0) / (fp.ys[row + 1u] - y0);
+    let px = floor(p.x);
+    let n = min(u32(fp.cnt[row]), 36u);
+    for (var i = 0u; i + 1u < n; i++) {
+        let a = edge_at(row, i);
+        let b = edge_at(row, i + 1u);
+        if (px >= a.x && px < b.x) {
+            if (b.y <= a.y) { return h; }
+            let gx = (b.y - a.y) / (b.x - a.x);
+            h.ok = true;
+            h.c = vec2f(a.y + (p.x - a.x) * gx, v0 + (p.y - y0) * gy);
+            h.lo = vec2f(a.y, v0);
+            h.hi = vec2f(b.y, v1);
+            h.g = vec2f(gx, gy);
+            return h;
+        }
+    }
+    return h;
+}
+
+// ---- the plain frame ("Frame only") ---------------------------------------
+
+fn sd_round(q: vec2f, c: vec2f, hs: vec2f, r: f32) -> f32 {
+    let d = abs(q - c) - hs + vec2f(r);
+    return length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0) - r;
+}
+
+fn plain_at(p: vec2f) -> vec4f {
+    let q = p - fp.po.xy;
+    let sz = fp.po.zw;
+    if (q.x < 0.0 || q.y < 0.0 || q.x >= sz.x || q.y >= sz.y) { return vec4f(0.0); }
+    let pic = fp.pic;
+    let hole = vec2f(pic.x - fp.fr.x + pic.z * 0.5, pic.y - fp.fr.y + pic.w * 0.5);
+    let d_in = sd_round(q, hole, pic.zw * 0.5, fp.tint.w);
+    let d_out = sd_round(q, sz * 0.5, sz * 0.5, fp.plain.w);
+    let a = clamp(0.5 + d_in, 0.0, 1.0) * clamp(0.5 - d_out, 0.0, 1.0);
+    // A soft top-to-bottom shade, a lit line at the opening and a dark rim outside.
+    let shade = 1.15 - 0.3 * (q.y / sz.y);
+    let lit = clamp(1.0 - abs(d_in / 3.0), 0.0, 1.0) * 0.5;
+    let rim = (1.0 - clamp(-d_out / 2.5, 0.0, 1.0)) * 0.6;
+    let c = clamp((fp.plain.rgb * shade + vec3f(255.0 * lit * 0.35)) * (1.0 - rim) + vec3f(6.0), vec3f(0.0), vec3f(255.0));
+    let a8 = floor(a * 255.0) / 255.0;
+    return vec4f(floor(c) / 255.0 * a8, a8);
+}
+
+// ---- under and over the frame ---------------------------------------------
+
+// The dark, soft backdrop (tinted by the art), the picture cut out.
+fn backdrop_at(p: vec2f) -> vec4f {
+    let pic = fp.pic;
+    if (p.x > pic.x && p.x < pic.x + pic.z && p.y > pic.y && p.y < pic.y + pic.w) { return vec4f(0.0); }
+    let d = (p - pr.size * 0.5) / (pr.size * 0.5);
+    let k = clamp(1.0 - 0.55 * (d.x * d.x * 0.6 + d.y * d.y * 0.9), 0.25, 1.0);
+    return vec4f(floor(fp.tint.rgb * k * 1.6) / 255.0, 1.0);
+}
+
+// How much of a wing is kept `t` (0 at the frame, 1 at its outer edge) of the
+// way out: all of it up to 0.65, then a smooth ramp to none.
+fn wing_fade(t: f32) -> f32 {
+    let u = clamp((t - 0.65) / 0.35, 0.0, 1.0);
+    return 1.0 - u * u * (3.0 - 2.0 * u);
+}
+
+// The side panels: one copy of the picture scaled to the window's height, its
+// inner edge against the frame, a soft shadow where the frame meets it, its
+// outer part faded into the wall under it.
+fn wing_at(p: vec2f) -> vec4f {
+    let bits = u32(fp.kind.z);
+    if (bits == 0u) { return vec4f(0.0); }
+    let x = floor(p.x);
+    var left = false;
+    var j = -1.0;
+    if ((bits & 1u) != 0u && x < fp.side.z && fp.side.z - 1.0 - x < fp.wm.y) {
+        left = true;
+        j = fp.side.z - 1.0 - x;
+    } else if ((bits & 2u) != 0u && x >= fp.side.w && x - fp.side.w < fp.wm.z) {
+        j = x - fp.side.w;
+    }
+    if (j < 0.0) { return vec4f(0.0); }
+    let w = select(fp.wr, fp.wl, left);
+    let ww = select(fp.ww.y, fp.ww.x, left);
+    let need = select(fp.wm.z, fp.wm.y, left);
+    let off = (j + 0.5) * w.z;
+    let c = vec2f(select(w.x - off, off, w.w > 0.5), p.y * w.y / pr.size.y);
+    let g = vec2f(w.z, w.y / pr.size.y);
+    var s: vec4f;
+    if (left) {
+        s = tex_box(t_wl, c, vec2f(0.0), w.xy, g);
+    } else {
+        s = tex_box(t_wr, c, vec2f(0.0), w.xy, g);
+    }
+    let t = clamp(1.0 - j / fp.wm.x, 0.0, 1.0);
+    // The fade is for a whole panel; a cropped one ends at the window.
+    let f = select(wing_fade(j / ww), 1.0, need < ww);
+    let k = (1.0 - 0.6 * t * t) * f;
+    return vec4f(s.rgb * k, s.a * f);
+}
+
+fn marquee_at(p: vec2f) -> vec4f {
+    let r = fp.mq;
+    if (p.x < r.x || p.x >= r.x + r.z || p.y < r.y || p.y >= r.y + r.w) { return vec4f(0.0); }
+    let ts = vec2f(textureDimensions(t_mq));
+    return tex_box(t_mq, (p - r.xy) * ts / r.zw, vec2f(0.0), ts, ts / r.zw);
+}
+
+fn edge_fade(d: f32, f: f32, on: bool) -> f32 {
+    if (on && f >= 1.0) {
+        let t = clamp(d / f, 0.0, 1.0);
+        return t * t * (3.0 - 2.0 * t);
+    }
+    return 1.0;
+}
+
+// The frame's outer edges fade into what is behind it: over 3% of the
+// window's width, at most 40% of the border, on each edge inside the window.
+// Without the sides the left and right edges stay hard (a fill covers them).
+fn feather_k(p: vec2f) -> f32 {
+    let fr = fp.fr;
+    let x1 = fr.x + fr.z;
+    let y1 = fr.y + fr.w;
+    if ((u32(fp.kind.w) & 8u) == 0u && (p.x < fr.x || p.x > x1)) { return 1.0; }
+    let fy = min(edge_fade(p.y - fr.y, fp.fe.y, fp.fb.z > 0.5), edge_fade(y1 - p.y, fp.fe.y, fp.fb.w > 0.5));
+    let fx = min(edge_fade(p.x - fr.x, fp.fe.x, fp.fb.x > 0.5), edge_fade(x1 - p.x, fp.fe.x, fp.fb.y > 0.5));
+    return min(fx, fy);
+}
+
+// The whole window's bezel at `p`, premultiplied: what the CPU composed into
+// an image before. `marquee`: with the sign above (not needed to tell
+// whether the frame is beside the picture).
+fn bezel_at(p: vec2f, marquee: bool) -> vec4f {
+    let kind = u32(fp.kind.x);
+    if (kind == 0u) { return vec4f(0.0); }
+    let back = u32(fp.kind.y);
+    let flags = u32(fp.kind.w);
+    let x = floor(p.x);
+    var o = vec4f(0.0);
+    if ((back & 4u) != 0u || ((back & 1u) != 0u && x < fp.side.x) || ((back & 2u) != 0u && x >= fp.side.y)) {
+        o = backdrop_at(p);
+    }
+    o = over4(wing_at(p), o);
+    var f = vec4f(0.0);
+    if (kind == 1u) {
+        let h = slice_hit(p);
+        if (h.ok) {
+            f = tex_box(t_art, h.c, h.lo, h.hi, h.g);
+        }
+    } else {
+        f = plain_at(p);
+    }
+    if ((flags & 4u) != 0u) {
+        f = f * feather_k(p);
+    }
+    o = over4(f, o);
+    if (marquee && (flags & 2u) != 0u) {
+        o = over4(marquee_at(p), o);
+    }
+    return o;
+}

@@ -14,7 +14,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::bezel_frame::{Image, Lighting};
+use crate::bezel_frame::{Draw, Image, Lighting, Tex, TexFormat, FRAME_F32};
 use crate::bezel_light;
 use crate::surround::{self, Binder, Mode, Signals, Spec, SpillStyle, MAX_LAMPS};
 
@@ -36,8 +36,9 @@ pub struct Job {
     pub spec: Arc<Spec>,
     /// The game: a different one starts the surround afresh.
     pub game: &'static str,
-    /// The frame's art for this window (None: no art is drawn).
-    pub frame: Option<Image>,
+    /// The frame, laid out for this window (None: no art is drawn): the pass
+    /// draws it from its sources.
+    pub frame: Option<Draw>,
     /// The spec's lamps in window pixels (with `frame`).
     pub lamps: Vec<[f32; 4]>,
     pub signals: Signals,
@@ -47,8 +48,6 @@ pub struct Job {
     /// pixels): drawn by the pass, in place of egui, so the strips are lit
     /// too. Never with `frame`.
     pub strip: Option<(Image, [f32; 4])>,
-    /// The frame's gloss mask for this window (with `frame`).
-    pub gloss: Option<Image>,
     /// Take the picture at once rather than easing: a still (`--shot`).
     pub snap: bool,
     /// The time since the last draw, when it is the game's and not the
@@ -60,9 +59,6 @@ pub struct Job {
     /// The width in pixels of the dark fill on each side of the frame (0:
     /// the sides are not a dark fill): lit as a wall by the screen.
     pub wall: f32,
-    /// The frame's art has something in the picture's middle (found when it
-    /// was composed): the pass draws the whole window.
-    pub frame_middle: bool,
 }
 
 /// The border pass reaches this far inside the picture's edge: the glass's
@@ -112,18 +108,20 @@ pub struct Surround {
     layout: wgpu::BindGroupLayout,
     uniforms: wgpu::Buffer,
     sampler: wgpu::Sampler,
+    art_sampler: wgpu::Sampler,
     _small: [wgpu::Texture; 2],
     /// Which of `small` holds the latest copy.
     cur: usize,
     small_views: [wgpu::TextureView; 2],
     /// The picture's copy, its size and format, its view.
     copy: Option<(wgpu::Texture, [u32; 2], wgpu::TextureFormat, wgpu::TextureView)>,
-    /// The frame's art: its image id, texture and view.
+    /// The built-in strips' art: its image id, texture and view.
     art: Option<(u64, wgpu::Texture, wgpu::TextureView)>,
-    /// Whether the art (by image id and picture) has anything in the
-    /// picture's middle, beyond the glass's band: then the pass draws it all.
-    /// The gloss mask: likewise.
-    gloss: Option<(u64, wgpu::Texture, wgpu::TextureView)>,
+    /// The player's frame's sources, uploaded once (by `Sources::id`).
+    frame_tex: Option<FrameTex>,
+    /// The frame's layout for this window (`FrameP`).
+    frame_buf: wgpu::Buffer,
+    /// What a binding with nothing to bind is given.
     none_view: wgpu::TextureView,
     /// Bind groups kept while what they bind is: the small copy's by `cur`
     /// (until the picture copy is remade), the pass's by `cur` and art id.
@@ -142,6 +140,13 @@ pub struct Surround {
     copy_dt: f32,
     /// The last draw that used the pass's textures.
     last_used: Instant,
+}
+
+/// A frame's sources on the GPU: the art, gloss mask, wings and marquee.
+struct FrameTex {
+    id: u64,
+    _textures: Vec<wgpu::Texture>,
+    views: [Option<wgpu::TextureView>; 5],
 }
 
 fn texture(
@@ -172,7 +177,12 @@ impl Surround {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("surround"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(include_str!("surround.wgsl"), include_str!("surround_light.wgsl")).into(),
+                concat!(
+                    include_str!("surround.wgsl"),
+                    include_str!("surround_frame.wgsl"),
+                    include_str!("surround_light.wgsl")
+                )
+                .into(),
             ),
         });
         let tex_entry = |binding| wgpu::BindGroupLayoutEntry {
@@ -185,6 +195,8 @@ impl Surround {
             },
             count: None,
         };
+        let frag_tex_entry =
+            |binding| wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::FRAGMENT, ..tex_entry(binding) };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("surround"),
             entries: &[
@@ -206,7 +218,27 @@ impl Surround {
                 },
                 tex_entry(2),
                 tex_entry(3),
-                tex_entry(4),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                frag_tex_entry(5),
+                frag_tex_entry(6),
+                frag_tex_entry(7),
+                frag_tex_entry(8),
+                frag_tex_entry(9),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -255,6 +287,22 @@ impl Surround {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
+        // The frame's sources: linear, from an explicit mip level (the shader
+        // takes several taps for a slice drawn much smaller than its art).
+        let art_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        let frame_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("surround frame"),
+            size: (FRAME_F32 * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("surround"),
             size: (PARAMS_F32 * 4) as u64,
@@ -279,12 +327,14 @@ impl Surround {
             layout,
             uniforms,
             sampler,
+            art_sampler,
             _small: small,
             small_views,
             cur: 0,
             copy: None,
             art: None,
-            gloss: None,
+            frame_tex: None,
+            frame_buf,
             none_view,
             down_binds: [None, None],
             main_binds: [None, None],
@@ -304,7 +354,7 @@ impl Surround {
     /// takes the picture at once.
     pub fn release(&mut self) {
         self.art = None;
-        self.gloss = None;
+        self.frame_tex = None;
         self.copy = None;
         self.down_binds = [None, None];
         self.main_binds = [None, None];
@@ -316,7 +366,7 @@ impl Surround {
     /// Nothing is drawn this redraw: frees what is held once that has been
     /// so for [`IDLE_RELEASE`].
     pub fn idle(&mut self) {
-        let held = self.art.is_some() || self.gloss.is_some() || self.copy.is_some();
+        let held = self.art.is_some() || self.frame_tex.is_some() || self.copy.is_some();
         if held && self.last_used.elapsed() > IDLE_RELEASE {
             self.release();
         }
@@ -354,7 +404,7 @@ impl Surround {
         }
         if light != Lighting::Off {
             flags |= 32;
-            if job.gloss.is_some() && job.frame.is_some() {
+            if job.frame.as_ref().is_some_and(|d| d.gloss) {
                 flags |= 64;
             }
             let (lit, lit2) = bezel_light::strengths(light).params();
@@ -444,42 +494,50 @@ impl Surround {
             o.copy_from_slice(&f.to_le_bytes());
         }
         queue.write_buffer(&self.uniforms, 0, &bytes);
-        // The frame's art (or the strips'), and its gloss mask, uploaded when new.
-        let art_img = job.frame.as_ref().or(job.strip.as_ref().map(|s| &s.0));
-        let gloss_img = job.gloss.as_ref().filter(|_| job.frame.is_some());
-        let upload = |slot: &mut Option<(u64, wgpu::Texture, wgpu::TextureView)>, img: Option<&Image>, label: &str| {
-            let Some(img) = img else {
-                return slot.take().is_some();
-            };
-            if slot.as_ref().is_some_and(|(id, _, _)| *id == img.id) {
-                return false;
+        // The strips' art, uploaded when new; the frame's sources, once.
+        let strip_img = job.strip.as_ref().filter(|_| job.frame.is_none()).map(|s| &s.0);
+        let mut changed = false;
+        match strip_img {
+            None => changed |= self.art.take().is_some(),
+            Some(img) if self.art.as_ref().is_some_and(|(id, _, _)| *id == img.id) => {}
+            Some(img) => {
+                let [w, h] = img.pixels.size;
+                let t = texture(
+                    device,
+                    "surround art",
+                    [w as u32, h as u32],
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                );
+                queue.write_texture(
+                    t.as_image_copy(),
+                    img.pixels.as_raw(),
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w as u32 * 4), rows_per_image: None },
+                    t.size(),
+                );
+                let v = view(&t);
+                self.art = Some((img.id, t, v));
+                changed = true;
             }
-            let [w, h] = img.pixels.size;
-            let t = texture(
-                device,
-                label,
-                [w as u32, h as u32],
-                wgpu::TextureFormat::Rgba8Unorm,
-                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            );
-            queue.write_texture(
-                t.as_image_copy(),
-                img.pixels.as_raw(),
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w as u32 * 4), rows_per_image: None },
-                t.size(),
-            );
-            let v = view(&t);
-            *slot = Some((img.id, t, v));
-            true
-        };
-        if upload(&mut self.art, art_img, "surround art") | upload(&mut self.gloss, gloss_img, "surround gloss") {
+        }
+        match &job.frame {
+            None => changed |= self.frame_tex.take().is_some(),
+            Some(d) if self.frame_tex.as_ref().is_some_and(|f| f.id == d.sources.id) => {}
+            Some(d) => {
+                self.frame_tex = Some(upload_sources(device, queue, &d.sources));
+                changed = true;
+            }
+        }
+        if let Some(d) = &job.frame {
+            queue.write_buffer(&self.frame_buf, 0, &f32_bytes(&d.params[..]));
+        }
+        if changed {
             self.main_binds = [None, None];
         }
         let band = band(job.pic[3]);
-        // Art over the picture's middle (worked out when it was composed), or art for
-        // another window size (a resize settling: its picture is not this one's)
-        // draws the whole window.
-        let full = full_window(job, [tw, th]);
+        // Art over the picture's middle (worked out when it was loaded) draws the
+        // whole window.
+        let full = full_window(job);
         // (A target that cannot be copied from leaves the spill black.)
         if copy_now {
             self.encode_small(device, enc, target, job.pic);
@@ -488,24 +546,11 @@ impl Surround {
         } else {
             self.skipped += 1;
         }
-        let ids = (self.art.as_ref().map_or(0, |a| a.0), self.gloss.as_ref().map_or(0, |a| a.0));
+        let ids = (self.art.as_ref().map_or(0, |a| a.0), self.frame_tex.as_ref().map_or(0, |f| f.id));
         if self.main_binds[self.cur].as_ref().is_none_or(|(id, _)| *id != ids) {
             let art_view = self.art.as_ref().map_or(&self.none_view, |a| &a.2);
-            let gloss_view = self.gloss.as_ref().map_or(&self.none_view, |a| &a.2);
-            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("surround"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&self.small_views[self.cur]),
-                    },
-                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(art_view) },
-                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(gloss_view) },
-                ],
-            });
+            let bind =
+                self.bind_group(device, "surround", &self.small_views[self.cur], art_view, self.frame_tex.as_ref());
             self.main_binds[self.cur] = Some((ids, bind));
         }
         let bind = &self.main_binds[self.cur].as_ref().expect("made above").1;
@@ -527,6 +572,38 @@ impl Surround {
             pass.set_scissor_rect(r[0], r[1], r[2], r[3]);
             pass.draw(0..3, 0..1);
         }
+    }
+
+    /// The pass's bindings: `a` and `b` are the textures of bindings 2 and 3
+    /// (the copy and the small copy for the downsample; the small copy and
+    /// the strips' art for the border pass), `frame` the player's frame.
+    fn bind_group(
+        &self,
+        device: &wgpu::Device,
+        label: &str,
+        a: &wgpu::TextureView,
+        b: &wgpu::TextureView,
+        frame: Option<&FrameTex>,
+    ) -> wgpu::BindGroup {
+        let src = |i: usize| frame.and_then(|f| f.views[i].as_ref()).unwrap_or(&self.none_view);
+        let tex = |binding, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                tex(2, a),
+                tex(3, b),
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.art_sampler) },
+                tex(5, src(0)),
+                tex(6, src(1)),
+                tex(7, src(2)),
+                tex(8, src(3)),
+                tex(9, src(4)),
+                wgpu::BindGroupEntry { binding: 10, resource: self.frame_buf.as_entire_binding() },
+            ],
+        })
     }
 
     /// Copy the picture out of `target` and make the next small copy of it.
@@ -563,20 +640,8 @@ impl Surround {
         let next = 1 - self.cur;
         if self.down_binds[self.cur].is_none() {
             let copy_view = &self.copy.as_ref().expect("made above").3;
-            self.down_binds[self.cur] = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("surround small copy"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: self.uniforms.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(copy_view) },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::TextureView(&self.small_views[self.cur]),
-                    },
-                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.none_view) },
-                ],
-            }));
+            self.down_binds[self.cur] =
+                Some(self.bind_group(device, "surround small copy", copy_view, &self.small_views[self.cur], None));
         }
         let bind = self.down_binds[self.cur].as_ref().expect("made above");
         let small_view = &self.small_views[next];
@@ -607,11 +672,74 @@ fn copy_due(wants_copy: bool, snap: bool, game_time: bool, skipped: u32) -> bool
 }
 
 /// The border pass draws the whole window: the frame's art covers the
-/// picture's middle (found when it was composed), or it is for another
-/// window size (a resize settling), whose picture is not this one's.
-fn full_window(job: &Job, target: [u32; 2]) -> bool {
-    job.frame.as_ref().is_some_and(|img| job.frame_middle || img.pixels.size != target.map(|v| v as usize))
+/// picture's middle (found when it was loaded).
+fn full_window(job: &Job) -> bool {
+    job.frame.as_ref().is_some_and(|d| d.middle)
+}
+
+/// `f` as little-endian bytes.
+fn f32_bytes(f: &[f32]) -> Vec<u8> {
+    f.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// A source picture with its mips, on the GPU.
+fn upload_tex(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, t: &Tex) -> (wgpu::Texture, wgpu::TextureView) {
+    let format = match t.format {
+        TexFormat::Rgba => wgpu::TextureFormat::Rgba8Unorm,
+        TexFormat::Rg => wgpu::TextureFormat::Rg8Unorm,
+    };
+    let ch = t.format.channels() as u32;
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width: t.size[0], height: t.size[1], depth_or_array_layers: 1 },
+        mip_level_count: t.levels.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (level, data) in t.levels.iter().enumerate() {
+        let (w, h) = ((t.size[0] >> level).max(1), (t.size[1] >> level).max(1));
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            data,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * ch), rows_per_image: None },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+    }
+    let v = view(&tex);
+    (tex, v)
+}
+
+/// The frame's sources on the GPU, once for as long as the frame is used.
+fn upload_sources(device: &wgpu::Device, queue: &wgpu::Queue, s: &crate::bezel_frame::Sources) -> FrameTex {
+    let mut textures = Vec::new();
+    let mut views: [Option<wgpu::TextureView>; 5] = Default::default();
+    let all = [
+        ("surround frame art", s.art.as_ref()),
+        ("surround frame gloss", s.gloss.as_ref()),
+        ("surround wing left", s.wings[0].as_ref().map(|w| &w.0)),
+        ("surround wing right", s.wings[1].as_ref().map(|w| &w.0)),
+        ("surround marquee", s.marquee.as_ref()),
+    ];
+    for (i, (label, tex)) in all.into_iter().enumerate() {
+        if let Some(t) = tex {
+            let (tex, v) = upload_tex(device, queue, label, t);
+            textures.push(tex);
+            views[i] = Some(v);
+        }
+    }
+    FrameTex { id: s.id, _textures: textures, views }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod frame_tests;

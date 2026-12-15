@@ -694,6 +694,8 @@ pub struct Frame {
     extras: std::sync::Arc<Extras>,
     /// The gloss mask as art (its luma in the colour, the art's alpha).
     gloss: Option<std::sync::Arc<Art>>,
+    /// The source pictures as the GPU reads them (premultiplied, with mips).
+    sources: std::sync::Arc<Sources>,
     /// The last composition the window drew (for `images`).
     cache: Option<Ready>,
     /// The composition being made on a worker, and what it is for.
@@ -962,6 +964,169 @@ pub struct Plan {
     pub capped: bool,
 }
 
+/// How a source picture's texels are laid out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TexFormat {
+    /// Premultiplied RGBA.
+    Rgba,
+    /// Two channels: the gloss mask's luma times the art's alpha, and that alpha.
+    Rg,
+}
+
+impl TexFormat {
+    pub fn channels(self) -> usize {
+        match self {
+            TexFormat::Rgba => 4,
+            TexFormat::Rg => 2,
+        }
+    }
+}
+
+/// One source picture for the GPU: premultiplied, level 0 first and each
+/// level a box average of the one before (so a frame drawn much smaller than
+/// its art does not shimmer).
+pub struct Tex {
+    pub size: [u32; 2],
+    pub format: TexFormat,
+    pub levels: Vec<Vec<u8>>,
+}
+
+impl Tex {
+    /// `rgba` (straight, `size` pixels) premultiplied, with its mips.
+    pub fn from_rgba(size: [usize; 2], rgba: &[u8]) -> Tex {
+        let mut l0 = Vec::with_capacity(rgba.len());
+        for p in rgba.as_chunks::<4>().0 {
+            let a = p[3] as u32;
+            l0.extend_from_slice(&[0, 1, 2].map(|i| ((p[i] as u32 * a + 127) / 255) as u8));
+            l0.push(p[3]);
+        }
+        Tex::chain(size, TexFormat::Rgba, l0)
+    }
+
+    /// The gloss mask `mask` (straight RGBA the art's size: luma in the
+    /// colour, the art's alpha) as luma times alpha, and alpha.
+    fn from_gloss(size: [usize; 2], mask: &[u8]) -> Tex {
+        let mut l0 = Vec::with_capacity(mask.len() / 2);
+        for p in mask.as_chunks::<4>().0 {
+            l0.extend_from_slice(&[((p[0] as u32 * p[3] as u32 + 127) / 255) as u8, p[3]]);
+        }
+        Tex::chain(size, TexFormat::Rg, l0)
+    }
+
+    pub fn chain(size: [usize; 2], format: TexFormat, l0: Vec<u8>) -> Tex {
+        let ch = format.channels();
+        let mut levels = vec![l0];
+        let (mut w, mut h) = (size[0].max(1), size[1].max(1));
+        while w > 1 || h > 1 {
+            let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+            let src = levels.last().expect("a level");
+            let mut next = Vec::with_capacity(nw * nh * ch);
+            for y in 0..nh {
+                let (y0, y1) = ((y * 2).min(h - 1), (y * 2 + 1).min(h - 1));
+                for x in 0..nw {
+                    let (x0, x1) = ((x * 2).min(w - 1), (x * 2 + 1).min(w - 1));
+                    for c in 0..ch {
+                        let at = |xx: usize, yy: usize| src[(yy * w + xx) * ch + c] as u32;
+                        next.push(((at(x0, y0) + at(x1, y0) + at(x0, y1) + at(x1, y1) + 2) / 4) as u8);
+                    }
+                }
+            }
+            levels.push(next);
+            (w, h) = (nw, nh);
+        }
+        Tex { size: [size[0].max(1) as u32, size[1].max(1) as u32], format, levels }
+    }
+}
+
+/// Everything a frame draws from, as the GPU reads it: uploaded once (by
+/// `id`), at the sizes it was loaded at.
+pub struct Sources {
+    pub id: u64,
+    pub art: Option<Tex>,
+    pub gloss: Option<Tex>,
+    /// Left, right, and whether the file's left edge is the one at the frame.
+    pub wings: [Option<(Tex, bool)>; 2],
+    pub marquee: Option<Tex>,
+    /// How deep inside the window (art pixels from its nearest edge) the art
+    /// has anything: the deepest pixel with alpha. The picture's middle is
+    /// clear when this is under the glass's band.
+    pub depth: f32,
+}
+
+static SOURCE_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+impl Sources {
+    fn of(art: &Art, extras: &Extras, gloss: Option<&Art>) -> Sources {
+        let [aw, ah] = art.size;
+        let win = art.win;
+        let (x0, y0) = (win.x0.max(0.0) as usize, win.y0.max(0.0) as usize);
+        let (x1, y1) = ((win.x1.max(0.0) as usize).min(aw), (win.y1.max(0.0) as usize).min(ah));
+        let mut depth = 0usize;
+        for y in y0..y1 {
+            let dy = (y - y0).min(y1 - 1 - y);
+            if dy < depth {
+                continue;
+            }
+            for x in x0..x1 {
+                if art.rgba[(y * aw + x) * 4 + 3] > 0 {
+                    depth = depth.max((x - x0).min(x1 - 1 - x).min(dy) + 1);
+                }
+            }
+        }
+        Sources {
+            id: SOURCE_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            art: Some(Tex::from_rgba(art.size, &art.rgba)),
+            gloss: gloss.map(|g| Tex::from_gloss(g.size, &g.rgba)),
+            wings: extras.wings.each_ref().map(|w| w.as_ref().map(|(p, l)| (Tex::from_rgba(p.size, &p.rgba), *l))),
+            marquee: extras.marquee.as_ref().map(|m| Tex::from_rgba(m.size, &m.rgba)),
+            depth: depth as f32,
+        }
+    }
+}
+
+/// What the surround pass needs to draw a frame in a window: the sources
+/// (uploaded once) and the layout for this window's size, as the floats of
+/// `FrameP` in `surround_frame.wgsl`.
+#[derive(Clone)]
+pub struct Draw {
+    pub sources: std::sync::Arc<Sources>,
+    pub params: std::sync::Arc<[f32; FRAME_F32]>,
+    /// The art has something in the picture's middle beyond the glass's band:
+    /// the surround pass then draws the whole window.
+    pub middle: bool,
+    /// The fill beside the frame, and each side's space in pixels (the wall
+    /// the screen lights when the fill is dark).
+    pub fill: Fill,
+    pub side: f32,
+    /// The gloss mask is drawn with the frame.
+    pub gloss: bool,
+}
+
+impl Draw {
+    /// The window columns and rows where one thing meets another (slice
+    /// edges, the frame's rectangle, the side columns, the marquee), for the
+    /// tests, which allow filtering differences within a pixel of them.
+    #[cfg(test)]
+    pub fn seams(&self) -> [Vec<f32>; 2] {
+        let p = &self.params;
+        let mut xs = vec![p[8], p[8] + p[10], p[12], p[13], p[14], p[15], p[60], p[60] + p[62], p[4], p[4] + p[6]];
+        let mut ys = vec![p[9], p[9] + p[11], p[61] + p[63], p[5], p[5] + p[7]];
+        ys.extend(&p[28..32]);
+        for (j, start) in [P_TOP, P_MID, P_BOT].into_iter().enumerate() {
+            xs.extend((0..p[64 + j] as usize).map(|i| p[start + i * 2]));
+        }
+        [xs, ys]
+    }
+}
+
+/// Floats in the shader's `FrameP` block, and where its parts are.
+pub const FRAME_F32: usize = 220;
+/// Most columns in a row of slices' edges (the middle row has four).
+pub const MAX_EDGES: usize = 36;
+const P_TOP: usize = 68;
+const P_MID: usize = P_TOP + MAX_EDGES * 2;
+const P_BOT: usize = P_MID + 8;
+
 /// The frame for `game`: the player's pick (a file name in `dir`, "" for
 /// none), else the first usable file `files` finds. Files that cannot be
 /// frames are logged and skipped.
@@ -993,12 +1158,14 @@ pub fn lookup(dir: &Path, game: &romset::Game, pick: &str) -> Option<Frame> {
 
 impl Frame {
     fn new(name: String, art: Art, sidecar: Sidecar, extras: Extras, gloss: Option<Art>) -> Frame {
+        let sources = Sources::of(&art, &extras, gloss.as_ref()).into();
         Frame {
             name,
             art: art.into(),
             sidecar,
             extras: extras.into(),
             gloss: gloss.map(Into::into),
+            sources,
             cache: None,
             pending: None,
             failed: None,
@@ -1644,6 +1811,131 @@ impl Frame {
         picture_top(&self.art, plan.fit, w, h, plan.aspect, self.top(plan, w, h))
     }
 
+    /// What the surround pass draws for a `w` x `h` window, from the frame's
+    /// sources and this size's layout: the same picture `compose_in` makes,
+    /// done by the shader. None for a window too small for a frame, or a
+    /// layout that is not finite (a hostile sidecar). `backdrop_too`: with its
+    /// dark backdrop all over (the spill replaces that otherwise).
+    pub fn draw(&self, plan: Plan, w: u32, h: u32, backdrop_too: bool) -> Option<Draw> {
+        if w < MIN_SIDE || h < MIN_SIDE {
+            return None;
+        }
+        let (wf, hf) = (w as f32, h as f32);
+        let fill = self.fill_in(plan, w, h);
+        let top = self.top(plan, w, h);
+        let l = layout_top(&self.art, plan.fit, wf, hf, plan.aspect, top);
+        let pic = picture_top(&self.art, plan.fit, w, h, plan.aspect, top).map(|v| v as f32);
+        let bands = l.bands.iter().flatten().flatten();
+        let all = [&l.pic, &l.fr, &l.x, &l.y, &l.u, &l.v].into_iter().flatten().chain(bands).chain([&l.rad]);
+        if !all.clone().all(|v| v.is_finite() && v.abs() < 1.0e7) {
+            return None;
+        }
+        let mut p = [0.0f32; FRAME_F32];
+        let src = &self.sources;
+        let art = &self.art;
+        let procedural = plan.fit == Fit::Procedural;
+        let gloss = !procedural && src.gloss.is_some();
+        // What is under the frame: the backdrop all over, or the columns beside it.
+        let side_l = (l.fr[0].round().max(0.0) as usize).min(w as usize);
+        let side_r = ((l.fr[0] + l.fr[2]).round().max(0.0) as usize).clamp(side_l, w as usize);
+        let seam = [l.fr[0].round().max(0.0) as usize, (l.fr[0] + l.fr[2]).round().min(wf) as usize];
+        let mut back = 0u32;
+        if backdrop_too {
+            back = 4;
+        } else if fill == Fill::Dark {
+            back = 3;
+        } else if fill == Fill::Wings {
+            back = (src.wings[0].is_some() as u32) | (src.wings[1].is_some() as u32) << 1;
+        }
+        // The wings: for each side, the share of a panel drawn and how it is scaled.
+        let mut wing_bits = 0u32;
+        let shadow = (wf * 0.025).max(1.0);
+        let (mut need, mut ww_of, mut kx) = ([0.0f32; 2], [1.0f32; 2], [1.0f32; 2]);
+        if fill == Fill::Wings {
+            for (side, wing) in src.wings.iter().enumerate() {
+                let Some((tex, inner_left)) = wing else { continue };
+                let space = if side == 0 { seam[0] } else { (w as usize).saturating_sub(seam[1]) };
+                if space < 2 {
+                    continue;
+                }
+                let (tw, th) = (tex.size[0] as f32, tex.size[1] as f32);
+                let ww = ((tw * hf / th).round() as usize).max(1);
+                let n = ww.min(space);
+                let take = ((n as f32 * tw / ww as f32).ceil() as usize).clamp(1, tex.size[0] as usize);
+                wing_bits |= 1 << side;
+                need[side] = n as f32;
+                ww_of[side] = ww as f32;
+                kx[side] = take as f32 / n as f32;
+                let at = [44, 48][side];
+                p[at..at + 4].copy_from_slice(&[tw, th, kx[side], *inner_left as u8 as f32]);
+            }
+        }
+        // The marquee above the frame, centred on it.
+        let mut marquee = false;
+        if let (Fill::Wings, Some(m), true) = (fill, src.marquee.as_ref(), top >= 1.0) {
+            let mh = top.round();
+            let mw = ((m.size[0] as f32 * mh / m.size[1] as f32).round()).max(1.0);
+            p[60..64].copy_from_slice(&[(l.fr[0] + l.fr[2] / 2.0 - mw / 2.0).round(), 0.0, mw, mh]);
+            marquee = true;
+        }
+        // The frame's feathered edges (with the spill behind, not the backdrop).
+        let feathered = !backdrop_too;
+        let sides = fill == Fill::Spill;
+        let fw = (wf * 0.03).max(1.0);
+        let border = [l.pic[0] - l.fr[0], l.pic[1] - l.fr[1]];
+        let (x1, y1) = (l.fr[0] + l.fr[2], l.fr[1] + l.fr[3]);
+        let flags = gloss as u32 | (marquee as u32) << 1 | (feathered as u32) << 2 | (sides as u32) << 3;
+        p[0..4].copy_from_slice(&[if procedural { 2.0 } else { 1.0 }, back as f32, wing_bits as f32, flags as f32]);
+        p[4..8].copy_from_slice(&pic);
+        p[8..12].copy_from_slice(&l.fr);
+        p[12..16].copy_from_slice(&[side_l as f32, side_r as f32, seam[0] as f32, seam[1] as f32]);
+        let tint = art.avg.map(|c| 6.0 + c * 0.07);
+        p[16..20].copy_from_slice(&[tint[0], tint[1], tint[2], l.rad]);
+        let outer_r = l.rad + (pic[0] - l.fr[0]) * 0.7;
+        let base = art.avg.map(|c| c * 0.55);
+        p[20..24].copy_from_slice(&[base[0], base[1], base[2], outer_r]);
+        p[24..28].copy_from_slice(&[l.fr[0].round(), l.fr[1].round(), l.fr[2].round(), l.fr[3].round()]);
+        p[36..40].copy_from_slice(&[(border[0].max(0.0) * 0.4).min(fw), (border[1].max(0.0) * 0.4).min(fw), fw, 0.0]);
+        let on = |b: bool| b as u8 as f32;
+        p[40..44].copy_from_slice(&[
+            on(sides && l.fr[0] > 1.0),
+            on(sides && x1 < wf - 1.0),
+            on(l.fr[1] > 1.0),
+            on(y1 < hf - 1.0),
+        ]);
+        p[52..56].copy_from_slice(&[shadow, need[0], need[1], 0.0]);
+        p[56..60].copy_from_slice(&[ww_of[0], ww_of[1], 0.0, 0.0]);
+        if !procedural {
+            let [aw, ah] = art.size.map(|v| v as f32);
+            let at = |t: f32, size: f32| t.round().clamp(0.0, size);
+            p[28..32].copy_from_slice(&l.y.map(|t| t.round()));
+            p[32..36].copy_from_slice(&l.v.map(|t| at(t * ah, ah)));
+            let mut n = [0usize; 3];
+            for (j, start) in [P_TOP, P_MID, P_BOT].into_iter().enumerate() {
+                let (cx, cu) = l.columns(j);
+                if cx.len() > MAX_EDGES {
+                    return None;
+                }
+                n[j] = cx.len();
+                for (i, (x, u)) in cx.iter().zip(&cu).enumerate() {
+                    p[start + i * 2] = x.round();
+                    p[start + i * 2 + 1] = at(u * aw, aw);
+                }
+            }
+            p[64..67].copy_from_slice(&n.map(|v| v as f32));
+        }
+        // The art over the picture's middle: its deepest alpha against the glass's band.
+        let [aw, ah] = art.size.map(|v| v.max(1) as f32);
+        let win = art.win;
+        let scale = (l.fr[2] / aw)
+            .max(l.fr[3] / ah)
+            .max(pic[2] / (win.x1 - win.x0).max(1.0))
+            .max(pic[3] / (win.y1 - win.y0).max(1.0));
+        let middle = !procedural && src.depth * scale >= crate::surround_gpu::band(pic[3] as u32) as f32;
+        let side = if matches!(fill, Fill::Dark | Fill::Wings) { l.fr[0].max(0.0) } else { 0.0 };
+        Some(Draw { sources: self.sources.clone(), params: std::sync::Arc::new(p), middle, fill, side, gloss })
+    }
+
     fn key(&self, plan: Plan, w: u32, h: u32, backdrop_too: bool) -> Key {
         let pic = self.picture(plan, w, h).map(|v| v as i32);
         let top = self.top(plan, w, h);
@@ -1840,6 +2132,139 @@ fn outside(r: [f32; 4], pic: [f32; 4]) -> [f32; 4] {
         .filter(|p| p[2] > 0.5 && p[3] > 0.5)
         .max_by(|a, b| (a[2] * a[3]).total_cmp(&(b[2] * b[3])))
         .unwrap_or(PARKED)
+}
+
+/// Synthetic frames for the GPU's tests (`surround_gpu/frame_tests.rs`): art
+/// made here (never a real frame), and the CPU composition the GPU is held to.
+#[cfg(test)]
+pub(crate) mod testkit {
+    use super::*;
+
+    fn lerp(a: f32, b: f32, t: f32) -> f32 {
+        a + (b - a) * t
+    }
+
+    /// Straight RGBA of a synthetic frame `w` x `h`: smooth gradients, fine
+    /// stripes in the top band (a deck to keep), bolts with hard edges, a
+    /// half-clear outer rim, and a rounded see-through window (anti-aliased,
+    /// carrying colour at alpha 0 as a real frame's cut-out does).
+    pub fn art_pixels(w: usize, h: usize) -> Vec<u8> {
+        let (fw, fh) = (w as f32, h as f32);
+        let win = [0.14 * fw, 0.13 * fh, 0.86 * fw, 0.86 * fh];
+        let r = 0.05 * fh;
+        let mut px = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            for x in 0..w {
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let mut c =
+                    [lerp(40.0, 220.0, fx / fw), lerp(210.0, 60.0, fy / fh), 90.0 + 50.0 * (fy / fh * 6.0).sin()];
+                if fy < win[1] * 0.8 && ((x / 4 + y / 4) % 2 == 0) {
+                    c = c.map(|v| v * 0.5);
+                }
+                for (bx, by) in [(0.05, 0.06), (0.95, 0.06), (0.05, 0.94), (0.95, 0.94), (0.5, 0.95)] {
+                    if ((fx - bx * fw).powi(2) + (fy - by * fh).powi(2)).sqrt() < 0.025 * fh {
+                        c = [240.0, 240.0, 200.0];
+                    }
+                }
+                let rim = fx.min(fy).min(fw - fx).min(fh - fy);
+                let mut a = (rim / 5.0).clamp(0.0, 1.0);
+                let (cx, cy) = ((win[0] + win[2]) / 2.0, (win[1] + win[3]) / 2.0);
+                let (hx, hy) = ((win[2] - win[0]) / 2.0, (win[3] - win[1]) / 2.0);
+                let sd = sd_round(fx, fy, (cx, cy), (hx, hy), r);
+                a *= (0.5 + sd).clamp(0.0, 1.0);
+                if a == 0.0 {
+                    c = [30.0, 200.0, 40.0];
+                }
+                px.extend_from_slice(&[c[0] as u8, c[1] as u8, c[2] as u8, (a * 255.0).round() as u8]);
+            }
+        }
+        px
+    }
+
+    pub fn art(w: usize, h: usize) -> Art {
+        from_pixels("synthetic", [w, h], art_pixels(w, h), None).expect("a window")
+    }
+
+    /// A wing or marquee picture: a gradient with a bright edge at its left.
+    fn pic(w: usize, h: usize) -> Pic {
+        let mut rgba = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            for x in 0..w {
+                let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
+                let edge = if x < 3 { 255.0 } else { 0.0 };
+                let stripe = if (y / 4) % 2 == 0 { 30.0 } else { 0.0 };
+                rgba.extend_from_slice(&[
+                    (edge + 200.0 * u + stripe).min(255.0) as u8,
+                    (60.0 + 150.0 * v) as u8,
+                    (230.0 - 150.0 * u) as u8,
+                    if y < 2 { 160 } else { 255 },
+                ]);
+            }
+        }
+        Pic { size: [w, h], rgba }
+    }
+
+    /// A frame of synthetic art `size`, its `sidecar` lines, with wings and a
+    /// marquee when the sidecar names them (file names are ignored; the
+    /// pictures are made here) and a gloss mask when it names one.
+    pub fn frame(size: [usize; 2], sidecar: &str) -> Frame {
+        let (sidecar, bad) = Sidecar::parse(sidecar);
+        assert!(bad.is_empty(), "{bad:?}");
+        let mut art = art(size[0], size[1]);
+        let k = art.size[0] as f32 / size[0] as f32;
+        art.keep = sidecar.keep.clone().map(|b| b.into_iter().map(|s| s.map(|v| v * k)).collect());
+        let extras = Extras {
+            wings: [0, 1].map(|i| sidecar.wings[i].as_ref().map(|w| (pic(60, 360), w.inner_left))),
+            marquee: sidecar.marquee.as_ref().map(|_| pic(600, 50)),
+        };
+        let gloss = sidecar.gloss.as_ref().map(|_| {
+            let mut rgba = Vec::with_capacity(art.rgba.len());
+            for (i, a) in art.rgba.as_chunks::<4>().0.iter().enumerate() {
+                let (x, y) = (i % art.size[0], i / art.size[0]);
+                let l = ((x * 255 / art.size[0]) as u8 / 2 + if (y / 40) % 2 == 0 { 120 } else { 0 }).min(255);
+                rgba.extend_from_slice(&[l, l, l, a[3]]);
+            }
+            Art { size: art.size, rgba, win: art.win, avg: art.avg, keep: art.keep.clone() }
+        });
+        Frame::new("synthetic.png".into(), art, sidecar, extras, gloss)
+    }
+
+    /// The CPU composition: the frame, and its gloss mask.
+    pub fn cpu(
+        f: &Frame,
+        plan: Plan,
+        w: u32,
+        h: u32,
+        backdrop_too: bool,
+    ) -> (egui::ColorImage, Option<egui::ColorImage>) {
+        let done = f.job(plan, w, h, backdrop_too).run();
+        let mut frame = done.frame;
+        if backdrop_too {
+            // The old composition left the backdrop's colour (at alpha 0) in the picture's
+            // opening, under the frame's soft edge; the surround pass has always cut it to the
+            // alpha (the seam fix), and the shader never has it. Take it out of the reference.
+            let pic = f.picture(plan, w, h).map(|v| v as f32);
+            let bd = backdrop(w as usize, h as usize, pic, f.art.avg);
+            for y in 0..h as usize {
+                for x in 0..w as usize {
+                    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                    if fx > pic[0] && fx < pic[0] + pic[2] && fy > pic[1] && fy < pic[1] + pic[3] {
+                        let i = y * w as usize + x;
+                        let c = frame.pixels[i];
+                        let k = (255 - c.a() as u32) as f32 / 255.0;
+                        let un = |v: u8, b: u8| (v as f32 - b as f32 * k).round().clamp(0.0, 255.0) as u8;
+                        frame.pixels[i] = egui::Color32::from_rgba_premultiplied(
+                            un(c.r(), bd[i * 4]),
+                            un(c.g(), bd[i * 4 + 1]),
+                            un(c.b(), bd[i * 4 + 2]),
+                            c.a(),
+                        );
+                    }
+                }
+            }
+        }
+        (frame, done.gloss)
+    }
 }
 
 #[cfg(test)]

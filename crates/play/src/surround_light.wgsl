@@ -75,8 +75,11 @@ fn soft_clip(x: vec3f) -> vec3f {
 // How glossy the frame is at `p`: the optional mask, else a band along the window.
 fn gloss_at(p: vec2f, d: f32, flags: u32) -> f32 {
     if ((flags & 64u) != 0u) {
-        let m = textureSampleLevel(tex_c, smp, p / pr.size, 0.0);
-        return clamp(m.r / max(m.a, 0.004), 0.0, 1.0);
+        // Where the mask is the art (not on a fill): the same texel as the art's.
+        let h = slice_hit(p);
+        if (!h.ok) { return 0.0; }
+        let m = tex_box(t_gloss, h.c, h.lo, h.hi, h.g);
+        return clamp(m.r / max(m.g, 0.004), 0.0, 1.0);
     }
     return 1.0 - smoothstep(0.0, 0.07 * pr.pic.w, d);
 }
@@ -130,7 +133,7 @@ fn lit_frame(p: vec2f, f: vec4f, flags: u32, mean_rgb: vec3f) -> vec4f {
 // Whether a frame or strip is beside the picture's edge at `q` (just outside it).
 fn frame_beside(q: vec2f, flags: u32) -> f32 {
     if ((flags & 8u) != 0u) {
-        return textureSampleLevel(tex_b, smp, clamp(q, vec2f(0.0), pr.size - 1.0) / pr.size, 0.0).a;
+        return bezel_at(clamp(q, vec2f(0.5), pr.size - 0.5), false).a;
     }
     if ((flags & 16u) != 0u) {
         let r = pr.strip;
