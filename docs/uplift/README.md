@@ -147,8 +147,8 @@ Every design here is checked against these.
   without tags, and shader packs, cross games.
 - **Not every game has every side channel.** Per-polygon normals, lighting
   entries and matched motion need a native geometrizer. The chip path has
-  none, and `zerogun` and `pltkids` have no native geometrizer. A feature
-  that needs them says what it does without them.
+  none (no supported game is left on it by default). A feature that needs
+  them says what it does without them.
 - **Original art only** in what reModel itself ships, such as the
   showcase pack, with invented brands in place of real ones. What other
   authors share is their business (decided 2026-11-19).

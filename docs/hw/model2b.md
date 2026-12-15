@@ -38,8 +38,9 @@ words as uploaded) and the shared geometrizer code (3,117 words, code hash
 (`.29/.30`) mapped on the copro's external bus as `indy500`'s are
 (*unconfirmed* that its program reads them).
 `zerogun` (Zero Gunner, Psikyo, 1997) uploads copro and geometrizer
-programs of its own (the geometrizer's code hash `8c502dffb7ce9a1e`, not
-the shared one, so no native geometrizer runs it). It needed the i960 to
+programs of its own (the geometrizer's code hash `8c502dffb7ce9a1e`, a
+version of the shared one that the native geometrizer implements). It
+needed the i960 to
 keep the interrupt table it was initialised with and a keyed protection
 device ("The keyed protection device" below).
 `pltkids` (Pilot Kids, Psikyo, 1998) needed nothing more than `zerogun`
