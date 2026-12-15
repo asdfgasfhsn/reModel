@@ -300,53 +300,98 @@ fn the_shader_draws_the_reference_frames() {
     eprintln!("worst: {} away from seams, {} anywhere", worst.max, worst.max_all);
 }
 
-/// The CPU composition itself against the shader, on the same matrix.
+/// The shader's picture of a frame in a window of its own size, the whole window drawn.
+fn picture_of(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    f: &Frame,
+    plan: Plan,
+    [w, h]: [u32; 2],
+    backdrop: bool,
+) -> Rendered {
+    render(device, queue, f, plan, [w, h], backdrop)
+}
+
+/// The dark wall the backdrop is, where it is made (the formula the
+/// shader has; the pixels it gives are whole numbers, so one apart at most).
+fn wall_at(x: u32, y: u32, [w, h]: [u32; 2], avg: [f32; 3]) -> [u8; 4] {
+    let (dx, dy) =
+        ((x as f32 + 0.5 - w as f32 / 2.0) / (w as f32 / 2.0), (y as f32 + 0.5 - h as f32 / 2.0) / (h as f32 / 2.0));
+    let k = (1.0 - 0.55 * (dx * dx * 0.6 + dy * dy * 0.9)).clamp(0.25, 1.0);
+    let c = avg.map(|a| ((6.0 + a * 0.07) * k * 1.6) as u8);
+    [c[0], c[1], c[2], 255]
+}
+
+/// At 32:9 a wing is drawn once, fading into the dark wall: the outermost
+/// columns are the dark fill, nothing repeats beyond the wing.
 #[test]
-fn the_shader_draws_what_the_cpu_composed() {
+fn a_wing_is_drawn_once_and_fades_into_the_dark_wall() {
     let Some((device, queue)) = gpu(false) else { return };
-    let mut worst = Diff::default();
-    for c in cases() {
-        check(&device, &queue, &c, &cpu_want(&c), &mut worst);
-    }
-    eprintln!("worst: {} away from seams, {} anywhere", worst.max, worst.max_all);
-}
-
-fn cpu_want(c: &Case) -> Want {
-    let (f, plan, size, backdrop) = built(c);
-    let (cpu, gloss) = testkit::cpu(&f, plan, size[0], size[1], backdrop);
-    let frame = cpu.pixels.iter().flat_map(|p| p.to_array()).collect();
-    let gloss = gloss.map(|m| {
-        m.pixels
-            .iter()
-            .flat_map(|p| [if p.a() >= 128 { ratio(p.r(), p.a()) } else { 0 }, (p.a() >= 128) as u8 * 255, 0, 255])
-            .collect()
-    });
-    Want { frame, gloss }
-}
-
-/// Writes the references: `cargo test -p remodel-play --release --
-/// --ignored write_references` (from the CPU composition, while it exists).
-#[test]
-#[ignore = "writes the stored references"]
-fn write_references() {
-    let dir = reference_dir();
-    std::fs::create_dir_all(&dir).expect("a folder");
-    for c in cases() {
-        let want = cpu_want(&c);
-        let [w, h] = c.size;
-        std::fs::write(
-            dir.join(format!("{}.png", slug(c.name))),
-            png::encode_rgba(w as usize, h as usize, &want.frame),
-        )
-        .expect("written");
-        if let Some(g) = &want.gloss {
-            std::fs::write(
-                dir.join(format!("{}-gloss.png", slug(c.name))),
-                png::encode_rgba(w as usize, h as usize, g),
-            )
-            .expect("written");
+    let c = Case { sidecar: "wing = both Wing.png\n", fill: Some(Fill::Wings), ..case("wing", [3840, 1080]) };
+    let (f, plan, size, backdrop) = built(&c);
+    assert!(!backdrop);
+    let got = picture_of(&device, &queue, &f, plan, size, backdrop);
+    let draw = f.draw(plan, size[0], size[1], backdrop).expect("a frame");
+    let (w, h) = (size[0], size[1]);
+    let at = |x: u32, y: u32| -> [u8; 4] { got.rgba[((y * w + x) * 4) as usize..][..4].try_into().unwrap() };
+    let want = |x: u32, y: u32| wall_at(x, y, size, f.art.avg);
+    let apart = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).map(|(a, b)| (*a as i32 - b as i32).abs()).sum::<i32>();
+    // The synthetic wing is 60 x 360: 180 pixels wide at this height.
+    let ww = 180u32;
+    let (left, right) = (draw.params[8].round() as u32, (draw.params[8] + draw.params[10]).round() as u32);
+    assert!(left > ww * 2, "the side holds more than two wings at 32:9 ({left})");
+    for y in [0, 200, h / 2, h - 1] {
+        for x in [0, 1, left - ww - 1, left - 2 * ww, w - 1, right + ww + 1, right + 2 * ww] {
+            assert!(apart(at(x, y), want(x, y)) <= 3, "dark wall at {x},{y}: {:?} {:?}", at(x, y), want(x, y));
         }
     }
+    // The wing is there against the frame, fades toward its outer edge, and its far end is nearly the wall.
+    let y = h / 2;
+    let gap = |x: u32| apart(at(x, y), want(x, y));
+    assert!(gap(left - ww / 2) > 3, "wing body");
+    assert!(gap(left - 8) > gap(left - ww + 8) && gap(left - ww + 8) < gap(left - ww / 2), "it fades out");
+}
+
+/// A fill that is dark paints the side columns and a spill leaves them to
+/// the surround; the picture's opening is clear either way.
+#[test]
+fn each_fill_leaves_the_picture_clear_and_dark_paints_the_sides() {
+    let Some((device, queue)) = gpu(false) else { return };
+    for (fill, mode) in [(Fill::Dark, Mode::Both), (Fill::Spill, Mode::Both)] {
+        let c = Case { fill: Some(fill), mode, ..case("sides", [3840, 1080]) };
+        let (f, plan, size, backdrop) = built(&c);
+        let got = picture_of(&device, &queue, &f, plan, size, backdrop);
+        let alpha = |x: u32, y: u32| got.rgba[((y * size[0] + x) * 4 + 3) as usize];
+        let pic = f.picture(plan, size[0], size[1]);
+        assert!(pic[0] > 500);
+        assert_eq!(alpha(pic[0] + pic[2] / 2, pic[1] + pic[3] / 2), 0, "{fill:?}: the picture opening stays clear");
+        match fill {
+            Fill::Dark => assert_eq!(alpha(10, size[1] / 2), 255, "{fill:?}: the side is painted"),
+            _ => assert_eq!(alpha(10, size[1] / 2), 0, "spill: the surround draws the side"),
+        }
+    }
+}
+
+/// With the spill behind, the frame's outer edge fades into it; with the
+/// backdrop under it, the edge is whole.
+#[test]
+fn the_frames_outer_edge_fades_into_the_spill() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let size = [1280u32, 360];
+    let [with, without] = [Mode::Art, Mode::Both].map(|mode| {
+        let c = Case { mode, ..case("edge", size) };
+        let (f, plan, size, backdrop) = built(&c);
+        let got = picture_of(&device, &queue, &f, plan, size, backdrop);
+        let draw = f.draw(plan, size[0], size[1], backdrop).expect("a frame");
+        (got, draw.params[8])
+    });
+    assert!(with.1 > 2.0, "the frame is narrower than the window");
+    let x0 = with.1.ceil() as u32;
+    let alpha = |r: &Rendered, x: u32| r.rgba[(((size[1] / 2) * size[0] + x) * 4 + 3) as usize];
+    assert_eq!(alpha(&with.0, x0), 255, "with its backdrop the edge is whole");
+    assert!(alpha(&without.0, x0) < 60, "the edge starts clear: {}", alpha(&without.0, x0));
+    assert!(alpha(&without.0, x0 + 6) > alpha(&without.0, x0));
+    assert_eq!(alpha(&without.0, x0 + 40), 255, "inside, past the fade");
 }
 
 /// With `REMODEL_FRAME_DUMP=DIR`: each case's two pictures and their

@@ -3461,7 +3461,7 @@ impl Play {
             .map(|s| s.game.id)
             .filter(|_| self.values.bezel);
         let key = want.map(|id| (id.to_string(), true, self.values.bezel_frame.clone()));
-        // Asked redraws when a composition (or the lookup) is done.
+        // Asked to redraw when the lookup (the frame's decoding) is done.
         let wake: Option<bezel_frame::Wake> = self.gpu.as_ref().map(|g| {
             let w = g.window.clone();
             Arc::new(move || w.request_redraw()) as bezel_frame::Wake
@@ -3473,9 +3473,6 @@ impl Play {
                 Some(Ok(frame)) => {
                     self.frame_load = None;
                     self.frame = frame;
-                    if let Some(f) = &mut self.frame {
-                        f.wake = wake;
-                    }
                     true
                 }
                 Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
@@ -3501,9 +3498,6 @@ impl Play {
         // window decodes on a thread and draws without it until it is there.
         if self.opts.shot.is_some() || self.opts.shot_frames.is_some() {
             self.frame = bezel_frame::lookup(&bezel_frame::dir(), game, pick);
-            if let Some(f) = &mut self.frame {
-                f.wake = wake;
-            }
             return true;
         }
         // One thread decodes, the latest request only.

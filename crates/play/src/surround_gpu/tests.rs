@@ -149,14 +149,7 @@ pub(super) fn draw_of(img: &Image, gloss: Option<&Image>) -> Draw {
     // The middle row is the only one: its columns [0, 0, w, w].
     p[64..67].copy_from_slice(&[0.0, 4.0, 0.0]);
     p[140..148].copy_from_slice(&[0.0, 0.0, 0.0, 0.0, wf, wf, wf, wf]);
-    Draw {
-        sources: Arc::new(sources),
-        params: Arc::new(p),
-        middle: false,
-        fill: crate::bezel_frame::Fill::Spill,
-        side: 0.0,
-        gloss: gloss.is_some(),
-    }
+    Draw { sources: Arc::new(sources), params: Arc::new(p), middle: false, side: 0.0, gloss: gloss.is_some() }
 }
 
 fn frame_round(w: usize, h: usize, pic: [u32; 4]) -> Draw {
@@ -336,10 +329,17 @@ fn surround_pass_cost() {
             ("opaque frame, subtle", Mode::Art, true, false, Lighting::Subtle),
             ("opaque frame, cabinet", Mode::Art, true, false, Lighting::Cabinet),
             ("opaque frame, showroom", Mode::Art, true, false, Lighting::Showroom),
+            ("drawn frame, subtle", Mode::Art, true, false, Lighting::Subtle),
+            ("drawn frame, showroom", Mode::Art, true, false, Lighting::Showroom),
+            ("drawn wings 32:9, subtle", Mode::Art, true, false, Lighting::Subtle),
             ("strips, subtle", Mode::Art, false, false, Lighting::Subtle),
             ("strips, showroom", Mode::Art, false, false, Lighting::Showroom),
         ] {
             let opaque = name.starts_with("opaque");
+            let drawn = name.starts_with("drawn");
+            let wings = name.starts_with("drawn wings");
+            // The wings row is a 32:9 window of this height.
+            let w = if wings { h * 32 / 9 } else { w };
             let t = target(&device, &queue, w, h, |x, y| [(x / 8) as u8, (y / 8) as u8, 90, 255]);
             let mut s = Surround::new(&device, FORMAT);
             let pic_h = h * 9 / 10;
@@ -354,7 +354,15 @@ fn surround_pass_cost() {
                 let img = Image::fresh(Arc::new(egui::ColorImage::filled([160, 120], egui::Color32::from_gray(100))));
                 j.strip = Some((img, [0.0, 0.0, w as f32, h as f32]));
             }
-            if art {
+            if drawn {
+                // The real thing: the layout of a frame the shader draws from its art.
+                let sidecar = if wings { "wing = both Wing.png\nmarquee = Sign.png\n" } else { "" };
+                let f = crate::bezel_frame::testkit::frame([1920, 1080], sidecar);
+                let fill = if wings { Some(crate::bezel_frame::Fill::Wings) } else { None };
+                let plan = f.plan_fill(crate::bezel_frame::Wide::Stretch, w as f32 / h as f32, mode, fill).unwrap();
+                j.pic = f.picture(plan, w, h);
+                j.frame = Some(f.draw(plan, w, h, true).unwrap());
+            } else if art {
                 j.frame = Some(if opaque {
                     frame_round(w as usize, h as usize, j.pic)
                 } else {

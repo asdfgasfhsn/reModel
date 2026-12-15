@@ -201,6 +201,41 @@ replaced (before):
 | strips, subtle | 0.182 | 0.101 | 0.617 | 0.324 |
 | strips, showroom | 0.232 | 0.147 | 0.793 | 0.491 |
 
+The frame's art is drawn by this pass too (`surround_frame.wgsl`). The
+player uploads the art, the gloss mask, the wings and the marquee once, as
+loaded (premultiplied, with mips; the gloss as two 8-bit channels), and each
+draw gives the shader the layout for the window's size (the slice edges, the
+picture, the fills, the wing and marquee rectangles, 220 floats). For each
+pixel the shader finds its slice (the keep spans split the top and bottom
+bands), maps the pixel to a texel of the source art, and reads it with up to
+8 x 8 linear taps at a mip level chosen from the scale (so a big down-scale
+averages instead of shimmering), the taps kept inside the slice so a corner
+does not bleed into its neighbour. The plain "Frame only" frame, the backdrop,
+the wings with their fade, the marquee and the feather are arithmetic in the
+same shader. Nothing is composed on the CPU, so a resize is right on the next
+frame and `--shot` at any size draws the same way.
+It is held to the CPU composition it replaced by a test (worst difference 17
+of 255 anywhere and 16 away from slice edges, on synthetic art), and since
+then to stored small reference renders (`crates/play/src/surround_gpu/frame_refs/`).
+What drawing it costs, `surround_pass_cost` on the same card (ms, the mean;
+"drawn" rows use the real layout, art 1920 x 1080, the 32:9 row a window of
+that height; the "opaque" rows above are now a texture read too):
+
+| | 1080p | 4K |
+|---|---|---|
+| art only (see-through, was 0.019 / 0.060) | 0.076 | 0.227 |
+| opaque frame, subtle (was 0.129 / 0.373) | 0.261 | 0.692 |
+| opaque frame, showroom (was 0.190 / 0.563) | 0.277 | 0.819 |
+| drawn frame, subtle | 0.231 | 0.699 |
+| drawn frame, showroom | 0.265 | 0.876 |
+| drawn wings at 32:9, subtle (3840 x 1080, 7680 x 2160) | 0.477 | 1.616 |
+
+So the frame costs about 0.1 ms more at 1080p and 0.3 ms more at 4K than the
+single filtered read of a ready-made image did (0.2 to 0.3 ms at 1080p, 0.7
+to 0.9 at 4K, 1.4% and 4.2% of a 60 Hz frame at most), and nothing is paid
+on the CPU any more. At 32:9 (the dark and spill fills, and the wings at
+twice the pixels) the pass costs in proportion to the window's area.
+
 So the whole surround, lit, is about 0.2 ms at 1080p at most and about 0.6 ms
 at 4K, or 1.2% and 3.4% of a 60 Hz frame. Lighting is on by default with a
 frame (Subtle), so a frame costs 0.13 ms at 1080p and 0.38 ms at 4K instead

@@ -3675,16 +3675,16 @@ changes, not when a file changes. Editing a PNG, a `.txt` or a file it names
 (a wing, a marquee, a gloss mask) takes effect after the game is restarted,
 or after Bezel is set to Off and back. The Bezel row's list of frames is read
 again each time the menu opens (so a frame you have just saved is there to
-pick). A window being resized keeps its last frame image until the size has held
-for 150 ms; a new picture shape composes the frame again at once.
+pick). A window being resized has its frame drawn at the new size on the
+very next frame, with no wait.
 
-**Composing.** The frame is looked up and composed on worker threads, into
-one image the size of the window (with its gloss mask, for the same size),
-which the player filters and keeps until the window or picture shape
-changes. A game therefore has no frame for its first moments, and a window
-being resized shows the last image, stretched to the new size, until the new
-one is ready.
-`--shot` and `--shot-frames` compose at once and show the frame.
+**Drawing.** The frame is looked up and decoded on a worker thread when a
+game starts (the first moments of a game, until it is there, have no frame).
+Its art, gloss mask, wings and marquee are uploaded once, as loaded, and the
+GPU draws the frame from them each frame for the window's size (docs/gpu.md,
+"The surround pass"): nothing is composed on the CPU, nothing is kept at the
+window's size, and a resized window, a new picture shape and `--shot` or
+`--shot-frames` at any size all show the right frame at once.
 
 **Log messages.** What the frame code says goes to stderr, so to the
 terminal and to `<data>/play.log` (and to a problem report). The lines start
@@ -3700,7 +3700,6 @@ terminal and to `<data>/play.log` (and to a problem report). The lines start
   that is missing.
 - `bezel: gloss NAME: ...` and `bezel: NAME: ...`: a gloss mask, wing or
   marquee that could not be read or has a shape it may not have.
-- `bezel: composed 1920x1080 in 40 ms`: each composition, and how long it took.
 
 A frame that is not there at all says nothing. A cover that cannot be used
 is logged as `cover PATH: ...`.
@@ -3754,7 +3753,7 @@ A 1280x720 frame takes about 0.4 s.
 - Make the art at the size you will see it: 1920x1080 for a 1080p display,
   3840x2160 for 4K. Art smaller than the window is scaled up (soft); art
   larger is averaged down. Past 4096 a side it is scaled down on loading
-  anyway, and a bigger frame takes longer to compose (the log says how long).
+  anyway, and a bigger frame takes longer to load.
 - A frame fits the window as a whole, centred. The opening may sit anywhere
   in it: a deck under the picture and thin borders above are fine. When
   stretched, the picture is the opening, taking the picture's shape; when the
@@ -3870,7 +3869,7 @@ rules above (it needs the surface copy with Surround Art, else the fill is
 dark, and with Art the spill is turned on beside the frame). Wings needs a
 wing loaded (a `wing` line in the sidecar, whatever its `wide` says), so a
 frame without wing art offers no Wings; chosen anyway it acts as Auto.
-There was a Mirror fill; it was removed, and a sidecar's `wide = mirror` is logged as `bezel:` and ignored (the default fill is used). Changing the row composes the frame again. See "Bezel settings".
+There was a Mirror fill; it was removed, and a sidecar's `wide = mirror` is logged as `bezel:` and ignored (the default fill is used). Changing the row draws the frame again at once. See "Bezel settings".
 
 ### Bezel lighting
 
@@ -4071,8 +4070,7 @@ by egui, unlit) and the rest still draws. The pass runs on the window only
 (not in link play or the launcher's previews) and the web build does not
 have it. The border pass is scissored to the area outside the picture (and
 the thin band inside its edge), so the picture's middle costs nothing. Its
-GPU time is in `docs/gpu.md` ("The surround pass"); composing a frame is on
-the CPU, off the main thread, and logged. Image lamps (a lamp drawn from a
+GPU time, the frame's drawing included, is in `docs/gpu.md` ("The surround pass"). Image lamps (a lamp drawn from a
 picture) and `bind` targets for layer images are not in this slice.
 
 ### Covers
