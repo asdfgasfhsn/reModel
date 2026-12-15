@@ -1,7 +1,7 @@
 //! The surround (docs/play.md, "Bezels", "Surround layers (version 1,
 //! experimental)"): what is drawn round the game's picture, in a wgpu pass
 //! after the picture is composed (`surround_gpu`). This file is the part with
-//! no GPU in it: the Picture page's Surround setting, the layers, lamps and
+//! no GPU in it: the frame and glow switch (`Mode`), the layers, lamps and
 //! bindings a frame's sidecar declares, the bound signals and their remap and
 //! smoothing, and the flash limit on the small copy of the picture the spill
 //! is made from.
@@ -9,48 +9,31 @@
 //! Everything here is render only: nothing reads back into the game, so the
 //! emulated state cannot change with the surround on or off.
 
-/// The Picture page's Surround row (`surround` in the settings files).
+/// What is drawn round the picture, from the Frame row (`bezel`) and the
+/// Edge glow row (`edge_glow`): the render path's one switch. (Before the
+/// rows were split the Surround setting held it; `settings::migrate_surround`
+/// reads those files.)
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
-    /// The frame art as it was before the surround existed (the default).
+    /// The frame's art (or the built-in strips) alone: Edge glow off.
     #[default]
     Art,
-    /// The game's own picture carried outwards, no art.
+    /// The game's own picture carried outwards, no art: Frame off.
     Spill,
-    /// The frame art over the spill.
+    /// The frame's art (or the strips) over the glow.
     Both,
     /// Nothing round the picture.
     Off,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 4] = [Mode::Art, Mode::Spill, Mode::Both, Mode::Off];
-
-    pub fn parse(s: &str) -> Option<Mode> {
-        Some(match s.trim() {
-            "art" => Mode::Art,
-            "spill" => Mode::Spill,
-            "both" => Mode::Both,
-            "off" => Mode::Off,
-            _ => return None,
-        })
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Mode::Art => "art",
-            Mode::Spill => "spill",
-            Mode::Both => "both",
-            Mode::Off => "off",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Mode::Art => "Art",
-            Mode::Spill => "Spill",
-            Mode::Both => "Both",
-            Mode::Off => "Off",
+    /// The mode for a Frame that is drawn (or not) and Edge glow on or off.
+    pub fn of(frame: bool, glow: bool) -> Mode {
+        match (frame, glow) {
+            (true, false) => Mode::Art,
+            (false, true) => Mode::Spill,
+            (true, true) => Mode::Both,
+            (false, false) => Mode::Off,
         }
     }
 
@@ -660,15 +643,17 @@ mod tests {
         assert_eq!(v, 0.0);
     }
 
+    /// The Frame row and Edge glow make the mode: art alone, glow alone,
+    /// the art over the glow, or nothing.
     #[test]
-    fn mode_names_round_trip() {
-        for m in Mode::ALL {
-            assert_eq!(Mode::parse(m.name()), Some(m));
-        }
-        assert_eq!(Mode::default(), Mode::Art);
+    fn the_mode_is_made_of_frame_and_glow() {
+        assert_eq!(Mode::default(), Mode::of(true, false));
+        assert_eq!(Mode::of(true, false), Mode::Art);
+        assert_eq!(Mode::of(false, true), Mode::Spill);
+        assert_eq!(Mode::of(true, true), Mode::Both);
+        assert_eq!(Mode::of(false, false), Mode::Off);
         assert!(Mode::Art.art() && !Mode::Art.spill() && Mode::Both.art() && Mode::Both.spill());
         assert!(!Mode::Off.art() && !Mode::Off.spill() && Mode::Spill.spill() && !Mode::Spill.art());
-        assert_eq!(Mode::parse("rows"), None);
     }
 
     #[test]

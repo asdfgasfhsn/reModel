@@ -125,9 +125,9 @@ pub const PRESET_KEYS: [&str; 18] = [
 ];
 
 /// The Picture page's bezel rows: the frame (or the cabinet's art), what to
-/// do when the picture is shaped unlike it, and the surround. The player's,
-/// whatever the style.
-pub const BEZEL_KEYS: [&str; 6] = ["bezel", "bezel_frame", "bezel_wide", "bezel_fill", "surround", "lighting"];
+/// do when the picture is shaped unlike it, the edge glow and the lighting.
+/// The player's, whatever the style.
+pub const BEZEL_KEYS: [&str; 6] = ["bezel", "bezel_frame", "bezel_wide", "bezel_fill", "edge_glow", "lighting"];
 
 /// The rows that are the player's, whatever the style: the render
 /// resolution (what the GPU can do) and the Picture page's Screen section,
@@ -170,9 +170,11 @@ pub struct GameSettings {
     /// What fills the sides of an ultra-wide display beside a frame held at
     /// its stretch limit; None: the frame's own `wide`, else the default.
     pub bezel_fill: Option<crate::bezel_frame::Fill>,
-    /// What is drawn round the picture: the frame's art (today's), the
-    /// game's own picture carried outwards, both, or neither.
-    pub surround: crate::surround::Mode,
+    /// Edge glow: the game's own picture carried outwards (the spill, and
+    /// the streaks a frame's sidecar adds), behind any frame. (`surround`,
+    /// which held this with the frame's art, is read by `migrate_surround`
+    /// and never written.)
+    pub edge_glow: bool,
     /// How strongly the frame is lit by the picture; None: the frame's own
     /// suggestion (its sidecar), else Subtle (`bezel_light`).
     pub lighting: Option<crate::bezel_frame::Lighting>,
@@ -299,7 +301,7 @@ impl Default for GameSettings {
             bezel_frame: String::new(),
             bezel_wide: Default::default(),
             bezel_fill: None,
-            surround: Default::default(),
+            edge_glow: false,
             lighting: None,
             exact: false,
             smooth: false,
@@ -347,7 +349,7 @@ pub const KEYS: [&str; 57] = [
     "bezel_frame",
     "bezel_wide",
     "bezel_fill",
-    "surround",
+    "edge_glow",
     "lighting",
     "hud_edges",
     "exact",
@@ -418,6 +420,12 @@ pub fn tex_filters(max_anisotropy: u8) -> &'static [(&'static str, &'static str)
 pub const MAX_RUN_AHEAD: u32 = 3;
 
 impl GameSettings {
+    /// What is drawn round the picture: the frame (Frame not Off) and the
+    /// edge glow (`surround::Mode`).
+    pub fn surround(&self) -> crate::surround::Mode {
+        crate::surround::Mode::of(self.bezel, self.edge_glow)
+    }
+
     /// Setting `key` as text (as the files keep it).
     pub fn get(&self, key: &str) -> String {
         match key {
@@ -430,7 +438,7 @@ impl GameSettings {
             "bezel_frame" => self.bezel_frame.clone(),
             "bezel_wide" => self.bezel_wide.name().to_string(),
             "bezel_fill" => self.bezel_fill.map_or("auto", crate::bezel_frame::Fill::name).to_string(),
-            "surround" => self.surround.name().to_string(),
+            "edge_glow" => if self.edge_glow { "on" } else { "off" }.to_string(),
             "lighting" => self.lighting.map_or("auto", crate::bezel_frame::Lighting::name).to_string(),
             "exact" => self.exact.to_string(),
             "smooth" => self.smooth.to_string(),
@@ -539,7 +547,7 @@ impl GameSettings {
                 }
                 v => crate::bezel_frame::Fill::parse(v).map(|f| self.bezel_fill = Some(f)).is_some(),
             },
-            "surround" => crate::surround::Mode::parse(v).map(|m| self.surround = m).is_some(),
+            "edge_glow" => parse_bool(v).map(|x| self.edge_glow = x).is_some(),
             "lighting" => match v.trim() {
                 "auto" => {
                     self.lighting = None;
@@ -1071,15 +1079,60 @@ fn lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
 /// a warning.
 fn layer<'a>(file: &Path, lines: impl Iterator<Item = (&'a str, &'a str)>) -> Layer {
     let mut out = Layer::new();
+    let mut surround = None;
     for (k, v) in lines {
-        if GameSettings::default().set(k, v) {
+        if k == "surround" {
+            // The old setting, translated below (it is no longer a key).
+            match surround_parts(v) {
+                Some(parts) => surround = Some(parts),
+                None => {
+                    eprintln!("warning: {}: `surround = {v}` is not art, spill, both or off; ignored", file.display())
+                }
+            }
+        } else if GameSettings::default().set(k, v) {
             out.insert(k.to_string(), v.to_string());
         } else if KEYS.contains(&k) {
             eprintln!("warning: {}: `{k} = {v}` is not a value {k} takes; ignored", file.display());
         }
     }
     migrate_temporal(&mut out);
+    migrate_surround(&mut out, surround);
     out
+}
+
+/// What the old Surround value `v` (`art`, `spill`, `both`, `off`) comes to:
+/// whether Edge glow is on and whether the frame's art is drawn (Frame not
+/// Off). None for anything else. `--surround` is an alias for the same.
+pub fn surround_parts(v: &str) -> Option<(bool, bool)> {
+    Some(match v.trim() {
+        "art" => (false, true),
+        "spill" => (true, false),
+        "both" => (true, true),
+        "off" => (false, false),
+        _ => return None,
+    })
+}
+
+/// Files from before Edge glow had its own row kept it in `surround` (with
+/// whether the frame's art was drawn): read as `edge_glow`, and `bezel =
+/// false` where the art was off (`surround_parts`), in the file that has it.
+/// Where the art was on, `bezel = true` too unless the file says otherwise,
+/// so a game's `art` still beats a system's `spill`. A layer that has
+/// `edge_glow` already was written by the new rows and keeps them. One
+/// corner remains (docs/play.md, "Bezels"): each file is translated alone,
+/// so a system file's `surround = spill` no longer reaches a game file that
+/// sets only `bezel = true`: that game now shows its frame over the glow.
+pub fn migrate_surround(layer: &mut Layer, surround: Option<(bool, bool)>) {
+    let Some((glow, frame)) = surround else { return };
+    if layer.contains_key("edge_glow") {
+        return;
+    }
+    layer.insert("edge_glow".into(), if glow { "on" } else { "off" }.into());
+    if frame {
+        layer.entry("bezel".into()).or_insert_with(|| "true".into());
+    } else {
+        layer.insert("bezel".into(), "false".into());
+    }
 }
 
 /// Files from before the render resolution kept it in `temporal` (`taa`,
@@ -1479,6 +1532,93 @@ mod tests {
         assert_eq!(why[at], Source::CommandLine);
     }
 
+    /// The layer a settings file with `text` makes.
+    fn layer_of(file: &Path, text: &str) -> Layer {
+        layer(file, lines(text))
+    }
+
+    /// `edge_glow = on|off` (off by default) is one of the bezel keys and
+    /// the glow half of what `surround` held: the mode comes from it and Frame.
+    #[test]
+    fn the_edge_glow_key_parses() {
+        let mut g = GameSettings::default();
+        assert_eq!((g.edge_glow, g.get("edge_glow")), (false, "off".to_string()));
+        assert!(g.set("edge_glow", "on") && g.edge_glow && g.get("edge_glow") == "on");
+        assert!(g.set("edge_glow", "false") && !g.edge_glow);
+        let before = g.clone();
+        assert!(!g.set("edge_glow", "spill") && g == before);
+        assert!(!g.set("surround", "both"), "surround is no longer a key");
+        assert!(!KEYS.contains(&"surround") && !BEZEL_KEYS.contains(&"surround"));
+        assert!(KEYS.contains(&"edge_glow") && BEZEL_KEYS.contains(&"edge_glow"));
+    }
+
+    /// A file's `surround` is read as `edge_glow` and `bezel`: art is glow
+    /// off; spill is glow on with no frame; both is glow on; off is neither.
+    #[test]
+    fn the_old_surround_key_migrates_per_file() {
+        let read = |text: &str| {
+            let mut s = Settings::parse(text);
+            let v = s.resolve("daytona").0;
+            let layer = s.defaults.clone();
+            (v.edge_glow, v.bezel, layer)
+        };
+        let f = Path::new("play-settings.txt");
+        let table = [("art", false, true), ("spill", true, false), ("both", true, true), ("off", false, false)];
+        for (old, glow, frame) in table {
+            let (g, b, layer) = read(&format!("surround = {old}\n"));
+            assert_eq!((g, b), (glow, frame), "surround = {old}");
+            assert!(!layer.contains_key("surround"), "never kept (so never written)");
+            assert_eq!(layer["edge_glow"], if glow { "on" } else { "off" });
+            // Where the art was off the file says so; where it was on, it says so
+            // too, so that a game's art still beats a system's spill.
+            assert_eq!(layer["bezel"], if frame { "true" } else { "false" }, "{old}");
+            // The same through `layer`, whatever the order of the lines.
+            let l = layer_of(f, &format!("bezel = true\nsurround = {old}\n"));
+            assert_eq!(l["bezel"] == "true", frame, "{old}");
+        }
+        // Spill beats a `bezel = true` in the same file (it had no art).
+        assert!(!read("bezel = true\nsurround = spill\n").1);
+        // A `bezel = false` of the file's own stays where the art was on.
+        assert_eq!(
+            read("bezel = false\nsurround = both\n"),
+            (true, false, layer_of(f, "bezel = false\nedge_glow = on\n"))
+        );
+        // A file that has `edge_glow` already was written by the new rows.
+        assert!(!read("edge_glow = off\nsurround = both\n").0);
+        // An unknown value is dropped with a warning; nothing is set.
+        let (g, b, layer) = read("surround = rows\n");
+        assert_eq!((g, b, layer.contains_key("edge_glow")), (false, true, false));
+        // It is saved in the new form.
+        let mut s = Settings::parse("surround = both\n");
+        s.no_write = true;
+        let text = s.text();
+        assert!(text.contains("edge_glow = on") && !text.contains("surround"), "{text}");
+    }
+
+    /// Each file is translated alone: a system file's `surround = spill`
+    /// (glow, no frame) and a game file that sets only `bezel = true` give
+    /// the game its frame over the glow (the one corner the translation
+    /// accepts, docs/play.md, "Bezels").
+    #[test]
+    fn the_surround_migration_is_per_file() {
+        let sys = layer_of(Path::new("play-settings.txt"), "surround = spill\n");
+        let game = layer_of(Path::new("daytona/settings.txt"), "bezel = true\n");
+        let (v, _) = Settings::stack(&[(&sys, Source::AllGames), (&game, Source::Game)], "daytona");
+        assert!(v.bezel && v.edge_glow);
+        assert_eq!(v.surround(), crate::surround::Mode::Both);
+        // A game file with its own surround is its own.
+        let game = layer_of(Path::new("daytona/settings.txt"), "surround = art\n");
+        let (v, _) = Settings::stack(&[(&sys, Source::AllGames), (&game, Source::Game)], "daytona");
+        assert_eq!((v.bezel, v.edge_glow), (true, false), "art: the frame, no glow");
+        // `--surround` is the same translation.
+        for (old, parts) in
+            [("art", (false, true)), ("spill", (true, false)), ("both", (true, true)), ("off", (false, false))]
+        {
+            assert_eq!(surround_parts(old), Some(parts), "{old}");
+        }
+        assert_eq!(surround_parts("rows"), None);
+    }
+
     #[test]
     fn a_no_write_settings_writes_no_file_by_any_path() {
         let files = || {
@@ -1493,7 +1633,7 @@ mod tests {
         let v0 = s.resolve("daytona").0;
         let mut v = v0.clone();
         v.bezel = !v.bezel;
-        v.surround = crate::surround::Mode::Off;
+        v.edge_glow = !v.edge_glow;
         s.edit("daytona", &v);
         s.edit_system(&v);
         s.fullscreen = !s.fullscreen;

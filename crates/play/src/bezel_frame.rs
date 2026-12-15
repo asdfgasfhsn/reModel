@@ -26,7 +26,7 @@ pub const MIN_SIDE: u32 = 32;
 pub const MAX_KEEP: usize = 16;
 
 /// How the frame meets a picture whose shape differs from its window's
-/// (the "When wide" row; `bezel_wide` in the settings files).
+/// (the "Wide picture" row; `bezel_wide` in the settings files).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Wide {
     /// Nine slices: corners kept, edges stretched to the picture's shape.
@@ -60,9 +60,9 @@ impl Wide {
 
     pub fn label(self) -> &'static str {
         match self {
-            Wide::Stretch => "Stretch",
-            Wide::Frame => "Frame only",
-            Wide::Hide => "Hide",
+            Wide::Stretch => "Stretch frame",
+            Wide::Frame => "Plain frame",
+            Wide::Hide => "No frame",
         }
     }
 }
@@ -86,7 +86,7 @@ pub enum Fill {
 }
 
 impl Fill {
-    /// The fills the "Wide fill" row offers besides Auto, in its order.
+    /// The fills the "Side fill" row offers besides Auto, in its order.
     pub const ALL: [Fill; 3] = [Fill::Dark, Fill::Spill, Fill::Wings];
 
     pub fn name(self) -> &'static str {
@@ -100,7 +100,7 @@ impl Fill {
     pub fn label(self) -> &'static str {
         match self {
             Fill::Dark => "Dark",
-            Fill::Spill => "Spill",
+            Fill::Spill => "Glow",
             Fill::Wings => "Wings",
         }
     }
@@ -802,7 +802,7 @@ fn load_pic(dir: &Path, name: &str, shape: [f32; 2]) -> Option<Tex> {
 
 impl Extras {
     /// Whatever the sidecar's `wing` and `marquee` lines name, whatever its
-    /// `wide` says (the player's Wide fill may ask for Wings; `wide` only sets
+    /// `wide` says (the player's Side fill may ask for Wings; `wide` only sets
     /// the Auto default). Each is scaled down once to a small size. A wing or
     /// marquee that cannot be read is logged and left out.
     fn load(dir: &Path, side: &Sidecar) -> Extras {
@@ -1242,7 +1242,7 @@ impl Frame {
         self.plan_fill(wide, pa, surround, None)
     }
 
-    /// `plan` with the player's "Wide fill" choice (`bezel_fill`; None is
+    /// `plan` with the player's "Side fill" choice (`bezel_fill`; None is
     /// Auto: the sidecar's `wide`, else the default).
     pub fn plan_fill(
         &self,
@@ -1273,7 +1273,7 @@ impl Frame {
         self.fill_for(surround, None)
     }
 
-    /// A wing is loaded (the "Wide fill" row offers Wings only then).
+    /// A wing is loaded (the "Side fill" row offers Wings only then).
     pub fn has_wings(&self) -> bool {
         self.sources.wings.iter().any(|w| w.is_some())
     }
@@ -1820,7 +1820,7 @@ mod tests {
         Frame::new("f.png".into(), art(1600, 1100, (200, 100, 1400, 1000)), sidecar, extras, None)
     }
 
-    /// The player's Wide fill beats the sidecar's `wide`; Auto (None) leaves
+    /// The player's Side fill beats the sidecar's `wide`; Auto (None) leaves
     /// it; Wings with no wing loaded counts as Auto; the plan, and so the
     /// layout, follows it.
     #[test]

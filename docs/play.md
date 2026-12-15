@@ -1848,7 +1848,7 @@ without anti-aliasing and the rest); they show in the game.
 Settings come in layers, lowest first, as in the
 browser build: the built-in defaults, the defaults for all games, the
 game's own, then the command line (`--mix`, `--hud`, `--aspect`, `--bezel`,
-`--bezel-wide`, `--bezel-fill`, `--surround`, `--lighting`, `--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
+`--bezel-wide`, `--bezel-fill`, `--edge-glow`, `--surround`, `--lighting`, `--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
 never saved, unless a setting it gave is changed in the launcher or menu
 (that change is then kept as any other). A layer keeps only what it sets. **System settings write the all-games layer,
 and a game's settings pages (its page's Game settings, the Esc menu in play)
@@ -3564,23 +3564,27 @@ state hashes don't change.
 ## Bezels
 
 A bezel is artwork round or beside the game's picture. Three things can be
-drawn there, and the **Surround** row of the Picture page (below) picks
-which:
+drawn there, and the **Frame** and **Edge glow** rows of the Picture page
+(below) pick which. **Frame** alone decides whether art is drawn:
 
-- **The built-in strips** (Surround Art only): with the 4:3 aspect in a wider
-  window the game's own bezel fills the sides: original artwork, one per game
-  (`assets/bezels/README.md`; a clone uses its parent's), as tall as the
-  picture and centred on it. A wide view draws the game there instead, so it
-  shows none, nor does a window 4:3 or taller. They are built into the binary
-  (`crates/play/build.rs`) and drawn by `crates/play/src/bezel.rs`, or by the
-  surround pass when they are lit ("Bezel lighting", below). Surround Both
-  draws no strips: with no frame of your own, Both is the spill alone.
-- **Your own frame** (Surround Art or Both): a PNG or WebP with a see-through
+- **The built-in strips** (Frame Auto, with no frame file of yours): with the
+  4:3 aspect in a wider window the game's own bezel fills the sides: original
+  artwork, one per game (`assets/bezels/README.md`; a clone uses its parent's),
+  as tall as the picture and centred on it. A wide view draws the game there
+  instead, so it shows none, nor does a window 4:3 or taller. They are built
+  into the binary (`crates/play/build.rs`) and drawn by
+  `crates/play/src/bezel.rs`, or by the surround pass when they are lit
+  ("Bezel lighting", below). They are the fallback frame in every case:
+  with Edge glow on too they are drawn over the glow, which then shows only
+  above and below a 4:3 picture (the strips cover both sides), or in a window
+  4:3 or taller. (Before the rows were split, Surround Both hid the strips;
+  for that picture set Frame to Off.)
+- **Your own frame** (Frame Auto or a file): a PNG or WebP with a see-through
   window the game shows in, drawn at any picture shape, including a window
   4:3 or taller. It replaces the strips. "Your own frames", below, says how
   to make one.
-- **The spill** (Surround Spill or Both): the game's own picture carried
-  outwards ("Surround layers", below).
+- **The edge glow** (Edge glow On): the game's own picture carried outwards,
+  behind any frame ("Surround layers", below).
 
 All of it is drawn by one wgpu pass over the window, after the game's picture
 and before the menu, and it is only drawn: emulation, the HUD and the light
@@ -3592,51 +3596,83 @@ of it, and the web build has none.
 ### Bezel settings
 
 The Picture page of the Esc menu (and of System settings) has a Bezel
-section under the Screen rows. The rows are, in the menu's order:
+section under the Screen rows. It has five rows, always there and always in
+this order, so that on a pad the fifth row is always the fifth row:
 
-1. **Surround** (always shown): **Art** (the default: the frame, or the
-   built-in strips, as before), **Spill** (the game's own picture carried
-   outwards instead of art), **Both** (the frame over the spill), **Off**
-   (nothing round the picture). Key `surround = art|spill|both|off`,
-   `--surround`.
-2. **Frame lighting**: Auto, Off, Subtle, Cabinet, Showroom ("Bezel
-   lighting", below). Shown where the game has Bezel rows (built-in art or a
-   frame found; in System settings always), Bezel is not Off and Surround
-   is Art, or Both with a frame (in Both it lights a frame only, so with no
-   frame the row is hidden). Key `lighting =
-   auto|off|subtle|cabinet|showroom` (`auto`, the default, is the frame's own
-   suggestion, else Subtle), `--lighting`.
-3. **Bezel**: Off, Auto (the lookup in "Your own frames"), or one of the
-   frames found that apply to this game, by file name. Shown where the game
-   has Bezel rows. Keys `bezel = true|false` (`on` and `auto` also read as
-   true, `off` as false; `--bezel on|off|auto`) and `bezel_frame = FILE`
-   (a plain file name in the bezels folder; empty for Auto; `--bezel FILE`
-   sets both).
-4. **When wide**: Stretch, Frame only, Hide ("Picture shapes", below). Shown
-   when there are frames for the game (and in System settings). Key
-   `bezel_wide = stretch|frame|hide` (`procedural` also reads as `frame`),
-   `--bezel-wide`.
-5. **Wide fill**: Auto, Dark, Spill, Wings: what fills the sides of
-   an ultra-wide display once the picture is held at the frame's stretch
-   limit ("Picture shapes and ultra-wide displays"). Auto is the frame's own
-   `wide`, else the default (spill with Surround Spill or Both, else dark;
-   the row says which, as "Auto (Spill)"). Wings is offered only when the
-   frame has a wing loaded (in System settings always); chosen with none
-   loaded it acts as Auto. Shown where a frame is in use, Bezel is not Off,
-   Surround is Art or Both and When wide is not Hide (in System settings
-   whenever those last three hold); it does not depend on the window's
-   shape, so it is there before going fullscreen. Key `bezel_fill =
-   auto|dark|spill|wings`, `--bezel-fill`.
+1. **Frame**: Off, Auto (the lookup in "Your own frames"), or one of the
+   frames found that apply to this game, by file name. Auto's value says what
+   it found: "Auto (daytona.png)", or "Auto (strips)" for the built-in
+   strips. Keys `bezel = true|false` (`on` and `auto` also read as true, `off`
+   as false; `--bezel on|off|auto`) and `bezel_frame = FILE` (a plain file
+   name in the bezels folder; empty for Auto; `--bezel FILE` sets both).
+2. **Edge glow**: Off (the default) or On: the game's own picture carried
+   outwards as light (the spill, and the streaks a frame's sidecar adds),
+   behind any frame. Key `edge_glow = on|off`, `--edge-glow on|off`.
+3. **Frame lighting**: Auto, Off, Subtle, Cabinet, Showroom ("Bezel
+   lighting", below). It lights whatever Frame draws, the strips included.
+   Key `lighting = auto|off|subtle|cabinet|showroom` (`auto`, the default, is
+   the frame's own suggestion, else Subtle), `--lighting`.
+4. **Wide picture**: Stretch frame, Plain frame, No frame ("Picture shapes",
+   below). Applies to your own frames. Key `bezel_wide =
+   stretch|frame|hide` (`procedural` also reads as `frame`; the labels are
+   new, the values are as they were), `--bezel-wide`.
+5. **Side fill**: Auto, Dark, Glow, Wings: what fills the sides of an
+   ultra-wide display once the picture is held at the frame's stretch limit
+   ("Picture shapes and ultra-wide displays"). Auto is the frame's own
+   `wide`, else Glow with Edge glow on, else Dark (the row says which, as
+   "Auto (Glow)"). Wings is offered only when the frame has a wing loaded (in
+   System settings always); chosen with none loaded it acts as Auto. It does
+   not depend on the window's shape, so it is there before going fullscreen.
+   Key `bezel_fill = auto|dark|spill|wings` (`spill` is the Glow choice),
+   `--bezel-fill`.
 
-These moved from the Display page, which no longer has a Bezel row.
-The six keys (`bezel`, `bezel_frame`, `bezel_wide`, `bezel_fill`, `surround`, `lighting`)
-are the player's whatever the picture style: choosing a style does not set
-them, and the Picture page's reset drops them with the rest.
+A row that cannot do anything right now stays in its place, dimmed, with no
+arrows, and its value says why; what it holds is kept and comes back when
+the row applies again. The reasons, first match wins:
+
+| Row | Reason shown | When |
+|---|---|---|
+| Frame | No art found | the game has no strips and no frame of yours |
+| Frame lighting | No art found | as above |
+| Frame lighting | Frame is off | Frame is Off |
+| Wide picture | Frame is off | Frame is Off |
+| Wide picture | No frame file | none of your frames applies to the game (so only the strips can be drawn) |
+| Side fill | Frame is off, No frame file | as Wide picture |
+| Side fill | No frame when wide | Wide picture is No frame |
+
+Edge glow is never dimmed. In System settings there is no game to ask, so
+only Frame Off dims the rows under it. The six keys (`bezel`, `bezel_frame`,
+`bezel_wide`, `bezel_fill`, `edge_glow`, `lighting`) are the player's whatever
+the picture style: choosing a style does not set them, and the Picture page's
+reset drops them with the rest.
+
+**The old Surround row.** The first version of these settings had one
+Surround row (`surround = art|spill|both|off`, `--surround`) that tied the
+frame and the glow together. It is retired and never written. A file that has
+it is read once and translated, file by file (the system's file and each
+game's own alone):
+
+| `surround` | becomes |
+|---|---|
+| `art` | `edge_glow = off` (and `bezel = true` unless the file sets `bezel`) |
+| `spill` | `edge_glow = on`, `bezel = false` |
+| `both` | `edge_glow = on` (and `bezel = true` unless the file sets `bezel`) |
+| `off` | `edge_glow = off`, `bezel = false` |
+
+A file that already has `edge_glow` keeps its rows and the `surround` line is
+ignored. `--surround` is kept as an alias that sets the same two keys for
+that run. The translation is per file, so one inheritance corner changes: a
+system file with `surround = spill` and a game file that sets only `bezel =
+true` showed the glow alone before; now the game shows its frame over the glow
+(the system's `edge_glow = on` reaches it, and its own `bezel = true` is no
+longer overridden). Set the game's Edge glow Off, or its Frame Off, to choose.
+The strips drawn over the glow (above) are the other change. Only settings
+files written by the branch builds had a `surround` key.
 
 ### Your own frames
 
 **Where.** Frames go in `<data>/bezels/` (the data folder is as in "Files",
-below). With Surround Art or Both, Bezel not Off, and a game playing alone,
+below). With Frame not Off and a game playing alone,
 the player looks for the first of these that exists, each as `.png`, `.webp`,
 `.jpg` or `.jpeg`:
 
@@ -3784,7 +3820,7 @@ plain name beside the frame, no folders.
 | `lighting` | `off`, `subtle`, `cabinet`, `showroom` | the level this frame suggests ("Bezel lighting"); the player's own pick in the menu wins |
 | `gloss` | a file beside the frame | an image as large as the art whose brightness says how glossy each part is ("Bezel lighting"); PNG, WebP or JPEG |
 | `keep` | `top` or `bottom`, then `X0-X1` spans (commas between) | parts of the top or bottom border, in the art's pixels across, that keep their size when the frame stretches (a deck, a row of buttons); the parts between them take the stretch. A span is finite, from 0 up, with X1 above X0. More than one line adds spans. If the gaps would have to shrink below a fifth of their size, the border stretches evenly instead |
-| `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can stretch to ("Picture shapes"); default `spill` with Surround Spill or Both, else `dark` |
+| `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can stretch to ("Picture shapes"); default `spill` with Edge glow on, else `dark` |
 | `wing` | `left\|right\|both FILE [mirror]` | a side panel picture for `wide = wings`; may repeat |
 | `marquee` | `FILE` | a picture above the frame, drawn with wings |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
@@ -3811,26 +3847,26 @@ there are.
 
 The picture is 4:3 with Aspect "4:3", else the window's own shape (between
 4:3 and 32:9). Where it has the shape of the frame's window (within 4%) the
-art is drawn as it was made. Otherwise **When wide** decides: **Stretch**
+art is drawn as it was made. Otherwise **Wide picture** decides: **Stretch frame**
 (the default) keeps the corners at their size and stretches the edges (nine
 slices; the borders may shrink to half to keep the picture most of the
-window's height), **Frame only** draws a plain frame in the art's colour,
-**Hide** draws none (the built-in strips, if any, with Surround Art). A
-`stretch = no` frame draws Frame only where Stretch would stretch.
+window's height), **Plain frame** draws a plain frame in the art's colour,
+**No frame** draws none (the built-in strips, if any, beside a 4:3 picture). A
+`stretch = no` frame draws a plain frame where Stretch would stretch.
 
 *Ultra-wide displays.* A stretched picture is capped in shape: it is at
 most 1.34 times wider than the art's window is (so 16:9 in a frame made for
 4:3 is not held back). On a wider display (21:9, 32:9) the picture, and with
 it the game's view, stops at that shape, the frame keeps its proportions,
 stays centred, and a fill takes the space on each side. It is the
-sidecar's **`wide`**, or the player's **Wide fill** row (`bezel_fill`, see
+sidecar's **`wide`**, or the player's **Side fill** row (`bezel_fill`, see
 the end of this section), which beats the sidecar:
 
 - `dark`: the plain backdrop (with the spill on, the spill is covered
   beside the frame; the frame's top and bottom edges still feather into it).
   With lighting, the wall is lit ("Bezel lighting").
 - `spill`: the surround's spill, feathered into the frame's edge. With
-  Surround on Art, a sidecar saying `wide = spill` turns the spill on
+  Edge glow off, a sidecar saying `wide = spill` turns the spill on
   beside the frame, when the display's surface can be copied (otherwise
   the fill is dark).
 - `wings`: side panel pictures. `wing = both FILE` draws FILE as it is on
@@ -3847,11 +3883,11 @@ the end of this section), which beats the sidecar:
 
 Wings and the marquee are read from any sidecar that has `wing` and
 `marquee` lines (each is scaled down once to a small size when the frame is
-loaded); `wide = wings` only makes Wings the Auto fill, and the Wide fill row
+loaded); `wide = wings` only makes Wings the Auto fill, and the Side fill row
 can pick Wings on any frame that ships wing art. They are drawn only once the picture has been held to the cap, or when the
 frame leaves a fifth of the window's width on each side; below that the
-frame is drawn as without them (the fill is spill with Surround Spill or
-Both, else dark), and nothing is reserved for the marquee. Files are PNG,
+frame is drawn as without them (the fill is Glow with Edge glow on,
+else Dark), and nothing is reserved for the marquee. Files are PNG,
 WebP or JPEG. A wing must be at most as wide as tall and at most 8 times as
 tall as wide, a marquee between 1 and 12 times as wide as tall; one that
 fails this or cannot be read is logged (`bezel: FILE: ...`) and left out.
@@ -3862,11 +3898,11 @@ Nothing changes up to the cap (4:3, 16:9, and 21:9 on frames whose window
 is wide enough). A game in its wide view on a very wide display is the
 capped case: a picture about 16:9 in the frame with the fill beside it.
 
-The **Wide fill** row on the Picture page (Auto, Dark, Spill, Wings;
-`bezel_fill = auto|dark|spill|wings`, `--bezel-fill`) picks the fill
-over the sidecar's `wide`; Auto leaves it to the sidecar. Spill keeps the
-rules above (it needs the surface copy with Surround Art, else the fill is
-dark, and with Art the spill is turned on beside the frame). Wings needs a
+The **Side fill** row on the Picture page (Auto, Dark, Glow, Wings;
+`bezel_fill = auto|dark|spill|wings`, where `spill` is the Glow choice; `--bezel-fill`) picks the fill
+over the sidecar's `wide`; Auto leaves it to the sidecar. Glow keeps the
+rules above (it needs the surface copy with Edge glow off, else the fill is
+dark, and with Edge glow off the spill is turned on beside the frame). Wings needs a
 wing loaded (a `wing` line in the sidecar, whatever its `wide` says), so a
 frame without wing art offers no Wings; chosen anyway it acts as Auto.
 There was a Mirror fill; it was removed, and a sidecar's `wide = mirror` is logged as `bezel:` and ignored (the default fill is used). Changing the row draws the frame again at once. See "Bezel settings".
@@ -3874,15 +3910,14 @@ There was a Mirror fill; it was removed, and a sidecar's `wide = mirror` is logg
 ### Bezel lighting
 
 On a cabinet the screen lights the plastic round it. With a frame drawn
-(Surround Art or Both), or the built-in side strips (Surround Art), the
-surround pass lights it from the game's picture. The level is the **Frame
+(Frame not Off), or the built-in side strips (Frame Auto with none of yours),
+the surround pass lights it from the game's picture. The level is the **Frame
 lighting** row of the Picture page's Bezel section: **Subtle** (the default
 once a frame is on), **Cabinet**, **Showroom**, or **Off**, which draws
 exactly what was drawn before. A frame's sidecar may suggest a level
 (`lighting = cabinet`); **Auto**, the default, takes it (the row shows it,
 "Auto (Cabinet)"), else Subtle, and the player's own pick wins. `--lighting
-auto` goes back to it. Nothing is lit where nothing is drawn (Surround Spill
-or Off, a link-play window, photo mode) or where the window surface cannot be
+auto` goes back to it. Nothing is lit where nothing is drawn (Frame Off, a link-play window, photo mode) or where the window surface cannot be
 copied from (the glow needs the picture; the strips are then drawn by egui,
 unlit). A hidden frame's suggestion does not apply to the strips drawn
 instead.
@@ -3894,7 +3929,7 @@ instead.
 | **Screen shadow**: the frame's lip darkens the picture's edge, deeper at the top | 0.28 | 0.38 | 0.50 |
 | **Reflection**: a blurred, mirrored picture on the frame's glossy parts | none | 0.20 | 0.38 |
 | **Glare**: a soft, static highlight along the glass's rim | none | 0.10 | 0.18 |
-| **Wall glow**: on a dark fill beside the frame (a display wider than the frame's stretch limit, `wide = dark` or the default with Surround on Art), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
+| **Wall glow**: on a dark fill beside the frame (a display wider than the frame's stretch limit, `wide = dark` or the default with Edge glow off), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
 
 The strengths are in `crates/play/src/bezel_light.rs`; the effects are
 `surround_light.wgsl`, drawn by the surround pass.
@@ -3932,14 +3967,14 @@ notice, and nothing is promised to frames made for it.
 
 *What it draws,* back to front, outside the picture rectangle:
 
-1. **Spill** (Spill and Both). A copy of the picture is cut into 64 x 48
+1. **Spill** (Edge glow On). A copy of the picture is cut into 64 x 48
    cells and eased towards the picture, limited in how fast it can change
    ("Flash limits"). `spill rows` (the default) carries each edge row or
    column of the picture outwards, blurred more and dimmer with distance:
    sky stays sky and the road stays road. `spill ambient` is the whole
    picture, heavily blurred, as light. With several `layer = spill ...` lines
    the last wins.
-2. **Streaks** (`layer = streaks`, with Spill or Both): lines leaving the
+2. **Streaks** (`layer = streaks`, with Edge glow On): lines leaving the
    picture's middle, drawn in the shader from the time and one rate, tinted
    by the picture's edge. The rate is the `streaks` target (below); unbound
    it is a slow crawl (0.25). The streaks, and every bound value, stand still
@@ -4064,7 +4099,7 @@ player presses. The limits, all in `crates/play/src/surround.rs` and
 The surface is asked for `COPY_SRC` (where the GPU offers it) only while a
 pass reads the picture back (the spill, the lighting, kept a little after
 the last one) or `--frame-log` does, so the pass can copy the picture out of
-it; a picture that fills the window, a hidden frame and Surround Off never
+it; a picture that fills the window, a hidden frame and Frame Off with Edge glow Off never
 ask. Without it the spill is dark, the lighting is off (the strips are drawn
 by egui, unlit) and the rest still draws. The pass runs on the window only
 (not in link play or the launcher's previews) and the web build does not
@@ -4286,7 +4321,7 @@ A user reported that the player "can lock up when changing settings"
 `make settings-stress` are the hunt for it: every MS milliseconds (default
 250), from 4 s into a run, the player makes one change the way the menu
 would, from SEED so a run that hung can be repeated: one to three picture
-and pacing settings at once (wide, bezel, the frame pick, bezel When wide, Wide fill, surround, lighting, HUD placement, exact, smooth
+and pacing settings at once (wide, bezel, the frame pick, Wide picture, Side fill, Edge glow, lighting, HUD placement, exact, smooth
 motion, run-ahead 0 to 3, anti-aliasing, render resolution, temporal, stipple, depth buffer,
 shading, crease, finer levels, brightness balance, texture pack and
 filtering, materials, bloom, CRT, look, the mix), a whole picture style,

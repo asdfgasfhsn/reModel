@@ -210,7 +210,7 @@ one pass over the window (`fs_bake`) finds each pixel's slice (the keep spans
 split the top and bottom bands), maps it to the source art and filters it
 exactly (linear going up, the area average of the pixel's box going down, kept
 inside its slice so nothing bleeds in), with the backdrop, the wings and their
-fade, the marquee, the plain "Frame only" frame and the feather, into a
+fade, the marquee, the "Plain frame" and the feather, into a
 window-sized `Rgba8Unorm` texture (and the gloss into an `R8Unorm` one). A
 frame then reads that texture once a pixel, so the sampling quality of a
 scaled frame costs nothing per frame. The bake runs again only when the size
@@ -256,7 +256,7 @@ at 4K, or 1.2% and 3.4% of a 60 Hz frame. Lighting is on by default with a
 frame (Subtle), so a frame costs 0.13 ms at 1080p and 0.38 ms at 4K instead
 of 0.02 and 0.07 with it Off; Off costs what it did. The art-only row has a
 see-through image (nothing written); an opaque frame adds the write of the
-window. Surround Off, or Art with no frame and no lit strips (Lighting Off
+window. Frame Off with Edge glow Off, or no frame and no lit strips (Lighting Off
 leaves the strips to egui), runs no pass at all; with lit strips the pass
 runs and draws them (one filtered read each pixel beside the picture).
 The surface being asked for `COPY_SRC` is the one change to what every player
