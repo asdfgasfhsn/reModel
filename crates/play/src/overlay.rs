@@ -441,7 +441,7 @@ pub struct Facts {
     /// Whether the GPU's time is being measured.
     pub gpu_measured: bool,
     /// A network game's panel (the Network section, and D and the held share in Compact).
-    pub net: Option<crate::netverdict::Panel>,
+    pub net: Option<std::sync::Arc<crate::netverdict::Panel>>,
 }
 
 /// With variable refresh on: "VRR 57.5 Hz", the rate the player presents at

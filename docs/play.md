@@ -2441,8 +2441,14 @@ machine held most that is **ahead** of the others (by 0.5 frames or more; the
 lead is each machine's newest frame, a peer's corrected by half the round
 trip, against the slowest, smoothed); else, over 30%, the network again
 ("Held on 40% of frames"). Nothing is said under those lines. A verdict
-shows once it has held for 2 seconds and not in the first 300 boundaries.
-The speed is the frames made over the last five seconds. A peer's held
+shows once it has held for 2 seconds. Nothing is shown for the first 575
+boundaries (10 seconds): the windows it reads (the held share's ten
+seconds, the speed's five, the peers' four) and two machines that started
+apart settle in that time, and they are started again when it ends. A
+machine held for a steady offset is not "ahead" while the schedule slip
+(below) is correcting it or has just; a slow session or a link that asks for
+more delay is still reported. With the other players gone there is no verdict
+("Racing on alone"). The speed is the frames made over the last five seconds. A peer's held
 share is what it reports in every data packet; its pacing is not known
 here, so a peer that is ahead is named without a reason, and this machine's
 own reads "check its pacing" (or "60 Hz display" when it follows a display,
@@ -2457,7 +2463,8 @@ with what was known of why, holds by length and the longest twelve, the
 audio, and the traffic (the resend timer's count says little above a
 12 ms round trip: every record is sent again before its acknowledgement). Other
 players are written P1 to P8 by host (this machine marked), and there are no
-addresses. The counters are kept in every network game, without
+addresses. The logs (`play.log`, `--perf-log`) write the other players as P1
+to P8 too, in the verdict, `delay` and leave lines. The counters are kept in every network game, without
 `--perf-log`.
 
 *Test hooks.* `REMODEL_NET_FAULTS=latency=5,jitter=10,loss=1,dup=0,seed=7` adds
@@ -2494,8 +2501,8 @@ controls let go while it is open, so nobody else's race is held up.
 who quits (the Esc menu, closing the window), whose machine crashes or whose
 connection goes silent for 5 seconds is "gone": a notice says so for a
 few seconds ("Sam left - racing on", or "Sam's connection was lost - racing
-on"; "racing on alone" when no one else is left) and then lists who has
-left. The machines agree on the last frame they all have of the leaver's
+on"; "racing on alone" when no one else is left), and the badge counts
+the players left. The machines agree on the last frame they all have of the leaver's
 data, share what one lacks, and from then on the leaver's car is held where
 it was with the rest of its cabinet following the others, so the game's own
 race clock, finish and next-game steps keep working (`docs/hw/link-board.md`

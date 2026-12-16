@@ -2351,7 +2351,7 @@ impl Play {
         if let Some(n) = &mut s.net {
             println!("{}", n.summary());
             if let Some(p) = &n.panel {
-                let line = format!("net verdict   {}", p.verdict.line);
+                let line = format!("net verdict   {}", n.anon(&p.verdict.line));
                 if s.perf.as_ref().is_some_and(|p| p.logs()) {
                     perf::emit(&format!("{}{line}", perf::stamp()));
                 } else {
@@ -3257,10 +3257,9 @@ impl Play {
             let has_bezel = self.bezel.is_some();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let inherit = self.session.as_ref().map(|s| s.game.id).map(|id| self.inherit_for(id));
-            // A network game's overlay and badge, as the window draws them.
-            let overlay_facts = self.overlay_facts();
+            // A network game's badge (the F7 overlay is not in a `--shot`).
             let net_panel = self.session.as_ref().and_then(|s| s.net.as_ref()).and_then(|n| n.panel.clone());
-            let (overlay_now, overlay_data) = (self.overlay_set, &self.overlay_data);
+            let overlay_off = overlay::Setting { mode: overlay::Mode::Off, ..self.overlay_set };
             let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return Err("no game".into()) };
             let core = g.drawer.core();
             let mut quality = self.values.quality(self.temporal_supported);
@@ -3348,15 +3347,7 @@ impl Play {
                     );
                 }
                 if let Some(panel) = &net_panel {
-                    let shown = if overlay_facts.is_some() {
-                        overlay_now
-                    } else {
-                        overlay::Setting { mode: overlay::Mode::Off, ..overlay_now }
-                    };
-                    overlay::paint_badge(ctx, shown, panel);
-                }
-                if let Some(facts) = &overlay_facts {
-                    overlay::paint(ctx, overlay_now, overlay_data, facts);
+                    overlay::paint_badge(ctx, overlay_off, panel);
                 }
                 // The menu as it is (drawing it changes nothing).
                 if menu.open {
@@ -5173,17 +5164,15 @@ impl Play {
         let emulate_ms = self.real_emulate.as_secs_f64() * 1000.0;
         let Some(s) = self.session.as_mut().filter(|s| !s.preview) else { return };
         let frames = s.machine.frames;
-        let (step, queued, underruns) = s
-            .sound
-            .as_ref()
-            .map_or((1.0, 0.0, 0), |snd| (snd.step(), snd.queued() * 1000.0, snd.queue.lock().unwrap().underruns));
+        let audio = s.sound.as_ref().map(|snd| (snd.step(), snd.queued() * 1000.0));
         let Some(n) = s.net.as_mut() else { return };
-        if ran > 0 {
-            n.emulate.feed(emulate_ms / ran as f64);
-        }
         let at = n.secs();
+        if ran > 0 {
+            n.feed_emulate(emulate_ms / ran as f64, at);
+        }
         n.tick(at, frames, display_hz);
         if let Some(line) = n.verdict_change() {
+            let line = n.anon(&line);
             if logging {
                 perf::emit(&format!("{}net verdict   {line}", perf::stamp()));
             } else {
@@ -5210,6 +5199,8 @@ impl Play {
             None => n.link.delay().to_string(),
         };
         let lead = n.lead_of_me();
+        let (step, queued) = audio.unwrap_or((1.0, 0.0));
+        let underruns = s_underruns(&self.session.as_ref().expect("checked above").sound);
         let line = netverdict::perf_net_line(
             &perf::stamp(),
             frames,
@@ -8240,4 +8231,9 @@ mod tests {
         assert_eq!(refreshes_gone(&mut part, 0.5, 60.0), 1);
         assert_eq!(part, 0.0);
     }
+}
+
+/// The audio device's underruns so far (0 without sound).
+fn s_underruns(sound: &Option<sound::Sound>) -> u64 {
+    sound.as_ref().map_or(0, |snd| snd.queue.lock().unwrap().underruns)
 }

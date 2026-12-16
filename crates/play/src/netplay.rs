@@ -80,7 +80,14 @@ pub struct NetPlay {
     /// This machine's emulation ms per frame, smoothed.
     pub emulate: Smooth,
     /// The panel as of the last [`NetPlay::tick`], and the verdict it was last logged with.
-    pub panel: Option<Panel>,
+    pub panel: Option<std::sync::Arc<Panel>>,
+    /// When the panel was last made (it is made about ten times a second), and the clock of
+    /// the last time the averages were fed.
+    panel_at: Option<Instant>,
+    last_at: Option<f64>,
+    emu_at: Option<f64>,
+    /// The start-up is over: the windows were started again.
+    warmed: bool,
     pending_delay: Vec<String>,
     /// The verdict on show, and the one that differs from it and since when: a verdict changes
     /// only once the new one has held for `SETTLE`, so a start-up or a passing hold does not flicker.
@@ -96,6 +103,25 @@ pub struct NetPlay {
 impl NetPlay {
     /// How long a changed verdict must hold before it is shown.
     const SETTLE: Duration = Duration::from_secs(2);
+    /// The panel is made this often.
+    const PANEL_EVERY: Duration = Duration::from_millis(100);
+
+    /// `REMODEL_TEST_NO_SLIP` (test only): a steady wait is left as it is.
+    fn slip_off() -> bool {
+        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *OFF.get_or_init(|| std::env::var_os("REMODEL_TEST_NO_SLIP").is_some())
+    }
+
+    /// A text for the logs with the other players' names written P1 to P8.
+    pub fn anon(&self, s: &str) -> String {
+        netverdict::anonymised(s, &self.names, self.link.sess.me)
+    }
+
+    /// An emulation time of a redraw, `ms` a frame, at `at` seconds.
+    pub fn feed_emulate(&mut self, ms: f64, at: f64) {
+        let dt = at - self.emu_at.replace(at).unwrap_or(at);
+        self.emulate.feed(ms, dt);
+    }
 
     pub fn new(sess: linknet::Session, params: &Params, play: &romset::LinkPlay) -> NetPlay {
         let node = params.hosts[sess.me].nodes[0] as usize;
@@ -122,6 +148,10 @@ impl NetPlay {
             leads: vec![Smooth::default(); n_names],
             emulate: Smooth::default(),
             panel: None,
+            panel_at: None,
+            last_at: None,
+            emu_at: None,
+            warmed: false,
             pending_delay: Vec::new(),
             shown: None,
             cand: None,
@@ -171,7 +201,7 @@ impl NetPlay {
                         (true, false) => format!("{name}'s connection was lost - racing on"),
                         (true, true) => format!("{name}'s connection was lost - racing on alone"),
                     };
-                    println!("net link play: {what}");
+                    println!("net link play: {}", self.anon(&what));
                     self.toasts.push(what);
                 }
                 Notice::DelayChange { from, old, d, announced_at } => {
@@ -194,7 +224,10 @@ impl NetPlay {
                     println!("net link play: delay {old} -> {d} frames from frame {from} (announced with frame {announced_at})");
                 }
                 Notice::Dropped { name, frame, .. } => {
-                    println!("net link play: {name} dropped at frame {frame} (agreed by the players left)");
+                    println!(
+                        "net link play: {} dropped at frame {frame} (agreed by the players left)",
+                        self.anon(&name)
+                    );
                 }
             }
         }
@@ -236,11 +269,8 @@ impl NetPlay {
 
     /// The shift of the frame schedule (later) the waits ask for, once.
     pub fn take_slip(&mut self) -> Option<Duration> {
-        // `REMODEL_TEST_NO_SLIP` (test only): the steady wait is left as it is.
-        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let off = *OFF.get_or_init(|| std::env::var_os("REMODEL_TEST_NO_SLIP").is_some());
         let d = self.slip_to.take();
-        d.filter(|_| !off)
+        d.filter(|_| !Self::slip_off())
     }
 
     /// Everything the schedule has been moved later so far.
@@ -330,8 +360,22 @@ impl NetPlay {
     /// Make the panel for this redraw: the speed from the frames made (`at` seconds on any
     /// steady clock), the leads, and the verdict. `display_hz` is the display this machine
     /// follows, if it does.
-    pub fn tick(&mut self, at: f64, frames: u64, display_hz: Option<f64>) -> &Panel {
+    pub fn tick(&mut self, at: f64, frames: u64, display_hz: Option<f64>) {
+        if self.panel_at.is_some_and(|t| t.elapsed() < Self::PANEL_EVERY) {
+            return;
+        }
+        self.panel_at = Some(Instant::now());
+        let dt = at - self.last_at.replace(at).unwrap_or(at);
         let fps = model2::pacing::FPS;
+        // The first ten seconds are a start, not a verdict. When
+        // they end the windows start again, so none of them holds the start.
+        let warm = netverdict::warming(self.link.stalls.boundaries);
+        if !warm && !self.warmed {
+            self.warmed = true;
+            self.window = StallWindow::default();
+            self.speed = SpeedMeter::default();
+            self.leads.iter_mut().for_each(|s| *s = Smooth::default());
+        }
         self.speed.sample(at, frames);
         let speed = self.speed.percent(fps);
         let sess = &self.link.sess;
@@ -341,11 +385,12 @@ impl NetPlay {
             views.iter().map(|v| (v.latest, v.rtt_ms.map_or(0.0, |r| r as f64 / 2000.0 * fps))).collect();
         let leads = netverdict::leads(sess.latest(), &theirs);
         let me = sess.me;
-        let my_lead = self.leads.get_mut(me).map_or(0.0, |s| s.feed(leads[0]));
+        let my_lead = self.leads.get_mut(me).map_or(0.0, |s| s.feed(leads[0], dt));
         let mut peers = Vec::new();
         for (v, l) in views.iter().zip(leads.iter().skip(1)) {
-            let lead = self.leads.get_mut(v.host).map_or(*l, |s| s.feed(*l));
+            let lead = self.leads.get_mut(v.host).map_or(*l, |s| s.feed(*l, dt));
             peers.push(Machine {
+                host: v.host,
                 name: sess.name_of(v.host),
                 held_pct: v.held_pct as f64,
                 lead,
@@ -365,11 +410,10 @@ impl NetPlay {
             rtt_ms: rtt,
             peers: &peers,
             display_hz,
+            suppress_ahead: !Self::slip_off() && (self.slip.pending() || self.slip.recently()),
         });
         let key = (raw.kind, raw.who);
         let shown_key = self.shown.as_ref().map(|v| (v.kind, v.who));
-        // The first seconds are a start, not a verdict (as the delay rule's warm-up).
-        let warm = self.link.stalls.boundaries < linknet::adapt::WARMUP_BOUNDARIES as u64;
         match (self.shown.is_some(), warm) {
             (false, true) => {}
             (false, false) if raw.kind == netverdict::Kind::Fine => self.shown = Some(raw.clone()),
@@ -421,7 +465,7 @@ impl NetPlay {
             speed,
             waiting,
         };
-        self.panel.insert(panel)
+        self.panel = Some(std::sync::Arc::new(panel));
     }
 
     /// The verdict's sentence when its kind or machine changed since the last time this was
@@ -441,7 +485,7 @@ impl NetPlay {
     /// The text of `net.txt`: this session's network record, players as P1 to P8.
     pub fn report_text(&self, game: &str, frame: u64, audio: Option<netverdict::AudioNote>) -> String {
         let sess = &self.link.sess;
-        let panel = self.panel.clone().unwrap_or_else(|| Panel {
+        let panel = self.panel.as_deref().cloned().unwrap_or_else(|| Panel {
             verdict: netverdict::decide(&netverdict::Input {
                 speed: None,
                 emulate_ms: None,
@@ -452,6 +496,7 @@ impl NetPlay {
                 rtt_ms: None,
                 peers: &[],
                 display_hz: None,
+                suppress_ahead: false,
             }),
             players: self.nodes,
             delay: self.delay,

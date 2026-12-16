@@ -23,9 +23,21 @@ pub const LEAD_MIN: f64 = 0.5;
 /// Boundaries in the strip: ten seconds at the arcade clock.
 pub const STRIP: usize = 575;
 
+/// The start of a session, in boundaries (ten seconds at the arcade clock), in which no verdict
+/// is shown: the windows it is read from (held share 10 s, speed 5 s, the peers' share 4 s) and a
+/// steady offset between two machines starting apart all settle in it.
+pub const WARM: u64 = STRIP as u64;
+
+/// Whether `boundaries` passed is still the start.
+pub fn warming(boundaries: u64) -> bool {
+    boundaries < WARM
+}
+
 /// One other machine, as this one sees it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Machine {
+    /// Its host index in the session (stable when another host leaves).
+    pub host: usize,
     pub name: String,
     /// The share of its boundaries it says it held (percent).
     pub held_pct: f64,
@@ -52,6 +64,9 @@ pub struct Input<'a> {
     pub peers: &'a [Machine],
     /// The rate of the display this machine follows, if it follows one.
     pub display_hz: Option<f64>,
+    /// A steady offset is being corrected (the schedule is slipping, or has just): a machine
+    /// held for it is not reported as ahead.
+    pub suppress_ahead: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +77,7 @@ pub enum Kind {
     Network,
 }
 
-/// The machine a verdict is about.
+/// The machine a verdict is about: this one, or another by its host index in the session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
     Me,
@@ -92,7 +107,7 @@ fn who_name(i: &Input, w: Who, cap: bool) -> String {
     match w {
         Who::Me if cap => "This machine".into(),
         Who::Me => "this machine".into(),
-        Who::Peer(p) => i.peers[p].name.clone(),
+        Who::Peer(h) => i.peers.iter().find(|m| m.host == h).map_or_else(|| p(h), |m| m.name.clone()),
     }
 }
 
@@ -102,13 +117,24 @@ fn who_name(i: &Input, w: Who, cap: bool) -> String {
 /// that is ahead of the others; a machine held on [`HELD_RED`] percent with no cause found is
 /// the network's. Otherwise fine.
 pub fn decide(i: &Input) -> Verdict {
+    // Alone (the others have left) there is no one to wait for or be ahead of.
+    if i.peers.is_empty() {
+        return Verdict {
+            kind: Kind::Fine,
+            who: None,
+            label: "Others",
+            row: "alone".into(),
+            cause: String::new(),
+            line: "Racing on alone.".into(),
+        };
+    }
     let most_peer = i.peers.iter().map(|p| p.held_pct).fold(0.0, f64::max);
     if let Some(speed) = i.speed.filter(|s| *s < SLOW_BELOW) {
         // The machine the others wait for: held least. This one unless a peer is held less
         // while this one is held.
-        let slowest_peer = i.peers.iter().enumerate().min_by(|a, b| a.1.held_pct.total_cmp(&b.1.held_pct));
+        let slowest_peer = i.peers.iter().min_by(|a, b| a.held_pct.total_cmp(&b.held_pct));
         let who = match slowest_peer {
-            Some((p, m)) if i.held_pct > HELD_NOTE && m.held_pct < i.held_pct => Who::Peer(p),
+            Some(m) if i.held_pct > HELD_NOTE && m.held_pct < i.held_pct => Who::Peer(m.host),
             _ => Who::Me,
         };
         let (row, cause, line) = match who {
@@ -126,8 +152,8 @@ pub fn decide(i: &Input) -> Verdict {
                     format!("This machine is too slow ({each}{speed:.0}% speed): {others} {verb}. Network fine."),
                 )
             }
-            Who::Peer(p) => {
-                let m = &i.peers[p];
+            Who::Peer(h) => {
+                let m = i.peers.iter().find(|m| m.host == h).expect("a peer of the input");
                 (
                     format!("{} · {speed:.1}% speed · held {:.0}%", m.name, m.held_pct),
                     format!("{} too slow · {speed:.0}% speed", m.name),
@@ -159,12 +185,12 @@ pub fn decide(i: &Input) -> Verdict {
         }
         // The machine held most that is ahead of the others.
         let mut cand: Vec<(Who, f64, f64)> = vec![(Who::Me, i.held_pct, i.lead)];
-        cand.extend(i.peers.iter().enumerate().map(|(p, m)| (Who::Peer(p), m.held_pct, m.lead)));
+        cand.extend(i.peers.iter().map(|m| (Who::Peer(m.host), m.held_pct, m.lead)));
         let ahead = cand
             .into_iter()
             .filter(|(_, held, lead)| *held > HELD_NOTE && *lead >= LEAD_MIN)
             .max_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((who, held, lead)) = ahead {
+        if let Some((who, held, lead)) = ahead.filter(|_| !i.suppress_ahead) {
             let name = who_name(i, who, false);
             let cause = match who {
                 Who::Me => match i.display_hz {
@@ -193,7 +219,7 @@ pub fn decide(i: &Input) -> Verdict {
                 line,
             };
         }
-        if worst_held > HELD_RED {
+        if worst_held > HELD_RED && !(i.suppress_ahead && ahead.is_some()) {
             return Verdict {
                 kind: Kind::Network,
                 who: None,
@@ -231,8 +257,13 @@ pub fn leads(mine: u64, theirs: &[(u64, f64)]) -> Vec<f64> {
 pub struct Smooth(Option<f64>);
 
 impl Smooth {
-    pub fn feed(&mut self, v: f64) -> f64 {
-        let n = self.0.map_or(v, |o| o + (v - o) * 0.1);
+    /// The time constant, seconds: 0.1 of the way per sample at the arcade's 57.52 Hz.
+    pub const TAU: f64 = 0.165;
+
+    /// A sample `dt` seconds after the last: the average moves by `1 - exp(-dt / TAU)` of the way.
+    pub fn feed(&mut self, v: f64, dt: f64) -> f64 {
+        let a = 1.0 - (-dt.max(0.0) / Self::TAU).exp();
+        let n = self.0.map_or(v, |o| o + (v - o) * a);
         self.0 = Some(n);
         n
     }
@@ -389,7 +420,7 @@ fn p(host: usize) -> String {
 }
 
 /// The report's wording of a sentence: the players' names are P-numbers.
-fn anonymised(s: &str, names: &[String], me: usize) -> String {
+pub fn anonymised(s: &str, names: &[String], me: usize) -> String {
     let mut out = s.replace("This machine", &p(me)).replace("this machine", &p(me));
     // Longest names first, so a name that holds another is replaced whole.
     let mut order: Vec<usize> = (0..names.len()).collect();
@@ -543,7 +574,11 @@ mod tests {
     use super::*;
 
     fn peer(name: &str, held: f64, lead: f64) -> Machine {
-        Machine { name: name.into(), held_pct: held, lead, rtt_ms: Some(1.0) }
+        peer_at(1, name, held, lead)
+    }
+
+    fn peer_at(host: usize, name: &str, held: f64, lead: f64) -> Machine {
+        Machine { host, name: name.into(), held_pct: held, lead, rtt_ms: Some(1.0) }
     }
 
     fn input<'a>(peers: &'a [Machine]) -> Input<'a> {
@@ -557,6 +592,7 @@ mod tests {
             rtt_ms: Some(1.0),
             peers,
             display_hz: None,
+            suppress_ahead: false,
         }
     }
 
@@ -586,7 +622,7 @@ mod tests {
         let peers = [peer("Venom", 95.0, 7.0)];
         let host = Input { delay: 8, ..input(&peers) };
         let v = decide(&host);
-        assert_eq!((v.kind, v.who), (Kind::Ahead, Some(Who::Peer(0))));
+        assert_eq!((v.kind, v.who), (Kind::Ahead, Some(Who::Peer(1))));
         assert_eq!(v.cause, "Venom ahead · check its display or pacing");
         assert_eq!(v.line, "Venom runs ahead (held 95%): check its display or pacing. Network fine.");
     }
@@ -605,7 +641,7 @@ mod tests {
         let peers = [peer("Venom", 0.0, 0.0)];
         let host = Input { speed: Some(92.0), held_pct: 88.0, lead: 7.0, delay: 8, ..input(&peers) };
         let v = decide(&host);
-        assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Peer(0))));
+        assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Peer(1))));
         assert_eq!(v.cause, "Venom too slow · 92% speed");
         assert_eq!(v.row, "Venom · 92.0% speed · held 0%");
         assert_eq!(v.line, "Venom is too slow (92% speed): this machine waits on 88% of frames. Network fine.");
@@ -637,6 +673,57 @@ mod tests {
         assert_eq!(decide(&i).cause, "Held on 40% of frames");
         let i = Input { held_pct: 20.0, asks: Some(2), ..input(&peers) };
         assert_eq!(decide(&i).kind, Kind::Fine, "between 10 and 30% with no cause is only yellow");
+    }
+
+    #[test]
+    fn no_verdict_is_shown_for_the_first_ten_seconds() {
+        assert!(warming(0) && warming(574));
+        assert!(!warming(575));
+        assert_eq!(WARM as f64 / model2::pacing::FPS > 9.9, true);
+    }
+
+    #[test]
+    fn a_peer_is_named_by_its_host_not_its_place_in_the_list() {
+        // Host 1 has left: the one peer left is host 2 and the verdict is about it.
+        let peers = [peer_at(2, "Cy", 95.0, 7.0)];
+        let v = decide(&Input { delay: 8, ..input(&peers) });
+        assert_eq!(v.who, Some(Who::Peer(2)));
+        assert_eq!(v.cause, "Cy ahead · check its display or pacing");
+        let calm = [peer_at(2, "Cy", 0.0, 0.0)];
+        let slow = decide(&Input { speed: Some(92.0), held_pct: 88.0, ..input(&calm) });
+        assert_eq!((slow.kind, slow.who), (Kind::Slow, Some(Who::Peer(2))));
+        // Two peers: the one held most is named, whichever place it has.
+        let peers = [peer_at(1, "Bo", 0.0, 0.0), peer_at(3, "Dee", 60.0, 4.0)];
+        assert_eq!(decide(&Input { delay: 8, ..input(&peers) }).who, Some(Who::Peer(3)));
+    }
+
+    #[test]
+    fn a_steady_offset_being_corrected_is_not_ahead_and_alone_is_fine() {
+        let peers = [peer("Venom", 0.0, 0.0)];
+        let held = Input { held_pct: 90.0, lead: 3.0, delay: 4, ..input(&peers) };
+        assert_eq!(decide(&held).kind, Kind::Ahead);
+        let v = decide(&Input { suppress_ahead: true, ..held.clone() });
+        assert_eq!(v.kind, Kind::Fine, "no Network verdict either: the slip is fixing it");
+        // A slow session is not an offset, and a link that asks for more is still the network.
+        assert_eq!(decide(&Input { suppress_ahead: true, speed: Some(92.0), ..held.clone() }).kind, Kind::Slow);
+        let alone = decide(&Input { speed: Some(90.0), held_pct: 90.0, ..input(&[]) });
+        assert_eq!((alone.kind, alone.row.as_str()), (Kind::Fine, "alone"));
+    }
+
+    #[test]
+    fn the_average_has_the_same_time_constant_at_any_rate() {
+        // A step from 0 to 1 sampled at 57.52 Hz and at 144 Hz is the same a second later.
+        let run = |hz: f64| {
+            let mut s = Smooth::default();
+            s.feed(0.0, 0.0);
+            let n = hz as usize;
+            (0..n).map(|_| s.feed(1.0, 1.0 / hz)).last().unwrap()
+        };
+        assert!((run(57.52) - run(144.0)).abs() < 0.001);
+        // One sample at the arcade rate moves it a tenth of the way.
+        let mut s = Smooth::default();
+        s.feed(0.0, 0.0);
+        assert!((s.feed(1.0, 1.0 / 57.52) - 0.1).abs() < 0.001);
     }
 
     #[test]
@@ -695,7 +782,7 @@ mod tests {
         let panel = Panel {
             verdict: Verdict {
                 kind: Kind::Ahead,
-                who: Some(Who::Peer(0)),
+                who: Some(Who::Peer(1)),
                 label: "Ahead",
                 row: String::new(),
                 cause: String::new(),
