@@ -6,7 +6,7 @@
 //! frame the delay asks for are then in and the machine goes on, exactly as
 //! it would in a same-process run with the same delay.
 
-use crate::adapt::{Auto, Meter};
+use crate::adapt::{delay_for_p95, Auto, Meter, WARMUP_MS};
 use crate::session::{End, Event, Session};
 use crate::wire::Params;
 use model2::bus::Model2Bus as Bus;
@@ -192,8 +192,12 @@ impl NetLink {
             self.meter.clear();
             self.cur_d = d_now;
         }
-        self.meter.record(now, held.is_some());
-        self.sess.held_pct = self.meter.report(now);
+        // (Not while the session warms up: a late start is not the network.)
+        if now >= WARMUP_MS {
+            self.meter.record(now, held.is_some());
+        }
+        let short = self.sess.one_way_p95().is_none_or(|ms| delay_for_p95(ms) > self.cur_d);
+        self.sess.held_pct = self.meter.report(now, short);
         let mut local: Vec<(usize, &mut Bus)> =
             self.local.iter().copied().zip(buses.iter_mut().map(|b| &mut **b)).collect();
         Step::Done(self.hub.apply(frame, &mut local))
