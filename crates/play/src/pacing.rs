@@ -229,6 +229,16 @@ impl Slip {
     /// whose waits are made by each other's slips cannot chase each other into a slow clock.
     pub const CAP_BOUNDARIES: u64 = 575;
 
+    /// A window is filling with waits that look like a steady offset: a slip is due soon.
+    pub fn pending(&self) -> bool {
+        self.waits.len() >= Self::MOST
+    }
+
+    /// The schedule was slipped within the last `CAP_BOUNDARIES` boundaries.
+    pub fn recently(&self) -> bool {
+        !self.recent.is_empty()
+    }
+
     /// A boundary passed after waiting `wait` (zero: it did not); the shift to apply, if any.
     /// `peer_holds`: another machine reports holds, so a wait here is not a steady offset:
     /// the window is dropped and no slip is made.

@@ -32,7 +32,7 @@ pub use driver::{NetLink, Notice, StallStats, Step};
 pub use mdns::{blocker, merge, Advert, Browser, Lobby, Mine, Txt};
 pub use names::{default_name, display_names, name_or_default, sanitize_name, MAX_NAME};
 pub use net::{lan_address, Faults, Net};
-pub use session::{End, Event, Session, Stats};
+pub use session::{End, Event, PeerView, Session, Stats};
 pub use setup::{delay_for, Config, Discovery, Found, Host, HostStatus, Join, JoinStatus, DEFAULT_PORT};
 pub use wire::{fnv, Params, FNV_START};
 

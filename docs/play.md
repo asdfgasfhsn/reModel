@@ -1064,6 +1064,12 @@ and refresh rate. **Full** adds the rest:
   recorded; the speed's ratio, plus the rate control's correction); the game's
   44.1 kHz and the device's rate.
 
+- **Network** (network games only; "The network badge and panel", below):
+  the verdict, the delay, the held share, the round trip and the machine the
+  verdict is about. In a network game Compact also ends with `D 8 · held
+  95%`, and Audio's Pitch reads "Pitch vs arcade clock", as measured and
+  with its percent (the other readings are the arcade clock's).
+
 The sources are `--perf-log`'s: the status line's emulate and draw times and
 the GPU timestamps (`gputime`), and the audio queue (`Sound::overlay_facts`).
 The GPU's time needs the adapter's timestamp queries, switched on when the
@@ -2362,13 +2368,10 @@ take whatever the host does. `remodel link-net` (below) has `--delay`,
 `--auto-delay` and `--delay-plan`.
 
 **Playing.** Controls are a single player's: the keyboard and the first
-gamepad, the game's own bindings. A small status line at the top of the window
-gives the players, the delay D in frames, the round trip and how often the frame
-had to wait for another machine ("Delay 3 frames  round trip 12 ms  held 12% of
-frames (last 10 s)"; "WAITING for the other player" when it has been over a
-quarter second). D follows the host's changes: from the announcement until the
-frame it takes effect the line reads "Delay 3 -> 5 frames", then "Delay 5
-frames", and the console says "delay 3 -> 5 frames from frame F". Lockstep never
+gamepad, the game's own bindings. A badge at the top of the window says how
+the link is doing ("The network badge and panel", below). D follows the
+host's changes, and the console says "delay 3 -> 5 frames from frame F"
+(`--perf-log`'s `delay` line adds why). Lockstep never
 guesses, so a late packet holds *every* machine's frame and a slow machine slows
 everyone; the cure is a larger D (which Automatic applies by itself) or a better
 network. A held frame is tried again every half millisecond (a timer in
@@ -2386,7 +2389,7 @@ frames really made (`sound::NetFeed`), so the queue does not drain.
 (57.52 Hz), whatever its display, as with variable refresh or `--exact`: the
 machines must make frames at one rate, and a machine following a 60 Hz display
 would make them 4% faster than one on the exact clock, so it would wait on the
-other at every frame. The status line says "exact speed". The
+other at every frame. The
 Automatic delay does not count a hold that runs on boundary after boundary (a
 machine ahead of the others) as network trouble unless the pings say D is too
 short, and does not count the first 300 boundaries (about 5 seconds)
@@ -2404,14 +2407,77 @@ tried every half millisecond, so shorter is timing noise). The service and test
 switches are let go in a network game, whatever they are bound to; pressing
 one shows a notice.
 
+**The network badge and panel.** Two readouts say how the link is doing, and
+neither has a setting or a flag.
+
+- *The badge* replaces the old status line. With the performance overlay Off
+  it is a pill at the top centre: "Link · 2 players · Delay 3 · 12 ms", dim
+  while the link is fine, and when something is wrong the cause in red and
+  "F7 for detail" ("Venom ahead · check its display or pacing"). With the
+  overlay up it is only the cause, and absent while the link is fine, since
+  the overlay shows the delay and the held share: with Full in the top
+  corner the overlay is not in, with Compact under the Compact line. A
+  boundary held for over a quarter second shows "Waiting for Venom" in
+  yellow.
+- *The Network section* of the Full overlay: five rows. The **verdict**
+  with its dot; **Delay** (auto or fixed), in frames and ms, "(limit)" at the
+  Automatic range's top; **Held, 10 s**: the boundaries that waited 1 ms or
+  more, as a count of the last 575 (ten seconds) and a percent (yellow over
+  10%, red over 30%), with a strip of them below, one column per
+  boundary, taller for a longer hold (0 to 4 ms; red past a frame);
+  **Round trip** with the 95th percentile; and a last row that names the
+  machine the verdict is about: **Slow** (this machine or a peer, with its
+  speed), **Ahead** (held share and lead in frames), **Network**, or **Others**
+  (level, with the largest held share among the others) while the link is fine.
+  In a window too small for the panel the histogram is left out.
+
+The verdict (`netverdict::decide`, a function of numbers this machine has):
+**Slow** is looked for first: when the session runs under 98.5% of the
+arcade clock, the machine the others wait for is the one held least (this
+one, unless it is held on over 10% and a peer is held less). Otherwise, with a
+machine held on over 10% of its boundaries: the **network** if the round
+trip's 95th percentile asks for a longer delay than is set; else the
+machine held most that is **ahead** of the others (by 0.5 frames or more; the
+lead is each machine's newest frame, a peer's corrected by half the round
+trip, against the slowest, smoothed); else, over 30%, the network again
+("Held on 40% of frames"). Nothing is said under those lines. A verdict
+shows once it has held for 2 seconds. Nothing is shown for the first 575
+boundaries (10 seconds): the windows it reads (the held share's ten
+seconds, the speed's five, the peers' four) and two machines that started
+apart settle in that time, and they are started again when it ends. A
+machine held for a steady offset is not "ahead" while the schedule slip
+(below) is correcting it or has just; a slow session or a link that asks for
+more delay is still reported. With the other players gone there is no verdict
+("Racing on alone"). The speed is the frames made over the last five seconds. A peer's held
+share is what it reports in every data packet; its pacing is not known
+here, so a peer that is ahead is named without a reason, and this machine's
+own reads "check its pacing" (or "60 Hz display" when it follows a display,
+which a network game does not now). **Not confirmed:** the wording, and the
+"slow" and "network" lines, have no measured case yet; "ahead" is the
+#45 case (a machine held on 95% of frames, 7 frames ahead).
+
+`net.txt`: Help > Report a problem adds it to the zip of a network game,
+ticked for every kind of report: the verdict, each machine's role, held
+share, lead and round trip, this machine's speed, the delay and its changes
+with what was known of why, holds by length and the longest twelve, the
+audio, and the traffic (the resend timer's count says little above a
+12 ms round trip: every record is sent again before its acknowledgement). Other
+players are written P1 to P8 by host (this machine marked), and there are no
+addresses. The logs (`play.log`, `--perf-log`) write the other players as P1
+to P8 too, in the verdict, `delay` and leave lines. The counters are kept in every network game, without
+`--perf-log`.
+
 *Test hooks.* `REMODEL_NET_FAULTS=latency=5,jitter=10,loss=1,dup=0,seed=7` adds
 `remodel link-net`'s faults to what the player sends (a datagram's delay is
 served when this player next polls, so for a realistic network put a UDP
 proxy between the machines instead); `REMODEL_NET_DELAY=N` makes the host's D
 that, whatever the round trip (it also turns the Automatic rule off for the session);
-`REMODEL_NET_LOG=1` prints a line a second with
-the frame, the boundaries and holds, the audio step, the queue, the pacing and
-D (`--perf-log` prints it too, into the log file). `REMODEL_TEST_REFRESH_HZ=N` (test only) makes
+`REMODEL_NET_LOG=1` prints a `net` line a second with
+the frame, D, the held share, the lead, the round trip and its 95th percentile,
+the queue, the audio step, the underruns, the boundaries and holds, the pacing
+and D's step (`--perf-log` prints it too, into the log file), a `netpeer` line
+per other machine every five seconds, a `delay` line per change with its reason
+and a `net verdict` line when the verdict changes and at the end. `REMODEL_TEST_REFRESH_HZ=N` (test only) makes
 the player believe its display refreshes at N Hz, which a headless compositor
 does not report, to exercise the display-following pacing.
 `REMODEL_TEST_NET_PHASE_MS=N` (test only) moves this machine's frame schedule in a
@@ -2433,10 +2499,10 @@ controls let go while it is open, so nobody else's race is held up.
 
 **When a player leaves.** The game goes on for the players left. A player
 who quits (the Esc menu, closing the window), whose machine crashes or whose
-connection goes silent for 5 seconds is "gone": the status line says so for a
+connection goes silent for 5 seconds is "gone": a notice says so for a
 few seconds ("Sam left - racing on", or "Sam's connection was lost - racing
-on"; "racing on alone" when no one else is left) and then lists who has
-left. The machines agree on the last frame they all have of the leaver's
+on"; "racing on alone" when no one else is left), and the badge counts
+the players left. The machines agree on the last frame they all have of the leaver's
 data, share what one lacks, and from then on the leaver's car is held where
 it was with the rest of its cabinet following the others, so the game's own
 race clock, finish and next-game steps keep working (`docs/hw/link-board.md`
