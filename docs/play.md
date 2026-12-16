@@ -2474,10 +2474,16 @@ to P8 too, in the verdict, `delay` and leave lines. The counters are kept in eve
 `--perf-log`.
 
 *Test hooks.* `REMODEL_NET_FAULTS=latency=5,jitter=10,loss=1,dup=0,seed=7` adds
-`remodel link-net`'s faults to what the player sends (a datagram's delay is
-served when this player next polls); `remodel link-net --faults SPEC` takes the same
-text. Everything is seeded: the same seed and the same sends give the same loss,
-reordering and stalls. The text is comma-separated items, preset names among them:
+`remodel link-net`'s faults to what the player sends; `remodel link-net --faults SPEC`
+takes the same text. A delayed datagram is sent when the session next polls, so in
+the player a delay is rounded up to the next poll (up to about a frame, 16 ms),
+and delays shorter than that mostly disappear: for realistic timing put a UDP proxy
+between the machines instead. The faults are seeded, but a live run is not
+repeatable (the clock is wall time and what is sent depends on timing): the same
+seed and the same sends at the same times give the same faults, which is what the
+unit tests feed the model. A spec that does not parse (a misspelt preset) is
+reported on stderr and the run goes on with no faults; with faults in force
+the session-start line in `play.log` is followed by a `net faults:` line. The text is comma-separated items, preset names among them:
 
 | item | meaning |
 |---|---|
@@ -2493,13 +2499,15 @@ Conditions that change over a run are `;`-separated phases: the first segment is
 the base (the seed, `cycle=1` to start over after the last phase, and the
 conditions each phase starts from), each later one is `SECONDS:ITEMS`, e.g.
 `seed=3,cycle=1;20:clean;15:wifi-bad` is 20 s clean, 15 s bad, and again. A phase
-that names a preset starts from it, not from the base; the last phase stays in
+that names a preset starts from it, not from the base; `seed` and `cycle` in a phase, and `--latency`, `--jitter`, `--loss` or `--dup` beside phases, are errors; the last phase stays in
 force unless `cycle=1`. The presets are plausible numbers for a home network on
 Wi-Fi, picked by hand, not measurements of one (the delays are on top of loopback's, and
-apply to this machine's sends): `wifi-good` 2 ms + up to 4 ms, 0.1% loss; `wifi-busy`
-4 + 12 ms, 0.3% loss, bursts (0.5% a datagram, 4 long, 60% loss in them) and 0.5%
-of datagrams held back 8 ms; `wifi-bad` 8 + 30 ms, 1.5% loss, bursts (1.5%, 8 long, 80%),
-2% reordered by 20 ms and 0.5% duplicated; `wifi-spiky` is `wifi-busy` with a 150 ms stall about every 8 s
+apply to this machine's sends). Loss is given as the long-run share lost, bursts
+included: `wifi-good` 2 ms + up to 4 ms, 0.1% loss; `wifi-busy` 4 + 12 ms, bursts
+(0.5% a datagram, 4 long, 60% loss in them) with 0.3% between, about 1.5% lost in
+all, and 0.5% of datagrams held back 8 ms; `wifi-bad` 8 + 30 ms, bursts (1.5%, 8
+long, 80%) with 1.5% between, about 9.9% lost in all, 2% reordered by 20 ms and
+0.5% duplicated; `wifi-spiky` is `wifi-busy` with a 150 ms stall about every 8 s
 (a scan or power-save wake). `make link-net-test ONLY="wifi-presets wifi-phases"`
 runs two sessions under them and requires the hashes to equal `link-run`'s.
 `REMODEL_NET_DELAY=N` makes the host's D

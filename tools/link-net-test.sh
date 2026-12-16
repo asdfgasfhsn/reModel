@@ -230,11 +230,15 @@ for game in $GAMES; do
 		pair "$game/$tag" "--frames $FRAMES --delay 6 --seed 3" "--faults $hx" "--faults $jx"
 		wait $HPID; local hrc=$?; wait $JPID; local jrc=$?
 		local g0 g1; g0=$(hashes "$OUT/$game/$tag-h.log" | cut -d' ' -f2); g1=$(hashes "$OUT/$game/$tag-j.log" | cut -d' ' -f2)
-		if [ $hrc = 0 ] && [ $jrc = 0 ] && [ "$g0" = "$r0" ] && [ "$g1" = "$r1" ]; then
+		# The faults must have fired on both sides (a run they missed proves nothing).
+		local lh lj
+		lh=$(sed -n 's/.*dropped by fault injection \([0-9]*\).*/\1/p' "$OUT/$game/$tag-h.log" | head -1)
+		lj=$(sed -n 's/.*dropped by fault injection \([0-9]*\).*/\1/p' "$OUT/$game/$tag-j.log" | head -1)
+		if [ "${lh:-0}" -gt 0 ] && [ "${lj:-0}" -gt 0 ] && [ $hrc = 0 ] && [ $jrc = 0 ] && [ "$g0" = "$r0" ] && [ "$g1" = "$r1" ]; then
 			ok "$game $tag" "host $hx, joiner $jx: node 0 $g0, node 1 $g1 = link-run"
 			stat "$OUT/$game/$tag-h.log" | sed "s/^/    host:   /"; stat "$OUT/$game/$tag-j.log" | sed "s/^/    joiner: /"
 		else
-			bad "$game $tag" "exit $hrc/$jrc, hashes host $g0 joiner $g1, link-run $r0 $r1"
+			bad "$game $tag" "exit $hrc/$jrc, hashes host $g0 joiner $g1, link-run $r0 $r1, dropped by faults host '${lh:-none}' joiner '${lj:-none}' (both must be above 0)"
 		fi
 	}
 	wifi_case wifi-presets "wifi-busy,seed=3" "wifi-spiky,seed=9"

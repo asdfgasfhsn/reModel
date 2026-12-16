@@ -83,6 +83,39 @@ impl Faults {
             || self.stall_ms > 0.0
     }
 
+    /// The long-run share of datagrams lost (percent), independent loss and bursts together.
+    pub fn effective_loss_pct(&self) -> f32 {
+        if self.burst_pct <= 0.0 {
+            return self.loss_pct;
+        }
+        let len = if self.burst_len >= 1.0 { self.burst_len } else { 5.0 };
+        let bl = if self.burst_loss_pct > 0.0 { self.burst_loss_pct } else { 80.0 };
+        let (p, q) = (self.burst_pct / 100.0, 1.0 / len);
+        let bad = p / (p + q);
+        bad * bl + (1.0 - bad) * self.loss_pct
+    }
+
+    /// A line for the logs: what is in force.
+    pub fn describe(&self) -> String {
+        let one = |f: &Faults| {
+            format!(
+                "delay {}+{} ms, loss {:.1}%, dup {}%, reorder {}%, stall {} ms every {} s",
+                f.latency_ms,
+                f.jitter_ms,
+                f.effective_loss_pct(),
+                f.dup_pct,
+                f.reorder_pct,
+                f.stall_ms,
+                if f.stall_every_s > 0.0 { f.stall_every_s } else { 10.0 }
+            )
+        };
+        if self.phases.is_empty() {
+            return format!("{}, seed {}", one(self), self.seed);
+        }
+        let ph: Vec<String> = self.phases.iter().map(|(s, f)| format!("{s} s: {}", one(f))).collect();
+        format!("seed {}{}, phases [{}]", self.seed, if self.cycle { ", cycling" } else { "" }, ph.join("; "))
+    }
+
     /// The conditions in force `t_ms` into the run.
     fn at(&self, t_ms: f64) -> &Faults {
         if self.phases.is_empty() {
@@ -143,7 +176,7 @@ impl Faults {
         let mut err = None;
         let mut segs = spec.split(';');
         let mut base = Faults::default();
-        apply_items(&mut base, segs.next().unwrap_or(""), &mut err);
+        apply_items(&mut base, segs.next().unwrap_or(""), false, &mut err);
         let seed = base.seed;
         let cycle = base.cycle;
         for seg in segs {
@@ -159,7 +192,7 @@ impl Faults {
             if items.split(',').any(|i| Faults::preset(i.trim()).is_some()) {
                 p = Faults::default();
             }
-            apply_items(&mut p, items, &mut err);
+            apply_items(&mut p, items, true, &mut err);
             p.seed = seed;
             p.cycle = false;
             base.phases.push((secs.max(0.0), p));
@@ -173,7 +206,7 @@ impl Faults {
     }
 }
 
-fn apply_items(f: &mut Faults, items: &str, err: &mut Option<String>) {
+fn apply_items(f: &mut Faults, items: &str, in_phase: bool, err: &mut Option<String>) {
     for item in items.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let Some((k, v)) = item.split_once('=') else {
             match Faults::preset(item) {
@@ -187,10 +220,14 @@ fn apply_items(f: &mut Faults, items: &str, err: &mut Option<String>) {
             }
             continue;
         };
-        let Ok(n) = v.trim().parse::<f32>() else {
-            err.get_or_insert(format!("'{item}': not a number"));
+        let Some(n) = v.trim().parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0) else {
+            err.get_or_insert(format!("'{item}': not a finite number of 0 or more"));
             continue;
         };
+        if in_phase && matches!(k.trim(), "seed" | "cycle") {
+            err.get_or_insert(format!("'{item}': the seed and cycle are set before the first ';', not in a phase"));
+            continue;
+        }
         match k.trim() {
             "latency" => f.latency_ms = n,
             "jitter" => f.jitter_ms = n,
@@ -483,6 +520,17 @@ mod tests {
         assert!(Faults::parse("wifi-spiky").stall_ms > 0.0);
         let (partial, e) = *Faults::parse_checked("loss=1,wifi-nope,bogus=1").unwrap_err();
         assert!(e.contains("wifi-nope") && partial.loss_pct == 1.0, "{e}");
+        for bad in ["loss=nan", "latency=inf", "loss=-1", "seed=3;2:seed=4", "seed=3;2:cycle=1,loss=1"] {
+            assert!(Faults::parse_checked(bad).is_err(), "{bad}");
+        }
+        assert!(Faults::parse_checked("wifi-bad;2:loss=1").is_ok());
+        let e = |n: &str| Faults::preset(n).unwrap().effective_loss_pct();
+        assert!(
+            (e("wifi-busy") - 1.47).abs() < 0.05 && (e("wifi-bad") - 9.9).abs() < 0.1,
+            "{} {}",
+            e("wifi-busy"),
+            e("wifi-bad")
+        );
         let f = Faults::parse("latency=5, jitter=10,loss=1,seed=7,bogus=1");
         assert_eq!((f.latency_ms, f.jitter_ms, f.loss_pct, f.seed), (5.0, 10.0, 1.0, 7));
         assert!(!Faults::parse("").any());

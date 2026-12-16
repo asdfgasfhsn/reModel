@@ -65,6 +65,8 @@ struct Args {
     ram_trace: bool,
     realtime: bool,
     faults: Faults,
+    /// --latency, --jitter, --loss or --dup was given.
+    flag_shapes: bool,
     tamper: Option<(usize, u8)>,
 }
 
@@ -93,6 +95,7 @@ fn parse(o: &Opts) -> Result<Args, String> {
         ram_trace: false,
         realtime: false,
         faults: Faults::default(),
+        flag_shapes: false,
         tamper: None,
     };
     let args: Vec<&String> = o.args.iter().skip(1).collect();
@@ -104,7 +107,8 @@ fn parse(o: &Opts) -> Result<Args, String> {
     while i < args.len() {
         let f = args[i].as_str();
         let num = |s: String| s.parse::<u64>().map_err(|_| format!("{f} wants a number"));
-        let flt = |s: String| s.parse::<f32>().map_err(|_| format!("{f} wants a number"));
+        let flt =
+            |s: String| s.parse::<f32>().ok().filter(|n| n.is_finite()).ok_or_else(|| format!("{f} wants a number"));
         match f {
             "--host" => {
                 let port = match args.get(i + 1).and_then(|s| s.trim_start_matches(':').parse::<u16>().ok()) {
@@ -174,10 +178,22 @@ fn parse(o: &Opts) -> Result<Args, String> {
                 a.faults = Faults::parse_checked(&next(&mut i, f)?).map_err(|e| format!("--faults: {}", e.1))?;
                 (a.faults.starve, a.faults.corrupt_frame) = (starve, corrupt);
             }
-            "--latency" => a.faults.latency_ms = flt(next(&mut i, f)?)?,
-            "--jitter" => a.faults.jitter_ms = flt(next(&mut i, f)?)?,
-            "--loss" => a.faults.loss_pct = flt(next(&mut i, f)?)?,
-            "--dup" => a.faults.dup_pct = flt(next(&mut i, f)?)?,
+            "--latency" => {
+                a.faults.latency_ms = flt(next(&mut i, f)?)?;
+                a.flag_shapes = true;
+            }
+            "--jitter" => {
+                a.faults.jitter_ms = flt(next(&mut i, f)?)?;
+                a.flag_shapes = true;
+            }
+            "--loss" => {
+                a.faults.loss_pct = flt(next(&mut i, f)?)?;
+                a.flag_shapes = true;
+            }
+            "--dup" => {
+                a.faults.dup_pct = flt(next(&mut i, f)?)?;
+                a.flag_shapes = true;
+            }
             "--seed" => a.faults.seed = num(next(&mut i, f)?)?,
             "--starve" => {
                 let v = next(&mut i, f)?;
@@ -202,6 +218,9 @@ fn parse(o: &Opts) -> Result<Args, String> {
         }
     } else if a.host.is_some() == a.join.is_some() {
         return Err("give --host, --join or --browse".into());
+    }
+    if a.flag_shapes && !a.faults.phases.is_empty() {
+        return Err("--latency, --jitter, --loss and --dup change the base conditions, which the phases of --faults replace: put them in the phases".into());
     }
     if !(2..=8).contains(&a.nodes) {
         return Err("--nodes: 2 to 8".into());
