@@ -886,24 +886,33 @@ but cannot say more.
 | `daytona` (`0x5010B0`: single 1.00; 2 nodes before 0.50, after 1.00; 8 nodes before 0.50, after 1.00 on nodes 0 and 7) | 13 | 4 | **0** | changed | parity (2 and 8 nodes) |
 | `daytonas` (`0x5010B0`: 1.00, 0.50 before, 1.00 after) | 14 | 4 | **0** | changed | parity |
 | `daytonase` (`0x5010B0`: 1.00, 0.50 before, 1.00 after) | 11 | 3 | **0** | changed | parity |
-| `srallyc` | 0 (no clean counter in the window) | - | - | same | none to compare; never reads the bit |
+| `srallyc` | 0 (no clean counter in the window) | - | - | same | **parity, measured by the HUD race clock**: stand-alone (NETWORK role 0, the board only written 0) and linked (2 nodes) both start the race at 0"00 and read 1"33 and 1"28 at frame 4000 (the linked start is about 3 frames later); a half-rate game would read about 0"65. Never reads the bit |
 | `manxtt` | 26 | 0 | 0 | changed | no halving before or after |
 | `indy500`, `indy500d`, `indy500to` | 15, 12, 15 | 0 | 0 | same | no halving |
 | `motoraid`, `waverunr` | 24, 28 | 0 | 0 | same (`motoraid`), changed (`waverunr`) | no halving; most words differ between single and linked because the two runs are not in the same part of the game |
-| `von` | 16 | 0 | 0 | changed | no halving; the single reference is a one-machine hub (its stand-alone role value 2 still started the board), so only the linked words are comparable |
-| `stcc` | 0 (the window is not in the race, no clean counter) | - | - | changed | **not measured**: the 7200-frame script ends before a steady counter appears in 500 frames |
-| `skisuprg` | 20 | 1 | 1 | changed | one word at 1.00 single reads 0.50 linked both before and after, so it is not the heartbeat; not traced further (*unconfirmed*) |
-| `sgt24h`, `overrev`, `overrevb` | 5, 11, 11 | 0 | 0 | changed (`sgt24h`), same | no halving; the single reference of `sgt24h`/`overrev` is a one-machine hub, as `von` |
+| `von` | 16 | 0 | 0 | changed | no halving; true stand-alone baseline (role byte 2: the board is written 0 and never started, `0x1A14002` is read about once a frame) shows 10 words at 1.00, nine of them also at 1.00 on node 0 and all on node 1, none at 0.50 |
+| `stcc` | 0 (no word goes up by one in the race, stand-alone or linked; the game keeps no +1 counter in work RAM) | - | - | changed | **parity, measured by the HUD lap clock**: true stand-alone (LINK TYPE byte 1 = STAND ALONE, the board written 0 only) and 2 nodes show the same picture at frame 4400 (0'27"696, TIME LEFT 12) and 4600 (0'30"820, TIME LEFT 09), car state included; the race of the script is frames about 4150 to 5250 (the earlier 500-frame window was after it) |
+| `skisuprg` | 20 | 1 | 1 | changed | **parity, no halving**: the HUD race timer runs 1.66 s (single) and 1.67 s (linked) per 100 frames (34.91 to 33.25 s at frames 3500 to 3600 single; 34.05 to 32.38 linked); five words at 1.00 single are at 1.00 linked (`0x510CD0`, `0x519CA8`, `0x5212C0/C4`, `0x54EA44`). The word that read 0.50 linked (`0x577884`, 1.00 single, 0.59 to 0.69 linked, the same before and after the fix) is scene data of the other skier's race, not a tick counter. The game reads no heartbeat in the race, only `0x1A10000` four times a frame (the exchange), so nothing waits on the bit |
+| `sgt24h`, `overrev`, `overrevb` | 5, 11, 11 | 0 | 0 | changed (`sgt24h`), same | no halving; true stand-alone baselines (`sgt24h`: LINK MAX and LINK TYPE bytes `0x19`, `0x1A` = 1 NOT LINK, role 0; `overrev`: LINK MAX 0 NOT LINK, 8 link accesses in the whole run) have 5 and 11 words at 1.00, every one also at 1.00 linked on both nodes (`overrevb` is `overrev`'s record) |
 
 Findings: Daytona and its two variants are the only titles whose logic ran at
 half rate linked, and now tick once a frame (the `make link-rate-check`
 regression test pins `0x5010B0`). No other title shows a halved word, before or
 after. The titles with a changed linked hash (`daytona*`, `manxtt`, `von`,
 `stcc`, `skisuprg`, `sgt24h`, `waverunr`) read the bit and see it change
-earlier in the frame; the others never read it (identical hashes). Not
-established: a named per-tick counter for any title but Daytona (a game that
-ran at 0.75 would show as words moving, not as a halving), `stcc`'s rate, and
-the full node counts of the titles above 2 except Daytona (8 nodes).
+earlier in the frame; the others never read it (identical hashes). The
+whole list was re-measured against true stand-alone baselines (`link-run
+--nodes 1 --link-types ROLE`, the role value that makes the game not use the
+board; the traces show no start) and, where no counter word exists (`srallyc`,
+`stcc`, `skisuprg`), by the game's on-screen clock over 100 to 200 frames: no
+title is halved or otherwise slowed linked. After the change `von`, `manxtt` and
+`stcc` also form (handshake), run a race on (a `von` match clock, `manxtt`
+POSITION 1/2 and 2/2 and a lap clock, `stcc` qualifying lap) with no restart
+in 2-node `link-run`. Not established: a named per-tick counter for any title
+but Daytona (a game that ran at 0.75 would show as words moving, not as a
+halving; the clocks above bound it to within a few percent for `srallyc`,
+`stcc` and `skisuprg`), and the full node counts of the titles above 2 except
+Daytona (8 nodes).
 
 ## 11. What is generic and what is per game
 
