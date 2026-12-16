@@ -2377,7 +2377,20 @@ rather than at the next redraw. The audio is not slowed by a hold shorter than
 about 100 ms (6 frames): the sound queue, kept 80 ms deep in a network game,
 absorbs it, and only a longer hold, or a game that is slow with nothing held,
 slows the pitch as it does in a single-player game
-(`model2::pacing::Pace`, `sound::net_feed`).
+(`model2::pacing::Pace`, `sound::net_feed`). That forgiveness is for hiccups:
+once the frames run over the last five seconds are under 97% of those due
+(a machine ahead of the others, held at every boundary) the audio follows the
+frames really made (`sound::NetFeed`), so the queue does not drain.
+
+**One clock.** Every machine in a network game paces on the exact arcade clock
+(57.52 Hz), whatever its display, as with variable refresh or `--exact`: the
+machines must make frames at one rate, and a machine following a 60 Hz display
+would make them 4% faster than one on the exact clock, so it would wait on the
+other at every frame. The status line says "exact speed". The
+Automatic delay does not count a hold that runs on boundary after boundary (a
+machine ahead of the others) as network trouble unless the pings say D is too
+short, and decides nothing in the first 5 seconds of a session
+(`docs/hw/link-board.md` section 12.7).
 
 *Test hooks.* `REMODEL_NET_FAULTS=latency=5,jitter=10,loss=1,dup=0,seed=7` adds
 `remodel link-net`'s faults to what the player sends (a datagram's delay is
@@ -2385,7 +2398,11 @@ served when this player next polls, so for a realistic network put a UDP
 proxy between the machines instead); `REMODEL_NET_DELAY=N` makes the host's D
 that, whatever the round trip (it also turns the Automatic rule off for the session);
 `REMODEL_NET_LOG=1` prints a line a second with
-the frame, the boundaries and holds, the audio step and the queue.
+the frame, the boundaries and holds, the audio step, the queue, the pacing and
+D (`--perf-log` prints it too, into the log file, with the pitch in the status
+lines against the arcade's rate). `REMODEL_TEST_REFRESH_HZ=N` (test only) makes
+the player believe its display refreshes at N Hz, which a headless compositor
+does not report, to exercise the display-following pacing.
 
 **What is off.** Smooth motion and run-ahead (as in same-screen link play),
 texture packs' temporal parts, the bezel and photo mode as there, and

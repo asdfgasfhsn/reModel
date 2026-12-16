@@ -2087,6 +2087,10 @@ fn refresh_divisor(hz: f64) -> Option<f64> {
 
 /// The refresh rate (Hz) of the monitor `window` is on, if known.
 fn refresh_hz(window: &Window) -> Option<f64> {
+    // Test only (docs/play.md, network play): a headless compositor reports no rate.
+    if let Some(hz) = std::env::var("REMODEL_TEST_REFRESH_HZ").ok().and_then(|v| v.parse::<f64>().ok()) {
+        return Some(hz);
+    }
     window.current_monitor()?.refresh_rate_millihertz().map(|m| m as f64 / 1000.0)
 }
 
