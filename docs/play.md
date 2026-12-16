@@ -2395,9 +2395,9 @@ repeats a frame about every 24 refreshes (the usual judder of exact speed),
 which is inherent to one clock for every machine.
 Two machines on one clock keep a fixed offset between their frame times, so
 the earlier one can wait for the other's records for much the same time at
-every boundary, indefinitely (a "held 100%" on a healthy link). When 54 of 60
-boundaries in a row waited, the machine moves its frame schedule later once,
-by the least of those waits (`pacing::Slip`; the log says "schedule moved N ms
+most boundaries, indefinitely (a "held 100%" on a healthy link). When a
+quarter of 60 boundaries waited, the machine moves its frame schedule later (again in a later window, while waits persist),
+by the median of those waits (if it is 2 ms or more, under a frame) (`pacing::Slip`; the log says "schedule moved N ms
 later"): no frame is dropped or repeated, the records and D are untouched. A
 wait under 1 millisecond is not counted as held anywhere (the held frame is
 tried every half millisecond, so shorter is timing noise). The service and test
@@ -2414,6 +2414,10 @@ the frame, the boundaries and holds, the audio step, the queue, the pacing and
 D (`--perf-log` prints it too, into the log file). `REMODEL_TEST_REFRESH_HZ=N` (test only) makes
 the player believe its display refreshes at N Hz, which a headless compositor
 does not report, to exercise the display-following pacing.
+`REMODEL_TEST_NET_PHASE_MS=N` (test only) moves this machine's frame schedule in a
+network game N milliseconds later at frame 600, a steady offset from the others (past the
+delay's slack the other machine then waits at every boundary, until it slips its schedule); nothing in the records, D
+or a hash moves. `REMODEL_TEST_NO_SLIP=1` (test only) turns that slip off.
 
 **What is off.** Smooth motion and run-ahead (as in same-screen link play),
 texture packs' temporal parts, the bezel and photo mode as there, and

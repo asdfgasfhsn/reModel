@@ -188,7 +188,11 @@ impl NetPlay {
 
     /// The shift of the frame schedule (later) the waits ask for, once.
     pub fn take_slip(&mut self) -> Option<Duration> {
-        self.slip_to.take()
+        // `REMODEL_TEST_NO_SLIP` (test only): the steady wait is left as it is.
+        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let off = *OFF.get_or_init(|| std::env::var_os("REMODEL_TEST_NO_SLIP").is_some());
+        let d = self.slip_to.take();
+        d.filter(|_| !off)
     }
 
     /// How long the boundary now held has been waiting, if it is.

@@ -196,8 +196,10 @@ pub fn follow(vrr: bool, net: bool, exact: bool, behind: bool, divisor: Option<f
 /// the delay's slack waits for the others' records for much the same time at every boundary
 /// (a steady offset, not jitter), forever, since a short wait is caught up and its own
 /// schedule stays as it was. `Slip` watches the waits of `Slip::WINDOW` boundaries and, when
-/// nearly all of them waited, says by how much to move the schedule later (once): the least of
-/// them, so nothing waits after it but the jitter above. No frame is dropped or repeated and
+/// a quarter of them waited, says by how much to move the schedule later (once per window, again while waits persist): the median of
+/// them (the waits spread: a machine that falls a little behind re-anchors its clock now
+/// and then, which absorbs part of the offset), so the rest is jitter, and the next window
+/// moves it again if need be. No frame is dropped or repeated and
 /// the records are untouched, only when the machine runs a frame. A wait of a frame or more is
 /// not an offset (the network is slower than D allows: the delay rule's business), and is left.
 #[derive(Default)]
@@ -211,8 +213,12 @@ impl Slip {
     /// Waits shorter than this are timing noise (the held frame is tried every half
     /// millisecond), not a wait: not counted as held, nor as a wait here.
     pub const MIN_WAIT: Duration = Duration::from_millis(1);
-    /// Waited at this many of the window's boundaries (of `WINDOW`) to be an offset.
-    const MOST: usize = 54;
+    /// Waited at this many of the window's boundaries (of `WINDOW`) to be an offset: a machine
+    /// that is early by a steady amount waits, runs the late frame, catches the next up with
+    /// no wait, and so waits at a fraction of them, not at all.
+    const MOST: usize = 15;
+    /// The least median wait worth moving the schedule for: smaller ones are what jitter leaves.
+    pub const LEAST: Duration = Duration::from_millis(2);
 
     /// A boundary passed after waiting `wait` (zero: it did not); the shift to apply, if any.
     pub fn note(&mut self, wait: Duration, fps: f64) -> Option<Duration> {
@@ -223,10 +229,11 @@ impl Slip {
         if self.boundaries < Self::WINDOW {
             return None;
         }
-        let least = (self.waits.len() >= Self::MOST).then(|| self.waits.iter().min().copied()).flatten();
+        self.waits.sort();
+        let median = (self.waits.len() >= Self::MOST).then(|| self.waits[self.waits.len() / 2]);
         self.boundaries = 0;
         self.waits.clear();
-        least.filter(|l| l.as_secs_f64() < 1.0 / fps)
+        median.filter(|m| *m >= Self::LEAST && m.as_secs_f64() < 1.0 / fps)
     }
 }
 
@@ -302,18 +309,27 @@ mod tests {
         const FPS: f64 = 57.524;
         let ms = Duration::from_millis;
         let mut slip = Slip::default();
-        // 8.7 ms at every boundary, a few ms more now and then: the least, after a window.
+        // 8.7 ms at every boundary, a few ms more now and then: the median, after a window.
         let mut shifts = Vec::new();
         for i in 0..Slip::WINDOW * 2 {
             let w = if i % 7 == 0 { ms(12) } else { Duration::from_micros(8_700) };
             shifts.extend(slip.note(w, FPS));
         }
         assert_eq!(shifts, vec![Duration::from_micros(8_700), Duration::from_micros(8_700)]);
-        // Jitter (a wait at one boundary in five) is left alone, as is noise under a millisecond.
+        // The same wait at a third of the boundaries (the others caught up): still an offset.
+        let mut slip = Slip::default();
+        let n =
+            (0..Slip::WINDOW).filter_map(|i| slip.note(if i % 3 == 0 { ms(5) } else { Duration::ZERO }, FPS)).count();
+        assert_eq!(n, 1);
+        // Jitter (a wait at one boundary in five of a millisecond or two, or rarer) is left alone.
         let mut slip = Slip::default();
         for i in 0..Slip::WINDOW * 3 {
-            let w = if i % 5 == 0 { ms(9) } else { Duration::from_micros(300) };
+            let w = if i % 5 == 0 { Duration::from_micros(1_500) } else { Duration::from_micros(300) };
             assert_eq!(slip.note(w, FPS), None);
+        }
+        let mut slip = Slip::default();
+        for i in 0..Slip::WINDOW * 3 {
+            assert_eq!(slip.note(if i % 10 == 0 { ms(9) } else { Duration::ZERO }, FPS), None);
         }
         // A wait of a frame or more is the network's, not an offset.
         let mut slip = Slip::default();

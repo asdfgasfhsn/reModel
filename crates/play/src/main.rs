@@ -2079,6 +2079,20 @@ fn frame_budget(refresh: Option<f64>, exact: bool) -> Duration {
     Duration::from_secs_f64(per_refresh.unwrap_or(1.0 / FPS))
 }
 
+/// `REMODEL_TEST_NET_PHASE_MS=N` (test only): at frame `NET_PHASE_FRAME` of a network game this
+/// machine's frame schedule moves N milliseconds later, a steady offset from the others made on
+/// purpose (after the start-up, which would absorb it). Nothing in the records, D or a hash
+/// moves, only when a frame runs.
+const NET_PHASE_FRAME: u64 = 600;
+
+fn net_phase() -> Duration {
+    static PHASE: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *PHASE.get_or_init(|| {
+        let ms = std::env::var("REMODEL_TEST_NET_PHASE_MS").ok().and_then(|v| v.parse::<f64>().ok());
+        Duration::from_secs_f64(ms.unwrap_or(0.0).max(0.0) / 1000.0)
+    })
+}
+
 /// Game frames per display refresh when the game can follow a display of
 /// `hz`: 1 within about 5% below to 10% above the game's rate (60 Hz), 1/2
 /// at about twice that (120 Hz); None for any other rate (the game then
@@ -4860,7 +4874,12 @@ impl Play {
                 let f = if k == 1.0 { n } else { self.refreshes / 2 - before / 2 };
                 (frames + f + std::mem::take(&mut self.owed), hz * k / FPS)
             }
-            None => (((now - self.epoch).as_secs_f64() * FPS) as u64, 1.0),
+            None => {
+                // (`net_phase`: test only, a network game's schedule that much late.)
+                let late =
+                    if self.session.as_ref().is_some_and(|s| s.net.is_some()) { net_phase() } else { Duration::ZERO };
+                (((now - self.epoch).saturating_sub(late).as_secs_f64() * FPS) as u64, 1.0)
+            }
         };
         // `--frames`: the game stops at that frame.
         let due =
@@ -4948,6 +4967,9 @@ impl Play {
                 }
                 // Early by a steady amount: move the schedule later by it, so the machine
                 // stops waiting at every boundary (`pacing::Slip`; no frame is dropped).
+                if s.machine.frames == NET_PHASE_FRAME && !net_phase().is_zero() {
+                    self.epoch += net_phase();
+                }
                 if let Some(d) = n.take_slip() {
                     self.epoch += d;
                     println!(

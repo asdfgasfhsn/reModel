@@ -1162,8 +1162,8 @@ against 59.94 Hz, held 99.6% on the faster. Same-screen link play is one process
 on one display, so its machines share a clock already. Two machines on one clock keep a fixed phase offset, and the earlier one then
 waits for the other's records for about the same time at every boundary (D can't
 help it, and the delay rule rightly ignores it: 12.7). The player moves that
-machine's frame schedule later once, by the least wait of 60 boundaries when 54
-of them waited (a wait over a frame is not an offset and is left to the delay
+machine's frame schedule later (and again in a later window while waits persist), by the median wait of 60 boundaries when 15
+of them waited (and it is 2 ms or more) (a wait over a frame is not an offset and is left to the delay
 rule): only when the machine runs a frame changes, never what a frame holds, so
 the records and the D schedule are as before. Waits under 1 ms (`HELD_MIN`) are
 timing noise from the half-millisecond retry and count as no hold in the
