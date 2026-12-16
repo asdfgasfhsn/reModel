@@ -117,6 +117,11 @@ impl NetPlay {
         netverdict::anonymised(s, &self.names, self.link.sess.me)
     }
 
+    /// The session-start line for the logs (see [`start_line`]).
+    pub fn start_line(&self, title: &str) -> String {
+        start_line(title, self.node, self.nodes, self.delay, &self.names, self.link.sess.me)
+    }
+
     /// An emulation time of a redraw, `ms` a frame, at `at` seconds.
     pub fn feed_emulate(&mut self, ms: f64, at: f64) {
         let dt = at - self.emu_at.replace(at).unwrap_or(at);
@@ -212,13 +217,7 @@ impl NetPlay {
                     self.pending_delay.push(format!(
                         "delay         {old} -> {d} from frame {from} ({}): {}",
                         if self.link.sess.adaptive.is_some() { "auto" } else { "fixed" },
-                        self.names.iter().enumerate().fold(why.clone(), |w, (h, n)| {
-                            if h == self.link.sess.me || n.is_empty() {
-                                w
-                            } else {
-                                w.replace(n.as_str(), &format!("P{}", h + 1))
-                            }
-                        })
+                        self.anon(&why)
                     ));
                     self.delays.push(DelayRec { from, old, new: d, why });
                     println!("net link play: delay {old} -> {d} frames from frame {from} (announced with frame {announced_at})");
@@ -598,9 +597,37 @@ fn parse_faults(spec: &str) -> linknet::Faults {
     f
 }
 
+/// The session-start line for the logs: the players are counted and this
+/// machine is P1 to P8, never named (the logs end up in reports attached to
+/// public issues).
+pub fn start_line(
+    title: &str,
+    node: impl std::fmt::Display,
+    nodes: impl std::fmt::Display,
+    delay: impl std::fmt::Display,
+    names: &[String],
+    me: usize,
+) -> String {
+    format!(
+        "net link play {title} node {node} of {nodes}, delay D = {delay}, players {}, this machine P{}",
+        names.len(),
+        me + 1
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_start_line_names_no_one() {
+        let names = vec!["alice".to_string(), "bob_smith".to_string()];
+        let line = start_line("Daytona USA", 1, 2, 4, &names, 0);
+        assert!(!line.contains("alice") && !line.contains("bob_smith"), "{line}");
+        assert!(line.contains("players 2") && line.contains("P1"), "{line}");
+        let ended = netverdict::anonymised("bob_smith left - racing on alone", &names, 0);
+        assert_eq!(ended, "P2 left - racing on alone");
+    }
 
     #[test]
     fn the_stall_share_covers_the_last_ten_seconds() {

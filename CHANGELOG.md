@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Network link play no longer writes other players' names (by default their login names) into `play.log`, `perf.log` or `net.txt`, so report zips attached to public issues do not carry them: the session-start and ended lines use P1 to P8 like the verdict and delay lines. The on-screen lobby, badge and toasts keep names.
+
 ## 0.21.0-rc2 (2026-12-17): linked games at full speed, network play on one clock
 
 A second release candidate: linked Daytona USA ran its game logic at half speed (#45's "slow motion"), and network link play paces every machine on the arcade's clock and says when the link is wrong. Everything in 0.21.0-rc1 is in it. Single-player benchmark hashes and save states are unchanged; linked state hashes change (below).

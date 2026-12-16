@@ -2658,10 +2658,7 @@ impl Play {
             }
             if let Some((sess, params)) = net {
                 let np = netplay::NetPlay::new(sess, &params, net_play.unwrap());
-                println!(
-                    "net link play {} node {} of {}, delay D = {}, players {:?}",
-                    game.title, np.node, np.nodes, np.delay, np.names
-                );
+                println!("{}", np.start_line(game.title));
                 s.net = Some(np);
                 // A fresh session: nothing of an earlier one's pacing history carries over.
                 self.net_feed = Default::default();
@@ -4813,9 +4810,13 @@ impl Play {
         // states differ): back to the launcher with the reason, unless this is a
         // scripted run, which reports it as it stops.
         if self.opts.frames.is_none() {
-            let over = self.session.as_mut().and_then(|s| s.net.as_mut()).and_then(|n| n.ended.take());
-            if let Some(why) = over {
-                println!("net link play ended: {why}");
+            let over = self
+                .session
+                .as_mut()
+                .and_then(|s| s.net.as_mut())
+                .and_then(|n| Some((n.anon(n.ended.as_ref()?), n.ended.take()?)));
+            if let Some((logged, why)) = over {
+                println!("net link play ended: {logged}");
                 self.leave_game();
                 self.set_menu(false);
                 self.launcher.open = true;
@@ -6842,7 +6843,7 @@ impl Play {
                 // runs can be compared with `link-run`'s hash for each node.
                 println!("node {}        state hash {hash:016x} ({} frames)", n.node, s.machine.frames);
                 match n.ended.clone() {
-                    Some(e) => println!("net link play ended: {e}"),
+                    Some(e) => println!("net link play ended: {}", n.anon(&e)),
                     None => n.link.linger(s.machine.frames, Duration::from_secs(3)),
                 }
                 let (st, ss) = (&n.link.stalls, &n.link.sess.stats);
