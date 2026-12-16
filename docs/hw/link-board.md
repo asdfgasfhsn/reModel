@@ -1159,9 +1159,7 @@ second; the delay rule read the waiting as a poor network and climbed to 8.
 Measured over loopback with a faked display rate: a 170 Hz host against a 60 or
 120 Hz joiner held 95% of the joiner's boundaries; both display-following, 60.00
 against 59.94 Hz, held 99.6% on the faster. Same-screen link play is one process
-on one display, so its machines share a clock already. (The sound and the
-status line's pitch are against the arcade's rate: a game paced to a 60 Hz
-display really is 4% fast.) Section 12.7 has the delay rule that goes with it.
+on one display, so its machines share a clock already. Section 12.7 has the delay rule that goes with it.
 
 ### 12.5 Measured (two processes, loopback, one shared machine at `nice` 10)
 
@@ -1290,8 +1288,10 @@ frames plus one.
   freely (stalls that come and go) always count; holds on boundary after boundary
   count only while the pings say D is too short for the network (the one-way p95
   asks for more than D), or before any ping is in. A host reports its held share
-  to the others the same way. Nothing is counted or decided for the first 5
-  seconds (`WARMUP_MS`): the machines load at different speeds, and a joiner
+  to the others the same way. The first 300 boundaries
+  a host passes (about 5 seconds; `WARMUP_BOUNDARIES`) are not counted, by
+  boundaries rather than time since the session was made, so a slow loader's
+  stalls fall inside it: the machines load at different speeds, and a joiner
   still loading held the first boundaries (D 2 to 4 at frame 124 even with
   matching clocks).
 * *Raise* when over 10% of the last four seconds' boundaries (at least 120)

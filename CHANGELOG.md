@@ -15,7 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
-- Network play (#45): every machine paces on the exact arcade clock whatever its display, so a 60 Hz player and a 120 or 170 Hz one no longer wait on each other at every frame, climb to the longest input delay or run their audio dry about once a second. The Automatic delay ignores holds from running ahead and the first 5 seconds of a session; audio follows a sustained shortfall of frames. `--perf-log` prints the network line (pacing, holds, audio step, queue, delay), the pitch is against the arcade's rate, retried frames are not counted as repeats, and the keyboard's service and test keys are refused as the pad's operator mode is.
+- Network play (#45): every machine paces on the exact arcade clock whatever its display, so a 60 Hz player and a 120 or 170 Hz one no longer wait on each other at every frame, climb to the longest input delay or run their audio dry about once a second. The Automatic delay ignores holds from running ahead and the first 300 boundaries of a session; audio follows a sustained shortfall of frames. `--perf-log` prints the network line (pacing, holds, audio step, queue, delay), retried frames are not counted as repeats, and the service and test inputs are let go as the pad's operator mode is.
 
 ## 0.21.0-rc1 (2026-12-16): faster Model 2B games, fewer first-use stalls
 

@@ -76,9 +76,15 @@ impl NetFeed {
     /// As `net_feed`, for a redraw `dt` seconds after the last, with the
     /// history of what really ran.
     pub fn feed(&mut self, dt: f64, ran: f64, due: f64, held: Option<f64>) -> f64 {
-        let k = (-dt / Self::TAU).exp();
-        self.ran = self.ran * k + ran;
-        self.due = self.due * k + due;
+        // A gap (a stall, a pause) and a long hold (a lost connection: followed as it ran, and
+        // the rate control's own business) say nothing of the steady rate: left out, so they
+        // don't keep the sums low for seconds after.
+        let long = held.is_some_and(|h| h >= NET_SHORT_HOLD_FRAMES);
+        if dt <= model2::pacing::Pace::GAP && !long {
+            let k = (-dt / Self::TAU).exp();
+            self.ran = self.ran * k + ran;
+            self.due = self.due * k + due;
+        }
         // Under a few seconds of history (200 frames due) can't tell a hiccup from a drain.
         let slow = self.due > 200.0 && self.ran < self.due * Self::ON_PACE;
         if slow {
@@ -373,14 +379,12 @@ impl Sound {
         let step = self.pace.update(dt, speed, ran, due, Some(self.queued()), self.target);
         self.ratio.store(step.to_bits(), Ordering::Relaxed);
         if speed > 0.0 {
-            // Against the arcade's rate, not the display's: a game made to follow a
-            // 60 Hz display plays 4% fast, and its audio with it.
-            let p = step;
+            let p = step / speed;
             self.pitch = Some(self.pitch.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))));
         }
     }
 
-    /// The pitch's range since the last call, in cents from the arcade's own
+    /// The pitch's range since the last call, in cents from the game's own
     /// (None before the rate control has run).
     pub fn take_pitch(&mut self) -> Option<(f64, f64)> {
         self.pitch.take().map(|(lo, hi)| (1200.0 * lo.log2(), 1200.0 * hi.log2()))
@@ -516,6 +520,22 @@ mod tests {
         assert_eq!(net_feed(1.0, 2.0, None), 1.0);
         // Never less than it ran (a catch-up redraw).
         assert_eq!(net_feed(2.0, 1.0, Some(1.0)), 2.0);
+    }
+
+    #[test]
+    fn a_long_hold_or_gap_does_not_leave_the_feed_latched() {
+        let mut f = NetFeed::default();
+        let dt = 1.0 / 60.0;
+        for _ in 0..600 {
+            f.feed(dt, 1.0, 1.0, None);
+        }
+        // A second held (60 redraws, the hold growing), then a stall of 3 s.
+        for i in 0..60 {
+            assert_eq!(f.feed(dt, 0.0, 1.0, Some((i + 1) as f64)), if i < 5 { 1.0 } else { 0.0 });
+        }
+        f.feed(3.0, 0.0, 180.0, None);
+        // Short holds are forgiven again at once.
+        assert_eq!(f.feed(dt, 0.0, 1.0, Some(2.0)), 1.0);
     }
 
     /// 60 redraws a second for `secs`, the game held for the network for the first

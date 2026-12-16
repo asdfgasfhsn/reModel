@@ -2389,8 +2389,12 @@ would make them 4% faster than one on the exact clock, so it would wait on the
 other at every frame. The status line says "exact speed". The
 Automatic delay does not count a hold that runs on boundary after boundary (a
 machine ahead of the others) as network trouble unless the pings say D is too
-short, and decides nothing in the first 5 seconds of a session
-(`docs/hw/link-board.md` section 12.7).
+short, and does not count the first 300 boundaries (about 5 seconds)
+(`docs/hw/link-board.md` section 12.7). On a 60 Hz display the exact clock
+repeats a frame about every 24 refreshes (the usual judder of exact speed),
+which is inherent to one clock for every machine. The service and test
+switches are let go in a network game, whatever they are bound to; pressing
+one shows a notice.
 
 *Test hooks.* `REMODEL_NET_FAULTS=latency=5,jitter=10,loss=1,dup=0,seed=7` adds
 `remodel link-net`'s faults to what the player sends (a datagram's delay is
@@ -2399,8 +2403,7 @@ proxy between the machines instead); `REMODEL_NET_DELAY=N` makes the host's D
 that, whatever the round trip (it also turns the Automatic rule off for the session);
 `REMODEL_NET_LOG=1` prints a line a second with
 the frame, the boundaries and holds, the audio step, the queue, the pacing and
-D (`--perf-log` prints it too, into the log file, with the pitch in the status
-lines against the arcade's rate). `REMODEL_TEST_REFRESH_HZ=N` (test only) makes
+D (`--perf-log` prints it too, into the log file). `REMODEL_TEST_REFRESH_HZ=N` (test only) makes
 the player believe its display refreshes at N Hz, which a headless compositor
 does not report, to exercise the display-following pacing.
 

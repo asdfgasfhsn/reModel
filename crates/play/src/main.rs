@@ -1896,6 +1896,8 @@ struct Play {
     net_budget: u32,
     net_credit: u32,
     net_feed: sound::NetFeed,
+    /// The service or test input was pressed last frame of a network game (the toast says so once).
+    net_op_toast: bool,
     /// Frames the retries ran, for the overlay's count (`net_credit` is
     /// the sound's).
     overlay_credit: u32,
@@ -2633,6 +2635,9 @@ impl Play {
                     game.title, np.node, np.nodes, np.delay, np.names
                 );
                 s.net = Some(np);
+                // A fresh session: nothing of an earlier one's pacing history carries over.
+                self.net_feed = Default::default();
+                self.last_emulate = None;
             }
             if let Some(lp) = linked {
                 s.link = Some(self.link_set(
@@ -4400,6 +4405,25 @@ impl Play {
     /// Keyboard and the last used gamepad onto the cabinet's controls, by
     /// the game's bindings (`romset::Controls`), or the `--input` script.
     fn apply_inputs(&mut self) {
+        self.apply_inputs_read();
+        // A network game has no service or test switch (`operator_allowed`): whatever they are
+        // bound to, on either path, they are let go.
+        if let Some(s) = self.session.as_mut().filter(|s| s.net.is_some() && !s.preview) {
+            let bus = &mut s.machine.bus;
+            let pressed = ["service", "test"].iter().any(|n| {
+                bus.controls.button(n).is_some_and(|b| bus.inputs[b.port as usize] & b.bit == 0)
+            });
+            for n in ["service", "test"] {
+                model2::input::set_button(bus, n, false);
+            }
+            if pressed && !self.net_op_toast {
+                self.menu.warn("Service and test switches: not in a network game");
+            }
+            self.net_op_toast = pressed;
+        }
+    }
+
+    fn apply_inputs_read(&mut self) {
         self.poll_pads();
         let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
         let mouse_aim = self.mouse_aim();
@@ -7591,14 +7615,6 @@ impl ApplicationHandler<Wake> for Play {
                 if self.menu.open || to_menu {
                     return;
                 }
-                // The service and test switches are the operator menu's, which a network
-                // game refuses (`operator_allowed`): the keyboard's don't reach the game either.
-                if matches!(code, KeyCode::F1 | KeyCode::F2) && self.session.as_ref().is_some_and(|s| s.net.is_some()) {
-                    if pressed && !event.repeat {
-                        self.menu.warn("Service and test switches: not in a network game");
-                    }
-                    return;
-                }
                 if pressed {
                     self.keys.insert(code);
                 } else {
@@ -7825,6 +7841,7 @@ fn main() {
         net_budget: 0,
         net_credit: 0,
         net_feed: Default::default(),
+        net_op_toast: false,
         overlay_credit: 0,
         overlay_fed: false,
         net_poll_at: Instant::now(),

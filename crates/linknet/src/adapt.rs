@@ -13,10 +13,11 @@ use std::collections::VecDeque;
 pub const AUTO_MAX: usize = 8;
 pub const AUTO_MIN: usize = 2;
 
-/// Nothing is decided, and no boundary counted, for this long after the session starts: the
-/// machines load and warm up at different speeds (a held boundary then is a late start, not a
-/// poor network).
-pub const WARMUP_MS: u64 = 5_000;
+/// The first boundaries a host passes are not counted (about 5 s): the machines load and warm up
+/// at different speeds, and a held boundary then is a late start, not a poor network. By
+/// boundaries, not by time since the session was made: a host that loads slowly stalls later in
+/// wall time than one that loads fast.
+pub const WARMUP_BOUNDARIES: u32 = 300;
 
 /// A frame, ms.
 const FRAME_MS: f32 = 1000.0 / 60.0;
@@ -50,11 +51,17 @@ pub struct Meter {
     /// (second, boundaries, held, held after a boundary that was not held).
     buckets: VecDeque<(u64, u32, u32, u32)>,
     last_held: bool,
+    /// Boundaries seen, the first `WARMUP_BOUNDARIES` of them not counted.
+    seen: u32,
 }
 
 impl Meter {
     /// One boundary passed at `now_ms`; `held` if it had to wait for another host.
     pub fn record(&mut self, now_ms: u64, held: bool) {
+        if self.seen < WARMUP_BOUNDARIES {
+            self.seen += 1;
+            return;
+        }
         let sec = now_ms / 1000;
         let start = held && !self.last_held;
         self.last_held = held;
@@ -165,7 +172,7 @@ impl Auto {
         peer_pct: u8,
         p95_one_way_ms: Option<f32>,
     ) -> Option<usize> {
-        if now_ms < WARMUP_MS || self.last_change_ms.is_some_and(|t| now_ms.saturating_sub(t) < COOLDOWN_MS) {
+        if self.last_change_ms.is_some_and(|t| now_ms.saturating_sub(t) < COOLDOWN_MS) {
             return None;
         }
         // A long calm forgets the doubled wait.
@@ -253,7 +260,7 @@ mod tests {
         let (mut a, mut m) = (Auto::default(), Meter::default());
         let (at, d) = run(&mut a, &mut m, 0, 20, 2, 3, None).expect("a third held");
         assert_eq!(d, 4, "over 30% held: two frames");
-        assert!(at <= WARMUP_MS + 100, "{at}");
+        assert!(at <= 7_200, "{at}");
         let (mut a, mut m) = (Auto::default(), Meter::default());
         let (_, d) = run(&mut a, &mut m, 0, 20, 2, 6, None).expect("a sixth held");
         assert_eq!(d, 3, "10 to 30% held: one frame");
@@ -287,25 +294,30 @@ mod tests {
     #[test]
     fn nothing_is_decided_while_the_session_warms_up() {
         let (mut a, mut m) = (Auto::default(), Meter::default());
-        for i in 0..60 * 4u64 {
-            m.record(i * 1000 / 60, i % 2 == 0);
+        // Held at every other boundary for the first 300, then clean: the stalls are not counted,
+        // wherever they fall in time.
+        for i in 0..300u64 {
+            m.record(20_000 + i * 1000 / 60, i % 2 == 0);
         }
-        assert_eq!(a.decide(WARMUP_MS - 1, 2, &m, 0, None), None);
-        let mut m = Meter::default();
-        for i in 0..60 * 4u64 {
-            m.record(WARMUP_MS + i * 1000 / 60, i % 2 == 0);
+        for i in 300..600u64 {
+            m.record(20_000 + i * 1000 / 60, false);
         }
-        assert!(a.decide(WARMUP_MS + 4_000, 2, &m, 0, None).is_some());
+        assert_eq!(a.decide(30_000, 2, &m, 0, None), None);
+        // The same stalls after them count.
+        for i in 600..900u64 {
+            m.record(20_000 + i * 1000 / 60, i % 2 == 0);
+        }
+        assert!(a.decide(35_000, 2, &m, 0, None).is_some());
     }
 
     #[test]
     fn a_peers_stalls_count_and_d_is_clamped() {
         let (mut a, mut m) = (Auto::default(), Meter::default());
-        for i in 0..300u64 {
+        for i in 0..600u64 {
             m.record(i * 1000 / 60, false);
         }
-        assert_eq!(a.decide(5000, 3, &m, 25, None), Some(4), "the peer is held a quarter of the time");
-        assert_eq!(a.decide(5000, 8, &m, 60, None), None, "already at the top");
+        assert_eq!(a.decide(9000, 3, &m, 25, None), Some(4), "the peer is held a quarter of the time");
+        assert_eq!(a.decide(9000, 8, &m, 60, None), None, "already at the top");
         assert_eq!(Auto::new(2, 99).max, 60);
         assert_eq!(Auto::new(0, 0).min, 1);
     }
