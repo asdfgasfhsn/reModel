@@ -440,6 +440,8 @@ pub struct Facts {
     pub audio: Option<Audio>,
     /// Whether the GPU's time is being measured.
     pub gpu_measured: bool,
+    /// A network game's panel (the Network section, and D and the held share in Compact).
+    pub net: Option<crate::netverdict::Panel>,
 }
 
 /// With variable refresh on: "VRR 57.5 Hz", the rate the player presents at
@@ -469,6 +471,8 @@ pub fn paint(ctx: &egui::Context, setting: Setting, c: &Collector, f: &Facts) {
     let fps = c.fps();
     let speed = fps.map(|r| r / f.target_fps * 100.0);
     let st = status_of(speed, c.trouble());
+    // A network game with something wrong is not "good", whatever its speed.
+    let st = if st == Status::Good && f.net.as_ref().is_some_and(|n| n.verdict.wrong()) { Status::Off } else { st };
     let fps_text = fps.map_or("--".to_string(), |r| format!("{r:.1}"));
     let speed_text = speed.map_or("--".to_string(), |s| format!("{s:.0}%"));
     let speed_colour = match st {
@@ -498,6 +502,12 @@ pub fn paint(ctx: &egui::Context, setting: Setting, c: &Collector, f: &Facts) {
             ];
             if let Some(r) = f.vrr {
                 parts.push((format!(" · {}", vrr_text(r)), theme::TEXT_2));
+            }
+            if let Some(n) = &f.net {
+                parts.push((" · ".into(), theme::TEXT_DIM));
+                parts.push((format!("D {}", n.delay), if n.delay >= 6 { theme::YELLOW } else { theme::TEXT_2 }));
+                parts.push((" · ".into(), theme::TEXT_DIM));
+                parts.push((format!("held {:.0}%", n.held_pct), held_colour(n.held_pct)));
             }
             let galleys: Vec<_> =
                 parts.iter().map(|(t, col)| painter.layout_no_wrap(t.clone(), font.clone(), *col)).collect();
@@ -539,6 +549,16 @@ pub fn paint(ctx: &egui::Context, setting: Setting, c: &Collector, f: &Facts) {
     }
 }
 
+fn held_colour(pct: f64) -> Color32 {
+    if pct > crate::netverdict::HELD_RED {
+        theme::RED
+    } else if pct > crate::netverdict::HELD_NOTE {
+        theme::YELLOW
+    } else {
+        theme::TEXT_2
+    }
+}
+
 /// `size` in a top corner, `margin` in.
 fn placed(screen: Rect, corner: Corner, size: Vec2, margin: f32) -> Rect {
     let x = match corner {
@@ -568,14 +588,24 @@ fn paint_full(
     let graph_h = inner * 0.38;
     let hist_h = inner * 0.25;
     let audio = f.audio;
-    let height = pad
+    let net = f.net.as_ref();
+    let verdict_font = FontId::new(0.95 * em, theme::semibold());
+    let verdict = net.map(|n| p.layout(n.verdict.line.clone(), verdict_font.clone(), theme::TEXT_2, inner - 1.3 * em));
+    // The Network block: section, the verdict's lines, Delay, Held and its strip, Round trip, the machine row.
+    let net_h = verdict.as_ref().map_or(0.0, |g| (0.7 + 1.0 + 0.35 + 0.5 + 2.5 + 1.5 + 2.5) * em + g.size().y.max(em));
+    let hist_block = 0.7 * em + sec_h + hist_h;
+    let height_full = pad
         + 1.6 * em        // title
         + 0.7 * em + 3.0 * em   // big fps
         + 0.7 * em + 3.0 * 1.25 * em // kv: Mode, Display, Late/dropped
         + 0.7 * em + sec_h + graph_h + 0.5 * em + 1.1 * em // graph, legend
-        + 0.7 * em + sec_h + hist_h
+        + hist_block
         + if audio.is_some() { 0.7 * em + sec_h + 0.9 * em + 0.7 * em + 3.0 * 1.25 * em } else { 0.0 }
+        + net_h
         + pad;
+    // In a network game the histogram goes when the panel would pass the window's bottom.
+    let with_hist = net.is_none() || height_full + 2.4 * em <= screen.height();
+    let height = if with_hist { height_full } else { height_full - hist_block };
     let rect = placed(screen, corner, vec2(width, height), 1.2 * em);
     p.rect(
         rect,
@@ -670,13 +700,18 @@ fn paint_full(
     y += 1.1 * em + 0.7 * em;
 
     // Histogram.
-    let intervals = c.intervals();
-    let p99 = percentile(&intervals, 0.99);
-    section(p, em, left, right, y, "Histogram, last 10 s", &p99.map_or("--".into(), |v| format!("99%: {v:.1} ms")));
-    y += sec_h + 0.35 * em;
-    let h = Rect::from_min_size(pos2(left, y), vec2(inner, hist_h));
-    hist(p, em, h, &intervals, 1000.0 / f.target_fps, f.late_ms);
-    y += hist_h;
+    if with_hist {
+        let intervals = c.intervals();
+        let p99 = percentile(&intervals, 0.99);
+        section(p, em, left, right, y, "Histogram, last 10 s", &p99.map_or("--".into(), |v| format!("99%: {v:.1} ms")));
+        y += sec_h + 0.35 * em;
+        let h = Rect::from_min_size(pos2(left, y), vec2(inner, hist_h));
+        hist(p, em, h, &intervals, 1000.0 / f.target_fps, f.late_ms);
+        y += hist_h;
+    } else {
+        // (Not in the picture: the graph above shows the same gaps.)
+        y -= 0.7 * em;
+    }
 
     // Audio.
     if let Some(a) = audio {
@@ -703,7 +738,173 @@ fn paint_full(
             if low { theme::RED } else { theme::TEXT },
         );
         kv(y + 1.25 * em, "Underruns", a.underruns.to_string(), if a.underruns > 0 { theme::RED } else { theme::TEXT });
-        kv(y + 2.5 * em, "Pitch", format!("{:.4}", a.ratio), theme::TEXT);
+        // In a network game the pitch is shown as measured, against the arcade clock.
+        let (k, v) = if net.is_some() {
+            ("Pitch vs arcade clock", format!("{:.4}  {:+.1}%", a.ratio, (a.ratio - 1.0) * 100.0))
+        } else {
+            ("Pitch", format!("{:.4}", a.ratio))
+        };
+        let col = if net.is_some() && (a.ratio - 1.0).abs() > 0.01 { theme::YELLOW } else { theme::TEXT };
+        kv(y + 2.5 * em, k, v, col);
+        y += 3.75 * em;
+    }
+
+    // Network.
+    if let (Some(n), Some(vg)) = (net, verdict) {
+        y += 0.7 * em;
+        section(p, em, left, right, y, "Network", &format!("{} players", n.players));
+        y += sec_h + 0.35 * em;
+        let vh = vg.size().y.max(em);
+        let dot = if n.verdict.wrong() { theme::RED } else { theme::GREEN };
+        p.circle_filled(pos2(left + 0.4 * em, y + 0.5 * em), 0.3 * em, dot);
+        p.galley(pos2(left + 1.3 * em, y), vg, theme::TEXT_2);
+        y += vh + 0.5 * em;
+        let ms = n.delay as f64 * 1000.0 / f.target_fps;
+        kv(
+            y,
+            if n.auto { "Delay (auto)" } else { "Delay (fixed)" },
+            format!("{}{} · {ms:.0} ms", n.delay, if n.at_limit { " (limit)" } else { "" }),
+            if n.delay >= 6 { theme::YELLOW } else { theme::TEXT },
+        );
+        kv(
+            y + 1.25 * em,
+            "Held, 10 s",
+            format!("{} of {} · {:.0}%", n.held_count, n.strip.len().max(1), n.held_pct),
+            if n.held_pct > crate::netverdict::HELD_RED {
+                theme::RED
+            } else if n.held_pct > crate::netverdict::HELD_NOTE {
+                theme::YELLOW
+            } else {
+                theme::TEXT
+            },
+        );
+        y += 2.5 * em;
+        strip(p, em, Rect::from_min_size(pos2(left, y), vec2(inner, 1.2 * em)), &n.strip);
+        y += 1.5 * em;
+        let rtt = match (n.rtt_ms, n.p95_ms) {
+            (Some(r), Some(p95)) => format!("{r:.0} ms · p95 {p95:.1}"),
+            (Some(r), None) => format!("{r:.0} ms"),
+            _ => "-".to_string(),
+        };
+        kv(y, "Round trip", rtt, theme::TEXT);
+        kv(
+            y + 1.25 * em,
+            n.verdict.label,
+            n.verdict.row.clone(),
+            if n.verdict.wrong() { theme::RED } else { theme::TEXT },
+        );
+    }
+}
+
+/// The last ten seconds' boundaries as columns, tall by the hold's length (0 to 4 ms; a longer
+/// one is clipped, and red past a frame). Boundaries are binned to the width, a column shows
+/// its longest hold.
+fn strip(p: &Painter, em: f32, r: Rect, holds: &[u16]) {
+    p.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, Color32::from_white_alpha(30)));
+    if holds.is_empty() {
+        return;
+    }
+    let cols = ((r.width() / (0.2 * em)).floor() as usize).clamp(1, holds.len());
+    let w = r.width() / cols as f32;
+    for k in 0..cols {
+        let (a, b) = (k * holds.len() / cols, ((k + 1) * holds.len() / cols).max(k * holds.len() / cols + 1));
+        let v = holds[a..b.min(holds.len())].iter().copied().max().unwrap_or(0);
+        if v == 0 {
+            continue;
+        }
+        let h = (v as f32 / 40.0).min(1.0) * r.height();
+        let h = h.max(0.15 * em);
+        let col = if v > 174 { theme::RED } else { theme::YELLOW };
+        p.rect_filled(
+            Rect::from_min_max(
+                pos2(r.left() + k as f32 * w, r.bottom() - h),
+                pos2(r.left() + (k as f32 + 1.0) * w, r.bottom()),
+            ),
+            0.0,
+            col,
+        );
+    }
+}
+
+/// A network game's badge (docs/play.md, "The network badge and panel"). With the overlay off
+/// it is the whole link line, centred at the top, with "F7 for detail" when something is wrong.
+/// With the overlay up it is only the cause: with Full in the top corner the overlay is not in,
+/// with Compact under the Compact line; and absent while the link is fine.
+pub fn paint_badge(ctx: &egui::Context, overlay: Setting, n: &crate::netverdict::Panel) {
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("net badge")));
+    let em = 12.8 * theme::scale(ctx);
+    let screen = ctx.content_rect();
+    let wrong = n.verdict.wrong();
+    let cause: Option<(String, Color32)> =
+        if wrong { Some((n.verdict.cause.clone(), theme::RED)) } else { n.waiting.clone().map(|w| (w, theme::YELLOW)) };
+    let font = mono(1.15 * em);
+    let bold = FontId::new(1.15 * em, theme::bold());
+    let mut parts: Vec<(String, FontId, Color32)> = Vec::new();
+    let sep = |parts: &mut Vec<(String, FontId, Color32)>| parts.push((" · ".into(), font.clone(), theme::TEXT_DIM));
+    let up = overlay.mode != Mode::Off;
+    if up {
+        let Some((c, col)) = &cause else { return };
+        parts.push((c.clone(), bold.clone(), *col));
+    } else {
+        let dim = if wrong { theme::TEXT } else { theme::TEXT_DIM };
+        let players = if n.players == 1 { "1 player".to_string() } else { format!("{} players", n.players) };
+        parts.push((format!("Link · {players}"), font.clone(), dim));
+        sep(&mut parts);
+        parts.push((format!("Delay {}", n.delay), font.clone(), if n.delay >= 6 { theme::YELLOW } else { dim }));
+        sep(&mut parts);
+        parts.push((n.rtt_ms.map_or("- ms".to_string(), |r| format!("{r:.0} ms")), font.clone(), dim));
+        if let Some((c, col)) = &cause {
+            sep(&mut parts);
+            parts.push((c.clone(), bold.clone(), *col));
+            if wrong {
+                parts.push(("  F7 for detail".into(), font.clone(), theme::TEXT_DIM));
+            }
+        }
+    }
+    let galleys: Vec<_> = parts.iter().map(|(t, f, col)| painter.layout_no_wrap(t.clone(), f.clone(), *col)).collect();
+    let pad = vec2(0.9 * em, 0.45 * em);
+    let (dot, gap) = (0.65 * em, 0.7 * em);
+    let text_w: f32 = galleys.iter().map(|g| g.size().x).sum();
+    let h = galleys.iter().map(|g| g.size().y).fold(0.0, f32::max);
+    let size = vec2(pad.x * 2.0 + dot + gap + text_w, pad.y * 2.0 + h);
+    let margin = 1.2 * em;
+    let rect = if !up {
+        Rect::from_min_size(pos2(screen.center().x - size.x / 2.0, screen.top() + 0.7 * em), size)
+    } else if overlay.mode == Mode::Compact {
+        // Under the Compact line, in its corner.
+        let line_h = painter.layout_no_wrap("0".into(), mono(1.15 * em), Color32::WHITE).size().y + pad.y * 2.0;
+        let mut r = placed(screen, overlay.corner, size, margin);
+        r = r.translate(vec2(0.0, line_h + 0.5 * em));
+        r
+    } else {
+        // Full: the corner the overlay is not in.
+        let other = match overlay.corner {
+            Corner::Left => Corner::Right,
+            Corner::Right => Corner::Left,
+        };
+        placed(screen, other, size, margin)
+    };
+    painter.rect(
+        rect,
+        size.y / 2.0,
+        theme::PANEL_FILL.gamma_multiply(0.86),
+        Stroke::new(1.0, if wrong { alpha(theme::RED, 0.6) } else { theme::PANEL_EDGE }),
+        egui::StrokeKind::Inside,
+    );
+    let mid = rect.center().y;
+    let dot_col = if wrong {
+        theme::RED
+    } else if cause.is_some() {
+        theme::YELLOW
+    } else {
+        theme::GREEN
+    };
+    painter.circle_filled(pos2(rect.left() + pad.x + dot / 2.0, mid), dot / 2.0, dot_col);
+    let mut x = rect.left() + pad.x + dot + gap;
+    for g in galleys {
+        let w = g.size().x;
+        painter.galley(pos2(x, mid - g.size().y / 2.0), g, Color32::WHITE);
+        x += w;
     }
 }
 

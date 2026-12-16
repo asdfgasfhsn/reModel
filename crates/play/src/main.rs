@@ -3257,6 +3257,10 @@ impl Play {
             let has_bezel = self.bezel.is_some();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let inherit = self.session.as_ref().map(|s| s.game.id).map(|id| self.inherit_for(id));
+            // A network game's overlay and badge, as the window draws them.
+            let overlay_facts = self.overlay_facts();
+            let net_panel = self.session.as_ref().and_then(|s| s.net.as_ref()).and_then(|n| n.panel.clone());
+            let (overlay_now, overlay_data) = (self.overlay_set, &self.overlay_data);
             let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return Err("no game".into()) };
             let core = g.drawer.core();
             let mut quality = self.values.quality(self.temporal_supported);
@@ -3342,6 +3346,17 @@ impl Play {
                         mode,
                         Some([origin.0 as f32, origin.1 as f32, view.width as f32, view.height as f32]),
                     );
+                }
+                if let Some(panel) = &net_panel {
+                    let shown = if overlay_facts.is_some() {
+                        overlay_now
+                    } else {
+                        overlay::Setting { mode: overlay::Mode::Off, ..overlay_now }
+                    };
+                    overlay::paint_badge(ctx, shown, panel);
+                }
+                if let Some(facts) = &overlay_facts {
+                    overlay::paint(ctx, overlay_now, overlay_data, facts);
                 }
                 // The menu as it is (drawing it changes nothing).
                 if menu.open {
@@ -4378,6 +4393,7 @@ impl Play {
             vrr: self.vrr_on().then(|| self.present_rate.rate(Instant::now())),
             audio: self.overlay_audio,
             gpu_measured: self.gpu_timed,
+            net: s.net.as_ref().and_then(|n| n.panel.clone()),
         })
     }
 
@@ -5696,8 +5712,8 @@ impl Play {
             for t in self.session.as_mut().and_then(|s| s.net.as_mut()).map(|n| n.take_toasts()).unwrap_or_default() {
                 self.menu.warn(t);
             }
-            let net_line =
-                self.session.as_ref().filter(|s| !s.preview).and_then(|s| s.net.as_ref()).map(|n| n.status());
+            let net_panel =
+                self.session.as_ref().filter(|s| !s.preview).and_then(|s| s.net.as_ref()).and_then(|n| n.panel.clone());
             let operator_bar = self.operator.clone().filter(|_| !self.menu.open);
             let operator_picture = view.picture;
             let navs = launcher::Nav::view_as_back(&std::mem::take(&mut self.navs));
@@ -5725,8 +5741,12 @@ impl Play {
                 if let Some((cells, views, empty, seats, title)) = &link_ui {
                     link_labels(ctx, scale, cells, views, *empty, seats, title);
                 }
-                if let Some(line) = &net_line {
-                    net_status(ctx, line);
+                if let Some(panel) = &net_panel {
+                    // The overlay as drawn: hidden while the menu is over the game.
+                    let up = overlay_facts.is_some();
+                    let shown =
+                        if up { overlay_now } else { overlay::Setting { mode: overlay::Mode::Off, ..overlay_now } };
+                    overlay::paint_badge(ctx, shown, panel);
                 }
                 if let Some(facts) = &overlay_facts {
                     overlay::paint(ctx, overlay_now, overlay_data, facts);
@@ -6921,19 +6941,6 @@ impl Play {
         self.settings.save();
         el.exit();
     }
-}
-
-/// Network link play's status line: a small pill at the top of the window.
-fn net_status(ctx: &egui::Context, line: &str) {
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("net status")));
-    let waiting = line.contains("WAITING");
-    let colour = if waiting { egui::Color32::from_rgb(255, 214, 90) } else { egui::Color32::from_white_alpha(200) };
-    let galley =
-        painter.layout_no_wrap(line.to_string(), egui::FontId::new(13.0, egui::FontFamily::Proportional), colour);
-    let at = egui::pos2(ctx.content_rect().center().x, ctx.content_rect().top() + 8.0);
-    let rect = egui::Align2::CENTER_TOP.anchor_size(at, galley.size()).expand2(egui::vec2(10.0, 4.0));
-    painter.rect_filled(rect, 10.0, egui::Color32::from_black_alpha(150));
-    painter.galley(rect.center() - galley.size() / 2.0, galley, colour);
 }
 
 /// A crosshair at `at` (points), over everything.

@@ -15,8 +15,6 @@ use std::fmt::Write as _;
 
 /// Speed (percent of the arcade clock) under which the session is slow.
 pub const SLOW_BELOW: f64 = 98.5;
-/// Speed under which the number shows red.
-pub const SLOW_RED: f64 = 90.0;
 /// Held share (percent) from which a machine is called held, and from which it shows red.
 pub const HELD_NOTE: f64 = 10.0;
 pub const HELD_RED: f64 = 30.0;
