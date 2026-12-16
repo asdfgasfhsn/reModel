@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- Test fault injection for network link play models Wi-Fi better: burst loss, reordering, stalls, conditions that change over a run (`;`-separated phases) and the presets `wifi-good`, `wifi-busy`, `wifi-bad` and `wifi-spiky`, for `REMODEL_NET_FAULTS` and `remodel link-net --faults`. It is seeded, so a run repeats; `make link-net-test ONLY="wifi-presets wifi-phases"` checks that the hashes still equal `link-run`'s. The syntax is in `docs/play.md`, "Test hooks".
 - Network link play no longer writes other players' names (by default their login names) into `play.log`, `perf.log` or `net.txt`, so report zips attached to public issues do not carry them: the session-start and ended lines use P1 to P8 like the verdict and delay lines. The on-screen lobby, badge and toasts keep names.
 
 ## 0.21.0-rc2 (2026-12-17): linked games at full speed, network play on one clock

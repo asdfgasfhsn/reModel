@@ -16,6 +16,8 @@
 #   drop3-*     three hosts, one leaves (politely, or killed with its newest records held
 #               back from one survivor so the other must relay them): both survivors run
 #               to the end, agree F, and end on `link-run --nodes 3 --leave NODE:F`'s hashes
+#   wifi-*      the same under Wi-Fi-like faults (burst loss, reordering, stalls: preset `wifi-busy` against `wifi-spiky`,
+#               and a bad stretch every 6 s against `wifi-bad` with stalls): the same hashes
 #   delay-*     the delay D changes mid-session (a scripted plan on the host, and the adaptive rule on a paced
 #               link with Wi-Fi-like faults): every host's state hash equals `link-run --delay-at` with the
 #               schedule the hosts logged; on a clean paced link the adaptive D does not move (unless a host's
@@ -216,6 +218,27 @@ for game in $GAMES; do
 			bad "$game $tag D=$D" "exit $hrc/$jrc, hashes host $h0 joiner $h1, link-run $ref0 $ref1"
 		fi
 	done
+
+	# Wi-Fi-like faults (crates/linknet/src/faults.rs): presets with burst loss, reordering and stalls, and
+	# conditions that change over the run. Lockstep must stay deterministic: the hashes equal link-run's at D = 6.
+	wifi_case() {
+		want "$1" || return 0
+		local tag=$1 hx=$2 jx=$3
+		"${BIN_RUN[@]}" --out "$OUT/$game/$tag-lr" $INPUT_ARGS link-run --nodes 2 --frames $FRAMES --delay 6 >"$OUT/$game/$tag-lr.log" 2>&1
+		local r0 r1; r0=$(hashes "$OUT/$game/$tag-lr.log" | sed -n 1p | cut -d' ' -f2); r1=$(hashes "$OUT/$game/$tag-lr.log" | sed -n 2p | cut -d' ' -f2)
+		[ -n "$r0" ] || { bad "$game $tag link-run" "no reference"; return 0; }
+		pair "$game/$tag" "--frames $FRAMES --delay 6 --seed 3" "--faults $hx" "--faults $jx"
+		wait $HPID; local hrc=$?; wait $JPID; local jrc=$?
+		local g0 g1; g0=$(hashes "$OUT/$game/$tag-h.log" | cut -d' ' -f2); g1=$(hashes "$OUT/$game/$tag-j.log" | cut -d' ' -f2)
+		if [ $hrc = 0 ] && [ $jrc = 0 ] && [ "$g0" = "$r0" ] && [ "$g1" = "$r1" ]; then
+			ok "$game $tag" "host $hx, joiner $jx: node 0 $g0, node 1 $g1 = link-run"
+			stat "$OUT/$game/$tag-h.log" | sed "s/^/    host:   /"; stat "$OUT/$game/$tag-j.log" | sed "s/^/    joiner: /"
+		else
+			bad "$game $tag" "exit $hrc/$jrc, hashes host $g0 joiner $g1, link-run $r0 $r1"
+		fi
+	}
+	wifi_case wifi-presets "wifi-busy,seed=3" "wifi-spiky,seed=9"
+	wifi_case wifi-phases "seed=5,cycle=1;3:clean;3:wifi-bad" "wifi-bad,stall=300,stallevery=6,seed=9"
 
 	# The delay changes mid-session. A scripted plan crossing the race start, with loss and jitter on
 	# both sides, then the adaptive rule paced at 60 frames a second: on a clean link D must stay, on a

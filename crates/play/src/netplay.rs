@@ -575,26 +575,15 @@ pub fn config(game: &romset::Game, roms: &romset::RomSet, play: &romset::LinkPla
 }
 
 /// Faults for testing the player's session over loopback, from
-/// `REMODEL_NET_FAULTS` (`latency=5,jitter=10,loss=1,dup=0,seed=7`: what this
-/// machine sends, as `remodel link-net`'s flags); none when unset.
+/// `REMODEL_NET_FAULTS` (`latency=5,jitter=10,loss=1,dup=0,seed=7`, a preset
+/// such as `wifi-busy,seed=3`, phases: `linknet`'s `faults.rs` has the syntax;
+/// what this machine sends, as `remodel link-net`'s flags); none when unset.
 fn faults_from_env() -> linknet::Faults {
     parse_faults(&std::env::var("REMODEL_NET_FAULTS").unwrap_or_default())
 }
 
 fn parse_faults(spec: &str) -> linknet::Faults {
-    let mut f = linknet::Faults::default();
-    for (k, v) in spec.split(',').filter_map(|kv| kv.split_once('=')) {
-        let n: f32 = v.trim().parse().unwrap_or(0.0);
-        match k.trim() {
-            "latency" => f.latency_ms = n,
-            "jitter" => f.jitter_ms = n,
-            "loss" => f.loss_pct = n,
-            "dup" => f.dup_pct = n,
-            "seed" => f.seed = n as u64,
-            _ => {}
-        }
-    }
-    f
+    linknet::Faults::parse(spec)
 }
 
 /// The session-start line for the logs: the players are counted and this
