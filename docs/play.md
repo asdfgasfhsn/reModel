@@ -107,6 +107,12 @@ in the logs and goes through the same replacement. Not detectable, and
 said so in `system.txt`: a terminal start, another front end, Quiver
 Launcher; what Steam Input does is a guess from a device's name.
 
+In network link play the other players' names (by default their login
+names) never reach `play.log`, `perf.log` or `net.txt`: the session-start line
+counts the players and says which one this machine is, and every other
+line that would name one (verdict, delay, left, dropped, ended) writes
+P1 to P8 instead. The lobby, the badge and the toasts still show names.
+
 **The controller check** (from the report when the kind is Controls, or
 Controls settings > Controller check) counts what the devices deliver
 while the game stays paused: per button of the game, presses, presses held
