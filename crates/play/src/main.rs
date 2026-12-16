@@ -5108,17 +5108,33 @@ impl Play {
                     }
                     None => sound::kept_feed(due_f, late),
                 };
-                let held_frames = held.map(|h| h.as_secs_f64() * FPS);
+                // The hold now, or the longest that ended since the last redraw (one that
+                // cleared through the retry timer is never seen as held).
+                let ended = s.net.as_mut().map(|n| n.take_longest_hold()).unwrap_or_default();
+                let held_frames =
+                    held.into_iter().chain(Some(ended).filter(|d| !d.is_zero())).max().map(|h| h.as_secs_f64() * FPS);
                 for snd in s.sound.iter_mut().chain(others) {
                     snd.set_speed(speed, dt, ran_f, due_f);
                 }
-                if let Some(floor) = s.sound.as_mut().and_then(|snd| snd.net_floor_tick(dt, held_frames)) {
-                    perf::emit(&format!(
-                        "{}audio floor  frame {}: the network game's sound queue floor is now {:.0} ms",
-                        perf::stamp(),
-                        s.machine.frames,
-                        floor * 1000.0
-                    ));
+                let floor_change = s.sound.as_mut().and_then(|snd| snd.net_floor_tick(dt, held_frames));
+                if self.opts.perf_log || std::env::var_os("REMODEL_NET_LOG").is_some() {
+                    for (at, why) in s.sound.as_mut().map(|snd| snd.take_ignored_trouble()).unwrap_or_default() {
+                        perf::emit(&format!(
+                            "{}audio floor  frame {}: {why} at {at:.1} s into the session, left out (start-up)",
+                            perf::stamp(),
+                            s.machine.frames
+                        ));
+                    }
+                }
+                if let Some((floor, why)) = floor_change {
+                    if self.opts.perf_log || std::env::var_os("REMODEL_NET_LOG").is_some() {
+                        perf::emit(&format!(
+                            "{}audio floor  frame {}: the network game's sound queue floor is now {:.0} ms ({why})",
+                            perf::stamp(),
+                            s.machine.frames,
+                            floor * 1000.0
+                        ));
+                    }
                 }
             }
         }
