@@ -2386,13 +2386,33 @@ everyone; the cure is a larger D (which Automatic applies by itself) or a better
 network. A held frame is tried again every half millisecond (a timer in
 the player's event loop, nothing spins), so it runs when the record lands
 rather than at the next redraw. The audio is not slowed by a hold shorter than
-about 100 ms (6 frames): the sound queue, kept 80 ms deep in a network game,
-absorbs it, and only a longer hold, or a game that is slow with nothing held,
+about 100 ms (6 frames): the sound queue, kept 58 to 80 ms deep in a network game
+(below), absorbs it as far as it is deep, and only a longer hold, or a game that is slow with nothing held,
 slows the pitch as it does in a single-player game
 (`model2::pacing::Pace`, `sound::net_feed`). That forgiveness is for hiccups:
 once the frames run over the last five seconds are under 97% of those due
 (a machine ahead of the others, held at every boundary) the audio follows the
 frames really made (`sound::NetFeed`), so the queue does not drain.
+
+The queue's floor in a network game is adaptive (`sound::NetFloor`): it starts
+at 58 ms, so sound cues sit closer to the picture than at the old fixed 80 ms,
+and goes to 80 ms on an audio underrun or on a lockstep hold of more than 3
+frames (holds that end between two redraws count, by the length the lockstep
+measured). Trouble in the first 10 s of a session is left out (the game start
+makes the machines wait for each other, and the audio device is starting up).
+At the 58 ms base the first hold of roughly 60 to 100 ms after a quiet stretch can
+therefore run the queue dry once; the floor then rises, and the next such hold is
+absorbed. The floor stays at 80 ms for 60 s after the last trouble, then steps down by 10 ms
+after each 30 s without one, back to 58 ms; it never goes below 58 or above 80 ms
+(the redraw-gap rule, which raises the target to 150 ms at most, applies on top). The floor only
+moves the queue's target, which the target follows over about half a second and
+the rate control then nudges the queue to, so a change is a slow drift of the
+pitch (a fraction of a percent), not a step. `--perf-log` (and `REMODEL_NET_LOG=1`)
+prints an `audio floor` line at each change, with its cause, and one for trouble
+left out at the start. `REMODEL_TEST_NET_AUDIO_MS=N` (test
+only) fixes the floor at N ms and turns the adaptation off, to measure the choice
+(a value that is not a number above 0 is reported and ignored).
+Single-player games keep their 50 ms floor.
 
 **One clock.** Every machine in a network game paces on the exact arcade clock
 (57.52 Hz), whatever its display, as with variable refresh or `--exact`: the

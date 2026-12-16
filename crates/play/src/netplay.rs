@@ -64,6 +64,9 @@ pub struct NetPlay {
     /// current wait began.
     pub held: u64,
     waiting_since: Option<Instant>,
+    /// The longest hold that ended since `take_longest_hold` last said: holds
+    /// that clear between two redraws (the retry timer) are never seen by `held_for`.
+    longest_ended: Duration,
     began: Instant,
     window: StallWindow,
     /// A steady wait at the boundaries (this machine early), and the shift of its
@@ -147,6 +150,7 @@ impl NetPlay {
             ended: None,
             held: 0,
             waiting_since: None,
+            longest_ended: Duration::ZERO,
             began: Instant::now(),
             window: StallWindow::default(),
             slip: Default::default(),
@@ -245,6 +249,7 @@ impl NetPlay {
                 self.pending = false;
                 self.delay = self.link.delay();
                 let waited = self.waiting_since.take().map(|t| t.elapsed());
+                self.longest_ended = self.longest_ended.max(waited.unwrap_or_default());
                 self.holds.note(
                     m.frames,
                     waited.filter(|w| *w >= linknet::driver::HELD_MIN).map(|w| w.as_secs_f64() * 1000.0),
@@ -284,6 +289,11 @@ impl NetPlay {
     /// How long the boundary now held has been waiting, if it is.
     pub fn held_for(&self) -> Option<Duration> {
         self.waiting_since.map(|t| t.elapsed())
+    }
+
+    /// The longest hold that ended since this was last called (zero: none).
+    pub fn take_longest_hold(&mut self) -> Duration {
+        std::mem::take(&mut self.longest_ended)
     }
 
     /// What the session cost in waiting, for the log when it ends.
