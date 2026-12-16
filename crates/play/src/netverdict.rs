@@ -679,7 +679,7 @@ mod tests {
     fn no_verdict_is_shown_for_the_first_ten_seconds() {
         assert!(warming(0) && warming(574));
         assert!(!warming(575));
-        assert_eq!(WARM as f64 / model2::pacing::FPS > 9.9, true);
+        assert!(WARM as f64 / model2::pacing::FPS > 9.9);
     }
 
     #[test]
