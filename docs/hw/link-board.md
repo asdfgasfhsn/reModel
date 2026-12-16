@@ -1164,7 +1164,9 @@ waits for the other's records for about the same time at every boundary (D can't
 help it, and the delay rule rightly ignores it: 12.7). The player moves that
 machine's frame schedule later (and again in a later window while waits persist), by the median wait of 60 boundaries when 15
 of them waited (and it is 2 ms or more) (a wait over a frame is not an offset and is left to the delay
-rule): only when the machine runs a frame changes, never what a frame holds, so
+rule). Slips add up to at most one frame in any 575 boundaries (about 10 s), and none is made
+while a peer reports holds, so two machines whose waits are made by each other's slips cannot
+chase each other into a slow clock; a wait that spans a menu pause is not counted. Only when the machine runs a frame changes, never what a frame holds, so
 the records and the D schedule are as before. Waits under 1 ms (`HELD_MIN`) are
 timing noise from the half-millisecond retry and count as no hold in the
 stats, the held share or the rule. Section 12.7 has the delay rule that goes

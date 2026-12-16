@@ -2088,8 +2088,11 @@ const NET_PHASE_FRAME: u64 = 600;
 fn net_phase() -> Duration {
     static PHASE: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
     *PHASE.get_or_init(|| {
-        let ms = std::env::var("REMODEL_TEST_NET_PHASE_MS").ok().and_then(|v| v.parse::<f64>().ok());
-        Duration::from_secs_f64(ms.unwrap_or(0.0).max(0.0) / 1000.0)
+        let ms = std::env::var("REMODEL_TEST_NET_PHASE_MS")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.0);
+        Duration::from_secs_f64(ms.unwrap_or(0.0) / 1000.0)
     })
 }
 
@@ -4874,12 +4877,7 @@ impl Play {
                 let f = if k == 1.0 { n } else { self.refreshes / 2 - before / 2 };
                 (frames + f + std::mem::take(&mut self.owed), hz * k / FPS)
             }
-            None => {
-                // (`net_phase`: test only, a network game's schedule that much late.)
-                let late =
-                    if self.session.as_ref().is_some_and(|s| s.net.is_some()) { net_phase() } else { Duration::ZERO };
-                (((now - self.epoch).saturating_sub(late).as_secs_f64() * FPS) as u64, 1.0)
-            }
+            None => (((now - self.epoch).as_secs_f64() * FPS) as u64, 1.0),
         };
         // `--frames`: the game stops at that frame.
         let due =
@@ -4965,16 +4963,18 @@ impl Play {
                 if !n.boundary(&mut s.machine) {
                     break;
                 }
-                // Early by a steady amount: move the schedule later by it, so the machine
-                // stops waiting at every boundary (`pacing::Slip`; no frame is dropped).
+                // (`net_phase`: test only, the schedule moves that much later once.)
                 if s.machine.frames == NET_PHASE_FRAME && !net_phase().is_zero() {
                     self.epoch += net_phase();
                 }
+                // Early by a steady amount: move the schedule later by it, so the machine
+                // stops waiting at every boundary (`pacing::Slip`; no frame is dropped).
                 if let Some(d) = n.take_slip() {
                     self.epoch += d;
                     println!(
-                        "net link play: schedule moved {:.1} ms later (a steady wait at the boundaries)",
-                        d.as_secs_f64() * 1000.0
+                        "net link play: schedule moved {:.1} ms later (a steady wait at the boundaries; {:.1} ms in all)",
+                        d.as_secs_f64() * 1000.0,
+                        n.slipped_total().as_secs_f64() * 1000.0
                     );
                 }
             } else {

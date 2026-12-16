@@ -206,6 +206,11 @@ pub fn follow(vrr: bool, net: bool, exact: bool, behind: bool, divisor: Option<f
 pub struct Slip {
     boundaries: u32,
     waits: Vec<Duration>,
+    /// Boundaries seen in all, and the slips of the last `CAP_BOUNDARIES` of them.
+    seen: u64,
+    recent: std::collections::VecDeque<(u64, Duration)>,
+    /// Everything slipped so far.
+    pub total: Duration,
 }
 
 impl Slip {
@@ -220,9 +225,19 @@ impl Slip {
     /// The least median wait worth moving the schedule for: smaller ones are what jitter leaves.
     pub const LEAST: Duration = Duration::from_millis(2);
 
+    /// The slips in any `CAP_BOUNDARIES` (about 10 s) add up to at most one frame: two machines
+    /// whose waits are made by each other's slips cannot chase each other into a slow clock.
+    pub const CAP_BOUNDARIES: u64 = 575;
+
     /// A boundary passed after waiting `wait` (zero: it did not); the shift to apply, if any.
-    pub fn note(&mut self, wait: Duration, fps: f64) -> Option<Duration> {
+    /// `peer_holds`: another machine reports holds, so a wait here is not a steady offset:
+    /// the window is dropped and no slip is made.
+    pub fn note(&mut self, wait: Duration, fps: f64, peer_holds: bool) -> Option<Duration> {
         self.boundaries += 1;
+        self.seen += 1;
+        while self.recent.front().is_some_and(|(at, _)| self.seen - at > Self::CAP_BOUNDARIES) {
+            self.recent.pop_front();
+        }
         if wait >= Self::MIN_WAIT {
             self.waits.push(wait);
         }
@@ -230,10 +245,18 @@ impl Slip {
             return None;
         }
         self.waits.sort();
-        let median = (self.waits.len() >= Self::MOST).then(|| self.waits[self.waits.len() / 2]);
+        let median = (self.waits.len() >= Self::MOST && !peer_holds).then(|| self.waits[self.waits.len() / 2]);
         self.boundaries = 0;
         self.waits.clear();
-        median.filter(|m| *m >= Self::LEAST && m.as_secs_f64() < 1.0 / fps)
+        let frame = Duration::from_secs_f64(1.0 / fps);
+        let median = median.filter(|m| *m >= Self::LEAST && *m < frame)?;
+        let used: Duration = self.recent.iter().map(|(_, d)| *d).sum();
+        let d = median.min(frame.saturating_sub(used));
+        (d >= Self::LEAST).then(|| {
+            self.recent.push_back((self.seen, d));
+            self.total += d;
+            d
+        })
     }
 }
 
@@ -313,29 +336,60 @@ mod tests {
         let mut shifts = Vec::new();
         for i in 0..Slip::WINDOW * 2 {
             let w = if i % 7 == 0 { ms(12) } else { Duration::from_micros(8_700) };
-            shifts.extend(slip.note(w, FPS));
+            shifts.extend(slip.note(w, FPS, false));
         }
-        assert_eq!(shifts, vec![Duration::from_micros(8_700), Duration::from_micros(8_700)]);
+        // (The second is cut to what is left of the frame's worth in the cap's span.)
+        assert_eq!(shifts[0], Duration::from_micros(8_700));
+        assert_eq!(shifts.len(), 2);
+        assert!(shifts[0] + shifts[1] <= Duration::from_secs_f64(1.0 / FPS));
+        assert_eq!(slip.total, shifts[0] + shifts[1]);
         // The same wait at a third of the boundaries (the others caught up): still an offset.
         let mut slip = Slip::default();
-        let n =
-            (0..Slip::WINDOW).filter_map(|i| slip.note(if i % 3 == 0 { ms(5) } else { Duration::ZERO }, FPS)).count();
+        let n = (0..Slip::WINDOW)
+            .filter_map(|i| slip.note(if i % 3 == 0 { ms(5) } else { Duration::ZERO }, FPS, false))
+            .count();
         assert_eq!(n, 1);
         // Jitter (a wait at one boundary in five of a millisecond or two, or rarer) is left alone.
         let mut slip = Slip::default();
         for i in 0..Slip::WINDOW * 3 {
             let w = if i % 5 == 0 { Duration::from_micros(1_500) } else { Duration::from_micros(300) };
-            assert_eq!(slip.note(w, FPS), None);
+            assert_eq!(slip.note(w, FPS, false), None);
         }
         let mut slip = Slip::default();
         for i in 0..Slip::WINDOW * 3 {
-            assert_eq!(slip.note(if i % 10 == 0 { ms(9) } else { Duration::ZERO }, FPS), None);
+            assert_eq!(slip.note(if i % 10 == 0 { ms(9) } else { Duration::ZERO }, FPS, false), None);
         }
         // A wait of a frame or more is the network's, not an offset.
         let mut slip = Slip::default();
         for _ in 0..Slip::WINDOW * 2 {
-            assert_eq!(slip.note(ms(20), FPS), None);
+            assert_eq!(slip.note(ms(20), FPS, false), None);
         }
+    }
+
+    #[test]
+    fn slips_are_capped_at_a_frame_per_span_and_stop_while_the_peer_holds() {
+        const FPS: f64 = 57.524;
+        let frame = Duration::from_secs_f64(1.0 / FPS);
+        // A wait that never goes away (the machines chase each other): one frame in the span, no more.
+        let mut slip = Slip::default();
+        let mut in_span = Vec::new();
+        for i in 0..Slip::CAP_BOUNDARIES * 3 {
+            if let Some(d) = slip.note(Duration::from_millis(9), FPS, false) {
+                in_span.push((i, d));
+            }
+        }
+        for (i, _) in &in_span {
+            let sum: Duration =
+                in_span.iter().filter(|(j, _)| *j <= *i && i - j < Slip::CAP_BOUNDARIES).map(|(_, d)| *d).sum();
+            assert!(sum <= frame, "{sum:?} within a span");
+        }
+        assert!(slip.total >= frame && slip.total < frame * 4);
+        // While a peer reports holds: nothing.
+        let mut slip = Slip::default();
+        for _ in 0..Slip::WINDOW * 3 {
+            assert_eq!(slip.note(Duration::from_millis(9), FPS, true), None);
+        }
+        assert_eq!(slip.total, Duration::ZERO);
     }
 
     #[test]

@@ -2415,9 +2415,12 @@ D (`--perf-log` prints it too, into the log file). `REMODEL_TEST_REFRESH_HZ=N` (
 the player believe its display refreshes at N Hz, which a headless compositor
 does not report, to exercise the display-following pacing.
 `REMODEL_TEST_NET_PHASE_MS=N` (test only) moves this machine's frame schedule in a
-network game N milliseconds later at frame 600, a steady offset from the others (past the
-delay's slack the other machine then waits at every boundary, until it slips its schedule); nothing in the records, D
-or a hash moves. `REMODEL_TEST_NO_SLIP=1` (test only) turns that slip off.
+network game N milliseconds later once, at frame 600 (an offset, not a rate change; negative or
+non-finite values are ignored), a steady offset from the others (past the delay's slack the other
+machine then waits at every boundary, until it slips its schedule); nothing in the records, D
+or a hash moves. `REMODEL_TEST_NO_SLIP=1` (test only) turns that slip off. The slip itself is
+capped at one frame in any ten seconds and is skipped while a peer reports holds; the "schedule
+moved" line says how much has been slipped in all.
 
 **What is off.** Smooth motion and run-ahead (as in same-screen link play),
 texture packs' temporal parts, the bezel and photo mode as there, and

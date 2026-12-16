@@ -118,6 +118,8 @@ impl NetPlay {
 
     /// While the machine is paused (a menu over the game): keep the session alive.
     pub fn keepalive(&mut self) {
+        // A wait that spans a pause is not a steady offset.
+        self.waiting_since = None;
         self.link.keepalive();
         self.collect_notices();
         if let Some(e) = self.link.sess.end.clone() {
@@ -165,7 +167,8 @@ impl NetPlay {
                 if let Some(w) = waited {
                     self.recent.push((Instant::now(), w));
                 }
-                if let Some(d) = self.slip.note(waited.unwrap_or_default(), model2::pacing::FPS) {
+                let peer_holds = self.link.sess.peer_held_pct() > 0;
+                if let Some(d) = self.slip.note(waited.unwrap_or_default(), model2::pacing::FPS, peer_holds) {
                     self.slip_to = Some(d);
                 }
                 self.recent.retain(|(at, _)| at.elapsed() < Duration::from_secs(5));
@@ -193,6 +196,11 @@ impl NetPlay {
         let off = *OFF.get_or_init(|| std::env::var_os("REMODEL_TEST_NO_SLIP").is_some());
         let d = self.slip_to.take();
         d.filter(|_| !off)
+    }
+
+    /// Everything the schedule has been moved later so far.
+    pub fn slipped_total(&self) -> Duration {
+        self.slip.total
     }
 
     /// How long the boundary now held has been waiting, if it is.
