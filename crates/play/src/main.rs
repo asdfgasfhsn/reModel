@@ -3767,7 +3767,8 @@ impl Play {
     /// (1 at about 60 Hz, 1/2 at about 120 Hz), or None to follow the clock.
     fn per_refresh(&self) -> Option<f64> {
         let hz = self.gpu.as_ref()?.refresh?;
-        pacing::follow(self.vrr_active(), self.values.exact, self.sync.behind, refresh_divisor(hz))
+        let net = self.session.as_ref().is_some_and(|s| s.net.is_some());
+        pacing::follow(self.vrr_active(), net, self.values.exact, self.sync.behind, refresh_divisor(hz))
     }
 
     /// Variable refresh is on (`--vrr` over the saved setting): the game
@@ -5170,7 +5171,8 @@ impl Play {
     fn capture_game(&mut self, t0: Instant) -> Option<draw::GameJob> {
         self.sync_pack();
         let look = self.look_current();
-        let vrr = self.vrr_active();
+        // (Network play runs on the exact clock, like variable refresh.)
+        let vrr = self.vrr_active() || self.session.as_ref().is_some_and(|s| s.net.is_some());
         let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return None };
         // When the geometrizer is the slowest part, drawing the previous
         // frame's polygons lets it run alongside the next frame instead of

@@ -179,9 +179,12 @@ fn clock(d: Duration) -> String {
 ///
 /// Game frames per display refresh when the game follows the display
 /// (`refresh_divisor`'s answer), or None to follow the clock. Variable
-/// refresh always follows the clock: the display follows the player.
-pub fn follow(vrr: bool, exact: bool, behind: bool, divisor: Option<f64>) -> Option<f64> {
-    if vrr || exact || behind {
+/// refresh always follows the clock: the display follows the player. So
+/// does a network game (`net`): machines each following their own display
+/// would run at different speeds (60 Hz against 57.52), and the faster
+/// would wait on the slower for every frame.
+pub fn follow(vrr: bool, net: bool, exact: bool, behind: bool, divisor: Option<f64>) -> Option<f64> {
+    if vrr || net || exact || behind {
         None
     } else {
         divisor
@@ -243,11 +246,15 @@ mod tests {
         const FPS: f64 = 57.524;
         for hz in [60.0, 75.0, 120.0, 144.0, 240.0] {
             let divisor = [1.0, 0.5].into_iter().find(|k| (0.95..=1.1).contains(&(hz * k / FPS)));
-            assert_eq!(follow(true, false, false, divisor), None, "{hz} Hz");
+            assert_eq!(follow(true, false, false, false, divisor), None, "{hz} Hz");
             assert!(!in_betweens(true, true, Some(hz), FPS), "{hz} Hz");
         }
         // Off, as before: 60 and 120 Hz follow the display, 144 Hz gets in-betweens.
-        assert_eq!(follow(false, false, false, Some(1.0)), Some(1.0));
+        assert_eq!(follow(false, false, false, false, Some(1.0)), Some(1.0));
+        // A network game paces on the arcade clock whatever the display.
+        for k in [1.0, 0.5] {
+            assert_eq!(follow(false, true, false, false, Some(k)), None);
+        }
         assert!(in_betweens(false, true, Some(144.0), FPS) && !in_betweens(false, true, Some(60.0), FPS));
     }
 
