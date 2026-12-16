@@ -25,6 +25,8 @@
 #               players, version, ROM hash, delay), then joined by a named player; the
 #               names are in both logs (skipped with a message where multicast is unavailable)
 #   settings    the joiner's settings differ by a byte: the host refuses to start
+#   hostbase    daytona and its variants, von: the host's own settings byte (not the default) reaches the joiner:
+#               its state hash equals link-run's with that byte, and differs from the defaults'
 #   desync      a record received for frame 1200 is damaged: both hosts report
 #               the frame and the hashes
 # ONLY="delay-adaptive-clean drop2-kill" (names as in the lines above and the output) runs just those cases.
@@ -291,6 +293,28 @@ for game in $GAMES; do
 	PLAN=$((LEAVE_AT - 1)):4 NEEDCHANGE=1 drop_case "$game/drop3-announcer" 3 0 quit
 	fi
 	PLAN=$((LEAVE_AT - 400)):6,$((LEAVE_AT - 3)):3 NEEDCHANGE=1 drop_case "$game/drop2-change" 2 1 quit 4
+
+	# The host's own settings reach the joiner, for the games that keep them off the EEPROM (the
+	# I/O board's record, the backup SRAM): the host starts with a setting byte that is not the
+	# default (--base-byte) and each host's hash equals link-run's with the same byte, and not the
+	# default settings' hash.
+	hb=""
+	case $game in daytona | daytonas | daytonase) hb=0x20:7 ;; von) hb=0x2b:5 ;; esac
+	if [ -n "$hb" ] && want hostbase; then
+		hf=1500
+		"${BIN_RUN[@]}" --out "$OUT/$game/hb-lr" $INPUT_ARGS link-run --nodes 2 --frames $hf --delay 2 --base-byte $hb >"$OUT/$game/hb-lr.log" 2>&1
+		"${BIN_RUN[@]}" --out "$OUT/$game/hb-def" $INPUT_ARGS link-run --nodes 2 --frames $hf --delay 2 >"$OUT/$game/hb-def.log" 2>&1
+		pair "$game/hb" "--frames $hf --delay 2" "--base-byte $hb" ""
+		wait $HPID; hrc=$?; wait $JPID; jrc=$?
+		r0=$(hashes "$OUT/$game/hb-lr.log" | sed -n 1p | cut -d' ' -f2); r1=$(hashes "$OUT/$game/hb-lr.log" | sed -n 2p | cut -d' ' -f2)
+		d0=$(hashes "$OUT/$game/hb-def.log" | sed -n 1p | cut -d' ' -f2); d1=$(hashes "$OUT/$game/hb-def.log" | sed -n 2p | cut -d' ' -f2)
+		g0=$(hashes "$OUT/$game/hb-h.log" | cut -d' ' -f2); g1=$(hashes "$OUT/$game/hb-j.log" | cut -d' ' -f2)
+		if [ $hrc = 0 ] && [ $jrc = 0 ] && [ -n "$r0" ] && [ "$g0" = "$r0" ] && [ "$g1" = "$r1" ] && [ "$r1" != "$d1" ]; then
+			ok "$game hostbase" "the joiner ran the host's byte $hb: node 1 $g1 = link-run, not the defaults' $d1"
+		else
+			bad "$game hostbase" "exit $hrc/$jrc, hashes host $g0 joiner $g1, link-run $r0 $r1, defaults $d0 $d1"
+		fi
+	fi
 
 	if want settings; then
 		# A different settings byte on the joiner.

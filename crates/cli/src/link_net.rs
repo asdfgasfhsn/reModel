@@ -10,14 +10,13 @@ use super::link_run::{node_machine, shot};
 use super::*;
 use linknet::{Config, Faults, Host, HostStatus, Join, JoinStatus, NetLink, Step};
 use model2::link::LinkHub;
-use romset::SettingsStore;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 const USAGE_NET: &str = "usage: remodel --game G link-net (--host [PORT] | --join HOST:PORT | --browse [SECS]) [--nodes N] [--frames F] [--input S]
         [--delay D] [--name NAME] [--no-mdns] [--bind IP] [--timeout S] [--check-every F] [--lobby-wait S] [--eeprom FILE]
         [--shot-every K] [--shot-at F,F,..] [--leave-at F] [--hash-every K] [--realtime]
-        [--latency MS] [--jitter MS] [--loss PCT] [--dup PCT] [--seed N] [--corrupt-rx-at F] [--tamper-byte OFF:V]
+        [--latency MS] [--jitter MS] [--loss PCT] [--dup PCT] [--seed N] [--corrupt-rx-at F] [--tamper-byte OFF:V] [--base-byte OFF:V]
   --host [PORT]   host the session (default port 47890) and wait for --nodes N - 1 players (default 2); this host runs node 1 (CAR 1, the master)
   --join H:P      join the host at H:P; the host assigns the node
   --browse [SECS] list the hosts found on the network (mDNS and broadcast) for SECS seconds (default 3) and exit; says for each whether this machine can join it
@@ -31,7 +30,8 @@ const USAGE_NET: &str = "usage: remodel --game G link-net (--host [PORT] | --joi
   --timeout S     silence that ends the session (default 5)
   --check-every F frames between state checks (default 60, 0 off)
   --free-play     host: set the game's own FREE PLAY coin setting in the settings every node starts from
-  --eeprom FILE   host: the settings image all nodes start from (default: the game's defaults)
+  --eeprom FILE   host: the settings file all nodes start from, the game's own store (EEPROM, I/O board record, backup SRAM; default: the game's defaults)
+  --base-byte OFF:V host: set byte OFF of the settings all nodes start from (a test: a host whose setting is not the default)
   --realtime      hold the machine to 60 frames a second (the stalls then are what a player would see)
   --leave-at F    say goodbye and stop at frame F (a test)
   fault injection on what this host sends (tests): --latency/--jitter MS added one way, --loss/--dup PCT, --seed
@@ -65,6 +65,7 @@ struct Args {
     realtime: bool,
     faults: Faults,
     tamper: Option<(usize, u8)>,
+    base_byte: Option<(usize, u8)>,
 }
 
 fn parse(o: &Opts) -> Result<Args, String> {
@@ -93,6 +94,7 @@ fn parse(o: &Opts) -> Result<Args, String> {
         realtime: false,
         faults: Faults::default(),
         tamper: None,
+        base_byte: None,
     };
     let args: Vec<&String> = o.args.iter().skip(1).collect();
     let mut i = 0;
@@ -160,6 +162,12 @@ fn parse(o: &Opts) -> Result<Args, String> {
             "--lobby-wait" => a.lobby_wait = flt(next(&mut i, f)?)?,
             "--free-play" => a.free_play = true,
             "--eeprom" => a.eeprom = Some(PathBuf::from(next(&mut i, f)?)),
+            "--base-byte" => {
+                let v = next(&mut i, f)?;
+                let p: Vec<u32> = v.split(':').filter_map(parse_num).collect();
+                let [off, val] = p[..] else { return Err("--base-byte wants OFFSET:VALUE".into()) };
+                a.base_byte = Some((off as usize, val as u8));
+            }
             "--shot-every" => a.shot_every = num(next(&mut i, f)?)?,
             "--shot-at" => {
                 a.shot_at = next(&mut i, f)?.split(',').filter_map(|x| x.parse().ok()).collect();
@@ -244,18 +252,23 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<ExitCode, String> {
         return browse(&cfg, secs, a.no_mdns);
     }
     println!("link-net      player name {}", cfg.name);
-    let base_file = match (&a.eeprom, play.settings.store) {
-        (Some(p), SettingsStore::Eeprom) => Some(std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?),
-        _ => None,
+    // The master's settings: the file given (the game's store: EEPROM, I/O board record or SRAM image,
+    // used only if it is this game's record), free play and a test's changed byte on top.
+    let file = match &a.eeprom {
+        Some(p) => Some(std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?),
+        None => None,
     };
     // Free play is part of the master's settings, so every host runs it and the settings hash covers it.
-    let base_file = if a.free_play {
-        if play.free_play.is_none() {
-            return Err(format!("{}: no free play data (crates/romset/src/games/link.rs)", roms.game.id));
-        }
-        play.with_free_play(base_file.as_deref(), true)
-    } else {
-        base_file
+    if a.free_play && play.free_play.is_none() {
+        return Err(format!("{}: no free play data (crates/romset/src/games/link.rs)", roms.game.id));
+    }
+    let (base_file, why) = play.host_base(file.as_deref(), a.free_play);
+    if let Some(why) = why {
+        println!("link-net      settings file not used ({why}); starting from the game's defaults");
+    }
+    let base_file = match a.base_byte {
+        Some((at, v)) => Some(play.with_byte(base_file.as_deref(), at, v)),
+        None => base_file,
     };
     let hash_for = |p: &linknet::Params, h: usize| {
         linknet::settings_hash(play, p.base.as_deref(), p.hosts[h].nodes[0] as usize, p.nodes(), &[])

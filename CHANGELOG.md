@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- Network link play: the host's own settings now reach the other machines for every game, not the EEPROM games alone. Daytona USA (and its variants) and Virtual-On started every machine from the game's default record, ignoring the host's difficulty, rival arrow and coin settings; the host's `io-settings.bin` and `sram.bin` are now sent as `eeprom.bin` always was, with free play and each machine's role and car number put in as before. A file that is missing, of the wrong size, a record of another set or version (Daytona's variants keep versions 4 and 3 against the parent's 2) or with a bad checksum is not used: the session starts from the game's default settings and the log says why. Nothing is written to a client's own files. Network link play moves to protocol 7, so an older build cannot join and run on a record it misreads (it gets the version message). `link-net` takes `--base-byte OFF:V` and `link-run` too (a changed setting for tests), and `make link-net-test` checks that a joiner runs the host's changed setting on Daytona and Virtual-On.
 - Network link play no longer writes other players' names (by default their login names) into `play.log`, `perf.log` or `net.txt`, so report zips attached to public issues do not carry them: the session-start and ended lines use P1 to P8 like the verdict and delay lines. The on-screen lobby, badge and toasts keep names.
 
 ## 0.21.0-rc2 (2026-12-17): linked games at full speed, network play on one clock

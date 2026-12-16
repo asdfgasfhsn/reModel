@@ -59,12 +59,21 @@ fn game_title(set: &str) -> String {
     romset::games::find(set).map_or_else(|_| set.to_string(), |g| g.title.to_string())
 }
 
-/// The master's settings the others start from: the player's own EEPROM image for a
-/// game that keeps its settings there, with free play set as asked.
+/// The master's settings the others start from: the host's own settings file for the store the
+/// game keeps them in (EEPROM, I/O board record or backup SRAM), with free play set as asked. A
+/// file that is not this game's record is left out, with a line saying so.
 fn base_for(play: &romset::LinkPlay, game: &romset::Game, free_play: bool) -> Option<Vec<u8>> {
-    let own =
-        std::fs::read(crate::settings::data_dir().join(game.id).join("eeprom.bin")).ok().filter(|b| b.len() <= 512);
-    play.base_with_free_play(own.as_deref(), free_play)
+    let name = match play.settings.store {
+        romset::SettingsStore::Eeprom => "eeprom.bin",
+        romset::SettingsStore::IoBoard => romset::kept::Kept::IoBoard.file(),
+        romset::SettingsStore::BackupRam => romset::kept::Kept::BackupRam.file(),
+    };
+    let own = std::fs::read(crate::settings::data_dir().join(game.id).join(name)).ok();
+    let (base, why) = play.host_base(own.as_deref(), free_play);
+    if let Some(why) = why {
+        println!("net link play: {} ({name}): {why}; the session starts from the game's default settings", game.id);
+    }
+    base
 }
 
 /// An address as typed: `host:port`, or just `host` (the default port).

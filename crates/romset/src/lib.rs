@@ -173,6 +173,58 @@ impl LinkPlay {
         self.with_free_play(own.filter(|_| self.settings.store == SettingsStore::Eeprom), free)
     }
 
+    /// The master's settings a network session starts every machine from: the host's own
+    /// settings file `file` for the game's store (`eeprom.bin`, `io-settings.bin` or `sram.bin`)
+    /// with free play set as `free` says, as [`Self::base_with_free_play`]. A file that is not
+    /// this game's record (wrong size, another set or record version, a failed checksum) is not
+    /// used: the session starts from the defaults, and the reason comes back to be logged.
+    /// A missing file is the defaults, with nothing to say.
+    pub fn host_base(&self, file: Option<&[u8]>, free: bool) -> (Option<Vec<u8>>, Option<String>) {
+        let (own, why) = match file {
+            None => (None, None),
+            Some(f) => match self.own_record(f) {
+                Ok(r) => (Some(r), None),
+                Err(e) => (None, Some(e)),
+            },
+        };
+        (self.with_free_play(own, free), why)
+    }
+
+    /// The part of `file`, a settings file of the game's store, that is a record of this game's
+    /// version: for the EEPROM what fits it (as before), for the I/O board's record and the
+    /// backup SRAM the bytes of the image, if the file's size, its header and its checksum
+    /// are the game's.
+    fn own_record<'a>(&self, file: &'a [u8]) -> Result<&'a [u8], String> {
+        let s = &self.settings;
+        let (size, head) = match s.store {
+            SettingsStore::Eeprom => {
+                return if file.len() <= 512 { Ok(file) } else { Err(format!("{} bytes, too long", file.len())) };
+            }
+            SettingsStore::IoBoard => (crate::kept::IO_BYTES, 8),
+            SettingsStore::BackupRam => (crate::kept::SRAM_BYTES, 16),
+        };
+        if file.len() != size {
+            return Err(format!("{} bytes, not {size}", file.len()));
+        }
+        if file[..head] != s.record[..head] {
+            return Err(format!(
+                "its record is another set's or version's (header {:02x?}, this game's {:02x?})",
+                &file[..head],
+                &s.record[..head]
+            ));
+        }
+        let rec = &file[..s.size];
+        s.crc.check(rec).map_err(|e| format!("checksum: {e}"))?;
+        Ok(rec)
+    }
+
+    /// `base` (or the defaults) with settings byte `at` set to `v`, the checksum fixed (a test's
+    /// settings: a host whose setting is not the default).
+    pub fn with_byte(&self, base: Option<&[u8]>, at: usize, v: u8) -> Vec<u8> {
+        let role = base.and_then(|b| b.get(self.role_off).copied()).unwrap_or(self.settings.record[self.role_off]);
+        self.settings.image(base, self.role_off, role, &[(at, v)])
+    }
+
     /// `base` with free play set as `free` says, whatever the store (a test's settings file).
     pub fn with_free_play(&self, own: Option<&[u8]>, free: bool) -> Option<Vec<u8>> {
         let set = self.free_play_set(own, free);

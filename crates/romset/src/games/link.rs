@@ -667,6 +667,112 @@ mod tests {
         }
     }
 
+    /// The host's own record of `id`, as the game would have saved it: the default record with the
+    /// settings byte `at` changed, `size` bytes (the file's), its checksum fixed.
+    fn host_file(id: &str, at: usize, v: u8, size: usize) -> Vec<u8> {
+        let p = link_play(id).unwrap();
+        let mut f = vec![p.settings.fill; size];
+        f[..p.settings.record.len()].copy_from_slice(p.settings.record);
+        f[at] = v;
+        p.settings.crc.fix(&mut f[..p.settings.size]);
+        f
+    }
+
+    #[test]
+    fn a_hosts_io_board_record_is_what_the_session_starts_from() {
+        for id in ["daytona", "daytonas", "daytonase"] {
+            let p = link_play(id).unwrap();
+            // Byte 0x20 is a setting the free play bytes do not touch.
+            let file = host_file(id, 0x20, 0x07, 128);
+            let default = p.settings.image(None, p.role_off, 1, &[]);
+            let (base, why) = p.host_base(Some(&file), false);
+            assert_eq!(why, None, "{id}");
+            let img = p.settings.image(base.as_deref(), p.role_off, 1, &[]);
+            assert_eq!(img[0x20], 0x07, "{id}: the host's setting");
+            assert_ne!(img, default, "{id}");
+            p.settings.crc.check(&img).unwrap();
+            for b in p.free_play.unwrap() {
+                assert_eq!(img[b.at], b.off, "{id}: free play off");
+            }
+            // With free play on its bytes are set and the host's setting stays.
+            let (base, _) = p.host_base(Some(&file), true);
+            let img = p.settings.image(base.as_deref(), p.role_off, 1, &[]);
+            assert_eq!(img[0x20], 0x07, "{id}");
+            for b in p.free_play.unwrap() {
+                assert_eq!(img[b.at], b.on, "{id}: free play on");
+            }
+            p.settings.crc.check(&img).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_record_of_another_set_or_version_is_not_used() {
+        let daytona = link_play("daytona").unwrap();
+        for other in ["daytonas", "daytonase"] {
+            // The variant's own record, at the parent's `io-settings.bin`.
+            let file = host_file(other, 0x20, 0x07, 128);
+            let (base, why) = daytona.host_base(Some(&file), false);
+            assert!(why.is_some_and(|w| w.contains("another set's or version's")), "{other}");
+            assert_eq!(base, None, "{other}: the defaults");
+            // And the other way round.
+            let (base, why) = link_play(other).unwrap().host_base(Some(&host_file("daytona", 0x20, 7, 128)), true);
+            assert!(why.is_some(), "{other}");
+            assert_eq!(base, daytona_free_on(other), "{other}: the defaults with free play");
+        }
+    }
+
+    /// The defaults of `id` with free play on, as `host_base` makes them.
+    fn daytona_free_on(id: &str) -> Option<Vec<u8>> {
+        link_play(id).unwrap().host_base(None, true).0
+    }
+
+    #[test]
+    fn a_damaged_or_wrong_sized_file_is_not_used() {
+        let p = link_play("daytona").unwrap();
+        let mut bad = host_file("daytona", 0x20, 0x07, 128);
+        bad[0x30] ^= 1;
+        let (base, why) = p.host_base(Some(&bad), false);
+        assert!(why.is_some_and(|w| w.contains("checksum")));
+        assert_eq!(base, None);
+        for len in [0, 100, 129, 0x4000] {
+            let (base, why) = p.host_base(Some(&vec![0u8; len]), false);
+            assert!(why.is_some(), "{len} bytes");
+            assert_eq!(base, None);
+        }
+        let (base, why) = p.host_base(None, false);
+        assert_eq!((base, why), (None, None));
+    }
+
+    #[test]
+    fn a_hosts_backup_ram_is_what_a_von_session_starts_from() {
+        let p = link_play("von").unwrap();
+        assert!(p.settings.size <= 1280, "the settings go in the start packet (MAX_BASE)");
+        // The first operator setting byte after the role: 0x2b, in the checked range.
+        let file = host_file("von", 0x2b, 0x05, crate::kept::SRAM_BYTES);
+        p.settings.crc.check(&file[..p.settings.size]).unwrap();
+        let (base, why) = p.host_base(Some(&file), false);
+        assert_eq!(why, None);
+        let base = base.unwrap();
+        assert_eq!(base.len(), p.settings.size);
+        let img = p.settings.image(Some(&base), p.role_off, 1, &[]);
+        assert_eq!(img[0x2b], 0x05);
+        assert_eq!(img[0x20c + 0x2b], 0x05, "the second copy follows");
+        p.settings.crc.check(&img).unwrap();
+        // Free play on: its bytes, the host's setting kept.
+        let (base, _) = p.host_base(Some(&file), true);
+        let img = p.settings.image(base.as_deref(), p.role_off, 1, &[]);
+        assert_eq!(img[0x2b], 0x05);
+        for b in p.free_play.unwrap() {
+            assert_eq!(img[b.at], b.on);
+        }
+        p.settings.crc.check(&img).unwrap();
+        // A damaged file, or one that is not the SRAM's size, is not used.
+        let mut bad = file.clone();
+        bad[0x2c] ^= 0xff;
+        assert!(p.host_base(Some(&bad), false).1.is_some());
+        assert!(p.host_base(Some(&file[..0x418]), false).1.is_some());
+    }
+
     #[test]
     fn the_records_the_games_wrote_carry_their_own_checksums() {
         // Each default record is what the game's own test menu saved; its checksum field is
