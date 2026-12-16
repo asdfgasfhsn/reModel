@@ -15,6 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- Network link play: the sound queue's floor is adaptive, 58 ms to start (it was a fixed 80 ms), so sound cues sit closer to the picture. It goes to 80 ms on an audio underrun or a lockstep hold of more than 3 frames, stays there a minute after the last, then steps back down by 10 ms every 30 quiet seconds. `--perf-log` prints an `audio floor` line at each change; `REMODEL_TEST_NET_AUDIO_MS=N` is a test hook that fixes the floor. Single-player audio is unchanged.
 - Network link play no longer writes other players' names (by default their login names) into `play.log`, `perf.log` or `net.txt`, so report zips attached to public issues do not carry them: the session-start and ended lines use P1 to P8 like the verdict and delay lines. The on-screen lobby, badge and toasts keep names.
 
 ## 0.21.0-rc2 (2026-12-17): linked games at full speed, network play on one clock

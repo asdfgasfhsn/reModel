@@ -5108,8 +5108,17 @@ impl Play {
                     }
                     None => sound::kept_feed(due_f, late),
                 };
+                let held_frames = held.map(|h| h.as_secs_f64() * FPS);
                 for snd in s.sound.iter_mut().chain(others) {
                     snd.set_speed(speed, dt, ran_f, due_f);
+                }
+                if let Some(floor) = s.sound.as_mut().and_then(|snd| snd.net_floor_tick(dt, held_frames)) {
+                    perf::emit(&format!(
+                        "{}audio floor  frame {}: the network game's sound queue floor is now {:.0} ms",
+                        perf::stamp(),
+                        s.machine.frames,
+                        floor * 1000.0
+                    ));
                 }
             }
         }
