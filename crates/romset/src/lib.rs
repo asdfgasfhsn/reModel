@@ -173,6 +173,92 @@ impl LinkPlay {
         self.with_free_play(own.filter(|_| self.settings.store == SettingsStore::Eeprom), free)
     }
 
+    /// The master's settings a network session starts every machine from: the host's own
+    /// settings file `file` for the game's store (`eeprom.bin`, `io-settings.bin` or `sram.bin`)
+    /// with free play set as `free` says, as [`Self::base_with_free_play`]. `sram` is the host's
+    /// `sram.bin`, used only by a game whose image runs past the EEPROM into the backup SRAM
+    /// (`sgt24h`: its coin settings). A file that is not this game's record (wrong size, another
+    /// set's or version's record, a failed checksum or marker) is not used: that part starts from
+    /// the defaults, and the reason comes back to be logged. A missing file is the defaults, with
+    /// nothing to say.
+    pub fn host_base(&self, file: Option<&[u8]>, sram: Option<&[u8]>, free: bool) -> (Option<Vec<u8>>, Option<String>) {
+        let mut why: Vec<String> = vec![];
+        let mut own: Option<Vec<u8>> = match file.map(|f| self.own_record(f)) {
+            None => None,
+            Some(Ok(r)) => Some(r.to_vec()),
+            Some(Err(e)) => {
+                why.push(e);
+                None
+            }
+        };
+        if self.has_sram_part() {
+            match sram.map(|f| self.own_sram_part(f)) {
+                None => {}
+                Some(Ok(part)) => {
+                    let mut img = own.take().unwrap_or_else(|| self.settings.record.to_vec());
+                    img.resize(self.settings.size, self.settings.fill);
+                    img[EEPROM_BYTES..].copy_from_slice(part);
+                    own = Some(img);
+                }
+                Some(Err(e)) => why.push(format!("sram.bin: {e}")),
+            }
+        }
+        (self.with_free_play(own.as_deref(), free), (!why.is_empty()).then(|| why.join("; ")))
+    }
+
+    /// Whether this game's settings image runs past the EEPROM into the backup SRAM.
+    pub fn has_sram_part(&self) -> bool {
+        self.settings.store == SettingsStore::Eeprom && self.settings.size > EEPROM_BYTES
+    }
+
+    /// The SRAM part of the image in a host's `sram.bin`: the file's size and the marker the
+    /// part starts with (the default image's first two bytes) are the game's.
+    fn own_sram_part<'a>(&self, file: &'a [u8]) -> Result<&'a [u8], String> {
+        let n = self.settings.size - EEPROM_BYTES;
+        if file.len() != crate::kept::SRAM_BYTES {
+            return Err(format!("{} bytes, not {}", file.len(), crate::kept::SRAM_BYTES));
+        }
+        if file[..2] != self.settings.record[EEPROM_BYTES..EEPROM_BYTES + 2] {
+            return Err("the game's marker is not at its start".into());
+        }
+        Ok(&file[..n])
+    }
+
+    /// The part of `file`, a settings file of the game's store, that is a record of this game's
+    /// version: for the EEPROM what fits it (as before), for the I/O board's record and the
+    /// backup SRAM the bytes of the image, if the file's size, its header and its checksum
+    /// are the game's.
+    fn own_record<'a>(&self, file: &'a [u8]) -> Result<&'a [u8], String> {
+        let s = &self.settings;
+        let (size, head) = match s.store {
+            SettingsStore::Eeprom => {
+                return if file.len() <= 512 { Ok(file) } else { Err(format!("{} bytes, too long", file.len())) };
+            }
+            SettingsStore::IoBoard => (crate::kept::IO_BYTES, 8),
+            SettingsStore::BackupRam => (crate::kept::SRAM_BYTES, 16),
+        };
+        if file.len() != size {
+            return Err(format!("{} bytes, not {size}", file.len()));
+        }
+        if file[..head] != s.record[..head] {
+            return Err(format!(
+                "its record is another set's or version's (header {:02x?}, this game's {:02x?})",
+                &file[..head],
+                &s.record[..head]
+            ));
+        }
+        let rec = &file[..s.size];
+        s.crc.check(rec).map_err(|e| format!("checksum: {e}"))?;
+        Ok(rec)
+    }
+
+    /// `base` (or the defaults) with settings byte `at` set to `v`, the checksum fixed (a test's
+    /// settings: a host whose setting is not the default).
+    pub fn with_byte(&self, base: Option<&[u8]>, at: usize, v: u8) -> Vec<u8> {
+        let role = base.and_then(|b| b.get(self.role_off).copied()).unwrap_or(self.settings.record[self.role_off]);
+        self.settings.image(base, self.role_off, role, &[(at, v)])
+    }
+
     /// `base` with free play set as `free` says, whatever the store (a test's settings file).
     pub fn with_free_play(&self, own: Option<&[u8]>, free: bool) -> Option<Vec<u8>> {
         let set = self.free_play_set(own, free);
