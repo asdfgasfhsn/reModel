@@ -4410,9 +4410,9 @@ impl Play {
         // bound to, on either path, they are let go.
         if let Some(s) = self.session.as_mut().filter(|s| s.net.is_some() && !s.preview) {
             let bus = &mut s.machine.bus;
-            let pressed = ["service", "test"].iter().any(|n| {
-                bus.controls.button(n).is_some_and(|b| bus.inputs[b.port as usize] & b.bit == 0)
-            });
+            let pressed = ["service", "test"]
+                .iter()
+                .any(|n| bus.controls.button(n).is_some_and(|b| bus.inputs[b.port as usize] & b.bit == 0));
             for n in ["service", "test"] {
                 model2::input::set_button(bus, n, false);
             }
