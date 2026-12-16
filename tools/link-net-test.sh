@@ -268,7 +268,7 @@ for game in $GAMES; do
 		wait $HPID; hrc=$?; wait $JPID; jrc=$?
 		if grep -q "mDNS unavailable" "$OUT/$game/browse.log"; then
 			echo "link-net-test $game discover: skipped (multicast is not available here: $(grep 'mDNS unavailable' "$OUT/$game/browse.log" | head -1))"
-		elif grep -q "host \"Alex\" game $game players 1/[0-9]* free [0-9]* addr [0-9.]*:$port version [0-9.]* rom [0-9a-f]\{16\} delay [0-9]* via mdns[a-z+]*: can join" "$OUT/$game/browse.log" \
+		elif grep -q "host \"Alex\" game $game players 1/[0-9]* free [0-9]* addr [0-9.]*:$port version [0-9A-Za-z.+-]* rom [0-9a-f]\{16\} delay [0-9]* via mdns[a-z+]*: can join" "$OUT/$game/browse.log" \
 			&& [ $hrc = 0 ] && [ $jrc = 0 ] \
 			&& grep -q "lobby: Alex, Sam" "$OUT/$game/discover-h.log" && grep -q "you are Sam, player 2" "$OUT/$game/discover-j.log" \
 			&& grep -q "you are Alex, player 1" "$OUT/$game/discover-h.log"; then
