@@ -106,7 +106,7 @@ struct Args {
     ids: Option<Vec<u8>>,
     ram_dump: Option<(usize, u32, PathBuf)>,
     watch: Option<(usize, u32)>,
-    changes_from: u64,
+    changes_from: Option<u64>,
     beat_phase: Option<u64>,
     load: Option<PathBuf>,
     inputs: Vec<Option<String>>,
@@ -146,7 +146,7 @@ fn parse(o: &Opts) -> Result<Args, String> {
         ids: None,
         ram_dump: None,
         watch: None,
-        changes_from: 0,
+        changes_from: None,
         beat_phase: None,
         load: None,
         inputs: vec![None; 8],
@@ -182,7 +182,7 @@ fn parse(o: &Opts) -> Result<Args, String> {
                 a.ram_dump = Some((n, ad, PathBuf::from(f)));
             }
             "--beat-phase" => a.beat_phase = Some(num(it.next(), f)?),
-            "--changes-from" => a.changes_from = num(it.next(), f)?,
+            "--changes-from" => a.changes_from = Some(num(it.next(), f)?),
             "--watch" => {
                 let v = it.next().ok_or("--watch wants NODE:ADDR")?;
                 let (n, ad) = v.split_once(':').ok_or("--watch wants NODE:ADDR")?;
@@ -628,23 +628,27 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<(), String> {
         if !line.is_empty() {
             blocks.push_str(&format!("f{frame}{line}\n"));
         }
-        if a.changes_from != 0 && frame >= a.changes_from {
+        if a.changes_from.is_some_and(|f| frame >= f) {
             // Words of work RAM that went up by exactly one since the last frame.
             for (i, m) in ms.iter().enumerate() {
                 let ram = m.bus.memory_at(0x0050_0000).unwrap_or(&[]);
                 let c = &mut changes[i];
-                if c.0.len() != ram.len() / 2 {
+                // The first frame only sets the baseline; it is not compared.
+                let first = c.0.len() != ram.len() / 2;
+                if first {
                     c.0 = vec![0; ram.len() / 2];
                     c.1 = vec![0; ram.len() / 2];
                 }
                 for (k, w) in ram.as_chunks::<2>().0.iter().enumerate() {
                     let v = u16::from_le_bytes(*w);
-                    if v == c.0[k].wrapping_add(1) {
+                    if !first && v == c.0[k].wrapping_add(1) {
                         c.1[k] += 1;
                     }
                     c.0[k] = v;
                 }
-                c.2 += 1;
+                if !first {
+                    c.2 += 1;
+                }
             }
         }
         if a.dump_at.contains(&frame) {
@@ -760,15 +764,15 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<(), String> {
     }
     let buses: Vec<&mut model2::bus::Model2Bus> = ms.iter_mut().map(|m| &mut m.bus).collect();
     h = linknet::fnv(h, &hub.save(&buses));
-    if a.changes_from != 0 {
+    if a.changes_from.is_some() {
         for (i, c) in changes.iter().enumerate() {
             let text: String = c
                 .1
                 .iter()
                 .enumerate()
-                .filter(|&(_, &n)| u64::from(n) * 10 >= c.2.saturating_sub(1) * 2)
+                .filter(|&(_, &n)| u64::from(n) * 10 >= c.2 * 2)
                 .map(|(k, &n)| {
-                    format!("{:08x} {:.3}\n", 0x0050_0000 + k * 2, f64::from(n) / c.2.saturating_sub(1).max(1) as f64)
+                    format!("{:08x} {:.3}\n", 0x0050_0000 + k * 2, f64::from(n) / c.2.max(1) as f64)
                 })
                 .collect();
             let _ = std::fs::write(dir.join(format!("counters-{i}.txt")), text);
