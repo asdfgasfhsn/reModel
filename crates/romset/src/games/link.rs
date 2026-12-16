@@ -685,7 +685,7 @@ mod tests {
             // Byte 0x20 is a setting the free play bytes do not touch.
             let file = host_file(id, 0x20, 0x07, 128);
             let default = p.settings.image(None, p.role_off, 1, &[]);
-            let (base, why) = p.host_base(Some(&file), false);
+            let (base, why) = p.host_base(Some(&file), None, false);
             assert_eq!(why, None, "{id}");
             let img = p.settings.image(base.as_deref(), p.role_off, 1, &[]);
             assert_eq!(img[0x20], 0x07, "{id}: the host's setting");
@@ -695,7 +695,7 @@ mod tests {
                 assert_eq!(img[b.at], b.off, "{id}: free play off");
             }
             // With free play on its bytes are set and the host's setting stays.
-            let (base, _) = p.host_base(Some(&file), true);
+            let (base, _) = p.host_base(Some(&file), None, true);
             let img = p.settings.image(base.as_deref(), p.role_off, 1, &[]);
             assert_eq!(img[0x20], 0x07, "{id}");
             for b in p.free_play.unwrap() {
@@ -711,11 +711,12 @@ mod tests {
         for other in ["daytonas", "daytonase"] {
             // The variant's own record, at the parent's `io-settings.bin`.
             let file = host_file(other, 0x20, 0x07, 128);
-            let (base, why) = daytona.host_base(Some(&file), false);
+            let (base, why) = daytona.host_base(Some(&file), None, false);
             assert!(why.is_some_and(|w| w.contains("another set's or version's")), "{other}");
             assert_eq!(base, None, "{other}: the defaults");
             // And the other way round.
-            let (base, why) = link_play(other).unwrap().host_base(Some(&host_file("daytona", 0x20, 7, 128)), true);
+            let (base, why) =
+                link_play(other).unwrap().host_base(Some(&host_file("daytona", 0x20, 7, 128)), None, true);
             assert!(why.is_some(), "{other}");
             assert_eq!(base, daytona_free_on(other), "{other}: the defaults with free play");
         }
@@ -723,7 +724,7 @@ mod tests {
 
     /// The defaults of `id` with free play on, as `host_base` makes them.
     fn daytona_free_on(id: &str) -> Option<Vec<u8>> {
-        link_play(id).unwrap().host_base(None, true).0
+        link_play(id).unwrap().host_base(None, None, true).0
     }
 
     #[test]
@@ -731,16 +732,52 @@ mod tests {
         let p = link_play("daytona").unwrap();
         let mut bad = host_file("daytona", 0x20, 0x07, 128);
         bad[0x30] ^= 1;
-        let (base, why) = p.host_base(Some(&bad), false);
+        let (base, why) = p.host_base(Some(&bad), None, false);
         assert!(why.is_some_and(|w| w.contains("checksum")));
         assert_eq!(base, None);
         for len in [0, 100, 129, 0x4000] {
-            let (base, why) = p.host_base(Some(&vec![0u8; len]), false);
+            let (base, why) = p.host_base(Some(&vec![0u8; len]), None, false);
             assert!(why.is_some(), "{len} bytes");
             assert_eq!(base, None);
         }
-        let (base, why) = p.host_base(None, false);
+        let (base, why) = p.host_base(None, None, false);
         assert_eq!((base, why), (None, None));
+    }
+
+    #[test]
+    fn a_hosts_sram_carries_sgt24hs_coin_settings() {
+        let p = link_play("sgt24h").unwrap();
+        assert!(p.has_sram_part());
+        let n = p.settings.size - EEPROM_BYTES;
+        let mut sram = vec![0xffu8; crate::kept::SRAM_BYTES];
+        sram[..n].copy_from_slice(&p.settings.record[EEPROM_BYTES..]);
+        sram[0x40] ^= 0x05; // a coin setting that is not the default
+        let eeprom = p.settings.record[..EEPROM_BYTES].to_vec();
+        let (base, why) = p.host_base(Some(&eeprom), Some(&sram), false);
+        assert_eq!(why, None);
+        let img = p.settings.image(base.as_deref(), p.role_off, 1, &[]);
+        assert_eq!(img.len(), p.settings.size);
+        assert_eq!(img[EEPROM_BYTES + 0x40], p.settings.record[EEPROM_BYTES + 0x40] ^ 0x05, "the host's SRAM byte");
+        // The SRAM alone (no eeprom.bin) is used too.
+        let (base, why) = p.host_base(None, Some(&sram), false);
+        assert_eq!(why, None);
+        assert_eq!(base.unwrap()[EEPROM_BYTES + 0x40], p.settings.record[EEPROM_BYTES + 0x40] ^ 0x05);
+        // Free play (its bytes are in the SRAM part) on top of the host's setting.
+        let (base, _) = p.host_base(Some(&eeprom), Some(&sram), true);
+        let img = p.settings.image(base.as_deref(), p.role_off, 1, &[]);
+        for b in p.free_play.unwrap() {
+            assert_eq!(img[b.at], b.on);
+        }
+        assert_eq!(img[EEPROM_BYTES + 0x40], p.settings.record[EEPROM_BYTES + 0x40] ^ 0x05);
+        // A wrong-sized or unmarked SRAM falls back for that part alone, with a reason.
+        for bad in [sram[..100].to_vec(), vec![0u8; crate::kept::SRAM_BYTES]] {
+            let (base, why) = p.host_base(Some(&eeprom), Some(&bad), false);
+            assert!(why.is_some_and(|w| w.contains("sram.bin")));
+            let img = p.settings.image(base.as_deref(), p.role_off, 1, &[]);
+            assert_eq!(img[EEPROM_BYTES..], p.settings.record[EEPROM_BYTES..], "the default SRAM part");
+        }
+        // The other games have no SRAM part.
+        assert!(!link_play("daytona").unwrap().has_sram_part() && !link_play("von").unwrap().has_sram_part());
     }
 
     #[test]
@@ -750,7 +787,7 @@ mod tests {
         // The first operator setting byte after the role: 0x2b, in the checked range.
         let file = host_file("von", 0x2b, 0x05, crate::kept::SRAM_BYTES);
         p.settings.crc.check(&file[..p.settings.size]).unwrap();
-        let (base, why) = p.host_base(Some(&file), false);
+        let (base, why) = p.host_base(Some(&file), None, false);
         assert_eq!(why, None);
         let base = base.unwrap();
         assert_eq!(base.len(), p.settings.size);
@@ -759,7 +796,7 @@ mod tests {
         assert_eq!(img[0x20c + 0x2b], 0x05, "the second copy follows");
         p.settings.crc.check(&img).unwrap();
         // Free play on: its bytes, the host's setting kept.
-        let (base, _) = p.host_base(Some(&file), true);
+        let (base, _) = p.host_base(Some(&file), None, true);
         let img = p.settings.image(base.as_deref(), p.role_off, 1, &[]);
         assert_eq!(img[0x2b], 0x05);
         for b in p.free_play.unwrap() {
@@ -769,8 +806,8 @@ mod tests {
         // A damaged file, or one that is not the SRAM's size, is not used.
         let mut bad = file.clone();
         bad[0x2c] ^= 0xff;
-        assert!(p.host_base(Some(&bad), false).1.is_some());
-        assert!(p.host_base(Some(&file[..0x418]), false).1.is_some());
+        assert!(p.host_base(Some(&bad), None, false).1.is_some());
+        assert!(p.host_base(Some(&file[..0x418]), None, false).1.is_some());
     }
 
     #[test]

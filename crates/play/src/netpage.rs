@@ -69,7 +69,12 @@ fn base_for(play: &romset::LinkPlay, game: &romset::Game, free_play: bool) -> Op
         romset::SettingsStore::BackupRam => romset::kept::Kept::BackupRam.file(),
     };
     let own = std::fs::read(crate::settings::data_dir().join(game.id).join(name)).ok();
-    let (base, why) = play.host_base(own.as_deref(), free_play);
+    // A game whose settings image runs on into the backup SRAM (`sgt24h`'s coin settings) also takes the host's `sram.bin`.
+    let sram = play
+        .has_sram_part()
+        .then(|| std::fs::read(crate::settings::data_dir().join(game.id).join("sram.bin")).ok())
+        .flatten();
+    let (base, why) = play.host_base(own.as_deref(), sram.as_deref(), free_play);
     if let Some(why) = why {
         println!("net link play: {} ({name}): {why}; the session starts from the game's default settings", game.id);
     }

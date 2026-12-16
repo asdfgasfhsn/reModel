@@ -990,9 +990,9 @@ from loopback runs of two real processes (`make link-net-test`).
   the speed of the slowest (a slow machine slows everyone: lockstep's price).
 * **Settings.** The master's settings record (the host's own file for the store: srallyc's EEPROM image, daytona's
   128-byte I/O board record, von's backup SRAM, whose first 1,048 bytes are the record and its copy; from protocol 7
-  on, before it the I/O board and SRAM games started from the manifest's default) is sent at the start and every node builds its own
+  on the protocol is still 6: a client of 0.21.0-rc2 already loads the settings it is sent into the game's own store and hashes them the same way, so it agrees with a new host; before, the I/O board and SRAM games' hosts sent the manifest's default) is sent at the start and every node builds its own
   image from it (role byte, cabinet number, CRC) exactly as `link-run`
-  does. A host file that is not this game's record (wrong size, another set's or version's
+  does. `sgt24h`, whose image runs on into the backup SRAM (its coin settings), takes that part from the host's `sram.bin` (its size and the game's marker checked). A host file that is not this game's record (wrong size, another set's or version's
   header, a failed checksum) is left out and the session starts from the default record. Each joiner reports a hash of the image it will run, and the host
   refuses to start if one is not what it expects (checked: a joiner with one
   settings byte changed is refused, with both hashes in the message).

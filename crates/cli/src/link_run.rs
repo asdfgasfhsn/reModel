@@ -9,7 +9,7 @@ use model2::link::LinkHub;
 use romset::LinkPlay;
 
 const USAGE_LINK: &str = "usage: remodel --game G link-run [--nodes N] [--frames F] [--input0 S --input1 S ...]
-        [--delay D] [--link-types 1,2,..] [--eeprom FILE] [--base-byte OFF:V] [--free-play] [--log-words] [--coverage] [--coverage-from F] [--geo-at F] [--beat-until F]
+        [--delay D] [--link-types 1,2,..] [--eeprom FILE] [--free-play] [--log-words] [--coverage] [--coverage-from F] [--geo-at F] [--beat-until F]
         [--shot-every K] [--shot-at F,F,..]
         [--log-every K] [--trace NODE] [--drop-at F] [--freeze NODE:F] [--leave NODE:F] [--save-at F FILE] [--load FILE]
   --input S    inputs for every node without its own --inputN (as `run`'s --input)
@@ -19,7 +19,6 @@ const USAGE_LINK: &str = "usage: remodel --game G link-run [--nodes N] [--frames
   --coverage   write each node's executed instruction addresses to coverage-N.txt
   --log-words  log every change of a block word (by default only for games whose block layout is known, minus the moving numbers)
   --eeprom     the settings record to start from (default: the game's defaults); the user's files are never written
-  --base-byte OFF:V set byte OFF of the starting settings, checksum fixed (a test: a setting that is not the default)
   --free-play  set the game's own FREE PLAY coin setting in every node's settings (no coins to start a game; srallyc, daytona)
   --set-byte N:OFF:V   set byte OFF of node N's settings image (before the CRC is fixed)
   --delay-at F:D[,..]  D becomes D from boundary F (a session's delay changes: what `link-net` logs as `delay D -> D' from frame F`)
@@ -85,7 +84,6 @@ struct Args {
     beat_until: u64,
     geo_trace: u64,
     eeprom: Option<PathBuf>,
-    base_byte: Option<(usize, u8)>,
     free_play: bool,
     shot_every: u64,
     shot_at: Vec<u64>,
@@ -126,7 +124,6 @@ fn parse(o: &Opts) -> Result<Args, String> {
         beat_until: 0,
         geo_trace: 0,
         eeprom: None,
-        base_byte: None,
         free_play: false,
         shot_every: 0,
         shot_at: vec![],
@@ -247,14 +244,6 @@ fn parse(o: &Opts) -> Result<Args, String> {
             }
             "--free-play" => a.free_play = true,
             "--eeprom" => a.eeprom = Some(PathBuf::from(it.next().ok_or("--eeprom wants a file")?)),
-            "--base-byte" => {
-                let v = it.next().ok_or("--base-byte wants OFF:V")?;
-                let (o, x) = v.split_once(':').ok_or("--base-byte wants OFF:V")?;
-                let n = |t: &str| t.strip_prefix("0x").map_or_else(|| t.parse::<u32>(), |h| u32::from_str_radix(h, 16));
-                let (o, x) =
-                    (n(o).map_err(|_| "--base-byte: bad offset")?, n(x).map_err(|_| "--base-byte: bad value")?);
-                a.base_byte = Some((o as usize, x as u8));
-            }
             "--freeze" => {
                 let v = it.next().ok_or("--freeze wants NODE:FRAME")?;
                 let (n, fr) = v.split_once(':').ok_or("--freeze wants NODE:FRAME")?;
@@ -431,10 +420,6 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<(), String> {
         play.with_free_play(base.as_deref(), true)
     } else {
         base
-    };
-    let base = match a.base_byte {
-        Some((at, v)) => Some(play.with_byte(base.as_deref(), at, v)),
-        None => base,
     };
     let scripts: Vec<model2::input::InputScript> = (0..a.nodes)
         .map(|i| {

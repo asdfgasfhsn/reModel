@@ -19,9 +19,7 @@ pub const MAGIC: &[u8; 4] = b"RMLN";
 /// held share of frames.
 /// 6: the link board's heartbeat bit flips inside the frame (docs/hw/link-board.md 10.2): no change to
 /// the packets, but a build with the other timing runs linked games' logic at another rate, so it is refused.
-/// 7: the host's settings sent at the start are its own for every store (the I/O board's record, the backup
-/// SRAM's), not the EEPROM's alone: a build that read them as the defaults would run another game setup.
-pub const PROTO: u8 = 7;
+pub const PROTO: u8 = 6;
 /// The largest datagram sent (under an Ethernet MTU) and read.
 pub const MAX_PACKET: usize = 1400;
 /// The largest block (`LinkPlay::block`): `von`'s is 1,792 bytes. A record of a block that changed
