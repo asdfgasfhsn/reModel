@@ -53,6 +53,7 @@ mod log;
 mod menu;
 mod netpage;
 mod netplay;
+mod netverdict;
 mod operator;
 mod overlay;
 mod pacing;
@@ -1905,6 +1906,8 @@ struct Play {
     overlay_fed: bool,
     net_poll_at: Instant,
     net_log_at: Option<Instant>,
+    /// The five-second period the last `netpeer` lines were logged in.
+    net_peer_at: u64,
     /// Host time per game frame (emulating, waiting for the geometrizer and
     /// drawing, not waiting for vsync; with the drawing on the draw thread,
     /// the busier of the two threads), smoothed, in seconds; and whether
@@ -2347,6 +2350,14 @@ impl Play {
         s.save_jit_list();
         if let Some(n) = &mut s.net {
             println!("{}", n.summary());
+            if let Some(p) = &n.panel {
+                let line = format!("net verdict   {}", p.verdict.line);
+                if s.perf.as_ref().is_some_and(|p| p.logs()) {
+                    perf::emit(&format!("{}{line}", perf::stamp()));
+                } else {
+                    println!("{line}");
+                }
+            }
             // The other players go on without us, at once rather than after their timeout.
             n.link.sess.bye("left");
         }
@@ -3892,6 +3903,15 @@ impl Play {
             pacing: s.pacing.text(Instant::now(), s.sound.as_ref().map(|snd| snd.queue.lock().unwrap().underruns))
                 + "\n"
                 + &s.perf.as_ref().map_or(String::new(), perf::PerfLog::late_text),
+            net: s.net.as_ref().map(|n| {
+                let audio = s.sound.as_ref().map(|snd| snd.overlay_facts()).map(|a| netverdict::AudioNote {
+                    queued_ms: a.queued * 1000.0,
+                    aim_ms: a.aim * 1000.0,
+                    underruns: a.underruns,
+                    step: a.ratio,
+                });
+                n.report_text(s.game.id, s.machine.frames, audio)
+            }),
             frame: before.filter(|p| p.game == s.game.id).and_then(|p| p.frame),
         });
         f.pads = self.gilrs.as_ref().map_or_else(Vec::new, |g| g.gamepads().map(|(_, p)| describe_pad(&p)).collect());
@@ -5085,7 +5105,7 @@ impl Play {
                 }
             }
         }
-        self.net_log(ran, dt);
+        self.net_tick(ran);
         // For the log: the audio running dry, as it happens (once a
         // second at most), with what the game was doing.
         if let Some(s) = self.session.as_mut().filter(|s| !s.preview) {
@@ -5122,40 +5142,81 @@ impl Play {
         Ok(ran)
     }
 
-    /// `REMODEL_NET_LOG=1`: a line a second of how a network game keeps
-    /// its speed and its audio (for measuring, docs/play.md).
-    fn net_log(&mut self, ran: u32, dt: f64) {
+    /// A network game's panel for this redraw (the verdict, the badge and the Network
+    /// section read it), and its lines in the log: the verdict when it changes, and with
+    /// `--perf-log` (or `REMODEL_NET_LOG=1` for these lines alone) a `net` line a second, a
+    /// `netpeer` line per other machine every five seconds, and a `delay` line per change.
+    fn net_tick(&mut self, ran: u32) {
         static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        // `--perf-log`, or `REMODEL_NET_LOG` for the line alone.
-        if !self.opts.perf_log && !*ENV.get_or_init(|| std::env::var_os("REMODEL_NET_LOG").is_some()) {
-            return;
-        }
-        let Some(s) = self.session.as_ref().filter(|s| !s.preview) else { return };
-        let Some(n) = &s.net else { return };
-        let _ = (ran, dt);
-        let at = *self.net_log_at.get_or_insert_with(Instant::now);
-        if at.elapsed() < Duration::from_secs(1) {
-            return;
-        }
-        self.net_log_at = Some(Instant::now());
-        let st = &n.link.stalls;
-        let (step, queued) = s.sound.as_ref().map_or((1.0, 0.0), |snd| (snd.step(), snd.queued() * 1000.0));
-        let pacing = match (self.per_refresh(), self.gpu.as_ref().and_then(|g| g.refresh)) {
-            (Some(_), Some(hz)) => format!("display {hz:.0} Hz"),
-            _ => "exact".to_string(),
+        let logging = self.opts.perf_log || *ENV.get_or_init(|| std::env::var_os("REMODEL_NET_LOG").is_some());
+        let display_hz = match (self.per_refresh(), self.gpu.as_ref().and_then(|g| g.refresh)) {
+            (Some(_), Some(hz)) => Some(hz),
+            _ => None,
         };
+        let pacing = display_hz.map_or("exact".to_string(), |hz| format!("display {hz:.0} Hz"));
+        let emulate_ms = self.real_emulate.as_secs_f64() * 1000.0;
+        let Some(s) = self.session.as_mut().filter(|s| !s.preview) else { return };
+        let frames = s.machine.frames;
+        let (step, queued, underruns) = s
+            .sound
+            .as_ref()
+            .map_or((1.0, 0.0, 0), |snd| (snd.step(), snd.queued() * 1000.0, snd.queue.lock().unwrap().underruns));
+        let Some(n) = s.net.as_mut() else { return };
+        if ran > 0 {
+            n.emulate.feed(emulate_ms / ran as f64);
+        }
+        let at = n.secs();
+        n.tick(at, frames, display_hz);
+        if let Some(line) = n.verdict_change() {
+            if logging {
+                perf::emit(&format!("{}net verdict   {line}", perf::stamp()));
+            } else {
+                println!("net verdict   {line}");
+            }
+        }
+        let delays = n.take_delay_lines();
+        if !logging {
+            return;
+        }
+        for l in delays {
+            perf::emit(&format!("{}{l}", perf::stamp()));
+        }
+        let secs = n.secs();
+        let last = self.net_log_at.get_or_insert_with(Instant::now);
+        if last.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        *last = Instant::now();
+        let n = self.session.as_ref().and_then(|s| s.net.as_ref()).expect("checked above");
+        let (st, panel) = (&n.link.stalls, n.panel.as_ref().expect("made above"));
         let delay = match n.link.delay_next() {
             Some(next) => format!("{} to {next}", n.link.delay()),
             None => n.link.delay().to_string(),
         };
-        perf::emit(&format!(
-            "{}netlog        frame {} boundaries {} held {} held_ms {:.0} audio_step {step:.4} queued_ms {queued:.0} pacing {pacing} delay {delay}",
-            perf::stamp(),
-            s.machine.frames,
-            st.boundaries,
-            st.stalls,
-            st.stall_time.as_secs_f64() * 1000.0
-        ));
+        let lead = n.lead_of_me();
+        let line = netverdict::perf_net_line(
+            &perf::stamp(),
+            frames,
+            panel,
+            lead,
+            queued,
+            step,
+            underruns,
+            &format!(
+                "boundaries {} held {} held_ms {:.0} pacing {pacing} delay {delay}",
+                st.boundaries,
+                st.stalls,
+                st.stall_time.as_secs_f64() * 1000.0
+            ),
+        );
+        perf::emit(&line);
+        let sec5 = (secs as u64) / 5;
+        if self.net_peer_at != sec5 {
+            self.net_peer_at = sec5;
+            for l in n.peer_lines() {
+                perf::emit(&format!("{}{l}", perf::stamp()));
+            }
+        }
     }
 
     /// Emulate what's due and keep the stats; false if the game stopped.
@@ -7877,6 +7938,7 @@ fn main() {
         overlay_fed: false,
         net_poll_at: Instant::now(),
         net_log_at: None,
+        net_peer_at: u64::MAX,
         sync: sync::Sync::default(),
         emulate_cost: 0.0,
         overhead_cost: 0.0,

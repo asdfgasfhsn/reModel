@@ -87,6 +87,18 @@ impl std::fmt::Display for End {
     }
 }
 
+/// One live peer as it reports itself ([`Session::peer_views`]).
+#[derive(Clone, Copy, Debug)]
+pub struct PeerView {
+    pub host: usize,
+    /// The share of its boundaries (percent) it says it held over the last few seconds.
+    pub held_pct: u8,
+    /// The newest frame it says it made (as of its last packet: a one-way delay old).
+    pub latest: u64,
+    pub rtt_ms: Option<f32>,
+    pub one_way_p95: Option<f32>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
     pub bytes_tx: u64,
@@ -103,6 +115,10 @@ pub struct Stats {
     /// Records of a departed host sent to another survivor, and received from one.
     pub relayed_tx: u64,
     pub relayed_rx: u64,
+    /// Datas sent again by the resend timer (records not acknowledged within `RESEND`).
+    /// On a link with a round trip over that, every record is sent twice or more, so a
+    /// count says little there.
+    pub resends: u64,
 }
 
 struct Peer {
@@ -120,6 +136,8 @@ struct Peer {
     rtts: std::collections::VecDeque<f32>,
     /// The share of its boundaries (percent, last few seconds) the peer says it held.
     held_pct: u8,
+    /// The newest frame the peer has said it made.
+    latest: u64,
     last_ping: Instant,
     /// What the peer says it holds of each host's records (frames up to).
     holds: Vec<u64>,
@@ -196,6 +214,7 @@ impl Session {
                     rtt_ms: None,
                     rtts: Default::default(),
                     held_pct: 0,
+                    latest: 0,
                     last_ping: now,
                     holds: vec![0; 8],
                     last_relay: now,
@@ -270,6 +289,29 @@ impl Session {
             .map(|p| p.held_pct)
             .max()
             .unwrap_or(0)
+    }
+
+    /// What each live peer reports, for the panel: its held share, the newest frame it
+    /// says it made, the round trip to it (ms, the latest, and the 95th percentile of the
+    /// one-way delay once there are samples).
+    pub fn peer_views(&self) -> Vec<PeerView> {
+        (0..self.peers.len())
+            .filter(|&h| self.dep[h].is_none())
+            .filter_map(|h| {
+                let p = self.peers[h].as_ref()?;
+                let one_way_p95 = (p.rtts.len() >= 8).then(|| {
+                    let mut v: Vec<f32> = p.rtts.iter().copied().collect();
+                    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                    v[((v.len() as f32 * 0.95).ceil() as usize).clamp(1, v.len()) - 1] / 2.0
+                });
+                Some(PeerView { host: h, held_pct: p.held_pct, latest: p.latest, rtt_ms: p.rtt_ms, one_way_p95 })
+            })
+            .collect()
+    }
+
+    /// Our newest published frame.
+    pub fn latest(&self) -> u64 {
+        self.latest
     }
 
     pub fn peers(&self) -> usize {
@@ -560,6 +602,9 @@ impl Session {
                 || p.owe_ack.is_some_and(|t| now.duration_since(t) >= ACK_DELAY)
                 || now.duration_since(p.last_send) >= HEARTBEAT;
             if due {
+                if unacked && !p.fresh && now.duration_since(p.last_send) >= RESEND {
+                    self.stats.resends += 1;
+                }
                 self.send_data(h);
             }
             let Some(p) = &mut self.peers[h] else { continue };
@@ -864,6 +909,7 @@ impl Session {
             let p = self.peers[h].as_mut().unwrap();
             p.last_heard = now;
             p.held_pct = held_pct;
+            p.latest = p.latest.max(latest);
             p.acked = p.acked.max(acks[self.me]);
             for (k, a) in acks.iter().enumerate().take(p.holds.len()) {
                 p.holds[k] = p.holds[k].max(*a);

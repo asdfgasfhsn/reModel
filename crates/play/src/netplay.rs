@@ -5,6 +5,7 @@
 //! the running side: the frame boundary that may have to wait, and the
 //! status line.
 
+use crate::netverdict::{self, DelayRec, Holds, Machine, Panel, Smooth, SpeedMeter};
 use linknet::{Config, NetLink, Notice, Params, Step};
 use model2::link::LinkHub;
 use std::collections::VecDeque;
@@ -71,6 +72,19 @@ pub struct NetPlay {
     slip_to: Option<Duration>,
     /// The longest wait of the last few seconds, for the status line.
     recent: Vec<(Instant, Duration)>,
+    /// How the holds went, kept in every network game (`net.txt`, the panel's strip).
+    pub holds: Holds,
+    /// The delay changes the session has seen, with what this machine knew of why (the last 16).
+    pub delays: Vec<DelayRec>,
+    speed: SpeedMeter,
+    /// How far ahead of the slowest machine each host is, smoothed, by host.
+    leads: Vec<Smooth>,
+    /// This machine's emulation ms per frame, smoothed.
+    pub emulate: Smooth,
+    /// The panel as of the last [`NetPlay::tick`], and the verdict it was last logged with.
+    pub panel: Option<Panel>,
+    pending_delay: Vec<String>,
+    logged: Option<(netverdict::Kind, Option<netverdict::Who>)>,
     /// The hosts that have left (the others carry on without them).
     pub gone: Vec<usize>,
     /// Notices (a player left, a connection lost) not yet shown as toasts.
@@ -81,6 +95,7 @@ impl NetPlay {
     pub fn new(sess: linknet::Session, params: &Params, play: &romset::LinkPlay) -> NetPlay {
         let node = params.hosts[sess.me].nodes[0] as usize;
         let sess_names = sess.names().to_vec();
+        let n_names = sess_names.len();
         let hub = LinkHub::for_game(params.nodes(), params.delay as usize, play);
         NetPlay {
             link: NetLink::new(hub, sess),
@@ -97,6 +112,14 @@ impl NetPlay {
             slip: Default::default(),
             slip_to: None,
             recent: Vec::new(),
+            holds: Holds::default(),
+            delays: Vec::new(),
+            speed: SpeedMeter::default(),
+            leads: vec![Smooth::default(); n_names],
+            emulate: Smooth::default(),
+            panel: None,
+            pending_delay: Vec::new(),
+            logged: None,
             gone: Vec::new(),
             toasts: Vec::new(),
         }
@@ -146,6 +169,22 @@ impl NetPlay {
                     self.toasts.push(what);
                 }
                 Notice::DelayChange { from, old, d, announced_at } => {
+                    let why = self.delay_reason(old, d);
+                    if self.delays.len() >= 16 {
+                        self.delays.remove(0);
+                    }
+                    self.pending_delay.push(format!(
+                        "delay         {old} -> {d} from frame {from} ({}): {}",
+                        if self.link.sess.adaptive.is_some() { "auto" } else { "fixed" },
+                        self.names.iter().enumerate().fold(why.clone(), |w, (h, n)| {
+                            if h == self.link.sess.me || n.is_empty() {
+                                w
+                            } else {
+                                w.replace(n.as_str(), &format!("P{}", h + 1))
+                            }
+                        })
+                    ));
+                    self.delays.push(DelayRec { from, old, new: d, why });
                     println!("net link play: delay {old} -> {d} frames from frame {from} (announced with frame {announced_at})");
                 }
                 Notice::Dropped { name, frame, .. } => {
@@ -167,11 +206,15 @@ impl NetPlay {
                 if let Some(w) = waited {
                     self.recent.push((Instant::now(), w));
                 }
+                self.holds.note(
+                    m.frames,
+                    waited.filter(|w| *w >= linknet::driver::HELD_MIN).map(|w| w.as_secs_f64() * 1000.0),
+                );
+                self.recent.retain(|(at, _)| at.elapsed() < Duration::from_secs(5));
                 let peer_holds = self.link.sess.peer_held_pct() > 0;
                 if let Some(d) = self.slip.note(waited.unwrap_or_default(), model2::pacing::FPS, peer_holds) {
                     self.slip_to = Some(d);
                 }
-                self.recent.retain(|(at, _)| at.elapsed() < Duration::from_secs(5));
                 let st = &self.link.stalls;
                 self.window.sample(self.began.elapsed().as_secs_f64(), st.boundaries, st.stalls);
                 true
@@ -219,6 +262,218 @@ impl NetPlay {
             st.stall_time.as_secs_f64() * 1000.0,
             st.longest.as_secs_f64() * 1000.0
         )
+    }
+
+    /// What this machine knew when D changed, in words: who was held, or the calm that lowered it.
+    fn delay_reason(&self, old: usize, new: usize) -> String {
+        let sess = &self.link.sess;
+        let mine = sess.held_pct;
+        let worst = sess.peer_views().into_iter().max_by_key(|p| p.held_pct);
+        let ask = sess.one_way_p95().map(linknet::adapt::delay_for_p95);
+        let asks = ask.map_or(String::new(), |a| format!("; pings ask for {a}"));
+        if new < old {
+            return format!("calm for a while, held {mine}% of 4 s{asks}");
+        }
+        match worst {
+            Some(w) if w.held_pct > mine => format!("{} held {}% of 4 s{asks}", sess.name_of(w.host), w.held_pct),
+            _ if mine > 0 => format!("this machine held {mine}% of 4 s{asks}"),
+            _ => format!("raised{asks}"),
+        }
+    }
+
+    /// This machine's lead over the slowest, smoothed.
+    pub fn lead_of_me(&self) -> f64 {
+        self.leads.get(self.link.sess.me).and_then(|s| s.get()).unwrap_or(0.0)
+    }
+
+    /// Seconds since the session began.
+    pub fn secs(&self) -> f64 {
+        self.began.elapsed().as_secs_f64()
+    }
+
+    /// The `delay` lines not yet logged.
+    pub fn take_delay_lines(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_delay)
+    }
+
+    /// A `netpeer` line for each other machine (players as P-numbers).
+    pub fn peer_lines(&self) -> Vec<String> {
+        let sess = &self.link.sess;
+        sess.peer_views()
+            .iter()
+            .map(|v| {
+                format!(
+                    "netpeer       P{} {} held {}% lead {:+.1} rtt {} p95 {}",
+                    v.host + 1,
+                    if v.host == 0 { "host" } else { "joiner" },
+                    v.held_pct,
+                    self.leads.get(v.host).and_then(|s| s.get()).unwrap_or(0.0),
+                    v.rtt_ms.map_or("-".to_string(), |r| format!("{r:.1}")),
+                    v.one_way_p95.map_or("-".to_string(), |r| format!("{:.1}", r * 2.0)),
+                )
+            })
+            .collect()
+    }
+
+    /// The share of boundaries held over the last ten seconds, once there are enough.
+    pub fn held_share(&self) -> Option<f64> {
+        self.window.share()
+    }
+
+    /// The hosts still in the session besides this one, by host index.
+    fn live_hosts(&self) -> Vec<usize> {
+        (0..self.names.len()).filter(|h| *h != self.link.sess.me && !self.gone.contains(h)).collect()
+    }
+
+    /// Make the panel for this redraw: the speed from the frames made (`at` seconds on any
+    /// steady clock), the leads, and the verdict. `display_hz` is the display this machine
+    /// follows, if it does.
+    pub fn tick(&mut self, at: f64, frames: u64, display_hz: Option<f64>) -> &Panel {
+        let fps = model2::pacing::FPS;
+        self.speed.sample(at, frames);
+        let speed = self.speed.percent(fps);
+        let sess = &self.link.sess;
+        let views = sess.peer_views();
+        // Each peer's newest frame is as old as its packet: half a round trip.
+        let theirs: Vec<(u64, f64)> =
+            views.iter().map(|v| (v.latest, v.rtt_ms.map_or(0.0, |r| r as f64 / 2000.0 * fps))).collect();
+        let leads = netverdict::leads(sess.latest(), &theirs);
+        let me = sess.me;
+        let my_lead = self.leads.get_mut(me).map_or(0.0, |s| s.feed(leads[0]));
+        let mut peers = Vec::new();
+        for (v, l) in views.iter().zip(leads.iter().skip(1)) {
+            let lead = self.leads.get_mut(v.host).map_or(*l, |s| s.feed(*l));
+            peers.push(Machine {
+                name: sess.name_of(v.host),
+                held_pct: v.held_pct as f64,
+                lead,
+                rtt_ms: v.rtt_ms.map(|r| r as f64),
+            });
+        }
+        let held = self.window.share().map_or(0.0, |s| s * 100.0);
+        let asks = sess.one_way_p95().map(linknet::adapt::delay_for_p95);
+        let rtt = sess.worst_rtt().map(|r| r as f64);
+        let verdict = netverdict::decide(&netverdict::Input {
+            speed,
+            emulate_ms: self.emulate.get(),
+            held_pct: held,
+            lead: my_lead,
+            delay: self.delay,
+            asks,
+            rtt_ms: rtt,
+            peers: &peers,
+            display_hz,
+        });
+        let waiting =
+            self.waiting_since.filter(|t| t.elapsed() > Duration::from_millis(250)).map(|_| match peers.as_slice() {
+                [p] => format!("Waiting for {}", p.name),
+                _ => "Waiting for the other players".to_string(),
+            });
+        let auto = sess.adaptive.is_some();
+        let panel = Panel {
+            verdict,
+            players: self.nodes - self.gone.len(),
+            delay: self.delay,
+            auto,
+            at_limit: auto && self.delay >= linknet::AUTO_MAX,
+            held_pct: held,
+            held_count: self.holds.strip_held(),
+            rtt_ms: rtt,
+            p95_ms: sess.one_way_p95().map(|v| v as f64 * 2.0),
+            strip: self.holds.strip.iter().copied().collect(),
+            speed,
+            waiting,
+        };
+        self.panel.insert(panel)
+    }
+
+    /// The verdict's sentence when its kind or machine changed since the last time this was
+    /// asked (for the log), else None.
+    pub fn verdict_change(&mut self) -> Option<String> {
+        let v = &self.panel.as_ref()?.verdict;
+        let now = (v.kind, v.who);
+        if self.logged == Some(now) {
+            return None;
+        }
+        // The first reading says nothing unless something is wrong.
+        let first = self.logged.is_none();
+        self.logged = Some(now);
+        (!(first && !v.wrong())).then(|| v.line.clone())
+    }
+
+    /// The text of `net.txt`: this session's network record, players as P1 to P8.
+    pub fn report_text(&self, game: &str, frame: u64, audio: Option<netverdict::AudioNote>) -> String {
+        let sess = &self.link.sess;
+        let panel = self.panel.clone().unwrap_or_else(|| Panel {
+            verdict: netverdict::decide(&netverdict::Input {
+                speed: None,
+                emulate_ms: None,
+                held_pct: 0.0,
+                lead: 0.0,
+                delay: self.delay,
+                asks: None,
+                rtt_ms: None,
+                peers: &[],
+                display_hz: None,
+            }),
+            players: self.nodes,
+            delay: self.delay,
+            auto: sess.adaptive.is_some(),
+            at_limit: false,
+            held_pct: 0.0,
+            held_count: 0,
+            rtt_ms: None,
+            p95_ms: None,
+            strip: Vec::new(),
+            speed: None,
+            waiting: None,
+        });
+        let mut rows = vec![netverdict::Row {
+            host: sess.me,
+            me: true,
+            role: if sess.me == 0 { "host" } else { "joiner" },
+            held_pct: self.held_share().map_or(0.0, |s| s * 100.0),
+            lead: self.leads.get(sess.me).and_then(|s| s.get()).unwrap_or(0.0),
+            rtt_ms: None,
+        }];
+        for v in sess.peer_views() {
+            rows.push(netverdict::Row {
+                host: v.host,
+                me: false,
+                role: if v.host == 0 { "host" } else { "joiner" },
+                held_pct: v.held_pct as f64,
+                lead: self.leads.get(v.host).and_then(|s| s.get()).unwrap_or(0.0),
+                rtt_ms: v.rtt_ms.map(|r| r as f64),
+            });
+        }
+        rows.sort_by_key(|r| r.host);
+        let st = &self.link.stalls;
+        let others = self.live_hosts();
+        netverdict::net_txt(&netverdict::Report {
+            version: env!("CARGO_PKG_VERSION"),
+            proto: linknet::wire::PROTO,
+            game,
+            secs: self.began.elapsed().as_secs_f64(),
+            frame,
+            speed: panel.speed,
+            panel: &panel,
+            rows: &rows,
+            auto_range: sess.adaptive,
+            delays: &self.delays,
+            holds: &self.holds,
+            boundaries: st.boundaries,
+            stalls: st.stalls,
+            stall_secs: st.stall_time.as_secs_f64(),
+            longest_ms: st.longest.as_secs_f64() * 1000.0,
+            waited_for: (others.len() == 1).then(|| others[0]),
+            audio,
+            sent: (sess.stats.pkts_tx, sess.stats.bytes_tx),
+            received: (sess.stats.pkts_rx, sess.stats.bytes_rx),
+            resends: sess.stats.resends,
+            dups: sess.stats.dup_recs,
+            bad: sess.stats.bad,
+            names: &self.names,
+        })
     }
 
     /// One line for the status display: players, D, round trip, holds.

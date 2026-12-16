@@ -242,6 +242,7 @@ impl Menu {
         let played = report::facts().played.clone().filter(|p| game.is_some_and(|g| g.0 == p.game));
         let g = Gather {
             pacing: played.as_ref().map(|p| p.pacing.clone()),
+            net: played.as_ref().and_then(|p| p.net.clone()),
             frame: played.and_then(|p| p.frame),
             data: &data,
             game,
