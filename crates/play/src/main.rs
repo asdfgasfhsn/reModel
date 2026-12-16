@@ -1895,6 +1895,7 @@ struct Play {
     net_due: u64,
     net_budget: u32,
     net_credit: u32,
+    net_feed: sound::NetFeed,
     /// Frames the retries ran, for the overlay's count (`net_credit` is
     /// the sound's).
     overlay_credit: u32,
@@ -5015,7 +5016,9 @@ impl Play {
                 let held = s.net.as_ref().and_then(|n| n.held_for());
                 let due_f = dt * FPS * speed;
                 let ran_f = match &s.net {
-                    Some(_) => sound::net_feed(ran as f64 + credit as f64, due_f, held.map(|h| h.as_secs_f64() * FPS)),
+                    Some(_) => {
+                        self.net_feed.feed(dt, ran as f64 + credit as f64, due_f, held.map(|h| h.as_secs_f64() * FPS))
+                    }
                     None => sound::kept_feed(due_f, late),
                 };
                 for snd in s.sound.iter_mut().chain(others) {
@@ -7797,6 +7800,7 @@ fn main() {
         net_due: 0,
         net_budget: 0,
         net_credit: 0,
+        net_feed: Default::default(),
         overlay_credit: 0,
         overlay_fed: false,
         net_poll_at: Instant::now(),
