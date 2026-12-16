@@ -13,15 +13,12 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.21.0-rc2 (2026-12-17): linked games at full speed, network play on one clock
+
+A second release candidate: linked Daytona USA ran its game logic at half speed (#45's "slow motion"), and network link play paces every machine on the arcade's clock and says when the link is wrong. Everything in 0.21.0-rc1 is in it. Single-player benchmark hashes and save states are unchanged; linked state hashes change (below).
 
 - Linked play: Daytona USA (and its variants) ran its game logic at half speed in a linked race, so its timers, attract and car movement took twice as long. The board's heartbeat bit (bit 7 of `0x1A14002`) now changes a short way into each frame, after the vblank handler's read and before the main loop's poll, in emulated cycles (`docs/hw/link-board.md` section 10.2 and the per-title table in 10.8). Network link play moves to protocol 6, so a build with the old timing and a new one refuse each other at set-up with the version message instead of running at different rates. Linked state hashes of the titles that read the bit change (Daytona, Sega Touring Car, Virtual-On and others, see 10.8); single-player benchmark hashes and save states of single machines are unchanged. Linked save states from older builds still restore but run with the new link timing.
-
-## 0.21.0-rc2 (2026-12-16): network play on one clock, a network panel
-
-A second release candidate: network link play (#45) paces every machine on the arcade's clock and says when the link is wrong. Everything in 0.21.0-rc1 is in it. Every benchmark hash and save state is unchanged.
-
-- Network play: a badge replaces the status line (the cause in red and "F7 for detail" when the link is wrong, absent beside the overlay when it is fine), the Full overlay gains a Network section (verdict, delay, held share with a strip of the last ten seconds, round trip, and the machine that is ahead or slow), and a report of a network game holds `net.txt`. The verdict names a machine that runs ahead, one that is too slow, or the network; `--perf-log` adds `net`, `netpeer`, `delay` and `net verdict` lines. Nothing is said for the first 10 seconds of a session, or about a steady offset the schedule slip is still correcting; the logs name the other players P1 to P8; `--shot` draws the badge but not the F7 overlay. No protocol change.
+- Network play: a badge replaces the status line (the cause in red and "F7 for detail" when the link is wrong, absent beside the overlay when it is fine), the Full overlay gains a Network section (verdict, delay, held share with a strip of the last ten seconds, round trip, and the machine that is ahead or slow), and a report of a network game holds `net.txt`. The verdict names a machine that runs ahead, one that is too slow, or the network; `--perf-log` adds `net`, `netpeer`, `delay` and `net verdict` lines. Nothing is said for the first 10 seconds of a session, or about a steady offset the schedule slip is still correcting; the logs name the other players P1 to P8; `--shot` draws the badge but not the F7 overlay.
 - Network play (#45): every machine paces on the exact arcade clock whatever its display, so a 60 Hz player and a 120 or 170 Hz one no longer wait on each other at every frame, climb to the longest input delay or run their audio dry about once a second. The Automatic delay ignores holds from running ahead and the first 300 boundaries of a session; audio follows a sustained shortfall of frames. `--perf-log` prints the network line (pacing, holds, audio step, queue, delay), retried frames are not counted as repeats, and the service and test inputs are let go as the pad's operator mode is.
 
 ## 0.21.0-rc1 (2026-12-16): faster Model 2B games, fewer first-use stalls
