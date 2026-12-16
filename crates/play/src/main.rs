@@ -4946,6 +4946,15 @@ impl Play {
                 if !n.boundary(&mut s.machine) {
                     break;
                 }
+                // Early by a steady amount: move the schedule later by it, so the machine
+                // stops waiting at every boundary (`pacing::Slip`; no frame is dropped).
+                if let Some(d) = n.take_slip() {
+                    self.epoch += d;
+                    println!(
+                        "net link play: schedule moved {:.1} ms later (a steady wait at the boundaries)",
+                        d.as_secs_f64() * 1000.0
+                    );
+                }
             } else {
                 match &mut s.link {
                     // Every machine a frame, alongside each other, then the link blocks across.

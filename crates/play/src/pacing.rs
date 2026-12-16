@@ -191,6 +191,45 @@ pub fn follow(vrr: bool, net: bool, exact: bool, behind: bool, divisor: Option<f
     }
 }
 
+/// A network game's schedule against the other machines': two machines on the same exact
+/// clock keep a fixed offset between their frame times. A machine that is early by less than
+/// the delay's slack waits for the others' records for much the same time at every boundary
+/// (a steady offset, not jitter), forever, since a short wait is caught up and its own
+/// schedule stays as it was. `Slip` watches the waits of `Slip::WINDOW` boundaries and, when
+/// nearly all of them waited, says by how much to move the schedule later (once): the least of
+/// them, so nothing waits after it but the jitter above. No frame is dropped or repeated and
+/// the records are untouched, only when the machine runs a frame. A wait of a frame or more is
+/// not an offset (the network is slower than D allows: the delay rule's business), and is left.
+#[derive(Default)]
+pub struct Slip {
+    boundaries: u32,
+    waits: Vec<Duration>,
+}
+
+impl Slip {
+    pub const WINDOW: u32 = 60;
+    /// Waits shorter than this are timing noise (the held frame is tried every half
+    /// millisecond), not a wait: not counted as held, nor as a wait here.
+    pub const MIN_WAIT: Duration = Duration::from_millis(1);
+    /// Waited at this many of the window's boundaries (of `WINDOW`) to be an offset.
+    const MOST: usize = 54;
+
+    /// A boundary passed after waiting `wait` (zero: it did not); the shift to apply, if any.
+    pub fn note(&mut self, wait: Duration, fps: f64) -> Option<Duration> {
+        self.boundaries += 1;
+        if wait >= Self::MIN_WAIT {
+            self.waits.push(wait);
+        }
+        if self.boundaries < Self::WINDOW {
+            return None;
+        }
+        let least = (self.waits.len() >= Self::MOST).then(|| self.waits.iter().min().copied()).flatten();
+        self.boundaries = 0;
+        self.waits.clear();
+        least.filter(|l| l.as_secs_f64() < 1.0 / fps)
+    }
+}
+
 /// Smooth motion's in-betweens: only on a display faster than the game
 /// (`hz` over `fps` by a fifth), and never with variable refresh, which
 /// presents the game's own frames and nothing between them.
@@ -256,6 +295,31 @@ mod tests {
             assert_eq!(follow(false, true, false, false, Some(k)), None);
         }
         assert!(in_betweens(false, true, Some(144.0), FPS) && !in_betweens(false, true, Some(60.0), FPS));
+    }
+
+    #[test]
+    fn a_steady_wait_is_slipped_once_and_jitter_is_not() {
+        const FPS: f64 = 57.524;
+        let ms = Duration::from_millis;
+        let mut slip = Slip::default();
+        // 8.7 ms at every boundary, a few ms more now and then: the least, after a window.
+        let mut shifts = Vec::new();
+        for i in 0..Slip::WINDOW * 2 {
+            let w = if i % 7 == 0 { ms(12) } else { Duration::from_micros(8_700) };
+            shifts.extend(slip.note(w, FPS));
+        }
+        assert_eq!(shifts, vec![Duration::from_micros(8_700), Duration::from_micros(8_700)]);
+        // Jitter (a wait at one boundary in five) is left alone, as is noise under a millisecond.
+        let mut slip = Slip::default();
+        for i in 0..Slip::WINDOW * 3 {
+            let w = if i % 5 == 0 { ms(9) } else { Duration::from_micros(300) };
+            assert_eq!(slip.note(w, FPS), None);
+        }
+        // A wait of a frame or more is the network's, not an offset.
+        let mut slip = Slip::default();
+        for _ in 0..Slip::WINDOW * 2 {
+            assert_eq!(slip.note(ms(20), FPS), None);
+        }
     }
 
     #[test]

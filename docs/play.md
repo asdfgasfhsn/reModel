@@ -2392,7 +2392,15 @@ machine ahead of the others) as network trouble unless the pings say D is too
 short, and does not count the first 300 boundaries (about 5 seconds)
 (`docs/hw/link-board.md` section 12.7). On a 60 Hz display the exact clock
 repeats a frame about every 24 refreshes (the usual judder of exact speed),
-which is inherent to one clock for every machine. The service and test
+which is inherent to one clock for every machine.
+Two machines on one clock keep a fixed offset between their frame times, so
+the earlier one can wait for the other's records for much the same time at
+every boundary, indefinitely (a "held 100%" on a healthy link). When 54 of 60
+boundaries in a row waited, the machine moves its frame schedule later once,
+by the least of those waits (`pacing::Slip`; the log says "schedule moved N ms
+later"): no frame is dropped or repeated, the records and D are untouched. A
+wait under 1 millisecond is not counted as held anywhere (the held frame is
+tried every half millisecond, so shorter is timing noise). The service and test
 switches are let go in a network game, whatever they are bound to; pressing
 one shows a notice.
 

@@ -1159,7 +1159,16 @@ second; the delay rule read the waiting as a poor network and climbed to 8.
 Measured over loopback with a faked display rate: a 170 Hz host against a 60 or
 120 Hz joiner held 95% of the joiner's boundaries; both display-following, 60.00
 against 59.94 Hz, held 99.6% on the faster. Same-screen link play is one process
-on one display, so its machines share a clock already. Section 12.7 has the delay rule that goes with it.
+on one display, so its machines share a clock already. Two machines on one clock keep a fixed phase offset, and the earlier one then
+waits for the other's records for about the same time at every boundary (D can't
+help it, and the delay rule rightly ignores it: 12.7). The player moves that
+machine's frame schedule later once, by the least wait of 60 boundaries when 54
+of them waited (a wait over a frame is not an offset and is left to the delay
+rule): only when the machine runs a frame changes, never what a frame holds, so
+the records and the D schedule are as before. Waits under 1 ms (`HELD_MIN`) are
+timing noise from the half-millisecond retry and count as no hold in the
+stats, the held share or the rule. Section 12.7 has the delay rule that goes
+with it.
 
 ### 12.5 Measured (two processes, loopback, one shared machine at `nice` 10)
 

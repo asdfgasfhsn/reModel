@@ -65,6 +65,10 @@ pub struct NetPlay {
     waiting_since: Option<Instant>,
     began: Instant,
     window: StallWindow,
+    /// A steady wait at the boundaries (this machine early), and the shift of its
+    /// schedule it asks for (`pacing::Slip`).
+    slip: crate::pacing::Slip,
+    slip_to: Option<Duration>,
     /// The longest wait of the last few seconds, for the status line.
     recent: Vec<(Instant, Duration)>,
     /// The hosts that have left (the others carry on without them).
@@ -90,6 +94,8 @@ impl NetPlay {
             waiting_since: None,
             began: Instant::now(),
             window: StallWindow::default(),
+            slip: Default::default(),
+            slip_to: None,
             recent: Vec::new(),
             gone: Vec::new(),
             toasts: Vec::new(),
@@ -155,8 +161,12 @@ impl NetPlay {
                 }
                 self.pending = false;
                 self.delay = self.link.delay();
-                if let Some(t) = self.waiting_since.take() {
-                    self.recent.push((Instant::now(), t.elapsed()));
+                let waited = self.waiting_since.take().map(|t| t.elapsed());
+                if let Some(w) = waited {
+                    self.recent.push((Instant::now(), w));
+                }
+                if let Some(d) = self.slip.note(waited.unwrap_or_default(), model2::pacing::FPS) {
+                    self.slip_to = Some(d);
                 }
                 self.recent.retain(|(at, _)| at.elapsed() < Duration::from_secs(5));
                 let st = &self.link.stalls;
@@ -174,6 +184,11 @@ impl NetPlay {
                 false
             }
         }
+    }
+
+    /// The shift of the frame schedule (later) the waits ask for, once.
+    pub fn take_slip(&mut self) -> Option<Duration> {
+        self.slip_to.take()
     }
 
     /// How long the boundary now held has been waiting, if it is.

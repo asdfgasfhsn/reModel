@@ -43,6 +43,10 @@ pub enum Notice {
     DelayChange { from: u64, old: usize, d: usize, announced_at: u64 },
 }
 
+/// The shortest wait that counts as a held boundary (in the stall counts, the held share and the
+/// delay rule): shorter ones are noise from the half-millisecond retry.
+pub const HELD_MIN: std::time::Duration = std::time::Duration::from_millis(1);
+
 pub struct NetLink {
     pub hub: LinkHub,
     pub sess: Session,
@@ -176,8 +180,9 @@ impl NetLink {
             self.waiting_since.get_or_insert_with(Instant::now);
             return Step::Stalled;
         }
-        let held = self.waiting_since.take().map(|t| {
-            let d = t.elapsed();
+        // A wait under `HELD_MIN` is timing noise (the held frame is tried every half
+        // millisecond), not a hold.
+        let held = self.waiting_since.take().map(|t| t.elapsed()).filter(|d| *d >= HELD_MIN).map(|d| {
             self.stalls.stalls += 1;
             self.stalls.stall_time += d;
             self.stalls.longest = self.stalls.longest.max(d);
