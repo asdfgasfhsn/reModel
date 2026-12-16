@@ -55,6 +55,46 @@ pub fn net_feed(ran: f64, due: f64, held: Option<f64>) -> f64 {
     }
 }
 
+/// What `net_feed` forgives, kept to hiccups: the frames due and the frames
+/// really run, over the last few seconds (`Self::TAU`). A game that runs
+/// less than `Self::ON_PACE` of what fell due over them is not having a
+/// hiccup but running slower than the clock (a machine ahead of the others,
+/// waiting for them at every boundary, or a slow peer): its audio must be made
+/// at the rate its frames are, or the queue drains at the difference.
+#[derive(Clone, Debug, Default)]
+pub struct NetFeed {
+    ran: f64,
+    due: f64,
+}
+
+impl NetFeed {
+    /// Time constant (seconds) of the sums, and the share of frames due that
+    /// must have run for holds to be forgiven (the rate control's own `ON_PACE`).
+    pub const TAU: f64 = 5.0;
+    pub const ON_PACE: f64 = model2::pacing::Pace::ON_PACE;
+
+    /// As `net_feed`, for a redraw `dt` seconds after the last, with the
+    /// history of what really ran.
+    pub fn feed(&mut self, dt: f64, ran: f64, due: f64, held: Option<f64>) -> f64 {
+        // A gap (a stall, a pause) and a long hold (a lost connection: followed as it ran, and
+        // the rate control's own business) say nothing of the steady rate: left out, so they
+        // don't keep the sums low for seconds after.
+        let long = held.is_some_and(|h| h >= NET_SHORT_HOLD_FRAMES);
+        if dt <= model2::pacing::Pace::GAP && !long {
+            let k = (-dt / Self::TAU).exp();
+            self.ran = self.ran * k + ran;
+            self.due = self.due * k + due;
+        }
+        // Under a few seconds of history (200 frames due) can't tell a hiccup from a drain.
+        let slow = self.due > 200.0 && self.ran < self.due * Self::ON_PACE;
+        if slow {
+            ran
+        } else {
+            net_feed(ran, due, held)
+        }
+    }
+}
+
 /// The frames run to give `Sound::set_speed` for a game that is not a
 /// network one, in a redraw that had `due` frames' time (smooth: the
 /// redraw's seconds times the game's rate) and left `late` of the frames it
@@ -482,10 +522,27 @@ mod tests {
         assert_eq!(net_feed(2.0, 1.0, Some(1.0)), 2.0);
     }
 
+    #[test]
+    fn a_long_hold_or_gap_does_not_leave_the_feed_latched() {
+        let mut f = NetFeed::default();
+        let dt = 1.0 / 60.0;
+        for _ in 0..600 {
+            f.feed(dt, 1.0, 1.0, None);
+        }
+        // A second held (60 redraws, the hold growing), then a stall of 3 s.
+        for i in 0..60 {
+            assert_eq!(f.feed(dt, 0.0, 1.0, Some((i + 1) as f64)), if i < 5 { 1.0 } else { 0.0 });
+        }
+        f.feed(3.0, 0.0, 180.0, None);
+        // Short holds are forgiven again at once.
+        assert_eq!(f.feed(dt, 0.0, 1.0, Some(2.0)), 1.0);
+    }
+
     /// 60 redraws a second for `secs`, the game held for the network for the first
     /// `burst` redraws of every `every`; returns how far below 1 the audio step
     /// goes (cents).
     fn spread(secs: f64, burst: usize, every: usize, ruled: bool) -> f64 {
+        let mut feed = NetFeed::default();
         let mut pace = Pace::default();
         let dt = 1.0 / 60.0;
         let mut lo = f64::MAX;
@@ -493,7 +550,7 @@ mod tests {
             let held = i % every < burst;
             let hold_frames = (i % every + 1) as f64;
             let (ran, due) = (if held { 0.0 } else { 1.0 }, 1.0);
-            let ran = if ruled { net_feed(ran, due, held.then_some(hold_frames)) } else { ran };
+            let ran = if ruled { feed.feed(dt, ran, due, held.then_some(hold_frames)) } else { ran };
             // The queue is not what is under test: it stays at its target.
             let step = pace.update(dt, 1.0, ran, due, Some(NET_AUDIO_TARGET), NET_AUDIO_TARGET);
             lo = lo.min(step);
@@ -503,12 +560,16 @@ mod tests {
 
     #[test]
     fn short_hold_clusters_leave_the_audio_rate_alone() {
-        // Two redraws held out of every five (40%): the pace as it ran bends the
-        // pitch down; with the rule the rate does not move.
-        let before = spread(60.0, 2, 5, false);
-        let after = spread(60.0, 2, 5, true);
-        assert!(before > 30.0, "{before} cents without the rule");
+        // Four redraws held out of every 300 (a hiccup every five seconds): the pace as it ran bends the pitch down; with the rule it
+        // does not move.
+        let before = spread(60.0, 4, 300, false);
+        let after = spread(60.0, 4, 300, true);
+        assert!(before > 5.0, "{before} cents without the rule");
         assert!(after < 1.0, "{after} cents with it");
+        // Held at every redraw it falls due for, a few percent of them (a machine ahead of
+        // the others): not forgiven for long, so the audio is made at the rate the frames are.
+        let drain = spread(60.0, 1, 12, true);
+        assert!(drain > 30.0, "{drain} cents for a sustained 8% deficit");
         // A hold that goes on (a lost connection: a second held of every two) is followed.
         let long = spread(60.0, 60, 120, true);
         assert!(long > 30.0, "{long} cents");

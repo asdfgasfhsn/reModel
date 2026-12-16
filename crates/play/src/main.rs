@@ -1895,6 +1895,9 @@ struct Play {
     net_due: u64,
     net_budget: u32,
     net_credit: u32,
+    net_feed: sound::NetFeed,
+    /// The service or test input was pressed last frame of a network game (the toast says so once).
+    net_op_toast: bool,
     /// Frames the retries ran, for the overlay's count (`net_credit` is
     /// the sound's).
     overlay_credit: u32,
@@ -2076,6 +2079,23 @@ fn frame_budget(refresh: Option<f64>, exact: bool) -> Duration {
     Duration::from_secs_f64(per_refresh.unwrap_or(1.0 / FPS))
 }
 
+/// `REMODEL_TEST_NET_PHASE_MS=N` (test only): at frame `NET_PHASE_FRAME` of a network game this
+/// machine's frame schedule moves N milliseconds later, a steady offset from the others made on
+/// purpose (after the start-up, which would absorb it). Nothing in the records, D or a hash
+/// moves, only when a frame runs.
+const NET_PHASE_FRAME: u64 = 600;
+
+fn net_phase() -> Duration {
+    static PHASE: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *PHASE.get_or_init(|| {
+        let ms = std::env::var("REMODEL_TEST_NET_PHASE_MS")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.0);
+        Duration::from_secs_f64(ms.unwrap_or(0.0) / 1000.0)
+    })
+}
+
 /// Game frames per display refresh when the game can follow a display of
 /// `hz`: 1 within about 5% below to 10% above the game's rate (60 Hz), 1/2
 /// at about twice that (120 Hz); None for any other rate (the game then
@@ -2086,6 +2106,10 @@ fn refresh_divisor(hz: f64) -> Option<f64> {
 
 /// The refresh rate (Hz) of the monitor `window` is on, if known.
 fn refresh_hz(window: &Window) -> Option<f64> {
+    // Test only (docs/play.md, network play): a headless compositor reports no rate.
+    if let Some(hz) = std::env::var("REMODEL_TEST_REFRESH_HZ").ok().and_then(|v| v.parse::<f64>().ok()) {
+        return Some(hz);
+    }
     window.current_monitor()?.refresh_rate_millihertz().map(|m| m as f64 / 1000.0)
 }
 
@@ -2628,6 +2652,9 @@ impl Play {
                     game.title, np.node, np.nodes, np.delay, np.names
                 );
                 s.net = Some(np);
+                // A fresh session: nothing of an earlier one's pacing history carries over.
+                self.net_feed = Default::default();
+                self.last_emulate = None;
             }
             if let Some(lp) = linked {
                 s.link = Some(self.link_set(
@@ -3767,7 +3794,8 @@ impl Play {
     /// (1 at about 60 Hz, 1/2 at about 120 Hz), or None to follow the clock.
     fn per_refresh(&self) -> Option<f64> {
         let hz = self.gpu.as_ref()?.refresh?;
-        pacing::follow(self.vrr_active(), self.values.exact, self.sync.behind, refresh_divisor(hz))
+        let net = self.session.as_ref().is_some_and(|s| s.net.is_some());
+        pacing::follow(self.vrr_active(), net, self.values.exact, self.sync.behind, refresh_divisor(hz))
     }
 
     /// Variable refresh is on (`--vrr` over the saved setting): the game
@@ -4394,6 +4422,25 @@ impl Play {
     /// Keyboard and the last used gamepad onto the cabinet's controls, by
     /// the game's bindings (`romset::Controls`), or the `--input` script.
     fn apply_inputs(&mut self) {
+        self.apply_inputs_read();
+        // A network game has no service or test switch (`operator_allowed`): whatever they are
+        // bound to, on either path, they are let go.
+        if let Some(s) = self.session.as_mut().filter(|s| s.net.is_some() && !s.preview) {
+            let bus = &mut s.machine.bus;
+            let pressed = ["service", "test"]
+                .iter()
+                .any(|n| bus.controls.button(n).is_some_and(|b| bus.inputs[b.port as usize] & b.bit == 0));
+            for n in ["service", "test"] {
+                model2::input::set_button(bus, n, false);
+            }
+            if pressed && !self.net_op_toast {
+                self.menu.warn("Service and test switches: not in a network game");
+            }
+            self.net_op_toast = pressed;
+        }
+    }
+
+    fn apply_inputs_read(&mut self) {
         self.poll_pads();
         let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
         let mouse_aim = self.mouse_aim();
@@ -4916,6 +4963,20 @@ impl Play {
                 if !n.boundary(&mut s.machine) {
                     break;
                 }
+                // (`net_phase`: test only, the schedule moves that much later once.)
+                if s.machine.frames == NET_PHASE_FRAME && !net_phase().is_zero() {
+                    self.epoch += net_phase();
+                }
+                // Early by a steady amount: move the schedule later by it, so the machine
+                // stops waiting at every boundary (`pacing::Slip`; no frame is dropped).
+                if let Some(d) = n.take_slip() {
+                    self.epoch += d;
+                    println!(
+                        "net link play: schedule moved {:.1} ms later (a steady wait at the boundaries; {:.1} ms in all)",
+                        d.as_secs_f64() * 1000.0,
+                        n.slipped_total().as_secs_f64() * 1000.0
+                    );
+                }
             } else {
                 match &mut s.link {
                     // Every machine a frame, alongside each other, then the link blocks across.
@@ -5014,7 +5075,9 @@ impl Play {
                 let held = s.net.as_ref().and_then(|n| n.held_for());
                 let due_f = dt * FPS * speed;
                 let ran_f = match &s.net {
-                    Some(_) => sound::net_feed(ran as f64 + credit as f64, due_f, held.map(|h| h.as_secs_f64() * FPS)),
+                    Some(_) => {
+                        self.net_feed.feed(dt, ran as f64 + credit as f64, due_f, held.map(|h| h.as_secs_f64() * FPS))
+                    }
                     None => sound::kept_feed(due_f, late),
                 };
                 for snd in s.sound.iter_mut().chain(others) {
@@ -5062,8 +5125,9 @@ impl Play {
     /// `REMODEL_NET_LOG=1`: a line a second of how a network game keeps
     /// its speed and its audio (for measuring, docs/play.md).
     fn net_log(&mut self, ran: u32, dt: f64) {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| std::env::var_os("REMODEL_NET_LOG").is_some()) {
+        static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        // `--perf-log`, or `REMODEL_NET_LOG` for the line alone.
+        if !self.opts.perf_log && !*ENV.get_or_init(|| std::env::var_os("REMODEL_NET_LOG").is_some()) {
             return;
         }
         let Some(s) = self.session.as_ref().filter(|s| !s.preview) else { return };
@@ -5076,13 +5140,22 @@ impl Play {
         self.net_log_at = Some(Instant::now());
         let st = &n.link.stalls;
         let (step, queued) = s.sound.as_ref().map_or((1.0, 0.0), |snd| (snd.step(), snd.queued() * 1000.0));
-        println!(
-            "netlog        frame {} boundaries {} held {} held_ms {:.0} audio_step {step:.4} queued_ms {queued:.0}",
+        let pacing = match (self.per_refresh(), self.gpu.as_ref().and_then(|g| g.refresh)) {
+            (Some(_), Some(hz)) => format!("display {hz:.0} Hz"),
+            _ => "exact".to_string(),
+        };
+        let delay = match n.link.delay_next() {
+            Some(next) => format!("{} to {next}", n.link.delay()),
+            None => n.link.delay().to_string(),
+        };
+        perf::emit(&format!(
+            "{}netlog        frame {} boundaries {} held {} held_ms {:.0} audio_step {step:.4} queued_ms {queued:.0} pacing {pacing} delay {delay}",
+            perf::stamp(),
             s.machine.frames,
             st.boundaries,
             st.stalls,
             st.stall_time.as_secs_f64() * 1000.0
-        );
+        ));
     }
 
     /// Emulate what's due and keep the stats; false if the game stopped.
@@ -5112,6 +5185,8 @@ impl Play {
         let t0 = Instant::now();
         let span = perf::spans::begin();
         watch::run!(watch::MAIN, "emulate");
+        // Frames the retries ran since the last redraw: a redraw with none left to run is not a repeat.
+        let retried = self.net_credit;
         let result = self.emulate(retry);
         watch::run!(watch::MAIN, "after emulate");
         perf::spans::end(perf::spans::Kind::Emulate, span);
@@ -5131,9 +5206,9 @@ impl Play {
                 let st = &mut self.stats;
                 st.emulating += emulate_time;
                 st.emulated += ran;
-                if ran == 0 && !retry && !self.menu.open && self.photo.is_none() {
+                if ran == 0 && retried == 0 && !retry && !self.menu.open && self.photo.is_none() {
                     st.repeats += 1;
-                } else if ran > 0 {
+                } else if ran > 0 || retried > 0 {
                     st.longest_gap = st.longest_gap.max(st.last_new.elapsed());
                     st.last_new = Instant::now();
                 }
@@ -5170,7 +5245,8 @@ impl Play {
     fn capture_game(&mut self, t0: Instant) -> Option<draw::GameJob> {
         self.sync_pack();
         let look = self.look_current();
-        let vrr = self.vrr_active();
+        // (Network play runs on the exact clock, like variable refresh.)
+        let vrr = self.vrr_active() || self.session.as_ref().is_some_and(|s| s.net.is_some());
         let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return None };
         // When the geometrizer is the slowest part, drawing the previous
         // frame's polygons lets it run alongside the next frame instead of
@@ -7795,6 +7871,8 @@ fn main() {
         net_due: 0,
         net_budget: 0,
         net_credit: 0,
+        net_feed: Default::default(),
+        net_op_toast: false,
         overlay_credit: 0,
         overlay_fed: false,
         net_poll_at: Instant::now(),

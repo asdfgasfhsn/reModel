@@ -13,6 +13,12 @@ use std::collections::VecDeque;
 pub const AUTO_MAX: usize = 8;
 pub const AUTO_MIN: usize = 2;
 
+/// The first boundaries a host passes are not counted (about 5 s): the machines load and warm up
+/// at different speeds, and a held boundary then is a late start, not a poor network. By
+/// boundaries, not by time since the session was made: a host that loads slowly stalls later in
+/// wall time than one that loads fast.
+pub const WARMUP_BOUNDARIES: u32 = 300;
+
 /// A frame, ms.
 const FRAME_MS: f32 = 1000.0 / 60.0;
 /// The window the raise looks at, and the fewest boundaries it needs to say anything.
@@ -34,22 +40,38 @@ const FLAP_MS: u64 = 60_000;
 const FORGET_MS: u64 = 150_000;
 
 /// The held share of frame boundaries, by whole seconds of the caller's clock.
+///
+/// A host that runs ahead of the others (its clock a shade fast) waits for them at every
+/// boundary, one after another: that is not the network being late, and a longer D would only
+/// let it run further ahead. So the meter also counts the boundaries that begin a run of holds
+/// (the previous boundary passed freely): stalls that come and go. A network too slow for D
+/// holds every boundary too; the pings tell that apart (see [`Auto::decide`]).
 #[derive(Clone, Debug, Default)]
 pub struct Meter {
-    /// (second, boundaries, held).
-    buckets: VecDeque<(u64, u32, u32)>,
+    /// (second, boundaries, held, held after a boundary that was not held).
+    buckets: VecDeque<(u64, u32, u32, u32)>,
+    last_held: bool,
+    /// Boundaries seen, the first `WARMUP_BOUNDARIES` of them not counted.
+    seen: u32,
 }
 
 impl Meter {
     /// One boundary passed at `now_ms`; `held` if it had to wait for another host.
     pub fn record(&mut self, now_ms: u64, held: bool) {
+        if self.seen < WARMUP_BOUNDARIES {
+            self.seen += 1;
+            return;
+        }
         let sec = now_ms / 1000;
+        let start = held && !self.last_held;
+        self.last_held = held;
         match self.buckets.back_mut() {
             Some(b) if b.0 == sec => {
                 b.1 += 1;
                 b.2 += held as u32;
+                b.3 += start as u32;
             }
-            _ => self.buckets.push_back((sec, 1, held as u32)),
+            _ => self.buckets.push_back((sec, 1, held as u32, start as u32)),
         }
         while self.buckets.front().is_some_and(|b| b.0 + 60 < sec) {
             self.buckets.pop_front();
@@ -59,23 +81,34 @@ impl Meter {
     /// Forget everything (after a change of D: what came before says nothing about the new one).
     pub fn clear(&mut self) {
         self.buckets.clear();
+        self.last_held = false;
     }
 
     /// The percent of boundaries held over the last `secs` whole seconds up to `now_ms`, if
     /// they held at least `min` boundaries.
     pub fn share(&self, now_ms: u64, secs: u64, min: u32) -> Option<f32> {
+        self.share_of(now_ms, secs, min, false)
+    }
+
+    /// The same, counting only the held boundaries that follow a boundary passed freely.
+    pub fn start_share(&self, now_ms: u64, secs: u64, min: u32) -> Option<f32> {
+        self.share_of(now_ms, secs, min, true)
+    }
+
+    fn share_of(&self, now_ms: u64, secs: u64, min: u32, starts: bool) -> Option<f32> {
         let sec = now_ms / 1000;
         let (mut b, mut h) = (0u32, 0u32);
         for k in self.buckets.iter().filter(|k| k.0 + secs > sec) {
             b += k.1;
-            h += k.2;
+            h += if starts { k.3 } else { k.2 };
         }
         (b >= min).then(|| h as f32 * 100.0 / b as f32)
     }
 
-    /// The share the session reports to the other hosts (the last few seconds), percent.
-    pub fn report(&self, now_ms: u64) -> u8 {
-        self.share(now_ms, RAISE_WINDOW_S, 30).map_or(0, |p| p.round().min(100.0) as u8)
+    /// The share the session reports to the other hosts (the last few seconds), percent: every
+    /// held boundary when `all` (the slack is short by the pings), else those that begin a run.
+    pub fn report(&self, now_ms: u64, all: bool) -> u8 {
+        self.share_of(now_ms, RAISE_WINDOW_S, 30, !all).map_or(0, |p| p.round().min(100.0) as u8)
     }
 }
 
@@ -149,7 +182,16 @@ impl Auto {
             self.backoff = 1;
         }
         let need = p95_one_way_ms.map(delay_for_p95);
-        let recent = meter.share(now_ms, RAISE_WINDOW_S, RAISE_MIN_BOUNDARIES).map(|p| p.max(peer_pct as f32));
+        // Holds that run on boundary after boundary (this host ahead of the others, waiting for
+        // them at every one) say nothing of the network unless the pings say D is too short for
+        // it; with no pings yet, count them all.
+        let all = need.is_none_or(|n| n > d);
+        let own = if all {
+            meter.share(now_ms, RAISE_WINDOW_S, RAISE_MIN_BOUNDARIES)
+        } else {
+            meter.start_share(now_ms, RAISE_WINDOW_S, RAISE_MIN_BOUNDARIES)
+        };
+        let recent = own.map(|p| p.max(peer_pct as f32));
         if let Some(p) = recent {
             if d < self.max {
                 // Stalls cluster: up one frame, or two when more than 30% of the boundaries are held;
@@ -218,7 +260,7 @@ mod tests {
         let (mut a, mut m) = (Auto::default(), Meter::default());
         let (at, d) = run(&mut a, &mut m, 0, 20, 2, 3, None).expect("a third held");
         assert_eq!(d, 4, "over 30% held: two frames");
-        assert!(at <= 4_100, "{at}");
+        assert!(at <= 7_200, "{at}");
         let (mut a, mut m) = (Auto::default(), Meter::default());
         let (_, d) = run(&mut a, &mut m, 0, 20, 2, 6, None).expect("a sixth held");
         assert_eq!(d, 3, "10 to 30% held: one frame");
@@ -236,13 +278,46 @@ mod tests {
     }
 
     #[test]
+    fn running_ahead_is_not_a_poor_network() {
+        // A host a hair fast: held at every boundary, the pings fine for D = 2.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        for i in 0..60 * 30u64 {
+            m.record(6_000 + i * 1000 / 60, i > 0);
+        }
+        assert_eq!(a.decide(36_000, 2, &m, 0, Some(5.0)), None);
+        // The same holds with pings that say D is too short: a network too slow for it.
+        assert_eq!(a.decide(36_000, 2, &m, 0, Some(60.0)), Some(4));
+        // And with no pings yet, they count.
+        assert_eq!(a.decide(36_000, 2, &m, 0, None), Some(4));
+    }
+
+    #[test]
+    fn nothing_is_decided_while_the_session_warms_up() {
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        // Held at every other boundary for the first 300, then clean: the stalls are not counted,
+        // wherever they fall in time.
+        for i in 0..300u64 {
+            m.record(20_000 + i * 1000 / 60, i % 2 == 0);
+        }
+        for i in 300..600u64 {
+            m.record(20_000 + i * 1000 / 60, false);
+        }
+        assert_eq!(a.decide(30_000, 2, &m, 0, None), None);
+        // The same stalls after them count.
+        for i in 600..900u64 {
+            m.record(20_000 + i * 1000 / 60, i % 2 == 0);
+        }
+        assert!(a.decide(35_000, 2, &m, 0, None).is_some());
+    }
+
+    #[test]
     fn a_peers_stalls_count_and_d_is_clamped() {
         let (mut a, mut m) = (Auto::default(), Meter::default());
-        for i in 0..300u64 {
+        for i in 0..600u64 {
             m.record(i * 1000 / 60, false);
         }
-        assert_eq!(a.decide(5000, 3, &m, 25, None), Some(4), "the peer is held a quarter of the time");
-        assert_eq!(a.decide(5000, 8, &m, 60, None), None, "already at the top");
+        assert_eq!(a.decide(9000, 3, &m, 25, None), Some(4), "the peer is held a quarter of the time");
+        assert_eq!(a.decide(9000, 8, &m, 60, None), None, "already at the top");
         assert_eq!(Auto::new(2, 99).max, 60);
         assert_eq!(Auto::new(0, 0).min, 1);
     }

@@ -6,7 +6,7 @@
 //! frame the delay asks for are then in and the machine goes on, exactly as
 //! it would in a same-process run with the same delay.
 
-use crate::adapt::{Auto, Meter};
+use crate::adapt::{delay_for_p95, Auto, Meter};
 use crate::session::{End, Event, Session};
 use crate::wire::Params;
 use model2::bus::Model2Bus as Bus;
@@ -42,6 +42,10 @@ pub enum Notice {
     /// there); `old` is the D in force before the change.
     DelayChange { from: u64, old: usize, d: usize, announced_at: u64 },
 }
+
+/// The shortest wait that counts as a held boundary (in the stall counts, the held share and the
+/// delay rule): shorter ones are noise from the half-millisecond retry.
+pub const HELD_MIN: std::time::Duration = std::time::Duration::from_millis(1);
 
 pub struct NetLink {
     pub hub: LinkHub,
@@ -176,8 +180,9 @@ impl NetLink {
             self.waiting_since.get_or_insert_with(Instant::now);
             return Step::Stalled;
         }
-        let held = self.waiting_since.take().map(|t| {
-            let d = t.elapsed();
+        // A wait under `HELD_MIN` is timing noise (the held frame is tried every half
+        // millisecond), not a hold.
+        let held = self.waiting_since.take().map(|t| t.elapsed()).filter(|d| *d >= HELD_MIN).map(|d| {
             self.stalls.stalls += 1;
             self.stalls.stall_time += d;
             self.stalls.longest = self.stalls.longest.max(d);
@@ -192,8 +197,10 @@ impl NetLink {
             self.meter.clear();
             self.cur_d = d_now;
         }
+        // (The meter skips the first boundaries: a late start is not the network.)
         self.meter.record(now, held.is_some());
-        self.sess.held_pct = self.meter.report(now);
+        let short = self.sess.one_way_p95().is_none_or(|ms| delay_for_p95(ms) > self.cur_d);
+        self.sess.held_pct = self.meter.report(now, short);
         let mut local: Vec<(usize, &mut Bus)> =
             self.local.iter().copied().zip(buses.iter_mut().map(|b| &mut **b)).collect();
         Step::Done(self.hub.apply(frame, &mut local))
