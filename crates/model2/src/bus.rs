@@ -38,6 +38,9 @@ pub const CPU_HZ: u64 = 25_000_000;
 /// clock gives 57.524 Hz, which matches measured captures of Model 2 boards
 /// (see docs/hw/peripherals.md).
 pub const FRAME_CYCLES: u64 = 434_600;
+/// Cycles after the vblank at which a linked board's heartbeat bit flips
+/// (`Model2Bus::link_beat`).
+pub const LINK_BEAT_PHASE: u64 = FRAME_CYCLES / 32;
 
 // IRQ controller request/enable bits.
 pub const IRQ_VBLANK: u32 = 1 << 0;
@@ -902,6 +905,18 @@ impl Model2Bus {
         }
     }
 
+    /// The link board's heartbeat bit (bit 7 of `0x1A14002`): the frame
+    /// number's parity, with the flip `LINK_BEAT_PHASE` cycles into the frame
+    /// (emulated cycles, never wall time). Daytona's vblank handler latches
+    /// the bit and its network step spins until the bit differs from the
+    /// latch, so the flip has to fall after the handler's read and before the
+    /// main loop's poll (docs/hw/link-board.md section 10.2).
+    pub fn link_beat(&self) -> u64 {
+        let into = self.now.saturating_sub(self.next_vblank.saturating_sub(FRAME_CYCLES));
+        let phase = self.link.as_ref().map_or(LINK_BEAT_PHASE, |l| l.beat_phase);
+        (self.frames + u64::from(into >= phase)) & 1
+    }
+
     /// Collect the register access log and (on 2A) the TGP call
     /// statistics, which `run` reports; not machine state.
     pub fn set_diagnostics(&mut self, on: bool) {
@@ -1168,12 +1183,12 @@ impl Model2Bus {
             // communication board" to stcc's and overrev's network checks,
             // and overrev's stand-alone boot then waits for bit 7 of
             // 0x1A14002 to be set (docs/games/overrev.md).
-            // On a link joined to a hub, bit 7 of 0x1A14002 flips every frame
-            // (daytona's network check waits on that flip, docs/hw/link-board.md section 10).
+            // On a link joined to a hub, bit 7 of 0x1A14002 flips every frame,
+            // `LINK_BEAT_PHASE` cycles after the vblank (`link_beat`; daytona's network check waits on that flip, docs/hw/link-board.md section 10).
             0x01a1_4000 => self.link.as_ref().map_or(u32::MAX, |l| {
                 l.status()
                     | if l.hub && (l.beat_until == 0 || self.frames < l.beat_until) {
-                        ((self.frames & 1) as u32) << 23
+                        (self.link_beat() as u32) << 23
                     } else {
                         0
                     }
@@ -2487,6 +2502,35 @@ mod tests {
         let mut b = Model2Bus::new(&roms);
         b.geo.set_threaded(false);
         b
+    }
+
+    /// The link board's heartbeat (bit 7 of 0x1A14002) changes once a frame,
+    /// `LINK_BEAT_PHASE` cycles after the vblank: after the vblank handler's
+    /// read (a few cycles in) and well before a frame's end, so the game's
+    /// poll sees a change in every frame whenever it starts.
+    #[test]
+    fn link_heartbeat_flips_mid_frame_in_emulated_cycles() {
+        let mut b = bus("daytona");
+        let mut l = crate::link::Link::new(romset::LinkBoard::Idle);
+        l.hub = true;
+        b.link = Some(l);
+        let bit = |b: &mut Model2Bus| (b.read_untraced(0x01a1_4000, 4) >> 23) & 1;
+        let start = b.next_vblank - FRAME_CYCLES;
+        let mut seen = Vec::new();
+        for off in [0, 2, LINK_BEAT_PHASE - 1, LINK_BEAT_PHASE, FRAME_CYCLES - 1] {
+            b.now = start + off;
+            seen.push(bit(&mut b));
+        }
+        // Frame 0: the bit reads 0 until the phase, then 1 to the end of the frame.
+        assert_eq!(seen, [0, 0, 0, 1, 1]);
+        // The next frame (after the vblank) starts at 1 and flips back to 0.
+        b.frames += 1;
+        b.next_vblank += FRAME_CYCLES;
+        let start = b.next_vblank - FRAME_CYCLES;
+        b.now = start + 2;
+        assert_eq!(bit(&mut b), 1);
+        b.now = start + LINK_BEAT_PHASE;
+        assert_eq!(bit(&mut b), 0);
     }
 
     /// The cached event horizon `quiet_retires` uses always equals the one

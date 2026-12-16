@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Linked play: Daytona USA (and its variants) ran its game logic at half speed in a linked race, so its timers, attract and car movement took twice as long. The board's heartbeat bit (bit 7 of `0x1A14002`) now changes a short way into each frame, after the vblank handler's read and before the main loop's poll, in emulated cycles (`docs/hw/link-board.md` section 10.2 and the per-title table in 10.8). Network link play moves to protocol 6, so a build with the old timing and a new one refuse each other at set-up with the version message instead of running at different rates. Linked state hashes of the titles that read the bit change (Daytona, Sega Touring Car, Virtual-On and others, see 10.8); single-player benchmark hashes and save states of single machines are unchanged. Linked save states from older builds still restore but run with the new link timing.
+
 ## 0.21.0-rc2 (2026-12-16): network play on one clock, a network panel
 
 A second release candidate: network link play (#45) paces every machine on the arcade's clock and says when the link is wrong. Everything in 0.21.0-rc1 is in it. Every benchmark hash and save state is unchanged.

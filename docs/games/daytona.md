@@ -394,8 +394,10 @@ live on the I/O board's record: link ID at byte `0x0B` (0 SINGLE, 1
 MASTER, 2 SLAVE), CAR NUMBER at `0x0C` (0-based), CRC-16 at `0x08` (CCITT,
 start 0, not complemented, over `0x0A`-`0x7F`). The handshake is the
 network check at `0x1B5F4`: board start, the master's `0x1A14002` write,
-**bit 7 of `0x1A14002` flipping every frame** (the game waits 320 flips with
-a non-zero node count), then the ready byte, the 1-based ID and the node
+**bit 7 of `0x1A14002` flipping every frame**, a thirty-second of a frame after
+the vblank, between the vblank handler's read and the main loop's poll (the game
+waits 320 flips with a non-zero node count; with the flip at the frame boundary
+the logic ran at half rate, `0x5010B0` 0.50 a frame, link-board.md 10.2), then the ready byte, the 1-based ID and the node
 count. Each node sends a 448-byte block a frame at `0x1A12000` and reads
 eight at `0x1A121C0 + 0x1C0 * k`, own block last (as `srallyc`); the header's
 `+0x3C` checksum lets a node drop a torn block, and the master's block

@@ -916,6 +916,16 @@ link-state-check: release ## Experimental: save state round trips of linked mach
 	  if [ "$$got" = "$$want" ]; then echo "link-state    saved at $$f: $$got ok"; else echo "link-state    saved at $$f: DIFFERS (got $$got, straight run $$want)"; bad=1; fi; \
 	done; rm -f $(OUT)/link-state/save; [ $$bad = 0 ]
 
+LINK_RATE_AT ?= 4000
+link-rate-check: release ## Experimental: a linked Daytona's game logic must tick once a frame, as a single machine's (link-run --changes-from; tick counter 0x5010B0 from frame LINK_RATE_AT; needs the ROMs; about a minute)
+	@set -e; mkdir -p $(OUT)/link-rate; \
+	run="$(CAP) $(REMODEL) --game daytona --rom $(ROM) --jit --out $(OUT)/link-rate --input $(LINK_STATE_INPUT) link-run --nodes 2 --frames 4600 --delay 1 --changes-from $(LINK_RATE_AT)"; \
+	$$run >/dev/null; \
+	for n in 0 1; do \
+	  r=$$(sed -n 's/^005010b0 //p' $(OUT)/link-rate/counters-$$n.txt); \
+	  if [ -n "$$r" ] && awk "BEGIN{exit !($$r >= 0.95)}"; then echo "link-rate     node $$n: $$r logic ticks a frame ok"; else echo "link-rate     node $$n: ticks a frame '$$r' (want 1.0): the linked game's logic runs slow (docs/hw/link-board.md section 10.2)"; exit 1; fi; \
+	done
+
 LATENCY_FRAME  ?= 3100
 LATENCY_CHANGE ?= wheel=0xF0
 latency: release ## Input latency: frames from a held input (LATENCY_CHANGE, from frame LATENCY_FRAME of a coin-start run) to the game's RAM, display list and polygons
