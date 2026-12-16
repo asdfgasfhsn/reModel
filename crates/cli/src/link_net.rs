@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 const USAGE_NET: &str = "usage: remodel --game G link-net (--host [PORT] | --join HOST:PORT | --browse [SECS]) [--nodes N] [--frames F] [--input S]
         [--delay D] [--name NAME] [--no-mdns] [--bind IP] [--timeout S] [--check-every F] [--lobby-wait S] [--eeprom FILE]
         [--shot-every K] [--shot-at F,F,..] [--leave-at F] [--hash-every K] [--realtime]
-        [--latency MS] [--jitter MS] [--loss PCT] [--dup PCT] [--seed N] [--corrupt-rx-at F] [--tamper-byte OFF:V]
+        [--latency MS] [--jitter MS] [--loss PCT] [--dup PCT] [--seed N] [--faults SPEC] [--corrupt-rx-at F] [--tamper-byte OFF:V]
         [--write-settings FILE [--base-byte OFF:V]] [--fallback]
   --host [PORT]   host the session (default port 47890) and wait for --nodes N - 1 players (default 2); this host runs node 1 (CAR 1, the master)
   --join H:P      join the host at H:P; the host assigns the node
@@ -36,7 +36,8 @@ const USAGE_NET: &str = "usage: remodel --game G link-net (--host [PORT] | --joi
   --write-settings FILE  write the game's settings file in its store (the defaults, with --base-byte OFF:V set and the checksum fixed) and exit: a test's host file
   --realtime      hold the machine to 60 frames a second (the stalls then are what a player would see)
   --leave-at F    say goodbye and stop at frame F (a test)
-  fault injection on what this host sends (tests): --latency/--jitter MS added one way, --loss/--dup PCT, --seed
+  fault injection on what this host sends (tests): --latency/--jitter MS added one way, --loss/--dup PCT, --seed;
+  --faults SPEC       the same and more as `REMODEL_NET_FAULTS`: presets (wifi-good, wifi-busy, wifi-bad, wifi-spiky), burst loss, reordering, stalls, phases over time (e.g. `wifi-busy,seed=3` or `seed=5;20:clean;15:wifi-bad`; docs/play.md, Test hooks); use it instead of the flags above
   --starve H:F        hold this host's records from frame F back from host H (a test of the leave agreement: the others must relay them)
   --corrupt-rx-at F   damage the record received for frame F (a test of the state check)
   --tamper-byte OFF:V set byte OFF of this machine's settings image after agreeing them (a test: the host refuses)
@@ -66,6 +67,8 @@ struct Args {
     ram_trace: bool,
     realtime: bool,
     faults: Faults,
+    /// --latency, --jitter, --loss or --dup was given.
+    flag_shapes: bool,
     tamper: Option<(usize, u8)>,
     base_byte: Option<(usize, u8)>,
     fallback: bool,
@@ -97,6 +100,7 @@ fn parse(o: &Opts) -> Result<Args, String> {
         ram_trace: false,
         realtime: false,
         faults: Faults::default(),
+        flag_shapes: false,
         tamper: None,
         base_byte: None,
         fallback: false,
@@ -111,7 +115,8 @@ fn parse(o: &Opts) -> Result<Args, String> {
     while i < args.len() {
         let f = args[i].as_str();
         let num = |s: String| s.parse::<u64>().map_err(|_| format!("{f} wants a number"));
-        let flt = |s: String| s.parse::<f32>().map_err(|_| format!("{f} wants a number"));
+        let flt =
+            |s: String| s.parse::<f32>().ok().filter(|n| n.is_finite()).ok_or_else(|| format!("{f} wants a number"));
         match f {
             "--host" => {
                 let port = match args.get(i + 1).and_then(|s| s.trim_start_matches(':').parse::<u16>().ok()) {
@@ -184,10 +189,27 @@ fn parse(o: &Opts) -> Result<Args, String> {
             "--hash-every" => a.hash_every = num(next(&mut i, f)?)?,
             "--ram-trace" => a.ram_trace = true,
             "--realtime" => a.realtime = true,
-            "--latency" => a.faults.latency_ms = flt(next(&mut i, f)?)?,
-            "--jitter" => a.faults.jitter_ms = flt(next(&mut i, f)?)?,
-            "--loss" => a.faults.loss_pct = flt(next(&mut i, f)?)?,
-            "--dup" => a.faults.dup_pct = flt(next(&mut i, f)?)?,
+            "--faults" => {
+                let (starve, corrupt) = (a.faults.starve, a.faults.corrupt_frame);
+                a.faults = Faults::parse_checked(&next(&mut i, f)?).map_err(|e| format!("--faults: {}", e.1))?;
+                (a.faults.starve, a.faults.corrupt_frame) = (starve, corrupt);
+            }
+            "--latency" => {
+                a.faults.latency_ms = flt(next(&mut i, f)?)?;
+                a.flag_shapes = true;
+            }
+            "--jitter" => {
+                a.faults.jitter_ms = flt(next(&mut i, f)?)?;
+                a.flag_shapes = true;
+            }
+            "--loss" => {
+                a.faults.loss_pct = flt(next(&mut i, f)?)?;
+                a.flag_shapes = true;
+            }
+            "--dup" => {
+                a.faults.dup_pct = flt(next(&mut i, f)?)?;
+                a.flag_shapes = true;
+            }
             "--seed" => a.faults.seed = num(next(&mut i, f)?)?,
             "--starve" => {
                 let v = next(&mut i, f)?;
@@ -214,6 +236,9 @@ fn parse(o: &Opts) -> Result<Args, String> {
         // Writes the file and exits: no session.
     } else if a.host.is_some() == a.join.is_some() {
         return Err("give --host, --join or --browse".into());
+    }
+    if a.flag_shapes && !a.faults.phases.is_empty() {
+        return Err("--latency, --jitter, --loss and --dup change the base conditions, which the phases of --faults replace: put them in the phases".into());
     }
     if !(2..=8).contains(&a.nodes) {
         return Err("--nodes: 2 to 8".into());

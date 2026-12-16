@@ -119,7 +119,11 @@ impl NetPlay {
 
     /// The session-start line for the logs (see [`start_line`]).
     pub fn start_line(&self, title: &str) -> String {
-        start_line(title, self.node, self.nodes, self.delay, &self.names, self.link.sess.me)
+        let line = start_line(title, self.node, self.nodes, self.delay, &self.names, self.link.sess.me);
+        match faults_line() {
+            Some(f) => format!("{line}\n{f}"),
+            None => line,
+        }
     }
 
     /// An emulation time of a redraw, `ms` a frame, at `at` seconds.
@@ -575,26 +579,26 @@ pub fn config(game: &romset::Game, roms: &romset::RomSet, play: &romset::LinkPla
 }
 
 /// Faults for testing the player's session over loopback, from
-/// `REMODEL_NET_FAULTS` (`latency=5,jitter=10,loss=1,dup=0,seed=7`: what this
-/// machine sends, as `remodel link-net`'s flags); none when unset.
+/// `REMODEL_NET_FAULTS` (`latency=5,jitter=10,loss=1,dup=0,seed=7`, a preset
+/// such as `wifi-busy,seed=3`, phases: `linknet`'s `faults.rs` has the syntax;
+/// what this machine sends, as `remodel link-net`'s flags); none when unset.
 fn faults_from_env() -> linknet::Faults {
-    parse_faults(&std::env::var("REMODEL_NET_FAULTS").unwrap_or_default())
-}
-
-fn parse_faults(spec: &str) -> linknet::Faults {
-    let mut f = linknet::Faults::default();
-    for (k, v) in spec.split(',').filter_map(|kv| kv.split_once('=')) {
-        let n: f32 = v.trim().parse().unwrap_or(0.0);
-        match k.trim() {
-            "latency" => f.latency_ms = n,
-            "jitter" => f.jitter_ms = n,
-            "loss" => f.loss_pct = n,
-            "dup" => f.dup_pct = n,
-            "seed" => f.seed = n as u64,
-            _ => {}
+    let spec = std::env::var("REMODEL_NET_FAULTS").unwrap_or_default();
+    match linknet::Faults::parse_checked(&spec) {
+        Ok(f) => f,
+        Err(e) => {
+            // Without faults, but loudly: a typo must not pass as a clean run.
+            eprintln!("REMODEL_NET_FAULTS '{spec}': {}; running with no faults", e.1);
+            linknet::Faults::default()
         }
     }
-    f
+}
+
+/// The faults in force, for the session-start log line (none: unset, or a spec that is wrong).
+fn faults_line() -> Option<String> {
+    let spec = std::env::var("REMODEL_NET_FAULTS").ok().filter(|s| !s.trim().is_empty())?;
+    let f = faults_from_env();
+    Some(format!("net faults: {spec} ({})", if f.any() { f.describe() } else { "none: not a valid spec".into() }))
 }
 
 /// The session-start line for the logs: the players are counted and this
@@ -658,8 +662,8 @@ mod tests {
 
     #[test]
     fn fault_specs_parse() {
-        let f = parse_faults("latency=5, jitter=10,loss=1,seed=7,bogus=1");
+        let f = linknet::Faults::parse("latency=5, jitter=10,loss=1,seed=7,bogus=1");
         assert_eq!((f.latency_ms, f.jitter_ms, f.loss_pct, f.seed), (5.0, 10.0, 1.0, 7));
-        assert!(!parse_faults("").any());
+        assert!(!linknet::Faults::parse("").any());
     }
 }

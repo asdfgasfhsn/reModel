@@ -20,6 +20,7 @@
 
 pub mod adapt;
 pub mod driver;
+pub mod faults;
 pub mod mdns;
 pub mod names;
 pub mod net;
@@ -29,9 +30,10 @@ pub mod wire;
 
 pub use adapt::{Auto, Meter, AUTO_MAX, AUTO_MIN};
 pub use driver::{NetLink, Notice, StallStats, Step};
+pub use faults::{Faults, Shaper};
 pub use mdns::{blocker, merge, Advert, Browser, Lobby, Mine, Txt};
 pub use names::{default_name, display_names, name_or_default, sanitize_name, MAX_NAME};
-pub use net::{lan_address, Faults, Net};
+pub use net::{lan_address, Net};
 pub use session::{End, Event, PeerView, Session, Stats};
 pub use setup::{delay_for, Config, Discovery, Found, Host, HostStatus, Join, JoinStatus, DEFAULT_PORT};
 pub use wire::{fnv, Params, FNV_START};
