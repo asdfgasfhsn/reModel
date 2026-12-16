@@ -766,15 +766,12 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<(), String> {
     h = linknet::fnv(h, &hub.save(&buses));
     if a.changes_from.is_some() {
         for (i, c) in changes.iter().enumerate() {
-            let text: String = c
-                .1
-                .iter()
-                .enumerate()
-                .filter(|&(_, &n)| u64::from(n) * 10 >= c.2 * 2)
-                .map(|(k, &n)| {
-                    format!("{:08x} {:.3}\n", 0x0050_0000 + k * 2, f64::from(n) / c.2.max(1) as f64)
-                })
-                .collect();
+            let text: String =
+                c.1.iter()
+                    .enumerate()
+                    .filter(|&(_, &n)| u64::from(n) * 10 >= c.2 * 2)
+                    .map(|(k, &n)| format!("{:08x} {:.3}\n", 0x0050_0000 + k * 2, f64::from(n) / c.2.max(1) as f64))
+                    .collect();
             let _ = std::fs::write(dir.join(format!("counters-{i}.txt")), text);
         }
     }
