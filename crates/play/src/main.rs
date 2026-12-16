@@ -5066,8 +5066,9 @@ impl Play {
     /// `REMODEL_NET_LOG=1`: a line a second of how a network game keeps
     /// its speed and its audio (for measuring, docs/play.md).
     fn net_log(&mut self, ran: u32, dt: f64) {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| std::env::var_os("REMODEL_NET_LOG").is_some()) {
+        static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        // `--perf-log`, or `REMODEL_NET_LOG` for the line alone.
+        if !self.opts.perf_log && !*ENV.get_or_init(|| std::env::var_os("REMODEL_NET_LOG").is_some()) {
             return;
         }
         let Some(s) = self.session.as_ref().filter(|s| !s.preview) else { return };
@@ -5080,13 +5081,22 @@ impl Play {
         self.net_log_at = Some(Instant::now());
         let st = &n.link.stalls;
         let (step, queued) = s.sound.as_ref().map_or((1.0, 0.0), |snd| (snd.step(), snd.queued() * 1000.0));
-        println!(
-            "netlog        frame {} boundaries {} held {} held_ms {:.0} audio_step {step:.4} queued_ms {queued:.0}",
+        let pacing = match (self.per_refresh(), self.gpu.as_ref().and_then(|g| g.refresh)) {
+            (Some(_), Some(hz)) => format!("display {hz:.0} Hz"),
+            _ => "exact".to_string(),
+        };
+        let delay = match n.link.delay_next() {
+            Some(next) => format!("{} to {next}", n.link.delay()),
+            None => n.link.delay().to_string(),
+        };
+        perf::emit(&format!(
+            "{}netlog        frame {} boundaries {} held {} held_ms {:.0} audio_step {step:.4} queued_ms {queued:.0} pacing {pacing} delay {delay}",
+            perf::stamp(),
             s.machine.frames,
             st.boundaries,
             st.stalls,
             st.stall_time.as_secs_f64() * 1000.0
-        );
+        ));
     }
 
     /// Emulate what's due and keep the stats; false if the game stopped.
@@ -5116,6 +5126,8 @@ impl Play {
         let t0 = Instant::now();
         let span = perf::spans::begin();
         watch::run!(watch::MAIN, "emulate");
+        // Frames the retries ran since the last redraw: a redraw with none left to run is not a repeat.
+        let retried = self.net_credit;
         let result = self.emulate(retry);
         watch::run!(watch::MAIN, "after emulate");
         perf::spans::end(perf::spans::Kind::Emulate, span);
@@ -5135,9 +5147,9 @@ impl Play {
                 let st = &mut self.stats;
                 st.emulating += emulate_time;
                 st.emulated += ran;
-                if ran == 0 && !retry && !self.menu.open && self.photo.is_none() {
+                if ran == 0 && retried == 0 && !retry && !self.menu.open && self.photo.is_none() {
                     st.repeats += 1;
-                } else if ran > 0 {
+                } else if ran > 0 || retried > 0 {
                     st.longest_gap = st.longest_gap.max(st.last_new.elapsed());
                     st.last_new = Instant::now();
                 }
@@ -7573,6 +7585,14 @@ impl ApplicationHandler<Wake> for Play {
                     }
                 }
                 if self.menu.open || to_menu {
+                    return;
+                }
+                // The service and test switches are the operator menu's, which a network
+                // game refuses (`operator_allowed`): the keyboard's don't reach the game either.
+                if matches!(code, KeyCode::F1 | KeyCode::F2) && self.session.as_ref().is_some_and(|s| s.net.is_some()) {
+                    if pressed && !event.repeat {
+                        self.menu.warn("Service and test switches: not in a network game");
+                    }
                     return;
                 }
                 if pressed {

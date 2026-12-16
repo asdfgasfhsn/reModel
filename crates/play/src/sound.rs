@@ -373,12 +373,14 @@ impl Sound {
         let step = self.pace.update(dt, speed, ran, due, Some(self.queued()), self.target);
         self.ratio.store(step.to_bits(), Ordering::Relaxed);
         if speed > 0.0 {
-            let p = step / speed;
+            // Against the arcade's rate, not the display's: a game made to follow a
+            // 60 Hz display plays 4% fast, and its audio with it.
+            let p = step;
             self.pitch = Some(self.pitch.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))));
         }
     }
 
-    /// The pitch's range since the last call, in cents from the game's own
+    /// The pitch's range since the last call, in cents from the arcade's own
     /// (None before the rate control has run).
     pub fn take_pitch(&mut self) -> Option<(f64, f64)> {
         self.pitch.take().map(|(lo, hi)| (1200.0 * lo.log2(), 1200.0 * hi.log2()))
