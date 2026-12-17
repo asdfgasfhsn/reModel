@@ -239,9 +239,9 @@ pub struct TileProbe {
 /// Every tile layer that has a say at game pixel (`x`, `y`), top to bottom:
 /// high priority (plane A, then B), then low (A, then B), as [`compose`]
 /// stacks them (the 3D layer sits between the high and the low ones), except
-/// that where plane A's opaque low-priority pixel covers plane B's opaque
-/// high-priority one ([`a_over_b`]) A's entry comes first, then B's: the
-/// list is then A (low), B (high). Maps that are off give nothing.
+/// that where plane A's opaque low-priority pixel covers plane B's
+/// high-priority one ([`a_hides_b`]) B's has no say and is left out. Maps
+/// that are off give nothing.
 pub fn probe_tiles(tiles: &[u8], palette: &[u8], x: usize, y: usize) -> Vec<TileProbe> {
     let mut all = Vec::new();
     for plane in [0usize, 1] {
@@ -265,23 +265,26 @@ pub fn probe_tiles(tiles: &[u8], palette: &[u8], x: usize, y: usize) -> Vec<Tile
         });
     }
     all.sort_by_key(|t| (!t.high, t.plane));
-    // Plane A's opaque low-priority pixel shows over plane B's opaque
-    // high-priority one ([`a_over_b`]).
+    // Plane A's opaque low-priority pixel hides plane B's high-priority one.
     if let [b, a] = &all[..] {
-        if a.plane == 0 && b.plane == 1 && a_over_b(b.high, b.pen, a.high, a.opaque && a.pen != 0) {
-            all.swap(0, 1);
+        if a.plane == 0 && b.plane == 1 && a.opaque && a_hides_b(b.high, a.high) {
+            all.remove(0);
         }
     }
     all
 }
 
-/// Where plane A's low-priority pixel beats plane B's high-priority one
-/// in the high-priority pass: both opaque (a non-zero pen), B's priority
-/// bit set and A's clear. Found on Virtua Cop 2's stage select, where the
-/// text is plane A with the bit clear and the city plane B with it set
-/// (docs/hw/tilemap.md, section 3).
-fn a_over_b(b_high: bool, b_pen: u8, a_high: bool, a_opaque: bool) -> bool {
-    b_high && b_pen != 0 && !a_high && a_opaque
+/// Where plane A's opaque pixel hides plane B's high-priority one: B's
+/// priority bit is set and A's clear. The 2D layers are stacked before the
+/// priority decides anything: A is above B, so B's pixel is gone and what
+/// remains is A's, at A's priority (under the 3D layer). Inferred from Virtua
+/// Cop 2's stage select (text is plane A with the bit clear, the city plane B
+/// with it set, drawn text in front of the city) and Last Bronx's character
+/// select (plane B's high-priority block over plane A's wallpaper, where the
+/// game shows the 3D fighter in front of the wallpaper); docs/hw/tilemap.md,
+/// section 3.
+fn a_hides_b(b_high: bool, a_high: bool) -> bool {
+    b_high && !a_high
 }
 
 /// The key of the tile pattern at cell (`cx`, `cy`) of `map` as regions
@@ -805,8 +808,9 @@ pub fn render_frame(tiles: &[u8], palette: &[u8], layer3d: Option<(&[u8], &[bool
 
 /// Compose a frame, back to front: backdrop; low-priority tiles (plane B
 /// opaque, then A); the 3D layer (already at the view's size) where it has
-/// coverage; then high-priority tiles (B, then A; plane A's low-priority pixel
-/// over plane B's high-priority one, see `a_over_b`). Tiles are scaled with
+/// coverage; then high-priority tiles (B, then A; plane B's high-priority
+/// pixel is dropped where plane A's low-priority one is opaque, see
+/// `a_hides_b`). Tiles are scaled with
 /// nearest-neighbour sampling. With nothing drawn in 3D the frame is a 2D
 /// screen and is pillarboxed in a wide view.
 pub fn compose(tiles: &[u8], palette: &[u8], layer3d: Option<(&[u8], &[bool])>, view: &View) -> Vec<u8> {
@@ -901,9 +905,9 @@ pub fn tile_pixels(tiles: &[u8], palette: &[u8]) -> TilePixels {
     let mut low = vec![TileHit::NONE; WIDTH * HEIGHT];
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
-            // Plane B's high-priority pixel, and plane A's low one (see `a_over_b`).
+            // Plane B's high-priority pixel, and plane A's low one (see `a_hides_b`).
             let mut b_high = false;
-            let mut a_low = None;
+            let mut a_low: Option<TileHit> = None;
             for (plane, opaque) in [(1, true), (0, false)] {
                 let (map, scroll) = map_for(tiles, plane, x, y);
                 let Some((entry, row, col)) = locate(tiles, map, scroll, x, y) else { continue };
@@ -934,8 +938,8 @@ pub fn tile_pixels(tiles: &[u8], palette: &[u8]) -> TilePixels {
                     }
                 }
             }
-            if let (true, Some(hit)) = (b_high, a_low) {
-                high[y * WIDTH + x] = hit;
+            if b_high && a_low.is_some() {
+                high[y * WIDTH + x] = TileHit::NONE;
             }
         }
     }
@@ -952,7 +956,7 @@ fn tile_planes(
     lifted: bool,
     enhanced: bool,
     regions: Option<(&RegionGrid, &RegionSet)>,
-) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>, Vec<[Option<Hit>; 2]>, Vec<Arc<Rgba>>, Vec<bool>) {
+) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>, Vec<[Option<Hit>; 2]>, Vec<Arc<Rgba>>) {
     let tt = TileTable::of(palette, lifted);
     let mut region_reps: Vec<Arc<Rgba>> = Vec::new();
     let mut slice_rep: HashMap<u32, u16> = HashMap::new();
@@ -960,7 +964,6 @@ fn tile_planes(
     let backdrop = tt.rgb(rd16(palette, 0));
     let mut base = vec![[0u8; 3]; WIDTH * HEIGHT];
     let mut hud = vec![None; WIDTH * HEIGHT];
-    let mut fired = Vec::new();
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
             let mut samples = [None; 2];
@@ -992,19 +995,17 @@ fn tile_planes(
                     h = Some(tt.rgb(rd16(palette, (s.0 & 0xfff) * 2)));
                 }
             }
-            // Plane A's low-priority pixel over plane B's high-priority one.
+            // Plane A's low-priority pixel hides plane B's high-priority one.
             if let (Some(b), Some(a)) = (samples[0], samples[1]) {
-                if a_over_b(b.1, (b.0 & 0xf) as u8, a.1, true) {
-                    h = Some(tt.rgb(rd16(palette, (a.0 & 0xfff) * 2)));
-                    fired.resize(WIDTH * HEIGHT, false);
-                    fired[y * WIDTH + x] = true;
+                if a_hides_b(b.1, a.1) {
+                    h = None;
                 }
             }
             base[y * WIDTH + x] = c;
             hud[y * WIDTH + x] = h;
         }
     }
-    (base, hud, hits, region_reps, fired)
+    (base, hud, hits, region_reps)
 }
 
 /// The HUD placed element by element in an extended game-space layer
@@ -1071,8 +1072,7 @@ pub struct TileMap {
 /// `tile_planes` without hits, and several times faster: the plane modes,
 /// scroll registers and mask words are read once per line, and pixels are
 /// produced in runs that share a map and a tile row. Same results.
-#[allow(clippy::type_complexity)]
-fn tile_planes_fast(tiles: &[u8], palette: &[u8], lifted: bool) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>, Vec<bool>) {
+fn tile_planes_fast(tiles: &[u8], palette: &[u8], lifted: bool) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>) {
     tile_planes_runs::<false>(tiles, palette, lifted, &mut Vec::new(), &mut |_| NO_CELL, &mut |_, _, _| NO_CELL, None)
 }
 
@@ -1089,11 +1089,6 @@ pub const NO_CELL: u16 = 0xfff;
 /// [`tile_planes_fast`], and with `HITS` each pixel's two planes (B, then
 /// A) as [`TileMap::hits`] words in `hits`, the cell of each map entry
 /// (tile and colour bank) from `cell_of`, asked once per entry.
-///
-/// The third result is the pixels where plane A's low-priority pixel took the
-/// HUD (`a_over_b`; empty where none did): they are not HUD elements and
-/// stay where the game drew them in a wide view.
-#[allow(clippy::type_complexity)]
 fn tile_planes_runs<const HITS: bool>(
     tiles: &[u8],
     palette: &[u8],
@@ -1102,7 +1097,7 @@ fn tile_planes_runs<const HITS: bool>(
     cell_of: &mut dyn FnMut(usize) -> u16,
     region_cell: &mut dyn FnMut(usize, usize, usize) -> u16,
     mut uses: Option<&mut TileUses>,
-) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>, Vec<bool>) {
+) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>) {
     let tt = TileTable::of(palette, lifted);
     /// No pixel (transparent or map disabled).
     const NONE: u16 = u16::MAX;
@@ -1122,7 +1117,6 @@ fn tile_planes_runs<const HITS: bool>(
     let vscroll: [u16; 4] = std::array::from_fn(|m| rd16(tiles, VSCROLL + 2 * m));
     let mut base = vec![backdrop; WIDTH * HEIGHT];
     let mut hud = vec![None; WIDTH * HEIGHT];
-    let mut fired = Vec::new();
     // Per line, per plane: packed pixels.
     let mut line = [[NONE; WIDTH]; 2];
     for y in 0..HEIGHT {
@@ -1227,15 +1221,13 @@ fn tile_planes_runs<const HITS: bool>(
                     hud[row + x] = Some(pal[(s & 0xfff) as usize]);
                 }
             }
-            // Plane A's low-priority pixel over plane B's high-priority one.
-            if sb != NONE && sa != NONE && a_over_b(sb & PRIORITY != 0, (sb & 0xf) as u8, sa & PRIORITY != 0, true) {
-                hud[row + x] = Some(pal[(sa & 0xfff) as usize]);
-                fired.resize(WIDTH * HEIGHT, false);
-                fired[row + x] = true;
+            // Plane A's low-priority pixel hides plane B's high-priority one.
+            if sb != NONE && sa != NONE && a_hides_b(sb & PRIORITY != 0, sa & PRIORITY != 0) {
+                hud[row + x] = None;
             }
         }
     }
-    (base, hud, fired)
+    (base, hud)
 }
 
 /// `base` (WIDTH x HEIGHT) widened by `side` game pixels at each side, for
@@ -1341,11 +1333,9 @@ pub fn sky_scroll(tiles: &[u8]) -> (usize, usize) {
 /// (`remodel gpu-check` runs this over captured frames).
 #[doc(hidden)]
 pub fn tile_planes_check(tiles: &[u8], palette: &[u8]) -> usize {
-    let (b0, h0, _, _, f0) = tile_planes(tiles, palette, false, false, None);
-    let (b1, h1, f1) = tile_planes_fast(tiles, palette, false);
-    b0.iter().zip(&b1).filter(|(a, b)| a != b).count()
-        + h0.iter().zip(&h1).filter(|(a, b)| a != b).count()
-        + usize::from(f0 != f1)
+    let (b0, h0, _, _) = tile_planes(tiles, palette, false, false, None);
+    let (b1, h1) = tile_planes_fast(tiles, palette, false);
+    b0.iter().zip(&b1).filter(|(a, b)| a != b).count() + h0.iter().zip(&h1).filter(|(a, b)| a != b).count()
 }
 
 /// The 2D layers for `view`. `has_3d`: whether the frame draws any 3D
@@ -1362,14 +1352,12 @@ pub fn layers_2d(tiles: &[u8], palette: &[u8], view: &View, has_3d: bool) -> Lay
 pub struct Planes {
     base: Vec<[u8; 3]>,
     hud: Vec<Option<[u8; 3]>>,
-    /// Where plane A's pixel took the HUD (`a_over_b`; empty: nowhere).
-    fired: Vec<bool>,
 }
 
 impl Planes {
     pub fn of(tiles: &[u8], palette: &[u8], lifted: bool) -> Planes {
-        let (base, hud, fired) = tile_planes_fast(tiles, palette, lifted);
-        Planes { base, hud, fired }
+        let (base, hud) = tile_planes_fast(tiles, palette, lifted);
+        Planes { base, hud }
     }
 }
 
@@ -1378,7 +1366,7 @@ pub fn layers_2d_with(planes: &Planes, tiles: &[u8], palette: &[u8], view: &View
     let lifted = view.black_lift;
     let tt = TileTable::of(palette, lifted);
     let (base, hud) = (&planes.base, &planes.hud);
-    let shift = hud_shifts(hud, &planes.fired, view, has_3d);
+    let shift = hud_shifts(hud, view, has_3d);
     let (hud_ext, ext_w) = place_hud(hud, &shift, view);
     let side = view.side();
     let base = widen_base(tiles, palette, lifted, base, side, has_3d, view.sky);
@@ -1452,7 +1440,7 @@ pub fn layers_2d_replaced_logged(
         }
     }
     let mut slice_cache: HashMap<u32, u16> = HashMap::new();
-    let (base, hud, fired) = tile_planes_runs::<true>(
+    let (base, hud) = tile_planes_runs::<true>(
         tiles,
         palette,
         lifted,
@@ -1478,7 +1466,7 @@ pub fn layers_2d_replaced_logged(
         uses,
     );
     replaced += region_replaced;
-    let shift = hud_shifts(&hud, &fired, view, has_3d);
+    let shift = hud_shifts(&hud, view, has_3d);
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view);
     let side = view.side();
     let wide = widen_base(tiles, palette, lifted, &base, side, has_3d, view.sky);
@@ -1534,14 +1522,14 @@ fn compose_impl(
         let g = match_regions(tiles, palette, &set);
         g.any.then_some((g, set))
     });
-    let (base, hud, hits, region_reps, fired) = if enhanced {
+    let (base, hud, hits, region_reps) = if enhanced {
         tile_planes(tiles, palette, lifted, true, regions.as_ref().map(|(g, s)| (g, &**s)))
     } else {
-        let (base, hud, fired) = tile_planes_fast(tiles, palette, lifted);
-        (base, hud, Vec::new(), Vec::new(), fired)
+        let (base, hud) = tile_planes_fast(tiles, palette, lifted);
+        (base, hud, Vec::new(), Vec::new())
     };
     let has_3d = layer3d.is_some_and(|(_, cov)| cov.iter().any(|&c| c));
-    let shift = hud_shifts(&hud, &fired, view, has_3d);
+    let shift = hud_shifts(&hud, view, has_3d);
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view);
 
     let side = view.side();
@@ -1663,16 +1651,15 @@ impl TileLayers<'_> {
     /// both planes.
     fn hud(&self, x: usize, y: usize, fx: f32, fy: f32) -> Option<[u8; 3]> {
         let mut c = None;
-        let mut b_high = false;
-        for (slot, h) in self.hits[y * WIDTH + x].iter().enumerate() {
+        let hits = &self.hits[y * WIDTH + x];
+        // Plane A's opaque low-priority pixel hides plane B's high-priority one.
+        let a_hides =
+            hits[1].filter(|h| h.entry & 0x8000 == 0).is_some_and(|h| self.colour(h, fx, fy, false).is_some());
+        for (slot, h) in hits.iter().enumerate() {
             let Some(h) = h.filter(|h| h.entry & 0x8000 != 0) else { continue };
-            if let Some(col) = self.colour(h, fx, fy, false) {
-                c = Some(col);
-                b_high = slot == 0;
+            if slot == 0 && a_hides {
+                continue;
             }
-        }
-        // Plane A's low-priority pixel over plane B's high-priority one.
-        if let (true, Some(h)) = (b_high, self.hits[y * WIDTH + x][1].filter(|h| h.entry & 0x8000 == 0)) {
             if let Some(col) = self.colour(h, fx, fy, false) {
                 c = Some(col);
             }
@@ -2044,26 +2031,15 @@ fn third_offset(view: &View, mid: f32) -> usize {
     }
 }
 
-/// The HUD without the pixels plane A's low-priority tiles took from plane
-/// B's high-priority ones (`a_over_b`): those are part of the picture the
-/// game drew and not HUD elements, so a wide view keeps them in place
-/// (centred) rather than moving the pieces to the edges.
-fn without_fired<'a>(hud: &'a [Option<[u8; 3]>], fired: &[bool]) -> std::borrow::Cow<'a, [Option<[u8; 3]>]> {
-    if fired.is_empty() {
-        return std::borrow::Cow::Borrowed(hud);
-    }
-    std::borrow::Cow::Owned(hud.iter().zip(fired).map(|(h, &f)| if f { None } else { *h }).collect())
-}
-
 /// Horizontal shift (in game pixels) for each 8x8 HUD cell (see
 /// `hud_elements`; centred: every cell moves by `pad`).
-fn hud_shifts(hud: &[Option<[u8; 3]>], fired: &[bool], view: &View, has_3d: bool) -> Vec<usize> {
+fn hud_shifts(hud: &[Option<[u8; 3]>], view: &View, has_3d: bool) -> Vec<usize> {
     let centre = view.pad.round() as usize;
     let mut shift = vec![centre; CELLS_X * CELLS_Y];
     if view.hud != Hud::Edges || !has_3d || view.pad <= 0.0 {
         return shift;
     }
-    for (members, s) in hud_elements(&without_fired(hud, fired), view) {
+    for (members, s) in hud_elements(hud, view) {
         for c in members {
             shift[c] = s;
         }
@@ -2102,7 +2078,7 @@ impl HudLayout {
         if !Self::needed(view) {
             return HudLayout::default();
         }
-        let boxes = hud_elements(&without_fired(&planes.hud, &planes.fired), view)
+        let boxes = hud_elements(&planes.hud, view)
             .into_iter()
             .map(|(members, s)| {
                 let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
@@ -2533,36 +2509,6 @@ mod tests {
         let mut r = vec![poly(400.0, 0.0, false)];
         HudLayout::default().anchor(&mut r, &view);
         assert_eq!(r[0].points[0].x, 400.0);
-    }
-
-    /// Pixels plane A's low-priority tiles took from plane B's high-priority
-    /// ones are the game's own picture, not a HUD element: in a wide view
-    /// with the HUD at the edges they stay centred and the other elements
-    /// still move out to their edges.
-    #[test]
-    fn plane_a_pixels_taken_from_the_hud_stay_centred() {
-        let mut hud = vec![None; WIDTH * HEIGHT];
-        let mut fired = vec![false; WIDTH * HEIGHT];
-        // A block at the left (cell column 2), as it would be moved to the edge...
-        for y in 0..16 {
-            for x in 16..32 {
-                hud[y * WIDTH + x] = Some([255, 255, 255]);
-            }
-        }
-        // ...and one at the left lower down that plane A took.
-        for y in 200..216 {
-            for x in 16..32 {
-                hud[y * WIDTH + x] = Some([0, 255, 0]);
-                fired[y * WIDTH + x] = true;
-            }
-        }
-        let view = View::new(1080, 32.0 / 9.0, Hud::Edges);
-        let centre = view.pad.round() as usize;
-        assert!(centre > 0);
-        let moved = hud_shifts(&hud, &[], &view, true);
-        assert_eq!((moved[2], moved[(200 / 8) * CELLS_X + 2]), (0, 0));
-        let kept = hud_shifts(&hud, &fired, &view, true);
-        assert_eq!((kept[2], kept[(200 / 8) * CELLS_X + 2]), (0, centre));
     }
 
     /// The fine-rows selection ([`FINE_ROWS`]) keeps HUD pieces one blank
@@ -3016,8 +2962,9 @@ mod tests {
         assert_eq!(row, vec![1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
-    /// Plane A's low-priority pixel shows over plane B's high-priority one
-    /// (Virtua Cop 2's stage select); every other order stays as it was.
+    /// Plane A's low-priority pixel hides plane B's high-priority one
+    /// (Virtua Cop 2's stage select, Last Bronx's character select); every
+    /// other order stays as it was.
     #[test]
     fn plane_a_low_over_plane_b_high() {
         let mut tiles = vec![0u8; 0x10_0000];
@@ -3030,7 +2977,7 @@ mod tests {
         let (green, red) = ([0, 255, 0], [255, 0, 0]);
         // Plane A is map 0, plane B map 2. Cells: (A entry, B entry, shown).
         let cells: [(u16, u16, [u8; 3]); 6] = [
-            (0x0001, 0x8002, green), // A low over B high: A
+            (0x0001, 0x8002, green), // A low hides B high: A
             (0x0000, 0x8002, red),   // A transparent, B high: B
             (0x0001, 0x8000, green), // B high pen 0 is transparent: A (low) shows
             (0x8001, 0x8002, green), // both high: A over B, as before
@@ -3051,12 +2998,13 @@ mod tests {
         let px = tile_pixels(&tiles, &palette);
         let at = |i: usize| px.high[3 * WIDTH + i * 8 + 3];
         let tile_of = |h: TileHit| px.infos.get(h.info as usize).map(|t| t.tile);
-        assert_eq!(tile_of(at(0)), Some(1));
+        assert_eq!(tile_of(at(0)), None); // B's high pixel is hidden: only A's low one is left
+        assert_eq!(tile_of(px.low[3 * WIDTH + 3]), Some(1));
         assert_eq!(tile_of(at(1)), Some(2));
         assert_eq!(tile_of(at(2)), None);
-        // The probe lists A above B there.
+        // The probe has B's hidden pixel out of the list.
         let pr = probe_tiles(&tiles, &palette, 3, 3);
-        assert_eq!((pr[0].plane, pr[1].plane), (0, 1));
+        assert_eq!(pr.iter().map(|t| t.plane).collect::<Vec<_>>(), [0]);
         let pr = probe_tiles(&tiles, &palette, 11, 3);
         assert_eq!((pr[0].plane, pr[1].plane), (1, 0));
     }
@@ -3079,8 +3027,9 @@ mod tests {
     /// The six cells of `plane_a_low_over_plane_b_high` in every compositor:
     /// plain, with replaced tiles in software (`compose_enhanced`) and as the
     /// GPU's tile map (`compose_map`), without and with 3D over all of them.
-    /// Plane A's low pixel stays under 3D, except where plane B's high pixel
-    /// was (B already hid the 3D there): A takes B's place over it.
+    /// Plane A's low pixel hides plane B's high one and stays under 3D: the
+    /// 3D shows where it covers (Last Bronx's fighter in front of the
+    /// wallpaper, not in front of the block B would have drawn).
     #[test]
     fn plane_a_low_over_plane_b_high_in_every_compositor() {
         let mut tiles = vec![0u8; 0x10_0000];
@@ -3093,9 +3042,9 @@ mod tests {
         let (green, red, white) = ([0u8, 255, 0], [255u8, 0, 0], [255u8, 255, 255]);
         // (A entry, B entry, without 3D, with 3D over everything)
         let cells: [(u16, u16, [u8; 3], [u8; 3]); 6] = [
-            (0x0001, 0x8002, green, green), // A low over B high: A, over 3D too
+            (0x0001, 0x8002, green, white), // A low hides B high: A, under 3D
             (0x0000, 0x8002, red, red),     // B high alone: over 3D
-            (0x0001, 0x8000, green, white), // B high is pen 0: A low stays under 3D
+            (0x0001, 0x8000, green, white), // B high is pen 0: A low under 3D
             (0x8001, 0x8002, green, green), // both high
             (0x0001, 0x0002, green, white), // both low: under 3D
             (0x0000, 0x0002, red, white),   // B low: under 3D
@@ -3212,10 +3161,10 @@ mod tests {
         let palette: Vec<u8> = (0..0x2000).map(|i| (i * 7) as u8).collect();
         for seed in 0..4 {
             let tiles = random_tiles(seed);
-            let (base0, hud0, hits0, _, fired0) = tile_planes(&tiles, &palette, false, true, None);
+            let (base0, hud0, hits0, _) = tile_planes(&tiles, &palette, false, true, None);
             let mut hits = Vec::new();
             let mut asked = HashMap::new();
-            let (base1, hud1, fired1) = tile_planes_runs::<true>(
+            let (base1, hud1) = tile_planes_runs::<true>(
                 &tiles,
                 &palette,
                 false,
@@ -3227,7 +3176,7 @@ mod tests {
                 &mut |_, _, _| NO_CELL,
                 None,
             );
-            assert!(base0 == base1 && hud0 == hud1 && fired0 == fired1, "seed {seed}");
+            assert!(base0 == base1 && hud0 == hud1, "seed {seed}");
             assert!(asked.values().all(|&n| n == 1));
             for (i, h0) in hits0.iter().enumerate() {
                 for slot in 0..2 {
@@ -3331,20 +3280,16 @@ mod tests {
                     u32::MAX
                 };
                 if sx != u32::MAX {
-                    let mut b_high = false;
+                    // Plane A's opaque low-priority pixel hides plane B's high-priority one.
+                    let ha = map.hits[(gy * WIDTH + sx as usize) * 2 + 1];
+                    let a_hides = ha & (HIT_PRESENT | HIT_PRIORITY) == HIT_PRESENT
+                        && colour(ha, hx - hx.floor(), fy, false).is_some();
                     for slot in 0..2 {
                         let h = map.hits[(gy * WIDTH + sx as usize) * 2 + slot];
-                        if h & (HIT_PRESENT | HIT_PRIORITY) == HIT_PRESENT | HIT_PRIORITY {
+                        if h & (HIT_PRESENT | HIT_PRIORITY) == HIT_PRESENT | HIT_PRIORITY && !(slot == 0 && a_hides) {
                             if let Some(col) = colour(h, hx - hx.floor(), fy, false) {
                                 c = col;
-                                b_high = slot == 0;
                             }
-                        }
-                    }
-                    let h = map.hits[(gy * WIDTH + sx as usize) * 2 + 1];
-                    if b_high && h & (HIT_PRESENT | HIT_PRIORITY) == HIT_PRESENT {
-                        if let Some(col) = colour(h, hx - hx.floor(), fy, false) {
-                            c = col;
                         }
                     }
                 }

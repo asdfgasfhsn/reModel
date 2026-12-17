@@ -143,7 +143,7 @@ new from the board model.
 
 ## Stage select: "SHOOT TO SELECT" (issue #46)
 
-Investigated 2026-12-17; fixed (issue #46; rule in docs/hw/tilemap.md section 3).
+Investigated 2026-12-17; fixed (issue #46; rule in docs/hw/tilemap.md section 3: plane A's low-priority pixel hides plane B's high-priority one, here with no 3D under it).
 
 - *Confirmed (by running it, `coin-start` frames 1320-1380):* the text
   "SHOOT TO SELECT" is hidden behind the grey city model under the three

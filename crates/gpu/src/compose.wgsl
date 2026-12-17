@@ -216,23 +216,19 @@ fn fs_tiles(@builtin(position) frag: vec4f) -> @location(0) vec4f {
         if sx != 0xffffffffu {
             // High-priority tiles: pen 0 transparent on both planes.
             let hh = textureLoad(hits, vec2i(i32(sx), gy), 0).xy;
-            var b_high = false;
+            // Plane A's opaque low-priority pixel hides plane B's high-priority one.
+            let ha = hh[1];
+            var a_hides = false;
+            if (ha & (HIT_PRESENT | HIT_PRIORITY)) == HIT_PRESENT {
+                a_hides = tile_colour(ha, vec2f(hx - floor(hx), fy), false).a > 0.0;
+            }
             for (var s = 0; s < 2; s++) {
                 let h = hh[s];
-                if (h & (HIT_PRESENT | HIT_PRIORITY)) == (HIT_PRESENT | HIT_PRIORITY) {
+                if (h & (HIT_PRESENT | HIT_PRIORITY)) == (HIT_PRESENT | HIT_PRIORITY) && !(s == 0 && a_hides) {
                     let t = tile_colour(h, vec2f(hx - floor(hx), fy), false);
                     if t.a > 0.0 {
                         c = t.rgb;
-                        b_high = s == 0;
                     }
-                }
-            }
-            // Plane A's low-priority pixel shows over plane B's high-priority one.
-            let ha = hh[1];
-            if b_high && (ha & (HIT_PRESENT | HIT_PRIORITY)) == HIT_PRESENT {
-                let t = tile_colour(ha, vec2f(hx - floor(hx), fy), false);
-                if t.a > 0.0 {
-                    c = t.rgb;
                 }
             }
         }
