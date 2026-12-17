@@ -432,6 +432,15 @@ carries the grid and the roster.
   `romset::LinkPlay::free_play`, applied with the linked play settings:
   `remodel link-run --free-play` and the player's `--free-play`
   (`make link-free-play-test`; `docs/play.md`, "Free play").
+- *Confirmed (by running it, 2026-12-17):* **COUNTRY is byte `0x1B` of the I/O record: 1 JPN
+  (the default), 2 EXPORT.** In the test menu's GAME SYSTEM page (rows LINK ID, CAR NUMBER, CABINET,
+  COUNTRY, DIFFICULTY, ADVERTISE SOUND, GAME MODE, RIVAL ARROW, EXIT; the cursor starts on EXIT, so
+  `view4` five times reaches COUNTRY, `view3` steps the value up) a `link-run --nodes 1 --link-types 0`
+  run that changed COUNTRY JPN to EXPORT and left the page changed byte `0x1B` 1 to 2, the CRC at 8 and
+  the save counter `0x7C` 0 to 1, nothing else. `link-net --write-settings F --base-byte 0x1b:2` makes the
+  same record; as the host's `--eeprom F` (or a record saved from the test menu in single play), the
+  joiner's boot settings screen reads LINK ID SLAVE, CAR NUMBER 2, COUNTRY EXPORT (JPN without the file),
+  and its state hash equals `link-run --eeprom F`'s (issue #45). Value 0 was not tried.
 - *Unconfirmed:* what the real board's `0x1A14002` bit 7 is, what CAR
   NUMBER does beyond display, a late-starting node, a lost link.
 
