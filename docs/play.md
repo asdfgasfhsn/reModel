@@ -2823,6 +2823,8 @@ written where `eeprom.bin` is, only if the game changed it), beside the
 settings file the game may already have (`daytona` and `desert` have
 `io-settings.bin` and `sram.bin`).
 
+In a network game the service and test switches are off, so nothing is changed there: every machine runs the host's own settings ("Network link play", Hosting). To race with other settings (Daytona's COUNTRY EXPORT, a difficulty), the host changes them in its test menu in a single game first, then hosts.
+
 Where a game keeps its high scores decides whether they last: in the SRAM,
 they are kept from 0.20.0 on; in the EEPROM, they always were; in ordinary
 work RAM (some arcade games clear their tables at every power-on, as the
