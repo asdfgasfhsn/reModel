@@ -125,13 +125,13 @@ applies to the whole plane:
 | 1 | horizontal split (top/bottom). Both maps use the first map's H/V scroll. Split line = (−VSCROLL) & 0x1FF. Bit 9 of (−VSCROLL) set means the first map is on top. *Unconfirmed* (code depends on it: `video.rs`). |
 | 2, 3 | vertical split (left/right) at x = HSCROLL & 0x1FF. HSCROLL bit 9 set means the first map is on the left. With line scroll on, each line's table entry gives both that line's scroll and its split point. Equivalently: map 0 and map 1 side by side as one 1024-pixel plane scrolled by the 10-bit value. **Confirmed** by schamp (see Checks below) |
 
-**Scroll direction** (confirmed by the games' scrolling; H and V have opposite sign): for screen pixel (x, y), the map pixel is
+**Scroll direction** (H confirmed by the schamp/topskatr line-scroll checks below; V direction and "H and V have opposite sign" *Unconfirmed*): for screen pixel (x, y), the map pixel is
 mx = (x − HSCROLL) mod 512 and my = (y + VSCROLL) mod 512. H and V have
 **opposite sign**. Both wrap at 512.
 
 **Line scroll** (HSCROLL bit 15 set): word y of map n's table (at byte 0x8000 + 0x400·n + 2y) replaces
 HSCROLL for screen line y. Its bits 0–8 are the X scroll. The table is indexed by
-**screen** line (0–383), not map line. V scroll still applies normally (confirmed in topskatr, schamp and fvipers;
+**screen** line (0–383), not map line. V scroll still applies normally (*Unconfirmed*;
 CMD 2013 adds a "line scroll description" we could not read).
 
 ### 2.4 Window mask (plane A at 0xC000, plane B at 0xD000) [*Unconfirmed*, code depends on it: `video.rs`]
@@ -149,8 +149,8 @@ map 1 where it is 1.
 
 | i960 address | Name | Behaviour |
 |---|---|---|
-| 0x01040000 | H sync | 3D x offset = 84 + (signed 16-bit value). The tile layer is **not** moved. *Unconfirmed* (code depends on it: `bus.rs`) |
-| 0x01060000 | V sync | 3D y offset = 130 + signed value. The tile layer is not moved. *Unconfirmed* (code depends on it: `bus.rs`) |
+| 0x01040000 | H sync | 3D x offset = 84 + (signed 16-bit value). Confirmed by topskatr: it writes −84 and −2 and the 3D lands with xoff 0, yoff 128 (`geometrizer.md` §4.4, `docs/games/topskatr.md`). The tile layer is **not** moved (*Unconfirmed*). |
+| 0x01060000 | V sync | 3D y offset = 130 + signed value; same evidence. |
 
 All are also mirrored at +0x100000 (the 2 MB window repeats the 1 MB, §2).
 Log what the games write here.
@@ -237,10 +237,10 @@ If the game has not filled column 0x40 yet, fall back to pal5bit xBGR555.
 | Fact | Value | Source / conf. |
 |---|---|---|
 | Visible | **496 × 384** | SR (peripherals.md); GAME, **H** |
-| Total | 656 × 424 at 16 MHz pixel clock, 57.524 Hz | AC (peripherals.md), **H** |
+| Total | 57.524 Hz refresh (AC, **H**); 656 × 424 at a 16 MHz pixel clock *Unconfirmed* (code depends on it: `bus.rs`, `peripherals.md`) | AC |
 | Tile plane | 512 × 512 per map. The screen shows a 496×384 window into it at (−HSCROLL, +VSCROLL), wrapping at 512. | GAME (Checks), **H** |
 | Tile origin | Screen (0,0) = top-left of the visible area. The tile layer ignores the H/V sync registers (*Unconfirmed*). | GAME (attract text centred), M |
-| 3D origin | Polygons are shifted by 84+H / 130+V (*Unconfirmed*, code depends on it: `bus.rs`). The 2B manual gives 3D screen coordinates (8,90)–(504,474), Y up. | manual |
+| 3D origin | Polygons are shifted by 84+H / 130+V (confirmed by topskatr, §2.5). The 2B manual gives 3D screen coordinates (8,90)–(504,474), Y up. | manual |
 
 With zero scroll, tile column c and row r land at screen (8c, 8r). The visible area
 shows 62 × 48 tiles; columns 62–63 and rows 48–63 are off-screen.

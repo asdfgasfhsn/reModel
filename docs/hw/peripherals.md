@@ -65,12 +65,12 @@ Each instruction is the start bit (1), a 2-bit opcode, then 6 address bits, sent
 - Model hint: completing writes instantly (DO reads 1 at the first poll) is legal behaviour, because tWC is only a maximum.
 
 ### On Model 2
-- The games' bit-banging fits a 93C46 in 16-bit mode on 2A, 2B and 2C (topskatr writes 38 words of defaults to a blank EEPROM and accepts them on the next boot, `docs/games/topskatr.md`).
+- The games' bit-banging fits a 93C46 in 16-bit mode on 2C (topskatr writes 38 words of defaults to a blank EEPROM and accepts them on the next boot, `docs/games/topskatr.md`); 2A and 2B are *unconfirmed* here (check their game docs).
 - For the port-bit wiring, see §4.
 
 ---
 
-## 2. Intel 8251A USART (Model 2 part: NEC uPD71051 "D71051GU-10")
+## 2. Intel 8251A USART (Model 2 part: a NEC uPD71051-class chip, *unconfirmed*)
 
 The board's part is a NEC uPD71051-class USART (the exact part number is *unconfirmed*). NEC describes its successor, which is "same functions/commands as uPD71051", as functionally equivalent to the uPD8251AF (NEC, M). Treat its programming model as 8251A.
 
@@ -166,7 +166,7 @@ For example, 0x4E is 8N1 at x16. This is a typical value; it has not yet been co
   - IRQ2 is a periodic timer (rate *unconfirmed*; reModel uses 1 kHz, `sound.md` §3.2).
   - 0xD00001 is a system-control latch.
   - 0xE00003 is a byte FIFO to the MPEG decoder, and 0xE80001 is MPEG status.
-- **MPEG decoder FIFO opcodes, 68k side, not host commands** (firmware, `sound.md` §3.4, H): 0x14/0x15 set the start address (3 bytes follow, MSB first). 0x24/0x25 set the end address. 0x74/0x75 play. 0x84/0x85 stop. The low bit selects player 0 or 1.
+- **MPEG decoder FIFO opcodes, 68k side, not host commands** (firmware, `sound.md` §3.4, H; the low-bit player select is *unconfirmed*): 0x14/0x15 set the start address (3 bytes follow, MSB first). 0x24/0x25 set the end address. 0x74/0x75 play. 0x84/0x85 stop. The low bit selects player 0 or 1.
 - The host-level DSB2 command set is defined only by the firmware in the topskatr `mpegcpu` ROM, which we have. It is not publicly documented (L).
 
 ---
@@ -184,7 +184,7 @@ No datasheet or pinout was found. The register layout below is what the games' c
 |---|---|---|
 | 0x00–0x06 | ports A–G: pin state if the port is an input (H: topskatr's inputs, `topskatr.md`) | port A–G output latch (H: the EEPROM bits, below) |
 | 0x08 | (reads 0xFF; *Unconfirmed*, code depends on it: `bus.rs`) | port direction (*Unconfirmed*, not modelled) |
-| 0x09–0x0E | RS-422 serial channels, status and mode registers: not modelled; unconfirmed | |
+| 0x09–0x0E | the light-gun interface of the 2C gun games uses registers 9, 10, 12 and 13 (`bus.rs` `io_reg_read`/`io_reg_write`, `crates/model2/src/gun.rs`, from `hotd`'s code); the RS-422 serial channels, status and mode registers beyond that: not modelled; unconfirmed | |
 | 0x0F | **analog value**, 8 bits, for the current channel; each read **advances the channel by 1** (wrapping 7→0) (H: topskatr's steering and slide, `topskatr.md`) | select analog channel (bits 2:0) |
 
 ### Model 2C hookup (topskatr)
@@ -241,7 +241,7 @@ No datasheet or pinout was found. The register layout below is what the games' c
 
 ### Video timing (especially wanted)
 - **Refresh 57.524 Hz** (H):
-  - A 16 MHz pixel clock with 656 total × 424 total lines (496 × 384 visible) gives 16e6 / (656 × 424) = **57.5241 Hz**, with **24.39 kHz** horizontal.
+  - A 16 MHz pixel clock with 656 total × 424 total lines (496 × 384 visible) gives 16e6 / (656 × 424) = 57.5241 Hz, with 24.39 kHz horizontal, and one frame of 434,600 i960 cycles. The totals and the pixel clock are *Unconfirmed* (code depends on it: `bus.rs`); the measurements below give only the 57.524 Hz.
   - Measurements and reports:
     - a forum member captured a real Daytona cabinet signal and got 57.524160 Hz, and the same for Sega Rally (AC);
     - Sega Retro lists 57.52416 Hz, 496×384 and a 24 kHz H-sync (SR);
@@ -249,7 +249,7 @@ No datasheet or pinout was found. The register layout below is what the games' c
   - System16's "60 Hz" is a nominal figure.
   - **`bus.rs` uses `VBLANK_HZ = 60`, which is about 4.3% fast.** One frame is exactly 25 MHz × 278,144 / 16 MHz = **434,600 i960 cycles**.
 - **Counter-claim** (L): the SR snippet also gives a "19.523 MHz pixel clock". That does not fit 656 × 424 at 57.52 Hz and is probably wrong.
-- **Sync offsets**: the System-24-style tilemap block has H-sync and V-sync registers at 0x01040000 and 0x01060000 (`tilemap.md` §2.5, *Unconfirmed*, code depends on it: `bus.rs`). The game may program its own timing at init; capture what it writes.
+- **Sync offsets**: the System-24-style tilemap block has H-sync and V-sync registers at 0x01040000 and 0x01060000 (`tilemap.md` §2.5; confirmed by topskatr's writes). The game may program its own timing at init; capture what it writes.
 - **30 Hz mode:** bit 0 of the video control register at 0x0098000C makes the geometrizer start only on every other vblank (confirmed from `vcop.md` and `model2b.md`). Reads of the same register expose a frame-parity bit.
 
 ### Interrupt controller (confirmed by `lastbrnx` and `topskatr`, `docs/games/topskatr.md`)
@@ -268,7 +268,7 @@ No datasheet or pinout was found. The register layout below is what the games' c
 | bit 0 | IRQ0 | vblank (start of vblank) |
 | bit 1 | IRQ1 | not seen |
 | bits 2–9 | IRQ2 | bits 2–5 = timers 0–3 (fire when the 25 MHz count reaches 0) |
-| bits 10–11 | IRQ3 | bit 10 = sound UART (RxRDY or TxRDY pin) |
+| bits 10–11 | IRQ3 | bit 10 = sound UART (TxRDY pin; RxRDY is never raised) |
 
 The comm board also checks for vblank IRQs; it is absent on topskatr.
 
@@ -303,4 +303,4 @@ The comm board also checks for vblank IRQs; it is absent on topskatr.
 2. **TGPx4 count on 2C:** two (the copro and the geometrizer, confirmed by topskatr's upload); System16 lists one.
 3. **UART status at boot:** whether games expect replies from the sound board is open; topskatr does not. Our 0x05 never delivers one.
 4. **Register layout and port bits of the 315-5649:** known from the games' code only; there is no datasheet. The serial channels, direction register and port G are unconfirmed.
-5. **The UART chip is a uPD71051**, not an Intel 8251. Its programming model is compatible (NEC). The clock is unknown.
+5. **The UART chip** is probably a uPD71051-class part (*unconfirmed*), not an Intel 8251. Its programming model is compatible (NEC). The clock is unknown.

@@ -17,7 +17,10 @@ changes, whether it runs on its parent's manifest and what it needs. A supported
   links, the full chip list of every set and, through its order and its
   descriptions ("Model 2A", "Model 2B", "Model 2C"), the board. It is a third
   party's catalogue: good for names and completeness, unconfirmed for boards.
-- **gk**: general knowledge. Unconfirmed, so its board facts are hypotheses (see `docs/hw/model2c.md` and `docs/architecture.md`).
+- **gk**: general knowledge. Early hardware notes (before 2026-11-21, when the
+  clean-room rule began) were drawn from other emulators' source code; they have
+  been reviewed, and what remains unconfirmed is marked in the docs and is being
+  re-derived from the games and manuals. gk board facts are hypotheses (see `docs/hw/model2c.md` and `docs/architecture.md`).
 
 ## What's in the folder
 

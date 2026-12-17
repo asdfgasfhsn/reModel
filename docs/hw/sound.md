@@ -31,8 +31,8 @@ Sources (short tags used below):
 
 | Item | Value | Conf. |
 |---|---|---|
-| Sound CPU | MC68EC000 at 11.2896 MHz (45.1584 MHz / 4) | *Unconfirmed* (code depends on it: `crates/sound/src/board.rs`) |
-| SCSPs on 2C | **one** SCSP (YMF292-F) at 22.5792 MHz, so 44.1 kHz output | H (SCSP manual: 44.1 kHz output; one chip: one register block in the driver's writes) |
+| Sound CPU | MC68EC000 at 11.2896 MHz | *Unconfirmed* (code depends on it: `crates/sound/src/board.rs`) |
+| SCSPs on 2C | **one** SCSP (YMF292-F) at 22.5792 MHz, so 44.1 kHz output | H for 44.1 kHz (SCSP manual); one chip is *Unconfirmed* (the driver writes one register block, which is weak evidence) |
 | Sound RAM | 512 KB at 68k `0x000000`, the SCSP's whole memory | H (ROM sets MEM4MB=1; the driver clears `0x00000–0x6FFFF`) |
 | Sound program | `mpr-19759.31`, 512 KB, at 68k `0x600000` | H (ROM: reset PC `0x600120`) |
 | Sample ROM | `mpr-19745.32` + `mpr-19746.34`, 8 MB, at 68k `0x800000–0xFFFFFF`, **68k-only**. Model 2A `srallyc` (and `vf2`): four 2 MB chips `.31 .32 .36 .37` back to back, the order fixed by the sound program's sample table (loops repeat after their ends, chips' data ends at their slots' last samples; docs/games/srallyc.md, vf2.md) | M (srallyc, vf2: H, from the ROMs and by running them) |
@@ -164,11 +164,11 @@ stored **little-endian per 16-bit word**. Swap each byte pair to get the
   starved and the tempo clock doesn't move with host load.
 
 ### Clocks
-- SCSP = 22.5792 MHz (a 45.1584 MHz crystal halved). Output rate = SCSP clock /
+- SCSP = 22.5792 MHz. Output rate = SCSP clock /
   512 = **44.1 kHz** (32 slots × 16 clocks; SCSP manual, H).
-- 68k = 11.2896 MHz (45.1584 / 4): *Unconfirmed* (code depends on it:
-  `crates/sound/src/board.rs`). The measured timer periods (§1, vf2) fit it: the
-  tempo clock is steady.
+- 68k = 11.2896 MHz: *Unconfirmed* (code depends on it:
+  `crates/sound/src/board.rs`). The measured timer periods (§1, vf2) are counted
+  in SCSP samples and say nothing about the 68k clock.
 - 68k bus wait states: not modelled; unconfirmed.
 
 ### i960 side: who resets the sound CPU?
@@ -200,9 +200,7 @@ Each slot uses offsets `+0x00..+0x17`. `+0x18..+0x1F` are unused.
 | +14 | 15-7 unused · 6-3 ISEL · 2-0 IMXL |
 | +16 | 15-13 DISDL · 12-8 DIPAN · 7-5 EFSDL · 4-0 EFPAN |
 
-\* Bits the manual does not document (*Unconfirmed*; `scsp.rs` reads `+0A` bit 15
-as an EG bypass, `+10` bit 15 as "short wave" and `+10` bit 10 as FNS bit 10).
-Ignore these unless a game sets them.
+\* Bits the manual does not document: not modelled; nothing is known about them.
 
 Field semantics (SCSP p04_21..p04_27, H unless noted):
 - **KYONEX** (write-only, per slot but global in effect): writing 1 to it in
@@ -541,8 +539,9 @@ Interrupts (ROM vectors, H; meanings M):
   driver's handling of `0xAn` with n = 14 before choosing.
 
 ### 3.4 MPEG decoder command protocol (68k → `0xE00003`; what topskatr's firmware sends, H)
-Byte-wide commands. The low bit of each opcode selects MPEG player 0 or 1
-(topskatr uses player 0 only, see below).
+Byte-wide commands. Whether the low bit of each opcode selects MPEG player 0 or 1
+is *Unconfirmed* (code depends on it: `crates/dsb/src/decoder.rs` ignores it;
+topskatr sends no odd opcodes, see below).
 
 | Byte(s) | Meaning |
 |---|---|

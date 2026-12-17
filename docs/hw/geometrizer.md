@@ -133,7 +133,7 @@ mode; bit 31 = jump), followed by operands. "TS" is the handler in topskatr's pr
 | 0x03 | Window data | 6 words: start, end, centre 0-3, each X in bits 27-16 and Y in bits 11-0 | repacks each as `0x00XXXYYY` | 0x1D4 | **H** (TR) |
 | 0x04 | Texture/point RAM write | addr, count, count words | passed through | 0x1FD | **H** |
 | 0x05 | Polygon RAM write | addr, count, count words | none | 0x206 | addr must be < 0x01000000 and count < 0x8000, else error; words go to geometrizer ext address `addr`. **H** |
-| 0x06 | Texture (lighting) parameters | index, count, then count × (param, coef f) | none | 0x214 | param: bits 0-7 diffuse, 8-15 ambient, 16-23 specular scale, 24-31 specular control; coef = LOD distance coefficient. 32 entries. TS uses the index as is (TR always sends 0). **H** |
+| 0x06 | Texture (lighting) parameters | index, count, then count × (param, coef f) | none | 0x214 | param: bits 0-7 diffuse, 8-15 ambient, 16-23 specular scale, 24-31 specular control; coef = LOD distance coefficient. 32 entries. TS uses the index as is (TR always sends 0); the field meanings are *Unconfirmed* (`geometrizer-2c.md`). |
 | 0x07 | Mode | 1 word | none | 0x22B | bit 0 = specular on; bit 1 = no normals stored (computed). topskatr: 3. **H** |
 | 0x08 | Z-sort mode | 1 f | cmd + (f >> 8) | 0x233 | **H** (topskatr 8.0156) |
 | 0x09 | Focal distance | 2 f (focus x, y) | none | 0x238 | **H** (topskatr 600/600, 250/250) |
@@ -214,7 +214,7 @@ It is a mantissa LSB, so using the value unmasked costs only 1 ulp.
 |---|---|---|
 | 0-1 | 0 = end of model; 1 = quad; 2 = triangle; 3 = quad? | H |
 | 2-7 | unused (always 0 in the ROM samples) | M |
-| 8-9 | **Link type**: how the next polygon's "previous edge" is formed (§3.4). Type 0 polygons are never drawn (culled), so they only advance the strip. | *Unconfirmed* (code depends on it: `raster.rs`; the ROM meshes look right with it) |
+| 8-9 | **Link type**: how the next polygon's "previous edge" is formed (§3.4). Type 0 polygons are never drawn (culled), so they only advance the strip. | H (recognisable textured output; `docs/games/topskatr.md`) |
 | 10-11 | Z-sort key: 0 = previous polygon's z, 1 = min z, 2 = max z, 3 = error | *Unconfirmed* (code depends on it: `raster.rs`) |
 | 12-16 | Texture header step, signed 5-bit: after this polygon, tha += step·4 (one header = 4 u16) | *Unconfirmed* |
 | 17 | Double-sided (no backface cull) | *Unconfirmed* (code depends on it: `raster.rs`) |
@@ -278,20 +278,18 @@ print each record with its resolved 3-4 vertices.
 - cmd 4: addr, count, data. addr bit 23 → texture point RAM (u16[64K]), else log RAM
   (u8[32K]). cmd 8: z-adjust. cmd 0 / END: no-op / end of frame.
 
-### 4.3 Culling and clipping (reModel's own design; the culling rules are *Unconfirmed*, code depends on it: `raster.rs`)
-A polygon is culled if:
-- it is not double-sided and has the backface bit set;
-- its link type is 0;
-- master Z-clip ≠ 0xFF and 1/min_z > zclip (odd test, kept as is);
-- or max_z < 0.
+### 4.3 Culling and clipping (what `raster.rs` does)
+A polygon is culled if its link type is 0, if it is not double-sided and has the
+backface bit set (both confirmed by recognisable output, see the status section and
+`docs/games/topskatr.md`), or if its max z is not above 0 (*Unconfirmed*). The master
+Z-clip register is not used.
 
-Survivors are clipped (Sutherland-Hodgman) against **4 side planes through the eye**,
-derived from the window and the selected centre:
-- left: c_x − vp_x0; right: vp_x1 − c_x; top: vp_y1 − c_y; bottom: c_y − vp_y0;
-- each plane's normal is (±1, 0, d)/hypot(1, d), or the same in y.
-
-There is **no near or far plane**. Clipping can produce up to 8 vertices. u and v are
-interpolated linearly in view space.
+Survivors are clipped (reModel's own design) to the volume that projects inside a
+guard band of 992 pixels round the screen (four side planes through the eye, derived
+from the window and the selected centre), plus a near plane at z = 1e-6 that only
+keeps 1/z finite. u and v are interpolated linearly in view space. Polygons are
+clipped, not dropped, so geometry crossing in front of the camera keeps its visible
+part.
 
 ### 4.4 Projection to screen (topskatr values from TSI)
 - sx = xoff + c_x + x/z
@@ -452,7 +450,7 @@ in the level, the filtering between levels and the microtexture's blend stay unc
 
 **(a) Display-list decoder/dumper**
 1. Model the geo ports: write pointer, read pointer, appends, and the `fn | fn << 8` check.
-   Optionally keep the eye bits for any fn (§9).
+   Optionally keep the eye bits for any fn (§8).
 2. At each frame boundary, walk buffer RAM from the read pointer: follow bit-31 jumps, stop
    at END, and cap at 0x8000 commands.
 3. Decode operands per the §2 table. For 0x01/0x11, resolve the model (§3.1 or §3.2),

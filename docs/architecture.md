@@ -76,7 +76,10 @@ every pass checked as it runs (`crates/model2/src/idle.rs`,
 addresses are per game.
 
 The board table is from public documentation, the games' own code and
-measurements. Board details not yet seen in a game are treated as
+measurements. The earliest hardware notes (before 2026-11-21, when the
+clean-room rule began) were drawn from other emulators' source code; they have
+been reviewed, and what remains unconfirmed is marked in the docs and is being
+re-derived from the games and manuals. Board details not yet seen in a game are treated as
 **unverified hypotheses**: the game's own code is the ground truth, and the
 board model logs every access it doesn't fully understand. Places where
 MAME's behaviour (seen by running it) differs from the game are tracked in

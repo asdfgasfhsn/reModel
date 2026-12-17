@@ -1,8 +1,10 @@
 //! The SCSP's effect DSP: 128 steps per sample over a ring buffer in sound
-//! RAM (SCSP manual p04_14, p05_10; field layout in `docs/hw/sound.md` §2.9).
+//! RAM (SCSP manual p04_14, p05_10). The 64-bit instruction word's bit
+//! positions are as decoded in [`Dsp::run`]; the manual's diagram is an image,
+//! so they are unconfirmed (to be re-derived; docs/hw/sound.md §2.9 lists the
+//! fields by name).
 //!
-//! Choices where the manual is silent (unconfirmed; to be re-derived, see
-//! docs/hw/sound.md §2.9):
+//! Choices where the manual is silent (unconfirmed, to be re-derived):
 //! - NOFL is bit 8 of the low word.
 //! - Memory reads and writes are allowed on every step.
 //! - A memory read lands in a latch that IWT copies to MEMS on any later

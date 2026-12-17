@@ -31,17 +31,13 @@ keep the evidence concrete (addresses, counts, outputs).
 
 ### MD-1. MB86235: absolute addressing mode (0xC)
 - **Game:** the 4,096-word program `topskatr` uploads contains 8 transfers in addressing mode 0xC, an absolute address (the displacement field is the address): program addresses 0xAC7, 0xAE1, 0xB08, 0xB1E, 0xBFB, 0xC00, 0xC18, 0xCE5. All 8 execute during boot and attract (reModel's TGP coverage), and the game runs with reModel treating the mode as absolute with no post-modify.
-- **MAME when run:** not checked. If its CPU core does not support the mode it would stop at the first of these transfers, which would be a blocker for topskatr.
+- **MAME when run:** not checked. Black-box check: run topskatr in MAME and see whether it stops or misbehaves when the copro reaches the first of these transfers (a blocker for topskatr if so).
 - **Reproduce:** `make run STEPS=300000000`, then check `out/topskatr/copro-coverage.txt` for those addresses.
 - **Open:** the exact displacement width and sign for mode 0xC deserve a check against more games.
 
 ### MD-2. (Withdrawn) System 24 tile chip: split mode and the line-scroll entry
 - **Was:** we claimed the line-scroll entry should not serve as both the split point and the X scroll in left/right split mode, from topskatr's attract text.
 - **Withdrawn 2026-11-07:** the entry is both. schamp's story captions scroll one line of text longer than a map across both maps of the split plane, 8 pixels a frame; with the entry as the split point only, letters went missing mid-word ("REVENG...ONIC"). Used as scroll as well, the captions are whole, and topskatr's text scrolls out and back in, which probably looked like jumping in snapshots 20 frames apart. See `docs/hw/tilemap.md`, "Checks against topskatr". Nothing to patch.
-
-### MD-3. MB86235 relative branch targets
-- **Game:** relative branch targets (DBLP/DBBC/DBBS and EF2 bit 12) are branch address + 1 + displacement. In topskatr's program, all 4 DBLP loops land 1-2 words after their SETL with +1, and none do with +0.
-- **MAME when run:** not checked. A debugger disassembly or a recompiled core that uses branch address + displacement would label targets one word early.
 
 ### MD-9. topskatr inputs overlap the EEPROM read-mode bits (resolved: not a defect)
 - **Game:** four buttons sit on IN0 bits 4-7, the bits that show EEPROM DO and fixed 1s when port A control mode is on. Every button is confirmed in reModel from the game's response to a scripted press:
@@ -89,7 +85,8 @@ needs the project owner's go-ahead).
 - **MD-4** (MB86235 MVD1 register-to-register moves): topskatr's program has 44 non-trivial SD = 0 moves, all at 0xFBE and above, none reached in boot or attract. Check: run topskatr in MAME to gameplay and see whether the moves take effect (the program's output would differ).
 - **MD-5** (MB86235 EBL write): topskatr never writes EBL. Check: needs a program that writes EBL; none known, so nothing to run.
 - **MD-6** (MB86235 FEA/FES/FLOG arithmetic): topskatr doesn't use these ops. Check: needs a program using them; none known.
-- **MD-7** (MB86235 MOV4/ICDTR, MOVI, MVD2 register field): topskatr's program uses none of these (no format-4 words in the copro program; MVD2 is used in the geometrizer program). Check: a MAME run of topskatr's geometrizer program, comparing its memory-to-register MVD2 moves with reModel's.
+- **MD-3** (MB86235 relative branch targets): the game side is in `docs/hw/mb86235.md` §6 (branch address + 1: all 4 DBLP loops in topskatr's program land 1-2 words after their SETL with +1, none with +0). Check: whether MAME's debugger disassembly of topskatr's program labels relative targets at that address or one word early.
+- **MD-7** (MB86235 MOV4/ICDTR, MOVI, MVD2 register field): topskatr's copro program uses no MOV4 or MOVI (no format-4 words); the geometrizer program does use MVD2 memory-to-register moves, and its decoded code is coherent with the register coming from the source field (`docs/hw/mb86235.md` §6). Check: a MAME run of topskatr's geometrizer program, comparing those moves' results with reModel's.
 - **MD-8** (one TGPx4 emulated, two on the board): topskatr uploads a second program (MD-10). Check: whether a MAME run of topskatr acts on the second upload at all (the debugger's CPU list, or output that depends on the geometrizer's program).
 - **MD-11** (DSB2 68000 clock): `docs/hw/sound.md` §3.1 leaves the clock unconfirmed. Check: nothing in a run shows a clock; withdrawn unless a board photo or manual gives it.
 - **MD-12** (DSB2 decoder port 0xE00001, boot upload and busy flag): the firmware writes byte pairs to `0xE00001`/`0xE00003`, streams a 256-byte block from `0xF28`, and polls `0xE80001` bit 1 (`docs/hw/sound.md` §3.2, §3.4). No effect seen. Check: whether a MAME run of topskatr hangs or misbehaves at the DSB2's boot.
