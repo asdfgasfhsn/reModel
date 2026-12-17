@@ -132,6 +132,26 @@ impl NetFloor {
     }
 }
 
+/// A network game: the most (cents) the pace may pull the audio's pitch
+/// down. `REMODEL_TEST_NET_PITCH_CAP_CENTS=N` (test only) sets another
+/// cap; 0 or `off` turns this and the queue rule off (the pace is followed
+/// as in a single-player game).
+pub const NET_PITCH_CAP_CENTS: f64 = 150.0;
+
+fn net_pitch_cap_cents() -> Option<f64> {
+    match std::env::var("REMODEL_TEST_NET_PITCH_CAP_CENTS") {
+        Err(_) => Some(NET_PITCH_CAP_CENTS),
+        Ok(v) if v.eq_ignore_ascii_case("off") => None,
+        Ok(v) => match v.parse::<f64>() {
+            Ok(c) if c.is_finite() && c >= 0.0 => (c > 0.0).then_some(c),
+            _ => {
+                println!("REMODEL_TEST_NET_PITCH_CAP_CENTS={v:?} is not a number of cents (or off): {NET_PITCH_CAP_CENTS} is used");
+                Some(NET_PITCH_CAP_CENTS)
+            }
+        },
+    }
+}
+
 /// Targets queued before playing starts (`Queue::prime`). `REMODEL_TEST_PRIME`
 /// sets it, to measure the choice (docs/play.md, "Frame pacing after a pause").
 fn prime_targets() -> f64 {
@@ -437,7 +457,7 @@ impl Sound {
             if !paused {
                 // The rate control's pace and queue levels are from before the
                 // pause: start them again from the game's own speed.
-                self.pace = Default::default();
+                self.pace.reset();
             }
         }
     }
@@ -464,6 +484,7 @@ impl Sound {
         }
         self.target = self.target.max(self.floor);
         self.queue.lock().unwrap().target = self.target;
+        self.pace.set_net(net_pitch_cap_cents());
     }
 
     /// A network game, once a redraw: `dt` seconds passed and the lockstep
@@ -784,5 +805,30 @@ mod tests {
         // A hold that goes on (a lost connection: a second held of every two) is followed.
         let long = spread(60.0, 60, 120, true);
         assert!(long > 30.0, "{long} cents");
+    }
+
+    #[test]
+    fn a_network_session_caps_the_pitch_and_a_single_one_does_not() {
+        // The same hold fed as `NetFeed` gives it (a 300 ms hold is ran=0), through
+        // the Pace a network session sets up in `set_net_play` and one it does not.
+        let run = |net: Option<f64>| {
+            let mut feed = NetFeed::default();
+            let mut pace = Pace::default();
+            pace.set_net(net);
+            let dt = 1.0 / 60.0;
+            let mut lo = 0.0f64;
+            for i in 0..1200 {
+                let held = (300..318).contains(&i);
+                let hold_frames = (i - 299) as f64;
+                let ran = feed.feed(dt, if held { 0.0 } else { 1.0 }, 1.0, held.then_some(hold_frames));
+                // A queue short of its target, as after a hold that drained it.
+                let q = if (300..400).contains(&i) { NET_AUDIO_TARGET * 0.4 } else { NET_AUDIO_TARGET };
+                lo = lo.min(1200.0 * pace.update(dt, 1.0, ran, 1.0, Some(q), NET_AUDIO_TARGET).log2());
+            }
+            lo
+        };
+        let net = run(Some(NET_PITCH_CAP_CENTS));
+        assert!(net >= -NET_PITCH_CAP_CENTS - 18.0, "{net} cents");
+        assert!(run(None) < net - 20.0, "{} cents without it", run(None));
     }
 }

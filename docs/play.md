@@ -2414,6 +2414,20 @@ only) fixes the floor at N ms and turns the adaptation off, to measure the choic
 (a value that is not a number above 0 is reported and ignored).
 Single-player games keep their 50 ms floor.
 
+The pitch in a network game is limited further. A hold of 100 ms or more
+is fed to the rate control as frames not run, and the pace it follows then
+stays down for a second or more after the queue has refilled, which was heard
+as a tape slowing (down to 650 to 800 cents low, with the queue over 250 ms
+against a target of 70 to 77 ms). In a network game the pace is not followed
+down while the queue is at or above its target, and it never pulls the pitch
+down by more than 150 cents (`sound::NET_PITCH_CAP_CENTS`); a hold deeper than
+the queue drains it, and it re-primes after a short gap instead of sliding
+lower. Upward correction is as in a single-player game, and single-player
+and same-screen link audio does not take this path.
+`REMODEL_TEST_NET_PITCH_CAP_CENTS=N` (test only) sets another cap; 0 or `off`
+turns both rules off, for the old behaviour. `--perf-log`'s pitch range
+shows the effect.
+
 **One clock.** Every machine in a network game paces on the exact arcade clock
 (57.52 Hz), whatever its display, as with variable refresh or `--exact`: the
 machines must make frames at one rate, and a machine following a 60 Hz display
