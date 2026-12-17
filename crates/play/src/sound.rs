@@ -223,6 +223,10 @@ impl NetFeed {
             let k = (-dt / Self::TAU).exp();
             self.ran = self.ran * k + ran;
             self.due = self.due * k + due;
+        }
+        // Seconds for `steady` count the long holds too (a machine waiting at
+        // every boundary holds for longer than the short ones), but not gaps.
+        if dt <= model2::pacing::Pace::GAP {
             self.win = (self.win.0 + ran, self.win.1 + due, self.win.2 + dt);
             if self.win.2 >= 1.0 {
                 let low = self.win.1 > 0.0 && self.win.0 < self.win.1 * Self::STEADY_PACE;
@@ -230,7 +234,8 @@ impl NetFeed {
                 self.seconds = (self.seconds + 1).min(Self::SECONDS);
                 self.win = (0.0, 0.0, 0.0);
                 let n = self.low.count_ones();
-                self.steady = if self.steady { n >= Self::STEADY_OFF } else { self.seconds >= Self::SECONDS && n >= Self::STEADY_OF };
+                self.steady =
+                    if self.steady { n >= Self::STEADY_OFF } else { self.seconds >= Self::SECONDS && n >= Self::STEADY_OF };
             }
         }
         // Under a few seconds of history (200 frames due) can't tell a hiccup from a drain.
