@@ -59,8 +59,10 @@ impl<I> Default for PadHub<I> {
 static NO_GATE: LazyLock<Gate> = LazyLock::new(Gate::default);
 
 impl<I: Copy + Eq + Hash> PadHub<I> {
-    /// The pad in use (its sticks, rumble and menu navigation).
-    pub fn in_use(&self) -> Option<I> {
+    /// The pad in use (its sticks, rumble and menu navigation); the player keeps its own
+    /// copy (`App::pad`), set when `event` says a pad took over.
+    #[cfg(test)]
+    fn in_use(&self) -> Option<I> {
         self.in_use
     }
 
