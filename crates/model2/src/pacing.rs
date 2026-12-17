@@ -235,6 +235,15 @@ pub struct Pace {
     level: Option<f64>,
     /// The step last returned (0 before the first).
     step: f64,
+    /// A network session's limit on the pace's pull on the pitch: the
+    /// least the pace factor may be (None: not a network session, or the
+    /// limit is off, and the pace is followed as in a single-player game).
+    net_floor: Option<f64>,
+    /// A network session whose game is steadily slower than the clock (a
+    /// slow peer, a machine waiting at every boundary), not holding: the
+    /// pace is followed as in a single-player game, or the queue would
+    /// drain at the difference for as long as it lasts.
+    net_slow: bool,
 }
 
 impl Pace {
@@ -258,6 +267,28 @@ impl Pace {
     /// Updates further apart than this (seconds: a hidden tab, a long
     /// stall) leave everything as it was.
     pub const GAP: f64 = 0.25;
+
+    /// This is a network session's audio (`Sound::set_net_play`): while the
+    /// queue is at or above its target the pace is not followed down (a
+    /// hold the queue has absorbed already does not stretch on after it),
+    /// and the pace never pulls the pitch down by more than `cents`; past
+    /// that the queue drains and the output re-primes, a short gap. None
+    /// leaves it as in a single-player game.
+    pub fn set_net(&mut self, cents: Option<f64>) {
+        self.net_floor = cents.filter(|c| *c > 0.0).map(|c| (-c / 1200.0).exp2());
+    }
+
+    /// A network session's game is (or is no longer) steadily slow
+    /// (`sound::NetFeed`): the cap and the queue rule are left off while it is.
+    pub fn set_net_slow(&mut self, slow: bool) {
+        self.net_slow = slow;
+    }
+
+    /// Start over from the game's own speed (after a pause), keeping what
+    /// kind of session this is.
+    pub fn reset(&mut self) {
+        *self = Pace { net_floor: self.net_floor, ..Default::default() };
+    }
 
     /// The step last returned (1 before the first).
     pub fn step(&self) -> f64 {
@@ -292,15 +323,23 @@ impl Pace {
             self.behind = !self.behind;
             self.against = 0.0;
         }
-        let follow = if self.behind { pace } else { 1.0 };
-        if self.follow == 0.0 {
-            self.follow = 1.0;
-        }
-        self.follow += (follow - self.follow) * (dt / (Self::SMOOTH * target)).min(1.0);
         self.level = queued.map(|q| match self.level {
             Some(l) => l + (q - l) * (dt / Self::LEVEL_TAU).min(1.0),
             None => q,
         });
+        let mut follow = if self.behind { pace } else { 1.0 };
+        if let Some(floor) = self.net_floor.filter(|_| !self.net_slow) {
+            // A network session that is not steadily slow only (`net_floor`
+            // is None otherwise).
+            if self.level.is_some_and(|l| l >= target) {
+                follow = 1.0;
+            }
+            follow = follow.max(floor);
+        }
+        if self.follow == 0.0 {
+            self.follow = 1.0;
+        }
+        self.follow += (follow - self.follow) * (dt / (Self::SMOOTH * target)).min(1.0);
         let correct = self.level.map_or(1.0, |l| 1.0 + ((l - target) / target).clamp(-1.0, 1.0) * Self::QUEUE);
         let want = speed.clamp(0.1, 4.0) * self.follow * correct;
         if self.step > 0.0 {
@@ -371,5 +410,97 @@ mod tests {
         assert!((r.ms() / period - 1.0).abs() < 0.001, "{} ms", r.ms());
         let drift = r.refreshes as i64 - (grid / period).round() as i64 - counted;
         assert!(drift.abs() <= 1, "{drift} refreshes off over 5000 callbacks");
+    }
+
+    /// A 60 Hz session of `secs` seconds with a hold of `hold` seconds at 5 s,
+    /// the game making no frames meanwhile and catching up after (3 a redraw
+    /// at most), against a model queue (game seconds queued, drained by the
+    /// resampler, topped up by frames run). Returns (lowest pitch in cents,
+    /// seconds from the hold's end to the last redraw more than 20 cents low,
+    /// highest queue over the target in seconds).
+    fn hold_run(net: Option<f64>, hold: f64, secs: f64) -> (f64, f64, f64) {
+        let target = 0.07;
+        let dt = 1.0 / 60.0;
+        let mut pace = Pace::default();
+        pace.set_net(net);
+        let (mut q, mut owed) = (target, 0.0f64);
+        let (mut lo, mut last_low, mut over) = (0.0f64, 0.0f64, 0.0f64);
+        let hold_end = 5.0 + hold;
+        for i in 0..(secs * 60.0) as usize {
+            let t = i as f64 * dt;
+            owed += FPS * dt;
+            let ran = if (5.0..hold_end).contains(&t) { 0.0 } else { owed.min(3.0).floor() };
+            owed -= ran;
+            let queued = q;
+            let step = pace.update(dt, 1.0, ran, FPS * dt, Some(queued), target);
+            // Frames run add their audio; the resampler takes `step` game
+            // seconds per second, so the queue (in output seconds) moves.
+            q = (q + (ran / FPS - step * dt) / step).max(0.0);
+            let cents = 1200.0 * step.log2();
+            lo = lo.min(cents);
+            if cents < -20.0 {
+                last_low = t;
+            }
+            over = over.max(q - target);
+        }
+        (lo, (last_low - hold_end).max(0.0), over)
+    }
+
+    #[test]
+    fn a_network_hold_stays_within_the_pitch_cap_and_recovers() {
+        let (lo, tail, _) = hold_run(Some(150.0), 0.3, 20.0);
+        // The cap, and the queue correction's 1% (17 cents) beside it.
+        assert!(lo >= -150.0 - 18.0, "{lo} cents");
+        assert!(tail < 1.0, "{tail} s low after the hold");
+        // A cap of 100 holds to its own limit.
+        let (lo, _, _) = hold_run(Some(100.0), 0.3, 20.0);
+        assert!(lo >= -100.0 - 18.0, "{lo} cents");
+    }
+
+    #[test]
+    fn a_single_player_hold_is_not_changed_by_the_net_code() {
+        // Not a network session: the same steps as a Pace that never had
+        // `set_net` called, whatever the queue does, and `set_net(None)`
+        // (the cap turned off) is the same.
+        let run = |net: Option<Option<f64>>| {
+            let mut pace = Pace::default();
+            if let Some(n) = net {
+                pace.set_net(n);
+            }
+            let mut out = vec![];
+            for i in 0..1200 {
+                let held = (300..330).contains(&i);
+                let q = 0.07 + 0.05 * ((i as f64) / 40.0).sin();
+                let step = pace.update(1.0 / 60.0, 1.0, if held { 0.0 } else { 1.0 }, 1.0, Some(q), 0.07);
+                out.push(step.to_bits());
+            }
+            out
+        };
+        let plain = run(None);
+        assert_eq!(plain, run(Some(None)));
+        assert_eq!(plain, run(Some(Some(0.0))));
+        // And what it does is today's: far below the network cap.
+        let (lo, _, _) = hold_run(None, 0.3, 20.0);
+        assert!(lo < -300.0, "{lo} cents");
+    }
+
+    #[test]
+    fn the_network_pace_is_not_followed_down_with_the_queue_at_its_target() {
+        // Behind (half the frames due run) for ten seconds with the queue
+        // full: a network session's pitch stays, a single-player one's goes.
+        let run = |net: Option<f64>, queued: f64| {
+            let mut pace = Pace::default();
+            pace.set_net(net);
+            let mut lo = 0.0f64;
+            for _ in 0..600 {
+                lo = lo.min(1200.0 * pace.update(1.0 / 60.0, 1.0, 0.5, 1.0, Some(queued), 0.07).log2());
+            }
+            lo
+        };
+        assert!(run(Some(150.0), 0.07) > -30.0, "{}", run(Some(150.0), 0.07));
+        assert!(run(None, 0.07) < -300.0);
+        // Below its target the net session follows it, down to the cap.
+        let low = run(Some(150.0), 0.03);
+        assert!((-168.0..-100.0).contains(&low), "{low}");
     }
 }

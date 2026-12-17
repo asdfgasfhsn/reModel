@@ -2414,6 +2414,37 @@ only) fixes the floor at N ms and turns the adaptation off, to measure the choic
 (a value that is not a number above 0 is reported and ignored).
 Single-player games keep their 50 ms floor.
 
+The pitch in a network game is limited further. A hold of 100 ms or more
+is fed to the rate control as frames not run, and the pace it follows then
+stays down for a second or more after the queue has refilled, which was heard
+as a tape slowing (down to 650 to 800 cents low, with the queue over 250 ms
+against a target of 70 to 77 ms). In a network game the pace is not followed
+down while the queue is at or above its target, and it never pulls the pitch
+down by more than about 100 cents, a semitone, plus the queue's own 1% trim
+(`sound::NET_PITCH_CAP_CENTS`; picked by ear against 150 and 200 under
+`wifi-spiky`). A hold deeper than the queue drains it, and it re-primes after
+a short gap instead of sliding lower. Neither rule applies while the game is
+steadily slow, and then the pitch follows the game down as in a single-player
+game, since a capped pitch would let the queue run dry every second or two for
+as long as it lasted. That is told from trouble on the link by the holds, not
+the rate: at least 5 of the last 6 seconds ran under 95% of the frames due
+with no hold of 1.5 frames or more in them, the longest of those still on at a
+redraw and those that ended between two (`sound::NetFeed::steady`); a hold of 6
+frames or more ends it at once, and it has to be seen again. A slow peer or
+computer gives that (the other machine is held a frame at a time, the slow one
+not at all; measured at 90%, where the cap alone drained the queue 68 times a
+minute; at 95% the cap alone is enough). Below about 67% of the frames the
+waiting machine's holds are 1.5 frames or more, so it is never taken for steady
+and stays capped. Wi-Fi trouble holds for several frames at once: at the start
+of a phased run the game made 70 to 90% of its frames, most seconds with holds
+of 2 to 5 frames and now and then 6 or more, which is capped like the rest,
+not followed. Upward correction is as in a
+single-player game, and single-player and same-screen link audio does
+not take this path (a network game is never also a same-screen one).
+`REMODEL_TEST_NET_PITCH_CAP_CENTS=N` (test only) sets another cap; 0 or `off`
+turns both rules off, for the old behaviour. `--perf-log`'s pitch range
+shows the effect.
+
 **One clock.** Every machine in a network game paces on the exact arcade clock
 (57.52 Hz), whatever its display, as with variable refresh or `--exact`: the
 machines must make frames at one rate, and a machine following a 60 Hz display
@@ -2543,7 +2574,10 @@ per other machine every five seconds, a `delay` line per change with its reason
 and a `net verdict` line when the verdict changes and at the end. `REMODEL_TEST_REFRESH_HZ=N` (test only) makes
 the player believe its display refreshes at N Hz, which a headless compositor
 does not report, to exercise the display-following pacing.
-`REMODEL_TEST_NET_PHASE_MS=N` (test only) moves this machine's frame schedule in a
+`REMODEL_TEST_SLOW_EMU=F` (test only, 0.5 up to but not 1, wherever the game follows the clock rather than a
+display: a network game, `--exact`, variable refresh, a headless run) makes this machine's clock
+run at F of the arcade's, as a slow computer would (`0.9`: 90%), to measure the audio's pitch
+against steady slowness. `REMODEL_TEST_NET_PHASE_MS=N` (test only) moves this machine's frame schedule in a
 network game N milliseconds later once, at frame 600 (an offset, not a rate change; negative or
 non-finite values are ignored), a steady offset from the others (past the delay's slack the other
 machine then waits at every boundary, until it slips its schedule); nothing in the records, D
