@@ -141,6 +141,32 @@ new from the board model.
 4. The OUTPUT TEST (lamps) and GAME ASSIGNMENTS' settings (where they live
    in backup RAM).
 
+## Stage select: "SHOOT TO SELECT" (issue #46)
+
+Investigated 2026-12-17; fixed (issue #46; the rule is inferred from two screens, docs/hw/tilemap.md section 3).
+
+- *Confirmed (by running it, `coin-start` frames 1320-1380):* the text
+  "SHOOT TO SELECT" is hidden behind the grey city model under the three
+  photos (only "10 SE" between buildings shows).
+- *Confirmed (tile RAM at frame 1350):* the text is plane A (map 0, tiles
+  `0x1F80`-`0x1FB4`, rows 37-38) with the **priority bit clear**; the grey
+  city and the arrows are plane B (map 2, tiles from `0x9E28`, a grey ramp
+  bank) with the priority bit **set**. The tile registers (scroll, mask,
+  `0x01020000` area) are all zero in that scene. The city is not a 3D
+  model: the same pixels carry plane B's pen. About 1,775 of 3,097 text
+  pixels sit under a non-zero pen of that B image.
+- Cause: reModel draws every priority-1 pixel (B, then A) after the 3D layer
+  and after all priority-0 pixels, so plane B priority 1 lands over plane A
+  priority 0. The game draws A (the text) in front of B whatever B's bit.
+- *Unconfirmed:* the general rule on hardware. Frames where plane A's
+  priority-0 pixel meets plane B's priority-1 pixel were seen only here and
+  in Last Bronx's character select (zero such pixels in the sampled coin-start
+  frames of the other 29 games with ROMs). reModel draws A's pixel at A's
+  priority, under any 3D, so the text shows whole in front of the city; this
+  is the #46 report of the real game's picture, not a general rule. What the
+  rule is on hardware, and the Last Bronx inference, are in
+  docs/hw/tilemap.md section 3.
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,
