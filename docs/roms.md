@@ -85,7 +85,9 @@ chunk headers, walked before decoding (they fix every chunk's unpacked size),
 add up to the declared size with no unit over 64 MiB, and it never stops such a
 decode early. Other blocks decode on one thread under the 256 MB limit, which
 the crate checks against the smaller of the declared dictionary and the block's
-size. Archives 7-Zip packs with `-mmt1`, or in one unit, decode on one thread
+size (for LZMA and LZMA2; a PPMd model counts in full). A block is also kept off
+threads when its packed size is well over its unpacked size, as the threaded
+reader buffers a unit's compressed bytes whole. Archives 7-Zip packs with `-mmt1`, or in one unit, decode on one thread
 (about 4x slower on those).
 
 Cold and warm `make scan` on the 32 sets here (61 supported games, 93 listed

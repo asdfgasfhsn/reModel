@@ -98,8 +98,9 @@ fn cache() -> std::sync::MutexGuard<'static, BlockCache> {
 }
 
 /// The dictionary (or model) memory block `block` asks its decoder for, in KiB: the largest of
-/// its LZMA, LZMA2 and PPMd coders', each capped at the block's unpacked size (the decoder uses no
-/// more, and the crate's own check does the same), the other methods and filters needing little.
+/// its LZMA, LZMA2 and PPMd coders'. An LZMA or LZMA2 dictionary counts as no more than the block's
+/// unpacked size (the decoder uses no more, and the crate's own check does the same, at least 4 KiB);
+/// a PPMd model counts in full, as the crate charges it. Other methods and filters need little.
 fn dictionary_kb(archive: &Archive, block: usize) -> usize {
     use sevenz_rust2::EncoderMethod as M;
     let unpacked = archive.blocks[block].get_unpack_size();
@@ -120,7 +121,8 @@ fn dictionary_kb(archive: &Archive, block: usize) -> usize {
                 id if id == M::ID_PPMD => u32::from_le_bytes(p.get(1..5)?.try_into().ok()?) as u64,
                 _ => return None,
             };
-            Some((bytes.min(unpacked).max(4096) / 1024) as usize)
+            let bytes = if id_is_ppmd(c) { bytes } else { bytes.min(unpacked).max(4096) };
+            Some((bytes / 1024) as usize)
         })
         .max()
         .unwrap_or(0)
@@ -151,16 +153,26 @@ const MT_MAX: u64 = 64 << 20;
 /// chunk, so what is checked here is what the decoder produces.
 fn checked_lzma2_units(archive: &Archive, block: usize, f: &mut File) -> Option<u64> {
     use sevenz_rust2::EncoderMethod as M;
-    use std::io::{Read, Seek, SeekFrom};
     let b = &archive.blocks[block];
     if b.coders.len() != 1 || b.coders[0].encoder_method_id() != M::ID_LZMA2 || b.get_unpack_size() > MT_MAX {
         return None;
     }
     let pack = *archive.stream_map.block_first_pack_stream_index().get(block)?;
-    let start = sevenz_rust2::SIGNATURE_HEADER_SIZE
-        + archive.pack_pos()
-        + *archive.stream_map.pack_stream_offsets().get(pack)?;
-    let end = start + *archive.pack_sizes().get(pack)?;
+    let offset = archive.pack_pos().checked_add(*archive.stream_map.pack_stream_offsets().get(pack)?)?;
+    vet_units(f, offset, *archive.pack_sizes().get(pack)?, b.get_unpack_size())
+}
+
+/// [`checked_lzma2_units`] for a packed stream of `packed` bytes at `offset` (after the 32-byte
+/// signature header) in `f` that should unpack to `unpacked`.
+fn vet_units(f: &mut File, offset: u64, packed: u64, unpacked: u64) -> Option<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+    // The threaded reader buffers a unit's whole compressed bytes before a worker starts, so the
+    // packed stream must be about the size of what it unpacks to (LZMA2 never packs data larger).
+    if unpacked > MT_MAX || packed > unpacked + unpacked / 64 + 4096 {
+        return None;
+    }
+    let start = sevenz_rust2::SIGNATURE_HEADER_SIZE.checked_add(offset)?;
+    let end = start.checked_add(packed)?;
     let (mut at, mut total, mut unit, mut biggest) = (start, 0u64, 0u64, 0u64);
     while at < end {
         f.seek(SeekFrom::Start(at)).ok()?;
@@ -181,7 +193,7 @@ fn checked_lzma2_units(archive: &Archive, block: usize, f: &mut File) -> Option<
                 }
                 unit += size;
                 total += size;
-                at += 3 + size;
+                at = at.checked_add(3 + size)?;
             }
             0x80..=0xFF => {
                 if n < 5 {
@@ -195,16 +207,26 @@ fn checked_lzma2_units(archive: &Archive, block: usize, f: &mut File) -> Option<
                 }
                 unit += unpacked;
                 total += unpacked;
-                at += 5 + (control >= 0xC0) as u64 + packed;
+                at = at.checked_add(5 + (control >= 0xC0) as u64 + packed)?;
             }
             _ => return None,
         }
-        if total > b.get_unpack_size() {
+        if total > unpacked {
             return None;
         }
     }
     biggest = biggest.max(unit);
-    (total == b.get_unpack_size() && biggest <= MT_MAX).then_some(biggest)
+    (total == unpacked && biggest <= MT_MAX).then_some(biggest)
+}
+
+fn id_is_ppmd(c: &sevenz_rust2::Coder) -> bool {
+    c.encoder_method_id() == sevenz_rust2::EncoderMethod::ID_PPMD
+}
+
+/// Of `wanted` threads, how many fit in [`MEMORY_KB`] when each holds a dictionary of `dict_kb` and a
+/// unit of `unit` bytes being decoded.
+fn threads_fitting(wanted: u32, dict_kb: usize, unit: u64) -> u32 {
+    wanted.min((MEMORY_KB as u64 / (dict_kb as u64 + unit / 1024 + 1)).max(1) as u32)
 }
 
 /// Whether blocks kept for a folder are held until its [`crate::BlockScope`] ends.
@@ -369,7 +391,7 @@ impl SevenZ {
             let mut f = File::open(&self.path).map_err(|e| err(e.to_string()))?;
             match checked_lzma2_units(&self.archive, block, &mut f) {
                 // Each thread holds a dictionary and a unit being decoded, and units queue up behind them.
-                Some(unit) => wanted.min((MEMORY_KB as u64 / (dict as u64 + unit / 1024 + 1)).max(1) as u32),
+                Some(unit) => threads_fitting(wanted, dict, unit),
                 None => 1,
             }
         } else {
@@ -703,5 +725,26 @@ pub(crate) mod tests {
         // The LZMA2 dictionary of a 200 kB block counts as the block's size, not the declared dictionary.
         assert!(dictionary_kb(&z.archive, 0) <= 256);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_block_packed_far_over_its_size_takes_one_thread_and_a_big_unit_lowers_the_count() {
+        let a = body(5, 300_000);
+        let (dir, path) = write("mtpacked", &sevenz_of(&[("a", &a)], true));
+        let z = SevenZ::open(&path).unwrap();
+        let mut f = File::open(&path).unwrap();
+        assert!(checked_lzma2_units(&z.archive, 0, &mut f).is_some());
+        let packed = z.archive.pack_sizes()[0];
+        let at = z.archive.pack_pos();
+        assert!(vet_units(&mut f, at, packed, 300_000).is_some());
+        assert_eq!(vet_units(&mut f, at, 400_000, 300_000), None, "packed far over its unpacked size");
+        // A crafted pack position or size does not overflow.
+        assert_eq!(vet_units(&mut f, u64::MAX, packed, 300_000), None);
+        assert_eq!(vet_units(&mut f, u64::MAX - 40, packed, 300_000), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Threads that fit in the memory limit: a small unit leaves all four, a big unit fewer.
+        assert_eq!(threads_fitting(4, 1024, 1 << 20), 4);
+        assert_eq!(threads_fitting(4, 1024, 64 << 20), 3, "262144 KiB / (1024 + 65536 + 1)");
+        assert_eq!(threads_fitting(4, 200 << 10, 64 << 20), 1);
     }
 }

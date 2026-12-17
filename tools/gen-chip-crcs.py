@@ -33,9 +33,11 @@ for sha in dropped:
     del found[sha]
 for d, _, names in os.walk(rom):  # loose chip files (a set folder)
     for n in names:
+        if n.lower().endswith((".zip", ".7z")):
+            continue
         data = open(os.path.join(d, n), "rb").read()
         sha = hashlib.sha1(data).hexdigest()
-        if sha in wanted and not n.lower().endswith((".zip", ".7z")):
+        if sha in wanted:
             found[sha] = zlib.crc32(data)
 for z in sorted(glob.glob(os.path.join(rom, "*.zip"))):
     if os.path.basename(z).lower().startswith("m2emu"):
