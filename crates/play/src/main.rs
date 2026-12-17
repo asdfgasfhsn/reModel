@@ -1814,6 +1814,9 @@ struct Play {
     bezel: Option<Bezel>,
     gpu: Option<Gpu>,
     keys: HashSet<KeyCode>,
+    /// Presses since the game last read its inputs (`controls::Taps`): a tap shorter than a
+    /// frame still reaches it.
+    taps: controls::Taps,
     gilrs: Option<Gilrs>,
     /// `gilrs` was built with its force feedback thread (a setting asked for
     /// rumble at start-up).
@@ -3896,7 +3899,16 @@ impl Play {
         let mut dirs = romset::StickDirs::default();
         let dirs = controls::read_sticks(&mut dirs, pad.as_ref(), tuning);
         let gate = pad::Gate::default();
-        let devices = controls::Devices { keys: &self.keys, pad, gate: &gate, tuning, dirs, steer: [0.0; 8] };
+        let devices = controls::Devices {
+            keys: &self.keys,
+            pad,
+            taps: self.taps.pad(None),
+            others: Vec::new(),
+            gate: &gate,
+            tuning,
+            dirs,
+            steer: [0.0; 8],
+        };
         inputcheck::with(|l| {
             if l.acts.len() != n {
                 let acts = (0..n)
@@ -3990,6 +4002,11 @@ impl Play {
             self.session.as_ref().map_or(0, |s| seated_players(s, &self.seats))
         };
         watch::run!(watch::MAIN, "gamepad poll");
+        // Presses are kept for the game's next read only while it is being played.
+        let playing = !self.launcher.open
+            && !self.menu.open
+            && self.photo.is_none()
+            && self.session.as_ref().is_some_and(|s| !s.preview);
         self.ff_housekeeping();
         if let Some(g) = &mut self.gilrs {
             // The controller check lists every connected device, with its elements' state.
@@ -4028,6 +4045,9 @@ impl Play {
                         self.seats.sight(ev.id, seats::pad_key(&p), seats::pad_detail(&p));
                     }
                     _ => {}
+                }
+                if let (true, gilrs::EventType::ButtonPressed(b, _)) = (playing, &ev.event) {
+                    self.taps.pad_press(ev.id, *b);
                 }
                 let press = matches!(ev.event, gilrs::EventType::ButtonPressed(..));
                 let moved = press || matches!(ev.event, gilrs::EventType::AxisChanged(..));
@@ -4078,9 +4098,7 @@ impl Play {
                     events.extend(pad::Event::from_gilrs(&ev.event).map(|e| (e, false, Some(seat))));
                     continue;
                 }
-                if matches!(ev.event, gilrs::EventType::ButtonPressed(..) | gilrs::EventType::AxisChanged(..))
-                    && self.pad != Some(ev.id)
-                {
+                if pad::takes_over(&ev.event) && self.pad != Some(ev.id) {
                     self.pad = Some(ev.id);
                     self.gate = pad::Gate::default();
                 }
@@ -4472,6 +4490,8 @@ impl Play {
     /// the game's bindings (`romset::Controls`), or the `--input` script.
     fn apply_inputs(&mut self) {
         self.apply_inputs_read();
+        // What was pressed since the last read has been read.
+        self.taps.clear();
         // A network game has no service or test switch (`operator_allowed`): whatever they are
         // bound to, on either path, they are let go.
         if let Some(s) = self.session.as_mut().filter(|s| s.net.is_some() && !s.preview) {
@@ -4493,6 +4513,9 @@ impl Play {
         self.poll_pads();
         let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
         let mouse_aim = self.mouse_aim();
+        // The keys held, and those pressed and let go since the last read.
+        let keys_now = self.taps.keys(&self.keys);
+        let taps = &self.taps;
         let Some(s) = &mut self.session else { return };
         if let Some(l) = s.link.as_mut() {
             // Link play: each player drives their machine, by their seat's devices.
@@ -4509,13 +4532,22 @@ impl Play {
                 }
                 let pad = gilrs.and_then(|g| seat.pad.map(|id| g.gamepad(id)));
                 let dirs = controls::read_sticks(&mut seat.dirs, pad.as_ref(), tuning);
-                let keys = if l.keyboard == Some(i) { &self.keys } else { &none };
+                let keys = if l.keyboard == Some(i) { &*keys_now } else { &none };
                 if self.steer_filters.len() <= i {
                     self.steer_filters.resize(i + 1, steer::SteerFilter::default());
                 }
                 let raw = pad.as_ref().map(controls::raw_axes);
                 let steer = self.steer_filters[i].step(raw.as_ref(), tuning);
-                let devices = controls::Devices { keys, pad, gate: &seat.gate, tuning, dirs, steer };
+                let devices = controls::Devices {
+                    keys,
+                    pad,
+                    taps: taps.pad(seat.pad),
+                    others: Vec::new(),
+                    gate: &seat.gate,
+                    tuning,
+                    dirs,
+                    steer,
+                };
                 model2::input::apply_player(&mut m.bus, &[(&s.bindings, &devices)]);
             }
             return;
@@ -4529,7 +4561,8 @@ impl Play {
             let loose_pad =
                 self.pad.filter(|&id| self.seats.seat_of(seats::Who::Pad(id)).is_none_or(|seat| seat >= players));
             let frame = cabinet::Frame {
-                keys: &self.keys,
+                keys: &keys_now,
+                taps,
                 gilrs: self.gilrs.as_ref(),
                 seats: &self.seats,
                 players,
@@ -4549,7 +4582,7 @@ impl Play {
         // are the menu's, the game's let go.
         let in_menu = self.menu.open;
         let none = HashSet::new();
-        let (pad, keys) = if in_menu { (None, &none) } else { (pad, &self.keys) };
+        let (pad, keys) = if in_menu { (None, &none) } else { (pad, &*keys_now) };
         match &s.script {
             Some(script) => script.apply(s.machine.frames, &mut s.machine.bus),
             None => {
@@ -4569,7 +4602,25 @@ impl Play {
                 }
                 // Operator mode: the pad's d-pad down and A are service and test, not the game's.
                 self.gate.operator = self.operator.as_ref().is_some_and(|o| o.remaps_pad());
-                let devices = controls::Devices { keys, pad, gate: &self.gate, tuning, dirs, steer };
+                // The other pads that hold no seat play P1 too, their buttons beside this one's.
+                let others: Vec<_> = match (&self.gilrs, in_menu) {
+                    (Some(g), false) => g
+                        .gamepads()
+                        .filter(|(id, _)| Some(*id) != self.pad && self.seats.seat_of(seats::Who::Pad(*id)).is_none())
+                        .map(|(id, p)| (p, taps.pad(Some(id))))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                let devices = controls::Devices {
+                    keys,
+                    pad,
+                    taps: taps.pad(self.pad),
+                    others,
+                    gate: &self.gate,
+                    tuning,
+                    dirs,
+                    steer,
+                };
                 let bus = &mut s.machine.bus;
                 let b = &s.bindings;
                 model2::input::apply_player(bus, &[(b, &devices)]);
@@ -6817,6 +6868,7 @@ impl Play {
         // Keys held when the menu opened would stay pressed otherwise; the
         // pad's Start and Select are kept from the game until released.
         self.keys.clear();
+        self.taps.clear();
         self.steer_filters.clear();
         self.gate.menu_changed();
         if let Some(l) = self.session.as_mut().and_then(|s| s.link.as_mut()) {
@@ -7769,6 +7821,7 @@ impl ApplicationHandler<Wake> for Play {
                 }
                 if pressed {
                     self.keys.insert(code);
+                    self.taps.key_press(code);
                 } else {
                     self.keys.remove(&code);
                 }
@@ -7953,6 +8006,7 @@ fn main() {
         bezel: None,
         gpu: None,
         keys: HashSet::new(),
+        taps: controls::Taps::default(),
         gilrs,
         ff_main,
         ff_own: None,

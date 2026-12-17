@@ -44,6 +44,13 @@ documentation and hasn't been contradicted yet.
 - *Confirmed:* coin 1 is IN0 bit 0 and start is IN0 bit 6 (active low). A
   scripted coin and start go through course select and skater select into
   a race: the HUD timer, checkpoints and hints all run.
+- *Confirmed (2026-12-18, #32):* a jump needs one frame. A `jumpfront` of 1, 2, 3 or
+  10 frames at the same frame of a Novice race (a scripted run; the skater's height, `pos-y`,
+  watched every frame) gives the same jump, frame for frame, and differs from a run with no
+  jump from the first frame; at the start of the race and later in it. The game reads IN0
+  once a frame and takes the press edge itself, so no hold or debounce is needed, but a
+  press that comes and goes between two of the player's reads of the pad never reaches it
+  (`docs/play.md`, "How the game reads the keys and buttons").
 - *Confirmed:* the other controls, each from the game's response to a
   scripted press (all active low):
   - select right is IN0 bit 4 and select left is IN0 bit 7: they move the

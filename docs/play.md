@@ -2682,6 +2682,24 @@ The player's own keys are the same for every game:
 
 F1 and F2 are the cabinet's Service and Test switches, bound for every game (below).
 
+### How the game reads the keys and buttons
+
+The game reads its controls once a game frame (17 ms), as a level: what is held at that
+moment. A key or pad button pressed and let go between two reads would never be seen, so
+the player keeps every press since the last read and the next read sees it held, for one
+frame; the read after it sees what is held then. A normal press is not made longer, and
+the arcade's own timing is untouched (replays, recordings and `--input` scripts set the
+game's inputs directly and do not go through this). Start, Select and Mode keep the
+gate's own timing (Start and Select, "Gamepad shortcuts" below). One frame is enough for
+Top Skater's jump (`docs/games/topskatr.md`).
+
+Pads: the pad last used is the one the menu, the sticks and Start and Select follow. It
+changes when another pad presses a button or moves a stick or trigger more than half way,
+not on a stick that drifts or a motion sensor (a second, virtual device for the same pad,
+which Steam Input can add, sent such events and took the controls from the pad being played).
+The buttons of every other connected pad that holds no seat also play P1, beside the pad
+in use, so a press on any of them reaches the game; their sticks do not steer.
+
 ### Gamepad shortcuts
 
 A gamepad has the same player's own functions, on **Select** (Back on an

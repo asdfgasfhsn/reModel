@@ -15,6 +15,8 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- Input (#32, Top Skater's jump registering about one press in four): a press shorter than one game frame (17 ms) is no longer lost. The game reads its controls once a frame as a level, so a key or pad button pressed and let go between two reads was never seen; the player now keeps every press since the last read and the next read sees it held for one frame (a one-frame jump press is enough: the game takes the edge itself, checked by running it with presses of 1, 2, 3 and 10 frames). Pads: a second device for one pad (a Steam Input virtual pad beside the real one) or a drifting stick no longer takes the controls from the pad being played (a pad now takes over on a button press or a stick or trigger moved more than half way), and the buttons of every other connected pad that holds no seat play P1 beside it. Benchmark hashes and save states are unchanged. Unconfirmed against the reporter's hardware (no controller check results from them yet).
+
 ## 0.21.0-rc5 (2026-12-18): ROM sets in 7z archives, a steadier network sound
 
 A fifth release candidate: rc4 and two changes since. ROM sets can be kept as 7z archives as well as zips (#51), and in network link play the sound no longer slides down in pitch after a long hold. Benchmark hashes and save states are unchanged; the protocol stays 6, but a machine only joins one of the same version.

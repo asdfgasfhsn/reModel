@@ -29,6 +29,27 @@ impl Event {
     }
 }
 
+/// Whether a gilrs event from a pad that is not the one in use makes it the one in use: a
+/// button press, or a stick or trigger moved well off its rest. A device that only drifts or
+/// jitters (a second, virtual pad that a Steam Input setup adds beside the real one, a
+/// motion sensor) must not take the controls from the pad being played, which would drop
+/// what that pad holds and hand the game a pad that holds nothing.
+pub fn takes_over(ev: &gilrs::EventType) -> bool {
+    match *ev {
+        gilrs::EventType::ButtonPressed(..) => true,
+        gilrs::EventType::AxisChanged(_, v, _) => deliberate(v),
+        _ => false,
+    }
+}
+
+/// Whether an axis value is a stick or trigger moved on purpose, not drift or jitter.
+fn deliberate(v: f32) -> bool {
+    v.abs() >= TAKE_OVER_DEFLECTION
+}
+
+/// How far an axis goes to take the controls (a stick or trigger half way).
+const TAKE_OVER_DEFLECTION: f32 = 0.5;
+
 /// The gamepad as `Nav`s: buttons, and the d-pad and left stick repeating
 /// while held.
 #[derive(Default)]
@@ -334,6 +355,12 @@ impl Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_big_deflection_is_deliberate() {
+        assert!(deliberate(-0.8) && deliberate(0.5) && deliberate(1.0));
+        assert!(!deliberate(0.04) && !deliberate(-0.3) && !deliberate(0.0));
+    }
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
