@@ -2574,7 +2574,7 @@ per other machine every five seconds, a `delay` line per change with its reason
 and a `net verdict` line when the verdict changes and at the end. `REMODEL_TEST_REFRESH_HZ=N` (test only) makes
 the player believe its display refreshes at N Hz, which a headless compositor
 does not report, to exercise the display-following pacing.
-`REMODEL_TEST_SLOW_EMU=F` (test only, 0.5 to 1, wherever the game follows the clock rather than a
+`REMODEL_TEST_SLOW_EMU=F` (test only, 0.5 up to but not 1, wherever the game follows the clock rather than a
 display: a network game, `--exact`, variable refresh, a headless run) makes this machine's clock
 run at F of the arcade's, as a slow computer would (`0.9`: 90%), to measure the audio's pitch
 against steady slowness. `REMODEL_TEST_NET_PHASE_MS=N` (test only) moves this machine's frame schedule in a

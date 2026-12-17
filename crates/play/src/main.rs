@@ -2088,7 +2088,7 @@ fn frame_budget(refresh: Option<f64>, exact: bool) -> Duration {
 /// moves, only when a frame runs.
 const NET_PHASE_FRAME: u64 = 600;
 
-/// `REMODEL_TEST_SLOW_EMU=F` (test only; 0.5 to 1): this machine's own clock
+/// `REMODEL_TEST_SLOW_EMU=F` (test only; 0.5 up to but not 1): this machine's own clock
 /// runs at F of the arcade's, as a slow computer would make F of the frames a
 /// second, to measure the audio's rate control against steady slowness
 /// (docs/play.md, "Test hooks"). It applies wherever the game follows the
@@ -5134,7 +5134,7 @@ impl Play {
                     held.into_iter().chain(Some(ended).filter(|d| !d.is_zero())).max().map(|h| h.as_secs_f64() * FPS);
                 let ran_f = match &s.net {
                     // The forgiveness is for the hold still on; what kind of slowness this
-                    // is, for the longest of them (`NetFeed::feed`).
+                    // is, for the longest of them (`NetFeed::feed_longest`).
                     Some(_) => self.net_feed.feed_longest(
                         dt,
                         ran as f64 + credit as f64,
