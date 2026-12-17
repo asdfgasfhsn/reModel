@@ -131,6 +131,7 @@ to a fresh boot and the GAME ASSIGNMENTS page read back):
   changed, the saved first copy still carries the sum of the defaults, and the second copy is a
   copy of the first with its marker (so `link-settings` reports a changed image's sums as differing; the
   defaults' first save is right). The sums in an image `LinkSettings::image` writes are right.
+  *Confirmed (2026-12-18, a scripted test-menu pass on a fresh EEPROM changing LINK TYPE to CAR NO1 and LINK MAX to 3, bytes `0x19`/`0x1A` `01 01` to `03 00`): `link-settings` reports copy 0 stored `0x05d8`, computed `0x05d9`, the defaults' sum.* A host's `eeprom.bin` saved this way is a record the game keeps, so `LinkPlay::host_base` accepts `sgt24h`'s by the marker (`RecordCrc::accepted`), not the sum; `make link-net-test`'s `hostbase-menu` runs such a file. The other kinds' sums were not stale in the saves checked (the game's own saves of the defaults, and `indy500`'s save routine read from its code, section 2); a test-menu save that changes a setting under a stale sum was not looked for in them: *unconfirmed*.
 
 `sgt24h` keeps its LINK TYPE and LINK MAX here (bytes `0x19`-`0x1C`, `docs/games/sgt24h.md`) but its coin
 settings, FREE PLAY included, in the backup SRAM, which reModel does not keep between runs

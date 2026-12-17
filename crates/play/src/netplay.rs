@@ -257,11 +257,7 @@ impl NetPlay {
                 }
                 self.pending = false;
                 self.delay = self.link.delay();
-                let waited = self
-                    .waiting_since
-                    .take()
-                    .map(|t| t.elapsed())
-                    .filter(|w| !linknet::driver::is_start_wait(self.link.stalls.boundaries, *w));
+                let waited = self.waiting_since.take().map(|t| t.elapsed()).filter(|_| !self.link.start_wait_now);
                 self.longest_ended = self.longest_ended.max(waited.unwrap_or_default());
                 self.holds.note(
                     m.frames,

@@ -548,6 +548,12 @@ fn run_session(
         st.stall_time.as_secs_f64() * 1000.0,
         st.longest.as_secs_f64() * 1000.0
     );
+    if !st.start_wait.is_zero() {
+        println!(
+            "link-net      start wait {:.1} s (the others' game loading; not in the stall counts)",
+            st.start_wait.as_secs_f64()
+        );
+    }
     println!(
         "link-net      late frames {late} of {} (behind 60 Hz by over 4 ms of its own, longest {:.1} ms)",
         m.frames,

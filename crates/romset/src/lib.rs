@@ -250,7 +250,7 @@ impl LinkPlay {
                         &s.record[head]
                     ));
                 }
-                s.crc.check(file).map_err(|e| format!("checksum: {e}"))?;
+                s.crc.accepted(file, s.record)?;
                 return Ok(file);
             }
             SettingsStore::IoBoard => (crate::kept::IO_BYTES, 8),
@@ -480,6 +480,25 @@ impl RecordCrc {
             }
         }
         Ok(())
+    }
+
+    /// Whether the game itself keeps `image` as its record, `record` being the game's own
+    /// default one: for the records whose checksum the game checks, [`Self::check`]; for
+    /// [`SumKind::ByteSum`] (`sgt24h`), where the game keeps a record with a stale sum (its test
+    /// menu saves a changed setting under the defaults' sum) and decides by the marker word in
+    /// the first copy, that marker.
+    pub fn accepted(&self, image: &[u8], record: &[u8]) -> Result<(), String> {
+        match (self.kind, self.copy_clear) {
+            (SumKind::ByteSum, Some(m)) => {
+                let at = self.at + m;
+                if image[at..at + 2] == record[at..at + 2] {
+                    Ok(())
+                } else {
+                    Err(format!("the game's marker is not in the first copy (at {at:#x})"))
+                }
+            }
+            _ => self.check(image).map_err(|e| format!("checksum: {e}")),
+        }
     }
 
     /// Store the checksum in the image (and rewrite the second copy from the first).

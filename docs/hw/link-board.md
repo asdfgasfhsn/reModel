@@ -1940,7 +1940,7 @@ both copies of the `S32A` record (`docs/hw/eeprom-records.md`, start value `0xDE
 (the two between have their rank flashing) on four. **Free play**: COIN ASSIGNMENTS #27 (15 presses from the default #12): bytes `0x10` 0x0B -> 0x1A, `0x11`
 0 -> 1, `0x12` 2 -> 1.
 
-### 17.3a Three machines (fixed 2026-12-18)
+### 17.3a Three and four machines (fixed 2026-12-18)
 
 *Confirmed (by running it):* with three or four machines (`link-run --nodes 3`, and over a network with `remodel-play --host --net-players 3`) every machine stayed on "CHECK NETWORK ... NETWORK STATUS OK" with
 "**ERROR: COPYING SETTING DATA**", and the two slaves both showed "NETWORK NODE ID 3" (four machines: 4). Cause (found by running it, with a watch on the game's counters and a dump of the link RAM): the hub
@@ -1948,8 +1948,7 @@ numbers the nodes master first, the others in the order they started (`start_fra
 after the first, which this game makes. A machine read its own record's start frame (151) against the others' older records (150), so each slave put the other first and read ID 3 from `0x1A10002`.
 The game numbers a block by the ID in its first byte; the master then counted the settings message ("copying setting data", per-node counters at `0x585ED0`, row 5) twice for node 3 and never for node 2, and waited for ever.
 `start_frame` is now the frame of the first write of 1 (a later write of 1 leaves it, a write of 0 and then 1 starts again), so every view numbers the nodes alike. The same race now comes up on three
-machines (1st/3, 2nd/3, 3rd/3) and four (the four skiers in their colours). `link-run` ends with an error if two machines hold the same ID register. The ID bug was not specific to this game, but only
-this one stopped on it: the others read their identity from the settings record, not from the register's value.
+machines (1st/3, 2nd/3, 3rd/3) and four (the four skiers in their colours). `link-run` ends with an error if two machines hold the same ID register. The numbering was not specific to this game, but only this one stopped on it; that the other games take their identity from the settings record and not from the register's value is *unconfirmed* (not tested game by game). Three machines raced over a network with `srallyc`, `daytona`, `indy500`, `motoraid`, `waverunr`, `sgt24h`, `overrev` and `stcc` (the real player, loopback, 2026-12-18); `manxtt` (menu offers two) and `von` (two machines by design) were run with two. The same screen with three and four players (`remodel-play --players 3`/`4`) races for `skisuprg` too (1st/3 to 3rd/3, 1st/4 to 4th/4).
 
 ### 17.4 Checks
 

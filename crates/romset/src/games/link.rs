@@ -645,6 +645,7 @@ static SKISUPRG_FREE_PLAY: &[FreePlayByte] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SumKind;
 
     #[test]
     fn free_play_sets_the_game_bytes_and_comes_out_again() {
@@ -778,11 +779,18 @@ mod tests {
             let (base, why) = p.host_base(Some(&good), None, false);
             assert_eq!((why, base.is_some()), (None, true), "{id}: a game-saved file is used");
             // One settings byte changed under its checksum: refused, the defaults, with the reason.
+            // (`sgt24h`'s game keeps a record with a stale sum, so its damage is the marker.)
             let mut bad = good.clone();
             let at = if p.role_off == 0x14 { 0x15 } else { 0x14 };
-            bad[at] ^= 0x01;
+            let byte_sum = p.settings.crc.kind == SumKind::ByteSum;
+            if byte_sum {
+                let m = p.settings.crc.at + p.settings.crc.copy_clear.unwrap();
+                bad[m] ^= 0x01;
+            } else {
+                bad[at] ^= 0x01;
+            }
             let (base, why) = p.host_base(Some(&bad), None, false);
-            assert!(why.is_some_and(|w| w.contains("checksum")), "{id}: damaged");
+            assert!(why.is_some_and(|w| w.contains(if byte_sum { "marker" } else { "checksum" })), "{id}: damaged");
             assert_eq!(base, None, "{id}");
             // Wrong sizes.
             for len in [0, 64, 127, 129, 512, 1024] {
@@ -812,6 +820,27 @@ mod tests {
             assert_eq!(img[at], host[at], "{id}: the host's setting reaches the session");
             p.settings.crc.check(&img).unwrap();
         }
+    }
+
+    /// `sgt24h`'s test menu saves a changed setting under the defaults' byte sum and the game
+    /// keeps such a record (docs/hw/eeprom-records.md section 3): a host's file saved that way is
+    /// used, its setting reaching the session, and only a lost marker refuses it.
+    #[test]
+    fn a_hosts_sgt24h_file_with_the_menus_stale_sum_is_used() {
+        let p = link_play("sgt24h").unwrap();
+        let mut f = eeprom_file("sgt24h");
+        f[0x14] ^= 0x01; // a setting changed, the sums left as the defaults'
+        f[0x28 + 0x14 - 0x08] ^= 0x01; // and in the second copy, as the menu leaves it
+        assert!(p.settings.crc.check(&f).is_err(), "the sum is stale");
+        let (base, why) = p.host_base(Some(&f), None, false);
+        assert_eq!(why, None);
+        let img = p.settings.image(base.as_deref(), p.role_off, 0, &[]);
+        assert_eq!(img[0x14], f[0x14], "the host's setting reaches the session");
+        p.settings.crc.check(&img).unwrap();
+        // No marker in the first copy: the game rebuilds it, so the file is refused.
+        f[0x10] = 0;
+        f[0x11] = 0;
+        assert!(p.host_base(Some(&f), None, false).1.is_some_and(|w| w.contains("marker")));
     }
 
     #[test]
