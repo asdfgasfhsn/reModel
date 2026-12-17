@@ -5115,7 +5115,7 @@ impl Play {
                     held.into_iter().chain(Some(ended).filter(|d| !d.is_zero())).max().map(|h| h.as_secs_f64() * FPS);
                 if s.net.is_some() {
                     if let Some(snd) = s.sound.as_mut() {
-                        snd.set_net_slow(self.net_feed.slow());
+                        snd.set_net_slow(self.net_feed.steady());
                     }
                 }
                 for snd in s.sound.iter_mut().chain(others) {

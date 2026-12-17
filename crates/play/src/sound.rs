@@ -35,7 +35,7 @@ const TARGET_TAU: f64 = 0.5;
 /// geometrizer would bend the pitch down at every cluster of them. A hold that
 /// lasts longer is followed, but the pitch goes no lower than
 /// `NET_PITCH_CAP_CENTS`; a game that is steadily behind with nothing held
-/// (a slow computer or peer: `NetFeed::slow`) is followed as in a
+/// (a slow computer or peer: `NetFeed::steady`) is followed as in a
 /// single-player game, without the cap.
 pub const NET_SHORT_HOLD_FRAMES: f64 = 6.0;
 /// The queue a network game's audio holds at the least (seconds) once
@@ -181,8 +181,13 @@ pub fn net_feed(ran: f64, due: f64, held: Option<f64>) -> f64 {
 pub struct NetFeed {
     ran: f64,
     due: f64,
-    /// What the last `feed` judged.
-    slow: bool,
+    /// The current second's frames run and due, and for each of the last
+    /// `Self::SECONDS` whole seconds whether it ran under `Self::STEADY_PACE`
+    /// of what fell due (the newest in bit 0), for `steady`.
+    win: (f64, f64, f64),
+    low: u32,
+    seconds: u32,
+    steady: bool,
 }
 
 impl NetFeed {
@@ -190,11 +195,21 @@ impl NetFeed {
     /// must have run for holds to be forgiven (the rate control's own `ON_PACE`).
     pub const TAU: f64 = 5.0;
     pub const ON_PACE: f64 = model2::pacing::Pace::ON_PACE;
+    /// Steady slowness, as against hiccups (a cluster of holds slows one
+    /// second or two and the rest run at the clock): at least `STEADY_OF`
+    /// of the last `SECONDS` seconds ran under `STEADY_PACE` of the frames
+    /// due. Only then is the pitch left to follow the game below the cap
+    /// (`Pace::set_net_slow`); it ends when fewer than `STEADY_OFF` were.
+    pub const SECONDS: u32 = 10;
+    pub const STEADY_PACE: f64 = 0.95;
+    pub const STEADY_OF: u32 = 8;
+    pub const STEADY_OFF: u32 = 5;
 
-    /// The last `feed` found the game steadily slower than the clock, not
-    /// having hiccups.
-    pub fn slow(&self) -> bool {
-        self.slow
+    /// The game has been steadily slower than the clock for seconds on end
+    /// (a slow peer, a machine waiting at every boundary), not having
+    /// hiccups (`Self::SECONDS`).
+    pub fn steady(&self) -> bool {
+        self.steady
     }
 
     /// As `net_feed`, for a redraw `dt` seconds after the last, with the
@@ -208,10 +223,18 @@ impl NetFeed {
             let k = (-dt / Self::TAU).exp();
             self.ran = self.ran * k + ran;
             self.due = self.due * k + due;
+            self.win = (self.win.0 + ran, self.win.1 + due, self.win.2 + dt);
+            if self.win.2 >= 1.0 {
+                let low = self.win.1 > 0.0 && self.win.0 < self.win.1 * Self::STEADY_PACE;
+                self.low = (self.low << 1 | u32::from(low)) & ((1 << Self::SECONDS) - 1);
+                self.seconds = (self.seconds + 1).min(Self::SECONDS);
+                self.win = (0.0, 0.0, 0.0);
+                let n = self.low.count_ones();
+                self.steady = if self.steady { n >= Self::STEADY_OFF } else { self.seconds >= Self::SECONDS && n >= Self::STEADY_OF };
+            }
         }
         // Under a few seconds of history (200 frames due) can't tell a hiccup from a drain.
         let slow = self.due > 200.0 && self.ran < self.due * Self::ON_PACE;
-        self.slow = slow;
         if slow {
             ran
         } else {
@@ -550,7 +573,7 @@ impl Sound {
         }
     }
 
-    /// A network game's game is steadily slow (`NetFeed::slow`): its pitch
+    /// A network game's game is steadily slow (`NetFeed::steady`): its pitch
     /// follows it without the cap (`Pace::set_net_slow`).
     pub fn set_net_slow(&mut self, slow: bool) {
         self.pace.set_net_slow(slow);
@@ -863,7 +886,7 @@ mod tests {
             for i in 0..60 * 60 {
                 let ran = feed.feed(dt, due * 0.9, due, None);
                 if exempt {
-                    pace.set_net_slow(feed.slow());
+                    pace.set_net_slow(feed.steady());
                 }
                 let step = pace.update(dt, 1.0, ran, due, Some(q), NET_AUDIO_TARGET);
                 q += ran / model2::pacing::FPS / step - dt;
@@ -883,5 +906,29 @@ mod tests {
         // Held to the cap alone, the queue would run dry again and again.
         let (under, _) = run(false);
         assert!(under > 10, "{under} underruns without the exemption");
+    }
+
+    #[test]
+    fn clusters_of_holds_are_not_steady_slowness() {
+        // A hold of 18 redraws (the game making none) every 4 s, and every 2 s with
+        // 12 redraws: some seconds low, most not; only a run of low seconds is steady.
+        for (burst, every) in [(18, 240), (12, 120)] {
+            let mut feed = NetFeed::default();
+            let dt = 1.0 / 60.0;
+            let mut ever = false;
+            for i in 0..60 * 120 {
+                let held = i % every < burst;
+                let frames = (i % every + 1) as f64;
+                feed.feed(dt, if held { 0.0 } else { 1.0 }, 1.0, held.then_some(frames.min(5.0)));
+                ever |= feed.steady();
+            }
+            assert!(!ever, "{burst} of {every}");
+        }
+        // Every other redraw held (half the frames): steady.
+        let mut feed = NetFeed::default();
+        for i in 0..60 * 20 {
+            feed.feed(1.0 / 60.0, f64::from(i % 2), 1.0, None);
+        }
+        assert!(feed.steady());
     }
 }

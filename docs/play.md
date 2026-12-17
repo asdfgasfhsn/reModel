@@ -2425,8 +2425,8 @@ down by more than about 100 cents, a semitone, plus the queue's own 1% trim
 `wifi-spiky`). A hold deeper than the queue drains it, and it re-primes after
 a short gap instead of sliding lower. Neither rule applies while the game is
 steadily slow with nothing held (a slow peer, or a machine waiting at every
-boundary: under 97% of the frames due over the last five seconds, the same
-test that stops holds being forgiven): the pitch then follows the game down
+boundary: at least 8 of the last 10 seconds ran under 95% of the frames
+due, which a cluster of holds does not do, `sound::NetFeed::steady`): the pitch then follows the game down
 as in a single-player game, since a capped pitch would let the queue run dry
 every second or two for as long as it lasted. Upward correction is as in a
 single-player game, and single-player and same-screen link audio does
