@@ -143,7 +143,7 @@ new from the board model.
 
 ## Stage select: "SHOOT TO SELECT" (issue #46)
 
-Investigated 2026-12-17; fixed (issue #46; rule in docs/hw/tilemap.md section 3: plane A's low-priority pixel hides plane B's high-priority one, here with no 3D under it).
+Investigated 2026-12-17; fixed (issue #46; the rule is inferred from two screens, docs/hw/tilemap.md section 3).
 
 - *Confirmed (by running it, `coin-start` frames 1320-1380):* the text
   "SHOOT TO SELECT" is hidden behind the grey city model under the three
@@ -159,12 +159,13 @@ Investigated 2026-12-17; fixed (issue #46; rule in docs/hw/tilemap.md section 3:
   and after all priority-0 pixels, so plane B priority 1 lands over plane A
   priority 0. The game draws A (the text) in front of B whatever B's bit.
 - *Unconfirmed:* the general rule on hardware. Frames where plane A's
-  priority-0 pixel meets plane B's priority-1 pixel were seen only here
-  (zero such pixels in `vcop`, `hotd`, `topskatr`, `daytona`, `vf2`, `doa`,
-  `fvipers`, `srallyc`, `dynamcop` coin-start runs); whether A is above B
-  always, or A priority 0 stays below 3D, is not known. Making A's
-  priority-0 pixel win over B's priority-1 pixel (nothing else changed)
-  draws the text whole in front of the city in the software renderer.
+  priority-0 pixel meets plane B's priority-1 pixel were seen only here and
+  in Last Bronx's character select (zero such pixels in the sampled coin-start
+  frames of the other 29 games with ROMs). reModel draws A's pixel at A's
+  priority, under any 3D, so the text shows whole in front of the city; this
+  is the #46 report of the real game's picture, not a general rule. What the
+  rule is on hardware, and the Last Bronx inference, are in
+  docs/hw/tilemap.md section 3.
 
 ## Wide views: the sky
 

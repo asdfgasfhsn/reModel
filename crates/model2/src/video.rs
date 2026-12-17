@@ -3084,6 +3084,74 @@ mod tests {
         }
     }
 
+    /// Replacements for the alpha cases: tile 1 (green) with a hole in its
+    /// left half, tile 2 solid red, tile 3 solid green.
+    struct Holes;
+
+    impl Enhance for Holes {
+        fn texture(&mut self, _: &crate::enhance::TexInfo) -> Option<Arc<Rgba>> {
+            None
+        }
+        fn texture_drawn(&mut self, _: &crate::enhance::TexInfo, _: &crate::raster::Sources, _: usize) {}
+        fn tile(&mut self, info: &TileInfo) -> Option<Arc<Rgba>> {
+            let mut data = Vec::new();
+            for _ in 0..16 {
+                for x in 0..16 {
+                    data.extend_from_slice(match info.tile {
+                        1 if x < 8 => &[0, 255, 0, 0],
+                        1 | 3 => &[0, 255, 0, 255],
+                        _ => &[255, 0, 0, 255],
+                    });
+                }
+            }
+            Some(Arc::new(Rgba { width: 16, height: 16, data }))
+        }
+    }
+
+    /// Whether plane A hides plane B's high-priority pixel follows what is
+    /// drawn: a hole in A's replacement shows B, and a replacement covering
+    /// A's pen 0 hides B.
+    #[test]
+    fn plane_a_replacement_alpha_decides_whether_it_hides_plane_b() {
+        let mut tiles = vec![0u8; 0x10_0000];
+        tiles[CHAR_BASE + 32..CHAR_BASE + 64].fill(0x33); // tile 1: pen 3
+        tiles[CHAR_BASE + 64..CHAR_BASE + 96].fill(0x55); // tile 2: pen 5
+        tiles[CHAR_BASE + 96..CHAR_BASE + 100].fill(0x33); // tile 3: row 0 pen 3, the rest pen 0
+        let mut palette = vec![0u8; 0x2_0000];
+        palette[0..2].copy_from_slice(&0x7c00u16.to_le_bytes());
+        palette[6..8].copy_from_slice(&0x03e0u16.to_le_bytes());
+        palette[10..12].copy_from_slice(&0x001fu16.to_le_bytes());
+        // Cell 0: A tile 1 (hole in its left half) over B high. Cell 1: A tile 3 (pen 0 at row 3) over B high.
+        for (i, a) in [0x0001u16, 0x0003].into_iter().enumerate() {
+            tiles[i * 2..i * 2 + 2].copy_from_slice(&a.to_le_bytes());
+            tiles[0x4000 + i * 2..0x4000 + i * 2 + 2].copy_from_slice(&0x8002u16.to_le_bytes());
+        }
+        let (green, red) = ([0u8, 255, 0], [255u8, 0, 0]);
+        let view = View::native();
+        let mut images = Vec::new();
+        let l = layers_2d_replaced(
+            &tiles,
+            &palette,
+            &view,
+            false,
+            &mut |info| {
+                Holes.tile(info).map(|img| {
+                    images.push(img);
+                    images.len() as u16 - 1
+                })
+            },
+            None,
+        );
+        let soft = compose_enhanced(&tiles, &palette, None, &view, &mut Holes);
+        let mapped = compose_map(&l, &palette, &images, &view, false);
+        for (name, out) in [("enhanced", &soft), ("map", &mapped)] {
+            let at = |x: usize| &out[(3 * WIDTH + x) * 3..(3 * WIDTH + x) * 3 + 3];
+            assert_eq!(at(3), red, "{name}: hole in A's replacement shows B");
+            assert_eq!(at(6), green, "{name}: A's replacement hides B");
+            assert_eq!(at(8 + 3), green, "{name}: A's replacement covers its pen 0 and hides B");
+        }
+    }
+
     struct Rep(Option<Arc<Rgba>>);
 
     impl Enhance for Rep {
@@ -3697,7 +3765,7 @@ mod tests {
         let side = 40;
         let w = WIDTH + 2 * side;
         let widen = |tiles: &[u8], has_3d| {
-            let (base, ..) = tile_planes_fast(tiles, &palette, false);
+            let (base, _) = tile_planes_fast(tiles, &palette, false);
             widen_base(tiles, &palette, false, &base, side, has_3d, None)
         };
         // Unscrolled: a page laid out for the frame; the sides stay backdrop.
@@ -3741,7 +3809,7 @@ mod tests {
         palette[4..6].copy_from_slice(&0x03e0u16.to_le_bytes());
         let (red, green) = ([255, 0, 0], [0, 255, 0]);
         let side = 450;
-        let (base, ..) = tile_planes_fast(&tiles, &palette, false);
+        let (base, _) = tile_planes_fast(&tiles, &palette, false);
         let out = widen_base(&tiles, &palette, false, &base, side, true, None);
         // The frame itself: red left of the split, green right of it.
         assert_eq!((out[side + 99], out[side + 100]), (red, green));

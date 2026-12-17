@@ -175,39 +175,40 @@ overlapping plane A and B content. From back to front:
 So bit 15 = 1 means "HUD in front of 3D" (confirmed in topskatr), and bit 15 = 0
 means "background behind 3D". Within a pass, A is in front of B.
 
-**Plane A (priority 0) against plane B (priority 1) (found by running vcop2 and
-lastbrnx, reModel).** Where plane A has an opaque pixel with its priority bit clear
-and plane B has a pixel with its bit set, plane A's pixel is the one drawn, at A's
+**Plane A (priority 0) against plane B (priority 1): a rule inferred from two
+screens (vcop2, lastbrnx).** Where plane A has an opaque pixel with its priority bit
+clear and plane B has a pixel with its bit set, reModel draws plane A's pixel, at A's
 priority: it stays under the 3D layer, and B's pixel is not drawn at all. In other
 words the two tile layers are stacked first (A above B, whatever the bits) and the
 priority bit of the pixel that wins then decides against the 3D. Every other pairing
-keeps the order above.
+keeps the order above. The tile RAM facts below were seen by running the games in
+reModel; what the real game shows comes from reports of its picture, as marked.
 
 - vcop2's stage select (coin-start run, frames about 1310-1520): "SHOOT TO SELECT" is
   plane A (map 0, bit clear) and the grey city and arrows are plane B (map 2, bit
-  set); scroll, mask and ABSEL registers are zero. The game shows the text whole in
-  front of the city. No 3D under those pixels, so only the A-over-B part shows.
-  Confirmed by running the game.
+  set); the scroll and mask registers are zero, and no game write to an ABSEL
+  register (0x01020000) has been seen in this scene (reModel does not model one). The
+  real game shows the text whole in front of the city (the #46 report). No 3D is
+  under those pixels, so only the A-over-B part shows.
 - lastbrnx's character select (coin-start run, frames about 1270-1290): plane B
   (map 3, selected by the window mask) holds one tile, entry 0x80B6 (tile 0xB6, colour
   bank 1, bit set), repeated over a block of about 16,300 pixels at the lower left whose
   pens 4-8 are a green ramp; plane A (map 1 there) has the wallpaper and logo with
-  the bit clear. The fighter model is a 3D polygon layer inside the block (the 3D
-  layer alone has the head at the top left and the full-length fighter in the
-  block). The real game shows the fighter in front of the wallpaper and logo with no
-  green (reported by the project's owner from the real game's picture, not seen by
-  running it here); the first version of the rule (A over 3D) hid the fighter and
-  not drawing B shows him. What lies around the fighter in the real game (wallpaper,
-  as drawn here) is inferred: B's block hides the 3D for the cell that would be
-  drawn over it, so the block works as a stencil that the game relies on A covering.
+  the bit clear. The fighter model is in the 3D layer inside the block (the 3D layer
+  alone has the head at the top left and the full-length fighter in the block). The
+  project owner reports that the real game shows the fighter in front of the
+  wallpaper and logo with no green (from the real game's picture, not seen by running
+  it here). The first version of the rule (A over the 3D) hid the fighter; not drawing
+  B shows him. The wallpaper around him is inferred. The block's purpose in the game
+  is unknown.
 - The two scenes share no flag: every palette word has bit 15 set in both (all 4096
   palette entries of lastbrnx, 4006 of vcop2), the banks differ (1 and 0x3B), vcop2's
   ramp is grey and lastbrnx's green. Only the priority bits are common, so no colour
   or colour-bank key was needed to separate them.
-- Across coin-start runs of about 6900 frames of the 31 games with ROMs here, sampled
-  every 10 frames, the pairing appeared only in these two screens (vcop2: up to 2,637
-  pixels a frame; lastbrnx: about 16,300 a frame, about 3,200 of them under the 3D
-  fighter). Every other game's pictures are unchanged.
+- In the sampled coin-start frames (every 10th frame of runs of about 6900 frames, 31
+  games with ROMs here) the pairing appeared only in these two screens (vcop2: up to
+  2,637 pixels a frame; lastbrnx: about 16,300 a frame, about 3,200 of them under the
+  3D fighter), so those games' sampled pictures are unchanged.
 - Unconfirmed: that A is above B for every priority pairing (only this one is
   seen); that a pixel where A is opaque and B's bit is set is always drawn at A's
   priority rather than depending on something else; that the arcade picture around
