@@ -15,7 +15,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
-- Network link play: after a lockstep hold of 100 ms or more the sound no longer slides down in pitch for a second or two (a tape slowing, up to 800 cents low with the queue far over its target). In a network game the audio does not follow the game's pace down while the queue is at or above its target, and the pace never pulls the pitch down by more than 100 cents (a semitone, picked by ear against 150 and 200 on a simulated bad Wi-Fi link); a deeper hold drains the queue and the sound re-primes after a short gap. `REMODEL_TEST_NET_PITCH_CAP_CENTS=N` (test only; `0` or `off` for the old behaviour) sets another cap. Single-player and same-screen link audio are unchanged.
+- Network link play: after a lockstep hold of 100 ms or more the sound no longer slides down in pitch for a second or two (a tape slowing, up to 800 cents low with the queue far over its target). In a network game the audio does not follow the game's pace down while the queue is at or above its target, and the pace never pulls the pitch down by more than about 100 cents (a semitone, plus the queue's own 1% trim; picked by ear against 150 and 200 on a simulated bad Wi-Fi link); a deeper hold drains the queue and the sound re-primes after a short gap. A game that is steadily slow with nothing held (a slow peer) is still followed down without the cap. `REMODEL_TEST_NET_PITCH_CAP_CENTS=N` (test only; `0` or `off` for the old behaviour) sets another cap. Single-player and same-screen link audio are unchanged.
 
 ## 0.21.0-rc3 (2026-12-17): the host's settings in every linked game, a closer network sound queue
 

@@ -239,6 +239,11 @@ pub struct Pace {
     /// least the pace factor may be (None: not a network session, or the
     /// limit is off, and the pace is followed as in a single-player game).
     net_floor: Option<f64>,
+    /// A network session whose game is steadily slower than the clock (a
+    /// slow peer, a machine waiting at every boundary), not holding: the
+    /// pace is followed as in a single-player game, or the queue would
+    /// drain at the difference for as long as it lasts.
+    net_slow: bool,
 }
 
 impl Pace {
@@ -271,6 +276,12 @@ impl Pace {
     /// leaves it as in a single-player game.
     pub fn set_net(&mut self, cents: Option<f64>) {
         self.net_floor = cents.filter(|c| *c > 0.0).map(|c| (-c / 1200.0).exp2());
+    }
+
+    /// A network session's game is (or is no longer) steadily slow
+    /// (`sound::NetFeed`): the cap and the queue rule are left off while it is.
+    pub fn set_net_slow(&mut self, slow: bool) {
+        self.net_slow = slow;
     }
 
     /// Start over from the game's own speed (after a pause), keeping what
@@ -317,8 +328,9 @@ impl Pace {
             None => q,
         });
         let mut follow = if self.behind { pace } else { 1.0 };
-        if let Some(floor) = self.net_floor {
-            // Network session only (`net_floor` is None otherwise).
+        if let Some(floor) = self.net_floor.filter(|_| !self.net_slow) {
+            // A network session that is not steadily slow only (`net_floor`
+            // is None otherwise).
             if self.level.is_some_and(|l| l >= target) {
                 follow = 1.0;
             }

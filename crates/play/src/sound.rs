@@ -33,8 +33,10 @@ const TARGET_TAU: f64 = 0.5;
 /// roughly 60 to 100 ms after a quiet stretch can still run it dry once,
 /// and then the floor rises), where following it as `Pace` follows a slow
 /// geometrizer would bend the pitch down at every cluster of them. A hold that
-/// lasts longer, and a game that is behind with nothing held (a slow
-/// computer), are followed as in a single-player game.
+/// lasts longer is followed, but the pitch goes no lower than
+/// `NET_PITCH_CAP_CENTS`; a game that is steadily behind with nothing held
+/// (a slow computer or peer: `NetFeed::slow`) is followed as in a
+/// single-player game, without the cap.
 pub const NET_SHORT_HOLD_FRAMES: f64 = 6.0;
 /// The queue a network game's audio holds at the least (seconds) once
 /// `NetFloor` has seen trouble: the time a short hold can run it down by,
@@ -179,6 +181,8 @@ pub fn net_feed(ran: f64, due: f64, held: Option<f64>) -> f64 {
 pub struct NetFeed {
     ran: f64,
     due: f64,
+    /// What the last `feed` judged.
+    slow: bool,
 }
 
 impl NetFeed {
@@ -186,6 +190,12 @@ impl NetFeed {
     /// must have run for holds to be forgiven (the rate control's own `ON_PACE`).
     pub const TAU: f64 = 5.0;
     pub const ON_PACE: f64 = model2::pacing::Pace::ON_PACE;
+
+    /// The last `feed` found the game steadily slower than the clock, not
+    /// having hiccups.
+    pub fn slow(&self) -> bool {
+        self.slow
+    }
 
     /// As `net_feed`, for a redraw `dt` seconds after the last, with the
     /// history of what really ran.
@@ -201,6 +211,7 @@ impl NetFeed {
         }
         // Under a few seconds of history (200 frames due) can't tell a hiccup from a drain.
         let slow = self.due > 200.0 && self.ran < self.due * Self::ON_PACE;
+        self.slow = slow;
         if slow {
             ran
         } else {
@@ -539,6 +550,12 @@ impl Sound {
         }
     }
 
+    /// A network game's game is steadily slow (`NetFeed::slow`): its pitch
+    /// follows it without the cap (`Pace::set_net_slow`).
+    pub fn set_net_slow(&mut self, slow: bool) {
+        self.pace.set_net_slow(slow);
+    }
+
     /// The pitch's range since the last call, in cents from the game's own
     /// (None before the rate control has run).
     pub fn take_pitch(&mut self) -> Option<(f64, f64)> {
@@ -830,5 +847,41 @@ mod tests {
         let net = run(Some(NET_PITCH_CAP_CENTS));
         assert!(net >= -NET_PITCH_CAP_CENTS - 18.0, "{net} cents");
         assert!(run(None) < net - 20.0, "{} cents without it", run(None));
+    }
+
+    #[test]
+    fn steady_network_slowness_is_followed_without_the_cap() {
+        // A machine making 90% of the frames due, nothing held, against a model
+        // queue (output seconds; dry: an underrun, and it re-primes to the target).
+        let run = |exempt: bool| {
+            let mut feed = NetFeed::default();
+            let mut pace = Pace::default();
+            pace.set_net(Some(NET_PITCH_CAP_CENTS));
+            let dt = 1.0 / 60.0;
+            let due = model2::pacing::FPS * dt;
+            let (mut q, mut under, mut lo) = (NET_AUDIO_TARGET, 0, 0.0f64);
+            for i in 0..60 * 60 {
+                let ran = feed.feed(dt, due * 0.9, due, None);
+                if exempt {
+                    pace.set_net_slow(feed.slow());
+                }
+                let step = pace.update(dt, 1.0, ran, due, Some(q), NET_AUDIO_TARGET);
+                q += ran / model2::pacing::FPS / step - dt;
+                if q < 0.0 {
+                    q = NET_AUDIO_TARGET;
+                    if i > 20 * 60 {
+                        under += 1;
+                    }
+                }
+                lo = lo.min(1200.0 * step.log2());
+            }
+            (under, lo)
+        };
+        let (under, lo) = run(true);
+        assert!(under <= 1, "{under} underruns in the last 40 s");
+        assert!(lo < -NET_PITCH_CAP_CENTS - 40.0, "{lo} cents: followed past the cap");
+        // Held to the cap alone, the queue would run dry again and again.
+        let (under, _) = run(false);
+        assert!(under > 10, "{under} underruns without the exemption");
     }
 }
