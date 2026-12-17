@@ -1274,7 +1274,7 @@ game's own geometrizer program, which reads the word after each model; the
 native geometrizer reads a model's words and stops. On a 2,500-frame
 coin-start the two maps of Top Skater (2C) differ by 60 bytes in 15 ranges
 (733,512 against 733,572) and `gunblade`'s (2B) by 480 of 1.63 MB; the
-state hashes are equal. `pltkids`, which has no native geometrizer, reads
+state hashes are equal. `pltkids`, which had no native geometrizer then, read
 2.7% of its polygon ROM in the same run on either setting.
 
 **The benchmark starts from a blank EEPROM.** `make bench` used to load

@@ -394,8 +394,8 @@ pub fn decode(addr: u32, w: u64) -> Insn {
             // MVD2: A side in bits 39..20, B side in 19..0. Each side has a
             // 2-bit direction, a 5-bit register (B-side codes OR 0x20) and an
             // EA with a 3-bit displacement. For memory-to-register the
-            // register comes from the source field, as MAME's disassembler
-            // prints it (its interpreter disagrees; see docs/hw/mb86235.md).
+            // register comes from the source field (the decoded geometrizer
+            // program is coherent with that; see docs/hw/mb86235.md).
             let side = |base: u32, bbus: bool| -> (Loc, Loc) {
                 let f = |hi: u32, lo: u32| bits(w, base + hi, base + lo);
                 let or = if bbus { 0x20 } else { 0 };

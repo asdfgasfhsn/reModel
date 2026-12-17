@@ -231,7 +231,7 @@ stable for ROM models ([scene-understanding.md](scene-understanding.md)).
 - An object the game culled. The replacement is drawn only where the
   game drew the original, so a replacement larger than the original can
   vanish at the screen's edge a moment early.
-- Games on the chip path, and the two with no native geometrizer.
+- Games on the chip path (`--geo chip`).
 - Skinned characters. A smooth elbow would need the renderer to know two
   parts are joined and blend between their transforms. The joins are not
   recorded anywhere; proposing them from parts that move together is

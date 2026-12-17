@@ -55,12 +55,14 @@ mod log;
 mod menu;
 mod netpage;
 mod netplay;
+mod netverdict;
 mod operator;
 mod overlay;
 mod pacing;
 mod pack;
 mod pad;
 mod perf;
+mod perfcheck;
 mod photo;
 mod preview;
 mod rec;
@@ -214,6 +216,12 @@ usage: remodel-play [options]
                      lines are also written to FILE, by default
                      <data>/perf/GAME-YYYYMMDD-HHMMSS.log (the last 20
                      kept); the path is printed at the start and the end
+  --perf-check [FILE] an unattended performance check of this machine, about
+                     seven minutes: a few games played by themselves and
+                     the picture settings timed, in one file to send back.
+                     It must be the first argument; --perf-check --help
+                     lists its options (docs/usage.md, \"Performance
+                     check\")
   --start-from W     with --game, start from where the game was left
                      (`resume`, Continue), the quick save (`quick`) or save
                      slot N (`slot3`) instead of power-on; the default is
@@ -2011,6 +2019,9 @@ struct Play {
     net_due: u64,
     net_budget: u32,
     net_credit: u32,
+    net_feed: sound::NetFeed,
+    /// The service or test input was pressed last frame of a network game (the toast says so once).
+    net_op_toast: bool,
     /// Frames the retries ran, for the overlay's count (`net_credit` is
     /// the sound's).
     overlay_credit: u32,
@@ -2018,6 +2029,8 @@ struct Play {
     overlay_fed: bool,
     net_poll_at: Instant,
     net_log_at: Option<Instant>,
+    /// The five-second period the last `netpeer` lines were logged in.
+    net_peer_at: u64,
     /// Host time per game frame (emulating, waiting for the geometrizer and
     /// drawing, not waiting for vsync; with the drawing on the draw thread,
     /// the busier of the two threads), smoothed, in seconds; and whether
@@ -2194,6 +2207,23 @@ fn frame_budget(refresh: Option<f64>, exact: bool) -> Duration {
     Duration::from_secs_f64(per_refresh.unwrap_or(1.0 / FPS))
 }
 
+/// `REMODEL_TEST_NET_PHASE_MS=N` (test only): at frame `NET_PHASE_FRAME` of a network game this
+/// machine's frame schedule moves N milliseconds later, a steady offset from the others made on
+/// purpose (after the start-up, which would absorb it). Nothing in the records, D or a hash
+/// moves, only when a frame runs.
+const NET_PHASE_FRAME: u64 = 600;
+
+fn net_phase() -> Duration {
+    static PHASE: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *PHASE.get_or_init(|| {
+        let ms = std::env::var("REMODEL_TEST_NET_PHASE_MS")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.0);
+        Duration::from_secs_f64(ms.unwrap_or(0.0) / 1000.0)
+    })
+}
+
 /// Game frames per display refresh when the game can follow a display of
 /// `hz`: 1 within about 5% below to 10% above the game's rate (60 Hz), 1/2
 /// at about twice that (120 Hz); None for any other rate (the game then
@@ -2204,6 +2234,10 @@ fn refresh_divisor(hz: f64) -> Option<f64> {
 
 /// The refresh rate (Hz) of the monitor `window` is on, if known.
 fn refresh_hz(window: &Window) -> Option<f64> {
+    // Test only (docs/play.md, network play): a headless compositor reports no rate.
+    if let Some(hz) = std::env::var("REMODEL_TEST_REFRESH_HZ").ok().and_then(|v| v.parse::<f64>().ok()) {
+        return Some(hz);
+    }
     window.current_monitor()?.refresh_rate_millihertz().map(|m| m as f64 / 1000.0)
 }
 
@@ -2435,9 +2469,10 @@ impl Play {
                 core.forget_frame();
             }
         }
-        if let Some(p) = &s.perf {
+        if let Some(p) = s.perf.as_ref().filter(|p| p.logs()) {
             perf::emit(&p.summary());
             perf::emit(&p.gaps_summary());
+            perf::emit(&perf::pipelines_text());
             if let Some(path) = perf::file_path() {
                 println!("perf log      {}", path.display());
             }
@@ -2446,6 +2481,14 @@ impl Play {
         s.save_jit_list();
         if let Some(n) = &mut s.net {
             println!("{}", n.summary());
+            if let Some(p) = &n.panel {
+                let line = format!("net verdict   {}", n.anon(&p.verdict.line));
+                if s.perf.as_ref().is_some_and(|p| p.logs()) {
+                    perf::emit(&format!("{}{line}", perf::stamp()));
+                } else {
+                    println!("{line}");
+                }
+            }
             // The other players go on without us, at once rather than after their timeout.
             n.link.sess.bye("left");
         }
@@ -2538,6 +2581,9 @@ impl Play {
         players: usize,
         net: Option<(linknet::Session, linknet::Params)>,
     ) {
+        // The session stays here until the game is up: if the start fails, the others are told at
+        // once (BYE) instead of waiting out the start grace for a machine that never speaks.
+        let mut net = net;
         log::step(&format!("game {set}"));
         self.leave_game();
         self.steer_filters.clear();
@@ -2744,13 +2790,13 @@ impl Play {
                 self.rec = Some(rec::Rec::new(dir, name, self.opts.hash_every, settings_line));
                 self.rec_used = true;
             }
-            if let Some((sess, params)) = net {
+            if let Some((sess, params)) = net.take() {
                 let np = netplay::NetPlay::new(sess, &params, net_play.unwrap());
-                println!(
-                    "net link play {} node {} of {}, delay D = {}, players {:?}",
-                    game.title, np.node, np.nodes, np.delay, np.names
-                );
+                println!("{}", np.start_line(game.title));
                 s.net = Some(np);
+                // A fresh session: nothing of an earlier one's pacing history carries over.
+                self.net_feed = Default::default();
+                self.last_emulate = None;
             }
             if let Some(lp) = linked {
                 s.link = Some(self.link_set(
@@ -2813,11 +2859,15 @@ impl Play {
                 if let Some(c) = log::physical_cores() {
                     perf::emit(&format!("machine       {c} physical cores"));
                 }
-                s.perf = Some(perf::PerfLog::new(game.id, &s.machine));
             }
+            s.perf = Some(perf::PerfLog::new(game.id, &s.machine, self.opts.perf_log || self.rec.is_some()));
             // Photo mode's time scrub: the game's last seconds.
             if self.opts.photo_history > 0.0 && s.link.is_none() && s.net.is_none() {
-                s.history = Some(model2::photo::History::new(self.opts.photo_history, 60));
+                let mut h = model2::photo::History::new(self.opts.photo_history, 60);
+                if s.run_ahead.is_none() {
+                    h.copy_through(&roms, &mut s.machine);
+                }
+                s.history = Some(h);
             }
             // A run-ahead the command line asked for beyond what the game's
             // lag can use only judders: it's cut to the most (`set_run_ahead`),
@@ -2867,6 +2917,9 @@ impl Play {
                 }
             }
             Err(e) => {
+                if let Some((sess, _)) = net.as_mut() {
+                    sess.bye("could not start the game");
+                }
                 eprintln!("{set}: {e}");
                 self.menu.error(format!("Can't start {set}: {e}"));
                 self.launcher.open = true;
@@ -3632,6 +3685,9 @@ impl Play {
             let bezel_files = self.bezel_files();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let inherit = self.session.as_ref().map(|s| s.game.id).map(|id| self.inherit_for(id));
+            // A network game's badge (the F7 overlay is not in a `--shot`).
+            let net_panel = self.session.as_ref().and_then(|s| s.net.as_ref()).and_then(|n| n.panel.clone());
+            let overlay_off = overlay::Setting { mode: overlay::Mode::Off, ..self.overlay_set };
             let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return Err("no game".into()) };
             let core = g.drawer.core();
             let mut quality = self.values.quality(self.temporal_supported);
@@ -3726,6 +3782,9 @@ impl Play {
                         mode,
                         Some([origin.0 as f32, origin.1 as f32, view.width as f32, view.height as f32]),
                     );
+                }
+                if let Some(panel) = &net_panel {
+                    overlay::paint_badge(ctx, overlay_off, panel);
                 }
                 // The menu as it is (drawing it changes nothing).
                 if menu.open {
@@ -4189,7 +4248,8 @@ impl Play {
     /// (1 at about 60 Hz, 1/2 at about 120 Hz), or None to follow the clock.
     fn per_refresh(&self) -> Option<f64> {
         let hz = self.gpu.as_ref()?.refresh?;
-        pacing::follow(self.vrr_active(), self.values.exact, self.sync.behind, refresh_divisor(hz))
+        let net = self.session.as_ref().is_some_and(|s| s.net.is_some());
+        pacing::follow(self.vrr_active(), net, self.values.exact, self.sync.behind, refresh_divisor(hz))
     }
 
     /// Variable refresh is on (`--vrr` over the saved setting): the game
@@ -4283,7 +4343,18 @@ impl Play {
                 .collect(),
             cheats_ever: s.cheats_ever.clone(),
             states: s.states_loaded.clone(),
-            pacing: s.pacing.text(Instant::now(), s.sound.as_ref().map(|snd| snd.queue.lock().unwrap().underruns)),
+            pacing: s.pacing.text(Instant::now(), s.sound.as_ref().map(|snd| snd.queue.lock().unwrap().underruns))
+                + "\n"
+                + &s.perf.as_ref().map_or(String::new(), perf::PerfLog::late_text),
+            net: s.net.as_ref().map(|n| {
+                let audio = s.sound.as_ref().map(|snd| snd.overlay_facts()).map(|a| netverdict::AudioNote {
+                    queued_ms: a.queued * 1000.0,
+                    aim_ms: a.aim * 1000.0,
+                    underruns: a.underruns,
+                    step: a.ratio,
+                });
+                n.report_text(s.game.id, s.machine.frames, audio)
+            }),
             frame: before.filter(|p| p.game == s.game.id).and_then(|p| p.frame),
         });
         f.pads = self.gilrs.as_ref().map_or_else(Vec::new, |g| g.gamepads().map(|(_, p)| describe_pad(&p)).collect());
@@ -4750,6 +4821,7 @@ impl Play {
             vrr: self.vrr_on().then(|| self.present_rate.rate(Instant::now())),
             audio: self.overlay_audio,
             gpu_measured: self.gpu_timed,
+            net: s.net.as_ref().and_then(|n| n.panel.clone()),
         })
     }
 
@@ -4814,6 +4886,25 @@ impl Play {
     /// Keyboard and the last used gamepad onto the cabinet's controls, by
     /// the game's bindings (`romset::Controls`), or the `--input` script.
     fn apply_inputs(&mut self) {
+        self.apply_inputs_read();
+        // A network game has no service or test switch (`operator_allowed`): whatever they are
+        // bound to, on either path, they are let go.
+        if let Some(s) = self.session.as_mut().filter(|s| s.net.is_some() && !s.preview) {
+            let bus = &mut s.machine.bus;
+            let pressed = ["service", "test"]
+                .iter()
+                .any(|n| bus.controls.button(n).is_some_and(|b| bus.inputs[b.port as usize] & b.bit == 0));
+            for n in ["service", "test"] {
+                model2::input::set_button(bus, n, false);
+            }
+            if pressed && !self.net_op_toast {
+                self.menu.warn("Service and test switches: not in a network game");
+            }
+            self.net_op_toast = pressed;
+        }
+    }
+
+    fn apply_inputs_read(&mut self) {
         self.poll_pads();
         let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
         let mouse_aim = self.mouse_aim();
@@ -5159,9 +5250,13 @@ impl Play {
         // states differ): back to the launcher with the reason, unless this is a
         // scripted run, which reports it as it stops.
         if self.opts.frames.is_none() {
-            let over = self.session.as_mut().and_then(|s| s.net.as_mut()).and_then(|n| n.ended.take());
-            if let Some(why) = over {
-                println!("net link play ended: {why}");
+            let over = self
+                .session
+                .as_mut()
+                .and_then(|s| s.net.as_mut())
+                .and_then(|n| Some((n.anon(n.ended.as_ref()?), n.ended.take()?)));
+            if let Some((logged, why)) = over {
+                println!("net link play ended: {logged}");
                 self.leave_game();
                 self.set_menu(false);
                 self.launcher.open = true;
@@ -5320,6 +5415,9 @@ impl Play {
             // Photo mode's history: the inputs this frame runs with, and a
             // save state now and then (nothing in the machine changes).
             if let Some(h) = &mut s.history {
+                if s.run_ahead.is_some() && h.copies() {
+                    h.stop_copying();
+                }
                 h.before_frame(&mut s.machine);
             }
             // The cheats that are on, held as a tour's pokes are (after the
@@ -5334,6 +5432,20 @@ impl Play {
                 }
                 if !n.boundary(&mut s.machine) {
                     break;
+                }
+                // (`net_phase`: test only, the schedule moves that much later once.)
+                if s.machine.frames == NET_PHASE_FRAME && !net_phase().is_zero() {
+                    self.epoch += net_phase();
+                }
+                // Early by a steady amount: move the schedule later by it, so the machine
+                // stops waiting at every boundary (`pacing::Slip`; no frame is dropped).
+                if let Some(d) = n.take_slip() {
+                    self.epoch += d;
+                    println!(
+                        "net link play: schedule moved {:.1} ms later (a steady wait at the boundaries; {:.1} ms in all)",
+                        d.as_secs_f64() * 1000.0,
+                        n.slipped_total().as_secs_f64() * 1000.0
+                    );
                 }
             } else {
                 match &mut s.link {
@@ -5433,15 +5545,42 @@ impl Play {
                 let held = s.net.as_ref().and_then(|n| n.held_for());
                 let due_f = dt * FPS * speed;
                 let ran_f = match &s.net {
-                    Some(_) => sound::net_feed(ran as f64 + credit as f64, due_f, held.map(|h| h.as_secs_f64() * FPS)),
+                    Some(_) => {
+                        self.net_feed.feed(dt, ran as f64 + credit as f64, due_f, held.map(|h| h.as_secs_f64() * FPS))
+                    }
                     None => sound::kept_feed(due_f, late),
                 };
+                // The hold now, or the longest that ended since the last redraw (one that
+                // cleared through the retry timer is never seen as held).
+                let ended = s.net.as_mut().map(|n| n.take_longest_hold()).unwrap_or_default();
+                let held_frames =
+                    held.into_iter().chain(Some(ended).filter(|d| !d.is_zero())).max().map(|h| h.as_secs_f64() * FPS);
                 for snd in s.sound.iter_mut().chain(others) {
                     snd.set_speed(speed, dt, ran_f, due_f);
                 }
+                let floor_change = s.sound.as_mut().and_then(|snd| snd.net_floor_tick(dt, held_frames));
+                if self.opts.perf_log || std::env::var_os("REMODEL_NET_LOG").is_some() {
+                    for (at, why) in s.sound.as_mut().map(|snd| snd.take_ignored_trouble()).unwrap_or_default() {
+                        perf::emit(&format!(
+                            "{}audio floor  frame {}: {why} at {at:.1} s into the session, left out (start-up)",
+                            perf::stamp(),
+                            s.machine.frames
+                        ));
+                    }
+                }
+                if let Some((floor, why)) = floor_change {
+                    if self.opts.perf_log || std::env::var_os("REMODEL_NET_LOG").is_some() {
+                        perf::emit(&format!(
+                            "{}audio floor  frame {}: the network game's sound queue floor is now {:.0} ms ({why})",
+                            perf::stamp(),
+                            s.machine.frames,
+                            floor * 1000.0
+                        ));
+                    }
+                }
             }
         }
-        self.net_log(ran, dt);
+        self.net_tick(ran);
         // For the log: the audio running dry, as it happens (once a
         // second at most), with what the game was doing.
         if let Some(s) = self.session.as_mut().filter(|s| !s.preview) {
@@ -5478,30 +5617,81 @@ impl Play {
         Ok(ran)
     }
 
-    /// `REMODEL_NET_LOG=1`: a line a second of how a network game keeps
-    /// its speed and its audio (for measuring, docs/play.md).
-    fn net_log(&mut self, ran: u32, dt: f64) {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| std::env::var_os("REMODEL_NET_LOG").is_some()) {
+    /// A network game's panel for this redraw (the verdict, the badge and the Network
+    /// section read it), and its lines in the log: the verdict when it changes, and with
+    /// `--perf-log` (or `REMODEL_NET_LOG=1` for these lines alone) a `net` line a second, a
+    /// `netpeer` line per other machine every five seconds, and a `delay` line per change.
+    fn net_tick(&mut self, ran: u32) {
+        static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let logging = self.opts.perf_log || *ENV.get_or_init(|| std::env::var_os("REMODEL_NET_LOG").is_some());
+        let display_hz = match (self.per_refresh(), self.gpu.as_ref().and_then(|g| g.refresh)) {
+            (Some(_), Some(hz)) => Some(hz),
+            _ => None,
+        };
+        let pacing = display_hz.map_or("exact".to_string(), |hz| format!("display {hz:.0} Hz"));
+        let emulate_ms = self.real_emulate.as_secs_f64() * 1000.0;
+        let Some(s) = self.session.as_mut().filter(|s| !s.preview) else { return };
+        let frames = s.machine.frames;
+        let audio = s.sound.as_ref().map(|snd| (snd.step(), snd.queued() * 1000.0));
+        let Some(n) = s.net.as_mut() else { return };
+        let at = n.secs();
+        if ran > 0 {
+            n.feed_emulate(emulate_ms / ran as f64, at);
+        }
+        n.tick(at, frames, display_hz);
+        if let Some(line) = n.verdict_change() {
+            let line = n.anon(&line);
+            if logging {
+                perf::emit(&format!("{}net verdict   {line}", perf::stamp()));
+            } else {
+                println!("net verdict   {line}");
+            }
+        }
+        let delays = n.take_delay_lines();
+        if !logging {
             return;
         }
-        let Some(s) = self.session.as_ref().filter(|s| !s.preview) else { return };
-        let Some(n) = &s.net else { return };
-        let _ = (ran, dt);
-        let at = *self.net_log_at.get_or_insert_with(Instant::now);
-        if at.elapsed() < Duration::from_secs(1) {
+        for l in delays {
+            perf::emit(&format!("{}{l}", perf::stamp()));
+        }
+        let secs = n.secs();
+        let last = self.net_log_at.get_or_insert_with(Instant::now);
+        if last.elapsed() < Duration::from_secs(1) {
             return;
         }
-        self.net_log_at = Some(Instant::now());
-        let st = &n.link.stalls;
-        let (step, queued) = s.sound.as_ref().map_or((1.0, 0.0), |snd| (snd.step(), snd.queued() * 1000.0));
-        println!(
-            "netlog        frame {} boundaries {} held {} held_ms {:.0} audio_step {step:.4} queued_ms {queued:.0}",
-            s.machine.frames,
-            st.boundaries,
-            st.stalls,
-            st.stall_time.as_secs_f64() * 1000.0
+        *last = Instant::now();
+        let n = self.session.as_ref().and_then(|s| s.net.as_ref()).expect("checked above");
+        let (st, panel) = (&n.link.stalls, n.panel.as_ref().expect("made above"));
+        let delay = match n.link.delay_next() {
+            Some(next) => format!("{} to {next}", n.link.delay()),
+            None => n.link.delay().to_string(),
+        };
+        let lead = n.lead_of_me();
+        let (step, queued) = audio.unwrap_or((1.0, 0.0));
+        let underruns = s_underruns(&self.session.as_ref().expect("checked above").sound);
+        let line = netverdict::perf_net_line(
+            &perf::stamp(),
+            frames,
+            panel,
+            lead,
+            queued,
+            step,
+            underruns,
+            &format!(
+                "boundaries {} held {} held_ms {:.0} pacing {pacing} delay {delay}",
+                st.boundaries,
+                st.stalls,
+                st.stall_time.as_secs_f64() * 1000.0
+            ),
         );
+        perf::emit(&line);
+        let sec5 = (secs as u64) / 5;
+        if self.net_peer_at != sec5 {
+            self.net_peer_at = sec5;
+            for l in n.peer_lines() {
+                perf::emit(&format!("{}{l}", perf::stamp()));
+            }
+        }
     }
 
     /// Emulate what's due and keep the stats; false if the game stopped.
@@ -5531,6 +5721,8 @@ impl Play {
         let t0 = Instant::now();
         let span = perf::spans::begin();
         watch::run!(watch::MAIN, "emulate");
+        // Frames the retries ran since the last redraw: a redraw with none left to run is not a repeat.
+        let retried = self.net_credit;
         let result = self.emulate(retry);
         watch::run!(watch::MAIN, "after emulate");
         perf::spans::end(perf::spans::Kind::Emulate, span);
@@ -5550,9 +5742,9 @@ impl Play {
                 let st = &mut self.stats;
                 st.emulating += emulate_time;
                 st.emulated += ran;
-                if ran == 0 && !retry && !self.menu.open && self.photo.is_none() {
+                if ran == 0 && retried == 0 && !retry && !self.menu.open && self.photo.is_none() {
                     st.repeats += 1;
-                } else if ran > 0 {
+                } else if ran > 0 || retried > 0 {
                     st.longest_gap = st.longest_gap.max(st.last_new.elapsed());
                     st.last_new = Instant::now();
                 }
@@ -5589,7 +5781,8 @@ impl Play {
     fn capture_game(&mut self, t0: Instant) -> Option<draw::GameJob> {
         self.sync_pack();
         let look = self.look_current();
-        let vrr = self.vrr_active();
+        // (Network play runs on the exact clock, like variable refresh.)
+        let vrr = self.vrr_active() || self.session.as_ref().is_some_and(|s| s.net.is_some());
         let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return None };
         // When the geometrizer is the slowest part, drawing the previous
         // frame's polygons lets it run alongside the next frame instead of
@@ -6037,8 +6230,8 @@ impl Play {
             for t in self.session.as_mut().and_then(|s| s.net.as_mut()).map(|n| n.take_toasts()).unwrap_or_default() {
                 self.menu.warn(t);
             }
-            let net_line =
-                self.session.as_ref().filter(|s| !s.preview).and_then(|s| s.net.as_ref()).map(|n| n.status());
+            let net_panel =
+                self.session.as_ref().filter(|s| !s.preview).and_then(|s| s.net.as_ref()).and_then(|n| n.panel.clone());
             let operator_bar = self.operator.clone().filter(|_| !self.menu.open);
             let operator_picture = view.picture;
             let navs = launcher::Nav::view_as_back(&std::mem::take(&mut self.navs));
@@ -6066,8 +6259,12 @@ impl Play {
                 if let Some((cells, views, empty, seats, title)) = &link_ui {
                     link_labels(ctx, scale, cells, views, *empty, seats, title);
                 }
-                if let Some(line) = &net_line {
-                    net_status(ctx, line);
+                if let Some(panel) = &net_panel {
+                    // The overlay as drawn: hidden while the menu is over the game.
+                    let up = overlay_facts.is_some();
+                    let shown =
+                        if up { overlay_now } else { overlay::Setting { mode: overlay::Mode::Off, ..overlay_now } };
+                    overlay::paint_badge(ctx, shown, panel);
                 }
                 if let Some(facts) = &overlay_facts {
                     overlay::paint(ctx, overlay_now, overlay_data, facts);
@@ -7178,7 +7375,7 @@ impl Play {
                 // runs can be compared with `link-run`'s hash for each node.
                 println!("node {}        state hash {hash:016x} ({} frames)", n.node, s.machine.frames);
                 match n.ended.clone() {
-                    Some(e) => println!("net link play ended: {e}"),
+                    Some(e) => println!("net link play ended: {}", n.anon(&e)),
                     None => n.link.linger(s.machine.frames, Duration::from_secs(3)),
                 }
                 let (st, ss) = (&n.link.stalls, &n.link.sess.stats);
@@ -7210,12 +7407,12 @@ impl Play {
             if let Some(h) = s.history.as_mut().filter(|h| h.taken > 0) {
                 let held = h.bytes();
                 println!(
-                    "photo history {} save states, {:.2} ms each on the game's thread and {:.2} ms to pack, {:.1} MB held (a save state is {:.1} MB)",
+                    "photo history {} save states, {:.2} ms each on the game's thread and {:.2} ms to write and pack on its own, {:.1} MB held (a save state is {:.1} MB)",
                     h.taken,
                     h.cost.as_secs_f64() * 1000.0 / h.taken as f64,
                     h.pack_cost().as_secs_f64() * 1000.0 / h.taken as f64,
                     held as f64 / (1 << 20) as f64,
-                    h.raw_len as f64 / (1 << 20) as f64
+                    h.raw_len() as f64 / (1 << 20) as f64
                 );
             }
             if let Some(d) = &s.machine.bus.drive {
@@ -7268,19 +7465,6 @@ impl Play {
         self.settings.save();
         el.exit();
     }
-}
-
-/// Network link play's status line: a small pill at the top of the window.
-fn net_status(ctx: &egui::Context, line: &str) {
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("net status")));
-    let waiting = line.contains("WAITING");
-    let colour = if waiting { egui::Color32::from_rgb(255, 214, 90) } else { egui::Color32::from_white_alpha(200) };
-    let galley =
-        painter.layout_no_wrap(line.to_string(), egui::FontId::new(13.0, egui::FontFamily::Proportional), colour);
-    let at = egui::pos2(ctx.content_rect().center().x, ctx.content_rect().top() + 8.0);
-    let rect = egui::Align2::CENTER_TOP.anchor_size(at, galley.size()).expand2(egui::vec2(10.0, 4.0));
-    painter.rect_filled(rect, 10.0, egui::Color32::from_black_alpha(150));
-    painter.galley(rect.center() - galley.size() / 2.0, galley, colour);
 }
 
 /// A crosshair at `at` (points), over everything.
@@ -8125,6 +8309,16 @@ fn main() {
             std::process::exit(joydump::run(secs));
         }
     }
+    // `--perf-check`: the player runs itself (`perfcheck`); `--perf-sweep`
+    // is its part without a window.
+    {
+        let a: Vec<String> = std::env::args().skip(1).collect();
+        match a.first().map(String::as_str) {
+            Some("--perf-check") => std::process::exit(perfcheck::run(&a[1..])),
+            Some("--perf-sweep") if a.len() == 3 => std::process::exit(perfcheck::sweep(&a[1], &a[2])),
+            _ => {}
+        }
+    }
     watch::start();
     recomp::register();
     model2::set_app_version(remodel_version::VERSION);
@@ -8285,10 +8479,13 @@ fn main() {
         net_due: 0,
         net_budget: 0,
         net_credit: 0,
+        net_feed: Default::default(),
+        net_op_toast: false,
         overlay_credit: 0,
         overlay_fed: false,
         net_poll_at: Instant::now(),
         net_log_at: None,
+        net_peer_at: u64::MAX,
         sync: sync::Sync::default(),
         emulate_cost: 0.0,
         overhead_cost: 0.0,
@@ -8595,4 +8792,9 @@ mod tests {
         assert_eq!(refreshes_gone(&mut part, 0.5, 60.0), 1);
         assert_eq!(part, 0.0);
     }
+}
+
+/// The audio device's underruns so far (0 without sound).
+fn s_underruns(sound: &Option<sound::Sound>) -> u64 {
+    sound.as_ref().map_or(0, |snd| snd.queue.lock().unwrap().underruns)
 }

@@ -210,6 +210,7 @@ impl Core {
             a.place += p.place;
             a.layers += p.layers;
             a.layers_reused += p.layers_reused;
+            a.reused3d += p.reused3d;
             a.prep3d += p.prep3d;
             a.resources3d += p.resources3d;
             a.pass3d += p.pass3d;
@@ -223,7 +224,7 @@ impl Core {
             crate::perf::emit(&format!(
                 "{}draw phases   {} draws, ms each: draw {:.2} (shading {:.2}, build {:.2}, place {:.2}, layers {:.2}, \
                  3d prep {:.2}, 3d buffers {:.2}, 3d pass {:.2}, rest of the frame {:.2}, submit {:.2}); \
-                 2D layers reused in {}{}",
+                 2D layers reused in {}, the 3D layer in {}{}",
                 crate::perf::stamp(),
                 p.draws,
                 log.draw_time.as_secs_f64() * 1e3 / 300.0,
@@ -237,6 +238,7 @@ impl Core {
                 ms(p.rest),
                 ms(p.submit),
                 p.layers_reused,
+                p.reused3d,
                 if log.gpu_n > 0 {
                     format!(
                         "; GPU time per frame (first pass to last, {} measured): mean {:.2} ms, max {:.2} ms",
@@ -400,6 +402,7 @@ fn draw_game_on(
     r.set_light_rules(job.rules.0, job.rules.1);
     let temporal = r.set_quality(job.quality).temporal > 0;
     r.set_look(job.look.clone());
+    r.warm();
     // Compare: the original's picture first, so what the renderer keeps of
     // the last frame drawn (shading and texture pack counts) is the chosen
     // one's.

@@ -181,7 +181,10 @@ fmt: ## Format all Rust code
 fmt-check: ## Fail if any Rust code is unformatted
 	$(CARGO) fmt --all -- --check
 
-check: fmt-check lint lock-test release-test test web-check ## Everything a change must pass before commit
+check: fmt-check provenance-check lint lock-test release-test test web-check ## Everything a change must pass before commit
+
+provenance-check: ## Clean-room guard: fail if a file cites another emulator's source code (C++ file names, MAME's or Supermodel's source tree, Mednafen) beyond the baseline of old citations still being re-derived (tools/provenance-baseline.txt, only ever lowered)
+	@tools/provenance-check.sh
 
 # What differs from CHANGED_BASE (unpushed commits, uncommitted edits, new
 # files) decides what check-changed and bench-changed run: tools/changed.py.
@@ -191,7 +194,7 @@ CHANGED      := env CARGO="$(CARGO)" python3 -I tools/changed.py
 changed: ## Say what a change since CHANGED_BASE (default origin/main) can affect: the crates to test (those touched and every crate depending on them), web-check, lock-test and whether the benchmarks can move
 	@$(CHANGED) why $(CHANGED_BASE)
 
-check-changed: fmt-check ## `make check` for what changed since CHANGED_BASE only: clippy and tests on the affected crates (`make changed`), lock-test and web-check when they apply; `make check` stays the full gate (releases, core changes)
+check-changed: fmt-check provenance-check ## `make check` for what changed since CHANGED_BASE only: clippy and tests on the affected crates (`make changed`), lock-test and web-check when they apply; `make check` stays the full gate (releases, core changes)
 	@$(CHANGED) why $(CHANGED_BASE)
 	@set -e; crates=$$($(CHANGED) crates $(CHANGED_BASE)); \
 	if [ "$$crates" = all ]; then sel=--workspace; else sel="$$crates"; fi; \
@@ -277,6 +280,16 @@ hidden-play: ## Agents: run the player unseen for SECS (required, at most 600) o
 	@test -n "$(SECS)" || { echo "hidden-play: SECS= is required (1..600)"; exit 2; }
 	PLAY=$(PLAY) tools/hidden-play $(SECS) $(if $(GAME),--game $(GAME)) --rom $(abspath $(ROM)) $(PLAY_ARGS)
 
+perf-check: ## Unattended performance check of this machine, 7 to 8 minutes (macOS, Linux, Windows): a few games played by themselves in the real player and the picture settings timed without a window, into one file to send back (PERF_FILE=, default remodel-perf-check-DATE.txt here); AGAINST=PLAYER compares another build's remodel-play; PERF_ARGS="--secs 20 --games daytona,fvipers --no-sweep --windowed" Opens fullscreen player windows (agents: run it on a headless sway, and TMPDIR=out/scratch/... for its data folders, which go in the system temp dir otherwise); (docs/usage.md, "Performance check")
+	$(call release_build,remodel-play)
+	tools/capped $(PLAY) --perf-check $(PERF_FILE) $(if $(wildcard $(ROM)/.),--rom $(abspath $(ROM))) $(if $(AGAINST),--against $(AGAINST)) $(PERF_ARGS)
+
+# The GPU's part of the same for one game: every frame of a scripted run.
+COST_FRAMES ?= 4000
+COST_OPTS   ?= from=2400
+frame-cost: release ## What each frame of GAME='s scripted run costs with no window: emulation, the geometrizer, the draw on the CPU and the GPU's time, by blocks of frames, the worst frames, the pipelines built, and how often the game draws a new picture (COST_FRAMES, COST_OPTS="from=2400 block=600 aa=4 temporal=100 render=50 hash=20 draws=2 csv=FILE"; docs/play.md, "What a frame costs"; needs a GPU)
+	$(LOCK_RENDER) $(RUN) $(VIEW) --jit --no-diagnostics --input $(BENCH_INPUT) frame-cost $(COST_FRAMES) $(COST_OPTS)
+
 windows: ## List reModel player windows on Hyprland: workspace, hidden or shown, age and GPU memory (each holds about 300 MiB; forgotten hidden ones fill the card)
 	@python3 tools/windows.py
 
@@ -328,7 +341,7 @@ link-net: release ## Networked link play without a window: one machine of GAME (
 link-browse: release ## List the hosts of a network link game found on this network (mDNS and broadcast; SECS to look, default 3; GAME to judge which could be joined): name, game, players, address, version, ROM hash, delay and whether this machine can join each (docs/play.md, "Network link play")
 	$(RUN) link-net --browse $(or $(SECS),3)
 
-link-net-test: release ## Networked link play over loopback, two processes per case, srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h and overrev, and von, stcc and skisuprg (GAMES; also the variants daytonas, daytonase, indy500d, indy500to): each host's state hash equals link-run's for its node, clean and under 5% loss with 50 ms jitter; player names in the lobby and the messages, the host found by mDNS (--browse) with its TXT record before it is joined; a polite leave, a kill, a settings byte that differs and a damaged record end cleanly with a message; the delay D changing mid-session (a scripted plan under faults, and the adaptive rule paced with Wi-Fi-like faults, where D rises and on a clean link does not; each host's hash equals `link-run --delay-at` with the logged schedule), and players leaving mid-race with two and three hosts (also with a delay change in flight) (a polite leave, a kill, the host leaving; with the leaver's newest records held back from one survivor so the other must relay them): the survivors run to the last frame and end on the hashes of `link-run --leave NODE:F` for the drop frame they logged (needs the ROMs; about 5 minutes a game)
+link-net-test: release ## Networked link play over loopback, two processes per case, srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h and overrev, and von, stcc and skisuprg (GAMES; also the variants daytonas, daytonase, indy500d, indy500to): each host's state hash equals link-run's for its node, clean, under 5% loss with 50 ms jitter and under Wi-Fi-like faults (bursts, reordering, stalls, conditions changing over the run: ONLY="wifi-presets wifi-phases"); player names in the lobby and the messages, the host found by mDNS (--browse) with its TXT record before it is joined; a polite leave, a kill, a settings byte that differs and a damaged record end cleanly with a message; a host's own settings file (made by `link-net --write-settings`, read by `--eeprom`) reaches the joiner in every game (the EEPROM games' 128-byte file checked for the game's header and checksums too), a damaged file is refused and with `--fallback` the defaults run; the delay D changing mid-session (a scripted plan under faults, and the adaptive rule paced with Wi-Fi-like faults, where D rises and on a clean link does not; each host's hash equals `link-run --delay-at` with the logged schedule), and players leaving mid-race with two and three hosts (also with a delay change in flight) (a polite leave, a kill, the host leaving; with the leaver's newest records held back from one survivor so the other must relay them): the survivors run to the last frame and end on the hashes of `link-run --leave NODE:F` for the drop frame they logged (needs the ROMs; about 5 minutes a game)
 	tools/link-net-test.sh $(CURDIR)/$(REMODEL) $(ROM) out/link-net-test $(GAMES)
 
 link-free-play-test: release ## Free play in linked play, srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev, overrevb, von, stcc and skisuprg (GAMES; also the variants daytonas, daytonase, indy500d, indy500to): a two-node race started with start presses only (no coins) on the game's own FREE PLAY setting: deterministic, differs from the same inputs without it, and over loopback a host with --free-play and a joiner without end on link-run's hashes; race pictures in out/link-free-play-test/GAME/captures (needs the ROMs; about a minute a game)
@@ -860,7 +873,7 @@ SMOOTH_SNAP ?= 500
 smooth-frames: release ## Smooth motion's in-betweens: a coin-start run (BENCH_STEPS, INPUT) on the native geometrizer; every SMOOTH_SNAP-th frame also drawn at SMOOTH_T of the way from the frame before (out/GAME/frames/FRAME-tTT.png, FRAME-prev.png), in-betweens timed
 	$(RUN) --geo native --smooth $(SMOOTH_T) --input $(or $(INPUT),$(BENCH_INPUT)) run $(BENCH_STEPS) $(SMOOTH_SNAP)
 
-lockstep: ## Run the recompiled code beside the interpreter (i960 block by block; Model 2B's SHARCs too) and stop at the first difference (RECOMP=1, STEPS, INPUT)
+lockstep: ## Run the recompiled code beside the interpreter (i960 by blocks and whole frames; the copro and Model 2B's geometrizer too) and stop at the first difference (RECOMP=1, STEPS, INPUT)
 	$(MAKE) release RECOMP=1
 	$(RECOMP_REMODEL) --game $(GAME) --rom $(ROM) $(if $(INPUT),--input $(INPUT)) lockstep $(STEPS)
 
@@ -905,6 +918,16 @@ link-state-check: release ## Experimental: save state round trips of linked mach
 	  got=$$($$run --load $(OUT)/link-state/save | sed -n 's/^combined hash *//p'); \
 	  if [ "$$got" = "$$want" ]; then echo "link-state    saved at $$f: $$got ok"; else echo "link-state    saved at $$f: DIFFERS (got $$got, straight run $$want)"; bad=1; fi; \
 	done; rm -f $(OUT)/link-state/save; [ $$bad = 0 ]
+
+LINK_RATE_AT ?= 4000
+link-rate-check: release ## Experimental: a linked Daytona's game logic must tick once a frame, as a single machine's (link-run --changes-from; tick counter 0x5010B0 from frame LINK_RATE_AT; needs the ROMs; about a minute)
+	@set -e; mkdir -p $(OUT)/link-rate; \
+	run="$(CAP) $(REMODEL) --game daytona --rom $(ROM) --jit --out $(OUT)/link-rate --input $(LINK_STATE_INPUT) link-run --nodes 2 --frames 4600 --delay 1 --changes-from $(LINK_RATE_AT)"; \
+	$$run >/dev/null; \
+	for n in 0 1; do \
+	  r=$$(sed -n 's/^005010b0 //p' $(OUT)/link-rate/counters-$$n.txt); \
+	  if [ -n "$$r" ] && awk "BEGIN{exit !($$r >= 0.95)}"; then echo "link-rate     node $$n: $$r logic ticks a frame ok"; else echo "link-rate     node $$n: ticks a frame '$$r' (want 1.0): the linked game's logic runs slow (docs/hw/link-board.md section 10.2)"; exit 1; fi; \
+	done
 
 LATENCY_FRAME  ?= 3100
 LATENCY_CHANGE ?= wheel=0xF0
@@ -1001,7 +1024,7 @@ camera-scan: release ## Photo mode's true camera, a spike (docs/photo-mode.md): 
 bench: release ## Timed fixed run into a race from a blank EEPROM: speed vs real time and the state hash (must not change with speed-ups, nor with what earlier runs saved; JIT=1: on the i960 JIT, with its counters)
 	$(RUN) --no-diagnostics --fresh-eeprom --input $(BENCH_INPUT) run $(BENCH_STEPS) | grep -E '^(instructions|emulated|host time|frame times|idle skip|jit|state hash)'
 
-jit-lockstep: release ## The i960 JIT beside the interpreter, block by block, through a coin-start run (JIT_STEPS, default 300M; INPUT), stopping at the first difference; no recompiled build needed (docs/jit.md)
+jit-lockstep: release ## The i960 JIT beside the interpreter (registers, the copro's state, buffer RAM), by blocks, chains of blocks and whole frames in turn, through a coin-start run (JIT_STEPS, default 300M; INPUT), stopping at the first difference; no recompiled build needed (docs/jit.md)
 	$(CAP) $(REMODEL) --game $(GAME) --rom $(ROM) --jit --input $(or $(INPUT),$(BENCH_INPUT)) lockstep $(JIT_STEPS)
 
 jit-copro-lockstep: release ## The copro JITs (Model 2A's MB86234, 2C's MB86235 copro and geometrizer) each beside its interpreter through a coin-start run (JIT_STEPS i960 instructions, default 300M; INPUT), compared after every run of the chip, stopping at the first difference (docs/jit.md)

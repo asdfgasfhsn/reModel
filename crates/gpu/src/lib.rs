@@ -18,10 +18,13 @@
 
 mod bloom;
 mod board;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cost;
 mod crt;
 mod look;
 mod materials;
 mod photo;
+pub mod pipes;
 mod scale;
 mod temporal;
 mod tiles;
@@ -611,6 +614,51 @@ struct LightCache {
     shaded: std::sync::Arc<model2::light::Shaded>,
 }
 
+/// What the kept 3D layer was drawn from: a frame with the same is
+/// composed over it again without drawing the 3D ([`Renderer::draw_bus`]).
+/// A display faster than the game shows each frame two or three times, a
+/// paused game's menu the same one until it closes, and some games draw a
+/// new picture only every other frame.
+#[derive(Default)]
+struct Drawn3d {
+    /// The polygon list and the texture points the frame came with.
+    stream: Vec<u32>,
+    points: Vec<u16>,
+    key: Drawn3dKey,
+    /// It had polygons.
+    has_3d: bool,
+}
+
+/// The rest of it, by value.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Drawn3dKey {
+    /// Render RAM's and palette RAM's versions, and the 2D layers'
+    /// generation (the tiles' contents, which place HUD polygons).
+    versions: (u64, u64),
+    layers: u64,
+    quality: Quality,
+    size: (usize, usize),
+    /// The view's numbers and the screen offsets, as bits.
+    view: [u32; 7],
+    hud: Option<model2::video::Hud>,
+    hud_split: (usize, usize),
+}
+
+impl Drawn3dKey {
+    fn of(versions: (u64, u64), layers: u64, quality: Quality, view: &View, src: &Sources) -> Self {
+        let bits = [view.sx, view.sy, view.pad, src.xoff, src.yoff].map(f32::to_bits);
+        Drawn3dKey {
+            versions,
+            layers,
+            quality,
+            size: (view.width, view.height),
+            view: [bits[0], bits[1], bits[2], bits[3], bits[4], view.hud_windows, view.hud_element_windows],
+            hud: Some(view.hud),
+            hud_split: view.hud_split,
+        }
+    }
+}
+
 /// Where a draw's host time went, summed over the draws since the last
 /// [`Renderer::take_phases`] (`Renderer::set_profile`; off by default).
 #[derive(Clone, Copy, Debug, Default)]
@@ -628,6 +676,8 @@ pub struct Phases {
     pub layers: std::time::Duration,
     /// Draws that found them the same (`layers` is then the comparing).
     pub layers_reused: u32,
+    /// Draws composed over the last one's 3D layer, nothing in it changed.
+    pub reused3d: u32,
     /// `encode_3d` before its buffers: the vertices, the polygon table,
     /// runs, pack slots.
     pub prep3d: std::time::Duration,
@@ -703,13 +753,20 @@ const KEEP_FRAMES: u64 = 120;
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    raster_shader: wgpu::ShaderModule,
-    raster_pipeline_layout: wgpu::PipelineLayout,
-    /// Raster pipelines by sample count, mode, variant, temporal (the
-    /// `_t` entry points, two targets) and shading (1: the `_l` entry
-    /// points, for frames with a smooth-shaded polygon), made when first
-    /// needed.
-    raster: HashMap<(u32, Mode, Variant, bool, u8), wgpu::RenderPipeline>,
+    /// The raster pipelines (3D pass and the look's ID pass), made when
+    /// first needed or ahead ([`Renderer::warm`]).
+    pipes: pipes::Raster,
+    /// What [`Renderer::warm`] last built for: the quality, whether there
+    /// is a texture pack, and a look.
+    warmed: Option<(Quality, bool, bool)>,
+    /// What it builds at the next draw.
+    warm_later: Vec<pipes::Key>,
+    /// What the `3d layer` texture holds, if a frame can be composed over
+    /// it again, and that the frame being encoded is.
+    drawn3d: Option<Drawn3d>,
+    reuse3d: bool,
+    /// A measurement's timestamps ([`Renderer::set_marks`]).
+    marks: Option<wgpu::QuerySet>,
     /// Smooth shading's rules for the `present_bus*` calls: the game's,
     /// and its HUD windows (a bit each).
     light_rules: (&'static romset::Shading, u64),
@@ -720,10 +777,8 @@ pub struct Renderer {
     light_side: Option<std::sync::Arc<model2::light::Frame>>,
     /// The last frame's shading, kept for a repeat of the same frame.
     light_cache: Option<LightCache>,
-    /// Group 0 of the temporal pipelines (`raster_layout` and binding 5),
-    /// and their pipeline layouts by variant.
+    /// Group 0 of the temporal pipelines (`raster_layout` and binding 5).
     raster_layout_t: wgpu::BindGroupLayout,
-    pipeline_layouts_t: [wgpu::PipelineLayout; 5],
     /// Temporal anti-aliasing state (`Quality::temporal`).
     temporal: Temporal,
     quality: Quality,
@@ -805,15 +860,11 @@ pub struct Renderer {
     /// The `miss` overlay ([`Renderer::set_overlay_miss`]).
     overlay_miss: bool,
     pack_layout: wgpu::BindGroupLayout,
-    pack_pipeline_layout: wgpu::PipelineLayout,
     pack_filtered_layout: wgpu::BindGroupLayout,
-    pack_filtered_pipeline_layout: wgpu::PipelineLayout,
     /// Group 1 of the material pipelines (`Variant::Mat`, `MatFiltered`):
     /// the image, the sampler (filtered only), the material.
     mat_layout: wgpu::BindGroupLayout,
-    mat_pipeline_layout: wgpu::PipelineLayout,
     mat_filtered_layout: wgpu::BindGroupLayout,
-    mat_filtered_pipeline_layout: wgpu::PipelineLayout,
     /// The luma table indices of textures (`raster::texel_indices`), kept
     /// across frames while render RAM is unchanged.
     texels: std::cell::RefCell<model2::raster::TexelCache>,
@@ -856,8 +907,6 @@ pub struct Renderer {
     look: Option<std::sync::Arc<model2::look::Look>>,
     look_tags: look::LookTags,
     ink: look::Ink,
-    /// Raster pipelines of the look's ID pass, by mode and variant.
-    raster_id: HashMap<(Mode, Variant), wgpu::RenderPipeline>,
     /// While the ID pass is encoded: no material maps (it only needs
     /// cut-outs and depth).
     no_materials: bool,
@@ -987,9 +1036,21 @@ fn lit_entry(fs: &str, lit: bool) -> String {
 
 /// The raster shader with the depth buffer's constants filled in.
 fn raster_source() -> String {
-    include_str!("raster.wgsl")
+    let source = include_str!("raster.wgsl")
         .replace("@DEPTH_BIAS@", &format!("{:?}", model2::raster::DEPTH_BIAS))
-        .replace("@DEPTH_SCALE@", &format!("{:?}", model2::raster::DEPTH_SCALE))
+        .replace("@DEPTH_SCALE@", &format!("{:?}", model2::raster::DEPTH_SCALE));
+    // A measurement of cold builds (`cost::pipelines`): code no driver
+    // cache has seen, which draws the same.
+    match pipes::NONCE.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => source,
+        n => {
+            const SITE: &str = "if i >= arrayLength(&render_ram) {";
+            // A shader edit that loses the site would make cold builds
+            // measure warm ones.
+            assert!(source.contains(SITE), "raster.wgsl lost the line the cold-build measurement alters");
+            source.replace(SITE, &format!("if i >= arrayLength(&render_ram) || i == {}u {{", n | 1 << 31))
+        }
+    }
 }
 
 /// Limits to ask for: the portable defaults, with storage buffers (render
@@ -1130,6 +1191,14 @@ impl Renderer {
                     })
                 },
             );
+        let layouts = [
+            pipeline_layout,
+            pack_pipeline_layout,
+            pack_filtered_pipeline_layout,
+            mat_pipeline_layout,
+            mat_filtered_pipeline_layout,
+        ];
+        let pipes = pipes::Raster::new(device.clone(), shader, layouts, pipeline_layouts_t);
         let temporal = Temporal::new(&device);
         let compose_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("compose"),
@@ -1159,15 +1228,17 @@ impl Renderer {
         Renderer {
             device,
             queue,
-            raster_shader: shader,
-            raster_pipeline_layout: pipeline_layout,
-            raster: HashMap::new(),
+            pipes,
+            warmed: None,
+            warm_later: Vec::new(),
+            drawn3d: None,
+            reuse3d: false,
+            marks: None,
             light_rules: (&romset::Shading::DEFAULT, 0),
             light_stats: None,
             light_side: None,
             light_cache: None,
             raster_layout_t,
-            pipeline_layouts_t,
             temporal,
             quality: Quality::default(),
             max_msaa: 4,
@@ -1207,13 +1278,9 @@ impl Renderer {
             pack_reopen: false,
             overlay_miss: false,
             pack_layout,
-            pack_pipeline_layout,
             pack_filtered_layout,
-            pack_filtered_pipeline_layout,
             mat_layout,
-            mat_pipeline_layout,
             mat_filtered_layout,
-            mat_filtered_pipeline_layout,
             texels: Default::default(),
             samplers: None,
             max_anisotropy: 16,
@@ -1235,7 +1302,6 @@ impl Renderer {
             look: None,
             look_tags: Default::default(),
             ink,
-            raster_id: HashMap::new(),
             no_materials: false,
             look_used: 0,
             share_ids: false,
@@ -1380,6 +1446,81 @@ impl Renderer {
         }
         self.quality = q;
         self.quality
+    }
+
+    /// Build the raster pipelines that frames of this quality, texture pack
+    /// and look can need and that aren't there yet, on a thread of their
+    /// own: those for a lit polygon or a replaced texture are otherwise
+    /// built by the first frame with one, in the middle of a game. Call it
+    /// before each draw: it does nothing until one of them changes. Those
+    /// the draw itself needs start at once, side by side; the others wait
+    /// for the draw after, so as not to hold this one up. The pictures are
+    /// the same without it.
+    pub fn warm(&mut self) {
+        let now = (self.quality, self.pack.is_some(), self.look.as_ref().is_some_and(|l| l.active()));
+        let same = self.warmed == Some(now);
+        if same && self.warm_later.is_empty() {
+            return;
+        }
+        self.warmed = Some(now);
+        #[cfg(not(target_arch = "wasm32"))]
+        if same {
+            self.pipes.ahead(std::mem::take(&mut self.warm_later));
+        } else {
+            let first = |k: &pipes::Key| match *k {
+                pipes::Key::Raster { variant, lit, .. } => !lit && variant == Variant::Original,
+                pipes::Key::Id { variant, .. } => variant == Variant::Original,
+            };
+            let (at_once, later): (Vec<_>, Vec<_>) = self.wanted().into_iter().partition(first);
+            for k in at_once {
+                self.pipes.ahead(vec![k]);
+            }
+            self.warm_later = later;
+        }
+    }
+
+    /// What [`Renderer::warm`] builds: what the first frame needs first.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn wanted(&self) -> Vec<pipes::Key> {
+        let q = self.quality;
+        let temporal = q.temporal > 0;
+        let samples = if temporal { 1 } else { q.msaa.max(1) };
+        let modes: &[Mode] = match q.depth {
+            true => &[Mode::Test, Mode::DepthWrite, Mode::Background, Mode::Clear],
+            false => &[Mode::Plain],
+        };
+        let mip = q.tex_filter.mipmapped();
+        let mut variants = vec![Variant::Original];
+        if self.pack.is_some() {
+            variants.push(if mip { Variant::PackFiltered } else { Variant::Pack });
+            if q.materials {
+                variants.push(if mip { Variant::MatFiltered } else { Variant::Mat });
+            }
+        }
+        let mut keys = Vec::new();
+        for &variant in &variants {
+            for lit in [false, true] {
+                if lit && (q.shading == Shading::Flat || variant.material()) {
+                    continue;
+                }
+                for &mode in modes {
+                    // As `encode_3d` asks: depth alone is never lit.
+                    let once = matches!(mode, Mode::DepthWrite | Mode::Clear);
+                    if lit && once || variant.material() && mode == Mode::Clear {
+                        continue;
+                    }
+                    keys.push(pipes::Key::Raster { samples, mode, variant, temporal, lit });
+                }
+            }
+        }
+        if self.look.as_ref().is_some_and(|l| l.active()) {
+            for &variant in variants.iter().filter(|v| !v.material()) {
+                for mode in [Mode::Test, Mode::DepthWrite, Mode::Background, Mode::Clear] {
+                    keys.push(pipes::Key::Id { mode, variant });
+                }
+            }
+        }
+        keys
     }
 
     /// Draw with `quality` for the duration of `f` (some `present_*` calls)
@@ -1819,255 +1960,6 @@ impl Renderer {
         Some(self.light_stats?.effective(self.light_options()?.shading))
     }
 
-    /// The raster pipeline for `samples`, `mode` and `variant`, and
-    /// `temporal`: the `_t` entry points, with the aux target; `shading`
-    /// 1: the smooth-shading (`_l`) fragment entry points.
-    fn raster_pipeline(
-        &mut self,
-        samples: u32,
-        mode: Mode,
-        variant: Variant,
-        temporal: bool,
-        shading: u8,
-    ) -> wgpu::RenderPipeline {
-        // The material entry points are the same lit or not.
-        let shading = if variant.material() { 0 } else { shading };
-        let key = (samples, mode, variant, temporal, shading);
-        if let Some(p) = self.raster.get(&key) {
-            return p.clone();
-        }
-        // The test is in favour of the game's order (raster::depth_test_value).
-        let mut constants = Vec::new();
-        if mode == Mode::Test {
-            constants.push(("DEPTH_FACTOR", f64::from(1.0 + model2::raster::DEPTH_TOLERANCE)));
-        }
-        if temporal {
-            let p = self.raster_pipeline_t(mode, variant, &constants, shading != 0);
-            self.raster.insert(key, p.clone());
-            return p;
-        }
-        let (vs, fs) = match (mode, variant) {
-            (Mode::Clear, _) => ("vs_clear", "fs_clear"),
-            (Mode::Test | Mode::DepthWrite, Variant::Original) => ("vs", "fs_depth"),
-            (_, Variant::Original) => ("vs", "fs"),
-            (Mode::Test | Mode::DepthWrite, Variant::Pack) => ("vs", "fs_pack_depth"),
-            (_, Variant::Pack) => ("vs", "fs_pack"),
-            (Mode::Test | Mode::DepthWrite, Variant::PackFiltered) => ("vs_pack", "fs_packf_depth"),
-            (_, Variant::PackFiltered) => ("vs_pack", "fs_packf"),
-            (Mode::Test | Mode::DepthWrite, Variant::Mat) => ("vs", "fs_mat_depth"),
-            (_, Variant::Mat) => ("vs", "fs_mat"),
-            (Mode::Test | Mode::DepthWrite, Variant::MatFiltered) => ("vs_pack", "fs_matf_depth"),
-            (_, Variant::MatFiltered) => ("vs_pack", "fs_matf"),
-        };
-        // The material entry points light lit polygons themselves.
-        let fs = lit_entry(fs, shading != 0 && mode != Mode::Clear && !variant.material());
-        let layout = match variant {
-            Variant::Original => &self.raster_pipeline_layout,
-            Variant::Pack => &self.pack_pipeline_layout,
-            Variant::PackFiltered => &self.pack_filtered_pipeline_layout,
-            Variant::Mat => &self.mat_pipeline_layout,
-            Variant::MatFiltered => &self.mat_filtered_pipeline_layout,
-        };
-        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x3, 2 => Uint32];
-        let buffers = [Some(wgpu::VertexBufferLayout {
-            array_stride: VERTEX_BYTES,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &attributes,
-        })];
-        let depth_stencil = (mode != Mode::Plain).then(|| wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: Some(matches!(mode, Mode::DepthWrite | Mode::Clear)),
-            depth_compare: Some(if matches!(mode, Mode::Test | Mode::DepthWrite) {
-                wgpu::CompareFunction::GreaterEqual
-            } else {
-                wgpu::CompareFunction::Always
-            }),
-            stencil: Default::default(),
-            bias: Default::default(),
-        });
-        let fs_options = wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() };
-        let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("raster"),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module: &self.raster_shader,
-                entry_point: Some(vs),
-                compilation_options: Default::default(),
-                buffers: if mode == Mode::Clear { &[] } else { &buffers },
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil,
-            multisample: wgpu::MultisampleState { count: samples, mask: !0, alpha_to_coverage_enabled: false },
-            fragment: Some(wgpu::FragmentState {
-                module: &self.raster_shader,
-                entry_point: Some(&fs),
-                compilation_options: fs_options,
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: FORMAT,
-                    blend: None,
-                    write_mask: if matches!(mode, Mode::Clear | Mode::DepthWrite) {
-                        wgpu::ColorWrites::empty()
-                    } else {
-                        wgpu::ColorWrites::ALL
-                    },
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        self.raster.insert(key, p.clone());
-        p
-    }
-
-    /// The look's ID pass pipeline for `mode` (Test, DepthWrite or Clear)
-    /// and `variant` (Original, Pack or PackFiltered): the `fs_id*` entry
-    /// points into the ID target and the 1/z target, with the depth rules
-    /// of the 3D pass.
-    fn id_pipeline(&mut self, mode: Mode, variant: Variant) -> wgpu::RenderPipeline {
-        let key = (mode, variant);
-        if let Some(p) = self.raster_id.get(&key) {
-            return p.clone();
-        }
-        let mut constants = Vec::new();
-        if mode == Mode::Test {
-            constants.push(("DEPTH_FACTOR", f64::from(1.0 + model2::raster::DEPTH_TOLERANCE)));
-        }
-        let (vs, fs) = match (mode, variant) {
-            (Mode::Clear, _) => ("vs_clear", "fs_id_clear"),
-            (_, Variant::Original) => ("vs", "fs_id"),
-            (_, Variant::Pack) => ("vs", "fs_id_pack"),
-            (_, Variant::PackFiltered) => ("vs_pack", "fs_id_packf"),
-            _ => unreachable!("the ID pass has no materials"),
-        };
-        let layout = match variant {
-            Variant::Original => &self.raster_pipeline_layout,
-            Variant::Pack => &self.pack_pipeline_layout,
-            _ => &self.pack_filtered_pipeline_layout,
-        };
-        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x3, 2 => Uint32];
-        let buffers = [Some(wgpu::VertexBufferLayout {
-            array_stride: VERTEX_BYTES,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &attributes,
-        })];
-        let depth_stencil = Some(wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: Some(matches!(mode, Mode::DepthWrite | Mode::Clear)),
-            depth_compare: Some(if matches!(mode, Mode::Test | Mode::DepthWrite) {
-                wgpu::CompareFunction::GreaterEqual
-            } else {
-                wgpu::CompareFunction::Always
-            }),
-            stencil: Default::default(),
-            bias: Default::default(),
-        });
-        let writes = if matches!(mode, Mode::Clear | Mode::DepthWrite) {
-            wgpu::ColorWrites::empty()
-        } else {
-            wgpu::ColorWrites::ALL
-        };
-        let targets = [look::ID_FORMAT, look::IZ_FORMAT]
-            .map(|format| Some(wgpu::ColorTargetState { format, blend: None, write_mask: writes }));
-        let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("raster id"),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module: &self.raster_shader,
-                entry_point: Some(vs),
-                compilation_options: Default::default(),
-                buffers: if mode == Mode::Clear { &[] } else { &buffers },
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &self.raster_shader,
-                entry_point: Some(fs),
-                compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() },
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        self.raster_id.insert(key, p.clone());
-        p
-    }
-
-    /// A temporal raster pipeline (one sample): `vs_t` and the `_t`
-    /// fragment entry points, 36-byte vertices, the colour target with
-    /// premultiplied blending (for blended stipple) and the aux target.
-    fn raster_pipeline_t(
-        &mut self,
-        mode: Mode,
-        variant: Variant,
-        constants: &[(&str, f64)],
-        lit: bool,
-    ) -> wgpu::RenderPipeline {
-        let depth = matches!(mode, Mode::Test | Mode::DepthWrite);
-        let (vs, fs) = match (mode, variant) {
-            (Mode::Clear, _) => ("vs_clear", "fs_clear"),
-            (_, Variant::Original) => ("vs_t", if depth { "fs_depth_t" } else { "fs_t" }),
-            (_, Variant::Pack) => ("vs_t", if depth { "fs_pack_depth_t" } else { "fs_pack_t" }),
-            (_, Variant::PackFiltered) => ("vs_t", if depth { "fs_packf_depth_t" } else { "fs_packf_t" }),
-            (_, Variant::Mat) => ("vs_t", if depth { "fs_mat_depth_t" } else { "fs_mat_t" }),
-            (_, Variant::MatFiltered) => ("vs_t", if depth { "fs_matf_depth_t" } else { "fs_matf_t" }),
-        };
-        let fs = lit_entry(fs, lit && mode != Mode::Clear && !variant.material());
-        let layout = &self.pipeline_layouts_t[variant.index()];
-        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x3, 2 => Uint32, 3 => Float32x3];
-        let buffers = [Some(wgpu::VertexBufferLayout {
-            array_stride: VERTEX_BYTES_T,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &attributes,
-        })];
-        let depth_stencil = (mode != Mode::Plain).then(|| wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: Some(matches!(mode, Mode::DepthWrite | Mode::Clear)),
-            depth_compare: Some(if depth {
-                wgpu::CompareFunction::GreaterEqual
-            } else {
-                wgpu::CompareFunction::Always
-            }),
-            stencil: Default::default(),
-            bias: Default::default(),
-        });
-        let fs_options = wgpu::PipelineCompilationOptions { constants, ..Default::default() };
-        let writes = if matches!(mode, Mode::Clear | Mode::DepthWrite) {
-            wgpu::ColorWrites::empty()
-        } else {
-            wgpu::ColorWrites::ALL
-        };
-        let targets = [
-            Some(wgpu::ColorTargetState {
-                format: FORMAT,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: writes,
-            }),
-            Some(wgpu::ColorTargetState { format: temporal::AUX_FORMAT, blend: None, write_mask: writes }),
-        ];
-        self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("raster t"),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module: &self.raster_shader,
-                entry_point: Some(vs),
-                compilation_options: Default::default(),
-                buffers: if mode == Mode::Clear { &[] } else { &buffers },
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &self.raster_shader,
-                entry_point: Some(&fs),
-                compilation_options: fs_options,
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
-    }
-
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }
@@ -2117,6 +2009,7 @@ impl Renderer {
     pub fn forget_ram(&mut self) {
         self.ram = [None, None];
         self.keys.clear();
+        self.drawn3d = None;
     }
 
     /// What each of `placed` binds in group 1 ([`Slots`]): looks textures up
@@ -2735,26 +2628,24 @@ impl Renderer {
         let depth_view = depth.as_ref().map(|t| t.create_view(&Default::default()));
         let is_t = temporal.is_some();
         // Depth-only draws need no luma: never lit.
-        let shading = |m: Mode| (lit_frame && m != Mode::DepthWrite) as u8;
+        let lit = |m: Mode| lit_frame && m != Mode::DepthWrite;
+        let raster =
+            |mode, variant, lit| self.pipes.get(pipes::Key::Raster { samples, mode, variant, temporal: is_t, lit });
+        let id = |mode| self.pipes.get(pipes::Key::Id { mode, variant });
         let pipelines: Vec<(Mode, wgpu::RenderPipeline)> = if id_pass {
-            [Mode::Test, Mode::DepthWrite, Mode::Background].map(|m| (m, self.id_pipeline(m, variant))).into()
+            [Mode::Test, Mode::DepthWrite, Mode::Background].map(|m| (m, id(m))).into()
         } else if q.depth {
-            [Mode::Test, Mode::DepthWrite, Mode::Background]
-                .map(|m| (m, self.raster_pipeline(samples, m, variant, is_t, shading(m))))
-                .into()
+            [Mode::Test, Mode::DepthWrite, Mode::Background].map(|m| (m, raster(m, variant, lit(m)))).into()
         } else {
-            vec![(Mode::Plain, self.raster_pipeline(samples, Mode::Plain, variant, is_t, shading(Mode::Plain)))]
+            vec![(Mode::Plain, raster(Mode::Plain, variant, lit(Mode::Plain)))]
         };
         // The material pipelines, for the runs with a material.
         let mat_pipelines: Vec<(Mode, wgpu::RenderPipeline)> = match slots.mat_variant {
-            Some(v) => pipelines.iter().map(|(m, _)| (*m, self.raster_pipeline(samples, *m, v, is_t, 0))).collect(),
+            Some(v) => pipelines.iter().map(|(m, _)| (*m, raster(*m, v, false))).collect(),
             None => Vec::new(),
         };
-        let clear_pipeline = if id_pass {
-            Some(self.id_pipeline(Mode::Clear, variant))
-        } else {
-            q.depth.then(|| self.raster_pipeline(samples, Mode::Clear, variant, is_t, 0))
-        };
+        let clear_pipeline =
+            if id_pass { Some(id(Mode::Clear)) } else { q.depth.then(|| raster(Mode::Clear, variant, false)) };
         let dummy = (variant != Variant::Original).then(|| self.pack_dummy(variant));
         self.pack_stats.draws = runs.len() as u32;
         let colour = Some(wgpu::RenderPassColorAttachment {
@@ -3235,29 +3126,53 @@ impl Renderer {
             bind_group_layouts: &[Some(&self.compose_layout)],
             immediate_size: 0,
         });
-        let p = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("compose"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &self.compose_shader,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
+        let p = crate::pipes::build(
+            &self.device,
+            "compose",
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("compose"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &self.compose_shader,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.compose_shader,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
             },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &self.compose_shader,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
         self.compose = Some((format, p.clone()));
         p
+    }
+
+    /// Timestamp `i` of the query set a measurement gave
+    /// ([`Renderer::set_marks`]): 0 and 1 around the frame's passes, 2 after
+    /// the 3D layer, 3 after the passes over it (ink, bloom).
+    fn mark(&self, enc: &mut wgpu::CommandEncoder, i: u32) {
+        if let Some(set) = &self.marks {
+            enc.write_timestamp(set, i);
+        }
+    }
+
+    /// Write timestamps 0 to 3 of `set` around and between a frame's passes
+    /// (`cost::Timer`). Needs
+    /// `TIMESTAMP_QUERY_INSIDE_ENCODERS`.
+    pub fn set_marks(&mut self, set: Option<wgpu::QuerySet>) {
+        self.marks = set;
     }
 
     /// Encode a whole frame into `target` (an output of `format`, the size
@@ -3278,6 +3193,17 @@ impl Renderer {
     ) {
         let (w, h) = (view.width as u32, view.height as u32);
         self.frames += 1;
+        // A frame composed over the last one's 3D layer (`draw_bus`); any
+        // other may change what that texture holds.
+        let reuse = std::mem::take(&mut self.reuse3d);
+        if !reuse {
+            self.drawn3d = None;
+        }
+        let has_3d = match &self.drawn3d {
+            Some(d) => d.has_3d,
+            None => !placed.is_empty(),
+        };
+        self.mark(enc, 0);
         let t_frame = self.tick();
         let in3d = self.phases.prep3d + self.phases.resources3d + self.phases.pass3d;
         let versions = self.versions;
@@ -3297,7 +3223,9 @@ impl Renderer {
             // Smaller than the output: drawn at its own size, then scaled up
             // (the shaders keep working in output pixels, `fpx`).
             let size = self.quality.render.size(w, h);
-            if size == (w, h) {
+            if reuse {
+                // Drawn already.
+            } else if size == (w, h) {
                 self.encode_3d(enc, polys, placed, src, view, &layer3d_view, None, None, None);
             } else {
                 let small = self.kept_texture("3d small", size.0, size.1, usage);
@@ -3309,6 +3237,7 @@ impl Renderer {
             }
             layer3d_view
         };
+        self.mark(enc, 2);
         // The look's ink pass over the finished 3D layer (the ID pass
         // draws the polygons again, so the frame's RAM versions are put
         // back for it).
@@ -3331,13 +3260,14 @@ impl Renderer {
         // Bloom of the finished 3D layer; a 1x1 stand-in when off (the
         // shader never reads it then).
         let bloom_strength = self.quality.bloom as f32 / 100.0;
-        let bloom_view = if self.quality.bloom > 0 && !placed.is_empty() {
+        let bloom_view = if self.quality.bloom > 0 && has_3d {
             self.bloom_used = self.frames;
             self.bloom.encode(&self.device, enc, &layer3d_view, w, h, self.bloom_extra)
         } else {
             let usage = wgpu::TextureUsages::TEXTURE_BINDING;
             self.kept_texture("bloom none", 1, 1, usage).create_view(&Default::default())
         };
+        self.mark(enc, 3);
         let generation = self.layers_generation.take();
         let base = self.upload(0, generation, "base", &layers.base, (WIDTH + 2 * layers.side) as u32, HEIGHT as u32);
         let hud = self.upload(1, generation, "hud", &layers.hud, layers.ext_w as u32, HEIGHT as u32);
@@ -3348,10 +3278,10 @@ impl Renderer {
         let crt_view = crt.then(|| self.crt.input(&self.device, w, h, format));
         let compose_origin = if crt { (0, 0) } else { origin };
         let mut params = le([view.sx, view.sy, view.pad].map(f32::to_le_bytes));
-        params.extend(le([!placed.is_empty() as u32, layers.ext_w as u32, layers.side as u32].map(u32::to_le_bytes)));
+        params.extend(le([has_3d as u32, layers.ext_w as u32, layers.side as u32].map(u32::to_le_bytes)));
         params.extend(le([compose_origin.0 as f32, compose_origin.1 as f32].map(f32::to_le_bytes)));
         params.extend(le([b[0], b[1], b[2], 1.0].map(f32::to_le_bytes)));
-        let bloom_strength = if self.quality.bloom > 0 && !placed.is_empty() { bloom_strength } else { 0.0 };
+        let bloom_strength = if self.quality.bloom > 0 && has_3d { bloom_strength } else { 0.0 };
         let black = self.black / 255.0;
         params.extend(le([bloom_strength, black, w as f32, h as f32].map(f32::to_le_bytes)));
         params.extend(le(self.quality.screen_params().map(f32::to_le_bytes)));
@@ -3405,6 +3335,7 @@ impl Renderer {
             let strength = self.quality.crt as f32 / 100.0;
             self.crt.encode(&self.device, enc, target, format, origin, (w, h), strength, HEIGHT as f32);
         }
+        self.mark(enc, 1);
         if let Some(t) = t_frame {
             // Everything but the 3D layer's own encoding, which lapped
             // itself.
@@ -3638,6 +3569,30 @@ impl Renderer {
         origin: (u32, u32),
     ) {
         let src = b.sources(points);
+        // The same polygons, memory and view as the last frame: its 3D
+        // layer again. Not where what is drawn depends on more than those.
+        let plain = self.pack.is_none()
+            && self.look.is_none()
+            && self.quality.shading == Shading::Flat
+            && self.photo_hide == (false, false)
+            && self.photo_depth.is_none()
+            && self.photo_near == 0.0;
+        let last = self.drawn3d.take().filter(|_| plain);
+        let layers = last.as_ref().map(|d| self.layers_cached(b.tiles, b.palette, view, d.has_3d));
+        let key = |r: &Self| {
+            r.layers_generation.map(|g| Drawn3dKey::of(b.versions, g, r.quality, view, &src)).filter(|_| plain)
+        };
+        if let (Some(d), Some(layers), Some(key)) = (&last, &layers, key(self)) {
+            if d.key == key && d.stream == stream && d.points == points {
+                self.light_side = None;
+                self.black = b.black;
+                self.floor3d = self.board_floor(&b);
+                self.drawn3d = last;
+                self.reuse3d = true;
+                self.phases.reused3d += self.profile as u32;
+                return self.submit_frame(&[], &[], &src, view, layers, target, format, origin);
+            }
+        }
         let (mut polys, _) = self.build_polys(stream, &src, None, Some(b.versions.0));
         let t = self.tick();
         self.hud_layout(b.tiles, b.palette, view).anchor(&mut polys, view);
@@ -3645,14 +3600,44 @@ impl Renderer {
         self.photo_drop_hud(&polys, &mut placed, view);
         self.lap(t, |p| &mut p.place);
         let t = self.tick();
-        let layers = self.layers_cached(b.tiles, b.palette, view, !placed.is_empty());
+        let layers = match (layers, &last) {
+            (Some(l), Some(d)) if d.has_3d != placed.is_empty() => l,
+            _ => self.layers_cached(b.tiles, b.palette, view, !placed.is_empty()),
+        };
         self.lap(t, |p| &mut p.layers);
+        // The buffers of the frame before, for this one's copies.
+        let drawn = key(self).map(|key| {
+            let mut d = last.unwrap_or_default();
+            (d.key, d.has_3d) = (key, !placed.is_empty());
+            d.stream.clear();
+            d.stream.extend_from_slice(stream);
+            d.points.clear();
+            d.points.extend_from_slice(points);
+            d
+        });
         let (render, palette) = b.versions;
         self.set_ram_versions(render, palette);
         self.black = b.black;
         self.floor3d = self.board_floor(&b);
+        self.submit_frame(&polys, &placed, &src, view, &layers, target, format, origin);
+        self.drawn3d = drawn;
+    }
+
+    /// `encode_frame` in commands of its own, submitted.
+    #[allow(clippy::too_many_arguments)]
+    fn submit_frame(
+        &mut self,
+        polys: &[Poly],
+        placed: &[Placed],
+        src: &Sources,
+        view: &View,
+        layers: &Layers2d,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        origin: (u32, u32),
+    ) {
         let mut enc = self.device.create_command_encoder(&Default::default());
-        self.encode_frame(&mut enc, &polys, &placed, &src, view, &layers, target, format, origin);
+        self.encode_frame(&mut enc, polys, placed, src, view, layers, target, format, origin);
         let t = self.tick();
         self.queue.submit([enc.finish()]);
         self.lap(t, |p| &mut p.submit);

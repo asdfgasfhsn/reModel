@@ -12,7 +12,7 @@ copro programs ("Copro JITs"), opt-in.
 
 ```sh
 make bench JIT=1                  # the bench session on the JITs: same state hash, their counters
-make jit-lockstep GAME=srallyc    # the JIT beside the interpreter, block by block (JIT_STEPS, default 300M)
+make jit-lockstep GAME=srallyc    # the JIT beside the interpreter, by blocks, chains and whole frames (JIT_STEPS, default 300M)
 make jit-translate                # the whole program translated ahead of time, timed
 make jit-copro-lockstep GAME=vf2  # the copro JITs beside their interpreters, run by run
 remodel --jit ...                 # --jit-hot N, --jit-opt speed, --jit-copro off|check
@@ -91,13 +91,15 @@ depends on it only off `wasm32`).
   interrupt in). This is the recompiler's per-instruction sequence moved
   into one helper: it keeps the IR small (translation time is mostly
   Cranelift's, in proportion to the IR).
-- **No block linking**: every block returns to the dispatcher
+- **Blocks run on, but aren't linked**: a block returns to `Jit::run`,
+  which goes straight to the next one when nothing would stop the
+  machine's own loop between them: the block ended with quiet retires left
+  ("A cheaper step": no event, no interrupt due, the budget lasting), the
+  next is translated, its code in RAM is unchanged, and it isn't an idle
+  loop's start. Otherwise it returns to the dispatcher
   (`Machine::dispatch`), which takes due interrupts, checks the idle loops
-  and looks the next block up in a page table by address. The profile
-  below puts the dispatcher and lookup at 2-3% of host time. Linking
-  (a block jumping straight to its translated successor) would have to
-  stop at idle-loop starts and keep the dispatcher's interrupt check; it
-  isn't worth it before the bigger items below.
+  and looks the next block up. An idle loop's probe and `run_block` go a
+  block at a time. Blocks don't jump to each other's code (no patching).
 - **Hot threshold**: a block start is interpreted twice before it is
   translated (`--jit-hot N`), which leaves most of the boot code, run
   once, on the interpreter. Cranelift's optimiser is off, its full
@@ -131,23 +133,54 @@ each store, inline path or not ("Code in RAM").
 
 ### A cheaper step
 
-Most retires do nothing but pass time: the copro is stopped or waiting
-on its input, and no timer, vblank or UART event is due. The machine
-says how many of the next retires are like that (`JitHost::quiet`, for
-`Model2Bus` the idle-loop skip's own bound, `quiet_retires`, when the
-copro is idle, no interrupt line is waiting to be passed on, and less
-than the budget). While that count lasts, a block's step is inline: count
-the instruction, take one off the count, go on. The retires are owed, and
-made at once (`JitHost::retire_quiet`: time and the budget move on) before
-anything reaches the machine: every helper call settles them first and
-leaves the count at 0, so the step after it is the full one, which
-retires and asks again. No interrupt can become due meanwhile (lines are
-raised only by events and I/O, priorities change only in helpers), and
-the dispatcher sees the machine exactly as after that many single
-retires. The interrupt check itself (`Cpu::interrupt_due`, before every
-instruction in the interpreter too) is one compare when nothing is
-pending: the CPU keeps a byte saying which of its eight pending words are
-nonzero, rebuilt from them on a state load (it isn't saved).
+Most retires do nothing but pass time: the copro is stopped or waiting on
+its input, and no timer, vblank or UART event is due. The machine says how
+many of the next retires are like that (`JitHost::quiet`, for `Model2Bus`
+the idle-loop skip's own bound, `quiet_retires`, when the copro is idle or
+may run behind (the next section), no interrupt line is waiting to be
+passed on, and less than the budget). While that count lasts, a block's
+step is inline: count the instruction, take one off the count, go on. The
+retires are owed, and made at once (`JitHost::retire_quiet`: time and the
+budget move on) before anything reaches the machine: every helper call
+settles them first and leaves the count at 0, so the step after it is the
+helper, which asks again: if the machine is still quiet and no interrupt
+is due, that instruction's retire is a quiet one too and the count goes on
+from there; if not, it makes the full retire. No interrupt can become due
+meanwhile (lines are raised only by events and I/O, priorities change only
+in helpers), and the dispatcher sees the machine exactly as after that
+many single retires. The interrupt check itself (`Cpu::interrupt_due`,
+before every instruction in the interpreter too) is one compare when
+nothing is pending: the CPU keeps a byte saying which of its eight pending
+words are nonzero, rebuilt from them on a state load (it isn't saved).
+
+### A copro that runs behind
+
+The 2B and 2C copros run on every i960 retire (five SHARC steps, two
+MB86235 words), so a busy copro used to make every retire a full one.
+Now the bus only counts the retires it owes them
+(`Model2Bus::copro_owed`) and runs the copro for all of them at once
+(`sync_copro`) before anything that can see it or that it can see: any
+access but to plain memory other than buffer RAM (`copro_sees`; the
+inline paths leave buffer RAM to the bus on these boards), a vblank
+(before the geometrizer starts), the idle skip's question whether it is
+idle, the end of a slice, and a state save, copy or hash. Between two such
+points neither side can tell when the other ran, and the owed runs are
+made as that many single ones would be (`run_calls` for the SHARC; the
+MB86235 stops early only on an empty input FIFO, which nothing fills
+meanwhile). The interpreter's machine works the same way within a slice;
+everything that hands the machine back (`step`, `run_block`, `run_slice`)
+catches the copro up first. Model 2A's and the original board's TGP already
+ran only at accesses.
+
+The lockstep checks this against a machine that doesn't do it: its
+reference runs the copro on every retire (`run_copro_every_retire`), and
+the copro's registers, step count and FIFOs are compared with the i960's,
+buffer RAM and the copro's whole state at each frame's end. One retire's
+work left out of a catch-up of more than 20 stops it within 1,100 frames on
+`lastbrnx`, `fvipers` and `topskatr`. Those games only look at buffer RAM
+after a FIFO access, so an access that forgot to catch up isn't seen by it;
+a unit test is for that (`a_copro_running_behind_is_never_seen_behind`: a
+SHARC program and the i960 racing on one word).
 
 ### Timing stays exact
 
@@ -159,7 +192,10 @@ loops are entered from the dispatcher, so idle skipping probes and skips
 the same passes (the skip counts in `make bench` are the same). Faults
 stop where the interpreter stops. So state hashes are the interpreter's,
 and `jit-lockstep` compares registers, flags, IP, process controls and
-cached register frames after every block.
+cached register frames, frames taking turns at three granularities: after
+every block (a difference is pinned to its block), after every chain of
+blocks run on, and after the whole frame run as the player runs it (idle
+loops skipped too).
 
 ### Code in RAM
 
@@ -667,12 +703,9 @@ the next thing a short session (a boot, an attract loop) would notice.
   hide that now ("Translation off the game's thread"), but a smaller IR
   per word (one shared budget exit instead of one per word) would still
   halve the work.
-- **Block linking and longer copro slices**: every block returns to the
-  dispatcher, and the 2C copro's runs are two words long by its schedule,
-  so the dispatcher is much of its cost. Running the copro ahead in
-  longer slices and catching up at the i960's accesses would be exact only
-  if everything that can see it (its FIFOs and status, buffer RAM, the
-  geometrizer's list) synchronised first; not attempted.
+- **Block linking**: blocks run on from `Jit::run` without the
+  dispatcher, but each still returns to it. (Longer copro slices are done:
+  "A copro that runs behind".)
 - **Delay-slot starts**: a run that ends between a branch and its delay
   slot resumes on the interpreter for one word; a block that starts in a
   delay slot would take those too.
@@ -694,10 +727,10 @@ any of its words, run as one block when `Sharc::block_start` allows it
 interrupts and the timer off), the pipeline, counters and latches brought
 up to date at its end (`block_end`). Milestones 1 and 2 were that, made at
 run time. Since milestone 3 the JIT's blocks also hold the sequencer:
-`SharcJit::run` has `Sharc::run_bus`'s contract; a region is a run of words
-a block can hold (`emit::capable`: every word `in_block` takes, and jumps,
-calls, returns, DOs, the loop and PC stack operations, CJUMP, BIT on
-ASTAT and the user status registers), one Cranelift function entered at
+`SharcJit::run` has `Sharc::run_bus`'s contract; a region is a run of
+words a block can hold (`emit::capable`: every word `in_block` takes, and
+jumps, calls, returns, DOs, the loop and PC stack operations, CJUMP, BIT
+on ASTAT and the user status registers), one Cranelift function entered at
 the word in the execute slot, which runs each cycle as `Sharc::step` does:
 the word, the fetch stage with the loop logic, the slots moved on, a
 branch's redirect (delayed, or the two words fetched squashed into
@@ -708,14 +741,16 @@ word outside its region hands the pipeline straight to the region that
 holds it (one block for the bus, the core brought up to date once).
 `Sharc::jit_enter` says when that is exact (interrupts off, so none can be
 taken; the timer off, so a tick only latches; no MODE1 write pending; not
-inside a short conditional loop, where the board's `spinning` could stop
-the core) and `jit_exit` writes the pipeline, counters and latches back.
-The sequencer's stacks and loop logic stay the interpreter's (`jit_fetch`
-for the fetch of a loop's end, `jit_do`, `jit_push_pc`, `jit_pop_pc`,
-`jit_stacks`, `jit_abort_loop`); a word that would overflow or empty a
-stack, a DO of a one-word loop (whose pipeline is rebuilt), RTI, a jump to
-itself on a FLAG input (where the board stops stepping), and the status
-stack's operations leave the block for the interpreter's single step.
+about to go round a short conditional loop, where the board's `spinning`
+could stop the core: inside one with its end already in the pipeline; a
+subroutine called from such a loop is still entered) and `jit_exit` writes
+the pipeline, counters and latches back. The sequencer's stacks and loop
+logic stay the interpreter's (`jit_fetch` for the fetch of a loop's end,
+`jit_do`, `jit_push_pc`, `jit_pop_pc`, `jit_stacks`, `jit_abort_loop`); a
+word that would overflow or empty a stack, a DO of a one-word loop (whose
+pipeline is rebuilt), RTI, a jump to itself on a FLAG input (where the
+board stops stepping), and the status stack's operations leave the block
+for the interpreter's single step.
 
 Most of the time the pipeline is the plain sequence (the word in the
 execute slot, the next two after it, no slot looped back, no hold-off), so
@@ -733,7 +768,10 @@ translations; another program starts again). The words of every region
 translated are watched (`Sharc::watch_words`, the recompiler's
 `watch_code` a region at a time): a write to one makes `jit_enter`
 decline and the JIT drop that region (`Sharc::take_overwritten`), which
-is planned again from the new words when it next runs. A state load or
+is planned again from the new words when it next runs. A region is
+translated for the core's modes (MODE1, IMDW); when they change it keeps
+its code for the old ones and takes it up again when they come back (up
+to nine modes a region). A state load or
 an upload stops the watch, and run-ahead's copy of a core takes the other
 core's: the JIT sets its own up again before its next run.
 

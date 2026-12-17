@@ -86,7 +86,7 @@ fn same_as_interpreter(rom: &[u32], ram: &[(u32, u32)], ip: u32, steps: u64) -> 
     let (mut b, mut hb) = (cpu_at(ip), Flat::new(rom, ram));
     let mut jit = Jit::<Flat>::new(Config { hot: 0, background: false, ..Config::default() }).unwrap();
     while b.icount < steps {
-        if jit.run(&mut b, &mut hb).is_none() {
+        if jit.run(&mut b, &mut hb, true).is_none() {
             b.step_insn(&mut hb).unwrap();
             hb.retired += 1;
         }
@@ -180,7 +180,7 @@ fn code_in_ram_is_retranslated_when_written() {
     let mut jit = Jit::<Flat>::new(Config { hot: 0, background: false, ..Config::default() }).unwrap();
     let (mut b, mut hb) = start();
     while b.icount < 20 {
-        if jit.run(&mut b, &mut hb).is_none() {
+        if jit.run(&mut b, &mut hb, true).is_none() {
             b.step_insn(&mut hb).unwrap();
         }
     }
@@ -213,7 +213,7 @@ fn a_block_translated_in_the_background_runs_once_ready() {
         if k == 200 {
             jit.wait(&hb);
         }
-        if jit.run(&mut b, &mut hb).is_none() {
+        if jit.run(&mut b, &mut hb, true).is_none() {
             b.step_insn(&mut hb).unwrap();
         }
         while a.icount < b.icount {
@@ -245,14 +245,14 @@ fn code_written_while_it_is_translated_is_thrown_away() {
     let mut jit = Jit::<Flat>::new(Config { hot: 0, ..Config::default() }).unwrap();
     // Up to the store: the call, then the RAM code (queued, interpreted).
     while c.ip != 0x4 {
-        if jit.run(&mut c, &mut h).is_none() {
+        if jit.run(&mut c, &mut h, true).is_none() {
             c.step_insn(&mut h).unwrap();
         }
     }
     c.step_insn(&mut h).unwrap(); // the store, interpreted
     jit.wait(&h);
     while c.icount < 20 {
-        if jit.run(&mut c, &mut h).is_none() {
+        if jit.run(&mut c, &mut h, true).is_none() {
             c.step_insn(&mut h).unwrap();
         }
     }
@@ -282,7 +282,7 @@ fn a_block_that_overwrites_its_own_code_leaves_after_the_store() {
     let mut jit = Jit::<Flat>::new(Config { hot: 0, background: false, ..Config::default() }).unwrap();
     let (mut b, mut hb) = start();
     while b.icount < 12 {
-        if jit.run(&mut b, &mut hb).is_none() {
+        if jit.run(&mut b, &mut hb, true).is_none() {
             b.step_insn(&mut hb).unwrap();
         }
     }

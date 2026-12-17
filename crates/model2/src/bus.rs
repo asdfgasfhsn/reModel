@@ -1,8 +1,8 @@
 //! Model 2B-CRX and 2C-CRX i960 address space.
 //!
-//! Provenance: the layout below is a working hypothesis taken from MAME's
-//! public driver notes, which do not run this game correctly. Treat every
-//! register meaning as unverified until the game's own code confirms it.
+//! Provenance: the layout below is a working hypothesis. Treat every
+//! register meaning as unverified until the game's own code confirms it
+//! (docs/hw/peripherals.md marks which are).
 //!
 //! Memory regions are plain byte arrays. Hardware registers are modelled
 //! only as far as needed for the game to make progress; every access to
@@ -38,6 +38,9 @@ pub const CPU_HZ: u64 = 25_000_000;
 /// clock gives 57.524 Hz, which matches measured captures of Model 2 boards
 /// (see docs/hw/peripherals.md).
 pub const FRAME_CYCLES: u64 = 434_600;
+/// Cycles after the vblank at which a linked board's heartbeat bit flips
+/// (`Model2Bus::link_beat`).
+pub const LINK_BEAT_PHASE: u64 = FRAME_CYCLES / 32;
 
 // IRQ controller request/enable bits.
 pub const IRQ_VBLANK: u32 = 1 << 0;
@@ -203,6 +206,17 @@ pub struct Model2Bus {
     events_dirty: bool,
     /// Instructions recompiled code may still run before returning.
     pub budget: u64,
+    /// Retires whose copro work (the 2C TGP's words, the 2B SHARC's
+    /// steps) hasn't been run yet: the copro runs behind the i960 and
+    /// catches up ([`Model2Bus::sync_copro`]) before anything that can see
+    /// it or that it can see (`copro_lazy`).
+    copro_owed: u64,
+    /// The copro runs behind (2B and 2C): it touches nothing but its
+    /// FIFOs, buffer RAM and its own ROMs, so it catches up exactly when
+    /// the i960 goes to I/O or buffer RAM, at vblank and before a state is
+    /// taken; the 2A and the original Model 2's TGP run on the i960's
+    /// accesses anyway.
+    copro_lazy: bool,
 
     pub irq_request: u32,
     pub irq_enable: u32,
@@ -554,6 +568,8 @@ impl Model2Bus {
             copied_into_by: 0,
             #[cfg(not(target_arch = "wasm32"))]
             fast: Vec::new(),
+            copro_owed: 0,
+            copro_lazy: matches!(board, Board::Model2B | Board::Model2C),
             geo_words: 0,
             geo_trace: None,
             watch: None,
@@ -657,10 +673,13 @@ impl Model2Bus {
     #[inline]
     pub fn retire_insn(&mut self, cpu: &mut i960::cpu::Cpu) -> bool {
         // The TGP runs at 20 MHz against the i960's 25 MHz: about two of its
-        // words per i960 instruction at our cycles-per-instruction estimate.
-        self.run_tgp(crate::TGP_WORDS_PER_INSN);
-        if let Some(c) = &mut self.sharc {
-            c.run(sharc::STEPS_PER_INSN, &mut self.mems[BUFFER_RAM].data, self.geo.commands());
+        // words per i960 instruction at our cycles-per-instruction estimate;
+        // the SHARC five steps. On 2B and 2C that is owed, run in one go
+        // when it is next needed (`sync_copro`).
+        if self.copro_lazy {
+            self.copro_owed += 1;
+        } else {
+            self.run_copro(1);
         }
         self.now += crate::CYCLES_PER_INSN;
         self.tick_timers();
@@ -671,6 +690,8 @@ impl Model2Bus {
         }
         let vblank = self.now >= self.next_vblank;
         if vblank {
+            // The geometrizer takes buffer RAM and its command words now.
+            self.sync_copro();
             self.next_vblank += FRAME_CYCLES;
             self.events_dirty = true;
             self.frames += 1;
@@ -748,9 +769,60 @@ impl Model2Bus {
         at
     }
 
+    /// What `n` retires of the copro do: the TGP's words and the SHARC's
+    /// steps, run in as few goes as that allows. Exactly `n` single
+    /// retires' runs: the TGP stops early only on an empty input FIFO,
+    /// which nothing fills meanwhile, and stays stalled; the SHARC as
+    /// `sharc::Copro::run_calls` says.
+    fn run_copro(&mut self, n: u64) {
+        self.run_tgp(crate::TGP_WORDS_PER_INSN * n);
+        if let Some(c) = &mut self.sharc {
+            if n == 1 {
+                c.run(sharc::STEPS_PER_INSN, &mut self.mems[BUFFER_RAM].data, self.geo.commands());
+            } else {
+                c.run_calls(n, sharc::STEPS_PER_INSN, &mut self.mems[BUFFER_RAM].data, self.geo.commands());
+            }
+        }
+    }
+
+    /// Run the copro on every retire instead of behind (`copro_lazy`): the
+    /// schedule running behind must be indistinguishable from, for a
+    /// lockstep's reference.
+    pub fn run_copro_every_retire(&mut self) {
+        self.sync_copro();
+        self.copro_lazy = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.fast.is_empty() {
+            self.make_fast_pages();
+        }
+    }
+
+    /// Run the copro work the retires so far owe it (`copro_owed`), so
+    /// that it is where running it on every retire would have left it.
+    #[inline]
+    pub fn sync_copro(&mut self) {
+        if self.copro_owed != 0 {
+            self.run_copro_owed();
+        }
+    }
+
+    #[inline(never)]
+    fn run_copro_owed(&mut self) {
+        let n = std::mem::take(&mut self.copro_owed);
+        self.run_copro(n);
+    }
+
+    /// Can the copro see an i960 access to `addr`, or the access see the
+    /// copro: anything but plain memory other than buffer RAM.
+    #[inline]
+    fn copro_sees(&self, addr: u32) -> bool {
+        self.find(addr).is_none_or(|(m, _)| m == BUFFER_RAM)
+    }
+
     /// True if the copro can't change anything the i960 reads until the
     /// i960 gives it work: no program, stopped, or waiting on its input.
-    pub(crate) fn copro_idle(&self) -> bool {
+    pub(crate) fn copro_idle(&mut self) -> bool {
+        self.sync_copro();
         let tgp = !self.copro_booted || self.tgp_fault.is_some() || (self.tgp_stalled && self.tgp.fifo_in.is_empty());
         tgp && self.sharc.as_ref().is_none_or(|c| c.idle())
     }
@@ -763,9 +835,10 @@ impl Model2Bus {
     /// on an empty input FIFO, which nothing fills meanwhile, and stays
     /// stalled), and so is the SHARC's (`sharc::Copro::run_calls`).
     pub(crate) fn idle_advance(&mut self, n: u64, k: u64, io_reads: &[u32]) {
-        self.run_tgp(crate::TGP_WORDS_PER_INSN * n);
-        if let Some(c) = &mut self.sharc {
-            c.run_calls(n, sharc::STEPS_PER_INSN, &mut self.mems[BUFFER_RAM].data, self.geo.commands());
+        if self.copro_lazy {
+            self.copro_owed += n;
+        } else {
+            self.run_copro(n);
         }
         self.now += crate::CYCLES_PER_INSN * n;
         for &a in io_reads.iter().filter(|_| self.diagnostics) {
@@ -830,6 +903,18 @@ impl Model2Bus {
                 self.request_irq(IRQ_TIMER0 << i);
             }
         }
+    }
+
+    /// The link board's heartbeat bit (bit 7 of `0x1A14002`): the frame
+    /// number's parity, with the flip `LINK_BEAT_PHASE` cycles into the frame
+    /// (emulated cycles, never wall time). Daytona's vblank handler latches
+    /// the bit and its network step spins until the bit differs from the
+    /// latch, so the flip has to fall after the handler's read and before the
+    /// main loop's poll (docs/hw/link-board.md section 10.2).
+    pub fn link_beat(&self) -> u64 {
+        let into = self.now.saturating_sub(self.next_vblank.saturating_sub(FRAME_CYCLES));
+        let phase = self.link.as_ref().map_or(LINK_BEAT_PHASE, |l| l.beat_phase);
+        (self.frames + u64::from(into >= phase)) & 1
     }
 
     /// Collect the register access log and (on 2A) the TGP call
@@ -1098,12 +1183,12 @@ impl Model2Bus {
             // communication board" to stcc's and overrev's network checks,
             // and overrev's stand-alone boot then waits for bit 7 of
             // 0x1A14002 to be set (docs/games/overrev.md).
-            // On a link joined to a hub, bit 7 of 0x1A14002 flips every frame
-            // (daytona's network check waits on that flip, docs/hw/link-board.md section 10).
+            // On a link joined to a hub, bit 7 of 0x1A14002 flips every frame,
+            // `LINK_BEAT_PHASE` cycles after the vblank (`link_beat`; daytona's network check waits on that flip, docs/hw/link-board.md section 10).
             0x01a1_4000 => self.link.as_ref().map_or(u32::MAX, |l| {
                 l.status()
                     | if l.hub && (l.beat_until == 0 || self.frames < l.beat_until) {
-                        ((self.frames & 1) as u32) << 23
+                        (self.link_beat() as u32) << 23
                     } else {
                         0
                     }
@@ -1115,7 +1200,7 @@ impl Model2Bus {
         Some(v)
     }
 
-    /// 315-5649 register read. Inputs are active low. Unverified (MAME):
+    /// 315-5649 register read. Inputs are active low. Confirmed by topskatr's EEPROM use (docs/games/topskatr.md):
     /// port A bit 0 ("control mode") routes EEPROM DO onto port B bit 5, with
     /// bits 7, 6 and 4 reading high.
     fn io_reg_read(&mut self, reg: usize) -> u8 {
@@ -1419,6 +1504,11 @@ impl Model2Bus {
             if m != m2 || off2 != off + (jit::FAST_PAGE - 1) as usize {
                 continue;
             }
+            // Buffer RAM is the copro's too: an access to it must let a
+            // copro that runs behind catch up first (`sync_copro`).
+            if self.copro_lazy && m == BUFFER_RAM {
+                continue;
+            }
             let video = self.video_2a.is_some_and(|b| m == b || m == b + 1);
             let gen = self.code_gen(m, off).filter(|_| !self.code_gens.is_empty());
             let gens = self.code_gens.as_mut_ptr();
@@ -1544,6 +1634,9 @@ impl Model2Bus {
         if self.probing {
             self.probe_read(addr);
         }
+        if self.copro_owed != 0 && self.copro_sees(addr) {
+            self.run_copro_owed();
+        }
         if let Some(v) = self.mem_read(addr, n) {
             return v;
         }
@@ -1571,6 +1664,9 @@ impl Model2Bus {
         }
         if self.probing {
             self.probe.impure = true;
+        }
+        if self.copro_owed != 0 && self.copro_sees(addr) {
+            self.run_copro_owed();
         }
         if self.mem_write(addr, v, n) {
             return;
@@ -1601,8 +1697,14 @@ impl Model2Bus {
             match addr {
                 0x01a1_4000 => {
                     l.latch = v as u8;
-                    l.started = v & 0xff == 1;
-                    l.start_frame = frame;
+                    // The frame it started at is the first write of 1: a game that writes 1 again
+                    // later (`skisuprg` does, a frame on) must not move it, or each machine sees its
+                    // own start a frame after the others' and numbers the nodes differently.
+                    let started = v & 0xff == 1;
+                    if started && !l.started {
+                        l.start_frame = frame;
+                    }
+                    l.started = started;
                 }
                 0x01a1_4002 => l.master = v & 0xff == 1,
                 _ => {}
@@ -1818,6 +1920,7 @@ impl Model2Bus {
     /// runs with the same inputs must agree; used to check that speed-ups
     /// and the recompiler don't change behaviour.
     pub fn state_hash(&mut self) -> u64 {
+        self.sync_copro();
         self.geo.sync();
         let mut h = Fnv(0xcbf2_9ce4_8422_2325);
         let (core, test) = self.mems[..self.unsaved_rams].split_at(self.test_rams);
@@ -1860,14 +1963,18 @@ impl jit::JitHost for Model2Bus {
     /// budget lasts.
     #[inline]
     fn quiet(&mut self) -> u64 {
-        if !self.copro_idle() || self.raised_lines.iter().any(|&l| l) {
+        if (!self.copro_lazy && !self.copro_idle()) || self.raised_lines.iter().any(|&l| l) {
             return 0;
         }
         self.quiet_retires().min(self.budget.saturating_sub(1))
     }
-    /// What that many `retire`s do then: time passes, the budget goes down.
+    /// What that many `retire`s do then: time passes, the budget goes
+    /// down, and a copro that runs behind is owed their work.
     #[inline]
     fn retire_quiet(&mut self, _cpu: &mut i960::cpu::Cpu, n: u64) {
+        if self.copro_lazy {
+            self.copro_owed += n;
+        }
         self.now += crate::CYCLES_PER_INSN * n;
         self.budget -= n;
     }
@@ -2221,6 +2328,7 @@ macro_rules! bus_state {
 impl Model2Bus {
     fn save_parts(&self, w: &mut state::Writer, parts: Parts) {
         use state::State as _;
+        assert_eq!(self.copro_owed, 0, "a state taken with the copro behind (sync_copro first)");
         let (bus, all) = (self, parts == Parts::All);
         bus_state!(save, bus, w, all);
     }
@@ -2228,6 +2336,7 @@ impl Model2Bus {
     fn load_parts(&mut self, r: &mut state::Reader, parts: Parts) -> Result<(), state::Error> {
         use state::State as _;
         let (bus, all) = (self, parts == Parts::All);
+        bus.copro_owed = 0;
         bus_state!(load, bus, r, all);
         if all {
             #[cfg(not(target_arch = "wasm32"))]
@@ -2258,6 +2367,8 @@ impl Model2Bus {
     /// is exact: the same state hash.
     pub fn copy_from(&mut self, src: &mut Model2Bus, marks: &mut CopyMarks) {
         assert_eq!(self.mems.len(), src.mems.len(), "copy between buses of different games");
+        src.sync_copro();
+        self.copro_owed = 0;
         self.holds = src.holds.clone();
         // Partial only if this destination was last made by these marks
         // from this source, and no other copy has taken the source's flags
@@ -2409,6 +2520,35 @@ mod tests {
         b
     }
 
+    /// The link board's heartbeat (bit 7 of 0x1A14002) changes once a frame,
+    /// `LINK_BEAT_PHASE` cycles after the vblank: after the vblank handler's
+    /// read (a few cycles in) and well before a frame's end, so the game's
+    /// poll sees a change in every frame whenever it starts.
+    #[test]
+    fn link_heartbeat_flips_mid_frame_in_emulated_cycles() {
+        let mut b = bus("daytona");
+        let mut l = crate::link::Link::new(romset::LinkBoard::Idle);
+        l.hub = true;
+        b.link = Some(l);
+        let bit = |b: &mut Model2Bus| (b.read_untraced(0x01a1_4000, 4) >> 23) & 1;
+        let start = b.next_vblank - FRAME_CYCLES;
+        let mut seen = Vec::new();
+        for off in [0, 2, LINK_BEAT_PHASE - 1, LINK_BEAT_PHASE, FRAME_CYCLES - 1] {
+            b.now = start + off;
+            seen.push(bit(&mut b));
+        }
+        // Frame 0: the bit reads 0 until the phase, then 1 to the end of the frame.
+        assert_eq!(seen, [0, 0, 0, 1, 1]);
+        // The next frame (after the vblank) starts at 1 and flips back to 0.
+        b.frames += 1;
+        b.next_vblank += FRAME_CYCLES;
+        let start = b.next_vblank - FRAME_CYCLES;
+        b.now = start + 2;
+        assert_eq!(bit(&mut b), 1);
+        b.now = start + LINK_BEAT_PHASE;
+        assert_eq!(bit(&mut b), 0);
+    }
+
     /// The cached event horizon `quiet_retires` uses always equals the one
     /// computed from the timers, vblank, interrupt registers and UART, through
     /// writes to each and retires that expire and raise them.
@@ -2442,6 +2582,65 @@ mod tests {
             );
             assert_eq!(b.event_at, b.compute_event_at(), "step {step}");
         }
+    }
+
+    /// A copro that runs behind (`copro_lazy`) against one that runs on
+    /// every retire: a SHARC program that counts in a word of buffer RAM,
+    /// which the i960 reads and overwrites at random moments between
+    /// accesses to work RAM and the copro's FIFO status. Every read and the
+    /// states must agree.
+    #[test]
+    fn a_copro_running_behind_is_never_seen_behind() {
+        let mut p = vec![0u64; 0x88];
+        p[0x05] = 0x063e_0002_0080; // JUMP 0x20080
+        p[0x40] = 0x0b3e_0000_0000; // RTI
+        p[0x80..0x86].copy_from_slice(&[
+            0x0f10_0140_0000, // I0 = 0x1400000 (buffer RAM's first word)
+            0x0f20_0000_0000, // M0 = 0
+            0x503e_0000_0000, // R0 = DM(I0,M0)
+            0x013e_0002_9000, // R0 = R0 + 1
+            0x503e_8000_0000, // DM(I0,M0) = R0
+            0x063e_0002_0082, // JUMP 0x20082
+        ]);
+        let (mut a, mut b) = (bus("overrevb"), bus("overrevb"));
+        b.run_copro_every_retire();
+        for m in [&mut a, &mut b] {
+            crate::sharc::tests::upload(m.sharc.as_deref_mut().unwrap(), &p);
+        }
+        let mut cpu = i960::cpu::Cpu::default();
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let (mut behind, mut counted, mut last) = (0, 0, 0);
+        for step in 0..20_000u32 {
+            for _ in 0..rnd() % 40 {
+                a.retire_insn(&mut cpu);
+                b.retire_insn(&mut cpu);
+            }
+            behind = behind.max(a.copro_owed);
+            let v = rnd() as u32;
+            match rnd() % 8 {
+                0 => {
+                    last = v;
+                    [&mut a, &mut b].map(|m| m.write32(0x0090_0000, v))
+                }
+                1 => [&mut a, &mut b].map(|m| m.write32(0x0050_0000, v)),
+                _ => [(); 2],
+            };
+            let at = [0x0090_0000, 0x0050_0000, 0x0098_0004][(rnd() % 3) as usize];
+            let (x, y) = (a.read32(at), b.read32(at));
+            assert_eq!(x, y, "step {step}: {at:#x}");
+            counted += (at == 0x0090_0000 && x != last) as u32;
+            if step % 1000 == 0 {
+                assert_eq!(a.state_hash(), b.state_hash(), "step {step}");
+            }
+        }
+        assert!(behind > 10 && counted > 1000, "the copro ran, behind ({behind}, {counted})");
+        assert_eq!(a.state_hash(), b.state_hash());
     }
 
     /// Tile RAM is 1 MB, repeating through its 2 MB window (`lastbrnx`'s

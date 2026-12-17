@@ -1695,7 +1695,7 @@ mod tests {
     /// them gets the steering defaults.
     #[test]
     fn steering_tuning_has_its_own_keys() {
-        let mut s = Settings::parse("stick_dead = 25\n");
+        let mut s = with_game(Settings::parse("stick_dead = 25\n"), "daytona", &[]);
         let t = s.resolve("daytona").0.tuning;
         assert_eq!(t.steer, crate::controls::Response::STEER);
         assert_eq!(t.stick.dead, 25);

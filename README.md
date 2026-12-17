@@ -147,6 +147,7 @@ Guides:
 - [docs/recompiler.md](docs/recompiler.md): the static recompiler.
 - [docs/jit.md](docs/jit.md): the JITs (a spike): the i960's and the copro programs' code translated at run time, opt-in.
 - [docs/idle-skip.md](docs/idle-skip.md): fast-forwarding exactly through the games' idle loops.
+- [docs/performance.md](docs/performance.md): how fast the games run on the player's path, per game (median, p99 and worst frame), and what made it faster.
 - [docs/gpu.md](docs/gpu.md): the GPU renderer.
 - [docs/enhancements.md](docs/enhancements.md): visual enhancements, done and planned (smooth shading, material maps, temporal anti-aliasing, ...).
 - [docs/texture-packs.md](docs/texture-packs.md): texture dumps and packs, the pack format and material maps.
@@ -182,10 +183,10 @@ Asset conventions: [logo and app icon](assets/README.md), [posters](assets/poste
   others). Game titles are used only to identify what it runs.
 - **How the hardware notes were made.** They started from public information,
   including reading MAME's and Supermodel's source code for facts (some early
-  notes in `docs/hw/tilemap.md`, `docs/hw/peripherals.md` and
-  `docs/hw/mb86235.md` cite them). No emulator code was copied. Most of those
-  facts have since been confirmed from the games themselves, and the notes
-  mark what is still unconfirmed. Later work (Model 2B, Model 2A, the MB86234,
+  notes in `docs/hw/` cited them). No emulator code was copied. Those notes
+  have since been reviewed: each fact now cites a game, a manual or a
+  measurement, or is marked unconfirmed (and is being re-derived), and no note
+  cites another emulator's source. MAME is only ever run, never read. Later work (Model 2B, Model 2A, the MB86234,
   the native geometrizers and the rest) is strictly clean-room: written from
   the games' own code and data and public chip manuals.
 

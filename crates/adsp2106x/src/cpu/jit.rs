@@ -59,8 +59,7 @@ impl Sharc {
             Some(s) => (1, s),
             None => (0, (0, false)),
         };
-        let short_loop = self.jit_short_loop();
-        if short_loop {
+        if self.jit_short_loop() && !self.jit_loop_end_ahead(x, self.decode_slot.map(|(a, _)| a)) {
             return None;
         }
         Some(JitPipe {
@@ -75,6 +74,19 @@ impl Sharc {
             loop_end: self.jit_loop_end(),
             short_loop: 0,
         })
+    }
+
+    /// A short loop (`jit_short_loop`) whose body is its last word alone,
+    /// that word in neither pipeline slot (`x`, `d`): what a subroutine
+    /// the loop calls from its last word but one looks like (the PC
+    /// stack's top is the return address, the loop's end). A block can
+    /// start there: before it could run that word it must fetch it, and
+    /// the fetch of the innermost loop's end looks again (`jit_fetch`,
+    /// which counts it short), so the block leaves first.
+    fn jit_loop_end_ahead(&self, x: u32, d: Option<u32>) -> bool {
+        let Some(&(laddr, _)) = self.loop_stack.last() else { return false };
+        let end = laddr_end(laddr);
+        self.pc_stack.last() == Some(&end) && x != end && d != Some(end)
     }
 
     /// The innermost loop's last word, or `u32::MAX`.

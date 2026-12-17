@@ -38,6 +38,9 @@ pub struct Link {
     pub start_frame: u64,
     /// Bit 7 of `0x1A14002` flips every frame up to this frame (0: for ever): a test.
     pub beat_until: u64,
+    /// Cycles after the vblank at which the heartbeat flips (a test: any value past a frame's length, such as the CLI's 99999999 or `u64::MAX`, is the old flip at the frame
+    /// boundary, which leaves a game that polls it a whole frame on every other frame).
+    pub beat_phase: u64,
     /// The byte last written to `0x1A14000` ([`LinkBoard::Latch`] reads it back).
     pub latch: u8,
 }
@@ -56,6 +59,7 @@ impl Link {
             master: false,
             start_frame: 0,
             beat_until: 0,
+            beat_phase: crate::bus::LINK_BEAT_PHASE,
             latch: 0,
         }
     }

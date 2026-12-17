@@ -138,6 +138,8 @@ pub struct Played {
     pub states: Vec<String>,
     /// `pacing::Pacing::text`, as of the last refresh.
     pub pacing: String,
+    /// `net.txt`: the session's network record, if it is a network game.
+    pub net: Option<String>,
     /// The game's frame as a PNG.
     pub frame: Option<Vec<u8>>,
 }
@@ -697,6 +699,8 @@ pub struct Gather<'a> {
     pub system: String,
     /// The pacing summary (`pacing.txt`), if a game is running.
     pub pacing: Option<String>,
+    /// The network record (`net.txt`), if the session is a network game.
+    pub net: Option<String>,
     /// The game's frame as a PNG, if a game is running.
     pub frame: Option<Vec<u8>>,
 }
@@ -898,6 +902,16 @@ pub fn gather(g: &Gather, redact: &Redactor) -> Vec<Item> {
             true,
             g.pacing.clone(),
         ));
+        if g.net.is_some() {
+            items.push(text_item(
+                "net",
+                "net.txt",
+                "The network session: the verdict, each machine's held share and lead, the delay's changes, holds, traffic. Other players are P1 to P8; no addresses".into(),
+                true,
+                true,
+                g.net.clone(),
+            ));
+        }
         let perf = last_perf(g.data, g.game.map(|g| g.0));
         let perf_name = perf.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
         let text = perf.as_deref().and_then(|p| read_tail(p, TAIL / 2));
@@ -1156,6 +1170,7 @@ mod tests {
             check: None,
             system: "reModel v0\nUser ~\n".into(),
             pacing: None,
+            net: None,
             frame: None,
         };
         let items = gather(&g, &Redactor::new("/home/alice", "alice"));
@@ -1211,6 +1226,7 @@ mod tests {
             check: None,
             system: "s".into(),
             pacing: None,
+            net: None,
             frame: None,
         }
     }
@@ -1343,6 +1359,7 @@ mod tests {
             check: None,
             system: "x".into(),
             pacing: Some("p".into()),
+            net: None,
             frame: Some(vec![1]),
         };
         let ids: Vec<_> = gather(&g, &Redactor::new("/h/u", "uu")).iter().map(|i| i.id).collect();

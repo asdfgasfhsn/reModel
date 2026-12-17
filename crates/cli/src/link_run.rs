@@ -27,6 +27,8 @@ const USAGE_LINK: &str = "usage: remodel --game G link-run [--nodes N] [--frames
   --ids A,B,..         hand out these node IDs in place of master first (a test)
   --layout L           received-block order, 3 (default: own block last, 1-based IDs) or older guesses 0-2
   --dump-at F,..       write every node's block and received blocks at those frames
+  --beat-phase C     cycles after the vblank at which the heartbeat bit flips (default model2::bus::LINK_BEAT_PHASE; 99999999 is the old flip at the frame boundary: a test)
+  --changes-from F   from frame F to the end, find the 16-bit words of work RAM that go up by exactly one in at least 20% of the frames, and write them with that share to counters-N.txt (the game's logic tick counters: docs/hw/link-board.md section 10.7)
   --ram-dump N:ADDR:FILE, --watch N:ADDR   dump a node's memory at the end / log the writes to a word
   --leave NODE:F   node NODE leaves after its record of frame F (a player who quit or dropped out): from F + 1 its records are repeats of frame F's, as the hub of a networked session does for the agreed drop frame (repeatable; the node's own machine goes on, its state is not meant to be compared)
   --ghost freeze|mirror|down, --ghost-keep A:B,.. --ghost-sum OFF   how a node that left shows (default: the game's own, a copy of the lowest node still playing; docs/hw/link-board.md section 12.3): experiments
@@ -104,6 +106,8 @@ struct Args {
     ids: Option<Vec<u8>>,
     ram_dump: Option<(usize, u32, PathBuf)>,
     watch: Option<(usize, u32)>,
+    changes_from: Option<u64>,
+    beat_phase: Option<u64>,
     load: Option<PathBuf>,
     inputs: Vec<Option<String>>,
 }
@@ -142,6 +146,8 @@ fn parse(o: &Opts) -> Result<Args, String> {
         ids: None,
         ram_dump: None,
         watch: None,
+        changes_from: None,
+        beat_phase: None,
         load: None,
         inputs: vec![None; 8],
     };
@@ -175,6 +181,8 @@ fn parse(o: &Opts) -> Result<Args, String> {
                 };
                 a.ram_dump = Some((n, ad, PathBuf::from(f)));
             }
+            "--beat-phase" => a.beat_phase = Some(num(it.next(), f)?),
+            "--changes-from" => a.changes_from = Some(num(it.next(), f)?),
             "--watch" => {
                 let v = it.next().ok_or("--watch wants NODE:ADDR")?;
                 let (n, ad) = v.split_once(':').ok_or("--watch wants NODE:ADDR")?;
@@ -426,6 +434,9 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<(), String> {
             m.coverage.enable(a.coverage);
             if let Some(l) = m.bus.link.as_mut() {
                 l.beat_until = a.beat_until;
+                if let Some(p) = a.beat_phase {
+                    l.beat_phase = p;
+                }
             }
             if let Some((_, ad)) = a.watch.filter(|w| w.0 == i) {
                 m.bus.watch = Some(Box::new(model2::bus::Watch::word(ad)));
@@ -462,6 +473,8 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<(), String> {
     }
     let mut log = String::new();
     let mut blocks = String::new();
+    // (last 16-bit words, frames each went up by one, frames counted) per node (`--changes-from`).
+    let mut changes: Vec<(Vec<u16>, Vec<u32>, u64)> = (0..a.nodes).map(|_| (Vec::new(), Vec::new(), 0)).collect();
     let say = |log: &mut String, s: String| {
         println!("{s}");
         log.push_str(&s);
@@ -615,6 +628,29 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<(), String> {
         if !line.is_empty() {
             blocks.push_str(&format!("f{frame}{line}\n"));
         }
+        if a.changes_from.is_some_and(|f| frame >= f) {
+            // Words of work RAM that went up by exactly one since the last frame.
+            for (i, m) in ms.iter().enumerate() {
+                let ram = m.bus.memory_at(0x0050_0000).unwrap_or(&[]);
+                let c = &mut changes[i];
+                // The first frame only sets the baseline; it is not compared.
+                let first = c.0.len() != ram.len() / 2;
+                if first {
+                    c.0 = vec![0; ram.len() / 2];
+                    c.1 = vec![0; ram.len() / 2];
+                }
+                for (k, w) in ram.as_chunks::<2>().0.iter().enumerate() {
+                    let v = u16::from_le_bytes(*w);
+                    if !first && v == c.0[k].wrapping_add(1) {
+                        c.1[k] += 1;
+                    }
+                    c.0[k] = v;
+                }
+                if !first {
+                    c.2 += 1;
+                }
+            }
+        }
         if a.dump_at.contains(&frame) {
             for (i, m) in ms.iter().enumerate() {
                 if let Some(ram) = m.bus.link_ram() {
@@ -711,8 +747,9 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<(), String> {
                 .iter()
                 .map(|x| {
                     format!(
-                        "{:>6} ip {:08x} {} {:08x} {} {:0w$x}\n",
+                        "{:>6} +{:06} ip {:08x} {} {:08x} {} {:0w$x}\n",
                         x.cycle / model2::bus::FRAME_CYCLES,
+                        x.cycle % model2::bus::FRAME_CYCLES,
                         x.ip,
                         if x.write { "W" } else { "R" },
                         x.addr,
@@ -725,8 +762,33 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<(), String> {
             let _ = std::fs::write(dir.join(format!("link-trace-{i}.txt")), text);
         }
     }
+    // Every machine must hold its own node ID (the register at `0x1A10002`): two with the same one
+    // number the nodes differently (`skisuprg` with three machines gave both slaves ID 3 and stayed
+    // on "ERROR: COPYING SETTING DATA"). `--ids` hands out IDs as a test says.
+    if a.ids.is_none() && a.drop_at == 0 {
+        let regs: Vec<(u8, u8)> = ms.iter().map(|m| m.bus.link_ram().map_or((0, 0), |r| (r[0], r[2]))).collect();
+        let mut seen: Vec<u8> = regs.iter().filter(|r| r.0 == 1).map(|r| r.1).collect();
+        seen.sort_unstable();
+        if seen.windows(2).any(|w| w[0] == w[1]) {
+            return Err(format!(
+                "the nodes' ID registers are not unique: {:?}",
+                regs.iter().map(|r| r.1).collect::<Vec<_>>()
+            ));
+        }
+    }
     let buses: Vec<&mut model2::bus::Model2Bus> = ms.iter_mut().map(|m| &mut m.bus).collect();
     h = linknet::fnv(h, &hub.save(&buses));
+    if a.changes_from.is_some() {
+        for (i, c) in changes.iter().enumerate() {
+            let text: String =
+                c.1.iter()
+                    .enumerate()
+                    .filter(|&(_, &n)| u64::from(n) * 10 >= c.2 * 2)
+                    .map(|(k, &n)| format!("{:08x} {:.3}\n", 0x0050_0000 + k * 2, f64::from(n) / c.2.max(1) as f64))
+                    .collect();
+            let _ = std::fs::write(dir.join(format!("counters-{i}.txt")), text);
+        }
+    }
     say(&mut log, format!("combined hash {h:016x}"));
     say(
         &mut log,

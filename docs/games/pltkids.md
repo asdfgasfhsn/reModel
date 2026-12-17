@@ -90,10 +90,12 @@ parent is supported; the clone isn't listed.
   demo plays.
 - *Confirmed (by running it):* the copro and geometrizer SHARC programs
   are its own copro program and `zerogun`'s geometrizer code (code hash
-  `8c502dffb7ce9a1e`), which no native geometrizer implements, so it
-  always runs on the SHARC (`make geo-check` compares nothing). `make
-  run` writes both programs to `out/pltkids/sharc-*.bin`; both run with
-  no fault and no host error.
+  `8c502dffb7ce9a1e`), which the native geometrizer implements
+  (`docs/hw/geometrizer-2b.md`, "Psikyo's version"): `make geo-check
+  GAME=pltkids` is identical over 5,156 frames of a coin-start run (100.3M
+  raster words), a frame 0.88 ms against the interpreted SHARC's 13.1.
+  `make run` writes both programs to `out/pltkids/sharc-*.bin`; both run
+  with no fault and no host error.
 - *Confirmed (by running it):* the idle loop is the wait for the next
   frame at `0x55CF3C`-`0x55CF4F` (ROM `0x5CF3C`), a poll of the video
   status's frame bit (`0x98000C` bit 2) counting passes in r4: 82.1% of a

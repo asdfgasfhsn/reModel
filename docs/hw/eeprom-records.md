@@ -131,6 +131,7 @@ to a fresh boot and the GAME ASSIGNMENTS page read back):
   changed, the saved first copy still carries the sum of the defaults, and the second copy is a
   copy of the first with its marker (so `link-settings` reports a changed image's sums as differing; the
   defaults' first save is right). The sums in an image `LinkSettings::image` writes are right.
+  *Confirmed (2026-12-18, a scripted test-menu pass on a fresh EEPROM changing LINK TYPE to CAR NO1 and LINK MAX to 3, bytes `0x19`/`0x1A` `01 01` to `03 00`): `link-settings` reports copy 0 stored `0x05d8`, computed `0x05d9`, the defaults' sum.* A host's `eeprom.bin` saved this way is a record the game keeps, so `LinkPlay::host_base` accepts `sgt24h`'s by the marker (`RecordCrc::accepted`), not the sum; `make link-net-test`'s `hostbase-menu` runs such a file. The other kinds' sums were not stale in the saves checked (the game's own saves of the defaults, and `indy500`'s save routine read from its code, section 2); a test-menu save that changes a setting under a stale sum was not looked for in them: *unconfirmed*.
 
 `sgt24h` keeps its LINK TYPE and LINK MAX here (bytes `0x19`-`0x1C`, `docs/games/sgt24h.md`) but its coin
 settings, FREE PLAY included, in the backup SRAM, which reModel does not keep between runs
@@ -145,7 +146,7 @@ settings image being the EEPROM's 128 bytes followed by that SRAM image (`romset
 | `0x08` | 2 | the **checksum**, low byte first |
 | `0x0A` | 2 | `FF FF` |
 | `0x0C` | 4 | a write counter (0 in the game's first-boot record; the test menu's first save makes it 1) |
-| `0x10` | 26 | the settings (`stcca` and `stccb`: 22): LINK TYPE is bits 5-7 of byte `0x10` (0 STAND ALONE, 1-7 CAR 1-7; bit 0 is another setting, 1), the COIN/CREDIT SETTING word at `0x18`-`0x19` (`stcca`, `stccb`: `0x14`-`0x15`) |
+| `0x10` | 26 | the settings (`stcca` and `stccb`: 22): LINK TYPE is bits 5-7 of byte `0x10` (0 STAND ALONE, 1-7 CAR 1-7; the low bits are other settings, COUNTRY among them, 1 at the game's defaults: `docs/games/stcc.md`), the COIN/CREDIT SETTING word at `0x18`-`0x19` (`stcca`, `stccb`: `0x14`-`0x15`) |
 | `0x2A` | | `FF` to the end of the 128 bytes |
 
 There is **no second copy**. **The checksum**: the CRC-16 of `srallyc`'s record kind (`docs/hw/link-board.md` section 2): CCITT

@@ -238,7 +238,9 @@ pub struct TileProbe {
 
 /// Every tile layer that has a say at game pixel (`x`, `y`), top to bottom:
 /// high priority (plane A, then B), then low (A, then B), as [`compose`]
-/// stacks them (the 3D layer sits between the high and the low ones). Maps
+/// stacks them (the 3D layer sits between the high and the low ones), except
+/// that where plane A's opaque low-priority pixel covers plane B's
+/// high-priority one ([`a_hides_b`]) B's has no say and is left out. Maps
 /// that are off give nothing.
 pub fn probe_tiles(tiles: &[u8], palette: &[u8], x: usize, y: usize) -> Vec<TileProbe> {
     let mut all = Vec::new();
@@ -263,7 +265,26 @@ pub fn probe_tiles(tiles: &[u8], palette: &[u8], x: usize, y: usize) -> Vec<Tile
         });
     }
     all.sort_by_key(|t| (!t.high, t.plane));
+    // Plane A's opaque low-priority pixel hides plane B's high-priority one.
+    if let [b, a] = &all[..] {
+        if a.plane == 0 && b.plane == 1 && a.opaque && a_hides_b(b.high, a.high) {
+            all.remove(0);
+        }
+    }
     all
+}
+
+/// Where plane A's opaque pixel hides plane B's high-priority one: B's
+/// priority bit is set and A's clear. The 2D layers are stacked before the
+/// priority decides anything: A is above B, so B's pixel is gone and what
+/// remains is A's, at A's priority (under the 3D layer). Inferred from Virtua
+/// Cop 2's stage select (text is plane A with the bit clear, the city plane B
+/// with it set, drawn text in front of the city) and Last Bronx's character
+/// select (plane B's high-priority block over plane A's wallpaper, where the
+/// game shows the 3D fighter in front of the wallpaper); docs/hw/tilemap.md,
+/// section 3.
+fn a_hides_b(b_high: bool, a_high: bool) -> bool {
+    b_high && !a_high
 }
 
 /// The key of the tile pattern at cell (`cx`, `cy`) of `map` as regions
@@ -787,7 +808,9 @@ pub fn render_frame(tiles: &[u8], palette: &[u8], layer3d: Option<(&[u8], &[bool
 
 /// Compose a frame, back to front: backdrop; low-priority tiles (plane B
 /// opaque, then A); the 3D layer (already at the view's size) where it has
-/// coverage; then high-priority tiles (B, then A). Tiles are scaled with
+/// coverage; then high-priority tiles (B, then A; plane B's high-priority
+/// pixel is dropped where plane A's low-priority one is opaque, see
+/// `a_hides_b`). Tiles are scaled with
 /// nearest-neighbour sampling. With nothing drawn in 3D the frame is a 2D
 /// screen and is pillarboxed in a wide view.
 pub fn compose(tiles: &[u8], palette: &[u8], layer3d: Option<(&[u8], &[bool])>, view: &View) -> Vec<u8> {
@@ -882,6 +905,9 @@ pub fn tile_pixels(tiles: &[u8], palette: &[u8]) -> TilePixels {
     let mut low = vec![TileHit::NONE; WIDTH * HEIGHT];
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
+            // Plane B's high-priority pixel, and plane A's low one (see `a_hides_b`).
+            let mut b_high = false;
+            let mut a_low: Option<TileHit> = None;
             for (plane, opaque) in [(1, true), (0, false)] {
                 let (map, scroll) = map_for(tiles, plane, x, y);
                 let Some((entry, row, col)) = locate(tiles, map, scroll, x, y) else { continue };
@@ -901,10 +927,19 @@ pub fn tile_pixels(tiles: &[u8], palette: &[u8]) -> TilePixels {
                 if entry & 0x8000 != 0 {
                     if p != 0 {
                         high[y * WIDTH + x] = hit;
+                        if plane == 1 {
+                            b_high = true;
+                        }
                     }
                 } else {
                     low[y * WIDTH + x] = hit;
+                    if plane == 0 {
+                        a_low = Some(hit);
+                    }
                 }
+            }
+            if b_high && a_low.is_some() {
+                high[y * WIDTH + x] = TileHit::NONE;
             }
         }
     }
@@ -958,6 +993,12 @@ fn tile_planes(
                 } else if s.0 & 0xf != 0 {
                     // Plane B's pen 0 stays transparent in the high-priority pass.
                     h = Some(tt.rgb(rd16(palette, (s.0 & 0xfff) * 2)));
+                }
+            }
+            // Plane A's low-priority pixel hides plane B's high-priority one.
+            if let (Some(b), Some(a)) = (samples[0], samples[1]) {
+                if a_hides_b(b.1, a.1) {
+                    h = None;
                 }
             }
             base[y * WIDTH + x] = c;
@@ -1168,7 +1209,8 @@ fn tile_planes_runs<const HITS: bool>(
         }
         let row = y * WIDTH;
         for x in 0..WIDTH {
-            for s in [line[0][x], line[1][x]] {
+            let (sb, sa) = (line[0][x], line[1][x]);
+            for s in [sb, sa] {
                 if s == NONE {
                     continue;
                 }
@@ -1178,6 +1220,10 @@ fn tile_planes_runs<const HITS: bool>(
                     // Plane B's pen 0 stays transparent in the high-priority pass.
                     hud[row + x] = Some(pal[(s & 0xfff) as usize]);
                 }
+            }
+            // Plane A's low-priority pixel hides plane B's high-priority one.
+            if sb != NONE && sa != NONE && a_hides_b(sb & PRIORITY != 0, sa & PRIORITY != 0) {
+                hud[row + x] = None;
             }
         }
     }
@@ -1605,8 +1651,16 @@ impl TileLayers<'_> {
     /// both planes.
     fn hud(&self, x: usize, y: usize, fx: f32, fy: f32) -> Option<[u8; 3]> {
         let mut c = None;
-        for h in self.hits[y * WIDTH + x].iter().flatten().filter(|h| h.entry & 0x8000 != 0) {
-            if let Some(col) = self.colour(*h, fx, fy, false) {
+        let hits = &self.hits[y * WIDTH + x];
+        // Plane A's opaque low-priority pixel hides plane B's high-priority one.
+        let a_hides =
+            hits[1].filter(|h| h.entry & 0x8000 == 0).is_some_and(|h| self.colour(h, fx, fy, false).is_some());
+        for (slot, h) in hits.iter().enumerate() {
+            let Some(h) = h.filter(|h| h.entry & 0x8000 != 0) else { continue };
+            if slot == 0 && a_hides {
+                continue;
+            }
+            if let Some(col) = self.colour(h, fx, fy, false) {
                 c = Some(col);
             }
         }
@@ -2908,6 +2962,196 @@ mod tests {
         assert_eq!(row, vec![1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
+    /// Plane A's low-priority pixel hides plane B's high-priority one
+    /// (Virtua Cop 2's stage select, Last Bronx's character select); every
+    /// other order stays as it was.
+    #[test]
+    fn plane_a_low_over_plane_b_high() {
+        let mut tiles = vec![0u8; 0x10_0000];
+        tiles[CHAR_BASE + 32..CHAR_BASE + 64].fill(0x33); // tile 1: pen 3
+        tiles[CHAR_BASE + 64..CHAR_BASE + 96].fill(0x55); // tile 2: pen 5
+        let mut palette = vec![0u8; 0x2_0000];
+        palette[0..2].copy_from_slice(&0x7c00u16.to_le_bytes()); // backdrop: blue
+        palette[6..8].copy_from_slice(&0x03e0u16.to_le_bytes()); // pen 3: green
+        palette[10..12].copy_from_slice(&0x001fu16.to_le_bytes()); // pen 5: red
+        let (green, red) = ([0, 255, 0], [255, 0, 0]);
+        // Plane A is map 0, plane B map 2. Cells: (A entry, B entry, shown).
+        let cells: [(u16, u16, [u8; 3]); 6] = [
+            (0x0001, 0x8002, green), // A low hides B high: A
+            (0x0000, 0x8002, red),   // A transparent, B high: B
+            (0x0001, 0x8000, green), // B high pen 0 is transparent: A (low) shows
+            (0x8001, 0x8002, green), // both high: A over B, as before
+            (0x0001, 0x0002, green), // both low: A over B, as before
+            (0x0000, 0x0002, red),   // A transparent, B low
+        ];
+        for (i, (a, b, _)) in cells.iter().enumerate() {
+            tiles[i * 2..i * 2 + 2].copy_from_slice(&a.to_le_bytes());
+            tiles[0x4000 + i * 2..0x4000 + i * 2 + 2].copy_from_slice(&b.to_le_bytes());
+        }
+        let out = compose(&tiles, &palette, None, &View::native());
+        for (i, (_, _, want)) in cells.iter().enumerate() {
+            let o = (3 * WIDTH + i * 8 + 3) * 3;
+            assert_eq!(&out[o..o + 3], want, "cell {i}");
+        }
+        // The same choice in the fast path, and in the texmap pixel map.
+        assert_eq!(tile_planes_check(&tiles, &palette), 0);
+        let px = tile_pixels(&tiles, &palette);
+        let at = |i: usize| px.high[3 * WIDTH + i * 8 + 3];
+        let tile_of = |h: TileHit| px.infos.get(h.info as usize).map(|t| t.tile);
+        assert_eq!(tile_of(at(0)), None); // B's high pixel is hidden: only A's low one is left
+        assert_eq!(tile_of(px.low[3 * WIDTH + 3]), Some(1));
+        assert_eq!(tile_of(at(1)), Some(2));
+        assert_eq!(tile_of(at(2)), None);
+        // The probe has B's hidden pixel out of the list.
+        let pr = probe_tiles(&tiles, &palette, 3, 3);
+        assert_eq!(pr.iter().map(|t| t.plane).collect::<Vec<_>>(), [0]);
+        let pr = probe_tiles(&tiles, &palette, 11, 3);
+        assert_eq!((pr[0].plane, pr[1].plane), (1, 0));
+    }
+
+    /// Replaces tile 1 (green) and tile 2 (red) by solid images of their
+    /// original colours, so the replaced-tile paths can be held to the plain one.
+    struct Solid;
+
+    impl Enhance for Solid {
+        fn texture(&mut self, _: &crate::enhance::TexInfo) -> Option<Arc<Rgba>> {
+            None
+        }
+        fn texture_drawn(&mut self, _: &crate::enhance::TexInfo, _: &crate::raster::Sources, _: usize) {}
+        fn tile(&mut self, info: &TileInfo) -> Option<Arc<Rgba>> {
+            let c = if info.tile == 1 { [0, 255, 0, 255] } else { [255, 0, 0, 255] };
+            Some(Arc::new(Rgba { width: 16, height: 16, data: c.repeat(256) }))
+        }
+    }
+
+    /// The six cells of `plane_a_low_over_plane_b_high` in every compositor:
+    /// plain, with replaced tiles in software (`compose_enhanced`) and as the
+    /// GPU's tile map (`compose_map`), without and with 3D over all of them.
+    /// Plane A's low pixel hides plane B's high one and stays under 3D: the
+    /// 3D shows where it covers (Last Bronx's fighter in front of the
+    /// wallpaper, not in front of the block B would have drawn).
+    #[test]
+    fn plane_a_low_over_plane_b_high_in_every_compositor() {
+        let mut tiles = vec![0u8; 0x10_0000];
+        tiles[CHAR_BASE + 32..CHAR_BASE + 64].fill(0x33);
+        tiles[CHAR_BASE + 64..CHAR_BASE + 96].fill(0x55);
+        let mut palette = vec![0u8; 0x2_0000];
+        palette[0..2].copy_from_slice(&0x7c00u16.to_le_bytes());
+        palette[6..8].copy_from_slice(&0x03e0u16.to_le_bytes());
+        palette[10..12].copy_from_slice(&0x001fu16.to_le_bytes());
+        let (green, red, white) = ([0u8, 255, 0], [255u8, 0, 0], [255u8, 255, 255]);
+        // (A entry, B entry, without 3D, with 3D over everything)
+        let cells: [(u16, u16, [u8; 3], [u8; 3]); 6] = [
+            (0x0001, 0x8002, green, white), // A low hides B high: A, under 3D
+            (0x0000, 0x8002, red, red),     // B high alone: over 3D
+            (0x0001, 0x8000, green, white), // B high is pen 0: A low under 3D
+            (0x8001, 0x8002, green, green), // both high
+            (0x0001, 0x0002, green, white), // both low: under 3D
+            (0x0000, 0x0002, red, white),   // B low: under 3D
+        ];
+        for (i, (a, b, ..)) in cells.iter().enumerate() {
+            tiles[i * 2..i * 2 + 2].copy_from_slice(&a.to_le_bytes());
+            tiles[0x4000 + i * 2..0x4000 + i * 2 + 2].copy_from_slice(&b.to_le_bytes());
+        }
+        let view = View::native();
+        for has_3d in [false, true] {
+            let layer = (vec![255u8; WIDTH * HEIGHT * 3], vec![has_3d; WIDTH * HEIGHT]);
+            let l3 = Some((&layer.0[..], &layer.1[..]));
+            let mut images = Vec::new();
+            let l = layers_2d_replaced(
+                &tiles,
+                &palette,
+                &view,
+                has_3d,
+                &mut |info| {
+                    Solid.tile(info).map(|img| {
+                        images.push(img);
+                        images.len() as u16 - 1
+                    })
+                },
+                None,
+            );
+            let plain = compose(&tiles, &palette, l3, &view);
+            let soft = compose_enhanced(&tiles, &palette, l3, &view, &mut Solid);
+            let mapped = compose_map_3d(&l, &palette, &images, &view, has_3d, l3);
+            for (name, out) in [("plain", &plain), ("enhanced", &soft), ("map", &mapped)] {
+                for (i, (_, _, no3d, with3d)) in cells.iter().enumerate() {
+                    let o = (3 * WIDTH + i * 8 + 3) * 3;
+                    let want = if has_3d { with3d } else { no3d };
+                    assert_eq!(&out[o..o + 3], want, "{name} cell {i} 3d {has_3d}");
+                }
+            }
+        }
+    }
+
+    /// Replacements for the alpha cases: tile 1 (green) with a hole in its
+    /// left half, tile 2 solid red, tile 3 solid green.
+    struct Holes;
+
+    impl Enhance for Holes {
+        fn texture(&mut self, _: &crate::enhance::TexInfo) -> Option<Arc<Rgba>> {
+            None
+        }
+        fn texture_drawn(&mut self, _: &crate::enhance::TexInfo, _: &crate::raster::Sources, _: usize) {}
+        fn tile(&mut self, info: &TileInfo) -> Option<Arc<Rgba>> {
+            let mut data = Vec::new();
+            for _ in 0..16 {
+                for x in 0..16 {
+                    data.extend_from_slice(match info.tile {
+                        1 if x < 8 => &[0, 255, 0, 0],
+                        1 | 3 => &[0, 255, 0, 255],
+                        _ => &[255, 0, 0, 255],
+                    });
+                }
+            }
+            Some(Arc::new(Rgba { width: 16, height: 16, data }))
+        }
+    }
+
+    /// Whether plane A hides plane B's high-priority pixel follows what is
+    /// drawn: a hole in A's replacement shows B, and a replacement covering
+    /// A's pen 0 hides B.
+    #[test]
+    fn plane_a_replacement_alpha_decides_whether_it_hides_plane_b() {
+        let mut tiles = vec![0u8; 0x10_0000];
+        tiles[CHAR_BASE + 32..CHAR_BASE + 64].fill(0x33); // tile 1: pen 3
+        tiles[CHAR_BASE + 64..CHAR_BASE + 96].fill(0x55); // tile 2: pen 5
+        tiles[CHAR_BASE + 96..CHAR_BASE + 100].fill(0x33); // tile 3: row 0 pen 3, the rest pen 0
+        let mut palette = vec![0u8; 0x2_0000];
+        palette[0..2].copy_from_slice(&0x7c00u16.to_le_bytes());
+        palette[6..8].copy_from_slice(&0x03e0u16.to_le_bytes());
+        palette[10..12].copy_from_slice(&0x001fu16.to_le_bytes());
+        // Cell 0: A tile 1 (hole in its left half) over B high. Cell 1: A tile 3 (pen 0 at row 3) over B high.
+        for (i, a) in [0x0001u16, 0x0003].into_iter().enumerate() {
+            tiles[i * 2..i * 2 + 2].copy_from_slice(&a.to_le_bytes());
+            tiles[0x4000 + i * 2..0x4000 + i * 2 + 2].copy_from_slice(&0x8002u16.to_le_bytes());
+        }
+        let (green, red) = ([0u8, 255, 0], [255u8, 0, 0]);
+        let view = View::native();
+        let mut images = Vec::new();
+        let l = layers_2d_replaced(
+            &tiles,
+            &palette,
+            &view,
+            false,
+            &mut |info| {
+                Holes.tile(info).map(|img| {
+                    images.push(img);
+                    images.len() as u16 - 1
+                })
+            },
+            None,
+        );
+        let soft = compose_enhanced(&tiles, &palette, None, &view, &mut Holes);
+        let mapped = compose_map(&l, &palette, &images, &view, false);
+        for (name, out) in [("enhanced", &soft), ("map", &mapped)] {
+            let at = |x: usize| &out[(3 * WIDTH + x) * 3..(3 * WIDTH + x) * 3 + 3];
+            assert_eq!(at(3), red, "{name}: hole in A's replacement shows B");
+            assert_eq!(at(6), green, "{name}: A's replacement hides B");
+            assert_eq!(at(8 + 3), green, "{name}: A's replacement covers its pen 0 and hides B");
+        }
+    }
+
     struct Rep(Option<Arc<Rgba>>);
 
     impl Enhance for Rep {
@@ -3025,6 +3269,18 @@ mod tests {
     /// The compositor's side of [`TileMap`], as compose.wgsl's `fs_tiles`
     /// does it, on the CPU: for checking the map against `compose_enhanced`.
     fn compose_map(l: &Layers2d, palette: &[u8], cells: &[Arc<Rgba>], view: &View, has_3d: bool) -> Vec<u8> {
+        compose_map_3d(l, palette, cells, view, has_3d, None)
+    }
+
+    /// [`compose_map`] with a 3D layer (RGB and coverage at the view's size) between the layers.
+    fn compose_map_3d(
+        l: &Layers2d,
+        palette: &[u8],
+        cells: &[Arc<Rgba>],
+        view: &View,
+        has_3d: bool,
+        layer3d: Option<(&[u8], &[bool])>,
+    ) -> Vec<u8> {
         let map = l.tiles.as_ref().unwrap();
         let colour = |h: u32, fx: f32, fy: f32, opaque: bool| -> Option<[u8; 3]> {
             let cell = (h >> 12 & 0xfff) as usize;
@@ -3079,6 +3335,12 @@ mod tests {
                 } else {
                     [0; 3]
                 };
+                if let Some((rgb, cov)) = layer3d {
+                    let i = oy * view.width + ox;
+                    if cov[i] {
+                        c = [rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]];
+                    }
+                }
                 let hx = view.hud_x(ex);
                 let sx = if hx >= 0.0 {
                     map.hud_src.get(gy * l.ext_w + hx as usize).copied().unwrap_or(u32::MAX)
@@ -3086,9 +3348,13 @@ mod tests {
                     u32::MAX
                 };
                 if sx != u32::MAX {
+                    // Plane A's opaque low-priority pixel hides plane B's high-priority one.
+                    let ha = map.hits[(gy * WIDTH + sx as usize) * 2 + 1];
+                    let a_hides = ha & (HIT_PRESENT | HIT_PRIORITY) == HIT_PRESENT
+                        && colour(ha, hx - hx.floor(), fy, false).is_some();
                     for slot in 0..2 {
                         let h = map.hits[(gy * WIDTH + sx as usize) * 2 + slot];
-                        if h & (HIT_PRESENT | HIT_PRIORITY) == HIT_PRESENT | HIT_PRIORITY {
+                        if h & (HIT_PRESENT | HIT_PRIORITY) == HIT_PRESENT | HIT_PRIORITY && !(slot == 0 && a_hides) {
                             if let Some(col) = colour(h, hx - hx.floor(), fy, false) {
                                 c = col;
                             }

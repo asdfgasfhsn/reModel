@@ -317,9 +317,31 @@ enum Key {
 /// One save state to pack: the worker keeps the one before it to pack what
 /// changed (`key`: a whole state).
 struct Job {
-    raw: Vec<u8>,
+    raw: Raw,
     key: bool,
     reply: std::sync::mpsc::SyncSender<Vec<u8>>,
+}
+
+/// The history's second machine, on its way to the worker and back.
+struct Shadow(Box<Machine>);
+
+// SAFETY: invariant, guarded in `lib.rs` (the SAFETY note above `Machine` and
+// its compile-time test): the only non-`Send` part of a `Machine` is the
+// i960's instruction cache (`Rc`s in `cpu`), shared with no other machine.
+// What keeps a `Machine` from being `Send` points only into the
+// machine itself: its decoded instructions' `Rc`s, and the pointers of its
+// own memory's pages. `History::copy_through` makes this one itself, gives
+// no part of it to anyone, sets up no JIT and no remote geometrizer (the one
+// closure it could hold) in it, and it moves whole: one thread has it at a
+// time, handed over through channels.
+#[allow(unsafe_code)]
+unsafe impl Send for Shadow {}
+
+/// A save state for the worker: written already, or a copy of the machine
+/// to write it from (and hand back).
+enum Raw {
+    State(Vec<u8>),
+    Copy(Shadow),
 }
 
 /// Every this many save states one is kept whole; the ones between are
@@ -343,10 +365,22 @@ fn pack_worker(
     jobs: std::sync::mpsc::Receiver<Job>,
     spare: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
     nanos: Arc<std::sync::atomic::AtomicU64>,
+    raw_len: Arc<std::sync::atomic::AtomicUsize>,
+    shadows: std::sync::mpsc::Sender<Shadow>,
 ) {
     let mut prev: Vec<u8> = Vec::new();
-    while let Ok(Job { mut raw, key, reply }) = jobs.recv() {
+    while let Ok(Job { raw, key, reply }) = jobs.recv() {
         let t = std::time::Instant::now();
+        let mut raw = match raw {
+            Raw::State(raw) => raw,
+            Raw::Copy(mut m) => {
+                let buf = spare.lock().map_or_else(|_| Vec::new(), |mut s| s.pop().unwrap_or_default());
+                let raw = m.0.save_state_into(buf);
+                let _ = shadows.send(m);
+                raw
+            }
+        };
+        raw_len.store(raw.len(), std::sync::atomic::Ordering::Relaxed);
         if !key {
             xor_into(&mut raw, &prev);
         }
@@ -389,12 +423,21 @@ pub struct History {
     spare: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
     /// The worker, started with the first save state.
     worker: Option<std::sync::mpsc::Sender<Job>>,
+    /// The machine each save state is copied into, for the worker to write
+    /// it out from ([`History::copy_through`]); None while the worker has
+    /// it, or if there is none (`shadowed`).
+    shadow: Option<Shadow>,
+    shadowed: bool,
+    shadows: Option<std::sync::mpsc::Receiver<Shadow>>,
+    marks: crate::bus::CopyMarks,
+    /// The machine's loads when `marks` started.
+    marks_loads: u64,
     /// Save states taken so far, and the host time it took (on the
     /// game's thread; packing them is on the worker's).
     pub taken: u64,
     pub cost: std::time::Duration,
     /// The size of the last save state, unpacked.
-    pub raw_len: usize,
+    raw_len: Arc<std::sync::atomic::AtomicUsize>,
     /// Host nanoseconds the worker has spent packing.
     packed_nanos: Arc<std::sync::atomic::AtomicU64>,
 }
@@ -416,11 +459,54 @@ impl History {
             loads: 0,
             spare: Arc::default(),
             worker: None,
+            shadow: None,
+            shadowed: false,
+            shadows: None,
+            marks: Default::default(),
+            marks_loads: 0,
             taken: 0,
             cost: Default::default(),
-            raw_len: 0,
+            raw_len: Arc::default(),
             packed_nanos: Arc::default(),
         }
+    }
+
+    /// Take the save states through a second machine, built from the same
+    /// ROMs (`m`'s), that nothing else uses: the game's thread then copies
+    /// only the memory written since the last one
+    /// ([`Machine::copy_from`]), and the worker writes the state (over 20 MB) from that copy. Without it the
+    /// game's thread writes the state itself, which made one frame a second
+    /// several milliseconds longer. Not beside run-ahead, whose own copy
+    /// needs the same marks of what was written
+    /// ([`History::stop_copying`]).
+    pub fn copy_through(&mut self, roms: &romset::RomSet, m: &mut Machine) {
+        // It never runs a frame, so it needs no JIT; its geometrizer's kind
+        // decides what its state holds.
+        let mut shadow = Box::new(Machine::new(roms));
+        shadow.bus.geo.configure_like(&mut m.bus.geo);
+        self.shadow = Some(Shadow(shadow));
+        self.shadowed = true;
+        self.marks = Default::default();
+    }
+
+    /// Whether save states go through a second machine.
+    pub fn copies(&self) -> bool {
+        self.shadowed
+    }
+
+    /// Back to writing each save state on the game's thread. The history
+    /// starts afresh: a copy's video memory versions run ahead of the
+    /// game's, and photo mode's renderer must not meet both.
+    pub fn stop_copying(&mut self) {
+        (self.shadow, self.shadowed) = (None, false);
+        self.keys.clear();
+        self.inputs.clear();
+        self.since_key = 0;
+    }
+
+    /// The size of the last save state, unpacked.
+    pub fn raw_len(&self) -> usize {
+        self.raw_len.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Host time the worker has spent packing save states.
@@ -465,22 +551,43 @@ impl History {
             self.inputs.clear();
             self.loads = m.loads();
         }
-        if self.keys.is_empty() || f.is_multiple_of(self.every) {
+        if let Some(m) = self.shadows.as_ref().and_then(|r| r.try_iter().last()).filter(|_| self.shadowed) {
+            self.shadow = Some(m);
+        }
+        let last = self.keys.back().map(|k| k.0);
+        // With the second machine still with the worker, a frame later.
+        let due = last.is_none_or(|l| f / self.every != l / self.every);
+        if last.is_none() || (due && (self.shadow.is_some() || !self.shadowed)) {
             let t = std::time::Instant::now();
-            let buf = self.spare.lock().map_or_else(|_| Vec::new(), |mut s| s.pop().unwrap_or_default());
-            let raw = m.save_state_into(buf);
+            if self.marks_loads != m.loads() {
+                self.marks = Default::default();
+                self.marks_loads = m.loads();
+            }
+            let raw = match self.shadow.take() {
+                Some(mut shadow) => {
+                    shadow.0.copy_from(m, &mut self.marks);
+                    shadow.0.bus.geo.copy_chip_from(&mut m.bus.geo);
+                    Raw::Copy(shadow)
+                }
+                None => {
+                    let buf = self.spare.lock().map_or_else(|_| Vec::new(), |mut s| s.pop().unwrap_or_default());
+                    let raw = m.save_state_into(buf);
+                    Raw::State(raw)
+                }
+            };
             self.cost += t.elapsed();
             self.taken += 1;
-            self.raw_len = raw.len();
             let key = self.keys.is_empty() || self.since_key + 1 >= KEY_EVERY;
             self.since_key = if key { 0 } else { self.since_key + 1 };
             let (reply, packed) = std::sync::mpsc::sync_channel(1);
             let worker = self.worker.get_or_insert_with(|| {
                 let (tx, rx) = std::sync::mpsc::channel();
-                let (spare, nanos) = (self.spare.clone(), self.packed_nanos.clone());
+                let (spare, nanos, len) = (self.spare.clone(), self.packed_nanos.clone(), self.raw_len.clone());
+                let (back, shadows) = std::sync::mpsc::channel();
+                self.shadows = Some(shadows);
                 std::thread::Builder::new()
                     .name("photo history".into())
-                    .spawn(move || pack_worker(rx, spare, nanos))
+                    .spawn(move || pack_worker(rx, spare, nanos, len, back))
                     .expect("start a thread");
                 tx
             });
@@ -655,6 +762,42 @@ mod tests {
             cur = next;
             assert_eq!(cur, states[i]);
         }
+    }
+
+    /// States written from the second machine ([`History::copy_through`])
+    /// are the game's machine at those frames, the later ones too, for
+    /// which only the memory written since is copied.
+    #[test]
+    fn states_through_the_second_machine_are_the_games() {
+        use i960::cpu::Bus as _;
+        let game = romset::games::find("vf2").unwrap();
+        let chips = vec![Vec::new(); game.files.len()];
+        let roms = romset::RomSet { game, program: vec![0; 0x1000], chips, sources: Vec::new() };
+        let (mut m, mut loaded) = (Machine::new(&roms), Machine::new(&roms));
+        let mut h = History::new(10.0, 2);
+        h.copy_through(&roms, &mut m);
+        let mut hashes = Vec::new();
+        for f in 0..12u32 {
+            m.frames = f as u64;
+            m.bus.frames = f as u64;
+            for at in [0x0050_0000, 0x1100_0000, 0x0100_0000] {
+                m.bus.write32(at + f * 0x1004, f + 1);
+            }
+            // The second machine back from the worker: every state on time.
+            if h.worker.is_some() && h.shadow.is_none() {
+                h.shadow = Some(h.shadows.as_ref().unwrap().recv().unwrap());
+            }
+            h.before_frame(&mut m);
+            hashes.push(m.bus.state_hash());
+        }
+        let frames: Vec<u64> = h.keys.iter().map(|k| k.0).collect();
+        assert_eq!(frames, [0, 2, 4, 6, 8, 10]);
+        for (i, f) in frames.iter().enumerate() {
+            loaded.load_state(&h.state(i).unwrap()).unwrap();
+            assert_eq!(loaded.bus.state_hash(), hashes[*f as usize], "frame {f}");
+        }
+        h.stop_copying();
+        assert!(h.keys.is_empty() && !h.copies());
     }
 
     fn matrix(m: [f32; 9], t: [f32; 3]) -> Xform {

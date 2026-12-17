@@ -225,27 +225,35 @@ impl Ink {
             bind_group_layouts: &[Some(&self.layout)],
             immediate_size: 0,
         });
-        let p = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("look"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &self.shader,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
+        let p = crate::pipes::build(
+            device,
+            "look",
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("look"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &self.shader,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.shader,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
             },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &self.shader,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
         self.pipelines.push((format, p.clone()));
         p
     }
@@ -554,10 +562,10 @@ impl Renderer {
             ],
         });
         let depth = self.kept_attachment("look depth", w, h, 1, crate::DEPTH_FORMAT).create_view(&Default::default());
-        let test = self.id_pipeline(crate::Mode::Test, sh.variant);
-        let write = self.id_pipeline(crate::Mode::DepthWrite, sh.variant);
-        let background = self.id_pipeline(crate::Mode::Background, sh.variant);
-        let clear = self.id_pipeline(crate::Mode::Clear, sh.variant);
+        let test = self.pipes.get(crate::pipes::Key::Id { mode: crate::Mode::Test, variant: sh.variant });
+        let write = self.pipes.get(crate::pipes::Key::Id { mode: crate::Mode::DepthWrite, variant: sh.variant });
+        let background = self.pipes.get(crate::pipes::Key::Id { mode: crate::Mode::Background, variant: sh.variant });
+        let clear = self.pipes.get(crate::pipes::Key::Id { mode: crate::Mode::Clear, variant: sh.variant });
         let dummy = (sh.variant != crate::Variant::Original).then(|| self.pack_dummy(sh.variant));
         // Runs of polygons in one window with one pack image: the 3D
         // pass's grouping, without its translucent polygons, each group's

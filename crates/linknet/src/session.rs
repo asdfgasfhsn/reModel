@@ -38,6 +38,9 @@ const PING_EVERY: Duration = Duration::from_millis(500);
 const RETAIN: u64 = 256;
 /// Checkpoint hashes carried in each packet.
 const HASHES: usize = 8;
+/// How long a peer that has not been heard from at all since the game started may stay silent
+/// before it counts as gone (its game may be loading), where a peer heard from has the timeout.
+pub const START_GRACE: Duration = Duration::from_secs(30);
 
 /// A host that has left, and how the survivors are agreeing its drop frame.
 #[derive(Clone, Debug)]
@@ -87,6 +90,18 @@ impl std::fmt::Display for End {
     }
 }
 
+/// One live peer as it reports itself ([`Session::peer_views`]).
+#[derive(Clone, Copy, Debug)]
+pub struct PeerView {
+    pub host: usize,
+    /// The share of its boundaries (percent) it says it held over the last few seconds.
+    pub held_pct: u8,
+    /// The newest frame it says it made (as of its last packet: a one-way delay old).
+    pub latest: u64,
+    pub rtt_ms: Option<f32>,
+    pub one_way_p95: Option<f32>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
     pub bytes_tx: u64,
@@ -103,6 +118,10 @@ pub struct Stats {
     /// Records of a departed host sent to another survivor, and received from one.
     pub relayed_tx: u64,
     pub relayed_rx: u64,
+    /// Datas sent again by the resend timer (records not acknowledged within `RESEND`).
+    /// On a link with a round trip over that, every record is sent twice or more, so a
+    /// count says little there.
+    pub resends: u64,
 }
 
 struct Peer {
@@ -111,6 +130,9 @@ struct Peer {
     acked: u64,
     last_send: Instant,
     last_heard: Instant,
+    /// Anything has been heard from the peer since the session began. Until then the peer may
+    /// still be loading its game (seconds on a slow machine), so it gets `START_GRACE`, not the timeout.
+    heard: bool,
     /// A record of the peer's arrived and its acknowledgement is owed since this time.
     owe_ack: Option<Instant>,
     /// A record of ours the peer has not been sent yet.
@@ -120,6 +142,8 @@ struct Peer {
     rtts: std::collections::VecDeque<f32>,
     /// The share of its boundaries (percent, last few seconds) the peer says it held.
     held_pct: u8,
+    /// The newest frame the peer has said it made.
+    latest: u64,
     last_ping: Instant,
     /// What the peer says it holds of each host's records (frames up to).
     holds: Vec<u64>,
@@ -131,6 +155,8 @@ struct Peer {
 
 pub struct Session {
     pub net: Net,
+    /// How long a peer not heard from at all may be silent (see `START_GRACE`); tests shorten it.
+    pub grace: Duration,
     pub me: usize,
     names: Vec<String>,
     pub params: Params,
@@ -191,11 +217,13 @@ impl Session {
                     acked: 0,
                     last_send: now - Duration::from_secs(1),
                     last_heard: now,
+                    heard: false,
                     owe_ack: None,
                     fresh: false,
                     rtt_ms: None,
                     rtts: Default::default(),
                     held_pct: 0,
+                    latest: 0,
                     last_ping: now,
                     holds: vec![0; 8],
                     last_relay: now,
@@ -208,6 +236,7 @@ impl Session {
         let names = crate::names::display_names(&params.hosts.iter().map(|h| h.name.clone()).collect::<Vec<_>>());
         Session {
             net,
+            grace: START_GRACE,
             me,
             names,
             params,
@@ -270,6 +299,29 @@ impl Session {
             .map(|p| p.held_pct)
             .max()
             .unwrap_or(0)
+    }
+
+    /// What each live peer reports, for the panel: its held share, the newest frame it
+    /// says it made, the round trip to it (ms, the latest, and the 95th percentile of the
+    /// one-way delay once there are samples).
+    pub fn peer_views(&self) -> Vec<PeerView> {
+        (0..self.peers.len())
+            .filter(|&h| self.dep[h].is_none())
+            .filter_map(|h| {
+                let p = self.peers[h].as_ref()?;
+                let one_way_p95 = (p.rtts.len() >= 8).then(|| {
+                    let mut v: Vec<f32> = p.rtts.iter().copied().collect();
+                    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                    v[((v.len() as f32 * 0.95).ceil() as usize).clamp(1, v.len()) - 1] / 2.0
+                });
+                Some(PeerView { host: h, held_pct: p.held_pct, latest: p.latest, rtt_ms: p.rtt_ms, one_way_p95 })
+            })
+            .collect()
+    }
+
+    /// Our newest published frame.
+    pub fn latest(&self) -> u64 {
+        self.latest
     }
 
     pub fn peers(&self) -> usize {
@@ -475,6 +527,23 @@ impl Session {
         events
     }
 
+    /// Something arrived from host `h`: it is alive.
+    fn hear(&mut self, h: usize) -> Option<()> {
+        let p = self.peers[h].as_mut()?;
+        p.last_heard = Instant::now();
+        p.heard = true;
+        Some(())
+    }
+
+    /// The game is up and about to run its first frame: a peer not heard from yet is timed from
+    /// now, not from when the session was agreed (the game's load time is not silence).
+    pub fn begin(&mut self) {
+        let now = Instant::now();
+        for p in self.peers.iter_mut().flatten().filter(|p| !p.heard) {
+            p.last_heard = now;
+        }
+    }
+
     fn liveness(&mut self) {
         let timeout = Duration::from_millis(self.params.timeout_ms as u64);
         // Records of a leaver that no player left holds (a second player lost before it could relay
@@ -494,7 +563,8 @@ impl Session {
                 continue;
             }
             if let Some(p) = &self.peers[h] {
-                if p.last_heard.elapsed() > timeout {
+                let limit = if p.heard { timeout } else { timeout.max(self.grace) };
+                if p.last_heard.elapsed() > limit {
                     self.depart(h, true);
                 }
             }
@@ -560,6 +630,9 @@ impl Session {
                 || p.owe_ack.is_some_and(|t| now.duration_since(t) >= ACK_DELAY)
                 || now.duration_since(p.last_send) >= HEARTBEAT;
             if due {
+                if unacked && !p.fresh && now.duration_since(p.last_send) >= RESEND {
+                    self.stats.resends += 1;
+                }
                 self.send_data(h);
             }
             let Some(p) = &mut self.peers[h] else { continue };
@@ -765,7 +838,7 @@ impl Session {
                 }
             }
         }
-        self.peers[h].as_mut()?.last_heard = Instant::now();
+        self.hear(h)?;
         Some(())
     }
 
@@ -797,7 +870,7 @@ impl Session {
             // Whatever a host that has left still sends is not taken.
             return Some(());
         }
-        self.peers[h].as_mut()?.last_heard = Instant::now();
+        self.hear(h)?;
         let latest = r.u64()?;
         let held_pct = r.u8()?.min(100);
         if r.u8()? as usize != self.peers.len() {
@@ -863,7 +936,9 @@ impl Session {
         {
             let p = self.peers[h].as_mut().unwrap();
             p.last_heard = now;
+            p.heard = true;
             p.held_pct = held_pct;
+            p.latest = p.latest.max(latest);
             p.acked = p.acked.max(acks[self.me]);
             for (k, a) in acks.iter().enumerate().take(p.holds.len()) {
                 p.holds[k] = p.holds[k].max(*a);
@@ -936,7 +1011,7 @@ impl Session {
         if count > MAX_FRAMES || count == 0 || first == 0 {
             return None;
         }
-        self.peers[h].as_mut()?.last_heard = Instant::now();
+        self.hear(h)?;
         // Until this host knows the drop frame it cannot tell what is real: the relay is sent again.
         let Some(f) = self.dep[lv].as_ref().and_then(|d| d.decided) else { return Some(()) };
         if first + count as u64 - 1 > f {

@@ -93,7 +93,7 @@ person files the report and attaches the file. In the zip:
 | `settings.txt` | the game's settings in use, those it has of its own marked (with a game only) |
 | `eeprom.bin`, `sram.bin` (every game's backup SRAM: records where a game keeps them there, and for some games their settings) and `io-settings.bin` if the game keeps one | the game's own settings, from its folder in the data folder (with a game only, if it has saved any): the test menu's difficulty, credits and link type, and the high scores. Binary, not redacted (no paths in them), and **never ticked to begin with** |
 | `frame.png` | the game's own frame (640x480, no menu or bezel) as it was when the report was opened; ticked for Picture, optional otherwise (with a game running only) |
-| `pacing.txt` | how this session paced, without `--perf-log`: how long it has run and how much of that paused, frames emulated, the time between redraws and the host's emulation time per frame (median, p95, p99, worst, from fixed quarter-millisecond buckets, so nothing grows), frames emulated slower than the game's frame period, redraws over 25 and 50 ms, audio underruns (with a game only) |
+| `pacing.txt` | how this session paced, without `--perf-log`: how long it has run and how much of that paused, frames emulated, the time between redraws and the host's emulation time per frame (median, p95, p99, worst, from fixed quarter-millisecond buckets, so nothing grows), frames emulated slower than the game's frame period, redraws over 25 and 50 ms, audio underruns; then how many redraws came late and why, the twelve worst and the twelve slowest frames to emulate ("Late redraws in a report", below) (with a game only) |
 | `perf.log` | this run's `--perf-log` file, else the newest `GAME-YYYYMMDD-HHMMSS.log` of the report's game in `<data>/perf/` (with a game only; no other game's log) |
 | `controllers.txt` | the controller check's summary, if it was run |
 | `system.txt` | reModel version, game, the game's ROMs (the set and its parent, then each chip: its SHA-1 and CRC-32 (what ROM catalogues list a dump by), the file or `zip:member` it was read from, and whether it is the known-good dump, found under another name by its content, or a different dump used anyway; filled in once the game has been started in this run, also written to `play.log` as a `roms` line), OS and version (Windows 10 or 11 and build, macOS version, the Linux distribution and kernel; session type and desktop on Linux), CPU model, threads and cores, RAM, graphics card (name, backend, device type, driver name and version string, PCI ids), present mode, displays (name, size, refresh, scale, position), window (size, fullscreen), audio device (rate, channels, buffer), controllers (name, GUID, USB ids, how the system names it, mapping), the cheats on now and any that were on earlier in the session (by name), and the save states loaded this session (a slot, the quick save, or Continue; none means the game ran from power-on), how it was started (RecompLauncher, Steam, AppImage, portable, Flatpak, `--game`; a terminal or another front end cannot be told from the inside), data folder kind and path, the `WGPU_*` variables |
@@ -106,6 +106,12 @@ are named (nothing else in it is listed); the ROM folder's path is
 in the logs and goes through the same replacement. Not detectable, and
 said so in `system.txt`: a terminal start, another front end, Quiver
 Launcher; what Steam Input does is a guess from a device's name.
+
+In network link play the other players' names (by default their login
+names) never reach `play.log`, `perf.log` or `net.txt`: the session-start line
+counts the players and says which one this machine is, and every other
+line that would name one (verdict, delay, left, dropped, ended) writes
+P1 to P8 instead. The lobby, the badge and the toasts still show names.
 
 **The controller check** (from the report when the kind is Controls, or
 Controls settings > Controller check) counts what the devices deliver
@@ -1064,6 +1070,12 @@ and refresh rate. **Full** adds the rest:
   recorded; the speed's ratio, plus the rate control's correction); the game's
   44.1 kHz and the device's rate.
 
+- **Network** (network games only; "The network badge and panel", below):
+  the verdict, the delay, the held share, the round trip and the machine the
+  verdict is about. In a network game Compact also ends with `D 8 · held
+  95%`, and Audio's Pitch reads "Pitch vs arcade clock", as measured and
+  with its percent (the other readings are the arcade clock's).
+
 The sources are `--perf-log`'s: the status line's emulate and draw times and
 the GPU timestamps (`gputime`), and the audio queue (`Sound::overlay_facts`).
 The GPU's time needs the adapter's timestamp queries, switched on when the
@@ -1189,8 +1201,7 @@ stall can be matched to what was going on (the menu opened, a game loaded):
 [  912.0s] frame times   topskatr: 21034 frames emulated, ms: median 4.10, p99 9.80, p99.9 18.20, worst 23.8; over 8 ms 310, over 16.7 ms 9; 9 slow redraws
 ```
 
-It also times the redraws (`perf::spans`, off without it): one handed
-over to drawing more than 1.5 refreshes after the one before prints a
+It also times the redraws (`perf::spans`): one handed over to drawing more than 1.5 refreshes after the one before prints a
 `gap` line with where the time between the two went, and leaving the game
 a `redraw gaps` line:
 
@@ -1210,6 +1221,8 @@ it delivered the redraw); `emulation` (the frames due and run-ahead's);
 and `other` (the rest of the redraw: the overlay, the copy). With
 `--no-overlap` the surface's wait and the present are the game thread's
 own. On macOS the summary gives each thread's quality-of-service class.
+Leaving the game also prints a `pipelines` line: the GPU pipelines built
+while something waited for them, and those built ahead on their own thread.
 The first redraw's gap is the game's start. While the event loop waits on
 purpose (the Esc menu over the paused game redraws every 500 ms at most,
 an idle launcher likewise) the wait is not a gap: the count starts at the
@@ -1230,6 +1243,29 @@ thrown away; one with none of those is the game, the geometrizer or the
 machine. The sound slows with the game only when the game stays behind
 for a while (`model2::pacing::Pace`); a single long redraw is taken up by
 the audio queue.
+
+**Late redraws in a report.** The times are taken whether or not
+`--perf-log` is on; without it nothing is printed, and only the twelve
+worst late redraws and the twelve slowest frames are kept. Report a problem
+writes them into `pacing.txt` (the numbers are an example):
+
+```
+Late         31 of 41210 redraws came over 1.5 refreshes late
+  mostly     surface 24, drawing 5, emulation 2
+  by size    1.5-2 refreshes: 20, 2-3: 7, 3-5: 3, 5-10: 1, over 10: 0
+The worst (time since the player started, the gap, where its ms went):
+     312.4 s  frame 8124      96.0 ms  drawing 88.1, emulation 4.0; 2 GPU pipelines built, 80.2 ms; playing
+The slowest frames to emulate (ms each):
+     312.2 s  frame 8110      21.3 ms  214 blocks of code translated, 3.1 ms installing; 48211 instructions interpreted
+```
+
+How to read it: `surface` is a wait for a free image, so for the display,
+or for a GPU still busy with earlier frames (it looks the same from here;
+`GPU` ms are added only when they are measured, with the overlay or
+`--perf-log` on); `drawing` with pipelines built is a first use of a
+picture setting; `emulation` with many blocks translated is code the game
+had not run before. It holds times, frame numbers and what the player was
+doing ("the menu is up"), nothing about the person or the machine.
 
 ### Rumble
 
@@ -1348,7 +1384,7 @@ With `--perf-log` the draw thread says where a draw's host time goes and
 what the renderer holds on the GPU:
 
 ```
-[  301.6s] draw phases   300 draws, ms each: draw 6.66 (shading 0.83, build 1.15, place 1.14, layers 0.41, 3d prep 1.69, 3d buffers 0.23, 3d pass 0.02, rest of the frame 0.28, submit 0.54); 2D layers reused in 132
+[  301.6s] draw phases   300 draws, ms each: draw 6.66 (shading 0.83, build 1.15, place 1.14, layers 0.41, 3d prep 1.69, 3d buffers 0.23, 3d pass 0.02, rest of the frame 0.28, submit 0.54); 2D layers reused in 132, the 3D layer in 0
 [    2.1s] gpu memory    357.1 MB allocated, 371.6 MB reserved; 3d aux a 63.8 MB; 3d aux b 63.8 MB; history a 63.8 MB; history b 63.8 MB; 3d depth t 31.9 MB; 3d layer t 31.9 MB; bloom level 23.6 MB (x5); ...
 ```
 
@@ -1359,7 +1395,8 @@ repeat), `build` (the display list into polygons), `place` (the HUD's
 polygons moved, the polygons sorted, clipped and placed on the screen; with
 the HUD at the edges also the tile planes of a new frame, see below),
 `layers` (the 2D tile layers on the CPU, or found the same as the draw
-before's, then only compared; the count says how often), `3d prep` (vertices and the polygon table), `3d
+before's, then only compared; the counts say how often, and how often the
+whole 3D layer was kept), `3d prep` (vertices and the polygon table), `3d
 buffers` (their buffers and bind group, pipelines), `3d pass` (encoding the
 render pass: draws are batched, so it is small), the rest of the frame
 (temporal resolve, bloom, 2D uploads, the compose pass) and `submit`. They
@@ -1374,6 +1411,29 @@ Vulkan and DX12; not the browser): bytes in live allocations by label, and
 wgpu's staging buffers come and go on their own and don't count), so after
 a change of settings but not every few seconds.
 
+**Drawing a repeat.** A display faster than the game shows each game frame
+more than once. With the same frame, view and settings, and with none of
+textures from a pack, a look, smooth shading, photo mode or temporal
+anti-aliasing, the renderer keeps the 3D layer it drew and only composes
+the picture again (`Drawn3d` in `crates/gpu/src/lib.rs`): on a 160 Hz display with smooth
+motion off that is about two draws in three. The redraws and the presents
+come as before. `3d pass` is then 0.
+
+**Pipelines ahead of their use.** The renderer builds a GPU pipeline the
+first time a setting needs it, and with a driver that has not seen it
+before that can take over a tenth of a second. Where a draw would need it
+only later (smooth shading's pipelines, at the first lit frame; a texture
+pack's, at the first replaced texture) it is built on a thread of its own
+when the setting changes or the game starts (`Renderer::warm`,
+`crates/gpu/src/pipes.rs`); what the first frame needs starts at
+once, side by side, and the rest at the draw after; a draw that needs one
+sooner waits for that build and does not start a second. With a cold
+driver cache `srallyc`'s first lit frame (1363 of the coin-start run)
+took 158 to 525 ms to draw on an Iris Xe and 363 to 449 ms on an RTX
+A2000, and 8 to 41 and 14 to 32 ms with it (four rounds each). There is no pipeline cache file: wgpu
+offers one only on Vulkan, whose drivers keep their own (a second start
+builds everything in 1 to 7 ms here).
+
 A hidden window gets a redraw a second under vsync (on Wayland with the
 NVIDIA driver the compositor does not hand its swapchain images back at
 all, so the acquire times out; the player skips those draws and configures
@@ -1385,7 +1445,7 @@ presents in mailbox mode and does not wait for the compositor. To time
 drawing without a visible window otherwise, `--present immediate` (or `mailbox`;
 the `REMODEL_PRESENT` variable does the same) sets that present mode where the surface offers it: the game then runs at its
 pace and redraws as fast as it can (most of those are repeats of a game
-frame; a repeat does everything but the emulation). The draw times
+frame; see "Drawing a repeat"). The draw times
 are then those of a draw with warm caches on an idle GPU: not what a
 vsynced 4K window pays when the GPU is the slower side.
 
@@ -1502,6 +1562,37 @@ Ideas not done:
   replay);
 - the hand-over copy (1 MB of tile RAM every frame, render RAM only when
   its version changed) is on the game's thread.
+
+### What a frame costs
+
+`make frame-cost GAME=` runs a game's scripted input with no window and
+draws every frame at 1080p: emulation, the geometrizer, the draw on the
+CPU and the GPU's own time, by blocks of frames and for the worst frames,
+the pipelines each built, and how often the game drew a new picture.
+`COST_OPTS` sets the picture (`render=50`, `aa=4`, `temporal=100`,
+`crt=60`, `look=comic`), `hash=N` hashes every Nth picture to compare two
+builds, `warm=off` leaves the pipelines to the first draw that needs them
+and `csv=FILE` keeps every frame.
+
+GPU milliseconds a frame, frames 2400 to 3000 of the scripted runs, 1080p,
+Default settings, on a laptop's Intel Iris Xe (a shared machine, whose GPU
+clock moves with its load: compare the two columns, not the games), before and after the texture filter stopped
+reading each texel's word twice (the same pictures, bit for bit):
+
+| Game | Before: median | p99 | After: median | p99 |
+|---|---|---|---|---|
+| `daytona` | 9.8 | 14.6 | 6.2 | 8.7 |
+| `zerogun` | 15.6 | 18.9 | 9.6 | 11.3 |
+| `fvipers` (two runs) | 5.0, 8.9 | 10.7, 12.4 | 5.6, 5.6 | 7.3, 7.3 |
+
+And by setting, `daytona` at 1080p unless said (the medians of 24 frames
+from 2400): Default 6.1 (720p 3.0, 1440p 10.4, 4K 14.6), 75% internal
+resolution 2.4, 50% 1.6, Sharp 5.3, the CRT screen 8.5, Smooth modern 12 to 14, Comic
+15.5. So on an integrated GPU of this kind Default holds 60 at 1080p, Smooth
+modern and Comic are at the limit, and a lower internal resolution is
+what buys room. An RTX A2000 laptop GPU takes 0.6 ms for Default and 2.0
+for Smooth modern or Comic. `make perf-check` measures the same on another
+machine (`docs/usage.md`, "Performance check").
 
 ### Run-ahead cost
 
@@ -1939,7 +2030,7 @@ the cabinets' own network joined them. Only games with an entry in `crates/romse
 (`romset::LinkPlay`: how many cabinets, where the game keeps the setting that
 makes a cabinet CAR 1 to CAR N and what its checksum is, the link RAM layout)
 can, and the player splits the screen for the ones it lists
-(`link::SPLIT_GAMES`); today that is Sega Rally (`srallyc`), Daytona USA (`daytona`), Manx TT Super Bike (`manxtt` and its variant `manxttc`), Indianapolis 500 (`indy500`), Motor Raid (`motoraid`), Wave Runner (`waverunr`), Super GT 24h (`sgt24h`), Over Rev (`overrev` and its variant `overrevb`), Virtual-On (`von` and its variant `vonj`: two machines, the most the game takes), Sega Touring Car Championship (`stcc`, `stcca`, `stccb`: up to 7 machines, 4 on one screen) and Ski Super G (`skisuprg`, up to 4), up to 4 on one screen (`remodel link-run` runs Daytona with up to 8 and STCC with 7). Daytona keeps its settings on the I/O board, so its linked machines start from the manifest's default record rather than the player's own settings. The EEPROM games' role bytes go into the settings record with the checksum the game itself computes (`docs/hw/eeprom-records.md`); `indy500`, `motoraid` and `waverunr` also number each cabinet (CABINET ID), which must differ between the machines. `srallyc`, `daytona`, `manxtt` and `indy500` are also checked over the network and with free play (`make link-net-test`, `make link-free-play-test`); `motoraid` and `waverunr` were run in `link-run` only, and none of the new games has been played by hand (`docs/hw/link-board.md` section 14.7). `von`, `stcc` and `skisuprg` are checked the same way as `manxtt` and `indy500` (`link-net-test`, `link-free-play-test`, `link-record-test`; sections 15 to 17 of the board doc): `von` keeps its settings in the backup SRAM (the player never writes them) and takes exactly two machines; `stcc` numbers its machines CAR 1 to CAR 7 in its EEPROM record; `skisuprg` checks for its board by reading `0x1A14000` back, which its manifest board answers (`romset::LinkBoard::Latch`).
+(`link::SPLIT_GAMES`); today that is Sega Rally (`srallyc`), Daytona USA (`daytona`), Manx TT Super Bike (`manxtt` and its variant `manxttc`), Indianapolis 500 (`indy500`), Motor Raid (`motoraid`), Wave Runner (`waverunr`), Super GT 24h (`sgt24h`), Over Rev (`overrev` and its variant `overrevb`), Virtual-On (`von` and its variant `vonj`: two machines, the most the game takes), Sega Touring Car Championship (`stcc`, `stcca`, `stccb`: up to 7 machines, 4 on one screen) and Ski Super G (`skisuprg`, up to 4), up to 4 on one screen (`remodel link-run` runs Daytona with up to 8 and STCC with 7). In `link-run` and the split-screen player the linked machines start from the EEPROM games' own settings, and from the manifest's default record for the games that keep them elsewhere (Daytona's I/O board, Virtual-On's backup SRAM); in network play they start from the host's own settings for every store (see Hosting). The EEPROM games' role bytes go into the settings record with the checksum the game itself computes (`docs/hw/eeprom-records.md`); `indy500`, `motoraid` and `waverunr` also number each cabinet (CABINET ID), which must differ between the machines. `srallyc`, `daytona`, `manxtt` and `indy500` are also checked over the network and with free play (`make link-net-test`, `make link-free-play-test`); `motoraid` and `waverunr` were run in `link-run` only, and none of the new games has been played by hand (`docs/hw/link-board.md` section 14.7). `von`, `stcc` and `skisuprg` are checked the same way as `manxtt` and `indy500` (`link-net-test`, `link-free-play-test`, `link-record-test`; sections 15 to 17 of the board doc): `von` keeps its settings in the backup SRAM (`sram.bin`, which single play saves; a network host sends it) and takes exactly two machines; `stcc` numbers its machines CAR 1 to CAR 7 in its EEPROM record; `skisuprg` checks for its board by reading `0x1A14000` back, which its manifest board answers (`romset::LinkBoard::Latch`).
 
 **Starting it.** `make play GAME=srallyc PLAYERS=2` (2 to 4), or
 `remodel-play --game srallyc --players 2`. In the launcher a game that can
@@ -2213,7 +2304,10 @@ machine's LAN address and port ("192.168.1.20:47890"), lists the players as
 they join with their round trip, and has **Start the game** (at least two
 players). `--net-players N` starts by itself once N players are in. The host
 is player 1: CAR 1, the master, and the one whose settings everyone runs
-(the EEPROM games' own settings; daytona starts from its default record).
+(its own settings file for the store the game keeps them in: `eeprom.bin`, `io-settings.bin`
+or `sram.bin`; Super GT 24h's coin settings are in `sram.bin` as well, and are sent too; a file that is missing, of the wrong size, another set's or version's record or
+with a bad checksum is not used, and the session starts from the game's default settings, with a
+line in the log saying so; for the EEPROM games the file is exactly 128 bytes with the game's header and a record the game keeps: its checksum right in every copy, or for Super GT 24h, whose test menu saves a changed setting under a stale sum that the game keeps, the marker word in the first copy; Super GT 24h and Over Rev share a header, so there another game's record is refused by its marker and checksums; a file the game never saved, all ones, is the defaults without a line).
 
 **Joining.** `remodel-play --game srallyc --join 192.168.1.20:47890`, or the
 game page's **Play together**, **Join a game**: type the host's address
@@ -2283,30 +2377,179 @@ take whatever the host does. `remodel link-net` (below) has `--delay`,
 `--auto-delay` and `--delay-plan`.
 
 **Playing.** Controls are a single player's: the keyboard and the first
-gamepad, the game's own bindings. A small status line at the top of the window
-gives the players, the delay D in frames, the round trip and how often the frame
-had to wait for another machine ("Delay 3 frames  round trip 12 ms  held 12% of
-frames (last 10 s)"; "WAITING for the other player" when it has been over a
-quarter second). D follows the host's changes: from the announcement until the
-frame it takes effect the line reads "Delay 3 -> 5 frames", then "Delay 5
-frames", and the console says "delay 3 -> 5 frames from frame F". Lockstep never
+gamepad, the game's own bindings. A badge at the top of the window says how
+the link is doing ("The network badge and panel", below). D follows the
+host's changes, and the console says "delay 3 -> 5 frames from frame F"
+(`--perf-log`'s `delay` line adds why). Lockstep never
 guesses, so a late packet holds *every* machine's frame and a slow machine slows
 everyone; the cure is a larger D (which Automatic applies by itself) or a better
 network. A held frame is tried again every half millisecond (a timer in
 the player's event loop, nothing spins), so it runs when the record lands
 rather than at the next redraw. The audio is not slowed by a hold shorter than
-about 100 ms (6 frames): the sound queue, kept 80 ms deep in a network game,
-absorbs it, and only a longer hold, or a game that is slow with nothing held,
+about 100 ms (6 frames): the sound queue, kept 58 to 80 ms deep in a network game
+(below), absorbs it as far as it is deep, and only a longer hold, or a game that is slow with nothing held,
 slows the pitch as it does in a single-player game
-(`model2::pacing::Pace`, `sound::net_feed`).
+(`model2::pacing::Pace`, `sound::net_feed`). That forgiveness is for hiccups:
+once the frames run over the last five seconds are under 97% of those due
+(a machine ahead of the others, held at every boundary) the audio follows the
+frames really made (`sound::NetFeed`), so the queue does not drain.
+
+The queue's floor in a network game is adaptive (`sound::NetFloor`): it starts
+at 58 ms, so sound cues sit closer to the picture than at the old fixed 80 ms,
+and goes to 80 ms on an audio underrun or on a lockstep hold of more than 3
+frames (holds that end between two redraws count, by the length the lockstep
+measured). Trouble in the first 10 s of a session is left out (the game start
+makes the machines wait for each other, and the audio device is starting up).
+At the 58 ms base the first hold of roughly 60 to 100 ms after a quiet stretch can
+therefore run the queue dry once; the floor then rises, and the next such hold is
+absorbed. The floor stays at 80 ms for 60 s after the last trouble, then steps down by 10 ms
+after each 30 s without one, back to 58 ms; it never goes below 58 or above 80 ms
+(the redraw-gap rule, which raises the target to 150 ms at most, applies on top). The floor only
+moves the queue's target, which the target follows over about half a second and
+the rate control then nudges the queue to, so a change is a slow drift of the
+pitch (a fraction of a percent), not a step. `--perf-log` (and `REMODEL_NET_LOG=1`)
+prints an `audio floor` line at each change, with its cause, and one for trouble
+left out at the start. `REMODEL_TEST_NET_AUDIO_MS=N` (test
+only) fixes the floor at N ms and turns the adaptation off, to measure the choice
+(a value that is not a number above 0 is reported and ignored).
+Single-player games keep their 50 ms floor.
+
+**One clock.** Every machine in a network game paces on the exact arcade clock
+(57.52 Hz), whatever its display, as with variable refresh or `--exact`: the
+machines must make frames at one rate, and a machine following a 60 Hz display
+would make them 4% faster than one on the exact clock, so it would wait on the
+other at every frame. The
+Automatic delay does not count a hold that runs on boundary after boundary (a
+machine ahead of the others) as network trouble unless the pings say D is too
+short, and does not count the first 300 boundaries (about 5 seconds)
+(`docs/hw/link-board.md` section 12.7). On a 60 Hz display the exact clock
+repeats a frame about every 24 refreshes (the usual judder of exact speed),
+which is inherent to one clock for every machine.
+Two machines on one clock keep a fixed offset between their frame times, so
+the earlier one can wait for the other's records for much the same time at
+most boundaries, indefinitely (a "held 100%" on a healthy link). When a
+quarter of 60 boundaries waited, the machine moves its frame schedule later (again in a later window, while waits persist),
+by the median of those waits (if it is 2 ms or more, under a frame) (`pacing::Slip`; the log says "schedule moved N ms
+later"): no frame is dropped or repeated, the records and D are untouched. A
+wait under 1 millisecond is not counted as held anywhere (the held frame is
+tried every half millisecond, so shorter is timing noise). The service and test
+switches are let go in a network game, whatever they are bound to; pressing
+one shows a notice.
+
+**The network badge and panel.** Two readouts say how the link is doing, and
+neither has a setting or a flag.
+
+- *The badge* replaces the old status line. With the performance overlay Off
+  it is a pill at the top centre: "Link · 2 players · Delay 3 · 12 ms", dim
+  while the link is fine, and when something is wrong the cause in red and
+  "F7 for detail" ("Venom ahead · check its display or pacing"). With the
+  overlay up it is only the cause, and absent while the link is fine, since
+  the overlay shows the delay and the held share: with Full in the top
+  corner the overlay is not in, with Compact under the Compact line. A
+  boundary held for over a quarter second shows "Waiting for Venom" in
+  yellow.
+- *The Network section* of the Full overlay: five rows. The **verdict**
+  with its dot; **Delay** (auto or fixed), in frames and ms, "(limit)" at the
+  Automatic range's top; **Held, 10 s**: the boundaries that waited 1 ms or
+  more, as a count of the last 575 (ten seconds) and a percent (yellow over
+  10%, red over 30%), with a strip of them below, one column per
+  boundary, taller for a longer hold (0 to 4 ms; red past a frame);
+  **Round trip** with the 95th percentile; and a last row that names the
+  machine the verdict is about: **Slow** (this machine or a peer, with its
+  speed), **Ahead** (held share and lead in frames), **Network**, or **Others**
+  (level, with the largest held share among the others) while the link is fine.
+  In a window too small for the panel the histogram is left out.
+
+The verdict (`netverdict::decide`, a function of numbers this machine has):
+**Slow** is looked for first: when the session runs under 98.5% of the
+arcade clock, the machine the others wait for is the one held least (this
+one, unless it is held on over 10% and a peer is held less). Otherwise, with a
+machine held on over 10% of its boundaries: the **network** if the round
+trip's 95th percentile asks for a longer delay than is set; else the
+machine held most that is **ahead** of the others (by 0.5 frames or more; the
+lead is each machine's newest frame, a peer's corrected by half the round
+trip, against the slowest, smoothed); else, over 30%, the network again
+("Held on 40% of frames"). Nothing is said under those lines. A verdict
+shows once it has held for 2 seconds. Nothing is shown for the first 575
+boundaries (10 seconds): the windows it reads (the held share's ten
+seconds, the speed's five, the peers' four) and two machines that started
+apart settle in that time, and they are started again when it ends. A
+machine held for a steady offset is not "ahead" while the schedule slip
+(below) is correcting it or has just; a slow session or a link that asks for
+more delay is still reported. With the other players gone there is no verdict
+("Racing on alone"). The speed is the frames made over the last five seconds. A peer's held
+share is what it reports in every data packet; its pacing is not known
+here, so a peer that is ahead is named without a reason, and this machine's
+own reads "check its pacing" (or "60 Hz display" when it follows a display,
+which a network game does not now). **Not confirmed:** the wording, and the
+"slow" and "network" lines, have no measured case yet; "ahead" is the
+#45 case (a machine held on 95% of frames, 7 frames ahead).
+
+`net.txt`: Help > Report a problem adds it to the zip of a network game,
+ticked for every kind of report: the verdict, each machine's role, held
+share, lead and round trip, this machine's speed, the delay and its changes
+with what was known of why, holds by length and the longest twelve, the
+audio, and the traffic (the resend timer's count says little above a
+12 ms round trip: every record is sent again before its acknowledgement). Other
+players are written P1 to P8 by host (this machine marked), and there are no
+addresses. The logs (`play.log`, `--perf-log`) write the other players as P1
+to P8 too, in the verdict, `delay` and leave lines. The counters are kept in every network game, without
+`--perf-log`.
 
 *Test hooks.* `REMODEL_NET_FAULTS=latency=5,jitter=10,loss=1,dup=0,seed=7` adds
-`remodel link-net`'s faults to what the player sends (a datagram's delay is
-served when this player next polls, so for a realistic network put a UDP
-proxy between the machines instead); `REMODEL_NET_DELAY=N` makes the host's D
+`remodel link-net`'s faults to what the player sends; `remodel link-net --faults SPEC`
+takes the same text. A delayed datagram is sent when the session next polls, so in
+the player a delay is rounded up to the next poll (up to about a frame, 16 ms),
+and delays shorter than that mostly disappear: for realistic timing put a UDP proxy
+between the machines instead. The faults are seeded, but a live run is not
+repeatable (the clock is wall time and what is sent depends on timing): the same
+seed and the same sends at the same times give the same faults, which is what the
+unit tests feed the model. A spec that does not parse (a misspelt preset) is
+reported on stderr and the run goes on with no faults; with faults in force
+the session-start line in `play.log` is followed by a `net faults:` line. The text is comma-separated items, preset names among them:
+
+| item | meaning |
+|---|---|
+| `latency=MS`, `jitter=MS` | added one-way delay, plus up to this much more, random |
+| `loss=PCT`, `dup=PCT` | independent loss; a datagram sent twice |
+| `burst=PCT`, `burstlen=N`, `burstloss=PCT` | burst loss, a good and a bad state: the chance per datagram of entering the bad state, the mean datagrams in it (default 5) and the loss in it (default 80); `loss` still applies in the good state |
+| `reorder=PCT`, `reordms=MS` | a datagram is held back `reordms` (default 10, randomised 0.5 to 1.5 times) longer, so later ones pass it |
+| `stall=MS`, `stallevery=S` | nothing is delivered for about `stall` ms (0.75 to 1.25 times), then all of it at once; a mean of `stallevery` seconds (default 10) between stalls, 0.5 to 1.5 times, from the seed |
+| `seed=N` | the seed |
+| `wifi-good`, `wifi-busy`, `wifi-bad`, `wifi-spiky`, `clean` | presets; later items override a preset's fields (`wifi-busy,seed=3,loss=2`) |
+
+Conditions that change over a run are `;`-separated phases: the first segment is
+the base (the seed, `cycle=1` to start over after the last phase, and the
+conditions each phase starts from), each later one is `SECONDS:ITEMS`, e.g.
+`seed=3,cycle=1;20:clean;15:wifi-bad` is 20 s clean, 15 s bad, and again. A phase
+that names a preset starts from it, not from the base; `seed` and `cycle` in a phase, and `--latency`, `--jitter`, `--loss` or `--dup` beside phases, are errors; the last phase stays in
+force unless `cycle=1`. The presets are plausible numbers for a home network on
+Wi-Fi, picked by hand, not measurements of one (the delays are on top of loopback's, and
+apply to this machine's sends). Loss is given as the long-run share lost, bursts
+included: `wifi-good` 2 ms + up to 4 ms, 0.1% loss; `wifi-busy` 4 + 12 ms, bursts
+(0.5% a datagram, 4 long, 60% loss in them) with 0.3% between, about 1.5% lost in
+all, and 0.5% of datagrams held back 8 ms; `wifi-bad` 8 + 30 ms, bursts (1.5%, 8
+long, 80%) with 1.5% between, about 9.9% lost in all, 2% reordered by 20 ms and
+0.5% duplicated; `wifi-spiky` is `wifi-busy` with a 150 ms stall about every 8 s
+(a scan or power-save wake). `make link-net-test ONLY="wifi-presets wifi-phases"`
+runs two sessions under them and requires the hashes to equal `link-run`'s.
+`REMODEL_NET_DELAY=N` makes the host's D
 that, whatever the round trip (it also turns the Automatic rule off for the session);
-`REMODEL_NET_LOG=1` prints a line a second with
-the frame, the boundaries and holds, the audio step and the queue.
+`REMODEL_NET_LOG=1` prints a `net` line a second with
+the frame, D, the held share, the lead, the round trip and its 95th percentile,
+the queue, the audio step, the underruns, the boundaries and holds, the pacing
+and D's step (`--perf-log` prints it too, into the log file), a `netpeer` line
+per other machine every five seconds, a `delay` line per change with its reason
+and a `net verdict` line when the verdict changes and at the end. `REMODEL_TEST_REFRESH_HZ=N` (test only) makes
+the player believe its display refreshes at N Hz, which a headless compositor
+does not report, to exercise the display-following pacing.
+`REMODEL_TEST_NET_PHASE_MS=N` (test only) moves this machine's frame schedule in a
+network game N milliseconds later once, at frame 600 (an offset, not a rate change; negative or
+non-finite values are ignored), a steady offset from the others (past the delay's slack the other
+machine then waits at every boundary, until it slips its schedule); nothing in the records, D
+or a hash moves. `REMODEL_TEST_NO_SLIP=1` (test only) turns that slip off. The slip itself is
+capped at one frame in any ten seconds and is skipped while a peer reports holds; the "schedule
+moved" line says how much has been slipped in all.
 
 **What is off.** Smooth motion and run-ahead (as in same-screen link play),
 texture packs' temporal parts, the bezel and photo mode as there, and
@@ -2319,10 +2562,11 @@ controls let go while it is open, so nobody else's race is held up.
 
 **When a player leaves.** The game goes on for the players left. A player
 who quits (the Esc menu, closing the window), whose machine crashes or whose
-connection goes silent for 5 seconds is "gone": the status line says so for a
+connection goes silent for 5 seconds is "gone" (a machine not heard from at all since the game began gets 30 seconds, so a slow
+start-up, with the game still loading when the others are running, is not a leave): a notice says so for a
 few seconds ("Sam left - racing on", or "Sam's connection was lost - racing
-on"; "racing on alone" when no one else is left) and then lists who has
-left. The machines agree on the last frame they all have of the leaver's
+on"; "racing on alone" when no one else is left), and the badge counts
+the players left. The machines agree on the last frame they all have of the leaver's
 data, share what one lacks, and from then on the leaver's car is held where
 it was with the rest of its cabinet following the others, so the game's own
 race clock, finish and next-game steps keep working (`docs/hw/link-board.md`
@@ -2579,6 +2823,8 @@ the player keeps the whole SRAM of **every** game in `sram.bin` (read at power-o
 written where `eeprom.bin` is, only if the game changed it), beside the
 settings file the game may already have (`daytona` and `desert` have
 `io-settings.bin` and `sram.bin`).
+
+In a network game the service and test switches are off, so nothing is changed there: every machine runs the host's own settings ("Network link play", Hosting). To race with other settings (Daytona's COUNTRY EXPORT, a difficulty), the host changes them in its test menu in a single game first, then hosts.
 
 Where a game keeps its high scores decides whether they last: in the SRAM,
 they are kept from 0.20.0 on; in the EEPROM, they always were; in ordinary

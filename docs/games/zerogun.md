@@ -67,9 +67,12 @@ and play (mission 1 to game over; hashes in `tools/expected-variant-hashes.txt`)
   game expects (`romset::ProtectionInterface::Keyed`,
   `docs/hw/model2b.md`). In a coin-start run the count stays 0.
 - *Confirmed (by running it):* the copro and geometrizer SHARC programs
-  are both its own: the geometrizer's code hash is `8c502dffb7ce9a1e`,
-  which no native geometrizer implements, so it always runs on the SHARC
-  (`make geo-check` compares nothing). `make run` writes both programs to
+  are both its own: the geometrizer's code hash is `8c502dffb7ce9a1e`, a
+  version of the family the native geometrizer implements
+  (`docs/hw/geometrizer-2b.md`, "Psikyo's version"), so it runs natively:
+  `make geo-check GAME=zerogun` is identical over 5,146 frames of a
+  coin-start run (61.7M raster words), a frame 0.56 ms against the
+  interpreted SHARC's 8.8. `make run` writes both programs to
   `out/zerogun/sharc-*.bin`; both run with no fault and no host error.
 - *Confirmed (by running it):* the attract draws in 3D, textured: the
   Psikyo logo, the title, the staff roll over a city and a hangar, the
@@ -97,7 +100,7 @@ and play (mission 1 to game over; hashes in `tools/expected-variant-hashes.txt`)
   GAME=zerogun`: state hash `8dcba7059288171d`, with an `eeprom.bin` from an
   earlier run; the same with `--no-idle-skip` and after a save and load,
   `make state-check GAME=zerogun`). Interpreted it runs at 1.64x real
-  time (always on the SHARC geometrizer).
+  time (on the SHARC geometrizer).
 - *Confirmed (by running it):* **recompiled** (`make recomp
   GAME=zerogun`): 3,371 of the copro's 4,096 uploaded words and 3,224 of
   the geometrizer's, but only 3,213 i960 instructions (898 blocks): as on
@@ -125,11 +128,10 @@ and play (mission 1 to game over; hashes in `tools/expected-variant-hashes.txt`)
 ## Next
 
 1. Play it by hand, and player 2.
-2. A native geometrizer for its own SHARC program, for speed.
-3. The sound by ear, and the sample order against the sound program's
+2. The sound by ear, and the sample order against the sound program's
    sample table.
-4. What the protection device computes, and what `0x4B660` does.
-5. The 2A and Japanese clones.
+3. What the protection device computes, and what `0x4B660` does.
+4. The 2A and Japanese clones.
 
 ## Wide views: the sky
 

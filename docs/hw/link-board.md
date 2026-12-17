@@ -668,15 +668,34 @@ The routine at `0x1B5F4`, *confirmed* by the access trace and the screens:
 
 - **New register behaviour: bit 7 of `0x1A14002` flips every frame**
   (*confirmed*: with the idle board's constant 0 the game stays in "NETWORK
-  CHECKING" for ever). The model flips it with the frame parity for boards
-  joined to a hub (`Model2Bus`), one flip per vblank,
-  which is what the loop's parity test needs; srallyc never reads the
-  register, so nothing changes there. The vblank handler also reads
-  `0x1A14002` every frame into a game variable (`0x540054`), whose use was
-  not found. What the real bit is (a frame token, a ring token, busy) is
-  *unconfirmed*. The 320-frame count only counts frames in which the node
-  count is non-zero: a ring that has not formed just keeps the game
-  waiting (no timeout, as srallyc).
+  CHECKING" for ever). The model flips it once per frame for boards joined to
+  a hub, **`LINK_BEAT_PHASE` = 1/32 of a frame (13,581 cycles) after the
+  vblank**, counted in emulated cycles (`Model2Bus::link_beat`). The timing
+  matters: the vblank handler (`0xE00`) reads `0x1A14002` once per frame into a
+  game variable (`0x540054`), and the link step (`0x1B0C0`, which calls
+  `0x1B234`) loads that latched value and **spins until bit 7 differs from
+  it**. The code proves only that the bit has to change between the handler's
+  read and the main loop's poll, in *every* frame. With the bit changing at the
+  frame boundary (what the model did before) the poll saw no change within an
+  even frame, spun to its end and cost the frame: the game's logic (the word
+  at `0x5010B0`, one per tick from routine `0x1858`) ran **0.50 ticks a frame**
+  from frame 528 in a linked race, 1.00 single (section 10.8).
+  *Measured window* (`link-run --trace 0`, the scripted race, 3,960 frames from
+  frame 600, link trace in cycles into the frame): the handler's read is at 0
+  to 2 cycles after the vblank in every frame; the poll's first read is at 1 to
+  about 230,000 cycles (5th percentile 9,000, median 34,600, 95th 42,800), and a
+  poll that starts before the flip just waits for it. So any phase from a few
+  cycles to a frame's end serves the game; 1/32 gives 13,500 cycles of margin
+  after the handler's read (against an interrupt that is late) and delays a
+  poll that starts early by at most a thirtieth of a frame. A phase of 1/16
+  gave the same hash. **The real board's timing of the toggle is unknown**
+  (*unconfirmed*; the game only needs the order above). srallyc never reads the
+  register, so nothing changes there. What the real bit is (a frame token, a
+  ring token, busy) is *unconfirmed*. The 320-frame count only counts frames in
+  which the node count is non-zero: a ring that has not formed just keeps the
+  game waiting (no timeout, as srallyc). `link-run --beat-phase C` sets the
+  phase (a test; 99999999 is the old flip at the frame boundary) and `--beat-until`
+  stops the flip.
 - **Ready, ID, count**: `0x1A10000` = 1 is read once at frame 528 and then
   **every frame** (the link-loss check at `0x1B0D0`; the behaviour on a loss
   is *code* only, not exercised). IDs are **1-based** (master 1) and the
@@ -708,8 +727,14 @@ The routine at `0x1B5F4`, *confirmed* by the access trace and the screens:
     the sender stores it, the receiver at `0x1A960` recomputes it and
     **keeps its previous copy of that header when it differs**, so a torn
     block is ignored, a stale one harmless). Not exercised with a bad block.
-  - `+0x0A` the node's **state** (2 and 3 at 528/530; `0x24` to `0x28` at
-    1108-1119; 6 to 9 at 3136-3142, ..); `+0x0B` the master's value is the
+  - `+0x0A` the **low byte of the game's logic tick counter** (`0x5010B0`,
+    one per tick of routine `0x1858`; *confirmed*: the game copies the master's
+    value into its own frame counter at `0x540058` through `0x1AE20`), so it
+    follows the master's ticks and is not a node state (the earlier list of
+    "states" at frames 528 to 3142 was read from this byte: *inferred* that
+    those values are the counter, not states; those frames are from the run
+    before the heartbeat fix of 10.2, where the logic ran at half speed);
+    `+0x0B` the master's value is the
     **node count**, the others' 1 (*unconfirmed* reading); `+0x0C` the
     node's own ID; `+0x08` a 16-bit number that falls from `0x3BF` after the
     course select (*inferred*: a timer); `+0x2F` a mask of the nodes
@@ -811,7 +836,7 @@ ends on the straight run's combined hash (`make link-state-check`).
   looked at by its states, not by its picture.
 - **Determinism** (*confirmed*): two machines, 4,000 frames, the script above:
   the combined hash (an FNV of the machines' state hashes and the hub's
-  state, as in section 9.3) is `f848578ec39435d3` on the interpreter, the
+  state, as in section 9.3) is `8b911477adc811b5` on the interpreter (it was `f848578ec39435d3` before the heartbeat moved into the frame, 10.2, and had gone stale before that; the run is `link-run --nodes 2 --frames 4000 --delay 1`), the
   JIT, with `--single-thread` and with both. A different D gives a
   different hash.
 - **Save and load** (*confirmed*): `--save-at F FILE` then `--load FILE` ends
@@ -840,6 +865,54 @@ ends on the straight run's combined hash (`make link-state-check`).
   states 1 and 2): the states are in the header and the master leads.
 - A frame's list can be half written at the vblank (10.5), which the
   geometrizer must survive.
+
+### 10.8 Logic rate, linked against single, per title
+
+*What was measured* (`link-run --changes-from F`, the last 500 frames of each
+title's scripted race from `tools/link-free-play-test.sh`, 2 nodes, D = 2,
+`--free-play`): the 16-bit words of work RAM that go up by exactly one in at
+least a fifth of the frames, with their share, written to `counters-N.txt`. A
+per-tick counter shows as a word at 1.00 (a tick a frame) or 0.50 (a game that
+updates at 30 Hz); a game whose logic runs at half rate has words that were 1.00
+single at 0.50 linked. "Halved" below is the number of words at 1.00 in the
+single run that are at 0.50 in the linked run (`before`: the heartbeat flipping
+at the frame boundary, `--beat-phase 99999999`; `after`: the fix). A title's own
+counter was named only for Daytona (`0x5010B0`); for the others the words are
+unnamed and the comparison is by the share of words, so it detects a halving
+but cannot say more.
+
+| Title | Single: words at 1.00 | Halved before | Halved after | Linked hash before and after | Verdict |
+|---|---|---|---|---|---|
+| `daytona` (`0x5010B0`: single 1.00; 2 nodes before 0.50, after 1.00; 8 nodes before 0.50, after 1.00 on nodes 0 and 7) | 13 | 4 | **0** | changed | parity (2 and 8 nodes) |
+| `daytonas` (`0x5010B0`: 1.00, 0.50 before, 1.00 after) | 14 | 4 | **0** | changed | parity |
+| `daytonase` (`0x5010B0`: 1.00, 0.50 before, 1.00 after) | 11 | 3 | **0** | changed | parity |
+| `srallyc` | 0 (no clean counter in the window) | - | - | same | **parity, measured by the HUD race clock**: stand-alone (NETWORK role 0, the board only written 0) and linked (2 nodes) both start the race at 0"00 and read 1"33 and 1"28 at frame 4000 (the linked start is about 3 frames later); a half-rate game would read about 0"65. Never reads the bit |
+| `manxtt` | 26 | 0 | 0 | changed | no halving before or after |
+| `indy500`, `indy500d`, `indy500to` | 15, 12, 15 | 0 | 0 | same | no halving |
+| `motoraid`, `waverunr` | 24, 28 | 0 | 0 | same (`motoraid`), changed (`waverunr`) | no halving; most words differ between single and linked because the two runs are not in the same part of the game |
+| `von` | 16 | 0 | 0 | changed | no halving; true stand-alone baseline (role byte 2: the board is written 0 and never started, `0x1A14002` is read about once a frame) shows 10 words at 1.00, nine of them also at 1.00 on node 0 and all on node 1, none at 0.50 |
+| `stcc` | 0 (no word goes up by one in the race, stand-alone or linked; the game keeps no +1 counter in work RAM) | - | - | changed | **parity, measured by the HUD lap clock**: true stand-alone (LINK TYPE byte 1 = STAND ALONE, the board written 0 only) and 2 nodes show the same picture at frame 4400 (0'27"696, TIME LEFT 12) and 4600 (0'30"820, TIME LEFT 09), car state included; the race of the script is frames about 4150 to 5250 (the earlier 500-frame window was after it) |
+| `skisuprg` | 20 | 1 | 1 | changed | **parity, no halving**: the HUD race timer runs 1.66 s (single) and 1.67 s (linked) per 100 frames (34.91 to 33.25 s at frames 3500 to 3600 single; 34.05 to 32.38 linked); five words at 1.00 single are at 1.00 linked (`0x510CD0`, `0x519CA8`, `0x5212C0/C4`, `0x54EA44`). The word that read 0.50 linked (`0x577884`, 1.00 single, 0.59 to 0.69 linked, the same before and after the fix) is scene data of the other skier's race, not a tick counter. The game reads no heartbeat in the race, only `0x1A10000` four times a frame (the exchange), so nothing waits on the bit |
+| `sgt24h`, `overrev`, `overrevb` | 5, 11, 11 | 0 | 0 | changed (`sgt24h`), same | no halving; true stand-alone baselines (`sgt24h`: LINK MAX and LINK TYPE bytes `0x19`, `0x1A` = 1 NOT LINK, role 0; `overrev`: LINK MAX 0 NOT LINK, 8 link accesses in the whole run) have 5 and 11 words at 1.00, every one also at 1.00 linked on both nodes (`overrevb` is `overrev`'s record) |
+
+Findings: Daytona and its two variants are the only titles whose logic ran at
+half rate linked, and now tick once a frame (the `make link-rate-check`
+regression test pins `0x5010B0`). No other title shows a halved word, before or
+after. The titles with a changed linked hash (`daytona*`, `manxtt`, `von`,
+`stcc`, `skisuprg`, `sgt24h`, `waverunr`) read the bit and see it change
+earlier in the frame; the others never read it (identical hashes). The
+whole list was re-measured against true stand-alone baselines (`link-run
+--nodes 1 --link-types ROLE`, the role value that makes the game not use the
+board; the traces show no start) and, where no counter word exists (`srallyc`,
+`stcc`, `skisuprg`), by the game's on-screen clock over 100 to 200 frames: no
+title is halved or otherwise slowed linked. After the change `von`, `manxtt` and
+`stcc` also form (handshake), run a race on (a `von` match clock, `manxtt`
+POSITION 1/2 and 2/2 and a lap clock, `stcc` qualifying lap) with no restart
+in 2-node `link-run`. Not established: a named per-tick counter for any title
+but Daytona (a game that ran at 0.75 would show as words moving, not as a
+halving; the clocks above bound it to within a few percent for `srallyc`,
+`stcc` and `skisuprg`), and the full node counts of the titles above 2 except
+Daytona (8 nodes).
 
 ## 11. What is generic and what is per game
 
@@ -900,7 +973,7 @@ from loopback runs of two real processes (`make link-net-test`).
   `link-run`**; this is an automated test (`tools/link-net-test.sh`: two
   processes, each node's state hash equal to `link-run`'s, srallyc and
   daytona, clean and under loss and jitter).
-* **D** (protocol 5: it can change mid-session, 12.7) is the hub's delay as before (1: the others' blocks of the same
+* **D** (protocol 5 on: it can change mid-session, 12.7) is the hub's delay as before (1: the others' blocks of the same
   frame, which a network cannot give except by waiting a trip every frame;
   2: of the frame before, and so on). The host picks it at the start from the
   measured round trips: `ceil(one-way / 16.7 ms) + 1`, the one-way time being
@@ -915,11 +988,12 @@ from loopback runs of two real processes (`make link-net-test`).
   on the next redraw). The first D - 1 boundaries need nothing. A host
   is never more than D - 1 frames ahead of the slowest, so the hosts run at
   the speed of the slowest (a slow machine slows everyone: lockstep's price).
-* **Settings.** The master's settings record (srallyc's EEPROM image, where
-  the player has one; daytona's lives on the I/O board and starts from the
-  manifest's default) is sent at the start and every node builds its own
+* **Settings.** The master's settings record (the host's own file for the store: srallyc's EEPROM image, daytona's
+  128-byte I/O board record, von's backup SRAM, whose first 1,048 bytes are the record and its copy; from protocol 7
+  on the protocol is still 6: a client of 0.21.0-rc2 already loads the settings it is sent into the game's own store and hashes them the same way, so it agrees with a new host; before, the I/O board and SRAM games' hosts sent the manifest's default) is sent at the start and every node builds its own
   image from it (role byte, cabinet number, CRC) exactly as `link-run`
-  does. Each joiner reports a hash of the image it will run, and the host
+  does. `sgt24h`, whose image runs on into the backup SRAM (its coin settings), takes that part from the host's `sram.bin` (its size and the game's marker checked). A host file that is not this game's record (wrong size, another set's or version's
+  header, a failed checksum) is left out and the session starts from the default record. Each joiner reports a hash of the image it will run, and the host
   refuses to start if one is not what it expects (checked: a joiner with one
   settings byte changed is refused, with both hashes in the message).
 * **Session agreement** (the lobby): a joiner's `Hello` carries the game id (a
@@ -942,7 +1016,11 @@ from loopback runs of two real processes (`make link-net-test`).
   version is 4 for this change: a peer of version 3 gets the version refusal
   and never compares hashes of another meaning. Protocol 5 (12.7) adds the
   delay change to the record and the held share to the data packet: a peer of
-  version 4 gets the same refusal.
+  version 4 gets the same refusal. **Protocol 6** (no change to the packets) marks the
+  heartbeat fix of 10.2: a machine whose linked Daytona runs its logic at half
+  rate (old timing) and one that runs it once a frame would play one lockstep
+  session at different speeds, so a peer of version 5 gets the version refusal
+  ("use the same reModel version") at set-up, in the lobby and in the mDNS record.
 
 * **Names and discovery (as built later).** The protocol is version 2: the
   `Lobby` packet carries every player's name (host first) so a joiner sees who
@@ -1149,6 +1227,29 @@ as in same-screen link play. The window shows a status line (players, D,
 round trip, how many frames were held and for how long, WAITING while
 stalled more than a quarter second).
 
+**One clock.** Lockstep makes the fastest machine wait for the slowest at every
+boundary, so the machines must make frames at one rate. In a network game every
+machine paces on the arcade clock (57.52 Hz) whatever its display: a machine
+that followed a 60 Hz display (the player's usual "Smooth" pacing) made frames
+4% faster, waited on the other at every boundary, and its audio (resampled at
+the display's speed, fed by frames made at the other's) ran dry about once a
+second; the delay rule read the waiting as a poor network and climbed to 8.
+Measured over loopback with a faked display rate: a 170 Hz host against a 60 or
+120 Hz joiner held 95% of the joiner's boundaries; both display-following, 60.00
+against 59.94 Hz, held 99.6% on the faster. Same-screen link play is one process
+on one display, so its machines share a clock already. Two machines on one clock keep a fixed phase offset, and the earlier one then
+waits for the other's records for about the same time at every boundary (D can't
+help it, and the delay rule rightly ignores it: 12.7). The player moves that
+machine's frame schedule later (and again in a later window while waits persist), by the median wait of 60 boundaries when 15
+of them waited (and it is 2 ms or more) (a wait over a frame is not an offset and is left to the delay
+rule). Slips add up to at most one frame in any 575 boundaries (about 10 s), and none is made
+while a peer reports holds, so two machines whose waits are made by each other's slips cannot
+chase each other into a slow clock; a wait that spans a menu pause is not counted. Only when the machine runs a frame changes, never what a frame holds, so
+the records and the D schedule are as before. Waits under 1 ms (`HELD_MIN`) are
+timing noise from the half-millisecond retry and count as no hold in the
+stats, the held share or the rule. Section 12.7 has the delay rule that goes
+with it.
+
 ### 12.5 Measured (two processes, loopback, one shared machine at `nice` 10)
 
 From `make link-net-test`: the scripted race to frame 4,400 (srallyc) or
@@ -1270,8 +1371,20 @@ only a joiner suffers. Also the round trips of the pings (the last 40, raw)
 give a 95th-percentile one-way delay (half the round trip), asked for in
 frames plus one.
 
+* *Which holds count.* A host a hair ahead of the others waits for them at every
+  boundary, one after another; that is not the network being late, and a longer D
+  would only let it run on further. So holds that follow a boundary passed
+  freely (stalls that come and go) always count; holds on boundary after boundary
+  count only while the pings say D is too short for the network (the one-way p95
+  asks for more than D), or before any ping is in. A host reports its held share
+  to the others the same way. The first 300 boundaries
+  a host passes (about 5 seconds; `WARMUP_BOUNDARIES`) are not counted, by
+  boundaries rather than time since the session was made, so a slow loader's
+  stalls fall inside it: the machines load at different speeds, and a joiner
+  still loading held the first boundaries (D 2 to 4 at frame 124 even with
+  matching clocks).
 * *Raise* when over 10% of the last four seconds' boundaries (at least 120)
-  were held, by this host or by a peer: D + 1, or D + 2 when over 30% were held,
+  counted so, by this host or by a peer: D + 1, or D + 2 when over 30% were held,
   and at least what the pings ask for up to two frames beyond; or when over 3%
   were held and the pings ask for more than D. Clamped to 8. Held boundaries
   are the evidence; the pings alone never raise D (a paced loopback link's
@@ -1826,6 +1939,16 @@ both copies of the `S32A` record (`docs/hw/eeprom-records.md`, start value `0xDE
 (yellow, violet, white and red) and the others are on the slope with it: **1st/2 and 2nd/2** on two machines, **1st/4 and 4th/4**
 (the two between have their rank flashing) on four. **Free play**: COIN ASSIGNMENTS #27 (15 presses from the default #12): bytes `0x10` 0x0B -> 0x1A, `0x11`
 0 -> 1, `0x12` 2 -> 1.
+
+### 17.3a Three and four machines (fixed 2026-12-18)
+
+*Confirmed (by running it):* with three or four machines (`link-run --nodes 3`, and over a network with `remodel-play --host --net-players 3`) every machine stayed on "CHECK NETWORK ... NETWORK STATUS OK" with
+"**ERROR: COPYING SETTING DATA**", and the two slaves both showed "NETWORK NODE ID 3" (four machines: 4). Cause (found by running it, with a watch on the game's counters and a dump of the link RAM): the hub
+numbers the nodes master first, the others in the order they started (`start_frame` of the records), and `Link::start_frame` was set on *every* write to `0x1A14000`, including a second write of 1 a frame
+after the first, which this game makes. A machine read its own record's start frame (151) against the others' older records (150), so each slave put the other first and read ID 3 from `0x1A10002`.
+The game numbers a block by the ID in its first byte; the master then counted the settings message ("copying setting data", per-node counters at `0x585ED0`, row 5) twice for node 3 and never for node 2, and waited for ever.
+`start_frame` is now the frame of the first write of 1 (a later write of 1 leaves it, a write of 0 and then 1 starts again), so every view numbers the nodes alike. The same race now comes up on three
+machines (1st/3, 2nd/3, 3rd/3) and four (the four skiers in their colours). `link-run` ends with an error if two machines hold the same ID register. The numbering was not specific to this game, but only this one stopped on it; that the other games take their identity from the settings record and not from the register's value is *unconfirmed* (not tested game by game). Three machines raced over a network with `srallyc`, `daytona`, `indy500`, `motoraid`, `waverunr`, `sgt24h`, `overrev` and `stcc` (the real player, loopback, 2026-12-18); `manxtt` (menu offers two) and `von` (two machines by design) were run with two. The same screen with three and four players (`remodel-play --players 3`/`4`) races for `skisuprg` too (1st/3 to 3rd/3, 1st/4 to 4th/4).
 
 ### 17.4 Checks
 

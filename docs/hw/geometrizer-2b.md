@@ -31,6 +31,7 @@ the program's crate by (`docs/recompiler.md`), so `sharc_<hash>` in
 | `1ee99ebc8a458237` | `indy500`, `fvipers`, `von` (an earlier version: see "The earlier version" below) | `Program::Indy500` |
 | `9b6fb0e1100bf66e` | `vstriker` (earlier still, 2,910 words of code: see "The earliest version" below) | `Program::Vstriker` |
 | `90822719cbee82cd` | `lastbrnx` (3,312 words of code: the shared program with three commands added, see "Last Bronx's program" below) | `Program::Lastbrnx`, except its fn 0x1B |
+| `8c502dffb7ce9a1e` | `zerogun`, `pltkids` (3,224 words of code: `vstriker`'s version scheduled more loosely, see "Psikyo's version" below) | `Program::Zerogun` |
 
 For any other program (none is known on 2B) `--geo native` runs the
 SHARC. So does it for `lastbrnx`'s fn 0x1B, the one command not implemented
@@ -266,6 +267,34 @@ and the dispatch table, is `indy500`'s. `Program::Vstriker` is
 (`Program::pm_base`, which `Native::import`/`export` and `geo-check`'s
 state comparison use).
 
+## Psikyo's version (`zerogun`, `pltkids`)
+
+Both games upload the same 3,224 words of code. *Confirmed* (comparing the
+disassemblies with addresses masked: 2,729 of its words appear in order in
+`vstriker`'s), it is `vstriker`'s program with its words less tightly
+scheduled: NOPs between them, stores and loads on lines of their own. What
+it computes is the same, the fx bug included, except that:
+
+- its program-memory data words start at `0x22000`;
+- an object's and direct data's texture point and header addresses go out
+  whole, not masked to 24 bits;
+- a zero word follows each polygon block (objects and direct data). Only
+  the fast-RAM code of the given-normal modes sends none, where a
+  terminator ends the object;
+- in the computed-normal modes the polygon memory code has the fast-RAM
+  code's fault too: a triangle with link type 0 or 2 moves only P0'.x and
+  leaves the ring and the edge pointer one word on;
+- the computed-normal modes shift the luma by 15 as the given-normal ones
+  do, without the mask to 24 bits (it differs only for negative values, and
+  only while luma plus back stays under 0x200, which an 8-bit back value
+  keeps);
+- the word that keeps the last attribute is reset when the program starts
+  over for a new frame, not before the first list.
+
+The two games only use the given-normal modes; the rest is confirmed by the
+fuzzer. `Program::Zerogun` is the shared implementation with these
+differences.
+
 ## The native implementation
 
 `model2::geo_native::Native` holds the program's state in the SHARC's
@@ -336,11 +365,14 @@ Results (*confirmed*, interpreted SHARC):
 | `fvipers` | 5,169 | 142.5M | none |
 | `vstriker` | 5,177 | 172.7M | none (interpreted and recompiled SHARC) |
 | `lastbrnx` | 4,101 | 108.7M | none (its fn 0x1B not implemented, never sent; `docs/games/lastbrnx.md`) |
+| `zerogun` | 5,146 | 61.7M | none |
+| `pltkids` | 5,156 | 100.3M | none |
 | fuzz, `overrevb`'s upload | 8,500 (19 seeds) | 8.2M | none |
 | fuzz, `sgt24h`'s, `doa`'s and `dynabb97`'s uploads | 1,000 (3 seeds) | 0.9M | none |
 | fuzz, `schamp`'s upload (command check on) | 1,400 (3 seeds) | 1.1M | none |
 | fuzz, `indy500`'s and `fvipers`' uploads | 1,700 (4 seeds) | 1.7M | none |
 | fuzz, `vstriker`'s upload (command check on) | 5,300 (11 seeds; 3 also on the recompiled SHARC) | 4.4M | none |
+| fuzz, `zerogun`'s and `pltkids`' uploads | 5,800 (11 seeds) | 4.1M | none |
 
 The coin-start runs go through attract, menus and into races or fights
 (`geo-check`'s default 750M instructions, 5,177 frames). The fuzzer found
@@ -433,6 +465,8 @@ with other builds, so worst cases are noisy):
 | all seven games, frames 3000-5177 of a coin-start run | 17.6-37.2 ms | | 0.97-2.29 ms |
 | `vstriker`, frames 3000-5177 of a coin-start run (a match) | 27.7 ms (worst 86.5) | 6.78 ms (worst 12.8) | 1.49-1.53 ms (worst 3.4) |
 | `lastbrnx`, all 4,101 frames of a coin-start run (attract and a fight) | 21.4 ms (worst 37.8) | 5.53 ms (worst 10.1) | 1.20 ms (worst 4.5); 1.19 (worst 2.2) beside the recompiled SHARC |
+| `zerogun`, all 5,146 frames of a coin-start run | 8.8 ms (worst 45) | | 0.56 ms (worst 3.7) |
+| `pltkids`, all 5,156 frames of a coin-start run | 13.1 ms (worst 42) | | 0.88 ms (worst 2.8) |
 
 (The native column is from the recompiled-SHARC runs; with the
 interpreted SHARC beside it, it measured 1.57 and 2.24 ms. Native is about

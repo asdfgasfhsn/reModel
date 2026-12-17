@@ -11,6 +11,7 @@ make                  # list every target
 make check            # format check, clippy, unit tests, the browser build type-checked (no ROMs needed); `make ci` is the same
 make changed          # what a change since origin/main (CHANGED_BASE=...) can affect: crates to test, web-check, lock-test, benchmarks (tools/changed.py)
 make check-changed    # make check on the affected crates only (those touched and every crate depending on them); make check stays the full gate
+make provenance-check # clean-room guard, part of check and check-changed: fails if a file cites another emulator's source code beyond tools/provenance-baseline.txt (old citations being re-derived; only ever lowered)
 make web-check         # type-check the browser build (remodel-web for wasm32, which lint and test do not compile); part of make check, skipped with a note without the wasm toolchain
 make bench-changed    # bench-all and bench-variants, only when the change can move a state hash (emulator, CLI, renderer, recompiler, benchmark files)
 make build            # debug build of the whole workspace
@@ -19,6 +20,8 @@ make lock-status      # who holds the build, test, render and emulate locks and 
 make windows          # list reModel player windows (Hyprland): workspace, hidden or shown, age, GPU memory
 make windows-close    # close the player windows on hidden (special) workspaces; ALL=1 the visible ones too
 make hidden-play SECS=30 GAME=vf2   # agents: run the player unseen for a fixed time and wait for it to end
+make perf-check       # unattended performance check of this machine, 7 to 8 minutes, one file to send back ("Performance check" below); AGAINST=PLAYER compares two builds
+make frame-cost GAME=daytona   # what each frame of a scripted run costs with no window, and the worst of them (docs/play.md, "What a frame costs")
 make agent-setup      # a new worktree: link rom/, copy the EEPROMs, make out/scratch/agent-NAME, write out/agent.env (ART=1: pinned binary); prints what is available as JSON
 make agent-bin        # build once and keep a read-only remodel in out/bin/COMMIT/ for agents that never build
 make lock-test        # tools/lock's own tests (a private lock folder; part of make check)
@@ -93,8 +96,9 @@ make link-browse          # list the network link hosts found on this network (m
 make link-free-play-test  # free play in linked play (srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev, overrevb, von, stcc, skisuprg): a two-node race started with start presses only, on the game's own FREE PLAY coin setting, in link-run and over loopback (docs/play.md, "Free play"); `link-run --free-play`, `link-net --free-play`, the player's `--free-play`
 make link-record-test     # the settings records linked play writes against what manxtt, indy500, motoraid, waverunr, sgt24h, overrev, overrevb, von, stcc (and stcca, stccb) and skisuprg save themselves (docs/hw/eeprom-records.md); `remodel --game G link-settings FILE` checks one image
 make link-pack-test       # packs in linked play (daytona; GAMES=): the split-screen player's combined hash equals link-run's with a synthetic pack on both views, on one and on none (`--link-pack`), and the picture shows it only where asked (opens a window briefly; docs/play.md, "Link play")
-make link-net-test        # two processes over loopback, srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev, von, stcc and skisuprg: each host's state hash equals link-run's, under 5% loss and 50 ms jitter too, and across mid-session changes of the delay D (scripted, and adaptive under Wi-Fi-like faults: `link-run --delay-at` with the logged schedule); a named host is found by `--browse` over mDNS and joined; leave, kill, settings and desync cases end with a message
+make link-net-test        # two processes over loopback, srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev, von, stcc and skisuprg: each host's state hash equals link-run's, under 5% loss and 50 ms jitter too, and under Wi-Fi-like presets (`--faults wifi-busy`: bursts, reordering, stalls, phases), and across mid-session changes of the delay D (scripted, and adaptive under Wi-Fi-like faults: `link-run --delay-at` with the logged schedule); a named host is found by `--browse` over mDNS and joined; leave, kill, settings and desync cases end with a message
 make link-state-check     # experimental: the same for two linked Daytonas (link-run), saved at 1900, 3100, 3200 and 3300
+make link-rate-check      # experimental: a linked Daytona's game logic ticks once a frame, as a single machine's (link-run --changes-from)
 make bench-all            # `make bench` for every set in tools/expected-hashes.txt; fails if a set is unchecked (no ROMs: ALLOW_MISSING_ROMS=1 skips them) or a state hash differs
 make bench-variants       # the same for every variant in tools/expected-variant-hashes.txt (`--game topskatrj`, `GAME=srallycb`...: the other releases of a title, docs/variants.md) (same rules); kept apart from bench-all
 make daytona-wall-check   # Daytona's wall-hit regression: the `wall-throw` tour must leave the car on the course (needs the ROMs; about 15 seconds)
@@ -218,7 +222,7 @@ make temporal-check GAME=sgt24h TEMPORAL_OPTS="--dump 770,842,16,4"   # the reso
 ./target/release/remodel --game sgt24h --depth temporal-check SEQ   # with the depth buffer in every GPU column and the reference (--depth goes before the command)
 ./target/release/remodel --game sgt24h [--height 2160] temporal-check SEQ --bench 30   # GPU time a frame: plain, MSAA 4x, TAA, 67%, 50%, and the temporal targets' memory
 make lockstep RECOMP=1    # recompiled vs interpreted i960 (and 2B SHARCs), block by block, until they differ
-make jit-lockstep GAME=srallyc   # the i960 JIT vs the interpreter, block by block, through a coin-start run (JIT_STEPS, default 300M)
+make jit-lockstep GAME=srallyc   # the i960 JIT vs the interpreter, by blocks, chains of them and whole frames, through a coin-start run (JIT_STEPS, default 300M)
 make jit-copro-lockstep GAME=vf2 # the copro JITs (MB86234, MB86235) vs their interpreters, run by run, through a coin-start run
 make jit-test                    # the JITs' unit tests: hand-made and random programs on each JIT and its interpreter
 make music                # after a `run` into a race: the music board's music -> out/topskatr/music.wav (GAME=stcc too)
@@ -358,6 +362,56 @@ Run `make look-diff` before pushing a change to the renderer, the colour or
 palette code, the tile or sky layers, the geometrizers or the game
 manifests, and say in the commit which games it moved on purpose; an
 intended change gets a fresh `make look-baseline` after it.
+
+## Performance check
+
+```sh
+make perf-check                                  # or, with only the player's program:
+remodel-play --perf-check --rom /path/to/roms
+```
+
+Runs by itself for 7 to 8 minutes and leaves one text file,
+`remodel-perf-check-DATE.txt`, in the folder it was started from: the file
+to send back. Start it, leave the machine alone (no other windows over the
+game; on a laptop, plugged in) and wait for `Done`. The games open and
+close fullscreen by themselves, without sound.
+
+What it does, the player running itself:
+
+- Without a window, for two of the games: the same 24 frames drawn at each
+  picture setting, at 720p to 2160p, at the lower 3D resolutions (75%, 50%,
+  the board's own lines) and with each preset: the GPU's time (by pass where
+  it has timestamp queries; the whole frame by the clock otherwise, as on
+  Apple GPUs), the CPU's, and how long the GPU pipelines take to build,
+  both new to the driver and known to it.
+- In the player, 40 seconds each with vsync: three games (one for each kind
+  of board, the first found in the ROM folder of Daytona USA, Virtua Fighter
+  2, ...; Fighting Vipers, Zero Gunner, ...; Top Skater, The House of the
+  Dead, ...) at the default settings, the first once more (its code
+  translated before), at 67% and 50% 3D resolution and with Smooth modern's
+  settings. Each with `--perf-log`: the backend, the present mode, the
+  display's rate, late redraws by cause and the worst ones, the slowest
+  frames with the code translated in them, the pipelines built.
+
+The games run in data folders of their own in the system's temporary
+folder (`TMPDIR` on Linux and macOS moves it): with `make perf-check` or
+`--rom`, your settings, saves and EEPROMs are neither read nor changed. A
+direct `remodel-play --perf-check` without `--rom` reads your saved settings
+for the ROM folder, and only that. The
+file has no names and no paths, and nothing from the ROMs. A check that is
+stopped early leaves what it had found by then.
+
+Options: `PERF_FILE=` the file, `PERF_ARGS="--secs 20"` the seconds a game
+is played, `--games daytona,fvipers` which ones, `--no-sweep` only the
+games, `--windowed`. To compare two builds, `AGAINST=/path/to/the/other/remodel-play`
+(`--against`): each game is played 20 seconds with one build and then the
+other, with the default settings and Smooth modern's, about as long in all.
+The other build needs nothing new in it (any from 0.19 has the
+`--perf-log` this reads).
+
+Tried on Linux only (Vulkan, an NVIDIA and an Intel integrated GPU).
+Nothing in it is Linux's own (no shell, Python or `tools/` script takes part
+but `make`'s), but it has not been run on macOS or Windows yet.
 
 ## Shared machine: locks, worktrees, a pinned binary
 

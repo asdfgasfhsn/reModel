@@ -3,8 +3,7 @@
 //!
 //! 68000 map: sound RAM (shared with the SCSP) at 0, SCSP registers at
 //! 0x100000, a control latch at 0x400001, program ROM at 0x600000 and sample
-//! ROM at 0x800000. No bus wait states are modelled (MAME adds one per RAM
-//! and SCSP access, a guess).
+//! ROM at 0x800000. No bus wait states are modelled (unconfirmed).
 
 use crate::scsp::{Scsp, RAM_SIZE};
 use m68k::Cpu;
@@ -59,6 +58,11 @@ impl BoardBus {
     fn rom8(data: &[u8], off: u32) -> Option<u8> {
         data.get(off as usize).copied()
     }
+
+    fn rom16(data: &[u8], off: u32) -> Option<u16> {
+        let o = off as usize;
+        data.get(o..o + 2).map(|b| u16::from_be_bytes([b[0], b[1]]))
+    }
 }
 
 impl m68k::Bus for BoardBus {
@@ -99,6 +103,19 @@ impl m68k::Bus for BoardBus {
                 u16::from_be_bytes([self.scsp.ram[a], self.scsp.ram[a + 1]])
             }
             0x10_0000..0x11_0000 => self.scsp.read_reg(addr & 0xfff, true),
+            // The program (nearly every fetch) and the samples in one go,
+            // as two `read8`s give them; a word off their end goes there.
+            ROM_BASE..SAMPLE_BASE => match Self::rom16(&self.rom, addr - ROM_BASE) {
+                Some(w) => w,
+                None => (self.read8(addr) as u16) << 8 | self.read8(addr + 1) as u16,
+            },
+            SAMPLE_BASE.. => match Self::rom16(&self.samples, addr - SAMPLE_BASE) {
+                Some(w) => {
+                    self.stats.sample_rom_reads += 2;
+                    w
+                }
+                None => (self.read8(addr) as u16) << 8 | self.read8(addr + 1) as u16,
+            },
             _ => (self.read8(addr) as u16) << 8 | self.read8(addr + 1) as u16,
         }
     }
@@ -157,8 +174,7 @@ impl SoundBoard {
     /// sample ROMs, and reset the CPU.
     ///
     /// Reset: the 68000 fetches SSP/PC from address 0, which is sound RAM.
-    /// How the real board provides them is unknown (MAME copies the ROM's
-    /// first 16 bytes into RAM; see MH-4). Here the vector fetch reads the
+    /// How the real board provides them is unknown. Here the vector fetch reads the
     /// program ROM, and the driver installs its own table in RAM.
     pub fn new(rom: Vec<u8>, samples: Vec<u8>) -> Self {
         let words = rom.len() / 2;

@@ -429,8 +429,10 @@ live on the I/O board's record: link ID at byte `0x0B` (0 SINGLE, 1
 MASTER, 2 SLAVE), CAR NUMBER at `0x0C` (0-based), CRC-16 at `0x08` (CCITT,
 start 0, not complemented, over `0x0A`-`0x7F`). The handshake is the
 network check at `0x1B5F4`: board start, the master's `0x1A14002` write,
-**bit 7 of `0x1A14002` flipping every frame** (the game waits 320 flips with
-a non-zero node count), then the ready byte, the 1-based ID and the node
+**bit 7 of `0x1A14002` flipping every frame**, a thirty-second of a frame after
+the vblank, between the vblank handler's read and the main loop's poll (the game
+waits 320 flips with a non-zero node count; with the flip at the frame boundary
+the logic ran at half rate, `0x5010B0` 0.50 a frame, link-board.md 10.2), then the ready byte, the 1-based ID and the node
 count. Each node sends a 448-byte block a frame at `0x1A12000` and reads
 eight at `0x1A121C0 + 0x1C0 * k`, own block last (as `srallyc`); the header's
 `+0x3C` checksum lets a node drop a torn block, and the master's block
@@ -465,6 +467,15 @@ carries the grid and the roster.
   `romset::LinkPlay::free_play`, applied with the linked play settings:
   `remodel link-run --free-play` and the player's `--free-play`
   (`make link-free-play-test`; `docs/play.md`, "Free play").
+- *Confirmed (by running it, 2026-12-17):* **COUNTRY is byte `0x1B` of the I/O record: 1 JPN
+  (the default), 2 EXPORT.** In the test menu's GAME SYSTEM page (rows LINK ID, CAR NUMBER, CABINET,
+  COUNTRY, DIFFICULTY, ADVERTISE SOUND, GAME MODE, RIVAL ARROW, EXIT; the cursor starts on EXIT, so
+  `view4` five times reaches COUNTRY, `view3` steps the value up) a `link-run --nodes 1 --link-types 0`
+  run that changed COUNTRY JPN to EXPORT and left the page changed byte `0x1B` 1 to 2, the CRC at 8 and
+  the save counter `0x7C` 0 to 1, nothing else. `link-net --write-settings F --base-byte 0x1b:2` makes the
+  same record; as the host's `--eeprom F` (or a record saved from the test menu in single play), the
+  joiner's boot settings screen reads LINK ID SLAVE, CAR NUMBER 2, COUNTRY EXPORT (JPN without the file),
+  and its state hash equals `link-run --eeprom F`'s (issue #45). Value 0 was not tried.
 - *Unconfirmed:* what the real board's `0x1A14002` bit 7 is, what CAR
   NUMBER does beyond display, a late-starting node, a lost link.
 

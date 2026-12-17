@@ -17,7 +17,9 @@ pub const MAGIC: &[u8; 4] = b"RMLN";
 /// 5: the delay D can change mid-session: a record may announce `D becomes D' from frame F`
 /// (flag bit 3 and `F`, `D'` after the start frame), and the data packet carries the sender's
 /// held share of frames.
-pub const PROTO: u8 = 5;
+/// 6: the link board's heartbeat bit flips inside the frame (docs/hw/link-board.md 10.2): no change to
+/// the packets, but a build with the other timing runs linked games' logic at another rate, so it is refused.
+pub const PROTO: u8 = 6;
 /// The largest datagram sent (under an Ethernet MTU) and read.
 pub const MAX_PACKET: usize = 1400;
 /// The largest block (`LinkPlay::block`): `von`'s is 1,792 bytes. A record of a block that changed

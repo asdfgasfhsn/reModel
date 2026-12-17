@@ -6,7 +6,7 @@
 //! frame the delay asks for are then in and the machine goes on, exactly as
 //! it would in a same-process run with the same delay.
 
-use crate::adapt::{Auto, Meter};
+use crate::adapt::{delay_for_p95, Auto, Meter};
 use crate::session::{End, Event, Session};
 use crate::wire::Params;
 use model2::bus::Model2Bus as Bus;
@@ -29,6 +29,23 @@ pub struct StallStats {
     pub stall_time: Duration,
     pub longest: Duration,
     pub boundaries: u64,
+    /// The first long wait in the warm-up ([`START_WAIT`]): the others' game loading. It is kept
+    /// here, not in the counts above; a second one is a stall like any other.
+    pub start_wait: Duration,
+}
+
+impl StallStats {
+    /// Whether a wait of `d` that has just ended is the start wait ([`START_WAIT`]): the first one
+    /// this long in the warm-up. It is then kept in `start_wait`, and the caller leaves it out of
+    /// the stall counts.
+    pub fn take_start_wait(&mut self, d: Duration) -> bool {
+        let is =
+            d >= START_WAIT && self.boundaries < crate::adapt::WARMUP_BOUNDARIES as u64 && self.start_wait.is_zero();
+        if is {
+            self.start_wait = d;
+        }
+        is
+    }
 }
 
 /// Something the player should tell the user about the session.
@@ -43,6 +60,15 @@ pub enum Notice {
     DelayChange { from: u64, old: usize, d: usize, announced_at: u64 },
 }
 
+/// The shortest wait that counts as a held boundary (in the stall counts, the held share and the
+/// delay rule): shorter ones are noise from the half-millisecond retry.
+pub const HELD_MIN: std::time::Duration = std::time::Duration::from_millis(1);
+/// The first wait this long in the first `adapt::WARMUP_BOUNDARIES` boundaries is the others' game
+/// still loading (a slow machine, seconds), not a hold: it is left out of the stall counts, the
+/// verdict and the delay rule, as the warm-up is, and kept in [`StallStats::start_wait`]. Only the
+/// first: a later long wait, even in the warm-up, is an outage and counts.
+pub const START_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
 pub struct NetLink {
     pub hub: LinkHub,
     pub sess: Session,
@@ -52,6 +78,8 @@ pub struct NetLink {
     put_frame: u64,
     waiting_since: Option<Instant>,
     pub stalls: StallStats,
+    /// Whether the wait that ended at the last boundary was the start wait ([`START_WAIT`]).
+    pub start_wait_now: bool,
     /// The session host's rule for an adaptive D (None: D is fixed, or this host does not decide),
     /// and a scripted plan of `(frame, D)` announcements (a test).
     pub auto: Option<Auto>,
@@ -81,6 +109,7 @@ impl NetLink {
             put_frame: 0,
             waiting_since: None,
             stalls: StallStats::default(),
+            start_wait_now: false,
             auto: sess_auto,
             plan: Vec::new(),
             meter: Meter::default(),
@@ -176,8 +205,13 @@ impl NetLink {
             self.waiting_since.get_or_insert_with(Instant::now);
             return Step::Stalled;
         }
-        let held = self.waiting_since.take().map(|t| {
-            let d = t.elapsed();
+        // A wait under `HELD_MIN` is timing noise (the held frame is tried every half
+        // millisecond), not a hold.
+        self.start_wait_now = false;
+        let waited = self.waiting_since.take().map(|t| t.elapsed());
+        self.start_wait_now = waited.is_some_and(|d| self.stalls.take_start_wait(d));
+        let start_wait_now = self.start_wait_now;
+        let held = waited.filter(|d| *d >= HELD_MIN && !start_wait_now).map(|d| {
             self.stalls.stalls += 1;
             self.stalls.stall_time += d;
             self.stalls.longest = self.stalls.longest.max(d);
@@ -192,8 +226,10 @@ impl NetLink {
             self.meter.clear();
             self.cur_d = d_now;
         }
+        // (The meter skips the first boundaries: a late start is not the network.)
         self.meter.record(now, held.is_some());
-        self.sess.held_pct = self.meter.report(now);
+        let short = self.sess.one_way_p95().is_none_or(|ms| delay_for_p95(ms) > self.cur_d);
+        self.sess.held_pct = self.meter.report(now, short);
         let mut local: Vec<(usize, &mut Bus)> =
             self.local.iter().copied().zip(buses.iter_mut().map(|b| &mut **b)).collect();
         Step::Done(self.hub.apply(frame, &mut local))
@@ -252,5 +288,28 @@ impl NetLink {
             std::thread::sleep(Duration::from_micros(200));
         }
         self.sess.bye("finished");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn only_the_first_long_wait_at_the_start_is_not_a_hold() {
+        let ms = Duration::from_millis;
+        let mut st = StallStats { boundaries: 3, ..Default::default() };
+        // A short wait is no start wait.
+        assert!(!st.take_start_wait(ms(40)));
+        // The others' game still loading: 12 s at boundary 3 is no hold.
+        assert!(st.take_start_wait(Duration::from_secs(12)));
+        assert_eq!(st.start_wait, Duration::from_secs(12));
+        // A second long wait in the warm-up is an outage: it counts.
+        st.boundaries = 40;
+        assert!(!st.take_start_wait(ms(1500)));
+        // And a long wait once the session is warm.
+        let mut warm = StallStats { boundaries: 300, ..Default::default() };
+        assert!(!warm.take_start_wait(Duration::from_secs(12)));
     }
 }

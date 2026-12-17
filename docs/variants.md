@@ -270,6 +270,8 @@ they sit, is unknown.
 | `stcca`, `stccb` | their own (`VariantLink::Own`) | the record is `SEGASTCa`, four settings bytes shorter than the parent's and not the same defaults; the checksum rule (CCITT over `0x10`-`0x7F`), the role byte (`0x10` bits 5-7) and the link are the parent's; their free play bytes are at `0x14`-`0x15` (`docs/hw/link-board.md` section 16) |
 | the others (`vf2*`, `vstrikro`, `zerogunj`, `zeroguna`, `zerogunaj`, `pltkidsa`, `dyndeka2`, `doaa`) | none | their parents have none |
 
+The network host sends its own settings file only if the file's header (8 bytes of the I/O board record, 16 of the backup SRAM) is the link data's. Checked by running (2026-12-17): `daytonat` and `daytonata` write the parent's header (`SEGA`, `40 82`, version 2) into the I/O board record after 1,500 frames, and `vonj` writes the parent's 16-byte `SEGA.AM#3.VRON.` header after the test-menu save (`von` the same), so those variants' own files pass. The checks for `srallycb`, `srallyp` and `manxttc` (EEPROM games) do not look at a header.
+
 `make link-free-play-test`, `link-net-test` and `link-record-test` take the four variants
 with link play as well (`GAMES="daytonas daytonase indy500d indy500to"`): a two-machine
 race, free play from a start press, the network run's hashes equal `link-run`'s, and the
