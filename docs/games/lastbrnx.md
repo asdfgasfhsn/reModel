@@ -136,6 +136,18 @@ which aren't supported as sets of their own.
   between the limbs' transforms, presumably), and which range is which
   fighter's.
 
+## Character select: the fighter's window
+
+*Confirmed (by running it, `coin-start` frames about 1270-1290):* a green block
+(a ramp, pens 4-8 of one tile) of plane B (priority bit set) covers the lower-left wallpaper and logo of
+the character select, and the selected fighter's 3D model is drawn in the same
+area (the 3D layer alone has him there). *Reported by the project's owner from
+the real game's picture:* the fighter is visible in front of the wallpaper, with no
+green block. reModel draws it so since the plane A / plane B rule of
+docs/hw/tilemap.md section 3 (A's low-priority pixel hides B's high-priority one;
+the 3D layer then shows over A). *Inferred, not confirmed:* the wallpaper around
+him; the block's purpose in the game (unknown).
+
 ## Wide views: the sky
 
 Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9

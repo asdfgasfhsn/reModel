@@ -1,8 +1,8 @@
 //! Model 2B-CRX and 2C-CRX i960 address space.
 //!
-//! Provenance: the layout below is a working hypothesis taken from MAME's
-//! public driver notes, which do not run this game correctly. Treat every
-//! register meaning as unverified until the game's own code confirms it.
+//! Provenance: the layout below is a working hypothesis. Treat every
+//! register meaning as unverified until the game's own code confirms it
+//! (docs/hw/peripherals.md marks which are).
 //!
 //! Memory regions are plain byte arrays. Hardware registers are modelled
 //! only as far as needed for the game to make progress; every access to
@@ -1200,7 +1200,7 @@ impl Model2Bus {
         Some(v)
     }
 
-    /// 315-5649 register read. Inputs are active low. Unverified (MAME):
+    /// 315-5649 register read. Inputs are active low. Confirmed by topskatr's EEPROM use (docs/games/topskatr.md):
     /// port A bit 0 ("control mode") routes EEPROM DO onto port B bit 5, with
     /// bits 7, 6 and 4 reading high.
     fn io_reg_read(&mut self, reg: usize) -> u8 {
@@ -1687,8 +1687,14 @@ impl Model2Bus {
             match addr {
                 0x01a1_4000 => {
                     l.latch = v as u8;
-                    l.started = v & 0xff == 1;
-                    l.start_frame = frame;
+                    // The frame it started at is the first write of 1: a game that writes 1 again
+                    // later (`skisuprg` does, a frame on) must not move it, or each machine sees its
+                    // own start a frame after the others' and numbers the nodes differently.
+                    let started = v & 0xff == 1;
+                    if started && !l.started {
+                        l.start_frame = frame;
+                    }
+                    l.started = started;
                 }
                 0x01a1_4002 => l.master = v & 0xff == 1,
                 _ => {}

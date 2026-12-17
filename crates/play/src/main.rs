@@ -2450,6 +2450,9 @@ impl Play {
         players: usize,
         net: Option<(linknet::Session, linknet::Params)>,
     ) {
+        // The session stays here until the game is up: if the start fails, the others are told at
+        // once (BYE) instead of waiting out the start grace for a machine that never speaks.
+        let mut net = net;
         log::step(&format!("game {set}"));
         self.leave_game();
         self.steer_filters.clear();
@@ -2656,7 +2659,7 @@ impl Play {
                 self.rec = Some(rec::Rec::new(dir, name, self.opts.hash_every, settings_line));
                 self.rec_used = true;
             }
-            if let Some((sess, params)) = net {
+            if let Some((sess, params)) = net.take() {
                 let np = netplay::NetPlay::new(sess, &params, net_play.unwrap());
                 println!("{}", np.start_line(game.title));
                 s.net = Some(np);
@@ -2778,6 +2781,9 @@ impl Play {
                 }
             }
             Err(e) => {
+                if let Some((sess, _)) = net.as_mut() {
+                    sess.bye("could not start the game");
+                }
                 eprintln!("{set}: {e}");
                 self.menu.error(format!("Can't start {set}: {e}"));
                 self.launcher.open = true;

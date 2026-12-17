@@ -3,8 +3,7 @@
 //!
 //! 68000 map: sound RAM (shared with the SCSP) at 0, SCSP registers at
 //! 0x100000, a control latch at 0x400001, program ROM at 0x600000 and sample
-//! ROM at 0x800000. No bus wait states are modelled (MAME adds one per RAM
-//! and SCSP access, a guess).
+//! ROM at 0x800000. No bus wait states are modelled (unconfirmed).
 
 use crate::scsp::{Scsp, RAM_SIZE};
 use m68k::Cpu;
@@ -175,8 +174,7 @@ impl SoundBoard {
     /// sample ROMs, and reset the CPU.
     ///
     /// Reset: the 68000 fetches SSP/PC from address 0, which is sound RAM.
-    /// How the real board provides them is unknown (MAME copies the ROM's
-    /// first 16 bytes into RAM; see MH-4). Here the vector fetch reads the
+    /// How the real board provides them is unknown. Here the vector fetch reads the
     /// program ROM, and the driver installs its own table in RAM.
     pub fn new(rom: Vec<u8>, samples: Vec<u8>) -> Self {
         let words = rom.len() / 2;

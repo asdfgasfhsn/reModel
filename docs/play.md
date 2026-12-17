@@ -2307,7 +2307,7 @@ is player 1: CAR 1, the master, and the one whose settings everyone runs
 (its own settings file for the store the game keeps them in: `eeprom.bin`, `io-settings.bin`
 or `sram.bin`; Super GT 24h's coin settings are in `sram.bin` as well, and are sent too; a file that is missing, of the wrong size, another set's or version's record or
 with a bad checksum is not used, and the session starts from the game's default settings, with a
-line in the log saying so).
+line in the log saying so; for the EEPROM games the file is exactly 128 bytes with the game's header and a record the game keeps: its checksum right in every copy, or for Super GT 24h, whose test menu saves a changed setting under a stale sum that the game keeps, the marker word in the first copy; Super GT 24h and Over Rev share a header, so there another game's record is refused by its marker and checksums; a file the game never saved, all ones, is the defaults without a line).
 
 **Joining.** `remodel-play --game srallyc --join 192.168.1.20:47890`, or the
 game page's **Play together**, **Join a game**: type the host's address
@@ -2583,7 +2583,8 @@ controls let go while it is open, so nobody else's race is held up.
 
 **When a player leaves.** The game goes on for the players left. A player
 who quits (the Esc menu, closing the window), whose machine crashes or whose
-connection goes silent for 5 seconds is "gone": a notice says so for a
+connection goes silent for 5 seconds is "gone" (a machine not heard from at all since the game began gets 30 seconds, so a slow
+start-up, with the game still loading when the others are running, is not a leave): a notice says so for a
 few seconds ("Sam left - racing on", or "Sam's connection was lost - racing
 on"; "racing on alone" when no one else is left), and the badge counts
 the players left. The machines agree on the last frame they all have of the leaver's
