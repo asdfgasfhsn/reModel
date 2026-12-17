@@ -238,8 +238,10 @@ pub struct TileProbe {
 
 /// Every tile layer that has a say at game pixel (`x`, `y`), top to bottom:
 /// high priority (plane A, then B), then low (A, then B), as [`compose`]
-/// stacks them (the 3D layer sits between the high and the low ones). Maps
-/// that are off give nothing.
+/// stacks them (the 3D layer sits between the high and the low ones), except
+/// that where plane A's opaque low-priority pixel covers plane B's opaque
+/// high-priority one ([`a_over_b`]) A's entry comes first, then B's: the
+/// list is then A (low), B (high). Maps that are off give nothing.
 pub fn probe_tiles(tiles: &[u8], palette: &[u8], x: usize, y: usize) -> Vec<TileProbe> {
     let mut all = Vec::new();
     for plane in [0usize, 1] {
@@ -950,7 +952,7 @@ fn tile_planes(
     lifted: bool,
     enhanced: bool,
     regions: Option<(&RegionGrid, &RegionSet)>,
-) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>, Vec<[Option<Hit>; 2]>, Vec<Arc<Rgba>>) {
+) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>, Vec<[Option<Hit>; 2]>, Vec<Arc<Rgba>>, Vec<bool>) {
     let tt = TileTable::of(palette, lifted);
     let mut region_reps: Vec<Arc<Rgba>> = Vec::new();
     let mut slice_rep: HashMap<u32, u16> = HashMap::new();
@@ -958,6 +960,7 @@ fn tile_planes(
     let backdrop = tt.rgb(rd16(palette, 0));
     let mut base = vec![[0u8; 3]; WIDTH * HEIGHT];
     let mut hud = vec![None; WIDTH * HEIGHT];
+    let mut fired = Vec::new();
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
             let mut samples = [None; 2];
@@ -993,13 +996,15 @@ fn tile_planes(
             if let (Some(b), Some(a)) = (samples[0], samples[1]) {
                 if a_over_b(b.1, (b.0 & 0xf) as u8, a.1, true) {
                     h = Some(tt.rgb(rd16(palette, (a.0 & 0xfff) * 2)));
+                    fired.resize(WIDTH * HEIGHT, false);
+                    fired[y * WIDTH + x] = true;
                 }
             }
             base[y * WIDTH + x] = c;
             hud[y * WIDTH + x] = h;
         }
     }
-    (base, hud, hits, region_reps)
+    (base, hud, hits, region_reps, fired)
 }
 
 /// The HUD placed element by element in an extended game-space layer
@@ -1066,7 +1071,7 @@ pub struct TileMap {
 /// `tile_planes` without hits, and several times faster: the plane modes,
 /// scroll registers and mask words are read once per line, and pixels are
 /// produced in runs that share a map and a tile row. Same results.
-fn tile_planes_fast(tiles: &[u8], palette: &[u8], lifted: bool) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>) {
+fn tile_planes_fast(tiles: &[u8], palette: &[u8], lifted: bool) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>, Vec<bool>) {
     tile_planes_runs::<false>(tiles, palette, lifted, &mut Vec::new(), &mut |_| NO_CELL, &mut |_, _, _| NO_CELL, None)
 }
 
@@ -1080,6 +1085,10 @@ pub const HIT_PRIORITY: u32 = 1 << 30;
 /// No replacement for a tile pattern (a [`TileMap::hits`] cell).
 pub const NO_CELL: u16 = 0xfff;
 
+/// The third result is the pixels where plane A's low-priority pixel took the
+/// HUD (`a_over_b`; empty where none did): they are not HUD elements and
+/// stay where the game drew them in a wide view.
+///
 /// [`tile_planes_fast`], and with `HITS` each pixel's two planes (B, then
 /// A) as [`TileMap::hits`] words in `hits`, the cell of each map entry
 /// (tile and colour bank) from `cell_of`, asked once per entry.
@@ -1091,7 +1100,7 @@ fn tile_planes_runs<const HITS: bool>(
     cell_of: &mut dyn FnMut(usize) -> u16,
     region_cell: &mut dyn FnMut(usize, usize, usize) -> u16,
     mut uses: Option<&mut TileUses>,
-) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>) {
+) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>, Vec<bool>) {
     let tt = TileTable::of(palette, lifted);
     /// No pixel (transparent or map disabled).
     const NONE: u16 = u16::MAX;
@@ -1111,6 +1120,7 @@ fn tile_planes_runs<const HITS: bool>(
     let vscroll: [u16; 4] = std::array::from_fn(|m| rd16(tiles, VSCROLL + 2 * m));
     let mut base = vec![backdrop; WIDTH * HEIGHT];
     let mut hud = vec![None; WIDTH * HEIGHT];
+    let mut fired = Vec::new();
     // Per line, per plane: packed pixels.
     let mut line = [[NONE; WIDTH]; 2];
     for y in 0..HEIGHT {
@@ -1218,10 +1228,12 @@ fn tile_planes_runs<const HITS: bool>(
             // Plane A's low-priority pixel over plane B's high-priority one.
             if sb != NONE && sa != NONE && a_over_b(sb & PRIORITY != 0, (sb & 0xf) as u8, sa & PRIORITY != 0, true) {
                 hud[row + x] = Some(pal[(sa & 0xfff) as usize]);
+                fired.resize(WIDTH * HEIGHT, false);
+                fired[row + x] = true;
             }
         }
     }
-    (base, hud)
+    (base, hud, fired)
 }
 
 /// `base` (WIDTH x HEIGHT) widened by `side` game pixels at each side, for
@@ -1327,9 +1339,11 @@ pub fn sky_scroll(tiles: &[u8]) -> (usize, usize) {
 /// (`remodel gpu-check` runs this over captured frames).
 #[doc(hidden)]
 pub fn tile_planes_check(tiles: &[u8], palette: &[u8]) -> usize {
-    let (b0, h0, _, _) = tile_planes(tiles, palette, false, false, None);
-    let (b1, h1) = tile_planes_fast(tiles, palette, false);
-    b0.iter().zip(&b1).filter(|(a, b)| a != b).count() + h0.iter().zip(&h1).filter(|(a, b)| a != b).count()
+    let (b0, h0, _, _, f0) = tile_planes(tiles, palette, false, false, None);
+    let (b1, h1, f1) = tile_planes_fast(tiles, palette, false);
+    b0.iter().zip(&b1).filter(|(a, b)| a != b).count()
+        + h0.iter().zip(&h1).filter(|(a, b)| a != b).count()
+        + usize::from(f0 != f1)
 }
 
 /// The 2D layers for `view`. `has_3d`: whether the frame draws any 3D
@@ -1346,12 +1360,14 @@ pub fn layers_2d(tiles: &[u8], palette: &[u8], view: &View, has_3d: bool) -> Lay
 pub struct Planes {
     base: Vec<[u8; 3]>,
     hud: Vec<Option<[u8; 3]>>,
+    /// Where plane A's pixel took the HUD (`a_over_b`; empty: nowhere).
+    fired: Vec<bool>,
 }
 
 impl Planes {
     pub fn of(tiles: &[u8], palette: &[u8], lifted: bool) -> Planes {
-        let (base, hud) = tile_planes_fast(tiles, palette, lifted);
-        Planes { base, hud }
+        let (base, hud, fired) = tile_planes_fast(tiles, palette, lifted);
+        Planes { base, hud, fired }
     }
 }
 
@@ -1360,7 +1376,7 @@ pub fn layers_2d_with(planes: &Planes, tiles: &[u8], palette: &[u8], view: &View
     let lifted = view.black_lift;
     let tt = TileTable::of(palette, lifted);
     let (base, hud) = (&planes.base, &planes.hud);
-    let shift = hud_shifts(hud, view, has_3d);
+    let shift = hud_shifts(hud, &planes.fired, view, has_3d);
     let (hud_ext, ext_w) = place_hud(hud, &shift, view);
     let side = view.side();
     let base = widen_base(tiles, palette, lifted, base, side, has_3d, view.sky);
@@ -1434,7 +1450,7 @@ pub fn layers_2d_replaced_logged(
         }
     }
     let mut slice_cache: HashMap<u32, u16> = HashMap::new();
-    let (base, hud) = tile_planes_runs::<true>(
+    let (base, hud, fired) = tile_planes_runs::<true>(
         tiles,
         palette,
         lifted,
@@ -1460,7 +1476,7 @@ pub fn layers_2d_replaced_logged(
         uses,
     );
     replaced += region_replaced;
-    let shift = hud_shifts(&hud, view, has_3d);
+    let shift = hud_shifts(&hud, &fired, view, has_3d);
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view);
     let side = view.side();
     let wide = widen_base(tiles, palette, lifted, &base, side, has_3d, view.sky);
@@ -1516,14 +1532,14 @@ fn compose_impl(
         let g = match_regions(tiles, palette, &set);
         g.any.then_some((g, set))
     });
-    let (base, hud, hits, region_reps) = if enhanced {
+    let (base, hud, hits, region_reps, fired) = if enhanced {
         tile_planes(tiles, palette, lifted, true, regions.as_ref().map(|(g, s)| (g, &**s)))
     } else {
-        let (base, hud) = tile_planes_fast(tiles, palette, lifted);
-        (base, hud, Vec::new(), Vec::new())
+        let (base, hud, fired) = tile_planes_fast(tiles, palette, lifted);
+        (base, hud, Vec::new(), Vec::new(), fired)
     };
     let has_3d = layer3d.is_some_and(|(_, cov)| cov.iter().any(|&c| c));
-    let shift = hud_shifts(&hud, view, has_3d);
+    let shift = hud_shifts(&hud, &fired, view, has_3d);
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view);
 
     let side = view.side();
@@ -2026,15 +2042,26 @@ fn third_offset(view: &View, mid: f32) -> usize {
     }
 }
 
+/// The HUD without the pixels plane A's low-priority tiles took from plane
+/// B's high-priority ones (`a_over_b`): those are part of the picture the
+/// game drew and not HUD elements, so a wide view keeps them in place
+/// (centred) rather than moving the pieces to the edges.
+fn without_fired<'a>(hud: &'a [Option<[u8; 3]>], fired: &[bool]) -> std::borrow::Cow<'a, [Option<[u8; 3]>]> {
+    if fired.is_empty() {
+        return std::borrow::Cow::Borrowed(hud);
+    }
+    std::borrow::Cow::Owned(hud.iter().zip(fired).map(|(h, &f)| if f { None } else { *h }).collect())
+}
+
 /// Horizontal shift (in game pixels) for each 8x8 HUD cell (see
 /// `hud_elements`; centred: every cell moves by `pad`).
-fn hud_shifts(hud: &[Option<[u8; 3]>], view: &View, has_3d: bool) -> Vec<usize> {
+fn hud_shifts(hud: &[Option<[u8; 3]>], fired: &[bool], view: &View, has_3d: bool) -> Vec<usize> {
     let centre = view.pad.round() as usize;
     let mut shift = vec![centre; CELLS_X * CELLS_Y];
     if view.hud != Hud::Edges || !has_3d || view.pad <= 0.0 {
         return shift;
     }
-    for (members, s) in hud_elements(hud, view) {
+    for (members, s) in hud_elements(&without_fired(hud, fired), view) {
         for c in members {
             shift[c] = s;
         }
@@ -2073,7 +2100,7 @@ impl HudLayout {
         if !Self::needed(view) {
             return HudLayout::default();
         }
-        let boxes = hud_elements(&planes.hud, view)
+        let boxes = hud_elements(&without_fired(&planes.hud, &planes.fired), view)
             .into_iter()
             .map(|(members, s)| {
                 let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
@@ -2504,6 +2531,36 @@ mod tests {
         let mut r = vec![poly(400.0, 0.0, false)];
         HudLayout::default().anchor(&mut r, &view);
         assert_eq!(r[0].points[0].x, 400.0);
+    }
+
+    /// Pixels plane A's low-priority tiles took from plane B's high-priority
+    /// ones are the game's own picture, not a HUD element: in a wide view
+    /// with the HUD at the edges they stay centred and the other elements
+    /// still move out to their edges.
+    #[test]
+    fn plane_a_pixels_taken_from_the_hud_stay_centred() {
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        let mut fired = vec![false; WIDTH * HEIGHT];
+        // A block at the left (cell column 2), as it would be moved to the edge...
+        for y in 0..16 {
+            for x in 16..32 {
+                hud[y * WIDTH + x] = Some([255, 255, 255]);
+            }
+        }
+        // ...and one at the left lower down that plane A took.
+        for y in 200..216 {
+            for x in 16..32 {
+                hud[y * WIDTH + x] = Some([0, 255, 0]);
+                fired[y * WIDTH + x] = true;
+            }
+        }
+        let view = View::new(1080, 32.0 / 9.0, Hud::Edges);
+        let centre = view.pad.round() as usize;
+        assert!(centre > 0);
+        let moved = hud_shifts(&hud, &[], &view, true);
+        assert_eq!((moved[2], moved[(200 / 8) * CELLS_X + 2]), (0, 0));
+        let kept = hud_shifts(&hud, &fired, &view, true);
+        assert_eq!((kept[2], kept[(200 / 8) * CELLS_X + 2]), (0, centre));
     }
 
     /// The fine-rows selection ([`FINE_ROWS`]) keeps HUD pieces one blank
@@ -3002,6 +3059,80 @@ mod tests {
         assert_eq!((pr[0].plane, pr[1].plane), (1, 0));
     }
 
+    /// Replaces tile 1 (green) and tile 2 (red) by solid images of their
+    /// original colours, so the replaced-tile paths can be held to the plain one.
+    struct Solid;
+
+    impl Enhance for Solid {
+        fn texture(&mut self, _: &crate::enhance::TexInfo) -> Option<Arc<Rgba>> {
+            None
+        }
+        fn texture_drawn(&mut self, _: &crate::enhance::TexInfo, _: &crate::raster::Sources, _: usize) {}
+        fn tile(&mut self, info: &TileInfo) -> Option<Arc<Rgba>> {
+            let c = if info.tile == 1 { [0, 255, 0, 255] } else { [255, 0, 0, 255] };
+            Some(Arc::new(Rgba { width: 16, height: 16, data: c.repeat(256) }))
+        }
+    }
+
+    /// The six cells of `plane_a_low_over_plane_b_high` in every compositor:
+    /// plain, with replaced tiles in software (`compose_enhanced`) and as the
+    /// GPU's tile map (`compose_map`), without and with 3D over all of them.
+    /// Plane A's low pixel stays under 3D, except where plane B's high pixel
+    /// was (B already hid the 3D there): A takes B's place over it.
+    #[test]
+    fn plane_a_low_over_plane_b_high_in_every_compositor() {
+        let mut tiles = vec![0u8; 0x10_0000];
+        tiles[CHAR_BASE + 32..CHAR_BASE + 64].fill(0x33);
+        tiles[CHAR_BASE + 64..CHAR_BASE + 96].fill(0x55);
+        let mut palette = vec![0u8; 0x2_0000];
+        palette[0..2].copy_from_slice(&0x7c00u16.to_le_bytes());
+        palette[6..8].copy_from_slice(&0x03e0u16.to_le_bytes());
+        palette[10..12].copy_from_slice(&0x001fu16.to_le_bytes());
+        let (green, red, white) = ([0u8, 255, 0], [255u8, 0, 0], [255u8, 255, 255]);
+        // (A entry, B entry, without 3D, with 3D over everything)
+        let cells: [(u16, u16, [u8; 3], [u8; 3]); 6] = [
+            (0x0001, 0x8002, green, green), // A low over B high: A, over 3D too
+            (0x0000, 0x8002, red, red),     // B high alone: over 3D
+            (0x0001, 0x8000, green, white), // B high is pen 0: A low stays under 3D
+            (0x8001, 0x8002, green, green), // both high
+            (0x0001, 0x0002, green, white), // both low: under 3D
+            (0x0000, 0x0002, red, white),   // B low: under 3D
+        ];
+        for (i, (a, b, ..)) in cells.iter().enumerate() {
+            tiles[i * 2..i * 2 + 2].copy_from_slice(&a.to_le_bytes());
+            tiles[0x4000 + i * 2..0x4000 + i * 2 + 2].copy_from_slice(&b.to_le_bytes());
+        }
+        let view = View::native();
+        for has_3d in [false, true] {
+            let layer = (vec![255u8; WIDTH * HEIGHT * 3], vec![has_3d; WIDTH * HEIGHT]);
+            let l3 = Some((&layer.0[..], &layer.1[..]));
+            let mut images = Vec::new();
+            let l = layers_2d_replaced(
+                &tiles,
+                &palette,
+                &view,
+                has_3d,
+                &mut |info| {
+                    Solid.tile(info).map(|img| {
+                        images.push(img);
+                        images.len() as u16 - 1
+                    })
+                },
+                None,
+            );
+            let plain = compose(&tiles, &palette, l3, &view);
+            let soft = compose_enhanced(&tiles, &palette, l3, &view, &mut Solid);
+            let mapped = compose_map_3d(&l, &palette, &images, &view, has_3d, l3);
+            for (name, out) in [("plain", &plain), ("enhanced", &soft), ("map", &mapped)] {
+                for (i, (_, _, no3d, with3d)) in cells.iter().enumerate() {
+                    let o = (3 * WIDTH + i * 8 + 3) * 3;
+                    let want = if has_3d { with3d } else { no3d };
+                    assert_eq!(&out[o..o + 3], want, "{name} cell {i} 3d {has_3d}");
+                }
+            }
+        }
+    }
+
     struct Rep(Option<Arc<Rgba>>);
 
     impl Enhance for Rep {
@@ -3079,10 +3210,10 @@ mod tests {
         let palette: Vec<u8> = (0..0x2000).map(|i| (i * 7) as u8).collect();
         for seed in 0..4 {
             let tiles = random_tiles(seed);
-            let (base0, hud0, hits0, _) = tile_planes(&tiles, &palette, false, true, None);
+            let (base0, hud0, hits0, _, fired0) = tile_planes(&tiles, &palette, false, true, None);
             let mut hits = Vec::new();
             let mut asked = HashMap::new();
-            let (base1, hud1) = tile_planes_runs::<true>(
+            let (base1, hud1, fired1) = tile_planes_runs::<true>(
                 &tiles,
                 &palette,
                 false,
@@ -3094,7 +3225,7 @@ mod tests {
                 &mut |_, _, _| NO_CELL,
                 None,
             );
-            assert!(base0 == base1 && hud0 == hud1, "seed {seed}");
+            assert!(base0 == base1 && hud0 == hud1 && fired0 == fired1, "seed {seed}");
             assert!(asked.values().all(|&n| n == 1));
             for (i, h0) in hits0.iter().enumerate() {
                 for slot in 0..2 {
@@ -3119,6 +3250,18 @@ mod tests {
     /// The compositor's side of [`TileMap`], as compose.wgsl's `fs_tiles`
     /// does it, on the CPU: for checking the map against `compose_enhanced`.
     fn compose_map(l: &Layers2d, palette: &[u8], cells: &[Arc<Rgba>], view: &View, has_3d: bool) -> Vec<u8> {
+        compose_map_3d(l, palette, cells, view, has_3d, None)
+    }
+
+    /// [`compose_map`] with a 3D layer (RGB and coverage at the view's size) between the layers.
+    fn compose_map_3d(
+        l: &Layers2d,
+        palette: &[u8],
+        cells: &[Arc<Rgba>],
+        view: &View,
+        has_3d: bool,
+        layer3d: Option<(&[u8], &[bool])>,
+    ) -> Vec<u8> {
         let map = l.tiles.as_ref().unwrap();
         let colour = |h: u32, fx: f32, fy: f32, opaque: bool| -> Option<[u8; 3]> {
             let cell = (h >> 12 & 0xfff) as usize;
@@ -3173,6 +3316,12 @@ mod tests {
                 } else {
                     [0; 3]
                 };
+                if let Some((rgb, cov)) = layer3d {
+                    let i = oy * view.width + ox;
+                    if cov[i] {
+                        c = [rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]];
+                    }
+                }
                 let hx = view.hud_x(ex);
                 let sx = if hx >= 0.0 {
                     map.hud_src.get(gy * l.ext_w + hx as usize).copied().unwrap_or(u32::MAX)
@@ -3601,7 +3750,7 @@ mod tests {
         let side = 40;
         let w = WIDTH + 2 * side;
         let widen = |tiles: &[u8], has_3d| {
-            let (base, _) = tile_planes_fast(tiles, &palette, false);
+            let (base, ..) = tile_planes_fast(tiles, &palette, false);
             widen_base(tiles, &palette, false, &base, side, has_3d, None)
         };
         // Unscrolled: a page laid out for the frame; the sides stay backdrop.
@@ -3645,7 +3794,7 @@ mod tests {
         palette[4..6].copy_from_slice(&0x03e0u16.to_le_bytes());
         let (red, green) = ([255, 0, 0], [0, 255, 0]);
         let side = 450;
-        let (base, _) = tile_planes_fast(&tiles, &palette, false);
+        let (base, ..) = tile_planes_fast(&tiles, &palette, false);
         let out = widen_base(&tiles, &palette, false, &base, side, true, None);
         // The frame itself: red left of the split, green right of it.
         assert_eq!((out[side + 99], out[side + 100]), (red, green));

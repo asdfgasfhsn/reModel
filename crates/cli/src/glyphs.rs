@@ -63,6 +63,10 @@ impl Watch {
                 if h.info == u32::MAX || h.row != 3 || h.col != 3 {
                     continue;
                 }
+                // Plane A's low-priority pixel over plane B's high-priority one is in both layers: once.
+                if layer == 1 && *h == tp.low[i] {
+                    continue;
+                }
                 let (x, y) = (i % video::WIDTH, i / video::WIDTH);
                 if x < 3 || y < 3 {
                     continue;
