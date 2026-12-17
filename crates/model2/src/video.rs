@@ -1071,6 +1071,7 @@ pub struct TileMap {
 /// `tile_planes` without hits, and several times faster: the plane modes,
 /// scroll registers and mask words are read once per line, and pixels are
 /// produced in runs that share a map and a tile row. Same results.
+#[allow(clippy::type_complexity)]
 fn tile_planes_fast(tiles: &[u8], palette: &[u8], lifted: bool) -> (Vec<[u8; 3]>, Vec<Option<[u8; 3]>>, Vec<bool>) {
     tile_planes_runs::<false>(tiles, palette, lifted, &mut Vec::new(), &mut |_| NO_CELL, &mut |_, _, _| NO_CELL, None)
 }
@@ -1085,13 +1086,14 @@ pub const HIT_PRIORITY: u32 = 1 << 30;
 /// No replacement for a tile pattern (a [`TileMap::hits`] cell).
 pub const NO_CELL: u16 = 0xfff;
 
-/// The third result is the pixels where plane A's low-priority pixel took the
-/// HUD (`a_over_b`; empty where none did): they are not HUD elements and
-/// stay where the game drew them in a wide view.
-///
 /// [`tile_planes_fast`], and with `HITS` each pixel's two planes (B, then
 /// A) as [`TileMap::hits`] words in `hits`, the cell of each map entry
 /// (tile and colour bank) from `cell_of`, asked once per entry.
+///
+/// The third result is the pixels where plane A's low-priority pixel took the
+/// HUD (`a_over_b`; empty where none did): they are not HUD elements and
+/// stay where the game drew them in a wide view.
+#[allow(clippy::type_complexity)]
 fn tile_planes_runs<const HITS: bool>(
     tiles: &[u8],
     palette: &[u8],
