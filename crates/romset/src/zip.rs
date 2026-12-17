@@ -38,6 +38,8 @@ pub struct Member {
     pub name: String,
     pub size: u64,
     pub crc: u32,
+    /// Whether the archive stores a CRC for it (a zip always does; a 7z may not).
+    pub has_crc: bool,
 }
 
 fn u16_at(b: &[u8], o: usize) -> Option<u16> {
@@ -200,7 +202,7 @@ impl Zip {
 
 impl Entry {
     fn member(&self) -> Member {
-        Member { name: self.name.clone(), size: self.size as u64, crc: self.crc }
+        Member { name: self.name.clone(), size: self.size as u64, crc: self.crc, has_crc: true }
     }
 }
 

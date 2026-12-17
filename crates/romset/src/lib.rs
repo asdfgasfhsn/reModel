@@ -1224,6 +1224,7 @@ impl RomSet {
         let mut cache = HashCache::user();
         let r = Self::load_with(game, root, verify, &mut cache);
         cache.save();
+        release_blocks(root);
         let (set, warnings) = r?;
         for w in &warnings {
             warn_once(w);
@@ -1530,6 +1531,20 @@ pub fn sets_with_clones(root: &Path) -> Vec<String> {
 
 /// [`sets_with_clones`] with the hash cache given.
 pub fn sets_with_clones_in(root: &Path, cache: &mut HashCache) -> Vec<String> {
+    let out = sets_with_clones_scan(root, cache);
+    release_blocks(root);
+    out
+}
+
+/// Drop the decoded 7z blocks kept for `root`'s archives (a load or scan of it is over).
+fn release_blocks(root: &Path) {
+    #[cfg(not(target_arch = "wasm32"))]
+    sevenz::clear_cache_under(root);
+    #[cfg(target_arch = "wasm32")]
+    let _ = root;
+}
+
+fn sets_with_clones_scan(root: &Path, cache: &mut HashCache) -> Vec<String> {
     let mut out = Vec::new();
     let sets = sets_in(root);
     let mut locator = Locator::new(root);

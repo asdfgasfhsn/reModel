@@ -30,13 +30,38 @@ A ROM folder holds sets as MAME keeps them, in any mix of:
 - `<set>.7z`, solid or not (since 0.21.0; #51, for people who keep their sets in 7z so as not to duplicate them). Read with the pure-Rust `sevenz-rust2` crate (Apache-2.0): LZMA, LZMA2, PPMd, BZip2 and Deflate, with the BCJ, BCJ2 and delta filters. Encrypted archives are refused. Native builds only; the browser build reads zips;
 - `<set>/` folders of loose chips, and loose chips in the folder itself.
 
-Where a set has both a zip and a 7z, the zip is read. Chips are taken by SHA-1,
-under any member name, in an archive of any name (up to 4 folders down), as
-with zips. An archive file over 128 MB is not taken for a set. A solid 7z is
-decoded one compressed block at a time: the block holding a chip is unpacked
-once, kept in memory (one block, up to 512 MB unpacked) while the set loads,
-and dropped afterwards; a larger block is unpacked again for each chip it holds
-(slow but bounded). Measured (LZMA2, `dynamcop`, 35 chips, hashes cache off, `verify`): zip 1.8 s, solid 7z 2.3 s, non-solid 7z 2.3 s; the same state hash as the zip in `make bench` for `lastbrnx` from a solid and a non-solid 7z.
+Where a set has both a zip and a 7z, the zip is read. A chip is taken by its
+name first (`<set>.7z`, whatever its size, is opened by name), then by SHA-1
+under any member name, in an archive of any name up to 4 folders down, as with
+zips; only that by-content scan skips an archive file over 128 MB (it is not
+taken for a set). A member over 128 MB is never read, and a decoder asking for
+more than 256 MB of dictionary memory is refused.
+
+A solid 7z is decoded one compressed block at a time. Decoded blocks go in one
+cache for the whole process, least recently used out first, within 256 MB in
+all (a block over that is not kept and is decoded again for each chip it
+holds: slow but bounded). The archives themselves hold nothing, so scanning a
+folder of many large 7z sets does not pile up memory; a set load or a scan
+drops what it cached when it ends. Measured: 20 solid 7z archives of 220
+unpacked 512 KB members each (112 MB a block), looked through for one set's
+chips by content on a cold hash cache: peak memory 1.9 GB with the first
+version of this support (a block kept per archive), 0.3 GB now.
+
+Errors say what is wrong: not a 7z, damaged (checksum), encrypted, or a
+compression method the decoder lacks.
+
+What was tested. Unit tests write 7z archives with the crate's own writer
+(LZMA2, solid, non-solid and several solid blocks). The crate's decoders for
+PPMd, BZip2, Deflate, LZMA, BCJ (x86), BCJ2 and delta were checked with tiny
+archives made by 7-Zip 26.03 itself from synthetic bytes
+(`crates/romset/testdata/`, each read back and CRC-checked). Other 7-Zip
+versions, other filters (ARM, PPC and so on), Zstd/Brotli/LZ4 forks and
+archives with encrypted headers were not tested; the crate is built without
+Zstd, Brotli, LZ4 and encryption. The archives behind the measured load times
+(`dynamcop`, `lastbrnx`) were made with the crate's LZMA2 writer, not 7-Zip.
+Measured (`dynamcop`, 35 chips, hash cache off, `verify`): zip 1.8 s, solid 7z
+2.3 s, non-solid 7z 2.3 s; `make bench` for `lastbrnx` gives the zip's state
+hash from a solid and a non-solid 7z.
 
 ## What's in the folder
 

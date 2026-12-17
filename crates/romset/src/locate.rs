@@ -134,7 +134,7 @@ impl HashCache {
 #[derive(Clone)]
 enum Loc {
     File { path: PathBuf, stamp: String },
-    Member { zip: Arc<Archive>, name: String, crc: u32 },
+    Member { zip: Arc<Archive>, name: String, crc: Option<u32> },
 }
 
 /// Somewhere a chip's bytes could be: a file, or a member of a zip.
@@ -159,13 +159,16 @@ impl Candidate {
     /// Member `name` (as [`Archive::read`] finds it) of `zip`.
     pub fn member(zip: &Arc<Archive>, name: &str) -> Option<Candidate> {
         let m = zip.member(name)?;
-        Some(Candidate { size: m.size, loc: Loc::Member { zip: zip.clone(), name: m.name, crc: m.crc } })
+        Some(Candidate {
+            size: m.size,
+            loc: Loc::Member { zip: zip.clone(), name: m.name, crc: m.has_crc.then_some(m.crc) },
+        })
     }
 
     /// An archive member's CRC-32 from the archive's directory (a file has none to hand).
     pub fn listed_crc32(&self) -> Option<u32> {
         match &self.loc {
-            Loc::Member { crc, .. } => Some(*crc),
+            Loc::Member { crc, .. } => *crc,
             Loc::File { .. } => None,
         }
     }
@@ -186,9 +189,10 @@ impl Candidate {
             Loc::File { path, stamp } => format!("f|{}|{stamp}", path.display()),
             Loc::Member { zip, name, crc } => {
                 format!(
-                    "z|{}|{}|{name}|{crc:08x}",
+                    "z|{}|{}|{name}|{}",
                     zip.path().map_or(String::new(), |p| p.display().to_string()),
-                    zip.stamp()
+                    zip.stamp(),
+                    crc.map_or("none".to_string(), |c| format!("{c:08x}"))
                 )
             }
         }
@@ -211,7 +215,8 @@ impl Candidate {
             return Ok(h);
         }
         let same = match &self.loc {
-            Loc::Member { crc, .. } => Some(format!("c|{crc:08x}|{}", self.size)),
+            Loc::Member { crc: Some(crc), .. } => Some(format!("c|{crc:08x}|{}", self.size)),
+            Loc::Member { crc: None, .. } => None,
             Loc::File { .. } => None,
         };
         if let Some(h) = same.as_deref().and_then(|k| cache.get(k)) {
@@ -262,7 +267,8 @@ impl Index {
                     if let Ok(z) = Archive::open(&p) {
                         let z = Arc::new(z);
                         for mem in z.members() {
-                            let loc = Loc::Member { zip: z.clone(), name: mem.name, crc: mem.crc };
+                            let loc =
+                                Loc::Member { zip: z.clone(), name: mem.name, crc: mem.has_crc.then_some(mem.crc) };
                             self.by_size.entry(mem.size).or_default().push(Candidate { size: mem.size, loc });
                         }
                     }
