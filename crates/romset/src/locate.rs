@@ -144,6 +144,15 @@ pub(crate) struct Candidate {
     pub size: u64,
 }
 
+fn member_key(zip: &Archive, name: &str, crc: Option<u32>) -> String {
+    format!(
+        "z|{}|{}|{name}|{}",
+        zip.path().map_or(String::new(), |p| p.display().to_string()),
+        zip.stamp(),
+        crc.map_or("none".to_string(), |c| format!("{c:08x}"))
+    )
+}
+
 fn file_stamp(m: &fs::Metadata) -> String {
     let mtime =
         m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
@@ -187,14 +196,7 @@ impl Candidate {
     fn key(&self) -> String {
         match &self.loc {
             Loc::File { path, stamp } => format!("f|{}|{stamp}", path.display()),
-            Loc::Member { zip, name, crc } => {
-                format!(
-                    "z|{}|{}|{name}|{}",
-                    zip.path().map_or(String::new(), |p| p.display().to_string()),
-                    zip.stamp(),
-                    crc.map_or("none".to_string(), |c| format!("{c:08x}"))
-                )
-            }
+            Loc::Member { zip, name, crc } => member_key(zip, name, *crc),
         }
     }
 
@@ -227,6 +229,24 @@ impl Candidate {
         cache.put(key, h.clone());
         if let Some(k) = same {
             cache.put(k, h.clone());
+        }
+        // A solid block was just decoded for this member: hash its other members now, while
+        // they are in memory, so probes for chips of other sizes do not decode it again.
+        if let Loc::Member { zip, name, .. } = &self.loc {
+            for m in zip.block_mates(name) {
+                let crc = m.has_crc.then_some(m.crc);
+                let mk = member_key(zip, &m.name, crc);
+                if m.name == *name || m.size == 0 || cache.get(&mk).is_some() {
+                    continue;
+                }
+                if let Some(Ok(data)) = zip.read(&m.name) {
+                    let mh = sha1_hex(&data);
+                    cache.put(mk, mh.clone());
+                    if let Some(c) = crc {
+                        cache.put(format!("c|{c:08x}|{}", m.size), mh);
+                    }
+                }
+            }
         }
         Ok(h)
     }

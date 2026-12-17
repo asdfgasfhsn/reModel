@@ -1987,6 +1987,49 @@ mod locate_tests {
     }
 
     #[test]
+    fn a_cold_scan_decodes_each_solid_block_once() {
+        use crate::sevenz::{clear_cache_under, decodes_of, tests::sevenz_of};
+        // Four archives, each a solid block holding chips of three sizes; one chip of each size
+        // is asked for in turn, the block cache emptied in between (as eviction would).
+        let root = tmp("coldscan");
+        let sized = |seed: u8, n: usize| -> Vec<u8> {
+            (0..n).map(|i| (i as u8).wrapping_mul(seed | 1).wrapping_add(seed)).collect()
+        };
+        let sizes = [64usize, 96, 128];
+        let mut wanted: Vec<Vec<RomFile>> = vec![Vec::new(); 3];
+        let mut paths = Vec::new();
+        for a in 0..4u8 {
+            let bodies: Vec<Vec<u8>> = sizes.iter().map(|&n| sized(a * 3 + n as u8, n)).collect();
+            let names: Vec<String> = (0..3).map(|i| format!("m{i}")).collect();
+            let members: Vec<(&str, &[u8])> =
+                names.iter().map(|n| n.as_str()).zip(bodies.iter().map(|b| b.as_slice())).collect();
+            let path = root.join(format!("s{a}.7z"));
+            fs::write(&path, sevenz_of(&members, true)).unwrap();
+            paths.push(path);
+            for (i, b) in bodies.iter().enumerate() {
+                wanted[i].push(RomFile {
+                    name: "x",
+                    size: b.len(),
+                    sha1: Box::leak(sha1_hex(b).into_boxed_str()),
+                    role: Role::Program,
+                });
+            }
+        }
+        let mut locator = Locator::new(&root);
+        let mut cache = HashCache::memory();
+        for size_class in &wanted {
+            for rom in size_class {
+                assert!(locator.find(rom, &mut cache, false).is_some());
+                clear_cache_under(&root);
+            }
+        }
+        for p in &paths {
+            assert_eq!(decodes_of(p), 1, "{}", p.display());
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn a_zip_wins_over_a_7z_of_the_same_set() {
         use crate::sevenz::tests::sevenz_of;
         let g = game("t_both", None, NAMES, SEEDS, false);

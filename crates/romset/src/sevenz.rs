@@ -109,6 +109,12 @@ fn describe(e: &sevenz_rust2::Error) -> String {
             format!("needs {} MB of memory to decode, more than allowed", actaul_kb / 1024)
         }
         E::BadSignature(_) => "not a 7z archive".into(),
+        // A checksum failed while reading a block: the crate wraps it in an I/O error.
+        E::Io(io, _)
+            if matches!(io.get_ref().and_then(|i| i.downcast_ref::<E>()), Some(E::ChecksumVerificationFailed)) =>
+        {
+            "damaged (checksum mismatch)".into()
+        }
         E::ChecksumVerificationFailed | E::NextHeaderCrcMismatch => "damaged (checksum mismatch)".into(),
         other => format!("damaged or unreadable 7z archive ({other:?})"),
     }
@@ -119,9 +125,15 @@ pub struct SevenZ {
     stamp: String,
     archive: Archive,
     entries: Vec<Entry>,
-    /// How many blocks were decoded (tests check a block is decoded once).
-    #[cfg(test)]
-    decodes: std::sync::atomic::AtomicUsize,
+}
+
+/// Blocks decoded so far, by archive file (tests check a block is decoded once).
+#[cfg(test)]
+static DECODES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(crate) fn decodes_of(path: &Path) -> usize {
+    DECODES.lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|p| *p == path).count()
 }
 
 impl SevenZ {
@@ -148,14 +160,7 @@ impl SevenZ {
                 block,
             });
         }
-        Ok(SevenZ {
-            path: path.to_path_buf(),
-            stamp: format!("{}:{mtime}", meta.len()),
-            archive,
-            entries,
-            #[cfg(test)]
-            decodes: Default::default(),
-        })
+        Ok(SevenZ { path: path.to_path_buf(), stamp: format!("{}:{mtime}", meta.len()), archive, entries })
     }
 
     pub fn path(&self) -> &Path {
@@ -178,11 +183,21 @@ impl SevenZ {
         self.entry(name).map(Entry::member)
     }
 
+    /// The members that share `name`'s compressed block (itself included) when the block is small
+    /// enough to be kept: reading one decodes them all, so a caller that wants them all asks here.
+    pub fn block_mates(&self, name: &str) -> Vec<Member> {
+        let Some(block) = self.entry(name).and_then(|e| e.block) else { return Vec::new() };
+        if self.archive.blocks[block].get_unpack_size() > BUDGET as u64 {
+            return Vec::new();
+        }
+        self.entries.iter().filter(|e| e.block == Some(block)).map(Entry::member).collect()
+    }
+
     /// Decode `block`. Under the budget every member of it is kept; otherwise only `want`
     /// (a file index). Members over [`MAX_MEMBER`] are skipped.
     fn decode(&self, block: usize, want: usize) -> Result<Kept, String> {
         #[cfg(test)]
-        self.decodes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        DECODES.lock().unwrap_or_else(|p| p.into_inner()).push(self.path.clone());
         let err = |e: String| format!("{}: {e}", self.path.display());
         let mut f = File::open(&self.path).map_err(|e| err(e.to_string()))?;
         let keep_all = self.archive.blocks[block].get_unpack_size() <= BUDGET as u64;
@@ -263,7 +278,6 @@ pub(crate) mod tests {
     use super::*;
     use sevenz_rust2::{ArchiveEntry, ArchiveWriter, SourceReader};
     use std::io::Cursor;
-    use std::sync::atomic::Ordering;
 
     /// A 7z archive of `(name, body)` members: one solid block, or one block per member.
     pub(crate) fn sevenz_of(members: &[(&str, &[u8])], solid: bool) -> Vec<u8> {
@@ -332,7 +346,7 @@ pub(crate) mod tests {
         for i in [4, 0, 5, 2, 1, 3, 4] {
             assert_eq!(z.read(&names[i]).unwrap().unwrap(), chips[i]);
         }
-        assert_eq!(z.decodes.load(Ordering::Relaxed), 1);
+        assert_eq!(decodes_of(&path), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -355,7 +369,18 @@ pub(crate) mod tests {
         let (dir, path) = write("flip", &bad);
         let z = SevenZ::open(&path).unwrap();
         let e = z.read("a").unwrap().expect_err("a damaged block is not read");
-        assert!(e.contains("t.7z") || e.contains("mismatch"), "{e}");
+        assert!(e.contains("t.7z") && e.contains("damaged"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Stored (uncompressed) data with a flipped byte: the CRC catches it, and the message says so.
+        let mut w = ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
+        w.set_content_methods(vec![sevenz_rust2::EncoderMethod::COPY.into()]);
+        w.push_archive_entry(ArchiveEntry::new_file("a"), Some(Cursor::new(a.clone()))).unwrap();
+        let mut stored = w.finish().unwrap().into_inner();
+        stored[100] ^= 0x55;
+        let (dir, path) = write("flipcopy", &stored);
+        let e = SevenZ::open(&path).unwrap().read("a").unwrap().expect_err("a damaged chip is not read");
+        assert!(e.ends_with("damaged (checksum mismatch)"), "{e}");
+        assert!(e.contains("t.7z"), "{e}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -428,7 +453,7 @@ pub(crate) mod tests {
             let want = blocks.iter().flatten().find(|(m, _)| *m == n).unwrap();
             assert_eq!(z.read(n).unwrap().unwrap(), want.1);
         }
-        assert_eq!(z.decodes.load(Ordering::Relaxed), 3);
+        assert_eq!(decodes_of(&path), 3);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -82,6 +82,18 @@ impl Archive {
         }
     }
 
+    /// The members stored in the same compressed block as `name` (itself included), when reading
+    /// one decodes them all and they stay in memory for a while: a solid 7z block. Empty otherwise.
+    pub fn block_mates(&self, name: &str) -> Vec<Member> {
+        #[cfg(target_arch = "wasm32")]
+        let _ = name;
+        match self {
+            Archive::Zip(_) => Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Archive::SevenZ(s) => s.block_mates(name),
+        }
+    }
+
     /// A member's contents by name (case-insensitive; see [`pick_name`]), checked against its CRC-32.
     pub fn read(&self, name: &str) -> Option<Result<Vec<u8>, String>> {
         match self {
