@@ -19,7 +19,7 @@ game code is included).
 
 Bring your own ROMs
 -------------------
-No game data is included. Put the sets as MAME keeps them, topskatr.zip or
+No game data is included. Put the sets as MAME keeps them, topskatr.zip, topskatr.7z or
 a topskatr/ folder (likewise skisuprg, stcc, segawski, waverunr,
 overrev, sgt24h, hotd, bel, dynabb97, doa, indy500, fvipers, schamp,
 vstriker, lastbrnx, srallyc, vf2, daytona, vcop, desert, vcop2, skytargt, manxtt, manxttc, motoraid, gunblade, dynamcop, zerogun, pltkids, rchase2, von), in

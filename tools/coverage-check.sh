@@ -29,7 +29,7 @@ check() { # check DESCRIPTION CONDITION-COMMAND...
 }
 for game in "$@"; do
     folder=$("$remodel" --game "$game" --rom "$rom" rom-folder 2>/dev/null) || folder=$game
-    if [ ! -e "$rom/$folder" ] && [ ! -e "$rom/$folder.zip" ]; then
+    if [ ! -e "$rom/$folder" ] && [ ! -e "$rom/$folder.zip" ] && [ ! -e "$rom/$folder.7z" ]; then
         echo "coverage-check: no ROMs for $game (skipped)"
         continue
     fi

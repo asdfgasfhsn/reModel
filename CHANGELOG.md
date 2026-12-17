@@ -15,6 +15,8 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- ROM sets can be kept in 7z archives (#51): `<set>.7z` is found wherever `<set>.zip` is (a set with both is read from the zip), by the set's name and by content, and the ROM folder scan, the launcher and `make scan` list it. Solid and non-solid archives are read with the pure-Rust `sevenz-rust2` crate. A decoded solid block is kept in one bounded cache (256 MB in all, dropped when a load or scan ends), so a set load decodes a block once and a folder of many large 7z sets does not pile up memory (peak 1.9 GB to 0.3 GB on 20 such archives in a first version's test). Tested: LZMA2 archives from the crate's writer, and tiny 7-Zip 26.03 archives with LZMA, PPMd, BZip2, Deflate, BCJ, BCJ2 and delta; other 7-Zip versions and filters are untested. Native builds only (the browser build reads zips only); encrypted archives and Zstd/Brotli/LZ4 variants are refused with a message saying so. Benchmark hashes are unchanged.
+
 ## 0.21.0-rc4 (2026-12-18): every network link game checked, Ski Super G with three or four machines
 
 A fourth release candidate, from #45's rc3 report: Daytona USA was fine, but Sega Rally dropped every machine at the start and Sega Touring Car ignored the host's COUNTRY. Every game with link play was then run over a network with two and three machines (Virtual-On takes two) and raced, and the host's changed settings reached the others in each. Single-player benchmark hashes and save states are unchanged; the protocol stays 6, but a machine only joins one of the same version.
