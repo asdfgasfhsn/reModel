@@ -127,7 +127,7 @@ Two to four machines of `skisuprg` ski down the slope together: `make link-run G
   300 frames for every node's block to carry its CABINET ID at offset 4, all different.
 - **The block** is `0x380` bytes at `0x2000` (the game writes 41 bytes of it per frame in attract), the others' from `0x2380`.
 - **The race**: coin and the selects' button presses on every machine; the skiers start in their own colours (yellow, violet, white, red), **1st/2 and 2nd/2** with two machines and
-  **1st/4 and 4th/4** with four, the others on the slope. Run with 2 and 4 machines.
+  **1st/4 and 4th/4** with four, the others on the slope. *Confirmed (by running it, 2026-12-18):* two, three (1st/3 to 3rd/3) and four machines race in `link-run`, and two and three over a network with the real player; three and four machines stayed on "ERROR: COPYING SETTING DATA" until the node numbering was fixed (`docs/hw/link-board.md` section 17.3a). The same screen with `--players 3` and `--players 4` races too (2026-12-18, headless player, pictures: 1st/3 to 3rd/3 and 1st/4 to 4th/4). Four machines over a network were not run.
 - **Free play**: COIN ASSIGNMENTS #27 (the first row, 15 presses from the default #12): record bytes `0x10` 0x0B -> 0x1A, `0x11` 0 -> 1, `0x12` 2 -> 1.
 - **Checks**: `make link-net-test GAMES=skisuprg`, `make link-free-play-test GAMES=skisuprg`, `make link-record-test GAMES=skisuprg`.
 - *Unconfirmed*: the meaning of the block's fields beyond the CABINET ID at offset 4, a MASTER that is not node 0, a CABINET ID other than the node's index.

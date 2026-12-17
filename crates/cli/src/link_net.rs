@@ -311,6 +311,10 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<ExitCode, String> {
             Some((at, v)) => play.with_byte(base_file.as_deref(), at, v),
             None => play.settings.image(base_file.as_deref(), play.role_off, play.settings.record[play.role_off], &[]),
         };
+        if play.has_sram_part() {
+            // The EEPROM's own 128 bytes: the SRAM part of the image is `sram.bin`'s.
+            img.truncate(romset::EEPROM_BYTES);
+        }
         if play.settings.store == romset::SettingsStore::BackupRam {
             img.resize(romset::kept::SRAM_BYTES, play.settings.fill);
         }
@@ -434,6 +438,8 @@ fn run_session(
         names[me],
         me + 1
     );
+    // The machine is built: a peer not heard from yet is timed from here, not from the session's agreement.
+    net.sess.begin();
     let started = Instant::now();
     let mut next_frame = Instant::now();
     let mut trace =
@@ -542,6 +548,12 @@ fn run_session(
         st.stall_time.as_secs_f64() * 1000.0,
         st.longest.as_secs_f64() * 1000.0
     );
+    if !st.start_wait.is_zero() {
+        println!(
+            "link-net      start wait {:.1} s (the others' game loading; not in the stall counts)",
+            st.start_wait.as_secs_f64()
+        );
+    }
     println!(
         "link-net      late frames {late} of {} (behind 60 Hz by over 4 ms of its own, longest {:.1} ms)",
         m.frames,

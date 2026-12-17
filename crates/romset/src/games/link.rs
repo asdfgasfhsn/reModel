@@ -46,6 +46,7 @@ static SRALLYC: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::ccitt(0, 2, 36, 0xffff, true),
+        role_mask: 0xff,
     },
     role_off: 0x0b,
     roles: &[1, 2, 3, 4],
@@ -91,6 +92,7 @@ static DAYTONA: LinkPlay = LinkPlay {
         fill: 0,
         size: 128,
         crc: RecordCrc::ccitt(8, 0x0a, 0x80, 0, false),
+        role_mask: 0xff,
     },
     role_off: 0x0b,
     roles: &[1, 2],
@@ -140,6 +142,7 @@ static MANXTT: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::ccitt(0, 2, 0x38, 0xffff, true),
+        role_mask: 0xff,
     },
     role_off: 0x0b,
     roles: &[1, 2],
@@ -187,6 +190,7 @@ static INDY500: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::s32a(0x08, 36, 34, S32A_SEED),
+        role_mask: 0xff,
     },
     role_off: 0x1e,
     roles: &[1, 2],
@@ -232,6 +236,7 @@ static MOTORAID: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::s32a(0x08, 36, 34, S32A_SEED),
+        role_mask: 0xff,
     },
     role_off: 0x1e,
     roles: &[1, 2],
@@ -266,6 +271,7 @@ static WAVERUNR: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::s32a(0x08, 36, 34, S32A_SEED),
+        role_mask: 0xff,
     },
     role_off: 0x1e,
     roles: &[1, 2],
@@ -376,6 +382,7 @@ static SGT24H: LinkPlay = LinkPlay {
         fill: 0xff,
         size: SGT24H_IMAGE.len(),
         crc: RecordCrc::byte_sum(0x08, 32, 30, 8),
+        role_mask: 0xff,
     },
     role_off: 0x1b,
     roles: &[1, 0],
@@ -410,6 +417,7 @@ static OVERREV: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::s32a(0x08, 52, 50, 0xdebd_eb00),
+        role_mask: 0xff,
     },
     role_off: 0x36,
     roles: &[1],
@@ -486,6 +494,7 @@ static VON: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 0x418,
         crc: RecordCrc::table(0x14, 0x16, 0x38, 0xdebd_eb00, 0x20c),
+        role_mask: 0xff,
     },
     role_off: 0x28,
     roles: &[1, 0],
@@ -515,8 +524,8 @@ static VON_FREE_PLAY: &[FreePlayByte] = &[
 /// `stcc` (docs/games/stcc.md, docs/hw/eeprom-records.md section 4, link-board.md section 16):
 /// the `SEGASTCb` record in the EEPROM: the magic, a CRC-16 at `0x08` (CCITT, start `0xFFFF`,
 /// complemented, over `0x10`-`0x7F`), a write counter at `0x0C`, then the settings from `0x10`.
-/// LINK TYPE is bits 5-7 of byte `0x10` (0 STAND ALONE, 1-7 CAR 1-7; bit 0 is another setting,
-/// which stays at its default 1). The bytes are what the game writes at its first boot.
+/// LINK TYPE is bits 5-7 of byte `0x10` (0 STAND ALONE, 1-7 CAR 1-7); the low bits are other settings
+/// (COUNTRY is one), which a host's file keeps (`role_mask`). The bytes are what the game writes at its first boot.
 static STCC: LinkPlay = LinkPlay {
     max_nodes: 7,
     settings: LinkSettings {
@@ -529,6 +538,7 @@ static STCC: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::ccitt(8, 0x10, 0x80, 0xffff, true),
+        role_mask: 0xe0,
     },
     role_off: 0x10,
     roles: &[0x21, 0x41, 0x61, 0x81, 0xa1, 0xc1, 0xe1],
@@ -605,6 +615,7 @@ static SKISUPRG: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::s32a(0x08, 40, 39, 0xdebd_eb00),
+        role_mask: 0xff,
     },
     role_off: 0x20,
     roles: &[1, 2],
@@ -634,6 +645,7 @@ static SKISUPRG_FREE_PLAY: &[FreePlayByte] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SumKind;
 
     #[test]
     fn free_play_sets_the_game_bytes_and_comes_out_again() {
@@ -744,6 +756,93 @@ mod tests {
         assert_eq!((base, why), (None, None));
     }
 
+    /// The game's EEPROM file at its defaults (what the game saves): the record, then ones, 128 bytes.
+    fn eeprom_file(id: &str) -> Vec<u8> {
+        let p = link_play(id).unwrap();
+        let mut f = vec![p.settings.fill; EEPROM_BYTES];
+        let n = p.settings.record.len().min(EEPROM_BYTES);
+        f[..n].copy_from_slice(&p.settings.record[..n]);
+        p.settings.crc.fix(&mut f);
+        f
+    }
+
+    #[test]
+    fn a_hosts_eeprom_file_is_checked_as_the_game_checks_it() {
+        let eeprom_games = [
+            "srallyc", "manxtt", "indy500", "motoraid", "waverunr", "stcc", "stcca", "stccb", "skisuprg", "sgt24h",
+            "overrev",
+        ];
+        for id in eeprom_games {
+            let p = link_play(id).unwrap();
+            assert_eq!(p.settings.store, SettingsStore::Eeprom, "{id}");
+            let good = eeprom_file(id);
+            let (base, why) = p.host_base(Some(&good), None, false);
+            assert_eq!((why, base.is_some()), (None, true), "{id}: a game-saved file is used");
+            // One settings byte changed under its checksum: refused, the defaults, with the reason.
+            // (`sgt24h`'s game keeps a record with a stale sum, so its damage is the marker.)
+            let mut bad = good.clone();
+            let at = if p.role_off == 0x14 { 0x15 } else { 0x14 };
+            let byte_sum = p.settings.crc.kind == SumKind::ByteSum;
+            if byte_sum {
+                let m = p.settings.crc.at + p.settings.crc.copy_clear.unwrap();
+                bad[m] ^= 0x01;
+            } else {
+                bad[at] ^= 0x01;
+            }
+            let (base, why) = p.host_base(Some(&bad), None, false);
+            assert!(why.is_some_and(|w| w.contains(if byte_sum { "marker" } else { "checksum" })), "{id}: damaged");
+            assert_eq!(base, None, "{id}");
+            // Wrong sizes.
+            for len in [0, 64, 127, 129, 512, 1024] {
+                let (base, why) = p.host_base(Some(&vec![0x55u8; len]), None, false);
+                assert!(why.is_some_and(|w| w.contains("bytes")), "{id}: {len} bytes");
+                assert_eq!(base, None, "{id}");
+            }
+            // Another game's or version's header (with its checksum made right again).
+            let mut other = good.clone();
+            let hd = if p.settings.crc.at >= 8 { 5 } else { 2 };
+            other[hd] ^= 0x40;
+            p.settings.crc.fix(&mut other);
+            let (base, why) = p.host_base(Some(&other), None, false);
+            assert!(why.is_some_and(|w| w.contains("another set's or version's")), "{id}: header");
+            assert_eq!(base, None, "{id}");
+            // Noise.
+            assert!(p.host_base(Some(&[0x55u8; 128]), None, false).1.is_some(), "{id}: noise");
+            // A file the game never wrote (all ones) is just the defaults, nothing to report.
+            assert_eq!(p.host_base(Some(&[0xffu8; 128]), None, false), (None, None), "{id}: blank");
+            // A valid file with the host's setting keeps it, and every record copy checks.
+            let mut host = good.clone();
+            host[at] ^= 0x01;
+            p.settings.crc.fix(&mut host);
+            let (base, why) = p.host_base(Some(&host), None, false);
+            assert_eq!(why, None, "{id}");
+            let img = p.settings.image(base.as_deref(), p.role_off, p.roles[0], &[]);
+            assert_eq!(img[at], host[at], "{id}: the host's setting reaches the session");
+            p.settings.crc.check(&img).unwrap();
+        }
+    }
+
+    /// `sgt24h`'s test menu saves a changed setting under the defaults' byte sum and the game
+    /// keeps such a record (docs/hw/eeprom-records.md section 3): a host's file saved that way is
+    /// used, its setting reaching the session, and only a lost marker refuses it.
+    #[test]
+    fn a_hosts_sgt24h_file_with_the_menus_stale_sum_is_used() {
+        let p = link_play("sgt24h").unwrap();
+        let mut f = eeprom_file("sgt24h");
+        f[0x14] ^= 0x01; // a setting changed, the sums left as the defaults'
+        f[0x28 + 0x14 - 0x08] ^= 0x01; // and in the second copy, as the menu leaves it
+        assert!(p.settings.crc.check(&f).is_err(), "the sum is stale");
+        let (base, why) = p.host_base(Some(&f), None, false);
+        assert_eq!(why, None);
+        let img = p.settings.image(base.as_deref(), p.role_off, 0, &[]);
+        assert_eq!(img[0x14], f[0x14], "the host's setting reaches the session");
+        p.settings.crc.check(&img).unwrap();
+        // No marker in the first copy: the game rebuilds it, so the file is refused.
+        f[0x10] = 0;
+        f[0x11] = 0;
+        assert!(p.host_base(Some(&f), None, false).1.is_some_and(|w| w.contains("marker")));
+    }
+
     #[test]
     fn a_hosts_sram_carries_sgt24hs_coin_settings() {
         let p = link_play("sgt24h").unwrap();
@@ -778,6 +877,28 @@ mod tests {
         }
         // The other games have no SRAM part.
         assert!(!link_play("daytona").unwrap().has_sram_part() && !link_play("von").unwrap().has_sram_part());
+    }
+
+    #[test]
+    fn a_hosts_country_in_stccs_role_byte_survives_the_role() {
+        // `stcc`'s byte 0x10 is LINK TYPE (bits 5-7) and COUNTRY and others (the low bits): a joiner's
+        // role replaces the role bits only (issue #45: the host's EXPORT ran as JAPAN).
+        for id in ["stcc", "stcca", "stccb"] {
+            let p = link_play(id).unwrap();
+            let mut host = p.settings.record.to_vec();
+            host.resize(p.settings.size, p.settings.fill);
+            host[0x10] = 0x07; // stand-alone, country bits changed from the default 0x01
+            p.settings.crc.fix(&mut host);
+            let (base, why) = p.host_base(Some(&host), None, false);
+            assert_eq!(why, None, "{id}");
+            for (i, &role) in p.roles.iter().enumerate() {
+                let img = p.settings.image(base.as_deref(), p.role_off, role, &[]);
+                assert_eq!(img[0x10], role | 0x07 & !0xe0, "{id} machine {i}: role bits and the host's low bits");
+                p.settings.crc.check(&img).unwrap();
+            }
+            // Without a host file the defaults give the roles as before.
+            assert_eq!(p.settings.image(None, p.role_off, p.roles[1], &[])[0x10], p.roles[1]);
+        }
     }
 
     #[test]

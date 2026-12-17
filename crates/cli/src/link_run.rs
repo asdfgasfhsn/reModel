@@ -762,6 +762,20 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<(), String> {
             let _ = std::fs::write(dir.join(format!("link-trace-{i}.txt")), text);
         }
     }
+    // Every machine must hold its own node ID (the register at `0x1A10002`): two with the same one
+    // number the nodes differently (`skisuprg` with three machines gave both slaves ID 3 and stayed
+    // on "ERROR: COPYING SETTING DATA"). `--ids` hands out IDs as a test says.
+    if a.ids.is_none() && a.drop_at == 0 {
+        let regs: Vec<(u8, u8)> = ms.iter().map(|m| m.bus.link_ram().map_or((0, 0), |r| (r[0], r[2]))).collect();
+        let mut seen: Vec<u8> = regs.iter().filter(|r| r.0 == 1).map(|r| r.1).collect();
+        seen.sort_unstable();
+        if seen.windows(2).any(|w| w[0] == w[1]) {
+            return Err(format!(
+                "the nodes' ID registers are not unique: {:?}",
+                regs.iter().map(|r| r.1).collect::<Vec<_>>()
+            ));
+        }
+    }
     let buses: Vec<&mut model2::bus::Model2Bus> = ms.iter_mut().map(|m| &mut m.bus).collect();
     h = linknet::fnv(h, &hub.save(&buses));
     if a.changes_from.is_some() {
