@@ -39,8 +39,8 @@ pub const CPU_HZ: u64 = 11_000_000;
 pub const OUT_HZ: u64 = 44_100;
 /// MPEG decoder output rate.
 pub const MPEG_HZ: u64 = 32_000;
-/// Default IRQ2 rate. The firmware does not pin it down; 1 kHz is the
-/// MAME/Supermodel figure.
+/// Default IRQ2 rate. The firmware does not pin it down; 1 kHz is a guess
+/// (unconfirmed, docs/hw/sound.md §3.2).
 pub const TICK_HZ: u64 = 1_000;
 /// One byte at 31.25 kbaud, 10 bits per byte.
 const BYTE_CYCLES: u64 = CPU_HZ * 10 / 31_250;

@@ -161,8 +161,8 @@ pub const POLY_RAM_STATE: u32 = 0x100_0000;
 /// through (the `0x804000` port during an upload).
 const EPB0: u32 = adsp2106x::cpu::EPB0;
 
-/// Cap on list words streamed per frame (MAME stops after 0x8000 commands;
-/// this bounds words, which is looser).
+/// Cap on list words streamed per frame (a cap of 0x8000 commands is
+/// unconfirmed; this bounds words, which is looser).
 const MAX_LIST_WORDS: usize = 0x8000 * 8;
 /// Cap on geometrizer words executed per frame.
 const MAX_STEPS_PER_FRAME: u64 = 4_000_000;
