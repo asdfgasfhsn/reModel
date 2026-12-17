@@ -274,22 +274,15 @@ impl Taps {
     }
 }
 
-/// Whether the game sees a tap of `b` that was over before it read: not Start,
-/// Select or Mode, which the gate (`pad::Gate`) times itself.
-fn tappable(b: Button) -> bool {
-    !matches!(b, Button::Start | Button::Select | Button::Mode)
-}
-
 pub struct Devices<'a> {
     pub keys: &'a HashSet<KeyCode>,
     pub pad: Option<gilrs::Gamepad<'a>>,
     /// The pad's presses since the game last read (`Taps`); empty set for none.
     pub taps: &'a HashSet<Button>,
-    /// The other connected pads that hold no seat, each with its presses since the last
-    /// read: their buttons (not Start, Select or the sticks) play P1 beside the pad in use,
-    /// so a second device for one pad (a Steam Input virtual pad beside the real one) or a
-    /// press on the pad that was not "the last one used" is not lost.
-    pub others: Vec<(gilrs::Gamepad<'a>, &'a HashSet<Button>)>,
+    /// Every pad that holds no seat, together (`padhub::PadHub`): when set, their buttons
+    /// (each through its own gate, taps included) are the game's, and `pad`, `gate` and
+    /// `taps` serve only the pad in use's sticks. Unset for a seat's own pad.
+    pub pads: Option<&'a crate::padhub::PadHub<gilrs::GamepadId>>,
     /// Which of the pad's buttons the game sees (not the menu's).
     pub gate: &'a crate::pad::Gate,
     /// The player's tuning of the sticks and triggers.
@@ -333,11 +326,13 @@ impl model2::input::PlayerInput for Devices<'_> {
             return self.dirs.held(b);
         }
         let b = button(b);
-        let own = self
-            .pad
-            .as_ref()
-            .is_some_and(|p| self.gate.passes(b, p.is_pressed(b) || (tappable(b) && self.taps.contains(&b))));
-        own || (tappable(b) && self.others.iter().any(|(p, taps)| p.is_pressed(b) || taps.contains(&b)))
+        if let Some(hub) = self.pads {
+            return hub.button(b);
+        }
+        let own = self.pad.as_ref().is_some_and(|p| {
+            self.gate.passes(b, p.is_pressed(b) || (crate::pad::tappable(b) && self.taps.contains(&b)))
+        });
+        own
     }
 
     fn pad_axis(&self, a: PadAxis) -> f32 {
@@ -588,7 +583,7 @@ mod tap_tests {
                 keys: &keys,
                 pad: None,
                 taps: taps.pad(None),
-                others: Vec::new(),
+                pads: None,
                 gate: &gate,
                 tuning: Tuning::default(),
                 dirs: StickDirs::default(),
@@ -620,8 +615,16 @@ mod tap_tests {
 
     #[test]
     fn pad_taps_are_per_pad_and_not_for_start_select_mode() {
-        assert!(tappable(Button::South) && tappable(Button::DPadUp) && tappable(Button::LeftTrigger2));
-        assert!(!tappable(Button::Start) && !tappable(Button::Select) && !tappable(Button::Mode));
+        assert!(
+            crate::pad::tappable(Button::South)
+                && crate::pad::tappable(Button::DPadUp)
+                && crate::pad::tappable(Button::LeftTrigger2)
+        );
+        assert!(
+            !crate::pad::tappable(Button::Start)
+                && !crate::pad::tappable(Button::Select)
+                && !crate::pad::tappable(Button::Mode)
+        );
         let mut taps = Taps::default();
         assert!(taps.pad(None).is_empty());
         taps.clear();

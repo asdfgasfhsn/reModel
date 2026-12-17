@@ -59,6 +59,7 @@ mod overlay;
 mod pacing;
 mod pack;
 mod pad;
+mod padhub;
 mod perf;
 mod perfcheck;
 mod photo;
@@ -1817,6 +1818,8 @@ struct Play {
     /// Presses since the game last read its inputs (`controls::Taps`): a tap shorter than a
     /// frame still reaches it.
     taps: controls::Taps,
+    /// Every pad that holds no seat, each with its own gate (`padhub`).
+    hub: padhub::PadHub<gilrs::GamepadId>,
     gilrs: Option<Gilrs>,
     /// `gilrs` was built with its force feedback thread (a setting asked for
     /// rumble at start-up).
@@ -3903,7 +3906,7 @@ impl Play {
             keys: &self.keys,
             pad,
             taps: self.taps.pad(None),
-            others: Vec::new(),
+            pads: None,
             gate: &gate,
             tuning,
             dirs,
@@ -3993,7 +3996,7 @@ impl Play {
     /// and Select held long enough to open the menu.
     fn poll_pads(&mut self) {
         let now = Instant::now();
-        let mut events: Vec<(pad::Event, bool, Option<usize>)> = Vec::new();
+        let mut events: Vec<(pad::Event, bool, Src)> = Vec::new();
         let link = !self.launcher.open && self.session.as_ref().is_some_and(|s| s.link.is_some());
         // One cabinet with its seats taken (`cabinet`): seated pads play their own seat.
         let cabinet_n = if self.launcher.open || self.menu.open {
@@ -4036,6 +4039,7 @@ impl Play {
                         if let Some(f) = &mut self.ff {
                             f.stop();
                         }
+                        self.hub.forget(ev.id);
                         if let Some(seat) = self.seats.unplug(ev.id) {
                             println!("seats         player {} lost their controller", seat + 1);
                         }
@@ -4069,6 +4073,7 @@ impl Play {
                     }
                 }
                 if link {
+                    self.hub.forget(ev.id);
                     // Link play: a gamepad's first button press takes the next free seat
                     // (and is not the game's); each seat's pad has its own gate; the menu
                     // follows the pad used last.
@@ -4089,27 +4094,33 @@ impl Play {
                         self.pad = Some(ev.id);
                     }
                     if seat.is_some() || Some(ev.id) == self.pad {
-                        events.extend(pad::Event::from_gilrs(&ev.event).map(|e| (e, false, seat)));
+                        events.extend(
+                            pad::Event::from_gilrs(&ev.event).map(|e| (e, false, seat.map_or(Src::Player, Src::Seat))),
+                        );
                     }
                     continue;
                 }
                 if let Some(seat) = self.seats.seat_of(seats::Who::Pad(ev.id)).filter(|&s| s < cabinet_n) {
+                    self.hub.forget(ev.id);
                     // One cabinet: a seated pad plays its own seat, through its own gate.
-                    events.extend(pad::Event::from_gilrs(&ev.event).map(|e| (e, false, Some(seat))));
+                    events.extend(pad::Event::from_gilrs(&ev.event).map(|e| (e, false, Src::Seat(seat))));
                     continue;
                 }
-                if pad::takes_over(&ev.event) && self.pad != Some(ev.id) {
-                    self.pad = Some(ev.id);
-                    self.gate = pad::Gate::default();
-                }
-                if Some(ev.id) == self.pad {
-                    events.extend(pad::Event::from_gilrs(&ev.event).map(|e| (e, false, None)));
+                // Every pad that holds no seat plays P1 together (`padhub`): its own gate, its
+                // buttons always the game's; the pad in use is the one with the last deliberate
+                // input, and keeps the sticks.
+                if let Some(e) = pad::Event::from_gilrs(&ev.event) {
+                    let r = self.hub.event(ev.id, e, playing);
+                    if r.took_over {
+                        self.pad = Some(ev.id);
+                    }
+                    events.extend(r.forward.map(|e| (e, false, Src::Pad(ev.id))));
                 }
             }
         }
         let secs = (now - self.started).as_secs_f64();
         while self.opts.nav.front().is_some_and(|n| n.0 <= secs) {
-            events.push((self.opts.nav.pop_front().unwrap().1, true, None));
+            events.push((self.opts.nav.pop_front().unwrap().1, true, Src::Player));
         }
         self.stress_tick(now);
         self.live_tick(now);
@@ -4138,12 +4149,21 @@ impl Play {
         if !events.is_empty() {
             self.last_input = now;
         }
-        for (ev, scripted, seat) in events {
-            // The seat's own gate stands in for the player's for this event.
-            let swapped = seat.is_some_and(|i| self.swap_gate(i));
+        for (ev, scripted, src) in events {
+            // The pad's own gate (a seat's, or an unseated pad's) stands in for the player's
+            // for this event.
+            let swap = |app: &mut Self| match src {
+                Src::Seat(i) => app.swap_gate(i),
+                Src::Pad(id) => {
+                    std::mem::swap(&mut app.gate, app.hub.gate_mut(id));
+                    true
+                }
+                Src::Player => false,
+            };
+            let swapped = swap(self);
             self.pad_event(ev, scripted, now);
-            if let (true, Some(i)) = (swapped, seat) {
-                self.swap_gate(i);
+            if swapped {
+                swap(self);
             }
         }
         if (self.launcher.open || self.menu.open) && self.menu.capture.is_none() {
@@ -4155,6 +4175,7 @@ impl Play {
         }
         if !self.launcher.open && !self.menu.open && self.photo.is_none() {
             let mut open = self.gate.tick(now);
+            open |= self.hub.tick(now);
             if let Some(l) = self.session.as_mut().and_then(|s| s.link.as_mut()) {
                 for seat in &mut l.seats {
                     open |= seat.gate.tick(now);
@@ -4263,6 +4284,7 @@ impl Play {
         self.operator = None;
         self.operator_armed = None;
         self.gate.operator = false;
+        self.hub.gates_mut().for_each(|g| g.operator = false);
     }
 
     /// What Select and a button do with the menu closed (`pad::Hotkey`):
@@ -4492,6 +4514,7 @@ impl Play {
         self.apply_inputs_read();
         // What was pressed since the last read has been read.
         self.taps.clear();
+        self.hub.end_read();
         // A network game has no service or test switch (`operator_allowed`): whatever they are
         // bound to, on either path, they are let go.
         if let Some(s) = self.session.as_mut().filter(|s| s.net.is_some() && !s.preview) {
@@ -4542,7 +4565,7 @@ impl Play {
                     keys,
                     pad,
                     taps: taps.pad(seat.pad),
-                    others: Vec::new(),
+                    pads: None,
                     gate: &seat.gate,
                     tuning,
                     dirs,
@@ -4567,7 +4590,7 @@ impl Play {
                 seats: &self.seats,
                 players,
                 loose_pad,
-                loose_gate: &self.gate,
+                loose_gate: self.hub.gate(loose_pad),
                 loose_dirs: &mut self.stick_dirs,
                 loose_steer: &mut self.steer_filters[0],
                 loose_stick: &mut self.stick,
@@ -4602,21 +4625,15 @@ impl Play {
                 }
                 // Operator mode: the pad's d-pad down and A are service and test, not the game's.
                 self.gate.operator = self.operator.as_ref().is_some_and(|o| o.remaps_pad());
-                // The other pads that hold no seat play P1 too, their buttons beside this one's.
-                let others: Vec<_> = match (&self.gilrs, in_menu) {
-                    (Some(g), false) => g
-                        .gamepads()
-                        .filter(|(id, _)| Some(*id) != self.pad && self.seats.seat_of(seats::Who::Pad(*id)).is_none())
-                        .map(|(id, p)| (p, taps.pad(Some(id))))
-                        .collect(),
-                    _ => Vec::new(),
-                };
+                for g in self.hub.gates_mut() {
+                    g.operator = self.operator.as_ref().is_some_and(|o| o.remaps_pad());
+                }
                 let devices = controls::Devices {
                     keys,
                     pad,
                     taps: taps.pad(self.pad),
-                    others,
-                    gate: &self.gate,
+                    pads: (!in_menu).then_some(&self.hub),
+                    gate: self.hub.gate(self.pad),
                     tuning,
                     dirs,
                     steer,
@@ -6871,6 +6888,8 @@ impl Play {
         self.taps.clear();
         self.steer_filters.clear();
         self.gate.menu_changed();
+        self.hub.gates_mut().for_each(|g| g.menu_changed());
+        self.hub.end_read();
         if let Some(l) = self.session.as_mut().and_then(|s| s.link.as_mut()) {
             l.seats.iter_mut().for_each(|seat| seat.gate.menu_changed());
         }
@@ -7066,6 +7085,15 @@ fn pad_seats(gil: Option<&Gilrs>) -> seats::Seats<gilrs::GamepadId> {
 /// How many players' seats a running game reads from `seats`: those of one cabinet (a game
 /// with a second player's controls, not linked, not a network game's, not scripted) when
 /// the seats are anything but the keyboard in P1; else 0 (the player's usual path).
+/// Where a pad event comes from: the player's own (scripted `--nav`), a seat, or a pad that
+/// holds none (`padhub`).
+#[derive(Clone, Copy)]
+enum Src {
+    Player,
+    Seat(usize),
+    Pad(gilrs::GamepadId),
+}
+
 fn seated_players(s: &Session, held: &seats::Seats<gilrs::GamepadId>) -> usize {
     if s.link.is_some() || s.net.is_some() || s.preview || s.script.is_some() {
         return 0;
@@ -8007,6 +8035,7 @@ fn main() {
         gpu: None,
         keys: HashSet::new(),
         taps: controls::Taps::default(),
+        hub: padhub::PadHub::default(),
         gilrs,
         ff_main,
         ff_own: None,

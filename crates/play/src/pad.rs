@@ -34,12 +34,18 @@ impl Event {
 /// jitters (a second, virtual pad that a Steam Input setup adds beside the real one, a
 /// motion sensor) must not take the controls from the pad being played, which would drop
 /// what that pad holds and hand the game a pad that holds nothing.
-pub fn takes_over(ev: &gilrs::EventType) -> bool {
+pub fn takes_over(ev: &Event) -> bool {
     match *ev {
-        gilrs::EventType::ButtonPressed(..) => true,
-        gilrs::EventType::AxisChanged(_, v, _) => deliberate(v),
-        _ => false,
+        Event::Pressed(_) => true,
+        Event::Axis(_, v) => deliberate(v),
+        Event::Released(_) => false,
     }
+}
+
+/// Whether a press of `b` that was over before the game read is still given to it (a tap
+/// shorter than a frame): not Start, Select or Mode, which the gate times itself.
+pub fn tappable(b: Button) -> bool {
+    !matches!(b, Button::Start | Button::Select | Button::Mode)
 }
 
 /// Whether an axis value is a stick or trigger moved on purpose, not drift or jitter.

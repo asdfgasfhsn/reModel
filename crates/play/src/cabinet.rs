@@ -89,7 +89,7 @@ impl Cabinet {
                     keys,
                     pad,
                     taps: f.taps.pad(f.loose_pad),
-                    others: Vec::new(),
+                    pads: None,
                     gate: f.loose_gate,
                     tuning,
                     dirs,
@@ -106,16 +106,8 @@ impl Cabinet {
             let dirs = controls::read_sticks(&mut self.dirs[seat], pad.as_ref(), tuning);
             let raw = pad.as_ref().map(controls::raw_axes);
             let steer = self.steer[seat].step(raw.as_ref(), tuning);
-            let devices = Devices {
-                keys,
-                pad,
-                taps: f.taps.pad(id),
-                others: Vec::new(),
-                gate: &self.gates[seat],
-                tuning,
-                dirs,
-                steer,
-            };
+            let devices =
+                Devices { keys, pad, taps: f.taps.pad(id), pads: None, gate: &self.gates[seat], tuning, dirs, steer };
             sources.push((Some(seat), seats::player_bindings(base, seat), devices));
         }
         let all: Vec<(&Bindings, &dyn PlayerInput)> =
