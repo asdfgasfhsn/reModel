@@ -12,7 +12,7 @@
 //! | `80`-`87` | stop (also clears loop) |
 //! | `A0`-`A7`, `B0`-`B7` + 1 | output gain registers; `A0` L←L, `A1` L←R, `A4` R←L, `A5` R←R |
 //!
-//! The low opcode bit (MAME: player 0/1) is ignored: one player is modelled.
+//! The low opcode bit (player 0/1) is ignored: one player is modelled.
 //! Other bytes, such as the boot upload, are ignored.
 //!
 //! With a [`Soundtrack`] attached, a play whose ROM range is replaced streams

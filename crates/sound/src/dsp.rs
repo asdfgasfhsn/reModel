@@ -1,12 +1,12 @@
 //! The SCSP's effect DSP: 128 steps per sample over a ring buffer in sound
 //! RAM (SCSP manual p04_14, p05_10; field layout in `docs/hw/sound.md` §2.9).
 //!
-//! Choices where the sources differ or are silent:
-//! - NOFL is bit 8 of the low word (Mednafen); MAME reads bit 15.
-//! - Memory reads and writes are allowed on every step; MAME performs them
-//!   only on odd steps.
+//! Choices where the manual is silent (unconfirmed; to be re-derived, see
+//! docs/hw/sound.md §2.9):
+//! - NOFL is bit 8 of the low word.
+//! - Memory reads and writes are allowed on every step.
 //! - A memory read lands in a latch that IWT copies to MEMS on any later
-//!   step (MAME's model); Mednafen delays it by two steps.
+//!   step.
 
 use state::sext_i as sext;
 
