@@ -1687,8 +1687,14 @@ impl Model2Bus {
             match addr {
                 0x01a1_4000 => {
                     l.latch = v as u8;
-                    l.started = v & 0xff == 1;
-                    l.start_frame = frame;
+                    // The frame it started at is the first write of 1: a game that writes 1 again
+                    // later (`skisuprg` does, a frame on) must not move it, or each machine sees its
+                    // own start a frame after the others' and numbers the nodes differently.
+                    let started = v & 0xff == 1;
+                    if started && !l.started {
+                        l.start_frame = frame;
+                    }
+                    l.started = started;
                 }
                 0x01a1_4002 => l.master = v & 0xff == 1,
                 _ => {}
