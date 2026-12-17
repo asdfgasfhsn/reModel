@@ -234,8 +234,11 @@ impl NetFeed {
                 self.seconds = (self.seconds + 1).min(Self::SECONDS);
                 self.win = (0.0, 0.0, 0.0);
                 let n = self.low.count_ones();
-                self.steady =
-                    if self.steady { n >= Self::STEADY_OFF } else { self.seconds >= Self::SECONDS && n >= Self::STEADY_OF };
+                self.steady = if self.steady {
+                    n >= Self::STEADY_OFF
+                } else {
+                    self.seconds >= Self::SECONDS && n >= Self::STEADY_OF
+                };
             }
         }
         // Under a few seconds of history (200 frames due) can't tell a hiccup from a drain.
