@@ -1,6 +1,8 @@
+2 crates/sound/src/dsp.rs
+6 crates/sound/src/scsp.rs
 3 docs/hw/geometrizer.md
 6 docs/hw/mb86235.md
 4 docs/hw/peripherals.md
-3 docs/hw/sound.md
+5 docs/hw/sound.md
 3 docs/hw/tilemap.md
 24 docs/mame-defects.md

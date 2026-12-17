@@ -8,8 +8,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BASE=tools/provenance-baseline.txt
-PAT='\b[A-Za-z0-9_]+\.(cpp|cxx|ipp|hpp)\b|mame master|mamedev|src/mame/|src/devices/(cpu|sound|video|machine)/|supermodel/src|github\.com/trzy'
-SELF='^(tools/provenance-check\.sh|tools/provenance-baseline\.txt)$'
+PAT='\b[A-Za-z0-9_]+\.(cpp|cxx|ipp|hpp)\b|mame master|mamedev|src/mame/|src/devices/(cpu|sound|video|machine)/|supermodel/src|github\.com/trzy|mednafen'
+SELF='^(tools/provenance-check\.sh|tools/provenance-baseline\.txt|Makefile|CLAUDE\.md)$'
 now=$(git ls-files -z --cached --others --exclude-standard | grep -zvE "$SELF" | xargs -0 grep -I -c -i -E "$PAT" 2>/dev/null | grep -v ':0$' | awk -F: '{print $NF" "substr($0,1,length($0)-length($NF)-1)}' | sort -k2) || true
 if [ "${1:-}" = --update ]; then
     printf '%s\n' "$now" | sed '/^$/d' > "$BASE"

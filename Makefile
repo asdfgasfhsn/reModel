@@ -183,7 +183,7 @@ fmt-check: ## Fail if any Rust code is unformatted
 
 check: fmt-check provenance-check lint lock-test release-test test web-check ## Everything a change must pass before commit
 
-provenance-check: ## Clean-room guard: fail if a file cites another emulator's source code (C++ file names, MAME's or Supermodel's source tree) beyond the baseline of old citations still being re-derived (tools/provenance-baseline.txt, only ever lowered)
+provenance-check: ## Clean-room guard: fail if a file cites another emulator's source code (C++ file names, MAME's or Supermodel's source tree, Mednafen) beyond the baseline of old citations still being re-derived (tools/provenance-baseline.txt, only ever lowered)
 	@tools/provenance-check.sh
 
 # What differs from CHANGED_BASE (unpushed commits, uncommitted edits, new
