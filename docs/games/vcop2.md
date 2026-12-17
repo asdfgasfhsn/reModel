@@ -141,6 +141,31 @@ new from the board model.
 4. The OUTPUT TEST (lamps) and GAME ASSIGNMENTS' settings (where they live
    in backup RAM).
 
+## Stage select: "SHOOT TO SELECT" (issue #46)
+
+Investigated 2026-12-17 (cause found, not yet fixed).
+
+- *Confirmed (by running it, `coin-start` frames 1320-1380):* the text
+  "SHOOT TO SELECT" is hidden behind the grey city model under the three
+  photos (only "10 SE" between buildings shows).
+- *Confirmed (tile RAM at frame 1350):* the text is plane A (map 0, tiles
+  `0x1F80`-`0x1FB4`, rows 37-38) with the **priority bit clear**; the grey
+  city and the arrows are plane B (map 2, tiles from `0x9E28`, a grey ramp
+  bank) with the priority bit **set**. The tile registers (scroll, mask,
+  `0x01020000` area) are all zero in that scene. The city is not a 3D
+  model: the same pixels carry plane B's pen. About 1,775 of 3,097 text
+  pixels sit under a non-zero pen of that B image.
+- Cause: reModel draws every priority-1 pixel (B, then A) after the 3D layer
+  and after all priority-0 pixels, so plane B priority 1 lands over plane A
+  priority 0. The game draws A (the text) in front of B whatever B's bit.
+- *Unconfirmed:* the general rule on hardware. Frames where plane A's
+  priority-0 pixel meets plane B's priority-1 pixel were seen only here
+  (zero such pixels in `vcop`, `hotd`, `topskatr`, `daytona`, `vf2`, `doa`,
+  `fvipers`, `srallyc`, `dynamcop` coin-start runs); whether A is above B
+  always, or A priority 0 stays below 3D, is not known. Making A's
+  priority-0 pixel win over B's priority-1 pixel (nothing else changed)
+  draws the text whole in front of the city in the software renderer.
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,
