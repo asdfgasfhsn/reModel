@@ -222,6 +222,7 @@ impl NetFeed {
 
     /// As `net_feed`, for a redraw `dt` seconds after the last, with the
     /// history of what really ran.
+    #[cfg(test)]
     pub fn feed(&mut self, dt: f64, ran: f64, due: f64, held: Option<f64>) -> f64 {
         self.feed_longest(dt, ran, due, held, held)
     }
