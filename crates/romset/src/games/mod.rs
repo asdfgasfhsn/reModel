@@ -2,6 +2,7 @@
 //! it in `ALL`.
 
 mod bel;
+pub mod chip_crcs;
 mod daytona;
 mod desert;
 mod doa;
@@ -167,4 +168,32 @@ pub fn find(id: &str) -> Result<&'static Game, Error> {
     title(id)
         .or_else(|| crate::variants::get(id).and_then(crate::variants::resolve))
         .ok_or_else(|| Error::UnknownGame(id.to_string()))
+}
+
+/// The CRC-32 of the chip with SHA-1 `sha1`, if the table ([`chip_crcs`]) has it.
+pub fn crc32_of(sha1: &str) -> Option<u32> {
+    #[cfg(test)]
+    if let Some(&(_, c)) = test_crcs().iter().find(|(s, _)| s == sha1) {
+        return Some(c);
+    }
+    let t = chip_crcs::CHIP_CRCS;
+    t.binary_search_by(|(s, _)| (*s).cmp(sha1)).ok().map(|i| t[i].1)
+}
+
+/// CRC-32s tests give for their made-up chips (the table has the shipped chips only).
+#[cfg(test)]
+pub(crate) fn test_crcs() -> std::sync::MutexGuard<'static, Vec<(String, u32)>> {
+    static T: std::sync::Mutex<Vec<(String, u32)>> = std::sync::Mutex::new(Vec::new());
+    T.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+#[cfg(test)]
+mod crc_tests {
+    #[test]
+    fn the_crc_table_is_sorted_and_has_no_repeats() {
+        let t = super::chip_crcs::CHIP_CRCS;
+        assert!(t.len() > 500);
+        assert!(t.windows(2).all(|w| w[0].0 < w[1].0), "regenerate it with tools/gen-chip-crcs.py");
+        assert!(t.iter().all(|(s, _)| s.len() == 40));
+    }
 }

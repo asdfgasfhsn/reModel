@@ -58,6 +58,31 @@ A cold by-content search through 32 solid 7z archives (559 MB, the 32 sets
 here repacked by 7-Zip, `verify` of the last one alphabetically): 48.8 s
 before the hash-cache change and 24.6 s after, peak 353 and 326 MiB.
 
+Scanning is cheap because it does not unpack. `crates/romset/src/games/chip_crcs.rs`
+holds the CRC-32 of each manifest chip by SHA-1 (metadata only, made by
+`tools/gen-chip-crcs.py`, `make chip-crcs`). A scan (the launcher's start,
+`make scan`) takes an archive member whose directory CRC-32 and size are a
+chip's as that chip, zip or 7z, without reading it; a chip not in the table is
+hashed as before. Loading a set always reads the chips and checks their SHA-1
+(a member with the right CRC-32 is tried first, so a by-content load unpacks
+one member, not every member of the size). `make scan` keeps decoded blocks
+across the loads it makes (a game, then its variants), and a 7z block's LZMA2
+data packed in several chunks (7-Zip's default on several cores) is decoded on
+up to 4 threads when the dictionaries fit in 256 MB.
+
+Cold and warm `make scan` on the 32 sets here (61 supported games, 93 listed
+with variants; 559 MB as solid 7z made by 7-Zip 26.03 `-mx=1`, named
+`packN.7z` so every set is found by content; a cold run has no hash cache):
+
+| | zip, cold | zip, warm | 7z, cold | 7z, warm |
+|---|---|---|---|---|
+| first 7z support | 29.5 s | 19.5 s | 120.6 s | 85.8 s |
+| now | 23.0 s | 16.8 s | 29.8 s | 29.8 s |
+
+(Peak memory 102 MiB zip, about 410 MiB 7z. The warm 7z run does as much
+work as the cold one now because loading verifies by unpacking.) Before the
+change a cold 7z scan hashed every member of every archive.
+
 Errors say what is wrong: not a 7z, damaged (checksum), encrypted, or a
 compression method the decoder lacks.
 

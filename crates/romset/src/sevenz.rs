@@ -40,13 +40,16 @@ struct Entry {
     block: Option<usize>,
 }
 
+/// A block's members: file index and contents.
+type Files = Vec<(usize, Vec<u8>)>;
+
 /// One decoded block: the contents of its members, by file index.
 struct Kept {
     path: PathBuf,
     stamp: String,
     block: usize,
     bytes: usize,
-    files: Vec<(usize, Vec<u8>)>,
+    files: Files,
 }
 
 /// Decoded blocks, least recently used first, within a budget.
@@ -90,6 +93,57 @@ static CACHE: Mutex<BlockCache> = Mutex::new(BlockCache::new(BUDGET));
 
 fn cache() -> std::sync::MutexGuard<'static, BlockCache> {
     CACHE.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The dictionary (or model) memory block `block` asks its decoder for, in KiB: the largest of
+/// its LZMA, LZMA2 and PPMd coders' (the other methods and filters need little).
+fn dictionary_kb(archive: &Archive, block: usize) -> usize {
+    use sevenz_rust2::EncoderMethod as M;
+    archive.blocks[block]
+        .coders
+        .iter()
+        .filter_map(|c| {
+            let p = c.properties();
+            let bytes = match c.encoder_method_id() {
+                id if id == M::ID_LZMA2 => {
+                    let b = *p.first()? as u32;
+                    if b > 40 {
+                        return None;
+                    }
+                    (2u64 | (b as u64 & 1)) << (b / 2 + 11)
+                }
+                id if id == M::ID_LZMA => u32::from_le_bytes(p.get(1..5)?.try_into().ok()?) as u64,
+                id if id == M::ID_PPMD => u32::from_le_bytes(p.get(1..5)?.try_into().ok()?) as u64,
+                _ => return None,
+            };
+            Some((bytes / 1024) as usize)
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// Threads one block decode may use: LZMA2 data packed in several independent chunks (as 7-Zip
+/// does on a multi-core machine) decodes about that many times faster, each thread holding its own
+/// dictionary, so as many as fit in [`MEMORY_KB`], at most 4. A decoder given a memory limit
+/// decodes on one thread, so the limit is checked here, and given to the decoder only for one.
+fn decode_threads(dict_kb: usize) -> u32 {
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    (cpus.min(MEMORY_KB / dict_kb.max(1)).max(1)) as u32
+}
+
+/// Whether blocks kept for `root` are held until a [`crate::BlockScope`] ends.
+static HOLD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn hold() {
+    HOLD.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub(crate) fn unhold() {
+    HOLD.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub(crate) fn held() -> bool {
+    HOLD.load(std::sync::atomic::Ordering::SeqCst) > 0
 }
 
 /// Drop what the cache kept of the archives under `root` (a set load or scan
@@ -199,27 +253,40 @@ impl SevenZ {
         #[cfg(test)]
         DECODES.lock().unwrap_or_else(|p| p.into_inner()).push(self.path.clone());
         let err = |e: String| format!("{}: {e}", self.path.display());
-        let mut f = File::open(&self.path).map_err(|e| err(e.to_string()))?;
         let keep_all = self.archive.blocks[block].get_unpack_size() <= BUDGET as u64;
-        let first = self.archive.stream_map.block_first_file_index[block];
-        let pass = Password::empty();
-        let dec = BlockDecoder::new_with_memory_limit(1, MEMORY_KB, block, &self.archive, &pass, &mut f);
-        let mut files = Vec::new();
-        let mut bytes = 0;
-        let mut at = first;
-        dec.for_each_entries(&mut |e, r| {
-            let file = at;
-            at += 1;
-            if e.has_stream && e.size > 0 && e.size <= MAX_MEMBER && (keep_all || file == want) {
-                // (Exact capacity: a grown buffer's spare room would count against the budget unseen.)
-                let mut buf = Vec::with_capacity(e.size as usize);
-                r.read_to_end(&mut buf)?;
-                bytes += buf.len();
-                files.push((file, buf));
-            }
-            Ok(keep_all || file != want)
-        })
-        .map_err(|e| err(describe(&e)))?;
+        let run = |threads: u32| -> Result<(Files, usize), sevenz_rust2::Error> {
+            let mut f = File::open(&self.path)?;
+            let pass = Password::empty();
+            let mut files = Vec::new();
+            let mut bytes = 0;
+            let mut at = self.archive.stream_map.block_first_file_index[block];
+            BlockDecoder::new_with_memory_limit(
+                threads,
+                if threads > 1 { usize::MAX / 1024 } else { MEMORY_KB },
+                block,
+                &self.archive,
+                &pass,
+                &mut f,
+            )
+            .for_each_entries(&mut |e, r| {
+                let file = at;
+                at += 1;
+                if e.has_stream && e.size > 0 && e.size <= MAX_MEMBER && (keep_all || file == want) {
+                    // (Exact capacity: a grown buffer's spare room would count against the budget unseen.)
+                    let mut buf = Vec::with_capacity(e.size as usize);
+                    r.read_to_end(&mut buf)?;
+                    bytes += buf.len();
+                    files.push((file, buf));
+                }
+                Ok(keep_all || file != want)
+            })?;
+            Ok((files, bytes))
+        };
+        let dict = dictionary_kb(&self.archive, block);
+        if dict > MEMORY_KB {
+            return Err(err(format!("needs {} MB of memory to decode, more than allowed", dict / 1024)));
+        }
+        let (files, bytes) = run(decode_threads(dict)).map_err(|e| err(describe(&e)))?;
         Ok(Kept { path: self.path.clone(), stamp: self.stamp.clone(), block, bytes, files })
     }
 

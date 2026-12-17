@@ -1529,6 +1529,30 @@ pub fn sets_with_clones(root: &Path) -> Vec<String> {
     out
 }
 
+/// Keeps decoded 7z blocks for `root` in memory across the set loads made while it lives (a
+/// scan loads a game and then its variants, which share the parent's blocks); dropped at the end.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub struct BlockScope(PathBuf);
+
+/// Hold decoded 7z blocks (within their bound) until the returned scope is dropped.
+pub fn keep_blocks(root: &Path) -> BlockScope {
+    #[cfg(not(target_arch = "wasm32"))]
+    sevenz::hold();
+    BlockScope(root.to_path_buf())
+}
+
+impl Drop for BlockScope {
+    fn drop(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            sevenz::unhold();
+            if !sevenz::held() {
+                sevenz::clear_cache_under(&self.0);
+            }
+        }
+    }
+}
+
 /// [`sets_with_clones`] with the hash cache given.
 pub fn sets_with_clones_in(root: &Path, cache: &mut HashCache) -> Vec<String> {
     let out = sets_with_clones_scan(root, cache);
@@ -1539,7 +1563,9 @@ pub fn sets_with_clones_in(root: &Path, cache: &mut HashCache) -> Vec<String> {
 /// Drop the decoded 7z blocks kept for `root`'s archives (a load or scan of it is over).
 fn release_blocks(root: &Path) {
     #[cfg(not(target_arch = "wasm32"))]
-    sevenz::clear_cache_under(root);
+    if !sevenz::held() {
+        sevenz::clear_cache_under(root);
+    }
     #[cfg(target_arch = "wasm32")]
     let _ = root;
 }
@@ -2026,6 +2052,32 @@ mod locate_tests {
         for p in &paths {
             assert_eq!(decodes_of(p), 1, "{}", p.display());
         }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_scan_matches_7z_members_by_directory_crc_without_unpacking() {
+        use crate::sevenz::{decodes_of, tests::sevenz_of};
+        // (Seeds of their own: the registered CRCs would let other tests' chips skip hashing.)
+        const SEEDS_CRC: [u8; 4] = [21, 23, 25, 27];
+        let g = game("t_crcscan", None, NAMES, SEEDS_CRC, true);
+        let root = tmp("crcscan");
+        let chips: Vec<Vec<u8>> = SEEDS_CRC.iter().map(|&s| chip(s)).collect();
+        for (f, c) in g.files.iter().zip(&chips) {
+            crate::games::test_crcs().push((f.sha1.to_string(), png::crc32(c)));
+        }
+        let odd: Vec<(&str, &[u8])> =
+            ["q/9", "q/1", "q/7", "q/2"].into_iter().zip(chips.iter().map(|c| c.as_slice())).collect();
+        let path = root.join("mixed.7z");
+        fs::write(&path, sevenz_of(&odd, true)).unwrap();
+        // Listed, with the block never decoded.
+        assert!(has_every_chip(g, &mut Locator::new(&root), &mut HashCache::memory()));
+        assert_eq!(decodes_of(&path), 0);
+        // Loading still unpacks and checks every chip's SHA-1 (once, a solid block).
+        let (set, warnings) = load(g, &root, true).unwrap();
+        expect(&set, SEEDS_CRC);
+        assert!(warnings.is_empty());
+        assert_eq!(decodes_of(&path), 1);
         fs::remove_dir_all(&root).unwrap();
     }
 

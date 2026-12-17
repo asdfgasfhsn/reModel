@@ -326,6 +326,21 @@ impl Locator {
     /// again (so a cached hash that was wrong cannot put a wrong chip in).
     pub fn find(&mut self, rom: &RomFile, cache: &mut HashCache, read: bool) -> Option<(Candidate, Vec<u8>)> {
         let cands = self.index().by_size.get(&(rom.size as u64))?.clone();
+        // Members whose directory CRC-32 and size are the chip's come first, so the usual case
+        // unpacks one member and not every member of that size. A scan (nothing to read) takes
+        // such a member as it is; a load reads it and checks the SHA-1 as ever.
+        if let Some(crc) = crate::games::crc32_of(rom.sha1) {
+            for c in cands.iter().filter(|c| c.listed_crc32() == Some(crc)) {
+                if !read {
+                    return Some((c.clone(), Vec::new()));
+                }
+                if let Ok(data) = c.read() {
+                    if sha1_hex(&data) == rom.sha1 {
+                        return Some((c.clone(), data));
+                    }
+                }
+            }
+        }
         for c in cands {
             if c.sha1(cache).is_ok_and(|h| h == rom.sha1) {
                 if !read {

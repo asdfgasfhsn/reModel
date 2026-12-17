@@ -82,6 +82,7 @@ make bench                # timed run into a race: speed, state hash and frame t
 make latency              # frames from a wheel change to the game reacting and its polygons (LATENCY_CHANGE, LATENCY_FRAME)
 make recomp               # recompile the game's i960 code and TGP or SHARC programs (after a `run`; builds only what changed)
 make recomp-workspace     # rewrite out/recomp's Cargo workspace and crate manifests (after updating reModel or moving the checkout)
+make chip-crcs            # regenerate the manifests' chip CRC-32 table from the sets in rom/ (after adding or changing a game's chips)
 make sevenz-bench        # time and peak memory of a cold scan through 20 large solid 7z archives (synthetic, made with a 7z tool on PATH in out/scratch; SEVENZ_ARCHIVES=N; docs/roms.md)
 make bench RECOMP=1       # same run on the recompiled build: same hash, about twice as fast
 make bench JIT=1          # same run with the i960 and the copro programs on their JITs (no recompiled build needed): same hash, the JITs' counters (docs/jit.md; --jit-copro off: the i960's alone)
