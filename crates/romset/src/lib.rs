@@ -20,6 +20,8 @@ pub mod operator;
 pub mod pokes;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sevenz;
+#[cfg(not(target_arch = "wasm32"))]
+pub use sevenz::set_decode_threads;
 mod sha1;
 pub mod variants;
 pub mod zip;
@@ -1537,7 +1539,7 @@ pub struct BlockScope(PathBuf);
 /// Hold decoded 7z blocks (within their bound) until the returned scope is dropped.
 pub fn keep_blocks(root: &Path) -> BlockScope {
     #[cfg(not(target_arch = "wasm32"))]
-    sevenz::hold();
+    sevenz::hold(root);
     BlockScope(root.to_path_buf())
 }
 
@@ -1545,8 +1547,8 @@ impl Drop for BlockScope {
     fn drop(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            sevenz::unhold();
-            if !sevenz::held() {
+            sevenz::unhold(&self.0);
+            if !sevenz::held(&self.0) {
                 sevenz::clear_cache_under(&self.0);
             }
         }
@@ -1563,7 +1565,7 @@ pub fn sets_with_clones_in(root: &Path, cache: &mut HashCache) -> Vec<String> {
 /// Drop the decoded 7z blocks kept for `root`'s archives (a load or scan of it is over).
 fn release_blocks(root: &Path) {
     #[cfg(not(target_arch = "wasm32"))]
-    if !sevenz::held() {
+    if !sevenz::held(root) {
         sevenz::clear_cache_under(root);
     }
     #[cfg(target_arch = "wasm32")]

@@ -17,6 +17,8 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use std::io::Read;
+
 use sevenz_rust2::{Archive, BlockDecoder, Password};
 
 use crate::zip::Member;
@@ -96,9 +98,11 @@ fn cache() -> std::sync::MutexGuard<'static, BlockCache> {
 }
 
 /// The dictionary (or model) memory block `block` asks its decoder for, in KiB: the largest of
-/// its LZMA, LZMA2 and PPMd coders' (the other methods and filters need little).
+/// its LZMA, LZMA2 and PPMd coders', each capped at the block's unpacked size (the decoder uses no
+/// more, and the crate's own check does the same), the other methods and filters needing little.
 fn dictionary_kb(archive: &Archive, block: usize) -> usize {
     use sevenz_rust2::EncoderMethod as M;
+    let unpacked = archive.blocks[block].get_unpack_size();
     archive.blocks[block]
         .coders
         .iter()
@@ -116,34 +120,110 @@ fn dictionary_kb(archive: &Archive, block: usize) -> usize {
                 id if id == M::ID_PPMD => u32::from_le_bytes(p.get(1..5)?.try_into().ok()?) as u64,
                 _ => return None,
             };
-            Some((bytes / 1024) as usize)
+            Some((bytes.min(unpacked).max(4096) / 1024) as usize)
         })
         .max()
         .unwrap_or(0)
 }
 
-/// Threads one block decode may use: LZMA2 data packed in several independent chunks (as 7-Zip
-/// does on a multi-core machine) decodes about that many times faster, each thread holding its own
-/// dictionary, so as many as fit in [`MEMORY_KB`], at most 4. A decoder given a memory limit
-/// decodes on one thread, so the limit is checked here, and given to the decoder only for one.
-fn decode_threads(dict_kb: usize) -> u32 {
-    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
-    (cpus.min(MEMORY_KB / dict_kb.max(1)).max(1)) as u32
+/// How many threads a block decode may use (default one). The player's loads run beside a game, so
+/// only the command line tool asks for more ([`set_decode_threads`]).
+static THREADS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+/// Let block decodes use up to `n` threads where [`checked_lzma2_units`] allows it.
+pub fn set_decode_threads(n: u32) {
+    THREADS.store(n.clamp(1, 4), std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Whether blocks kept for `root` are held until a [`crate::BlockScope`] ends.
-static HOLD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The most a multi-threaded decode may hold: a block of at most this unpacked, in units (stretches
+/// between dictionary resets) of at most this each.
+const MT_MAX: u64 = 64 << 20;
 
-pub(crate) fn hold() {
-    HOLD.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+/// Walk the LZMA2 chunk headers of `block`'s packed stream, which says how much each chunk unpacks to
+/// without decoding anything, and return the largest unit (the data between dictionary resets) if the
+/// stream is a single LZMA2 coder whose chunks add up to the declared unpacked size, and that is within
+/// [`MT_MAX`]. `None`: not that, or not provably small, so a caller decodes on one thread.
+///
+/// Why: the crate's multi-threaded LZMA2 reader decodes each unit whole into memory, up to `threads`
+/// of them ahead, and only has a memory limit when single-threaded (the crate treats
+/// `MAX_MEM_LIMIT_KB`, which `usize::MAX / 1024` is, as "no limit"). A header that lies about sizes
+/// could otherwise make it hold far more than it declared. Chunk headers fix the unpacked size of every
+/// chunk, so what is checked here is what the decoder produces.
+fn checked_lzma2_units(archive: &Archive, block: usize, f: &mut File) -> Option<u64> {
+    use sevenz_rust2::EncoderMethod as M;
+    use std::io::{Read, Seek, SeekFrom};
+    let b = &archive.blocks[block];
+    if b.coders.len() != 1 || b.coders[0].encoder_method_id() != M::ID_LZMA2 || b.get_unpack_size() > MT_MAX {
+        return None;
+    }
+    let pack = *archive.stream_map.block_first_pack_stream_index().get(block)?;
+    let start = sevenz_rust2::SIGNATURE_HEADER_SIZE
+        + archive.pack_pos()
+        + *archive.stream_map.pack_stream_offsets().get(pack)?;
+    let end = start + *archive.pack_sizes().get(pack)?;
+    let (mut at, mut total, mut unit, mut biggest) = (start, 0u64, 0u64, 0u64);
+    while at < end {
+        f.seek(SeekFrom::Start(at)).ok()?;
+        let mut h = [0u8; 6];
+        let n = f.read(&mut h).ok()?;
+        let control = *h.first().filter(|_| n > 0)?;
+        match control {
+            0 => break,
+            1 | 2 => {
+                // An uncompressed chunk: 1 resets the dictionary.
+                if n < 3 {
+                    return None;
+                }
+                let size = u16::from_be_bytes([h[1], h[2]]) as u64 + 1;
+                if control == 1 {
+                    biggest = biggest.max(unit);
+                    unit = 0;
+                }
+                unit += size;
+                total += size;
+                at += 3 + size;
+            }
+            0x80..=0xFF => {
+                if n < 5 {
+                    return None;
+                }
+                let unpacked = (((control & 0x1F) as u64) << 16 | u16::from_be_bytes([h[1], h[2]]) as u64) + 1;
+                let packed = u16::from_be_bytes([h[3], h[4]]) as u64 + 1;
+                if control >= 0xE0 {
+                    biggest = biggest.max(unit);
+                    unit = 0;
+                }
+                unit += unpacked;
+                total += unpacked;
+                at += 5 + (control >= 0xC0) as u64 + packed;
+            }
+            _ => return None,
+        }
+        if total > b.get_unpack_size() {
+            return None;
+        }
+    }
+    biggest = biggest.max(unit);
+    (total == b.get_unpack_size() && biggest <= MT_MAX).then_some(biggest)
 }
 
-pub(crate) fn unhold() {
-    HOLD.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+/// Whether blocks kept for a folder are held until its [`crate::BlockScope`] ends.
+static HOLDS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+pub(crate) fn hold(root: &Path) {
+    HOLDS.lock().unwrap_or_else(|p| p.into_inner()).push(root.to_path_buf());
 }
 
-pub(crate) fn held() -> bool {
-    HOLD.load(std::sync::atomic::Ordering::SeqCst) > 0
+pub(crate) fn unhold(root: &Path) {
+    let mut h = HOLDS.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(i) = h.iter().position(|r| r == root) {
+        h.remove(i);
+    }
+}
+
+/// Whether a scope holds `root`'s blocks now.
+pub(crate) fn held(root: &Path) -> bool {
+    HOLDS.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|r| r == root)
 }
 
 /// Drop what the cache kept of the archives under `root` (a set load or scan
@@ -260,33 +340,42 @@ impl SevenZ {
             let mut files = Vec::new();
             let mut bytes = 0;
             let mut at = self.archive.stream_map.block_first_file_index[block];
-            BlockDecoder::new_with_memory_limit(
-                threads,
-                if threads > 1 { usize::MAX / 1024 } else { MEMORY_KB },
-                block,
-                &self.archive,
-                &pass,
-                &mut f,
-            )
-            .for_each_entries(&mut |e, r| {
-                let file = at;
-                at += 1;
-                if e.has_stream && e.size > 0 && e.size <= MAX_MEMBER && (keep_all || file == want) {
-                    // (Exact capacity: a grown buffer's spare room would count against the budget unseen.)
-                    let mut buf = Vec::with_capacity(e.size as usize);
-                    r.read_to_end(&mut buf)?;
-                    bytes += buf.len();
-                    files.push((file, buf));
-                }
-                Ok(keep_all || file != want)
-            })?;
+            // One thread: the crate checks the dictionary against MEMORY_KB and streams. Several: it
+            // checks nothing (see `checked_lzma2_units`, which has vetted this block), and the decode
+            // never stops early (`keep_all`: the block is within the budget).
+            let limit = if threads > 1 { usize::MAX / 1024 } else { MEMORY_KB };
+            BlockDecoder::new_with_memory_limit(threads, limit, block, &self.archive, &pass, &mut f).for_each_entries(
+                &mut |e, r| {
+                    let file = at;
+                    at += 1;
+                    if e.has_stream && e.size > 0 && e.size <= MAX_MEMBER && (keep_all || file == want) {
+                        // (Exact capacity: a grown buffer's spare room would count against the budget unseen.)
+                        let mut buf = Vec::with_capacity(e.size as usize);
+                        r.take(e.size).read_to_end(&mut buf)?;
+                        bytes += buf.len();
+                        files.push((file, buf));
+                    }
+                    Ok(keep_all || file != want)
+                },
+            )?;
             Ok((files, bytes))
         };
         let dict = dictionary_kb(&self.archive, block);
         if dict > MEMORY_KB {
             return Err(err(format!("needs {} MB of memory to decode, more than allowed", dict / 1024)));
         }
-        let (files, bytes) = run(decode_threads(dict)).map_err(|e| err(describe(&e)))?;
+        let wanted = THREADS.load(std::sync::atomic::Ordering::Relaxed);
+        let threads = if wanted > 1 && keep_all {
+            let mut f = File::open(&self.path).map_err(|e| err(e.to_string()))?;
+            match checked_lzma2_units(&self.archive, block, &mut f) {
+                // Each thread holds a dictionary and a unit being decoded, and units queue up behind them.
+                Some(unit) => wanted.min((MEMORY_KB as u64 / (dict as u64 + unit / 1024 + 1)).max(1) as u32),
+                None => 1,
+            }
+        } else {
+            1
+        };
+        let (files, bytes) = run(threads).map_err(|e| err(describe(&e)))?;
         Ok(Kept { path: self.path.clone(), stamp: self.stamp.clone(), block, bytes, files })
     }
 
@@ -576,6 +665,43 @@ pub(crate) mod tests {
             Ok(z) => z.read("x.bin").unwrap().unwrap_err(),
         };
         assert!(msg.contains("encrypted"), "{msg}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn lzma2_chunk_headers_vouch_for_a_multi_threaded_decode_only_when_they_add_up() {
+        let a = body(5, 300_000);
+        let (dir, path) = write("mtguard", &sevenz_of(&[("a", &a)], true));
+        let z = SevenZ::open(&path).unwrap();
+        let mut f = File::open(&path).unwrap();
+        let unit = checked_lzma2_units(&z.archive, 0, &mut f).expect("an honest archive is vouched for");
+        assert_eq!(unit, 300_000, "one unit, the whole block");
+        // A chunk header that claims another size than the block declares is not vouched for.
+        let mut bytes = std::fs::read(&path).unwrap();
+        assert!(bytes[32] >= 0x80, "the first byte of the packed stream is an LZMA2 chunk control byte");
+        bytes[32 + 2] ^= 0x01;
+        std::fs::write(&path, &bytes).unwrap();
+        let mut f = File::open(&path).unwrap();
+        assert_eq!(checked_lzma2_units(&z.archive, 0, &mut f), None);
+        // A block with another coder (BCJ2 from 7-Zip) is not either.
+        let (d2, p2) = write("mtguard2", include_bytes!("../testdata/bcj2.7z"));
+        let z2 = SevenZ::open(&p2).unwrap();
+        let mut f = File::open(&p2).unwrap();
+        assert_eq!(checked_lzma2_units(&z2.archive, 0, &mut f), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&d2).unwrap();
+    }
+
+    #[test]
+    fn a_threaded_read_gives_the_same_bytes_and_the_dictionary_is_capped_by_the_block_size() {
+        let a = body(7, 200_000);
+        let (dir, path) = write("mtread", &sevenz_of(&[("a", &a)], true));
+        set_decode_threads(4);
+        let z = SevenZ::open(&path).unwrap();
+        assert_eq!(z.read("a").unwrap().unwrap(), a);
+        set_decode_threads(1);
+        // The LZMA2 dictionary of a 200 kB block counts as the block's size, not the declared dictionary.
+        assert!(dictionary_kb(&z.archive, 0) <= 256);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

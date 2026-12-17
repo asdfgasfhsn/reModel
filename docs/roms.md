@@ -42,7 +42,8 @@ cache for the whole process, least recently used out first, within 256 MB in
 all (a block over that is not kept and is decoded again for each chip it
 holds: slow but bounded). That figure bounds what is kept between reads, not
 the peak: a block being decoded (up to its unpacked size, or a chip's size for
-a block over the budget) and the decoder's dictionary come on top. The
+a block over the budget) and the decoder's dictionary come on top, and with
+threads each holds a dictionary and a unit. The
 archives themselves hold nothing, so scanning a folder of many large 7z sets
 does not pile up memory; a set load or a scan drops what it cached when it
 ends. When a block is decoded for a by-content search, the SHA-1 of every
@@ -58,17 +59,34 @@ A cold by-content search through 32 solid 7z archives (559 MB, the 32 sets
 here repacked by 7-Zip, `verify` of the last one alphabetically): 48.8 s
 before the hash-cache change and 24.6 s after, peak 353 and 326 MiB.
 
-Scanning is cheap because it does not unpack. `crates/romset/src/games/chip_crcs.rs`
-holds the CRC-32 of each manifest chip by SHA-1 (metadata only, made by
-`tools/gen-chip-crcs.py`, `make chip-crcs`). A scan (the launcher's start,
-`make scan`) takes an archive member whose directory CRC-32 and size are a
-chip's as that chip, zip or 7z, without reading it; a chip not in the table is
-hashed as before. Loading a set always reads the chips and checks their SHA-1
-(a member with the right CRC-32 is tried first, so a by-content load unpacks
-one member, not every member of the size). `make scan` keeps decoded blocks
-across the loads it makes (a game, then its variants), and a 7z block's LZMA2
-data packed in several chunks (7-Zip's default on several cores) is decoded on
-up to 4 threads when the dictionaries fit in 256 MB.
+A listing does not unpack. `crates/romset/src/games/chip_crcs.rs` holds the
+CRC-32 of each manifest chip, keyed by its SHA-1, as DAT files carry them:
+identifiers only (name, size, hashes), no ROM content. It is generated from
+the sets in a local ROM folder by `tools/gen-chip-crcs.py` (`make chip-crcs`,
+which merges with what is there); run it when a game, or a chip, is added or
+changed (a chip missing from it still works, a scan hashes it). The
+launcher's start-up scan and the set listing of `make scan` take an archive
+member whose directory CRC-32 and size are a chip's as that chip, zip or 7z,
+without reading it; a chip not in the table is hashed as before. Loading a set
+always reads the chips and checks their SHA-1 (a member with the right CRC-32
+is tried first, so a by-content load unpacks one member, not every member of
+the size), and `make scan` loads every set it lists to verify it, so it does
+unpack; it keeps decoded blocks across those loads (per ROM folder, a game and
+then its variants).
+
+Threads. The player decodes a block on one thread, so loads running beside a
+game take one core. The command line tool (`make scan`, `verify`, benchmarks)
+may use up to 4. The crate's multi-threaded LZMA2 reader decodes each unit (the
+stretch between dictionary resets) whole into memory, several ahead, and it
+has no memory limit when threaded (it treats `usize::MAX / 1024` KiB as "no
+limit"; with a limit it decodes on one thread). So reModel uses more than one
+thread only for a block that is a single LZMA2 coder of at most 64 MiB whose
+chunk headers, walked before decoding (they fix every chunk's unpacked size),
+add up to the declared size with no unit over 64 MiB, and it never stops such a
+decode early. Other blocks decode on one thread under the 256 MB limit, which
+the crate checks against the smaller of the declared dictionary and the block's
+size. Archives 7-Zip packs with `-mmt1`, or in one unit, decode on one thread
+(about 4x slower on those).
 
 Cold and warm `make scan` on the 32 sets here (61 supported games, 93 listed
 with variants; 559 MB as solid 7z made by 7-Zip 26.03 `-mx=1`, named

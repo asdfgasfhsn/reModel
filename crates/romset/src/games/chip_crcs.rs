@@ -1,5 +1,5 @@
-//! CRC-32 of each manifest chip by SHA-1, made by `tools/gen-chip-crcs.py` (metadata only:
-//! no ROM data). A scan matches an archive member's directory CRC-32 and size against it, so it
+//! CRC-32 of each manifest chip, keyed by SHA-1, made by `tools/gen-chip-crcs.py` (identifiers only:
+//! no ROM content). A scan matches an archive member's directory CRC-32 and size against it, so it
 //! need not unpack the member; loading a set still checks the SHA-1.
 
 pub static CHIP_CRCS: &[(&str, u32)] = &[

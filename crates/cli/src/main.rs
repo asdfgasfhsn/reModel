@@ -1267,6 +1267,8 @@ fn dispatch_no_roms(o: &Opts) -> Option<ExitCode> {
 
 fn main() -> ExitCode {
     recomp::register();
+    // The tool's loads and scans may unpack a 7z set on several threads (the player's stay on one).
+    romset::set_decode_threads(4);
     model2::set_app_version(remodel_version::VERSION);
     let o = match parse_opts() {
         Ok(o) => o,
