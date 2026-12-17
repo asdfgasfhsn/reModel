@@ -314,8 +314,8 @@ Window-space Y runs upward: sy = 512 − wy.
   windows always on top. *Unconfirmed: to be re-derived (provenance review)*; code:
   `raster.rs`. A game that overlaps windows or polygons of equal key would confirm it.
 - Translucency is not blending (§5.4), so painter order is enough. The "previous z" start
-  value is a large constant (*Unconfirmed: to be re-derived (provenance review)*; zero
-  gunner-style lists that start with a "previous z" key would confirm it).
+  value is a large constant (*Unconfirmed: to be re-derived (provenance review)*; a
+  list whose first polygon uses the "previous z" key would confirm it).
 
 ---
 

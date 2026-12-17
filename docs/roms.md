@@ -17,8 +17,7 @@ changes, whether it runs on its parent's manifest and what it needs. A supported
   links, the full chip list of every set and, through its order and its
   descriptions ("Model 2A", "Model 2B", "Model 2C"), the board. It is a third
   party's catalogue: good for names and completeness, unconfirmed for boards.
-- **gk**: general knowledge, mostly MAME's driver. Unconfirmed. MAME does
-  not run `topskatr`, so its board facts are hypotheses (see `docs/hw/model2c.md` and `docs/architecture.md`).
+- **gk**: general knowledge. Unconfirmed, so its board facts are hypotheses (see `docs/hw/model2c.md` and `docs/architecture.md`).
 
 ## What's in the folder
 
@@ -198,8 +197,8 @@ games, ranked by how little new work each needs:
    §6).
 6. **`dynmcopc`, Dynamite Cop (2C).** Simplest controls (digital) and the
    3.2.8 driver, but it's a clone whose data chips were named for the 2A
-   board, so which chip goes where on 2C has to come from MAME (gk) and then
-   the game.
+   board, so which chip goes where on 2C has to come from general knowledge (gk)
+   and then the game.
 7. **`stcc`, Sega Touring Car Championship.** Done, with music: it
    needed no new boards to run (its drive board is never checked, the
    link is off by default, nothing waits on the DSB1), but geometrizer
