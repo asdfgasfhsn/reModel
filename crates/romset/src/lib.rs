@@ -7,6 +7,7 @@
 //! A ROM directory holds sets as MAME does, by set name: `ROOT/<set>.zip`
 //! or unpacked in `ROOT/<set>/`. Loose chips directly in `ROOT` also work.
 
+pub mod archive;
 pub mod bindings;
 pub mod controls;
 pub mod datadir;
@@ -17,6 +18,8 @@ pub mod kept;
 pub mod locate;
 pub mod operator;
 pub mod pokes;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod sevenz;
 mod sha1;
 pub mod variants;
 pub mod zip;
@@ -1086,7 +1089,7 @@ impl fmt::Display for Error {
             }
             Error::Missing { name, root, set } => {
                 let r = root.display();
-                write!(f, "{name}: not in {r}/{set}/, {r}/{set}.zip or {r}/")
+                write!(f, "{name}: not in {r}/{set}/, {r}/{set}.zip, {r}/{set}.7z or {r}/")
             }
             Error::Zip(e) => write!(f, "{e}"),
         }
@@ -1138,16 +1141,22 @@ pub struct ChipSource {
 /// looked for by its name; [`Locator`] looks by content.
 struct Places {
     root: PathBuf,
-    list: Vec<(PathBuf, Option<Arc<zip::Zip>>)>,
+    list: Vec<(PathBuf, Option<Arc<archive::Archive>>)>,
 }
 
 impl Places {
     fn open(root: &Path, game: &Game) -> Result<Self, Error> {
         let mut list = Vec::new();
         for set in std::iter::once(game.id).chain(game.parent) {
-            let zip_path = root.join(format!("{set}.zip"));
-            let archive =
-                if zip_path.is_file() { Some(Arc::new(zip::Zip::open(&zip_path).map_err(Error::Zip)?)) } else { None };
+            // `<set>.zip`, else `<set>.7z`.
+            let mut archive = None;
+            for ext in archive::EXTENSIONS {
+                let path = root.join(format!("{set}.{ext}"));
+                if path.is_file() {
+                    archive = Some(Arc::new(archive::Archive::open(&path).map_err(Error::Zip)?));
+                    break;
+                }
+            }
             list.push((root.join(set), archive));
         }
         Ok(Places { root: root.to_path_buf(), list })
@@ -1179,8 +1188,8 @@ impl Places {
 
 /// The zip or folder a chip's `from` names (`a.zip:member` gives `a.zip`).
 fn container(from: &str) -> String {
-    match from.rfind(".zip:") {
-        Some(i) => from[..i + 4].to_string(),
+    match from.rfind(".zip:").or_else(|| from.rfind(".7z:")) {
+        Some(i) => from[..from[i..].find(':').map_or(from.len(), |c| i + c)].to_string(),
         None => Path::new(from).parent().map_or(from.to_string(), |p| p.display().to_string()),
     }
 }
@@ -1482,7 +1491,7 @@ pub fn pack_sets(game: &Game) -> impl Iterator<Item = &'static str> {
     std::iter::once(game.id).chain(game.parent.filter(|_| !own))
 }
 
-/// Set names in ROM directory `root`: `<set>.zip` files and directories.
+/// Set names in ROM directory `root`: `<set>.zip` and `<set>.7z` files and directories.
 pub fn sets_in(root: &Path) -> Vec<String> {
     let mut sets: Vec<String> = fs::read_dir(root)
         .into_iter()
@@ -1491,7 +1500,8 @@ pub fn sets_in(root: &Path) -> Vec<String> {
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
             let kind = e.file_type().ok()?;
-            match name.strip_suffix(".zip") {
+            let stripped = archive::EXTENSIONS.iter().find_map(|x| name.strip_suffix(&format!(".{x}")));
+            match stripped {
                 Some(set) if kind.is_file() => Some(set.to_string()),
                 None if kind.is_dir() => Some(name),
                 _ => None,
@@ -1926,6 +1936,72 @@ mod locate_tests {
         let (set, warnings) = load(plain, &root, false).unwrap();
         expect(&set, SEEDS.map(|s| s.wrapping_add(100)));
         assert!(warnings.is_empty());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_set_in_a_7z_is_found_by_name_and_by_content() {
+        use crate::sevenz::tests::sevenz_of;
+        let g = game("t_sevenz", None, NAMES, SEEDS, true);
+        let chips: Vec<Vec<u8>> = SEEDS.iter().map(|&s| chip(s)).collect();
+        for solid in [true, false] {
+            // By name: <set>.7z holding the chips under their manifest names.
+            let root = tmp("sevenz-name");
+            let named: Vec<(&str, &[u8])> = NAMES.iter().copied().zip(chips.iter().map(|c| c.as_slice())).collect();
+            fs::write(root.join("t_sevenz.7z"), sevenz_of(&named, solid)).unwrap();
+            let (set, warnings) = load(g, &root, true).unwrap();
+            expect(&set, SEEDS);
+            assert!(warnings.is_empty());
+            assert!(set.sources_text().contains("t_sevenz.7z:"), "{}", set.sources_text());
+            assert_eq!(sets_in(&root), ["t_sevenz"]);
+            fs::remove_dir_all(&root).unwrap();
+            // By content: any archive name, any member names.
+            let root = tmp("sevenz-content");
+            let odd: Vec<(&str, &[u8])> =
+                [("q/9", &chips[3]), ("q/1", &chips[1]), ("q/7", &chips[0]), ("q/2", &chips[2])]
+                    .iter()
+                    .map(|&(n, c)| (n, c.as_slice()))
+                    .collect();
+            fs::write(root.join("mixed.7z"), sevenz_of(&odd, solid)).unwrap();
+            let (set, warnings) = load(g, &root, true).unwrap();
+            expect(&set, SEEDS);
+            assert!(warnings.is_empty());
+            assert!(has_every_chip(g, &mut Locator::new(&root), &mut HashCache::memory()));
+            fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_zip_wins_over_a_7z_of_the_same_set() {
+        use crate::sevenz::tests::sevenz_of;
+        let g = game("t_both", None, NAMES, SEEDS, false);
+        let root = tmp("both");
+        let zipped: Vec<Vec<u8>> = SEEDS.iter().map(|&s| chip(s)).collect();
+        let other: Vec<Vec<u8>> = [11u8, 13, 15, 17].iter().map(|&s| chip(s)).collect();
+        let pairs = |c: &'_ [Vec<u8>]| -> Vec<(&'static str, Vec<u8>)> {
+            NAMES.iter().copied().zip(c.iter().cloned()).collect()
+        };
+        let (zp, sp) = (pairs(&zipped), pairs(&other));
+        let zr: Vec<(&str, &[u8])> = zp.iter().map(|(n, c)| (*n, c.as_slice())).collect();
+        let sr: Vec<(&str, &[u8])> = sp.iter().map(|(n, c)| (*n, c.as_slice())).collect();
+        fs::write(root.join("t_both.zip"), archive_of(&zr, 8)).unwrap();
+        fs::write(root.join("t_both.7z"), sevenz_of(&sr, true)).unwrap();
+        let (set, _) = load(g, &root, false).unwrap();
+        expect(&set, SEEDS);
+        // Without the zip the 7z is used.
+        fs::remove_file(root.join("t_both.zip")).unwrap();
+        let (set, _) = load(g, &root, false).unwrap();
+        expect(&set, [11, 13, 15, 17]);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_7z_set_says_which_file() {
+        let g = game("t_bad7z", None, NAMES, SEEDS, true);
+        let root = tmp("bad7z");
+        fs::write(root.join("t_bad7z.7z"), b"7z\xbc\xaf\x27\x1c garbage garbage garbage garbage").unwrap();
+        let e = load(g, &root, true).err().expect("no set");
+        assert!(e.to_string().contains("t_bad7z.7z"), "{e}");
         fs::remove_dir_all(&root).unwrap();
     }
 

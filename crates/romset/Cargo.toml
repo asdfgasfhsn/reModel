@@ -13,3 +13,10 @@ remodel-png.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 dirs = "6.0.0"
+# 7z archives (native only): pure Rust, Apache-2.0. Decoders for LZMA, LZMA2,
+# PPMd, BZip2, Deflate and the BCJ/BCJ2/delta filters; no encryption.
+sevenz-rust2 = { version = "0.28", default-features = false, features = ["ppmd", "bzip2", "deflate"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# Tests write their own 7z archives from synthetic bytes.
+sevenz-rust2 = { version = "0.28", default-features = false, features = ["ppmd", "bzip2", "deflate", "compress"] }

@@ -22,6 +22,22 @@ changes, whether it runs on its parent's manifest and what it needs. A supported
   been reviewed, and what remains unconfirmed is marked in the docs and is being
   re-derived from the games and manuals. gk board facts are hypotheses (see `docs/hw/model2c.md` and `docs/architecture.md`).
 
+## Formats reModel accepts
+
+A ROM folder holds sets as MAME keeps them, in any mix of:
+
+- `<set>.zip` (stored or deflated members);
+- `<set>.7z`, solid or not (since 0.21.0; #51, for people who keep their sets in 7z so as not to duplicate them). Read with the pure-Rust `sevenz-rust2` crate (Apache-2.0): LZMA, LZMA2, PPMd, BZip2 and Deflate, with the BCJ, BCJ2 and delta filters. Encrypted archives are refused. Native builds only; the browser build reads zips;
+- `<set>/` folders of loose chips, and loose chips in the folder itself.
+
+Where a set has both a zip and a 7z, the zip is read. Chips are taken by SHA-1,
+under any member name, in an archive of any name (up to 4 folders down), as
+with zips. An archive file over 128 MB is not taken for a set. A solid 7z is
+decoded one compressed block at a time: the block holding a chip is unpacked
+once, kept in memory (one block, up to 512 MB unpacked) while the set loads,
+and dropped afterwards; a larger block is unpacked again for each chip it holds
+(slow but bounded). Measured (LZMA2, `dynamcop`, 35 chips, hashes cache off, `verify`): zip 1.8 s, solid 7z 2.3 s, non-solid 7z 2.3 s; the same state hash as the zip in `make bench` for `lastbrnx` from a solid and a non-solid 7z.
+
 ## What's in the folder
 
 - 32 set zips, each byte-identical to the "Model 2 Romset (Merged)" folder

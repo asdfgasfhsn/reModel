@@ -110,7 +110,7 @@ From source: requires a Rust toolchain (stable) and `make`.
 ```sh
 make help                          # every target, always current
 make check                         # format, clippy, tools/lock test, unit tests, browser-build type-check (no ROMs needed)
-# put your ROM sets in ./rom, as MAME keeps them (rom/topskatr.zip or rom/topskatr/)
+# put your ROM sets in ./rom, as MAME keeps them (rom/topskatr.zip, rom/topskatr.7z or rom/topskatr/)
 make verify                        # check the chips against known-good hashes
 make scan                          # list the sets found in rom/
 make play                          # the launcher: pick a game, then play (on the JITs, docs/jit.md)

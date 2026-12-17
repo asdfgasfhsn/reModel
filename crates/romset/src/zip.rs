@@ -158,19 +158,7 @@ impl Zip {
     /// at the top of the archive, else the first one of that name in any
     /// folder. Case-insensitive.
     fn entry(&self, name: &str) -> Option<&Entry> {
-        let want = name.to_ascii_lowercase();
-        if want.contains('/') {
-            let tail = format!("/{want}");
-            return self.entries.iter().find(|e| {
-                let n = e.name.to_ascii_lowercase();
-                n == want || n.ends_with(&tail)
-            });
-        }
-        let base = |n: &str| n.rsplit('/').next().unwrap_or(n).to_ascii_lowercase();
-        self.entries
-            .iter()
-            .find(|e| e.name.to_ascii_lowercase() == want)
-            .or_else(|| self.entries.iter().find(|e| base(&e.name) == want))
+        crate::archive::pick_name(self.entries.iter().map(|e| e.name.as_str()), name).map(|i| &self.entries[i])
     }
 
     /// Whether the archive has a member `name` (as [`Zip::read`] finds it).

@@ -1656,7 +1656,7 @@ fn cmd_scan(o: &Opts) -> ExitCode {
     let rom_dir = &o.rom_dir;
     let sets = romset::sets_with_clones(rom_dir);
     if sets.is_empty() {
-        eprintln!("no sets in {} (expected <set>.zip or <set>/)", rom_dir.display());
+        eprintln!("no sets in {} (expected <set>.zip, <set>.7z or <set>/)", rom_dir.display());
         return ExitCode::FAILURE;
     }
     let mut supported = 0;

@@ -893,7 +893,7 @@ state-roundtrip: release ## Save state round trips for several sets at several f
 	@set -e; mkdir -p $(OUT)/state-rt; bad=0; \
 	for g in $(STATE_RT_GAMES); do \
 	  folder=$$($(REMODEL) --game $$g --rom $(ROM) rom-folder 2>/dev/null) || folder=$$g; \
-	  if [ ! -e $(ROM)/$$folder ] && [ ! -e $(ROM)/$$folder.zip ]; then echo "state-rt      $$g: no ROMs (not checked)"; continue; fi; \
+	  if [ ! -e $(ROM)/$$folder ] && [ ! -e $(ROM)/$$folder.zip ] && [ ! -e $(ROM)/$$folder.7z ]; then echo "state-rt      $$g: no ROMs (not checked)"; continue; fi; \
 	  eval "in=\$${STATE_RT_INPUT_$$g:-$(BENCH_INPUT)}"; \
 	  run="$(CAP) $(REMODEL) --game $$g --rom $(ROM) --out $(OUT)/state-rt --input $$in"; \
 	  $$run run $(STATE_RT_STEPS) >/dev/null; \

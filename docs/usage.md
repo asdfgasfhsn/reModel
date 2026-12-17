@@ -36,10 +36,10 @@ make m68k-tests       # 68000 core vs the SingleStepTests suite (fetches ~200 MB
 make z80-test         # Z80 core vs the zexdoc/zexall exercisers in out/z80-tests (docs/hw/z80.md)
 make sharc-test       # ADSP-21062 (SHARC) tests, plus the 2B programs if captured (docs/hw/adsp2106x.md)
 
-# With ROM sets in ./rom, as MAME keeps them (rom/topskatr.zip, or unpacked in rom/topskatr/):
+# With ROM sets in ./rom, as MAME keeps them (rom/topskatr.zip or rom/topskatr.7z, or unpacked in rom/topskatr/):
 make games            # the games with manifests
 make verify           # check every chip
-make scan             # list the sets in rom/ (MAME zips or folders) and check the supported ones
+make scan             # list the sets in rom/ (MAME zips, 7z archives or folders) and check the supported ones
 make colour-survey     # each game's colour translation tables (tile column shape, 3D tables, fades), one line a game
 make boot             # boot record and system-table entry points
 make analyze          # code discovery -> out/topskatr/program.lst
