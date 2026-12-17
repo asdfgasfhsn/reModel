@@ -38,6 +38,9 @@ const PING_EVERY: Duration = Duration::from_millis(500);
 const RETAIN: u64 = 256;
 /// Checkpoint hashes carried in each packet.
 const HASHES: usize = 8;
+/// How long a peer that has not been heard from at all since the game started may stay silent
+/// before it counts as gone (its game may be loading), where a peer heard from has the timeout.
+pub const START_GRACE: Duration = Duration::from_secs(30);
 
 /// A host that has left, and how the survivors are agreeing its drop frame.
 #[derive(Clone, Debug)]
@@ -127,6 +130,9 @@ struct Peer {
     acked: u64,
     last_send: Instant,
     last_heard: Instant,
+    /// Anything has been heard from the peer since the session began. Until then the peer may
+    /// still be loading its game (seconds on a slow machine), so it gets `START_GRACE`, not the timeout.
+    heard: bool,
     /// A record of the peer's arrived and its acknowledgement is owed since this time.
     owe_ack: Option<Instant>,
     /// A record of ours the peer has not been sent yet.
@@ -149,6 +155,8 @@ struct Peer {
 
 pub struct Session {
     pub net: Net,
+    /// How long a peer not heard from at all may be silent (see `START_GRACE`); tests shorten it.
+    pub grace: Duration,
     pub me: usize,
     names: Vec<String>,
     pub params: Params,
@@ -209,6 +217,7 @@ impl Session {
                     acked: 0,
                     last_send: now - Duration::from_secs(1),
                     last_heard: now,
+                    heard: false,
                     owe_ack: None,
                     fresh: false,
                     rtt_ms: None,
@@ -227,6 +236,7 @@ impl Session {
         let names = crate::names::display_names(&params.hosts.iter().map(|h| h.name.clone()).collect::<Vec<_>>());
         Session {
             net,
+            grace: START_GRACE,
             me,
             names,
             params,
@@ -517,6 +527,23 @@ impl Session {
         events
     }
 
+    /// Something arrived from host `h`: it is alive.
+    fn hear(&mut self, h: usize) -> Option<()> {
+        let p = self.peers[h].as_mut()?;
+        p.last_heard = Instant::now();
+        p.heard = true;
+        Some(())
+    }
+
+    /// The game is up and about to run its first frame: a peer not heard from yet is timed from
+    /// now, not from when the session was agreed (the game's load time is not silence).
+    pub fn begin(&mut self) {
+        let now = Instant::now();
+        for p in self.peers.iter_mut().flatten().filter(|p| !p.heard) {
+            p.last_heard = now;
+        }
+    }
+
     fn liveness(&mut self) {
         let timeout = Duration::from_millis(self.params.timeout_ms as u64);
         // Records of a leaver that no player left holds (a second player lost before it could relay
@@ -536,7 +563,8 @@ impl Session {
                 continue;
             }
             if let Some(p) = &self.peers[h] {
-                if p.last_heard.elapsed() > timeout {
+                let limit = if p.heard { timeout } else { timeout.max(self.grace) };
+                if p.last_heard.elapsed() > limit {
                     self.depart(h, true);
                 }
             }
@@ -810,7 +838,7 @@ impl Session {
                 }
             }
         }
-        self.peers[h].as_mut()?.last_heard = Instant::now();
+        self.hear(h)?;
         Some(())
     }
 
@@ -842,7 +870,7 @@ impl Session {
             // Whatever a host that has left still sends is not taken.
             return Some(());
         }
-        self.peers[h].as_mut()?.last_heard = Instant::now();
+        self.hear(h)?;
         let latest = r.u64()?;
         let held_pct = r.u8()?.min(100);
         if r.u8()? as usize != self.peers.len() {
@@ -908,6 +936,7 @@ impl Session {
         {
             let p = self.peers[h].as_mut().unwrap();
             p.last_heard = now;
+            p.heard = true;
             p.held_pct = held_pct;
             p.latest = p.latest.max(latest);
             p.acked = p.acked.max(acks[self.me]);
@@ -982,7 +1011,7 @@ impl Session {
         if count > MAX_FRAMES || count == 0 || first == 0 {
             return None;
         }
-        self.peers[h].as_mut()?.last_heard = Instant::now();
+        self.hear(h)?;
         // Until this host knows the drop frame it cannot tell what is real: the relay is sent again.
         let Some(f) = self.dep[lv].as_ref().and_then(|d| d.decided) else { return Some(()) };
         if first + count as u64 - 1 > f {

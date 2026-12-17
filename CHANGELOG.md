@@ -15,6 +15,9 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- Network link play: a machine whose game takes more than 5 seconds to load after the host starts no longer makes every machine drop every other ("connection was lost - racing on alone", each player alone: the start of #45's Sega Rally report, *cause unconfirmed on the reporter's machines*). The 5-second silence limit now begins at the game's first frame, and a machine not heard from at all gets 30 seconds.
+- Network link play, Sega Touring Car Championship (`stcc`, `stcca`, `stccb`): the host's COUNTRY (and the other settings sharing its byte with LINK TYPE) now reaches the other machines; each machine's LINK TYPE had overwritten the whole byte, so a game set to EXPORT or USA in the test menu ran as JAPAN (#45).
+
 ## 0.21.0-rc3 (2026-12-17): the host's settings in every linked game, a closer network sound queue
 
 A third release candidate for network link play. Everything in 0.21.0-rc2 is in it, and an rc2 machine and an rc3 machine still play together (the protocol stays 6). Benchmark hashes, save states and single-player audio are unchanged.

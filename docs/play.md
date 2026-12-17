@@ -2562,7 +2562,8 @@ controls let go while it is open, so nobody else's race is held up.
 
 **When a player leaves.** The game goes on for the players left. A player
 who quits (the Esc menu, closing the window), whose machine crashes or whose
-connection goes silent for 5 seconds is "gone": a notice says so for a
+connection goes silent for 5 seconds is "gone" (a machine not heard from at all since the game began gets 30 seconds, so a slow
+start-up, with the game still loading when the others are running, is not a leave): a notice says so for a
 few seconds ("Sam left - racing on", or "Sam's connection was lost - racing
 on"; "racing on alone" when no one else is left), and the badge counts
 the players left. The machines agree on the last frame they all have of the leaver's

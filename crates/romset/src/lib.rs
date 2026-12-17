@@ -298,6 +298,10 @@ pub struct LinkSettings {
     /// The size of the store image.
     pub size: usize,
     pub crc: RecordCrc,
+    /// The bits of the role byte that are the role. `0xff` where the whole byte is (the usual); `stcc`'s
+    /// byte holds LINK TYPE in bits 5-7 and other settings (COUNTRY) in the rest, which stay as the base
+    /// has them.
+    pub role_mask: u8,
 }
 
 /// Where a game keeps its operator settings.
@@ -493,7 +497,7 @@ impl LinkSettings {
         if let Some(b) = base {
             e[..b.len().min(self.size)].copy_from_slice(&b[..b.len().min(self.size)]);
         }
-        e[role_off] = role;
+        e[role_off] = (e[role_off] & !self.role_mask) | (role & self.role_mask);
         for &(o, v) in set {
             if o < self.size {
                 e[o] = v;

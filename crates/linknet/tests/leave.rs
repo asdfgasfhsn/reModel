@@ -104,12 +104,27 @@ struct Out {
 /// frame `f`, the record of frame `f + 1 - d`, or of the drop frame if that is earlier (what
 /// `LinkHub` does).
 fn run(sessions: Vec<Session>, frames: u64, d: u64, exits: Vec<Option<(u64, Exit)>>) -> Vec<Out> {
+    run_loading(sessions, frames, d, exits, vec![Duration::ZERO; 8])
+}
+
+/// `run`, where host `h` spends `loads[h]` first loading its game: it does not touch its session
+/// meanwhile, then calls `begin` as the player does when the game is up.
+fn run_loading(
+    sessions: Vec<Session>,
+    frames: u64,
+    d: u64,
+    exits: Vec<Option<(u64, Exit)>>,
+    loads: Vec<Duration>,
+) -> Vec<Out> {
     let handles: Vec<_> = sessions
         .into_iter()
         .enumerate()
         .map(|(h, mut s)| {
             let exit = exits[h];
+            let load = loads[h];
             std::thread::spawn(move || {
+                std::thread::sleep(load);
+                s.begin();
                 let me = s.local_nodes()[0];
                 let n = s.params.nodes();
                 let mut o = Out::default();
@@ -292,4 +307,18 @@ fn a_real_mismatch_still_ends_the_session_after_a_leave() {
         outs[0].end,
         outs[1].end
     );
+}
+
+#[test]
+fn a_game_that_takes_longer_to_load_than_the_timeout_is_no_leaver() {
+    // Every host spends 1.2 s loading (the timeout here is 0.7 s) with nothing pumped, one 1.6 s
+    // more than the rest: nobody is timed out for the silence, and all run to the end together.
+    let s = connect(vec![Faults::default(); 3], 3);
+    let ms = Duration::from_millis;
+    let outs = run_loading(s, 200, 3, vec![None, None, None], vec![ms(1200), ms(1200), ms(2800)]);
+    for (h, o) in outs.iter().enumerate() {
+        assert_eq!(o.end, None, "host {h} ended");
+        assert_eq!(o.ran, 200, "host {h} stopped early");
+        assert!(o.left.is_empty() && o.dropped.is_empty(), "host {h} lost someone: {:?} {:?}", o.left, o.dropped);
+    }
 }

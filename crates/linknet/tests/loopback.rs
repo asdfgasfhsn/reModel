@@ -192,6 +192,7 @@ fn pump_until(s: &mut Session, secs: f32, done: impl Fn(&[Event]) -> bool) -> Ve
 fn a_host_that_goes_silent_has_left_and_the_session_goes_on() {
     let mut s = connect(Faults::default(), vec![Faults::default()], 2);
     let mut a = s.remove(0);
+    a.grace = Duration::ZERO;
     let b = s.remove(0);
     drop(b);
     let ev = pump_until(&mut a, 3.0, |e| e.iter().any(|x| matches!(x, Event::Dropped { .. })));

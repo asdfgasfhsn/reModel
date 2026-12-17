@@ -46,6 +46,7 @@ static SRALLYC: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::ccitt(0, 2, 36, 0xffff, true),
+        role_mask: 0xff,
     },
     role_off: 0x0b,
     roles: &[1, 2, 3, 4],
@@ -91,6 +92,7 @@ static DAYTONA: LinkPlay = LinkPlay {
         fill: 0,
         size: 128,
         crc: RecordCrc::ccitt(8, 0x0a, 0x80, 0, false),
+        role_mask: 0xff,
     },
     role_off: 0x0b,
     roles: &[1, 2],
@@ -140,6 +142,7 @@ static MANXTT: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::ccitt(0, 2, 0x38, 0xffff, true),
+        role_mask: 0xff,
     },
     role_off: 0x0b,
     roles: &[1, 2],
@@ -187,6 +190,7 @@ static INDY500: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::s32a(0x08, 36, 34, S32A_SEED),
+        role_mask: 0xff,
     },
     role_off: 0x1e,
     roles: &[1, 2],
@@ -232,6 +236,7 @@ static MOTORAID: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::s32a(0x08, 36, 34, S32A_SEED),
+        role_mask: 0xff,
     },
     role_off: 0x1e,
     roles: &[1, 2],
@@ -266,6 +271,7 @@ static WAVERUNR: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::s32a(0x08, 36, 34, S32A_SEED),
+        role_mask: 0xff,
     },
     role_off: 0x1e,
     roles: &[1, 2],
@@ -376,6 +382,7 @@ static SGT24H: LinkPlay = LinkPlay {
         fill: 0xff,
         size: SGT24H_IMAGE.len(),
         crc: RecordCrc::byte_sum(0x08, 32, 30, 8),
+        role_mask: 0xff,
     },
     role_off: 0x1b,
     roles: &[1, 0],
@@ -410,6 +417,7 @@ static OVERREV: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::s32a(0x08, 52, 50, 0xdebd_eb00),
+        role_mask: 0xff,
     },
     role_off: 0x36,
     roles: &[1],
@@ -486,6 +494,7 @@ static VON: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 0x418,
         crc: RecordCrc::table(0x14, 0x16, 0x38, 0xdebd_eb00, 0x20c),
+        role_mask: 0xff,
     },
     role_off: 0x28,
     roles: &[1, 0],
@@ -515,8 +524,8 @@ static VON_FREE_PLAY: &[FreePlayByte] = &[
 /// `stcc` (docs/games/stcc.md, docs/hw/eeprom-records.md section 4, link-board.md section 16):
 /// the `SEGASTCb` record in the EEPROM: the magic, a CRC-16 at `0x08` (CCITT, start `0xFFFF`,
 /// complemented, over `0x10`-`0x7F`), a write counter at `0x0C`, then the settings from `0x10`.
-/// LINK TYPE is bits 5-7 of byte `0x10` (0 STAND ALONE, 1-7 CAR 1-7; bit 0 is another setting,
-/// which stays at its default 1). The bytes are what the game writes at its first boot.
+/// LINK TYPE is bits 5-7 of byte `0x10` (0 STAND ALONE, 1-7 CAR 1-7); the low bits are other settings
+/// (COUNTRY is one), which a host's file keeps (`role_mask`). The bytes are what the game writes at its first boot.
 static STCC: LinkPlay = LinkPlay {
     max_nodes: 7,
     settings: LinkSettings {
@@ -529,6 +538,7 @@ static STCC: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::ccitt(8, 0x10, 0x80, 0xffff, true),
+        role_mask: 0xe0,
     },
     role_off: 0x10,
     roles: &[0x21, 0x41, 0x61, 0x81, 0xa1, 0xc1, 0xe1],
@@ -605,6 +615,7 @@ static SKISUPRG: LinkPlay = LinkPlay {
         fill: 0xff,
         size: 128,
         crc: RecordCrc::s32a(0x08, 40, 39, 0xdebd_eb00),
+        role_mask: 0xff,
     },
     role_off: 0x20,
     roles: &[1, 2],
@@ -778,6 +789,28 @@ mod tests {
         }
         // The other games have no SRAM part.
         assert!(!link_play("daytona").unwrap().has_sram_part() && !link_play("von").unwrap().has_sram_part());
+    }
+
+    #[test]
+    fn a_hosts_country_in_stccs_role_byte_survives_the_role() {
+        // `stcc`'s byte 0x10 is LINK TYPE (bits 5-7) and COUNTRY and others (the low bits): a joiner's
+        // role replaces the role bits only (issue #45: the host's EXPORT ran as JAPAN).
+        for id in ["stcc", "stcca", "stccb"] {
+            let p = link_play(id).unwrap();
+            let mut host = p.settings.record.to_vec();
+            host.resize(p.settings.size, p.settings.fill);
+            host[0x10] = 0x07; // stand-alone, country bits changed from the default 0x01
+            p.settings.crc.fix(&mut host);
+            let (base, why) = p.host_base(Some(&host), None, false);
+            assert_eq!(why, None, "{id}");
+            for (i, &role) in p.roles.iter().enumerate() {
+                let img = p.settings.image(base.as_deref(), p.role_off, role, &[]);
+                assert_eq!(img[0x10], role | 0x07 & !0xe0, "{id} machine {i}: role bits and the host's low bits");
+                p.settings.crc.check(&img).unwrap();
+            }
+            // Without a host file the defaults give the roles as before.
+            assert_eq!(p.settings.image(None, p.role_off, p.roles[1], &[])[0x10], p.roles[1]);
+        }
     }
 
     #[test]

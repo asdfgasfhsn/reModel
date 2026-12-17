@@ -135,7 +135,8 @@ impl NetPlay {
         self.emulate.feed(ms, dt);
     }
 
-    pub fn new(sess: linknet::Session, params: &Params, play: &romset::LinkPlay) -> NetPlay {
+    pub fn new(mut sess: linknet::Session, params: &Params, play: &romset::LinkPlay) -> NetPlay {
+        sess.begin();
         let node = params.hosts[sess.me].nodes[0] as usize;
         let sess_names = sess.names().to_vec();
         let n_names = sess_names.len();
