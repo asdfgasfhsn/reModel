@@ -2088,16 +2088,23 @@ fn frame_budget(refresh: Option<f64>, exact: bool) -> Duration {
 /// moves, only when a frame runs.
 const NET_PHASE_FRAME: u64 = 600;
 
-/// `REMODEL_TEST_SLOW_EMU=F` (test only; 0.5 to 1): this machine runs F of the
-/// frames a second the clock asks for, as a slow computer would, to measure
-/// the audio's rate control against steady slowness (docs/play.md, "Test
-/// hooks"). Only on the clock (a network game), not following a display.
+/// `REMODEL_TEST_SLOW_EMU=F` (test only; 0.5 to 1): this machine's own clock
+/// runs at F of the arcade's, as a slow computer would make F of the frames a
+/// second, to measure the audio's rate control against steady slowness
+/// (docs/play.md, "Test hooks"). It applies wherever the game follows the
+/// clock, not a display (a network game, `--exact`, variable refresh, a
+/// headless run), and every conversion between frames and the clock's time.
 fn slow_emu() -> f64 {
     static F: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
     *F.get_or_init(|| {
         let f = std::env::var("REMODEL_TEST_SLOW_EMU").ok().and_then(|v| v.parse::<f64>().ok());
         f.filter(|f| (0.5..1.0).contains(f)).unwrap_or(1.0)
     })
+}
+
+/// The frames a second this machine's clock makes (`FPS`, but for the test hook).
+fn clock_fps() -> f64 {
+    FPS * slow_emu()
 }
 
 fn net_phase() -> Duration {
@@ -2915,7 +2922,7 @@ impl Play {
             let core = g.drawer.core();
             core.forget_frame();
         }
-        self.epoch = Instant::now() - Duration::from_secs_f64(machine.frames as f64 / FPS);
+        self.epoch = Instant::now() - Duration::from_secs_f64(machine.frames as f64 / clock_fps());
         self.session = Some(Session { preview: true, ..Session::new(game, machine, sound, self.values.geo_chip) });
         self.preview.shown = None;
         self.preview.leaving = None;
@@ -3100,7 +3107,7 @@ impl Play {
                 }
                 s.states_loaded.push(path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()));
                 let marked = !s.machine.bus.holds.is_empty();
-                self.epoch = Instant::now() - Duration::from_secs_f64(s.machine.frames as f64 / FPS);
+                self.epoch = Instant::now() - Duration::from_secs_f64(s.machine.frames as f64 / clock_fps());
                 // A jump the motion data doesn't know of; memory the
                 // frame copy's versions don't describe.
                 if let Some(g) = &mut self.gpu {
@@ -3873,7 +3880,7 @@ impl Play {
         {
             return None;
         }
-        pacing::next_frame_at(now, self.epoch, s.machine.frames, FPS)
+        pacing::next_frame_at(now, self.epoch, s.machine.frames, clock_fps())
     }
 
     /// The controller check: what each of the game's buttons holds now,
@@ -4865,7 +4872,7 @@ impl Play {
             self.ff_stop();
             // Paused: keep the clock with the game for when it resumes.
             if let Some(s) = &self.session {
-                self.epoch = now - Duration::from_secs_f64(s.machine.frames as f64 / FPS);
+                self.epoch = now - Duration::from_secs_f64(s.machine.frames as f64 / clock_fps());
             }
             return Ok(0);
         }
@@ -4923,7 +4930,7 @@ impl Play {
                 let f = if k == 1.0 { n } else { self.refreshes / 2 - before / 2 };
                 (frames + f + std::mem::take(&mut self.owed), hz * k / FPS)
             }
-            None => (((now - self.epoch).as_secs_f64() * FPS * slow_emu()) as u64, 1.0),
+            None => (((now - self.epoch).as_secs_f64() * clock_fps()) as u64, 1.0),
         };
         // `--frames`: the game stops at that frame.
         let due =
@@ -5109,7 +5116,7 @@ impl Play {
         // so they are not dropped.
         let late = match self.session.as_ref().map(|s| s.machine.frames) {
             Some(f) if f < due && self.per_refresh().is_some() => (due - f).saturating_sub(self.owed) as f64,
-            Some(f) if f < due => (now - self.epoch).as_secs_f64() * FPS - f as f64,
+            Some(f) if f < due => (now - self.epoch).as_secs_f64() * clock_fps() - f as f64,
             _ => 0.0,
         };
         if let Some(s) = self.session.as_mut() {
@@ -5120,17 +5127,23 @@ impl Play {
                 let credit = std::mem::take(&mut self.net_credit);
                 let held = s.net.as_ref().and_then(|n| n.held_for());
                 let due_f = dt * FPS * speed;
-                let ran_f = match &s.net {
-                    Some(_) => {
-                        self.net_feed.feed(dt, ran as f64 + credit as f64, due_f, held.map(|h| h.as_secs_f64() * FPS))
-                    }
-                    None => sound::kept_feed(due_f, late),
-                };
                 // The hold now, or the longest that ended since the last redraw (one that
                 // cleared through the retry timer is never seen as held).
                 let ended = s.net.as_mut().map(|n| n.take_longest_hold()).unwrap_or_default();
                 let held_frames =
                     held.into_iter().chain(Some(ended).filter(|d| !d.is_zero())).max().map(|h| h.as_secs_f64() * FPS);
+                let ran_f = match &s.net {
+                    // The forgiveness is for the hold still on; what kind of slowness this
+                    // is, for the longest of them (`NetFeed::feed`).
+                    Some(_) => self.net_feed.feed_longest(
+                        dt,
+                        ran as f64 + credit as f64,
+                        due_f,
+                        held.map(|h| h.as_secs_f64() * FPS),
+                        held_frames,
+                    ),
+                    None => sound::kept_feed(due_f, late),
+                };
                 if s.net.is_some() {
                     if let Some(snd) = s.sound.as_mut() {
                         snd.set_net_slow(self.net_feed.steady());
@@ -5193,7 +5206,7 @@ impl Play {
         let frames = self.session.as_ref().map_or(0, |s| s.machine.frames);
         if self.per_refresh().is_some() || frames < due {
             // Following the display (or fell behind): keep the clock current.
-            self.epoch = now - Duration::from_secs_f64(frames as f64 / FPS);
+            self.epoch = now - Duration::from_secs_f64(frames as f64 / clock_fps());
         }
         Ok(ran)
     }
@@ -5310,7 +5323,7 @@ impl Play {
         if let (Ok(1..), Some(s)) = (&result, &self.session) {
             // When the newest frame was due: on the clock, or now when
             // following the display (which sets the clock to now).
-            self.smooth_at = self.epoch + Duration::from_secs_f64(s.machine.frames as f64 / FPS);
+            self.smooth_at = self.epoch + Duration::from_secs_f64(s.machine.frames as f64 / clock_fps());
         }
         let emulate_time = t0.elapsed();
         if let (Ok(ran), Some(s), false) = (&result, &mut self.session, retry) {

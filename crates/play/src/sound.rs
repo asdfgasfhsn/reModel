@@ -199,8 +199,8 @@ impl NetFeed {
     pub const ON_PACE: f64 = model2::pacing::Pace::ON_PACE;
     /// Steady slowness, as against Wi-Fi trouble. A slow peer or a slow
     /// machine makes seconds that run under `STEADY_PACE` of the frames due
-    /// with no hold longer than `STEADY_HOLD` frames (the machine that waits
-    /// holds a frame or two at each boundary; the slow one is not held at
+    /// with no hold of `STEADY_HOLD` frames or more (the machine that waits
+    /// holds a frame at each boundary; the slow one is not held at
     /// all). Trouble on the link holds for several frames at a time, in
     /// clusters (at the game's start, 20 redraws a second held for 2 to 5
     /// frames, now and then 6 or more, at 74 to 88% of the frames due). At
@@ -223,15 +223,29 @@ impl NetFeed {
     /// As `net_feed`, for a redraw `dt` seconds after the last, with the
     /// history of what really ran.
     pub fn feed(&mut self, dt: f64, ran: f64, due: f64, held: Option<f64>) -> f64 {
+        self.feed_longest(dt, ran, due, held, held)
+    }
+
+    /// `feed`, with the longest hold (frames) there was since the last redraw,
+    /// the one still on or one that ended between redraws (`held` is only the
+    /// one still on): what `steady` judges by, since a 2-frame hold that ends
+    /// before the redraw is seen as under a frame or not at all at 60 Hz.
+    pub fn feed_longest(&mut self, dt: f64, ran: f64, due: f64, held: Option<f64>, longest: Option<f64>) -> f64 {
+        let longest = match (held, longest) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
         // A gap (a stall, a pause) and a long hold (a lost connection: followed as it ran, and
         // the rate control's own business) say nothing of the steady rate: left out, so they
         // don't keep the sums low for seconds after.
         let long = held.is_some_and(|h| h >= NET_SHORT_HOLD_FRAMES);
         // A long hold is trouble on the link, whatever the rate was: the cap is on again
         // at once (the rate control would take it for the game stopping, and with the
-        // cap off follow it down without limit), and for the second it is in.
-        if long {
+        // cap off follow it down without limit), and the seconds before it no longer
+        // count: steady slowness has to be seen again.
+        if longest.is_some_and(|h| h >= NET_SHORT_HOLD_FRAMES) {
             self.steady = false;
+            self.low = 0;
         }
         if dt <= model2::pacing::Pace::GAP && !long {
             let k = (-dt / Self::TAU).exp();
@@ -242,7 +256,7 @@ impl NetFeed {
         // in each second with it.
         if dt <= model2::pacing::Pace::GAP {
             self.win = (self.win.0 + ran, self.win.1 + due, self.win.2 + dt);
-            self.win_hold = self.win_hold.max(held.unwrap_or(0.0));
+            self.win_hold = self.win_hold.max(longest.unwrap_or(0.0));
             if self.win.2 >= 1.0 {
                 let low = self.win.1 > 0.0
                     && self.win.0 < self.win.1 * Self::STEADY_PACE
@@ -973,26 +987,56 @@ mod tests {
             ever |= feed.steady();
         }
         assert!(!ever);
-        // A peer that is slow: the waiting machine is held a frame at about 35
-        // redraws a second and runs 90%; the slow one is never held. Both steady.
+        // A peer that is slow: the waiting machine makes 90% of the frames, held a frame at
+        // the redraws that make none; the slow one makes the same and is never held. Both steady.
         for held_one in [true, false] {
             let mut feed = NetFeed::default();
             for i in 0..60 * 30 {
-                let held = held_one && i % 2 == 0 && i % 20 != 0;
-                feed.feed(dt, if held || i % 10 == 0 { 0.0 } else { 1.0 }, 1.0, held.then_some(1.0));
+                let held = held_one && i % 10 == 0;
+                feed.feed(dt, if i % 10 == 0 { 0.0 } else { 1.0 }, 1.0, held.then_some(1.0));
             }
             assert!(feed.steady(), "held a frame: {held_one}");
         }
     }
 
     #[test]
-    fn a_long_hold_ends_steady_slowness_at_once() {
+    fn a_long_hold_ends_steady_slowness_at_once_and_it_has_to_be_seen_again() {
+        let dt = 1.0 / 60.0;
         let mut feed = NetFeed::default();
-        for i in 0..60 * 30 {
-            feed.feed(1.0 / 60.0, if i % 10 == 0 { 0.0 } else { 1.0 }, 1.0, None);
-        }
+        let run = |feed: &mut NetFeed, from: usize, to: usize| {
+            for i in from..to {
+                feed.feed(dt, if i % 10 == 0 { 0.0 } else { 1.0 }, 1.0, None);
+            }
+        };
+        run(&mut feed, 0, 60 * 30);
         assert!(feed.steady());
-        feed.feed(1.0 / 60.0, 0.0, 1.0, Some(NET_SHORT_HOLD_FRAMES));
+        feed.feed(dt, 0.0, 1.0, Some(NET_SHORT_HOLD_FRAMES));
         assert!(!feed.steady());
+        // Not back at the end of that second, nor after a few more: the seconds
+        // before the hold no longer count.
+        run(&mut feed, 0, 60 * 3);
+        assert!(!feed.steady());
+        run(&mut feed, 0, 60 * 3);
+        assert!(feed.steady());
+        // One that ended between redraws counts as much.
+        feed.feed_longest(dt, 1.0, 1.0, None, Some(NET_SHORT_HOLD_FRAMES));
+        assert!(!feed.steady());
+    }
+
+    #[test]
+    fn two_frame_holds_that_end_between_redraws_at_60_hz_are_not_steady() {
+        // The game making 90% of its frames at 60 redraws a second: a hold of 2 frames
+        // every so often, which ends before the next redraw (that one sees at most
+        // one still on). Steady only if the redraw's own view were what is judged.
+        let dt = 1.0 / 60.0;
+        let (mut seen, mut longest) = (NetFeed::default(), NetFeed::default());
+        for i in 0..60 * 30 {
+            let h = i % 10 == 0;
+            let ran = if h { 0.0 } else { 1.0 };
+            seen.feed(dt, ran, 1.0, h.then_some(0.9));
+            longest.feed_longest(dt, ran, 1.0, h.then_some(0.9), h.then_some(2.0));
+        }
+        assert!(seen.steady());
+        assert!(!longest.steady());
     }
 }
