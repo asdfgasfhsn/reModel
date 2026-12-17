@@ -178,6 +178,19 @@ Within a pass, A is in front of B. Two MAME artefacts to be aware of:
 - MAME's own TODO says vcop2 shows a B-over-A priority bug, so the real A/B/3D
   priority logic is probably richer than this. **L**
 
+**Plane A's priority-0 pixel over plane B's priority-1 pixel (found by running
+vcop2, reModel).** On vcop2's stage select (coin-start run, frames about 1320-1500)
+the "SHOOT TO SELECT" text is plane A (map 0) with the priority bit clear, and the
+grey city and arrows are plane B (map 2) with the bit set; scroll, mask and ABSEL
+registers are zero. The game shows the text whole in front of the city. reModel's
+high-priority pass therefore draws plane A's pixel where A is opaque (pen != 0)
+with priority 0 and B is opaque (pen != 0) with priority 1 at the same pixel; every
+other pairing keeps the order above. Unconfirmed: whether A is above B in general,
+or only on this pairing; whether plane A priority 0 stays below 3D (kept so here;
+this scene has no 3D behind it, so it cannot tell); and what the real mixing logic
+is (the pairing was seen only on this screen, and nowhere in the title and select
+screens of the other games checked).
+
 Transparency: pen 0 of every tile is transparent, except in the bottom plane
 (B), whose pen 0 is the backdrop (S24 + SYS24, H for System 24; M for Model 2).
 

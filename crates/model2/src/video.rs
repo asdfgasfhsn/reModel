@@ -263,7 +263,23 @@ pub fn probe_tiles(tiles: &[u8], palette: &[u8], x: usize, y: usize) -> Vec<Tile
         });
     }
     all.sort_by_key(|t| (!t.high, t.plane));
+    // Plane A's opaque low-priority pixel shows over plane B's opaque
+    // high-priority one ([`a_over_b`]).
+    if let [b, a] = &all[..] {
+        if a.plane == 0 && b.plane == 1 && a_over_b(b.high, b.pen, a.high, a.opaque && a.pen != 0) {
+            all.swap(0, 1);
+        }
+    }
     all
+}
+
+/// Where plane A's low-priority pixel beats plane B's high-priority one
+/// in the high-priority pass: both opaque (a non-zero pen), B's priority
+/// bit set and A's clear. Found on Virtua Cop 2's stage select, where the
+/// text is plane A with the bit clear and the city plane B with it set
+/// (docs/hw/tilemap.md, section 3).
+fn a_over_b(b_high: bool, b_pen: u8, a_high: bool, a_opaque: bool) -> bool {
+    b_high && b_pen != 0 && !a_high && a_opaque
 }
 
 /// The key of the tile pattern at cell (`cx`, `cy`) of `map` as regions
@@ -787,7 +803,8 @@ pub fn render_frame(tiles: &[u8], palette: &[u8], layer3d: Option<(&[u8], &[bool
 
 /// Compose a frame, back to front: backdrop; low-priority tiles (plane B
 /// opaque, then A); the 3D layer (already at the view's size) where it has
-/// coverage; then high-priority tiles (B, then A). Tiles are scaled with
+/// coverage; then high-priority tiles (B, then A; plane A's low-priority pixel
+/// over plane B's high-priority one, see `a_over_b`). Tiles are scaled with
 /// nearest-neighbour sampling. With nothing drawn in 3D the frame is a 2D
 /// screen and is pillarboxed in a wide view.
 pub fn compose(tiles: &[u8], palette: &[u8], layer3d: Option<(&[u8], &[bool])>, view: &View) -> Vec<u8> {
@@ -882,6 +899,9 @@ pub fn tile_pixels(tiles: &[u8], palette: &[u8]) -> TilePixels {
     let mut low = vec![TileHit::NONE; WIDTH * HEIGHT];
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
+            // Plane B's high-priority pixel, and plane A's low one (see `a_over_b`).
+            let mut b_high = false;
+            let mut a_low = None;
             for (plane, opaque) in [(1, true), (0, false)] {
                 let (map, scroll) = map_for(tiles, plane, x, y);
                 let Some((entry, row, col)) = locate(tiles, map, scroll, x, y) else { continue };
@@ -901,10 +921,19 @@ pub fn tile_pixels(tiles: &[u8], palette: &[u8]) -> TilePixels {
                 if entry & 0x8000 != 0 {
                     if p != 0 {
                         high[y * WIDTH + x] = hit;
+                        if plane == 1 {
+                            b_high = true;
+                        }
                     }
                 } else {
                     low[y * WIDTH + x] = hit;
+                    if plane == 0 {
+                        a_low = Some(hit);
+                    }
                 }
+            }
+            if let (true, Some(hit)) = (b_high, a_low) {
+                high[y * WIDTH + x] = hit;
             }
         }
     }
@@ -958,6 +987,12 @@ fn tile_planes(
                 } else if s.0 & 0xf != 0 {
                     // Plane B's pen 0 stays transparent in the high-priority pass.
                     h = Some(tt.rgb(rd16(palette, (s.0 & 0xfff) * 2)));
+                }
+            }
+            // Plane A's low-priority pixel over plane B's high-priority one.
+            if let (Some(b), Some(a)) = (samples[0], samples[1]) {
+                if a_over_b(b.1, (b.0 & 0xf) as u8, a.1, true) {
+                    h = Some(tt.rgb(rd16(palette, (a.0 & 0xfff) * 2)));
                 }
             }
             base[y * WIDTH + x] = c;
@@ -1168,7 +1203,8 @@ fn tile_planes_runs<const HITS: bool>(
         }
         let row = y * WIDTH;
         for x in 0..WIDTH {
-            for s in [line[0][x], line[1][x]] {
+            let (sb, sa) = (line[0][x], line[1][x]);
+            for s in [sb, sa] {
                 if s == NONE {
                     continue;
                 }
@@ -1178,6 +1214,10 @@ fn tile_planes_runs<const HITS: bool>(
                     // Plane B's pen 0 stays transparent in the high-priority pass.
                     hud[row + x] = Some(pal[(s & 0xfff) as usize]);
                 }
+            }
+            // Plane A's low-priority pixel over plane B's high-priority one.
+            if sb != NONE && sa != NONE && a_over_b(sb & PRIORITY != 0, (sb & 0xf) as u8, sa & PRIORITY != 0, true) {
+                hud[row + x] = Some(pal[(sa & 0xfff) as usize]);
             }
         }
     }
@@ -1605,8 +1645,17 @@ impl TileLayers<'_> {
     /// both planes.
     fn hud(&self, x: usize, y: usize, fx: f32, fy: f32) -> Option<[u8; 3]> {
         let mut c = None;
-        for h in self.hits[y * WIDTH + x].iter().flatten().filter(|h| h.entry & 0x8000 != 0) {
-            if let Some(col) = self.colour(*h, fx, fy, false) {
+        let mut b_high = false;
+        for (slot, h) in self.hits[y * WIDTH + x].iter().enumerate() {
+            let Some(h) = h.filter(|h| h.entry & 0x8000 != 0) else { continue };
+            if let Some(col) = self.colour(h, fx, fy, false) {
+                c = Some(col);
+                b_high = slot == 0;
+            }
+        }
+        // Plane A's low-priority pixel over plane B's high-priority one.
+        if let (true, Some(h)) = (b_high, self.hits[y * WIDTH + x][1].filter(|h| h.entry & 0x8000 == 0)) {
+            if let Some(col) = self.colour(h, fx, fy, false) {
                 c = Some(col);
             }
         }
@@ -2908,6 +2957,51 @@ mod tests {
         assert_eq!(row, vec![1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
+    /// Plane A's low-priority pixel shows over plane B's high-priority one
+    /// (Virtua Cop 2's stage select); every other order stays as it was.
+    #[test]
+    fn plane_a_low_over_plane_b_high() {
+        let mut tiles = vec![0u8; 0x10_0000];
+        tiles[CHAR_BASE + 32..CHAR_BASE + 64].fill(0x33); // tile 1: pen 3
+        tiles[CHAR_BASE + 64..CHAR_BASE + 96].fill(0x55); // tile 2: pen 5
+        let mut palette = vec![0u8; 0x2_0000];
+        palette[0..2].copy_from_slice(&0x7c00u16.to_le_bytes()); // backdrop: blue
+        palette[6..8].copy_from_slice(&0x03e0u16.to_le_bytes()); // pen 3: green
+        palette[10..12].copy_from_slice(&0x001fu16.to_le_bytes()); // pen 5: red
+        let (green, red) = ([0, 255, 0], [255, 0, 0]);
+        // Plane A is map 0, plane B map 2. Cells: (A entry, B entry, shown).
+        let cells: [(u16, u16, [u8; 3]); 6] = [
+            (0x0001, 0x8002, green), // A low over B high: A
+            (0x0000, 0x8002, red),   // A transparent, B high: B
+            (0x0001, 0x8000, green), // B high pen 0 is transparent: A (low) shows
+            (0x8001, 0x8002, green), // both high: A over B, as before
+            (0x0001, 0x0002, green), // both low: A over B, as before
+            (0x0000, 0x0002, red),   // A transparent, B low
+        ];
+        for (i, (a, b, _)) in cells.iter().enumerate() {
+            tiles[i * 2..i * 2 + 2].copy_from_slice(&a.to_le_bytes());
+            tiles[0x4000 + i * 2..0x4000 + i * 2 + 2].copy_from_slice(&b.to_le_bytes());
+        }
+        let out = compose(&tiles, &palette, None, &View::native());
+        for (i, (_, _, want)) in cells.iter().enumerate() {
+            let o = (3 * WIDTH + i * 8 + 3) * 3;
+            assert_eq!(&out[o..o + 3], want, "cell {i}");
+        }
+        // The same choice in the fast path, and in the texmap pixel map.
+        assert_eq!(tile_planes_check(&tiles, &palette), 0);
+        let px = tile_pixels(&tiles, &palette);
+        let at = |i: usize| px.high[3 * WIDTH + i * 8 + 3];
+        let tile_of = |h: TileHit| px.infos.get(h.info as usize).map(|t| t.tile);
+        assert_eq!(tile_of(at(0)), Some(1));
+        assert_eq!(tile_of(at(1)), Some(2));
+        assert_eq!(tile_of(at(2)), None);
+        // The probe lists A above B there.
+        let pr = probe_tiles(&tiles, &palette, 3, 3);
+        assert_eq!((pr[0].plane, pr[1].plane), (0, 1));
+        let pr = probe_tiles(&tiles, &palette, 11, 3);
+        assert_eq!((pr[0].plane, pr[1].plane), (1, 0));
+    }
+
     struct Rep(Option<Arc<Rgba>>);
 
     impl Enhance for Rep {
@@ -3086,12 +3180,20 @@ mod tests {
                     u32::MAX
                 };
                 if sx != u32::MAX {
+                    let mut b_high = false;
                     for slot in 0..2 {
                         let h = map.hits[(gy * WIDTH + sx as usize) * 2 + slot];
                         if h & (HIT_PRESENT | HIT_PRIORITY) == HIT_PRESENT | HIT_PRIORITY {
                             if let Some(col) = colour(h, hx - hx.floor(), fy, false) {
                                 c = col;
+                                b_high = slot == 0;
                             }
+                        }
+                    }
+                    let h = map.hits[(gy * WIDTH + sx as usize) * 2 + 1];
+                    if b_high && h & (HIT_PRESENT | HIT_PRIORITY) == HIT_PRESENT {
+                        if let Some(col) = colour(h, hx - hx.floor(), fy, false) {
+                            c = col;
                         }
                     }
                 }

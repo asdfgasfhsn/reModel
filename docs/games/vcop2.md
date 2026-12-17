@@ -143,7 +143,7 @@ new from the board model.
 
 ## Stage select: "SHOOT TO SELECT" (issue #46)
 
-Investigated 2026-12-17 (cause found, not yet fixed).
+Investigated 2026-12-17; fixed on `vcop2-layer-fix` (rule in docs/hw/tilemap.md section 3).
 
 - *Confirmed (by running it, `coin-start` frames 1320-1380):* the text
   "SHOOT TO SELECT" is hidden behind the grey city model under the three
