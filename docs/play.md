@@ -2420,7 +2420,7 @@ stays down for a second or more after the queue has refilled, which was heard
 as a tape slowing (down to 650 to 800 cents low, with the queue over 250 ms
 against a target of 70 to 77 ms). In a network game the pace is not followed
 down while the queue is at or above its target, and it never pulls the pitch
-down by more than 150 cents (`sound::NET_PITCH_CAP_CENTS`); a hold deeper than
+down by more than 100 cents, a semitone (`sound::NET_PITCH_CAP_CENTS`; picked by ear against 150 and 200 under `wifi-spiky`); a hold deeper than
 the queue drains it, and it re-primes after a short gap instead of sliding
 lower. Upward correction is as in a single-player game, and single-player
 and same-screen link audio does not take this path.

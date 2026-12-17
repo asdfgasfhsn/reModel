@@ -136,7 +136,7 @@ impl NetFloor {
 /// down. `REMODEL_TEST_NET_PITCH_CAP_CENTS=N` (test only) sets another
 /// cap; 0 or `off` turns this and the queue rule off (the pace is followed
 /// as in a single-player game).
-pub const NET_PITCH_CAP_CENTS: f64 = 150.0;
+pub const NET_PITCH_CAP_CENTS: f64 = 100.0;
 
 fn net_pitch_cap_cents() -> Option<f64> {
     match std::env::var("REMODEL_TEST_NET_PITCH_CAP_CENTS") {
