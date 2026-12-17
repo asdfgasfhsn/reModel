@@ -2088,6 +2088,18 @@ fn frame_budget(refresh: Option<f64>, exact: bool) -> Duration {
 /// moves, only when a frame runs.
 const NET_PHASE_FRAME: u64 = 600;
 
+/// `REMODEL_TEST_SLOW_EMU=F` (test only; 0.5 to 1): this machine runs F of the
+/// frames a second the clock asks for, as a slow computer would, to measure
+/// the audio's rate control against steady slowness (docs/play.md, "Test
+/// hooks"). Only on the clock (a network game), not following a display.
+fn slow_emu() -> f64 {
+    static F: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *F.get_or_init(|| {
+        let f = std::env::var("REMODEL_TEST_SLOW_EMU").ok().and_then(|v| v.parse::<f64>().ok());
+        f.filter(|f| (0.5..1.0).contains(f)).unwrap_or(1.0)
+    })
+}
+
 fn net_phase() -> Duration {
     static PHASE: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
     *PHASE.get_or_init(|| {
@@ -4911,7 +4923,7 @@ impl Play {
                 let f = if k == 1.0 { n } else { self.refreshes / 2 - before / 2 };
                 (frames + f + std::mem::take(&mut self.owed), hz * k / FPS)
             }
-            None => (((now - self.epoch).as_secs_f64() * FPS) as u64, 1.0),
+            None => (((now - self.epoch).as_secs_f64() * FPS * slow_emu()) as u64, 1.0),
         };
         // `--frames`: the game stops at that frame.
         let due =

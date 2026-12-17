@@ -185,6 +185,8 @@ pub struct NetFeed {
     /// `Self::SECONDS` whole seconds whether it ran under `Self::STEADY_PACE`
     /// of what fell due (the newest in bit 0), for `steady`.
     win: (f64, f64, f64),
+    /// The longest hold (frames) in the current second.
+    win_hold: f64,
     low: u32,
     seconds: u32,
     steady: bool,
@@ -195,15 +197,21 @@ impl NetFeed {
     /// must have run for holds to be forgiven (the rate control's own `ON_PACE`).
     pub const TAU: f64 = 5.0;
     pub const ON_PACE: f64 = model2::pacing::Pace::ON_PACE;
-    /// Steady slowness, as against hiccups (a cluster of holds slows one
-    /// second or two and the rest run at the clock): at least `STEADY_OF`
-    /// of the last `SECONDS` seconds ran under `STEADY_PACE` of the frames
-    /// due. Only then is the pitch left to follow the game below the cap
-    /// (`Pace::set_net_slow`); it ends when fewer than `STEADY_OFF` were.
-    pub const SECONDS: u32 = 10;
+    /// Steady slowness, as against Wi-Fi trouble. A slow peer or a slow
+    /// machine makes seconds that run under `STEADY_PACE` of the frames due
+    /// with no hold longer than `STEADY_HOLD` frames (the machine that waits
+    /// holds a frame or two at each boundary; the slow one is not held at
+    /// all). Trouble on the link holds for several frames at a time, in
+    /// clusters (at the game's start, 20 redraws a second held for 2 to 5
+    /// frames, now and then 6 or more, at 74 to 88% of the frames due). At
+    /// least `STEADY_OF` of the last `SECONDS` seconds like that is steady
+    /// slowness, and only then is the pitch left to follow the game below the
+    /// cap (`Pace::set_net_slow`); it ends when fewer than `STEADY_OFF` are.
+    pub const STEADY_HOLD: f64 = 1.5;
+    pub const SECONDS: u32 = 6;
     pub const STEADY_PACE: f64 = 0.95;
-    pub const STEADY_OF: u32 = 8;
-    pub const STEADY_OFF: u32 = 5;
+    pub const STEADY_OF: u32 = 5;
+    pub const STEADY_OFF: u32 = 3;
 
     /// The game has been steadily slower than the clock for seconds on end
     /// (a slow peer, a machine waiting at every boundary), not having
@@ -219,17 +227,27 @@ impl NetFeed {
         // the rate control's own business) say nothing of the steady rate: left out, so they
         // don't keep the sums low for seconds after.
         let long = held.is_some_and(|h| h >= NET_SHORT_HOLD_FRAMES);
+        // A long hold is trouble on the link, whatever the rate was: the cap is on again
+        // at once (the rate control would take it for the game stopping, and with the
+        // cap off follow it down without limit), and for the second it is in.
+        if long {
+            self.steady = false;
+        }
         if dt <= model2::pacing::Pace::GAP && !long {
             let k = (-dt / Self::TAU).exp();
             self.ran = self.ran * k + ran;
             self.due = self.due * k + due;
         }
-        // Seconds for `steady` count the long holds too (a machine waiting at
-        // every boundary holds for longer than the short ones), but not gaps.
+        // Seconds for `steady`: every redraw but a gap counts, the longest hold
+        // in each second with it.
         if dt <= model2::pacing::Pace::GAP {
             self.win = (self.win.0 + ran, self.win.1 + due, self.win.2 + dt);
+            self.win_hold = self.win_hold.max(held.unwrap_or(0.0));
             if self.win.2 >= 1.0 {
-                let low = self.win.1 > 0.0 && self.win.0 < self.win.1 * Self::STEADY_PACE;
+                let low = self.win.1 > 0.0
+                    && self.win.0 < self.win.1 * Self::STEADY_PACE
+                    && self.win_hold < Self::STEADY_HOLD;
+                self.win_hold = 0.0;
                 self.low = (self.low << 1 | u32::from(low)) & ((1 << Self::SECONDS) - 1);
                 self.seconds = (self.seconds + 1).min(Self::SECONDS);
                 self.win = (0.0, 0.0, 0.0);
@@ -938,5 +956,43 @@ mod tests {
             feed.feed(1.0 / 60.0, f64::from(i % 2), 1.0, None);
         }
         assert!(feed.steady());
+    }
+
+    #[test]
+    fn holds_of_several_frames_are_trouble_at_any_rate_and_one_frame_holds_are_steady() {
+        // The game start's shape measured in a phased run: 20 redraws a second
+        // held for 3 frames (the game making 70% of the frames due), a long hold
+        // now and then. Never steady, so the cap stays on.
+        let mut feed = NetFeed::default();
+        let dt = 1.0 / 60.0;
+        let mut ever = false;
+        for i in 0..60 * 30 {
+            let held = i % 3 == 0 && (i / 60) % 2 == 0 || i % 60 < 20;
+            let hold = if i % 600 == 5 { 8.0 } else { 3.0 };
+            feed.feed(dt, if held { 0.0 } else { 1.0 }, 1.0, held.then_some(hold));
+            ever |= feed.steady();
+        }
+        assert!(!ever);
+        // A peer that is slow: the waiting machine is held a frame at about 35
+        // redraws a second and runs 90%; the slow one is never held. Both steady.
+        for held_one in [true, false] {
+            let mut feed = NetFeed::default();
+            for i in 0..60 * 30 {
+                let held = held_one && i % 2 == 0 && i % 20 != 0;
+                feed.feed(dt, if held || i % 10 == 0 { 0.0 } else { 1.0 }, 1.0, held.then_some(1.0));
+            }
+            assert!(feed.steady(), "held a frame: {held_one}");
+        }
+    }
+
+    #[test]
+    fn a_long_hold_ends_steady_slowness_at_once() {
+        let mut feed = NetFeed::default();
+        for i in 0..60 * 30 {
+            feed.feed(1.0 / 60.0, if i % 10 == 0 { 0.0 } else { 1.0 }, 1.0, None);
+        }
+        assert!(feed.steady());
+        feed.feed(1.0 / 60.0, 0.0, 1.0, Some(NET_SHORT_HOLD_FRAMES));
+        assert!(!feed.steady());
     }
 }
