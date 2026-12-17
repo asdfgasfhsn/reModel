@@ -27,10 +27,11 @@
 #               players, version, ROM hash, delay), then joined by a named player; the
 #               names are in both logs (skipped with a message where multicast is unavailable)
 #   settings    the joiner's settings differ by a byte: the host refuses to start
-#   hostbase    daytona and its variants, von, stcc (the role byte's other bits, COUNTRY): the host reads a settings file (the default record with one byte
+#   hostbase    every game with a settings store (daytona and its variants, von, stcc with its role byte's other bits, COUNTRY, and the EEPROM
+#               games): the host reads a settings file (the default record with one byte
 #               changed, written by `link-net --write-settings`) with --eeprom, and the joiner's state hash
 #               equals link-run's from the same file and differs from the defaults'; a damaged copy is refused
-#               (hostbase-refused; not stcc, whose EEPROM file is not checked) and with --fallback ends on the defaults' hashes with the log line
+#               (hostbase-refused) and with --fallback ends on the defaults' hashes with the log line
 #               (hostbase-fallback)
 #   desync      a record received for frame 1200 is damaged: both hosts report
 #               the frame and the hashes
@@ -332,11 +333,22 @@ for game in $GAMES; do
 	# defaults'. A damaged copy (one byte changed under its checksum) is refused (exit 1 with the
 	# reason), and with --fallback logs that the defaults are used and ends on the defaults' hash.
 	hb=""
-	case $game in daytona | daytonas | daytonase) hb=0x20:7 ;; von) hb=0x2b:5 ;; stcc) hb=0x10:7 ;; esac
+	dmg=48
+	case $game in
+	daytona | daytonas | daytonase) hb=0x20:7 ;;
+	von) hb=0x2b:5 ;;
+	stcc) hb=0x10:7 ;;
+	srallyc) hb=0x0e:2; dmg=30 ;;
+	manxtt) hb=0x0e:2 ;;
+	indy500 | motoraid | waverunr) hb=0x15:3 ;;
+	skisuprg) hb=0x16:2 ;;
+	sgt24h) hb=0x14:1 ;;
+	overrev) hb=0x14:3 ;;
+	esac
 	if [ -n "$hb" ] && want hostbase; then
 		hf=1500; hd="$OUT/$game/hb"; mkdir -p "$hd"
 		"${BIN_RUN[@]}" --out "$hd/w" link-net --write-settings "$hd/host.bin" --base-byte $hb >"$hd/write.log" 2>&1
-		cp "$hd/host.bin" "$hd/bad.bin"; printf '\132' | dd of="$hd/bad.bin" bs=1 seek=48 conv=notrunc 2>/dev/null
+		cp "$hd/host.bin" "$hd/bad.bin"; printf '\132' | dd of="$hd/bad.bin" bs=1 seek=$dmg conv=notrunc 2>/dev/null
 		"${BIN_RUN[@]}" --out "$hd/lr" $INPUT_ARGS link-run --nodes 2 --frames $hf --delay 2 --eeprom "$hd/host.bin" >"$hd/lr.log" 2>&1
 		"${BIN_RUN[@]}" --out "$hd/def" $INPUT_ARGS link-run --nodes 2 --frames $hf --delay 2 >"$hd/def.log" 2>&1
 		pair "$game/hb/good" "--frames $hf --delay 2" "--eeprom $hd/host.bin" ""
@@ -349,9 +361,7 @@ for game in $GAMES; do
 		else
 			bad "$game hostbase" "exit $hrc/$jrc, hashes host $g0 joiner $g1, link-run $r0 $r1, defaults $d0 $d1"
 		fi
-		# The damaged file is refused (not for an EEPROM game such as stcc: its file is taken as it is, as before).
-		[ $game = stcc ] && hb="" 
-		if [ -n "$hb" ]; then
+		# The damaged file is refused (the EEPROM games' too: size, header and checksum are the game's).
 		"${BIN_RUN[@]}" --out "$hd/refuse" link-net --host $((base + 900 + n)) --nodes 2 --frames 10 --eeprom "$hd/bad.bin" >"$hd/refuse.log" 2>"$hd/refuse.err"; rc=$?
 		if [ $rc != 0 ] && grep -q "not this game's settings" "$hd/refuse.err"; then
 			ok "$game hostbase-refused" "$(head -1 "$hd/refuse.err" | cut -c1-110)"
@@ -366,7 +376,6 @@ for game in $GAMES; do
 			ok "$game hostbase-fallback" "$(grep 'settings file not used' "$hd/fb-h.log" | sed 's/^link-net *//' | cut -c1-100); the defaults' hashes"
 		else
 			bad "$game hostbase-fallback" "exit $hrc/$jrc, hashes host $g0 joiner $g1, defaults $d0 $d1"
-		fi
 		fi
 	fi
 

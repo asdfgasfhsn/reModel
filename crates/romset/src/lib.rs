@@ -183,7 +183,11 @@ impl LinkPlay {
     /// nothing to say.
     pub fn host_base(&self, file: Option<&[u8]>, sram: Option<&[u8]>, free: bool) -> (Option<Vec<u8>>, Option<String>) {
         let mut why: Vec<String> = vec![];
-        let mut own: Option<Vec<u8>> = match file.map(|f| self.own_record(f)) {
+        // A file that was never written (all ones: the game has not saved yet) is the defaults.
+        let blank = |f: &[u8]| {
+            self.settings.store == SettingsStore::Eeprom && f.len() == EEPROM_BYTES && f.iter().all(|&b| b == 0xff)
+        };
+        let mut own: Option<Vec<u8>> = match file.filter(|f| !blank(f)).map(|f| self.own_record(f)) {
             None => None,
             Some(Ok(r)) => Some(r.to_vec()),
             Some(Err(e)) => {
@@ -232,7 +236,22 @@ impl LinkPlay {
         let s = &self.settings;
         let (size, head) = match s.store {
             SettingsStore::Eeprom => {
-                return if file.len() <= 512 { Ok(file) } else { Err(format!("{} bytes, too long", file.len())) };
+                // The 93C46's file is exactly its 128 bytes. The record's header (the magic and the
+                // game's version word, or for the records that start with their checksum the length
+                // word after it) and its checksum, in every copy, are the game's own check of it.
+                if file.len() != EEPROM_BYTES {
+                    return Err(format!("{} bytes, not {EEPROM_BYTES}", file.len()));
+                }
+                let head = if s.crc.at >= 8 { 0..8 } else { 2..4 };
+                if file[head.clone()] != s.record[head.clone()] {
+                    return Err(format!(
+                        "its record is another set's or version's (header {:02x?}, this game's {:02x?})",
+                        &file[head.clone()],
+                        &s.record[head]
+                    ));
+                }
+                s.crc.check(file).map_err(|e| format!("checksum: {e}"))?;
+                return Ok(file);
             }
             SettingsStore::IoBoard => (crate::kept::IO_BYTES, 8),
             SettingsStore::BackupRam => (crate::kept::SRAM_BYTES, 16),

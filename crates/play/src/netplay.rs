@@ -48,6 +48,14 @@ impl StallWindow {
     }
 }
 
+/// A session dropped without leaving (a failed start after the machine joined, a game replaced)
+/// still tells the others, so they do not wait out the silence.
+impl Drop for NetPlay {
+    fn drop(&mut self) {
+        self.link.sess.bye("left");
+    }
+}
+
 /// The running session of this window's machine.
 pub struct NetPlay {
     pub link: NetLink,
@@ -249,7 +257,11 @@ impl NetPlay {
                 }
                 self.pending = false;
                 self.delay = self.link.delay();
-                let waited = self.waiting_since.take().map(|t| t.elapsed());
+                let waited = self
+                    .waiting_since
+                    .take()
+                    .map(|t| t.elapsed())
+                    .filter(|w| !linknet::driver::is_start_wait(self.link.stalls.boundaries, *w));
                 self.longest_ended = self.longest_ended.max(waited.unwrap_or_default());
                 self.holds.note(
                     m.frames,

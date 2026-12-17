@@ -145,7 +145,7 @@ settings image being the EEPROM's 128 bytes followed by that SRAM image (`romset
 | `0x08` | 2 | the **checksum**, low byte first |
 | `0x0A` | 2 | `FF FF` |
 | `0x0C` | 4 | a write counter (0 in the game's first-boot record; the test menu's first save makes it 1) |
-| `0x10` | 26 | the settings (`stcca` and `stccb`: 22): LINK TYPE is bits 5-7 of byte `0x10` (0 STAND ALONE, 1-7 CAR 1-7; bit 0 is another setting, 1), the COIN/CREDIT SETTING word at `0x18`-`0x19` (`stcca`, `stccb`: `0x14`-`0x15`) |
+| `0x10` | 26 | the settings (`stcca` and `stccb`: 22): LINK TYPE is bits 5-7 of byte `0x10` (0 STAND ALONE, 1-7 CAR 1-7; the low bits are other settings, COUNTRY among them, 1 at the game's defaults: `docs/games/stcc.md`), the COIN/CREDIT SETTING word at `0x18`-`0x19` (`stcca`, `stccb`: `0x14`-`0x15`) |
 | `0x2A` | | `FF` to the end of the 128 bytes |
 
 There is **no second copy**. **The checksum**: the CRC-16 of `srallyc`'s record kind (`docs/hw/link-board.md` section 2): CCITT

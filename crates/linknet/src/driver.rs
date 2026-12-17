@@ -46,6 +46,15 @@ pub enum Notice {
 /// The shortest wait that counts as a held boundary (in the stall counts, the held share and the
 /// delay rule): shorter ones are noise from the half-millisecond retry.
 pub const HELD_MIN: std::time::Duration = std::time::Duration::from_millis(1);
+/// A wait this long in the first `adapt::WARMUP_BOUNDARIES` boundaries is the others' game still
+/// loading (a slow machine, seconds), not a hold: it is left out of the stall counts, the verdict
+/// and the delay rule, as the warm-up is.
+pub const START_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Whether a wait of `d` that ended with `boundaries` passed is a start wait ([`START_WAIT`]).
+pub fn is_start_wait(boundaries: u64, d: std::time::Duration) -> bool {
+    boundaries < crate::adapt::WARMUP_BOUNDARIES as u64 && d >= START_WAIT
+}
 
 pub struct NetLink {
     pub hub: LinkHub,
@@ -182,11 +191,16 @@ impl NetLink {
         }
         // A wait under `HELD_MIN` is timing noise (the held frame is tried every half
         // millisecond), not a hold.
-        let held = self.waiting_since.take().map(|t| t.elapsed()).filter(|d| *d >= HELD_MIN).map(|d| {
-            self.stalls.stalls += 1;
-            self.stalls.stall_time += d;
-            self.stalls.longest = self.stalls.longest.max(d);
-        });
+        let held = self
+            .waiting_since
+            .take()
+            .map(|t| t.elapsed())
+            .filter(|d| *d >= HELD_MIN && !is_start_wait(self.stalls.boundaries, *d))
+            .map(|d| {
+                self.stalls.stalls += 1;
+                self.stalls.stall_time += d;
+                self.stalls.longest = self.stalls.longest.max(d);
+            });
         let now = self.now_ms();
         let d_now = self.hub.delay_at(frame);
         if d_now != self.cur_d {
@@ -259,5 +273,22 @@ impl NetLink {
             std::thread::sleep(Duration::from_micros(200));
         }
         self.sess.bye("finished");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_long_wait_at_the_start_is_not_a_hold() {
+        let ms = Duration::from_millis;
+        // The others' game still loading: 12 s at boundary 3 is no hold.
+        assert!(is_start_wait(3, Duration::from_secs(12)));
+        assert!(is_start_wait(299, ms(1000)));
+        // A short wait, or a long one once the session is warm, is counted.
+        assert!(!is_start_wait(3, ms(40)));
+        assert!(!is_start_wait(300, Duration::from_secs(12)));
     }
 }

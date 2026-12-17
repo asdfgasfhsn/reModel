@@ -755,6 +755,65 @@ mod tests {
         assert_eq!((base, why), (None, None));
     }
 
+    /// The game's EEPROM file at its defaults (what the game saves): the record, then ones, 128 bytes.
+    fn eeprom_file(id: &str) -> Vec<u8> {
+        let p = link_play(id).unwrap();
+        let mut f = vec![p.settings.fill; EEPROM_BYTES];
+        let n = p.settings.record.len().min(EEPROM_BYTES);
+        f[..n].copy_from_slice(&p.settings.record[..n]);
+        p.settings.crc.fix(&mut f);
+        f
+    }
+
+    #[test]
+    fn a_hosts_eeprom_file_is_checked_as_the_game_checks_it() {
+        let eeprom_games = [
+            "srallyc", "manxtt", "indy500", "motoraid", "waverunr", "stcc", "stcca", "stccb", "skisuprg", "sgt24h",
+            "overrev",
+        ];
+        for id in eeprom_games {
+            let p = link_play(id).unwrap();
+            assert_eq!(p.settings.store, SettingsStore::Eeprom, "{id}");
+            let good = eeprom_file(id);
+            let (base, why) = p.host_base(Some(&good), None, false);
+            assert_eq!((why, base.is_some()), (None, true), "{id}: a game-saved file is used");
+            // One settings byte changed under its checksum: refused, the defaults, with the reason.
+            let mut bad = good.clone();
+            let at = if p.role_off == 0x14 { 0x15 } else { 0x14 };
+            bad[at] ^= 0x01;
+            let (base, why) = p.host_base(Some(&bad), None, false);
+            assert!(why.is_some_and(|w| w.contains("checksum")), "{id}: damaged");
+            assert_eq!(base, None, "{id}");
+            // Wrong sizes.
+            for len in [0, 64, 127, 129, 512, 1024] {
+                let (base, why) = p.host_base(Some(&vec![0x55u8; len]), None, false);
+                assert!(why.is_some_and(|w| w.contains("bytes")), "{id}: {len} bytes");
+                assert_eq!(base, None, "{id}");
+            }
+            // Another game's or version's header (with its checksum made right again).
+            let mut other = good.clone();
+            let hd = if p.settings.crc.at >= 8 { 5 } else { 2 };
+            other[hd] ^= 0x40;
+            p.settings.crc.fix(&mut other);
+            let (base, why) = p.host_base(Some(&other), None, false);
+            assert!(why.is_some_and(|w| w.contains("another set's or version's")), "{id}: header");
+            assert_eq!(base, None, "{id}");
+            // Noise.
+            assert!(p.host_base(Some(&[0x55u8; 128]), None, false).1.is_some(), "{id}: noise");
+            // A file the game never wrote (all ones) is just the defaults, nothing to report.
+            assert_eq!(p.host_base(Some(&[0xffu8; 128]), None, false), (None, None), "{id}: blank");
+            // A valid file with the host's setting keeps it, and every record copy checks.
+            let mut host = good.clone();
+            host[at] ^= 0x01;
+            p.settings.crc.fix(&mut host);
+            let (base, why) = p.host_base(Some(&host), None, false);
+            assert_eq!(why, None, "{id}");
+            let img = p.settings.image(base.as_deref(), p.role_off, p.roles[0], &[]);
+            assert_eq!(img[at], host[at], "{id}: the host's setting reaches the session");
+            p.settings.crc.check(&img).unwrap();
+        }
+    }
+
     #[test]
     fn a_hosts_sram_carries_sgt24hs_coin_settings() {
         let p = link_play("sgt24h").unwrap();
