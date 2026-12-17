@@ -23,6 +23,9 @@
 - Work clean-room: never copy or consult other emulators' code (MAME,
   Supermodel, ElSemi's or others). Facts come from running the games,
   the hardware and public chip manuals.
+  `make provenance-check` (part of `make check`) fails when a file cites
+  another emulator's source; a few old docs still do and are being
+  re-derived (`tools/provenance-baseline.txt`, only ever lowered).
 - When the game's behaviour contradicts MAME (confirmed by running the
   game, or from the hardware), add or update an entry in
   `docs/mame-defects.md` with evidence and a way to reproduce it, so it

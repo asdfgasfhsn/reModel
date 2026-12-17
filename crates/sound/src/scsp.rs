@@ -2,8 +2,8 @@
 //! interrupts and a MIDI port, run one 44.1 kHz output sample at a time.
 //!
 //! Written from the SCSP User's Manual with gaps filled from the facts in
-//! `docs/hw/sound.md` (which cites MAME, Supermodel and Mednafen). Where they
-//! disagree the manual wins and the comment says so.
+//! `docs/hw/sound.md` (which marks what is unconfirmed or to be re-derived).
+//! Where the manual speaks it wins and the comment says so.
 //!
 //! Register addresses are byte offsets into the 4 KB register block, as the
 //! sound CPU sees it at `0x100000`. Sound RAM is held big-endian (the 68000's
@@ -15,7 +15,7 @@ use std::collections::VecDeque;
 /// Sound RAM size (MEM4MB = 1: 512 KB).
 pub const RAM_SIZE: usize = 0x80000;
 const RAM_MASK: u32 = RAM_SIZE as u32 - 1;
-/// MIDI input FIFO depth (manual: 4 bytes; MAME uses 32, see MD-13).
+/// MIDI input FIFO depth (manual: 4 bytes, see MD-13).
 pub const MIDI_FIFO: usize = 4;
 
 /// Interrupt source bits in SCIEB/SCIPD/SCIRE.
@@ -38,9 +38,9 @@ pub enum Phase {
     Release = 3,
 }
 
-/// EG attenuation at key-on: about -60 dB (Mednafen; MAME agrees).
+/// EG attenuation at key-on: about -60 dB (unconfirmed, to be re-derived).
 const EG_START: u16 = 0x280;
-/// Silent from this attenuation on (Mednafen).
+/// Silent from this attenuation on (unconfirmed, to be re-derived).
 const EG_SILENT: u16 = 0x3c0;
 
 /// One slot: its 16 register words (offsets 0x00-0x1E) and running state.
@@ -191,8 +191,7 @@ impl Slot {
         self.pos = 0;
         self.frac = 0;
         self.backward = false;
-        // Mednafen: instant when AR + KS >= 0x20. Here also at AR + KS = 0x1F,
-        // as in MAME's rate table and the FM-chip convention.
+        // Instant attack at AR + KS >= 0x1F (unconfirmed, to be re-derived).
         self.eg = if self.ar() + self.key_scale() >= 0x1f { 0 } else { EG_START };
     }
 
@@ -264,8 +263,7 @@ impl Slot {
 }
 
 /// When the EG clocks for effective rate `er` at sample `s`: `Some(k)` gives
-/// the step shift, as described in sound.md §2.4 (Mednafen's scheme; MAME
-/// uses the manual's time tables with a different octave weighting).
+/// the step shift (unconfirmed, to be re-derived; see sound.md §2.4).
 fn eg_clock(er: u16, s: u32) -> Option<u32> {
     if er == 0 {
         return None;
@@ -344,8 +342,7 @@ impl Default for Scsp {
     }
 }
 
-/// PLFO depth in cents for PLFOS 1-7 (manual p04_26). Mednafen's arithmetic
-/// gives about ±190 cents at PLFOS 7 instead of ±494.
+/// PLFO depth in cents for PLFOS 1-7 (manual p04_26).
 const PLFO_CENTS: [f64; 8] = [0.0, 7.0, 13.5, 27.0, 55.0, 112.0, 230.0, 494.0];
 
 impl Scsp {
@@ -706,7 +703,7 @@ impl Scsp {
                 r += (v * gr) >> 14;
             }
         }
-        // Master volume (MVOL 15 = unity; MAME uses MVOL/15 linearly).
+        // Master volume (MVOL 15 = unity; the curve is unconfirmed).
         let mvol = self.common[0] & 0xf;
         let mv = if mvol == 0 {
             0

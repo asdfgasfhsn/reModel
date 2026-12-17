@@ -181,7 +181,10 @@ fmt: ## Format all Rust code
 fmt-check: ## Fail if any Rust code is unformatted
 	$(CARGO) fmt --all -- --check
 
-check: fmt-check lint lock-test release-test test web-check ## Everything a change must pass before commit
+check: fmt-check provenance-check lint lock-test release-test test web-check ## Everything a change must pass before commit
+
+provenance-check: ## Clean-room guard: fail if a file cites another emulator's source code (C++ file names, MAME's or Supermodel's source tree, Mednafen) beyond the baseline of old citations still being re-derived (tools/provenance-baseline.txt, only ever lowered)
+	@tools/provenance-check.sh
 
 # What differs from CHANGED_BASE (unpushed commits, uncommitted edits, new
 # files) decides what check-changed and bench-changed run: tools/changed.py.
@@ -191,7 +194,7 @@ CHANGED      := env CARGO="$(CARGO)" python3 -I tools/changed.py
 changed: ## Say what a change since CHANGED_BASE (default origin/main) can affect: the crates to test (those touched and every crate depending on them), web-check, lock-test and whether the benchmarks can move
 	@$(CHANGED) why $(CHANGED_BASE)
 
-check-changed: fmt-check ## `make check` for what changed since CHANGED_BASE only: clippy and tests on the affected crates (`make changed`), lock-test and web-check when they apply; `make check` stays the full gate (releases, core changes)
+check-changed: fmt-check provenance-check ## `make check` for what changed since CHANGED_BASE only: clippy and tests on the affected crates (`make changed`), lock-test and web-check when they apply; `make check` stays the full gate (releases, core changes)
 	@$(CHANGED) why $(CHANGED_BASE)
 	@set -e; crates=$$($(CHANGED) crates $(CHANGED_BASE)); \
 	if [ "$$crates" = all ]; then sel=--workspace; else sel="$$crates"; fi; \

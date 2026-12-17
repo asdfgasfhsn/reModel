@@ -183,10 +183,10 @@ Asset conventions: [logo and app icon](assets/README.md), [posters](assets/poste
   others). Game titles are used only to identify what it runs.
 - **How the hardware notes were made.** They started from public information,
   including reading MAME's and Supermodel's source code for facts (some early
-  notes in `docs/hw/tilemap.md`, `docs/hw/peripherals.md` and
-  `docs/hw/mb86235.md` cite them). No emulator code was copied. Most of those
-  facts have since been confirmed from the games themselves, and the notes
-  mark what is still unconfirmed. Later work (Model 2B, Model 2A, the MB86234,
+  notes in `docs/hw/` cited them). No emulator code was copied. Those notes
+  have since been reviewed: each fact now cites a game, a manual or a
+  measurement, or is marked unconfirmed (and is being re-derived), and no note
+  cites another emulator's source. MAME is only ever run, never read. Later work (Model 2B, Model 2A, the MB86234,
   the native geometrizers and the rest) is strictly clean-room: written from
   the games' own code and data and public chip manuals.
 

@@ -75,10 +75,13 @@ every pass checked as it runs (`crates/model2/src/idle.rs`,
 `docs/idle-skip.md`), so the mechanism stays generic and only the
 addresses are per game.
 
-The board table is from public documentation (largely MAME's driver notes).
-MAME does not run `topskatr` correctly, so its board details are treated as
+The board table is from public documentation, the games' own code and
+measurements. The earliest hardware notes (before 2026-11-21, when the
+clean-room rule began) were drawn from other emulators' source code; they have
+been reviewed, and what remains unconfirmed is marked in the docs and is being
+re-derived from the games and manuals. Board details not yet seen in a game are treated as
 **unverified hypotheses**: the game's own code is the ground truth, and the
 board model logs every access it doesn't fully understand. Places where
-MAME is demonstrably wrong are tracked in `docs/mame-defects.md`, written up
-so they can become upstream patches.
+MAME's behaviour (seen by running it) differs from the game are tracked in
+`docs/mame-defects.md`, written up so they can become upstream patches.
 

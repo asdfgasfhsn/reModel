@@ -1,7 +1,7 @@
 //! Model 2 rasteriser (software), consuming the geometrizer's output
-//! stream. Follows docs/hw/geometrizer.md sections 3.4 and 4-6; most of it
-//! is MAME-only description, so treat it as a hypothesis to check against
-//! the game's frames.
+//! stream. Follows docs/hw/geometrizer.md sections 3.4 and 4-6; much of it
+//! is unconfirmed there, so treat it as a hypothesis to check against the
+//! game's frames.
 //!
 //! Polygons are drawn back to front (painter's algorithm on the z-sort key)
 //! with perspective-correct, point-sampled textures (level 0, no mipmaps).
