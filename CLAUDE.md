@@ -13,7 +13,9 @@
   separate from game-specific code; per-game data lives in
   `crates/romset/src/games/`.
 - Never commit ROM files, ROM-derived listings, or large excerpts of game
-  code. `rom/` and `out/` are git-ignored.
+  code. `rom/` and `out/` are git-ignored. Identifiers are fine: a chip's
+  name, size, SHA-1 and CRC-32 (the manifests, `games/chip_crcs.rs`), as
+  ROM DAT files carry them; nothing that holds ROM content.
 - Record confirmed hardware or game findings in `docs/games/<set>.md` (a
   game's) or the board docs in `docs/hw/` (`model2a.md`, `model2b.md`,
   `model2c.md`, ...), and mark anything unconfirmed as such. Game progress
