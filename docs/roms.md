@@ -40,12 +40,23 @@ more than 256 MB of dictionary memory is refused.
 A solid 7z is decoded one compressed block at a time. Decoded blocks go in one
 cache for the whole process, least recently used out first, within 256 MB in
 all (a block over that is not kept and is decoded again for each chip it
-holds: slow but bounded). The archives themselves hold nothing, so scanning a
-folder of many large 7z sets does not pile up memory; a set load or a scan
-drops what it cached when it ends. Measured: 20 solid 7z archives of 220
-unpacked 512 KB members each (112 MB a block), looked through for one set's
-chips by content on a cold hash cache: peak memory 1.9 GB with the first
-version of this support (a block kept per archive), 0.3 GB now.
+holds: slow but bounded). That figure bounds what is kept between reads, not
+the peak: a block being decoded (up to its unpacked size, or a chip's size for
+a block over the budget) and the decoder's dictionary come on top. The
+archives themselves hold nothing, so scanning a folder of many large 7z sets
+does not pile up memory; a set load or a scan drops what it cached when it
+ends. When a block is decoded for a by-content search, the SHA-1 of every
+member in it goes into the hash cache at once, so the search for chips of
+other sizes does not decode it again.
+
+Measured with `make sevenz-bench` (`tools/sevenz-bench.py`: 20 solid 7z
+archives of 220 unique synthetic 512 KB members, 112 MB a block, made by
+7-Zip 26.03, `verify` of a game whose chips are not there, hash cache off;
+peak memory is `ru_maxrss` of the child, in MiB): 1888 MiB with the first
+version of this support (a block kept per archive), about 297 MiB since, 12 s.
+A cold by-content search through 32 solid 7z archives (559 MB, the 32 sets
+here repacked by 7-Zip, `verify` of the last one alphabetically): 48.8 s
+before the hash-cache change and 24.6 s after, peak 353 and 326 MiB.
 
 Errors say what is wrong: not a 7z, damaged (checksum), encrypted, or a
 compression method the decoder lacks.
