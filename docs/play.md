@@ -2367,7 +2367,11 @@ are held, by itself and by the other players (each reports its share), and
 raises D when more than about a tenth of the frames over four seconds are held,
 and lowers it again, one frame at a time, after a long calm spell (25 s, at
 most 0.5% held), never below 2, never above 8, and slower to lower again after a
-lowering that had to be undone. The host announces each change in its own
+lowering that had to be undone. A raise that did not stop the holds, while the
+round trip's pings say D already covers the network, is the last one for 2
+minutes: holds that more D cannot cure (a machine that makes fewer frames than
+the others, waited for at any D) used to take D from 2 to 8 and then minutes to
+come back. The host announces each change in its own
 record, a few frames ahead; every machine switches at the same frame, so the
 picture and the state stay what they would be anywhere (`docs/hw/link-board.md`
 section 12.7). The cost is felt as a frame later controls and the others' cars a
@@ -2383,7 +2387,7 @@ host's changes, and the console says "delay 3 -> 5 frames from frame F"
 (`--perf-log`'s `delay` line adds why). Lockstep never
 guesses, so a late packet holds *every* machine's frame and a slow machine slows
 everyone; the cure is a larger D (which Automatic applies by itself) or a better
-network. A held frame is tried again every half millisecond (a timer in
+network. A network game makes up to 8 frames in a redraw and keeps its frame clock unless it is 8 or more frames behind (a host whose redraws come every 50 ms, such as a variable-refresh display slowing on a still picture, ran at 62% and held the others before); a held frame is tried again every half millisecond (a timer in
 the player's event loop, nothing spins), so it runs when the record lands
 rather than at the next redraw. The audio is not slowed by a hold shorter than
 about 100 ms (6 frames): the sound queue, kept 58 to 80 ms deep in a network game
@@ -2494,7 +2498,13 @@ neither has a setting or a flag.
 The verdict (`netverdict::decide`, a function of numbers this machine has):
 **Slow** is looked for first: when the session runs under 98.5% of the
 arcade clock, the machine the others wait for is the one held least (this
-one, unless it is held on over 10% and a peer is held less). Otherwise, with a
+one, unless it is held on over 10% and a peer is held less). A machine that
+makes too few frames with its emulation under half a frame period and nobody
+holding it is not called a slow CPU: its line gives its emulation time and its
+redraws a second and says to look at its display or pacing, and the other
+machine's line points to that machine's own screen; neither says "Network
+fine", and a held share over 10% with no cause found says "Settling", not
+fine. Otherwise, with a
 machine held on over 10% of its boundaries: the **network** if the round
 trip's 95th percentile asks for a longer delay than is set; else the
 machine held most that is **ahead** of the others (by 0.5 frames or more; the

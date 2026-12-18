@@ -511,6 +511,37 @@ fn el_flow_deadline(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
 /// the player's pacing allows; `model2::pacing::MAX_CATCH_UP` bounds it).
 const CATCH_UP: u32 = 2;
 
+/// A network game's catch-up: frames run in one redraw to make up a late redraw. Lockstep keeps no
+/// frame it drops: a machine whose redraws come every 50 ms (a 120 Hz variable-refresh display that
+/// slows down on a still picture, as a MacBook host's did on Sega Rally's boot screens) made two
+/// frames a redraw, dropped the rest of the lateness, and ran at 62% with the other machine
+/// waiting on it. Three redraws' worth is made up (about 140 ms of lateness).
+const NET_CATCH_UP: u32 = 8;
+
+/// Whether a redraw that ended `frames` frames behind its `due` moves the frame clock to now (the
+/// lateness lost) or keeps it (the next redraw runs the frames, `NET_CATCH_UP` at most each). A
+/// network game keeps it unless it is really behind: two machines that each re-anchored to now on
+/// every hold lost the hold's time every time, delayed each other's records by it, and held at
+/// every boundary at 62% speed (rc6: a MacBook host on a 120 Hz display and this PC, Sega Rally's
+/// boot, until the steady-wait slip happened to break it, 25 to 45 s in).
+fn reanchor_clock(net: bool, due: u64, frames: u64) -> bool {
+    if net {
+        due >= frames + NET_CATCH_UP as u64
+    } else {
+        frames < due
+    }
+}
+
+fn catch_up_limit(net: bool, fast: bool) -> u32 {
+    if fast {
+        MAX_CATCH_UP
+    } else if net {
+        NET_CATCH_UP
+    } else {
+        MAX_CATCH_UP.min(CATCH_UP)
+    }
+}
+
 /// Frames due but not run (`CATCH_UP`) that the next redraw runs on top of
 /// its own. The display's presents come in bursts after a stall (a late
 /// one, then the ones queued behind it a millisecond apart), and dropping
@@ -5031,13 +5062,7 @@ impl Play {
         // of the lateness dropped (the clock moves on below), rather than a
         // sprint of several frames in one redraw that shows as the game
         // running fast.
-        let catch_up = if retry {
-            self.net_budget
-        } else if self.opts.fast {
-            MAX_CATCH_UP
-        } else {
-            MAX_CATCH_UP.min(CATCH_UP)
-        };
+        let catch_up = if retry { self.net_budget } else { catch_up_limit(net_game, self.opts.fast) };
         let mut ran = 0;
         let t_real = Instant::now();
         let held = |s: &Session| s.net.as_ref().is_some_and(|n| n.pending);
@@ -5291,7 +5316,7 @@ impl Play {
             }
         }
         let frames = self.session.as_ref().map_or(0, |s| s.machine.frames);
-        if self.per_refresh().is_some() || frames < due {
+        if self.per_refresh().is_some() || reanchor_clock(net_game, due, frames) {
             // Following the display (or fell behind): keep the clock current.
             self.epoch = now - Duration::from_secs_f64(frames as f64 / clock_fps());
         }
@@ -8336,6 +8361,24 @@ mod tests {
 
     /// The game follows 60 Hz displays a frame a refresh, 120 Hz ones a frame
     /// every other refresh, and nothing else.
+    #[test]
+    fn a_network_game_keeps_its_clock_through_a_hold() {
+        // Held a few frames: the clock stays, the frames are made up. Far behind: it moves.
+        assert!(super::reanchor_clock(false, 10, 9));
+        assert!(!super::reanchor_clock(true, 10, 9));
+        assert!(!super::reanchor_clock(true, 10 + super::NET_CATCH_UP as u64 - 1, 10));
+        assert!(super::reanchor_clock(true, 10 + super::NET_CATCH_UP as u64, 10));
+    }
+
+    #[test]
+    fn a_network_game_makes_up_more_lateness_than_a_single_game() {
+        // Two frames a redraw on redraws 50 ms apart is 40 frames a second of 57.5: 62% with the
+        // others waiting. A single game keeps its small catch-up (a sprint shows as speed).
+        assert_eq!(super::catch_up_limit(false, false), 2);
+        let late_redraw_frames = (0.050_f64 * super::FPS).ceil() as u32;
+        assert!(super::catch_up_limit(true, false) >= late_redraw_frames * 2);
+    }
+
     #[test]
     fn refresh_divisor_follows_60_and_120_only() {
         for (hz, want) in [

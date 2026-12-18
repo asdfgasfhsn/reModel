@@ -38,6 +38,12 @@ const LOWER_PCT: f32 = 0.5;
 /// this long without one forgets the doubling.
 const FLAP_MS: u64 = 60_000;
 const FORGET_MS: u64 = 150_000;
+/// After a raise, while the pings say D already covers the network, holds that go on are not
+/// the network's jitter: more D cannot cure them (a machine that makes frames slower than the
+/// others waits for them at any D), so D is not raised again for this long. Without it D
+/// ratcheted to its top on a stall that was not the network's (2 -> 4 -> 6 -> 8, then minutes
+/// to come down).
+const FUTILE_MS: u64 = 120_000;
 
 /// The held share of frame boundaries, by whole seconds of the caller's clock.
 ///
@@ -192,7 +198,10 @@ impl Auto {
             meter.start_share(now_ms, RAISE_WINDOW_S, RAISE_MIN_BOUNDARIES)
         };
         let recent = own.map(|p| p.max(peer_pct as f32));
-        if let Some(p) = recent {
+        // A raise that did not stop the holds, with the pings saying D is enough: not the network.
+        let futile =
+            need.is_some_and(|n| n <= d) && self.last_raise_ms.is_some_and(|t| now_ms.saturating_sub(t) < FUTILE_MS);
+        if let Some(p) = recent.filter(|_| !futile) {
             if d < self.max {
                 // Stalls cluster: up one frame, or two when more than 30% of the boundaries are held;
                 // a smaller share raises it only when the pings say the slack is short too.
@@ -275,6 +284,36 @@ mod tests {
         // The same few stalls with slack to spare: nothing.
         let (mut a, mut m) = (Auto::default(), Meter::default());
         assert_eq!(run(&mut a, &mut m, 0, 30, 4, 25, Some(40.0)), None);
+    }
+
+    #[test]
+    fn holds_that_a_raise_did_not_cure_do_not_ratchet_d() {
+        // A machine that makes 62% of the frames: the other is held on a third of its boundaries
+        // at any D, and the pings (40 ms one way: D = 4) say D = 4 is enough.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        let mut d = 2usize;
+        let mut changes: Vec<(u64, usize)> = Vec::new();
+        for i in 0..60 * 100u64 {
+            let now = i * 1000 / 60;
+            m.record(now, i % 3 == 0);
+            if i % 6 == 0 {
+                if let Some(n) = a.decide(now, d, &m, 0, Some(40.0)) {
+                    a.changed(now, d, n);
+                    m.clear();
+                    changes.push((now, n));
+                    d = n;
+                }
+            }
+        }
+        assert_eq!(d, 4, "the first raise is the pings' own, then it stops: {changes:?}");
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        // Pings that ask for more are still the network's: it goes on up.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        a.changed(0, 2, 4);
+        for i in 0..60 * 20u64 {
+            m.record(10_000 + i * 1000 / 60, i % 3 == 0);
+        }
+        assert_eq!(a.decide(30_000, 4, &m, 0, Some(90.0)), Some(6));
     }
 
     #[test]

@@ -67,7 +67,13 @@ pub struct Input<'a> {
     /// A steady offset is being corrected (the schedule is slipping, or has just): a machine
     /// held for it is not reported as ahead.
     pub suppress_ahead: bool,
+    /// How many times a second this machine redraws (over the speed's window), once measured.
+    pub redraws: Option<f64>,
 }
+
+/// An emulation time a frame (ms) under which a machine that still makes too few frames is not
+/// held up by its CPU: over half the arcade's frame period it might be.
+pub const FAST_EMULATION_MS: f64 = 1000.0 / 57.52 * 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -140,17 +146,28 @@ pub fn decide(i: &Input) -> Verdict {
         let (row, cause, line) = match who {
             Who::Me => {
                 let ms = i.emulate_ms.map_or(String::new(), |m| format!(" · {m:.1} ms"));
-                let each = i.emulate_ms.map_or(String::new(), |m| format!("{m:.1} ms a frame, "));
                 let others = match i.peers {
                     [p] => p.name.clone(),
                     _ => "the others".to_string(),
                 };
                 let verb = if i.peers.len() == 1 { "waits" } else { "wait" };
-                (
-                    format!("this machine · {speed:.1}%{ms}"),
-                    format!("This machine too slow · {speed:.0}% speed"),
-                    format!("This machine is too slow ({each}{speed:.0}% speed): {others} {verb}. Network fine."),
-                )
+                // Fast emulation and not held itself: the CPU and the network are not what holds it
+                // down (the others wait for it, it waits for none), so it is whatever paces its
+                // redraws: the display, the compositor, the presenting. Said with what is known.
+                let line = match i.emulate_ms.filter(|m| *m < FAST_EMULATION_MS && i.held_pct <= HELD_NOTE) {
+                    Some(m) => {
+                        let redraws = i.redraws.map_or(String::new(), |r| format!(", {r:.0} redraws a second"));
+                        format!(
+                            "This machine makes {speed:.0}% of the frames ({m:.1} ms a frame{redraws}) and is held on {:.0}% of boundaries: not its CPU, not the network's holds. Check its display or pacing. {others} {verb}.",
+                            i.held_pct
+                        )
+                    }
+                    None => {
+                        let each = i.emulate_ms.map_or(String::new(), |m| format!("{m:.1} ms a frame, "));
+                        format!("This machine is too slow ({each}{speed:.0}% speed): {others} {verb}.")
+                    }
+                };
+                (format!("this machine · {speed:.1}%{ms}"), format!("This machine too slow · {speed:.0}% speed"), line)
             }
             Who::Peer(h) => {
                 let m = i.peers.iter().find(|m| m.host == h).expect("a peer of the input");
@@ -158,7 +175,7 @@ pub fn decide(i: &Input) -> Verdict {
                     format!("{} · {speed:.1}% speed · held {:.0}%", m.name, m.held_pct),
                     format!("{} too slow · {speed:.0}% speed", m.name),
                     format!(
-                        "{} is too slow ({speed:.0}% speed): this machine waits on {:.0}% of frames. Network fine.",
+                        "{} is too slow ({speed:.0}% speed): this machine waits on {:.0}% of frames. Its own screen says why.",
                         m.name, i.held_pct
                     ),
                 )
@@ -232,13 +249,20 @@ pub fn decide(i: &Input) -> Verdict {
             };
         }
     }
+    // Held on a share that is not nothing, with no cause named (a steady offset is being corrected,
+    // or no one is ahead): not "fine", though nothing is shown as wrong yet.
+    let line = if worst_held > HELD_NOTE {
+        format!("Settling: {worst_held:.0}% of frames held, no cause found yet.")
+    } else {
+        format!("Network fine: {:.1}% of frames held.", i.held_pct)
+    };
     Verdict {
         kind: Kind::Fine,
         who: None,
         label: "Others",
         row: format!("level · most held {most_peer:.0}%"),
         cause: String::new(),
-        line: format!("Network fine: {:.1}% of frames held.", i.held_pct),
+        line,
     }
 }
 
@@ -280,8 +304,8 @@ pub struct SpeedMeter {
 }
 
 impl SpeedMeter {
-    const SPAN: f64 = 5.0;
-    const MIN: f64 = 2.0;
+    pub const SPAN: f64 = 5.0;
+    pub const MIN: f64 = 2.0;
 
     pub fn sample(&mut self, at: f64, frames: u64) {
         if self.samples.back().is_some_and(|b| at - b.0 < 0.25) {
@@ -593,6 +617,7 @@ mod tests {
             peers,
             display_hz: None,
             suppress_ahead: false,
+            redraws: None,
         }
     }
 
@@ -636,7 +661,13 @@ mod tests {
         assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Me)));
         assert_eq!(v.cause, "This machine too slow · 92% speed");
         assert_eq!(v.row, "this machine · 92.0% · 3.1 ms");
-        assert_eq!(v.line, "This machine is too slow (3.1 ms a frame, 92% speed): Sam waits. Network fine.");
+        // 3.1 ms a frame is no slow CPU, and this machine is held on nothing: not called a slow machine.
+        assert_eq!(
+            v.line,
+            "This machine makes 92% of the frames (3.1 ms a frame) and is held on 0% of boundaries: not its CPU, not the network's holds. Check its display or pacing. Sam waits."
+        );
+        let slow_cpu = Input { emulate_ms: Some(14.0), ..me.clone() };
+        assert_eq!(decide(&slow_cpu).line, "This machine is too slow (14.0 ms a frame, 92% speed): Sam waits.");
         // Seen from the other machine: held on 88%, so the peer held least is the cause.
         let peers = [peer("Venom", 0.0, 0.0)];
         let host = Input { speed: Some(92.0), held_pct: 88.0, lead: 7.0, delay: 8, ..input(&peers) };
@@ -644,7 +675,29 @@ mod tests {
         assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Peer(1))));
         assert_eq!(v.cause, "Venom too slow · 92% speed");
         assert_eq!(v.row, "Venom · 92.0% speed · held 0%");
-        assert_eq!(v.line, "Venom is too slow (92% speed): this machine waits on 88% of frames. Network fine.");
+        assert_eq!(
+            v.line,
+            "Venom is too slow (92% speed): this machine waits on 88% of frames. Its own screen says why."
+        );
+    }
+
+    #[test]
+    fn a_fast_machine_that_makes_few_frames_is_named_by_its_redraws_not_called_network_fine() {
+        // rc6, Sega Rally's boot: 62% speed, 0.2 ms a frame, held on nothing, 47 redraws a second;
+        // the other machine, held on a third, was told "P2 is too slow ... Network fine".
+        let peers = [peer("P1", 35.0, 8.0)];
+        let me = Input { speed: Some(62.0), emulate_ms: Some(0.2), redraws: Some(47.0), delay: 6, ..input(&peers) };
+        let v = decide(&me);
+        assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Me)));
+        assert!(v.line.contains("0.2 ms a frame, 47 redraws a second"), "{}", v.line);
+        assert!(v.line.contains("not its CPU"), "{}", v.line);
+        assert!(!v.line.contains("Network fine") && !v.line.contains("too slow ("), "{}", v.line);
+        // The other machine's side says whose screen to look at, not that the network is fine.
+        let peers = [peer("P2", 0.0, 0.0)];
+        let host = Input { speed: Some(62.0), held_pct: 35.0, lead: 8.0, delay: 6, ..input(&peers) };
+        let v = decide(&host);
+        assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Peer(1))));
+        assert!(!v.line.contains("Network fine"), "{}", v.line);
     }
 
     #[test]
@@ -704,6 +757,7 @@ mod tests {
         assert_eq!(decide(&held).kind, Kind::Ahead);
         let v = decide(&Input { suppress_ahead: true, ..held.clone() });
         assert_eq!(v.kind, Kind::Fine, "no Network verdict either: the slip is fixing it");
+        assert!(!v.line.contains("Network fine"), "held on 90%: not called fine: {}", v.line);
         // A slow session is not an offset, and a link that asks for more is still the network.
         assert_eq!(decide(&Input { suppress_ahead: true, speed: Some(92.0), ..held.clone() }).kind, Kind::Slow);
         let alone = decide(&Input { speed: Some(90.0), held_pct: 90.0, ..input(&[]) });

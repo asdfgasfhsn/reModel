@@ -97,6 +97,8 @@ pub struct NetPlay {
     panel_at: Option<Instant>,
     last_at: Option<f64>,
     emu_at: Option<f64>,
+    /// When the last redraws were (seconds on the clock `tick` is given), for `redraw_rate`.
+    redraw_at: std::collections::VecDeque<f64>,
     /// The start-up is over: the windows were started again.
     warmed: bool,
     pending_delay: Vec<String>,
@@ -173,6 +175,7 @@ impl NetPlay {
             panel_at: None,
             last_at: None,
             emu_at: None,
+            redraw_at: Default::default(),
             warmed: false,
             pending_delay: Vec::new(),
             shown: None,
@@ -284,6 +287,12 @@ impl NetPlay {
         }
     }
 
+    /// Redraws a second over the last few seconds, once at least two have been seen.
+    fn redraw_rate(&self) -> Option<f64> {
+        let (a, b) = (self.redraw_at.front()?, self.redraw_at.back()?);
+        (b - a >= netverdict::SpeedMeter::MIN).then(|| (self.redraw_at.len() - 1) as f64 / (b - a))
+    }
+
     /// The shift of the frame schedule (later) the waits ask for, once.
     pub fn take_slip(&mut self) -> Option<Duration> {
         let d = self.slip_to.take();
@@ -383,6 +392,10 @@ impl NetPlay {
     /// steady clock), the leads, and the verdict. `display_hz` is the display this machine
     /// follows, if it does.
     pub fn tick(&mut self, at: f64, frames: u64, display_hz: Option<f64>) {
+        self.redraw_at.push_back(at);
+        while self.redraw_at.len() > 1 && at - self.redraw_at[1] >= netverdict::SpeedMeter::SPAN {
+            self.redraw_at.pop_front();
+        }
         if self.panel_at.is_some_and(|t| t.elapsed() < Self::PANEL_EVERY) {
             return;
         }
@@ -433,6 +446,7 @@ impl NetPlay {
             peers: &peers,
             display_hz,
             suppress_ahead: !Self::slip_off() && (self.slip.pending() || self.slip.recently()),
+            redraws: self.redraw_rate(),
         });
         let key = (raw.kind, raw.who);
         let shown_key = self.shown.as_ref().map(|v| (v.kind, v.who));
@@ -519,6 +533,7 @@ impl NetPlay {
                 peers: &[],
                 display_hz: None,
                 suppress_ahead: false,
+                redraws: None,
             }),
             players: self.nodes,
             delay: self.delay,
