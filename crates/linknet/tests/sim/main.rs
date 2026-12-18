@@ -3,9 +3,9 @@
 //! run. `make link-sim` runs these with a line per machine.
 //!
 //! The scenarios marked `should_panic` are the review's findings against today's code (the
-//! report's ids: ctl-1 to 6, proto-1 to 5, pace-3): each asserts what the session should do and
-//! fails today, for the reason its message names. A fix makes its scenario pass, and the
-//! `should_panic` goes with the fix.
+//! report's ids: ctl-1 to 6, pace-3): each asserts what the session should do and fails today, for
+//! the reason its message names. A fix makes its scenario pass, and the `should_panic` goes with
+//! the fix (proto-1 to 5 have: the session's edges).
 
 use linknet::sim::*;
 use linknet::{Config, Faults, Host, HostStatus, Join, JoinStatus, SimClock};
@@ -295,20 +295,26 @@ fn ctl_6_holds_only_the_peers_see_keep_d_up() {
 // The session's edges (report section 2, proto).
 
 #[test]
-#[should_panic(expected = "proto-1")]
 fn proto_1_a_player_lost_before_its_first_record_does_not_hold_the_others_for_ever() {
     // Three machines; the third never runs a frame (its game crashed while loading). After the
     // grace for a machine never heard from (30 s) it is a leaver with drop frame 0, and the
-    // others must go on. Today no hub holds a record of frame 0 to repeat: both wait for ever,
-    // and nothing aborts.
+    // others must go on. Its board reads as never started. (Protocol 6: no hub held a record of
+    // frame 0 to repeat, and both waited for ever.) The state checks go on too: a leaver's records
+    // after its drop frame are its drop frame's, here a board not started.
     let plans = vec![Plan::default(), Plan::at(0.005), Plan { leave: Some((0.0, Exit::Vanish)), ..Plan::default() }];
     let mut w = World::link(3, &Lobby::default(), plans, |n| n.set_all(lo()));
+    w.run_until(45.0);
+    let checks: Vec<u64> = (0..2).map(|i| w.m[i].end.link.sess.stats.checks_ok).collect();
     w.run_until(90.0);
     report("proto-1", &w);
-    for i in 0..2 {
+    w.check_views().unwrap();
+    for (i, before) in checks.into_iter().enumerate() {
         let t = &w.m[i].trace;
         assert!(t.ended.is_none(), "proto-1: machine {i} ended: {:?}", t.ended);
         assert!(t.passed > 40 * 57, "proto-1: machine {i} passed only {} boundaries in 90 s", t.passed);
+        assert_eq!(w.m[i].end.link.sess.drop_frame(2), Some(0), "proto-1: machine {i}");
+        let more = w.m[i].end.link.sess.stats.checks_ok - before;
+        assert!(more > 40, "proto-1: machine {i} compared {more} state checks from 45 s to 90 s");
     }
 }
 
@@ -377,10 +383,10 @@ fn cfg(name: &str) -> Config {
 }
 
 #[test]
-#[should_panic(expected = "proto-2")]
 fn proto_2_a_joiner_lost_in_the_lobby_does_not_stop_every_later_start() {
     // A joins and goes silent; the host drops it after the timeout. B joins, the host starts.
-    // Today the host's list of the gone is never cleared, so the start aborts at once, naming A.
+    // (Protocol 6: the host's list of the gone was never cleared, so the start aborted at once,
+    // naming A.)
     let mut r = Room::new(3);
     let mut out = Vec::new();
     r.join(1, "a");
@@ -398,11 +404,10 @@ fn proto_2_a_joiner_lost_in_the_lobby_does_not_stop_every_later_start() {
 }
 
 #[test]
-#[should_panic(expected = "proto-3")]
 fn proto_3_a_joiner_keeps_a_right_index_when_an_earlier_one_leaves() {
     // A and B join (indices 1 and 2), A leaves the lobby with a goodbye, C joins, the host
     // starts with B and C. Each must have the index the start gives it, and the start succeed.
-    // Today B keeps index 2 from its welcome and C is given 2 as well.
+    // (Protocol 6: B kept index 2 from its welcome and C was given 2 as well.)
     let mut r = Room::new(4);
     let mut out = Vec::new();
     r.join(1, "a");
@@ -421,14 +426,14 @@ fn proto_3_a_joiner_keeps_a_right_index_when_an_earlier_one_leaves() {
 }
 
 #[test]
-#[should_panic(expected = "proto-4")]
 fn proto_4_two_close_leaves_settle_one_drop_frame_everywhere() {
     // Four machines; at 20 s the third goes silent, its last 100 ms of records reaching only the
     // fourth; the fourth reports what it holds of them to the second and loses its own link to
     // the host at about the same moment (the host and the second are 20 ms apart). The
-    // survivors must agree one drop frame for the third and go on. Today the host settles
-    // without the fourth's report (it left in the host's view first) while the second counts it:
-    // two drop frames, and the next state check ends the session (or both wait).
+    // survivors must agree one drop frame for the third and go on. The host (the agreer) settles
+    // it and the second takes its word. (Protocol 6: each settled on its own; the host without the
+    // fourth's report, as it left in the host's view first, the second with it: two drop frames,
+    // and the next state check ended the session, or both waited.)
     for e in -3..=3i32 {
         let eps = e as f64 * 0.01;
         let t = 20.0;
@@ -449,6 +454,7 @@ fn proto_4_two_close_leaves_settle_one_drop_frame_everywhere() {
         w.net.set_link(3, 0, dead());
         w.run_until(t + 20.0);
         report(&format!("proto-4 {eps:+.2}"), &w);
+        w.check_views().unwrap();
         let drops: Vec<_> = (0..2).map(|i| w.m[i].end.link.sess.drop_frame(2)).collect();
         for i in 0..2 {
             let tr = &w.m[i].trace;
@@ -463,11 +469,10 @@ fn proto_4_two_close_leaves_settle_one_drop_frame_everywhere() {
 }
 
 #[test]
-#[should_panic(expected = "proto-5")]
 fn proto_5_a_machine_alone_keeps_a_bounded_record_store() {
     // The joiner leaves at 10 s and the host plays on alone for 200 000 frames (about an hour):
-    // its own records are kept only while a peer may still ask for them. Today nothing prunes
-    // once no packet arrives: every record stays (about 120 MB an hour in a real game).
+    // its own records are kept only while a peer may still ask for them. (Before: nothing pruned
+    // once no packet arrived, and every record stayed, about 120 MB an hour in a real game.)
     let p = Plan { leave: Some((10.0, Exit::Quit)), ..Plan::at(0.007) };
     let mut w = World::link(2, &Lobby::default(), vec![Plan::default(), p], |n| n.set_all(lo()));
     w.run_until(200_000.0 * FRAME);
@@ -493,4 +498,43 @@ fn pace_3_a_pause_is_not_a_hold() {
     w.run_until(100.0);
     report("pace-3", &w);
     assert_eq!(w.m[0].trace.d_path.len(), 1, "pace-3: D moved over the pauses: {}", w.m[0].trace.d_text());
+}
+
+// Protocol 7's fields.
+
+#[test]
+fn a_joiner_learns_from_the_start_whether_d_follows_the_network() {
+    // dead-1: the start carries the adaptive range, so a joiner's session knows D can move
+    // (protocol 6: only the host's did, and the joiners said "fixed").
+    for auto in [Some((2, 8)), None] {
+        let lobby = Lobby { delay: Some(3), auto, ..Lobby::default() };
+        let w = World::link(3, &lobby, vec![Plan::default(), Plan::at(0.005), Plan::at(0.009)], |n| n.set_all(lo()));
+        for m in &w.m {
+            assert_eq!(m.end.link.sess.adaptive, auto, "machine {}", m.end.link.sess.me);
+        }
+    }
+}
+
+#[test]
+fn a_peer_says_when_it_is_paused_and_counts_every_hold_it_reports() {
+    // The joiner pauses 5 s at 20 s, then from 30 s makes 93% of its frames: the host waits for
+    // it at nearly every boundary. The host sees the joiner's pause flag, and the host's held
+    // share as the joiner reads it counts every held boundary (in
+    // protocol 6 only those that began a run of holds when the pings said D was enough: a few).
+    let lobby = Lobby { delay: Some(2), auto: None, ..Lobby::default() };
+    let joiner = Plan { pauses: vec![(20.0, 5.0)], ..Plan::at(0.007).slow_from(30.0, 0.93) };
+    let mut w = World::link(2, &lobby, vec![Plan::default(), joiner], |n| n.set_all(lo()));
+    let view = |w: &World<LinkEnd>, i: usize| w.m[i].end.link.sess.peer_views()[0];
+    w.run_until(19.0);
+    assert!(!view(&w, 0).paused);
+    w.run_until(22.0);
+    assert!(view(&w, 0).paused, "the host sees the joiner paused");
+    w.run_until(40.0);
+    report("pause+slow", &w);
+    let (host, joiner) = (view(&w, 1), view(&w, 0));
+    assert!(!joiner.paused, "the pause is over");
+    assert!(host.held_pct > 50, "the host's held share as the joiner reads it: {}%", host.held_pct);
+    assert_eq!(joiner.held_pct, 0, "the joiner is never held");
+    // Sent, not measured yet: no share of frames made, and no lateness but of its own records (0).
+    assert_eq!((host.made_pct, host.late[0], host.late[1]), (None, 0, linknet::wire::LATE_UNKNOWN));
 }

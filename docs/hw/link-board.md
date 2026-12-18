@@ -949,7 +949,8 @@ from loopback runs of two real processes (`make link-net-test`).
 * **One node per host, any number of hosts** (2 to the game's `max_nodes`:
   4 srallyc, 8 daytona), a full mesh of UDP between them. One host hosts and
   owns node 0 (CAR 1, the master); the others join by `IP:port` and are
-  numbered in the order they joined. The protocol carries a node list per
+  numbered in the order they joined (among those still in the lobby at the
+  start: the `Start` packet tells each joiner its index, protocol 7). The protocol carries a node list per
   host, so a host with several local nodes (split screen plus LAN) fits the
   wire and the hub (`LinkHub::apply` takes any set of local nodes); the
   command line and the player run one.
@@ -1021,6 +1022,13 @@ from loopback runs of two real processes (`make link-net-test`).
   rate (old timing) and one that runs it once a frame would play one lockstep
   session at different speeds, so a peer of version 5 gets the version refusal
   ("use the same reModel version") at set-up, in the lobby and in the mDNS record.
+  **Protocol 7** (0.21.0, from the link review): the `Start` packet names the joiner's
+  index (protocol 6's came from the `Welcome` and went stale when an earlier joiner left
+  the lobby: two joiners had the same one and the start failed) and carries the range D
+  may move in (None: D fixed), so a joiner's session knows D can move; the `Data` packet
+  carries three new fields and the agreed drop frames (12.2, 12.3), its held share counts
+  every held boundary, and datagrams are read up to 4,096 bytes. A peer of version 6 gets
+  the version refusal.
 
 * **Names and discovery (as built later).** The protocol is version 2: the
   `Lobby` packet carries every player's name (host first) so a joiner sees who
@@ -1048,16 +1056,26 @@ from loopback runs of two real processes (`make link-net-test`).
 
 ### 12.2 The packets
 
-UDP, `RMLN` + protocol version + kind; at most 1,400 bytes; everything
+UDP, `RMLN` + protocol version + kind; packed to 1,400 bytes (a datagram of one record of a
+large block may be larger, and is read up to 4,096 bytes: below); everything
 little-endian and bounds-checked, and **a malformed packet is dropped whole,
 never trusted** (sizes, node ids, host indexes, frame ranges; the session id
 and the source address must match the table). Kinds: Hello, Welcome, Refuse,
 Lobby, Ping, Pong, Start, StartAck, Go, **Data**, Bye, Abort, Discover, Info (protocol 2 as above), **Relay** (protocol 3: see 12.3).
 
-A **Data** packet carries the sender's newest frame, an acknowledgement per
-host (the frame up to which the sender holds all of that host's records), the
-sender's last eight checkpoint hashes, **the leave reports it knows** (`(leaver, reporter, frame held)` triples, 10 bytes each, only while someone has left: 12.3) and **every record of the sender's that
-the receiver has not acknowledged**, oldest first. Records are whole (the
+A **Data** packet (`wire::Data`, protocol 7) carries the sender's newest frame; its held
+share of the last four seconds (every held boundary, a byte: 12.7); its frames made against
+frames due (a byte; sent as "not known" until the player measures it); a flags byte (bit 0:
+its game is paused, a menu or the launcher over it); per host, an acknowledgement (the frame
+up to which the sender holds all of that host's records) and a byte of how late that host's
+records arrive at the sender (the 99th percentile in quarter frames, signed; sent as "not
+known", -128, until it is measured: the delay rule of the link review's proposal A reads it);
+the sender's last eight checkpoint hashes, **the leave reports it knows** (`(leaver, reporter, frame held)` triples, 10 bytes each, only while someone has left: 12.3), **the drop frames agreed** (`(leaver, frame)`, 9 bytes each) and **every record of the sender's that
+the receiver has not acknowledged**, oldest first. Records are packed while the packet is
+under 1,200 bytes, one at least; the largest packet a session sends is eight hosts, six of
+them gone with every report, and one record of von's 1,792-byte block changed all over:
+about 2,540 bytes (`wire::data_worst`; a test encodes it and reads it back whole). Protocol 6
+read 2,000 bytes, so that packet (2,002 bytes for two hosts) was refused for ever. Records are whole (the
 block is never split: daytona's block checksum would drop a torn one), coded
 against the same node's block of the frame before (a run of unchanged bytes
 is two bytes; an unchanged block costs about 15). So loss costs nothing but a
@@ -1103,11 +1121,24 @@ records" in the stats and does nothing.
      added to every data packet S sends, together with the reports S has
      been told of (gossip), so it is repeated until the end and a lost
      packet costs nothing.
-  2. *Agree.* When every host still in the session has reported on P, F is
-     the **largest report**. Every survivor computes the same F from the
-     same set of reports. (A host that leaves while this is going on is
-     dropped from the set that must report; its report still counts if it
-     is known.)
+  2. *Agree.* One host agrees F: the **agreer**, the lowest-numbered host still in
+     the session as it sees things (host 0 unless it has left). When every host
+     still in the session has reported on P, F is the **largest of their
+     reports**; a host that has left since does not count, whether or not its
+     report came (it consumes nothing more). F then rides in every data packet
+     (`(P, F)`, passed on by every host) and the others take it as it comes; a
+     survivor never settles F itself. (Protocol 6 had every survivor settle on
+     the reports it had, counting a leaver's report if it had come: with two
+     players leaving close together, one survivor settled before the second
+     leaver's report reached it and another after, two different F, and the
+     next state check ended the session; the simulator's proto-4.) Only a
+     network split longer than the timeout makes two agreers, and then the
+     drop events in the state check end the session.
+     A player lost before its first record (its game never ran a frame, and it
+     was never heard from in the 30 s grace) has F = 0: its record "of frame 0"
+     is a board not started, as a cabinet switched off (protocol 6 had none to
+     repeat, and the others waited for ever; proto-1). What the game does then
+     is the game's: the link does not come up with a node that never started.
   3. *Relay.* A survivor that holds P's records up to F sends the others
      what they lack as `Relay` packets (kind 15: origin node, first frame,
      the records coded as in `Data`, up to F, repeated until the receiver's
@@ -1366,8 +1397,8 @@ vanishing at F, under loss).
 **The decision** (`crates/linknet/src/adapt.rs`; the host only, from a rule
 that never touches the game). Every boundary adds to a one-second-bucket meter
 of how many boundaries had to wait. Every host reports its held share of the
-last four seconds in each data packet (a byte), so the host sees a stall that
-only a joiner suffers. Also the round trips of the pings (the last 40, raw)
+last four seconds in each data packet (a byte; from protocol 7 every held
+boundary, below), so the host sees a stall that only a joiner suffers. Also the round trips of the pings (the last 40, raw)
 give a 95th-percentile one-way delay (half the round trip), asked for in
 frames plus one.
 
@@ -1376,8 +1407,10 @@ frames plus one.
   would only let it run on further. So holds that follow a boundary passed
   freely (stalls that come and go) always count; holds on boundary after boundary
   count only while the pings say D is too short for the network (the one-way p95
-  asks for more than D), or before any ping is in. A host reports its held share
-  to the others the same way. The first 300 boundaries
+  asks for more than D), or before any ping is in. A host reported its held share
+  to the others the same way up to protocol 6; from protocol 7 it reports every
+  held boundary (the measure the link review's delay rule and verdict read), so a
+  host held at boundary after boundary by a slow peer reports a large share. The first 300 boundaries
   a host passes (about 5 seconds; `WARMUP_BOUNDARIES`) are not counted, by
   boundaries rather than time since the session was made, so a slow loader's
   stalls fall inside it: the machines load at different speeds, and a joiner
@@ -1459,7 +1492,7 @@ passed), a clock 8 frames behind restarts too, a pause keeps the session alive a
 runs nothing, a leaver says goodbye or goes silent. In the player's tests (`crates/play/src/netsim.rs`) each machine is the
 player's `NetPlay`, so its holds, slip and verdict run too. Nothing reads the system
 clock, so a scenario's result is the same on every run (a test runs one twice and
-compares a digest of every trace); the 18 scenarios take about 3 s (`make link-sim`,
+compares a digest of every trace); the 20 scenarios take about 3 s (`make link-sim`,
 which prints a line per machine; they are in `make test`).
 
 The link review's findings against 0.21.0-rc7 are scenarios that assert what the
@@ -1474,11 +1507,11 @@ drops that). In the simulator, on loopback-like links (0.3 ms) unless said:
 | ctl-4 | 20% loss raises D 2 to 3 (12 s); calm; lowered at 37 s; the loss back at 82 s | raised again only at 132 s, 120 s after the first raise |
 | ctl-5 | stalls raise D 2 to 3 on time held (12 s); 5 s later burst loss | D 4 only at 132 s; the same bursts at D 3 with no earlier raise: D 4 in 4.6 s |
 | ctl-6 | three machines, D 4 lowered to 3; 25 ms and 8% loss between the two joiners only | back to 4 in 3 s, then down to 3 and up again every 100 s or so |
-| proto-1 | three machines, the third never runs a frame | after the 30 s grace both survivors wait for ever (drop frame 0: no record to repeat) |
-| proto-2 | a lobby joiner goes silent and is dropped; another joins; start | the start fails at once: "a left while the session was starting" |
-| proto-3 | A and B join, A leaves the lobby, C joins; start | B and C both get index 2 |
-| proto-4 | four machines, two leave within a few seconds, reports crossing a 20 ms link | the survivors settle drop frames 1145 and 1151: a desync at the next check, or both wait |
-| proto-5 | one machine alone for 200,000 frames | 199,683 records kept (nothing prunes once no packet arrives) |
+| proto-1 | three machines, the third never runs a frame | fixed (protocol 7): drop frame 0, the survivors go on and keep comparing state checks; before, both waited for ever (no record to repeat) |
+| proto-2 | a lobby joiner goes silent and is dropped; another joins; start | fixed: the start succeeds; before, it failed at once: "a left while the session was starting" |
+| proto-3 | A and B join, A leaves the lobby, C joins; start | fixed: indices 1 and 2 from the `Start`; before, B and C both had index 2 |
+| proto-4 | four machines, two leave within a few seconds, reports crossing a 20 ms link | fixed: one drop frame everywhere (the agreer's); before, 1145 and 1151 |
+| proto-5 | one machine alone for 200,000 frames | fixed: 257 records kept at most; before, 199,683 (nothing pruned once no packet arrived) |
 | pace-3 | the joiner pauses 10 s at 30 s | D 2 to 3 at 42.2 s (a pause counted as one 10 s hold) |
 
 Passing scenarios check the simulator and the code it drives: a clean link keeps
@@ -1860,7 +1893,7 @@ The game accepts two nodes only (any other total is "Illegal Nodes"), so `max_no
 - `SettingsStore::BackupRam`, `SumKind::Table` and `RecordCrc::table`; `Model2Bus::settings_load` and
   `settings_dump` (the three stores in one place); `RecordCrc::fix` copies a second copy up to the end of the image.
 - `remodel-linknet`: a block was limited to 1,024 bytes; it is now 1,792 (`wire::MAX_BLOCK`) and a datagram is
-  read up to 2,000 bytes. A record of a block that changed all over is as large as the block (about 1.85 KB), so
+  read up to 2,000 bytes (4,096 from protocol 7: 12.2). A record of a block that changed all over is as large as the block (about 1.85 KB), so
   the IP layer fragments that datagram on an Ethernet link; the delta coding sends far less than that in play
   (286 bytes a frame in a fight).
 - No other hub change: other games' hashes are untouched (`make link-net-test GAMES="daytona srallyc"`).

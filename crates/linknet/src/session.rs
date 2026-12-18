@@ -15,9 +15,12 @@
 //! synthesised by the hub (`LinkHub::leave`: repeats of frame F's). Each
 //! survivor reports what it holds of the leaver's records the moment it
 //! notices (and takes no more of them), the reports ride in every data packet
-//! (gossiped), F is the largest report once every survivor has reported, and
-//! a survivor that lacks records up to F gets them from one that has them
-//! (`kind::RELAY`). Nothing is consumed beyond F: a survivor cannot have
+//! (gossiped). One host agrees F, the lowest-numbered one still in the session
+//! (its *agreer*): F is the largest report of the hosts still in, once every one
+//! of them has reported, and it rides in every data packet from then on, the
+//! others taking it as it comes (two hosts that each settled on the reports they
+//! had could settle two frames when two players left close together). A survivor
+//! that lacks records up to F gets them from one that has them (`kind::RELAY`). Nothing is consumed beyond F: a survivor cannot have
 //! passed a boundary that needed a record it did not hold. The argument and
 //! the limits are in docs/hw/link-board.md section 12.3.
 
@@ -36,8 +39,8 @@ const HEARTBEAT: Duration = Duration::from_millis(100);
 const PING_EVERY: Duration = Duration::from_millis(500);
 /// Frames of records kept behind the newest, as bases for the deltas.
 const RETAIN: u64 = 256;
-/// Checkpoint hashes carried in each packet.
-const HASHES: usize = 8;
+/// The record of a node that left before it made one (drop frame 0): its board never started.
+static NOT_STARTED: NodeRec = NodeRec { started: false, master: false, start_frame: 0, tx: Vec::new(), change: None };
 /// How long a peer that has not been heard from at all since the game started may stay silent
 /// before it counts as gone (its game may be loading), where a peer heard from has the timeout.
 pub const START_GRACE: Duration = Duration::from_secs(30);
@@ -100,6 +103,12 @@ pub struct PeerView {
     pub latest: u64,
     pub rtt_ms: Option<f32>,
     pub one_way_p95: Option<f32>,
+    /// Its game is paused (it says so).
+    pub paused: bool,
+    /// Its frames made against frames due, percent, if it says.
+    pub made_pct: Option<u8>,
+    /// By host, the lateness of that host's records at the peer, quarter frames (`wire::Data::late`).
+    pub late: [i8; MAX_HOSTS],
 }
 
 #[derive(Clone, Debug, Default)]
@@ -144,6 +153,10 @@ struct Peer {
     held_pct: u8,
     /// The newest frame the peer has said it made.
     latest: u64,
+    /// What it says of itself besides (`wire::Data`).
+    paused: bool,
+    made_pct: u8,
+    late: [i8; MAX_HOSTS],
     last_ping: Instant,
     /// What the peer says it holds of each host's records (frames up to).
     holds: Vec<u64>,
@@ -169,13 +182,17 @@ pub struct Session {
     contig: Vec<u64>,
     /// Our newest published frame.
     latest: u64,
-    /// The newest frame any peer has reported.
-    pub peer_latest: u64,
     /// The session host's range for an adaptive D (None: D stays as agreed at the start).
     pub adaptive: Option<(usize, usize)>,
-    /// This host's share of held boundaries (percent over the last few seconds), sent with
-    /// every data packet so the session host can see a stall that only this side suffers.
+    /// This host's share of held boundaries (percent over the last few seconds, every hold), sent
+    /// with every data packet so the session host can see a stall that only this side suffers.
     pub held_pct: u8,
+    /// This host's frames made against frames due, percent (`wire::MADE_UNKNOWN`: not measured),
+    /// whether its game is paused, and by host the lateness of that host's records here
+    /// (`wire::LATE_UNKNOWN`: not measured): sent with every data packet (`wire::Data`).
+    pub made_pct: u8,
+    pub paused: bool,
+    pub late: Vec<i8>,
     ours: BTreeMap<u64, u64>,
     recent: Vec<(u64, u64)>,
     epoch: Instant,
@@ -224,6 +241,9 @@ impl Session {
                     rtts: Default::default(),
                     held_pct: 0,
                     latest: 0,
+                    paused: false,
+                    made_pct: MADE_UNKNOWN,
+                    late: [LATE_UNKNOWN; MAX_HOSTS],
                     last_ping: now,
                     holds: vec![0; 8],
                     last_relay: now,
@@ -234,6 +254,7 @@ impl Session {
             .collect();
         let n_hosts = params.hosts.len();
         let names = crate::names::display_names(&params.hosts.iter().map(|h| h.name.clone()).collect::<Vec<_>>());
+        let adaptive = params.auto.map(|(lo, hi)| (lo as usize, hi as usize));
         Session {
             net,
             grace: START_GRACE,
@@ -246,9 +267,11 @@ impl Session {
             store: vec![BTreeMap::new(); n],
             contig: vec![0; n],
             latest: 0,
-            peer_latest: 0,
             held_pct: 0,
-            adaptive: None,
+            made_pct: MADE_UNKNOWN,
+            paused: false,
+            late: (0..n_hosts).map(|h| if h == me { 0 } else { LATE_UNKNOWN }).collect(),
+            adaptive,
             ours: BTreeMap::new(),
             recent: Vec::new(),
             epoch: now,
@@ -314,7 +337,16 @@ impl Session {
                     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
                     v[((v.len() as f32 * 0.95).ceil() as usize).clamp(1, v.len()) - 1] / 2.0
                 });
-                Some(PeerView { host: h, held_pct: p.held_pct, latest: p.latest, rtt_ms: p.rtt_ms, one_way_p95 })
+                Some(PeerView {
+                    host: h,
+                    held_pct: p.held_pct,
+                    latest: p.latest,
+                    rtt_ms: p.rtt_ms,
+                    one_way_p95,
+                    paused: p.paused,
+                    made_pct: (p.made_pct != MADE_UNKNOWN).then_some(p.made_pct),
+                    late: p.late,
+                })
             })
             .collect()
     }
@@ -379,6 +411,8 @@ impl Session {
         }
         self.advance(node);
         self.checkpoint(frame);
+        // Alone, nothing arrives to prune after (proto-5: every record was kept, about 120 MB an hour).
+        self.prune();
     }
 
     fn advance(&mut self, node: usize) {
@@ -406,7 +440,7 @@ impl Session {
             match self.dep[self.host_of_node(i)].as_ref() {
                 Some(Dep { decided: Some(f), .. }) if frame > *f => {
                     drops.push((i, *f));
-                    recs.push(self.store[i].get(f));
+                    recs.push(if *f == 0 { Some(&NOT_STARTED) } else { self.store[i].get(f) });
                 }
                 // Left, the drop frame not agreed: only a frame this host holds is certainly real.
                 Some(Dep { decided: None, mine, .. }) if frame > *mine => waits = true,
@@ -428,7 +462,7 @@ impl Session {
         self.pending_cp.remove(&frame);
         self.ours.insert(frame, h);
         self.recent.push((frame, h));
-        if self.recent.len() > HASHES {
+        if self.recent.len() > MAX_HASHES {
             self.recent.remove(0);
         }
         self.compare(frame);
@@ -607,30 +641,46 @@ impl Session {
         self.settle();
     }
 
-    /// Agree every drop frame that has all its reports: the largest, once every host still in the
-    /// session has reported (the reports of hosts that have left since count too, as far as known).
+    /// The host that agrees drop frames: the lowest-numbered one still in the session as this host
+    /// sees it (this one included).
+    fn agreer(&self) -> usize {
+        (0..self.dep.len())
+            .find(|&h| h == self.me || (self.peers[h].is_some() && self.dep[h].is_none()))
+            .unwrap_or(self.me)
+    }
+
+    /// As the agreer, agree every drop frame whose reports are all in: once every host still in the
+    /// session has reported, the largest of their reports. A host that has left since does not
+    /// count, whether or not its report came: it consumes nothing more, and only the hosts still in
+    /// must not have passed F (proto-4: counting what had come of it settled two frames).
     fn settle(&mut self) {
-        let mut decided = false;
+        if self.agreer() != self.me {
+            return;
+        }
         let now = self.now();
         for p in 0..self.dep.len() {
             let Some(d) = self.dep[p].as_ref() else { continue };
             if d.decided.is_some() {
                 continue;
             }
-            let live_reported =
-                (0..self.dep.len()).filter(|&k| k != p && self.dep[k].is_none()).all(|k| d.reports[k].is_some());
-            if !live_reported {
+            let live: Vec<usize> = (0..self.dep.len()).filter(|&k| k != p && self.dep[k].is_none()).collect();
+            if !live.iter().all(|&k| d.reports[k].is_some()) {
                 continue;
             }
-            let f = d.reports.iter().flatten().copied().max().unwrap_or(0);
-            let d = self.dep[p].as_mut().unwrap();
-            (d.decided, d.decided_at) = (Some(f), Some(now));
-            self.queued.push(Event::Dropped { host: p, frame: f });
-            decided = true;
+            let f = live.iter().filter_map(|&k| d.reports[k]).max().unwrap_or(0);
+            self.decide(p, f, now);
         }
-        if decided {
-            self.retry_checkpoints();
+    }
+
+    /// The drop frame of host `p` is `f` (agreed here, or by the agreer).
+    fn decide(&mut self, p: usize, f: u64, now: Instant) {
+        let Some(d) = self.dep[p].as_mut() else { return };
+        if d.decided.is_some() {
+            return;
         }
+        (d.decided, d.decided_at) = (Some(f), Some(now));
+        self.queued.push(Event::Dropped { host: p, frame: f });
+        self.retry_checkpoints();
     }
 
     fn send_due(&mut self) {
@@ -722,33 +772,32 @@ impl Session {
     fn send_data(&mut self, h: usize) {
         let mut w = Writer::new(kind::DATA);
         let acked = self.peers[h].as_ref().unwrap().acked;
-        w.u32(self.params.session).u8(self.me as u8).u64(self.latest).u8(self.held_pct);
-        w.u8(self.peers.len() as u8);
-        for k in 0..self.peers.len() {
-            w.u64(if k == self.me { 0 } else { self.held_of(k) });
-        }
-        w.u8(self.recent.len() as u8);
-        for &(f, hash) in &self.recent {
-            w.u64(f).u64(hash);
-        }
-        // The leave reports this host knows (its own and those gossiped to it).
-        let mut reps: Vec<(u8, u8, u64)> = Vec::new();
+        let hosts = self.peers.len();
+        // The leave reports this host knows (its own and those gossiped to it), and the drop frames agreed.
+        let (mut reports, mut drops) = (Vec::new(), Vec::new());
         for (p, d) in self.dep.iter().enumerate() {
-            if let Some(d) = d {
-                for (k, r) in d.reports.iter().enumerate() {
-                    if let Some(r) = r {
-                        reps.push((p as u8, k as u8, *r));
-                    }
-                }
-            }
-        }
-        w.u8(reps.len() as u8);
-        for (p, k, r) in reps {
-            w.u8(p).u8(k).u64(r);
+            let Some(d) = d else { continue };
+            reports.extend(d.reports.iter().enumerate().filter_map(|(k, r)| Some((p as u8, k as u8, (*r)?))));
+            drops.extend(d.decided.map(|f| (p as u8, f)));
         }
         let first = acked + 1;
-        let count_at = w.0.len() + 8;
-        w.u64(first).u8(0);
+        Data {
+            session: self.params.session,
+            me: self.me as u8,
+            latest: self.latest,
+            held_pct: self.held_pct.min(100),
+            made_pct: self.made_pct,
+            flags: if self.paused { FLAG_PAUSED } else { 0 },
+            acks: (0..hosts).map(|k| if k == self.me { 0 } else { self.held_of(k) }).collect(),
+            late: (0..hosts).map(|k| self.late.get(k).copied().unwrap_or(LATE_UNKNOWN)).collect(),
+            hashes: self.recent.clone(),
+            reports,
+            drops,
+            first,
+            count: 0,
+        }
+        .encode(&mut w);
+        let count_at = w.0.len() - 1;
         let mut count = 0u8;
         let block = self.params.block as usize;
         let zeros = vec![0u8; block];
@@ -883,8 +932,9 @@ impl Session {
     }
 
     fn on_data(&mut self, r: &mut Reader, from: SocketAddr, events: &mut Vec<Event>) -> Option<()> {
-        let (s, h) = (r.u32()?, r.u8()? as usize);
-        if s != self.params.session || h >= self.peers.len() || h == self.me || self.host_of(from) != Some(h) {
+        let d = Data::decode(r, self.peers.len())?;
+        let h = d.me as usize;
+        if d.session != self.params.session || h == self.me || self.host_of(from) != Some(h) {
             return None;
         }
         if self.dep[h].is_some() {
@@ -892,37 +942,7 @@ impl Session {
             return Some(());
         }
         self.hear(h)?;
-        let latest = r.u64()?;
-        let held_pct = r.u8()?.min(100);
-        if r.u8()? as usize != self.peers.len() {
-            return None;
-        }
-        let mut acks = Vec::new();
-        for _ in 0..self.peers.len() {
-            acks.push(r.u64()?);
-        }
-        let nh = r.u8()? as usize;
-        if nh > HASHES {
-            return None;
-        }
-        let mut hashes = Vec::new();
-        for _ in 0..nh {
-            hashes.push((r.u64()?, r.u64()?));
-        }
-        let nr = r.u8()? as usize;
-        let mut reps = Vec::new();
-        for _ in 0..nr {
-            let (p, k, v) = (r.u8()? as usize, r.u8()? as usize, r.u64()?);
-            if p >= self.dep.len() || k >= self.dep.len() || p == k {
-                return None;
-            }
-            reps.push((p, k, v));
-        }
-        let first = r.u64()?;
-        let count = r.u8()? as usize;
-        if count > MAX_FRAMES || first == 0 || latest > first.saturating_add(1 << 40) {
-            return None;
-        }
+        let (first, count, latest) = (d.first, d.count as usize, d.latest);
         // The peer cannot be further ahead of us than the link delay and the packets in flight allow.
         let horizon = self.latest + 2 * self.params.delay as u64 + 8 + RETAIN;
         if first > horizon || first + count as u64 > horizon + 1 {
@@ -953,18 +973,22 @@ impl Session {
         }
         // Accepted.
         let now = self.now();
-        self.peer_latest = self.peer_latest.max(latest);
         {
             let p = self.peers[h].as_mut().unwrap();
             p.last_heard = now;
             p.heard = true;
-            p.held_pct = held_pct;
+            p.held_pct = d.held_pct;
+            p.paused = d.flags & FLAG_PAUSED != 0;
+            p.made_pct = d.made_pct;
+            for (k, &l) in d.late.iter().enumerate().take(MAX_HOSTS) {
+                p.late[k] = l;
+            }
             p.latest = p.latest.max(latest);
-            p.acked = p.acked.max(acks[self.me]);
-            for (k, a) in acks.iter().enumerate().take(p.holds.len()) {
+            p.acked = p.acked.max(d.acks[self.me]);
+            for (k, a) in d.acks.iter().enumerate().take(p.holds.len()) {
                 p.holds[k] = p.holds[k].max(*a);
             }
-            for (f, hash) in hashes {
+            for &(f, hash) in &d.hashes {
                 if f != 0 && !p.compared.contains(&f) {
                     p.hashes.entry(f).or_insert(hash);
                 }
@@ -975,16 +999,22 @@ impl Session {
             }
         }
         // Leave reports: a host that others say has left has left (its goodbye may have been lost).
-        for (p, k, v) in reps {
+        for &(p, k, v) in &d.reports {
+            let (p, k) = (p as usize, k as usize);
             if p == self.me {
                 continue;
             }
             self.depart(p, true);
-            if let Some(d) = self.dep[p].as_mut() {
-                if d.reports[k].is_none() {
-                    d.reports[k] = Some(v);
+            if let Some(dp) = self.dep[p].as_mut() {
+                if dp.reports[k].is_none() {
+                    dp.reports[k] = Some(v);
                 }
             }
+        }
+        // Drop frames the agreer has agreed (passed on by any host).
+        for &(p, f) in &d.drops {
+            self.depart(p as usize, true);
+            self.decide(p as usize, f, now);
         }
         self.settle();
         let mut got_new = false;
@@ -1084,10 +1114,11 @@ impl Session {
             } else {
                 self.contig[node].saturating_sub(RETAIN)
             };
-            if let Some((&first, _)) = self.store[node].iter().next() {
-                if first < keep_from {
-                    self.store[node] = self.store[node].split_off(&keep_from);
+            while let Some(e) = self.store[node].first_entry() {
+                if *e.key() >= keep_from {
+                    break;
                 }
+                e.remove();
             }
         }
     }

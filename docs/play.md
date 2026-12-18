@@ -2356,7 +2356,7 @@ players with one name are shown "Sam" and "Sam (2)". Names are only shown: they
 are not part of any machine's state or hash, so the same inputs still give the
 same state hashes.
 
-**What must match.** The same game (a variant is its own game: the same version of the title), the same ROM files (a hash over every chip the game loads, not the program alone, so a set with one other data or sound chip is refused), the same reModel version (the crate version) and protocol (5). A joiner
+**What must match.** The same game (a variant is its own game: the same version of the title), the same ROM files (a hash over every chip the game loads, not the program alone, so a set with one other data or sound chip is refused), the same reModel version (the crate version) and protocol (7). A joiner
 that does not match is refused with the reason. The host picks D, the link
 delay, from the measured round trip (about one frame per 17 ms of one-way
 delay, plus one): on a wired LAN 1 or 2, over Wi-Fi 3 to 5. That is where it
@@ -2367,7 +2367,7 @@ are held, by itself and by the other players (each reports its share), and
 raises D when more than about a tenth of the frames over four seconds are held, or when 5% or more of those four seconds went in holds averaging a frame or longer on under 30% of the boundaries (late packets the pings' 95th percentile does not ask D for; not again for 2 minutes unless the time held fell by 30%), (it cannot tell a late packet from a late peer: a machine that is itself slow or loaded holds the others in the same way, and its lateness is not on the wire, so the host cannot leave those holds out; on a loaded machine D may rise on a clean link, which `link-net-test` allows when the machine's load is 3 or more or the hosts logged late frames; the `delay` line names the cause),
 and lowers it again, one frame at a time, after a long calm spell (25 s, at
 most 0.5% held), never below 2, never above 8, and slower to lower again after a
-lowering that had to be undone. With more than two machines it keeps a frame of slack over what the pings ask for when lowering, and a lowering that is followed within 40 s by this machine holding over 8% of its boundaries is undone at once (only this host's own holds are read, so holds that fall on a joiner alone after a lowering are not seen; indy500 with four machines on loopback: D 3 to 2, then 16 to 32% held on every machine for good; the others' reported shares count only run starts when the pings say D is enough). A raise after which the held share did not fall (under 70% of what it was), while the
+lowering that had to be undone. With more than two machines it keeps a frame of slack over what the pings ask for when lowering, and a lowering that is followed within 40 s by this machine holding over 8% of its boundaries is undone at once (only this host's own holds are read, so holds that fall on a joiner alone after a lowering are not seen; indy500 with four machines on loopback: D 3 to 2, then 16 to 32% held on every machine for good; the others' reported shares count every held boundary from protocol 7; up to protocol 6 only run starts when the pings said D was enough). A raise after which the held share did not fall (under 70% of what it was), while the
 round trip's pings say D already covers the network, is the last one for 2
 minutes: holds that more D did not cure (a machine that makes fewer frames than
 the others, waited for at any D) used to take D from 2 to 8 and then minutes to

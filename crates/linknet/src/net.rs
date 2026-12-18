@@ -29,7 +29,7 @@ impl Transport for UdpSocket {
     }
 
     fn recv_from(&mut self, buf: &mut [u8]) -> Option<(usize, SocketAddr)> {
-        UdpSocket::recv_from(self, buf).ok()
+        recv_past_resets(|| UdpSocket::recv_from(self, buf))
     }
 
     fn local_addr(&self) -> std::io::Result<SocketAddr> {
@@ -41,6 +41,23 @@ impl Transport for UdpSocket {
         s.set_nonblocking(true)?;
         Ok(Box::new(s))
     }
+}
+
+/// The next datagram `recv` gives, past the errors a datagram socket reports in place of one: on
+/// Windows a datagram sent to a port nobody listens on any more (a player who has gone) comes back
+/// as "port unreachable", and the next read fails with "connection reset" once for it. That is not
+/// the end of what is waiting (perf-2: it stopped the read, and the session read nothing more
+/// until its next pump). None when nothing is waiting, or on another error.
+fn recv_past_resets<T>(mut recv: impl FnMut() -> std::io::Result<T>) -> Option<T> {
+    use std::io::ErrorKind::{ConnectionAborted, ConnectionRefused, ConnectionReset};
+    for _ in 0..64 {
+        match recv() {
+            Ok(x) => return Some(x),
+            Err(e) if matches!(e.kind(), ConnectionReset | ConnectionRefused | ConnectionAborted) => {}
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 pub struct Net {
@@ -134,7 +151,8 @@ impl Net {
 
     /// A datagram waiting, if any.
     pub fn recv(&mut self) -> Option<(Vec<u8>, SocketAddr)> {
-        let mut buf = [0u8; 2048];
+        // One byte more than is read: a larger datagram arrives cut to this and is refused whole.
+        let mut buf = [0u8; crate::wire::MAX_DATAGRAM + 1];
         let (n, from) = self.tr.recv_from(&mut buf)?;
         self.bytes_rx += n as u64;
         self.pkts_rx += 1;
@@ -149,4 +167,50 @@ pub fn lan_address() -> Option<std::net::IpAddr> {
     s.connect("192.0.2.1:9").ok()?;
     let ip = s.local_addr().ok()?.ip();
     (!ip.is_unspecified()).then_some(ip)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn a_connection_reset_from_an_earlier_send_does_not_end_the_read() {
+        // perf-2: what a Windows socket gives after sending to a player who has gone.
+        let mut seq = vec![
+            Err(Error::from(ErrorKind::ConnectionReset)),
+            Err(Error::from(ErrorKind::ConnectionRefused)),
+            Ok(7),
+            Err(Error::from(ErrorKind::WouldBlock)),
+        ]
+        .into_iter();
+        assert_eq!(recv_past_resets(|| seq.next().unwrap()), Some(7));
+        assert_eq!(recv_past_resets(|| seq.next().unwrap()), None, "nothing waiting");
+        let mut other = vec![Err::<u8, _>(Error::from(ErrorKind::PermissionDenied)), Ok(1)].into_iter();
+        assert_eq!(recv_past_resets(|| other.next().unwrap()), None, "another error ends it");
+    }
+
+    #[test]
+    fn the_largest_data_packet_is_read_whole_and_a_larger_one_is_cut_and_refused() {
+        // proto-6: a worst-case `von` packet of eight hosts (protocol 6 read 2,048 bytes).
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let to = rx.local_addr().unwrap();
+        let mut net = Net::new(rx, Faults::default()).unwrap();
+        let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let worst = crate::wire::data_worst(crate::wire::MAX_HOSTS, crate::wire::MAX_BLOCK);
+        for n in [worst, crate::wire::MAX_DATAGRAM + 100] {
+            let mut b = vec![7u8; n];
+            b[..4].copy_from_slice(crate::wire::MAGIC);
+            tx.send_to(&b, to).unwrap();
+            let got = (0..1000).find_map(|_| {
+                net.recv().or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    None
+                })
+            });
+            let (bytes, _) = got.expect("the datagram arrives");
+            assert_eq!(bytes.len(), n.min(crate::wire::MAX_DATAGRAM + 1));
+            assert_eq!(crate::wire::header(&bytes).is_some(), n <= crate::wire::MAX_DATAGRAM, "{n} bytes");
+        }
+    }
 }

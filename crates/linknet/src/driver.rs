@@ -6,7 +6,7 @@
 //! frame the delay asks for are then in and the machine goes on, exactly as
 //! it would in a same-process run with the same delay.
 
-use crate::adapt::{delay_for_p95, Auto, Meter};
+use crate::adapt::{Auto, Meter};
 use crate::session::{End, Event, Session};
 use crate::wire::Params;
 use model2::bus::Model2Bus as Bus;
@@ -214,6 +214,7 @@ impl NetLink {
 
     /// The same for any [`Machines`].
     pub fn step<M: Machines + ?Sized>(&mut self, frame: u64, machines: &mut M) -> Step {
+        self.sess.paused = false;
         if self.put_frame != frame {
             let change = self.pick_change(frame);
             for (k, &node) in self.local.clone().iter().enumerate() {
@@ -262,14 +263,16 @@ impl NetLink {
         }
         // (The meter skips the first boundaries: a late start is not the network.)
         self.meter.record_ms(now, held.map(|d| d.as_secs_f32() * 1000.0));
-        let short = self.sess.one_way_p95().is_none_or(|ms| delay_for_p95(ms) > self.cur_d);
-        self.sess.held_pct = self.meter.report(now, short);
+        // Every held boundary counts in what the others are told (protocol 7).
+        self.sess.held_pct = self.meter.report(now, true);
         Step::Done(machines.apply(&mut self.hub, &self.local, frame))
     }
 
     /// While the machine is not running (a menu over the game): keep the session
     /// alive and take what arrives, so the others see a host that is only paused.
     pub fn keepalive(&mut self) {
+        // The others are told (`wire::FLAG_PAUSED`).
+        self.sess.paused = true;
         self.take_events();
     }
 

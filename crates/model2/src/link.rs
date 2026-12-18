@@ -393,7 +393,10 @@ impl LinkHub {
             return;
         }
         self.left[node] = Some(drop_frame);
-        self.last[node] = self.recs[node].get(&drop_frame).cloned();
+        // Drop frame 0: the node left before its first record (its game never ran a frame), so its
+        // board never started, as a cabinet that is switched off.
+        self.last[node] =
+            self.recs[node].get(&drop_frame).cloned().or_else(|| (drop_frame == 0).then(NodeRec::default));
     }
 
     /// The frame node `node` left at, if it has.

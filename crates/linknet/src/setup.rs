@@ -87,7 +87,7 @@ pub struct Host {
     advert: Option<Advert>,
     /// The state last sent as the advert (to send only changes).
     advert_note: Option<String>,
-    /// Names of joiners who left or went silent since the last poll's check.
+    /// Names of joiners who left or went silent in this poll.
     gone: Vec<String>,
     /// Whether D follows the network once the session runs (`set_auto_delay`), and its range.
     auto: Option<(usize, usize)>,
@@ -270,6 +270,11 @@ impl Host {
             check_every: self.cfg.check_every,
             timeout_ms: self.cfg.timeout.as_millis() as u32,
             block: self.cfg.block,
+            // `REMODEL_NET_DELAY` (a test) fixes D whatever the lobby says.
+            auto: self
+                .auto
+                .filter(|_| std::env::var("REMODEL_NET_DELAY").is_err())
+                .map(|(lo, hi)| (lo.clamp(1, 60) as u8, hi.clamp(lo.clamp(1, 60), 60) as u8)),
             hosts,
             base,
         };
@@ -281,6 +286,9 @@ impl Host {
 
     pub fn poll(&mut self) -> HostStatus {
         self.update_advert();
+        // Only this poll's departures count (proto-2: a joiner lost in the lobby once aborted every
+        // later start).
+        self.gone.clear();
         self.net.flush();
         while let Some((bytes, from)) = self.net.recv() {
             self.on_packet(&bytes, from);
@@ -340,9 +348,11 @@ impl Host {
         }
         if now.duration_since(*last) >= RETRY {
             *last = now;
-            let mut w = Writer::new(kind::START);
-            params.encode(&mut w);
-            for j in self.joiners.iter().filter(|j| j.acked.is_none()) {
+            // Each joiner is told its index: the welcome's goes stale when an earlier joiner leaves.
+            for (i, j) in self.joiners.iter().enumerate().filter(|(_, j)| j.acked.is_none()) {
+                let mut w = Writer::new(kind::START);
+                w.u8(i as u8 + 1);
+                params.encode(&mut w);
                 self.net.send(j.addr, &w.0);
             }
         }
@@ -360,9 +370,7 @@ impl Host {
                 }
             }
             let net = self.net.reopen(self.cfg.faults.clone()).expect("socket");
-            let mut sess = Session::new(net, 0, params.clone(), addrs);
-            sess.adaptive = self.auto.filter(|_| std::env::var("REMODEL_NET_DELAY").is_err());
-            return HostStatus::Ready(Box::new(sess), params);
+            return HostStatus::Ready(Box::new(Session::new(net, 0, params.clone(), addrs)), params);
         }
         HostStatus::Starting
     }
@@ -522,7 +530,7 @@ pub enum JoinStatus {
 
 enum JoinPhase {
     Hello,
-    Lobby { idx: usize, players: usize, names: Vec<String> },
+    Lobby { players: usize, names: Vec<String> },
     Params(Params),
     Accepted { params: Params, hash: u64, last: Instant },
     Done,
@@ -538,7 +546,7 @@ pub struct Join {
     last: Instant,
     last_heard: Instant,
     reported: bool,
-    /// Our index among the hosts, as the welcome said.
+    /// Our index among the hosts: as the welcome said, then as the start says (the one that counts).
     idx: usize,
 }
 
@@ -569,7 +577,7 @@ impl Join {
         }
     }
 
-    /// Our index among the hosts (valid once welcomed).
+    /// Our index among the hosts (valid once the start has come: [`JoinStatus::Params`]).
     pub fn index(&self) -> usize {
         self.idx
     }
@@ -623,8 +631,7 @@ impl Join {
                         if matches!(self.phase, JoinPhase::Hello) {
                             self.session = s;
                             self.idx = idx as usize;
-                            self.phase =
-                                JoinPhase::Lobby { idx: idx as usize, players: idx as usize + 1, names: Vec::new() };
+                            self.phase = JoinPhase::Lobby { players: idx as usize + 1, names: Vec::new() };
                         }
                     }
                 }
@@ -657,15 +664,15 @@ impl Join {
                     }
                 }
                 kind::START => {
-                    if let JoinPhase::Lobby { idx, .. } = &self.phase {
-                        let idx = *idx;
+                    if let JoinPhase::Lobby { .. } = &self.phase {
+                        let idx = r.u8().map_or(0, |i| i as usize);
                         if let Some(p) = Params::decode(&mut r) {
-                            let ours = p.hosts.get(idx);
                             if p.session == self.session
-                                && ours.is_some()
+                                && (1..p.hosts.len()).contains(&idx)
                                 && p.game == self.cfg.game
                                 && p.block == self.cfg.block
                             {
+                                self.idx = idx;
                                 self.phase = JoinPhase::Params(p);
                                 self.reported = false;
                             }
