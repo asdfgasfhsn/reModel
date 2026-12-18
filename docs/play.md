@@ -2312,7 +2312,7 @@ line in the log saying so; for the EEPROM games the file is exactly 128 bytes wi
 **Joining.** `remodel-play --game srallyc --join 192.168.1.20:47890`, or the
 game page's **Play together**, **Join a game**: type the host's address
 (the port may be left out) and press Enter, or pick a host the panel found on
-the network. The list merges two ways of finding hosts (see **Finding hosts
+the network. A host that does not answer yet is asked again for 30 seconds (the panel says "Waiting for the host at ..." with the seconds left; Back cancels), then it says no answer. The list merges two ways of finding hosts (see **Finding hosts
 and names** below) and shows each host's name, game and players ("Alex   Sega Rally
 1/4"); a host you cannot join is greyed out with the reason (another reModel
 version, other ROMs, a game you don't have, full, already starting). Each joiner
@@ -2367,7 +2367,7 @@ are held, by itself and by the other players (each reports its share), and
 raises D when more than about a tenth of the frames over four seconds are held, or when 5% or more of those four seconds went in holds averaging a frame or longer on under 30% of the boundaries (late packets the pings' 95th percentile does not ask D for; not again for 2 minutes unless the time held fell by 30%),
 and lowers it again, one frame at a time, after a long calm spell (25 s, at
 most 0.5% held), never below 2, never above 8, and slower to lower again after a
-lowering that had to be undone. A raise after which the held share did not fall (under 70% of what it was), while the
+lowering that had to be undone. With more than two machines it keeps a frame of slack over what the pings ask for when lowering, and a lowering that is followed within 40 s by this machine holding over 8% of its boundaries is undone at once (indy500 with four machines on loopback: D 3 to 2, then 16 to 32% held on every machine for good; the others' reported shares count only run starts when the pings say D is enough). A raise after which the held share did not fall (under 70% of what it was), while the
 round trip's pings say D already covers the network, is the last one for 2
 minutes: holds that more D did not cure (a machine that makes fewer frames than
 the others, waited for at any D) used to take D from 2 to 8 and then minutes to
@@ -2463,7 +2463,7 @@ which is inherent to one clock for every machine.
 Two machines on one clock keep a fixed offset between their frame times, so
 the earlier one can wait for the other's records for much the same time at
 most boundaries, indefinitely (a "held 100%" on a healthy link). When a
-quarter of 60 boundaries waited, the machine moves its frame schedule later (again in a later window, while waits persist),
+15% of 60 boundaries (9) waited, the machine moves its frame schedule later (again in a later window, while waits persist),
 by the median of those waits (if it is 2 ms or more, under a frame) (`pacing::Slip`; the log says "schedule moved N ms
 later"): no frame is dropped or repeated, the records and D are untouched. A
 wait under 1 millisecond is not counted as held anywhere (the held frame is

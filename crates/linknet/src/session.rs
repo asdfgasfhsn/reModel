@@ -344,6 +344,11 @@ impl Session {
     }
 
     /// The nodes host `h` runs.
+    /// How many hosts (machines) are in the session, this one included.
+    pub fn hosts(&self) -> usize {
+        self.peers.len()
+    }
+
     pub fn nodes_of_host(&self, h: usize) -> &[usize] {
         &self.nodes_of[h]
     }

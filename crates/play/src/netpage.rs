@@ -144,6 +144,10 @@ impl NetPage {
     /// Join a host at once (`--join`).
     pub fn join(game: &'static romset::Game, cfg: Config, addr: &str) -> NetPage {
         let mut p = NetPage::pick(game, cfg, addr.to_string(), vec![game.id.to_string()]);
+        println!(
+            "net link play: joining {addr} (asks for up to {} s, in case the host is not up yet)",
+            linknet::setup::HELLO_WAIT.as_secs()
+        );
         p.connect(addr);
         p
     }
@@ -206,7 +210,14 @@ impl NetPage {
                     .collect();
             }
             NetState::Join { join, status, names } => match join.poll() {
-                JoinStatus::Connecting => *status = format!("Connecting to {}", join.host_addr()),
+                JoinStatus::Connecting => {
+                    let left = linknet::setup::HELLO_WAIT.saturating_sub(join.waited()).as_secs();
+                    *status = if join.waited() < Duration::from_secs(2) {
+                        format!("Connecting to {}", join.host_addr())
+                    } else {
+                        format!("Waiting for the host at {}... {left} s left (Back cancels)", join.host_addr())
+                    }
+                }
                 JoinStatus::Lobby { players, names: n } => {
                     *names = n;
                     *status = format!("Joined. {players} players so far; waiting for the host to start")
@@ -223,6 +234,7 @@ impl NetPage {
             NetState::Failed(_) => {}
         }
         if let Some(e) = fail {
+            println!("net link play: could not join: {e}");
             self.state = NetState::Failed(e);
         }
         if let Some((session, params)) = ready {

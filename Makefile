@@ -348,7 +348,7 @@ link-slow-redraw-test: ## Network link play (GAME, default srallyc) with the joi
 	$(call release_build,remodel-play)
 	$(LOCK_RENDER) tools/link-slow-redraw-test.sh $(abspath $(PLAY)) $(abspath $(ROM)) out/link-slow-redraw-test $(if $(filter command line environment,$(origin GAME)),$(GAME),srallyc)
 
-link-boot-matrix: ## Network link play's boot under real-player conditions, over loopback, every link game (GAMES, default all 11; SCENARIOS, default "a b d e f3 f4": clean, joiner 5 s late, joiner redraws 50 ms apart, faults in the handshake window, 3 and 4 nodes): real remodel-play players, each on its own headless sway, started with coin and start; per run the frame link ready is reached at, speed from 5 s on and the lowest 5 s window, held share, underruns, verdicts and drops; writes OUT/boot-matrix-report.md (about 5 minutes a game; needs the ROMs, the GPU and sway; at most 4 players at once)
+link-boot-matrix: ## Network link play's boot under real-player conditions, over loopback, every link game (GAMES, default all 11; SCENARIOS, default "a b c d e f3 f4": clean, joiner 5 s late, host 5 s late, joiner redraws 50 ms apart, faults in the handshake window, 3 and 4 nodes): real remodel-play players, each on its own headless sway, started with coin and start; per run the frame link ready is reached at, speed from 5 s on and the lowest 5 s window, held share, underruns, verdicts and drops; writes OUT/boot-matrix-report.md (about 5 minutes a game; needs the ROMs, the GPU and sway; at most 4 players at once)
 	$(call release_build,remodel-play)
 	$(LOCK_RENDER) tools/link-boot-matrix.sh $(abspath $(PLAY)) $(abspath $(ROM)) $(abspath $(or $(REMODEL_SCRATCH),out/scratch))/link-boot-matrix $(GAMES)
 

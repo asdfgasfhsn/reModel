@@ -4,14 +4,14 @@
 #
 #   usage: tools/link-boot-matrix.sh PLAY_BIN ROM_DIR OUT_DIR [GAME...]
 #
-# Environment: SCENARIOS (default "a b d e f3 f4"; c is the joiner started before the host, which
-# --join does not support: it opens the launcher instead, so it is not run), AFTER (seconds to
+# Environment: SCENARIOS (default "a b c d e f3 f4"), AFTER (seconds to
 # run past link ready, default 20), READY_WAIT (give up on link ready this many seconds after the
 # last player started, default 90), JOIN_LATE (b: seconds the joiner starts after the host, 5).
 #
 # Scenarios (each game, each its own run of 2 to 4 players):
 #   a   clean
 #   b   the joiner starts JOIN_LATE seconds after the host
+#   c   the joiner starts JOIN_LATE seconds before the host (it keeps asking for 30 s)
 #   d   the joiner's redraws are 50 ms apart (REMODEL_TEST_REDRAW_MS=50)
 #   e   latency, jitter, loss and stalls on every player's sends until 5 s after the clean
 #       run's link ready (REMODEL_NET_FAULTS), then clean
@@ -27,7 +27,7 @@ shift 3
 root=$(cd "$(dirname "$0")/.." && pwd)
 games=("$@")
 [[ ${#games[@]} -gt 0 ]] || games=(srallyc daytona manxtt indy500 motoraid waverunr sgt24h overrev von stcc skisuprg)
-scenarios=${SCENARIOS:-a b d e f3 f4}
+scenarios=${SCENARIOS:-a b c d e f3 f4}
 after=${AFTER:-20}
 ready_wait=${READY_WAIT:-90}
 join_late=${JOIN_LATE:-5}
@@ -80,13 +80,17 @@ run_case() {
         echo "faults=$faults"
     } > "$dir/meta.txt"
     local t_start=$SECONDS
-    for ((i = 0; i < nodes; i++)); do
+    local order=$(seq 0 $((nodes - 1)))
+    [[ $scen == c ]] && order="1 0"
+    for i in $order; do
         local role=(--host "$port" --net-players "$nodes")
         ((i > 0)) && role=(--join "127.0.0.1:$port")
         local redraw= f=
         [[ $scen == d && $i -eq 1 ]] && redraw=50
         [[ $scen == e ]] && f=$faults
-        if ((i > 0)); then
+        if [[ $scen == c ]]; then
+            ((i == 0)) && sleep "$join_late" # the joiner has been asking for that long
+        elif ((i > 0)); then
             [[ $scen == b ]] && ((i == 1)) && sleep "$join_late"
             ((i == 1)) && [[ $scen != b ]] && sleep 3 # the host's window and listener first
             ((i > 1)) && sleep 1
@@ -95,8 +99,8 @@ run_case() {
             "$root/tools/headless-sway" -t "$limit" -- "$root/tools/capped" "$bin" \
             --game "$game" --rom "$roms" "${role[@]}" --perf-log --input coin-start \
             > "$dir/p$i.log" 2>&1 &
-        pids+=($!)
-        starts+=($SECONDS)
+        pids[i]=$!
+        starts[i]=$SECONDS
     done
     local last_start=$SECONDS verdict=
     while :; do
@@ -146,7 +150,6 @@ for game in "${games[@]}"; do
         case $scen in
         f3) ((mx >= 3)) || { echo "$game $scen: the game takes at most $mx nodes, skipped"; continue; }; run_case "$game" "$scen" 3 ;;
         f4) ((mx >= 4)) || { echo "$game $scen: the game takes at most $mx nodes, skipped"; continue; }; run_case "$game" "$scen" 4 ;;
-        c) echo "$game c: --join before the host exists is not supported (the launcher opens), skipped" ;;
         *) run_case "$game" "$scen" 2 ;;
         esac
     done
