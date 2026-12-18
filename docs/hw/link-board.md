@@ -1072,9 +1072,13 @@ records arrive at the sender (the 99th percentile in quarter frames, signed; sen
 known", -128, until it is measured: the delay rule of the link review's proposal A reads it);
 the sender's last eight checkpoint hashes, **the leave reports it knows** (`(leaver, reporter, frame held)` triples, 10 bytes each, only while someone has left: 12.3), **the drop frames agreed** (`(leaver, frame)`, 9 bytes each) and **every record of the sender's that
 the receiver has not acknowledged**, oldest first. Records are packed while the packet is
-under 1,200 bytes, one at least; the largest packet a session sends is eight hosts, six of
-them gone with every report, and one record of von's 1,792-byte block changed all over:
-about 2,540 bytes (`wire::data_worst`; a test encodes it and reads it back whole). Protocol 6
+under 1,200 bytes, one frame at least (a record of each of the sender's nodes); the largest
+packet of eight hosts, six of them gone with every report, and one record of von's 1,792-byte
+block changed all over is about 2,540 bytes (`wire::data_worst`; a test encodes it and reads it
+back whole). A host that runs several nodes (12.1) sends a record of each in its one frame: a
+`0x380` game (four nodes) with three on one host is about 2,950 bytes, a `0x1c0` game (eight
+nodes) with seven on one host about 3,490; a test checks every link game of the game table, for
+any number of nodes on a host, against the 4,096 bytes read. Protocol 6
 read 2,000 bytes, so that packet (2,002 bytes for two hosts) was refused for ever. Records are whole (the
 block is never split: daytona's block checksum would drop a torn one), coded
 against the same node's block of the frame before (a run of unchanged bytes
@@ -1084,7 +1088,12 @@ a record is made, again after 12 ms while unacknowledged, 6 ms after
 receiving something (to carry the acknowledgement if no record of ours does)
 and every 100 ms at least. A record that arrives twice or late is kept once
 (the first); the 5% duplication of the test runs shows as "duplicate
-records" in the stats and does nothing.
+records" in the stats and does nothing. A read that fails with "connection
+reset", "refused" or "aborted" (on Windows, what comes back once for each
+datagram sent to a player who has gone) is skipped and the read goes on
+(`net::recv_past_resets`; protocol 6 stopped reading for that pump). Tested
+with made-up errors only: not yet run on Windows (unconfirmed; on the
+two-machine acceptance list).
 
 ### 12.3 Desync, players leaving, the end
 
@@ -1131,9 +1140,24 @@ records" in the stats and does nothing.
      the reports it had, counting a leaver's report if it had come: with two
      players leaving close together, one survivor settled before the second
      leaver's report reached it and another after, two different F, and the
-     next state check ended the session; the simulator's proto-4.) Only a
-     network split longer than the timeout makes two agreers, and then the
-     drop events in the state check end the session.
+     next state check ended the session; the simulator's proto-4.) Leaving
+     out a host that left since is what lets the survivors get F: if its report
+     was the largest and only it held P's records up to it, counting it set an F
+     that no survivor could get by relay, and the session ended "records lost"
+     (the simulator's "proto-4 late").
+     *Limits.* A network split longer than the timeout makes two agreers, and
+     then the drop events in the state check end the session. So can a
+     handover: if the agreer settles F and leaves before its `(P, F)` has
+     reached every survivor, a survivor that times it out first becomes the
+     next agreer and settles F' from the reports of the hosts still in, which no
+     longer count the old agreer's; when the old agreer's report was the
+     largest, F' < F, and a survivor that took F from a packet that did arrive
+     and one that took F' have two drop frames: the next state check ends the
+     session. If the old agreer's report was the largest and every survivor took
+     F, the survivors may lack P's records up to F, and the session ends
+     "records lost" as protocol 6 could. Both need the agreer to leave within
+     about a packet's travel of settling (not seen in a run; not fixed:
+     unconfirmed beyond the reasoning here).
      A player lost before its first record (its game never ran a frame, and it
      was never heard from in the 30 s grace) has F = 0: its record "of frame 0"
      is a board not started, as a cabinet switched off (protocol 6 had none to
@@ -1511,6 +1535,7 @@ drops that). In the simulator, on loopback-like links (0.3 ms) unless said:
 | proto-2 | a lobby joiner goes silent and is dropped; another joins; start | fixed: the start succeeds; before, it failed at once: "a left while the session was starting" |
 | proto-3 | A and B join, A leaves the lobby, C joins; start | fixed: indices 1 and 2 from the `Start`; before, B and C both had index 2 |
 | proto-4 | four machines, two leave within a few seconds, reports crossing a 20 ms link | fixed: one drop frame everywhere (the agreer's); before, 1145 and 1151 |
+| proto-4 late | four machines; the third's last records reach only the fourth, which reports them and quits before F is agreed | fixed: F from the reports of the hosts still in, both survivors go on; counting the fourth's report (1149) ended the session "records lost" |
 | proto-5 | one machine alone for 200,000 frames | fixed: 257 records kept at most; before, 199,683 (nothing pruned once no packet arrived) |
 | pace-3 | the joiner pauses 10 s at 30 s | D 2 to 3 at 42.2 s (a pause counted as one 10 s hold) |
 

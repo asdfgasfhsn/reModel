@@ -26,7 +26,9 @@ pub const MAGIC: &[u8; 4] = b"RMLN";
 /// frames ride in it (the lowest live host agrees them, the others take its word); datagrams are
 /// read up to [`MAX_DATAGRAM`] = 4,096 bytes (a `von` packet of eight hosts' worst case).
 pub const PROTO: u8 = 7;
-/// The largest datagram sent (under an Ethernet MTU) and read.
+/// The size records are packed to (under an Ethernet MTU): a data or relay packet takes another
+/// frame of records only while it stays under `MAX_PACKET` - 200 bytes, one frame at least. What
+/// is read is [`MAX_DATAGRAM`].
 pub const MAX_PACKET: usize = 1400;
 /// The largest block (`LinkPlay::block`): `von`'s is 1,792 bytes. A record of a block that changed
 /// all over is about as large as the block, so a datagram holding one (and only one: more are
@@ -34,7 +36,8 @@ pub const MAX_PACKET: usize = 1400;
 /// that fits an Ethernet frame (the IP layer fragments it), and is read up to [`MAX_DATAGRAM`].
 pub const MAX_BLOCK: usize = 1792;
 /// The largest datagram read: a data packet of [`MAX_HOSTS`] hosts with every field at its
-/// largest and one record of a [`MAX_BLOCK`] block changed all over ([`data_worst`]), with room.
+/// largest and one record of a [`MAX_BLOCK`] block changed all over ([`data_worst`]), with room;
+/// every link game's worst, whatever nodes a host runs, fits (a test checks the game table).
 pub const MAX_DATAGRAM: usize = 4096;
 /// The largest settings record the host sends the others with the session's parameters (`Params::base`):
 /// `von`'s image of its backup SRAM is 1,048 bytes, the EEPROM games' 128.
@@ -378,10 +381,11 @@ pub fn rec_max(block: usize) -> usize {
     1 + 8 + 9 + block + 2 * (block.div_ceil(255) + 1)
 }
 
-/// The largest data packet a session of `hosts` hosts (one node each) with `block`-byte blocks
-/// sends: every field at its largest (every host but the sender and one receiver gone, with every
-/// report and drop frame) and one record. Only one record is packed when it is this large.
-pub fn data_worst(hosts: usize, block: usize) -> usize {
+/// The largest data packet a session of `hosts` hosts with `block`-byte blocks sends from a host
+/// that runs `nodes` nodes: every field at its largest (every host but the sender and one receiver
+/// gone, with every report and drop frame) and one frame of the sender's records (a record per
+/// node). Only one frame is packed when it is this large.
+pub fn data_worst(hosts: usize, block: usize, nodes: usize) -> usize {
     let gone = hosts.saturating_sub(2);
     let d = Data {
         acks: vec![0; hosts],
@@ -393,7 +397,7 @@ pub fn data_worst(hosts: usize, block: usize) -> usize {
     };
     let mut w = Writer::new(kind::DATA);
     d.encode(&mut w);
-    w.0.len() + rec_max(block)
+    w.0.len() + nodes * rec_max(block)
 }
 
 /// Encode a record against `base` (the same node's previous frame's block):
@@ -550,6 +554,24 @@ mod tests {
     }
 
     #[test]
+    fn every_link_games_worst_data_packet_is_read_whole_whatever_nodes_a_host_runs() {
+        // A host may run several of a session's nodes (12.1), and its packets always carry one frame
+        // of all of them: a host of k nodes shares the session with max_nodes - k others at most.
+        let ids = romset::games::ALL.iter().map(|g| g.id).chain(romset::variants::all().iter().map(|v| v.id));
+        let mut seen = 0;
+        for id in ids {
+            let Some(p) = romset::games::link_play(id) else { continue };
+            assert!(p.block <= MAX_BLOCK && p.max_nodes <= MAX_HOSTS, "{id}: block {} nodes {}", p.block, p.max_nodes);
+            for k in 1..p.max_nodes {
+                let n = data_worst(p.max_nodes - k + 1, p.block, k);
+                assert!(n <= MAX_DATAGRAM, "{id}: a host of {k} nodes sends {n} bytes");
+            }
+            seen += 1;
+        }
+        assert!(seen >= 11, "the link games: {seen}");
+    }
+
+    #[test]
     fn the_worst_data_packet_of_eight_hosts_and_the_largest_block_is_read_whole() {
         // proto-6: `von`'s block (1,792 bytes) changed all over, every field of the packet at its
         // largest. Protocol 6 read 2,000 bytes at most, and such a packet (2,002 bytes) was
@@ -564,7 +586,8 @@ mod tests {
             }
         }
         for hosts in 2..=MAX_HOSTS {
-            assert!(data_worst(hosts, MAX_BLOCK) <= MAX_DATAGRAM, "{hosts} hosts: {}", data_worst(hosts, MAX_BLOCK));
+            let n = data_worst(hosts, MAX_BLOCK, 1);
+            assert!(n <= MAX_DATAGRAM, "{hosts} hosts: {n}");
         }
         // The packet itself, as a session sends it: eight hosts, six of them gone with every report.
         let tx: Vec<u8> = (0..MAX_BLOCK).map(|i| (i as u8).wrapping_mul(37) | 1).collect();
@@ -588,7 +611,7 @@ mod tests {
         let mut w = Writer::new(kind::DATA);
         d.encode(&mut w);
         encode_rec(&mut w, &r, &base, MAX_BLOCK);
-        assert!(w.0.len() > 2000 && w.0.len() <= data_worst(8, MAX_BLOCK), "{} bytes", w.0.len());
+        assert!(w.0.len() > 2000 && w.0.len() <= data_worst(8, MAX_BLOCK, 1), "{} bytes", w.0.len());
         let (ver, k, mut rd) = header(&w.0).expect("a datagram of that size is read");
         assert_eq!((ver, k), (PROTO, kind::DATA));
         assert_eq!(Data::decode(&mut rd, 8).as_ref(), Some(&d));

@@ -150,9 +150,9 @@ impl Meter {
     }
 
     /// The share the session reports to the other hosts (the last few seconds), percent: every
-    /// held boundary when `all` (the slack is short by the pings), else those that begin a run.
-    pub fn report(&self, now_ms: u64, all: bool) -> u8 {
-        self.share_of(now_ms, RAISE_WINDOW_S, 30, !all).map_or(0, |p| p.round().min(100.0) as u8)
+    /// held boundary (protocol 7).
+    pub fn report(&self, now_ms: u64) -> u8 {
+        self.share(now_ms, RAISE_WINDOW_S, 30).map_or(0, |p| p.round().min(100.0) as u8)
     }
 }
 

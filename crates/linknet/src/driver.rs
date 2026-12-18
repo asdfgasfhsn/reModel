@@ -264,7 +264,7 @@ impl NetLink {
         // (The meter skips the first boundaries: a late start is not the network.)
         self.meter.record_ms(now, held.map(|d| d.as_secs_f32() * 1000.0));
         // Every held boundary counts in what the others are told (protocol 7).
-        self.sess.held_pct = self.meter.report(now, true);
+        self.sess.held_pct = self.meter.report(now);
         Step::Done(machines.apply(&mut self.hub, &self.local, frame))
     }
 

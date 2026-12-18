@@ -469,6 +469,51 @@ fn proto_4_two_close_leaves_settle_one_drop_frame_everywhere() {
 }
 
 #[test]
+fn proto_4_the_report_of_a_host_that_left_since_does_not_set_the_drop_frame() {
+    // Four machines; at 20 s the third goes silent, its last 100 ms of records reaching only the
+    // fourth. The fourth reports the largest frame of the third's, and quits before any drop
+    // frame is agreed (the second's report is slow to come): nobody left holds the third's
+    // records up to its report. The host settles F from the reports of the hosts still in (its
+    // own and the second's), which they hold, and both go on. (Counting the fourth's report set
+    // an F no survivor could get by relay, and the session ended "records lost".)
+    let t = 20.0;
+    let plans = vec![
+        Plan::default(),
+        Plan::at(0.004),
+        Plan { leave: Some((t, Exit::Vanish)), ..Plan::at(0.008) },
+        Plan::at(0.012),
+    ];
+    let mut w = World::link(4, &Lobby::default(), plans, |n| n.set_all(lo()));
+    w.run_until(t - 0.1);
+    w.net.set_link(2, 0, dead());
+    w.net.set_link(2, 1, dead());
+    // The second's packets to the others take a second, its leave report among them.
+    let slow = Faults { latency_ms: 1000.0, ..Faults::default() };
+    w.net.set_link(1, 0, slow.clone());
+    w.net.set_link(1, 3, slow);
+    let noticed = run_while(&mut w, t + 10.0, |w| w.m[3].end.link.sess.live_peers() < 3);
+    assert!(noticed < t + 10.0, "setup: the fourth never noticed the third leave");
+    // Its report rides its next packets (a heartbeat at most 100 ms away), then it says goodbye.
+    w.m[3].plan.leave = Some((noticed + 0.25, Exit::Quit));
+    w.run_until(noticed + 0.5);
+    assert_eq!(w.m[0].end.link.sess.drop_frame(2), None, "setup: F agreed before the fourth quit");
+    w.net.set_link(1, 0, lo());
+    w.run_until(t + 40.0);
+    report("proto-4 late", &w);
+    w.check_views().unwrap();
+    let drops: Vec<_> = (0..2).map(|i| w.m[i].end.link.sess.drop_frame(2)).collect();
+    for i in 0..2 {
+        let tr = &w.m[i].trace;
+        assert!(
+            drops[0].is_some() && drops[0] == drops[1] && tr.ended.is_none() && tr.passed > 45 * 57,
+            "proto-4 late: survivor {i}: drop frames {drops:?}, {} boundaries, ended {:?}",
+            tr.passed,
+            tr.ended
+        );
+    }
+}
+
+#[test]
 fn proto_5_a_machine_alone_keeps_a_bounded_record_store() {
     // The joiner leaves at 10 s and the host plays on alone for 200 000 frames (about an hour):
     // its own records are kept only while a peer may still ask for them. (Before: nothing pruned

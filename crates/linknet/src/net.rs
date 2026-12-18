@@ -197,7 +197,7 @@ mod tests {
         let to = rx.local_addr().unwrap();
         let mut net = Net::new(rx, Faults::default()).unwrap();
         let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let worst = crate::wire::data_worst(crate::wire::MAX_HOSTS, crate::wire::MAX_BLOCK);
+        let worst = crate::wire::data_worst(crate::wire::MAX_HOSTS, crate::wire::MAX_BLOCK, 1);
         for n in [worst, crate::wire::MAX_DATAGRAM + 100] {
             let mut b = vec![7u8; n];
             b[..4].copy_from_slice(crate::wire::MAGIC);
