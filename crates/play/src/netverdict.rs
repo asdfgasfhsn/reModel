@@ -82,6 +82,8 @@ pub struct Input<'a> {
 /// by a slow peer, which holds this one on a third of its boundaries or more (the rc6 Sega Rally
 /// host at 62%: held 34%, holds of 17 ms and over).
 pub const SPIKE_TIME_PCT: f64 = 5.0;
+/// (Under the 16.7 ms the delay's time trigger asks for on purpose: the verdict explains a loss
+/// already seen, so it is a little more ready to name it than D is to change.)
 pub const SPIKE_MEAN_MS: f64 = 12.0;
 pub const SPIKE_MAX_HELD_PCT: f64 = 15.0;
 

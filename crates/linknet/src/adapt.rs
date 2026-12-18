@@ -199,6 +199,8 @@ impl Auto {
         self.last_change_ms = Some(now_ms);
         if new < old {
             self.last_lower_ms = Some(now_ms);
+            // The time-held raise is not the last word any more: a new D starts afresh.
+            self.raise_by_time = None;
         } else if new > old {
             // Raised soon after a lowering: that lowering was a mistake, wait longer for the next.
             if self.last_lower_ms.is_some_and(|t| now_ms.saturating_sub(t) < FLAP_MS) {
@@ -452,6 +454,36 @@ mod tests {
         let (mut a, mut m) = (Auto::default(), Meter::default());
         let mut d = 4usize;
         assert!(run_ms(&mut a, &mut m, 0, 40, &mut d, |i| (i % 18 < 6).then_some(17.0)).is_empty());
+    }
+
+    #[test]
+    fn spikes_that_return_after_a_calm_lowering_raise_d_again_promptly() {
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        let mut d = 4usize;
+        let spiky = |i: u64| (i % 16 == 3).then_some(33.0);
+        let c = run_ms(&mut a, &mut m, 0, 20, &mut d, spiky);
+        assert_eq!(d, 5, "{c:?}");
+        // Calm until the automatic delay lowers D again.
+        let t = 20_000;
+        let c = run_ms(&mut a, &mut m, t, 60, &mut d, |_| None);
+        assert_eq!(d, 4, "lowered: {c:?}");
+        // The spikes return: D goes up again within the cooldown and a window, not minutes.
+        let t2 = t + 60_000;
+        let c = run_ms(&mut a, &mut m, t2, 20, &mut d, spiky);
+        assert_eq!(d, 5, "{c:?}");
+        assert!(c.first().is_some_and(|x| x.0 <= 14_000), "{c:?}");
+    }
+
+    #[test]
+    fn a_mildly_slow_peer_holding_a_fifth_of_the_boundaries_does_not_ratchet_d() {
+        // Held on 20% of boundaries (in runs of two, a frame each), ~1 frame a hold: the time
+        // trigger may raise once (it cannot tell this from spikes) but never ratchets: the holds
+        // do not fall, so the next raise waits for FUTILE_MS.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        let mut d = 4usize;
+        let c = run_ms(&mut a, &mut m, 0, 100, &mut d, |i| (i % 10 < 2).then_some(17.0));
+        assert!(c.len() <= 1, "{c:?}");
+        assert!(d <= 5, "{d}");
     }
 
     #[test]
