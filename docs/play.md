@@ -2682,6 +2682,43 @@ The player's own keys are the same for every game:
 
 F1 and F2 are the cabinet's Service and Test switches, bound for every game (below).
 
+### How the game reads the keys and buttons
+
+The game reads its controls once a game frame (17 ms), as a level: what is held at that
+moment. A key or pad button pressed and let go between two reads would never be seen, so
+the player keeps every press since the last read and the next read sees it held, for one
+frame; the read after it sees what is held then. A normal press is not made longer, and
+the arcade's own timing is untouched (replays, recordings and `--input` scripts set the
+game's inputs directly and do not go through this). Start, Select and Mode keep the
+gate's own timing (Start and Select, "Gamepad shortcuts" below). One frame is enough for
+Top Skater's jump (`docs/games/topskatr.md`).
+
+Pads: every connected gamepad that holds no seat plays player 1 together
+(`crates/play/src/padhub.rs`). A press on any of them reaches the game, through that
+pad's own gate: Start, Select and Mode timing, the hotkeys and what the menu keeps from
+the game are per pad, so Start held on one pad is not dropped when another twitches, and
+Start on one pad with Select on another is not the menu chord. A second device for one pad
+(Steam Input can add a virtual pad beside the real one) no longer takes the controls from
+the pad being played, and a press on either is the game's. A button held on two pads
+stays held until both let go. A button that is a hotkey's second half, or that the menu
+keeps from the game, is not given to the game as a tap either.
+
+What one pad alone can give follows **the pad in use**: the pad with the last deliberate
+input, a button press or a stick or trigger moved at least half way (drift and jitter
+never count). Its sticks and triggers steer, work the pedals and aim the gun; the menu's
+stick navigation and the rumble follow it too (rumble goes to that one pad, not to every
+pad: a twin of it would shake twice or fail). Analog values are not merged across pads,
+because a trigger that rests at -1 on one pad would beat a pedal pressed on another and a
+noisy second device would add jitter to a stick. So when another pad presses a button or
+moves a stick or trigger half way, the sticks and pedals pass to it at once: a pedal held
+on the first pad lets go. Any pad's buttons navigate the menu.
+
+Seated pads (the Players screen, link play) keep their own seats as before, and a short
+tap is kept for them too. In a cabinet game with seats (two players on one machine) only
+the pad in use, of the pads without a seat, plays player 1 beside the keyboard. The
+mouse buttons (a gun's trigger) and the browser's touch controls are read as they are,
+without the short-press latch.
+
 ### Gamepad shortcuts
 
 A gamepad has the same player's own functions, on **Select** (Back on an

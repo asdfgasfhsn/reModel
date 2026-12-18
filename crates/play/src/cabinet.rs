@@ -40,6 +40,8 @@ pub struct Mouse {
 /// reads.
 pub struct Frame<'a> {
     pub keys: &'a HashSet<KeyCode>,
+    /// Presses since the game last read (`controls::Taps`).
+    pub taps: &'a controls::Taps,
     pub gilrs: Option<&'a Gilrs>,
     pub seats: &'a Seats<GamepadId>,
     /// How many players the game seats.
@@ -47,6 +49,8 @@ pub struct Frame<'a> {
     /// The pad last used that holds no seat: it plays with the keyboard's P1 layout.
     pub loose_pad: Option<GamepadId>,
     pub loose_gate: &'a Gate,
+    /// The loose pad's presses since the game last read (`padhub::PadHub::taps`).
+    pub loose_taps: &'a std::collections::HashSet<gilrs::Button>,
     pub loose_dirs: &'a mut StickDirs,
     pub loose_steer: &'a mut SteerFilter,
     pub loose_stick: &'a mut StickCursor,
@@ -80,18 +84,23 @@ impl Cabinet {
             let raw = pad.as_ref().map(controls::raw_axes);
             let steer = f.loose_steer.step(raw.as_ref(), tuning);
             let keys = if f.in_menu || kb != Some(0) { &none } else { f.keys };
-            sources.push((None, base.clone(), Devices { keys, pad, gate: f.loose_gate, tuning, dirs, steer }));
+            sources.push((
+                None,
+                base.clone(),
+                Devices { keys, pad, taps: f.loose_taps, pads: None, gate: f.loose_gate, tuning, dirs, steer },
+            ));
         }
         for seat in 0..f.players {
-            let (keys, pad) = match f.seats.held(seat) {
-                Some(Who::Pad(id)) if !f.in_menu => (&none, pad_of(id)),
-                Some(Who::Keyboard) if seat > 0 && !f.in_menu => (f.keys, None),
+            let (keys, pad, id) = match f.seats.held(seat) {
+                Some(Who::Pad(id)) if !f.in_menu => (&none, pad_of(id), Some(id)),
+                Some(Who::Keyboard) if seat > 0 && !f.in_menu => (f.keys, None, None),
                 _ => continue,
             };
             let dirs = controls::read_sticks(&mut self.dirs[seat], pad.as_ref(), tuning);
             let raw = pad.as_ref().map(controls::raw_axes);
             let steer = self.steer[seat].step(raw.as_ref(), tuning);
-            let devices = Devices { keys, pad, gate: &self.gates[seat], tuning, dirs, steer };
+            let devices =
+                Devices { keys, pad, taps: f.taps.pad(id), pads: None, gate: &self.gates[seat], tuning, dirs, steer };
             sources.push((Some(seat), seats::player_bindings(base, seat), devices));
         }
         let all: Vec<(&Bindings, &dyn PlayerInput)> =
