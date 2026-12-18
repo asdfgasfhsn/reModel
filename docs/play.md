@@ -2367,9 +2367,9 @@ are held, by itself and by the other players (each reports its share), and
 raises D when more than about a tenth of the frames over four seconds are held,
 and lowers it again, one frame at a time, after a long calm spell (25 s, at
 most 0.5% held), never below 2, never above 8, and slower to lower again after a
-lowering that had to be undone. A raise that did not stop the holds, while the
+lowering that had to be undone. A raise after which the held share did not fall (under 70% of what it was), while the
 round trip's pings say D already covers the network, is the last one for 2
-minutes: holds that more D cannot cure (a machine that makes fewer frames than
+minutes: holds that more D did not cure (a machine that makes fewer frames than
 the others, waited for at any D) used to take D from 2 to 8 and then minutes to
 come back. The host announces each change in its own
 record, a few frames ahead; every machine switches at the same frame, so the
@@ -2387,7 +2387,7 @@ host's changes, and the console says "delay 3 -> 5 frames from frame F"
 (`--perf-log`'s `delay` line adds why). Lockstep never
 guesses, so a late packet holds *every* machine's frame and a slow machine slows
 everyone; the cure is a larger D (which Automatic applies by itself) or a better
-network. A network game makes up to 8 frames in a redraw and keeps its frame clock unless it is 8 or more frames behind (a host whose redraws come every 50 ms, such as a variable-refresh display slowing on a still picture, ran at 62% and held the others before); a held frame is tried again every half millisecond (a timer in
+network. A network game makes up to 8 frames in a redraw (within half a frame period beyond the first 2) and, when not held, keeps its frame clock unless it is 8 frames behind: a machine whose redraws come every 50 ms made 2 frames of the 3 due, lost the third each time, ran at 62% and held the others (rc6, Sega Rally's boot; why those redraws were 50 ms apart is not confirmed, a display or compositor that slows on a still picture is suspected; `REMODEL_TEST_REDRAW_MS=N`, test only, spaces redraws N ms apart, `make link-slow-redraw-test`); a held frame is tried again every half millisecond (a timer in
 the player's event loop, nothing spins), so it runs when the record lands
 rather than at the next redraw. The audio is not slowed by a hold shorter than
 about 100 ms (6 frames): the sound queue, kept 58 to 80 ms deep in a network game
@@ -2500,8 +2500,8 @@ The verdict (`netverdict::decide`, a function of numbers this machine has):
 arcade clock, the machine the others wait for is the one held least (this
 one, unless it is held on over 10% and a peer is held less). A machine that
 makes too few frames with its emulation under half a frame period and nobody
-holding it is not called a slow CPU: its line gives its emulation time and its
-redraws a second and says to look at its display or pacing, and the other
+holding it is not called a slow CPU: its line says its emulation is fast and nothing holds it, gives its emulation time and its
+redraws a second, and says to look at its display or pacing, and the other
 machine's line points to that machine's own screen; neither says "Network
 fine", and a held share over 10% with no cause found says "Settling", not
 fine. Otherwise, with a

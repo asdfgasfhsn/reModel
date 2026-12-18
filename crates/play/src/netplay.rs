@@ -288,7 +288,7 @@ impl NetPlay {
     }
 
     /// Redraws a second over the last few seconds, once at least two have been seen.
-    fn redraw_rate(&self) -> Option<f64> {
+    pub fn redraw_rate(&self) -> Option<f64> {
         let (a, b) = (self.redraw_at.front()?, self.redraw_at.back()?);
         (b - a >= netverdict::SpeedMeter::MIN).then(|| (self.redraw_at.len() - 1) as f64 / (b - a))
     }

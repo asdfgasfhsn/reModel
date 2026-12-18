@@ -38,12 +38,14 @@ const LOWER_PCT: f32 = 0.5;
 /// this long without one forgets the doubling.
 const FLAP_MS: u64 = 60_000;
 const FORGET_MS: u64 = 150_000;
-/// After a raise, while the pings say D already covers the network, holds that go on are not
-/// the network's jitter: more D cannot cure them (a machine that makes frames slower than the
-/// others waits for them at any D), so D is not raised again for this long. Without it D
-/// ratcheted to its top on a stall that was not the network's (2 -> 4 -> 6 -> 8, then minutes
-/// to come down).
+/// After a raise, while the pings say D already covers the network, a raise that did not bring
+/// the held share down is not tried again for this long: holds that more D did not cure are not
+/// jitter the pings would show (a machine that makes fewer frames than the others is waited for
+/// at any D). rc6 took D from 2 to 8 that way, then minutes to come back. A raise after which the
+/// share fell (to under `FUTILE_FELL` of what it was) leaves the next one allowed: a lost record
+/// waiting for its resend is in no ping's 95th percentile.
 const FUTILE_MS: u64 = 120_000;
+const FUTILE_FELL: f32 = 0.7;
 
 /// The held share of frame boundaries, by whole seconds of the caller's clock.
 ///
@@ -134,6 +136,8 @@ pub struct Auto {
     /// How long to wait after a change before lowering, times the flap backoff.
     backoff: u64,
     last_raise_ms: Option<u64>,
+    /// The held share (percent) that made the last raise.
+    raise_pct: f32,
 }
 
 impl Default for Auto {
@@ -151,6 +155,7 @@ impl Auto {
             last_lower_ms: None,
             backoff: 1,
             last_raise_ms: None,
+            raise_pct: 0.0,
         }
     }
 
@@ -199,9 +204,12 @@ impl Auto {
         };
         let recent = own.map(|p| p.max(peer_pct as f32));
         // A raise that did not stop the holds, with the pings saying D is enough: not the network.
-        let futile =
-            need.is_some_and(|n| n <= d) && self.last_raise_ms.is_some_and(|t| now_ms.saturating_sub(t) < FUTILE_MS);
-        if let Some(p) = recent.filter(|_| !futile) {
+        let futile = |p: f32| {
+            need.is_some_and(|n| n <= d)
+                && self.last_raise_ms.is_some_and(|t| now_ms.saturating_sub(t) < FUTILE_MS)
+                && p >= self.raise_pct * FUTILE_FELL
+        };
+        if let Some(p) = recent.filter(|p| !futile(*p)) {
             if d < self.max {
                 // Stalls cluster: up one frame, or two when more than 30% of the boundaries are held;
                 // a smaller share raises it only when the pings say the slack is short too.
@@ -209,6 +217,7 @@ impl Auto {
                 let weak = p > WEAK_RAISE_PCT && need.is_some_and(|n| n > d);
                 if p > RAISE_PCT || weak {
                     let want = if p > RAISE_PCT { (d + step).max(need.unwrap_or(0).min(d + 2)) } else { d + 1 };
+                    self.raise_pct = p;
                     return Some(want.min(self.max));
                 }
             }
@@ -307,6 +316,16 @@ mod tests {
         }
         assert_eq!(d, 4, "the first raise is the pings' own, then it stops: {changes:?}");
         assert_eq!(changes.len(), 1, "{changes:?}");
+        // A raise after which the share fell a long way is not futile: the next one is allowed.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        a.raise_pct = 33.0;
+        a.changed(0, 2, 4);
+        for i in 0..60 * 20u64 {
+            m.record(10_000 + i * 1000 / 60, i % 8 == 0);
+        }
+        assert_eq!(a.decide(30_000, 4, &m, 0, Some(40.0)), Some(5), "13% held after 33%");
+        a.raise_pct = 14.0;
+        assert_eq!(a.decide(30_000, 4, &m, 0, Some(40.0)), None, "13% after 14% did not help");
         // Pings that ask for more are still the network's: it goes on up.
         let (mut a, mut m) = (Auto::default(), Meter::default());
         a.changed(0, 2, 4);

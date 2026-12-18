@@ -151,14 +151,14 @@ pub fn decide(i: &Input) -> Verdict {
                     _ => "the others".to_string(),
                 };
                 let verb = if i.peers.len() == 1 { "waits" } else { "wait" };
-                // Fast emulation and not held itself: the CPU and the network are not what holds it
-                // down (the others wait for it, it waits for none), so it is whatever paces its
-                // redraws: the display, the compositor, the presenting. Said with what is known.
+                // Fast emulation and not held itself: neither its emulation nor a wait for the others
+                // holds it down (they wait for it, it waits for none), so what paces its redraws
+                // (display, compositor, presenting, drawing) is suspected. Said with what is known.
                 let line = match i.emulate_ms.filter(|m| *m < FAST_EMULATION_MS && i.held_pct <= HELD_NOTE) {
                     Some(m) => {
                         let redraws = i.redraws.map_or(String::new(), |r| format!(", {r:.0} redraws a second"));
                         format!(
-                            "This machine makes {speed:.0}% of the frames ({m:.1} ms a frame{redraws}) and is held on {:.0}% of boundaries: not its CPU, not the network's holds. Check its display or pacing. {others} {verb}.",
+                            "This machine makes {speed:.0}% of the frames ({m:.1} ms a frame{redraws}) and is held on {:.0}% of boundaries: its emulation is fast and nothing holds it, so check its display or pacing. {others} {verb}.",
                             i.held_pct
                         )
                     }
@@ -664,7 +664,7 @@ mod tests {
         // 3.1 ms a frame is no slow CPU, and this machine is held on nothing: not called a slow machine.
         assert_eq!(
             v.line,
-            "This machine makes 92% of the frames (3.1 ms a frame) and is held on 0% of boundaries: not its CPU, not the network's holds. Check its display or pacing. Sam waits."
+            "This machine makes 92% of the frames (3.1 ms a frame) and is held on 0% of boundaries: its emulation is fast and nothing holds it, so check its display or pacing. Sam waits."
         );
         let slow_cpu = Input { emulate_ms: Some(14.0), ..me.clone() };
         assert_eq!(decide(&slow_cpu).line, "This machine is too slow (14.0 ms a frame, 92% speed): Sam waits.");
@@ -690,7 +690,7 @@ mod tests {
         let v = decide(&me);
         assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Me)));
         assert!(v.line.contains("0.2 ms a frame, 47 redraws a second"), "{}", v.line);
-        assert!(v.line.contains("not its CPU"), "{}", v.line);
+        assert!(v.line.contains("its emulation is fast"), "{}", v.line);
         assert!(!v.line.contains("Network fine") && !v.line.contains("too slow ("), "{}", v.line);
         // The other machine's side says whose screen to look at, not that the network is fine.
         let peers = [peer("P2", 0.0, 0.0)];
