@@ -43,6 +43,9 @@ pub struct Config {
 }
 
 const RETRY: Duration = Duration::from_millis(150);
+/// How long a joiner keeps asking a host that does not answer (not up yet, or the wrong address)
+/// before it says so: the host may be a few seconds behind, the way people start a game together.
+pub const HELLO_WAIT: Duration = Duration::from_secs(30);
 
 fn send(net: &mut Net, to: SocketAddr, w: Writer) {
     net.send(to, &w.0);
@@ -573,6 +576,11 @@ impl Join {
         self.phase = JoinPhase::Done;
     }
 
+    /// How long this joiner has been asking (for "waiting for the host").
+    pub fn waited(&self) -> Duration {
+        self.since.elapsed()
+    }
+
     pub fn poll(&mut self) -> JoinStatus {
         self.net.flush();
         let mut go = false;
@@ -664,11 +672,12 @@ impl Join {
         let now = Instant::now();
         match &mut self.phase {
             JoinPhase::Hello => {
-                if now.duration_since(self.since) > Duration::from_secs(5) {
+                if now.duration_since(self.since) > HELLO_WAIT {
                     self.phase = JoinPhase::Done;
                     return JoinStatus::Failed(format!(
-                        "no answer from {}: is the host running, the address and port right, and its firewall open for UDP?",
-                        self.host
+                        "no answer from {} in {} s: is the host running, the address and port right, and its firewall open for UDP?",
+                        self.host,
+                        HELLO_WAIT.as_secs()
                     ));
                 }
                 if now.duration_since(self.last) >= RETRY {

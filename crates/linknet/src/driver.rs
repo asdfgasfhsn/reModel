@@ -100,7 +100,11 @@ impl NetLink {
         hub.keep = 0;
         let local = sess.local_nodes().to_vec();
         let cur_d = hub.delay;
-        let sess_auto = sess.adaptive.filter(|_| sess.me == 0).map(|(lo, hi)| Auto::new(lo, hi));
+        let sess_auto = sess.adaptive.filter(|_| sess.me == 0).map(|(lo, hi)| {
+            let mut a = Auto::new(lo, hi);
+            a.margin = usize::from(sess.hosts() > 2);
+            a
+        });
         NetLink {
             hub,
             sess,

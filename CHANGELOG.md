@@ -15,6 +15,8 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 ## Unreleased
 
+- Network link play, from the new `make link-boot-matrix` (every link game's boot in real players over loopback): D is no longer lowered to the bare ping need with three or more machines, and a lowering followed by holds is undone at once (indy500 with four machines went 3 to 2 and was then held 16 to 32% for good, the verdict saying "look at the network"); a steady offset the schedule slip is correcting reads "P2 is a little ahead; lining the machines up (schedule moved N ms)" instead of "Settling" or "check its pacing", and the slip now acts at 15% of boundaries waiting, not 25% (motoraid and stcc held 12 to 24% on a clean loopback); `--join` asks a host that is not up yet for 30 seconds (with "Waiting for the host" and a cancel) instead of giving up after 5.
+
 ## 0.21.0-rc7 (2026-12-19): network play that keeps its speed
 
 A seventh release candidate: rc6 and the network link play fixes from a two-machine test. A machine whose screen redraws late no longer slows a linked game (Sega Rally ran at 62% through its boot), the delay rises when the network's spikes cost time, and the Performance panel names the real cause. Benchmark hashes, save states and replays are unchanged; the protocol stays 6, but a machine only joins one of the same version.

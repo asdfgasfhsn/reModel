@@ -196,7 +196,7 @@ pub fn follow(vrr: bool, net: bool, exact: bool, behind: bool, divisor: Option<f
 /// the delay's slack waits for the others' records for much the same time at every boundary
 /// (a steady offset, not jitter), forever, since a short wait is caught up and its own
 /// schedule stays as it was. `Slip` watches the waits of `Slip::WINDOW` boundaries and, when
-/// a quarter of them waited, says by how much to move the schedule later (once per window, again while waits persist): the median of
+/// 15% of them waited, says by how much to move the schedule later (once per window, again while waits persist): the median of
 /// them (the waits spread: a machine that falls a little behind re-anchors its clock now
 /// and then, which absorbs part of the offset), so the rest is jitter, and the next window
 /// moves it again if need be. No frame is dropped or repeated and
@@ -221,7 +221,7 @@ impl Slip {
     /// Waited at this many of the window's boundaries (of `WINDOW`) to be an offset: a machine
     /// that is early by a steady amount waits, runs the late frame, catches the next up with
     /// no wait, and so waits at a fraction of them, not at all.
-    const MOST: usize = 15;
+    const MOST: usize = 9;
     /// The least median wait worth moving the schedule for: smaller ones are what jitter leaves.
     pub const LEAST: Duration = Duration::from_millis(2);
 
@@ -232,6 +232,11 @@ impl Slip {
     /// A window is filling with waits that look like a steady offset: a slip is due soon.
     pub fn pending(&self) -> bool {
         self.waits.len() >= Self::MOST
+    }
+
+    /// What the schedule was slipped by within the last `CAP_BOUNDARIES` boundaries (the correction in progress).
+    pub fn recent_total(&self) -> Duration {
+        self.recent.iter().map(|(_, d)| *d).sum()
     }
 
     /// The schedule was slipped within the last `CAP_BOUNDARIES` boundaries.
@@ -359,6 +364,13 @@ mod tests {
             .filter_map(|i| slip.note(if i % 3 == 0 { ms(5) } else { Duration::ZERO }, FPS, false))
             .count();
         assert_eq!(n, 1);
+        // Motoraid on loopback held a sixth to a fifth of its boundaries for minutes: waits at 10 of 60
+        // are an offset too, and are slipped (15%; a quarter was the old threshold).
+        let mut slip = Slip::default();
+        let n = (0..Slip::WINDOW)
+            .filter_map(|i| slip.note(if i % 6 == 0 { ms(5) } else { Duration::ZERO }, FPS, false))
+            .count();
+        assert_eq!(n, 1, "a sixth of the boundaries waiting 5 ms is a steady offset");
         // Jitter (a wait at one boundary in five of a millisecond or two, or rarer) is left alone.
         let mut slip = Slip::default();
         for i in 0..Slip::WINDOW * 3 {

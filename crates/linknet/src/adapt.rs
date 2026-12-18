@@ -34,8 +34,15 @@ const COOLDOWN_MS: u64 = 4_000;
 const LOWER_AFTER_MS: u64 = 25_000;
 const LOWER_WINDOW_S: u64 = 20;
 const LOWER_PCT: f32 = 0.5;
+/// A lowering is undone at once (D up a frame, whatever the pings or "ahead" say) if, within this
+/// long of it, this host is held on more than `UNDO_PCT` percent of its boundaries over the
+/// window. indy500 with 4 nodes on loopback: D 3 to 2 at a ping 95th percentile of 33 ms, then
+/// 16 to 32% held on every machine for good, as the held shares the others report count only
+/// the boundaries that begin a run of holds, and nothing raised D again.
+const UNDO_MS: u64 = 40_000;
+const UNDO_PCT: f32 = 8.0;
 /// A raise within this long of a lowering doubles the wait before the next lowering (up to x8);
-/// this long without one forgets the doubling.
+/// each stretch this long without a raise or a lowering halves the doubling.
 const FLAP_MS: u64 = 60_000;
 const FORGET_MS: u64 = 150_000;
 /// After a raise, while the pings say D already covers the network, a raise that did not bring
@@ -159,9 +166,14 @@ pub fn delay_for_p95(one_way_ms: f32) -> usize {
 pub struct Auto {
     pub min: usize,
     pub max: usize,
+    /// Frames of slack kept over what the pings ask for when lowering: 1 with more than two hosts
+    /// (a peer's link to a third is not in this host's pings), else 0.
+    pub margin: usize,
     /// When D last changed (the effect's boundary reached) and when it last went down.
     last_change_ms: Option<u64>,
     last_lower_ms: Option<u64>,
+    /// When the doubled wait was last halved for a long calm.
+    last_forget_ms: Option<u64>,
     /// How long to wait after a change before lowering, times the flap backoff.
     backoff: u64,
     last_raise_ms: Option<u64>,
@@ -184,8 +196,10 @@ impl Auto {
         Auto {
             min: min.max(1),
             max: max.clamp(min.max(1), 60),
+            margin: 0,
             last_change_ms: None,
             last_lower_ms: None,
+            last_forget_ms: None,
             backoff: 1,
             last_raise_ms: None,
             raise_pct: 0.0,
@@ -223,13 +237,25 @@ impl Auto {
         if self.last_change_ms.is_some_and(|t| now_ms.saturating_sub(t) < COOLDOWN_MS) {
             return None;
         }
-        // A long calm forgets the doubled wait.
-        if self.last_raise_ms.is_none_or(|t| now_ms.saturating_sub(t) > FORGET_MS)
-            && self.last_lower_ms.is_none_or(|t| now_ms.saturating_sub(t) > FORGET_MS)
-        {
-            self.backoff = 1;
+        // A long calm (no raise, lowering or earlier forgetting for FORGET_MS) halves the doubled wait
+        // one step: a lowering that keeps being undone comes back every few minutes at most, not every
+        // FORGET_MS plus the wait.
+        let calm_since = [self.last_raise_ms, self.last_lower_ms, self.last_forget_ms].into_iter().flatten().max();
+        if self.backoff > 1 && calm_since.is_none_or(|t| now_ms.saturating_sub(t) > FORGET_MS) {
+            self.backoff /= 2;
+            self.last_forget_ms = Some(now_ms);
         }
         let need = p95_one_way_ms.map(delay_for_p95);
+        // A lowering that brought holds is undone now: the pings were not the whole story.
+        if d < self.max && self.last_lower_ms.is_some_and(|t| now_ms.saturating_sub(t) < UNDO_MS) {
+            let own_all = meter.share(now_ms, RAISE_WINDOW_S, RAISE_MIN_BOUNDARIES);
+            if own_all.is_some_and(|p| p > UNDO_PCT) {
+                self.raise_pct = own_all.unwrap_or(0.0);
+                self.raise_all = true;
+                self.raise_by_time = None;
+                return Some(d + 1);
+            }
+        }
         // Holds that run on boundary after boundary (this host ahead of the others, waiting for
         // them at every one) say nothing of the network unless the pings say D is too short for
         // it; with no pings yet, count them all.
@@ -288,7 +314,7 @@ impl Auto {
             let wait = LOWER_AFTER_MS * self.backoff;
             if now_ms.saturating_sub(since) >= wait && peer_pct == 0 {
                 let calm = meter.share(now_ms, LOWER_WINDOW_S, 60 * LOWER_WINDOW_S as u32 * 3 / 4);
-                if calm.is_some_and(|p| p <= LOWER_PCT) && need.is_none_or(|n| n < d) {
+                if calm.is_some_and(|p| p <= LOWER_PCT) && need.is_none_or(|n| n + self.margin < d) {
                     return Some(d - 1);
                 }
             }
@@ -614,5 +640,58 @@ mod tests {
             m.record(80_000 + i * 1000 / 60, false);
         }
         assert_eq!(a.decide(40_000 + 25_000 * 4 + 1000, 4, &m, 0, None), Some(3));
+    }
+
+    #[test]
+    fn a_lowering_that_brings_holds_is_undone_at_once() {
+        // indy500, 4 nodes: D 3 to 2 with pings that say 2 is enough, then holds in runs on a third
+        // of the boundaries (few run starts, so the pings-fine rule saw "a machine ahead").
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        for i in 0..400u64 {
+            m.record(i * 1000 / 60, false);
+        }
+        a.changed(100_000, 3, 2);
+        m.clear();
+        for i in 0..60 * 8u64 {
+            m.record(100_000 + i * 1000 / 60, i % 18 < 6);
+        }
+        assert_eq!(a.decide(108_000, 2, &m, 0, Some(8.0)), Some(3), "a third held after a lowering: back up");
+        // The same holds with no lowering just before are judged as before: pings fine, runs, not the network.
+        let mut b = Auto::default();
+        b.changed(0, 3, 2);
+        assert_eq!(b.decide(200_000, 2, &m, 0, Some(8.0)), None);
+    }
+
+    #[test]
+    fn lowering_keeps_a_frame_of_slack_with_more_than_two_hosts() {
+        let mut m = Meter::default();
+        for i in 0..60 * 60u64 {
+            m.record(i * 1000 / 60, false);
+        }
+        // Pings of 16 ms one way ask for D = 2: D = 3 is lowered with two hosts, kept with three or more.
+        let mut a = Auto::default();
+        assert_eq!(a.decide(60_000, 3, &m, 0, Some(16.0)), Some(2));
+        let mut b = Auto { margin: 1, ..Auto::default() };
+        assert_eq!(b.decide(60_000, 3, &m, 0, Some(16.0)), None);
+        assert_eq!(b.decide(60_000, 4, &m, 0, Some(16.0)), Some(3));
+    }
+
+    #[test]
+    fn the_doubled_wait_is_forgotten_one_halving_per_calm_stretch() {
+        let mut a = Auto::default();
+        a.changed(0, 4, 3);
+        a.changed(10_000, 3, 4);
+        a.changed(30_000, 4, 3);
+        a.changed(40_000, 3, 4);
+        assert_eq!(a.backoff, 4);
+        let m = Meter::default();
+        a.decide(100_000, 4, &m, 0, None);
+        assert_eq!(a.backoff, 4, "not calm for long enough yet");
+        a.decide(40_000 + FORGET_MS + 1, 4, &m, 0, None);
+        assert_eq!(a.backoff, 2, "one stretch of calm: one halving, not all at once");
+        a.decide(40_000 + FORGET_MS + 60_000, 4, &m, 0, None);
+        assert_eq!(a.backoff, 2);
+        a.decide(40_000 + 2 * FORGET_MS + 2, 4, &m, 0, None);
+        assert_eq!(a.backoff, 1);
     }
 }

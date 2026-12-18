@@ -312,3 +312,32 @@ fn a_host_in_its_lobby_answers_discovery() {
     let f = d.found.first().expect("found the host");
     assert_eq!((f.name.as_str(), f.game.as_str(), f.players, f.max, f.addr), ("the host", "srallyc", 1, 4, addr));
 }
+
+#[test]
+fn a_joiner_waits_for_a_host_that_is_not_up_yet() {
+    // A port nobody listens on: the joiner keeps asking past the old 5 s, and joins the host
+    // that appears there after 6 s.
+    let port = Host::bind(cfg("probe", Faults::default()), lo()).unwrap().local_addr().port();
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let mut j = Join::connect(cfg("j", Faults::default()), addr).unwrap();
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(6_000) {
+        match j.poll() {
+            JoinStatus::Connecting => {}
+            _ => panic!("the joiner gave up or moved on after {:?}", t.elapsed()),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(j.waited() >= Duration::from_secs(6));
+    let mut host = Host::bind(cfg("host", Faults::default()), format!("127.0.0.1:{port}").parse().unwrap()).unwrap();
+    let t = Instant::now();
+    loop {
+        host.poll();
+        if let JoinStatus::Lobby { .. } = j.poll() {
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(5), "the joiner never reached the late host");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(host.players(), 2);
+}
