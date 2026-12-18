@@ -2364,7 +2364,7 @@ starts, not where it stays: with the host's **Input delay** setting on
 **Automatic** (the default; the game's settings, More tab, "Input delay
 (hosting)", or the launcher's game settings), the host watches how often frames
 are held, by itself and by the other players (each reports its share), and
-raises D when more than about a tenth of the frames over four seconds are held,
+raises D when more than about a tenth of the frames over four seconds are held, or when 5% or more of those four seconds went in holds averaging a frame or longer on under 30% of the boundaries (late packets the pings' 95th percentile does not ask D for; not again for 2 minutes unless the time held fell by 30%),
 and lowers it again, one frame at a time, after a long calm spell (25 s, at
 most 0.5% held), never below 2, never above 8, and slower to lower again after a
 lowering that had to be undone. A raise after which the held share did not fall (under 70% of what it was), while the
@@ -2496,7 +2496,7 @@ neither has a setting or a flag.
   In a window too small for the panel the histogram is left out.
 
 The verdict (`netverdict::decide`, a function of numbers this machine has):
-**Network spikes** comes before Slow: a session under 98.5% speed whose machine spends 5% or more of its time in holds averaging 12 ms or more (few boundaries held, each hold about a frame or longer: a share of boundaries under 10% can still cost a fifth of the time) is slowed by late packets, whatever its emulation time or display; a slow peer instead holds this machine at most boundaries for a few ms each. In that state the sound follows the game down only to the pitch cap (100 cents), so a game really at 85% leaves the queue draining, with an underrun about every second, until the spikes stop (rc6 Over Rev, mid-race, 40 s; reproduced on loopback with `REMODEL_NET_FAULTS=latency=5,jitter=40`). **Slow** is looked for first: when the session runs under 98.5% of the
+**Network spikes** is looked for first: a session under 98.5% speed whose machine spends 5% or more of its time in holds averaging 12 ms or more on under 15% of its boundaries (a share of boundaries that small can still cost a tenth of the time: Over Rev, 7% of boundaries, 33 ms each, 12% of the time) is slowed by late packets, whatever its emulation time or display; a slow peer holds this machine on a third of its boundaries or more and is named by Slow. In that state the sound follows the game down only to the pitch cap (100 cents), so a game really at 90% leaves the queue draining, with an underrun about every second, until the spikes stop (rc6 Over Rev, mid-race, 40 s; reproduced on loopback with `REMODEL_NET_FAULTS=latency=5,jitter=40`). **Slow** is looked for next: when the session runs under 98.5% of the
 arcade clock, the machine the others wait for is the one held least (this
 one, unless it is held on over 10% and a peer is held less). A machine that
 makes too few frames with its emulation under half a frame period and nobody

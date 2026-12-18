@@ -211,7 +211,7 @@ impl NetLink {
         let waited = self.waiting_since.take().map(|t| t.elapsed());
         self.start_wait_now = waited.is_some_and(|d| self.stalls.take_start_wait(d));
         let start_wait_now = self.start_wait_now;
-        let held = waited.filter(|d| *d >= HELD_MIN && !start_wait_now).map(|d| {
+        let held = waited.filter(|d| *d >= HELD_MIN && !start_wait_now).inspect(|&d| {
             self.stalls.stalls += 1;
             self.stalls.stall_time += d;
             self.stalls.longest = self.stalls.longest.max(d);
@@ -227,7 +227,7 @@ impl NetLink {
             self.cur_d = d_now;
         }
         // (The meter skips the first boundaries: a late start is not the network.)
-        self.meter.record(now, held.is_some());
+        self.meter.record_ms(now, held.map(|d| d.as_secs_f32() * 1000.0));
         let short = self.sess.one_way_p95().is_none_or(|ms| delay_for_p95(ms) > self.cur_d);
         self.sess.held_pct = self.meter.report(now, short);
         let mut local: Vec<(usize, &mut Bus)> =

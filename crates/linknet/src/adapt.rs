@@ -46,6 +46,13 @@ const FORGET_MS: u64 = 150_000;
 /// waiting for its resend is in no ping's 95th percentile.
 const FUTILE_MS: u64 = 120_000;
 const FUTILE_FELL: f32 = 0.7;
+/// D goes up a frame when the last `RAISE_WINDOW_S` seconds spent this share of their time (percent)
+/// in holds averaging a frame or more, on few of the boundaries (a machine waiting for a slow
+/// peer is held on many, a few ms each): late packets the pings' 95th percentile does not
+/// ask D for (Over Rev, rc6: 12% of the time in holds of 33 ms on 7% of boundaries, D = 3 or 4).
+const TIME_RAISE_PCT: f32 = 5.0;
+const TIME_RAISE_MEAN_MS: f32 = FRAME_MS;
+const TIME_RAISE_MAX_BOUNDARY_PCT: f32 = 30.0;
 
 /// The held share of frame boundaries, by whole seconds of the caller's clock.
 ///
@@ -56,8 +63,8 @@ const FUTILE_FELL: f32 = 0.7;
 /// holds every boundary too; the pings tell that apart (see [`Auto::decide`]).
 #[derive(Clone, Debug, Default)]
 pub struct Meter {
-    /// (second, boundaries, held, held after a boundary that was not held).
-    buckets: VecDeque<(u64, u32, u32, u32)>,
+    /// (second, boundaries, held, held after a boundary that was not held, ms held).
+    buckets: VecDeque<(u64, u32, u32, u32, f32)>,
     last_held: bool,
     /// Boundaries seen, the first `WARMUP_BOUNDARIES` of them not counted.
     seen: u32,
@@ -66,6 +73,12 @@ pub struct Meter {
 impl Meter {
     /// One boundary passed at `now_ms`; `held` if it had to wait for another host.
     pub fn record(&mut self, now_ms: u64, held: bool) {
+        self.record_ms(now_ms, held.then_some(0.0));
+    }
+
+    /// The same with the hold's length in ms (`None`: not held).
+    pub fn record_ms(&mut self, now_ms: u64, hold_ms: Option<f32>) {
+        let held = hold_ms.is_some();
         if self.seen < WARMUP_BOUNDARIES {
             self.seen += 1;
             return;
@@ -78,8 +91,9 @@ impl Meter {
                 b.1 += 1;
                 b.2 += held as u32;
                 b.3 += start as u32;
+                b.4 += hold_ms.unwrap_or(0.0);
             }
-            _ => self.buckets.push_back((sec, 1, held as u32, start as u32)),
+            _ => self.buckets.push_back((sec, 1, held as u32, start as u32, hold_ms.unwrap_or(0.0))),
         }
         while self.buckets.front().is_some_and(|b| b.0 + 60 < sec) {
             self.buckets.pop_front();
@@ -113,6 +127,21 @@ impl Meter {
         (b >= min).then(|| h as f32 * 100.0 / b as f32)
     }
 
+    /// The share of the last `secs` seconds (the current one part of it) spent in holds, percent;
+    /// the mean hold, ms; and the share of boundaries held, percent: if at least `min` boundaries
+    /// were seen and some were held.
+    pub fn time_share(&self, now_ms: u64, secs: u64, min: u32) -> Option<(f32, f32, f32)> {
+        let sec = now_ms / 1000;
+        let (mut b, mut h, mut ms) = (0u32, 0u32, 0f32);
+        for k in self.buckets.iter().filter(|k| k.0 + secs > sec) {
+            b += k.1;
+            h += k.2;
+            ms += k.4;
+        }
+        let span = ((secs - 1) * 1000 + now_ms % 1000) as f32;
+        (b >= min && h > 0).then(|| (ms * 100.0 / span, ms / h as f32, h as f32 * 100.0 / b as f32))
+    }
+
     /// The share the session reports to the other hosts (the last few seconds), percent: every
     /// held boundary when `all` (the slack is short by the pings), else those that begin a run.
     pub fn report(&self, now_ms: u64, all: bool) -> u8 {
@@ -140,6 +169,8 @@ pub struct Auto {
     raise_pct: f32,
     /// Whether that share counted every held boundary (else only those that begin a run of holds).
     raise_all: bool,
+    /// The last raise was made on time held (and the share of time then, percent).
+    raise_by_time: Option<f32>,
 }
 
 impl Default for Auto {
@@ -159,6 +190,7 @@ impl Auto {
             last_raise_ms: None,
             raise_pct: 0.0,
             raise_all: true,
+            raise_by_time: None,
         }
     }
 
@@ -206,6 +238,20 @@ impl Auto {
             meter.start_share(now_ms, RAISE_WINDOW_S, RAISE_MIN_BOUNDARIES)
         };
         let recent = own.map(|p| p.max(peer_pct as f32));
+        // Time in long holds on few boundaries: more D, though the pings say it is enough, unless
+        // the last raise was made on this and the time held did not fall.
+        if d < self.max {
+            if let Some((t, mean, bp)) = meter.time_share(now_ms, RAISE_WINDOW_S, RAISE_MIN_BOUNDARIES) {
+                let again = self.raise_by_time.is_some_and(|then| {
+                    self.last_raise_ms.is_some_and(|at| now_ms.saturating_sub(at) < FUTILE_MS)
+                        && t >= then * FUTILE_FELL
+                });
+                if t >= TIME_RAISE_PCT && mean >= TIME_RAISE_MEAN_MS && bp < TIME_RAISE_MAX_BOUNDARY_PCT && !again {
+                    self.raise_by_time = Some(t);
+                    return Some(d + 1);
+                }
+            }
+        }
         // A raise that did not stop the holds, with the pings saying D is enough: not the network.
         // The share now is measured as the one that made the raise was (all holds, or run starts).
         let futile = |p: f32| {
@@ -228,6 +274,7 @@ impl Auto {
                 if p > RAISE_PCT || weak {
                     let want = if p > RAISE_PCT { (d + step).max(need.unwrap_or(0).min(d + 2)) } else { d + 1 };
                     self.raise_pct = p;
+                    self.raise_by_time = None;
                     self.raise_all = all;
                     return Some(want.min(self.max));
                 }
@@ -356,6 +403,55 @@ mod tests {
             m.record(10_000 + i * 1000 / 60, i % 3 == 0);
         }
         assert_eq!(a.decide(30_000, 4, &m, 0, Some(90.0)), Some(6));
+    }
+
+    /// 57.5 boundaries a second for `secs` seconds from `t0` with D = `d` (pings fine for it):
+    /// `hold(i)` is the hold in ms at boundary `i`; the changes `auto` makes are applied.
+    fn run_ms(
+        auto: &mut Auto,
+        meter: &mut Meter,
+        t0: u64,
+        secs: u64,
+        d: &mut usize,
+        hold: impl Fn(u64) -> Option<f32>,
+    ) -> Vec<(u64, usize)> {
+        let mut changes = Vec::new();
+        for i in 0..secs * 575 / 10 {
+            let now = t0 + i * 10_000 / 575;
+            meter.record_ms(now, hold(i));
+            if i % 6 == 0 {
+                if let Some(n) = auto.decide(now, *d, meter, 0, Some(40.0)) {
+                    auto.changed(now, *d, n);
+                    meter.clear();
+                    changes.push((now - t0, n));
+                    *d = n;
+                }
+            }
+        }
+        changes
+    }
+
+    #[test]
+    fn few_long_holds_that_cost_a_tenth_of_the_time_raise_d_though_the_pings_are_fine() {
+        // Over Rev, rc6, mid-race, joiner log 675.7 to 706.0 s: 113 holds in 30 s (3.7 a second, 7% of
+        // the boundaries), 33 ms each, 12% of the time; pings (40 ms one way) ask D = 4, which was set.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        let mut d = 4usize;
+        // One hold of 33 ms in every 16 boundaries.
+        let changes = run_ms(&mut a, &mut m, 0, 40, &mut d, |i| (i % 16 == 3).then_some(33.0));
+        let first = changes.first().expect("D went up");
+        assert_eq!(first.1, 5, "{changes:?}");
+        assert!(first.0 <= 14_000, "within the warm-up and a window: {changes:?}");
+        // The holds go on whatever D is: one raise, not a ratchet to the top.
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        // A clean link never raises it.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        let mut d = 4usize;
+        assert!(run_ms(&mut a, &mut m, 0, 60, &mut d, |_| None).is_empty());
+        // A slow peer: held on a third of the boundaries, 17 ms each, in runs (few run starts): not it.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        let mut d = 4usize;
+        assert!(run_ms(&mut a, &mut m, 0, 40, &mut d, |i| (i % 18 < 6).then_some(17.0)).is_empty());
     }
 
     #[test]
