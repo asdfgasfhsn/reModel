@@ -327,13 +327,13 @@ impl Gate {
         self.chording = false;
     }
 
-    /// Keep `b` from the game until it's released (pressed for something
-    /// else: skipping the splash, the menu).
     /// Whether the menu or a hotkey keeps `b` from the game until it is released.
     pub fn keeps(&self, b: Button) -> bool {
         self.kept.contains(&b)
     }
 
+    /// Keep `b` from the game until it's released (pressed for something
+    /// else: skipping the splash, the menu).
     pub fn keep(&mut self, b: Button) {
         if !self.kept.contains(&b) {
             self.kept.push(b);

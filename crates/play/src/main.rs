@@ -4057,6 +4057,9 @@ impl Play {
                     if press && self.seats.seat_of(seats::Who::Pad(ev.id)).is_none() {
                         if let Some(seat) = self.seats.join_pad(ev.id, screen.n) {
                             self.hub.forget(ev.id);
+                            if self.pad == Some(ev.id) {
+                                self.pad = None;
+                            }
                             let name = g.gamepad(ev.id).name().to_string();
                             println!("seats         {name} took seat P{}", seat + 1);
                             screen.note(format!("{name} took seat P{}", seat + 1));
@@ -4606,6 +4609,7 @@ impl Play {
                 players,
                 loose_pad,
                 loose_gate: self.hub.gate(loose_pad),
+                loose_taps: self.hub.taps(loose_pad),
                 loose_dirs: &mut self.stick_dirs,
                 loose_steer: &mut self.steer_filters[0],
                 loose_stick: &mut self.stick,

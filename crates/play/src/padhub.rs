@@ -55,6 +55,7 @@ impl<I> Default for PadHub<I> {
     }
 }
 
+static NO_BUTTONS: LazyLock<HashSet<Button>> = LazyLock::new(HashSet::new);
 static NO_GATE: LazyLock<Gate> = LazyLock::new(Gate::default);
 
 impl<I: Copy + Eq + Hash> PadHub<I> {
@@ -112,6 +113,11 @@ impl<I: Copy + Eq + Hash> PadHub<I> {
         &mut self.pads.entry(id).or_default().gate
     }
 
+    /// The buttons pad `id` pressed since the game last read, for the cabinet's loose pad.
+    pub fn taps(&self, id: Option<I>) -> &HashSet<Button> {
+        id.and_then(|i| self.pads.get(&i)).map_or(&*NO_BUTTONS, |p| &p.taps)
+    }
+
     /// Pad `id`'s gate, or a fresh one.
     pub fn gate(&self, id: Option<I>) -> &Gate {
         id.and_then(|i| self.pads.get(&i)).map_or(&*NO_GATE, |p| &p.gate)
@@ -149,11 +155,13 @@ mod tests {
         hub: PadHub<u8>,
         pad: Option<u8>,
         now: Instant,
+        /// The menu is open (`App::pad_event` gives `press` open = true and the gate keeps it).
+        menu: bool,
     }
 
     impl Sim {
         fn new() -> Sim {
-            Sim { hub: PadHub::default(), pad: None, now: Instant::now() }
+            Sim { hub: PadHub::default(), pad: None, now: Instant::now(), menu: false }
         }
 
         /// Feed `ev`; true if it opens the menu.
@@ -168,7 +176,7 @@ mod tests {
                 Some(Event::Pressed(b)) => {
                     let gate = self.hub.gate_mut(id);
                     if gate.hotkey(b).is_none() {
-                        open = gate.press(b, now, false);
+                        open = gate.press(b, now, self.menu);
                     }
                     if playing && !open {
                         self.hub.tap(id, b);
@@ -307,18 +315,33 @@ mod tests {
 
     #[test]
     fn a_press_the_menu_keeps_is_not_a_tap_either() {
+        // The menu opened in the same batch of events (a chord's second press): the gate
+        // keeps the button, and the press must not come back as a tap once the release
+        // lets go of `kept`.
+        let mut s = Sim::new();
+        s.menu = true;
+        s.feed(1, Event::Pressed(JUMP), 0, true);
+        assert!(!s.hub.button(JUMP), "kept from the game while held");
+        s.feed(1, Event::Released(JUMP), 5, true);
+        assert!(!s.hub.button(JUMP), "and no one-frame tap after the release");
+        // With the menu shut the same press and release is a tap.
+        s.menu = false;
+        s.feed(1, Event::Pressed(JUMP), 10, true);
+        s.feed(1, Event::Released(JUMP), 12, true);
+        assert!(s.hub.button(JUMP));
+    }
+
+    #[test]
+    fn the_cabinets_loose_pad_reads_its_taps_and_gate_from_the_hub() {
+        // What the cabinet's loose source does: the pad's gate over (held or tapped).
         let mut s = Sim::new();
         s.feed(1, Event::Pressed(JUMP), 0, true);
-        s.hub.gate_mut(1).menu_changed();
-        s.hub.gate_mut(1).keep(JUMP);
-        s.feed(1, Event::Released(JUMP), 5, true);
+        s.feed(1, Event::Released(JUMP), 4, true);
+        let read = |s: &Sim, b: Button| s.hub.gate(Some(1)).passes(b, s.hub.taps(Some(1)).contains(&b));
+        assert!(read(&s, JUMP), "a tap shorter than a frame reaches P1");
         s.hub.end_read();
-        // Pressed with the menu taking it (as the operator mode takes B).
-        s.hub.event(1, Event::Pressed(Button::East), s.pad);
-        s.hub.gate_mut(1).keep(Button::East);
-        s.hub.tap(1, Button::East);
-        s.feed(1, Event::Released(Button::East), 10, true);
-        assert!(!s.hub.button(Button::East) && !s.hub.button(JUMP));
+        assert!(!read(&s, JUMP));
+        assert!(s.hub.taps(None).is_empty() && s.hub.taps(Some(9)).is_empty());
     }
 
     #[test]

@@ -49,6 +49,8 @@ pub struct Frame<'a> {
     /// The pad last used that holds no seat: it plays with the keyboard's P1 layout.
     pub loose_pad: Option<GamepadId>,
     pub loose_gate: &'a Gate,
+    /// The loose pad's presses since the game last read (`padhub::PadHub::taps`).
+    pub loose_taps: &'a std::collections::HashSet<gilrs::Button>,
     pub loose_dirs: &'a mut StickDirs,
     pub loose_steer: &'a mut SteerFilter,
     pub loose_stick: &'a mut StickCursor,
@@ -85,16 +87,7 @@ impl Cabinet {
             sources.push((
                 None,
                 base.clone(),
-                Devices {
-                    keys,
-                    pad,
-                    taps: f.taps.pad(f.loose_pad),
-                    pads: None,
-                    gate: f.loose_gate,
-                    tuning,
-                    dirs,
-                    steer,
-                },
+                Devices { keys, pad, taps: f.loose_taps, pads: None, gate: f.loose_gate, tuning, dirs, steer },
             ));
         }
         for seat in 0..f.players {
