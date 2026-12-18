@@ -204,7 +204,7 @@ impl Session {
     /// A session of `params` as host `me`, on `net`, with the other hosts at `addrs`
     /// (indexed by host; ours is ignored).
     pub fn new(net: Net, me: usize, params: Params, addrs: Vec<SocketAddr>) -> Session {
-        let now = Instant::now();
+        let now = net.clock.now();
         let n = params.nodes();
         let nodes_of: Vec<Vec<usize>> =
             params.hosts.iter().map(|h| h.nodes.iter().map(|&x| x as usize).collect()).collect();
@@ -322,6 +322,11 @@ impl Session {
     /// Our newest published frame.
     pub fn latest(&self) -> u64 {
         self.latest
+    }
+
+    /// Records this host holds of its own nodes (kept for resends and the state checks).
+    pub fn stored(&self) -> usize {
+        self.nodes_of[self.me].iter().map(|&n| self.store[n].len()).sum()
     }
 
     pub fn peers(&self) -> usize {
@@ -502,13 +507,18 @@ impl Session {
                 continue;
             }
             for _ in 0..3 {
-                let _ = self.net.sock.send_to(&w.0, p.addr);
+                self.net.send_unshaped(p.addr, &w.0);
             }
         }
     }
 
     fn now_ms(&self) -> u32 {
-        self.epoch.elapsed().as_millis() as u32
+        (self.now() - self.epoch).as_millis() as u32
+    }
+
+    /// The time on this session's clock.
+    pub fn now(&self) -> Instant {
+        self.net.clock.now()
     }
 
     /// Do what is due: read what arrived, send what should go, check the
@@ -534,8 +544,9 @@ impl Session {
 
     /// Something arrived from host `h`: it is alive.
     fn hear(&mut self, h: usize) -> Option<()> {
+        let now = self.now();
         let p = self.peers[h].as_mut()?;
-        p.last_heard = Instant::now();
+        p.last_heard = now;
         p.heard = true;
         Some(())
     }
@@ -543,7 +554,7 @@ impl Session {
     /// The game is up and about to run its first frame: a peer not heard from yet is timed from
     /// now, not from when the session was agreed (the game's load time is not silence).
     pub fn begin(&mut self) {
-        let now = Instant::now();
+        let now = self.now();
         for p in self.peers.iter_mut().flatten().filter(|p| !p.heard) {
             p.last_heard = now;
         }
@@ -551,11 +562,12 @@ impl Session {
 
     fn liveness(&mut self) {
         let timeout = Duration::from_millis(self.params.timeout_ms as u64);
+        let now = self.now();
         // Records of a leaver that no player left holds (a second player lost before it could relay
         // them): the game cannot go on, and says so instead of waiting for ever.
         for lv in 0..self.dep.len() {
             if let Some(Dep { decided: Some(f), decided_at: Some(at), .. }) = &self.dep[lv] {
-                if self.held_of(lv) < *f && at.elapsed() > timeout * 3 {
+                if self.held_of(lv) < *f && now - *at > timeout * 3 {
                     let name = self.name_of(lv);
                     return self.finish(End::Aborted(format!(
                         "the records of {name} up to frame {f} are lost (no player left has them)"
@@ -569,7 +581,7 @@ impl Session {
             }
             if let Some(p) = &self.peers[h] {
                 let limit = if p.heard { timeout } else { timeout.max(self.grace) };
-                if p.last_heard.elapsed() > limit {
+                if now - p.last_heard > limit {
                     self.depart(h, true);
                 }
             }
@@ -599,6 +611,7 @@ impl Session {
     /// session has reported (the reports of hosts that have left since count too, as far as known).
     fn settle(&mut self) {
         let mut decided = false;
+        let now = self.now();
         for p in 0..self.dep.len() {
             let Some(d) = self.dep[p].as_ref() else { continue };
             if d.decided.is_some() {
@@ -611,7 +624,7 @@ impl Session {
             }
             let f = d.reports.iter().flatten().copied().max().unwrap_or(0);
             let d = self.dep[p].as_mut().unwrap();
-            (d.decided, d.decided_at) = (Some(f), Some(Instant::now()));
+            (d.decided, d.decided_at) = (Some(f), Some(now));
             self.queued.push(Event::Dropped { host: p, frame: f });
             decided = true;
         }
@@ -621,7 +634,7 @@ impl Session {
     }
 
     fn send_due(&mut self) {
-        let now = Instant::now();
+        let now = self.now();
         for h in 0..self.peers.len() {
             if self.peers[h].is_none() || self.dep[h].is_some() {
                 continue;
@@ -640,12 +653,13 @@ impl Session {
                 }
                 self.send_data(h);
             }
+            let t = self.now_ms();
             let Some(p) = &mut self.peers[h] else { continue };
             if now.duration_since(p.last_ping) >= PING_EVERY {
                 p.last_ping = now;
                 let to = p.addr;
                 let mut w = Writer::new(kind::PING);
-                w.u32(self.params.session).u8(self.me as u8).u32(self.epoch.elapsed().as_millis() as u32);
+                w.u32(self.params.session).u8(self.me as u8).u32(t);
                 self.net.send(to, &w.0);
             }
         }
@@ -659,7 +673,8 @@ impl Session {
             (p.holds[lv], p.last_relay)
         };
         let upto = self.held_of(lv).min(f);
-        if holds >= upto || last.elapsed() < RESEND {
+        let now = self.now();
+        if holds >= upto || now - last < RESEND {
             return;
         }
         let block = self.params.block as usize;
@@ -698,7 +713,7 @@ impl Session {
         w.0[count_at] = count;
         self.stats.relayed_tx += count as u64;
         let p = self.peers[h].as_mut().unwrap();
-        p.last_relay = Instant::now();
+        p.last_relay = now;
         let to = p.addr;
         self.net.send(to, &w.0);
     }
@@ -768,8 +783,9 @@ impl Session {
             f += 1;
         }
         w.0[count_at] = count;
+        let now = self.now();
         let p = self.peers[h].as_mut().unwrap();
-        p.last_send = Instant::now();
+        p.last_send = now;
         p.owe_ack = None;
         p.fresh = false;
         let to = p.addr;
@@ -936,7 +952,7 @@ impl Session {
             return None;
         }
         // Accepted.
-        let now = Instant::now();
+        let now = self.now();
         self.peer_latest = self.peer_latest.max(latest);
         {
             let p = self.peers[h].as_mut().unwrap();

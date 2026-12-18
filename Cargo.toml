@@ -49,3 +49,7 @@ opt-level = 2
 opt-level = 2
 [profile.test.package.remodel-gpu]
 opt-level = 2
+# The link simulator (crates/linknet/tests/sim): hours of simulated sessions, 16 s
+# unoptimised, about 1 s optimised.
+[profile.test.package.remodel-linknet]
+opt-level = 2

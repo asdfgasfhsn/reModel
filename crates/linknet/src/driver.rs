@@ -10,8 +10,30 @@ use crate::adapt::{delay_for_p95, Auto, Meter};
 use crate::session::{End, Event, Session};
 use crate::wire::Params;
 use model2::bus::Model2Bus as Bus;
-use model2::link::{HubLog, LinkHub};
+use model2::link::{HubLog, LinkHub, NodeRec};
 use std::time::{Duration, Instant};
+
+/// The machines a host runs, as the boundary exchange sees them: what each local node shows
+/// the link at a boundary, and the others' records written into them once it passes. The
+/// player's and the headless run's are the emulated buses; the simulator's ([`crate::sim`])
+/// make up their records.
+pub trait Machines {
+    /// Local node `node` (the `k`th local one) at boundary `frame`: its record, put in `hub`.
+    fn record(&mut self, hub: &mut LinkHub, k: usize, node: usize, frame: u64) -> NodeRec;
+    /// Boundary `frame` passes: give the local nodes what their views hold.
+    fn apply(&mut self, hub: &mut LinkHub, local: &[usize], frame: u64) -> HubLog;
+}
+
+impl Machines for [&mut Bus] {
+    fn record(&mut self, hub: &mut LinkHub, k: usize, node: usize, frame: u64) -> NodeRec {
+        hub.put_local(node, frame, self[k])
+    }
+
+    fn apply(&mut self, hub: &mut LinkHub, local: &[usize], frame: u64) -> HubLog {
+        let mut local: Vec<(usize, &mut Bus)> = local.iter().copied().zip(self.iter_mut().map(|b| &mut **b)).collect();
+        hub.apply(frame, &mut local)
+    }
+}
 
 pub enum Step {
     /// The boundary was passed; the hub's log lines.
@@ -100,6 +122,7 @@ impl NetLink {
         hub.keep = 0;
         let local = sess.local_nodes().to_vec();
         let cur_d = hub.delay;
+        let began = sess.now();
         let sess_auto = sess.adaptive.filter(|_| sess.me == 0).map(|(lo, hi)| {
             let mut a = Auto::new(lo, hi);
             a.margin = usize::from(sess.hosts() > 2);
@@ -117,7 +140,7 @@ impl NetLink {
             auto: sess_auto,
             plan: Vec::new(),
             meter: Meter::default(),
-            began: Instant::now(),
+            began,
             cur_d,
             history: Vec::new(),
             seen_changes: 0,
@@ -125,7 +148,7 @@ impl NetLink {
     }
 
     fn now_ms(&self) -> u64 {
-        self.began.elapsed().as_millis() as u64
+        (self.sess.now() - self.began).as_millis() as u64
     }
 
     /// The delay D in force at the last boundary this host passed.
@@ -186,10 +209,15 @@ impl NetLink {
     /// others' have arrived.
     pub fn boundary(&mut self, frame: u64, buses: &mut [&mut Bus]) -> Step {
         assert_eq!(buses.len(), self.local.len());
+        self.step(frame, buses)
+    }
+
+    /// The same for any [`Machines`].
+    pub fn step<M: Machines + ?Sized>(&mut self, frame: u64, machines: &mut M) -> Step {
         if self.put_frame != frame {
             let change = self.pick_change(frame);
             for (k, &node) in self.local.clone().iter().enumerate() {
-                let mut rec = self.hub.put_local(node, frame, buses[k]);
+                let mut rec = machines.record(&mut self.hub, k, node, frame);
                 if let (0, Some((from, d))) = (k, change) {
                     rec.change = Some((from, d));
                     self.hub.schedule_delay(from, d as usize);
@@ -206,13 +234,15 @@ impl NetLink {
             return Step::End(e.clone());
         }
         if !self.hub.has_all(frame, &self.local) {
-            self.waiting_since.get_or_insert_with(Instant::now);
+            let now = self.sess.now();
+            self.waiting_since.get_or_insert(now);
             return Step::Stalled;
         }
         // A wait under `HELD_MIN` is timing noise (the held frame is tried every half
         // millisecond), not a hold.
         self.start_wait_now = false;
-        let waited = self.waiting_since.take().map(|t| t.elapsed());
+        let now_i = self.sess.now();
+        let waited = self.waiting_since.take().map(|t| now_i - t);
         self.start_wait_now = waited.is_some_and(|d| self.stalls.take_start_wait(d));
         let start_wait_now = self.start_wait_now;
         let held = waited.filter(|d| *d >= HELD_MIN && !start_wait_now).inspect(|&d| {
@@ -234,9 +264,7 @@ impl NetLink {
         self.meter.record_ms(now, held.map(|d| d.as_secs_f32() * 1000.0));
         let short = self.sess.one_way_p95().is_none_or(|ms| delay_for_p95(ms) > self.cur_d);
         self.sess.held_pct = self.meter.report(now, short);
-        let mut local: Vec<(usize, &mut Bus)> =
-            self.local.iter().copied().zip(buses.iter_mut().map(|b| &mut **b)).collect();
-        Step::Done(self.hub.apply(frame, &mut local))
+        Step::Done(machines.apply(&mut self.hub, &self.local, frame))
     }
 
     /// While the machine is not running (a menu over the game): keep the session

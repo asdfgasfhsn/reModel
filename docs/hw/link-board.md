@@ -1441,6 +1441,55 @@ change). The price is the controls: each frame of D is 16.7 ms more between a pr
 effect on the others' screens; the player's own car is not delayed (its own record is
 immediate; the others' cars are shown D - 1 frames late).
 
+### 12.8 The simulator (`make link-sim`)
+
+`linknet::sim` runs whole sessions on a made-up clock and network, one event at a
+time on one thread: N machines, each the real `Session`, `NetLink` and delay rule
+over a `LinkHub` (the session, the lobby and the driver read a `Clock`, and send
+through a `Transport`: the system clock and a UDP socket in a game, `SimClock` and the
+simulator's network in a test). Each directed link is shaped by the same `Faults` as
+`REMODEL_NET_FAULTS` (latency, jitter, loss, bursts, stalls, phases), and a scenario
+can change a link at any time. The records are made up; at every boundary passed the
+simulator checks that the view frame is the definition's (section 12.7) and that each
+record in it is the real one, and that each boundary passed once. What a machine
+does between boundaries is a model of the player's pacing (`App::emulate`, as of
+0.21.0-rc7): a frame is due every 1/57.524 s at the machine's speed, a held boundary
+is tried every 0.5 ms, a hold's time is lost (the clock restarts at the boundary that
+passed), a clock 8 frames behind restarts too, a pause keeps the session alive and
+runs nothing, a leaver says goodbye or goes silent. In the player's tests (`crates/play/src/netsim.rs`) each machine is the
+player's `NetPlay`, so its holds, slip and verdict run too. Nothing reads the system
+clock, so a scenario's result is the same on every run (a test runs one twice and
+compares a digest of every trace); the 18 scenarios take about 3 s (`make link-sim`,
+which prints a line per machine; they are in `make test`).
+
+The link review's findings against 0.21.0-rc7 are scenarios that assert what the
+session should do and fail today (`should_panic`; a fix makes its scenario pass and
+drops that). In the simulator, on loopback-like links (0.3 ms) unless said:
+
+| id | scenario | today |
+|---|---|---|
+| ctl-1 | D 4 lowered to 3 at 25 s; the joiner makes 93% of its frames from 28 s | D 4, 5, 6, 7, 8 at 29, 33, 37, 42, 46 s: the undo after a lowering stays armed 40 s |
+| ctl-2 | a 4 s outage at 30 s, then 50 ms each way | D stays 2 at about half speed: under 30 boundaries a second, no raise path says anything |
+| ctl-3 | the joiner at 93% from 10 s, 3 ms of jitter | D 3 at 11 s, then a frame each time the 120 s futile timer runs out (7 by 372 s), never down |
+| ctl-4 | 20% loss raises D 2 to 3 (12 s); calm; lowered at 37 s; the loss back at 82 s | raised again only at 132 s, 120 s after the first raise |
+| ctl-5 | stalls raise D 2 to 3 on time held (12 s); 5 s later burst loss | D 4 only at 132 s; the same bursts at D 3 with no earlier raise: D 4 in 4.6 s |
+| ctl-6 | three machines, D 4 lowered to 3; 25 ms and 8% loss between the two joiners only | back to 4 in 3 s, then down to 3 and up again every 100 s or so |
+| proto-1 | three machines, the third never runs a frame | after the 30 s grace both survivors wait for ever (drop frame 0: no record to repeat) |
+| proto-2 | a lobby joiner goes silent and is dropped; another joins; start | the start fails at once: "a left while the session was starting" |
+| proto-3 | A and B join, A leaves the lobby, C joins; start | B and C both get index 2 |
+| proto-4 | four machines, two leave within a few seconds, reports crossing a 20 ms link | the survivors settle drop frames 1145 and 1151: a desync at the next check, or both wait |
+| proto-5 | one machine alone for 200,000 frames | 199,683 records kept (nothing prunes once no packet arrives) |
+| pace-3 | the joiner pauses 10 s at 30 s | D 2 to 3 at 42.2 s (a pause counted as one 10 s hold) |
+
+Passing scenarios check the simulator and the code it drives: a clean link keeps
+its D, under 1% held and over 99% speed for 10 minutes with two and four machines;
+under the `wifi-bad` preset with D moving, every machine switches at the same
+boundary and every view is the definition's; in the player, a clean pair shows
+"Network fine" with no slip, and a joiner at 90% is named slow on both machines.
+These numbers are the simulator's, not measured on hardware: its pacing is a model,
+and its pings are paced by the same pumps as the player's (a loopback round trip
+reads about a frame, as in 12.5).
+
 ## 13. Internet play, next (not built)
 
 What the LAN design has that internet play can keep: lockstep with a fixed D

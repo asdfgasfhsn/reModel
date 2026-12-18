@@ -1,16 +1,53 @@
 //! The UDP socket with optional fault injection (added latency, jitter,
 //! loss, bursts, duplication, reordering and stalls, for tests: `faults.rs`), shared by the lobby and the session.
+//!
+//! What carries the datagrams is a [`Transport`]: a UDP socket in a real game, the simulator's
+//! made-up network in a test ([`crate::sim`]). The time the faults are shaped on is the
+//! machine's [`Clock`](crate::clock::Clock).
 
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Instant;
 
+use crate::clock::SharedClock;
 pub use crate::faults::Faults;
 use crate::faults::{Pipe, Shaper};
 
+/// What sends and receives datagrams, without blocking.
+pub trait Transport: Send {
+    /// Send a datagram; false if it could not be handed over.
+    fn send_to(&mut self, bytes: &[u8], to: SocketAddr) -> bool;
+    /// A datagram waiting, if any: its length in `buf` and its sender.
+    fn recv_from(&mut self, buf: &mut [u8]) -> Option<(usize, SocketAddr)>;
+    fn local_addr(&self) -> std::io::Result<SocketAddr>;
+    /// Another handle on the same endpoint (the lobby's socket goes on as the session's).
+    fn try_clone(&self) -> std::io::Result<Box<dyn Transport>>;
+}
+
+impl Transport for UdpSocket {
+    fn send_to(&mut self, bytes: &[u8], to: SocketAddr) -> bool {
+        UdpSocket::send_to(self, bytes, to).is_ok()
+    }
+
+    fn recv_from(&mut self, buf: &mut [u8]) -> Option<(usize, SocketAddr)> {
+        UdpSocket::recv_from(self, buf).ok()
+    }
+
+    fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        UdpSocket::local_addr(self)
+    }
+
+    fn try_clone(&self) -> std::io::Result<Box<dyn Transport>> {
+        let s = UdpSocket::try_clone(self)?;
+        s.set_nonblocking(true)?;
+        Ok(Box::new(s))
+    }
+}
+
 pub struct Net {
-    pub sock: UdpSocket,
+    tr: Box<dyn Transport>,
     pub faults: Faults,
     shaper: Shaper,
+    pub clock: SharedClock,
     start: Instant,
     /// Datagrams waiting out their added delay, by due time in ms since `start`.
     delayed: Pipe<(SocketAddr, Vec<u8>)>,
@@ -22,12 +59,19 @@ pub struct Net {
 }
 
 impl Net {
+    /// A UDP socket (made non-blocking) on the system clock.
     pub fn new(sock: UdpSocket, faults: Faults) -> std::io::Result<Net> {
         sock.set_nonblocking(true)?;
-        Ok(Net {
-            sock,
+        Ok(Net::on(Box::new(sock), faults, crate::clock::system()))
+    }
+
+    /// Any transport, on `clock`.
+    pub fn on(tr: Box<dyn Transport>, faults: Faults, clock: SharedClock) -> Net {
+        Net {
+            tr,
             shaper: Shaper::new(faults.clone()),
-            start: Instant::now(),
+            start: clock.now(),
+            clock,
             faults,
             delayed: Pipe::default(),
             bytes_tx: 0,
@@ -35,14 +79,29 @@ impl Net {
             pkts_tx: 0,
             pkts_rx: 0,
             lost_by_fault: 0,
-        })
+        }
+    }
+
+    /// A new `Net` on the same endpoint and clock, with `faults` from scratch (the lobby's
+    /// socket handed on to the session).
+    pub fn reopen(&self, faults: Faults) -> std::io::Result<Net> {
+        Ok(Net::on(self.tr.try_clone()?, faults, self.clock.clone()))
+    }
+
+    pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.tr.local_addr()
     }
 
     fn raw(&mut self, to: SocketAddr, bytes: &[u8]) {
-        if self.sock.send_to(bytes, to).is_ok() {
+        if self.tr.send_to(bytes, to) {
             self.bytes_tx += bytes.len() as u64;
             self.pkts_tx += 1;
         }
+    }
+
+    /// Send a datagram at once, past the faults and the counts (goodbyes, aborts).
+    pub fn send_unshaped(&mut self, to: SocketAddr, bytes: &[u8]) {
+        let _ = self.tr.send_to(bytes, to);
     }
 
     /// Send a datagram, subject to the faults.
@@ -62,7 +121,7 @@ impl Net {
     }
 
     fn now_ms(&self) -> f64 {
-        self.start.elapsed().as_secs_f64() * 1000.0
+        (self.clock.now() - self.start).as_secs_f64() * 1000.0
     }
 
     /// Send what has waited long enough.
@@ -76,14 +135,10 @@ impl Net {
     /// A datagram waiting, if any.
     pub fn recv(&mut self) -> Option<(Vec<u8>, SocketAddr)> {
         let mut buf = [0u8; 2048];
-        match self.sock.recv_from(&mut buf) {
-            Ok((n, from)) => {
-                self.bytes_rx += n as u64;
-                self.pkts_rx += 1;
-                Some((buf[..n].to_vec(), from))
-            }
-            Err(_) => None,
-        }
+        let (n, from) = self.tr.recv_from(&mut buf)?;
+        self.bytes_rx += n as u64;
+        self.pkts_rx += 1;
+        Some((buf[..n].to_vec(), from))
     }
 }
 

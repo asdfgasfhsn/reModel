@@ -53,6 +53,8 @@ mod log;
 mod menu;
 mod netpage;
 mod netplay;
+#[cfg(test)]
+mod netsim;
 mod netverdict;
 mod operator;
 mod overlay;

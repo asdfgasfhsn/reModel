@@ -2574,6 +2574,10 @@ long, 80%) with 1.5% between, about 9.9% lost in all, 2% reordered by 20 ms and
 0.5% duplicated; `wifi-spiky` is `wifi-busy` with a 150 ms stall about every 8 s
 (a scan or power-save wake). `make link-net-test ONLY="wifi-presets wifi-phases"`
 runs two sessions under them and requires the hashes to equal `link-run`'s.
+The same faults shape the links of `make link-sim`, a simulator of whole sessions (the
+session, the delay rule, this player's holds, slip and verdict) on a made-up clock and
+network: no ROMs, a few seconds, the same result every run (`docs/hw/link-board.md`
+section 12.8).
 `REMODEL_NET_DELAY=N` makes the host's D
 that, whatever the round trip (it also turns the Automatic rule off for the session);
 `REMODEL_NET_LOG=1` prints a `net` line a second with

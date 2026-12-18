@@ -11,9 +11,10 @@
 //! Hosts are found two ways, merged by the caller ([`crate::mdns::merge`]): the
 //! mDNS advert ([`crate::mdns`]) and the broadcast [`Discovery`] here.
 
+use crate::clock::SharedClock;
 use crate::mdns::{Advert, Lobby, Txt};
 use crate::names::{display_names, sanitize_name};
-use crate::net::{Faults, Net};
+use crate::net::{Faults, Net, Transport};
 use crate::session::Session;
 use crate::wire::*;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
@@ -90,14 +91,23 @@ pub struct Host {
     gone: Vec<String>,
     /// Whether D follows the network once the session runs (`set_auto_delay`), and its range.
     auto: Option<(usize, usize)>,
+    /// When the lobby opened (the lobby's pings are timed from it).
+    epoch: Instant,
 }
 
 impl Host {
-    pub fn bind(mut cfg: Config, addr: SocketAddr) -> std::io::Result<Host> {
-        cfg.name = crate::names::name_or_default(&cfg.name);
+    pub fn bind(cfg: Config, addr: SocketAddr) -> std::io::Result<Host> {
         let sock = UdpSocket::bind(addr)?;
-        let local = sock.local_addr()?;
-        let net = Net::new(sock, cfg.faults.clone())?;
+        sock.set_nonblocking(true)?;
+        Host::on(cfg, Box::new(sock), crate::clock::system())
+    }
+
+    /// A lobby on any transport and clock (the simulator's: [`crate::sim`]).
+    pub fn on(mut cfg: Config, tr: Box<dyn Transport>, clock: SharedClock) -> std::io::Result<Host> {
+        cfg.name = crate::names::name_or_default(&cfg.name);
+        let local = tr.local_addr()?;
+        let net = Net::on(tr, cfg.faults.clone(), clock);
+        let now = net.clock.now();
         let session =
             (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos())
                 ^ std::process::id().rotate_left(16))
@@ -109,11 +119,12 @@ impl Host {
             session,
             phase: HostPhase::Lobby,
             local,
-            pings: Instant::now(),
+            pings: now,
             advert: None,
             advert_note: None,
             gone: Vec::new(),
             auto: None,
+            epoch: now,
         })
     }
 
@@ -263,7 +274,8 @@ impl Host {
             base,
         };
         let expect = (0..params.hosts.len()).map(|h| setup_hash(&params, h)).collect();
-        self.phase = HostPhase::Starting { params, expect, since: Instant::now(), last: Instant::now() - RETRY };
+        let now = self.net.clock.now();
+        self.phase = HostPhase::Starting { params, expect, since: now, last: now - RETRY };
         Ok(())
     }
 
@@ -273,7 +285,7 @@ impl Host {
         while let Some((bytes, from)) = self.net.recv() {
             self.on_packet(&bytes, from);
         }
-        let now = Instant::now();
+        let now = self.net.clock.now();
         let timeout = self.cfg.timeout;
         for j in self.joiners.iter().filter(|j| now.duration_since(j.last_heard) >= timeout) {
             self.gone.push(j.name.clone());
@@ -347,8 +359,7 @@ impl Host {
                     self.net.send(j.addr, &w.0);
                 }
             }
-            let sock = self.net.sock.try_clone().expect("socket");
-            let net = Net::new(sock, self.cfg.faults.clone()).expect("socket");
+            let net = self.net.reopen(self.cfg.faults.clone()).expect("socket");
             let mut sess = Session::new(net, 0, params.clone(), addrs);
             sess.adaptive = self.auto.filter(|_| std::env::var("REMODEL_NET_DELAY").is_err());
             return HostStatus::Ready(Box::new(sess), params);
@@ -365,7 +376,7 @@ impl Host {
     }
 
     fn epoch_ms(&self) -> u32 {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u32)
+        (self.net.clock.now() - self.epoch).as_millis() as u32
     }
 
     fn abort(&mut self, why: &str) -> HostStatus {
@@ -373,7 +384,7 @@ impl Host {
         w.u32(self.session).str(why);
         for j in &self.joiners {
             for _ in 0..3 {
-                let _ = self.net.sock.send_to(&w.0, j.addr);
+                self.net.send_unshaped(j.addr, &w.0);
             }
         }
         self.phase = HostPhase::Done;
@@ -413,9 +424,9 @@ impl Host {
         if ver != PROTO {
             return;
         }
-        let (now_ms, session) = (self.epoch_ms(), self.session);
+        let (now_ms, session, now) = (self.epoch_ms(), self.session, self.net.clock.now());
         let Some(j) = self.joiners.iter_mut().find(|j| j.addr == from) else { return };
-        j.last_heard = Instant::now();
+        j.last_heard = now;
         match k {
             kind::PING => {
                 let (Some(s), Some(_), Some(t)) = (r.u32(), r.u8(), r.u32()) else { return };
@@ -451,8 +462,9 @@ impl Host {
 
     fn on_hello(&mut self, r: &mut Reader, from: SocketAddr) {
         let (Some(game), Some(rom), Some(version), Some(name)) = (r.str(), r.u64(), r.str(), r.str()) else { return };
+        let now = self.net.clock.now();
         if let Some(i) = self.joiners.iter().position(|j| j.addr == from) {
-            self.joiners[i].last_heard = Instant::now();
+            self.joiners[i].last_heard = now;
             return self.welcome(from, i + 1);
         }
         let why = if !matches!(self.phase, HostPhase::Lobby) {
@@ -474,7 +486,6 @@ impl Host {
         if let Some(why) = why {
             return self.refuse(from, &why);
         }
-        let now = Instant::now();
         self.joiners.push(Joiner {
             addr: from,
             name: crate::names::name_or_default(&name),
@@ -532,13 +543,19 @@ pub struct Join {
 }
 
 impl Join {
-    pub fn connect(mut cfg: Config, host: SocketAddr) -> std::io::Result<Join> {
-        cfg.name = crate::names::name_or_default(&cfg.name);
+    pub fn connect(cfg: Config, host: SocketAddr) -> std::io::Result<Join> {
         let any: SocketAddr = if host.is_ipv4() { "0.0.0.0:0".parse().unwrap() } else { "[::]:0".parse().unwrap() };
         let sock = UdpSocket::bind(any)?;
-        let net = Net::new(sock, cfg.faults.clone())?;
-        let now = Instant::now();
-        Ok(Join {
+        sock.set_nonblocking(true)?;
+        Ok(Join::on(cfg, host, Box::new(sock), crate::clock::system()))
+    }
+
+    /// A joiner on any transport and clock (the simulator's: [`crate::sim`]).
+    pub fn on(mut cfg: Config, host: SocketAddr, tr: Box<dyn Transport>, clock: SharedClock) -> Join {
+        cfg.name = crate::names::name_or_default(&cfg.name);
+        let net = Net::on(tr, cfg.faults.clone(), clock);
+        let now = net.clock.now();
+        Join {
             net,
             cfg,
             host,
@@ -549,7 +566,7 @@ impl Join {
             last_heard: now,
             reported: false,
             idx: 0,
-        })
+        }
     }
 
     /// Our index among the hosts (valid once welcomed).
@@ -564,7 +581,7 @@ impl Join {
     /// Settings checked: report their hash and wait for the go.
     pub fn accept(&mut self, hash: u64) {
         if let JoinPhase::Params(p) = &self.phase {
-            self.phase = JoinPhase::Accepted { params: p.clone(), hash, last: Instant::now() - RETRY };
+            self.phase = JoinPhase::Accepted { params: p.clone(), hash, last: self.net.clock.now() - RETRY };
         }
     }
 
@@ -572,13 +589,14 @@ impl Join {
     pub fn leave(&mut self) {
         let mut w = Writer::new(kind::BYE);
         w.u32(self.session).u8(0).str("left");
-        let _ = self.net.sock.send_to(&w.0, self.host);
+        let host = self.host;
+        self.net.send_unshaped(host, &w.0);
         self.phase = JoinPhase::Done;
     }
 
     /// How long this joiner has been asking (for "waiting for the host").
     pub fn waited(&self) -> Duration {
-        self.since.elapsed()
+        self.net.clock.now() - self.since
     }
 
     pub fn poll(&mut self) -> JoinStatus {
@@ -598,7 +616,7 @@ impl Join {
                 }
                 continue;
             }
-            self.last_heard = Instant::now();
+            self.last_heard = self.net.clock.now();
             match k {
                 kind::WELCOME => {
                     if let (Some(s), Some(idx)) = (r.u32(), r.u8()) {
@@ -669,7 +687,7 @@ impl Join {
                 _ => {}
             }
         }
-        let now = Instant::now();
+        let now = self.net.clock.now();
         match &mut self.phase {
             JoinPhase::Hello => {
                 if now.duration_since(self.since) > HELLO_WAIT {
@@ -742,8 +760,7 @@ impl Join {
             }
         }
         self.phase = JoinPhase::Done;
-        let sock = self.net.sock.try_clone().expect("socket");
-        let net = Net::new(sock, self.cfg.faults.clone()).expect("socket");
+        let net = self.net.reopen(self.cfg.faults.clone()).expect("socket");
         JoinStatus::Ready(Box::new(Session::new(net, idx, params.clone(), addrs)), params)
     }
 }

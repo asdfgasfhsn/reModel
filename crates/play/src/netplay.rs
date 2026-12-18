@@ -153,6 +153,7 @@ impl NetPlay {
         let sess_names = sess.names().to_vec();
         let n_names = sess_names.len();
         let hub = LinkHub::for_game(params.nodes(), params.delay as usize, play);
+        let began = sess.now();
         NetPlay {
             link: NetLink::new(hub, sess),
             node,
@@ -164,7 +165,7 @@ impl NetPlay {
             held: 0,
             waiting_since: None,
             longest_ended: Duration::ZERO,
-            began: Instant::now(),
+            began,
             window: StallWindow::default(),
             slip: Default::default(),
             slip_to: None,
@@ -193,9 +194,20 @@ impl NetPlay {
     /// records are in. Returns true when it was passed (the next frame may
     /// run), false if the frame is held or the session ended.
     pub fn boundary(&mut self, m: &mut model2::Machine) -> bool {
-        let r = self.boundary_inner(m);
+        let buses: &mut [&mut model2::bus::Model2Bus] = &mut [&mut m.bus];
+        self.boundary_of(m.frames, buses)
+    }
+
+    /// The same for any machines (the simulator's: `linknet::sim`), at boundary `frame`.
+    pub fn boundary_of<M: linknet::Machines + ?Sized>(&mut self, frame: u64, m: &mut M) -> bool {
+        let r = self.boundary_inner(frame, m);
         self.collect_notices();
         r
+    }
+
+    /// The time on the session's clock.
+    fn now(&self) -> Instant {
+        self.link.sess.now()
     }
 
     /// The notices since the last call, for the menu's toasts.
@@ -255,32 +267,32 @@ impl NetPlay {
         }
     }
 
-    fn boundary_inner(&mut self, m: &mut model2::Machine) -> bool {
-        match self.link.boundary(m.frames, &mut [&mut m.bus]) {
+    fn boundary_inner<M: linknet::Machines + ?Sized>(&mut self, frame: u64, m: &mut M) -> bool {
+        match self.link.step(frame, m) {
             Step::Done(log) => {
                 for l in log {
-                    println!("link          frame {}: {l}", m.frames);
+                    println!("link          frame {frame}: {l}");
                 }
                 self.pending = false;
                 self.delay = self.link.delay();
-                let waited = self.waiting_since.take().map(|t| t.elapsed()).filter(|_| !self.link.start_wait_now);
+                let now = self.now();
+                let waited = self.waiting_since.take().map(|t| now - t).filter(|_| !self.link.start_wait_now);
                 self.longest_ended = self.longest_ended.max(waited.unwrap_or_default());
-                self.holds.note(
-                    m.frames,
-                    waited.filter(|w| *w >= linknet::driver::HELD_MIN).map(|w| w.as_secs_f64() * 1000.0),
-                );
+                self.holds
+                    .note(frame, waited.filter(|w| *w >= linknet::driver::HELD_MIN).map(|w| w.as_secs_f64() * 1000.0));
                 let peer_holds = self.link.sess.peer_held_pct() > 0;
                 if let Some(d) = self.slip.note(waited.unwrap_or_default(), model2::pacing::FPS, peer_holds) {
                     self.slip_to = Some(d);
                 }
                 let st = &self.link.stalls;
-                self.window.sample(self.began.elapsed().as_secs_f64(), st.boundaries, st.stalls);
+                self.window.sample((now - self.began).as_secs_f64(), st.boundaries, st.stalls);
                 true
             }
             Step::Stalled => {
                 self.pending = true;
                 self.held += 1;
-                self.waiting_since.get_or_insert_with(Instant::now);
+                let now = self.now();
+                self.waiting_since.get_or_insert(now);
                 false
             }
             Step::End(e) => {
@@ -319,7 +331,7 @@ impl NetPlay {
 
     /// How long the boundary now held has been waiting, if it is.
     pub fn held_for(&self) -> Option<Duration> {
-        self.waiting_since.map(|t| t.elapsed())
+        self.waiting_since.map(|t| self.now() - t)
     }
 
     /// The longest hold that ended since this was last called (zero: none).
@@ -364,7 +376,7 @@ impl NetPlay {
 
     /// Seconds since the session began.
     pub fn secs(&self) -> f64 {
-        self.began.elapsed().as_secs_f64()
+        (self.now() - self.began).as_secs_f64()
     }
 
     /// The `delay` lines not yet logged.
@@ -414,10 +426,11 @@ impl NetPlay {
         while self.redraw_at.len() > 1 && at - self.redraw_at[1] >= netverdict::SpeedMeter::SPAN {
             self.redraw_at.pop_front();
         }
-        if self.panel_at.is_some_and(|t| t.elapsed() < Self::PANEL_EVERY) {
+        let now = self.now();
+        if self.panel_at.is_some_and(|t| now - t < Self::PANEL_EVERY) {
             return;
         }
-        self.panel_at = Some(Instant::now());
+        self.panel_at = Some(now);
         let dt = at - self.last_at.replace(at).unwrap_or(at);
         let fps = model2::pacing::FPS;
         // The first ten seconds are a start, not a verdict. When
@@ -484,12 +497,11 @@ impl NetPlay {
                 let since = match self.cand {
                     Some((k, t)) if k == key => t,
                     _ => {
-                        let t = Instant::now();
-                        self.cand = Some((key, t));
-                        t
+                        self.cand = Some((key, now));
+                        now
                     }
                 };
-                if since.elapsed() >= Self::SETTLE {
+                if now - since >= Self::SETTLE {
                     self.shown = Some(raw.clone());
                     self.cand = None;
                 }
@@ -504,7 +516,7 @@ impl NetPlay {
             line: "Network starting.".to_string(),
         });
         let waiting =
-            self.waiting_since.filter(|t| t.elapsed() > Duration::from_millis(250)).map(|_| match peers.as_slice() {
+            self.waiting_since.filter(|t| now - *t > Duration::from_millis(250)).map(|_| match peers.as_slice() {
                 [p] => format!("Waiting for {}", p.name),
                 _ => "Waiting for the other players".to_string(),
             });
@@ -598,7 +610,7 @@ impl NetPlay {
             version: env!("CARGO_PKG_VERSION"),
             proto: linknet::wire::PROTO,
             game,
-            secs: self.began.elapsed().as_secs_f64(),
+            secs: (self.now() - self.began).as_secs_f64(),
             frame,
             speed: panel.speed,
             panel: &panel,
