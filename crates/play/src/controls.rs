@@ -232,18 +232,23 @@ pub fn is_stick(a: PadAxis) -> bool {
 /// never see it. A press is let go by the next read after it was taken
 /// (`clear`), so a normal press is not made any longer; and the game's own
 /// edge detection sees one frame of it, which it takes (`docs/games/topskatr.md`).
-#[derive(Default)]
-pub struct Taps {
-    pads: HashMap<gilrs::GamepadId, HashSet<Button>>,
+pub struct Taps<I = gilrs::GamepadId> {
+    pads: HashMap<I, HashSet<Button>>,
     keys: HashSet<KeyCode>,
+}
+
+impl<I> Default for Taps<I> {
+    fn default() -> Self {
+        Taps { pads: HashMap::new(), keys: HashSet::new() }
+    }
 }
 
 /// What a pad with no taps holds.
 static NO_BUTTONS: std::sync::LazyLock<HashSet<Button>> = std::sync::LazyLock::new(HashSet::new);
 
-impl Taps {
-    /// A pad button went down.
-    pub fn pad_press(&mut self, id: gilrs::GamepadId, b: Button) {
+impl<I: Copy + Eq + std::hash::Hash> Taps<I> {
+    /// A pad button went down (and the gate did not keep it from the game).
+    pub fn pad_press(&mut self, id: I, b: Button) {
         self.pads.entry(id).or_default().insert(b);
     }
 
@@ -259,7 +264,7 @@ impl Taps {
     }
 
     /// The buttons `id` pressed since the last read.
-    pub fn pad(&self, id: Option<gilrs::GamepadId>) -> &HashSet<Button> {
+    pub fn pad(&self, id: Option<I>) -> &HashSet<Button> {
         id.and_then(|i| self.pads.get(&i)).unwrap_or(&NO_BUTTONS)
     }
 
@@ -556,7 +561,7 @@ mod tap_tests {
 
     #[test]
     fn a_key_pressed_and_let_go_between_reads_is_held_for_one() {
-        let mut taps = Taps::default();
+        let mut taps = Taps::<u8>::default();
         let mut held = HashSet::new();
         taps.key_press(KeyCode::KeyZ);
         // (released before the read: not in `held`)
@@ -576,8 +581,8 @@ mod tap_tests {
         let b = romset::Bindings::defaults(c);
         let jump = c.buttons.iter().position(|x| x.name == "jumpfront").unwrap();
         let gate = crate::pad::Gate::default();
-        let (mut held, mut taps) = (HashSet::new(), Taps::default());
-        let read = |held: &HashSet<KeyCode>, taps: &mut Taps| {
+        let (mut held, mut taps) = (HashSet::new(), Taps::<u8>::default());
+        let read = |held: &HashSet<KeyCode>, taps: &mut Taps<u8>| {
             let keys = taps.keys(held);
             let devices = Devices {
                 keys: &keys,
@@ -625,9 +630,12 @@ mod tap_tests {
                 && !crate::pad::tappable(Button::Select)
                 && !crate::pad::tappable(Button::Mode)
         );
-        let mut taps = Taps::default();
-        assert!(taps.pad(None).is_empty());
+        // A seat's pad (link play, a cabinet's seats) keeps its own taps.
+        let mut taps = Taps::<u8>::default();
+        taps.pad_press(3, Button::South);
+        assert!(taps.pad(Some(3)).contains(&Button::South));
+        assert!(taps.pad(Some(4)).is_empty() && taps.pad(None).is_empty());
         taps.clear();
-        assert!(taps.pad(None).is_empty());
+        assert!(taps.pad(Some(3)).is_empty());
     }
 }

@@ -4005,11 +4005,6 @@ impl Play {
             self.session.as_ref().map_or(0, |s| seated_players(s, &self.seats))
         };
         watch::run!(watch::MAIN, "gamepad poll");
-        // Presses are kept for the game's next read only while it is being played.
-        let playing = !self.launcher.open
-            && !self.menu.open
-            && self.photo.is_none()
-            && self.session.as_ref().is_some_and(|s| !s.preview);
         self.ff_housekeeping();
         if let Some(g) = &mut self.gilrs {
             // The controller check lists every connected device, with its elements' state.
@@ -4040,6 +4035,9 @@ impl Play {
                             f.stop();
                         }
                         self.hub.forget(ev.id);
+                        if self.pad == Some(ev.id) {
+                            self.pad = None;
+                        }
                         if let Some(seat) = self.seats.unplug(ev.id) {
                             println!("seats         player {} lost their controller", seat + 1);
                         }
@@ -4050,9 +4048,6 @@ impl Play {
                     }
                     _ => {}
                 }
-                if let (true, gilrs::EventType::ButtonPressed(b, _)) = (playing, &ev.event) {
-                    self.taps.pad_press(ev.id, *b);
-                }
                 let press = matches!(ev.event, gilrs::EventType::ButtonPressed(..));
                 let moved = press || matches!(ev.event, gilrs::EventType::AxisChanged(..));
                 // The Players screen: a pad that holds no seat takes the next free one with
@@ -4061,6 +4056,7 @@ impl Play {
                 if let Some(screen) = &mut self.players {
                     if press && self.seats.seat_of(seats::Who::Pad(ev.id)).is_none() {
                         if let Some(seat) = self.seats.join_pad(ev.id, screen.n) {
+                            self.hub.forget(ev.id);
                             let name = g.gamepad(ev.id).name().to_string();
                             println!("seats         {name} took seat P{}", seat + 1);
                             screen.note(format!("{name} took seat P{}", seat + 1));
@@ -4095,7 +4091,8 @@ impl Play {
                     }
                     if seat.is_some() || Some(ev.id) == self.pad {
                         events.extend(
-                            pad::Event::from_gilrs(&ev.event).map(|e| (e, false, seat.map_or(Src::Player, Src::Seat))),
+                            pad::Event::from_gilrs(&ev.event)
+                                .map(|e| (e, false, seat.map_or(Src::Player, |s| Src::Seat(s, ev.id)))),
                         );
                     }
                     continue;
@@ -4103,14 +4100,14 @@ impl Play {
                 if let Some(seat) = self.seats.seat_of(seats::Who::Pad(ev.id)).filter(|&s| s < cabinet_n) {
                     self.hub.forget(ev.id);
                     // One cabinet: a seated pad plays its own seat, through its own gate.
-                    events.extend(pad::Event::from_gilrs(&ev.event).map(|e| (e, false, Src::Seat(seat))));
+                    events.extend(pad::Event::from_gilrs(&ev.event).map(|e| (e, false, Src::Seat(seat, ev.id))));
                     continue;
                 }
                 // Every pad that holds no seat plays P1 together (`padhub`): its own gate, its
                 // buttons always the game's; the pad in use is the one with the last deliberate
                 // input, and keeps the sticks.
                 if let Some(e) = pad::Event::from_gilrs(&ev.event) {
-                    let r = self.hub.event(ev.id, e, playing);
+                    let r = self.hub.event(ev.id, e, self.pad);
                     if r.took_over {
                         self.pad = Some(ev.id);
                     }
@@ -4153,7 +4150,7 @@ impl Play {
             // The pad's own gate (a seat's, or an unseated pad's) stands in for the player's
             // for this event.
             let swap = |app: &mut Self| match src {
-                Src::Seat(i) => app.swap_gate(i),
+                Src::Seat(i, _) => app.swap_gate(i),
                 Src::Pad(id) => {
                     std::mem::swap(&mut app.gate, app.hub.gate_mut(id));
                     true
@@ -4162,8 +4159,26 @@ impl Play {
             };
             let swapped = swap(self);
             self.pad_event(ev, scripted, now);
+            // A press over before the game reads still lasts a frame (`controls::Taps`), unless
+            // the gate keeps it from the game (a hotkey's second half, a menu's, the operator's).
+            let press = match ev {
+                pad::Event::Pressed(b) if !scripted && pad::tappable(b) => Some(b),
+                _ => None,
+            };
+            let playing = !self.menu.open
+                && !self.launcher.open
+                && self.photo.is_none()
+                && self.session.as_ref().is_some_and(|s| !s.preview);
+            if let (Some(b), true, Src::Seat(_, id)) = (press, playing, src) {
+                if !self.gate.keeps(b) {
+                    self.taps.pad_press(id, b);
+                }
+            }
             if swapped {
                 swap(self);
+            }
+            if let (Some(b), true, Src::Pad(id)) = (press, playing, src) {
+                self.hub.tap(id, b);
             }
         }
         if (self.launcher.open || self.menu.open) && self.menu.capture.is_none() {
@@ -7082,18 +7097,18 @@ fn pad_seats(gil: Option<&Gilrs>) -> seats::Seats<gilrs::GamepadId> {
     s
 }
 
-/// How many players' seats a running game reads from `seats`: those of one cabinet (a game
-/// with a second player's controls, not linked, not a network game's, not scripted) when
-/// the seats are anything but the keyboard in P1; else 0 (the player's usual path).
 /// Where a pad event comes from: the player's own (scripted `--nav`), a seat, or a pad that
 /// holds none (`padhub`).
 #[derive(Clone, Copy)]
 enum Src {
     Player,
-    Seat(usize),
+    Seat(usize, gilrs::GamepadId),
     Pad(gilrs::GamepadId),
 }
 
+/// How many players' seats a running game reads from `seats`: those of one cabinet (a game
+/// with a second player's controls, not linked, not a network game's, not scripted) when
+/// the seats are anything but the keyboard in P1; else 0 (the player's usual path).
 fn seated_players(s: &Session, held: &seats::Seats<gilrs::GamepadId>) -> usize {
     if s.link.is_some() || s.net.is_some() || s.preview || s.script.is_some() {
         return 0;

@@ -47,47 +47,47 @@ pub struct Routed {
 
 pub struct PadHub<I> {
     pads: HashMap<I, Pad>,
-    in_use: Option<I>,
 }
 
 impl<I> Default for PadHub<I> {
     fn default() -> Self {
-        PadHub { pads: HashMap::new(), in_use: None }
+        PadHub { pads: HashMap::new() }
     }
 }
 
 static NO_GATE: LazyLock<Gate> = LazyLock::new(Gate::default);
 
 impl<I: Copy + Eq + Hash> PadHub<I> {
-    /// The pad in use (its sticks, rumble and menu navigation); the player keeps its own
-    /// copy (`App::pad`), set when `event` says a pad took over.
-    #[cfg(test)]
-    fn in_use(&self) -> Option<I> {
-        self.in_use
-    }
-
-    /// An event from pad `id`. `playing`: the game is being played (not a menu or a
-    /// photo), so a press is kept for the game's next read.
-    pub fn event(&mut self, id: I, ev: Event, playing: bool) -> Routed {
-        let took_over = pad::takes_over(&ev) && self.in_use != Some(id);
-        if took_over {
-            self.in_use = Some(id);
-        }
+    /// An event from pad `id`; `in_use` is the pad in use now (the player's `App::pad`, the one
+    /// source of truth: link play and the Players screen set it too, so the hub only says when
+    /// a pad takes over, for the caller to store).
+    pub fn event(&mut self, id: I, ev: Event, in_use: Option<I>) -> Routed {
+        let took_over = pad::takes_over(&ev) && in_use != Some(id);
+        let in_use = if took_over { Some(id) } else { in_use };
         let pad = self.pads.entry(id).or_default();
         match ev {
             Event::Pressed(b) => {
                 pad.held.insert(b);
-                if playing {
-                    pad.taps.insert(b);
-                }
             }
             Event::Released(b) => {
                 pad.held.remove(&b);
             }
             Event::Axis(..) => {}
         }
-        let forward = (self.in_use == Some(id) || matches!(ev, Event::Pressed(_) | Event::Released(_))).then_some(ev);
+        let forward = (in_use == Some(id) || matches!(ev, Event::Pressed(_) | Event::Released(_))).then_some(ev);
         Routed { forward, took_over }
+    }
+
+    /// `b` was pressed on pad `id` during play, and the pad's gate (which has seen the press by
+    /// now) does not keep it from the game (a hotkey's second half, a press the menu or the
+    /// operator mode took): keep it for the game's next read, so a press over before the read
+    /// still lasts a frame. Call after the gate.
+    pub fn tap(&mut self, id: I, b: Button) {
+        if let Some(p) = self.pads.get_mut(&id) {
+            if !p.gate.keeps(b) {
+                p.taps.insert(b);
+            }
+        }
     }
 
     /// Whether the game sees `b`: held (or pressed since the last read) on any pad, through
@@ -125,15 +125,11 @@ impl<I: Copy + Eq + Hash> PadHub<I> {
     /// The pad left (unplugged, or took a seat): nothing it held stays held.
     pub fn forget(&mut self, id: I) {
         self.pads.remove(&id);
-        if self.in_use == Some(id) {
-            self.in_use = None;
-        }
     }
 
-    /// The buttons pad `id` holds, for the player's sticks on the pad in use.
     #[cfg(test)]
-    fn held(&self, id: I) -> bool {
-        self.pads.get(&id).is_some_and(|p| !p.held.is_empty())
+    fn knows(&self, id: I) -> bool {
+        self.pads.contains_key(&id)
     }
 }
 
@@ -147,128 +143,202 @@ mod tests {
         Duration::from_millis(n)
     }
 
-    /// Feed `ev` as the player does: through the hub, then the gate of the pad it came from
-    /// (`press` and `release`, as `App::pad_event` does). True if it opens the menu.
-    fn feed(h: &mut PadHub<u8>, id: u8, ev: Event, now: Instant, playing: bool) -> bool {
-        let r = h.event(id, ev, playing);
-        let mut open = false;
-        match r.forward {
-            Some(Event::Pressed(b)) => open = h.gate_mut(id).press(b, now, false),
-            Some(Event::Released(b)) => h.gate_mut(id).release(b, now),
-            _ => {}
+    /// The hub and the player's `pad` (the pad in use), fed as `App::poll_pads` and
+    /// `App::pad_event` do: the hub, then the pad's gate (a hotkey, else a press), then the tap.
+    struct Sim {
+        hub: PadHub<u8>,
+        pad: Option<u8>,
+        now: Instant,
+    }
+
+    impl Sim {
+        fn new() -> Sim {
+            Sim { hub: PadHub::default(), pad: None, now: Instant::now() }
         }
-        open
+
+        /// Feed `ev`; true if it opens the menu.
+        fn feed(&mut self, id: u8, ev: Event, at_ms: u64, playing: bool) -> bool {
+            let now = self.now + ms(at_ms);
+            let r = self.hub.event(id, ev, self.pad);
+            if r.took_over {
+                self.pad = Some(id);
+            }
+            let mut open = false;
+            match r.forward {
+                Some(Event::Pressed(b)) => {
+                    let gate = self.hub.gate_mut(id);
+                    if gate.hotkey(b).is_none() {
+                        open = gate.press(b, now, false);
+                    }
+                    if playing && !open {
+                        self.hub.tap(id, b);
+                    }
+                }
+                Some(Event::Released(b)) => self.hub.gate_mut(id).release(b, now),
+                _ => {}
+            }
+            open
+        }
     }
 
     const JUMP: Button = Button::South;
 
     #[test]
     fn a_tap_on_the_real_pad_survives_a_twin_sending_axis_noise() {
-        let (mut h, t) = (PadHub::<u8>::default(), Instant::now());
+        let mut s = Sim::new();
         // The real pad (1) presses and lets go; the twin (2) jitters its stick around it.
-        feed(&mut h, 2, Event::Axis(Axis::LeftStickX, 0.03), t, true);
-        feed(&mut h, 1, Event::Pressed(JUMP), t, true);
-        feed(&mut h, 2, Event::Axis(Axis::LeftStickX, -0.04), t, true);
-        feed(&mut h, 1, Event::Released(JUMP), t + ms(5), true);
-        feed(&mut h, 2, Event::Axis(Axis::LeftStickY, 0.02), t + ms(6), true);
-        assert!(h.button(JUMP), "the press is read, though it was over before the read");
-        h.end_read();
-        assert!(!h.button(JUMP), "and for one read only");
-        assert_eq!(h.in_use(), Some(1), "noise does not take the controls");
+        s.feed(2, Event::Axis(Axis::LeftStickX, 0.03), 0, true);
+        s.feed(1, Event::Pressed(JUMP), 0, true);
+        s.feed(2, Event::Axis(Axis::LeftStickX, -0.04), 1, true);
+        s.feed(1, Event::Released(JUMP), 5, true);
+        s.feed(2, Event::Axis(Axis::LeftStickY, 0.02), 6, true);
+        assert!(s.hub.button(JUMP), "the press is read, though it was over before the read");
+        s.hub.end_read();
+        assert!(!s.hub.button(JUMP), "and for one read only");
+        assert_eq!(s.pad, Some(1), "noise does not take the controls");
     }
 
     #[test]
     fn two_pads_pressing_at_once_both_count_and_a_release_on_one_keeps_the_other() {
-        let (mut h, t) = (PadHub::<u8>::default(), Instant::now());
-        feed(&mut h, 1, Event::Pressed(JUMP), t, true);
-        feed(&mut h, 2, Event::Pressed(Button::West), t, true);
-        assert!(h.button(JUMP) && h.button(Button::West));
-        h.end_read();
-        feed(&mut h, 1, Event::Released(JUMP), t + ms(50), true);
-        assert!(!h.button(JUMP) && h.button(Button::West), "pad 2 still holds its button");
+        let mut s = Sim::new();
+        s.feed(1, Event::Pressed(JUMP), 0, true);
+        s.feed(2, Event::Pressed(Button::West), 0, true);
+        assert!(s.hub.button(JUMP) && s.hub.button(Button::West));
+        s.hub.end_read();
+        s.feed(1, Event::Released(JUMP), 50, true);
+        assert!(!s.hub.button(JUMP) && s.hub.button(Button::West), "pad 2 still holds its button");
         // The same button held on both (a twin): one release does not let it go.
-        feed(&mut h, 1, Event::Pressed(JUMP), t + ms(60), true);
-        feed(&mut h, 2, Event::Pressed(JUMP), t + ms(61), true);
-        h.end_read();
-        feed(&mut h, 1, Event::Released(JUMP), t + ms(90), true);
-        assert!(h.button(JUMP));
-        feed(&mut h, 2, Event::Released(JUMP), t + ms(95), true);
-        assert!(!h.button(JUMP));
+        s.feed(1, Event::Pressed(JUMP), 60, true);
+        s.feed(2, Event::Pressed(JUMP), 61, true);
+        s.hub.end_read();
+        s.feed(1, Event::Released(JUMP), 90, true);
+        assert!(s.hub.button(JUMP));
+        s.feed(2, Event::Released(JUMP), 95, true);
+        assert!(!s.hub.button(JUMP));
     }
 
     #[test]
-    fn start_held_on_one_pad_is_not_dropped_when_the_other_twitches() {
-        let (mut h, t) = (PadHub::<u8>::default(), Instant::now());
+    fn select_held_on_one_pad_is_not_dropped_when_the_other_twitches() {
+        let mut s = Sim::new();
         // Select is the coin: pressed and let go on pad 1 while pad 2 moves its stick and
         // presses a button in between (it becomes the pad in use).
-        feed(&mut h, 1, Event::Pressed(Button::Select), t, true);
-        feed(&mut h, 2, Event::Axis(Axis::LeftStickX, 0.9), t + ms(10), true);
-        feed(&mut h, 2, Event::Pressed(JUMP), t + ms(20), true);
-        assert_eq!(h.in_use(), Some(2));
-        feed(&mut h, 1, Event::Released(Button::Select), t + ms(60), true);
+        s.feed(1, Event::Pressed(Button::Select), 0, true);
+        s.feed(2, Event::Axis(Axis::LeftStickX, 0.9), 10, true);
+        s.feed(2, Event::Pressed(JUMP), 20, true);
+        assert_eq!(s.pad, Some(2));
+        s.feed(1, Event::Released(Button::Select), 60, true);
         // Select let go: the gate gives the game the coin as a tap, whatever pad is in use.
-        assert!(h.button(Button::Select), "the coin reaches the game");
-        h.tick(t + ms(60));
-        assert!(h.button(Button::Select), "for the length of a tap");
-        h.tick(t + ms(1000));
-        assert!(!h.button(Button::Select));
+        assert!(s.hub.button(Button::Select), "the coin reaches the game");
+        s.hub.tick(s.now + ms(60));
+        assert!(s.hub.button(Button::Select), "for the length of a tap");
+        s.hub.tick(s.now + ms(1000));
+        assert!(!s.hub.button(Button::Select));
     }
 
     #[test]
     fn start_and_select_together_on_one_pad_open_the_menu_whoever_is_in_use() {
-        let (mut h, t) = (PadHub::<u8>::default(), Instant::now());
-        feed(&mut h, 1, Event::Pressed(Button::Select), t, true);
-        assert!(feed(&mut h, 1, Event::Pressed(Button::Start), t + ms(30), true));
+        let mut s = Sim::new();
+        s.feed(1, Event::Pressed(Button::Select), 0, true);
+        assert!(s.feed(1, Event::Pressed(Button::Start), 30, true));
         // Start on one pad and Select on another are two players' buttons, not the chord.
-        let mut h = PadHub::<u8>::default();
-        feed(&mut h, 1, Event::Pressed(Button::Select), t, true);
-        assert!(!feed(&mut h, 2, Event::Pressed(Button::Start), t + ms(30), true));
+        let mut s = Sim::new();
+        s.feed(1, Event::Pressed(Button::Select), 0, true);
+        assert!(!s.feed(2, Event::Pressed(Button::Start), 30, true));
     }
 
     #[test]
     fn takeover_needs_a_press_or_half_a_stick() {
-        let (mut h, t) = (PadHub::<u8>::default(), Instant::now());
-        assert!(!h.event(1, Event::Axis(Axis::LeftStickX, 0.2), true).took_over);
-        assert_eq!(h.in_use(), None);
-        assert!(h.event(1, Event::Axis(Axis::LeftStickX, 0.6), true).took_over);
-        assert!(!h.event(1, Event::Axis(Axis::LeftStickX, 0.9), true).took_over, "already in use");
-        assert!(!h.event(2, Event::Axis(Axis::RightStickY, -0.49), true).took_over);
-        assert_eq!(h.in_use(), Some(1));
-        assert!(h.event(2, Event::Axis(Axis::RightStickY, -0.5), true).took_over);
-        assert!(h.event(1, Event::Pressed(JUMP), true).took_over, "a press takes it back");
-        let _ = t;
+        let mut s = Sim::new();
+        s.feed(1, Event::Axis(Axis::LeftStickX, 0.2), 0, true);
+        assert_eq!(s.pad, None);
+        s.feed(1, Event::Axis(Axis::LeftStickX, 0.6), 1, true);
+        assert_eq!(s.pad, Some(1));
+        s.feed(2, Event::Axis(Axis::RightStickY, -0.49), 2, true);
+        assert_eq!(s.pad, Some(1));
+        s.feed(2, Event::Axis(Axis::RightStickY, -0.5), 3, true);
+        assert_eq!(s.pad, Some(2));
+        s.feed(1, Event::Pressed(JUMP), 4, true);
+        assert_eq!(s.pad, Some(1), "a press takes it back");
+    }
+
+    #[test]
+    fn a_pad_set_elsewhere_is_taken_back_by_a_press_after_link_play() {
+        // Link play set the pad in use to B by hand; back in single play, A's press takes over
+        // (the hub does not keep a copy that could say A is already the one).
+        let mut s = Sim::new();
+        s.feed(1, Event::Pressed(JUMP), 0, true);
+        assert_eq!(s.pad, Some(1));
+        s.pad = Some(2); // link play: `self.pad = Some(B)`
+        s.feed(1, Event::Released(JUMP), 10, true);
+        assert_eq!(s.pad, Some(2));
+        s.feed(1, Event::Pressed(JUMP), 20, true);
+        assert_eq!(s.pad, Some(1), "A's press is a takeover again");
+        // A pad that is unplugged: the player clears its own copy and the hub forgets it.
+        s.hub.forget(1);
+        s.pad = None;
+        assert!(!s.hub.knows(1) && !s.hub.button(JUMP));
     }
 
     #[test]
     fn a_pad_not_in_use_gives_its_buttons_to_the_menu_not_its_sticks() {
         let mut h = PadHub::<u8>::default();
-        h.event(1, Event::Pressed(JUMP), true);
-        assert_eq!(h.event(2, Event::Axis(Axis::LeftStickX, 0.1), true).forward, None);
-        assert_eq!(h.event(2, Event::Released(Button::East), true).forward, Some(Event::Released(Button::East)));
-        assert_eq!(
-            h.event(1, Event::Axis(Axis::LeftStickX, 0.1), true).forward,
-            Some(Event::Axis(Axis::LeftStickX, 0.1))
-        );
+        assert!(h.event(1, Event::Pressed(JUMP), None).took_over);
+        assert_eq!(h.event(2, Event::Axis(Axis::LeftStickX, 0.1), Some(1)).forward, None);
+        assert_eq!(h.event(2, Event::Released(Button::East), Some(1)).forward, Some(Event::Released(Button::East)));
+        let axis = Event::Axis(Axis::LeftStickX, 0.1);
+        assert_eq!(h.event(1, axis, Some(1)).forward, Some(axis));
+    }
+
+    #[test]
+    fn a_hotkeys_second_half_is_not_a_tap_for_the_game() {
+        let mut s = Sim::new();
+        // Select held, then RB (quick save) pressed and let go within a frame.
+        s.feed(1, Event::Pressed(Button::Select), 0, true);
+        s.feed(1, Event::Pressed(Button::RightTrigger), 100, true);
+        s.feed(1, Event::Released(Button::RightTrigger), 103, true);
+        assert!(!s.hub.button(Button::RightTrigger), "no one-frame leak after the release clears `kept`");
+        // The same button alone is the game's.
+        s.feed(1, Event::Released(Button::Select), 200, true);
+        s.hub.end_read();
+        s.feed(1, Event::Pressed(Button::RightTrigger), 300, true);
+        s.feed(1, Event::Released(Button::RightTrigger), 303, true);
+        assert!(s.hub.button(Button::RightTrigger));
+    }
+
+    #[test]
+    fn a_press_the_menu_keeps_is_not_a_tap_either() {
+        let mut s = Sim::new();
+        s.feed(1, Event::Pressed(JUMP), 0, true);
+        s.hub.gate_mut(1).menu_changed();
+        s.hub.gate_mut(1).keep(JUMP);
+        s.feed(1, Event::Released(JUMP), 5, true);
+        s.hub.end_read();
+        // Pressed with the menu taking it (as the operator mode takes B).
+        s.hub.event(1, Event::Pressed(Button::East), s.pad);
+        s.hub.gate_mut(1).keep(Button::East);
+        s.hub.tap(1, Button::East);
+        s.feed(1, Event::Released(Button::East), 10, true);
+        assert!(!s.hub.button(Button::East) && !s.hub.button(JUMP));
     }
 
     #[test]
     fn presses_outside_play_are_not_kept_and_a_pad_that_left_holds_nothing() {
-        let (mut h, t) = (PadHub::<u8>::default(), Instant::now());
-        feed(&mut h, 1, Event::Pressed(JUMP), t, false);
-        feed(&mut h, 1, Event::Released(JUMP), t + ms(3), false);
-        assert!(!h.button(JUMP), "pressed in a menu: not the game's");
-        feed(&mut h, 1, Event::Pressed(Button::West), t, true);
-        assert!(h.held(1));
-        h.forget(1);
-        assert!(!h.button(Button::West) && h.in_use().is_none());
+        let mut s = Sim::new();
+        s.feed(1, Event::Pressed(JUMP), 0, false);
+        s.feed(1, Event::Released(JUMP), 3, false);
+        assert!(!s.hub.button(JUMP), "pressed in a menu: not the game's");
+        s.feed(1, Event::Pressed(Button::West), 10, true);
+        assert!(s.hub.button(Button::West));
+        s.hub.forget(1);
+        assert!(!s.hub.button(Button::West));
     }
 
     #[test]
     fn menu_keeps_buttons_from_the_game_per_pad() {
-        let (mut h, t) = (PadHub::<u8>::default(), Instant::now());
-        feed(&mut h, 1, Event::Pressed(Button::Start), t, true);
-        h.gate_mut(1).menu_changed();
-        assert!(!h.button(Button::Start), "Start held when the menu opened is kept from the game");
-        assert!(h.gates_mut().count() == 1);
+        let mut s = Sim::new();
+        s.feed(1, Event::Pressed(Button::Start), 0, true);
+        s.hub.gate_mut(1).menu_changed();
+        assert!(!s.hub.button(Button::Start), "Start held when the menu opened is kept from the game");
+        assert!(s.hub.gates_mut().count() == 1);
     }
 }
