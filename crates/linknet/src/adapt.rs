@@ -38,6 +38,21 @@ const LOWER_PCT: f32 = 0.5;
 /// this long without one forgets the doubling.
 const FLAP_MS: u64 = 60_000;
 const FORGET_MS: u64 = 150_000;
+/// After a raise, while the pings say D already covers the network, a raise that did not bring
+/// the held share down is not tried again for this long: holds that more D did not cure are not
+/// jitter the pings would show (a machine that makes fewer frames than the others is waited for
+/// at any D). rc6 took D from 2 to 8 that way, then minutes to come back. A raise after which the
+/// share fell (to under `FUTILE_FELL` of what it was) leaves the next one allowed: a lost record
+/// waiting for its resend is in no ping's 95th percentile.
+const FUTILE_MS: u64 = 120_000;
+const FUTILE_FELL: f32 = 0.7;
+/// D goes up a frame when the last `RAISE_WINDOW_S` seconds spent this share of their time (percent)
+/// in holds averaging a frame or more, on few of the boundaries (a machine waiting for a slow
+/// peer is held on many, a few ms each): late packets the pings' 95th percentile does not
+/// ask D for (Over Rev, rc6: 12% of the time in holds of 33 ms on 7% of boundaries, D = 3 or 4).
+const TIME_RAISE_PCT: f32 = 5.0;
+const TIME_RAISE_MEAN_MS: f32 = FRAME_MS;
+const TIME_RAISE_MAX_BOUNDARY_PCT: f32 = 30.0;
 
 /// The held share of frame boundaries, by whole seconds of the caller's clock.
 ///
@@ -48,8 +63,8 @@ const FORGET_MS: u64 = 150_000;
 /// holds every boundary too; the pings tell that apart (see [`Auto::decide`]).
 #[derive(Clone, Debug, Default)]
 pub struct Meter {
-    /// (second, boundaries, held, held after a boundary that was not held).
-    buckets: VecDeque<(u64, u32, u32, u32)>,
+    /// (second, boundaries, held, held after a boundary that was not held, ms held).
+    buckets: VecDeque<(u64, u32, u32, u32, f32)>,
     last_held: bool,
     /// Boundaries seen, the first `WARMUP_BOUNDARIES` of them not counted.
     seen: u32,
@@ -58,6 +73,12 @@ pub struct Meter {
 impl Meter {
     /// One boundary passed at `now_ms`; `held` if it had to wait for another host.
     pub fn record(&mut self, now_ms: u64, held: bool) {
+        self.record_ms(now_ms, held.then_some(0.0));
+    }
+
+    /// The same with the hold's length in ms (`None`: not held).
+    pub fn record_ms(&mut self, now_ms: u64, hold_ms: Option<f32>) {
+        let held = hold_ms.is_some();
         if self.seen < WARMUP_BOUNDARIES {
             self.seen += 1;
             return;
@@ -70,8 +91,9 @@ impl Meter {
                 b.1 += 1;
                 b.2 += held as u32;
                 b.3 += start as u32;
+                b.4 += hold_ms.unwrap_or(0.0);
             }
-            _ => self.buckets.push_back((sec, 1, held as u32, start as u32)),
+            _ => self.buckets.push_back((sec, 1, held as u32, start as u32, hold_ms.unwrap_or(0.0))),
         }
         while self.buckets.front().is_some_and(|b| b.0 + 60 < sec) {
             self.buckets.pop_front();
@@ -105,6 +127,21 @@ impl Meter {
         (b >= min).then(|| h as f32 * 100.0 / b as f32)
     }
 
+    /// The share of the last `secs` seconds (the current one part of it) spent in holds, percent;
+    /// the mean hold, ms; and the share of boundaries held, percent: if at least `min` boundaries
+    /// were seen and some were held.
+    pub fn time_share(&self, now_ms: u64, secs: u64, min: u32) -> Option<(f32, f32, f32)> {
+        let sec = now_ms / 1000;
+        let (mut b, mut h, mut ms) = (0u32, 0u32, 0f32);
+        for k in self.buckets.iter().filter(|k| k.0 + secs > sec) {
+            b += k.1;
+            h += k.2;
+            ms += k.4;
+        }
+        let span = ((secs - 1) * 1000 + now_ms % 1000) as f32;
+        (b >= min && h > 0).then(|| (ms * 100.0 / span, ms / h as f32, h as f32 * 100.0 / b as f32))
+    }
+
     /// The share the session reports to the other hosts (the last few seconds), percent: every
     /// held boundary when `all` (the slack is short by the pings), else those that begin a run.
     pub fn report(&self, now_ms: u64, all: bool) -> u8 {
@@ -128,6 +165,12 @@ pub struct Auto {
     /// How long to wait after a change before lowering, times the flap backoff.
     backoff: u64,
     last_raise_ms: Option<u64>,
+    /// The held share (percent) that made the last raise.
+    raise_pct: f32,
+    /// Whether that share counted every held boundary (else only those that begin a run of holds).
+    raise_all: bool,
+    /// The last raise was made on time held (and the share of time then, percent).
+    raise_by_time: Option<f32>,
 }
 
 impl Default for Auto {
@@ -145,6 +188,9 @@ impl Auto {
             last_lower_ms: None,
             backoff: 1,
             last_raise_ms: None,
+            raise_pct: 0.0,
+            raise_all: true,
+            raise_by_time: None,
         }
     }
 
@@ -153,6 +199,8 @@ impl Auto {
         self.last_change_ms = Some(now_ms);
         if new < old {
             self.last_lower_ms = Some(now_ms);
+            // The time-held raise is not the last word any more: a new D starts afresh.
+            self.raise_by_time = None;
         } else if new > old {
             // Raised soon after a lowering: that lowering was a mistake, wait longer for the next.
             if self.last_lower_ms.is_some_and(|t| now_ms.saturating_sub(t) < FLAP_MS) {
@@ -192,7 +240,34 @@ impl Auto {
             meter.start_share(now_ms, RAISE_WINDOW_S, RAISE_MIN_BOUNDARIES)
         };
         let recent = own.map(|p| p.max(peer_pct as f32));
-        if let Some(p) = recent {
+        // Time in long holds on few boundaries: more D, though the pings say it is enough, unless
+        // the last raise was made on this and the time held did not fall.
+        if d < self.max {
+            if let Some((t, mean, bp)) = meter.time_share(now_ms, RAISE_WINDOW_S, RAISE_MIN_BOUNDARIES) {
+                let again = self.raise_by_time.is_some_and(|then| {
+                    self.last_raise_ms.is_some_and(|at| now_ms.saturating_sub(at) < FUTILE_MS)
+                        && t >= then * FUTILE_FELL
+                });
+                if t >= TIME_RAISE_PCT && mean >= TIME_RAISE_MEAN_MS && bp < TIME_RAISE_MAX_BOUNDARY_PCT && !again {
+                    self.raise_by_time = Some(t);
+                    return Some(d + 1);
+                }
+            }
+        }
+        // A raise that did not stop the holds, with the pings saying D is enough: not the network.
+        // The share now is measured as the one that made the raise was (all holds, or run starts).
+        let futile = |p: f32| {
+            let same = if self.raise_all {
+                meter.share(now_ms, RAISE_WINDOW_S, RAISE_MIN_BOUNDARIES)
+            } else {
+                meter.start_share(now_ms, RAISE_WINDOW_S, RAISE_MIN_BOUNDARIES)
+            };
+            let now_pct = same.map_or(p, |s| s.max(peer_pct as f32));
+            need.is_some_and(|n| n <= d)
+                && self.last_raise_ms.is_some_and(|t| now_ms.saturating_sub(t) < FUTILE_MS)
+                && now_pct >= self.raise_pct * FUTILE_FELL
+        };
+        if let Some(p) = recent.filter(|p| !futile(*p)) {
             if d < self.max {
                 // Stalls cluster: up one frame, or two when more than 30% of the boundaries are held;
                 // a smaller share raises it only when the pings say the slack is short too.
@@ -200,6 +275,9 @@ impl Auto {
                 let weak = p > WEAK_RAISE_PCT && need.is_some_and(|n| n > d);
                 if p > RAISE_PCT || weak {
                     let want = if p > RAISE_PCT { (d + step).max(need.unwrap_or(0).min(d + 2)) } else { d + 1 };
+                    self.raise_pct = p;
+                    self.raise_by_time = None;
+                    self.raise_all = all;
                     return Some(want.min(self.max));
                 }
             }
@@ -275,6 +353,159 @@ mod tests {
         // The same few stalls with slack to spare: nothing.
         let (mut a, mut m) = (Auto::default(), Meter::default());
         assert_eq!(run(&mut a, &mut m, 0, 30, 4, 25, Some(40.0)), None);
+    }
+
+    #[test]
+    fn holds_that_a_raise_did_not_cure_do_not_ratchet_d() {
+        // A machine that makes 62% of the frames: the other is held on a third of its boundaries
+        // at any D, and the pings (40 ms one way: D = 4) say D = 4 is enough.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        let mut d = 2usize;
+        let mut changes: Vec<(u64, usize)> = Vec::new();
+        for i in 0..60 * 100u64 {
+            let now = i * 1000 / 60;
+            m.record(now, i % 3 == 0);
+            if i % 6 == 0 {
+                if let Some(n) = a.decide(now, d, &m, 0, Some(40.0)) {
+                    a.changed(now, d, n);
+                    m.clear();
+                    changes.push((now, n));
+                    d = n;
+                }
+            }
+        }
+        assert_eq!(d, 4, "the first raise is the pings' own, then it stops: {changes:?}");
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        // A raise after which the share fell a long way is not futile: the next one is allowed.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        a.raise_pct = 33.0;
+        a.changed(0, 2, 4);
+        for i in 0..60 * 20u64 {
+            m.record(10_000 + i * 1000 / 60, i % 8 == 0);
+        }
+        assert_eq!(a.decide(30_000, 4, &m, 0, Some(40.0)), Some(5), "13% held after 33%");
+        a.raise_pct = 14.0;
+        assert_eq!(a.decide(30_000, 4, &m, 0, Some(40.0)), None, "13% after 14% did not help");
+        // The share is compared as it was measured: a raise made on every hold (pings short) and
+        // judged later by run starts alone would see a fall that is not one.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        a.raise_pct = 33.0;
+        a.raise_all = true;
+        a.changed(0, 2, 4);
+        // Held on two boundaries of every six: 33% of all, 17% are run starts (over the threshold
+        // alone, but under 70% of 33%): the share did not fall, so the raise is judged futile.
+        for i in 0..60 * 20u64 {
+            m.record(10_000 + i * 1000 / 60, i % 6 < 2);
+        }
+        assert_eq!(a.decide(30_000, 4, &m, 0, Some(40.0)), None, "33% before, 33% now");
+        // Pings that ask for more are still the network's: it goes on up.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        a.changed(0, 2, 4);
+        for i in 0..60 * 20u64 {
+            m.record(10_000 + i * 1000 / 60, i % 3 == 0);
+        }
+        assert_eq!(a.decide(30_000, 4, &m, 0, Some(90.0)), Some(6));
+    }
+
+    /// 57.5 boundaries a second for `secs` seconds from `t0` with D = `d` (pings fine for it):
+    /// `hold(i)` is the hold in ms at boundary `i`; the changes `auto` makes are applied.
+    fn run_ms(
+        auto: &mut Auto,
+        meter: &mut Meter,
+        t0: u64,
+        secs: u64,
+        d: &mut usize,
+        hold: impl Fn(u64) -> Option<f32>,
+    ) -> Vec<(u64, usize)> {
+        let mut changes = Vec::new();
+        for i in 0..secs * 575 / 10 {
+            let now = t0 + i * 10_000 / 575;
+            meter.record_ms(now, hold(i));
+            if i % 6 == 0 {
+                if let Some(n) = auto.decide(now, *d, meter, 0, Some(40.0)) {
+                    auto.changed(now, *d, n);
+                    meter.clear();
+                    changes.push((now - t0, n));
+                    *d = n;
+                }
+            }
+        }
+        changes
+    }
+
+    #[test]
+    fn few_long_holds_that_cost_a_tenth_of_the_time_raise_d_though_the_pings_are_fine() {
+        // Over Rev, rc6, mid-race, joiner log 675.7 to 706.0 s: 113 holds in 30 s (3.7 a second, 7% of
+        // the boundaries), 33 ms each, 12% of the time; pings (40 ms one way) ask D = 4, which was set.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        let mut d = 4usize;
+        // One hold of 33 ms in every 16 boundaries.
+        let changes = run_ms(&mut a, &mut m, 0, 40, &mut d, |i| (i % 16 == 3).then_some(33.0));
+        let first = changes.first().expect("D went up");
+        assert_eq!(first.1, 5, "{changes:?}");
+        assert!(first.0 <= 14_000, "within the warm-up and a window: {changes:?}");
+        // The holds go on whatever D is: one raise, not a ratchet to the top.
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        // A clean link never raises it.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        let mut d = 4usize;
+        assert!(run_ms(&mut a, &mut m, 0, 60, &mut d, |_| None).is_empty());
+        // A slow peer: held on a third of the boundaries, 17 ms each, in runs (few run starts): not it.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        let mut d = 4usize;
+        assert!(run_ms(&mut a, &mut m, 0, 40, &mut d, |i| (i % 18 < 6).then_some(17.0)).is_empty());
+    }
+
+    #[test]
+    fn spikes_that_return_after_a_calm_lowering_raise_d_again_promptly() {
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        let mut d = 4usize;
+        let spiky = |i: u64| (i % 16 == 3).then_some(33.0);
+        let c = run_ms(&mut a, &mut m, 0, 20, &mut d, spiky);
+        assert_eq!(d, 5, "{c:?}");
+        // Calm until the automatic delay lowers D again.
+        let t = 20_000;
+        let c = run_ms(&mut a, &mut m, t, 60, &mut d, |_| None);
+        assert_eq!(d, 4, "lowered: {c:?}");
+        // The spikes return: D goes up again within the cooldown and a window, not minutes.
+        let t2 = t + 60_000;
+        let c = run_ms(&mut a, &mut m, t2, 20, &mut d, spiky);
+        assert_eq!(d, 5, "{c:?}");
+        assert!(c.first().is_some_and(|x| x.0 <= 14_000), "{c:?}");
+    }
+
+    #[test]
+    fn a_full_window_of_returning_spikes_after_a_lowering_is_not_judged_by_the_old_raise() {
+        // As above, but the decision first looks once the window is full of the returning
+        // spikes, so their time share equals the one that made the first raise: the old raise
+        // must not count as futile against the new D.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        let mut d = 4usize;
+        let spiky = |i: u64| (i % 16 == 3).then_some(33.0);
+        run_ms(&mut a, &mut m, 0, 20, &mut d, spiky);
+        assert_eq!(d, 5);
+        run_ms(&mut a, &mut m, 20_000, 60, &mut d, |_| None);
+        assert_eq!(d, 4);
+        let t2 = 80_000u64;
+        let n = 5 * 575 / 10;
+        for i in 0..n {
+            m.record_ms(t2 + i * 10_000 / 575, spiky(i));
+        }
+        let now = t2 + n * 10_000 / 575;
+        assert!(now < 7_000 + FUTILE_MS, "still inside the first raise's futile window");
+        assert_eq!(a.decide(now, d, &m, 0, Some(40.0)), Some(5));
+    }
+
+    #[test]
+    fn a_mildly_slow_peer_holding_a_fifth_of_the_boundaries_does_not_ratchet_d() {
+        // Held on 20% of boundaries (in runs of two, a frame each), ~1 frame a hold: the time
+        // trigger may raise once (it cannot tell this from spikes) but never ratchets: the holds
+        // do not fall, so the next raise waits for FUTILE_MS.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        let mut d = 4usize;
+        let c = run_ms(&mut a, &mut m, 0, 100, &mut d, |i| (i % 10 < 2).then_some(17.0));
+        assert!(c.len() <= 1, "{c:?}");
+        assert!(d <= 5, "{d}");
     }
 
     #[test]

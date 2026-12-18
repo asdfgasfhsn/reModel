@@ -511,6 +511,55 @@ fn el_flow_deadline(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
 /// the player's pacing allows; `model2::pacing::MAX_CATCH_UP` bounds it).
 const CATCH_UP: u32 = 2;
 
+/// A network game's catch-up: the most frames one redraw makes to make up a late redraw. A
+/// single game makes `CATCH_UP` and drops the rest of the lateness, rather than sprint (a sprint
+/// shows as the game running fast); in lockstep the dropped frames are the whole machine's speed:
+/// the others wait for it. rc6, Sega Rally's boot, one Linux PC as joiner and a MacBook as host:
+/// the joiner's redraws came every 50 ms (3 frames due), it made 2 and dropped 1 each time, ran at
+/// 62% and held at 0% while the host waited on it (34% held). Why those redraws were 50 ms apart
+/// is not confirmed (a display or compositor cause is suspected; it went away when the picture
+/// got busier). The larger catch-up is bounded by time (`NET_CATCH_UP_TIME`) so a machine that is
+/// slow itself does not spend its redraws sprinting.
+const NET_CATCH_UP: u32 = 8;
+
+/// A network redraw stops making up lateness (beyond `CATCH_UP` frames) after this much of the
+/// frame period; and a clock that is this many frames behind after a redraw that was not held
+/// is re-anchored (the machine is slow, not just late).
+const NET_CATCH_UP_TIME: f64 = 0.5;
+const NET_LAG_MAX: u64 = NET_CATCH_UP as u64;
+
+/// Whether a redraw that ended `frames` frames behind its `due` moves the frame clock to now (the
+/// lateness lost) or keeps it (the next redraw makes the frames up). A held boundary moves it, as
+/// ever (the hold's time is gone). A network game that was not held keeps it unless it is far
+/// behind: the shortfall came from the catch-up limit, not from slowness, and is made up.
+fn reanchor_clock(net: bool, held: bool, due: u64, frames: u64) -> bool {
+    if frames >= due {
+        false
+    } else if net && !held {
+        due >= frames + NET_LAG_MAX
+    } else {
+        true
+    }
+}
+
+fn catch_up_limit(net: bool, fast: bool) -> u32 {
+    if fast {
+        MAX_CATCH_UP
+    } else if net {
+        NET_CATCH_UP
+    } else {
+        MAX_CATCH_UP.min(CATCH_UP)
+    }
+}
+
+/// `REMODEL_TEST_REDRAW_MS=N` (test only): redraws come at least N ms apart, as a display or
+/// compositor that slows down on a still picture would make them.
+fn test_redraw_gap() -> Option<Duration> {
+    static MS: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    MS.get_or_init(|| std::env::var("REMODEL_TEST_REDRAW_MS").ok().and_then(|v| v.parse().ok()).filter(|v| *v > 0.0))
+        .map(|ms| Duration::from_secs_f64(ms / 1000.0))
+}
+
 /// Frames due but not run (`CATCH_UP`) that the next redraw runs on top of
 /// its own. The display's presents come in bursts after a stall (a late
 /// one, then the ones queued behind it a millisecond apart), and dropping
@@ -5027,21 +5076,20 @@ impl Play {
             Some(l) if self.session.as_ref().is_some_and(|s| !s.preview) => due.min(l.until()),
             _ => due,
         };
-        // Late: at most one frame more than due is run to catch up, the rest
+        // Late: a single game makes up to `CATCH_UP` frames to catch up, the rest
         // of the lateness dropped (the clock moves on below), rather than a
         // sprint of several frames in one redraw that shows as the game
-        // running fast.
-        let catch_up = if retry {
-            self.net_budget
-        } else if self.opts.fast {
-            MAX_CATCH_UP
-        } else {
-            MAX_CATCH_UP.min(CATCH_UP)
-        };
+        // running fast. A network game makes up to `NET_CATCH_UP`, within half a
+        // frame period beyond `CATCH_UP` (`NET_CATCH_UP_TIME`).
+        let catch_up = if retry { self.net_budget } else { catch_up_limit(net_game, self.opts.fast) };
         let mut ran = 0;
         let t_real = Instant::now();
         let held = |s: &Session| s.net.as_ref().is_some_and(|n| n.pending);
+        let half = Duration::from_secs_f64(NET_CATCH_UP_TIME / FPS);
         while self.session.as_ref().is_some_and(|s| s.machine.frames < due || held(s)) && ran < catch_up {
+            if net_game && ran >= CATCH_UP && t_real.elapsed() > half {
+                break;
+            }
             if self.session.as_ref().is_some_and(|s| !s.preview && !held(s)) {
                 if self.live.is_some() {
                     self.live_step();
@@ -5291,7 +5339,8 @@ impl Play {
             }
         }
         let frames = self.session.as_ref().map_or(0, |s| s.machine.frames);
-        if self.per_refresh().is_some() || frames < due {
+        let held_now = self.session.as_ref().is_some_and(|s| s.net.as_ref().is_some_and(|n| n.pending));
+        if self.per_refresh().is_some() || reanchor_clock(net_game, held_now, due, frames) {
             // Following the display (or fell behind): keep the clock current.
             self.epoch = now - Duration::from_secs_f64(frames as f64 / clock_fps());
         }
@@ -5359,10 +5408,11 @@ impl Play {
             step,
             underruns,
             &format!(
-                "boundaries {} held {} held_ms {:.0} pacing {pacing} delay {delay}",
+                "boundaries {} held {} held_ms {:.0} pacing {pacing} delay {delay} redraws {}/s",
                 st.boundaries,
                 st.stalls,
-                st.stall_time.as_secs_f64() * 1000.0
+                st.stall_time.as_secs_f64() * 1000.0,
+                n.redraw_rate().map_or("-".to_string(), |r| format!("{r:.0}"))
             ),
         );
         perf::emit(&line);
@@ -5741,6 +5791,18 @@ impl Play {
         if self.launcher.open {
             self.overlay_fed = false;
             return self.launcher_frame(el);
+        }
+        if let Some(gap) = test_redraw_gap() {
+            static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+            let mut last = LAST.lock().unwrap();
+            let now = Instant::now();
+            match *last {
+                Some(t) if now < t + gap => {
+                    self.waiting = Some(t + gap);
+                    return;
+                }
+                _ => *last = Some(now),
+            }
         }
         self.waiting = self.next_start();
         if self.waiting.is_some() {
@@ -8336,6 +8398,27 @@ mod tests {
 
     /// The game follows 60 Hz displays a frame a refresh, 120 Hz ones a frame
     /// every other refresh, and nothing else.
+    #[test]
+    fn a_network_game_keeps_its_clock_for_a_shortfall_but_not_a_hold() {
+        use super::{reanchor_clock, NET_LAG_MAX};
+        // A single game, or a held boundary, moves the clock when behind, as ever.
+        assert!(reanchor_clock(false, false, 10, 9));
+        assert!(reanchor_clock(true, true, 10, 9));
+        assert!(!reanchor_clock(true, true, 10, 10));
+        // Not held, behind by the catch-up limit: made up, the clock stays; far behind: it moves.
+        assert!(!reanchor_clock(true, false, 10 + NET_LAG_MAX - 1, 10));
+        assert!(reanchor_clock(true, false, 10 + NET_LAG_MAX, 10));
+    }
+
+    #[test]
+    fn a_network_game_makes_up_more_lateness_than_a_single_game() {
+        // Two frames a redraw on redraws 50 ms apart is 40 frames a second of 57.5 (the 62% of
+        // rc6) with the others waiting. A single game keeps its small catch-up (a sprint shows as speed).
+        assert_eq!(super::catch_up_limit(false, false), 2);
+        let late_redraw_frames = (0.050_f64 * super::FPS).ceil() as u32;
+        assert!(super::catch_up_limit(true, false) >= late_redraw_frames);
+    }
+
     #[test]
     fn refresh_divisor_follows_60_and_120_only() {
         for (hz, want) in [
