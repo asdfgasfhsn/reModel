@@ -42,7 +42,7 @@ const LOWER_PCT: f32 = 0.5;
 const UNDO_MS: u64 = 40_000;
 const UNDO_PCT: f32 = 8.0;
 /// A raise within this long of a lowering doubles the wait before the next lowering (up to x8);
-/// this long without one forgets the doubling.
+/// each stretch this long without a raise or a lowering halves the doubling.
 const FLAP_MS: u64 = 60_000;
 const FORGET_MS: u64 = 150_000;
 /// After a raise, while the pings say D already covers the network, a raise that did not bring
@@ -172,6 +172,8 @@ pub struct Auto {
     /// When D last changed (the effect's boundary reached) and when it last went down.
     last_change_ms: Option<u64>,
     last_lower_ms: Option<u64>,
+    /// When the doubled wait was last halved for a long calm.
+    last_forget_ms: Option<u64>,
     /// How long to wait after a change before lowering, times the flap backoff.
     backoff: u64,
     last_raise_ms: Option<u64>,
@@ -197,6 +199,7 @@ impl Auto {
             margin: 0,
             last_change_ms: None,
             last_lower_ms: None,
+            last_forget_ms: None,
             backoff: 1,
             last_raise_ms: None,
             raise_pct: 0.0,
@@ -234,11 +237,13 @@ impl Auto {
         if self.last_change_ms.is_some_and(|t| now_ms.saturating_sub(t) < COOLDOWN_MS) {
             return None;
         }
-        // A long calm forgets the doubled wait.
-        if self.last_raise_ms.is_none_or(|t| now_ms.saturating_sub(t) > FORGET_MS)
-            && self.last_lower_ms.is_none_or(|t| now_ms.saturating_sub(t) > FORGET_MS)
-        {
-            self.backoff = 1;
+        // A long calm (no raise, lowering or earlier forgetting for FORGET_MS) halves the doubled wait
+        // one step: a lowering that keeps being undone comes back every few minutes at most, not every
+        // FORGET_MS plus the wait.
+        let calm_since = [self.last_raise_ms, self.last_lower_ms, self.last_forget_ms].into_iter().flatten().max();
+        if self.backoff > 1 && calm_since.is_none_or(|t| now_ms.saturating_sub(t) > FORGET_MS) {
+            self.backoff /= 2;
+            self.last_forget_ms = Some(now_ms);
         }
         let need = p95_one_way_ms.map(delay_for_p95);
         // A lowering that brought holds is undone now: the pings were not the whole story.
@@ -669,5 +674,24 @@ mod tests {
         let mut b = Auto { margin: 1, ..Auto::default() };
         assert_eq!(b.decide(60_000, 3, &m, 0, Some(16.0)), None);
         assert_eq!(b.decide(60_000, 4, &m, 0, Some(16.0)), Some(3));
+    }
+
+    #[test]
+    fn the_doubled_wait_is_forgotten_one_halving_per_calm_stretch() {
+        let mut a = Auto::default();
+        a.changed(0, 4, 3);
+        a.changed(10_000, 3, 4);
+        a.changed(30_000, 4, 3);
+        a.changed(40_000, 3, 4);
+        assert_eq!(a.backoff, 4);
+        let m = Meter::default();
+        a.decide(100_000, 4, &m, 0, None);
+        assert_eq!(a.backoff, 4, "not calm for long enough yet");
+        a.decide(40_000 + FORGET_MS + 1, 4, &m, 0, None);
+        assert_eq!(a.backoff, 2, "one stretch of calm: one halving, not all at once");
+        a.decide(40_000 + FORGET_MS + 60_000, 4, &m, 0, None);
+        assert_eq!(a.backoff, 2);
+        a.decide(40_000 + 2 * FORGET_MS + 2, 4, &m, 0, None);
+        assert_eq!(a.backoff, 1);
     }
 }

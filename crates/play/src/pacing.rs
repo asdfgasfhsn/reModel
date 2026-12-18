@@ -234,6 +234,11 @@ impl Slip {
         self.waits.len() >= Self::MOST
     }
 
+    /// What the schedule was slipped by within the last `CAP_BOUNDARIES` boundaries (the correction in progress).
+    pub fn recent_total(&self) -> Duration {
+        self.recent.iter().map(|(_, d)| *d).sum()
+    }
+
     /// The schedule was slipped within the last `CAP_BOUNDARIES` boundaries.
     pub fn recently(&self) -> bool {
         !self.recent.is_empty()

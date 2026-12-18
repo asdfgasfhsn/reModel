@@ -19,7 +19,8 @@
 #   f4  4 nodes, clean (games that allow 4)
 # Each player runs on its own private headless sway (tools/headless-sway: its own XDG_DATA_HOME,
 # never ~/.local/share/remodel), through tools/capped, with --perf-log and `--input coin-start`
-# (the game's own coin and start presses). At most 4 players at once (2 pairs). Logs, the
+# (the game's own coin and start presses); tools/capped's MEMCAP (default 8G) applies to each player
+# separately, so up to 4 times that at once. At most 4 players at once (2 pairs). Logs, the
 # per-case result.json and boot-matrix-report.md land in OUT_DIR; nothing outside it.
 set -uo pipefail
 bin=$1 roms=$2 out=$3
@@ -43,6 +44,15 @@ max_nodes() {
     esac
 }
 
+# The players of the run in progress: stopped when the script ends however it ends (an interrupt, an error).
+pids=()
+cleanup() {
+    local p
+    for p in "${pids[@]:-}"; do [[ -n $p ]] && stop_player "$p"; done
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
 # Every process below a pid, deepest first.
 descendants() {
     local c
@@ -63,7 +73,8 @@ run_case() {
     local dir=$out/$game/$scen port=$((47100 + RANDOM % 800))
     rm -rf "$dir"
     mkdir -p "$dir"
-    local pids=() starts=() i
+    pids=()
+    local starts=() i
     local limit=$((ready_wait + after + 90))
     local faults=
     if [[ $scen == e ]]; then

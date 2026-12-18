@@ -67,7 +67,8 @@ pub struct Input<'a> {
     /// A steady offset is being corrected (the schedule is slipping, or has just): a machine
     /// held for it is not reported as ahead.
     pub suppress_ahead: bool,
-    /// How far the schedule has been moved later so far, ms (for the line that says the machines are being lined up).
+    /// How far this machine's schedule was moved later in the last ten seconds, ms: the correction in
+    /// progress (for the line that says the machines are being lined up), not the session's total.
     pub slip_ms: f64,
     /// How many times a second this machine redraws (over the speed's window), once measured.
     pub redraws: Option<f64>,
@@ -295,10 +296,14 @@ pub fn decide(i: &Input) -> Verdict {
             (Who::Peer(m.host), m.held_pct)
         };
         let name = who_name(i, who, true);
-        let moved = if i.slip_ms >= 1.0 {
-            format!("schedule moved {:.0} ms", i.slip_ms)
-        } else {
-            "schedule move due".to_string()
+        // The slip is this machine's own: its figure goes only with a line about this machine.
+        let line = match who {
+            Who::Me if i.slip_ms >= 1.0 => format!(
+                "{name} is a little ahead (held {held:.0}%); lining the machines up (schedule moved {:.0} ms in the last 10 s).",
+                i.slip_ms
+            ),
+            Who::Me => format!("{name} is a little ahead (held {held:.0}%); lining the machines up (a schedule move is due)."),
+            Who::Peer(_) => format!("{name} is a little ahead (held {held:.0}%); the machines are lining up."),
         };
         return Verdict {
             kind: Kind::Fine,
@@ -306,7 +311,7 @@ pub fn decide(i: &Input) -> Verdict {
             label: "Others",
             row: format!("lining up · {name} held {held:.0}%"),
             cause: String::new(),
-            line: format!("{name} is a little ahead (held {held:.0}%); lining the machines up ({moved})."),
+            line,
         };
     }
     // Held on a share that is not nothing, with no cause named (a steady offset is being corrected,
@@ -868,7 +873,19 @@ mod tests {
         let small = Input { held_pct: 22.0, lead: 0.2, delay: 2, suppress_ahead: true, slip_ms: 13.2, ..input(&peers) };
         let v = decide(&small);
         assert_eq!(v.kind, Kind::Fine);
-        assert_eq!(v.line, "This machine is a little ahead (held 22%); lining the machines up (schedule moved 13 ms).");
+        assert_eq!(v.line, "This machine is a little ahead (held 22%); lining the machines up (schedule moved 13 ms in the last 10 s).");
+        // A peer held most while this machine slips: the peer is named, with none of this machine's figure.
+        let theirs = [peer_at(1, "Cy", 30.0, 0.2)];
+        let v = decide(&Input {
+            held_pct: 12.0,
+            lead: 0.2,
+            delay: 2,
+            suppress_ahead: true,
+            slip_ms: 13.2,
+            ..input(&theirs)
+        });
+        assert_eq!(v.line, "Cy is a little ahead (held 30%); the machines are lining up.");
+        assert!(!v.line.contains(" ms"), "{}", v.line);
         let v = decide(&Input { suppress_ahead: false, ..small });
         assert!(v.line.starts_with("Settling"), "without the slip it is still unexplained: {}", v.line);
         // A slow session is not an offset, and a link that asks for more is still the network.

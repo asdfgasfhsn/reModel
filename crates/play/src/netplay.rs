@@ -464,7 +464,7 @@ impl NetPlay {
             peers: &peers,
             display_hz,
             suppress_ahead: !Self::slip_off() && (self.slip.pending() || self.slip.recently()),
-            slip_ms: self.slip.total.as_secs_f64() * 1000.0,
+            slip_ms: self.slip.recent_total().as_secs_f64() * 1000.0,
             redraws: self.redraw_rate(),
             hold_time_pct: self.hold_time().map(|h| h.0),
             hold_mean_ms: self.hold_time().and_then(|h| h.1),
