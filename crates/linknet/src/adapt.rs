@@ -475,6 +475,28 @@ mod tests {
     }
 
     #[test]
+    fn a_full_window_of_returning_spikes_after_a_lowering_is_not_judged_by_the_old_raise() {
+        // As above, but the decision first looks once the window is full of the returning
+        // spikes, so their time share equals the one that made the first raise: the old raise
+        // must not count as futile against the new D.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        let mut d = 4usize;
+        let spiky = |i: u64| (i % 16 == 3).then_some(33.0);
+        run_ms(&mut a, &mut m, 0, 20, &mut d, spiky);
+        assert_eq!(d, 5);
+        run_ms(&mut a, &mut m, 20_000, 60, &mut d, |_| None);
+        assert_eq!(d, 4);
+        let t2 = 80_000u64;
+        let n = 5 * 575 / 10;
+        for i in 0..n {
+            m.record_ms(t2 + i * 10_000 / 575, spiky(i));
+        }
+        let now = t2 + n * 10_000 / 575;
+        assert!(now < 7_000 + FUTILE_MS, "still inside the first raise's futile window");
+        assert_eq!(a.decide(now, d, &m, 0, Some(40.0)), Some(5));
+    }
+
+    #[test]
     fn a_mildly_slow_peer_holding_a_fifth_of_the_boundaries_does_not_ratchet_d() {
         // Held on 20% of boundaries (in runs of two, a frame each), ~1 frame a hold: the time
         // trigger may raise once (it cannot tell this from spikes) but never ratchets: the holds
