@@ -346,7 +346,7 @@ link-net-test: release ## Networked link play over loopback, two processes per c
 
 link-slow-redraw-test: ## Network link play (GAME, default srallyc) with the joiner's, then the host's, redraws held 50 ms apart (REMODEL_TEST_REDRAW_MS) in two real players on private headless sways: the late machine must keep 90% speed or more (rc6 made 68%); a real-time run of about 2 minutes
 	$(call release_build,remodel-play)
-	$(LOCK_RENDER) tools/link-slow-redraw-test.sh $(abspath $(PLAY)) $(abspath $(ROM)) out/link-slow-redraw-test $(or $(GAME),srallyc)
+	$(LOCK_RENDER) tools/link-slow-redraw-test.sh $(abspath $(PLAY)) $(abspath $(ROM)) out/link-slow-redraw-test $(if $(filter command line environment,$(origin GAME)),$(GAME),srallyc)
 
 link-free-play-test: release ## Free play in linked play, srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev, overrevb, von, stcc and skisuprg (GAMES; also the variants daytonas, daytonase, indy500d, indy500to): a two-node race started with start presses only (no coins) on the game's own FREE PLAY setting: deterministic, differs from the same inputs without it, and over loopback a host with --free-play and a joiner without end on link-run's hashes; race pictures in out/link-free-play-test/GAME/captures (needs the ROMs; about a minute a game)
 	tools/link-free-play-test.sh $(CURDIR)/$(REMODEL) $(ROM) out/link-free-play-test $(GAMES)

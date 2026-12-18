@@ -138,6 +138,8 @@ pub struct Auto {
     last_raise_ms: Option<u64>,
     /// The held share (percent) that made the last raise.
     raise_pct: f32,
+    /// Whether that share counted every held boundary (else only those that begin a run of holds).
+    raise_all: bool,
 }
 
 impl Default for Auto {
@@ -156,6 +158,7 @@ impl Auto {
             backoff: 1,
             last_raise_ms: None,
             raise_pct: 0.0,
+            raise_all: true,
         }
     }
 
@@ -204,10 +207,17 @@ impl Auto {
         };
         let recent = own.map(|p| p.max(peer_pct as f32));
         // A raise that did not stop the holds, with the pings saying D is enough: not the network.
+        // The share now is measured as the one that made the raise was (all holds, or run starts).
         let futile = |p: f32| {
+            let same = if self.raise_all {
+                meter.share(now_ms, RAISE_WINDOW_S, RAISE_MIN_BOUNDARIES)
+            } else {
+                meter.start_share(now_ms, RAISE_WINDOW_S, RAISE_MIN_BOUNDARIES)
+            };
+            let now_pct = same.map_or(p, |s| s.max(peer_pct as f32));
             need.is_some_and(|n| n <= d)
                 && self.last_raise_ms.is_some_and(|t| now_ms.saturating_sub(t) < FUTILE_MS)
-                && p >= self.raise_pct * FUTILE_FELL
+                && now_pct >= self.raise_pct * FUTILE_FELL
         };
         if let Some(p) = recent.filter(|p| !futile(*p)) {
             if d < self.max {
@@ -218,6 +228,7 @@ impl Auto {
                 if p > RAISE_PCT || weak {
                     let want = if p > RAISE_PCT { (d + step).max(need.unwrap_or(0).min(d + 2)) } else { d + 1 };
                     self.raise_pct = p;
+                    self.raise_all = all;
                     return Some(want.min(self.max));
                 }
             }
@@ -326,6 +337,18 @@ mod tests {
         assert_eq!(a.decide(30_000, 4, &m, 0, Some(40.0)), Some(5), "13% held after 33%");
         a.raise_pct = 14.0;
         assert_eq!(a.decide(30_000, 4, &m, 0, Some(40.0)), None, "13% after 14% did not help");
+        // The share is compared as it was measured: a raise made on every hold (pings short) and
+        // judged later by run starts alone would see a fall that is not one.
+        let (mut a, mut m) = (Auto::default(), Meter::default());
+        a.raise_pct = 33.0;
+        a.raise_all = true;
+        a.changed(0, 2, 4);
+        // Held on two boundaries of every six: 33% of all, 17% are run starts (over the threshold
+        // alone, but under 70% of 33%): the share did not fall, so the raise is judged futile.
+        for i in 0..60 * 20u64 {
+            m.record(10_000 + i * 1000 / 60, i % 6 < 2);
+        }
+        assert_eq!(a.decide(30_000, 4, &m, 0, Some(40.0)), None, "33% before, 33% now");
         // Pings that ask for more are still the network's: it goes on up.
         let (mut a, mut m) = (Auto::default(), Meter::default());
         a.changed(0, 2, 4);

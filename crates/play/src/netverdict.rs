@@ -69,7 +69,19 @@ pub struct Input<'a> {
     pub suppress_ahead: bool,
     /// How many times a second this machine redraws (over the speed's window), once measured.
     pub redraws: Option<f64>,
+    /// The share of the last seconds this machine spent waiting for the others' records
+    /// (percent), and the mean wait, ms.
+    pub hold_time_pct: Option<f64>,
+    pub hold_mean_ms: Option<f64>,
+    /// The worst round trip's 95th percentile, ms.
+    pub p95_ms: Option<f64>,
 }
+
+/// A machine that loses at least this share of its time (percent) to holds, each lasting about a
+/// frame or more, is slowed by late packets: not by its display, and not by a slow peer (a peer
+/// that is slow holds this one at most boundaries for a few ms each).
+pub const SPIKE_TIME_PCT: f64 = 5.0;
+pub const SPIKE_MEAN_MS: f64 = 12.0;
 
 /// An emulation time a frame (ms) under which a machine that still makes too few frames is not
 /// held up by its CPU: over half the arcade's frame period it might be.
@@ -135,6 +147,24 @@ pub fn decide(i: &Input) -> Verdict {
         };
     }
     let most_peer = i.peers.iter().map(|p| p.held_pct).fold(0.0, f64::max);
+    // Slow because of waits that are few and long: the network's spikes, though few boundaries
+    // are held (Over Rev, rc6: 91% speed, held on 3% of boundaries, 20% of the time).
+    if let (Some(speed), Some(t), Some(m)) = (i.speed.filter(|s| *s < SLOW_BELOW), i.hold_time_pct, i.hold_mean_ms) {
+        if t >= SPIKE_TIME_PCT && m >= SPIKE_MEAN_MS {
+            let rtt = i.p95_ms.or(i.rtt_ms).map_or("-".to_string(), |r| format!("{r:.0} ms"));
+            return Verdict {
+                kind: Kind::Network,
+                who: None,
+                label: "Network",
+                row: format!("held {t:.0}% of the time · {m:.0} ms a hold"),
+                cause: format!("Network spikes · {t:.0}% of the time held"),
+                line: format!(
+                    "Network spikes: this machine makes {speed:.0}% of the frames, waiting {t:.0}% of its time for the others' records in holds of {m:.0} ms on {:.0}% of boundaries (round trip p95 {rtt}, D = {}).",
+                    i.held_pct, i.delay
+                ),
+            };
+        }
+    }
     if let Some(speed) = i.speed.filter(|s| *s < SLOW_BELOW) {
         // The machine the others wait for: held least. This one unless a peer is held less
         // while this one is held.
@@ -618,6 +648,9 @@ mod tests {
             display_hz: None,
             suppress_ahead: false,
             redraws: None,
+            hold_time_pct: None,
+            hold_mean_ms: None,
+            p95_ms: None,
         }
     }
 
@@ -698,6 +731,34 @@ mod tests {
         let v = decide(&host);
         assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Peer(1))));
         assert!(!v.line.contains("Network fine"), "{}", v.line);
+    }
+
+    #[test]
+    fn few_long_holds_that_cost_a_fifth_of_the_time_are_the_networks_spikes() {
+        // Over Rev, rc6, mid-race: 91% speed, 1.6 ms a frame, 60 redraws a second, held on 3% of
+        // boundaries but 20% of the time (holds of about 25 ms; round trip p95 93 ms), and each
+        // machine said the other, or its own display, was the cause.
+        let peers = [peer("P1", 6.0, 0.5)];
+        let me = Input {
+            speed: Some(91.0),
+            emulate_ms: Some(1.6),
+            redraws: Some(60.0),
+            held_pct: 3.0,
+            hold_time_pct: Some(20.0),
+            hold_mean_ms: Some(25.0),
+            p95_ms: Some(93.0),
+            delay: 3,
+            ..input(&peers)
+        };
+        let v = decide(&me);
+        assert_eq!((v.kind, v.who), (Kind::Network, None));
+        assert!(v.line.starts_with("Network spikes"), "{}", v.line);
+        assert!(!v.line.contains("display"), "{}", v.line);
+        // A slow peer holds this machine at most boundaries for a few ms: not spikes.
+        let slow_peer = Input { held_pct: 60.0, hold_time_pct: Some(25.0), hold_mean_ms: Some(6.0), ..me.clone() };
+        assert_ne!(decide(&slow_peer).kind, Kind::Network);
+        // Full speed: nothing to say.
+        assert_eq!(decide(&Input { speed: Some(100.0), ..me }).kind, Kind::Fine);
     }
 
     #[test]

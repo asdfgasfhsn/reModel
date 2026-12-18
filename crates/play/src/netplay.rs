@@ -99,6 +99,8 @@ pub struct NetPlay {
     emu_at: Option<f64>,
     /// When the last redraws were (seconds on the clock `tick` is given), for `redraw_rate`.
     redraw_at: std::collections::VecDeque<f64>,
+    /// (seconds, time held in all, holds in all) as of the last redraws, for `hold_time`.
+    hold_at: std::collections::VecDeque<(f64, f64, u64)>,
     /// The start-up is over: the windows were started again.
     warmed: bool,
     pending_delay: Vec<String>,
@@ -176,6 +178,7 @@ impl NetPlay {
             last_at: None,
             emu_at: None,
             redraw_at: Default::default(),
+            hold_at: Default::default(),
             warmed: false,
             pending_delay: Vec::new(),
             shown: None,
@@ -287,6 +290,16 @@ impl NetPlay {
         }
     }
 
+    /// The share of the last seconds spent in holds (percent) and the mean hold (ms, if there were any).
+    fn hold_time(&self) -> Option<(f64, Option<f64>)> {
+        let (a, b) = (self.hold_at.front()?, self.hold_at.back()?);
+        (b.0 - a.0 >= netverdict::SpeedMeter::MIN).then(|| {
+            let held = b.1 - a.1;
+            let n = b.2.saturating_sub(a.2);
+            (held / (b.0 - a.0) * 100.0, (n > 0).then(|| held / n as f64 * 1000.0))
+        })
+    }
+
     /// Redraws a second over the last few seconds, once at least two have been seen.
     pub fn redraw_rate(&self) -> Option<f64> {
         let (a, b) = (self.redraw_at.front()?, self.redraw_at.back()?);
@@ -392,6 +405,11 @@ impl NetPlay {
     /// steady clock), the leads, and the verdict. `display_hz` is the display this machine
     /// follows, if it does.
     pub fn tick(&mut self, at: f64, frames: u64, display_hz: Option<f64>) {
+        let st = &self.link.stalls;
+        self.hold_at.push_back((at, st.stall_time.as_secs_f64(), st.stalls));
+        while self.hold_at.len() > 1 && at - self.hold_at[1].0 >= netverdict::SpeedMeter::SPAN {
+            self.hold_at.pop_front();
+        }
         self.redraw_at.push_back(at);
         while self.redraw_at.len() > 1 && at - self.redraw_at[1] >= netverdict::SpeedMeter::SPAN {
             self.redraw_at.pop_front();
@@ -447,6 +465,9 @@ impl NetPlay {
             display_hz,
             suppress_ahead: !Self::slip_off() && (self.slip.pending() || self.slip.recently()),
             redraws: self.redraw_rate(),
+            hold_time_pct: self.hold_time().map(|h| h.0),
+            hold_mean_ms: self.hold_time().and_then(|h| h.1),
+            p95_ms: sess.one_way_p95().map(|p| p as f64 * 2.0),
         });
         let key = (raw.kind, raw.who);
         let shown_key = self.shown.as_ref().map(|v| (v.kind, v.who));
@@ -534,6 +555,9 @@ impl NetPlay {
                 display_hz: None,
                 suppress_ahead: false,
                 redraws: None,
+                hold_time_pct: None,
+                hold_mean_ms: None,
+                p95_ms: None,
             }),
             players: self.nodes,
             delay: self.delay,
