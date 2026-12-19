@@ -2488,9 +2488,17 @@ single-player game above its target, but up to 3% (about 50 cents) below it
 are refilled while up to 3% of the time is held, the share at which the game
 is called slow; with the 1% trim the queue ran dry again and again from about
 1% held. The model test (`sound.rs`, periodic holds, 120 s) gives no underruns
-at 0.5, 1 and 2% held (queue lowest 45, 35 and 10 ms of a 58 ms target; pitch
-18, 23 and 38 cents low) and at 3% with one-frame holds, where the queue rests
-nearly empty. Upward correction is as in a
+at 0.5, 1 and 2% held with 2-frame holds, and at 3% with one-frame holds,
+where the queue rests nearly empty: against an 80 ms target the queue's lowest
+is 45, 35 and 10 ms (pitch 18, 23 and 38 cents low), against the 58 ms a
+session starts with (2-frame holds never raise it) 24, 20 and 2 ms, so the
+2% case has about 2 ms to spare. The trim is proportional, so its full 3% is
+reached only with the queue empty; longer holds balance less: at 58 ms, 2%
+held with 3-frame holds (forgiven too) still runs dry. The trim multiplies on
+top of the capped follow, so the pitch can reach about 152 cents low (about 117
+before). A gain of twice the offset below the target, still capped at 3%,
+would cover 2.5% with 2-frame holds and 2% with 3-frame holds, at about 40
+cents low already at 0.5% held; left to the listening check. Upward correction is as in a
 single-player game, and single-player and same-screen link audio does
 not take this path (a network game is never also a same-screen one).
 `REMODEL_TEST_NET_PITCH_CAP_CENTS=N` (test only) sets another cap; 0 or `off`

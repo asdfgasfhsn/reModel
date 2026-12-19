@@ -4,12 +4,12 @@
 # Two Daytona players on loopback under the `wifi-spiky` faults (short holds the game
 # forgives); this machine's
 # window plays with sound (its own data folder, never ~/.local/share/remodel); the
-# other player runs on a private headless sway. Both coin and start by themselves;
+# other player runs on a private headless sway, without sound (one engine to judge). Both coin and start by themselves;
 # listen to the engine's pitch across the holds (about every 8 s). The trim at its
 # limit is 3%: the pitch may sag up to about 50 cents more while the queue refills.
 # Close the window or wait 150 s to end. Compare 0.01 with 0.03.
 set -u
-BIN=${1:?usage: tools/link-listen.sh PLAY_BINARY [TRIM]}
+BIN=$(realpath "${1:?usage: tools/link-listen.sh PLAY_BINARY [TRIM]}")
 TRIM=${2:-0.03}
 R=$(cd "$(dirname "$0")/.." && pwd)
 D=$R/out/scratch/link-listen/trim-$TRIM; rm -rf "$D"; mkdir -p "$D/h" "$D/j"
@@ -22,7 +22,7 @@ echo "trim $TRIM: starting (port $PORT)"
 hp=$!
 sleep 3
 "$R/tools/headless-sway" -t 200 -- env XDG_DATA_HOME="$D/j" REMODEL_NET_FAULTS="wifi-spiky,seed=22" \
-    "$R/tools/capped" "$BIN" "${common[@]}" --join 127.0.0.1:$PORT --name J > "$D/join.log" 2>&1 &
+    "$R/tools/capped" "$BIN" "${common[@]}" --join 127.0.0.1:$PORT --name J --no-sound > "$D/join.log" 2>&1 &
 jp=$!
 wait $hp; kill $jp 2>/dev/null; wait $jp 2>/dev/null
 echo "trim $TRIM: done. Logs in $D"

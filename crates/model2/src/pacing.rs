@@ -286,13 +286,13 @@ impl Pace {
         self.net_floor = cents.filter(|c| *c > 0.0).map(|c| (-c / 1200.0).exp2());
     }
 
-    /// A network session's game is (or is no longer) steadily slow
-    /// (`sound::NetFeed`): the cap and the queue rule are left off while it is.
     /// Test only: another trim than `NET_QUEUE` for a network session.
     pub fn set_net_trim(&mut self, trim: f64) {
         self.net_trim = Some(trim.clamp(0.0, 0.1));
     }
 
+    /// A network session's game is (or is no longer) steadily slow
+    /// (`sound::NetFeed`): the cap and the queue rule are left off while it is.
     pub fn set_net_slow(&mut self, slow: bool) {
         self.net_slow = slow;
     }
@@ -523,5 +523,37 @@ mod tests {
         // Below its target the net session follows it, down to the cap.
         let low = run(Some(150.0), 0.03);
         assert!((-203.0..-100.0).contains(&low), "{low}");
+    }
+
+    /// The step a pace settles on with the queue held at `queued` seconds
+    /// against a 0.07 target, the game running all its frames.
+    fn settled_step(net: Option<f64>, slow: bool, queued: f64) -> f64 {
+        let mut pace = Pace::default();
+        pace.set_net(net);
+        pace.set_net_slow(slow);
+        let mut step = 1.0;
+        for _ in 0..1200 {
+            step = pace.update(1.0 / 60.0, 1.0, 1.0, 1.0, Some(queued), 0.07);
+        }
+        step
+    }
+
+    #[test]
+    fn the_network_trim_is_three_percent_below_the_target_only() {
+        // An empty queue: the full 3% below the target in a network session.
+        let low = settled_step(Some(150.0), false, 0.0);
+        assert!((low - (1.0 - Pace::NET_QUEUE)).abs() < 1e-3, "{low}");
+        // A queue at twice its target: still the single-player 1% above it.
+        let high = settled_step(Some(150.0), false, 0.14);
+        assert!((high - (1.0 + Pace::QUEUE)).abs() < 1e-3, "{high}");
+        // A single-player session's trim is 1% on both sides.
+        let sp = settled_step(None, false, 0.0);
+        assert!((sp - (1.0 - Pace::QUEUE)).abs() < 1e-3, "{sp}");
+    }
+
+    #[test]
+    fn the_network_trim_stays_one_percent_while_the_game_is_called_slow() {
+        let low = settled_step(Some(150.0), true, 0.0);
+        assert!((low - (1.0 - Pace::QUEUE)).abs() < 1e-3, "{low}");
     }
 }

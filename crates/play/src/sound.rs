@@ -561,8 +561,11 @@ impl Sound {
         self.queue.lock().unwrap().target = self.target;
         self.pace.set_net(net_pitch_cap_cents());
         // `REMODEL_TEST_NET_TRIM=F` (test only): the trim below the target, 0.01 for the old 1%.
-        if let Some(t) = std::env::var("REMODEL_TEST_NET_TRIM").ok().and_then(|v| v.parse::<f64>().ok()) {
-            self.pace.set_net_trim(t);
+        if let Ok(v) = std::env::var("REMODEL_TEST_NET_TRIM") {
+            match v.parse::<f64>() {
+                Ok(t) if t.is_finite() && t >= 0.0 => self.pace.set_net_trim(t),
+                _ => println!("REMODEL_TEST_NET_TRIM={v:?} is not a trim of 0 or more (0.03 is the default, 0.01 the old 1%): the default is used"),
+            }
         }
     }
 
@@ -946,13 +949,13 @@ mod tests {
 
     /// A network game with periodic forgiven holds of `frames` frames, `share`
     /// of the time held in all, against a model queue (output seconds; dry is an
-    /// underrun and re-primes to the target). Returns (underruns after the first
-    /// 20 s of 120, lowest queue after them in seconds, final pitch cents range).
-    fn refill_run(share: f64, frames: usize) -> (u32, f64, f64) {
+    /// underrun and re-primes to the target) with `target` as its target. Returns
+    /// (underruns after the first 20 s of 120, lowest queue after them in seconds,
+    /// lowest pitch in cents over the whole 120 s, the first 20 s included).
+    fn refill_run(share: f64, frames: usize, target: f64) -> (u32, f64, f64) {
         let dt = 1.0 / 60.0;
         let fps = model2::pacing::FPS;
         let every = (frames as f64 / 60.0 / share / dt).round() as usize;
-        let target = NET_AUDIO_TARGET;
         let mut pace = Pace::default();
         pace.set_net(Some(NET_PITCH_CAP_CENTS));
         let mut feed = NetFeed::default();
@@ -984,11 +987,15 @@ mod tests {
     fn the_queue_refills_while_up_to_three_percent_is_held() {
         // Two-frame holds (35 ms, forgiven) at 0.5, 1 and 2% of the time held, and
         // one-frame holds at 3%: the 1% trim ran dry from about 1%; the 3% one balances
-        // them all (at the edge of its reach, 3%, the queue rests nearly empty).
-        for (share, frames) in [(0.005, 2), (0.01, 2), (0.02, 2), (0.03, 1)] {
-            let (under, lowest, lo) = refill_run(share, frames);
-            assert_eq!(under, 0, "{share}: {under} underruns, lowest queue {lowest}");
-            assert!(lo > -NET_PITCH_CAP_CENTS - 53.0, "{share}: {lo} cents");
+        // them all (at the edge of its reach, 3%, the queue rests nearly empty). Against
+        // the 80 ms target a raised floor gives, and the 58 ms one a session starts with
+        // (the harder case: 2-frame holds never raise it).
+        for target in [NET_AUDIO_TARGET, NET_FLOOR_BASE] {
+            for (share, frames) in [(0.005, 2), (0.01, 2), (0.02, 2), (0.03, 1)] {
+                let (under, lowest, lo) = refill_run(share, frames, target);
+                assert_eq!(under, 0, "{target} {share}: {under} underruns, lowest queue {lowest}");
+                assert!(lo > -NET_PITCH_CAP_CENTS - 53.0, "{target} {share}: {lo} cents");
+            }
         }
     }
 
