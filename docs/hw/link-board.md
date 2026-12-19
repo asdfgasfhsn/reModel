@@ -1618,7 +1618,12 @@ No player action pauses a network game: the menu is no pause (the game runs on u
 photo mode is refused ("not in a network game") and the launcher leaves the game. The pause
 is the simulator's and the player's test hook `REMODEL_TEST_NET_PAUSE=SECS@AT[,SECS@AT...]`
 (paused SECS seconds from AT seconds after the player started), which the owner's
-acceptance races use for their 20 s pauses.
+acceptance races use for their 20 s pauses. `make link-race-check` leaves out a freeze
+where a machine of the race logged a pause, within D + 1 frames of the frames it spans: in
+a real Sega Rally race over loopback (2026-12-20, `20@90` on the joiner and `20@140` on the
+host, both after the 60 s warm-up) the waiting machine stopped 2 frames off the paused
+one's frame each time (D 2), both pauses were left out on both machines and the race
+passed at 100% speed, lowest 5 s window 99%, no underrun outside the pauses.
 
 The pacer's tests (`make test`) run it on a made-up clock under a made-up event loop: over
 redraws 17, 33, 50, 100 and 1,000 ms apart and frames that cost 1, 5, 8 and 15 ms, with a
@@ -1791,22 +1796,29 @@ minute; its test checks those round trips. In the simulator, two machines from D
 These are the simulator's numbers. **Judged in real players** (`make link-boot-matrix`, two to
 four `remodel-play` players over loopback, each on a headless sway; every link game, 2026-12-20,
 86 of 86 cases passed). Each case is judged from 5 s after frame 0 to the frame the harness waits
-for (link ready + 20 s, e + 30 s, es + 70 s; the players being stopped after it hold each other). Clean
+for (link ready + 20 s, e + 30 s, es + 80 s; the players being stopped after it hold each other). Clean
 (a, b, c, f3, f4) and a slow joiner (d): D never above the D the session started with, held share
 under 2% (at most 0.14% on any of the 158 players), no underrun clean (none), a slow joiner's
 underruns at most the clean run's + 1 (none), and for d the host's round-trip p95 within 5 ms of
 the clean run's. Spikes (e: 15 ms of latency, 30 of jitter, 2% loss and 120 ms stalls every 4 s on
-every player's sends until 5 s after the clean run's link ready, then clean; the lobby's D 5;
+every player's sends until 5 s after the clean run's link ready, then clean; the lobby's D 5,
+which in e is already sharp's ceiling, so there the host's rise cannot fall short and is judged
+in es only, as sharp's rise is in the simulator and `make link-net-test`'s Wi-Fi-like case;
 the host on sharp in e, on smooth in es): on the host, D reaches the lateness target within 5 s
 whenever it is below it, and no raise goes more than 1 above what the lateness asked for (the
 `delay` line's figure; the once-a-second `late` lines can miss a target that moved between
 them); on every player D within the profile's ceiling, no raise once the target is back at 2,
-and D back down after that (sharp: at 2 within 10 s, timed by the `delay` line of the change to 2;
-smooth: lowered within 40 s; a run that ends sooner after the calm is noted "not judged", which
+and D back at 2 after that, timed by the `delay` line of the change to 2 (sharp within 10 s,
+smooth within 60 s, as in the simulator and the races; it asked only for a lowering by one within
+40 s, which a smooth rule stalled at 3 or 4 would pass); a run that ends sooner after the calm is noted "not judged", which
 is why e runs 30 s past link ready: at 20 s it ended 10.0 to 11.1 s after the calm and a second
-of jitter would have switched the judge off). Re-run of e on all 11 games with this judge
-(2026-12-20, 11 of 11 passed): D at 2 2.1 to 2.9 s after the target was back at 2, on every
-player; speed 98 to 100%, lowest window 93 to 99%. Measured:
+of jitter would have switched the judge off, and es 80 s: at 70 s it ended 55 to 58 s after the
+calm, short of the 60 s). Re-run of e on all 11 games with this judge (2026-12-20, 11 of 11
+passed): D at 2 2.1 to 2.9 s after the target was back at 2, on every player; speed 98 to 100%,
+lowest window 93 to 99%. Re-run of es at 80 s (2026-12-20, 11 of 11 passed; Sega Rally's first
+run, made while `make check-changed` loaded the machine, had a 5 s window at 78 to 80% and passed
+run again alone): D at 2 30.2 to 31.0 s after the target was back at 2 on every player, each run
+judged 65 to 68 s past it; speed 99 to 100%, lowest window 92 to 99%. Measured:
 
 | | sharp (e) | smooth (es) |
 |---|---|---|

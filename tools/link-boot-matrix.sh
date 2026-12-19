@@ -6,7 +6,7 @@
 #
 # Environment: SCENARIOS (default "a b c d e es f3 f4"), AFTER (seconds to
 # run past link ready, default 20; e runs at least E_AFTER, default 30, so that its sharp
-# back-down (within 10 s of the calm) is judged; es at least ES_AFTER, default 70), READY_WAIT (give up on link ready this many seconds after the
+# back-down (within 10 s of the calm) is judged; es at least ES_AFTER, default 80, for its 60 s), READY_WAIT (give up on link ready this many seconds after the
 # last player started, default 90), JOIN_LATE (b: seconds the joiner starts after the host, 5).
 #
 # Scenarios (each game, each its own run of 2 to 4 players):
@@ -37,7 +37,7 @@ games=("$@")
 scenarios=${SCENARIOS:-a b c d e es f3 f4}
 after=${AFTER:-20}
 e_after=${E_AFTER:-30}
-es_after=${ES_AFTER:-70}
+es_after=${ES_AFTER:-80}
 ready_wait=${READY_WAIT:-90}
 join_late=${JOIN_LATE:-5}
 mkdir -p "$out"
