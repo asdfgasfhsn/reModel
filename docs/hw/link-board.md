@@ -1065,7 +1065,9 @@ Lobby, Ping, Pong, Start, StartAck, Go, **Data**, Bye, Abort, Discover, Info (pr
 
 A **Data** packet (`wire::Data`, protocol 7) carries the sender's newest frame; its held
 share of the last four seconds (every held boundary, a byte: 12.7); its frames made against
-frames due (a byte; sent as "not known" until the player measures it); a flags byte (bit 0:
+frames due over the last five seconds, its waits for the others' records left out (a wait
+still going on too), percent, 254 at most (a byte; "not known", 255, for its first 2 s and
+again after a pause of its game; `driver::MadeShare`, read by the verdict: 12.10); a flags byte (bit 0:
 its game is paused, a menu or the launcher over it); per host, an acknowledgement (the frame
 up to which the sender holds all of that host's records), a byte of the network's share of
 the time between the sender and that host (the 99th percentile of the pair's half-sum of
@@ -1492,7 +1494,7 @@ speed, woken when it asks; its redraws (every 1/60 s unless a scenario says) onl
 the player's panel; a leaver says goodbye or goes silent. In the player's tests (`crates/play/src/netsim.rs`) each machine is the
 player's `NetPlay`, so its holds, slip and verdict run too. Nothing reads the system
 clock, so a scenario's result is the same on every run (a test runs one twice and
-compares a digest of every trace); the 26 scenarios (and the player's 3) take about 3 s (`make link-sim`,
+compares a digest of every trace); the 36 tests (and the player's 10) take about 10 s (`make link-sim`,
 which prints a line per machine, with the session host's D path and lateness targets,
 12.10; they are in `make test`).
 
@@ -1527,7 +1529,34 @@ called slow; nor does a pause that begins while the machine is held (25 ms each 
 fixed D 2, a hold at most boundaries): the wait in progress is dropped at the pause. These numbers are the simulator's, not measured on hardware. With the
 pacer's 2 ms pump a lost record is sent again 12 ms on (`RESEND`) instead of with the
 next frame's, so loss at loopback latency (0.3 ms) no longer holds a boundary: ctl-4
-to 6 were given 8 to 25 ms of latency to keep showing what the delay rule does. The
+to 6 were given 8 to 25 ms of latency to keep showing what the delay rule does. A machine
+that leaves stops counting in the worst round trip (the panel's, the badge's; dead-3: a
+third machine 40 ms away kept the host's at 80 ms after it left). The verdict (docs/play.md,
+"The network badge and panel"; 12.10, "The verdict's facts") is checked as the sequence each
+machine shows over a session (`crates/play/src/netsim.rs`, `verdicts_*`):
+
+| scenario | each machine shows |
+|---|---|
+| clean, two and four machines, 90 s | fine throughout |
+| a joiner whose redraws come every 50 ms | fine throughout |
+| the joiner at 90% from 20 s (and at 97%) | fine, then Slow about the joiner on both (at 23 s; at 25 s), nothing between |
+| the joiner's clock 10% fast from 20 s, fixed D 3 | fine, then Ahead about the joiner on both at 23 s |
+| the Over Rev spike, sharp | fine, Network spikes 43 to 48 s (D 2 to 4 at 41 s: the holds before the raise), fine |
+| 30 s of 20 ms plus up to 70 ms each way from 40 s, sharp (D 5 at most) | fine, Network spikes 44 to 49 s, fine |
+| the link steps from loopback to 25 ms each way at 40 s (D 2 to 3 at 40.7 s) | fine, Network spikes 43 to 47 s (the holds before the raise, judged against the D of then), fine |
+| a 4 s outage both ways at 30 s | fine, "No records" at 32 s, Network spikes at 36 s (the records the outage made late), fine at 41 s |
+| three machines, the third at 90% from 20 s, leaves at 40 s | Slow about the third on the other two, Settling, fine; each change logged, and `net.txt` credits no holds to the one left |
+
+In real players (`make link-boot-matrix`, Sega Rally, Over Rev and Indy 500, scenarios a c d
+e f3 f4, 2026-12-20): 30 of 30 passed; every clean case read "Network fine" throughout, and
+in e (faults until 5 s past link ready) both machines of Sega Rally and of Indy 500 read
+"Network spikes" for a few seconds (2 to 10 of the last 186 to 288 records beyond the D of
+then, up to 79 to 107 ms), then fine; Over Rev's e stayed fine. A first run, before a slow
+session with every machine making its frames and nothing held was made fine, failed Sega
+Rally's f4: two joiners of four on one computer read "Settling" at 98% speed just after the
+warm-up.
+
+The
 mutants of the review's test plan that this rule still has code for are killed: the
 change announced at `frame + 1` instead of `frame + D + 1` (D1b), a second change
 announced while one is still landing (D2), the rule never told the target (D4's
@@ -1687,6 +1716,17 @@ runs) a lowering from 5 to 4 was undone 57 frames later on Sega Super GT, and in
 run 242 and 8 frames later on Sega Super GT and 24 frames later on Sega Touring Car (every
 hash matched); whether that is felt is for the owner's races (unconfirmed). Smooth is the
 review's rule: fewer holds through a spike, the extra frames kept longer.
+
+**The verdict's facts** (docs/play.md, "The network badge and panel"). The verdict reads
+the measure too, and each fact is one every machine has the same way: the worst pair's need
+against D (Network when it is more and frames are held); how many of this machine's
+half-sums of the last 5 s (`late::BEYOND_SPAN`, 288) needed more than the least D of those
+seconds (Network spikes: a hold just before a raise was still the network's); the offset
+against each other machine, the median of its last 2 s (`late::OFFSET_SPAN`, 115: over the
+whole window a machine on a fast clock read as unexplained for 4 s before it read as
+ahead), from which each machine's lead over the one furthest behind (ahead at half a frame,
+lining up from the 2 ms the slip acts on); and the frames made against due (12.2), which
+names the slow machine on every screen whoever is held. The pings no longer feed it.
 
 **Logged.** `--perf-log`'s `late` line a second (`late D 2 target 2 profile sharp pairs
 P1-P2 0.25 offset P2 +1.2`), the `delay` line of each change (with the pair that asked) and

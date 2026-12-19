@@ -5399,7 +5399,7 @@ impl Play {
         if ran > 0 {
             n.feed_emulate(emulate_ms / ran as f64, at);
         }
-        n.tick(at, frames, display_hz);
+        n.tick(at, frames);
         if let Some(line) = n.verdict_change() {
             let line = n.anon(&line);
             if logging {

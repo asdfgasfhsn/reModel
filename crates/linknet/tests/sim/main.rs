@@ -865,6 +865,11 @@ fn a_peer_says_when_it_is_paused_and_counts_every_hold_it_reports() {
     assert!(!view(&w, 0).paused);
     w.run_until(22.0);
     assert!(view(&w, 0).paused, "the host sees the joiner paused");
+    // After the pause the joiner's frames made start again: the pause is not time it was due
+    // frames in (none yet, or all of them).
+    w.run_until(26.0);
+    let made = view(&w, 0).made_pct;
+    assert!(made.is_none_or(|m| m >= 98), "the joiner's frames made just after its pause: {made:?}");
     w.run_until(40.0);
     report("pause+slow", &w);
     let (host, joiner) = (view(&w, 1), view(&w, 0));
@@ -874,9 +879,12 @@ fn a_peer_says_when_it_is_paused_and_counts_every_hold_it_reports() {
     // The most any live peer reports (the player's slip waits while it is above 0).
     assert_eq!(w.m[1].end.link.sess.peer_held_pct(), host.held_pct);
     assert_eq!(w.m[0].end.link.sess.peer_held_pct(), 0);
-    // Sent, not measured yet: no share of frames made. The pair's lateness is measured: under a
-    // frame (quarter frames) though the host is held at nearly every boundary.
-    assert_eq!((host.made_pct, host.late[0]), (None, 0));
+    // The frames made against due, its waits left out: the held host makes all it is let (100%),
+    // the joiner at 93% makes 93%, each as the other reads it. The pair's lateness is measured:
+    // under a frame (quarter frames) though the host is held at nearly every boundary.
+    assert!(host.made_pct.is_some_and(|m| (99..=101).contains(&m)), "host made {:?}", host.made_pct);
+    assert!(joiner.made_pct.is_some_and(|m| (92..=94).contains(&m)), "joiner made {:?}", joiner.made_pct);
+    assert_eq!(host.late[0], 0);
     assert!((0..4).contains(&host.late[1]), "{:?}", host.late);
 }
 
@@ -1099,4 +1107,24 @@ fn late_a_four_node_lobby_lowers_from_its_starting_d_on_a_calm_link() {
         let t = &w.m[0].trace;
         assert!(when.contains(&t.d_path[1].0), "{}: {}", profile.name(), t.path_text());
     }
+}
+
+#[test]
+fn dead_3_the_worst_round_trip_is_of_the_hosts_still_in() {
+    // Three machines, the third 40 ms away each way; it leaves at 20 s. The host's worst round
+    // trip is then the one left's (under a millisecond), not the leaver's 80 ms kept for ever.
+    let mut plans = vec![Plan::default(), Plan::at(0.007), Plan::at(0.011)];
+    plans[2].leave = Some((20.0, Exit::Quit));
+    let far = Faults { latency_ms: 40.0, ..Faults::default() };
+    let mut w = World::link(3, &Lobby { delay: Some(6), auto: None, ..Lobby::default() }, plans, |n| {
+        n.set_all(lo());
+        n.set_both(0, 2, far.clone());
+        n.set_both(1, 2, far);
+    });
+    w.run_until(15.0);
+    let worst = |w: &World<LinkEnd>| w.m[0].end.link.sess.worst_rtt().unwrap();
+    assert!(worst(&w) > 70.0, "the far machine's round trip: {}", worst(&w));
+    w.run_until(30.0);
+    report("dead-3", &w);
+    assert!(worst(&w) < 5.0, "after it left: {} ms", worst(&w));
 }

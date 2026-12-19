@@ -2516,7 +2516,7 @@ neither has a setting or a flag.
 - *The badge* replaces the old status line. With the performance overlay Off
   it is a pill at the top centre: "Link · 2 players · Delay 3 · 12 ms", dim
   while the link is fine, and when something is wrong the cause in red and
-  "F7 for detail" ("Venom ahead · check its display or pacing"). With the
+  "F7 for detail" ("Venom too slow · 92% speed"). With the
   overlay up it is only the cause, and absent while the link is fine, since
   the overlay shows the delay and the held share: with Full in the top
   corner the overlay is not in, with Compact under the Compact line. A
@@ -2525,49 +2525,76 @@ neither has a setting or a flag.
 - *The Network section* of the Full overlay: five rows. The **verdict**
   with its dot; **Delay** (auto with the profile, or fixed), in frames and ms,
   "(limit)" at the top of the Automatic range (5 for sharp); **Held, 10 s**: the boundaries that waited 1 ms or
-  more, as a count of the last 575 (ten seconds) and a percent (yellow over
-  10%, red over 30%), with a strip of them below, one column per
-  boundary, taller for a longer hold (0 to 4 ms; red past a frame);
+  more, as a count of the last 575 (ten seconds) and that count as a percent
+  (yellow over 10%, red over 30%), with a strip of the same boundaries below,
+  one column per boundary, taller for a longer hold (0 to 4 ms; red past a frame);
   **Round trip** with the 95th percentile; and a last row that names the
-  machine the verdict is about: **Slow** (this machine or a peer, with its
-  speed), **Ahead** (held share and lead in frames), **Network**, or **Others**
-  (level, with the largest held share among the others) while the link is fine.
+  machine the verdict is about: **Slow** (this machine with its speed and
+  emulation time, or a peer with the speed and its frames made), **Ahead** (held
+  share and lead in frames), **Network** (what the records showed), or
+  **Others** (level, or lining up, with the largest held share) while the link
+  is fine.
   In a window too small for the panel the histogram is left out.
 
-The verdict (`netverdict::decide`, a function of numbers this machine has):
-**Network spikes** is looked for first: a session under 98.5% speed whose machine spends 5% or more of its time in holds averaging 12 ms or more on under 15% of its boundaries (a share of boundaries that small can still cost a tenth of the time: Over Rev, 7% of boundaries, 33 ms each, 12% of the time) is slowed by late packets, whatever its emulation time or display; a slow peer holds this machine on a third of its boundaries or more and is named by Slow. In that state the sound follows the game down only to the pitch cap (100 cents), so a game really at 90% leaves the queue draining, with an underrun about every second, until the spikes stop (rc6 Over Rev, mid-race, 40 s; reproduced on loopback with `REMODEL_NET_FAULTS=latency=5,jitter=40`). Known limitation: only this machine's own time held drives the time trigger (a peer's is not on the wire), so spikes that hold only the other machine may not raise D here. **Slow** is looked for next: when the session runs under 98.5% of the
-arcade clock, the machine the others wait for is the one held least (this
-one, unless it is held on over 10% and a peer is held less). A machine that
-makes too few frames with its emulation under half a frame period and nobody
-holding it is not called a slow CPU: its line says its emulation is fast and nothing holds it, gives its emulation time and its
-redraws a second, and says to look at its display or pacing, and the other
-machine's line points to that machine's own screen; neither says "Network
-fine", and a held share over 10% with no cause found says "Settling", not
-fine. Otherwise, with a
-machine held on over 10% of its boundaries: the **network** if the round
-trip's 95th percentile asks for a longer delay than is set; else the
-machine held most that is **ahead** of the others (by 0.5 frames or more; the
-lead is each machine's newest frame, a peer's corrected by half the round
-trip, against the slowest, smoothed); else, over 30%, the network again
-("Held on 40% of frames"). Nothing is said under those lines. A verdict
-shows once it has held for 2 seconds. Nothing is shown for the first 575
-boundaries (10 seconds): the windows it reads (the held share's ten
-seconds, the speed's five, the peers' four) and two machines that started
-apart settle in that time, and they are started again when it ends. A
-machine held for a steady offset is not "ahead" while the schedule slip
-(below) is correcting it or has just; a slow session or a link that asks for
-more delay is still reported. With the other players gone there is no verdict
-("Racing on alone"). The speed is the frames made over the last five seconds. A peer's held
-share is what it reports in every data packet; its pacing is not known
-here, so a peer that is ahead is named without a reason, and this machine's
-own reads "check its pacing" (or "60 Hz display" when it follows a display,
-which a network game does not now). **Not confirmed:** the wording, and the
-"slow" and "network" lines, have no measured case yet; "ahead" is the
-#45 case (a machine held on 95% of frames, 7 frames ahead).
+The verdict (`netverdict::decide`) reads facts that are the same measure on every
+machine, so two machines say the same thing (docs/hw/link-board.md 12.10):
+
+- every machine's **held share**: the boundaries that waited 1 ms or more over the
+  last 4 s (the warm-up's 300 left out), this machine's own and each peer's as it
+  sends it in every data packet;
+- every machine's **frames made** against the frames its clock made due over the
+  last 5 s, its waits for the others left out (a wait still going on too), also
+  sent in every data packet: a slow machine reads 90% on every screen, a machine
+  held by it 100%, one on a fast clock over 100%; a pause starts it again;
+- the **lateness** of the records: the worst pair's half-sum and the D it needs, and
+  how many of this machine's half-sums of the last 5 s needed more than the least D
+  of those seconds (a hold before a raise was still the network's);
+- each machine's **schedule offset** against this one's (the median of the last 2 s),
+  from which each machine's lead over the one furthest behind;
+- the **wait in progress**.
+
+In this order: **Slow** when the session runs under 98.5% of the arcade clock and a
+machine makes under 98.5% of its frames due: the one making fewest, named on every
+machine (a peer slow by under a millisecond a frame holds the others on few
+boundaries, and is still the one named). This machine's line gives its emulation
+time; when that is under half a frame period it says its emulation is fast and to
+look at its display or pacing (the main thread kept from its frames), with its
+redraws a second; the other machine's line says the slow one's own screen says why.
+**Network** ("No records") when a wait has gone on for a quarter second or more,
+whoever's frames are made. Then, with the session slow or a machine held on over
+10%: **Network** when the worst pair's half-sum needs more D than is set (a fixed D,
+or Automatic at its profile's ceiling). Then, with a machine held on over 10%: the
+machine held most is **ahead** when its schedule is 0.5 frames or more ahead of the
+furthest behind ("check its pacing. Network fine."). Then, with the session slow or
+a machine held: **Network spikes** when records of the last 5 s came later than D
+covered (with how many, the latest and D); else, held, **lining up** (fine) when the
+machine held most is ahead by 2 ms or more, the least offset the schedule slip
+(above) acts on ("P2 is a little ahead (5 ms, held 22%); the machines are lining
+up"; on the machine itself the line gives what the slip moved in the last 10 s, and
+promises no move it has not made); else **Settling** (fine) when a machine is held,
+with the same held share on the row and the line, or when the session is slow while
+a machine's frames made are not known yet. Otherwise fine: a session a little under
+speed with every machine making its frames and nothing held is a passing dip (four
+players booting on one computer read 97 to 98% for a few seconds), not a cause. A network verdict always has
+lateness evidence, a slow one a machine short of frames, an ahead or lining-up one
+an offset. Each verdict and each fine one (fine, settling, lining up, alone) is its
+own: a change between any two shows once the new one has held for 2 seconds, and is
+logged. Nothing is shown for the first 575 boundaries (10 seconds): the windows it
+reads and two machines that started apart settle in that time, and the speed starts
+again when it ends. A pause on any machine starts the speed again, and the verdict
+on show stays meanwhile. With the other players gone there is no verdict ("Racing
+on alone"). The speed is the frames made over the last five seconds. In the
+simulator (`make link-sim`, the player's `netsim`) the verdicts shown are checked
+over whole sessions: fine throughout on clean links (two and four machines) and with
+50 ms redraws; Slow about the slow machine on both for a peer at 90% and at 97%;
+Ahead about the machine on a 10% fast clock, on both; Network spikes for the Over
+Rev spike and for spikes past the sharp profile's D 5, then fine; "No records" during
+a 4 s outage, then spikes, then fine. **Not confirmed:** the wording, and every line
+but fine on two real machines (the owner's races).
 
 `net.txt`: Help > Report a problem adds it to the zip of a network game,
 ticked for every kind of report: the verdict, each machine's role, held
-share, lead and round trip, this machine's speed, the delay and its changes
+share (the 4 s one each sends), lead (frames, from the schedule offsets) and round trip, this machine's speed, the delay and its changes
 with what was known of why, the lateness of the records (below), holds by
 length and the longest twelve, the audio, and the traffic (the resend timer's count says little above a
 12 ms round trip: every record is sent again before its acknowledgement). Other

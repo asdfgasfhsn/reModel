@@ -8,7 +8,7 @@
 
 use crate::late::{self, DelayRule, Pair};
 use crate::session::{End, Event, Session};
-use crate::wire::Params;
+use crate::wire::{Params, MADE_UNKNOWN};
 use model2::bus::Model2Bus as Bus;
 use model2::link::{HubLog, LinkHub, NodeRec};
 use std::collections::VecDeque;
@@ -153,6 +153,51 @@ impl HeldShare {
     }
 }
 
+/// This host's frames made against the frames its clock made due, over the last few seconds, the
+/// time it spent waiting for the others' records left out (a wait in progress too): what says
+/// whether this machine keeps the arcade's pace when nothing holds it (`wire::Data::made_pct`,
+/// the verdict's Slow). A machine held by a slow peer makes all it is let make (100%); the slow
+/// machine makes less (90% for one at 90% speed), whatever the others do; one that runs fast makes
+/// more. A pause of this machine starts the window again.
+#[derive(Clone, Debug, Default)]
+pub struct MadeShare {
+    /// (ms into the session, boundaries passed, ms waited in all), a sample at least
+    /// [`MadeShare::EVERY_MS`] apart, one kept from before the span.
+    samples: VecDeque<(f64, u64, f64)>,
+}
+
+impl MadeShare {
+    /// The span it is over, the least it is given from (ms), and how far apart samples are kept.
+    pub const SPAN_MS: f64 = 5000.0;
+    pub const MIN_MS: f64 = 2000.0;
+    const EVERY_MS: f64 = 250.0;
+
+    /// A boundary passed: `boundaries` in all, `waited_ms` spent waiting in all, at `now_ms`.
+    pub fn record(&mut self, now_ms: f64, boundaries: u64, waited_ms: f64) {
+        if self.samples.back().is_some_and(|b| now_ms - b.0 < Self::EVERY_MS) {
+            return;
+        }
+        self.samples.push_back((now_ms, boundaries, waited_ms));
+        while self.samples.len() > 1 && now_ms - self.samples[1].0 >= Self::SPAN_MS {
+            self.samples.pop_front();
+        }
+    }
+
+    /// Start again (after a pause).
+    pub fn clear(&mut self) {
+        self.samples.clear();
+    }
+
+    /// The percent made against due at `now_ms` with `boundaries` passed and `waited_ms` waited
+    /// in all (a wait in progress included), at `fps` frames due a second; None over less than
+    /// [`MadeShare::MIN_MS`] of time not spent waiting.
+    pub fn pct(&self, now_ms: f64, boundaries: u64, waited_ms: f64, fps: f64) -> Option<f64> {
+        let a = self.samples.front()?;
+        let ran_ms = (now_ms - a.0) - (waited_ms - a.2);
+        (ran_ms >= Self::MIN_MS).then(|| boundaries.saturating_sub(a.1) as f64 / (ran_ms / 1000.0 * fps) * 100.0)
+    }
+}
+
 pub struct NetLink {
     pub hub: LinkHub,
     pub sess: Session,
@@ -177,6 +222,9 @@ pub struct NetLink {
     range: (usize, usize),
     /// The held share of boundaries, for the other hosts.
     pub held: HeldShare,
+    /// Frames made against due, and the time waited in all (every wait, ms) it leaves out.
+    pub made: MadeShare,
+    waited_ms: f64,
     began: Instant,
     /// The D in force at the last boundary passed.
     cur_d: usize,
@@ -201,6 +249,8 @@ impl NetLink {
             need: Need::default(),
             range: (range.lo, range.hi),
             held: HeldShare::default(),
+            made: MadeShare::default(),
+            waited_ms: 0.0,
             hub,
             sess,
             notices: Vec::new(),
@@ -220,6 +270,17 @@ impl NetLink {
 
     fn now_ms(&self) -> u64 {
         (self.sess.now() - self.began).as_millis() as u64
+    }
+
+    fn now_f(&self) -> f64 {
+        (self.sess.now() - self.began).as_secs_f64() * 1000.0
+    }
+
+    /// This host's frames made against due over the last few seconds (percent, [`MadeShare`]),
+    /// a wait in progress left out as well.
+    pub fn made_pct(&self) -> Option<f64> {
+        let open = self.held_for().map_or(0.0, |w| w.as_secs_f64() * 1000.0);
+        self.made.pct(self.now_f(), self.stalls.boundaries, self.waited_ms + open, model2::pacing::FPS)
     }
 
     /// The delay D in force at the last boundary this host passed.
@@ -318,6 +379,9 @@ impl NetLink {
         // millisecond), not a hold.
         let now_i = self.sess.now();
         let waited = self.waiting_since.take().map(|t| now_i - t);
+        // Every wait is left out of the frames due (a pause's, the start's too): it is no
+        // slowness of this machine.
+        self.waited_ms += waited.map_or(0.0, |w| w.as_secs_f64() * 1000.0);
         let paused = std::mem::take(&mut self.wait_paused);
         let start_wait = !paused && waited.is_some_and(|d| self.stalls.take_start_wait(d));
         self.last_wait = waited.filter(|_| !start_wait && !paused);
@@ -332,6 +396,9 @@ impl NetLink {
         // Every held boundary counts in what the others are told (protocol 7).
         self.held.record(now, held.is_some());
         self.sess.held_pct = self.held.pct(now);
+        let now_f = self.now_f();
+        self.made.record(now_f, self.stalls.boundaries, self.waited_ms);
+        self.sess.made_pct = self.made_pct().map_or(MADE_UNKNOWN, |m| m.round().clamp(0.0, 254.0) as u8);
         if self.sess.lateness.from().is_none() && self.link_up(frame) {
             self.sess.lateness.begin(frame);
         }
@@ -368,6 +435,7 @@ impl NetLink {
         self.sess.paused = true;
         self.waiting_since = None;
         self.wait_paused = false;
+        self.made.clear();
         self.take_events();
     }
 
@@ -470,6 +538,43 @@ mod tests {
         assert_eq!(few.pct(2900), 0);
         few.record(2950, true);
         assert_eq!(few.pct(2950), 100);
+    }
+
+    #[test]
+    fn frames_made_leave_the_waits_out_and_name_a_slow_machine() {
+        let fps = model2::pacing::FPS;
+        let period = 1000.0 / fps;
+        // Boundaries passed one a frame period (`speed` of it), `wait` ms of each spent waiting.
+        let run = |speed: f64, wait: f64, secs: f64| {
+            let mut m = MadeShare::default();
+            let (mut t, mut waited, mut b) = (0.0, 0.0, 0u64);
+            while t < secs * 1000.0 {
+                t += period / speed + wait;
+                waited += wait;
+                b += 1;
+                m.record(t, b, waited);
+            }
+            (m, t, b, waited)
+        };
+        let pct = |(m, t, b, w): (MadeShare, f64, u64, f64)| m.pct(t, b, w, fps).unwrap();
+        assert!((pct(run(1.0, 0.0, 8.0)) - 100.0).abs() < 0.5);
+        // Held 9 ms at every boundary (a slow peer, the network): all it was let make.
+        assert!((pct(run(1.0, 9.0, 8.0)) - 100.0).abs() < 0.5);
+        // A machine at 90% of the clock makes 90%, held or not; one at 110% makes 110%.
+        assert!((pct(run(0.9, 0.0, 8.0)) - 90.0).abs() < 0.5);
+        assert!((pct(run(0.9, 3.0, 8.0)) - 90.0).abs() < 0.5);
+        assert!((pct(run(1.1, 2.0, 8.0)) - 110.0).abs() < 0.5);
+        // A wait in progress is left out too: 3 s into a wait the share is still 100%.
+        let (m, t, b, w) = run(1.0, 0.0, 8.0);
+        assert!((m.pct(t + 3000.0, b, w + 3000.0, fps).unwrap() - 100.0).abs() < 0.5);
+        // Counted without it, the same 3 s read as a slow machine.
+        assert!(m.pct(t + 3000.0, b, w, fps).unwrap() < 70.0);
+        // Too little time, and after a pause (cleared): nothing.
+        let (m, t, b, w) = run(1.0, 0.0, 1.5);
+        assert_eq!(m.pct(t, b, w, fps), None);
+        let (mut m, t, b, w) = run(1.0, 0.0, 8.0);
+        m.clear();
+        assert_eq!(m.pct(t, b, w, fps), None);
     }
 
     #[test]

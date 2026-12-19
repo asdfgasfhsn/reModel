@@ -35,9 +35,9 @@ pub mod sim;
 pub mod wire;
 
 pub use clock::{Clock, SharedClock, SimClock, SystemClock};
-pub use driver::{HeldShare, Machines, Need, NetLink, Notice, StallStats, Step};
+pub use driver::{HeldShare, Machines, MadeShare, Need, NetLink, Notice, StallStats, Step};
 pub use faults::{Faults, Shaper};
-pub use late::{DelayRule, Profile, AUTO_MAX, AUTO_MIN};
+pub use late::{Beyond, DelayRule, Profile, AUTO_MAX, AUTO_MIN};
 pub use mdns::{blocker, merge, Advert, Browser, Lobby, Mine, Txt};
 pub use names::{default_name, display_names, name_or_default, sanitize_name, MAX_NAME};
 pub use net::{lan_address, Net, Transport};

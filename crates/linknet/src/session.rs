@@ -306,9 +306,14 @@ impl Session {
         self.peers.iter().map(|p| p.as_ref().and_then(|p| p.rtt_ms)).collect()
     }
 
-    /// The largest measured round trip.
+    /// The largest measured round trip to a host still in (one that left is no longer waited for).
     pub fn worst_rtt(&self) -> Option<f32> {
-        self.rtts().into_iter().flatten().fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b))))
+        self.rtts()
+            .into_iter()
+            .enumerate()
+            .filter(|(h, _)| self.dep[*h].is_none())
+            .filter_map(|(_, r)| r)
+            .fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b))))
     }
 
     /// The 95th percentile of the one-way delay (half the round trip, ms) to the slowest
