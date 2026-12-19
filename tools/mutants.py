@@ -63,6 +63,7 @@ def run_one(m, env):
         return "killed", failed
     finally:
         shutil.copy2(keep, path)
+        os.utime(path)  # newer than the mutant's build, so cargo rebuilds the real source
         os.remove(keep)
 
 
