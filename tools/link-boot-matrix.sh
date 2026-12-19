@@ -112,6 +112,8 @@ run_case() {
             ((i == 1)) && [[ $scen != b ]] && sleep 3 # the host's window and listener first
             ((i > 1)) && sleep 1
         fi
+        # The log exists before the watch loop below reads it (the background job opens it later).
+        : > "$dir/p$i.log"
         REMODEL_TEST_REDRAW_MS=$redraw REMODEL_TEST_EMU_MS=$emu REMODEL_TEST_BLOCK_MS=$block REMODEL_NET_FAULTS=$f \
             "$root/tools/headless-sway" -t "$limit" -- "$root/tools/capped" "$bin" \
             --game "$game" --rom "$roms" "${role[@]}" --perf-log --input coin-start \

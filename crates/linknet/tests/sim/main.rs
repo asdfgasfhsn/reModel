@@ -863,3 +863,47 @@ fn shadow_the_session_host_sees_a_slow_link_between_two_joiners() {
     // And it is measured no more: what host 0 sends of it is "not measured".
     assert_eq!(w.m[0].end.link.sess.late[2], linknet::wire::LATE_UNKNOWN);
 }
+
+#[test]
+fn shadow_a_node_that_leaves_before_the_link_up_does_not_stop_the_measure() {
+    // Three machines whose boards start at frame 1200 (about 21 s); the third quits at 10 s,
+    // while the games are still loading. Its records after its drop frame are a board not
+    // started, so the survivors' link up must not wait for it: they measure from the boards'
+    // start on all the same.
+    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
+    let plans = vec![Plan::default(), Plan::at(0.005), Plan { leave: Some((10.0, Exit::Quit)), ..Plan::at(0.009) }];
+    let mut w = World::link(3, &lobby, plans, |n| n.set_all(lo()));
+    for m in &mut w.m {
+        m.end.synth.board = 1200;
+    }
+    w.run_until(15.0);
+    for m in &w.m[..2] {
+        assert!(m.end.link.sess.drop_frame(2).is_some(), "setup: the third has left");
+        assert_eq!(m.end.link.sess.lateness.from(), None, "not up yet");
+    }
+    w.run_until(40.0);
+    for (i, m) in w.m[..2].iter().enumerate() {
+        let from = m.end.link.sess.lateness.from();
+        assert!(from.is_some_and(|f| (1200..1205).contains(&f)), "machine {i}: from {from:?}");
+        assert_eq!(m.trace.target_max_from(0.0), Some(2), "machine {i}: {}", m.trace.shadow_text());
+    }
+}
+
+#[test]
+fn shadow_a_four_node_lobby_lowers_from_its_starting_d_on_a_calm_link() {
+    // A four-node lobby starts at D 3 (the matrix's f4); on a clean link the target is 2, so
+    // the host's shadow D comes down to 2 after its 30 s calm stretch, once, and no further.
+    let lobby = Lobby { delay: Some(3), ..Lobby::default() };
+    let plans = vec![Plan::default(), Plan::at(0.005), Plan::at(0.009), Plan::at(0.013)];
+    let mut w = World::link(4, &lobby, plans, |n| n.set_all(lo()));
+    w.run_until(70.0);
+    report("late-f4", &w);
+    for (i, m) in w.m.iter().enumerate() {
+        assert_eq!(m.trace.target_max_from(0.0), Some(2), "machine {i}: {}", m.trace.shadow_text());
+    }
+    // The rule runs where D is decided: the session host.
+    let t = &w.m[0].trace;
+    let ds: Vec<usize> = t.shadow_d.iter().map(|x| x.1).collect();
+    assert_eq!(ds, vec![3, 2], "{}", t.shadow_text());
+    assert!((30.0..34.0).contains(&t.shadow_d[1].0), "{}", t.shadow_text());
+}

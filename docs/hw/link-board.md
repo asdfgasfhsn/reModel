@@ -1651,7 +1651,9 @@ the old offset and the new for its length, and the sum of their high ends reads 
 lateness (in the simulator, a slow joiner read as D 3 for 9 s after every change of D, and
 the rule then followed the present one up). Nothing is measured before the link is up: from
 the first boundary at which every node's record that the views take says its board has
-started (what the game's "link ready" waits for; `NetLink` calls `Lateness::begin`). Before
+started (what the game's "link ready" waits for; `NetLink` calls `Lateness::begin`); a node
+that has left counts as started, or a player who quits while the games load would stop the
+measure for good. Before
 it a machine is still loading its game and reads the network late by the load (its pump
 hitches), which is not the network: with the first 300 frames left out instead, as first
 built, a clean Sega Rally run over loopback measured a half-sum of 0.75 frames at 11.4 s, a
@@ -1687,6 +1689,8 @@ judges neither.
 | scenario | present rule | lateness rule (shadow) |
 |---|---|---|
 | clean, 2 and 4 machines, 10 min | D 2 | target 2 once measured (1.2 s), D 2 |
+| clean, 4 machines, the lobby's D 3 | D 3 | target 2; D 2 about 31 s in (one lowering) |
+| boards start at frame 1200; a third machine quits at 10 s, while loading | - | the two left measure from the boards' start (a node that has left does not hold the link up) |
 | 50 ms each way from the start (starting D 2) | D 2 at half speed | target 5 at 2.4 s (once measured), D 5 |
 | ctl-3: joiner at 93% from 10 s, 3 ms jitter | D 3 at 11 s, then 4, 6, 7 every 2 min | target 2, D 2 throughout |
 | ctl-1: D 4, joiner at 93% from 28 s | 3 at 25 s, then 4 to 8 by 46 s | target 2; D 3 at 31 s, 2 at 61 s |
@@ -1709,19 +1713,25 @@ pings asking for the same) raising to 6 within a second and reaching 6 or 7. Acr
 runs of e on Indy 500 the target was over the D in force + 1 for 1 to 2 s each time, and over
 the most D the present rule reached within the next 5 s + 1 in two of them (8 against 6).
 
-Measured from the link up (a, e and f3 on the same three games): in a and f3 the half-sum
-was 0.25 frames (rounded up) from its first measure, 1.3 to 2.1 s after link ready, and the
-target 2: half a frame from asking for D 3. In e the faults now meet only the last 3 to 4 s
-of their window (they end 5 s after link ready, and a percentile needs 64 records first):
-Sega Rally and Indy 500 measured 5.0 to 5.25 frames, target 7, by when the present rule had
-raised to 6 and then 7 (the target never more than 1 over it, either reading); Over Rev, whose
-link is ready at 5 s, measured 6.0 frames at 7 s, target 8 against the D 5 in force and the
-6 the present rule reached within 5 s: over by one for a second under both readings. So in e the
-shadow criterion is not reliably met under either reading: the lateness
-rule covers the 120 ms stalls of e at once (the owner's 99th percentile), where the present rule takes seconds (and on Over Rev stopped short, at 6). Whether that is the criterion failing or the old rule
-being slow, and which reading the criterion means, is the owner's call; until then the
-matrix reports it and passes no judgement. e, as it stands, also tests the criterion less than it did on Sega Rally and Indy 500, its
-faults mostly over before the lateness is measured.
+Measured from the link up (every scenario on the same three games, 30 of 30 cases passed):
+in every case but e the half-sum was 0.25 frames (rounded up) from its first measure, 0.5 with
+frames costing 8 ms more (d8) or the main thread held 12 ms a redraw (db), the target 2 and
+the shadow D the D in force, or the lobby's D 3 for three or four machines (the shadow rule
+lowers it by one after 30 s of calm; the matrix's runs end before, the simulator's four-machine
+case shows it). In e the faults meet only the last 3 to 4 s of their window (they end 5 s
+after link ready, and a percentile needs 64 records first): Sega Rally measured 5.0 frames,
+target 7, and Indy 500 5.25, target 7, by when the present rule had raised to 6 and 7 (never
+more than 1 over it, either reading); Over Rev measured 6.0 frames at 7 s, target 8 against
+the D 5 in force and the 6 the present rule stopped at (its pings asking for 6): over by one
+for 3 s under both readings (the review's own run of it: 7 against 5 for 1 s, strict only;
+the earlier ones 8 against 6). So in e the shadow criterion is not reliably met under either
+reading. The cause is the owner's choice above (dense spikes are D's): 120 ms stalls every 4 s hit about 3 records in 100, so
+the 99th percentile covers them, while the present rule's ping percentile and held share do
+not see them and raise by one at a time. Whether the criterion is restated for that (a target
+above the old D is then expected where spikes are dense) or the rule changes is the owner's
+call before stage 6; until then the matrix reports it and passes no judgement. e, as it
+stands, tests the criterion less than it did, its faults mostly over before the lateness is
+measured.
 
 Not yet run: a logged session between two machines (stage 5's acceptance asks for one).
 

@@ -985,6 +985,11 @@ impl Session {
             // Whatever a host that has left still sends is not taken.
             return Some(());
         }
+        // Each stamp is sent once, so a packet given up on from here on (no peer slot for its
+        // sender, records further ahead than the link allows, records that do not decode) loses its
+        // stamps for good. That is accepted: none of these is a packet of a working link, and a
+        // far-ahead peer's lateness is measured again once it is back within the horizon. The one
+        // common early return, a packet starting from a record no longer held, keeps them (below).
         self.hear(h)?;
         let (first, count, latest) = (d.first, d.count as usize, d.latest);
         // The peer cannot be further ahead of us than the link delay and the packets in flight allow.
