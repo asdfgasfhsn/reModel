@@ -25,7 +25,7 @@ const USAGE_NET: &str = "usage: remodel --game G link-net (--host [PORT] | --joi
   --no-mdns       host/browse: broadcast discovery only, no mDNS
   --delay D       host: the link delay D in frames (default: from the measured round trip). D = 1 means no slack
   --auto-delay [MIN:MAX]  host: let D follow the network (up to the lateness of the others' records as soon as it is above D, down after a calm spell; default 2:8); `--delay D` is where it starts
-  --net-delay sharp|smooth  host: how D follows it (default sharp: the 95th percentile of about 10 s, at most 5, down once 5 s fit a lower D; smooth: the 99th percentile, up to 8, down after 30 s calm); every host measures the host's way
+  --net-delay sharp|smooth  host: how D follows it (default sharp: the 95th percentile of about 10 s, at most 5, down once the last 5 s have fitted a lower D for 2 s; smooth: the 99th percentile, up to 8, down after 30 s calm); every host measures the host's way
   --delay-plan F:D[,..]   host, a test: announce D becoming D at the host's frame F (the change takes effect a few frames later, on every host)
   --frames F      end after this many frames (every host should give the same)
   --input S       scripted inputs as `run`'s --input, for this host's machine

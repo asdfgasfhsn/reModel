@@ -156,7 +156,8 @@ usage: remodel-play [options]
                      with --host, the input delay Automatic: how D follows
                      the network. sharp (default): D covers the lateness of
                      95 records in 100 over about 10 s, never above 5, and
-                     comes down as soon as 5 s fit a lower D; spikes beyond
+                     comes down once the last 5 s have fitted a lower D
+                     for 2 s; spikes beyond
                      are short holds. smooth: 99 in 100, up to 8, and comes
                      down after 30 s calm. Every player uses the host's
                      (docs/play.md, \"Network link play\")

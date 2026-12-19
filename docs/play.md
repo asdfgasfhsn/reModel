@@ -2386,8 +2386,8 @@ command line (there is no menu entry; the joiners take the host's, it comes
 with the start):
 
 - **sharp** (the default): the need covers 95 records in 100 over about the
-  last 10 s, and comes down as soon as the last 5 s fit a lower D, a frame at
-  a time; D never goes above 5, and lateness beyond that is short holds. A
+  last 10 s, and comes down a frame at a time once the last 5 s fit a lower D
+  and have for 2 s (about 7 s after a spike ends); D never goes above 5, and lateness beyond that is short holds. A
   spike costs a frame or two for as long as it lasts and is gone a few
   seconds after it ends: on the Over Rev spike below, D 2 to 4 and back to 2
   7 s after its end.

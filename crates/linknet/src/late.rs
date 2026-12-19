@@ -40,6 +40,14 @@ use std::time::Instant;
 
 use crate::wire::{LATE_UNKNOWN, MAX_STAMPS};
 
+/// `a - b` in ms, negative when `a` is the earlier.
+fn ms_after(a: Instant, b: Instant) -> f64 {
+    match a.checked_duration_since(b) {
+        Some(d) => d.as_secs_f64() * 1000.0,
+        None => -(b.duration_since(a).as_secs_f64() * 1000.0),
+    }
+}
+
 /// The game's frame period, ms.
 pub const FRAME_MS: f64 = 1000.0 / model2::pacing::FPS;
 /// The fewest half-sums a percentile is given from.
@@ -239,20 +247,27 @@ impl Lateness {
         self.published.put(frame, now);
         for h in 0..self.hosts() {
             if let Some(a) = self.arrived[h].get(frame) {
-                let ms = now.saturating_duration_since(a).as_secs_f64() * 1000.0;
-                self.mine(h, frame, -ms);
+                self.mine(h, frame, ms_after(a, now));
             }
         }
     }
 
-    /// Host `h`'s record of `frame` arrived at `now`.
-    pub fn arrive(&mut self, h: usize, frame: u64, now: Instant) {
+    /// Host `h`'s record of `frame` arrived at `at`. The session stamps a record with the
+    /// time the socket was last read empty, the earliest it can have come (session.rs,
+    /// `seen_from`), which can be before this host's publish of the frame even when the record
+    /// is read after it: the lateness is then negative, as when it is read first
+    /// ([`Lateness::publish`]), so one arrival is valued the same whichever is read first.
+    /// That stamp makes the measure optimistic by up to the gap between two reads (a pump
+    /// during a frame's emulation can be several ms late, against the quarter frame
+    /// [`MARGIN`]); it was chosen over the time read, which counted a busy machine's frame
+    /// time as the network's.
+    pub fn arrive(&mut self, h: usize, frame: u64, at: Instant) {
         if h == self.me || h >= self.hosts() || self.arrived[h].get(frame).is_some() {
             return;
         }
-        self.arrived[h].put(frame, now);
+        self.arrived[h].put(frame, at);
         if let Some(p) = self.published.get(frame) {
-            self.mine(h, frame, now.saturating_duration_since(p).as_secs_f64() * 1000.0);
+            self.mine(h, frame, ms_after(at, p));
         }
     }
 
@@ -589,6 +604,24 @@ mod tests {
         // Taking the two sides' percentiles each over its own window would have read the change
         // of offset as lateness: host 0's newest of host 1 late by 40 + 5, host 1's of host 0's
         // oldest in the window early by 6 - 3, a half-sum of about 21 ms, over a frame.
+    }
+
+    #[test]
+    fn an_arrival_stamped_before_the_publish_is_early_whichever_is_read_first() {
+        // The session stamps a record with the time the socket was last read empty, which can
+        // be before this host's publish of the frame though the record is read after it.
+        let t0 = Instant::now();
+        let mut l = Lateness::new(2, 0, Profile::Sharp);
+        l.begin(1);
+        // Read first: the publish comes 5 ms after the arrival's stamp.
+        l.arrive(1, 1, t0);
+        l.publish(1, t0 + ms(5.0));
+        // Read after the publish, stamped 5 ms before it.
+        l.publish(2, t0 + ms(5.0));
+        l.arrive(1, 2, t0);
+        let near = |v: Option<f32>| v.is_some_and(|v| (v + 5.0).abs() < 0.01);
+        assert!(near(l.mine[1].get(1)), "{:?}", l.mine[1].get(1));
+        assert!(near(l.mine[1].get(2)), "read after the publish: {:?}", l.mine[1].get(2));
     }
 
     #[test]

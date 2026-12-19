@@ -1611,7 +1611,10 @@ a machine busy making a frame, which reads nothing meanwhile, does not count its
 time as the network's. Stamped when read, as first built, two `link-net --realtime` hosts
 of Sega Super GT that could not keep 60 frames a second (half their frames late by their own
 work) read a clean loopback link as up to a frame late and asked for D 3; stamped this way
-they keep D 2). The lateness of host j's records at
+they keep D 2. The price: the measure is optimistic by up to the gap between two reads,
+which while a frame is made can be several ms, against a margin of a quarter frame; a stamp
+before this host's publish of the frame is negative lateness whether the record is read
+before the publish or after it). The lateness of host j's records at
 host i is `L_ij(f) = arrival_i(j, f) - publish_i(f)`, negative when j is ahead; host i passes
 its boundaries without waiting for j exactly when `L_ij <= (D - 1)` frames. For the same
 frame, `L_ij(f) + L_ji(f)` is the transit from j to i plus the transit from i to j: the
@@ -1672,13 +1675,17 @@ protocol 7, an unknown value refused):
 | window, recent | 575 (about 10 s), 288 (5 s) | 512 (about 9 s), 512 |
 | ceiling | 5 (lateness beyond: short holds) | 8 (the adaptive range's top) |
 | raise | at once | at once, at most once a second |
-| lower by one | after 2 s at or below D - 1 | after 30 s at or below D - 1 |
+| lower by one | after 2 s at or below D - 1 (the newest 5 s must fit it: about 7 s from a spike's end) | after 30 s at or below D - 1 |
 | the lobby's D | at most 5 | at most 8 |
 
 Sharp is the owner's arcade choice (2026-12-19): spikes cost a frame or two while they
 last and are gone seconds after; the 2 s of calm keep a percentile at the edge of a frame
 from moving D back and forth (`late-stall`, 100 ms stalls once a second one way: with no
-wait, D went 2 to 3 and back 16 times in a minute; with it, once to 3). Smooth is the
+wait, D went 2 to 3 and back 16 times in a minute; with it, once to 3). The 2 s is at the
+edge on Wi-Fi-like faults: in `make link-net-test`'s `delay-adaptive-wifi` (2026-12-19, two
+runs) a lowering from 5 to 4 was undone 57 frames later on Sega Super GT, and in the second
+run 242 and 8 frames later on Sega Super GT and 24 frames later on Sega Touring Car (every
+hash matched); whether that is felt is for the owner's races (unconfirmed). Smooth is the
 review's rule: fewer holds through a spike, the extra frames kept longer.
 
 **Logged.** `--perf-log`'s `late` line a second (`late D 2 target 2 profile sharp pairs
