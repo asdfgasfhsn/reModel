@@ -43,9 +43,6 @@ pub const MIN_SAMPLES: usize = 64;
 pub const PERCENTILE: f64 = 0.99;
 /// Frames of slack on top of the measured half-sum.
 pub const MARGIN: f64 = 0.25;
-/// Frames before this are not measured: at the start a machine still loading its game does not
-/// read the network, so its arrival stamps are late by the load.
-pub const WARMUP_FRAMES: u64 = 300;
 /// Frames kept by frame number (more than any two machines are apart: 8 frames of lag and D,
 /// and the frames a stamp spends on its way back).
 const KEEP: usize = 512;
@@ -122,6 +119,8 @@ pub struct Lateness {
     /// By host, every half-sum made in the session.
     pub hist: Vec<Hist>,
     gone: Vec<bool>,
+    /// The first frame measured ([`Lateness::begin`]): None, nothing measured yet.
+    from: Option<u64>,
 }
 
 impl Lateness {
@@ -137,7 +136,20 @@ impl Lateness {
             offsets: vec![VecDeque::new(); hosts],
             hist: vec![Hist::default(); hosts],
             gone: vec![false; hosts],
+            from: None,
         }
+    }
+
+    /// Measure from `frame` on (the first call counts): the link is up. Before it the games
+    /// are still loading, and a machine loading its game reads the network late by the load
+    /// (its pump hitches), which is not the network.
+    pub fn begin(&mut self, frame: u64) {
+        self.from.get_or_insert(frame);
+    }
+
+    /// The first frame measured, once [`Lateness::begin`] has been called.
+    pub fn from(&self) -> Option<u64> {
+        self.from
     }
 
     fn hosts(&self) -> usize {
@@ -171,7 +183,7 @@ impl Lateness {
 
     /// `L_me,h(frame)` is known.
     fn mine(&mut self, h: usize, frame: u64, ms: f64) {
-        if frame < WARMUP_FRAMES || self.gone[h] {
+        if self.from.is_none_or(|s| frame < s) || self.gone[h] {
             return;
         }
         self.mine[h].put(frame, ms as f32);
@@ -185,8 +197,9 @@ impl Lateness {
         }
     }
 
-    /// Host `h` says its lateness of this host's record of `frame` was `ms`. (A warm-up frame
-    /// needs no check here: [`Lateness::mine`] keeps none, so it makes no pair.)
+    /// Host `h` says its lateness of this host's record of `frame` was `ms`. (A frame before
+    /// [`Lateness::begin`]'s needs no check here: [`Lateness::mine`] keeps none, so it makes no
+    /// pair.)
     pub fn heard(&mut self, h: usize, frame: u64, ms: f32) {
         if h == self.me || h >= self.hosts() || self.gone[h] {
             return;
@@ -386,6 +399,16 @@ mod tests {
         Duration::from_secs_f64(x / 1000.0)
     }
 
+    /// The frame the link comes up at in these tests ([`Lateness::begin`]).
+    const START: u64 = 300;
+
+    /// Two hosts, measuring from [`START`].
+    fn two() -> [Lateness; 2] {
+        let mut l = [Lateness::new(2, 0), Lateness::new(2, 1)];
+        l.iter_mut().for_each(|x| x.begin(START));
+        l
+    }
+
     /// Two hosts' stamps of the frames `from..from + n`: host 1's schedule `ahead` ms ahead of
     /// host 0's, `t01`/`t10` ms of transit each way (frame by frame).
     fn feed(
@@ -439,14 +462,14 @@ mod tests {
     #[test]
     fn the_half_sum_is_the_transit_whatever_the_offset() {
         let t0 = Instant::now();
-        let mut l = [Lateness::new(2, 0), Lateness::new(2, 1)];
+        let mut l = two();
         // Host 1 6 ms ahead, then (a slow machine, a change of D, a pause) 40 ms behind; 3 ms
         // one way, 5 the other.
         let ahead = |f: u64| if f < 700 { 6.0 } else { -40.0 };
         feed(&mut l, t0, 1, 1000, ahead, |_| 3.0, |_| 5.0);
         for (h, x) in [(1, &l[0]), (0, &l[1])] {
             let n = x.halves(h).count();
-            assert_eq!(n, WINDOW, "every frame from the warm-up on, the last {WINDOW}");
+            assert_eq!(n, WINDOW, "every frame from the link up on, the last {WINDOW}");
             assert!(
                 x.halves(h).all(|v| (v - 4.0).abs() < 0.2),
                 "host {}: {:?}",
@@ -455,7 +478,7 @@ mod tests {
             );
             assert!((x.quantile_ms(h).unwrap() - 4.0).abs() < 0.2);
             assert_eq!(x.row()[h], quarters(4.0));
-            assert_eq!(x.hist[h].0[Hist::bucket(4.0)], 1000 - WARMUP_FRAMES + 1);
+            assert_eq!(x.hist[h].0[Hist::bucket(4.0)], 1000 - START + 1);
         }
         // The offset: host 0 is 40 ms ahead now (host 1's records arrive later at host 0).
         assert!((l[0].offset_ms(1).unwrap() - 41.0).abs() < 0.3, "{:?}", l[0].offset_ms(1));
@@ -468,18 +491,24 @@ mod tests {
     #[test]
     fn the_start_a_leaver_and_old_or_far_stamps() {
         let t0 = Instant::now();
+        // Before the link is up nothing is measured (a machine loading its game reads the
+        // network late by the load).
         let mut l = [Lateness::new(2, 0), Lateness::new(2, 1)];
-        feed(&mut l, t0, 1, WARMUP_FRAMES - 1, |_| 0.0, |_| 5000.0, |_| 5000.0);
-        assert_eq!(l[0].halves(1).count(), 0, "the warm-up is not measured");
-        assert_eq!(l[0].take_stamps(1, WARMUP_FRAMES), vec![]);
+        feed(&mut l, t0, 1, START - 1, |_| 0.0, |_| 5000.0, |_| 5000.0);
+        assert_eq!(l[0].halves(1).count(), 0, "nothing is measured before the link is up");
+        assert_eq!(l[0].take_stamps(1, START), vec![]);
+        // From the frame the link comes up at; the first call counts.
+        l.iter_mut().for_each(|x| x.begin(START));
+        l[0].begin(START + 50);
+        assert_eq!(l[0].from(), Some(START));
         // A lateness of seconds is not sent (the field holds 8 s).
         let one = |l: &mut [Lateness; 2], f: u64, t01: f64| {
             let p = 1000.0 + f as f64 * FRAME_MS;
             l[0].publish(f, t0 + ms(p));
             l[0].arrive(1, f, t0 + ms(p + t01));
         };
-        one(&mut l, WARMUP_FRAMES, 9000.0);
-        assert_eq!(l[0].take_stamps(1, WARMUP_FRAMES), vec![]);
+        one(&mut l, START, 9000.0);
+        assert_eq!(l[0].take_stamps(1, START), vec![]);
         // 255 frames back is sent, 256 is not; nor a frame after latest; each once.
         for (f, latest, want) in
             [(400, 655, vec![(255, 4)]), (401, 657, vec![]), (402, 401, vec![]), (403, 403, vec![(0, 4)])]
@@ -490,21 +519,22 @@ mod tests {
         }
         // A stamp heard twice counts once.
         let mut m = Lateness::new(2, 0);
-        m.publish(WARMUP_FRAMES, t0);
-        m.arrive(1, WARMUP_FRAMES, t0 + ms(2.0));
-        m.heard(1, WARMUP_FRAMES, 4.0);
-        m.heard(1, WARMUP_FRAMES, 4.0);
+        m.begin(START);
+        m.publish(START, t0);
+        m.arrive(1, START, t0 + ms(2.0));
+        m.heard(1, START, 4.0);
+        m.heard(1, START, 4.0);
         assert_eq!(m.halves(1).collect::<Vec<_>>(), vec![3.0]);
         // A leaver.
         m.forget(1);
         assert_eq!(m.halves(1).count(), 0);
-        m.publish(WARMUP_FRAMES + 1, t0);
-        m.arrive(1, WARMUP_FRAMES + 1, t0);
-        m.heard(1, WARMUP_FRAMES + 1, 0.0);
+        m.publish(START + 1, t0);
+        m.arrive(1, START + 1, t0);
+        m.heard(1, START + 1, 0.0);
         assert_eq!(m.halves(1).count(), 0);
         // Its own records are not measured.
-        m.arrive(0, WARMUP_FRAMES + 2, t0);
-        m.heard(0, WARMUP_FRAMES + 2, 0.0);
+        m.arrive(0, START + 2, t0);
+        m.heard(0, START + 2, 0.0);
         assert_eq!(m.halves(0).count(), 0);
     }
 
@@ -515,7 +545,7 @@ mod tests {
         // form the same half-sums: the stalled frames' too, not only each burst's newest (and
         // least late) one.
         let t0 = Instant::now();
-        let mut l = [Lateness::new(2, 0), Lateness::new(2, 1)];
+        let mut l = two();
         let p = |f: u64| 1000.0 + f as f64 * FRAME_MS;
         let stall_end = |t: f64| {
             let s = t.rem_euclid(1000.0);
@@ -562,9 +592,9 @@ mod tests {
     #[test]
     fn the_percentile_covers_dense_spikes_not_rare_ones() {
         let t0 = Instant::now();
-        let mut l = [Lateness::new(2, 0), Lateness::new(2, 1)];
+        let mut l = two();
         let spikes = |every: u64| move |f: u64| if every > 0 && f.is_multiple_of(every) { 78.0 } else { 2.0 };
-        let mut f = WARMUP_FRAMES;
+        let mut f = START;
         let mut run = |l: &mut [Lateness; 2], n: u64, every: u64| {
             feed(l, t0, f, n, |_| 0.0, spikes(every), |_| 2.0);
             f += n;

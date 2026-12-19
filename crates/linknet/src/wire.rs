@@ -21,9 +21,10 @@ pub const MAGIC: &[u8; 4] = b"RMLN";
 /// the packets, but a build with the other timing runs linked games' logic at another rate, so it is refused.
 /// 7: the start packet names the joiner's index (a joiner's index from the welcome went stale when
 /// an earlier joiner left the lobby) and carries the adaptive delay's range; the data packet
-/// carries the sender's lateness of each host's records (one frame's, and the 99th percentile of
-/// each pair's half-sum), its share of frames made against frames
-/// due and a flags byte (paused), its held share counts every held boundary, and the agreed drop
+/// carries, by host, the 99th percentile of the half-sum of the lateness between the sender and
+/// that host ([`Data::late`]), the sender's lateness of the receiver's own records for the frames
+/// measured since its last packet to it ([`Data::stamps`], [`MAX_STAMPS`] at most), its share of
+/// frames made against frames due and a flags byte (paused), its held share counts every held boundary, and the agreed drop
 /// frames ride in it (the lowest live host agrees them, the others take its word); datagrams are
 /// read up to [`MAX_DATAGRAM`] = 4,096 bytes (a `von` packet of eight hosts' worst case).
 pub const PROTO: u8 = 7;

@@ -966,6 +966,15 @@ impl Session {
         Some(())
     }
 
+    /// Host `h`'s lateness of this host's records, as its data packet `d` carries them.
+    fn hear_stamps(&mut self, h: usize, d: &Data) {
+        for &(back, q) in &d.stamps {
+            if back as u64 <= d.latest {
+                self.lateness.heard(h, d.latest - back as u64, q as f32 / 4.0);
+            }
+        }
+    }
+
     fn on_data(&mut self, r: &mut Reader, from: SocketAddr, events: &mut Vec<Event>) -> Option<()> {
         let d = Data::decode(r, self.peers.len())?;
         let h = d.me as usize;
@@ -995,8 +1004,12 @@ impl Session {
                     Some(b) if b.tx.len() == block => b.tx.clone(),
                     Some(_) => zeros.clone(),
                     None if f == 1 => zeros.clone(),
-                    // Not held (an old acknowledgement): wait for a newer packet.
-                    None => return Some(()),
+                    // Not held (an old acknowledgement): wait for a newer packet. Its stamps
+                    // are taken all the same: each is sent once.
+                    None => {
+                        self.hear_stamps(h, &d);
+                        return Some(());
+                    }
                 };
                 let rec = decode_rec(r, &base, block)?;
                 prev.insert(node, rec.clone());
@@ -1020,11 +1033,6 @@ impl Session {
             }
             p.latest = p.latest.max(latest);
             p.acked = p.acked.max(d.acks[self.me]);
-            for &(back, q) in &d.stamps {
-                if back as u64 <= latest {
-                    self.lateness.heard(h, latest - back as u64, q as f32 / 4.0);
-                }
-            }
             for (k, a) in d.acks.iter().enumerate().take(p.holds.len()) {
                 p.holds[k] = p.holds[k].max(*a);
             }
@@ -1038,6 +1046,7 @@ impl Session {
                 p.hashes.remove(&first);
             }
         }
+        self.hear_stamps(h, &d);
         // Leave reports: a host that others say has left has left (its goodbye may have been lost).
         for &(p, k, v) in &d.reports {
             let (p, k) = (p as usize, k as usize);

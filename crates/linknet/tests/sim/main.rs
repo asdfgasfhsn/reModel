@@ -682,13 +682,13 @@ fn shadow_a_slow_peer_moves_neither_the_target_nor_the_shadow_d() {
     assert_eq!(t.target_max_from(0.0), Some(2), "{}", t.shadow_text());
     let ds: Vec<usize> = t.shadow_d.iter().map(|x| x.1).collect();
     assert_eq!(ds, vec![4, 3, 2], "{}", t.shadow_text());
-    // About 30 s apart, the first once measured (about 6 s in).
-    assert!((35.0..40.0).contains(&t.shadow_d[1].0) && (65.0..70.0).contains(&t.shadow_d[2].0), "{}", t.shadow_text());
+    // About 30 s apart, the first 30 s after the first measure (about 1 s in).
+    assert!((30.0..33.0).contains(&t.shadow_d[1].0) && (60.0..63.0).contains(&t.shadow_d[2].0), "{}", t.shadow_text());
     // Each change as it was made: the D in force and the target then (the present rule went on
     // raising D after).
     let link = &w.m[0].end.link;
     let ch: Vec<_> = link.shadow.changes.iter().map(|c| (c.d, c.in_force, c.target)).collect();
-    assert_eq!(ch, vec![(3, 5, Some(2)), (2, 8, Some(2))], "{:?}", link.shadow.changes);
+    assert_eq!(ch, vec![(3, 4, Some(2)), (2, 8, Some(2))], "{:?}", link.shadow.changes);
     assert_eq!(link.delay(), 8);
 }
 
@@ -743,19 +743,98 @@ fn shadow_both_ends_measure_a_one_way_stall_alike() {
 
 #[test]
 fn shadow_pauses_move_neither_the_target_nor_the_shadow_d() {
-    // pace-3's pauses: records published before a pause and taken after it are late by the
-    // pause, not the network; they are not sampled.
+    // pace-3's pauses. The records made around a pause are late by the pause at one end and
+    // early by it at the other, so their half-sum cancels it: a 5 s pause is measured and reads
+    // as the link. (A lateness over about 8.19 s does not fit the stamp's field and is not
+    // sent: the records around a 10 s pause are not measured at all.)
+    for (secs, name) in [(5.0, "late-pause5"), (10.0, "late-pause")] {
+        let lobby = Lobby { delay: Some(2), ..Lobby::default() };
+        let mut plans = pair();
+        plans[1].pauses.push((30.0, secs));
+        plans[0].pauses.push((70.0, secs));
+        let mut w = World::link(2, &lobby, plans, |n| n.set_all(lo()));
+        w.run_until(100.0);
+        report(name, &w);
+        for m in &w.m {
+            assert_eq!(m.trace.target_max_from(0.0), Some(2), "{secs} s: {}", m.trace.shadow_text());
+        }
+        assert_eq!(w.m[0].trace.shadow_d.len(), 1, "{secs} s: {}", w.m[0].trace.shadow_text());
+        // Every frame the two made from the link up on is measured but those across a 10 s pause.
+        let l = &w.m[0].end.link.sess.lateness;
+        let made = w.m[0].trace.passed - l.from().unwrap();
+        let measured = l.hist[1].total();
+        println!("{name}: {measured} of {made} frames measured");
+        if secs < 8.0 {
+            assert!(measured + 1 >= made, "{secs} s: {measured} of {made} frames measured");
+        } else {
+            assert!(measured + 4 <= made, "{secs} s: {measured} of {made} frames measured");
+        }
+    }
+}
+
+#[test]
+fn shadow_measures_from_the_link_up_not_the_load() {
+    // The boards start at frame 1200 (about 21 s; before it the games are loading and the
+    // link is not up): no frame before it is measured, and every frame from it on is.
     let lobby = Lobby { delay: Some(2), ..Lobby::default() };
-    let mut plans = pair();
-    plans[1].pauses.push((30.0, 10.0));
-    plans[0].pauses.push((70.0, 10.0));
-    let mut w = World::link(2, &lobby, plans, |n| n.set_all(lo()));
-    w.run_until(100.0);
-    report("late-pause", &w);
+    let mut w = World::link(2, &lobby, pair(), |n| n.set_all(lo()));
+    for m in &mut w.m {
+        m.end.synth.board = 1200;
+    }
+    w.run_until(15.0);
     for m in &w.m {
+        assert_eq!(m.end.link.sess.lateness.from(), None, "not up yet");
+        assert_eq!(m.trace.target_max_from(0.0), None, "{}", m.trace.shadow_text());
+    }
+    w.run_until(40.0);
+    w.check_views().unwrap();
+    for (i, m) in w.m.iter().enumerate() {
+        let l = &m.end.link.sess.lateness;
+        // The views take the boards' records D - 1 frames on.
+        assert!((1200..1205).contains(&l.from().unwrap()), "machine {i}: from {:?}", l.from());
+        let made = m.trace.passed - l.from().unwrap();
+        assert!(l.hist[1 - i].total() + 2 >= made, "machine {i}: {} of {made}", l.hist[1 - i].total());
         assert_eq!(m.trace.target_max_from(0.0), Some(2), "{}", m.trace.shadow_text());
     }
-    assert_eq!(w.m[0].trace.shadow_d.len(), 1, "{}", w.m[0].trace.shadow_text());
+}
+
+#[test]
+fn shadow_a_packet_whose_records_cannot_be_read_still_gives_its_stamps() {
+    // A data packet whose records start from one this machine no longer holds (an old
+    // acknowledgement) is not taken; its stamps are, since each is sent only once.
+    use linknet::wire::{kind, Data, Writer, LATE_UNKNOWN};
+    let lobby = Lobby { delay: Some(2), auto: None, ..Lobby::default() };
+    let mut w = World::link(2, &lobby, pair(), |n| n.set_all(lo()));
+    w.run_until(10.0);
+    // Machine 1's records stop reaching machine 0: machine 1 measures machine 0's last records,
+    // and machine 0 never sends their stamps.
+    w.net.set_link(1, 0, dead());
+    w.run_until(11.0);
+    let latest = w.m[1].end.link.sess.peer_views()[0].latest;
+    let total = |w: &World<LinkEnd>| w.m[1].end.link.sess.lateness.hist[0].total();
+    let before = total(&w);
+    // 2 s late (a half-sum of about a second: in the last bucket, which nothing else reaches).
+    let stamps: Vec<(u8, i16)> = (0..8).map(|b| (b, 8000)).collect();
+    let d = Data {
+        session: w.m[1].end.link.sess.params.session,
+        me: 0,
+        latest,
+        acks: vec![0, 0],
+        late: vec![0, LATE_UNKNOWN],
+        stamps,
+        first: 10,
+        count: 1,
+        ..Data::default()
+    };
+    let mut wr = Writer::new(kind::DATA);
+    d.encode(&mut wr);
+    w.net.transport(0).send_to(&wr.0, Network::addr(1));
+    let t = w.now() + 0.05;
+    w.run_until(t);
+    let last = linknet::late::Hist::BUCKETS - 1;
+    let l = &w.m[1].end.link.sess.lateness;
+    assert!(l.hist[0].0[last] >= 1, "the stamps were taken: {:?}", l.hist[0]);
+    assert_eq!(total(&w) - before, l.hist[0].0[last], "only the packet's stamps were added");
 }
 
 #[test]

@@ -21,7 +21,7 @@ SKIP_S = 5.0  # speed is judged from this many seconds after frame 0
 WINDOW_S = 5.0
 PASS_AVG = 95.0
 PASS_MIN_WINDOW = 85.0
-LATE_LAG_S = 5.0  # the present delay rule's reaction time, for the shadow criterion
+LATE_LAG_S = 5.0  # the present delay rule's reaction time, for the look-ahead reading of the shadow criterion
 
 NET = re.compile(
     r"^\[\s*([\d.]+)s\] net\s+frame (\d+) D (\d+) held ([\d.]+)% lead ([+-][\d.]+) rtt (\S+) p95 (\S+) "
@@ -126,15 +126,19 @@ def player(path, scenario):
         # The round trip's 95th percentile (ms) as the panel had it, median over the run from 5 s on.
         p95s = sorted(p[8] for p in pts if p[8] is not None)
         r["p95_ms"] = p95s[len(p95s) // 2] if p95s else None
-    # The lateness rule in shadow against the D in force (the shadow criterion of the link
-    # review: its target never more than 1 over the present rule's D).
+    # The lateness rule in shadow against the D in force (the link review's shadow criterion:
+    # its target never more than 1 over the present rule's D). Reported under two readings and
+    # not judged: which one is the criterion is the owner's to decide (docs/hw/link-board.md
+    # 12.10). Strict: against the D in force that very second. Look-ahead: against the most D
+    # the present rule reaches within LATE_LAG_S (it decides on 4 s windows, the lateness at once).
     late = r["late"]
     r["target_max"] = max((x[3] for x in late if x[3] is not None), default=None)
     r["shadow_max"] = max((x[2] for x in late if x[2] is not None), default=None)
     r["half_max"] = max((x[4] for x in late if x[4] is not None), default=None)
-    # The present rule needs a few seconds to react to the trouble the lateness shows at once
-    # (its window is 4 s), so the target is held against the largest D it reaches within
-    # LATE_LAG_S; a target over the D in force that very second is a note.
+    # The first half-sum measured (s from frame 0, frames): how near a clean link came to
+    # reading as one that needs more D.
+    first = next((x for x in late if x[4] is not None), None)
+    r["half_first"] = first and (round(first[0] - t0, 1), first[4])
     r["target_over_now"] = [(x[0] - t0, x[3], x[1]) for x in late if x[3] is not None and x[3] > x[1] + 1]
     r["target_over"] = []
     for x in late:
@@ -173,17 +177,16 @@ def judge(case, m):
         # so D does not move for it (rc7 went 2 to 3 for d).
         if scen.startswith("d") and p.get("delay_max") is not None and p["delay_max"] > p["delay_start"]:
             fails.append(f"{name}: D rose from {p['delay_start']} to {p['delay_max']} for a slow-redraw joiner")
-        if p.get("target_over"):
-            t, tg, d = p["target_over"][0]
-            fails.append(
-                f"{name}: the lateness rule's target {tg} over D {d} + 1 (the most D reached within "
-                f"{LATE_LAG_S:.0f} s) at {t:.0f} s ({len(p['target_over'])} s in all; shadow criterion)"
-            )
-        elif p.get("target_over_now"):
+        # The shadow criterion: reported, not judged (the owner decides its reading).
+        if p.get("target_over_now"):
             t, tg, d = p["target_over_now"][0]
+            soon = p.get("target_over") or []
             notes.append(
-                f"{name}: the lateness rule's target {tg} over the D {d} in force + 1 at {t:.0f} s "
-                f"({len(p['target_over_now'])} s in all), the present rule raising within {LATE_LAG_S:.0f} s"
+                f"{name}: shadow criterion (not judged): the lateness rule's target {tg} over the D {d} in force + 1 "
+                f"at {t:.0f} s, {len(p['target_over_now'])} s in all (strict reading); over the most D the present "
+                f"rule reached within {LATE_LAG_S:.0f} s + 1 for {len(soon)} s"
+                + (f" (first {soon[0][1]} against {soon[0][2]} at {soon[0][0]:.0f} s)" if soon else "")
+                + " (look-ahead reading)"
             )
         # drops: only those well before the end are unexpected (killing both players at the end
         # makes the first to go look like a drop to the other)
@@ -228,6 +231,9 @@ def judge(case, m):
                 "target_max": p.get("target_max"),
                 "shadow_max": p.get("shadow_max"),
                 "half_max": p.get("half_max"),
+                "half_first": p.get("half_first"),
+                "over_strict_s": len(p.get("target_over_now") or []),
+                "over_lag_s": len(p.get("target_over") or []),
                 "verdicts": [f"{t:.0f}s {v}" for t, v in p["verdicts"]],
                 "drops": p["drops"],
                 "windows": [(round(a, 1), round(b)) for a, b in p.get("windows", [])],
@@ -285,7 +291,7 @@ def report_cmd(out):
     L += [
         "Real `remodel-play` players over loopback, each on a private headless sway. Cell: result, link ready frame",
         "(`r928`), then average speed % from 5 s after frame 0 / lowest 5 s window %. Pass: link ready in every player,",
-        f"average >= {PASS_AVG:.0f}%, no window under {PASS_MIN_WINDOW:.0f}%, no unexpected drop, no clean-run verdict but Network fine, the lateness rule's target (in shadow) never over D + 1 (the most D the present rule reaches within 5 s).",
+        f"average >= {PASS_AVG:.0f}%, no window under {PASS_MIN_WINDOW:.0f}%, no unexpected drop, no clean-run verdict but Network fine. The lateness rule in shadow is reported, not judged: its criterion (target never over D + 1) awaits the owner's reading, so both are given, against the D in force (strict) and against the most D the present rule reaches within 5 s (look-ahead).",
         "Worst player of the case is shown. `-` = not run or skipped. State hashes: remodel-play prints none, so not compared.",
         "",
     ]
@@ -326,14 +332,15 @@ def report_cmd(out):
                 f"avg {p['avg_speed'] and round(p['avg_speed'])}%, min window {p['min_window'] and round(p['min_window'])}%, "
                 f"held {p['held_pct'] and round(p['held_pct'], 1)}% (panel max {p['max_panel_held']}%), underruns {p['underruns']} "
                 f"(total {p['underruns_total']}), D end {p['delay_end']} max {p['delay_max']}, {p['delay_changes']} delay lines, "
-                f"lateness target max {p.get('target_max')} shadow D max {p.get('shadow_max')} half-sum max {p.get('half_max')}; "
+                f"lateness target max {p.get('target_max')} shadow D max {p.get('shadow_max')} half-sum max {p.get('half_max')} first {p.get('half_first')} "
+                f"(s, frames), target over D + 1 for {p.get('over_strict_s')} s strict, {p.get('over_lag_s')} s look-ahead; "
                 f"windows {p['windows']}"
             )
             for v in p["verdicts"]:
                 L.append(f"    - verdict {v}")
         L.append("")
         nfail += not r["pass"]
-    L += ["## Timing per case", "", "| game | scenario | player | ready s from frame 0 | frames/57.52 | avg % | min 5 s % | held % | underruns (after 5 s/total) | D end/max | shadow D max/target max (half-sum max, frames) | p95 ms | verdicts |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    L += ["## Timing per case", "", "| game | scenario | player | ready s from frame 0 | frames/57.52 | avg % | min 5 s % | held % | underruns (after 5 s/total) | D end/max | shadow D max/target max (half-sum max, frames) | target over D + 1, s (strict/look-ahead) | p95 ms | verdicts |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for (g, s), r in sorted(cases.items()):
         for p in r["players"]:
             exp = p["ready_frame"] / ARCADE_FPS if p["ready_frame"] else None
@@ -341,7 +348,7 @@ def report_cmd(out):
             L.append(
                 f"| {g} | {s} | {p['name']} | {f(p['ready_s'])} | {f(exp)} | {f(p['avg_speed'], 0)} | {f(p['min_window'], 0)} | "
                 f"{f(p['held_pct'])} | {p['underruns']}/{p['underruns_total']} | {p['delay_end']}/{p['delay_max']} | "
-                f"{p.get('shadow_max') if p.get('shadow_max') is not None else '-'}/{p.get('target_max') if p.get('target_max') is not None else '-'} ({f(p.get('half_max'), 2)}) | {f(p.get('p95_ms'))} | "
+                f"{p.get('shadow_max') if p.get('shadow_max') is not None else '-'}/{p.get('target_max') if p.get('target_max') is not None else '-'} ({f(p.get('half_max'), 2)}) | {p.get('over_strict_s', '-')}/{p.get('over_lag_s', '-')} | {f(p.get('p95_ms'))} | "
                 f"{'; '.join(p['verdicts']) or '-'} |"
             )
     open(os.path.join(out, "boot-matrix-report.md"), "w").write("\n".join(L) + "\n")

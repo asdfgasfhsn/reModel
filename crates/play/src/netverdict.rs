@@ -680,6 +680,17 @@ pub fn late_rule_line(c: &linknet::LateChange) -> String {
     )
 }
 
+/// The perf-log's lines for the changes in `changes` (the shadow rule's last 64) not yet logged:
+/// those after `seen` ms, which then moves to the newest. Each change is logged once.
+pub fn late_rule_lines(changes: &[linknet::LateChange], seen: &mut Option<u64>) -> Vec<String> {
+    let last = *seen;
+    let new: Vec<String> = changes.iter().filter(|c| last.is_none_or(|s| c.ms > s)).map(late_rule_line).collect();
+    if let Some(c) = changes.last().filter(|_| !new.is_empty()) {
+        *seen = Some(c.ms);
+    }
+    new
+}
+
 /// The lateness section of `net.txt`: the shadow rule's target and D, its changes, the pairs,
 /// and per other machine the offset and the histogram of half-sums (whole frames).
 pub fn late_txt(sh: &linknet::Shadow, offsets: &[(usize, f64)], hists: &[(usize, linknet::late::Hist)]) -> Vec<String> {
@@ -1075,6 +1086,14 @@ mod tests {
             changes: vec![linknet::LateChange { ms: 40_000, d: 3, in_force: 2, target: Some(3) }],
         };
         assert_eq!(late_rule_line(&sh.changes[0]), "late rule     shadow D -> 3 at 40.0 s (D in force 2, target 3)");
+        // Each change is logged once, however often the lines are taken.
+        let mut seen = None;
+        let mut changes = sh.changes.clone();
+        assert_eq!(late_rule_lines(&changes, &mut seen), vec![late_rule_line(&changes[0])]);
+        assert_eq!(late_rule_lines(&changes, &mut seen), Vec::<String>::new());
+        changes.push(linknet::LateChange { ms: 41_000, d: 4, in_force: 2, target: Some(4) });
+        assert_eq!(late_rule_lines(&changes, &mut seen), vec![late_rule_line(&changes[1])]);
+        assert_eq!((late_rule_lines(&changes, &mut seen).len(), seen), (0, Some(41_000)));
         let late = late_txt(&sh, &[(1, -2.5)], &[(1, hist)]);
         assert_eq!(
             late_line("", 4, &sh, &[(1, -2.5)]),

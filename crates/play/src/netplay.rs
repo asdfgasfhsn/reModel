@@ -404,14 +404,7 @@ impl NetPlay {
 
     /// The shadow rule's changes since the last call, as log lines.
     pub fn take_late_lines(&mut self) -> Vec<String> {
-        let sh = &self.link.shadow;
-        let new: Vec<_> = sh.changes.iter().copied().filter(|c| self.late_seen.is_none_or(|s| c.ms > s)).collect();
-        let mut out = Vec::new();
-        for c in new {
-            self.late_seen = Some(c.ms);
-            out.push(netverdict::late_rule_line(&c));
-        }
-        out
+        netverdict::late_rule_lines(&self.link.shadow.changes, &mut self.late_seen)
     }
 
     /// A `netpeer` line for each other machine (players as P-numbers).

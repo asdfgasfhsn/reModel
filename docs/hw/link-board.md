@@ -1637,19 +1637,29 @@ is the offset between the two schedules (positive: i ahead). Every data packet c
 sender's lateness of the receiver's records for each frame it has measured since its last
 packet to the receiver, oldest first, 8 at most (the rest go in the next packet; 12.2), and
 the receiver adds its own for the same frames: a half-sum a frame, for every pair, at both
-ends, but for the packets lost. Each frame is sent once. Sending only the newest frame
+ends, but for the packets lost. Each frame is sent once, so a packet that is otherwise not
+taken (its records start from one the receiver no longer holds) still gives its stamps. Sending only the newest frame
 measured, as first built, thinned one end: records that arrive together after a stall are
 measured together, and only the last and least late of them was sent back, so the end that
 did not see the stall never formed the stall's half-sums (the simulator's `late-stall`, 100
-ms stalls about once a second one way, 60 s: 178 half-sums of 2 frames or more at the end
-that saw them and 85 at the other, 99th percentiles 40.8 and 23.4 ms; sent whole, 178 and
-179, 40.8 ms at both; the larger of the two ends, which `pairs` takes, had hidden it from the
+ms stalls about once a second one way, 60 s, measured from frame 300 then: 178 half-sums of
+2 frames or more at the end that saw them and 85 at the other, 99th percentiles 40.8 and 23.4
+ms; sent whole, 178 and 179, 40.8 ms at both; measured from the link up as now, 190 and 191; the larger of the two ends, which `pairs` takes, had hidden it from the
 target, not from each end's histogram and offset). Adding two percentiles each over its own window, as the review first proposed, does not
 work: when the offset moves (a slow machine, a change of D, a pause) each side's window holds
 the old offset and the new for its length, and the sum of their high ends reads the move as
 lateness (in the simulator, a slow joiner read as D 3 for 9 s after every change of D, and
-the rule then followed the present one up). The first 300 frames are not measured (a machine
-still loading its game reads the network late by the load).
+the rule then followed the present one up). Nothing is measured before the link is up: from
+the first boundary at which every node's record that the views take says its board has
+started (what the game's "link ready" waits for; `NetLink` calls `Lateness::begin`). Before
+it a machine is still loading its game and reads the network late by the load (its pump
+hitches), which is not the network: with the first 300 frames left out instead, as first
+built, a clean Sega Rally run over loopback measured a half-sum of 0.75 frames at 11.4 s, a
+quarter frame short of asking for D 3, while its link was ready at about 16 s. A pause
+cancels in the half-sum as the offset does (the paused machine's records are late by it at
+one end and the other's early by it at its own); a lateness over about 8.19 s does not fit
+the stamp's field (quarter ms, 16 bits), so the few records around a pause that long are not
+measured.
 
 **The rule.** Each host keeps the last 512 half-sums per other host (about 9 s) and sends
 their 99th percentile in every packet. Any host can then work out every pair, from both ends
@@ -1665,48 +1675,55 @@ hundred (the owner's choice: dense spikes are D's; rarer ones are left to the so
 **Logged.** `--perf-log`'s `late` line a second and `late rule` lines, and `net.txt`'s
 `lateness` section (docs/play.md, "Lateness, and the coming delay rule"). `make
 link-boot-matrix` reads the `late` lines: its report gives each player's shadow D and target
-at most next to D, and a case fails if the target is ever more than 1 over the most D the
-present rule reaches within 5 s (the review's shadow criterion, given the present rule's
-reaction time: it decides on 4 s windows, the lateness at once); a target more than 1 over the
-D in force that very second is a note.
+at most next to D, the first and largest half-sum, and the seconds the target was more than 1
+over D read two ways: against the D in force that second (strict), and against the most D
+the present rule reaches within 5 s (look-ahead: it decides on 4 s windows, the lateness at
+once). The review's shadow criterion is "the new target never exceeds the old rule's D by
+more than 1"; which reading it means is the owner's to decide, so the matrix reports both and
+judges neither.
 
 **In the simulator** (`make link-sim`, the `shadow_` scenarios, and every scenario's line):
 
 | scenario | present rule | lateness rule (shadow) |
 |---|---|---|
-| clean, 2 and 4 machines, 10 min | D 2 | target 2, D 2 |
-| 50 ms each way from the start (starting D 2) | D 2 at half speed | target 5 at 12.4 s (once measured), D 5 |
+| clean, 2 and 4 machines, 10 min | D 2 | target 2 once measured (1.2 s), D 2 |
+| 50 ms each way from the start (starting D 2) | D 2 at half speed | target 5 at 2.4 s (once measured), D 5 |
 | ctl-3: joiner at 93% from 10 s, 3 ms jitter | D 3 at 11 s, then 4, 6, 7 every 2 min | target 2, D 2 throughout |
-| ctl-1: D 4, joiner at 93% from 28 s | 3 at 25 s, then 4 to 8 by 46 s | target 2; D 3 at 36 s, 2 at 66 s |
+| ctl-1: D 4, joiner at 93% from 28 s | 3 at 25 s, then 4 to 8 by 46 s | target 2; D 3 at 31 s, 2 at 61 s |
 | ctl-2: 4 s outage at 30 s, then 50 ms each way | D 2 at about half speed | D 5 at 34.3 s, as the link comes back |
-| pace-3 and 10 s and 30 s pauses on each machine | D 2 | target 2, D 2 |
-| three machines, 25 ms only between the two joiners | D 2 | target 3 from the joiners' rows; back to 2 when one leaves |
-| `late-stall`: 100 ms stalls about once a second, one way | D 3 at 8 s | target 4 to 5, D 4 at 6.7 s, 5 at 7.9 s; the same half-sums at both ends |
-| `wifi-bad` preset, three machines | D 4 at 12 s, 5, 6, 7 at 91 s | D 5 at 10 s (target 4 to 5; down to 4 at 88 s, 5 again at 91 s) |
+| pace-3, and 5 s and 10 s pauses on each machine | D 2 | target 2, D 2 (5 s: every frame measured; 10 s: 4 frames around the pauses not) |
+| three machines, 25 ms only between the two joiners | D 4 at 9 s, 3 at 34 s | target 3 from the joiners' rows (1.5 s); back to 2 when one leaves |
+| `late-stall`: 100 ms stalls about once a second, one way | D 3 at 8 s | target 4 to 5, D 4 at 2.1 s, 5 at 3.2 s; the same half-sums at both ends |
+| `wifi-bad` preset, three machines, 120 s | D 4 at 11.7 s, 5 at 19.8 s, 6 at 58 s, 7 at 91 s | D 5 at 1.9 s, 6 at 7.7 s, 7 at 46.3 s, 6 at 86.3 s (target 4 to 7) |
 
-These are the simulator's numbers. **Measured** (`make link-boot-matrix` on Sega Rally, Over
-Rev and Indy 500, every scenario: a, b, c, d, d5, d8, db, e, f3, f4; real players over
-loopback, 2026-12-19): in every case but e the target was 2 and the shadow D the D in force
-(2, or the 3 the lobby gives three or four srallyc machines), the pairs' half-sum at most 0.5
-frames (db, the joiner's main thread held 12 ms a redraw; 0 to 0.25 elsewhere). In e (15 ms
-of latency, 30 of jitter, 2% loss and 120 ms stalls every 4 s until 5 s after link ready,
-then clean; the lobby's D 5) the half-sum's percentile was 5.75, 5.75 and 6.0 frames as soon
-as measured (7 s after frame 0): target 7, 7 and 8 against the D 5 in force; the present
-rule, whose pings asked for 7, 7 and 8 at the same time, raised to 6 within a second and
-reached 7, 6 and 7. The target was over the D in force + 1 for one second in each, and on
-Indy 500 one over the most D reached in the next 5 s (8 against 6; 7 came 9 s later), so the
-shadow criterion is met on Sega Rally and Over Rev and missed by a frame for one second on
-Indy 500. Once the faults ended the half-sum went to 0 and the target to 2 within the
-window (about 9 s). Re-run after every measured frame was sent back and the percentile was
-sent rounded up (a, e and f3 on the same three games, 2026-12-19): 9 of 9 cases passed; in e
-the half-sum's percentile was 5.75 frames on all three and the target 7, over the D 5 in force
-+ 1 for 1 to 2 s, within 1 of the most D the present rule reached within 5 s (6 on all
-three); elsewhere the half-sum was 0.25 (rounded up) and the target 2 (Indy 500's 8 in the
-first run came from a percentile of 6.0 frames; this run's 5.75 is run-to-run variance, not
-the fix: the criterion sits on its edge in e). The 5 s look-ahead is the implementer's reading
-of the review's criterion and awaits the owner's decision: read strictly, against the D in
-force each second, every e case fails for 1 to 2 s. Not yet run: a logged session between
-two machines (stage 5's acceptance asks for one).
+These are the simulator's numbers. **Measured** (`make link-boot-matrix`, real players over
+loopback, 2026-12-19). First build (the first 300 frames left out; Sega Rally, Over Rev and
+Indy 500, every scenario: a, b, c, d, d5, d8, db, e, f3, f4): in every case but e the target
+was 2 and the shadow D the D in force (2, or the 3 the lobby gives three or four srallyc
+machines), the pairs' half-sum at most 0.5 frames (db, the joiner's main thread held 12 ms a
+redraw), and up to 0.75 in a clean Sega Rally run, measured during the boot (above). In e (15
+ms of latency, 30 of jitter, 2% loss and 120 ms stalls every 4 s until 5 s after link ready,
+then clean; the lobby's D 5) the half-sum's percentile was 5.75 to 6.25 frames as soon as
+measured (7 s after frame 0): target 7 or 8 against the D 5 in force, the present rule (its
+pings asking for the same) raising to 6 within a second and reaching 6 or 7. Across three
+runs of e on Indy 500 the target was over the D in force + 1 for 1 to 2 s each time, and over
+the most D the present rule reached within the next 5 s + 1 in two of them (8 against 6).
+
+Measured from the link up (a, e and f3 on the same three games): in a and f3 the half-sum
+was 0.25 frames (rounded up) from its first measure, 1.3 to 2.1 s after link ready, and the
+target 2: half a frame from asking for D 3. In e the faults now meet only the last 3 to 4 s
+of their window (they end 5 s after link ready, and a percentile needs 64 records first):
+Sega Rally and Indy 500 measured 5.0 to 5.25 frames, target 7, by when the present rule had
+raised to 6 and then 7 (the target never more than 1 over it, either reading); Over Rev, whose
+link is ready at 5 s, measured 6.0 frames at 7 s, target 8 against the D 5 in force and the
+6 the present rule reached within 5 s: over by one for a second under both readings. So in e the
+shadow criterion is not reliably met under either reading: the lateness
+rule covers the 120 ms stalls of e at once (the owner's 99th percentile), where the present rule takes seconds (and on Over Rev stopped short, at 6). Whether that is the criterion failing or the old rule
+being slow, and which reading the criterion means, is the owner's call; until then the
+matrix reports it and passes no judgement. e, as it stands, also tests the criterion less than it did on Sega Rally and Indy 500, its
+faults mostly over before the lateness is measured.
+
+Not yet run: a logged session between two machines (stage 5's acceptance asks for one).
 
 ## 13. Internet play, next (not built)
 

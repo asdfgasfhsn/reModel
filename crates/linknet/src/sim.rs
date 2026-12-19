@@ -244,15 +244,22 @@ pub fn lobby(clock: &Arc<SimClock>, net: &Network, n: usize, lobby: &Lobby) -> V
 
 /// Node `node`'s made-up record of `frame` (the board starts at frame 4), `block` bytes.
 pub fn synth_rec(node: usize, frame: u64, block: usize) -> NodeRec {
+    synth_rec_from(node, frame, block, 4)
+}
+
+/// The same with the board started from frame `board` (4 at least).
+pub fn synth_rec_from(node: usize, frame: u64, block: usize, board: u64) -> NodeRec {
+    let board = board.max(4);
+    let started = frame >= board;
     let mut tx = vec![0u8; block];
     tx[0] = (frame / 40) as u8;
     tx[4..8].copy_from_slice(&(frame as u32).wrapping_mul(31).wrapping_add(node as u32).to_le_bytes());
     tx[16 + node] = 0xaa;
     NodeRec {
-        started: frame > 3,
+        started,
         master: node == 0,
-        start_frame: if frame > 3 { 3 } else { 0 },
-        tx: if frame > 3 { tx } else { Vec::new() },
+        start_frame: if started { board - 1 } else { 0 },
+        tx: if started { tx } else { Vec::new() },
         change: None,
     }
 }
@@ -279,11 +286,14 @@ pub struct Synth {
     pub views: Vec<(u64, u64)>,
     /// Boundaries at which a record was not the one the view frame asks for (the first few).
     pub wrong: Vec<String>,
+    /// The frame every node's board starts at ([`synth_rec_from`]; 0: frame 4), the same on
+    /// every machine: before it the games are loading, and the link is not up.
+    pub board: u64,
 }
 
 impl Machines for Synth {
     fn record(&mut self, hub: &mut LinkHub, _k: usize, node: usize, frame: u64) -> NodeRec {
-        let r = synth_rec(node, frame, self.block);
+        let r = synth_rec_from(node, frame, self.block, self.board);
         hub.put(node, frame, r.clone());
         r
     }
@@ -299,7 +309,7 @@ impl Machines for Synth {
                 let ok = hub.rec(i, need).is_some_and(|r| {
                     let mut r = r.into_owned();
                     r.change = None;
-                    r == synth_rec(i, need, self.block)
+                    r == synth_rec_from(i, need, self.block, self.board)
                 });
                 if !ok && self.wrong.len() < 8 {
                     self.wrong.push(format!("boundary {frame}: node {i}'s record is not that of frame {need}"));

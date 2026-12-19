@@ -302,8 +302,23 @@ impl NetLink {
         self.meter.record_ms(now, held.map(|d| d.as_secs_f32() * 1000.0));
         // Every held boundary counts in what the others are told (protocol 7).
         self.sess.held_pct = self.meter.report(now);
+        if self.sess.lateness.from().is_none() && self.link_up(frame) {
+            self.sess.lateness.begin(frame);
+        }
         self.shadow_step(now);
         Step::Done(machines.apply(&mut self.hub, &self.local, frame))
+    }
+
+    /// Whether every node's record that the local views take at boundary `frame` says its board
+    /// has started (what the hub's "link ready" waits for): the lateness is measured from the
+    /// first such boundary on (`late::Lateness::begin`). A node that has left does not count.
+    fn link_up(&self, frame: u64) -> bool {
+        let hub = &self.hub;
+        self.local.iter().all(|&j| {
+            hub.view_frame(j, frame).is_some_and(|vf| {
+                (0..hub.nodes).all(|i| hub.left_at(i).is_some() || hub.rec(i, vf).is_some_and(|r| r.started))
+            })
+        })
     }
 
     /// The shadow rule's step at a boundary passed, `now` ms into the session.

@@ -2563,8 +2563,9 @@ to P8 too, in the verdict, `delay` and leave lines. The counters are kept in eve
 
 **Lateness, and the coming delay rule (in shadow).** Each machine stamps its own
 record of a frame when it makes it and each other machine's record of the same
-frame when it arrives; the half-sum of the two machines' lateness of each other's
-records, frame by frame, is the network's share of the time and nothing else (a
+frame when it arrives, from the moment the link is up (not while the games load);
+the half-sum of the two machines' lateness of each other's records, frame by frame,
+is the network's share of the time and nothing else (a
 slow machine, a schedule offset, a change of D or a pause cancel out:
 docs/hw/link-board.md section 12.10). A rule that sets D from it (the 99th
 percentile over the last 512 frames, plus a quarter frame) will replace the
