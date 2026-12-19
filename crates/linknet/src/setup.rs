@@ -146,6 +146,10 @@ impl Host {
         self.profile = profile;
     }
 
+    pub fn delay_profile(&self) -> Profile {
+        self.profile
+    }
+
     pub fn local_addr(&self) -> SocketAddr {
         self.local
     }
@@ -223,8 +227,18 @@ impl Host {
         display_names(&raw)
     }
 
+    /// The range an Automatic D moves in (the rule's: `set_auto_delay`'s within the profile's
+    /// ceiling), None when D is fixed (`REMODEL_NET_DELAY`, a test, fixes it too).
+    fn auto_range(&self) -> Option<(usize, usize)> {
+        let r = self.auto.filter(|_| std::env::var("REMODEL_NET_DELAY").is_err())?;
+        let rule = DelayRule::new(self.profile, r.0, r.1);
+        Some((rule.lo, rule.hi))
+    }
+
     /// The delay D to start with: frames for half the worst round trip between two
-    /// hosts (each joiner's half to the host, two of them in a row), plus one; 1 at least.
+    /// hosts (each joiner's half to the host, two of them in a row), plus one; 1 at least,
+    /// and within the Automatic range when D follows the network (a joiner not measured yet
+    /// reads as 0 ms: below the range's least, the first boundary would raise it).
     pub fn suggest_delay(&self) -> usize {
         // A test hook (the player's stall measurements): D fixed whatever the
         // lobby's round trip, which fault injection also inflates.
@@ -238,7 +252,8 @@ impl Host {
             [a] => *a,
             [a, b, ..] => a + b,
         };
-        delay_for(one_way)
+        let d = delay_for(one_way);
+        self.auto_range().map_or(d, |(lo, hi)| d.clamp(lo, hi))
     }
 
     fn welcome(&mut self, to: SocketAddr, idx: usize) {
@@ -269,13 +284,12 @@ impl Host {
         if self.joiners.is_empty() {
             return Err("no one has joined".into());
         }
-        // The suggestion is kept within what the rule may set (Sharp: 5 at most); a D given is not.
+        // The suggestion is kept within what the rule may set (Sharp: 2 to 5); a D given is not.
         let auto = self
             .auto
             .filter(|_| std::env::var("REMODEL_NET_DELAY").is_err())
             .map(|(lo, hi)| (lo.clamp(1, 60), hi.clamp(lo.clamp(1, 60), 60)));
-        let most = auto.map_or(60, |(lo, hi)| DelayRule::new(self.profile, lo, hi).hi);
-        let delay = delay.unwrap_or_else(|| self.suggest_delay().min(most)).clamp(1, 60);
+        let delay = delay.unwrap_or_else(|| self.suggest_delay()).clamp(1, 60);
         let mut hosts = vec![HostEntry { addr: self.local.to_string(), name: self.cfg.name.clone(), nodes: vec![0] }];
         for (i, j) in self.joiners.iter().enumerate() {
             hosts.push(HostEntry { addr: j.addr.to_string(), name: j.name.clone(), nodes: vec![(i + 1) as u8] });
@@ -523,7 +537,7 @@ impl Host {
 
 /// D for a one-way delay of `ms`: frames of it, plus one for the frame's own length.
 pub fn delay_for(one_way_ms: f32) -> usize {
-    ((one_way_ms / (1000.0 / 60.0)).ceil() as usize + 1).max(1)
+    ((one_way_ms as f64 / crate::late::FRAME_MS).ceil() as usize + 1).max(1)
 }
 
 /// What a joiner is doing.
@@ -888,5 +902,51 @@ impl Discovery {
         self.seen.retain(|(_, t)| t.elapsed() < Duration::from_millis(1800));
         self.found = self.seen.iter().map(|(f, _)| f.clone()).collect();
         &self.found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::{config, Lobby, Network};
+
+    fn host_with(rtts: &[Option<f32>], auto: Option<(usize, usize)>, profile: Profile) -> Host {
+        let clock = crate::clock::SimClock::new();
+        let net = Network::new(clock.clone(), rtts.len() + 1);
+        let mut host = Host::on(config("p1", &Lobby::default()), net.transport(0), clock).expect("host");
+        host.set_auto_delay(auto);
+        host.set_delay_profile(profile);
+        let now = host.net.clock.now();
+        for (i, rtt) in rtts.iter().enumerate() {
+            host.joiners.push(Joiner {
+                addr: Network::addr(i + 1),
+                name: format!("p{}", i + 2),
+                last_heard: now,
+                rtt_ms: *rtt,
+                acked: None,
+            });
+        }
+        host
+    }
+
+    #[test]
+    fn the_suggestion_counts_arcade_frames() {
+        // 57.524 Hz: a frame is 17.38 ms. A one-way 17 ms is one frame (+ 1); on a 60 Hz frame
+        // (16.67 ms) it read as two.
+        assert_eq!(delay_for(17.0), 2);
+        assert_eq!(delay_for(17.5), 3);
+        assert_eq!(delay_for(0.0), 1);
+    }
+
+    #[test]
+    fn an_automatic_suggestion_stays_in_the_range() {
+        let auto = Some((crate::AUTO_MIN, crate::AUTO_MAX));
+        // A joiner not measured yet reads as 0 ms: 1 frame, below Automatic's least.
+        assert_eq!(host_with(&[None], auto, Profile::Sharp).suggest_delay(), crate::AUTO_MIN);
+        assert_eq!(host_with(&[None], None, Profile::Sharp).suggest_delay(), 1, "a fixed D is not clamped");
+        // A long round trip: Sharp's ceiling, Smooth's own.
+        let far = [Some(400.0)];
+        assert_eq!(host_with(&far, auto, Profile::Sharp).suggest_delay(), 5);
+        assert_eq!(host_with(&far, auto, Profile::Smooth).suggest_delay(), crate::AUTO_MAX);
     }
 }

@@ -103,8 +103,8 @@ pub const START_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 pub struct Need {
     /// Every pair measured both ways, as this host's lateness rows have it.
     pub pairs: Vec<Pair>,
-    /// The D the pairs need, within the range D may move in (the session's, or
-    /// `AUTO_MIN..=AUTO_MAX`, and the profile's ceiling).
+    /// The D the pairs need, within the range D may move in (the session's, within the
+    /// profile's ceiling; with a fixed D, 1 to 60).
     pub target: Option<usize>,
 }
 
@@ -297,13 +297,17 @@ impl NetLink {
         let cur_d = hub.delay;
         let began = sess.now();
         let profile = sess.params.profile;
-        let (lo, hi) = sess.adaptive.unwrap_or((late::AUTO_MIN, late::AUTO_MAX));
-        let range = DelayRule::new(profile, lo, hi);
+        // A fixed D's target is not kept in any profile's range: it says what the link needs
+        // (the verdict's "needs D 7" with D fixed at 5), and nothing acts on it.
+        let range = sess.adaptive.map_or((1, 60), |(lo, hi)| {
+            let r = DelayRule::new(profile, lo, hi);
+            (r.lo, r.hi)
+        });
         let rule = sess.adaptive.filter(|_| sess.me == 0).map(|(lo, hi)| DelayRule::new(profile, lo, hi));
         NetLink {
             rule,
             need: Need::default(),
-            range: (range.lo, range.hi),
+            range,
             held: HeldShare::default(),
             made: MadeShare::default(),
             waited_ms: 0.0,
@@ -345,8 +349,8 @@ impl NetLink {
         self.cur_d
     }
 
-    /// The range D may move in on this session (the session's, or `AUTO_MIN..=AUTO_MAX`, within
-    /// the profile's ceiling), the target's.
+    /// The range D may move in on this session (the session's, within the profile's ceiling;
+    /// with a fixed D, 1 to 60), the target's.
     pub fn delay_range(&self) -> (usize, usize) {
         self.range
     }

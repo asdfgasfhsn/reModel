@@ -1310,7 +1310,21 @@ machine's frame schedule later (and again in a later window while waits persist)
 of them waited (and it is 2 ms or more) (a wait over a frame is not an offset and is left to the delay
 rule). Slips add up to at most one frame in any 575 boundaries (about 10 s), and none is made
 while a peer reports holds, so two machines whose waits are made by each other's slips cannot
-chase each other into a slow clock; a wait that spans a pause is not counted. Only when the machine runs a frame changes, never what a frame holds, so
+chase each other into a slow clock; a wait that spans a pause is not counted.
+
+The slip is found from this machine's own waits, not from the lateness offset
+(`late::offset_ms`, 12.10) that the verdict's Ahead and "lining up" read, as the link review's
+plan (its 3.3) had it. That is deliberate: the waits are what an offset costs, and an offset
+inside D's slack makes no waits and costs nothing, so moving the schedule for it would buy
+nothing; and the offset is half the difference of the two ways' lateness, which takes the two
+routes as equally long, so on a route slower one way it shows an offset that is not there, and
+a slip made from it would chase that. So there are two readings: the verdict says "lining up"
+once a held machine (held over 10%) is ahead by 2 ms or more, while the slip acts only once 15%
+of a window's boundaries waited; a machine held 10 to 15% reads "lining up" before any slip is
+made (said of another machine, the line says only that the machines are lining up; of this
+one, it gives the schedule moved only once a slip was made). Not yet compared on two real machines (the owner's races).
+
+Only when the machine runs a frame changes, never what a frame holds, so
 the records and the D schedule are as before. Waits under 1 ms (`HELD_MIN`) are
 timing noise from the half-millisecond retry and count as no hold in the
 stats or the held share. Sections 12.7 and 12.10 have the delay rule that goes
@@ -1581,6 +1595,8 @@ mutants of the review's test plan that this rule still has code for are killed: 
 change announced at `frame + 1` instead of `frame + D + 1` (D1b), a second change
 announced while one is still landing (D2), the rule never told the target (D4's
 counterpart now that the meter is gone) and a peer's reported held share read as 0 (S2).
+`make mutants` runs them again from the tree (tools/mutants.json, with the pacer's P7, P29 and
+P33 and the judges' own), each built and then run capped, one at a time.
 
 ### 12.9 The network pacer (`linknet::NetPacer`)
 
@@ -1828,8 +1844,9 @@ the clean run's. Spikes (e: 15 ms of latency, 30 of jitter, 2% loss and 120 ms s
 every player's sends until 5 s after the clean run's link ready, then clean; the lobby's D 5,
 which in e is already sharp's ceiling, so there the host's rise cannot fall short and is judged
 in es only, as sharp's rise is in the simulator and `make link-net-test`'s Wi-Fi-like case;
-the host on sharp in e, on smooth in es): on the host, D reaches the lateness target within 5 s
-whenever it is below it, and no raise goes more than 1 above what the lateness asked for (the
+the host on sharp in e, on smooth in es): on the host, the lateness target never stays above D for 5 s
+(a target a second above D right after a raise, back the next second, is one change at a time
+at work, not a rise missed: smooth raises at most once a second), and no raise goes more than 1 above what the lateness asked for (the
 `delay` line's figure; the once-a-second `late` lines can miss a target that moved between
 them); on every player D within the profile's ceiling, no raise once the target is back at 2,
 and D back at 2 after that, timed by the `delay` line of the change to 2 (sharp within 10 s,

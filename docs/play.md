@@ -2372,8 +2372,9 @@ same state hashes.
 
 **What must match.** The same game (a variant is its own game: the same version of the title), the same ROM files (a hash over every chip the game loads, not the program alone, so a set with one other data or sound chip is refused), the same reModel version (the crate version) and protocol (7). A joiner
 that does not match is refused with the reason. The host picks D, the link
-delay, from the measured round trip (about one frame per 17 ms of one-way
-delay, plus one): on a wired LAN 1 or 2, over Wi-Fi 3 to 5. That is where it
+delay, from the measured round trip (one frame per 17.4 ms, the arcade's frame,
+of one-way delay, rounded up, plus one): on a wired LAN 1 or 2, over Wi-Fi 3 to 5;
+on Automatic within its range (2 at least, sharp's 5 at most). That is where it
 starts, not where it stays: with the host's **Input delay** setting on
 **Automatic** (the default; the game's settings, More tab, "Input delay
 (hosting)", or the launcher's game settings), the host sets D from how late the
@@ -2382,8 +2383,8 @@ half-sum of their lateness of each other's records + a quarter frame, rounded
 up, and D follows the largest need. It rises as soon as the need is above D,
 and comes down a frame at a time once the need has stayed lower, never below 2.
 How is the host's **delay profile**, `--net-delay sharp|smooth` on the host's
-command line (there is no menu entry; the joiners take the host's, it comes
-with the start):
+command line (there is no menu entry; the hosting page and the "Input delay
+(hosting)" row name it; the joiners take the host's, it comes with the start):
 
 - **sharp** (the default): the need covers 95 records in 100 over about the
   last 10 s, and comes down a frame at a time once the last 5 s fit a lower D

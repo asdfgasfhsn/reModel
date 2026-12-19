@@ -185,7 +185,8 @@ for game in "${games[@]}"; do
     done
     echo "$game: $((SECONDS - g0)) s"
 done
-python3 -I "$root/tools/link-boot-matrix.py" report "$out"
+# This run's games and scenarios only: an earlier run's other cases stay in $out.
+python3 -I "$root/tools/link-boot-matrix.py" report "$out" --scenarios "$scenarios" "${games[@]}"
 rc=$?
 echo "link-boot-matrix: $((SECONDS - t0)) s in all"
 exit $rc

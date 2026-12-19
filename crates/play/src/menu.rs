@@ -1932,8 +1932,8 @@ fn more_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &Vi
                 (5, "5 frames"),
                 (6, "6 frames"),
             ],
-            "For network games you host, from the next game. Automatic follows the network. A number fixes it: more \
-             frames ride out a worse network, but the controls answer later.",
+            "For network games you host, from the next game. Automatic follows the network (sharp; or \
+             --net-delay smooth). A number fixes it: more frames, fewer holds, later controls.",
         );
     }
     rows.choose(

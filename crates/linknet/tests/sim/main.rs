@@ -457,6 +457,20 @@ fn the_lobby_starts_d_within_the_profile_s_ceiling() {
 }
 
 #[test]
+fn a_fixed_d_s_target_says_what_the_link_needs_beyond_any_profile_s_ceiling() {
+    // D fixed at 5 on a link 100 ms each way (it needs 7): the target reads 7 on every machine,
+    // not Sharp's ceiling 5 (the verdict's "needs D" comes from it), and D stays 5.
+    let fixed = Lobby { delay: Some(5), auto: None, ..Lobby::default() };
+    let slow = Faults { latency_ms: 100.0, ..Faults::default() };
+    let mut w = World::link(2, &fixed, pair(), |n| n.set_all(slow.clone()));
+    w.run_until(20.0);
+    for m in &w.m {
+        assert_eq!(m.end.link().need.target, Some(7));
+        assert_eq!(m.end.link().delay(), 5);
+    }
+}
+
+#[test]
 fn both_profiles_move_d_the_same_on_every_machine_and_announce_one_change_at_a_time() {
     // The changes of D under the spike land on every machine at the same boundary with the
     // views the definition gives, and the session host announces a change only once the last

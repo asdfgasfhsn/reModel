@@ -3,7 +3,9 @@
 
   link-boot-matrix.py case CASE_DIR     read CASE_DIR/p*.log and meta.txt, write CASE_DIR/result.json
                                         and print one summary line
-  link-boot-matrix.py report OUT_DIR    read OUT_DIR/*/*/result.json, write OUT_DIR/boot-matrix-report.md
+  link-boot-matrix.py report OUT_DIR [--scenarios "S..."] [GAME...]
+                                        read OUT_DIR/*/*/result.json (only those games' and scenarios'
+                                        when given: a run's own), write OUT_DIR/boot-matrix-report.md
                                         and exit 1 if any case failed
   link-boot-matrix.py selftest          the judges on made-up logs (`make link-judges-test`)
   link-boot-matrix.py race LOG...       a two-machine race's `--perf-log` files (the host's first): the
@@ -16,7 +18,7 @@ every case: link ready, speed, no early drop, no misleading verdict. Clean (a b 
 above the D the session started with, held share under 2%, no underrun. A slow joiner (d d5 d8
 db): D never above the start, held share under 2%, underruns at most the clean run's + 1, and for
 d the host's round trip p95 within 5 ms of the clean run's. Spikes (e: the sharp profile, es:
-smooth): on the host, D reaches the lateness target within 5 s whenever it is below it, and a
+smooth): on the host, the lateness target never stays above D for 5 s, and a
 raise goes no more than 1 above the largest target of the 5 s before it; on every player, D
 within the profile's ceiling, no raise once the target is back at 2, and D back down after the
 calm (at 2, timed by the change: sharp within 10 s of it, smooth within 60 s); a run that ends
@@ -171,9 +173,11 @@ def player(path, scenario, after=None, lines=None):
         # The round trip's 95th percentile (ms) as the panel had it, median over the run from 5 s on.
         p95s = sorted(p[8] for p in pts if p[8] is not None)
         r["p95_ms"] = p95s[len(p95s) // 2] if p95s else None
-    # The lateness target against the D in force: D follows it at once up (the target is
-    # already within the profile's ceiling), so a target above every D of the next FOLLOW_S is
-    # a rise not made.
+    # The lateness target against the D in force: D follows it up (the target is already
+    # within the profile's ceiling), so a target that stays above the D in force for FOLLOW_S
+    # (every `late` line from it on, a second apart) is a rise not made. A target that drops
+    # back sooner is not: one change at a time, at most one a `raise_every` (smooth: 1 s), so a
+    # target that rises again right after a raise can sit a second above D and go back down.
     t_end = r.get("t_end")
     late = [x for x in r["late"] if t_end is None or x[0] <= t_end]
     r["late"] = late
@@ -185,12 +189,13 @@ def player(path, scenario, after=None, lines=None):
     first = next((x for x in late if x[4] is not None), None)
     r["half_first"] = first and (round(first[0] - t0, 1), first[4])
     r["unmet"] = []
+    above = lambda y: y[3] is not None and y[3] > y[1]
     for x in late:
-        if x[3] is None or x[3] <= x[1] or (late[-1][0] - x[0]) < FOLLOW_S:
+        if not above(x) or (late[-1][0] - x[0]) < FOLLOW_S:
             continue
-        d_soon = max(y[1] for y in late if x[0] <= y[0] <= x[0] + FOLLOW_S)
-        if x[3] > d_soon:
-            r["unmet"].append((x[0] - t0, x[3], d_soon))
+        span = [y for y in late if x[0] <= y[0] <= x[0] + FOLLOW_S]
+        if all(above(y) for y in span):
+            r["unmet"].append((x[0] - t0, x[3], max(y[1] for y in span)))
     # The changes of D this player saw, (s, old, new), within the judged run.
     r["changes"] = []
     asked = {}
@@ -413,18 +418,26 @@ def cross_judge(cases):
                 r["notes"].append(line)
 
 
-def report_cmd(out):
+def load_cases(out, only_games=(), only_scens=()):
+    """The cases in `out` ((game, scenario): result) and their games: those of `only_games` and
+    `only_scens` when given (a run's own; the cases of an earlier run of other games or
+    scenarios stay in the folder), else all."""
     games, cases = [], {}
     for g in sorted(os.listdir(out)):
         gd = os.path.join(out, g)
-        if not os.path.isdir(gd):
+        if not os.path.isdir(gd) or only_games and g not in only_games:
             continue
         for s in sorted(os.listdir(gd)):
             rj = os.path.join(gd, s, "result.json")
-            if os.path.exists(rj):
+            if os.path.exists(rj) and (not only_scens or s in only_scens):
                 cases[(g, s)] = json.load(open(rj))
                 if g not in games:
                     games.append(g)
+    return games, cases
+
+
+def report_cmd(out, only_games=(), only_scens=()):
+    games, cases = load_cases(out, only_games, only_scens)
     scens = sorted({s for _, s in cases}, key=lambda s: (s[0], s))
     L = ["# Link boot matrix", ""]
     L += [
@@ -432,7 +445,7 @@ def report_cmd(out):
         "(`r928`), then average speed % from 5 s after frame 0 / lowest 5 s window %. Pass: link ready in every player,",
         f"average >= {PASS_AVG:.0f}%, no window under {PASS_MIN_WINDOW:.0f}%, no unexpected drop, no clean-run verdict but Network fine; "
         f"clean and slow-joiner cases: D never above its start, held under {HELD_MAX:.0f}%, no underrun clean (a slow joiner: the clean run's + 1); "
-        f"spikes (e sharp, es smooth): D reaches the lateness target within {FOLLOW_S:.0f} s, no raise more than 1 over it, within the profile's ceiling, "
+        f"spikes (e sharp, es smooth): the lateness target never above D for {FOLLOW_S:.0f} s, no raise more than 1 over it, within the profile's ceiling, "
         "no raise after the calm, and back at 2 after it (sharp within 10 s, smooth within 60 s). Judged from 5 s after frame 0 to the frame the harness waits for.",
         "Worst player of the case is shown. `-` = not run or skipped. State hashes: remodel-play prints none, so not compared.",
         "",
@@ -487,6 +500,10 @@ def report_cmd(out):
 RACE_WARMUP_S = float(os.environ.get("WARMUP", "60"))  # the boot, the link check, coins and the selects
 RACE_SPEED = 99.0
 RACE_WINDOW = 95.0
+# Changes of D in a race: smooth, at most this many in all; sharp (built to come back down in
+# seconds: a spike costs up to 2 -> 3 -> 4 -> 3 -> 2) this many a spike episode, an episode being
+# the `late` lines with the target above the lobby's D, those less than sharp's RACE_BACK_S
+# apart counted as one.
 RACE_CHANGES = 4
 RACE_UNDERRUNS_10MIN = 2.0
 # A freeze: an interval of the once-a-second `net` lines in which no frame was made, or one
@@ -502,6 +519,18 @@ RACE_BACK_S = {"sharp": 10.0, "smooth": 60.0}
 # how far back a `late` line with the target above D excuses one.
 NET_VERDICTS = ("The network is slower", "Network spikes")
 RACE_VERDICT_LOOKBACK_S = 5.0
+
+
+def spike_episodes(late, d0, gap_s):
+    """The spike episodes of `late` lines: runs of the target above `d0`, those less than `gap_s`
+    apart one episode."""
+    eps, last = 0, None
+    for x in late:
+        if x[3] is not None and x[3] > d0:
+            if last is None or x[0] - last > gap_s:
+                eps += 1
+            last = x[0]
+    return eps
 
 
 def race_freezes(pts, pause_frames=()):
@@ -597,6 +626,13 @@ def race_judge(i, p, pause_frames=None):
     # ceiling (the target stops there: lateness beyond it is held, sharp's short holds by design,
     # and the verdict says so rightly).
     ceiling = PROFILES.get(profile, PROFILES["sharp"])[0]
+    # The changes of D allowed: smooth's in all, sharp's a spike episode (from the first net line,
+    # as the changes are counted).
+    if profile == "smooth":
+        most, per = RACE_CHANGES, ""
+    else:
+        eps = spike_episodes([x for x in p["late"] if x[0] >= net[0][0]], d0, back_s)
+        most, per = RACE_CHANGES * max(eps, 1), f", {RACE_CHANGES} a spike episode on {profile}: {eps} episodes"
     unfit = []
     for t, v in p["verdicts"]:
         if not v.startswith(NET_VERDICTS) or not start <= t <= end:
@@ -614,7 +650,7 @@ def race_judge(i, p, pause_frames=None):
         (low is None or low[1] >= RACE_WINDOW, f"lowest 5 s window {low and round(low[1])}% at {low and round(low[0])} s (want {RACE_WINDOW:.0f}%+)"),
         (held < HELD_MAX, f"held {held:.2f}% of boundaries (want under {HELD_MAX:.0f}%)"),
         (under <= RACE_UNDERRUNS_10MIN * max(mins, 1) / 10, f"{under} underruns, {under / max(mins, 0.1) * 10:.1f} per 10 min (want {RACE_UNDERRUNS_10MIN:.0f} or fewer){f'; {under_out} more in pauses, left out' if under_out else ''}"),
-        (len(changes) <= RACE_CHANGES, f"{len(changes)} changes of D (want {RACE_CHANGES} or fewer): {[(round(t), x, y) for t, x, y in changes]}"),
+        (len(changes) <= most, f"{len(changes)} changes of D (want {most} or fewer{per}): {[(round(t), x, y) for t, x, y in changes]}"),
         (not overshoot, f"raises more than 1 over the target: {[(round(t), x, y, tg) for t, x, y, tg in overshoot] or 'none'}"),
         (not unmet or i > 0, f"target above D for over {FOLLOW_S:.0f} s: {len(unmet)} s"),
         (not slow_back, f"D back at the lobby's D {d0} within {back_s:.0f} s of a calm ({profile}): {'late at (s, after s) ' + str(slow_back) if slow_back else 'yes'}{f'; not judged at {not_judged} s (the race ends first)' if not_judged else ''}"),
@@ -791,6 +827,12 @@ def selftest():
     assert not failed(p, "target above D"), "a target above D in the warm-up failed the race"
     p = race_log(late=lambda t: (2, 4) if 200 <= t < 220 else (2, 2))
     assert failed(p, "target above D")
+    # A target a second above D right after a raise (smooth, one change a second), back to D the
+    # next second, is no rise not made; one that stays above D for 5 s is.
+    blip = lambda t: (6, 7) if 300 <= t < 301 else (6, 6) if 299 <= t < 330 else (2, 2)
+    assert not failed(race_log(late=blip, profile="smooth"), "target above D"), "a 1 s target blip failed"
+    stay = lambda t: (6, 7) if 300 <= t < 306 else (6, 6) if 299 <= t < 330 else (2, 2)
+    assert failed(race_log(late=stay, profile="smooth"), "target above D"), "a target 6 s above D passed"
     n += 1
     # 9. A clean link (a) and a slow joiner (d): D above its start, held share at 2% or more;
     #    underruns fail a clean link only (a slow joiner's are judged against the clean run's).
@@ -857,6 +899,17 @@ def selftest():
     four = [(100.0 + 50 * k, 2 + k % 2, 3 - k % 2, 3 - k % 2) for k in range(4)]
     assert not failed(race_log(delays=four), "changes of D")
     assert failed(race_log(delays=four + [(400.0, 2, 3, 3)]), "changes of D"), "5 changes of D passed"
+    # Sharp: 4 a spike episode (two Over Rev spikes, 2 -> 3 -> 4 -> 3 -> 2 each, pass); one
+    # episode's 5 fail; smooth's 4 are for the race.
+    up_down = lambda t0: [(t0, 2, 3, 3), (t0 + 2, 3, 4, 4), (t0 + 20, 4, 3, 3), (t0 + 25, 3, 2, 2)]
+    two = lambda t: (4, 4) if 200 <= t < 215 or 500 <= t < 515 else (2, 2)
+    assert not failed(race_log(delays=up_down(200.0) + up_down(500.0), late=two), "changes of D"), "two sharp spikes' 8 changes failed"
+    assert failed(race_log(delays=up_down(200.0) + up_down(500.0), late=two, profile="smooth"), "changes of D"), "smooth's 8 passed"
+    one = lambda t: (4, 4) if 200 <= t < 215 else (2, 2)
+    assert failed(race_log(delays=up_down(200.0) + [(400.0, 2, 3, 3)], late=one), "changes of D"), "one episode's 5 changes passed"
+    # Two bursts 5 s apart are one episode.
+    close = lambda t: (4, 4) if 200 <= t < 205 or 210 <= t < 215 else (2, 2)
+    assert failed(race_log(delays=up_down(200.0) + up_down(230.0)[:1], late=close), "changes of D")
     assert failed(race_log(delays=[(300.0, 2, 5, 3)]), "raises more than 1"), "a raise 2 over the target passed"
     assert not failed(race_log(delays=[(300.0, 2, 4, 3)]), "raises more than 1")
     assert not failed(race_log(delays=[(30.0, 2, 5, 3)]), "raises more than 1"), "a raise in the warm-up failed the race"
@@ -931,6 +984,17 @@ def selftest():
     cross_judge(cases)
     assert not cases[("g", "d")]["pass"] and "more than 5 ms over" in cases[("g", "d")]["fails"][0]
     n += 2
+    # 18. A run's report counts its own games and scenarios, not an earlier run's left in the folder.
+    import tempfile
+    base = "out/scratch" if os.path.isdir("out/scratch") else None
+    with tempfile.TemporaryDirectory(dir=base) as out:
+        for g, sc in (("srallyc", "a"), ("srallyc", "e"), ("overrev", "a"), ("daytona", "a")):
+            os.makedirs(os.path.join(out, g, sc))
+            json.dump({"pass": True}, open(os.path.join(out, g, sc, "result.json"), "w"))
+        assert sorted(load_cases(out)[1]) == [("daytona", "a"), ("overrev", "a"), ("srallyc", "a"), ("srallyc", "e")]
+        games, cases = load_cases(out, ("srallyc", "overrev"), ("a",))
+        assert sorted(cases) == [("overrev", "a"), ("srallyc", "a")] and games == ["overrev", "srallyc"], (games, cases)
+    n += 1
     print(f"link-boot-matrix judges: {n} cases passed")
     return 0
 
@@ -942,6 +1006,9 @@ if __name__ == "__main__":
         sys.exit(race_cmd(sys.argv[2:]))
     if len(sys.argv) == 3 and sys.argv[1] == "case":
         sys.exit(case_cmd(sys.argv[2]))
-    if len(sys.argv) == 3 and sys.argv[1] == "report":
-        sys.exit(report_cmd(sys.argv[2]))
+    if len(sys.argv) >= 3 and sys.argv[1] == "report":
+        rest, scens = sys.argv[3:], ()
+        if rest[:1] == ["--scenarios"] and len(rest) >= 2:
+            scens, rest = tuple(rest[1].split()), rest[2:]
+        sys.exit(report_cmd(sys.argv[2], tuple(rest), scens))
     sys.exit(__doc__)
