@@ -3213,7 +3213,7 @@ impl Play {
         let motion = |v: &GameSettings| !preview && v.motion_on();
         if (motion(&old), old.run_ahead) != (motion(&new), new.run_ahead) {
             let rom = self.settings.rom.clone();
-            if let Some(s) = self.session.as_mut().filter(|s| s.link.is_none()) {
+            if let Some(s) = self.session.as_mut().filter(|s| s.link.is_none() && s.net.is_none()) {
                 // Setting it again tries again after it was dropped.
                 s.run_ahead_dropped &= old.run_ahead == new.run_ahead;
                 let frames = if s.run_ahead_dropped { 0 } else { new.run_ahead };

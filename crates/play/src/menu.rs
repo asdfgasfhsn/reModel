@@ -1826,6 +1826,11 @@ fn motion_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &
         "The arcade board runs at 57.5 frames a second. Off shows one game frame per screen refresh: about 4% \
          fast, but smooth.",
     );
+    // In a link or network game the picture's recording is fixed at the start
+    // (the others would wait for a machine that changed): greyed, not changeable.
+    let fixed = view.running || view.link.is_some();
+    let was = rows.dim;
+    rows.dim = was || fixed;
     if !s.geo_chip {
         rows.toggle(
             ui,
@@ -1846,6 +1851,7 @@ fn motion_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &
         let help = run_ahead_help(view.game, view.run_ahead_dropped, view.run_ahead_room, s.run_ahead);
         rows.choose(ui, "Run-ahead", &mut s.run_ahead, &list, &help);
     }
+    rows.dim = was;
 }
 
 fn sound_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &View) {
@@ -3373,6 +3379,27 @@ mod tests {
         assert_eq!(r.s.run_ahead, 1);
         r.press(2, Nav::Down).press(5, Nav::Left);
         assert_eq!(r.s.run_ahead, 0);
+    }
+
+    /// A link or network game's menu greys Smooth motion and Run-ahead: they
+    /// change the machine, which the others cannot follow mid-game.
+    #[test]
+    fn motion_rows_are_greyed_in_a_network_game() {
+        let mut r = Rig::new("stcc");
+        r.s.smooth = false;
+        r.open_tab(Tab::Motion);
+        r.running = true;
+        r.press(1, Nav::Down).press(1, Nav::Right);
+        assert!(!r.s.smooth, "smooth motion changed in a network game");
+        r.press(1, Nav::Down).press(5, Nav::Right);
+        assert_eq!(r.s.run_ahead, 0, "run-ahead changed in a network game");
+        // The speed row stays live.
+        let mut r = Rig::new("stcc");
+        let exact = r.s.exact;
+        r.open_tab(Tab::Motion);
+        r.running = true;
+        r.press(1, Nav::Right);
+        assert_ne!(r.s.exact, exact);
     }
 
     #[test]

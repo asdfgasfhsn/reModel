@@ -713,7 +713,7 @@ fn fill<T: Copy>(q: &Mutex<Queue>, out: &mut [T], channels: usize, conv: impl Fn
         out.iter_mut().for_each(|s| *s = conv(0.0));
         return;
     }
-    if !q.primed && q.samples.len() as f64 >= q.target * q.rate * q.prime {
+    if !q.primed && (q.samples.len() / 2) as f64 >= q.target * q.rate * q.prime {
         q.primed = true;
     }
     if !q.primed {
@@ -745,6 +745,33 @@ fn fill<T: Copy>(q: &Mutex<Queue>, out: &mut [T], channels: usize, conv: impl Fn
 mod tests {
     use super::*;
     use model2::pacing::Pace;
+
+    /// Playing (again) starts at one full target queued, counted in frames:
+    /// the queue holds interleaved left, right samples, so half the target
+    /// in frames (the samples counted as frames) must not start it.
+    #[test]
+    fn reprime_waits_for_a_full_target_of_frames() {
+        let q = Mutex::new(Queue { rate: 1000.0, target: 0.1, prime: 1.0, ..Queue::default() });
+        let mut out = [1.0f32; 8];
+        // 100 frames wanted; 60 queued (120 samples): not yet, silence out.
+        q.lock().unwrap().samples.extend(std::iter::repeat_n(0.5, 120));
+        fill(&q, &mut out, 2, |v| v);
+        assert!(!q.lock().unwrap().primed, "started at 60% of the target");
+        assert!(out.iter().all(|s| *s == 0.0));
+        assert_eq!(q.lock().unwrap().samples.len(), 120, "nothing played before the prime");
+        // 100 frames queued (200 samples): plays.
+        q.lock().unwrap().samples.extend(std::iter::repeat_n(0.5, 80));
+        fill(&q, &mut out, 2, |v| v);
+        assert!(q.lock().unwrap().primed);
+        assert!(out.iter().all(|s| *s == 0.5));
+        // Running dry re-primes: a half-target refill does not restart it.
+        let mut big = [0.0f32; 1000];
+        fill(&q, &mut big, 2, |v| v);
+        assert!(!q.lock().unwrap().primed && q.lock().unwrap().underruns == 1);
+        q.lock().unwrap().samples.extend(std::iter::repeat_n(0.5, 100));
+        fill(&q, &mut out, 2, |v| v);
+        assert!(!q.lock().unwrap().primed);
+    }
 
     #[test]
     fn short_holds_are_not_slowness_and_long_ones_are() {

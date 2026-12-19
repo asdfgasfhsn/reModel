@@ -2427,7 +2427,8 @@ down while the queue is at or above its target, and it never pulls the pitch
 down by more than about 100 cents, a semitone, plus the queue's own 1% trim
 (`sound::NET_PITCH_CAP_CENTS`; picked by ear against 150 and 200 under
 `wifi-spiky`). A hold deeper than the queue drains it, and it re-primes after
-a short gap instead of sliding lower. Neither rule applies while the game is
+a short gap instead of sliding lower (it starts again once a full target of
+frames is queued). Neither rule applies while the game is
 steadily slow, and then the pitch follows the game down as in a single-player
 game, since a capped pitch would let the queue run dry every second or two for
 as long as it lasted. That is told from trouble on the link by the holds, not
@@ -2599,7 +2600,9 @@ or a hash moves. `REMODEL_TEST_NO_SLIP=1` (test only) turns that slip off. The s
 capped at one frame in any ten seconds and is skipped while a peer reports holds; the "schedule
 moved" line says how much has been slipped in all.
 
-**What is off.** Smooth motion and run-ahead (as in same-screen link play),
+**What is off.** Smooth motion and run-ahead (as in same-screen link play; their
+rows in the menu are greyed during a game, and a change made before the game
+starts is kept),
 texture packs' temporal parts, the bezel and photo mode as there, and
 **save states, quick save/load, Continue and Reset game**: the machines
 cannot be saved or reset alone (the menu says so). The session's settings
