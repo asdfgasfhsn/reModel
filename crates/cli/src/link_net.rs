@@ -35,7 +35,7 @@ const USAGE_NET: &str = "usage: remodel --game G link-net (--host [PORT] | --joi
   --eeprom FILE   host: the settings file all nodes start from, the game's own store (EEPROM, I/O board record, backup SRAM; default: the game's defaults)
   --fallback      host: a --eeprom file that is not this game's record starts the session from the defaults, as the player does (default: an error)
   --write-settings FILE  write the game's settings file in its store (the defaults, with --base-byte OFF:V set and the checksum fixed) and exit: a test's host file
-  --realtime      hold the machine to 60 frames a second (the stalls then are what a player would see)
+  --realtime      run at the arcade's 57.524 frames a second on the player's pacer (the stalls then are what a player would see)
   --leave-at F    say goodbye and stop at frame F (a test)
   fault injection on what this host sends (tests): --latency/--jitter MS added one way, --loss/--dup PCT, --seed;
   --faults SPEC       the same and more as `REMODEL_NET_FAULTS`: presets (wifi-good, wifi-busy, wifi-bad, wifi-spiky), burst loss, reordering, stalls, phases over time (e.g. `wifi-busy,seed=3` or `seed=5;20:clean;15:wifi-bad`; docs/play.md, Test hooks); use it instead of the flags above
@@ -457,104 +457,56 @@ fn run_session(
     // The machine is built: a peer not heard from yet is timed from here, not from the session's agreement.
     net.sess.begin();
     let started = Instant::now();
-    let mut next_frame = Instant::now();
-    let mut trace =
+    let trace =
         a.ram_trace.then(|| std::io::BufWriter::new(std::fs::File::create(frames_dir.join("ram-trace.txt")).unwrap()));
+    // The frames run on the player's pacer (`linknet::NetPacer`): with `--realtime` at the arcade
+    // rate, frames due on its clock and the session pumped every 2 ms between them; without, as fast
+    // as the others allow (a frame is always due).
+    let mut pacer = linknet::NetPacer::new(model2::pacing::FPS);
+    pacer.fast = !a.realtime;
+    let last = if a.leave_at != 0 { a.leave_at.min(a.frames) } else { a.frames };
+    pacer.stop_at = Some(last);
+    let mut r = Frames {
+        m: &mut m,
+        net: &mut net,
+        script: &script,
+        a,
+        frames_dir,
+        nodes,
+        trace,
+        stall_since: None,
+        stall_said: false,
+    };
     let mut end: Option<linknet::End> = None;
-    let mut left = false;
-    // Late frames (`--realtime`): this host fell behind its own 60 Hz schedule by its own
-    // work or a late wake-up, not by waiting for another host. On a busy machine these hold
-    // the peers (no D cures that: the delay rule reads the records' lateness, in which a host's
-    // own late frame cancels out; `link-net-test` reads these lines).
+    // Late frames (`--realtime`): this host fell behind its own schedule by its own work or a
+    // late wake-up, not by waiting for another host. On a busy machine these hold the peers (no
+    // D cures that: the delay rule reads the records' lateness, in which a host's own late frame
+    // cancels out; `link-net-test` reads these lines).
     let (mut late, mut latest) = (0u64, Duration::ZERO);
-    'frames: while m.frames < a.frames {
-        let f0 = m.frames;
-        while m.frames == f0 {
-            m.run_slice(u64::MAX).map_err(|s| format!("machine stopped: {s:?}"))?;
-        }
-        let frame = m.frames;
-        let mut stall_since: Option<Instant> = None;
-        let mut stall_said = false;
-        loop {
-            match net.boundary(frame, &mut [&mut m.bus]) {
-                Step::Done(log) => {
-                    for l in log {
-                        println!("frame {frame:>6}: {l}");
-                    }
-                    notices(&mut net, frame);
-                    break;
-                }
-                Step::Stalled => {
-                    notices(&mut net, frame);
-                    // A wait that does not end says what it waits for (once).
-                    let since = *stall_since.get_or_insert_with(Instant::now);
-                    if !stall_said && since.elapsed() > Duration::from_secs(3) {
-                        stall_said = true;
-                        println!(
-                            "link-net      waiting at boundary {frame} for (node, frame) {:?}; drop frames {:?}",
-                            net.hub.missing(frame, net.local_nodes()),
-                            (0..nodes).map(|n| net.hub.left_at(n)).collect::<Vec<_>>()
-                        );
-                    }
-                    std::thread::sleep(Duration::from_micros(100))
-                }
-                Step::End(e) => {
-                    end = Some(e);
-                    break 'frames;
-                }
-            }
-        }
-        if let Some(t) = trace.as_mut() {
-            use std::io::Write;
-            let h = m.bus.link_ram().map_or(0, |r| linknet::fnv(linknet::FNV_START, r));
-            let _ = writeln!(t, "{frame} {h:016x} {:#x}", m.cpu.ip);
-        }
-        script.apply(m.frames, &mut m.bus);
-        if a.realtime {
-            next_frame += Duration::from_nanos(16_666_667);
-            // Behind with no wait for another host, or woken late from the sleep: this host's own lateness.
-            let behind = match next_frame.checked_duration_since(Instant::now()) {
-                Some(_) => {
-                    // The session is pumped every 2 ms while the frame waits, as the player's pacer
-                    // does (`linknet::pacer::PUMP`): the others' records are taken, and their lateness
-                    // stamped, as they arrive, not once a frame (which read a clean loopback link
-                    // as up to a frame late, and asked for D 3).
-                    while let Some(d) = next_frame.checked_duration_since(Instant::now()) {
-                        std::thread::sleep(d.min(linknet::pacer::PUMP));
-                        net.pump();
-                    }
-                    Instant::now().saturating_duration_since(next_frame)
-                }
-                // Behind (a hold): the frames lost are not made up in a sprint.
-                None => {
-                    let now = Instant::now();
-                    let by = now - next_frame;
-                    next_frame = now;
-                    if stall_since.is_some() {
-                        Duration::ZERO
-                    } else {
-                        by
-                    }
-                }
-            };
-            if behind > Duration::from_millis(4) {
+    // (The last frame's boundary too: a frame is counted when it has run, and its boundary
+    // may still be held.)
+    while r.m.frames < last || pacer.held() {
+        if a.realtime && !pacer.held() {
+            let due = pacer.due_at(r.m.frames).filter(|d| *d <= Instant::now());
+            if let Some(behind) = due.map(|d| d.elapsed()).filter(|b| *b > Duration::from_millis(4)) {
                 late += 1;
                 latest = latest.max(behind);
-                println!("link-net      late at frame {frame} by {:.1} ms", behind.as_secs_f64() * 1000.0);
+                println!("link-net      late at frame {} by {:.1} ms", r.m.frames + 1, behind.as_secs_f64() * 1000.0);
             }
         }
-        if a.hash_every > 0 && frame.is_multiple_of(a.hash_every) {
-            m.bus.geo.sync();
-            println!("frame {frame:>6}: state hash {:016x}", m.bus.state_hash());
-        }
-        if (a.shot_every > 0 && frame.is_multiple_of(a.shot_every)) || a.shot_at.contains(&frame) {
-            shot(std::slice::from_mut(&mut m), &frames_dir.join(format!("{frame:06}.png")));
-        }
-        if a.leave_at != 0 && frame >= a.leave_at {
-            net.sess.bye("left");
-            left = true;
+        let w = pacer.wake(&mut r).map_err(|s| format!("machine stopped: {s:?}"))?;
+        if let Some(e) = w.end {
+            end = Some(e);
             break;
         }
+        let wait = w.at.saturating_duration_since(Instant::now());
+        // (Without --realtime a held boundary is tried every 100 us, not the pacer's 500.)
+        std::thread::sleep(if a.realtime { wait } else { wait.min(Duration::from_micros(100)) });
+    }
+    let left = end.is_none() && a.leave_at != 0 && r.m.frames >= a.leave_at;
+    drop(r);
+    if left {
+        net.sess.bye("left");
     }
     if end.is_none() && !left {
         net.linger(a.frames, Duration::from_secs(3));
@@ -579,20 +531,20 @@ fn run_session(
         );
     }
     println!(
-        "link-net      late frames {late} of {} (behind 60 Hz by over 4 ms of its own, longest {:.1} ms)",
+        "link-net      late frames {late} of {} (behind the 57.524 Hz schedule by over 4 ms of its own, longest {:.1} ms)",
         m.frames,
         latest.as_secs_f64() * 1000.0
     );
     println!(
-        "link-net      sent {} packets {:.1} KB ({:.0} bytes a frame, {:.1} KB/s at 60 frames/s), received {} packets {:.1} KB ({:.0} bytes a frame, {:.1} KB/s at 60 frames/s), duplicate records {}, malformed packets {}, dropped by fault injection {}, state checks passed {}",
+        "link-net      sent {} packets {:.1} KB ({:.0} bytes a frame, {:.1} KB/s at 57.5 frames/s), received {} packets {:.1} KB ({:.0} bytes a frame, {:.1} KB/s at 57.5 frames/s), duplicate records {}, malformed packets {}, dropped by fault injection {}, state checks passed {}",
         ss.pkts_tx,
         ss.bytes_tx as f64 / 1024.0,
         ss.bytes_tx as f64 / m.frames.max(1) as f64,
-        ss.bytes_tx as f64 / m.frames.max(1) as f64 * 60.0 / 1024.0,
+        ss.bytes_tx as f64 / m.frames.max(1) as f64 * model2::pacing::FPS / 1024.0,
         ss.pkts_rx,
         ss.bytes_rx as f64 / 1024.0,
         ss.bytes_rx as f64 / m.frames.max(1) as f64,
-        ss.bytes_rx as f64 / m.frames.max(1) as f64 * 60.0 / 1024.0,
+        ss.bytes_rx as f64 / m.frames.max(1) as f64 * model2::pacing::FPS / 1024.0,
         ss.dup_recs,
         ss.bad,
         ss.lost_by_fault,
@@ -615,6 +567,102 @@ fn run_session(
             Ok(ExitCode::from(2))
         }
         None => Ok(ExitCode::SUCCESS),
+    }
+}
+
+/// The machine as the pacer drives it: the frame, then its boundary and what follows it (the
+/// trace, the scripted inputs for the next frame, hashes and pictures).
+struct Frames<'a> {
+    m: &'a mut model2::Machine,
+    net: &'a mut NetLink,
+    script: &'a model2::input::InputScript,
+    a: &'a Args,
+    frames_dir: &'a Path,
+    nodes: usize,
+    trace: Option<std::io::BufWriter<std::fs::File>>,
+    /// The boundary now held, since when, and whether the wait has been reported.
+    stall_since: Option<Instant>,
+    stall_said: bool,
+}
+
+impl linknet::Runner for Frames<'_> {
+    type Error = i960::cpu::Stop;
+
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn frames(&self) -> u64 {
+        self.m.frames
+    }
+
+    fn run_frame(&mut self) -> Result<(), Self::Error> {
+        let f0 = self.m.frames;
+        while self.m.frames == f0 {
+            self.m.run_slice(u64::MAX)?;
+        }
+        Ok(())
+    }
+
+    fn boundary(&mut self) -> linknet::Pass {
+        let frame = self.m.frames;
+        match self.net.boundary(frame, &mut [&mut self.m.bus]) {
+            Step::Done(log) => {
+                for l in log {
+                    println!("frame {frame:>6}: {l}");
+                }
+                notices(self.net, frame);
+                self.stall_since = None;
+                self.stall_said = false;
+                self.after_frame(frame);
+                linknet::Pass::Done
+            }
+            Step::Stalled => {
+                notices(self.net, frame);
+                // A wait that does not end says what it waits for (once).
+                let since = *self.stall_since.get_or_insert_with(Instant::now);
+                if !self.stall_said && since.elapsed() > Duration::from_secs(3) {
+                    self.stall_said = true;
+                    let nodes = self.nodes;
+                    println!(
+                        "link-net      waiting at boundary {frame} for (node, frame) {:?}; drop frames {:?}",
+                        self.net.hub.missing(frame, self.net.local_nodes()),
+                        (0..nodes).map(|n| self.net.hub.left_at(n)).collect::<Vec<_>>()
+                    );
+                }
+                linknet::Pass::Held
+            }
+            Step::End(e) => linknet::Pass::End(e),
+        }
+    }
+
+    fn pump(&mut self) {
+        self.net.pump();
+        notices(self.net, self.m.frames);
+    }
+
+    fn keepalive(&mut self) {
+        self.pump();
+    }
+}
+
+impl Frames<'_> {
+    fn after_frame(&mut self, frame: u64) {
+        let m = &mut *self.m;
+        if let Some(t) = self.trace.as_mut() {
+            use std::io::Write;
+            let h = m.bus.link_ram().map_or(0, |r| linknet::fnv(linknet::FNV_START, r));
+            let _ = writeln!(t, "{frame} {h:016x} {:#x}", m.cpu.ip);
+        }
+        self.script.apply(m.frames, &mut m.bus);
+        let a = self.a;
+        if a.hash_every > 0 && frame.is_multiple_of(a.hash_every) {
+            m.bus.geo.sync();
+            println!("frame {frame:>6}: state hash {:016x}", m.bus.state_hash());
+        }
+        if (a.shot_every > 0 && frame.is_multiple_of(a.shot_every)) || a.shot_at.contains(&frame) {
+            shot(std::slice::from_mut(m), &self.frames_dir.join(format!("{frame:06}.png")));
+        }
     }
 }
 

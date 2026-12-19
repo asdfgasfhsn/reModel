@@ -295,7 +295,8 @@ impl NetPlay {
         )
     }
 
-    /// What this machine knew when D changed, in words: who was held, or the calm that lowered it.
+    /// What this machine knew when D changed, in words: what the lateness asked for (what
+    /// decides), then who was held.
     fn delay_reason(&self, old: usize, new: usize) -> String {
         let sess = &self.link.sess;
         let mine = sess.held_pct;
@@ -305,22 +306,19 @@ impl NetPlay {
         let need = &self.link.need;
         let worst_pair = need.pairs.iter().max_by(|a, b| a.half.total_cmp(&b.half));
         let late = match (need.target, worst_pair) {
-            (Some(t), Some(p)) => format!(
-                "; the lateness asks for {t} ({} and {}: {:.2} frames)",
+            (Some(t), Some(p)) => Some(format!(
+                "the lateness asks for {t} ({} and {}: {:.2} frames)",
                 sess.name_of(p.a),
                 sess.name_of(p.b),
                 p.half
-            ),
-            _ => String::new(),
+            )),
+            _ => None,
         };
-        if new < old {
-            return format!("calm, held {mine}% of 4 s{late}");
-        }
-        match worst {
-            Some(w) if w.held_pct > mine => format!("{} held {}% of 4 s{late}", sess.name_of(w.host), w.held_pct),
-            _ if mine > 0 => format!("this machine held {mine}% of 4 s{late}"),
-            _ => format!("raised{late}"),
-        }
+        let held = match worst {
+            Some(w) if w.held_pct > mine => format!("{} held {}% of 4 s", sess.name_of(w.host), w.held_pct),
+            _ => format!("this machine held {mine}% of 4 s"),
+        };
+        netverdict::delay_why(new < old, late, &held)
     }
 
     /// This machine's schedule ahead of the furthest behind, frames (0 until measured).

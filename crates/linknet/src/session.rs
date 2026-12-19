@@ -148,7 +148,8 @@ struct Peer {
     /// A record of ours the peer has not been sent yet.
     fresh: bool,
     rtt_ms: Option<f32>,
-    /// The last round trips measured (raw), for the delay decision's percentile.
+    /// The last round trips measured (raw), for the panel's percentile (the delay follows the
+    /// records' lateness, not the pings).
     rtts: std::collections::VecDeque<f32>,
     /// The share of its boundaries (percent, last few seconds) the peer says it held.
     held_pct: u8,
@@ -166,6 +167,18 @@ struct Peer {
     /// The peer's checkpoint hashes not yet compared, and the frames already compared.
     hashes: BTreeMap<u64, u64>,
     compared: std::collections::BTreeSet<u64>,
+}
+
+impl Peer {
+    /// The 95th percentile of the one-way delay (half the round trip, ms) over the last
+    /// round trips, if there are at least 8.
+    fn one_way_p95(&self) -> Option<f32> {
+        (self.rtts.len() >= 8).then(|| {
+            let mut v: Vec<f32> = self.rtts.iter().copied().collect();
+            v.sort_by(|a, b| a.total_cmp(b));
+            v[((v.len() as f32 * 0.95).ceil() as usize).clamp(1, v.len()) - 1] / 2.0
+        })
+    }
 }
 
 pub struct Session {
@@ -327,12 +340,7 @@ impl Session {
         (0..self.peers.len())
             .filter(|&h| self.dep[h].is_none())
             .filter_map(|h| self.peers[h].as_ref())
-            .filter(|p| p.rtts.len() >= 8)
-            .map(|p| {
-                let mut v: Vec<f32> = p.rtts.iter().copied().collect();
-                v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                v[((v.len() as f32 * 0.95).ceil() as usize).clamp(1, v.len()) - 1] / 2.0
-            })
+            .filter_map(Peer::one_way_p95)
             .fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b))))
     }
 
@@ -362,11 +370,7 @@ impl Session {
             .filter(|&h| self.dep[h].is_none())
             .filter_map(|h| {
                 let p = self.peers[h].as_ref()?;
-                let one_way_p95 = (p.rtts.len() >= 8).then(|| {
-                    let mut v: Vec<f32> = p.rtts.iter().copied().collect();
-                    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                    v[((v.len() as f32 * 0.95).ceil() as usize).clamp(1, v.len()) - 1] / 2.0
-                });
+                let one_way_p95 = p.one_way_p95();
                 Some(PeerView {
                     host: h,
                     held_pct: p.held_pct,

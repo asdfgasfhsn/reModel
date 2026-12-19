@@ -5,6 +5,20 @@
                                         and print one summary line
   link-boot-matrix.py report OUT_DIR    read OUT_DIR/*/*/result.json, write OUT_DIR/boot-matrix-report.md
                                         and exit 1 if any case failed
+  link-boot-matrix.py race LOG...       a two-machine race's `--perf-log` files (the host's first): the
+                                        acceptance numbers of out/scratch/acceptance-races.md, a line
+                                        each and PASS or FAIL; exit 1 if any failed
+
+Judges (docs/hw/link-board.md 12.10, the link review's section 4), from 5 s after frame 0 to the
+frame the harness waits for (link ready + AFTER s; what comes after is the players being stopped):
+every case: link ready, speed, no early drop, no misleading verdict. Clean (a b c f3 f4): D never
+above the D the session started with, held share under 2%, no underrun. A slow joiner (d d5 d8
+db): D never above the start, held share under 2%, underruns at most the clean run's + 1, and for
+d the host's round trip p95 within 5 ms of the clean run's. Spikes (e: the sharp profile, es:
+smooth): on the host, D reaches the lateness target within 5 s whenever it is below it, and a
+raise goes no more than 1 above the largest target of the 5 s before it; on every player, D
+within the profile's ceiling, no raise once the target is back at 2, and D back down after the
+calm (sharp: at 2 within 10 s; smooth: lowered within 40 s), when the run lasts that long.
 
 A player's `--perf-log` prints a `net` line a second (frame, delay, held share, underruns,
 boundaries, holds), a `late` line a second (what the delay rule reads: the D in force, the
@@ -21,7 +35,13 @@ SKIP_S = 5.0  # speed is judged from this many seconds after frame 0
 WINDOW_S = 5.0
 PASS_AVG = 95.0
 PASS_MIN_WINDOW = 85.0
-LATE_LAG_S = 5.0  # time for an announced change to land, for the look-ahead reading of the target against D
+FOLLOW_S = 5.0  # D reaches the lateness target within this
+HELD_MAX = 2.0  # held share, %, clean and slow-joiner cases
+CALM_D = 2  # the least D (linknet::AUTO_MIN): where the spike cases come back to
+# By profile: the ceiling, and how long after the target is back at CALM_D the D in force must
+# have come down (sharp: all the way; smooth: by one at least, its 30 s calm plus the window).
+PROFILES = {"sharp": (5, 10.0), "smooth": (8, 40.0)}
+CLEAN = ("a", "b", "c", "f3", "f4")
 
 NET = re.compile(
     r"^\[\s*([\d.]+)s\] net\s+frame (\d+) D (\d+) held ([\d.]+)% lead ([+-][\d.]+) rtt (\S+) p95 (\S+) "
@@ -31,6 +51,8 @@ READY = re.compile(r"link\s+frame (\d+): link ready")
 VERDICT = re.compile(r"^\[\s*([\d.]+)s\] net verdict\s+(.*)$")
 LATE = re.compile(r"^\[\s*([\d.]+)s\] late\s+D (\d+) target (\S+) profile (\S+) pairs (.*) offset (.*)$")
 DELAY = re.compile(r"^\[\s*([\d.]+)s\] delay\s+(.*)$")
+CHANGE = re.compile(r"^(\d+) -> (\d+) ")
+ASKS = re.compile(r"the lateness asks for (\d+)")
 DROP = re.compile(r"net link play: (P\d+) dropped at frame (\d+)")
 LEFT = re.compile(r"net link play: (P\d+) left")
 
@@ -46,8 +68,9 @@ def meta(case):
     return m
 
 
-def player(path, scenario):
-    """Everything measured from one player's log."""
+def player(path, scenario, after=None):
+    """Everything measured from one player's log (`after`: the seconds past link ready the
+    harness ran it for; what comes later is not judged)."""
     r = {"log": os.path.basename(path), "net": [], "late": [], "verdicts": [], "delays": [], "drops": [], "left": []}
     ready = None
     for line in open(path, errors="replace"):
@@ -92,13 +115,18 @@ def player(path, scenario):
     t0 = t1 - f1 / ARCADE_FPS  # when frame 0 was made (the lockstep's start)
     r["t0"] = t0
     r["last_frame"] = net[-1][1]
+    # The frame the harness waited for: the players are stopped some time after it, and the
+    # first to stop holds the others (an underrun, a hold), which is not the link's.
+    stop = ready + after * ARCADE_FPS if ready is not None and after else None
+    r["stop_frame"] = stop
     if ready is not None:
         # the first net line at or after the ready frame, interpolated back to the frame itself
         for (t, f, *_rest) in net:
             if f >= ready:
                 r["ready_s"] = t - (f - ready) / ARCADE_FPS - t0
                 break
-    pts = [p for p in net if p[0] >= t0 + SKIP_S]
+    pts = [p for p in net if p[0] >= t0 + SKIP_S and (stop is None or p[1] <= stop)]
+    r["t_end"] = pts[-1][0] if pts else None
     if len(pts) >= 2:
         a, b = pts[0], pts[-1]
         r["avg_speed"] = (b[1] - a[1]) / (b[0] - a[0]) / ARCADE_FPS * 100
@@ -126,11 +154,12 @@ def player(path, scenario):
         # The round trip's 95th percentile (ms) as the panel had it, median over the run from 5 s on.
         p95s = sorted(p[8] for p in pts if p[8] is not None)
         r["p95_ms"] = p95s[len(p95s) // 2] if p95s else None
-    # The lateness target against the D in force: D follows it (at once up, to the profile's
-    # ceiling), so a target over D + 1 is a spike beyond the ceiling or a change still landing.
-    # Reported, not judged. Strict: against the D in force that very second. Look-ahead: against
-    # the most D reached within LATE_LAG_S.
-    late = r["late"]
+    # The lateness target against the D in force: D follows it at once up (the target is
+    # already within the profile's ceiling), so a target above every D of the next FOLLOW_S is
+    # a rise not made.
+    t_end = r.get("t_end")
+    late = [x for x in r["late"] if t_end is None or x[0] <= t_end]
+    r["late"] = late
     r["target_max"] = max((x[3] for x in late if x[3] is not None), default=None)
     r["profile"] = late[-1][2] if late else None
     r["half_max"] = max((x[4] for x in late if x[4] is not None), default=None)
@@ -138,23 +167,91 @@ def player(path, scenario):
     # reading as one that needs more D.
     first = next((x for x in late if x[4] is not None), None)
     r["half_first"] = first and (round(first[0] - t0, 1), first[4])
-    r["target_over_now"] = [(x[0] - t0, x[3], x[1]) for x in late if x[3] is not None and x[3] > x[1] + 1]
-    r["target_over"] = []
+    r["unmet"] = []
     for x in late:
-        if x[3] is None:
+        if x[3] is None or x[3] <= x[1] or (late[-1][0] - x[0]) < FOLLOW_S:
             continue
-        d_soon = max(y[1] for y in late if x[0] <= y[0] <= x[0] + LATE_LAG_S)
-        if x[3] > d_soon + 1:
-            r["target_over"].append((x[0] - t0, x[3], d_soon))
+        d_soon = max(y[1] for y in late if x[0] <= y[0] <= x[0] + FOLLOW_S)
+        if x[3] > d_soon:
+            r["unmet"].append((x[0] - t0, x[3], d_soon))
+    # The changes of D this player saw, (s, old, new), within the judged run.
+    r["changes"] = []
+    asked = {}
+    for t, text in r["delays"]:
+        m = CHANGE.match(text)
+        if m and (t_end is None or t <= t_end):
+            r["changes"].append((t, int(m.group(1)), int(m.group(2))))
+            a = ASKS.search(text)
+            if a:
+                asked[t] = int(a.group(1))
+    # A raise above the target, + 1: what the lateness asked for when this machine saw the
+    # change (its `delay` line), or the largest target of the `late` lines of the FOLLOW_S
+    # before it (once a second: the target can move between them).
+    r["overshoot"] = []
+    for t, old, new in r["changes"]:
+        if new > old:
+            seen = [x[3] for x in late if x[3] is not None and t - FOLLOW_S <= x[0] <= t]
+            seen += [asked[t]] if t in asked else []
+            if seen and new > max(seen) + 1:
+                r["overshoot"].append((t - t0, old, new, max(seen)))
+    # The calm: from the last second the target was above CALM_D.
+    hot = [x[0] for x in late if x[3] is not None and x[3] > CALM_D]
+    r["calm_from"] = hot[-1] if hot else None
     return r
+
+
+def judge_link(scen, profile, i, p):
+    """The link's own judges for one player (see the module's notes): the failures, in words."""
+    out = []
+    if p.get("delay_max") is None:
+        return out
+    held, under = p.get("held_pct"), p.get("underruns")
+    if scen in CLEAN or scen.startswith("d"):
+        why = "a clean link" if scen in CLEAN else "a slow joiner"
+        if p["delay_max"] > p["delay_start"]:
+            out.append(f"D rose from {p['delay_start']} to {p['delay_max']} on {why}")
+        if held is not None and held >= HELD_MAX:
+            out.append(f"held {held:.1f}% of boundaries on {why} (want under {HELD_MAX:.0f}%)")
+    if scen in CLEAN and under:
+        out.append(f"{under} underruns on a clean link (want none)")
+    if not scen.startswith("e"):
+        return out
+    ceiling, back_s = PROFILES.get(profile, PROFILES["sharp"])
+    if p["delay_max"] > ceiling:
+        out.append(f"D reached {p['delay_max']}, over the {profile} profile's ceiling {ceiling}")
+    if i == 0:
+        # The host decides: it follows the target up, and no further.
+        for t, tg, d in p.get("unmet", [])[:1]:
+            out.append(f"the lateness target {tg} at {t:.0f} s, but D only {d} within {FOLLOW_S:.0f} s ({len(p['unmet'])} s in all)")
+        for t, old, new, tg in p.get("overshoot", [])[:1]:
+            out.append(f"D raised {old} -> {new} at {t:.0f} s, over the lateness target ({tg}, the most it was in the {FOLLOW_S:.0f} s before) + 1")
+    calm = p.get("calm_from")
+    if calm is None:
+        return out
+    t0, end = p["t0"], p.get("t_end")
+    late_raise = [(t, a, b) for t, a, b in p.get("changes", []) if b > a and t > calm + 1]
+    if late_raise:
+        t, a, b = late_raise[0]
+        out.append(f"D raised {a} -> {b} at {t - t0:.0f} s, after the target was back at {CALM_D} ({calm - t0:.0f} s)")
+    d_calm = max([x[1] for x in p["late"] if abs(x[0] - calm) <= 1.1] or [CALM_D])
+    if end is None or end - calm < back_s or d_calm <= CALM_D:
+        return out
+    if profile == "smooth":
+        if not any(b < a and calm < t <= calm + back_s for t, a, b in p.get("changes", [])):
+            out.append(f"D {d_calm} not lowered within {back_s:.0f} s of the target back at {CALM_D} ({calm - t0:.0f} s)")
+    elif p["delay_end"] != CALM_D:
+        out.append(f"D {p['delay_end']} at the end, {end - calm:.0f} s after the target was back at {CALM_D} (want {CALM_D})")
+    return out
 
 
 def judge(case, m):
     """Pass/fail and the notes, from the players' measurements."""
     scen = m.get("scenario", "")
-    players = [player(os.path.join(case, f), scen) for f in sorted(os.listdir(case)) if re.fullmatch(r"p\d+\.log", f)]
+    after = float(m["after"]) if m.get("after") else None
+    players = [player(os.path.join(case, f), scen, after) for f in sorted(os.listdir(case)) if re.fullmatch(r"p\d+\.log", f)]
     nodes = int(m.get("nodes", len(players)))
     faulty = scen.startswith("e")
+    profile = m.get("profile") or "sharp"
     fails, notes = [], []
     res = {"scenario": scen, "game": m.get("game"), "nodes": nodes, "players": [], "fails": fails, "notes": notes}
     if len(players) < nodes:
@@ -172,21 +269,7 @@ def judge(case, m):
                 fails.append(f"{name}: average speed {p['avg_speed']:.0f}% from {SKIP_S:.0f} s on (want {PASS_AVG:.0f}%)")
             if p["min_window"] is not None and p["min_window"] < PASS_MIN_WINDOW:
                 fails.append(f"{name}: a 5 s window at {p['min_window']:.0f}% (want {PASS_MIN_WINDOW:.0f}%)")
-        # A slow-redraw or slow-frame joiner (d, d5, d8, db): its frames run on the pacer's timer,
-        # so D does not move for it (rc7 went 2 to 3 for d).
-        if scen.startswith("d") and p.get("delay_max") is not None and p["delay_max"] > p["delay_start"]:
-            fails.append(f"{name}: D rose from {p['delay_start']} to {p['delay_max']} for a slow-redraw joiner")
-        # The lateness target over D + 1: reported, not judged.
-        if p.get("target_over_now"):
-            t, tg, d = p["target_over_now"][0]
-            soon = p.get("target_over") or []
-            notes.append(
-                f"{name}: (not judged) the lateness target {tg} over the D {d} in force + 1 "
-                f"at {t:.0f} s, {len(p['target_over_now'])} s in all (strict reading); over the most D "
-                f"reached within {LATE_LAG_S:.0f} s + 1 for {len(soon)} s"
-                + (f" (first {soon[0][1]} against {soon[0][2]} at {soon[0][0]:.0f} s)" if soon else "")
-                + " (look-ahead reading)"
-            )
+        fails.extend(f"{name}: {f}" for f in judge_link(scen, profile, i, p))
         # drops: only those well before the end are unexpected (killing both players at the end
         # makes the first to go look like a drop to the other)
         for who, f in p["drops"]:
@@ -231,8 +314,8 @@ def judge(case, m):
                 "profile": p.get("profile"),
                 "half_max": p.get("half_max"),
                 "half_first": p.get("half_first"),
-                "over_strict_s": len(p.get("target_over_now") or []),
-                "over_lag_s": len(p.get("target_over") or []),
+                "unmet_s": len(p.get("unmet") or []),
+                "changes": [(round(t - p["t0"], 1), a, b) for t, a, b in p.get("changes", [])],
                 "verdicts": [f"{t:.0f}s {v}" for t, v in p["verdicts"]],
                 "drops": p["drops"],
                 "windows": [(round(a, 1), round(b)) for a, b in p.get("windows", [])],
@@ -290,7 +373,10 @@ def report_cmd(out):
     L += [
         "Real `remodel-play` players over loopback, each on a private headless sway. Cell: result, link ready frame",
         "(`r928`), then average speed % from 5 s after frame 0 / lowest 5 s window %. Pass: link ready in every player,",
-        f"average >= {PASS_AVG:.0f}%, no window under {PASS_MIN_WINDOW:.0f}%, no unexpected drop, no clean-run verdict but Network fine. The lateness target D follows is reported, not judged: the seconds it was over D + 1 (a spike beyond the profile's ceiling, or a change still landing), against the D in force (strict) and against the most D reached within 5 s (look-ahead).",
+        f"average >= {PASS_AVG:.0f}%, no window under {PASS_MIN_WINDOW:.0f}%, no unexpected drop, no clean-run verdict but Network fine; "
+        f"clean and slow-joiner cases: D never above its start, held under {HELD_MAX:.0f}%, no underrun clean (a slow joiner: the clean run's + 1); "
+        f"spikes (e sharp, es smooth): D reaches the lateness target within {FOLLOW_S:.0f} s, no raise more than 1 over it, within the profile's ceiling, "
+        "no raise after the calm, and back down after it (sharp: at 2 within 10 s, smooth: lowered within 40 s). Judged from 5 s after frame 0 to the frame the harness waits for.",
         "Worst player of the case is shown. `-` = not run or skipped. State hashes: remodel-play prints none, so not compared.",
         "",
     ]
@@ -305,6 +391,11 @@ def report_cmd(out):
         clean = cases.get((g, "a"))
         if not s.startswith("d") or clean is None:
             continue
+        # Underruns: a slow joiner's machines at most the clean run's + 1 (player by player).
+        for p, c in zip(r["players"], clean["players"]):
+            if p.get("underruns") is not None and c.get("underruns") is not None and p["underruns"] > c["underruns"] + 1:
+                r["fails"].append(f"{p['name']}: {p['underruns']} underruns against {c['underruns']} in the clean run (want at most 1 more)")
+                r["pass"] = False
         mine, base = r["players"][0].get("p95_ms"), clean["players"][0].get("p95_ms")
         if mine is not None and base is not None:
             line = f"host round trip p95 {mine:.1f} ms against {base:.1f} ms clean"
@@ -332,14 +423,14 @@ def report_cmd(out):
                 f"held {p['held_pct'] and round(p['held_pct'], 1)}% (panel max {p['max_panel_held']}%), underruns {p['underruns']} "
                 f"(total {p['underruns_total']}), D end {p['delay_end']} max {p['delay_max']}, {p['delay_changes']} delay lines, "
                 f"delay profile {p.get('profile')}, lateness target max {p.get('target_max')} half-sum max {p.get('half_max')} first {p.get('half_first')} "
-                f"(s, frames), target over D + 1 for {p.get('over_strict_s')} s strict, {p.get('over_lag_s')} s look-ahead; "
+                f"(s, frames), target above D for over {FOLLOW_S:.0f} s: {p.get('unmet_s')} s; D changes (s, from, to) {p.get('changes')}; "
                 f"windows {p['windows']}"
             )
             for v in p["verdicts"]:
                 L.append(f"    - verdict {v}")
         L.append("")
         nfail += not r["pass"]
-    L += ["## Timing per case", "", "| game | scenario | player | ready s from frame 0 | frames/57.52 | avg % | min 5 s % | held % | underruns (after 5 s/total) | D end/max | profile/target max (half-sum max, frames) | target over D + 1, s (strict/look-ahead) | p95 ms | verdicts |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    L += ["## Timing per case", "", "| game | scenario | player | ready s from frame 0 | frames/57.52 | avg % | min 5 s % | held % | underruns (after 5 s/total) | D end/max | profile/target max (half-sum max, frames) | target unmet 5 s, s | p95 ms | verdicts |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for (g, s), r in sorted(cases.items()):
         for p in r["players"]:
             exp = p["ready_frame"] / ARCADE_FPS if p["ready_frame"] else None
@@ -347,7 +438,7 @@ def report_cmd(out):
             L.append(
                 f"| {g} | {s} | {p['name']} | {f(p['ready_s'])} | {f(exp)} | {f(p['avg_speed'], 0)} | {f(p['min_window'], 0)} | "
                 f"{f(p['held_pct'])} | {p['underruns']}/{p['underruns_total']} | {p['delay_end']}/{p['delay_max']} | "
-                f"{p.get('profile') or '-'}/{p.get('target_max') if p.get('target_max') is not None else '-'} ({f(p.get('half_max'), 2)}) | {p.get('over_strict_s', '-')}/{p.get('over_lag_s', '-')} | {f(p.get('p95_ms'))} | "
+                f"{p.get('profile') or '-'}/{p.get('target_max') if p.get('target_max') is not None else '-'} ({f(p.get('half_max'), 2)}) | {p.get('unmet_s', '-')} | {f(p.get('p95_ms'))} | "
                 f"{'; '.join(p['verdicts']) or '-'} |"
             )
     open(os.path.join(out, "boot-matrix-report.md"), "w").write("\n".join(L) + "\n")
@@ -356,7 +447,81 @@ def report_cmd(out):
     return 1 if nfail else 0
 
 
+# The two-machine races (the link review's section 4, out/scratch/acceptance-races.md).
+RACE_WARMUP_S = float(os.environ.get("WARMUP", "60"))  # the boot, the link check, coins and the selects
+RACE_SPEED = 99.0
+RACE_WINDOW = 95.0
+RACE_CHANGES = 4
+RACE_UNDERRUNS_10MIN = 2.0
+
+
+def race_cmd(logs):
+    """Judge a race's logs (see RACE_*): one block a machine, then the verdict lines side by side."""
+    fails = []
+    for i, path in enumerate(logs):
+        name = "host" if i == 0 else f"join{i}"
+        p = player(path, "race")
+        net = p["net"]
+        if len(net) < 10:
+            fails.append(f"{name}: too few net lines in {path} (was it run with --perf-log?)")
+            continue
+        start, end = net[0][0] + RACE_WARMUP_S, net[-1][0] - 5.0
+        pts = [x for x in net if start <= x[0] <= end]
+        if len(pts) < 2:
+            fails.append(f"{name}: under {RACE_WARMUP_S:.0f} s of net lines after the warm-up in {path}")
+            continue
+        # Seconds in which no frame was made at all (a pause, or an outage): left out of the
+        # speed, listed so they can be matched with the pauses made on purpose.
+        frozen, wins = [], []
+        for a, b in zip(pts, pts[1:]):
+            if b[1] == a[1]:
+                frozen.append(a[0])
+        made = sum(b[1] - a[1] for a, b in zip(pts, pts[1:]) if b[1] != a[1])
+        secs = sum(b[0] - a[0] for a, b in zip(pts, pts[1:]) if b[1] != a[1])
+        avg = made / secs / ARCADE_FPS * 100 if secs else None
+        i0 = 0
+        while i0 < len(pts):
+            j = i0 + 1
+            while j < len(pts) and pts[j][0] - pts[i0][0] < WINDOW_S:
+                j += 1
+            if j >= len(pts):
+                break
+            if not any(pts[i0][0] <= f < pts[j][0] for f in frozen):
+                wins.append((pts[i0][0], (pts[j][1] - pts[i0][1]) / (pts[j][0] - pts[i0][0]) / ARCADE_FPS * 100))
+            i0 = j
+        low = min(wins, key=lambda w: w[1]) if wins else None
+        a, b = pts[0], pts[-1]
+        held = (b[6] - a[6]) / (b[5] - a[5]) * 100 if b[5] > a[5] else 0.0
+        mins = (b[0] - a[0]) / 60
+        under = b[4] - a[4]
+        changes = [c for c in p["changes"] if c[0] >= net[0][0]]
+        print(f"{name} ({os.path.basename(path)}): {mins:.1f} min judged, profile {p.get('profile')}")
+        checks = [
+            (avg is not None and avg >= RACE_SPEED, f"speed {avg and round(avg, 1)}% (want {RACE_SPEED:.0f}%+)"),
+            (low is None or low[1] >= RACE_WINDOW, f"lowest 5 s window {low and round(low[1])}% at {low and round(low[0])} s (want {RACE_WINDOW:.0f}%+)"),
+            (held < HELD_MAX, f"held {held:.2f}% of boundaries (want under {HELD_MAX:.0f}%)"),
+            (under <= RACE_UNDERRUNS_10MIN * max(mins, 1) / 10, f"{under} underruns, {under / max(mins, 0.1) * 10:.1f} per 10 min (want {RACE_UNDERRUNS_10MIN:.0f} or fewer)"),
+            (len(changes) <= RACE_CHANGES, f"{len(changes)} changes of D (want {RACE_CHANGES} or fewer): {[(round(t), x, y) for t, x, y in changes]}"),
+            (not p["overshoot"], f"raises more than 1 over the target: {[(round(t), x, y, tg) for t, x, y, tg in p['overshoot']] or 'none'}"),
+            (not p["unmet"] or i > 0, f"target above D for over {FOLLOW_S:.0f} s: {len(p['unmet'])} s"),
+        ]
+        for ok, text in checks:
+            print(f"  {'ok  ' if ok else 'FAIL'} {text}")
+            if not ok:
+                fails.append(f"{name}: {text}")
+        print(f"  D {net[0][2]} at the start, {net[-1][2]} at the end, at most {p.get('delay_max') or max(x[2] for x in net)}; "
+              f"lateness target at most {p.get('target_max')}, half-sum at most {p.get('half_max')} frames")
+        if frozen:
+            print(f"  seconds with no frame made (pauses, outages; left out of the speed): {len(frozen)}, at {[round(f) for f in frozen[:20]]}")
+        for t, v in p["verdicts"]:
+            print(f"  verdict {t:7.1f} s  {v}")
+    print("race: " + ("PASS" if not fails else "FAIL\n  - " + "\n  - ".join(fails)))
+    return 1 if fails else 0
+
+
 if __name__ == "__main__":
+    if len(sys.argv) >= 3 and sys.argv[1] == "race":
+        sys.exit(race_cmd(sys.argv[2:]))
     if len(sys.argv) == 3 and sys.argv[1] == "case":
         sys.exit(case_cmd(sys.argv[2]))
     if len(sys.argv) == 3 and sys.argv[1] == "report":

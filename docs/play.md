@@ -2648,7 +2648,7 @@ half-sums counted by whole frames, and its `delay` line names the profile.
 *Test hooks.* `REMODEL_NET_FAULTS=latency=5,jitter=10,loss=1,dup=0,seed=7` adds
 `remodel link-net`'s faults to what the player sends; `remodel link-net --faults SPEC`
 takes the same text. A delayed datagram is sent when the session next polls, so in
-the player a delay is rounded up to the next poll (up to about a frame, 16 ms),
+the player a delay is rounded up to the next poll (every 2 ms, every 0.5 ms while a frame is held),
 and delays shorter than that mostly disappear: for realistic timing put a UDP proxy
 between the machines instead. The faults are seeded, but a live run is not
 repeatable (the clock is wall time and what is sent depends on timing): the same
@@ -2695,7 +2695,7 @@ that, whatever the round trip (it also turns the Automatic rule off for the sess
 `REMODEL_NET_LOG=1` prints a `net` line a second with
 the frame, D, the held share, the lead, the round trip and its 95th percentile,
 the queue, the audio step, the underruns, the boundaries and holds, the pacing
-and D's step (`--perf-log` prints it too, into the log file), a `netpeer` line
+and D's step (`--perf-log` prints it too, into the log file; `make link-race-check LOGS="HOST.log JOINER.log"` judges a race between real machines from those files), a `netpeer` line
 per other machine every five seconds, a `delay` line per change with its reason
 and a `net verdict` line when the verdict changes and at the end. `REMODEL_TEST_REFRESH_HZ=N` (test only) makes
 the player believe its display refreshes at N Hz, which a headless compositor
@@ -2792,14 +2792,16 @@ that node with the same inputs and delay: they must be equal), the stalls and
 the bandwidth. Fault injection for tests: `--latency MS --jitter MS --loss PCT
 --dup PCT --seed N` (on what that host sends), `--corrupt-rx-at F` (damage a
 received record: the state check must report it), `--tamper-byte OFF:V` (a
-settings byte changed after agreeing: the host refuses to start), `--leave-at F` (say goodbye at frame F and stop: the others go on), `--starve H:F` (hold this host's records from frame F back from host H, so the others must relay them when it leaves); `--realtime` holds the machine to 60 frames a second, so the stall counts are what a
+settings byte changed after agreeing: the host refuses to start), `--leave-at F` (say goodbye at frame F and stop: the others go on), `--starve H:F` (hold this host's records from frame F back from host H, so the others must relay them when it leaves); `--realtime` runs the machine at the arcade's 57.524 frames a second on the player's own pacer (`linknet::NetPacer`: frames when due, the session pumped every 2 ms between them), so the stall counts are what a
 player would see (otherwise the hosts run as fast as they can and wait for each other).
-`make link-net-test` runs the whole set over loopback for both games
-(clean, 5% loss with 50 ms jitter, a settings mismatch, a damaged record,
-and, mid-race with two and with three hosts, a polite leave, a kill and the
+`make link-net-test` runs the whole set over loopback for every link game
+(clean, 5% loss with 50 ms jitter, Wi-Fi-like faults, a settings mismatch, a damaged record,
+a scripted change of D, the Automatic delay on a paced link in both profiles (on a clean
+link it must not move; under Wi-Fi-like faults it rises, to no more than the profile's
+ceiling), and, mid-race with two and with three hosts, a polite leave, a kill and the
 host leaving, the others running on to the last frame) and checks every hash
-against `link-run` (for a leave, `link-run --leave NODE:F` with the drop frame
-F the survivors logged); it needs the ROMs.
+against `link-run` (for a change of D, `link-run --delay-at` with the schedule logged; for a
+leave, `link-run --leave NODE:F` with the drop frame F the survivors logged); it needs the ROMs.
 
 ## Keys
 

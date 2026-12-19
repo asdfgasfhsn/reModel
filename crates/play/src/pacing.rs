@@ -215,9 +215,6 @@ pub struct Slip {
 
 impl Slip {
     pub const WINDOW: u32 = 60;
-    /// Waits shorter than this are timing noise (the held frame is tried every half
-    /// millisecond), not a wait: not counted as held, nor as a wait here.
-    pub const MIN_WAIT: Duration = Duration::from_millis(1);
     /// Waited at this many of the window's boundaries (of `WINDOW`) to be an offset: a machine
     /// that is early by a steady amount waits, runs the late frame, catches the next up with
     /// no wait, and so waits at a fraction of them, not at all.
@@ -243,7 +240,8 @@ impl Slip {
         while self.recent.front().is_some_and(|(at, _)| self.seen - at > Self::CAP_BOUNDARIES) {
             self.recent.pop_front();
         }
-        if wait >= Self::MIN_WAIT {
+        // (Shorter waits are noise from the half-millisecond retry, not a wait: the held share's rule.)
+        if wait >= linknet::driver::HELD_MIN {
             self.waits.push(wait);
         }
         if self.boundaries < Self::WINDOW {

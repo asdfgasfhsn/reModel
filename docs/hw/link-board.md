@@ -985,13 +985,12 @@ from loopback runs of two real processes (`make link-net-test`).
 * **Lockstep and stalls.** A host runs a frame, makes its record and sends it,
   then passes the boundary if the others' records of frame F - (D - 1)
   are all in; if not it **waits** (no guessing: a stall shows as a held
-  frame; `NetLink::boundary` returns `Stalled` and the player tries again
-  on the next redraw). The first D - 1 boundaries need nothing. A host
+  frame; `NetLink::boundary` returns `Stalled` and the pacer tries again
+  every half millisecond, 12.9). The first D - 1 boundaries need nothing. A host
   is never more than D - 1 frames ahead of the slowest, so the hosts run at
   the speed of the slowest (a slow machine slows everyone: lockstep's price).
 * **Settings.** The master's settings record (the host's own file for the store: srallyc's EEPROM image, daytona's
-  128-byte I/O board record, von's backup SRAM, whose first 1,048 bytes are the record and its copy; from protocol 7
-  on the protocol is still 6: a client of 0.21.0-rc2 already loads the settings it is sent into the game's own store and hashes them the same way, so it agrees with a new host; before, the I/O board and SRAM games' hosts sent the manifest's default) is sent at the start and every node builds its own
+  128-byte I/O board record, von's backup SRAM, whose first 1,048 bytes are the record and its copy; before 0.21.0-rc3 the I/O board and SRAM games' hosts sent the manifest's default, and that change needed no new protocol: a client of 0.21.0-rc2 already loads the settings it is sent into the game's own store and hashes them the same way, so it agrees with a new host) is sent at the start and every node builds its own
   image from it (role byte, cabinet number, CRC) exactly as `link-run`
   does. `sgt24h`, whose image runs on into the backup SRAM (its coin settings), takes that part from the host's `sram.bin` (its size and the game's marker checked). A host file that is not this game's record (wrong size, another set's or version's
   header, a failed checksum) is left out and the session starts from the default record. Each joiner reports a hash of the image it will run, and the host
@@ -1323,7 +1322,7 @@ From `make link-net-test`: the scripted race to frame 4,400 (srallyc) or
 |---|---|---|
 | each host's state hash equals `link-run`'s for its node: D = 2 clean, D = 6 under faults | yes, 4,400 frames | yes, 4,600 frames |
 | D chosen by the host on loopback (round trips of 0.1 to 0.3 ms in the lobby: under a frame, so `ceil(..) + 1`) | **2** | **2** |
-| paced at 60 frames/s (`--realtime`), clean, D = 2: boundaries that had to wait | 1 of 4,400 (0.5 ms) on the host, 0 on the joiner | 1 of 4,700 (6.5 ms), 0 |
+| paced at 60 frames/s (`--realtime` then; since the link review it runs at 57.524 on the player's pacer, 12.9), clean, D = 2: boundaries that had to wait | 1 of 4,400 (0.5 ms) on the host, 0 on the joiner | 1 of 4,700 (6.5 ms), 0 |
 | bandwidth each way, clean (one packet a frame, **191 bytes a frame**) | 11.2 KB/s at 60 frames/s | 11.2 KB/s |
 | paced, 5% loss, 5% duplication, 5 ms + up to 50 ms jitter on what each host sends, D = 6: waits | host 48 of 4,400 (1.1%, 561 ms in all, longest 45 ms), joiner 0 | not run paced |
 | bandwidth each way under those faults (every unacknowledged record rides in each packet: 5% duplicate records is 19,000 repeats in 4,400 frames) | 17 KB/s | 22 KB/s (unpaced run) |
@@ -1334,9 +1333,12 @@ From `make link-net-test`: the scripted race to frame 4,400 (srallyc) or
 | a settings byte changed on a joiner | the host refuses to start, naming both hashes | same |
 | a player leaves mid-race (polite, killed, the host; two and three hosts) | the others notice at once (`Bye`) or after the 2 s timeout (kill), agree the drop frame, relay what one lacks and run to the last frame, each survivor's hash equal to `link-run --leave NODE:F` for the drop frame it logged (section 12.3) | same |
 
-The round trip shown in a paced run (16 to 19 ms) is mostly the other host's
-own frame period: a ping is answered when the other host next pumps its
-session, once a frame. The lobby's, polled every 2 ms, is the network's own.
+The table is of protocol 4 (2026-11). The round trip a paced run showed then (16 to 19 ms)
+was mostly the other host's own frame period: a ping was answered when the other host next
+pumped its session, once a frame. `link-net --realtime` now runs on the player's pacer
+(`linknet::NetPacer`, 12.9), which pumps the session every 2 ms between frames, so the round
+trip shown is the network's, as the lobby's (polled every 2 ms) always was: 2.3 ms on
+loopback, srallyc, `link-net-test`'s delay-adaptive-clean (2026-12-20).
 
 One bug of this work, for the record: a host that finished its last frame
 first said goodbye, and the other treated the goodbye as the end of the
@@ -1562,6 +1564,8 @@ warm-up. Run again with spikes read from every pair's rows (the same three games
 scenarios, 2026-12-20): 30 of 30 passed; in e both machines of Sega Rally read "Network
 spikes" up to 109 ms and both of Indy 500 up to 91 ms (each pair's figure now the same on
 both machines; before, each machine gave its own count), then fine; Over Rev's e stayed fine.
+All 11 link games, scenarios a b c d e es f3 f4 (2026-12-20, with the judges of 12.10): 86 of
+86 passed, every clean and slow-joiner case "Network fine" throughout.
 
 The
 mutants of the review's test plan that this rule still has code for are killed: the
@@ -1744,13 +1748,9 @@ names the slow machine on every screen whoever is held. The pings no longer feed
 **Logged.** `--perf-log`'s `late` line a second (`late D 2 target 2 profile sharp pairs
 P1-P2 0.25 offset P2 +1.2`), the `delay` line of each change (with the pair that asked) and
 `net.txt`'s `delay` line (the profile) and `lateness` section (docs/play.md, "Lateness").
-The panel's Delay row says `Delay (auto, sharp)`. `make link-boot-matrix` reads the `late`
-lines: its report gives each player's profile and target at most next to D, the first and
-largest half-sum, and the seconds the target was more than 1 over D (a spike beyond
-Sharp's ceiling, or a change still landing), against the D in force and against the most D
-reached within 5 s; reported, not judged. The owner restated stage 5's shadow criterion on
-2026-12-19: where spikes are dense (the boot matrix's e) the target may be above the old
-rule's D, 2 above for a few seconds accepted.
+The panel's Delay row says `Delay (auto, sharp)`. `make link-boot-matrix` reads the `late`,
+`delay` and `net` lines and judges them (below, "Judged in real players"); `make
+link-race-check` reads the same lines from two real machines' `--perf-log` files.
 
 **The Over Rev spike** (`REMODEL_NET_FAULTS=overrev-spike`, docs/play.md "Test hooks"): a
 measured two-machine Over Rev race went from a 25 ms round trip to about 62 ms on average
@@ -1779,38 +1779,35 @@ minute; its test checks those round trips. In the simulator, two machines from D
 | `late-stall`: 100 ms stalls about once a second, one way | D 3 at 8 s | D 3 at 5.7 s; the same half-sums at both ends | - |
 | `wifi-bad` preset, three machines, 120 s | D 4 at 11.7 s, 5 at 19.8 s, 6 at 58 s, 7 at 91 s | D 4 at 2.0 s, 5 at 91.8 s, 4 at 94.0 s | - |
 
-These are the simulator's numbers. **Measured in shadow** (`make link-boot-matrix`, real players over
-loopback, 2026-12-19, the 99th percentile; the old rule set D). First build (the first 300 frames left out; Sega Rally, Over Rev and
-Indy 500, every scenario: a, b, c, d, d5, d8, db, e, f3, f4): in every case but e the target
-was 2 and the shadow D the D in force (2, or the 3 the lobby gives three or four srallyc
-machines), the pairs' half-sum at most 0.5 frames (db, the joiner's main thread held 12 ms a
-redraw), and up to 0.75 in a clean Sega Rally run, measured during the boot (above). In e (15
-ms of latency, 30 of jitter, 2% loss and 120 ms stalls every 4 s until 5 s after link ready,
-then clean; the lobby's D 5) the half-sum's percentile was 5.75 to 6.25 frames as soon as
-measured (7 s after frame 0): target 7 or 8 against the D 5 in force, the present rule (its
-pings asking for the same) raising to 6 within a second and reaching 6 or 7. Across three
-runs of e on Indy 500 the target was over the D in force + 1 for 1 to 2 s each time, and over
-the most D the present rule reached within the next 5 s + 1 in two of them (8 against 6).
+These are the simulator's numbers. **Judged in real players** (`make link-boot-matrix`, two to
+four `remodel-play` players over loopback, each on a headless sway; every link game, 2026-12-20,
+86 of 86 cases passed). Each case is judged from 5 s after frame 0 to the frame the harness waits
+for (link ready + 20 s, es + 70 s; the players being stopped after it hold each other). Clean
+(a, b, c, f3, f4) and a slow joiner (d): D never above the D the session started with, held share
+under 2% (at most 0.14% on any of the 158 players), no underrun clean (none), a slow joiner's
+underruns at most the clean run's + 1 (none), and for d the host's round-trip p95 within 5 ms of
+the clean run's. Spikes (e: 15 ms of latency, 30 of jitter, 2% loss and 120 ms stalls every 4 s on
+every player's sends until 5 s after the clean run's link ready, then clean; the lobby's D 5;
+the host on sharp in e, on smooth in es): on the host, D reaches the lateness target within 5 s
+whenever it is below it, and no raise goes more than 1 above what the lateness asked for (the
+`delay` line's figure; the once-a-second `late` lines can miss a target that moved between
+them); on every player D within the profile's ceiling, no raise once the target is back at 2,
+and D back down after that (sharp: at 2 within 10 s; smooth: lowered within 40 s). Measured:
 
-Measured from the link up (every scenario on the same three games, 30 of 30 cases passed):
-in every case but e the half-sum was 0.25 frames (rounded up) from its first measure, 0.5 with
-frames costing 8 ms more (d8) or the main thread held 12 ms a redraw (db), the target 2 and
-the shadow D the D in force, or the lobby's D 3 for three or four machines (the shadow rule
-lowers it by one after 30 s of calm; the matrix's runs end before, the simulator's four-machine
-case shows it). In e the faults meet only the last 3 to 4 s of their window (they end 5 s
-after link ready, and a percentile needs 64 records first): Sega Rally measured 5.0 frames,
-target 7, and Indy 500 5.25, target 7, by when the present rule had raised to 6 and 7 (never
-more than 1 over it, either reading); Over Rev measured 6.0 frames at 7 s, target 8 against
-the D 5 in force and the 6 the present rule stopped at (its pings asking for 6): over by one
-for 3 s under both readings (the review's own run of it: 7 against 5 for 1 s, strict only;
-the earlier ones 8 against 6). So in e the shadow criterion is not reliably met under either
-reading. The cause is the owner's choice above (dense spikes are D's): 120 ms stalls every 4 s hit about 3 records in 100, so
-the 99th percentile covers them, while the present rule's ping percentile and held share do
-not see them and raise by one at a time. Whether the criterion is restated for that (a target
-above the old D is then expected where spikes are dense) or the rule changes is the owner's
-call before stage 6; until then the matrix reports it and passes no judgement. e, as it
-stands, tests the criterion less than it did, its faults mostly over before the lateness is
-measured.
+| | sharp (e) | smooth (es) |
+|---|---|---|
+| target at most (11 games) | 4 or 5 (the ceiling) | 5 to 8 |
+| D at most | the lobby's 5 | 5 to 8 (7 on six games, 8 on Super GT) |
+| back to 2, s after frame 0 | 13 to 28 (Sega Rally the last: its link is ready at 16 s) | 45 to 61 |
+| speed, average / lowest 5 s window | 98 to 100% / 92 to 98% | 99 to 100% / 92 to 97% |
+| held share (host, joiner) | 0 to 0.7%, 0.4 to 1.8% | 0 to 0.3%, 0.2 to 0.6% |
+| underruns (host, joiner) | 0 to 5, 1 to 7 | 0 to 5, 1 to 6 |
+
+Smooth keeps the extra frames longer and holds less through the spike; sharp is back in seconds
+and holds a little more. Which is felt as better is for the owner's races (`make
+link-race-check`). Until stage 6 the lateness rule ran in shadow beside the held-share rule;
+its measured comparison (the target above the old rule's D by up to 2 for 1 to 3 s in e, as
+the owner's restated criterion of 2026-12-19 allowed) is in the git history of this section.
 
 Not yet run: a logged session between two machines; the owner's own races will give it
 (deferred by the owner, 2026-12-19).

@@ -3,7 +3,7 @@
 #
 #   usage: tools/link-net-test.sh REMODEL ROM_DIR OUT_DIR [GAME...]
 #
-# For each game (srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev by default), with the game's scripted race:
+# For each game (srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev, von, stcc, skisuprg by default), with the game's scripted race:
 #   clean       a host and a joiner at delay D: each process's state hash must
 #               equal `remodel link-run`'s for its node with the same D
 #   faults      the same with 5% loss, 5% duplication, 50 ms jitter and 5 ms
@@ -18,10 +18,12 @@
 #               to the end, agree F, and end on `link-run --nodes 3 --leave NODE:F`'s hashes
 #   wifi-*      the same under Wi-Fi-like faults (burst loss, reordering, stalls: preset `wifi-busy` against `wifi-spiky`,
 #               and a bad stretch every 6 s against `wifi-bad` with stalls): the same hashes
-#   delay-*     the delay D changes mid-session (a scripted plan on the host, and the adaptive rule on a paced
-#               link with Wi-Fi-like faults): every host's state hash equals `link-run --delay-at` with the
-#               schedule the hosts logged; on a clean paced link the adaptive D does not move (unless a host's
-#               machine is busy, a 1-minute load of 3 or more: then only the hashes are checked)
+#   delay-*     the delay D changes mid-session (a scripted plan on the host, and the adaptive rule on a link
+#               paced at the arcade rate on the player's pacer, `--realtime`): every host's state hash equals
+#               `link-run --delay-at` with the schedule the hosts logged; on a clean link the adaptive D does not
+#               move, busy machine or not (a host's own late frames cancel out of the lateness D follows); with
+#               Wi-Fi-like faults it rises, and stays within the profile's ceiling (sharp, the default: 5;
+#               smooth: 8, delay-adaptive-wifi-smooth)
 #   dropN-change  a player leaves with a change in flight (and the announcer leaves right after announcing)
 #   discover    a named host is found by `link-net --browse` over mDNS (the TXT record: name, game,
 #               players, version, ROM hash, delay), then joined by a named player; the
@@ -40,7 +42,7 @@
 # Everything is on 127.0.0.1; scratch output stays under OUT_DIR.
 set -u
 BIN=$1; ROM=$2; OUT=$3; shift 3
-GAMES=${*:-srallyc daytona manxtt indy500 motoraid waverunr sgt24h overrev}
+GAMES=${*:-srallyc daytona manxtt indy500 motoraid waverunr sgt24h overrev von stcc skisuprg}
 mkdir -p "$OUT"
 fail=0
 base=$((47100 + RANDOM % 1500))
@@ -251,12 +253,13 @@ for game in $GAMES; do
 	wifi_case wifi-phases "seed=5,cycle=1;3:clean;3:wifi-bad" "wifi-bad,stall=300,stallevery=6,seed=9"
 
 	# The delay changes mid-session. A scripted plan crossing the race start, with loss and jitter on
-	# both sides, then the adaptive rule paced at 60 frames a second: on a clean link D must stay, on a
-	# Wi-Fi-like one (10 ms + up to 30 ms jitter, 3% loss) it rises. Each host's hash equals
-	# `link-run --delay-at` with the logged schedule.
+	# both sides, then the adaptive rule paced at the arcade's 57.524 frames a second on the player's
+	# pacer: on a clean link D must stay, on a Wi-Fi-like one (10 ms + up to 30 ms jitter, 3% loss) it
+	# rises, to no more than the profile's ceiling. Each host's hash equals `link-run --delay-at` with
+	# the logged schedule.
 	delay_case() {
 		want "$1" || return 0
-		local tag=$1 d0=$2 common=$3 hx=$4 jx=$5 expect=$6
+		local tag=$1 d0=$2 common=$3 hx=$4 jx=$5 expect=$6 ceiling=${7:-60}
 		pair "$game/$tag" "--frames $FRAMES --delay $d0 $common" "$hx" "$jx"
 		wait $HPID; local hrc=$?; wait $JPID; local jrc=$?
 		local sh sj; sh=$(sched_of "$OUT/$game/$tag-h.log"); sj=$(sched_of "$OUT/$game/$tag-j.log")
@@ -269,8 +272,20 @@ for game in $GAMES; do
 		# (arrival less publish), in which a host's own late frames (`link-net` logs each one) cancel out.
 		local want=1 busy="" nl
 		case $expect in some) [ -n "$sh" ] || want=0 ;; none) [ -z "$sh" ] || want=0 ;; esac
+		# The most D the schedule reached: within the profile's ceiling.
+		local dmax; dmax=$(echo "$sh" | tr ',' '\n' | cut -d: -f2 | sort -n | tail -1)
+		[ "${dmax:-0}" -le "$ceiling" ] || want=0
 		nl=$(cat "$OUT/$game/$tag-h.log" "$OUT/$game/$tag-j.log" | grep -c "^link-net      late at frame")
 		[ "$nl" = 0 ] || busy=" ($nl late frames on the hosts)"
+		# Paced (--realtime): at the arcade's 57.524 frames a second, not faster (holds and late
+		# frames only make a run longer; at 60 a second it takes 96% of the time).
+		local slow=""
+		case " $common " in *" --realtime "*)
+			local ht; ht=$(sed -n 's/^host time *\([0-9.]*\)s for .*/\1/p' "$OUT/$game/$tag-h.log")
+			if [ -z "$ht" ] || ! awk -v t="$ht" -v f="$FRAMES" 'BEGIN { exit !(t >= 0.99 * f / 57.524) }'; then
+				want=0; slow=", host time ${ht:-none} s for $FRAMES frames (want at least 99% of $(awk -v f="$FRAMES" 'BEGIN { printf "%.1f", f / 57.524 }') s)"
+			fi ;;
+		esac
 		if [ $hrc = 0 ] && [ $jrc = 0 ] && [ -n "$r0" ] && [ "$g0" = "$r0" ] && [ "$g1" = "$r1" ] && [ "$sh" = "$sj" ] && [ $want = 1 ]; then
 			ok "$game $tag" "D $d0, schedule ${sh:-none}, node 0 $g0, node 1 $g1 = link-run --delay-at$busy"
 			stat "$OUT/$game/$tag-h.log" | sed "s/^/    host:   /"; stat "$OUT/$game/$tag-j.log" | sed "s/^/    joiner: /"
@@ -278,14 +293,15 @@ for game in $GAMES; do
 			mkdir -p "$OUT/captures"
 			for f in "$OUT/$game/$tag-h/frames/"*.png; do [ -f "$f" ] && cp "$f" "$OUT/captures/$game-$tag-$(basename "$f")"; done
 		else
-			bad "$game $tag" "exit $hrc/$jrc, schedule host '$sh' joiner '$sj' (wanted $expect), hashes host $g0 joiner $g1, link-run $r0 $r1"
+			bad "$game $tag" "exit $hrc/$jrc, schedule host '$sh' joiner '$sj' (wanted $expect, D at most $ceiling)$slow, hashes host $g0 joiner $g1, link-run $r0 $r1"
 		fi
 	}
 	faultsx="--latency 5 --jitter 50 --loss 5 --dup 5"
 	delay_case delay-plan 3 "--seed 11 --shot-at 2000,3000,3600,4300" "$faultsx --delay-plan 1800:6,2600:4,3300:5,3900:3" "$faultsx --seed 9" some
 	delay_case delay-adaptive-clean 2 "--realtime --auto-delay --seed 12" "--auto-delay" "" none
 	wifi="--latency 10 --jitter 30 --loss 3"
-	delay_case delay-adaptive-wifi 2 "--realtime --seed 13 --shot-at 2000,3000,3600,4300" "--auto-delay $wifi" "$wifi --seed 9" some
+	delay_case delay-adaptive-wifi 2 "--realtime --seed 13 --shot-at 2000,3000,3600,4300" "--auto-delay $wifi" "$wifi --seed 9" some 5
+	delay_case delay-adaptive-wifi-smooth 2 "--realtime --seed 13" "--auto-delay --net-delay smooth $wifi" "$wifi --seed 9" some 8
 
 	# A host found over mDNS, then joined; names in the logs.
 	if [ "$game" = "${GAMES%% *}" ] && want discover; then

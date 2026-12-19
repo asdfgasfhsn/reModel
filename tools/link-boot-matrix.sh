@@ -4,8 +4,8 @@
 #
 #   usage: tools/link-boot-matrix.sh PLAY_BIN ROM_DIR OUT_DIR [GAME...]
 #
-# Environment: SCENARIOS (default "a b c d e f3 f4"), AFTER (seconds to
-# run past link ready, default 20), READY_WAIT (give up on link ready this many seconds after the
+# Environment: SCENARIOS (default "a b c d e es f3 f4"), AFTER (seconds to
+# run past link ready, default 20; es runs at least ES_AFTER, default 70), READY_WAIT (give up on link ready this many seconds after the
 # last player started, default 90), JOIN_LATE (b: seconds the joiner starts after the host, 5).
 #
 # Scenarios (each game, each its own run of 2 to 4 players):
@@ -17,7 +17,9 @@
 #   db  the joiner's redraws hold its main thread 12 ms each (REMODEL_TEST_BLOCK_MS=12)
 #       (d5, d8 and db are not in the default list)
 #   e   latency, jitter, loss and stalls on every player's sends until 5 s after the clean
-#       run's link ready (REMODEL_NET_FAULTS), then clean
+#       run's link ready (REMODEL_NET_FAULTS), then clean; the host's delay profile is sharp
+#   es  the same with the host on the smooth profile (--net-delay smooth), run long enough
+#       after the faults for its 30 s calm to lower D
 #   f3  3 nodes, clean (games that allow 3)
 #   f4  4 nodes, clean (games that allow 4)
 # Each player runs on its own private headless sway (tools/headless-sway: its own XDG_DATA_HOME,
@@ -31,8 +33,9 @@ shift 3
 root=$(cd "$(dirname "$0")/.." && pwd)
 games=("$@")
 [[ ${#games[@]} -gt 0 ]] || games=(srallyc daytona manxtt indy500 motoraid waverunr sgt24h overrev von stcc skisuprg)
-scenarios=${SCENARIOS:-a b c d e f3 f4}
+scenarios=${SCENARIOS:-a b c d e es f3 f4}
 after=${AFTER:-20}
+es_after=${ES_AFTER:-70}
 ready_wait=${READY_WAIT:-90}
 join_late=${JOIN_LATE:-5}
 mkdir -p "$out"
@@ -78,9 +81,12 @@ run_case() {
     mkdir -p "$dir"
     pids=()
     local starts=() i
-    local limit=$((ready_wait + after + 90))
-    local faults=
-    if [[ $scen == e ]]; then
+    local run_after=$after
+    [[ $scen == es ]] && ((run_after < es_after)) && run_after=$es_after
+    local limit=$((ready_wait + run_after + 90))
+    local faults= profile=sharp
+    [[ $scen == es ]] && profile=smooth
+    if [[ $scen == e || $scen == es ]]; then
         local rs=20
         [[ -s $out/$game/ready_s ]] && rs=$(cat "$out/$game/ready_s")
         # one seed, the rough handshake window rs+5 s, then clean
@@ -92,19 +98,21 @@ run_case() {
         echo "nodes=$nodes"
         echo "port=$port"
         echo "faults=$faults"
+        echo "after=$run_after"
+        echo "profile=$profile"
     } > "$dir/meta.txt"
     local t_start=$SECONDS
     local order=$(seq 0 $((nodes - 1)))
     [[ $scen == c ]] && order="1 0"
     for i in $order; do
-        local role=(--host "$port" --net-players "$nodes")
+        local role=(--host "$port" --net-players "$nodes" --net-delay "$profile")
         ((i > 0)) && role=(--join "127.0.0.1:$port")
         local redraw= f= emu= block=
         [[ $scen == d* && $scen != db && $i -eq 1 ]] && redraw=50
         [[ $scen == d5 && $i -eq 1 ]] && emu=5
         [[ $scen == d8 && $i -eq 1 ]] && emu=8
         [[ $scen == db && $i -eq 1 ]] && block=12
-        [[ $scen == e ]] && f=$faults
+        [[ $scen == e || $scen == es ]] && f=$faults
         if [[ $scen == c ]]; then
             ((i == 0)) && sleep "$join_late" # the joiner has been asking for that long
         elif ((i > 0)); then
@@ -138,10 +146,10 @@ run_case() {
                 continue
             fi
             lf=$(grep -a "\] net  *frame " "$dir/p$i.log" | tail -1 | sed -n 's/.*net  *frame \([0-9]*\) D.*/\1/p')
-            ((${lf:-0} >= rf + after * 5752 / 100)) || all_done=0
+            ((${lf:-0} >= rf + run_after * 5752 / 100)) || all_done=0
         done
         ((all_done)) && ((all_ready)) && { verdict=done; break; }
-        if ((SECONDS - last_start > ready_wait + after + 30)) || { ((!all_ready)) && ((SECONDS - last_start > ready_wait)); }; then
+        if ((SECONDS - last_start > ready_wait + run_after + 30)) || { ((!all_ready)) && ((SECONDS - last_start > ready_wait)); }; then
             verdict=timeout
             break
         fi

@@ -40,7 +40,7 @@ pub const MAX_PACKET: usize = 1400;
 /// that fits an Ethernet frame (the IP layer fragments it), and is read up to [`MAX_DATAGRAM`].
 pub const MAX_BLOCK: usize = 1792;
 /// The largest datagram read: a data packet of [`MAX_HOSTS`] hosts with every field at its
-/// largest and one record of a [`MAX_BLOCK`] block changed all over ([`data_worst`]), with room;
+/// largest and one record of a [`MAX_BLOCK`] block changed all over (the tests' `data_worst`), with room;
 /// every link game's worst, whatever nodes a host runs, fits (a test checks the game table).
 pub const MAX_DATAGRAM: usize = 4096;
 /// The largest settings record the host sends the others with the session's parameters (`Params::base`):
@@ -439,7 +439,8 @@ pub fn rec_max(block: usize) -> usize {
 /// that runs `nodes` nodes: every field at its largest (every host but the sender and one receiver
 /// gone, with every report and drop frame) and one frame of the sender's records (a record per
 /// node). Only one frame is packed when it is this large.
-pub fn data_worst(hosts: usize, block: usize, nodes: usize) -> usize {
+#[cfg(test)]
+pub(crate) fn data_worst(hosts: usize, block: usize, nodes: usize) -> usize {
     let gone = hosts.saturating_sub(2);
     let d = Data {
         acks: vec![0; hosts],

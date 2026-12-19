@@ -790,11 +790,36 @@ pub fn perf_net_line(
     )
 }
 
+/// A change of D in words (`--perf-log`'s `delay` line, net.txt): lowered ("calm") or raised,
+/// what the lateness asked for (the delay rule's reason, when this machine knows it), then
+/// the held share (not a reason: the delay rule does not read it).
+pub fn delay_why(lower: bool, late: Option<String>, held: &str) -> String {
+    let head = if lower { "calm" } else { "raised" };
+    match late {
+        Some(l) => format!("{head}: {l}; {held}"),
+        None => format!("{head}; {held}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const F: f64 = linknet::late::FRAME_MS;
+
+    #[test]
+    fn a_delay_change_names_the_lateness_first_and_the_held_share_after() {
+        let late = || Some("the lateness asks for 4 (Alex and P2: 2.50 frames)".to_string());
+        assert_eq!(
+            delay_why(true, late(), "this machine held 0% of 4 s"),
+            "calm: the lateness asks for 4 (Alex and P2: 2.50 frames); this machine held 0% of 4 s"
+        );
+        assert_eq!(
+            delay_why(false, late(), "P2 held 12% of 4 s"),
+            "raised: the lateness asks for 4 (Alex and P2: 2.50 frames); P2 held 12% of 4 s"
+        );
+        assert_eq!(delay_why(false, None, "P2 held 12% of 4 s"), "raised; P2 held 12% of 4 s");
+    }
 
     /// A peer held `held`%, making `made`% of its frames, `lead` frames ahead of the furthest behind.
     fn peer_at(host: usize, name: &str, held: f64, made: f64, lead: f64) -> Machine {
