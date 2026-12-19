@@ -2552,7 +2552,8 @@ neither has a setting or a flag.
   one column per boundary, taller for a longer hold (0 to 4 ms; red past a frame);
   **Round trip** with the 95th percentile; and a last row that names the
   machine the verdict is about: **Slow** (this machine with its speed and
-  emulation time, or a peer with the speed and its frames made), **Ahead** (held
+  emulation time, or a peer with the speed and its frames made), **Stopped** (the
+  machine whose game stopped a moment, and for how long), **Ahead** (held
   share and lead in frames), **Network** (what the records showed), or
   **Others** (level, or lining up, with the largest held share) while the link
   is fine.
@@ -2565,7 +2566,7 @@ machine, so two machines say the same thing (docs/hw/link-board.md 12.10):
   last 4 s (the warm-up's 300 left out), this machine's own and each peer's as it
   sends it in every data packet;
 - every machine's **frames made** against the frames its clock made due over the
-  last 5 s, its waits for the others left out (a wait still going on too), also
+  last 5 s, its waits for the others and its stops left out (a wait still going on too), also
   sent in every data packet: a slow machine reads 90% on every screen, a machine
   held by it 100%, one on a fast clock over 100%; a pause starts it again;
 - the **lateness** of the records: the worst pair's half-sum and the D it needs, and
@@ -2586,7 +2587,13 @@ time; when that is under half a frame period it says its emulation is fast and t
 look at its display or pacing (the main thread kept from its frames), with its
 redraws a second; the other machine's line says the slow one's own screen says why.
 **Network** ("No records") when a wait has gone on for a quarter second or more,
-whoever's frames are made. Then, with the session slow or a machine held on over
+whoever's frames are made. Then **Stopped** when a machine's game ran nothing for a
+quarter second or more in the last 5 s (a PC that stalled; every machine waited for it,
+as lockstep requires): "P3 stopped for 1.1 s: its game ran nothing, and every machine
+waited for it. Not counted as slowness", the longest stop named, on every machine, for
+about 5 s; the stop is left out of that machine's frames made, so a one-off stop never
+reads as too slow and does not move D, while a machine slow all the time is still Slow;
+`net.txt` counts this machine's stops (issue #54). Then, with the session slow or a machine held on over
 10%: **Network** when the worst pair's half-sum needs more D than is set (a fixed D,
 or Automatic at its profile's ceiling); else **Network spikes** when records of any
 pair of the last 5 s came later than D covered (with the latest and D, and with three
@@ -2697,8 +2704,8 @@ section 12.8).
 that, whatever the round trip (it also turns the Automatic rule off for the session);
 `REMODEL_NET_LOG=1` prints a `net` line a second with
 the frame, D, the held share, the lead, the round trip and its 95th percentile,
-the queue, the audio step, the underruns, the boundaries and holds, the pacing
-and D's step (`--perf-log` prints it too, into the log file; `make link-race-check LOGS="HOST.log JOINER.log"` judges a race between real machines from those files: every machine's log, since a freeze is excused only at the frames where one of them logged a pause), a `netpeer` line
+the queue, the audio step, the underruns, the boundaries and holds, the pacing,
+D's step, the redraws a second and this machine's stops so far, with their time (`--perf-log` prints it too, into the log file; `make link-race-check LOGS="HOST.log JOINER.log"` judges a race between real machines from those files: every machine's log, since a freeze is excused only at the frames where one of them logged a pause), a `netpeer` line
 per other machine every five seconds, a `delay` line per change with its reason
 and a `net verdict` line when the verdict changes and at the end. `REMODEL_TEST_REFRESH_HZ=N` (test only) makes
 the player believe its display refreshes at N Hz, which a headless compositor

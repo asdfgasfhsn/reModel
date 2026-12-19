@@ -547,6 +547,56 @@ fn pauses_and_slow_redraws_do_not_move_d() {
     }
 }
 
+/// Three machines on loopback, the third's main thread stopping 1.1 s at 40 s and 0.4 s again
+/// 350 ms after (issue #54: a tester's PC stalled 0.2 to 2.2 s now and then).
+pub fn stalls_54() -> Vec<Plan> {
+    let mut plans: Vec<Plan> = (0..3).map(|i| Plan::at(0.003 * i as f64)).collect();
+    plans[2].stops = vec![(40.0, 1.1), (41.45, 0.4)];
+    plans
+}
+
+#[test]
+fn issue_54_a_machine_that_stops_a_moment_does_not_move_d() {
+    // Every machine waits for the stopped one, as lockstep requires; the records it sends when it
+    // runs again come late by the stop, and the others' early by as much: the half-sums do not
+    // move, nor does D, under either profile.
+    for profile in Profile::ALL {
+        let mut w = World::link(3, &auto(profile, Some(2)), stalls_54(), |n| n.set_all(lo()));
+        w.run_until(70.0);
+        report(&format!("stops {}", profile.name()), &w);
+        for (i, m) in w.m.iter().enumerate() {
+            assert_eq!(m.trace.d_path.len(), 1, "{} machine {i}: D moved: {}", profile.name(), m.trace.path_text());
+            assert!(
+                m.trace.target_max_from(0.0).is_none_or(|t| t <= 2),
+                "{} machine {i}: {}",
+                profile.name(),
+                m.trace.path_text()
+            );
+        }
+        assert!(w.m[0].trace.longest > 1.0, "the others wait for the stopped machine");
+        w.check_views().unwrap();
+    }
+    // A machine on a fast clock waits at nearly every boundary, so it stops in a wait: the stop is
+    // no wait of its own (its hold timer leaves it out), nor part of its frames due.
+    let plans = vec![Plan::default(), Plan::at(0.003), Plan::at(0.006).slow_from(0.0, 1.1)];
+    let mut w = World::link(3, &auto(Profile::Sharp, Some(2)), plans, |n| n.set_all(lo()));
+    w.run_until(40.0);
+    while w.m[2].end.link.held_for().is_none() {
+        let t = w.now() + 0.0002;
+        w.run_until(t);
+    }
+    let at = w.now();
+    w.m[2].plan.stops = vec![(at, 1.1), (at + 1.45, 0.4)];
+    w.run_until(at + 3.0);
+    report("stop held", &w);
+    let m = &w.m[2];
+    assert!(m.trace.holds > 1000, "the fast machine waits at its boundaries");
+    assert!(m.trace.longest < 0.2, "the stop counted as a {:.2} s hold", m.trace.longest);
+    assert_eq!(m.end.link.stops.count, 2);
+    let made = m.end.link.made_pct().unwrap();
+    assert!(made > 98.0, "the stops counted as frames due: {made:.1}%");
+}
+
 // The session's edges (report section 2, proto).
 
 #[test]

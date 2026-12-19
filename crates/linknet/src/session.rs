@@ -108,6 +108,8 @@ pub struct PeerView {
     pub paused: bool,
     /// Its frames made against frames due, percent, if it says.
     pub made_pct: Option<u8>,
+    /// The longest stop of its game of the last few seconds, s, if it had one (`wire::Data::stopped`).
+    pub stopped_s: Option<f64>,
     /// By host, the half-sum of lateness of the peer's pair with that host, quarter frames (`wire::Data::late`).
     pub late: [i8; MAX_HOSTS],
 }
@@ -158,6 +160,7 @@ struct Peer {
     /// What it says of itself besides (`wire::Data`).
     paused: bool,
     made_pct: u8,
+    stopped: u16,
     late: [i8; MAX_HOSTS],
     worst: [i8; MAX_HOSTS],
     last_ping: Instant,
@@ -207,6 +210,8 @@ pub struct Session {
     /// (`wire::LATE_UNKNOWN`: not measured): sent with every data packet (`wire::Data`).
     pub made_pct: u8,
     pub paused: bool,
+    /// The longest stop of this host's game of the last few seconds (`wire::Data::stopped`).
+    pub stopped: u16,
     pub late: Vec<i8>,
     /// By host, the largest half-sum of the last 5 s of this host's pair with it (`wire::Data::worst`).
     pub worst: Vec<i8>,
@@ -267,6 +272,7 @@ impl Session {
                     latest: 0,
                     paused: false,
                     made_pct: MADE_UNKNOWN,
+                    stopped: 0,
                     late: [LATE_UNKNOWN; MAX_HOSTS],
                     worst: [LATE_UNKNOWN; MAX_HOSTS],
                     last_ping: now,
@@ -296,6 +302,7 @@ impl Session {
             held_pct: 0,
             made_pct: MADE_UNKNOWN,
             paused: false,
+            stopped: 0,
             late: (0..n_hosts).map(|h| if h == me { 0 } else { LATE_UNKNOWN }).collect(),
             worst: (0..n_hosts).map(|h| if h == me { 0 } else { LATE_UNKNOWN }).collect(),
             lateness,
@@ -379,6 +386,7 @@ impl Session {
                     one_way_p95,
                     paused: p.paused,
                     made_pct: (p.made_pct != MADE_UNKNOWN).then_some(p.made_pct),
+                    stopped_s: (p.stopped > 0).then(|| f64::from(p.stopped) / 100.0),
                     late: p.late,
                 })
             })
@@ -858,6 +866,7 @@ impl Session {
             held_pct: self.held_pct.min(100),
             made_pct: self.made_pct,
             flags: if self.paused { FLAG_PAUSED } else { 0 },
+            stopped: self.stopped,
             acks: (0..hosts).map(|k| if k == self.me { 0 } else { self.held_of(k) }).collect(),
             late: (0..hosts).map(|k| self.late.get(k).copied().unwrap_or(LATE_UNKNOWN)).collect(),
             worst: (0..hosts).map(|k| self.worst.get(k).copied().unwrap_or(LATE_UNKNOWN)).collect(),
@@ -1070,6 +1079,7 @@ impl Session {
             p.held_pct = d.held_pct;
             p.paused = d.flags & FLAG_PAUSED != 0;
             p.made_pct = d.made_pct;
+            p.stopped = d.stopped;
             for (k, (&l, &x)) in d.late.iter().zip(&d.worst).enumerate().take(MAX_HOSTS) {
                 p.late[k] = l;
                 p.worst[k] = x;

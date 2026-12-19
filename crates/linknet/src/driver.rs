@@ -154,11 +154,13 @@ impl HeldShare {
 }
 
 /// This host's frames made against the frames its clock made due, over the last few seconds, the
-/// time it spent waiting for the others' records left out (a wait in progress too): what says
+/// time it spent waiting for the others' records (a wait in progress too) and its stops
+/// ([`STOP_MIN`]) left out: what says
 /// whether this machine keeps the arcade's pace when nothing holds it (`wire::Data::made_pct`,
 /// the verdict's Slow). A machine held by a slow peer makes all it is let make (100%); the slow
 /// machine makes less (90% for one at 90% speed), whatever the others do; one that runs fast makes
-/// more. A pause of this machine starts the window again.
+/// more; one whose game stopped a moment makes its frames outside the stop. A pause of this
+/// machine starts the window again.
 #[derive(Clone, Debug, Default)]
 pub struct MadeShare {
     /// (ms into the session, boundaries passed, ms waited in all), a sample at least
@@ -198,6 +200,57 @@ impl MadeShare {
     }
 }
 
+/// A gap this long between two calls into the link (a boundary tried, a pump, a keepalive) is a
+/// stop of this machine's game: its main thread ran nothing at all (a PC stalled, a window
+/// dragged; issue #54). A running machine calls every few milliseconds (the pacer pumps every
+/// 2 ms), a slow one every frame, a paused one keeps the session alive. The others wait for a
+/// stopped machine, as lockstep requires; the stop is left out of its frames due, as a wait is
+/// ([`MadeShare`]), so a one-off stop is not slowness, and the others are told of it
+/// (`wire::Data::stopped`) for [`STOP_NEWS`].
+pub const STOP_MIN: Duration = Duration::from_millis(250);
+/// How long after a stop it is told to the others (and the verdict names it).
+pub const STOP_NEWS: Duration = Duration::from_secs(5);
+
+/// This machine's stops ([`STOP_MIN`]).
+#[derive(Clone, Debug, Default)]
+pub struct Stops {
+    last_call: Option<Instant>,
+    /// (when it ended, how long), those of the last [`STOP_NEWS`].
+    recent: VecDeque<(Instant, Duration)>,
+    /// Stops in all, and their time.
+    pub count: u64,
+    pub total: Duration,
+}
+
+impl Stops {
+    /// A call into the link at `now`: the stop it ends, if the last call was [`STOP_MIN`] or
+    /// more before (none before the first call).
+    pub fn call(&mut self, now: Instant) -> Option<Duration> {
+        let last = self.last_call.replace(now)?;
+        while self.recent.front().is_some_and(|r| now.saturating_duration_since(r.0) > STOP_NEWS) {
+            self.recent.pop_front();
+        }
+        let gap = now.saturating_duration_since(last);
+        if gap < STOP_MIN {
+            return None;
+        }
+        self.recent.push_back((now, gap));
+        self.count += 1;
+        self.total += gap;
+        Some(gap)
+    }
+
+    /// The longest stop that ended within [`STOP_NEWS`] of `now`.
+    pub fn longest(&self, now: Instant) -> Option<Duration> {
+        self.recent.iter().filter(|r| now.saturating_duration_since(r.0) <= STOP_NEWS).map(|r| r.1).max()
+    }
+}
+
+/// A stop's length as [`crate::wire::Data::stopped`] carries it (hundredths of a second).
+pub fn stop_cs(d: Duration) -> u16 {
+    (d.as_secs_f64() * 100.0).round().clamp(1.0, u16::MAX as f64) as u16
+}
+
 pub struct NetLink {
     pub hub: LinkHub,
     pub sess: Session,
@@ -224,7 +277,10 @@ pub struct NetLink {
     pub held: HeldShare,
     /// Frames made against due, and the time waited in all (every wait, ms) it leaves out.
     pub made: MadeShare,
+    /// The time left out of the frames due in all, ms: every wait for the others, every stop.
     waited_ms: f64,
+    /// This machine's stops (its game ran nothing for a moment).
+    pub stops: Stops,
     began: Instant,
     /// The D in force at the last boundary passed.
     cur_d: usize,
@@ -251,6 +307,7 @@ impl NetLink {
             held: HeldShare::default(),
             made: MadeShare::default(),
             waited_ms: 0.0,
+            stops: Stops::default(),
             hub,
             sess,
             notices: Vec::new(),
@@ -348,6 +405,7 @@ impl NetLink {
 
     /// The same for any [`Machines`].
     pub fn step<M: Machines + ?Sized>(&mut self, frame: u64, machines: &mut M) -> Step {
+        self.woke();
         self.sess.paused = false;
         if self.put_frame != frame {
             let change = self.pick_change(frame);
@@ -432,6 +490,7 @@ impl NetLink {
     pub fn keepalive(&mut self) {
         // The others are told (`wire::FLAG_PAUSED`), and a wait in progress starts again when
         // the game runs again: a pause is not a hold.
+        self.woke();
         self.sess.paused = true;
         self.waiting_since = None;
         self.wait_paused = false;
@@ -442,8 +501,28 @@ impl NetLink {
     /// Pump the session between boundaries (acknowledgements, pings and resends on time, the
     /// others' records into the hub as they come).
     pub fn pump(&mut self) {
+        self.woke();
         self.sess.paused = false;
         self.take_events();
+    }
+
+    /// A call into the link: a stop that it ends ([`STOP_MIN`]) is left out of the frames due and
+    /// out of a wait in progress (the stop is no wait for the others), and what the others are
+    /// told of this machine's stops is brought up to date.
+    fn woke(&mut self) {
+        let now = self.sess.now();
+        if let Some(gap) = self.stops.call(now) {
+            self.waited_ms += gap.as_secs_f64() * 1000.0;
+            if let Some(t) = self.waiting_since.as_mut() {
+                *t = (*t + gap).min(now);
+            }
+        }
+        self.sess.stopped = self.stops.longest(now).map_or(0, stop_cs);
+    }
+
+    /// The longest stop of this machine's game of the last [`STOP_NEWS`], if any.
+    pub fn stopped(&self) -> Option<Duration> {
+        self.stops.longest(self.sess.now())
     }
 
     /// How long the boundary now held has waited, if it is held (from the end of a pause of

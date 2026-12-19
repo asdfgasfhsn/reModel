@@ -1067,7 +1067,10 @@ share of the last four seconds (every held boundary, a byte: 12.7); its frames m
 frames due over the last five seconds, its waits for the others' records left out (a wait
 still going on too), percent, 254 at most (a byte; "not known", 255, for its first 2 s and
 again after a pause of its game; `driver::MadeShare`, read by the verdict: 12.10); a flags byte (bit 0:
-its game is paused: no player action does it today, only the test hook `REMODEL_TEST_NET_PAUSE`, 12.9); per host, an acknowledgement (the frame
+its game is paused: no player action does it today, only the test hook `REMODEL_TEST_NET_PAUSE`, 12.9);
+the longest stop of its game ended in the last 5 s, hundredths of a second (two bytes, 0: none; a
+stop is a gap of 250 ms or more between two calls of the machine's main thread into the link, a
+PC that stalled: 12.10, "A machine that stops"; issue #54); per host, an acknowledgement (the frame
 up to which the sender holds all of that host's records), a byte of the network's share of
 the time between the sender and that host (the session profile's percentile of the pair's
 half-sum of lateness, quarter frames rounded up, signed; -128 while not measured: 12.10) and a
@@ -1556,6 +1559,8 @@ machine shows over a session (`crates/play/src/netsim.rs`, `verdicts_*`):
 | a 4 s outage both ways at 30 s | fine, "No records" at 32 s, Network spikes at 36 s (the records the outage made late), fine at 41 s, in that order |
 | three machines, 20 ms plus up to 70 ms each way between the second and third only, 40 to 70 s | fine, Network spikes on all three at 44 s, fine at 52 to 53 s, Network spikes at 60 s, fine at 67 to 68 s (before every pair counted: the first machine fine throughout, or ahead) |
 | three machines, the third at 90% from 20 s, leaves at 40 s | Slow about the third on the other two, Settling, fine; each change logged, and `net.txt` credits no holds to the one left |
+| three machines, the third's game stops 1.1 s at 40 s and 0.4 s again 350 ms after (issue #54) | fine, "p3 stopped for 1.1 s" on all three at 43.9 s (on the third, "This machine stopped"), fine at 48.9 s; never Slow, D 2 throughout (sharp; in the bare link both profiles keep D 2 and the target 2) |
+| three machines, the third at 90% from 40 s | fine, then Slow about the third on all three (43 s) |
 
 In real players (`make link-boot-matrix`, Sega Rally, Over Rev and Indy 500, scenarios a c d
 e f3 f4, 2026-12-20): 30 of 30 passed; every clean case read "Network fine" throughout, and
@@ -1758,6 +1763,25 @@ whole window a machine on a fast clock read as unexplained for 4 s before it rea
 ahead), from which each machine's lead over the one furthest behind (ahead at half a frame,
 lining up from the 2 ms the slip acts on); and the frames made against due (12.2), which
 names the slow machine on every screen whoever is held. The pings no longer feed it.
+
+**A machine that stops** (issue #54). A tester's PC stalled now and then for 0.2 to 2.2 s:
+its game ran nothing, every machine waited for it (as lockstep requires), and the panels
+then said it was too slow for the next seconds, though its speed was fine before and after:
+the stop counted as frames due it never made. A gap of `driver::STOP_MIN` (250 ms) or more
+between two calls of a machine's main thread into the link (a boundary tried, a pump, a
+keepalive) is a stop: a running machine calls every 2 ms or so (the pacer's pump), a slow
+one every frame, a paused one keeps the session alive. The stop is left out of that
+machine's frames made against due, as a wait for the others is, and out of a wait it
+interrupts (it is no hold); the longest of the last 5 s (`driver::STOP_NEWS`) goes in every
+data packet (12.2). The verdict names it, after "No records" and before everything else
+but Slow: "P3 stopped for 1.1 s: its game ran nothing, and every machine waited for it.
+Not counted as slowness". A machine slow all the time still makes too few frames outside
+any stop, and is still Slow. The delay rule does not move for a stop: the records the
+stopped machine sends after it come late by the stop, and its lateness of the others'
+records is early by as much, so the pair's half-sum (12.10, above) does not change; in the
+simulator neither profile's target leaves 2. Checked in the simulator (12.8; the bare
+link's `issue_54_*`: D and the target under both profiles, a stop in a hold not counted as
+a hold, the stops not counted as frames due). **Not confirmed** on the tester's machines.
 
 **Logged.** `--perf-log`'s `late` line a second (`late D 2 target 2 profile sharp pairs
 P1-P2 0.25 offset P2 +1.2`), the `delay` line of each change (with the pair that asked) and

@@ -459,6 +459,7 @@ impl NetPlay {
                 held_pct: v.held_pct as f64,
                 made_pct: v.made_pct.map(f64::from),
                 lead_ms: lead_of(v.host),
+                stopped_s: v.stopped_s,
             })
             .collect();
         let rtt = sess.worst_rtt().map(|r| r as f64);
@@ -470,6 +471,8 @@ impl NetPlay {
             held_pct: sess.held_pct as f64,
             made_pct: self.link.made_pct(),
             lead_ms: Some(my_lead),
+            // As the others have it (hundredths of a second).
+            stopped_s: self.link.stopped().map(|d| f64::from(linknet::driver::stop_cs(d)) / 100.0),
             waiting_s: self.link.held_for().map(|w| w.as_secs_f64()),
             delay: self.delay,
             need,
@@ -599,6 +602,7 @@ impl NetPlay {
             stalls: st.stalls,
             stall_secs: st.stall_time.as_secs_f64(),
             longest_ms: st.longest.as_secs_f64() * 1000.0,
+            stops: (self.link.stops.count, self.link.stops.total.as_secs_f64()),
             // Every hold is this one peer's only if it was the only other machine all along.
             waited_for: (others.len() == 1 && self.gone.is_empty()).then(|| others[0]),
             audio,

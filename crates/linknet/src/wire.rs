@@ -304,6 +304,10 @@ pub struct Data {
     pub made_pct: u8,
     /// [`FLAG_PAUSED`].
     pub flags: u8,
+    /// The longest stop of the sender's game of the last few seconds (its main thread ran
+    /// nothing, nor pumped the session, for [`crate::driver::STOP_MIN`] or more: a stalled PC),
+    /// in hundredths of a second, saturating; 0: none (issue #54; `driver::Stops`).
+    pub stopped: u16,
     /// By host: the frame up to which the sender holds all of that host's records (its own: 0).
     pub acks: Vec<u64>,
     /// By host: the session profile's percentile of the half-sum of the lateness between the
@@ -338,6 +342,7 @@ impl Data {
     /// the records).
     pub fn encode(&self, w: &mut Writer) {
         w.u32(self.session).u8(self.me).u64(self.latest).u8(self.held_pct).u8(self.made_pct).u8(self.flags);
+        w.u16(self.stopped);
         w.u8(self.acks.len() as u8);
         for ((&a, &l), &x) in self.acks.iter().zip(&self.late).zip(&self.worst) {
             w.u64(a).u8(l as u8).u8(x as u8);
@@ -368,6 +373,7 @@ impl Data {
         if held_pct > 100 || (made_pct > 254 && made_pct != MADE_UNKNOWN) || flags & !FLAG_PAUSED != 0 {
             return None;
         }
+        let stopped = r.u16()?;
         if r.u8()? as usize != hosts || me as usize >= hosts {
             return None;
         }
@@ -415,6 +421,7 @@ impl Data {
             held_pct,
             made_pct,
             flags,
+            stopped,
             acks,
             late,
             worst,
@@ -657,6 +664,7 @@ mod tests {
             held_pct: 100,
             made_pct: 254,
             flags: FLAG_PAUSED,
+            stopped: u16::MAX,
             acks: vec![u64::MAX; 8],
             late: vec![LATE_UNKNOWN; 8],
             worst: vec![i8::MAX; 8],
@@ -690,6 +698,7 @@ mod tests {
             held_pct: 12,
             made_pct: MADE_UNKNOWN,
             flags: 0,
+            stopped: 110,
             acks: vec![70, 0, 66],
             late: vec![-3, 0, LATE_UNKNOWN],
             worst: vec![9, 0, LATE_UNKNOWN],

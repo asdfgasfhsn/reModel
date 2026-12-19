@@ -370,3 +370,48 @@ fn verdicts_holds_before_a_raise_are_the_networks() {
         assert_eq!(cases_from(&w, i, 60.0), [(Case::Fine, None)], "machine {i}: {:?}", seq(&w, i));
     }
 }
+
+#[test]
+fn issue_54_a_machine_that_stops_a_moment_is_named_as_stopped_not_slow() {
+    // Three machines; P3's game stops 1.1 s at 40 s and 0.4 s again 350 ms after it runs again
+    // (a tester's PC stalled 0.2 to 2.2 s now and then). Every machine waits for it. On every
+    // machine: P3 named as stopped for 1.1 s within a few seconds, cleared a few seconds later,
+    // never too slow (nor anything else but fine), and D stays.
+    let mut plans: Vec<Plan> = (0..3).map(|i| Plan::at(0.003 * i as f64)).collect();
+    plans[2].stops = vec![(40.0, 1.1), (41.45, 0.4)];
+    let mut w = world(3, &Lobby::default(), plans, |n| n.set_all(lo()));
+    w.run_until(70.0);
+    report("stops", &w);
+    for i in 0..3 {
+        let who = if i == 2 { Who::Me } else { Who::Peer(2) };
+        assert_eq!(
+            cases_from(&w, i, 39.0),
+            [(Case::Fine, None), (Case::Stopped, Some(who)), (Case::Fine, None)],
+            "machine {i}: {:?}",
+            seq(&w, i)
+        );
+        let s = seq(&w, i);
+        let on = s.iter().find(|v| v.1 == Case::Stopped).unwrap().0;
+        let off = s.iter().find(|v| v.0 > on && v.1 == Case::Fine).unwrap().0;
+        assert!(on < 45.0 && off - on >= 2.0 && off < 52.0, "machine {i}: shown {on:.1} to {off:.1} s");
+        let line = w.m[i].end.logged.iter().find(|l| l.contains("stopped")).cloned().unwrap_or_default();
+        let name = if i == 2 { "This machine" } else { "p3" };
+        assert!(line.starts_with(&format!("{name} stopped for 1.1 s")), "machine {i}: {:?}", w.m[i].end.logged);
+        assert_eq!(w.m[i].trace.d_path.len(), 1, "machine {i}: D moved: {}", w.m[i].trace.d_text());
+    }
+}
+
+#[test]
+fn issue_54_a_machine_slow_all_the_time_is_still_too_slow() {
+    // The same three machines, P3 at 90% from 40 s (no stop): too slow, on every machine.
+    let mut plans: Vec<Plan> = (0..3).map(|i| Plan::at(0.003 * i as f64)).collect();
+    plans[2] = plans[2].clone().slow_from(40.0, 0.9);
+    let mut w = world(3, &Lobby { delay: Some(2), ..Lobby::default() }, plans, |n| n.set_all(lo()));
+    w.run_until(70.0);
+    report("slow p3", &w);
+    for i in 0..3 {
+        let who = if i == 2 { Who::Me } else { Who::Peer(2) };
+        assert_eq!(cases_from(&w, i, 60.0), [(Case::Slow, Some(who))], "machine {i}: {:?}", seq(&w, i));
+        assert!(seq(&w, i).iter().all(|v| v.1 != Case::Stopped), "machine {i}: {:?}", seq(&w, i));
+    }
+}

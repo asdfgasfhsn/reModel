@@ -9,7 +9,8 @@
 //! What a machine does between boundaries is the player's own pacing: each machine's frames are
 //! run by a real [`NetPacer`] (frames due on the machine's clock at its [`Plan::speed`], a held
 //! boundary tried again every 0.5 ms and its time lost, the session pumped every 2 ms, a pause
-//! that keeps the session alive and runs nothing), woken when it asks; redraws come every
+//! that keeps the session alive and runs nothing; a stop, [`Plan::stops`], runs and pumps
+//! nothing at all), woken when it asks; redraws come every
 //! [`Plan::redraw`] and only feed the player's panel. A machine that leaves says goodbye or
 //! goes silent. The records are made up ([`synth_rec`]); [`Synth`] checks that every view a
 //! boundary gets is the one the definition gives.
@@ -400,6 +401,9 @@ pub struct Plan {
     pub speed: Vec<(f64, f64)>,
     /// Pauses: `(from, seconds)`.
     pub pauses: Vec<(f64, f64)>,
+    /// Stops of its main thread (a stalled PC: nothing runs, nothing is pumped or redrawn, its
+    /// clock goes on): `(from, seconds)`.
+    pub stops: Vec<(f64, f64)>,
     pub leave: Option<(f64, Exit)>,
     /// Its redraws come this far apart, s (they only feed the panel: frames run on the pacer's timer).
     pub redraw: f64,
@@ -407,7 +411,14 @@ pub struct Plan {
 
 impl Default for Plan {
     fn default() -> Plan {
-        Plan { start: 0.0, speed: vec![(0.0, 1.0)], pauses: Vec::new(), leave: None, redraw: 1.0 / 60.0 }
+        Plan {
+            start: 0.0,
+            speed: vec![(0.0, 1.0)],
+            pauses: Vec::new(),
+            stops: Vec::new(),
+            leave: None,
+            redraw: 1.0 / 60.0,
+        }
     }
 }
 
@@ -429,6 +440,11 @@ impl Plan {
 
     fn paused_at(&self, t: f64) -> Option<f64> {
         self.pauses.iter().find(|p| p.0 <= t && t < p.0 + p.1).map(|p| p.0 + p.1)
+    }
+
+    /// The end of the stop going on at `t`, if any.
+    fn stopped_at(&self, t: f64) -> Option<f64> {
+        self.stops.iter().find(|p| p.0 <= t && t < p.0 + p.1).map(|p| p.0 + p.1)
     }
 }
 
@@ -651,6 +667,11 @@ impl<E: Endpoint> World<E> {
             return;
         }
         m.note_second(now);
+        if let Some(end) = m.plan.stopped_at(now) {
+            // The main thread is stopped: it wakes when the stop ends.
+            m.wake = end;
+            return;
+        }
         if !m.started {
             m.started = true;
             m.end.link_mut().sess.begin();
@@ -684,7 +705,9 @@ impl<E: Endpoint> World<E> {
             return;
         }
         let at = self.clock.since_start(w.at).as_secs_f64() - t0;
-        m.wake = at.max(now).min(m.next_redraw);
+        // (A stop due before the next wake begins on time.)
+        let stop = m.plan.stops.iter().map(|s| s.0).filter(|s| *s > now).fold(f64::INFINITY, f64::min);
+        m.wake = at.max(now).min(m.next_redraw).min(stop);
     }
 
     /// A digest of every machine's trace and views: two runs of a scenario are the same run

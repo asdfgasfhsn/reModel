@@ -5473,11 +5473,13 @@ impl Play {
             step,
             underruns,
             &format!(
-                "boundaries {} held {} held_ms {:.0} pacing {pacing} delay {delay} redraws {}/s",
+                "boundaries {} held {} held_ms {:.0} pacing {pacing} delay {delay} redraws {}/s stops {} stopped_ms {:.0}",
                 st.boundaries,
                 st.stalls,
                 st.stall_time.as_secs_f64() * 1000.0,
-                n.redraw_rate().map_or("-".to_string(), |r| format!("{r:.0}"))
+                n.redraw_rate().map_or("-".to_string(), |r| format!("{r:.0}")),
+                n.link.stops.count,
+                n.link.stops.total.as_secs_f64() * 1000.0
             ),
         );
         perf::emit(&line);

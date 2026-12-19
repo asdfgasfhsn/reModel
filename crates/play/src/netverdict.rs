@@ -54,6 +54,9 @@ pub struct Machine {
     pub made_pct: Option<f64>,
     /// How far its schedule is ahead of the machine furthest behind, ms (None: not measured).
     pub lead_ms: Option<f64>,
+    /// The longest stop of its game of the last few seconds, s, as it says
+    /// (`linknet::driver::STOP_MIN`; issue #54).
+    pub stopped_s: Option<f64>,
 }
 
 /// What [`decide`] reads.
@@ -72,6 +75,8 @@ pub struct Input<'a> {
     pub held_pct: f64,
     pub made_pct: Option<f64>,
     pub lead_ms: Option<f64>,
+    /// The longest stop of this machine's game of the last few seconds, s.
+    pub stopped_s: Option<f64>,
     /// How long the boundary now held has waited, s.
     pub waiting_s: Option<f64>,
     /// D now.
@@ -105,6 +110,8 @@ pub enum Kind {
     Fine,
     Ahead,
     Slow,
+    /// A machine's game stopped for a moment (issue #54): no slowness, no network.
+    Stopped,
     Network,
 }
 
@@ -123,6 +130,8 @@ pub enum Case {
     Ahead,
     /// Slow.
     Slow,
+    /// A machine's game stopped for a moment, and every machine waited for it.
+    Stopped,
     /// Network: the link needs more D than is set.
     Late,
     /// Network: records beyond what D covers, now and then.
@@ -194,17 +203,22 @@ fn frames(ms: f64) -> f64 {
 /// 1. Slow: the session is under [`SLOW_BELOW`] percent speed and a machine makes under
 ///    [`SLOW_BELOW`] percent of its frames due: the one making fewest is named, on every machine.
 /// 2. Network, no records: a wait in progress of [`SILENT_S`] or more.
-/// 3. With the session slow or a machine held on over [`HELD_NOTE`] percent: Network when the
+/// 3. Stopped: a machine's game ran nothing for `linknet::driver::STOP_MIN` or more in the last
+///    few seconds (a stalled PC; every machine waited for it, as lockstep requires): the one
+///    stopped longest is named with the stop's length, on every machine. The stop is left out of
+///    its frames made against due (as a wait is), so it never reads as slow (issue #54); a
+///    machine slow all the time still is (1).
+/// 4. With the session slow or a machine held on over [`HELD_NOTE`] percent: Network when the
 ///    worst pair's half-sum needs more D than is set.
-/// 4. With the session slow or a machine held: Network spikes when records of any pair of the
+/// 5. With the session slow or a machine held: Network spikes when records of any pair of the
 ///    last 5 s came later than the D of those seconds covered. (Before Ahead: a machine whose
 ///    own pairs are clean, waiting for two that wait for each other, is ahead of them because of
 ///    the network.)
-/// 5. With a machine held on over [`HELD_NOTE`] percent, the one held most: ahead when its
+/// 6. With a machine held on over [`HELD_NOTE`] percent, the one held most: ahead when its
 ///    schedule is [`LEAD_MIN`] frames or more ahead of the furthest behind.
-/// 6. With a machine held: lining up when the one held most is ahead by an offset the slip acts
+/// 7. With a machine held: lining up when the one held most is ahead by an offset the slip acts
 ///    on; else (or slow) settling, no cause found yet.
-/// 7. Otherwise fine.
+/// 8. Otherwise fine.
 pub fn decide(i: &Input) -> Verdict {
     // Alone (the others have left) there is no one to wait for or be ahead of.
     if i.peers.is_empty() {
@@ -237,6 +251,9 @@ pub fn decide(i: &Input) -> Verdict {
                 "No records: this machine has waited {w:.1} s for {whose}. The network, or a machine that has stopped."
             ),
         );
+    }
+    if let Some(v) = stopped(i) {
+        return v;
     }
     let worst_held = i.peers.iter().map(|p| p.held_pct).fold(i.held_pct, f64::max);
     let held = worst_held > HELD_NOTE;
@@ -326,6 +343,36 @@ pub fn decide(i: &Input) -> Verdict {
         format!("level · held {worst_held:.0}%"),
         format!("Network fine: {worst_held:.1}% of frames held."),
     )
+}
+
+/// Stopped, when a machine's game stopped in the last few seconds: the longest stop (a tie to the
+/// lowest host).
+fn stopped(i: &Input) -> Option<Verdict> {
+    let mut all = vec![(i.host, Who::Me, i.stopped_s)];
+    all.extend(i.peers.iter().map(|m| (m.host, Who::Peer(m.host), m.stopped_s)));
+    let (_, who, secs) = all
+        .into_iter()
+        .filter_map(|(h, w, s)| Some((h, w, s?)))
+        .max_by(|a, b| a.2.total_cmp(&b.2).then(b.0.cmp(&a.0)))?;
+    let name = who_name(i, who, false);
+    let cap = who_name(i, who, true);
+    let line = match who {
+        Who::Me => format!(
+            "{cap} stopped for {secs:.1} s: its game ran nothing, and the others waited for it. Not counted as slowness; if it happens often, look at what else this machine runs."
+        ),
+        Who::Peer(_) => format!(
+            "{cap} stopped for {secs:.1} s: its game ran nothing, and every machine waited for it. Not counted as slowness; its own screen says the same."
+        ),
+    };
+    Some(Verdict {
+        kind: Kind::Stopped,
+        case: Case::Stopped,
+        who: Some(who),
+        label: "Stopped",
+        row: format!("{name} · stopped {secs:.1} s"),
+        cause: format!("{cap} stopped for {secs:.1} s"),
+        line,
+    })
 }
 
 /// Network spikes, when records of the last seconds came later than D covered.
@@ -546,6 +593,8 @@ pub struct Report<'a> {
     pub stalls: u64,
     pub stall_secs: f64,
     pub longest_ms: f64,
+    /// This machine's stops (its game ran nothing for a moment): how many, and their time, s.
+    pub stops: (u64, f64),
     pub waited_for: Option<usize>,
     pub audio: Option<AudioNote>,
     pub sent: (u64, u64),
@@ -650,6 +699,13 @@ pub fn net_txt(r: &Report) -> String {
         r.stall_secs,
         r.longest_ms
     );
+    if r.stops.0 > 0 {
+        let _ = writeln!(
+            t,
+            "stops    {}, {:.1} s in all (this machine's game ran nothing; the others waited)",
+            r.stops.0, r.stops.1
+        );
+    }
     let under1 = r.boundaries.saturating_sub(h.buckets.iter().sum::<u64>());
     let _ = writeln!(
         t,
@@ -823,7 +879,14 @@ mod tests {
 
     /// A peer held `held`%, making `made`% of its frames, `lead` frames ahead of the furthest behind.
     fn peer_at(host: usize, name: &str, held: f64, made: f64, lead: f64) -> Machine {
-        Machine { host, name: name.into(), held_pct: held, made_pct: Some(made), lead_ms: Some(lead * F) }
+        Machine {
+            host,
+            name: name.into(),
+            held_pct: held,
+            made_pct: Some(made),
+            lead_ms: Some(lead * F),
+            stopped_s: None,
+        }
     }
 
     fn peer(name: &str, held: f64, made: f64, lead: f64) -> Machine {
@@ -839,6 +902,7 @@ mod tests {
             held_pct: 0.0,
             made_pct: Some(100.0),
             lead_ms: Some(0.0),
+            stopped_s: None,
             waiting_s: None,
             delay: 2,
             need: Some((2, 0.3)),
@@ -851,6 +915,26 @@ mod tests {
     /// The input with this machine held `held`% and `lead` frames ahead.
     fn held<'a>(peers: &'a [Machine], held: f64, lead: f64) -> Input<'a> {
         Input { held_pct: held, lead_ms: Some(lead * F), ..input(peers) }
+    }
+
+    #[test]
+    fn a_stop_names_the_machine_and_its_length_and_slowness_comes_first() {
+        // Issue #54: P3 stopped 1.1 s, P2 0.4 s; every machine names P3, this one too.
+        let peers = [
+            Machine { stopped_s: Some(0.4), ..peer_at(1, "Venom", 0.0, 100.0, 0.0) },
+            Machine { stopped_s: Some(1.1), ..peer_at(2, "Sam", 0.0, 100.0, 0.0) },
+        ];
+        let v = decide(&Input { speed: Some(80.0), ..input(&peers) });
+        assert_eq!((v.kind, v.case, v.who), (Kind::Stopped, Case::Stopped, Some(Who::Peer(2))));
+        assert_eq!(v.cause, "Sam stopped for 1.1 s");
+        assert_eq!(v.row, "Sam · stopped 1.1 s");
+        assert!(v.line.starts_with("Sam stopped for 1.1 s: its game ran nothing") && v.wrong(), "{}", v.line);
+        let v = decide(&Input { stopped_s: Some(1.1), ..input(&peers) });
+        assert_eq!(v.who, Some(Who::Me), "a tie goes to the lowest host");
+        assert!(v.line.starts_with("This machine stopped for 1.1 s"), "{}", v.line);
+        // A machine that makes too few frames is slow, a stop or not.
+        let slow = [Machine { stopped_s: Some(1.1), ..peer_at(2, "Sam", 0.0, 90.0, 0.0) }];
+        assert_eq!(decide(&Input { speed: Some(90.0), ..input(&slow) }).case, Case::Slow);
     }
 
     #[test]
@@ -1237,6 +1321,7 @@ mod tests {
             stalls: 0,
             stall_secs: 0.0,
             longest_ms: 0.0,
+            stops: (2, 1.5),
             waited_for: Some(1),
             audio: None,
             sent: (10, 2048),
@@ -1250,6 +1335,7 @@ mod tests {
         assert!(!t.contains("Venom") && !t.contains("Sam"), "{t}");
         assert!(t.contains("P2 runs ahead (held 95%)"), "{t}");
         assert!(t.contains("delay    automatic (smooth) 2..8, now 8"), "{t}");
+        assert!(t.contains("stops    2, 1.5 s in all"), "{t}");
         assert!(t.contains("frame    262   2 -> 4   P2 held 95% of 4 s"), "{t}");
         assert!(t.contains("P1 *     host"), "{t}");
         assert!(
