@@ -162,9 +162,12 @@ def player(path, scenario, after=None, lines=None):
         r["max_panel_held"] = max(p[3] for p in pts)
         r["underruns"] = b[4] - a[4]
         r["underruns_total"] = net[-1][4]
-        r["delay_end"] = net[-1][2]
-        r["delay_max"] = max(p[2] for p in net)
-        r["delay_start"] = net[0][2]
+        # D over the judged run: from the first net line (the lobby's D) to the frame the harness
+        # waits for (as the speed is; the stopping players can hold each other after it).
+        judged = [p for p in net if stop is None or p[1] <= stop]
+        r["delay_end"] = judged[-1][2]
+        r["delay_max"] = max(p[2] for p in judged)
+        r["delay_start"] = judged[0][2]
         # The round trip's 95th percentile (ms) as the panel had it, median over the run from 5 s on.
         p95s = sorted(p[8] for p in pts if p[8] is not None)
         r["p95_ms"] = p95s[len(p95s) // 2] if p95s else None
@@ -383,6 +386,33 @@ def cell(res):
     return s
 
 
+def cross_judge(cases):
+    """The judges of a slow joiner (d d5 d8 db) against the clean run (a) of the same game, `cases`
+    by (game, scenario) as `judge` gave them: a failure goes into the case's fails."""
+    for (g, s), r in sorted(cases.items()):
+        clean = cases.get((g, "a"))
+        if not s.startswith("d") or clean is None:
+            continue
+        # Underruns: a slow joiner's machines at most the clean run's + 1 (player by player).
+        for p, c in zip(r["players"], clean["players"]):
+            if p.get("underruns") is not None and c.get("underruns") is not None and p["underruns"] > c["underruns"] + 1:
+                r["fails"].append(f"{p['name']}: {p['underruns']} underruns against {c['underruns']} in the clean run (want at most 1 more)")
+                r["pass"] = False
+        # The host's round trip with a slow-redraw joiner against the clean run's: the joiner's
+        # acknowledgements and pongs go out on the pacer's 2 ms pump, not on its redraws.
+        mine, base = r["players"][0].get("p95_ms"), clean["players"][0].get("p95_ms")
+        if mine is not None and base is not None:
+            line = f"host round trip p95 {mine:.1f} ms against {base:.1f} ms clean"
+            # (Judged for d only: a frame or a draw that holds the joiner's main thread N ms
+            # delays its answers by up to N ms, as d5, d8 and db show; only a thread of the
+            # network's own would change that.)
+            if s == "d" and mine > base + 5:
+                r["fails"].append(line + " (more than 5 ms over)")
+                r["pass"] = False
+            else:
+                r["notes"].append(line)
+
+
 def report_cmd(out):
     games, cases = [], {}
     for g in sorted(os.listdir(out)):
@@ -407,33 +437,12 @@ def report_cmd(out):
         "Worst player of the case is shown. `-` = not run or skipped. State hashes: remodel-play prints none, so not compared.",
         "",
     ]
+    cross_judge(cases)
     L.append("| game | " + " | ".join(scens) + " |")
     L.append("|---|" + "---|" * len(scens))
     for g in games:
         L.append(f"| {g} | " + " | ".join(cell(cases.get((g, s))) for s in scens) + " |")
-    # The host's round trip with a slow-redraw joiner against the clean run's: the joiner's
-    # acknowledgements and pongs go out on the pacer's 2 ms pump, not on its redraws.
     nfail = 0
-    for (g, s), r in sorted(cases.items()):
-        clean = cases.get((g, "a"))
-        if not s.startswith("d") or clean is None:
-            continue
-        # Underruns: a slow joiner's machines at most the clean run's + 1 (player by player).
-        for p, c in zip(r["players"], clean["players"]):
-            if p.get("underruns") is not None and c.get("underruns") is not None and p["underruns"] > c["underruns"] + 1:
-                r["fails"].append(f"{p['name']}: {p['underruns']} underruns against {c['underruns']} in the clean run (want at most 1 more)")
-                r["pass"] = False
-        mine, base = r["players"][0].get("p95_ms"), clean["players"][0].get("p95_ms")
-        if mine is not None and base is not None:
-            line = f"host round trip p95 {mine:.1f} ms against {base:.1f} ms clean"
-            # (Judged for d only: a frame or a draw that holds the joiner's main thread N ms
-            # delays its answers by up to N ms, as d5, d8 and db show; only a thread of the
-            # network's own would change that.)
-            if s == "d" and mine > base + 5:
-                r["fails"].append(line + " (more than 5 ms over)")
-                r["pass"] = False
-            else:
-                r["notes"].append(line)
     L += ["", "## Failures and notes", ""]
     for (g, s), r in sorted(cases.items()):
         if r["pass"] and not r["notes"]:
@@ -584,13 +593,16 @@ def race_judge(i, p, pause_frames=None):
         else:
             slow_back.append((round(calm), None))
     # A Network verdict about lateness while the lateness fits D: no `late` line of the
-    # RACE_VERDICT_LOOKBACK_S before it with the target above D.
+    # RACE_VERDICT_LOOKBACK_S before it with the target above D, nor with D at the profile's
+    # ceiling (the target stops there: lateness beyond it is held, sharp's short holds by design,
+    # and the verdict says so rightly).
+    ceiling = PROFILES.get(profile, PROFILES["sharp"])[0]
     unfit = []
     for t, v in p["verdicts"]:
         if not v.startswith(NET_VERDICTS) or not start <= t <= end:
             continue
         near = [x for x in late if t - RACE_VERDICT_LOOKBACK_S <= x[0] <= t]
-        if near and not any(x[3] is not None and x[3] > x[1] for x in near):
+        if near and not any(x[3] is not None and x[3] > x[1] or x[1] >= ceiling for x in near):
             unfit.append((round(t), v[:40]))
     # The host's rise not made and any raise over the target, from the warm-up's end (the lobby
     # and the boot are not the race).
@@ -648,14 +660,16 @@ def selftest():
         return f"[{t:8.1f}s] "
 
     def race_log(secs=900.0, pauses=(), gap_pauses=(), outages=(), gap_outages=(), slow=(), under_at=(), late=None,
-                 verdicts=(), d0=2, start_frac=0.37, held_frac=0.0, delays=()):
+                 verdicts=(), d0=2, start_frac=0.37, held_frac=0.0, delays=(), profile="sharp", ready=None, extra=(),
+                 scenario="race", after=None):
         """A machine at the arcade rate, a net line a second (from `start_frac` s), frozen in
         `pauses` ((from, to) s; lines go on: it waits for the other machine's pause, logged here
         D frames behind) and `gap_pauses` (no lines: it paused, and logs its `resume` line),
         and in `outages` and `gap_outages` the same with no pause logged; at `slow` ((from, to,
         speed)); an underrun at each `under_at`; `late(t)` gives (D, target) a second; a
         boundary in `held_frac` held; a `delay` line for each (s, old D, new D, what the
-        lateness asked for) of `delays`."""
+        lateness asked for) of `delays`; `profile` in the late lines; the link hub's link ready at
+        `ready` s; `extra` lines ((s, text)); read as `scenario` with `after` (`player`)."""
         lines, f, under, t = [], 0.0, 0, start_frac
         step = 0.01
         x = 0.0
@@ -678,14 +692,17 @@ def selftest():
                 d, tg = late(t) if late else (d0, d0)
                 if not any(a < t < b for a, b in tuple(gap_pauses) + tuple(gap_outages)):
                     lines.append(f"{stamp(t)}net           frame {int(f)} D {d} held 0.1% lead +0.5 rtt 3.0 p95 4.0 queued_ms 60 audio_step 1.0000 underruns {under} boundaries {int(f)} held {1 + int(f * held_frac)} held_ms 2 pacing exact")
-                    lines.append(f"{stamp(t)}late          D {d} target {tg} profile sharp pairs P1-P2 0.50 offset P1 +0.1")
+                    lines.append(f"{stamp(t)}late          D {d} target {tg} profile {profile} pairs P1-P2 0.50 offset P1 +0.1")
                 t = round(t + 1.0, 6)
         for vt, v in verdicts:
             lines.append(f"{stamp(vt)}net verdict   {v}")
         for dt, old, new, asks in delays:
             lines.append(f"{stamp(dt)}delay         {old} -> {new} from frame {int(dt * ARCADE_FPS)} (auto): calm, held 0% of 4 s; the lateness asks for {asks} (P1 and P2: 0.00 frames)")
+        if ready is not None:
+            lines.append(f"{stamp(ready)}link          frame {int(ready * ARCADE_FPS)}: link ready")
+        lines += [f"{stamp(xt)}{x}" for xt, x in extra]
         lines.sort(key=lambda l: float(l[1:9]))
-        return player("made-up.log", "race", lines=lines)
+        return player("made-up.log", scenario, after=after, lines=lines)
 
     def check(p, i=0):
         res, why = race_judge(i, p)
@@ -849,6 +866,71 @@ def selftest():
              f"{stamp(115.0)}resume        paused 20.0 s; clock reset (epoch at frame 4079, owed 0, 20.0 s since the last redraw)"]
     assert [x[2] for x in player("made-up.log", "race", lines=lines)["pauses"]] == [4079]
     n += 1
+    # 15. Races on the sharp profile: a Network verdict with D at the ceiling (5, the target too:
+    #     the target stops there) is the profile's holds, said rightly; below the ceiling, or
+    #     on smooth (ceiling 8), with the target fitting D it is not.
+    at5 = lambda t: (5, 5) if 450 <= t < 520 else (2, 2)
+    at4 = lambda t: (4, 4) if 450 <= t < 520 else (2, 2)
+    assert not failed(race_log(verdicts=[(500.2, v)], late=at5), "Network verdicts"), "a spike verdict at sharp's ceiling failed"
+    late_v = "The network is slower than D allows: the records arrive 5.50 frames late both ways, which needs D = 7, and D is 5"
+    assert not failed(race_log(verdicts=[(500.2, late_v)], late=at5), "Network verdicts")
+    assert failed(race_log(verdicts=[(500.2, v)], late=at4), "Network verdicts"), "a spike verdict at D 4 = target passed"
+    assert failed(race_log(verdicts=[(500.2, v)], late=at5, profile="smooth"), "Network verdicts"), "smooth at D 5 passed"
+    n += 2
+    # 16. A pause excuses the freeze at its own frames only: an outage 4 s after a logged pause,
+    #     lines going on or not, still fails.
+    for gap in (False, True):
+        kw = {"gap_pauses": [(200.5, 220.5)], "gap_outages": [(224.5, 227.0)]} if gap else {"pauses": [(200.5, 220.5)], "outages": [(224.5, 227.0)]}
+        bad = failed(race_log(**kw), "freezes not from a pause")
+        assert bad and "(224, " in bad[0] and "(200, " not in bad[0], (gap, bad)
+        n += 1
+    # 17. The boot matrix's per-player judges (`judge`, a clean scenario): a run that is fine
+    #     passes; average speed under PASS_AVG, a 5 s window under PASS_MIN_WINDOW, no link
+    #     ready, a drop well before the end and a verdict but Network fine each fail it.
+    def case(scen="a", **kw):
+        kw.setdefault("ready", 8.0)
+        p = race_log(secs=120.0, scenario=scen, **kw)
+        return judge(None, {"scenario": scen, "nodes": "1"}, players=[p])["fails"]
+    assert case() == [], case()
+    f = case(slow=[(10.0, 120.0, 0.93)])
+    assert any("average speed 93%" in x for x in f) and not any("window" in x for x in f), f
+    f = case(slow=[(50.0, 56.0, 0.7)])
+    assert any("a 5 s window at" in x for x in f) and not any("average" in x for x in f), f
+    f = case(ready=None)
+    assert any("link ready never reached" in x for x in f), f
+    f = case(extra=[(40.0, "net link play: P2 dropped at frame 2300")])
+    assert any("P2 dropped at frame 2300" in x for x in f), f
+    assert case(extra=[(119.0, "net link play: P2 dropped at frame 6800")]) == [], "a drop at the end (the players stopped) failed"
+    f = case(verdicts=[(60.0, v)])
+    assert any("unexpected verdict in a clean scenario" in x for x in f), f
+    assert not any("unexpected" in x for x in case("e", verdicts=[(60.0, v)])), "a spike verdict failed a spike scenario"
+    assert case(verdicts=[(60.0, "P2 runs ahead by 1.2 frames (held 15%): check its pacing. Network fine.")]) == []
+    n += 7
+    # 18. The judged run ends at the frame the harness waits for (link ready + after): the
+    #     players' stopping after it (slow frames, a D the stopping moved) is not judged.
+    stopping = dict(ready=8.0, slow=[(80.0, 120.0, 0.5)], late=lambda t: (3, 3) if t >= 85 else (2, 2))
+    p = race_log(secs=120.0, scenario="a", after=60.0, **stopping)
+    assert p["stop_frame"] and p["avg_speed"] > 99 and p["delay_max"] == 2 and p["delay_end"] == 2, (p.get("avg_speed"), p.get("delay_max"))
+    assert judge(None, {"scenario": "a", "nodes": "1"}, players=[p])["fails"] == []
+    p = race_log(secs=120.0, scenario="a", **stopping)
+    assert p["avg_speed"] < 95 and p["delay_max"] == 3, "the uncut run reads the stopping (the case above means something)"
+    n += 1
+    # 19. A slow joiner's underruns against the clean run's of the same game (`cross_judge`): up
+    #     to 1 more passes, 2 more fail; the host's round trip p95 over the clean's + 5 ms fails d
+    #     only (d5, d8, db: a note).
+    def res(under, p95):
+        return {"pass": True, "fails": [], "notes": [], "players": [{"name": "host", "underruns": under[0], "p95_ms": p95},
+                                                                   {"name": "join1", "underruns": under[1], "p95_ms": None}]}
+    cases = {("g", "a"): res((1, 0), 3.0), ("g", "d"): res((2, 1), 4.0), ("g", "d5"): res((1, 2), 9.0), ("h", "d"): res((0, 0), 9.0)}
+    cross_judge(cases)
+    assert cases[("g", "d")]["pass"] and cases[("g", "a")]["pass"], cases[("g", "d")]["fails"]
+    assert not cases[("g", "d5")]["pass"] and "join1: 2 underruns against 0" in cases[("g", "d5")]["fails"][0], cases[("g", "d5")]
+    assert len(cases[("g", "d5")]["fails"]) == 1 and "p95 9.0" in cases[("g", "d5")]["notes"][0], "d5's round trip judged"
+    assert cases[("h", "d")]["pass"], "a game with no clean run judged"
+    cases = {("g", "a"): res((0, 0), 3.0), ("g", "d"): res((0, 0), 8.5)}
+    cross_judge(cases)
+    assert not cases[("g", "d")]["pass"] and "more than 5 ms over" in cases[("g", "d")]["fails"][0]
+    n += 2
     print(f"link-boot-matrix judges: {n} cases passed")
     return 0
 

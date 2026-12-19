@@ -2795,8 +2795,9 @@ that node with the same inputs and delay: they must be equal), the stalls and
 the bandwidth. Fault injection for tests: `--latency MS --jitter MS --loss PCT
 --dup PCT --seed N` (on what that host sends), `--corrupt-rx-at F` (damage a
 received record: the state check must report it), `--tamper-byte OFF:V` (a
-settings byte changed after agreeing: the host refuses to start), `--leave-at F` (say goodbye at frame F and stop: the others go on), `--starve H:F` (hold this host's records from frame F back from host H, so the others must relay them when it leaves); `--realtime` runs the machine at the arcade's 57.524 frames a second on the player's own pacer (`linknet::NetPacer`: frames when due, the session pumped every 2 ms between them), so the stall counts are what a
-player would see (otherwise the hosts run as fast as they can and wait for each other).
+settings byte changed after agreeing: the host refuses to start), `--leave-at F` (say goodbye at frame F and stop: the others go on), `--starve H:F` (hold this host's records from frame F back from host H, so the others must relay them when it leaves); `--realtime` runs the machine at the arcade's 57.524 frames a second on the player's own pacer (`linknet::NetPacer`: frames when due, the session pumped every 2 ms between them), so the stall counts are those of
+the player's pacing (otherwise the hosts run as fast as they can and wait for each other); it has no schedule slip
+(`pacing::Slip`), so a host that starts ahead stays ahead, and its holds can read higher than a player's.
 `make link-net-test` runs the whole set over loopback for every link game
 (clean, 5% loss with 50 ms jitter, Wi-Fi-like faults, a settings mismatch, a damaged record,
 a scripted change of D, the Automatic delay on a paced link in both profiles (on a clean

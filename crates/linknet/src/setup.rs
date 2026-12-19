@@ -159,7 +159,8 @@ impl Host {
         Ok(())
     }
 
-    /// Whether the mDNS advert is out now.
+    /// Whether the mDNS advert is out now. (Public for `tests/names_mdns.rs`, which checks that a
+    /// full lobby withdraws its advert; the player and `link-net` have no use for it.)
     pub fn advertised(&self) -> bool {
         self.advert.as_ref().is_some_and(|a| a.is_advertised())
     }

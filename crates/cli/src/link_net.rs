@@ -35,7 +35,7 @@ const USAGE_NET: &str = "usage: remodel --game G link-net (--host [PORT] | --joi
   --eeprom FILE   host: the settings file all nodes start from, the game's own store (EEPROM, I/O board record, backup SRAM; default: the game's defaults)
   --fallback      host: a --eeprom file that is not this game's record starts the session from the defaults, as the player does (default: an error)
   --write-settings FILE  write the game's settings file in its store (the defaults, with --base-byte OFF:V set and the checksum fixed) and exit: a test's host file
-  --realtime      run at the arcade's 57.524 frames a second on the player's pacer (the stalls then are what a player would see)
+  --realtime      run at the arcade's 57.524 frames a second on the player's pacer (frames when due, the session pumped every 2 ms): the holds of that pacing, though without the player's schedule slip, so a host that starts ahead stays ahead
   --leave-at F    say goodbye and stop at frame F (a test)
   fault injection on what this host sends (tests): --latency/--jitter MS added one way, --loss/--dup PCT, --seed;
   --faults SPEC       the same and more as `REMODEL_NET_FAULTS`: presets (wifi-good, wifi-busy, wifi-bad, wifi-spiky), burst loss, reordering, stalls, phases over time (e.g. `wifi-busy,seed=3` or `seed=5;20:clean;15:wifi-bad`; docs/play.md, Test hooks); use it instead of the flags above
