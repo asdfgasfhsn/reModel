@@ -15,6 +15,11 @@ use crate::settings::Preset;
 pub const CHOICES: &[(&str, &[&str])] = &[
     ("wide", &["true", "false"]),
     ("bezel", &["true", "false"]),
+    ("bezel_frame", &["default.png", "kind-racing.png", "kind-racing.webp", "no-such-frame.png"]),
+    ("bezel_wide", &["stretch", "frame", "hide"]),
+    ("bezel_fill", &["auto", "dark", "spill", "wings"]),
+    ("edge_glow", &["on", "off"]),
+    ("lighting", &["auto", "off", "subtle", "cabinet", "showroom"]),
     ("hud_edges", &["true", "false"]),
     ("exact", &["true", "false"]),
     ("smooth", &["true", "false"]),
@@ -158,6 +163,13 @@ impl Stress {
 mod tests {
     use super::*;
     use crate::settings::GameSettings;
+
+    #[test]
+    fn the_bezel_settings_are_among_the_choices() {
+        for k in crate::settings::BEZEL_KEYS {
+            assert!(CHOICES.iter().any(|c| c.0 == k), "{k}");
+        }
+    }
 
     #[test]
     fn every_choice_parses() {

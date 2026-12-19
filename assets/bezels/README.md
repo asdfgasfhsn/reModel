@@ -79,3 +79,7 @@ Themes:
 - `von.webp` (Cyber Troopers Virtual-On): giant robot duels on an arena platform at dusk: the side panels show generic invented blocky low-poly battle robot armour plates in plain solid forest green and sand yellow, thick hydraulic pistons, a huge twin-barrelled cannon barrel, a plain radar dish, glowing blue and white energy shot streaks, missile smoke trails, bright orange and white impact starbursts, a faceted dark sea, steel arena platform girders, cyan wireframe grid, with riveted dark gunmetal trim and electric blue and red neon tube accents along the edges; no people, no numbers, decals, insignia, badges, flags or signs. (The image drew two generic robots in each panel, which are kept; each panel is the image's outer 278 pixels, squeezed to 276 wide.)
 - `overrevb` (Over Rev, Model 2B) has no file of its own: a clone (a
   manifest with a `parent`) uses its parent's bezel, as with posters.
+
+These are the built-in side strips. A player's own frames and covers
+(`<data>/bezels/`, `<data>/covers/`) are separate and take precedence;
+see docs/play.md, "Bezels".

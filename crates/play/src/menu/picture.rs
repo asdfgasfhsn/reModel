@@ -19,7 +19,7 @@ use super::{CREASES, RELIEF};
 use crate::focus::Focus;
 use crate::hints::{style_line, style_tag, BLOOM, BLOOM_HELP, CRT, CRT_HELP};
 use crate::launcher::{Nav, DIM};
-use crate::settings::{GameSettings, Preset, PICTURE_KEYS, PRESET_KEYS, SCREEN_KEYS};
+use crate::settings::{GameSettings, Preset, BEZEL_KEYS, PICTURE_KEYS, PRESET_KEYS, SCREEN_KEYS};
 use crate::theme::{self, Chip};
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Shape, Stroke, StrokeKind};
 
@@ -159,6 +159,7 @@ impl Menu {
                         }
                     }
                     screen_section(ui, focus, nav_mode, settings);
+                    bezel_section(ui, focus, nav_mode, settings, view);
                 });
             });
             let foot = reg.extra;
@@ -196,7 +197,7 @@ impl Menu {
         }
         if reset {
             actions.push(super::Action::ResetKeys(
-                ["preset"].into_iter().chain(PICTURE_KEYS).chain(SCREEN_KEYS).collect(),
+                ["preset"].into_iter().chain(PICTURE_KEYS).chain(SCREEN_KEYS).chain(BEZEL_KEYS).collect(),
             ));
         }
         if toggled {
@@ -326,7 +327,7 @@ impl Menu {
         let differs = settings.preset == Preset::Custom || PRESET_KEYS.iter().any(|k| settings.get(k) != base.get(k));
         let focus = &mut self.picture.adv_focus;
         let value_w = if self.picture.adv_value_w > 0.0 { self.picture.adv_value_w * s } else { 96.0 * s };
-        let mut adv = Adv { focus, nav_mode, base: &base, value_w, widest: 0.0 };
+        let mut adv = Adv { focus, nav_mode, base: &base, value_w, widest: 0.0, dim: false };
         let hints = [(Chip::LeftRight, "Change"), (Chip::B, "Back"), (Chip::Key("Esc"), "Resume")];
         let spec = PanelSpec { game: who, heading: "Advanced", back: true, extra_h: ADV_FOOT_H };
         let mut reset = false;
@@ -457,8 +458,14 @@ fn screen_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut
     group(ui, "SCREEN");
     let base = GameSettings::default();
     let ids = SCREEN_LABELS.map(|l| ui.make_persistent_id(("adv-row", l)));
-    let mut adv =
-        Adv { focus: &mut *focus, nav_mode, base: &base, value_w: 96.0 * theme::scale(ui.ctx()), widest: 0.0 };
+    let mut adv = Adv {
+        focus: &mut *focus,
+        nav_mode,
+        base: &base,
+        value_w: 96.0 * theme::scale(ui.ctx()),
+        widest: 0.0,
+        dim: false,
+    };
     let d = adv.differs(st, &["brightness"]);
     let bright: Vec<(i8, String)> =
         (-5..=5).map(|b: i8| (b, if b > 0 { format!("+{b}") } else { b.to_string() })).collect();
@@ -529,6 +536,158 @@ fn screen_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut
     }
 }
 
+/// Whether the game has any art to draw: the built-in strips or a frame of
+/// the player's (System settings has no game to ask: any game's).
+pub(super) fn has_art(view: &View) -> bool {
+    view.has_bezel || !view.bezel_files.is_empty() || view.system.is_some()
+}
+
+/// Why each Bezel row cannot do anything now (docs/play.md, "Bezels"), in
+/// the page's order: Frame, Edge glow, Frame lighting, Wide picture, Side
+/// fill. A row that cannot stays in place, dimmed, with the reason for its
+/// value and its stored setting kept; None: the row applies. Frame alone
+/// decides whether art is drawn, so the rows that belong to the frame look
+/// at it first.
+pub(super) fn bezel_dims(st: &GameSettings, view: &View) -> [Option<&'static str>; 5] {
+    let art = has_art(view);
+    let on = st.bezel;
+    // A frame file of the player's is in use (System settings has none to ask).
+    let file = view.has_frame || view.system.is_some();
+    let wide = if !on {
+        Some("Frame is off")
+    } else if !file {
+        Some("No frame file")
+    } else {
+        None
+    };
+    let hidden = st.bezel_wide == crate::bezel_frame::Wide::Hide;
+    [
+        (!art).then_some("No art found"),
+        None,
+        if !art { Some("No art found") } else { (!on).then_some("Frame is off") },
+        wide,
+        wide.or(hidden.then_some("No frame when wide")),
+    ]
+}
+
+/// The Bezel section under the Screen rows (docs/play.md, "Bezels"): five
+/// rows, always there, always in this order. Frame (Off, Auto or one of the
+/// player's frames that apply to the game, `view.bezel_files`), Edge glow,
+/// Frame lighting, Wide picture and Side fill; one that cannot apply is
+/// dimmed with its reason (`bezel_dims`).
+fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut GameSettings, view: &View) {
+    use crate::bezel_frame::{Fill, Lighting, Wide};
+    group(ui, "BEZEL");
+    let base = GameSettings::default();
+    let mut adv = Adv {
+        focus: &mut *focus,
+        nav_mode,
+        base: &base,
+        value_w: 120.0 * theme::scale(ui.ctx()),
+        widest: 0.0,
+        dim: false,
+    };
+    let dims = bezel_dims(st, view);
+
+    // Frame: Off, Auto, then each frame; the value as an index into that
+    // list. A file named by --bezel or a settings file that the list does
+    // not have (it may not apply to this game) still shows as itself.
+    let mut files = view.bezel_files.to_vec();
+    if !st.bezel_frame.is_empty() && !files.contains(&st.bezel_frame) {
+        files.push(st.bezel_frame.clone());
+    }
+    let auto = match view.bezel_files.first() {
+        Some(f) => format!("Auto ({f})"),
+        None if view.has_bezel => "Auto (strips)".to_string(),
+        None => "Auto".to_string(),
+    };
+    let names: Vec<String> = ["Off".to_string(), auto].into_iter().chain(files.iter().cloned()).collect();
+    let mut at = match (st.bezel, files.iter().position(|f| *f == st.bezel_frame)) {
+        (false, _) => 0,
+        (true, Some(i)) => i + 2,
+        (true, None) => 1,
+    };
+    let options: Vec<(usize, &str)> = names.iter().enumerate().map(|(i, n)| (i, n.as_str())).collect();
+    let d = adv.differs(st, &["bezel", "bezel_frame"]);
+    let help = if view.bezel_files.is_empty() {
+        "Auto draws the cabinet's own strips beside a 4:3 picture in a wider window. Your frames go in the bezels \
+         folder (docs/play.md)."
+    } else {
+        "Auto uses the first frame found for the game, else the strips. Or pick a file from the bezels folder. Off \
+         draws no art."
+    };
+    if let Some(why) = dims[0] {
+        adv.dim_row(ui, "Frame", why, help);
+    } else if adv.choose(ui, "Frame", d, &mut at, &options, help, "") {
+        st.bezel = at != 0;
+        st.bezel_frame = if at >= 2 { files[at - 2].clone() } else { String::new() };
+    }
+
+    // Edge glow: today's spill and streaks, behind any frame.
+    let d = adv.differs(st, &["edge_glow"]);
+    adv.toggle(
+        ui,
+        "Edge glow",
+        d,
+        &mut st.edge_glow,
+        ("Off", "On"),
+        "The game's picture carried outwards as light behind any frame. The strips cover a 4:3 picture's sides: \
+         glow shows only above and below, or in taller windows.",
+        "",
+    );
+
+    // The frame lit by the picture (docs/play.md, "Bezel lighting"): Auto (the
+    // frame's suggestion, else Subtle), or a level. Lights whatever Frame
+    // draws, the strips included.
+    let d = adv.differs(st, &["lighting"]);
+    let help = "Lights the frame or strips from the picture. Auto: the frame's level, else Subtle. The strips cover a \
+                4:3 picture's sides, hiding Edge glow there.";
+    if let Some(why) = dims[2] {
+        adv.dim_row(ui, "Frame lighting", why, help);
+    } else {
+        let auto = match view.light_hint {
+            Some(l) => format!("Auto ({})", l.label()),
+            None => "Auto".to_string(),
+        };
+        let mut levels: Vec<(Option<Lighting>, &str)> = vec![(None, auto.as_str())];
+        levels.extend(Lighting::ALL.iter().map(|l| (Some(*l), l.label())));
+        adv.choose(ui, "Frame lighting", d, &mut st.lighting, &levels, help, "");
+    }
+
+    // What a frame does for a picture shaped unlike its window.
+    let d = adv.differs(st, &["bezel_wide"]);
+    let help = "For a picture shaped unlike the frame: Stretch keeps its corners, Plain draws a plain frame, No frame \
+                draws none (the strips stay beside 4:3).";
+    if let Some(why) = dims[3] {
+        adv.dim_row(ui, "Wide picture", why, help);
+    } else {
+        let wides: Vec<(Wide, &str)> = Wide::ALL.iter().map(|w| (*w, w.label())).collect();
+        adv.choose(ui, "Wide picture", d, &mut st.bezel_wide, &wides, help, "");
+    }
+
+    // What fills the sides of an ultra-wide display (docs/play.md, "Picture
+    // shapes and ultra-wide displays"). Not judged by the window's shape: the
+    // player may be about to go fullscreen.
+    let d = adv.differs(st, &["bezel_fill"]);
+    let help = "What fills the sides beside a frame at its stretch limit. Auto: the frame's choice, else Glow with \
+                Edge glow on, else Dark. Wings: its side art.";
+    if let Some(why) = dims[4] {
+        adv.dim_row(ui, "Side fill", why, help);
+    } else {
+        let auto =
+            format!("Auto ({})", view.fill_hint.unwrap_or(if st.edge_glow { Fill::Spill } else { Fill::Dark }).label());
+        let mut fills: Vec<(Option<Fill>, &str)> = vec![(None, auto.as_str())];
+        let wings = view.has_wings || view.system.is_some();
+        fills.extend(
+            Fill::ALL
+                .iter()
+                .filter(|f| **f != Fill::Wings || wings || st.bezel_fill == Some(**f))
+                .map(|f| (Some(*f), f.label())),
+        );
+        adv.choose(ui, "Side fill", d, &mut st.bezel_fill, &fills, help, "");
+    }
+}
+
 /// The Compare row: a switch, and with it on the pad's left and right move
 /// the divider. Returns whether it was switched and how far the pad moved
 /// the divider.
@@ -595,6 +754,9 @@ struct Adv<'a> {
     value_w: f32,
     /// The widest value of any row this frame, any of its choices (pixels).
     widest: f32,
+    /// The next row is dimmed: its value is the reason it does nothing, and
+    /// it has no arrows (`dim_row`).
+    dim: bool,
 }
 
 impl Adv<'_> {
@@ -613,6 +775,7 @@ impl Adv<'_> {
         cost: &str,
     ) -> Step {
         let s = theme::scale(ui.ctx());
+        let dim = std::mem::take(&mut self.dim);
         let id = ui.make_persistent_id(("adv-row", label));
         let open = self.focus.focused() == Some(id);
         let width = ui.available_width();
@@ -666,7 +829,7 @@ impl Adv<'_> {
         let value_w = self.value_w.min((right.left() - btn - label_end - 24.0 * s).max(own_w));
         self.widest = self.widest.max(text_width(&painter, value, s));
         let left = Rect::from_center_size(pos2(right.left() - value_w - btn / 2.0, mid), vec2(btn, btn));
-        for (b, glyph, on) in [(left, "◀", can.0), (right, "▶", can.1)] {
+        for (b, glyph, on) in [(left, "◀", can.0), (right, "▶", can.1)].into_iter().filter(|_| !dim) {
             painter.rect_filled(b, 9.0 * s, Color32::from_white_alpha(20));
             let c = if on { theme::TEXT } else { DIM.gamma_multiply(0.45) };
             painter.text(b.center(), Align2::CENTER_CENTER, glyph, FontId::new(13.0 * s, FontFamily::Proportional), c);
@@ -676,9 +839,15 @@ impl Adv<'_> {
             Align2::CENTER_CENTER,
             value,
             FontId::new(15.0 * s, theme::bold()),
-            theme::CYAN_LIGHT,
+            if dim { DIM } else { theme::CYAN_LIGHT },
         );
-        painter.text(pos2(rect.left() + 14.0 * s, mid), Align2::LEFT_CENTER, label, label_font, theme::TEXT);
+        painter.text(
+            pos2(rect.left() + 14.0 * s, mid),
+            Align2::LEFT_CENTER,
+            label,
+            label_font,
+            if dim { DIM } else { theme::TEXT },
+        );
         if changed {
             painter.circle_filled(pos2(left.left() - 12.0 * s, mid), 4.0 * s, theme::YELLOW);
         }
@@ -704,6 +873,14 @@ impl Adv<'_> {
         } else {
             Step::None
         }
+    }
+
+    /// A row that cannot apply now: in its place, dimmed, no arrows, its
+    /// value the reason (`why`); the focused row's help starts with it. What
+    /// the setting holds is kept and does not change here.
+    fn dim_row(&mut self, ui: &mut egui::Ui, label: &str, why: &str, help: &str) {
+        self.dim = true;
+        self.row(ui, label, why, (false, false), false, &format!("{why}. {help}"), "");
     }
 
     /// A row choosing `value` among `options` (`keys`: the settings it

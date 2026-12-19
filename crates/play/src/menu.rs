@@ -247,7 +247,11 @@ impl Inherit {
     /// The game's own picture (a style or any row it sets) differs.
     pub fn own_picture(&self) -> bool {
         self.is_own("preset")
-            || crate::settings::PICTURE_KEYS.iter().chain(&crate::settings::SCREEN_KEYS).any(|k| self.is_own(k))
+            || crate::settings::PICTURE_KEYS
+                .iter()
+                .chain(&crate::settings::SCREEN_KEYS)
+                .chain(&crate::settings::BEZEL_KEYS)
+                .any(|k| self.is_own(k))
     }
 }
 
@@ -265,8 +269,19 @@ pub struct View<'a> {
     pub max_anisotropy: u8,
     /// The GPU can do temporal anti-aliasing (`gpu::temporal_supported`).
     pub temporal_supported: bool,
-    /// The game has bezel art.
+    /// The game has the built-in bezel art.
     pub has_bezel: bool,
+    /// The player's frames that apply to the game (file names in the bezels
+    /// folder, in lookup order): the Frame row's choices.
+    pub bezel_files: &'a [String],
+    /// The level the frame in use suggests (its sidecar), for the Frame lighting row.
+    pub light_hint: Option<crate::bezel_frame::Lighting>,
+    /// A frame of the player's is in use (Frame is not Off and one was found).
+    pub has_frame: bool,
+    /// The fill the frame in use asks for (its sidecar `wide`), for the Side fill row.
+    pub fill_hint: Option<crate::bezel_frame::Fill>,
+    /// The frame in use has a wing loaded: Wings is a choice.
+    pub has_wings: bool,
     /// A game's scope: the system's settings and the game's own (None in
     /// System settings, or with no game).
     pub inherit: Option<&'a Inherit>,
@@ -418,7 +433,11 @@ fn row_keys(label: &str) -> &'static [&'static str] {
     match label {
         "Aspect" => &["wide"],
         "HUD position" => &["hud_edges"],
-        "Bezel" => &["bezel"],
+        "Frame" => &["bezel", "bezel_frame"],
+        "Edge glow" => &["edge_glow"],
+        "Frame lighting" => &["lighting"],
+        "Wide picture" => &["bezel_wide"],
+        "Side fill" => &["bezel_fill"],
         "Link play layout" => &["link_layout"],
         "Exact arcade speed" => &["exact"],
         "Smooth motion" => &["smooth"],
@@ -1770,7 +1789,7 @@ fn display_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, prefs:
         &mut s.wide,
         &[(true, "Fit the window"), (false, "4:3")],
         "Fit the window draws the game wider than its 4:3 frame to fill the window. 4:3 keeps the original shape, \
-         with the bezel beside it in a wider window.",
+         with the cabinet's bezel beside it in a wider window.",
     );
     if s.wide {
         rows.choose(
@@ -1781,8 +1800,6 @@ fn display_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, prefs:
             "Where the score, speed and other displays go on a wide screen: out at the edges, or together in the \
              middle as in the original.",
         );
-    } else if view.has_bezel || view.system.is_some() {
-        rows.toggle(ui, "Bezel", &mut s.bezel, "The cabinet's artwork beside a 4:3 picture in a wider window.");
     }
     rows.toggle(ui, "Fullscreen", &mut *prefs.fullscreen, "Fills the screen (F11 does the same, any time).");
     if let Some(o) = prefs.overlay.as_deref_mut() {
@@ -2087,6 +2104,13 @@ mod tests {
         pad: crate::controls::PadLive,
         /// The game's look (the comic look's file), or None.
         look: Option<model2::look::Look>,
+        /// The Picture page's Bezel rows: built-in art, the player's frames.
+        has_bezel: bool,
+        bezel_files: Vec<String>,
+        /// A frame is in use (the Side fill row), and its sidecar's fill and wings.
+        has_frame: bool,
+        fill_hint: Option<crate::bezel_frame::Fill>,
+        has_wings: bool,
     }
 
     impl Rig {
@@ -2098,7 +2122,12 @@ mod tests {
                 saves: &[],
                 max_anisotropy: 16,
                 temporal_supported: true,
-                has_bezel: true,
+                has_bezel: false,
+                bezel_files: &[],
+                light_hint: None,
+                has_frame: false,
+                fill_hint: None,
+                has_wings: false,
                 inherit: None,
                 system: None,
                 run_ahead_dropped: false,
@@ -2143,6 +2172,11 @@ mod tests {
                 cheats: Vec::new(),
                 no_picture: false,
                 look: None,
+                has_bezel: false,
+                bezel_files: Vec::new(),
+                has_frame: false,
+                fill_hint: None,
+                has_wings: false,
             };
             // One frame to lay it out.
             rig.frame(&[], Vec::new());
@@ -2177,7 +2211,12 @@ mod tests {
                 saves: &saves,
                 max_anisotropy: 16,
                 temporal_supported: true,
-                has_bezel: true,
+                has_bezel: self.has_bezel,
+                bezel_files: &self.bezel_files,
+                light_hint: None,
+                has_frame: self.has_frame,
+                fill_hint: self.fill_hint,
+                has_wings: self.has_wings,
                 inherit: self.inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: self.dropped,
@@ -2252,8 +2291,8 @@ mod tests {
 
         /// Into the Advanced page, onto its first row.
         fn open_advanced(&mut self) -> &mut Rig {
-            // Six styles, the three Screen rows, Compare, Advanced.
-            self.open_picture().press(10, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+            // Six styles, the Screen rows, the five Bezel rows, Compare, Advanced.
+            self.open_picture().press(15, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
             assert_eq!(self.menu.page, Page::Advanced);
             self
         }
@@ -2503,6 +2542,11 @@ mod tests {
                 max_anisotropy: 16,
                 temporal_supported: true,
                 has_bezel: false,
+                bezel_files: &[],
+                light_hint: None,
+                has_frame: false,
+                fill_hint: None,
+                has_wings: false,
                 inherit: None,
                 system: Some(&sv),
                 run_ahead_dropped: false,
@@ -2855,33 +2899,238 @@ mod tests {
     #[test]
     fn rows_change_with_left_and_right() {
         let mut r = Rig::new("topskatr");
-        let (wide, bezel) = (r.s.wide, r.s.bezel);
-        assert!(wide);
+        assert!(r.s.wide);
         // Aspect: right to 4:3 (left again at the end of the choices does
-        // nothing); then the bezel shows in place of the HUD row: A turns it.
+        // nothing); the HUD row goes, Left back to Fit the window brings it.
         r.open_settings().run(&[&[Nav::Right], &[Nav::Right]]);
         assert!(!r.s.wide);
-        r.run(&[&[Nav::Down], &[Nav::Accept]]);
-        assert_eq!(r.s.bezel, !bezel);
-        // Left back to Fit the window: the HUD row replaces the bezel's.
-        r.run(&[&[Nav::Up], &[Nav::Left], &[Nav::Left]]);
+        r.run(&[&[Nav::Left], &[Nav::Left]]);
         assert!(r.s.wide);
         r.run(&[&[Nav::Down], &[Nav::Right]]);
         assert!(!r.s.hud_edges, "At the edges is the first choice: right goes on to Centred");
     }
 
     #[test]
-    fn hud_and_bezel_rows_follow_the_aspect() {
+    fn hud_row_follows_the_aspect() {
         let mut r = Rig::new("topskatr");
         // Fit the window: HUD position is the second row (centred with
         // right); the third is Fullscreen.
         r.open_settings().run(&[&[Nav::Down], &[Nav::Right], &[Nav::Down], &[Nav::Accept]]);
         assert!(!r.s.hud_edges);
         assert!(r.fullscreen);
-        // 4:3 with no bezel art: neither row; Fullscreen is the second.
+        // 4:3: no HUD row; Fullscreen is the second.
         let mut r = Rig::new("topskatr");
         r.open_settings().run(&[&[Nav::Right], &[Nav::Down], &[Nav::Accept]]);
         assert!(!r.s.wide && r.s.hud_edges);
+    }
+
+    /// The Picture page's Bezel rows: five, always there, in the same order
+    /// (Frame, Edge glow, Frame lighting, Wide picture, Side fill) whatever
+    /// the game has; the first at ten stops down from the first style.
+    #[test]
+    fn the_picture_page_has_five_bezel_rows() {
+        // A game with no art and no frames: all five, and Frame says why.
+        let mut r = Rig::new("daytona");
+        r.open_picture();
+        for row in ["Frame", "Edge glow", "Frame lighting", "Wide picture", "Side fill"] {
+            assert!(r.shows(row), "{row}: {:?}", r.texts);
+        }
+        assert!(r.shows("No art found"), "{:?}", r.texts);
+        assert!(r.shows("No frame file"), "{:?}", r.texts);
+        // Built-in art only: Frame is Auto (strips); Left from Auto is Off,
+        // and the rows that belong to the frame say so.
+        let mut r = Rig::new("daytona");
+        r.has_bezel = true;
+        r.open_picture().press(9, Nav::Down);
+        assert!(r.shows("Auto (strips)") && !r.shows("No art found"), "{:?}", r.texts);
+        r.press(1, Nav::Left);
+        assert!(!r.s.bezel);
+        assert_eq!(r.s.get("bezel"), "false");
+        r.run(&[&[]]);
+        assert!(r.shows("Frame is off"), "{:?}", r.texts);
+        r.press(1, Nav::Right);
+        assert!(r.s.bezel && r.s.bezel_frame.is_empty());
+        // Frames found for the game: Auto names the first; each is a choice.
+        let mut r = Rig::new("daytona");
+        r.bezel_files = vec!["kind-racing.png".into(), "default.png".into()];
+        r.has_frame = true;
+        r.open_picture().press(9, Nav::Down);
+        assert!(r.shows("Auto (kind-racing.png)"), "{:?}", r.texts);
+        r.press(1, Nav::Right);
+        assert!(r.s.bezel && r.s.bezel_frame == "kind-racing.png", "{:?}", r.s.bezel_frame);
+        r.press(1, Nav::Right);
+        assert_eq!(r.s.bezel_frame, "default.png");
+        r.press(3, Nav::Left);
+        assert!(!r.s.bezel, "Off");
+        // Wide picture: Stretch frame, Plain frame, No frame (with the frame on).
+        r.press(1, Nav::Right);
+        r.press(3, Nav::Down).press(1, Nav::Right);
+        assert_eq!(r.s.bezel_wide, crate::bezel_frame::Wide::Frame);
+        r.run(&[&[]]);
+        assert!(r.shows("Plain frame"));
+        r.press(1, Nav::Right);
+        assert_eq!(r.s.get("bezel_wide"), "hide");
+        r.run(&[&[]]);
+        assert!(r.shows("No frame"));
+        // A 720p window shows them too.
+        let mut r = Rig::new("daytona");
+        r.size = egui::vec2(1280.0, 720.0);
+        r.bezel_files = vec!["kind-racing.png".into()];
+        r.open_picture().press(9, Nav::Down);
+        assert!(r.shows("Frame") && r.shows("Auto"), "{:?}", r.texts);
+    }
+
+    /// Which rows cannot apply, and the reason each shows (the mockup's
+    /// `applies`): Frame alone decides whether art is drawn.
+    #[test]
+    fn the_bezel_rows_dim_with_their_reason() {
+        use crate::bezel_frame::Wide;
+        let r = Rig::new("daytona");
+        let mut s = GameSettings::default();
+        let dims = |s: &GameSettings, art: bool, frame: bool| {
+            let mut v = r.view_for_test();
+            v.has_bezel = art;
+            v.has_frame = frame;
+            picture::bezel_dims(s, &v)
+        };
+        // [Frame, Edge glow, Frame lighting, Wide picture, Side fill]
+        // Strips only: wide and fill have no file of the player's to apply to.
+        assert_eq!(dims(&s, true, false), [None, None, None, Some("No frame file"), Some("No frame file")]);
+        // A frame file: everything applies.
+        assert_eq!(dims(&s, true, true), [None; 5]);
+        // No art at all: Frame and Frame lighting say so; Edge glow never dims.
+        assert_eq!(
+            dims(&s, false, false),
+            [Some("No art found"), None, Some("No art found"), Some("No frame file"), Some("No frame file")]
+        );
+        // No frame when wide: Side fill only.
+        s.bezel_wide = Wide::Hide;
+        assert_eq!(dims(&s, true, true), [None, None, None, None, Some("No frame when wide")]);
+        // Frame off: the three that belong to it; the stored values are kept.
+        s.bezel = false;
+        s.edge_glow = true;
+        let off = Some("Frame is off");
+        assert_eq!(dims(&s, true, true), [None, None, off, off, off]);
+        assert_eq!((s.bezel_wide, s.edge_glow), (Wide::Hide, true));
+        // System settings has no game to ask: only Frame decides.
+        let sv = SystemView { rom: "rom".into(), games: 3, ..Default::default() };
+        let v = View { system: Some(&sv), ..r.view_for_test() };
+        s.bezel_wide = Wide::Stretch;
+        s.bezel = true;
+        assert_eq!(picture::bezel_dims(&s, &v), [None; 5]);
+        s.bezel = false;
+        assert_eq!(picture::bezel_dims(&s, &v), [None, None, off, off, off]);
+    }
+
+    /// The Edge glow row: off by default, a switch, the key `edge_glow`;
+    /// the Side fill row's Auto follows it, and Spill is called Glow.
+    #[test]
+    fn the_edge_glow_row_and_side_fill_auto() {
+        use crate::bezel_frame::Fill;
+        let mut r = Rig::new("daytona");
+        r.bezel_files = vec!["kind-racing.png".into()];
+        r.has_frame = true;
+        assert!(!r.s.edge_glow);
+        r.open_picture().press(10, Nav::Down).press(1, Nav::Right);
+        assert!(r.s.edge_glow);
+        assert_eq!(r.s.get("edge_glow"), "on");
+        assert_eq!(r.s.surround(), crate::surround::Mode::Both, "the frame over the glow");
+        r.run(&[&[]]);
+        assert!(r.shows("Auto (Glow)"), "{:?}", r.texts);
+        r.press(1, Nav::Left);
+        assert!(!r.s.edge_glow && r.s.surround() == crate::surround::Mode::Art);
+        r.run(&[&[]]);
+        assert!(r.shows("Auto (Dark)"), "{:?}", r.texts);
+        // The sidecar's own fill is what Auto names.
+        let mut r = Rig::new("daytona");
+        r.bezel_files = vec!["kind-racing.png".into()];
+        r.has_frame = true;
+        r.fill_hint = Some(Fill::Spill);
+        r.open_picture();
+        assert!(r.shows("Auto (Glow)"), "{:?}", r.texts);
+        assert!(crate::settings::BEZEL_KEYS.contains(&"edge_glow"));
+        // Frame Off and glow on is the glow alone; neither is nothing.
+        let mut s = GameSettings { bezel: false, edge_glow: true, ..GameSettings::default() };
+        assert_eq!(s.surround(), crate::surround::Mode::Spill);
+        s.edge_glow = false;
+        assert_eq!(s.surround(), crate::surround::Mode::Off);
+    }
+
+    /// The Side fill row: Auto, Dark, Glow, and Wings only with a wing
+    /// loaded; Auto can be had again; dimmed (no arrows) with Frame off.
+    #[test]
+    fn the_picture_page_has_the_side_fill_row() {
+        use crate::bezel_frame::Fill;
+        let rig = |wings: bool| {
+            let mut r = Rig::new("daytona");
+            r.bezel_files = vec!["kind-racing.png".into()];
+            r.has_frame = true;
+            r.has_wings = wings;
+            r
+        };
+        let mut r = rig(false);
+        r.open_picture().press(13, Nav::Down).press(1, Nav::Right);
+        assert_eq!(r.s.bezel_fill, Some(Fill::Dark));
+        r.press(1, Nav::Right);
+        assert_eq!(r.s.get("bezel_fill"), "spill");
+        r.run(&[&[]]);
+        assert!(r.shows("Glow"), "{:?}", r.texts);
+        r.press(2, Nav::Right);
+        assert_ne!(r.s.bezel_fill, Some(Fill::Wings), "no wing loaded: no Wings choice");
+        r.press(5, Nav::Left);
+        assert_eq!(r.s.bezel_fill, None, "Auto again");
+        assert!(crate::settings::BEZEL_KEYS.contains(&"bezel_fill"));
+        // With a wing, Wings is the last choice.
+        let mut r = rig(true);
+        r.open_picture().press(13, Nav::Down).press(3, Nav::Right);
+        assert_eq!(r.s.bezel_fill, Some(Fill::Wings));
+        // A dimmed row has no arrows: stepping it changes nothing, and what
+        // it holds is kept.
+        let mut r = rig(true);
+        r.s.bezel_fill = Some(Fill::Dark);
+        r.s.bezel = false;
+        r.open_picture().press(13, Nav::Down).press(2, Nav::Right);
+        assert_eq!(r.s.bezel_fill, Some(Fill::Dark));
+        assert!(r.shows("Frame is off"), "{:?}", r.texts);
+        let mut r = rig(true);
+        r.s.bezel_wide = crate::bezel_frame::Wide::Hide;
+        r.open_picture().press(13, Nav::Down).press(1, Nav::Right);
+        assert_eq!(r.s.bezel_fill, None);
+        assert!(r.shows("No frame when wide"), "{:?}", r.texts);
+    }
+
+    /// The Frame lighting row: Auto first (the frame's suggestion, else
+    /// Subtle), then the levels; Auto can be had again; dimmed with no art
+    /// or with Frame off, and there for the built-in strips.
+    #[test]
+    fn the_picture_page_has_the_frame_lighting_row() {
+        use crate::bezel_frame::Lighting;
+        let mut r = Rig::new("daytona");
+        r.has_bezel = true;
+        r.open_picture().press(11, Nav::Down);
+        assert!(r.shows("Auto"), "{:?}", r.texts);
+        assert_eq!((r.s.lighting, r.s.get("lighting")), (None, "auto".to_string()));
+        r.press(1, Nav::Right);
+        assert_eq!(r.s.lighting, Some(Lighting::Off));
+        r.press(3, Nav::Right);
+        assert_eq!(r.s.lighting, Some(Lighting::Showroom));
+        r.press(4, Nav::Left);
+        assert_eq!(r.s.lighting, None, "Auto again");
+        assert!(crate::settings::BEZEL_KEYS.contains(&"lighting"));
+        // Edge glow alone (Frame off): nothing to light.
+        let mut r = Rig::new("daytona");
+        r.has_bezel = true;
+        r.s.bezel = false;
+        r.s.edge_glow = true;
+        r.open_picture().press(11, Nav::Down).press(1, Nav::Right);
+        assert_eq!(r.s.lighting, None);
+        assert!(r.shows("Frame is off"), "{:?}", r.texts);
+        // Strips with Edge glow on: the strips are drawn, lit.
+        let mut r = Rig::new("daytona");
+        r.has_bezel = true;
+        r.s.edge_glow = true;
+        r.open_picture().press(11, Nav::Down).press(1, Nav::Right);
+        assert_eq!(r.s.lighting, Some(Lighting::Off));
     }
 
     #[test]
@@ -3187,7 +3436,7 @@ mod tests {
         r.open_picture();
         assert_eq!(r.menu.wipe_rect(), None, "off");
         // Six styles, the Screen rows, then Compare.
-        r.press(9, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
+        r.press(14, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
         assert!(r.menu.picture.compare);
         // The picture is the window (1920x1080: 1.5x), the panel 570 wide.
         let visible = 1920.0 - 570.0;
@@ -3196,7 +3445,7 @@ mod tests {
         r.press(3, Nav::Right);
         assert_eq!(r.menu.wipe_rect(), rect(0.5 + 3.0 * picture::WIPE_STEP));
         // From a card too (nothing is beside it): left.
-        r.press(5, Nav::Up).press(2, Nav::Left);
+        r.press(9, Nav::Up).press(2, Nav::Left);
         assert_eq!(r.menu.wipe_rect(), rect(0.5 + picture::WIPE_STEP));
         // To the ends and no further.
         r.press(40, Nav::Left);
@@ -3204,7 +3453,7 @@ mod tests {
         r.press(60, Nav::Right);
         assert_eq!(r.menu.wipe_rect(), rect(1.0));
         // On the other page it's gone.
-        r.press(6, Nav::Down).press(1, Nav::Accept);
+        r.press(10, Nav::Down).press(1, Nav::Accept);
         assert_eq!(r.menu.page, Page::Advanced);
         assert_eq!(r.menu.wipe_rect(), None);
     }
@@ -3229,7 +3478,7 @@ mod tests {
     #[test]
     fn compare_drags_with_the_pointer() {
         let mut r = Rig::new("topskatr");
-        r.open_picture().press(9, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
+        r.open_picture().press(14, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
         let at = egui::pos2(300.0, 200.0);
         let button = |pressed| egui::Event::PointerButton {
             pos: at,
@@ -3306,7 +3555,7 @@ mod tests {
         assert_eq!(r.s.preset, Preset::Enhanced);
         // Advanced: with temporal on the rows are Resolution, Temporal
         // smoothing, Lighting, Glow, ...: right on Glow (the fourth).
-        r.press(8, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
+        r.press(13, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
         assert_eq!(r.menu.page, Page::Advanced);
         r.press(3, Nav::Down).press(1, Nav::Right);
         assert_eq!((r.s.preset, r.s.bloom), (Preset::Custom, 25));
@@ -3459,6 +3708,11 @@ mod tests {
                 max_anisotropy: 16,
                 temporal_supported: true,
                 has_bezel: false,
+                bezel_files: &[],
+                light_hint: None,
+                has_frame: false,
+                fill_hint: None,
+                has_wings: false,
                 inherit: None,
                 system: None,
                 run_ahead_dropped: false,
@@ -3545,6 +3799,11 @@ mod tests {
                 max_anisotropy: 16,
                 temporal_supported: true,
                 has_bezel: false,
+                bezel_files: &[],
+                light_hint: None,
+                has_frame: false,
+                fill_hint: None,
+                has_wings: false,
                 inherit: None,
                 system: Some(&sv),
                 run_ahead_dropped: false,
@@ -3827,6 +4086,11 @@ mod tests {
             max_anisotropy: 16,
             temporal_supported: true,
             has_bezel: false,
+            bezel_files: &[],
+            light_hint: None,
+            has_frame: false,
+            fill_hint: None,
+            has_wings: false,
             inherit: None,
             system: Some(&sv),
             run_ahead_dropped: false,

@@ -33,6 +33,8 @@
 mod art;
 mod backdrop;
 mod bezel;
+mod bezel_frame;
+mod bezel_light;
 mod cabinet;
 mod cheats;
 mod controls;
@@ -78,6 +80,8 @@ mod splash;
 mod steer;
 mod sticklog;
 mod stress;
+mod surround;
+mod surround_gpu;
 mod sync;
 mod theme;
 mod watch;
@@ -115,8 +119,29 @@ usage: remodel-play [options]
                      element to the nearest screen edge (default edges)
   --aspect fit|4:3   fit the window, drawing the game wider than its frame
                      (the default), or keep its 4:3 picture
-  --bezel on|off     the game's bezel beside a 4:3 picture in a wider
-                     window (default on)
+  --bezel auto|off|FILE
+                     the game's bezel: your frame from the bezels folder
+                     (by set, kind, board), else the built-in art beside a
+                     4:3 picture; off; or one file in that folder
+                     (default auto; on is auto)
+  --bezel-wide stretch|frame|hide
+                     a frame for a picture shaped unlike its window:
+                     stretched, a plain frame, or none (default stretch)
+  --bezel-fill auto|dark|spill|wings
+                     what fills the sides of an ultra-wide display beside a
+                     frame at its stretch limit: dark, the game's spill,
+                     or the frame's wing pictures (default auto: the frame's own `wide`)
+  --edge-glow on|off the game's own picture carried outwards as light behind
+                     any frame (default off)
+  --surround art|spill|both|off
+                     the older form of --bezel and --edge-glow together:
+                     art is Edge glow off; spill is on with no frame; both is
+                     on; off is no frame and no glow
+  --lighting auto|off|subtle|cabinet|showroom
+                     how strongly the frame (or the built-in strips) is lit
+                     by the game's picture: glow, room light, shadow;
+                     Cabinet adds reflection and glare (default: the
+                     frame's own suggestion, else subtle)
   --overlay off|compact|full
                      the performance overlay over the game: frame rate,
                      speed, display mode; full adds a frame-time graph,
@@ -381,6 +406,11 @@ usage: remodel-play [options]
   --shot FILE        with --seconds or --frames: at the end, draw the last
                      frame (the game, bezel included, or the launcher) as
                      a window would show it to a PNG
+  --shot-frames DIR[:FROM]
+                     with --fast and --frames: a --shot of every game frame
+                     from FROM (default 0) to DIR/NNNNNN.png, the surround
+                     easing by the game's time; for clips (ffmpeg -framerate
+                     57.5 -i DIR/%06d.png ...)
   --shot-size WxH[@S] the --shot window's size in pixels (default 1920x1080)
                      and its display scaling (e.g. 3840x2160@2)
   --stress-settings SEED[:MS]
@@ -647,6 +677,9 @@ struct Options {
     scene: Option<String>,
     splash: bool,
     shot: Option<PathBuf>,
+    /// `--shot-frames DIR[:FROM]`: a `--shot` of every game frame from
+    /// FROM (default 0) into DIR, one game frame per draw.
+    shot_frames: Option<(PathBuf, u64)>,
     /// `--overlay`: the performance overlay for this run (never saved).
     overlay: Option<overlay::Mode>,
     /// `--vrr`: variable refresh for this run (never saved by the flag).
@@ -780,6 +813,15 @@ fn opt_bool(args: &mut std::iter::Peekable<impl Iterator<Item = String>>) -> boo
     }
 }
 
+/// `--shot-frames` shoots each game frame the `--fast` loop runs; a window
+/// draws on its own schedule and would shoot none or many, so it is refused.
+fn shot_frames_need_fast(shot_frames: bool, fast: bool) -> Result<(), String> {
+    if shot_frames && !fast {
+        return Err("--shot-frames needs --fast (and --frames): it shoots each frame the fast loop runs".into());
+    }
+    Ok(())
+}
+
 fn options(s: &mut Settings) -> Result<Options, String> {
     let mut o = Options {
         sound: true,
@@ -804,6 +846,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         scene: None,
         splash: true,
         shot: None,
+        shot_frames: None,
         overlay: None,
         vrr: None,
         shot_size: ([1920, 1080], 1.0),
@@ -865,12 +908,56 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                 cli("wide", &wide.to_string());
             }
             "--bezel" => {
-                let on = match value()?.as_str() {
-                    "on" => true,
-                    "off" => false,
-                    v => return Err(format!("--bezel wants on or off, not {v}")),
+                // on or auto: Auto; off: none; else a file in the bezels folder.
+                match value()?.as_str() {
+                    "on" | "auto" => {
+                        cli("bezel", "true");
+                    }
+                    "off" => {
+                        cli("bezel", "false");
+                    }
+                    v if bezel_frame::plain_name(v) => {
+                        cli("bezel", "true");
+                        cli("bezel_frame", v);
+                    }
+                    v => return Err(format!("--bezel wants off, auto or a file name in the bezels folder, not {v}")),
+                }
+            }
+            "--bezel-wide" => {
+                let v = value()?;
+                if bezel_frame::Wide::parse(&v).is_none() {
+                    return Err(format!("--bezel-wide wants stretch, frame or hide, not {v}"));
+                }
+                cli("bezel_wide", &v);
+            }
+            "--bezel-fill" => {
+                let v = value()?;
+                if v != "auto" && !bezel_frame::Fill::parse(&v).is_some() {
+                    return Err(format!("--bezel-fill wants auto, dark, spill or wings, not {v}"));
+                }
+                cli("bezel_fill", &v);
+            }
+            "--edge-glow" => {
+                let v = value()?;
+                match settings::parse_bool(&v) {
+                    Some(on) => cli("edge_glow", if on { "on" } else { "off" }),
+                    None => return Err(format!("--edge-glow wants on or off, not {v}")),
                 };
-                cli("bezel", &on.to_string());
+            }
+            "--surround" => {
+                let v = value()?;
+                let Some((glow, frame)) = settings::surround_parts(&v) else {
+                    return Err(format!("--surround wants art, spill, both or off, not {v}"));
+                };
+                cli("edge_glow", if glow { "on" } else { "off" });
+                cli("bezel", if frame { "true" } else { "false" });
+            }
+            "--lighting" => {
+                let v = value()?;
+                if v != "auto" && bezel_frame::Lighting::parse(&v).is_none() {
+                    return Err(format!("--lighting wants auto, off, subtle, cabinet or showroom, not {v}"));
+                }
+                cli("lighting", &v);
             }
             "--overlay" => {
                 let v = value()?;
@@ -879,6 +966,16 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                 );
             }
             "--shot" => o.shot = Some(value()?.into()),
+            "--shot-frames" => {
+                let v = value()?;
+                let (dir, from) = match v.rsplit_once(':') {
+                    Some((d, f)) if !d.is_empty() && f.bytes().all(|b| b.is_ascii_digit()) && !f.is_empty() => {
+                        (d.to_string(), f.parse().map_err(|_| "bad --shot-frames FROM")?)
+                    }
+                    _ => (v, 0),
+                };
+                o.shot_frames = Some((dir.into(), from));
+            }
             "--shot-size" => {
                 let v = value()?;
                 let (size, scale) = v.split_once('@').unwrap_or((&v, "1"));
@@ -1238,6 +1335,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
     if s.cli.get("materials").is_some_and(|v| v == "true") && s.cli.get("geo").is_some_and(|v| v == "chip") {
         eprintln!("--materials: no effect with --geo chip (the lighting they need comes from the native geometrizer)");
     }
+    shot_frames_need_fast(o.shot_frames.is_some(), o.fast)?;
     if o.scene.is_some() && o.game.is_none() {
         return Err("--scene needs --game: a scene belongs to one game".into());
     }
@@ -1702,6 +1800,8 @@ struct Gpu {
     pack_stats: gpu::PackStats,
     /// Link play: each machine's view and where it is in the window.
     link: Option<LinkView>,
+    /// The surface can be copied from (the surround's spill needs it).
+    copy_src_offered: bool,
     /// `--perf-log`: the window size and fullscreen state last logged.
     noted: (u32, u32, bool),
 }
@@ -1919,6 +2019,29 @@ struct Play {
     /// The game's bezel art: decoded when the game starts, a texture once
     /// it's first drawn.
     bezel: Option<Bezel>,
+    /// The player's own frame for the game (`bezel_frame`), looked up when
+    /// the game starts and again when the Bezel setting changes.
+    frame: Option<bezel_frame::Frame>,
+    /// What `frame` was looked up for: game, bezel on, the pick.
+    frame_for: Option<(String, bool, String)>,
+    /// A lookup of `frame_for`'s frame running on a thread (decoding a PNG
+    /// or WebP takes long enough to show as a hitch).
+    frame_load: Option<std::sync::mpsc::Receiver<Option<bezel_frame::Frame>>>,
+    /// The thread that decodes frames (the latest request only).
+    frame_lookups: bezel_frame::Lookups,
+    /// The frames the Bezel row lists: the game they were listed for, whether
+    /// the menu was showing then, and the names (read from disk when the
+    /// game changes or the menu opens, not at every draw).
+    bezel_list: (Option<&'static str>, bool, Vec<String>),
+    /// The surround's spec when there is no frame: one shared, not made each draw.
+    no_spec: Arc<surround::Spec>,
+    /// The surround takes the spill beside a wide frame (a sidecar's `wide =
+    /// spill` with Edge glow off): held with a margin, so a resize across
+    /// the threshold does not flicker it.
+    spill_up: bool,
+    /// Redraws left in which the surface is still copyable after a surround
+    /// job last read the picture (so it is not reconfigured at each flicker).
+    copy_hold: u32,
     gpu: Option<Gpu>,
     keys: HashSet<KeyCode>,
     /// Presses since the game last read its inputs (`controls::Taps`): a tap shorter than a
@@ -2165,6 +2288,8 @@ impl Default for LookState {
 
 struct Bezel {
     size: [usize; 2],
+    /// The art as the surround pass takes it (the strips, when they are lit).
+    strip: bezel_frame::Image,
     image: Option<egui::ColorImage>,
     texture: Option<egui::TextureHandle>,
 }
@@ -2342,8 +2467,14 @@ impl Play {
                 .filter(|k| v.get(k) != self.values.get(k))
                 .map(|k| format!("{k} {} -> {}", self.values.get(k), v.get(k)))
                 .collect();
-            println!("settings      {set}: {} (saved for this game)", changed.join(", "));
-            self.settings.edit(set, &v);
+            if self.stress.is_some() {
+                // `--stress-settings`: the changes are not the player's.
+                println!("settings      {set}: {} (not saved: stress run)", changed.join(", "));
+                self.settings.edit(set, &v);
+            } else {
+                println!("settings      {set}: {} (saved for this game)", changed.join(", "));
+                self.settings.edit(set, &v);
+            }
         }
         self.use_values(set);
     }
@@ -2887,8 +3018,12 @@ impl Play {
         match started {
             Ok(s) => {
                 self.reset_cost();
-                self.bezel =
-                    bezel::image(s.game).map(|image| Bezel { size: image.size, image: Some(image), texture: None });
+                self.bezel = bezel::image(s.game).map(|image| Bezel {
+                    size: image.size,
+                    strip: bezel_frame::Image::fresh(Arc::new(image.clone())),
+                    image: Some(image),
+                    texture: None,
+                });
                 self.settings.played(set);
                 self.settings.save();
                 // A crosshair pointer over gun games.
@@ -2900,6 +3035,7 @@ impl Play {
                 }
                 self.session = Some(s);
                 self.epoch = Instant::now();
+                self.refresh_frame();
                 self.refit();
                 let key = self.session.as_ref().map_or(set.to_string(), |s| s.key());
                 match from {
@@ -3286,7 +3422,17 @@ impl Play {
                 self.menu.notify("The geometrizer changes when the game next starts");
             }
         }
-        if old.hud_edges != new.hud_edges || old.wide != new.wide || old.link_layout != new.link_layout {
+        let frame_changed = !preview && self.refresh_frame();
+        self.sync_surface_copy();
+        if frame_changed
+            || old.hud_edges != new.hud_edges
+            || old.wide != new.wide
+            || old.bezel_wide != new.bezel_wide
+            || old.bezel_fill != new.bezel_fill
+            || old.surround() != new.surround()
+            || old.lighting != new.lighting
+            || old.link_layout != new.link_layout
+        {
             self.refit();
         }
         if old.link_audio != new.link_audio && !preview {
@@ -3305,6 +3451,16 @@ impl Play {
     /// top-left corner.
     fn fit(&self, w: u32, h: u32) -> (model2::video::View, (u32, u32)) {
         let aspect = w as f32 / h.max(1) as f32;
+        if let Some((f, plan)) = self.frame_plan(w, h) {
+            // The player's frame decides where the picture goes.
+            let [px, py, _, ph] = f.picture(plan, w, h);
+            let hud = if self.values.hud_edges { model2::video::Hud::Edges } else { model2::video::Hud::Center };
+            let mut view = model2::video::View::new(ph as usize, plan.aspect, hud);
+            if let Some(s) = &self.session {
+                view = view.with_hud_windows(s.game.hud_windows, s.game.hud_element_windows).with_sky(s.machine.sky());
+            }
+            return (view, (px, py));
+        }
         let a = if self.values.wide { aspect.clamp(ASPECTS.0, ASPECTS.1) } else { ASPECTS.0 };
         let vh = if a < aspect { h } else { (w as f32 / a) as u32 };
         let hud = if self.values.hud_edges { model2::video::Hud::Edges } else { model2::video::Hud::Center };
@@ -3316,15 +3472,273 @@ impl Play {
         (view, origin)
     }
 
+    /// The player's frame and how it is drawn in a `w` x `h` window, when it
+    /// is: a game playing alone, Bezel not Off, the frame not hidden for
+    /// this picture shape. The picture is 4:3, or with Aspect "Fit the
+    /// window" the window's own shape (between `ASPECTS`).
+    fn frame_plan(&self, w: u32, h: u32) -> Option<(&bezel_frame::Frame, bezel_frame::Plan)> {
+        let f = self.frame.as_ref().filter(|_| self.values.bezel && self.values.surround().art())?;
+        // Photo mode paints no frame, so its picture is not fitted into one.
+        self.photo.is_none().then_some(())?;
+        self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
+        let window = w as f32 / h.max(1) as f32;
+        let pa = if self.values.wide { window.clamp(ASPECTS.0, ASPECTS.1) } else { ASPECTS.0 };
+        let mut plan = f.plan_fill(self.values.bezel_wide, pa, self.values.surround(), self.values.bezel_fill)?;
+        // A sidecar's `wide = spill` with Edge glow off needs the surface
+        // copy the spill reads; without it the fill is dark.
+        if plan.fill == bezel_frame::Fill::Spill
+            && self.values.surround() == surround::Mode::Art
+            && !self.gpu.as_ref().is_some_and(|g| g.copy_src_offered)
+        {
+            plan.fill = bezel_frame::Fill::Dark;
+        }
+        Some((f, plan))
+    }
+
+    /// The tier 0 signals a frame's bindings can use (`surround::SIGNALS`):
+    /// the player's controls as the game's ports hold them.
+    fn surround_signals(machine: &model2::Machine, game: &romset::Game) -> surround::Signals {
+        let bus = &machine.bus;
+        let c = bus.controls;
+        let down = |name: &str| c.button(name).map_or(0.0, |b| (bus.inputs[b.port as usize] & b.bit == 0) as u8 as f32);
+        let gas = c.analog("gas").map(|a| {
+            ((bus.analog[a.channel as usize] as f32 - a.centre as f32) / a.span.max(1) as f32).clamp(0.0, 1.0)
+        });
+        // The game's own: its speed word and the lamps it drives (read
+        // here, on this machine, so network play needs nothing sent).
+        let table = surround::game_table(game);
+        let regs = bus.output_regs();
+        let lamp = romset::games::signals::LAMPS.map(|n| table.lamp_of(n, regs));
+        surround::Signals {
+            start: down("start"),
+            // (Sega Rally and others have one `view` button: it is View 1.)
+            view: [down("view1").max(down("view")), down("view2"), down("view3"), down("view4")],
+            gas,
+            speed: table.speed_of(&bus.work_ram()),
+            lamp,
+        }
+    }
+
+    /// What the surround pass draws for a `w` x `h` window with the picture
+    /// at `pic` (None: nothing; the egui strips, if any, are the surround).
+    /// `snap`: a still, which takes the picture at once.
+    fn surround_job(&mut self, w: u32, h: u32, pic: [u32; 4], pad: f32, snap: bool) -> Option<surround_gpu::Job> {
+        let mut mode = self.values.surround();
+        // A frame whose sidecar says `wide = spill` has the spill beside it
+        // even with Edge glow off, once the frame leaves room there (taken
+        // from 4 px of room, kept down to 1: a resize across it does not flicker).
+        if mode == surround::Mode::Art {
+            let room = self
+                .frame_plan(w, h)
+                .filter(|(_, p)| p.fill == bezel_frame::Fill::Spill)
+                .map(|(f, p)| f.side_space(p, w, h));
+            let up = room.is_some_and(|r| r > if self.spill_up { 1.0 } else { 4.0 });
+            // A still must not change the window's hysteresis.
+            if !snap {
+                self.spill_up = up;
+            }
+            if up {
+                mode = surround::Mode::Both;
+            }
+        }
+        let s = self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
+        // Photo mode paints no frame and no surround (it has its own draw).
+        if mode == surround::Mode::Off || self.photo.is_some() {
+            return None;
+        }
+        if pic[2] == 0 || pic[3] == 0 {
+            return None;
+        }
+        let game = s.game.id;
+        let signals = Self::surround_signals(&s.machine, s.game);
+        let plan = self.frame_plan(w, h).map(|(_, p)| p);
+        let spill = mode.spill();
+        let bezel = self.values.bezel;
+        let frame = self.frame.as_mut().filter(|_| bezel);
+        let spec = frame.as_ref().map(|f| f.sidecar.spec.clone()).unwrap_or_else(|| self.no_spec.clone());
+        // The frame is laid out for this window's size, whatever it is now: the pass
+        // draws it from its sources, so a resize needs nothing made. A dark fill
+        // beside it is the wall the screen lights.
+        let (image, lamps, wall) = match (plan, frame) {
+            (Some(plan), Some(f)) => {
+                let draw = f.draw(plan, w, h, !spill);
+                let wall = draw.as_ref().map_or(0.0, |d| d.side);
+                (draw, f.lamp_rects(plan, w, h), wall)
+            }
+            _ => (None, Vec::new(), 0.0),
+        };
+        // The built-in strips, when they are lit: this pass draws them, not egui.
+        let strip = self.strip_rect(w, pic, pad, snap).and_then(|r| self.bezel.as_ref().map(|b| (b.strip.clone(), r)));
+        let strip = strip.filter(|_| image.is_none());
+        // (The frame's lighting suggestion is for the frame, not the strips drawn
+        // when it is hidden.)
+        let light = self.lighting_for(image.is_some() || strip.is_some(), snap, image.is_some());
+        let strip = strip.filter(|_| light != bezel_frame::Lighting::Off);
+        if !spill && image.is_none() && strip.is_none() {
+            return None;
+        }
+        // `--shot-frames`: each draw is one game frame later.
+        let dt = self.opts.shot_frames.as_ref().map(|_| 1.0 / FPS as f32);
+        // The streaks and bound values stand still while the game is (the menu
+        // over it, photo mode); a network game runs on under its menu.
+        let net_game = self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview);
+        let paused = (self.menu.open && !net_game) || self.paused_at.is_some() || self.photo.is_some();
+        Some(surround_gpu::Job {
+            mode,
+            pic,
+            spec,
+            game,
+            frame: image,
+            lamps,
+            signals,
+            light,
+            strip,
+            snap,
+            dt,
+            paused,
+            wall,
+        })
+    }
+
+    /// The level the frame (or the strips) is lit at: the player's pick, else
+    /// the frame's suggestion, else Subtle; Off where nothing is drawn or the
+    /// picture cannot be copied for the glow (`bezel_light`). `art`: a frame or
+    /// the strips are drawn; `framed`: it is the player's frame (not the strips,
+    /// which a hidden frame leaves), so its suggestion counts.
+    fn lighting_for(&self, art: bool, snap: bool, framed: bool) -> bezel_frame::Lighting {
+        let can_copy = snap || self.gpu.as_ref().is_some_and(|g| g.copy_src_offered);
+        let suggested = self.frame.as_ref().filter(|_| self.values.bezel && framed).and_then(|f| f.sidecar.lighting);
+        bezel_light::effective(self.values.lighting, suggested, art && can_copy && self.photo.is_none())
+    }
+
+    /// Where the built-in strips' art goes when this pass draws it (lit):
+    /// `bezel::layout`, with the same conditions as `bezel_at`.
+    fn strip_rect(&self, w: u32, pic: [u32; 4], pad: f32, snap: bool) -> Option<[f32; 4]> {
+        let b = self.bezel.as_ref().filter(|_| {
+            self.values.bezel
+                && self.values.surround().art()
+                && self.session.as_ref().is_some_and(|s| !s.preview && s.link.is_none())
+        })?;
+        if self.lighting_for(true, snap, false) == bezel_frame::Lighting::Off {
+            return None;
+        }
+        bezel::layout(w, (pic[0], pic[1], pic[2], pic[3]), pad, b.size)
+    }
+
+    /// The surface is copyable (`COPY_SRC`) just while a surround job reads
+    /// the picture back (the spill, the lighting; `copy_hold` keeps it a
+    /// little after the last one) or `--frame-log` does; reconfigured when
+    /// that changes. A picture that fills the window, a hidden frame and Off
+    /// never ask.
+    fn sync_surface_copy(&mut self) {
+        let want_log = self.opts.frame_log.is_some();
+        let hold = self.copy_hold > 0;
+        let Some(g) = &mut self.gpu else { return };
+        let want = want_log || (g.copy_src_offered && hold);
+        if want == g.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
+            return;
+        }
+        g.config.usage.set(wgpu::TextureUsages::COPY_SRC, want);
+        let core = g.drawer.core();
+        core.surface.configure(core.renderer.device(), &g.config);
+    }
+
+    /// Look the player's frame up again if the game or the Bezel settings
+    /// it depends on are not what it was looked up for. True if it changed.
+    fn refresh_frame(&mut self) -> bool {
+        let want = self
+            .session
+            .as_ref()
+            .filter(|s| !s.preview && s.link.is_none())
+            .map(|s| s.game.id)
+            .filter(|_| self.values.bezel);
+        let key = want.map(|id| (id.to_string(), true, self.values.bezel_frame.clone()));
+        // Asked to redraw when the lookup (the frame's decoding) is done.
+        let wake: Option<bezel_frame::Wake> = self.gpu.as_ref().map(|g| {
+            let w = g.window.clone();
+            Arc::new(move || w.request_redraw()) as bezel_frame::Wake
+        });
+        if key == self.frame_for {
+            // A lookup that has finished: the frame, for the next draw.
+            let done = self.frame_load.as_ref().map(|rx| rx.try_recv());
+            return match done {
+                Some(Ok(frame)) => {
+                    self.frame_load = None;
+                    self.frame = frame;
+                    true
+                }
+                Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                    // The lookup failed: its pick has no frame (not the earlier pick's).
+                    self.frame_load = None;
+                    self.frame.take().is_some()
+                }
+                _ => false,
+            };
+        }
+        let same_game = key.as_ref().zip(self.frame_for.as_ref()).is_some_and(|(a, b)| a.0 == b.0);
+        self.frame_for = key.clone();
+        self.frame_load = None;
+        let (Some(id), Some((_, _, pick))) = (want, &key) else {
+            self.frame = None;
+            return true;
+        };
+        let Some(game) = romset::games::find(id).ok() else {
+            self.frame = None;
+            return true;
+        };
+        // A still (`--shot`, `--shot-frames`) needs its frame at once; a
+        // window decodes on a thread and draws without it until it is there.
+        if self.opts.shot.is_some() || self.opts.shot_frames.is_some() {
+            self.frame = bezel_frame::lookup(&bezel_frame::dir(), game, pick);
+            return true;
+        }
+        // One thread decodes, the latest request only.
+        let asked = self.frame_lookups.ask(game, pick, wake);
+        let spawned_ok = asked.is_ok();
+        if let Ok(rx) = asked {
+            self.frame_load = Some(rx);
+        }
+        // Another game's frame is not drawn for this one; a new pick for the
+        // same game keeps the old frame until the new one is decoded.
+        if !same_game || !spawned_ok {
+            self.frame = None;
+        }
+        !same_game || !spawned_ok
+    }
+
+    /// The names the Bezel row lists for `game`: the frames that apply.
+    fn bezel_files(&mut self) -> Vec<String> {
+        let game = self.session.as_ref().map(|s| s.game);
+        let shown = self.menu.visible();
+        let id = game.map(|g| g.id);
+        if self.bezel_list.0 != id || (shown && !self.bezel_list.1) {
+            let names = game.map_or(Vec::new(), |g| bezel_frame::listed(&bezel_frame::dir(), g));
+            self.bezel_list = (id, shown, names);
+        }
+        self.bezel_list.1 = shown;
+        self.bezel_list.2.clone()
+    }
+
     /// Where the bezel goes in a window `w` pixels wide showing `view` at
     /// `origin` (None: not shown), and the picture's left and right edges.
-    fn bezel_at(&self, view: &model2::video::View, origin: (u32, u32), w: u32) -> Option<([f32; 4], (f32, f32))> {
-        let b = self
-            .bezel
-            .as_ref()
-            .filter(|_| self.values.bezel && self.session.as_ref().is_some_and(|s| !s.preview && s.link.is_none()))?;
+    fn bezel_at(
+        &self,
+        view: &model2::video::View,
+        origin: (u32, u32),
+        w: u32,
+        snap: bool,
+    ) -> Option<([f32; 4], (f32, f32))> {
+        let b = self.bezel.as_ref().filter(|_| {
+            self.values.bezel
+                && self.values.surround().art()
+                && self.session.as_ref().is_some_and(|s| !s.preview && s.link.is_none())
+        })?;
         let pic = (origin.0, origin.1, view.width as u32, view.height as u32);
         let rect = bezel::layout(w, pic, view.pad, b.size)?;
+        // Lit, the surround pass draws the strips instead.
+        if self.strip_rect(w, [pic.0, pic.1, pic.2, pic.3], view.pad, snap).is_some() {
+            return None;
+        }
         Some((rect, (origin.0 as f32, (origin.0 as usize + view.width) as f32)))
     }
 
@@ -3379,13 +3793,24 @@ impl Play {
             self.sync_pack();
             let (view, origin) = self.fit(w, h);
             let link_views = self.link_views(w, h);
-            let at = self.bezel_at(&view, origin, w);
+            let frame_plan = self.frame_plan(w, h).map(|(_, p)| p);
+            // `--shot-frames` eases from frame to frame, as a window does.
+            let sjob = self
+                .surround_job(w, h, [origin.0, origin.1, view.width as u32, view.height as u32], view.pad, true)
+                .map(|j| surround_gpu::Job { snap: self.opts.shot_frames.is_none(), ..j });
+            // A frame of the player's, drawn for this picture, replaces the strips.
+            let at = if frame_plan.is_some() { None } else { self.bezel_at(&view, origin, w, true) };
             let slots = self.slot_infos();
             let rumble = self.rumble_view(self.session.as_ref().map(|s| s.game));
             let pack_text = self.pack_text();
             let materials_text = self.materials_text();
             let look_now = self.look_current();
             let has_bezel = self.bezel.is_some();
+            let light_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.lighting);
+            let has_frame = self.frame.is_some() && self.values.bezel;
+            let fill_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.wide);
+            let has_wings = self.frame.as_ref().is_some_and(|f| f.has_wings());
+            let bezel_files = self.bezel_files();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let inherit = self.session.as_ref().map(|s| s.game.id).map(|id| self.inherit_for(id));
             // A network game's badge (the F7 overlay is not in a `--shot`).
@@ -3445,6 +3870,11 @@ impl Play {
                 picture: Some([origin.0 as f32, origin.1 as f32, view.width as f32, view.height as f32]),
                 keeps,
                 has_bezel,
+                bezel_files: &bezel_files,
+                light_hint,
+                has_frame,
+                fill_hint,
+                has_wings,
                 inherit: inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: s.run_ahead_dropped,
@@ -3463,6 +3893,10 @@ impl Play {
             };
             let lui = link_ui(Some(&*s), self.gilrs.as_ref(), link_views.as_ref());
             let operator_bar = self.operator.clone();
+            if let Some(sj) = &sjob {
+                let core = g.drawer.core();
+                core.surround.draw(core.renderer.device(), core.renderer.queue(), &texture, sj);
+            }
             draw_overlay(g, &target, false, [w, h], Some(ppp), |ctx| {
                 if let (Some(b), Some((rect, pic))) = (bezel.as_mut(), at) {
                     b.paint(ctx, rect, pic, w as f32, ctx.pixels_per_point());
@@ -5096,6 +5530,8 @@ impl Play {
             // A network game: its pacer's (below).
             _ if net_game => (frames, 1.0),
             // `--fast`: as fast as it goes.
+            // `--shot-frames`: one frame per draw, each one shot.
+            _ if self.opts.fast && self.opts.shot_frames.is_some() => (frames + 1, 1.0),
             _ if self.opts.fast => (frames + MAX_CATCH_UP as u64, 1.0),
             // A frame per refresh gone by since the last redraw, not per
             // redraw: a redraw that comes late (the surface waited past a
@@ -5826,9 +6262,30 @@ impl Play {
         if self.launcher.open {
             return;
         }
+        let before = self.session.as_ref().map(|s| s.machine.frames);
         self.run_due();
+        self.shot_frame(before);
         self.photo_script();
         self.status();
+    }
+
+    /// `--shot-frames`: a shot of the frame just run, if one was.
+    fn shot_frame(&mut self, before: Option<u64>) {
+        let Some((dir, from)) = self.opts.shot_frames.clone() else { return };
+        let Some(n) = self.session.as_ref().filter(|s| !s.preview).map(|s| s.machine.frames) else { return };
+        if before == Some(n) || n < from {
+            return;
+        }
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            eprintln!("--shot-frames: {}: {e}", dir.display());
+            self.opts.shot_frames = None;
+            return;
+        }
+        let path = dir.join(format!("{n:06}.png"));
+        if let Err(e) = self.shot(&path) {
+            eprintln!("--shot-frames: {e}");
+            self.opts.shot_frames = None;
+        }
     }
 
     /// One redraw: run the game, draw it and the menu, report status.
@@ -5876,6 +6333,9 @@ impl Play {
         let t0 = Instant::now();
         let (ran, emulate_time) = self.run_due();
         if self.launcher.open {
+            // No surround job reads the picture here: leaving a game gives the copy up.
+            self.copy_hold = 0;
+            self.sync_surface_copy();
             return;
         }
         if let Some(s) = self.session.as_mut().filter(|s| s.jit_saved.elapsed() > Duration::from_secs(30)) {
@@ -5890,7 +6350,32 @@ impl Play {
         let overlay_facts = self.overlay_facts();
         let slots = if self.menu.open { self.slot_infos() } else { Vec::new() };
         let crosshair = if self.menu.visible() { None } else { self.stick_crosshair() };
-        let bezel_at = self.gpu.as_ref().and_then(|g| self.bezel_at(&g.view, g.origin, g.config.width));
+        if self.refresh_frame() {
+            self.refit();
+        }
+        self.sync_surface_copy();
+        let frame_plan =
+            self.gpu.as_ref().and_then(|g| self.frame_plan(g.config.width, g.config.height)).map(|(_, p)| p);
+        let bezel_at = self
+            .gpu
+            .as_ref()
+            .filter(|_| frame_plan.is_none())
+            .and_then(|g| self.bezel_at(&g.view, g.origin, g.config.width, false));
+        let pic_rect = self.gpu.as_ref().map(|g| {
+            (
+                g.config.width,
+                g.config.height,
+                [g.origin.0, g.origin.1, g.view.width as u32, g.view.height as u32],
+                g.view.pad,
+            )
+        });
+        let surround_job = pic_rect.and_then(|(w, h, pic, pad)| self.surround_job(w, h, pic, pad, false));
+        // A job that reads the picture keeps the surface copyable for a while (about 2 s).
+        let wants = pic_rect.zip(surround_job.as_ref()).is_some_and(|((w, h, ..), j)| j.wants_copy([w, h]));
+        self.copy_hold = if wants { 120 } else { self.copy_hold.saturating_sub(1) };
+        if wants {
+            self.sync_surface_copy();
+        }
         let time_gpu = self.want_gpu_time();
         let vrr_now = self.vrr_on();
         let Some(g) = &mut self.gpu else { return };
@@ -5927,6 +6412,11 @@ impl Play {
             let materials_text = self.materials_text();
             let look_now = self.look_current();
             let has_bezel = self.bezel.is_some();
+            let light_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.lighting);
+            let has_frame = self.frame.is_some() && self.values.bezel;
+            let fill_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.wide);
+            let has_wings = self.frame.as_ref().is_some_and(|f| f.has_wings());
+            let bezel_files = self.bezel_files();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let keeps = match self.session.as_ref().map(|s| s.game.id) {
                 Some(id) => menu::Keeps { all_games: self.settings.all_games_preset(id) },
@@ -5947,6 +6437,11 @@ impl Play {
                 picture,
                 keeps,
                 has_bezel,
+                bezel_files: &bezel_files,
+                light_hint,
+                has_frame,
+                fill_hint,
+                has_wings,
                 inherit: inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: self.session.as_ref().is_some_and(|s| s.run_ahead_dropped),
@@ -6068,6 +6563,7 @@ impl Play {
             origin: g.origin,
             config: g.config.clone(),
             overlay,
+            surround: surround_job,
             hash: self.frame_log.is_some(),
             time_gpu,
         };
@@ -6671,6 +7167,11 @@ impl Play {
             max_anisotropy: self.max_anisotropy,
             temporal_supported: self.temporal_supported,
             has_bezel: game.is_some_and(|g| bezel::art_set(g).is_some()),
+            bezel_files: &[],
+            light_hint: None,
+            has_frame: false,
+            fill_hint: None,
+            has_wings: false,
             inherit: inherit.as_ref(),
             system: system_view.as_ref(),
             run_ahead_dropped: game
@@ -7778,7 +8279,10 @@ impl ApplicationHandler<Wake> for Play {
             config.present_mode = m;
         }
         // `--frame-log` reads each picture back.
-        if self.opts.frame_log.is_some() {
+        // The surround pass copies the picture out of the surface.
+        // (Only with a spill on: Art, Off and a plain window do not copy.)
+        let copy_src_offered = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
+        if self.opts.frame_log.is_some() || (copy_src_offered && self.values.surround().spill()) {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
         }
         log::step("graphics surface setup");
@@ -7846,6 +8350,7 @@ impl ApplicationHandler<Wake> for Play {
         );
         let egui = egui_wgpu::Renderer::new(&device, config.format, Default::default());
         let backdrop = backdrop::Backdrop::new(&device, config.format);
+        let surround = surround_gpu::Surround::new(&device, config.format);
         let mut renderer = gpu::Renderer::from_device(device, queue, name);
         renderer.set_max_msaa(max_msaa);
         self.max_anisotropy = gpu::max_anisotropy(&adapter);
@@ -7880,6 +8385,7 @@ impl ApplicationHandler<Wake> for Play {
             renderer,
             egui,
             backdrop,
+            surround,
             frame: gpu::BoardFrame::default(),
             photo_shots: None,
             photo_drawn: None,
@@ -7909,6 +8415,7 @@ impl ApplicationHandler<Wake> for Play {
             drawer,
             pack_stats: gpu::PackStats::default(),
             link: None,
+            copy_src_offered,
             noted: (config_size.0, config_size.1, config_fullscreen),
         });
     }
@@ -8223,6 +8730,8 @@ fn main() {
     let splash = splash::Splash::new(opts.splash);
     let launcher_view = settings.launcher_view;
     let stress = opts.stress.as_deref().map(|v| stress::Stress::parse(v).expect("checked when parsed"));
+    // A stress run's changes are not the player's: no path writes them.
+    settings.no_write = stress.is_some();
     let overlay_set =
         overlay::Setting { mode: opts.overlay.unwrap_or(settings.overlay.mode), corner: settings.overlay.corner };
     let mut play = Play {
@@ -8247,6 +8756,14 @@ fn main() {
         launcher_bindings: None,
         splash,
         bezel: None,
+        bezel_list: (None, false, Vec::new()),
+        no_spec: Arc::default(),
+        spill_up: false,
+        copy_hold: 0,
+        frame: None,
+        frame_for: None,
+        frame_load: None,
+        frame_lookups: Default::default(),
         gpu: None,
         keys: HashSet::new(),
         taps: controls::Taps::default(),
@@ -8486,6 +9003,18 @@ fn write_backup(dir: &Path, loaded: &[u8], now: &[u8]) -> std::io::Result<()> {
     }
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join(romset::kept::Kept::BackupRam.file()), now)
+}
+
+#[cfg(test)]
+mod shot_option_tests {
+    #[test]
+    fn shot_frames_without_fast_is_refused_with_a_reason() {
+        assert!(super::shot_frames_need_fast(false, false).is_ok());
+        assert!(super::shot_frames_need_fast(false, true).is_ok());
+        assert!(super::shot_frames_need_fast(true, true).is_ok());
+        let e = super::shot_frames_need_fast(true, false).unwrap_err();
+        assert!(e.contains("--shot-frames needs --fast"), "{e}");
+    }
 }
 
 #[cfg(test)]

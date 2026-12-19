@@ -338,6 +338,41 @@ same board.
   immediate write that loads a whole register is the nearest reading); the
   game's use only needs the 0.25. *Unconfirmed:* what the hardware does when
   a car does leave the ground cells some other way.
+
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/play.md`, "Surround
+layers"); the data is `crates/romset/src/games/signals/daytona.txt`.
+
+- *Confirmed (by running it):* **the speed** is the 16-bit word at work RAM
+  `0x505198`, the speedometer's km/h. It equalled the digits read off the
+  rendered frames at six frames of the coin-start race with the accelerator
+  held from frame 2100 (frame 2300 287, 2400 293, 2500 304, 2600 311, 2700 318,
+  2800 270; the gauge's "%" is the km/h glyph). A fixed address in that run
+  (Beginner, automatic); *unconfirmed* on the other courses, with a manual
+  gearbox, or in a linked race. The surround's maximum, 320, is the top
+  speed seen rounded up, not a game limit.
+- *Confirmed (OUTPUT TEST, LAMP, by running it):* **the lamps** are output
+  register 15 (`0x1C0001E`), one bit each: bit 0 (a pulse of
+  about 6 frames at each coin, not a lamp; that it is the coin counter is
+  *unconfirmed*), START `0x04`, VR1 `0x08`, VR2
+  `0x10`, VR3 `0x20`, VR4 `0x40`, LEADER `0x80`. The test menu reaches the
+  page with OUTPUT TEST (five service presses from the top), the view 4 button
+  once (cursor up from EXIT) and start; it steps the six lamps every 21
+  frames in the order the screen lists them, and the register read
+  `0x04`, `0x08`, ... `0x80` as the highlighted name moved.
+- *Confirmed (by running it):* in a race the view lamp of the chosen view
+  blinks (8 frames on, 8 off): `0x20` from the rolling start before any
+  press, then `0x08`, `0x10`, `0x20`, `0x40` after view buttons 1 to 4
+  (checked at frames 2400, 2600, 2800 and 3000 of a tour pressing them in
+  turn). The game also blinks `0x20` in the race the attract mode runs
+  after a credit.
+- *Unconfirmed:* when START lights. In attract with and without a credit,
+  the circuit and mission selects and the race it stayed 0 in every run
+  tried (to frame 8400), so the table leaves `lamp.start` out (a table line would make the signal always exist and always read 0, and the surround would never fall back to the Start button). LEADER `0x80`
+  blinks (32 frames on, 32 off) in parts of attract with no credit and stops
+  once a coin is in; its purpose there is not known.
+
 ## Cheats
 
 Pokes in `crates/romset/src/games/pokes/daytona.txt` (`make ram-pokes

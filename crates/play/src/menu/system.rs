@@ -49,8 +49,13 @@ pub const KEEP_PAGES: usize = 6;
 /// values for the page when its layer has any of them.
 pub fn page_keys(page: usize) -> Vec<&'static str> {
     match page {
-        0 => ["preset"].into_iter().chain(PICTURE_KEYS).chain(crate::settings::SCREEN_KEYS).collect(),
-        1 => vec!["wide", "bezel", "hud_edges", "link_layout"],
+        0 => ["preset"]
+            .into_iter()
+            .chain(PICTURE_KEYS)
+            .chain(crate::settings::SCREEN_KEYS)
+            .chain(crate::settings::BEZEL_KEYS)
+            .collect(),
+        1 => vec!["wide", "hud_edges", "link_layout"],
         2 => vec!["exact", "smooth", "run_ahead"],
         3 => vec!["sfx_db", "music_db", "link_audio"],
         4 => vec!["geo", "catalogue", "free_play", "net_delay"],
