@@ -8,6 +8,8 @@
 # listen to the engine's pitch across the holds (about every 8 s). The trim at its
 # limit is 3%: the pitch may sag up to about 50 cents more while the queue refills.
 # Close the window or wait 150 s to end. Compare 0.01 with 0.03.
+# The host's delay is fixed (REMODEL_NET_DELAY=3), not the automatic one: the holds are
+# those of the faults preset, not what a default session gets. Judges the trim only.
 set -u
 BIN=$(realpath "${1:?usage: tools/link-listen.sh PLAY_BINARY [TRIM]}")
 TRIM=${2:-0.03}
@@ -24,6 +26,7 @@ sleep 3
 "$R/tools/headless-sway" -t 200 -- env XDG_DATA_HOME="$D/j" REMODEL_NET_FAULTS="wifi-spiky,seed=22" \
     "$R/tools/capped" "$BIN" "${common[@]}" --join 127.0.0.1:$PORT --name J --no-sound > "$D/join.log" 2>&1 &
 jp=$!
+trap 'kill $jp 2>/dev/null' EXIT INT TERM
 wait $hp; kill $jp 2>/dev/null; wait $jp 2>/dev/null
 echo "trim $TRIM: done. Logs in $D"
 grep -o "pitch [-+0-9]* to [-+0-9]* cents" "$D/host.log" | sort -t' ' -k2 -n | head -3

@@ -2487,23 +2487,25 @@ single-player game above its target, but up to 3% (about 50 cents) below it
 (`Pace::NET_QUEUE`), so that holds the game forgave, which are never made up,
 are refilled while up to 3% of the time is held, the share at which the game
 is called slow; with the 1% trim the queue ran dry again and again from about
-1% held. The model test (`sound.rs`, periodic holds, 120 s) gives no underruns
-at 0.5, 1 and 2% held with 2-frame holds, and at 3% with one-frame holds,
-where the queue rests nearly empty: against an 80 ms target the queue's lowest
-is 45, 35 and 10 ms (pitch 18, 23 and 38 cents low), against the 58 ms a
-session starts with (2-frame holds never raise it) 24, 20 and 2 ms, so the
-2% case has about 2 ms to spare. The trim is proportional, so its full 3% is
-reached only with the queue empty; longer holds balance less: at 58 ms, 2%
-held with 3-frame holds (forgiven too) still runs dry. The trim multiplies on
-top of the capped follow, so the pitch can reach about 152 cents low (about 117
-before). A gain of twice the offset below the target, still capped at 3%,
-would cover 2.5% with 2-frame holds and 2% with 3-frame holds, at about 40
-cents low already at 0.5% held; left to the listening check. Upward correction is as in a
+1% held. Below the target the trim is twice the queue's offset from it
+(`Pace::NET_QUEUE_GAIN`), capped at that 3%, so it is full from a queue half
+empty. The model test (`sound.rs`, periodic holds, 120 s) gives no underruns
+with forgiven holds of 2, 3 and 4 frames at 0.5, 1 and 2% held against an 80 ms
+target (a hold over 3 frames raises the floor to it, so 4-frame holds always
+run there; the queue's lowest 13 ms or more, the pitch 31 to 66 cents low, 53
+at 0.5 to 1.5% held), and with 2- and 3-frame holds against the 58 ms a session
+starts with (lowest 9 ms or more), and at 3% held with one-frame holds. 4-frame
+holds are deeper than a 58 ms queue and raise the floor anyway. At 2.5% held
+the queue still stays up (lowest 8 to 30 ms) but the pitch sags 66 to 92 cents.
+(With a gain of 1, 4-frame holds at 80 ms ran dry from 2% held: 15 underruns
+in 100 s.) The trim multiplies on top of the capped follow, so the pitch can
+reach about 152 cents low (about 117 before), not the 100 of the cap alone: an
+open decision for the owner, with the gain. Upward correction is as in a
 single-player game, and single-player and same-screen link audio does
 not take this path (a network game is never also a same-screen one).
 `REMODEL_TEST_NET_PITCH_CAP_CENTS=N` (test only) sets another cap; 0 or `off`
 turns both rules off, for the old behaviour. `REMODEL_TEST_NET_TRIM=F` (test
-only) sets the trim below the target (default 0.03; 0.01 for the old 1%). `--perf-log`'s pitch range
+only) sets the trim below the target (0 to 0.1, default 0.03; 0.01 for the old 1%; other values are reported and the default is used). `--perf-log`'s pitch range
 shows the effect.
 
 **One clock.** Every machine in a network game paces on the exact arcade clock

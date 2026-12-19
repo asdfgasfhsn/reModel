@@ -268,6 +268,11 @@ impl Pace {
     /// queue refills while up to 3% of the time is held, the share at
     /// which the game is called slow. Above the target it stays `QUEUE`.
     pub const NET_QUEUE: f64 = 0.03;
+    /// Below the target the network trim is this many times the queue's
+    /// offset (as a share of the target), capped at `NET_QUEUE`: with 1 the
+    /// forgiven holds of 4 frames at an 80 ms target ran the queue dry from
+    /// 2% held; with 2 the balance is reached with the queue half as low.
+    pub const NET_QUEUE_GAIN: f64 = 2.0;
     /// The glide: relative change a second, plus how much of the way to go
     /// a second.
     pub const SLEW: f64 = 0.02;
@@ -353,14 +358,13 @@ impl Pace {
             self.follow = 1.0;
         }
         self.follow += (follow - self.follow) * (dt / (Self::SMOOTH * target)).min(1.0);
-        let reach = if self.net_floor.is_some() && !self.net_slow {
-            self.net_trim.unwrap_or(Self::NET_QUEUE)
-        } else {
-            Self::QUEUE
-        };
+        let net = self.net_floor.is_some() && !self.net_slow;
+        let reach = if net { self.net_trim.unwrap_or(Self::NET_QUEUE) } else { Self::QUEUE };
+        let gain = if net { Self::NET_QUEUE_GAIN } else { 1.0 };
         let correct = self.level.map_or(1.0, |l| {
             let off = ((l - target) / target).clamp(-1.0, 1.0);
-            1.0 + off * if off < 0.0 { reach } else { Self::QUEUE }
+            // Below the target the trim is `gain` times the offset, up to `reach`.
+            1.0 + if off < 0.0 { (off * gain * reach).max(-reach) } else { off * Self::QUEUE }
         });
         let want = speed.clamp(0.1, 4.0) * self.follow * correct;
         if self.step > 0.0 {
@@ -546,9 +550,14 @@ mod tests {
         // A queue at twice its target: still the single-player 1% above it.
         let high = settled_step(Some(150.0), false, 0.14);
         assert!((high - (1.0 + Pace::QUEUE)).abs() < 1e-3, "{high}");
+        // A quarter below the target: twice the offset, 0.5 of the 3%, not a quarter of it.
+        let part = settled_step(Some(150.0), false, 0.0525);
+        assert!((part - (1.0 - Pace::NET_QUEUE * 0.5)).abs() < 1e-3, "{part}");
         // A single-player session's trim is 1% on both sides.
         let sp = settled_step(None, false, 0.0);
         assert!((sp - (1.0 - Pace::QUEUE)).abs() < 1e-3, "{sp}");
+        let sp_part = settled_step(None, false, 0.0525);
+        assert!((sp_part - (1.0 - Pace::QUEUE * 0.25)).abs() < 1e-3, "{sp_part}");
     }
 
     #[test]

@@ -563,8 +563,8 @@ impl Sound {
         // `REMODEL_TEST_NET_TRIM=F` (test only): the trim below the target, 0.01 for the old 1%.
         if let Ok(v) = std::env::var("REMODEL_TEST_NET_TRIM") {
             match v.parse::<f64>() {
-                Ok(t) if t.is_finite() && t >= 0.0 => self.pace.set_net_trim(t),
-                _ => println!("REMODEL_TEST_NET_TRIM={v:?} is not a trim of 0 or more (0.03 is the default, 0.01 the old 1%): the default is used"),
+                Ok(t) if (0.0..=0.1).contains(&t) => self.pace.set_net_trim(t),
+                _ => println!("REMODEL_TEST_NET_TRIM={v:?} is not a trim from 0 to 0.1 (0.03 is the default, 0.01 the old 1%): the default is used"),
             }
         }
     }
@@ -985,17 +985,27 @@ mod tests {
 
     #[test]
     fn the_queue_refills_while_up_to_three_percent_is_held() {
-        // Two-frame holds (35 ms, forgiven) at 0.5, 1 and 2% of the time held, and
-        // one-frame holds at 3%: the 1% trim ran dry from about 1%; the 3% one balances
-        // them all (at the edge of its reach, 3%, the queue rests nearly empty). Against
-        // the 80 ms target a raised floor gives, and the 58 ms one a session starts with
-        // (the harder case: 2-frame holds never raise it).
-        for target in [NET_AUDIO_TARGET, NET_FLOOR_BASE] {
-            for (share, frames) in [(0.005, 2), (0.01, 2), (0.02, 2), (0.03, 1)] {
-                let (under, lowest, lo) = refill_run(share, frames, target);
-                assert_eq!(under, 0, "{target} {share}: {under} underruns, lowest queue {lowest}");
-                assert!(lo > -NET_PITCH_CAP_CENTS - 53.0, "{target} {share}: {lo} cents");
+        // Forgiven holds of 2, 3 and 4 frames at 0.5 to 2% of the time held, against the
+        // 80 ms target a raised floor gives (a hold over `NET_FLOOR_HOLD_FRAMES` raises it,
+        // so 4-frame holds always run there), and 2- and 3-frame ones against the 58 ms a
+        // session starts with (4-frame holds are deeper than that queue and raise the
+        // floor), and 3% held with one-frame holds. The 1% trim ran dry from about 1%;
+        // the trim of twice the offset below the target, up to 3%, balances them all.
+        let mut cases = vec![];
+        for frames in [2, 3, 4] {
+            for share in [0.005, 0.01, 0.02] {
+                cases.push((NET_AUDIO_TARGET, share, frames));
+                if frames < 4 {
+                    cases.push((NET_FLOOR_BASE, share, frames));
+                }
             }
+        }
+        cases.extend([(NET_AUDIO_TARGET, 0.03, 1), (NET_FLOOR_BASE, 0.03, 1)]);
+        for (target, share, frames) in cases {
+            let (under, lowest, lo) = refill_run(share, frames, target);
+            assert_eq!(under, 0, "{target} {share} {frames}f: {under} underruns, lowest queue {lowest}");
+            assert!(lowest > 0.005, "{target} {share} {frames}f: lowest queue {lowest}");
+            assert!(lo > -NET_PITCH_CAP_CENTS - 53.0, "{target} {share} {frames}f: {lo} cents");
         }
     }
 
