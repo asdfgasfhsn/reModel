@@ -2058,6 +2058,8 @@ mod tests {
         texts: Vec<String>,
         /// A network game's menu (the game runs on under it).
         running: bool,
+        /// A same-screen link game's machine count.
+        link: Option<usize>,
         /// Started with `--game`, the launcher not yet shown.
         quit_row: bool,
         /// The game's cheats as the menu is shown them.
@@ -2118,6 +2120,7 @@ mod tests {
                 size: egui::vec2(1920.0, 1080.0),
                 texts: Vec::new(),
                 running: false,
+                link: None,
                 quit_row: false,
                 rumble: Default::default(),
                 pad: Default::default(),
@@ -2167,7 +2170,7 @@ mod tests {
                 materials: None,
                 look: self.look.as_ref(),
                 pad: self.pad,
-                link: None,
+                link: self.link,
                 running: self.running,
                 quit_row: self.quit_row,
                 rumble: self.rumble.clone(),
@@ -3400,6 +3403,19 @@ mod tests {
         r.running = true;
         r.press(1, Nav::Right);
         assert_ne!(r.s.exact, exact);
+    }
+
+    /// The same-screen link game's menu greys them too (`view.link`).
+    #[test]
+    fn motion_rows_are_greyed_in_a_link_game() {
+        let mut r = Rig::new("stcc");
+        r.s.smooth = false;
+        r.open_tab(Tab::Motion);
+        r.link = Some(2);
+        r.press(1, Nav::Down).press(1, Nav::Right);
+        assert!(!r.s.smooth, "smooth motion changed in a link game");
+        r.press(1, Nav::Down).press(5, Nav::Right);
+        assert_eq!(r.s.run_ahead, 0, "run-ahead changed in a link game");
     }
 
     #[test]

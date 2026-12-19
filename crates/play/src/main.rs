@@ -1366,7 +1366,20 @@ fn resume_path(set: &str) -> PathBuf {
     saves::resume_file(set)
 }
 
+/// Whether a machine runs on its own: no same-screen link, no network game.
+/// Only then may the player change what the machine runs (run-ahead, the
+/// picture's recording, photo history): in the others every machine's frame
+/// depends on the rest, so the choice is fixed at the start.
+fn runs_alone(link: bool, net: bool) -> bool {
+    !link && !net
+}
+
 impl Session {
+    /// `runs_alone` for this session.
+    fn alone(&self) -> bool {
+        runs_alone(self.link.is_some(), self.net.is_some())
+    }
+
     /// A session of `game` on `machine` with everything else off: the
     /// starting points of a game and of a launcher preview.
     fn new(game: &'static romset::Game, machine: model2::Machine, sound: Option<Sound>, geo_chip: bool) -> Session {
@@ -2807,7 +2820,7 @@ impl Play {
             }
             s.perf = Some(perf::PerfLog::new(game.id, &s.machine, self.opts.perf_log || self.rec.is_some()));
             // Photo mode's time scrub: the game's last seconds.
-            if self.opts.photo_history > 0.0 && s.link.is_none() && s.net.is_none() {
+            if self.opts.photo_history > 0.0 && s.alone() {
                 let mut h = model2::photo::History::new(self.opts.photo_history, 60);
                 if s.run_ahead.is_none() {
                     h.copy_through(&roms, &mut s.machine);
@@ -2824,7 +2837,7 @@ impl Play {
                     values.run_ahead, game.id, game.run_ahead_max
                 );
             }
-            if s.link.is_none() && s.net.is_none() {
+            if s.alone() {
                 s.set_run_ahead(values.run_ahead, values.motion_on(), Some(&roms), &self.settings.rom);
             }
             // The report's ROM sources, once nothing can fail the start any more.
@@ -3213,7 +3226,7 @@ impl Play {
         let motion = |v: &GameSettings| !preview && v.motion_on();
         if (motion(&old), old.run_ahead) != (motion(&new), new.run_ahead) {
             let rom = self.settings.rom.clone();
-            if let Some(s) = self.session.as_mut().filter(|s| s.link.is_none() && s.net.is_none()) {
+            if let Some(s) = self.session.as_mut().filter(|s| s.alone()) {
                 // Setting it again tries again after it was dropped.
                 s.run_ahead_dropped &= old.run_ahead == new.run_ahead;
                 let frames = if s.run_ahead_dropped { 0 } else { new.run_ahead };
@@ -8396,7 +8409,18 @@ mod backup_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{refresh_divisor, refreshes_gone, ResumeWatch};
+    use super::{refresh_divisor, refreshes_gone, runs_alone, ResumeWatch};
+
+    /// A network or same-screen link game's machine is never changed by a
+    /// menu setting (run-ahead, smooth motion): `apply_values` and the
+    /// session start both go through this.
+    #[test]
+    fn only_a_lone_machine_takes_motion_changes() {
+        assert!(runs_alone(false, false));
+        assert!(!runs_alone(true, false), "same-screen link");
+        assert!(!runs_alone(false, true), "network game");
+        assert!(!runs_alone(true, true));
+    }
 
     /// The game follows 60 Hz displays a frame a refresh, 120 Hz ones a frame
     /// every other refresh, and nothing else.

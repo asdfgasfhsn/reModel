@@ -341,11 +341,11 @@ pub struct Queue {
     /// and leaves the queue as it is, so it is neither drained nor counted
     /// as dry, and plays on from the same place at resume.
     paused: bool,
-    /// Playing (again) starts at this many targets queued. The target already
-    /// holds the longest recent redraw gap with headroom and two device
-    /// periods (`Sound::set_speed`), so one is enough to ride out the gap that
-    /// ran it dry; more is an overfill the rate control drains at 1%, seconds
-    /// of raised pitch.
+    /// Playing (again) starts at this many targets of frames queued. The
+    /// target already holds the longest recent redraw gap with headroom and
+    /// two device periods (`Sound::set_speed`). Measured (docs/play.md, "Frame
+    /// pacing after a pause"): 1.0 and 0.5 leave the pitch within 1 cent after
+    /// a stall, 2.0 overfills (+7 to +10 cents for the rest of the run).
     prime: f64,
 }
 

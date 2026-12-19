@@ -878,14 +878,25 @@ the same, step within 0.9978 to 0.9997. Before: queue 22 to 146 ms, step
 that ran several. The cost is the paused frame drawn again each refresh:
 about 11 ms of GPU time at 3840x2160 (65% of a 60 Hz refresh) and 35 W more
 than resting, for as long as the menu is open over a game. (2) Playing
-starts again after an underrun (or at the start, or after a state load) at
-one queue target, not two (`Queue::prime`): the target already holds the
-longest recent redraw gap with headroom and two device periods, and a
-second target was an overfill that the rate control drained at 1%, seconds
-at +17 cents. A lone 300 ms stall (`REMODEL_TEST_STALL=300@40`) gives one
-underrun and no second one at one target as at two, the queue back to
-45 to 53 ms in the next status line either way; the two differ only in
-the gap before sound resumes. `REMODEL_TEST_PRIME=N` sets the number of
+starts again after an underrun (or at the start, or after a state load) once
+one queue target of frames is queued (`Queue::prime`; the target already
+holds the longest recent redraw gap with headroom and two device periods).
+Until 2026-12-19 the check compared interleaved samples, so the player
+started at half a target in frames, not the one the commit that introduced
+`Queue::prime` meant (and measured); the value was never compared at the
+units it names. Re-measured at frames (Daytona USA, 1920x1080 headless sway,
+a lone 300 ms stall, `REMODEL_TEST_STALL=300@20`): `REMODEL_TEST_PRIME=0.5`,
+`1.0` and `2.0` each give one underrun and no second one, the queue at 40 to
+54 ms in the next status line at 0.5 and 1.0; the pitch trim stays within
+1 cent at 0.5 and 1.0 and rises to +7 to +10 cents for the rest of the run
+at 2.0, which is the overfill. 0.5 against 1.0 is not told apart by that
+run (the two differ in the gap before sound resumes and in a few cents of
+trim); one target is kept because it is the largest value that did not
+overfill and refills the queue to what the longest recent gap needs. The
+5 s menu pause (`--nav guide@15,guide@20`) held the queue (28 to 42 ms) and
+re-primed at neither value: a headless sway's GPU does not drop to a low
+power state, so the underrun after a pause is *unconfirmed* here and was
+only seen on a real display. `REMODEL_TEST_PRIME=N` sets the number of
 targets, for measuring. Photo mode is not changed: it draws a cached
 picture and does no GPU work to keep up. *Unconfirmed:* that this is what the
 reporter on a real display saw.
@@ -2601,8 +2612,8 @@ capped at one frame in any ten seconds and is skipped while a peer reports holds
 moved" line says how much has been slipped in all.
 
 **What is off.** Smooth motion and run-ahead (as in same-screen link play; their
-rows in the menu are greyed during a game, and a change made before the game
-starts is kept),
+rows in the menu are greyed during a game; the settings are saved for
+single-player games, and stay off in network games),
 texture packs' temporal parts, the bezel and photo mode as there, and
 **save states, quick save/load, Continue and Reset game**: the machines
 cannot be saved or reset alone (the menu says so). The session's settings
