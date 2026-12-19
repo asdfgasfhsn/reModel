@@ -449,6 +449,10 @@ play: ## Play in a native window: the launcher (carousel or grid of the games, l
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) $(if $(filter command line environment,$(origin GAME)),--game $(GAME)) $(if $(PLAYERS),--players $(PLAYERS)) --rom $(ROM) $(if $(filter 0,$(JIT)),--no-jit) $(PLAY_ARGS)
 
+link-listen: ## A listening sample for the network sound trim: two Daytona players on loopback under spiky Wi-Fi faults, one with a window and sound (TRIM=0.03 the trim at its 3% limit, 0.01 the old 1%; 150 s; docs/play.md, network audio)
+	$(call release_build,remodel-play)
+	tools/link-listen.sh $(PLAY) $(or $(TRIM),0.03)
+
 # `make joy-dump`: how long to listen (seconds).
 JOY_SECS ?= 20
 joy-dump: ## Print every raw event of the connected controllers (wheels, pedals, anything gilrs sees) with its native code and value for JOY_SECS= seconds (default 20), no game and no window: what a device sends, for a bug report (docs/play.md, "Controller check")

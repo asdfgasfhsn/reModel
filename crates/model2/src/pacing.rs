@@ -244,6 +244,9 @@ pub struct Pace {
     /// pace is followed as in a single-player game, or the queue would
     /// drain at the difference for as long as it lasts.
     net_slow: bool,
+    /// A network session's trim below the target (`NET_QUEUE` unless a test
+    /// sets another).
+    net_trim: Option<f64>,
 }
 
 impl Pace {
@@ -260,6 +263,11 @@ impl Pace {
     /// from it either way.
     pub const LEVEL_TAU: f64 = 0.5;
     pub const QUEUE: f64 = 0.01;
+    /// A network session's trim when the queue is below its target (the
+    /// hold the game forgave drained it): up to 3% (about 50 cents), so the
+    /// queue refills while up to 3% of the time is held, the share at
+    /// which the game is called slow. Above the target it stays `QUEUE`.
+    pub const NET_QUEUE: f64 = 0.03;
     /// The glide: relative change a second, plus how much of the way to go
     /// a second.
     pub const SLEW: f64 = 0.02;
@@ -280,6 +288,11 @@ impl Pace {
 
     /// A network session's game is (or is no longer) steadily slow
     /// (`sound::NetFeed`): the cap and the queue rule are left off while it is.
+    /// Test only: another trim than `NET_QUEUE` for a network session.
+    pub fn set_net_trim(&mut self, trim: f64) {
+        self.net_trim = Some(trim.clamp(0.0, 0.1));
+    }
+
     pub fn set_net_slow(&mut self, slow: bool) {
         self.net_slow = slow;
     }
@@ -287,7 +300,7 @@ impl Pace {
     /// Start over from the game's own speed (after a pause), keeping what
     /// kind of session this is.
     pub fn reset(&mut self) {
-        *self = Pace { net_floor: self.net_floor, ..Default::default() };
+        *self = Pace { net_floor: self.net_floor, net_trim: self.net_trim, ..Default::default() };
     }
 
     /// The step last returned (1 before the first).
@@ -340,7 +353,15 @@ impl Pace {
             self.follow = 1.0;
         }
         self.follow += (follow - self.follow) * (dt / (Self::SMOOTH * target)).min(1.0);
-        let correct = self.level.map_or(1.0, |l| 1.0 + ((l - target) / target).clamp(-1.0, 1.0) * Self::QUEUE);
+        let reach = if self.net_floor.is_some() && !self.net_slow {
+            self.net_trim.unwrap_or(Self::NET_QUEUE)
+        } else {
+            Self::QUEUE
+        };
+        let correct = self.level.map_or(1.0, |l| {
+            let off = ((l - target) / target).clamp(-1.0, 1.0);
+            1.0 + off * if off < 0.0 { reach } else { Self::QUEUE }
+        });
         let want = speed.clamp(0.1, 4.0) * self.follow * correct;
         if self.step > 0.0 {
             let off = (want / self.step).ln();
@@ -449,12 +470,12 @@ mod tests {
     #[test]
     fn a_network_hold_stays_within_the_pitch_cap_and_recovers() {
         let (lo, tail, _) = hold_run(Some(150.0), 0.3, 20.0);
-        // The cap, and the queue correction's 1% (17 cents) beside it.
-        assert!(lo >= -150.0 - 18.0, "{lo} cents");
+        // The cap, and the queue trim's 3% (52 cents) beside it.
+        assert!(lo >= -150.0 - 53.0, "{lo} cents");
         assert!(tail < 1.0, "{tail} s low after the hold");
         // A cap of 100 holds to its own limit.
         let (lo, _, _) = hold_run(Some(100.0), 0.3, 20.0);
-        assert!(lo >= -100.0 - 18.0, "{lo} cents");
+        assert!(lo >= -100.0 - 53.0, "{lo} cents");
     }
 
     #[test]
@@ -501,6 +522,6 @@ mod tests {
         assert!(run(None, 0.07) < -300.0);
         // Below its target the net session follows it, down to the cap.
         let low = run(Some(150.0), 0.03);
-        assert!((-168.0..-100.0).contains(&low), "{low}");
+        assert!((-203.0..-100.0).contains(&low), "{low}");
     }
 }

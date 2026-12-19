@@ -2463,7 +2463,7 @@ stays down for a second or more after the queue has refilled, which was heard
 as a tape slowing (down to 650 to 800 cents low, with the queue over 250 ms
 against a target of 70 to 77 ms). In a network game the pace is not followed
 down while the queue is at or above its target, and it never pulls the pitch
-down by more than about 100 cents, a semitone, plus the queue's own 1% trim
+down by more than about 100 cents, a semitone, plus the queue's own trim
 (`sound::NET_PITCH_CAP_CENTS`; picked by ear against 150 and 200 under
 `wifi-spiky`). A hold deeper than the queue drains it, and it re-primes after
 a short gap instead of sliding lower (it starts again once a full target of
@@ -2482,11 +2482,20 @@ waiting machine's holds are 1.5 frames or more, so it is never taken for steady
 and stays capped. Wi-Fi trouble holds for several frames at once: at the start
 of a phased run the game made 70 to 90% of its frames, most seconds with holds
 of 2 to 5 frames and now and then 6 or more, which is capped like the rest,
-not followed. Upward correction is as in a
+not followed. The queue's trim is 1% as in a
+single-player game above its target, but up to 3% (about 50 cents) below it
+(`Pace::NET_QUEUE`), so that holds the game forgave, which are never made up,
+are refilled while up to 3% of the time is held, the share at which the game
+is called slow; with the 1% trim the queue ran dry again and again from about
+1% held. The model test (`sound.rs`, periodic holds, 120 s) gives no underruns
+at 0.5, 1 and 2% held (queue lowest 45, 35 and 10 ms of a 58 ms target; pitch
+18, 23 and 38 cents low) and at 3% with one-frame holds, where the queue rests
+nearly empty. Upward correction is as in a
 single-player game, and single-player and same-screen link audio does
 not take this path (a network game is never also a same-screen one).
 `REMODEL_TEST_NET_PITCH_CAP_CENTS=N` (test only) sets another cap; 0 or `off`
-turns both rules off, for the old behaviour. `--perf-log`'s pitch range
+turns both rules off, for the old behaviour. `REMODEL_TEST_NET_TRIM=F` (test
+only) sets the trim below the target (default 0.03; 0.01 for the old 1%). `--perf-log`'s pitch range
 shows the effect.
 
 **One clock.** Every machine in a network game paces on the exact arcade clock
