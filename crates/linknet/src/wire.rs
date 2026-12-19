@@ -283,7 +283,8 @@ pub const MADE_UNKNOWN: u8 = u8::MAX;
 pub fn made_byte(pct: f64) -> u8 {
     pct.round().clamp(0.0, 254.0) as u8
 }
-/// [`Data::flags`]: the sender's game is paused (a menu or the launcher over it); its boundaries
+/// [`Data::flags`]: the sender's game is paused (no player action does it today: the test hook
+/// `REMODEL_TEST_NET_PAUSE`); its boundaries
 /// wait for no network.
 pub const FLAG_PAUSED: u8 = 1;
 

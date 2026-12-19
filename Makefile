@@ -181,7 +181,7 @@ fmt: ## Format all Rust code
 fmt-check: ## Fail if any Rust code is unformatted
 	$(CARGO) fmt --all -- --check
 
-check: fmt-check provenance-check lint lock-test release-test test web-check ## Everything a change must pass before commit
+check: fmt-check provenance-check link-judges-test lint lock-test release-test test web-check ## Everything a change must pass before commit
 
 provenance-check: ## Clean-room guard: fail if a file cites another emulator's source code (C++ file names, MAME's or Supermodel's source tree, Mednafen) beyond the baseline of old citations still being re-derived (tools/provenance-baseline.txt, only ever lowered)
 	@tools/provenance-check.sh
@@ -194,7 +194,7 @@ CHANGED      := env CARGO="$(CARGO)" python3 -I tools/changed.py
 changed: ## Say what a change since CHANGED_BASE (default origin/main) can affect: the crates to test (those touched and every crate depending on them), web-check, lock-test and whether the benchmarks can move
 	@$(CHANGED) why $(CHANGED_BASE)
 
-check-changed: fmt-check provenance-check ## `make check` for what changed since CHANGED_BASE only: clippy and tests on the affected crates (`make changed`), lock-test and web-check when they apply; `make check` stays the full gate (releases, core changes)
+check-changed: fmt-check provenance-check link-judges-test ## `make check` for what changed since CHANGED_BASE only: clippy and tests on the affected crates (`make changed`), lock-test and web-check when they apply; `make check` stays the full gate (releases, core changes)
 	@$(CHANGED) why $(CHANGED_BASE)
 	@set -e; crates=$$($(CHANGED) crates $(CHANGED_BASE)); \
 	if [ "$$crates" = all ]; then sel=--workspace; else sel="$$crates"; fi; \
@@ -352,12 +352,15 @@ link-slow-redraw-test: ## Network link play (GAME, default srallyc) with the joi
 	$(call release_build,remodel-play)
 	$(LOCK_RENDER) tools/link-slow-redraw-test.sh $(abspath $(PLAY)) $(abspath $(ROM)) out/link-slow-redraw-test $(if $(filter command line environment,$(origin GAME)),$(GAME),srallyc)
 
-link-boot-matrix: ## Network link play's boot under real-player conditions, over loopback, every link game (GAMES, default all 11; SCENARIOS, default "a b c d e es f3 f4": clean, joiner 5 s late, host 5 s late, joiner redraws 50 ms apart, faults in the handshake window on the sharp delay profile and on smooth (es, run 70 s past link ready), 3 and 4 nodes; also d5 and d8, d with frames costing 5 or 8 ms more, and db, redraws holding the joiner's main thread 12 ms): real remodel-play players, each on its own headless sway, started with coin and start; judged per run: link ready in every player, speed from 5 s on and the lowest 5 s window, verdicts and drops; clean and slow-joiner cases: D never above its start, held share under 2%, no underrun clean (slow joiner: the clean run's + 1; d also the host's round-trip p95 within 5 ms of clean); spikes: D reaches the lateness target within 5 s, no raise more than 1 over it, the profile's ceiling, and back down after the calm (sharp: at 2 within 10 s; smooth: lowered within 40 s); writes OUT/boot-matrix-report.md (about 6 minutes a game; needs the ROMs, the GPU and sway; at most 4 players at once, each capped at MEMCAP)
+link-boot-matrix: ## Network link play's boot under real-player conditions, over loopback, every link game (GAMES, default all 11; SCENARIOS, default "a b c d e es f3 f4": clean, joiner 5 s late, host 5 s late, joiner redraws 50 ms apart, faults in the handshake window on the sharp delay profile and on smooth (es, run 70 s past link ready), 3 and 4 nodes; also d5 and d8, d with frames costing 5 or 8 ms more, and db, redraws holding the joiner's main thread 12 ms): real remodel-play players, each on its own headless sway, started with coin and start; judged per run: link ready in every player, speed from 5 s on and the lowest 5 s window, verdicts and drops; clean and slow-joiner cases: D never above its start, held share under 2%, no underrun clean (slow joiner: the clean run's + 1; d also the host's round-trip p95 within 5 ms of clean); spikes (e run 30 s past link ready): D reaches the lateness target within 5 s, no raise more than 1 over it, the profile's ceiling, and back down after the calm (sharp: at 2 within 10 s, timed by the change; smooth: lowered within 40 s; a run too short after the calm is noted not judged); writes OUT/boot-matrix-report.md (about 6 minutes a game; needs the ROMs, the GPU and sway; at most 4 players at once, each capped at MEMCAP)
 	$(call release_build,remodel-play)
 	$(LOCK_RENDER) tools/link-boot-matrix.sh $(abspath $(PLAY)) $(abspath $(ROM)) $(abspath $(or $(REMODEL_SCRATCH),out/scratch))/link-boot-matrix $(GAMES)
 
-link-race-check: ## Judge a network race between real machines from their --perf-log files, LOGS="HOST.log JOINER.log ..." (the host's first): per machine, from 60 s in (WARMUP=S), speed 99%+ with no 5 s window under 95% (seconds with no frame made, a pause or an outage, left out and listed), held share under 2%, at most 2 underruns per 10 min, at most 4 changes of D, none more than 1 over the lateness target, the host following the target within 5 s; then each machine's verdicts with their times (docs/play.md, "Network link play")
+link-race-check: ## Judge a network race between real machines from their --perf-log files, LOGS="HOST.log JOINER.log ..." (the host's first): per machine, from 60 s in (WARMUP=S), speed 99%+ with no 5 s window under 95%, held share under 2%, at most 2 underruns per 10 min (pauses and outages, a second with no frame made or a gap in the lines, are left out of the speed and the underruns with their partial edge seconds, and listed), at most 4 changes of D, none more than 1 over the lateness target, the host following the target within 5 s, D back at the lobby's D within 10 s of a calm (smooth: 60 s), no Network lateness verdict while the target fits D; then each machine's verdicts with their times (docs/play.md, "Network link play")
 	python3 -I tools/link-boot-matrix.py race $(LOGS)
+
+link-judges-test: ## The judges of link-boot-matrix and link-race-check on made-up logs (pauses at every alignment, slowdowns, underruns, D's back-down, verdicts against the lateness), a second; part of check and check-changed
+	@python3 -I tools/link-boot-matrix.py selftest
 
 link-free-play-test: release ## Free play in linked play, srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev, overrevb, von, stcc and skisuprg (GAMES; also the variants daytonas, daytonase, indy500d, indy500to): a two-node race started with start presses only (no coins) on the game's own FREE PLAY setting: deterministic, differs from the same inputs without it, and over loopback a host with --free-play and a joiner without end on link-run's hashes; race pictures in out/link-free-play-test/GAME/captures (needs the ROMs; about a minute a game)
 	tools/link-free-play-test.sh $(CURDIR)/$(REMODEL) $(ROM) out/link-free-play-test $(GAMES)

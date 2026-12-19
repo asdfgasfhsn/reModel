@@ -2426,9 +2426,12 @@ made them up but the others read a 50 ms link and D rose; why those redraws were
 apart is not confirmed, a display or compositor that slows on a still picture is
 suspected; `REMODEL_TEST_REDRAW_MS=N`, test only, spaces redraws N ms apart, `make
 link-slow-redraw-test`). A machine 8 frames behind its clock is slow, not late: its
-clock starts again rather than sprint. A pause (photo mode, the launcher over the game)
-tells the others, and the waiting it causes is not a hold: it moves neither D nor the
-verdict. The audio is not slowed by a hold shorter than
+clock starts again rather than sprint. A paused machine tells the others, and the waiting
+it causes is not a hold: it moves neither D nor the verdict. No player action pauses a
+network game (the menu runs it on, photo mode is refused, the launcher leaves the game):
+the pause is there for the protocol and its tests, and `REMODEL_TEST_NET_PAUSE=SECS@AT[,SECS@AT...]`
+(test only) pauses a player SECS seconds from AT seconds after it started, as the
+owner's races and the simulator do. The audio is not slowed by a hold shorter than
 about 100 ms (6 frames): the sound queue, kept 58 to 80 ms deep in a network game
 (below), absorbs it as far as it is deep, and only a longer hold, or a game that is slow with nothing held,
 slows the pitch as it does in a single-player game

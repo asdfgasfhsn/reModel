@@ -536,6 +536,37 @@ fn test_ms(var: &'static str) -> Option<Duration> {
     d
 }
 
+/// `REMODEL_TEST_NET_PAUSE=SECS@AT[,SECS@AT...]` (test only): a network game is paused SECS
+/// seconds from AT seconds after the player started (`net_paused_now`), as if a player had
+/// paused it; the races' way to pause, since no player action pauses a network game.
+fn test_net_pauses() -> &'static [(f64, f64)] {
+    static P: std::sync::OnceLock<Vec<(f64, f64)>> = std::sync::OnceLock::new();
+    P.get_or_init(|| {
+        let v = std::env::var("REMODEL_TEST_NET_PAUSE").unwrap_or_default();
+        parse_net_pauses(&v).unwrap_or_else(|| {
+            eprintln!("REMODEL_TEST_NET_PAUSE={v}: want SECS@AT[,SECS@AT...]; no pause");
+            Vec::new()
+        })
+    })
+}
+
+/// `SECS@AT[,SECS@AT...]` as (from, to) seconds; None if malformed (empty: no pause).
+fn parse_net_pauses(v: &str) -> Option<Vec<(f64, f64)>> {
+    v.split(',')
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| {
+            let (secs, at) = p.trim().split_once('@')?;
+            let (secs, at) = (secs.parse::<f64>().ok()?, at.parse::<f64>().ok()?);
+            (secs.is_finite() && at.is_finite() && secs > 0.0 && at >= 0.0).then_some((at, at + secs))
+        })
+        .collect()
+}
+
+/// `t` s falls within one of the pauses.
+fn in_net_pause(pauses: &[(f64, f64)], t: f64) -> bool {
+    pauses.iter().any(|&(from, to)| from <= t && t < to)
+}
+
 /// `REMODEL_TEST_EMU_MS=N` (test only): every game frame costs N ms more to emulate (the main
 /// thread waits that long before it runs), as a slower computer's would.
 fn test_emu_cost() -> Option<Duration> {
@@ -5343,10 +5374,13 @@ impl Play {
         self.ff_frame();
     }
 
-    /// A network game is paused (photo mode, the launcher over it): its pacer runs nothing and
-    /// keeps the session alive. (The menu is no pause: the game runs on under it.)
+    /// A network game is paused: its pacer runs nothing and keeps the session alive, and the
+    /// others wait without counting it a hold. No player action does it: the menu is no pause
+    /// (the game runs on under it), photo mode is refused (`photo::refused`) and the launcher
+    /// leaves the game (`open_launcher`). Only the test hook `REMODEL_TEST_NET_PAUSE` pauses
+    /// (the races' 20 s pauses); photo mode is kept here in case it is ever allowed.
     fn net_paused_now(&self) -> bool {
-        self.photo.is_some() || (self.launcher.open && self.launcher_rested)
+        self.photo.is_some() || in_net_pause(test_net_pauses(), self.started.elapsed().as_secs_f64())
     }
 
     /// A network game's frames: what its pacer says is due now (`linknet::NetPacer`), and when
@@ -8490,6 +8524,23 @@ mod backup_tests {
 #[cfg(test)]
 mod tests {
     use super::{motion_change, refresh_divisor, refreshes_gone, runs_alone, ResumeWatch};
+
+    /// `REMODEL_TEST_NET_PAUSE` (the races' pauses): each SECS@AT is a pause from AT s for
+    /// SECS s; a malformed spec is refused whole.
+    #[test]
+    fn test_net_pauses_are_read_and_timed() {
+        use super::{in_net_pause, parse_net_pauses};
+        let p = parse_net_pauses("20@300, 20@600").unwrap();
+        assert_eq!(p, vec![(300.0, 320.0), (600.0, 620.0)]);
+        for (t, paused) in [(299.9, false), (300.0, true), (319.9, true), (320.0, false), (610.0, true), (700.0, false)]
+        {
+            assert_eq!(in_net_pause(&p, t), paused, "at {t} s");
+        }
+        assert_eq!(parse_net_pauses(""), Some(vec![]));
+        for bad in ["20", "x@300", "20@300,5", "0@10", "-5@10", "5@-1"] {
+            assert_eq!(parse_net_pauses(bad), None, "{bad}");
+        }
+    }
 
     /// Turning temporal anti-aliasing or run-ahead on mid-game changes the
     /// machine of a lone game only; a network or link game's stays as started.

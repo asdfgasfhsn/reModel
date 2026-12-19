@@ -12,8 +12,10 @@
 //! event loop (`about_to_wait`), the simulator ([`crate::sim`]) from its own; a redraw only
 //! shows the newest frame.
 //!
-//! A pause (the launcher over the game, photo mode) runs nothing and keeps the session alive;
-//! it is not a hold, and when the game runs again its clock starts from then.
+//! A pause runs nothing and keeps the session alive; it is not a hold, and when the game runs
+//! again its clock starts from then. (No player action pauses a network game: photo mode is
+//! refused there and the launcher leaves the game. The pause is the simulator's, and the
+//! player's test hook `REMODEL_TEST_NET_PAUSE`.)
 
 use crate::session::End;
 use std::time::{Duration, Instant};
@@ -56,6 +58,9 @@ pub trait Runner {
     fn take_slip(&mut self) -> Option<Duration> {
         None
     }
+    /// The frame about to run starts `behind` after it was due on the clock (each frame of a
+    /// wake that catches up is told; not in `fast`).
+    fn late(&mut self, _behind: Duration) {}
 }
 
 /// What a wake did, and when the pacer wants the next.
@@ -158,6 +163,12 @@ impl NetPacer {
         t.checked_sub(Duration::from_secs_f64(n.max(0.0) / self.fps))
     }
 
+    /// A scripted run is over: its last frame (`stop_at`) has run and that frame's boundary is
+    /// not held (`frames` as [`Runner::frames`] counts them). Never, with no `stop_at`.
+    pub fn finished(&self, frames: u64) -> bool {
+        self.stop_at.is_some_and(|n| frames >= n) && !self.held
+    }
+
     /// Frames passed since the last call, and the time spent running them.
     pub fn take_ran(&mut self) -> (u32, Duration) {
         (std::mem::take(&mut self.ran), std::mem::take(&mut self.emu))
@@ -246,6 +257,11 @@ impl NetPacer {
                 return Ok(Wake { at: now, ran, end: None });
             }
             let t0 = r.now();
+            if !self.fast {
+                if let Some(d) = self.due_at(r.frames()) {
+                    r.late(t0.saturating_duration_since(d));
+                }
+            }
             r.run_frame()?;
             self.emu += r.now().saturating_duration_since(t0);
             pumped = true;
@@ -302,6 +318,10 @@ mod tests {
         run_at: Vec<f64>,
         keepalives: u64,
         slip: Option<(u64, Duration)>,
+        /// What [`Runner::late`] said, s, a frame each.
+        late: Vec<f64>,
+        /// `frames()` counts the frames run, held boundary or not (as `link-net`'s machine does).
+        counts_runs: bool,
     }
 
     impl Fake {
@@ -320,6 +340,8 @@ mod tests {
                 run_at: Vec::new(),
                 keepalives: 0,
                 slip: None,
+                late: Vec::new(),
+                counts_runs: false,
             }
         }
         fn t(&self) -> f64 {
@@ -339,7 +361,11 @@ mod tests {
             self.base + Duration::from_secs_f64(self.t.get())
         }
         fn frames(&self) -> u64 {
-            self.frames
+            if self.counts_runs {
+                self.runs
+            } else {
+                self.frames
+            }
         }
         fn run_frame(&mut self) -> Result<(), ()> {
             if self.ran_unpassed {
@@ -372,6 +398,9 @@ mod tests {
         }
         fn take_slip(&mut self) -> Option<Duration> {
             self.slip.filter(|s| s.0 == self.frames).map(|s| s.1)
+        }
+        fn late(&mut self, behind: Duration) {
+            self.late.push(behind.as_secs_f64());
         }
     }
 
@@ -466,6 +495,52 @@ mod tests {
         run(&mut p, &mut f, 1.0, 0.0, 1.5);
         let due = (1.5 / FRAME) as u64;
         assert!(f.frames + 1 >= due, "made up: {} of {due} (before the block {before})", f.frames);
+    }
+
+    #[test]
+    fn every_frame_of_a_catch_up_is_told_how_late_it_starts() {
+        // On time, nothing over 4 ms; after a 120 ms block every frame run to catch up is told
+        // (not only the first of the wake: `link-net`'s "late frames N of M").
+        let mut p = NetPacer::default();
+        let mut f = Fake::new(0.001);
+        run(&mut p, &mut f, 1.0, 0.0, 1.0);
+        assert_eq!(f.late.len() as u64, f.runs, "every frame run is told");
+        assert!(f.late.iter().all(|&l| l < 0.004), "on time: {:?}", f.late.iter().fold(0.0, |a: f64, &b| a.max(b)));
+        let told = f.late.len();
+        f.advance(0.120);
+        let w = p.wake(&mut f).unwrap();
+        let over: Vec<f64> = f.late[told..].iter().copied().filter(|&l| l > 0.004).collect();
+        assert!(w.ran >= 6, "{} frames caught up in one wake", w.ran);
+        assert!(over.len() >= 5, "late frames told in the catch-up wake: {over:?}");
+        assert!(over[0] > 0.100 && over.windows(2).all(|w| w[1] < w[0]), "{over:?}");
+        // `fast`: nothing is due on a clock, nothing is late.
+        let mut p = NetPacer { fast: true, stop_at: Some(50), ..NetPacer::default() };
+        let mut f = Fake::new(0.001);
+        run(&mut p, &mut f, 1.0, 0.0, 1.0);
+        assert!(f.late.is_empty());
+    }
+
+    #[test]
+    fn a_scripted_run_is_finished_only_when_its_last_boundary_has_passed() {
+        // `link-net`'s loop: its machine counts a frame when it has run, so the last frame's
+        // count is reached while that frame's boundary may still be held; the run goes on
+        // until it passes.
+        let mut p = NetPacer { stop_at: Some(100), ..NetPacer::default() };
+        let mut f = Fake::new(0.001);
+        f.counts_runs = true;
+        f.holds = Box::new(|frame| if frame == 100 { 30 } else { 0 });
+        let mut wakes = 0;
+        while !p.finished(f.frames()) {
+            wakes += 1;
+            assert!(wakes < 1_000_000, "never finished");
+            let w = p.wake(&mut f).unwrap();
+            if w.at > f.now() {
+                f.t.set(f.at(w.at));
+            }
+        }
+        assert_eq!((f.runs, f.frames), (100, 100), "the last boundary passed");
+        assert!(!p.held());
+        assert!(!NetPacer::default().finished(1_000), "no stop_at: never finished");
     }
 
     #[test]

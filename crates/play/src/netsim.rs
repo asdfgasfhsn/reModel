@@ -162,7 +162,7 @@ fn verdict_9_holds_are_not_credited_to_the_one_peer_left() {
 
 #[test]
 fn pauses_on_either_machine_bring_no_slow_verdict_and_no_change_of_d() {
-    // 10 s and 30 s pauses on each machine in turn (photo mode, the launcher over the game),
+    // 10 s and 30 s pauses on each machine in turn (the player's `REMODEL_TEST_NET_PAUSE`),
     // Automatic D. A pause is not a hold (pace-3): D stays, neither machine is called slow, and
     // after each pause the pair reads Fine again.
     let mut plans = vec![Plan::default(), Plan::at(0.007)];

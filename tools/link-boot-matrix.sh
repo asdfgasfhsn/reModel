@@ -5,7 +5,8 @@
 #   usage: tools/link-boot-matrix.sh PLAY_BIN ROM_DIR OUT_DIR [GAME...]
 #
 # Environment: SCENARIOS (default "a b c d e es f3 f4"), AFTER (seconds to
-# run past link ready, default 20; es runs at least ES_AFTER, default 70), READY_WAIT (give up on link ready this many seconds after the
+# run past link ready, default 20; e runs at least E_AFTER, default 30, so that its sharp
+# back-down (within 10 s of the calm) is judged; es at least ES_AFTER, default 70), READY_WAIT (give up on link ready this many seconds after the
 # last player started, default 90), JOIN_LATE (b: seconds the joiner starts after the host, 5).
 #
 # Scenarios (each game, each its own run of 2 to 4 players):
@@ -35,6 +36,7 @@ games=("$@")
 [[ ${#games[@]} -gt 0 ]] || games=(srallyc daytona manxtt indy500 motoraid waverunr sgt24h overrev von stcc skisuprg)
 scenarios=${SCENARIOS:-a b c d e es f3 f4}
 after=${AFTER:-20}
+e_after=${E_AFTER:-30}
 es_after=${ES_AFTER:-70}
 ready_wait=${READY_WAIT:-90}
 join_late=${JOIN_LATE:-5}
@@ -82,6 +84,7 @@ run_case() {
     pids=()
     local starts=() i
     local run_after=$after
+    [[ $scen == e ]] && ((run_after < e_after)) && run_after=$e_after
     [[ $scen == es ]] && ((run_after < es_after)) && run_after=$es_after
     local limit=$((ready_wait + run_after + 90))
     local faults= profile=sharp

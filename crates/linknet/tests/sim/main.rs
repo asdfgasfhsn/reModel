@@ -786,7 +786,7 @@ fn proto_5_a_machine_alone_keeps_a_bounded_record_store() {
 
 #[test]
 fn pace_3_a_pause_is_not_a_hold() {
-    // The joiner pauses 10 s at 30 s (its menu, a launcher over the game), later the host does.
+    // The joiner pauses 10 s at 30 s (the player's `REMODEL_TEST_NET_PAUSE`), later the host does.
     // A pause is not the network: D must not move, and no machine counts a hold for it (the
     // one waiting on a paused machine sees its pause flag). rc7 counted the joiner's pause as
     // one 10 s hold on the host and raised D about 2 s after it.

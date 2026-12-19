@@ -1067,7 +1067,7 @@ share of the last four seconds (every held boundary, a byte: 12.7); its frames m
 frames due over the last five seconds, its waits for the others' records left out (a wait
 still going on too), percent, 254 at most (a byte; "not known", 255, for its first 2 s and
 again after a pause of its game; `driver::MadeShare`, read by the verdict: 12.10); a flags byte (bit 0:
-its game is paused, a menu or the launcher over it); per host, an acknowledgement (the frame
+its game is paused: no player action does it today, only the test hook `REMODEL_TEST_NET_PAUSE`, 12.9); per host, an acknowledgement (the frame
 up to which the sender holds all of that host's records), a byte of the network's share of
 the time between the sender and that host (the session profile's percentile of the pair's
 half-sum of lateness, quarter frames rounded up, signed; -128 while not measured: 12.10) and a
@@ -1601,8 +1601,7 @@ not, and a redraw first lets it run what is due and then shows the newest frame;
 bookkeeping (the audio rate, the panel) takes the frames run since the last redraw. The
 simulator (12.8) drives the same pacer.
 
-A pause (photo mode, the launcher over the game; not the menu, under which a network game
-runs on) runs nothing and keeps the session alive every 2 ms, telling the others it is
+A pause runs nothing and keeps the session alive every 2 ms, telling the others it is
 paused (`wire::FLAG_PAUSED`). It is not a hold: the link's one hold timer (`NetLink`)
 stops at a pause of this machine and starts again after it, and a wait during which
 another machine said it was paused counts nowhere (stall counts, the held share sent and
@@ -1610,6 +1609,12 @@ read by the delay rule, the slip, the hold strip). When the game runs again its 
 starts from then, so there is no sprint to make up the pause; the verdict's windows start
 again after any machine's pause, as after the start, so a pause does not read as a slow
 machine.
+
+No player action pauses a network game: the menu is no pause (the game runs on under it),
+photo mode is refused ("not in a network game") and the launcher leaves the game. The pause
+is the simulator's and the player's test hook `REMODEL_TEST_NET_PAUSE=SECS@AT[,SECS@AT...]`
+(paused SECS seconds from AT seconds after the player started), which the owner's
+acceptance races use for their 20 s pauses.
 
 The pacer's tests (`make test`) run it on a made-up clock under a made-up event loop: over
 redraws 17, 33, 50, 100 and 1,000 ms apart and frames that cost 1, 5, 8 and 15 ms, with a
@@ -1782,7 +1787,7 @@ minute; its test checks those round trips. In the simulator, two machines from D
 These are the simulator's numbers. **Judged in real players** (`make link-boot-matrix`, two to
 four `remodel-play` players over loopback, each on a headless sway; every link game, 2026-12-20,
 86 of 86 cases passed). Each case is judged from 5 s after frame 0 to the frame the harness waits
-for (link ready + 20 s, es + 70 s; the players being stopped after it hold each other). Clean
+for (link ready + 20 s, e + 30 s, es + 70 s; the players being stopped after it hold each other). Clean
 (a, b, c, f3, f4) and a slow joiner (d): D never above the D the session started with, held share
 under 2% (at most 0.14% on any of the 158 players), no underrun clean (none), a slow joiner's
 underruns at most the clean run's + 1 (none), and for d the host's round-trip p95 within 5 ms of
@@ -1792,7 +1797,12 @@ the host on sharp in e, on smooth in es): on the host, D reaches the lateness ta
 whenever it is below it, and no raise goes more than 1 above what the lateness asked for (the
 `delay` line's figure; the once-a-second `late` lines can miss a target that moved between
 them); on every player D within the profile's ceiling, no raise once the target is back at 2,
-and D back down after that (sharp: at 2 within 10 s; smooth: lowered within 40 s). Measured:
+and D back down after that (sharp: at 2 within 10 s, timed by the `delay` line of the change to 2;
+smooth: lowered within 40 s; a run that ends sooner after the calm is noted "not judged", which
+is why e runs 30 s past link ready: at 20 s it ended 10.0 to 11.1 s after the calm and a second
+of jitter would have switched the judge off). Re-run of e on all 11 games with this judge
+(2026-12-20, 11 of 11 passed): D at 2 2.1 to 2.9 s after the target was back at 2, on every
+player; speed 98 to 100%, lowest window 93 to 99%. Measured:
 
 | | sharp (e) | smooth (es) |
 |---|---|---|

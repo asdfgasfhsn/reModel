@@ -476,24 +476,13 @@ fn run_session(
         trace,
         stall_since: None,
         stall_said: false,
+        late: 0,
+        latest: Duration::ZERO,
     };
     let mut end: Option<linknet::End> = None;
-    // Late frames (`--realtime`): this host fell behind its own schedule by its own work or a
-    // late wake-up, not by waiting for another host. On a busy machine these hold the peers (no
-    // D cures that: the delay rule reads the records' lateness, in which a host's own late frame
-    // cancels out; `link-net-test` reads these lines).
-    let (mut late, mut latest) = (0u64, Duration::ZERO);
-    // (The last frame's boundary too: a frame is counted when it has run, and its boundary
-    // may still be held.)
-    while r.m.frames < last || pacer.held() {
-        if a.realtime && !pacer.held() {
-            let due = pacer.due_at(r.m.frames).filter(|d| *d <= Instant::now());
-            if let Some(behind) = due.map(|d| d.elapsed()).filter(|b| *b > Duration::from_millis(4)) {
-                late += 1;
-                latest = latest.max(behind);
-                println!("link-net      late at frame {} by {:.1} ms", r.m.frames + 1, behind.as_secs_f64() * 1000.0);
-            }
-        }
+    // To the last frame's boundary too: a frame is counted when it has run, and its boundary
+    // may still be held (`NetPacer::finished`).
+    while !pacer.finished(r.m.frames) {
         let w = pacer.wake(&mut r).map_err(|s| format!("machine stopped: {s:?}"))?;
         if let Some(e) = w.end {
             end = Some(e);
@@ -504,6 +493,7 @@ fn run_session(
         std::thread::sleep(if a.realtime { wait } else { wait.min(Duration::from_micros(100)) });
     }
     let left = end.is_none() && a.leave_at != 0 && r.m.frames >= a.leave_at;
+    let (late, latest) = (r.late, r.latest);
     drop(r);
     if left {
         net.sess.bye("left");
@@ -583,7 +573,15 @@ struct Frames<'a> {
     /// The boundary now held, since when, and whether the wait has been reported.
     stall_since: Option<Instant>,
     stall_said: bool,
+    /// Late frames (`--realtime`): frames started over `LATE` after they were due, and the
+    /// latest start.
+    late: u64,
+    latest: Duration,
 }
+
+/// A frame that starts this long after it was due on the 57.524 Hz schedule is late (its own
+/// work or a late wake-up, not a wait for another host: a held boundary starts the clock again).
+const LATE: Duration = Duration::from_millis(4);
 
 impl linknet::Runner for Frames<'_> {
     type Error = i960::cpu::Stop;
@@ -643,6 +641,17 @@ impl linknet::Runner for Frames<'_> {
 
     fn keepalive(&mut self) {
         self.pump();
+    }
+
+    /// Late frames (`--realtime`; the pacer tells each frame, a catch-up's too): on a busy
+    /// machine these hold the peers (no D cures that: the delay rule reads the records'
+    /// lateness, in which a host's own late frame cancels out; `link-net-test` reads these lines).
+    fn late(&mut self, behind: Duration) {
+        if behind > LATE {
+            self.late += 1;
+            self.latest = self.latest.max(behind);
+            println!("link-net      late at frame {} by {:.1} ms", self.m.frames + 1, behind.as_secs_f64() * 1000.0);
+        }
     }
 }
 
