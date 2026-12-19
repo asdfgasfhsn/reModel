@@ -5394,10 +5394,11 @@ impl Play {
             }
         }
         let delays = n.take_delay_lines();
+        let late = n.take_late_lines();
         if !logging {
             return;
         }
-        for l in delays {
+        for l in delays.into_iter().chain(late) {
             perf::emit(&format!("{}{l}", perf::stamp()));
         }
         let secs = n.secs();
@@ -5432,6 +5433,7 @@ impl Play {
             ),
         );
         perf::emit(&line);
+        perf::emit(&n.late_line(&perf::stamp()));
         let sec5 = (secs as u64) / 5;
         if self.net_peer_at != sec5 {
             self.net_peer_at = sec5;

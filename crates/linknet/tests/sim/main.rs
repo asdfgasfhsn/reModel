@@ -41,6 +41,9 @@ fn report(name: &str, w: &World<LinkEnd>) {
             t.ended.as_ref().map_or(String::new(), |e| format!(", ended at {:.1} s: {}", e.0, e.1)),
         );
     }
+    if let Some(m) = w.m.first().filter(|m| !m.trace.shadow_d.is_empty()) {
+        println!("{name:10} m0: {}", m.trace.shadow_text());
+    }
 }
 
 /// Run in tenths of a second until `cond` holds or `limit` s; the time it stopped.
@@ -79,7 +82,11 @@ fn a_clean_link_keeps_its_d_and_runs_at_full_speed_two_and_four_machines() {
             assert!(t.held / 600.0 < 0.01, "{n} machines, machine {i}: held {:.2} s", t.held);
             assert!(t.speed(5, 600) > 0.99, "{n} machines, machine {i}: speed {:.3}", t.speed(5, 600));
             assert!(t.ended.is_none());
+            // The lateness rule in shadow: measured, and D 2 is what the link needs.
+            assert_eq!(t.target_max_from(10.0), Some(2), "{n} machines, machine {i}: {}", t.shadow_text());
         }
+        assert_eq!(w.m[0].trace.shadow_d.len(), 1, "{n} machines: {}", w.m[0].trace.shadow_text());
+        assert_eq!(w.m[0].end.link.shadow.pairs.len(), n * (n - 1) / 2, "every pair measured");
     }
 }
 
@@ -624,6 +631,124 @@ fn a_peer_says_when_it_is_paused_and_counts_every_hold_it_reports() {
     assert!(!joiner.paused, "the pause is over");
     assert!(host.held_pct > 50, "the host's held share as the joiner reads it: {}%", host.held_pct);
     assert_eq!(joiner.held_pct, 0, "the joiner is never held");
-    // Sent, not measured yet: no share of frames made, and no lateness but of its own records (0).
-    assert_eq!((host.made_pct, host.late[0], host.late[1]), (None, 0, linknet::wire::LATE_UNKNOWN));
+    // Sent, not measured yet: no share of frames made. The pair's lateness is measured: under a
+    // frame (quarter frames) though the host is held at nearly every boundary.
+    assert_eq!((host.made_pct, host.late[0]), (None, 0));
+    assert!((0..4).contains(&host.late[1]), "{:?}", host.late);
+}
+
+// The lateness rule, in the shadow of the present one (report section 3.2; docs/hw/link-board.md
+// 12.10): what it would set, next to what the present rule set.
+
+#[test]
+fn shadow_a_slow_link_asks_for_its_d_from_the_lateness() {
+    // 50 ms each way from the start (about 2.9 frames): the pairs' half-sum says D 5, and the
+    // shadow rule goes there in one step and stays. The present rule reads the pings (4).
+    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
+    let mut w = World::link(2, &lobby, pair(), |n| n.set_all(Faults { latency_ms: 50.0, ..Faults::default() }));
+    w.run_until(60.0);
+    report("late-50ms", &w);
+    let t = &w.m[0].trace;
+    assert_eq!(t.target_max_from(20.0), Some(5), "{}", t.shadow_text());
+    assert_eq!(t.shadow_d.iter().map(|x| x.1).collect::<Vec<_>>(), vec![2, 5], "{}", t.shadow_text());
+    let p = w.m[0].end.link.shadow.pairs[0];
+    assert!((p.half - 50.0 / linknet::late::FRAME_MS).abs() < 0.3, "{p:?}");
+}
+
+#[test]
+fn shadow_a_slow_peer_moves_neither_the_target_nor_the_shadow_d() {
+    // ctl-3's slow joiner (93% from 10 s, 3 ms of jitter) and ctl-1's (D 4, 93% from 28 s): the
+    // host is held at nearly every boundary, but the half-sum is the link's and says D 2. The
+    // shadow D comes down from 4 by its calm stretches and never rises.
+    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
+    let mut w = World::link(2, &lobby, vec![Plan::default(), Plan::at(0.007).slow_from(10.0, 0.93)], |n| {
+        n.set_both(0, 1, Faults { latency_ms: 0.3, jitter_ms: 3.0, seed: 3, ..Faults::default() })
+    });
+    w.run_until(200.0);
+    report("late-ctl-3", &w);
+    let t = &w.m[0].trace;
+    assert!(t.holds > 5000, "setup: the host is held ({} holds)", t.holds);
+    assert_eq!(t.target_max_from(0.0), Some(2), "{}", t.shadow_text());
+    assert_eq!(t.shadow_d.len(), 1, "{}", t.shadow_text());
+    let off = w.m[0].end.link.sess.lateness.offset_ms(1).unwrap();
+    assert!(off > linknet::late::FRAME_MS, "the host's schedule is ahead of the slow joiner's: offset {off} ms");
+
+    let lobby = Lobby { delay: Some(4), ..Lobby::default() };
+    let mut w =
+        World::link(2, &lobby, vec![Plan::default(), Plan::at(0.007).slow_from(28.0, 0.93)], |n| n.set_all(lo()));
+    w.run_until(90.0);
+    report("late-ctl-1", &w);
+    let t = &w.m[0].trace;
+    assert_eq!(t.target_max_from(0.0), Some(2), "{}", t.shadow_text());
+    let ds: Vec<usize> = t.shadow_d.iter().map(|x| x.1).collect();
+    assert_eq!(ds, vec![4, 3, 2], "{}", t.shadow_text());
+    // About 30 s apart, the first once measured (about 6 s in).
+    assert!((35.0..40.0).contains(&t.shadow_d[1].0) && (65.0..70.0).contains(&t.shadow_d[2].0), "{}", t.shadow_text());
+}
+
+#[test]
+fn shadow_after_an_outage_a_slow_link_gets_its_d_within_5_s() {
+    // ctl-2: 30 s clean, a 4 s outage, then 50 ms each way. The present rule stays at 2; the
+    // lateness says 5 within a few records and the shadow D goes there.
+    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
+    let dead = Faults { loss_pct: 100.0, ..Faults::default() };
+    let f = |seed| Faults {
+        seed,
+        phases: vec![(30.0, lo()), (4.0, dead.clone()), (1000.0, Faults { latency_ms: 50.0, ..Faults::default() })],
+        ..Faults::default()
+    };
+    let mut w = World::link(2, &lobby, pair(), |n| {
+        n.set_link(0, 1, f(1));
+        n.set_link(1, 0, f(2));
+    });
+    w.run_until(60.0);
+    report("late-ctl-2", &w);
+    let t = &w.m[0].trace;
+    assert_eq!(t.shadow_at(29.0), 2, "{}", t.shadow_text());
+    assert!(t.shadow_at(39.0) == 5, "{}", t.shadow_text());
+    assert!(t.target_max_from(34.0).unwrap() <= 6, "never above the need + 1: {}", t.shadow_text());
+}
+
+#[test]
+fn shadow_pauses_move_neither_the_target_nor_the_shadow_d() {
+    // pace-3's pauses: records published before a pause and taken after it are late by the
+    // pause, not the network; they are not sampled.
+    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
+    let mut plans = pair();
+    plans[1].pauses.push((30.0, 10.0));
+    plans[0].pauses.push((70.0, 10.0));
+    let mut w = World::link(2, &lobby, plans, |n| n.set_all(lo()));
+    w.run_until(100.0);
+    report("late-pause", &w);
+    for m in &w.m {
+        assert_eq!(m.trace.target_max_from(0.0), Some(2), "{}", m.trace.shadow_text());
+    }
+    assert_eq!(w.m[0].trace.shadow_d.len(), 1, "{}", w.m[0].trace.shadow_text());
+}
+
+#[test]
+fn shadow_the_session_host_sees_a_slow_link_between_two_joiners() {
+    // ctl-6's case: three machines, 25 ms each way between the two joiners only (about 1.4
+    // frames: D 3). Host 0 measures neither end of it; the joiners' rows tell it.
+    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
+    let plans = vec![Plan::default(), Plan::at(0.005), Plan::at(0.009)];
+    let mut w = World::link(3, &lobby, plans, |n| {
+        n.set_all(lo());
+        n.set_both(1, 2, Faults { latency_ms: 25.0, seed: 5, ..Faults::default() });
+    });
+    w.run_until(40.0);
+    report("late-joiners", &w);
+    let sh = &w.m[0].end.link.shadow;
+    let worst = sh.pairs.iter().max_by(|a, b| a.half.total_cmp(&b.half)).unwrap();
+    assert_eq!((worst.a, worst.b, worst.need), (1, 2, 3), "{:?}", sh.pairs);
+    assert_eq!(sh.target, Some(3));
+    assert_eq!(sh.rule.as_ref().map(|r| r.d), Some(3));
+    // A leaver's pairs go.
+    w.m[2].plan.leave = Some((41.0, Exit::Quit));
+    w.run_until(50.0);
+    let sh = &w.m[0].end.link.shadow;
+    assert_eq!(sh.pairs.iter().map(|p| (p.a, p.b)).collect::<Vec<_>>(), vec![(0, 1)]);
+    assert_eq!(sh.target, Some(2));
+    // And it is measured no more: what host 0 sends of it is "not measured".
+    assert_eq!(w.m[0].end.link.sess.late[2], linknet::wire::LATE_UNKNOWN);
 }

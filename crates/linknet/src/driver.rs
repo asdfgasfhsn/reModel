@@ -7,6 +7,7 @@
 //! it would in a same-process run with the same delay.
 
 use crate::adapt::{Auto, Meter};
+use crate::late::{self, LateRule, Pair};
 use crate::session::{End, Event, Session};
 use crate::wire::Params;
 use model2::bus::Model2Bus as Bus;
@@ -91,6 +92,21 @@ pub const HELD_MIN: std::time::Duration = std::time::Duration::from_millis(1);
 /// first: a later long wait, even in the warm-up, is an outage and counts.
 pub const START_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// The lateness rule (proposal A of the link review) in the shadow of the present one: what the
+/// pairs' lateness says and the D the rule would set, worked out at every boundary passed and
+/// logged; D is still set by `auto`.
+#[derive(Clone, Debug, Default)]
+pub struct Shadow {
+    /// Every pair measured both ways, as this host's lateness rows have it.
+    pub pairs: Vec<Pair>,
+    /// The D the pairs need (within the adaptive range, or `AUTO_MIN..=AUTO_MAX`).
+    pub target: Option<usize>,
+    /// The rule and the D it would have set (the session host with an adaptive D only).
+    pub rule: Option<LateRule>,
+    /// The rule's changes, `(ms since the session began, D)`, the last 64.
+    pub changes: Vec<(u64, usize)>,
+}
+
 pub struct NetLink {
     pub hub: LinkHub,
     pub sess: Session,
@@ -118,6 +134,7 @@ pub struct NetLink {
     /// The delay changes the hub knows, as `(from, d)`, for the session's log.
     pub history: Vec<(u64, usize)>,
     seen_changes: usize,
+    pub shadow: Shadow,
 }
 
 impl NetLink {
@@ -132,7 +149,9 @@ impl NetLink {
             a.margin = usize::from(sess.hosts() > 2);
             a
         });
+        let rule = sess_auto.as_ref().map(|a| LateRule::new(cur_d, a.min, a.max));
         NetLink {
+            shadow: Shadow { rule, ..Shadow::default() },
             hub,
             sess,
             notices: Vec::new(),
@@ -272,7 +291,22 @@ impl NetLink {
         self.meter.record_ms(now, held.map(|d| d.as_secs_f32() * 1000.0));
         // Every held boundary counts in what the others are told (protocol 7).
         self.sess.held_pct = self.meter.report(now);
+        self.shadow_step(now);
         Step::Done(machines.apply(&mut self.hub, &self.local, frame))
+    }
+
+    /// The shadow rule's step at a boundary passed, `now` ms into the session.
+    fn shadow_step(&mut self, now: u64) {
+        let (lo, hi) = self.sess.adaptive.unwrap_or((crate::AUTO_MIN, crate::AUTO_MAX));
+        let sh = &mut self.shadow;
+        sh.pairs = late::pairs(&self.sess.late_rows());
+        sh.target = late::target(&sh.pairs, lo, hi);
+        if let Some(d) = sh.rule.as_mut().and_then(|r| r.step(now, sh.target)) {
+            if sh.changes.len() >= 64 {
+                sh.changes.remove(0);
+            }
+            sh.changes.push((now, d));
+        }
     }
 
     /// While the machine is not running (a menu over the game): keep the session

@@ -21,7 +21,8 @@ pub const MAGIC: &[u8; 4] = b"RMLN";
 /// the packets, but a build with the other timing runs linked games' logic at another rate, so it is refused.
 /// 7: the start packet names the joiner's index (a joiner's index from the welcome went stale when
 /// an earlier joiner left the lobby) and carries the adaptive delay's range; the data packet
-/// carries the sender's lateness of each host's records, its share of frames made against frames
+/// carries the sender's lateness of each host's records (one frame's, and the 99th percentile of
+/// each pair's half-sum), its share of frames made against frames
 /// due and a flags byte (paused), its held share counts every held boundary, and the agreed drop
 /// frames ride in it (the lowest live host agrees them, the others take its word); datagrams are
 /// read up to [`MAX_DATAGRAM`] = 4,096 bytes (a `von` packet of eight hosts' worst case).
@@ -263,8 +264,10 @@ pub fn header(p: &[u8]) -> Option<(u8, u8, Reader<'_>)> {
 
 /// Checkpoint hashes carried in a data packet, at most.
 pub const MAX_HASHES: usize = 8;
-/// [`Data::late`] of a host whose records' lateness is not measured.
+/// [`Data::late`] of a host whose pair with the sender is not measured.
 pub const LATE_UNKNOWN: i8 = i8::MIN;
+/// [`Data::stamps`]: no lateness of that host's records to send.
+pub const STAMP_NONE: (u8, i16) = (u8::MAX, 0);
 /// [`Data::made_pct`] when the sender does not know its frames made against frames due.
 pub const MADE_UNKNOWN: u8 = u8::MAX;
 /// [`Data::flags`]: the sender's game is paused (a menu or the launcher over it); its boundaries
@@ -289,10 +292,15 @@ pub struct Data {
     pub flags: u8,
     /// By host: the frame up to which the sender holds all of that host's records (its own: 0).
     pub acks: Vec<u64>,
-    /// By host: the 99th percentile of the lateness of that host's records at the sender (arrival
-    /// against the sender's publishing the same frame), quarter frames, saturating; or
-    /// [`LATE_UNKNOWN`] (docs/hw/link-board.md section 12.2). One per host, as `acks`.
+    /// By host: the 99th percentile of the half-sum of the lateness between the sender and that
+    /// host (`late::Lateness`), quarter frames, saturating; or [`LATE_UNKNOWN`] (docs/hw/link-board.md
+    /// sections 12.2 and 12.10). One per host, as `acks`.
     pub late: Vec<i8>,
+    /// By host: the lateness of that host's record of one recent frame at the sender (arrival
+    /// against the sender's publishing the same frame), as `(frames before latest, quarter ms)`,
+    /// or [`STAMP_NONE`]: the receiver adds its own lateness of the sender's record of that frame
+    /// to make the pair's half-sum.
+    pub stamps: Vec<(u8, i16)>,
     /// Checkpoint hashes: `(frame, hash)`, [`MAX_HASHES`] at most.
     pub hashes: Vec<(u64, u64)>,
     /// Leave reports the sender knows: `(leaver, reporter, frame)`, the reporter holding all the
@@ -311,8 +319,8 @@ impl Data {
     pub fn encode(&self, w: &mut Writer) {
         w.u32(self.session).u8(self.me).u64(self.latest).u8(self.held_pct).u8(self.made_pct).u8(self.flags);
         w.u8(self.acks.len() as u8);
-        for (&a, &l) in self.acks.iter().zip(&self.late) {
-            w.u64(a).u8(l as u8);
+        for ((&a, &l), &(back, q)) in self.acks.iter().zip(&self.late).zip(&self.stamps) {
+            w.u64(a).u8(l as u8).u8(back).u16(q as u16);
         }
         w.u8(self.hashes.len() as u8);
         for &(f, h) in &self.hashes {
@@ -339,10 +347,16 @@ impl Data {
         if r.u8()? as usize != hosts || me as usize >= hosts {
             return None;
         }
-        let (mut acks, mut late) = (Vec::with_capacity(hosts), Vec::with_capacity(hosts));
+        let (mut acks, mut late, mut stamps) =
+            (Vec::with_capacity(hosts), Vec::with_capacity(hosts), Vec::with_capacity(hosts));
         for _ in 0..hosts {
             acks.push(r.u64()?);
             late.push(r.u8()? as i8);
+            let s = (r.u8()?, r.u16()? as i16);
+            if s.0 == STAMP_NONE.0 && s != STAMP_NONE {
+                return None;
+            }
+            stamps.push(s);
         }
         let nh = r.u8()? as usize;
         if nh > MAX_HASHES {
@@ -369,7 +383,22 @@ impl Data {
         if count as usize > MAX_FRAMES || first == 0 || latest > first.saturating_add(1 << 40) {
             return None;
         }
-        Some(Data { session, me, latest, held_pct, made_pct, flags, acks, late, hashes, reports, drops, first, count })
+        Some(Data {
+            session,
+            me,
+            latest,
+            held_pct,
+            made_pct,
+            flags,
+            acks,
+            late,
+            stamps,
+            hashes,
+            reports,
+            drops,
+            first,
+            count,
+        })
     }
 }
 
@@ -390,6 +419,7 @@ pub fn data_worst(hosts: usize, block: usize, nodes: usize) -> usize {
     let d = Data {
         acks: vec![0; hosts],
         late: vec![0; hosts],
+        stamps: vec![(0, 0); hosts],
         hashes: vec![(0, 0); MAX_HASHES],
         reports: vec![(0, 1, 0); gone * (hosts - 1)],
         drops: vec![(0, 0); gone],
@@ -601,6 +631,7 @@ mod tests {
             flags: FLAG_PAUSED,
             acks: vec![u64::MAX; 8],
             late: vec![LATE_UNKNOWN; 8],
+            stamps: vec![(254, i16::MIN); 8],
             hashes: vec![(u64::MAX, u64::MAX); MAX_HASHES],
             reports: (1..7u8).flat_map(|p| (0..8u8).filter(move |&k| k != p).map(move |k| (p, k, u64::MAX))).collect(),
             drops: (1..7u8).map(|p| (p, u64::MAX)).collect(),
@@ -632,6 +663,7 @@ mod tests {
             flags: 0,
             acks: vec![70, 0, 66],
             late: vec![-3, 0, LATE_UNKNOWN],
+            stamps: vec![(0, -7), STAMP_NONE, (3, 1234)],
             hashes: vec![(60, 1234)],
             reports: vec![(2, 0, 65), (2, 1, 66)],
             drops: vec![(2, 66)],
@@ -659,6 +691,7 @@ mod tests {
             Data { first: 0, ..d.clone() },
             Data { count: MAX_FRAMES as u8 + 1, ..d.clone() },
             Data { hashes: vec![(1, 1); MAX_HASHES + 1], ..d.clone() },
+            Data { stamps: vec![(0, -7), (u8::MAX, 5), (3, 1234)], ..d.clone() },
         ] {
             assert!(Data::decode(&mut Reader::new(&enc(&bad)[6..]), 3).is_none(), "{bad:?}");
         }

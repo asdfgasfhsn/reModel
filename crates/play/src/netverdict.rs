@@ -493,6 +493,8 @@ pub struct Report<'a> {
     pub bad: u64,
     /// Names of the hosts by index, for the anonymising: P-number is host + 1.
     pub names: &'a [String],
+    /// The lateness rule in shadow ([`late_txt`]).
+    pub late: &'a [String],
 }
 
 /// The audio's side, for the report.
@@ -574,6 +576,9 @@ pub fn net_txt(r: &Report) -> String {
     for c in r.delays {
         let _ = writeln!(t, "  frame {:>6}   {} -> {}   {}", c.from, c.old, c.new, anonymised(&c.why, r.names, me));
     }
+    for l in r.late {
+        let _ = writeln!(t, "{l}");
+    }
     let h = r.holds;
     let _ = writeln!(
         t,
@@ -635,6 +640,64 @@ fn bytes(n: u64) -> String {
     } else {
         format!("{:.1} MB", n as f64 / (1u64 << 20) as f64)
     }
+}
+
+fn pair_text(pairs: &[linknet::late::Pair]) -> String {
+    if pairs.is_empty() {
+        return "-".into();
+    }
+    pairs.iter().map(|x| format!("{}-{} {:.2}", p(x.a), p(x.b), x.half)).collect::<Vec<_>>().join(" ")
+}
+
+fn opt(x: Option<usize>) -> String {
+    x.map_or("-".into(), |x| x.to_string())
+}
+
+/// The perf-log's line a second of the lateness rule in shadow (docs/hw/link-board.md 12.10): D
+/// in force, the D the rule would have set (the session host's only), the target, each pair's
+/// half-sum (99th percentile, frames) and this machine's offset against each other one (ms,
+/// positive: this one ahead).
+pub fn late_line(stamp: &str, d: usize, sh: &linknet::Shadow, offsets: &[(usize, f64)]) -> String {
+    let off: Vec<String> = offsets.iter().map(|(h, ms)| format!("{} {ms:+.1}", p(*h))).collect();
+    format!(
+        "{stamp}late          D {d} shadow {} target {} pairs {} offset {}",
+        opt(sh.rule.as_ref().map(|r| r.d)),
+        opt(sh.target),
+        pair_text(&sh.pairs),
+        if off.is_empty() { "-".into() } else { off.join(" ") }
+    )
+}
+
+/// The lateness section of `net.txt`: the shadow rule's target and D, its changes, the pairs,
+/// and per other machine the offset and the histogram of half-sums (whole frames).
+pub fn late_txt(sh: &linknet::Shadow, offsets: &[(usize, f64)], hists: &[(usize, linknet::late::Hist)]) -> Vec<String> {
+    let mut v = vec![format!(
+        "lateness (the coming delay rule, not yet in charge) target D {}, its D {}; pairs (half-sum, frames) {}",
+        opt(sh.target),
+        opt(sh.rule.as_ref().map(|r| r.d)),
+        pair_text(&sh.pairs)
+    )];
+    if !sh.changes.is_empty() {
+        let c: Vec<String> =
+            sh.changes.iter().map(|(ms, d)| format!("D {d} at {:.1} s", *ms as f64 / 1000.0)).collect();
+        v.push(format!("  its changes  {}", c.join(", ")));
+    }
+    for (h, hist) in hists {
+        let b: Vec<String> = hist
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n > 0)
+            .map(|(k, n)| format!("{} {n}", linknet::late::Hist::label(k)))
+            .collect();
+        let off = offsets.iter().find(|o| o.0 == *h).map_or("-".into(), |o| format!("{:+.1} ms", o.1));
+        v.push(format!(
+            "  with {}  offset {off}; half-sums by frames  {}",
+            p(*h),
+            if b.is_empty() { "none yet".into() } else { b.join("   ") }
+        ));
+    }
+    v
 }
 
 /// The perf-log's line a second.
@@ -991,6 +1054,20 @@ mod tests {
         ];
         let delays = [DelayRec { from: 262, old: 2, new: 4, why: "Venom held 95% of 4 s".into() }];
         let holds = Holds::default();
+        let mut hist = linknet::late::Hist::default();
+        hist.0[2] = 900;
+        hist.0[3] = 4;
+        let sh = linknet::Shadow {
+            pairs: vec![linknet::late::Pair { a: 0, b: 1, half: 0.5, need: 2 }],
+            target: Some(2),
+            rule: Some(linknet::late::LateRule::new(3, 2, 8)),
+            changes: vec![(40_000, 3)],
+        };
+        let late = late_txt(&sh, &[(1, -2.5)], &[(1, hist)]);
+        assert_eq!(
+            late_line("", 4, &sh, &[(1, -2.5)]),
+            "late          D 4 shadow 3 target 2 pairs P1-P2 0.50 offset P2 -2.5"
+        );
         let t = net_txt(&Report {
             version: "0.0",
             proto: 5,
@@ -1015,11 +1092,17 @@ mod tests {
             dups: 0,
             bad: 0,
             names: &names,
+            late: &late,
         });
         assert!(!t.contains("Venom") && !t.contains("Sam"), "{t}");
         assert!(t.contains("P2 runs ahead (held 95%)"), "{t}");
         assert!(t.contains("delay    automatic 2..8, now 8"), "{t}");
         assert!(t.contains("frame    262   2 -> 4   P2 held 95% of 4 s"), "{t}");
         assert!(t.contains("P1 *     host"), "{t}");
+        assert!(
+            t.contains("target D 2, its D 3; pairs (half-sum, frames) P1-P2 0.50\n  its changes  D 3 at 40.0 s\n"),
+            "{t}"
+        );
+        assert!(t.contains("  with P2  offset -2.5 ms; half-sums by frames  0..1 900   1..2 4\n"), "{t}");
     }
 }

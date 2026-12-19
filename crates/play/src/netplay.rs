@@ -100,6 +100,8 @@ pub struct NetPlay {
     /// This machine has been paused since the last panel (its windows start again after it).
     rested: bool,
     pending_delay: Vec<String>,
+    /// The last change of the shadow rule logged (ms into the session).
+    late_seen: Option<u64>,
     /// The verdict on show, and the one that differs from it and since when: a verdict changes
     /// only once the new one has held for `SETTLE`, so a start-up or a passing hold does not flicker.
     shown: Option<netverdict::Verdict>,
@@ -176,6 +178,7 @@ impl NetPlay {
             warmed: false,
             rested: false,
             pending_delay: Vec::new(),
+            late_seen: None,
             shown: None,
             cand: None,
             logged: None,
@@ -380,6 +383,41 @@ impl NetPlay {
     /// The `delay` lines not yet logged.
     pub fn take_delay_lines(&mut self) -> Vec<String> {
         std::mem::take(&mut self.pending_delay)
+    }
+
+    /// This machine's schedule offset against each other one still in, ms (positive: this one
+    /// ahead), where measured.
+    pub fn offsets(&self) -> Vec<(usize, f64)> {
+        let l = &self.link.sess.lateness;
+        self.live_hosts().into_iter().filter_map(|h| Some((h, l.offset_ms(h)?))).collect()
+    }
+
+    fn late_hists(&self) -> Vec<(usize, linknet::late::Hist)> {
+        let l = &self.link.sess.lateness;
+        self.live_hosts().into_iter().map(|h| (h, l.hist[h].clone())).collect()
+    }
+
+    /// The perf-log's line a second of the lateness rule in shadow.
+    pub fn late_line(&self, stamp: &str) -> String {
+        netverdict::late_line(stamp, self.link.delay(), &self.link.shadow, &self.offsets())
+    }
+
+    /// The shadow rule's changes since the last call, as log lines.
+    pub fn take_late_lines(&mut self) -> Vec<String> {
+        let sh = &self.link.shadow;
+        let new: Vec<(u64, usize)> =
+            sh.changes.iter().copied().filter(|c| self.late_seen.is_none_or(|s| c.0 > s)).collect();
+        let mut out = Vec::new();
+        for (ms, d) in new {
+            self.late_seen = Some(ms);
+            out.push(format!(
+                "late rule     shadow D -> {d} at {:.1} s (D in force {}, target {})",
+                ms as f64 / 1000.0,
+                self.link.delay(),
+                sh.target.map_or("-".into(), |t| t.to_string())
+            ));
+        }
+        out
     }
 
     /// A `netpeer` line for each other machine (players as P-numbers).
@@ -634,6 +672,7 @@ impl NetPlay {
             dups: sess.stats.dup_recs,
             bad: sess.stats.bad,
             names: &self.names,
+            late: &netverdict::late_txt(&self.link.shadow, &self.offsets(), &self.late_hists()),
         })
     }
 }

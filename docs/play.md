@@ -2553,13 +2553,29 @@ which a network game does not now). **Not confirmed:** the wording, and the
 `net.txt`: Help > Report a problem adds it to the zip of a network game,
 ticked for every kind of report: the verdict, each machine's role, held
 share, lead and round trip, this machine's speed, the delay and its changes
-with what was known of why, holds by length and the longest twelve, the
-audio, and the traffic (the resend timer's count says little above a
+with what was known of why, the lateness of the records (below), holds by
+length and the longest twelve, the audio, and the traffic (the resend timer's count says little above a
 12 ms round trip: every record is sent again before its acknowledgement). Other
 players are written P1 to P8 by host (this machine marked), and there are no
 addresses. The logs (`play.log`, `--perf-log`) write the other players as P1
 to P8 too, in the verdict, `delay` and leave lines. The counters are kept in every network game, without
 `--perf-log`.
+
+**Lateness, and the coming delay rule (in shadow).** Each machine stamps its own
+record of a frame when it sends it and each other machine's record of the same
+frame when it arrives; the half-sum of the two machines' lateness of each other's
+records, frame by frame, is the network's share of the time and nothing else (a
+slow machine, a schedule offset, a change of D or a pause cancel out:
+docs/hw/link-board.md section 12.10). A rule that sets D from it (the 99th
+percentile over the last 512 frames, plus a quarter frame) will replace the
+present one; for now it only runs alongside and is logged, D is still set as
+above. `--perf-log` writes a `late` line a second, `late D 2 shadow 2 target 2
+pairs P1-P2 0.09 offset P2 +1.2`: the D in force, the D the new rule would have
+set (on the host only), the D the pairs need, each pair's half-sum (99th
+percentile, frames) and this machine's offset against each other one (ms, plus
+when this one is ahead), and a `late rule` line when the new rule would have
+changed D. `net.txt` has the same under `lateness`, with each other machine's
+half-sums counted by whole frames.
 
 *Test hooks.* `REMODEL_NET_FAULTS=latency=5,jitter=10,loss=1,dup=0,seed=7` adds
 `remodel link-net`'s faults to what the player sends; `remodel link-net --faults SPEC`

@@ -432,6 +432,10 @@ pub struct Trace {
     pub d_path: Vec<(f64, usize)>,
     /// Boundaries passed by the end of each whole second.
     pub per_sec: Vec<u64>,
+    /// The lateness rule in shadow (`driver::Shadow`): its target at each change (s, target),
+    /// and on the session host the D it would set at each change, the first the starting D.
+    pub targets: Vec<(f64, Option<usize>)>,
+    pub shadow_d: Vec<(f64, usize)>,
     pub ended: Option<(f64, End)>,
 }
 
@@ -458,6 +462,24 @@ impl Trace {
     pub fn speed(&self, a: usize, b: usize) -> f64 {
         let f = |s: usize| self.per_sec.get(s).or(self.per_sec.last()).copied().unwrap_or(0);
         (f(b) - f(a)) as f64 / ((b - a) as f64 / FRAME)
+    }
+
+    /// The largest target the lateness rule had from `t` s on (None: never measured).
+    pub fn target_max_from(&self, t: f64) -> Option<usize> {
+        let before = self.targets.iter().rev().find(|x| x.0 < t).and_then(|x| x.1);
+        self.targets.iter().filter(|x| x.0 >= t).filter_map(|x| x.1).chain(before).max()
+    }
+
+    /// The shadow rule's D at `t` s.
+    pub fn shadow_at(&self, t: f64) -> usize {
+        self.shadow_d.iter().rev().find(|d| d.0 <= t).or(self.shadow_d.first()).map_or(0, |d| d.1)
+    }
+
+    /// The shadow rule's path as text, for messages: its D, then its targets.
+    pub fn shadow_text(&self) -> String {
+        let d = self.shadow_d.iter().map(|(t, d)| format!("{d}@{t:.1}s")).collect::<Vec<_>>().join(" ");
+        let tg = self.targets.iter().map(|(t, x)| format!("{}@{t:.1}s", x.map_or("-".into(), |x| x.to_string())));
+        format!("shadow D {d}; target {}", tg.collect::<Vec<_>>().join(" "))
     }
 
     /// The path of D as text, for messages.
@@ -515,6 +537,15 @@ impl<E: Endpoint> Runner for SimRunner<'_, E> {
             let d = self.end.link().delay();
             if t.d_path.last().is_none_or(|x| x.1 != d) {
                 t.d_path.push((self.at, d));
+            }
+            let sh = &self.end.link().shadow;
+            if t.targets.last().is_none_or(|x| x.1 != sh.target) {
+                t.targets.push((self.at, sh.target));
+            }
+            if let Some(r) = &sh.rule {
+                if t.shadow_d.last().is_none_or(|x| x.1 != r.d) {
+                    t.shadow_d.push((self.at, r.d));
+                }
             }
         }
         p

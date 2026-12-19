@@ -1067,9 +1067,12 @@ A **Data** packet (`wire::Data`, protocol 7) carries the sender's newest frame; 
 share of the last four seconds (every held boundary, a byte: 12.7); its frames made against
 frames due (a byte; sent as "not known" until the player measures it); a flags byte (bit 0:
 its game is paused, a menu or the launcher over it); per host, an acknowledgement (the frame
-up to which the sender holds all of that host's records) and a byte of how late that host's
-records arrive at the sender (the 99th percentile in quarter frames, signed; sent as "not
-known", -128, until it is measured: the delay rule of the link review's proposal A reads it);
+up to which the sender holds all of that host's records), a byte of the network's share of
+the time between the sender and that host (the 99th percentile of the pair's half-sum of
+lateness, quarter frames, signed; -128 while not measured: 12.10), and the lateness of that
+host's record of one recent frame at the sender (a byte: frames before the sender's newest,
+255 for none; two bytes: quarter milliseconds, signed), which the receiver adds to its own
+lateness of the sender's record of that frame (12.10);
 the sender's last eight checkpoint hashes, **the leave reports it knows** (`(leaver, reporter, frame held)` triples, 10 bytes each, only while someone has left: 12.3), **the drop frames agreed** (`(leaver, frame)`, 9 bytes each) and **every record of the sender's that
 the receiver has not acknowledged**, oldest first. Records are packed while the packet is
 under 1,200 bytes, one frame at least (a record of each of the sender's nodes); the largest
@@ -1514,8 +1517,9 @@ speed, woken when it asks; its redraws (every 1/60 s unless a scenario says) onl
 the player's panel; a leaver says goodbye or goes silent. In the player's tests (`crates/play/src/netsim.rs`) each machine is the
 player's `NetPlay`, so its holds, slip and verdict run too. Nothing reads the system
 clock, so a scenario's result is the same on every run (a test runs one twice and
-compares a digest of every trace); the 22 scenarios take about 3 s (`make link-sim`,
-which prints a line per machine; they are in `make test`).
+compares a digest of every trace); the 26 scenarios (and the player's 3) take about 3 s (`make link-sim`,
+which prints a line per machine, and the session host's shadow D and targets of the
+lateness rule, 12.10; they are in `make test`).
 
 The link review's findings against 0.21.0-rc7 are scenarios that assert what the
 session should do and fail today (`should_panic`; a fix makes its scenario pass and
@@ -1609,6 +1613,80 @@ Not fixed by the pacer: the main thread still runs the frames, so a main thread 
 (in the draw hand-over, a long load) stops the frames and the pumps alike, and a wake can
 come later than asked when the event loop is busy. Only a network or emulation thread of
 its own would change that (not built; to be measured on a slower machine first).
+
+### 12.10 Lateness of records, and the delay rule that reads it (in shadow)
+
+The present delay rule (12.7) infers "is D too short?" from the share of held boundaries.
+That share depends on D, on the offset between the machines' schedules and on their speed,
+so each raise is a guess, and a set of guards (cooldown, undo, futile, backoff, forget, the
+raise on time held) was added for the wrong guesses; the simulator's ctl-1 to 6 (12.8) are
+those guards getting in each other's way. The link review's proposal A measures what D is
+for instead. Built so far: the measurement and the rule, run alongside the present rule and
+logged (`linknet::late`, `NetLink::shadow`); D is still set by the present rule.
+
+**The measure.** Each host stamps its own record of frame f when it publishes it, and every
+other host's record of frame f when it arrives (on the session's clock, at the pump that
+reads it: every 2 ms, every 0.5 ms while held, 12.9). The lateness of host j's records at
+host i is `L_ij(f) = arrival_i(j, f) - publish_i(f)`, negative when j is ahead; host i passes
+its boundaries without waiting for j exactly when `L_ij <= (D - 1)` frames. For the same
+frame, `L_ij(f) + L_ji(f)` is the transit from j to i plus the transit from i to j: the
+publish times cancel, so the clocks' offset, which machine is held, a pause, a change of D
+and a slow machine all drop out. Its half is the network's share; `(L_ij(f) - L_ji(f)) / 2`
+is the offset between the two schedules (positive: i ahead). Every data packet carries the
+sender's lateness of the receiver's records for the newest frame it has measured (12.2), and
+the receiver adds its own for the same frame: a half-sum a frame, for every pair, at both
+ends. Adding two percentiles each over its own window, as the review first proposed, does not
+work: when the offset moves (a slow machine, a change of D, a pause) each side's window holds
+the old offset and the new for its length, and the sum of their high ends reads the move as
+lateness (in the simulator, a slow joiner read as D 3 for 9 s after every change of D, and
+the rule then followed the present one up). The first 300 frames are not measured (a machine
+still loading its game reads the network late by the load).
+
+**The rule.** Each host keeps the last 512 half-sums per other host (about 9 s) and sends
+their 99th percentile in every packet. Any host can then work out every pair, from both ends
+(the larger counts): a pair needs `D = 1 + ceil(half + 0.25)` (frames; a quarter frame of
+margin), and the target is the largest need of the pairs still in, within the adaptive range
+(2 to 8). The rule, on the session host: raise to the target as soon as it is above D (at
+most once a second), lower by one once the target has stayed at or below D - 1 for 30 s.
+Nothing else: the measure does not depend on D, so a raise cannot be futile and a lowering
+needs no undo. The 99th percentile covers spikes that hit more than about one record in a
+hundred (the owner's choice: dense spikes are D's; rarer ones are left to the sound queue).
+
+**Logged.** `--perf-log`'s `late` line a second and `late rule` lines, and `net.txt`'s
+`lateness` section (docs/play.md, "Lateness, and the coming delay rule"). `make
+link-boot-matrix` reads the `late` lines: its report gives each player's shadow D and target
+at most next to D, and a case fails if the target is ever more than 1 over the most D the
+present rule reaches within 5 s (the review's shadow criterion, given the present rule's
+reaction time: it decides on 4 s windows, the lateness at once); a target more than 1 over the
+D in force that very second is a note.
+
+**In the simulator** (`make link-sim`, the `shadow_` scenarios, and every scenario's line):
+
+| scenario | present rule | lateness rule (shadow) |
+|---|---|---|
+| clean, 2 and 4 machines, 10 min | D 2 | target 2, D 2 |
+| 50 ms each way from the start (starting D 2) | D 2 at half speed | target 5 at 12.4 s (once measured), D 5 |
+| ctl-3: joiner at 93% from 10 s, 3 ms jitter | D 3 at 11 s, then 4, 6, 7 every 2 min | target 2, D 2 throughout |
+| ctl-1: D 4, joiner at 93% from 28 s | 3 at 25 s, then 4 to 8 by 46 s | target 2; D 3 at 36 s, 2 at 66 s |
+| ctl-2: 4 s outage at 30 s, then 50 ms each way | D 2 at about half speed | D 5 at 34.3 s, as the link comes back |
+| pace-3 and 10 s and 30 s pauses on each machine | D 2 | target 2, D 2 |
+| three machines, 25 ms only between the two joiners | D 2 | target 3 from the joiners' rows; back to 2 when one leaves |
+| `wifi-bad` preset, three machines | D 4 at 12 s, 5, 6, 7 at 91 s | D 5 at 10 s (target 4 to 5; down to 4 at 88 s, 5 again at 91 s) |
+
+These are the simulator's numbers. **Measured** (`make link-boot-matrix` on Sega Rally, Over
+Rev and Indy 500, every scenario: a, b, c, d, d5, d8, db, e, f3, f4; real players over
+loopback, 2026-12-19): in every case but e the target was 2 and the shadow D the D in force
+(2, or the 3 the lobby gives three or four srallyc machines), the pairs' half-sum at most 0.5
+frames (db, the joiner's main thread held 12 ms a redraw; 0 to 0.25 elsewhere). In e (15 ms
+of latency, 30 of jitter, 2% loss and 120 ms stalls every 4 s until 5 s after link ready,
+then clean; the lobby's D 5) the half-sum's percentile was 5.75, 5.75 and 6.0 frames as soon
+as measured (7 s after frame 0): target 7, 7 and 8 against the D 5 in force; the present
+rule, whose pings asked for 7, 7 and 8 at the same time, raised to 6 within a second and
+reached 7, 6 and 7. The target was over the D in force + 1 for one second in each, and on
+Indy 500 one over the most D reached in the next 5 s (8 against 6; 7 came 9 s later), so the
+shadow criterion is met on Sega Rally and Over Rev and missed by a frame for one second on
+Indy 500. Once the faults ended the half-sum went to 0 and the target to 2 within the
+window (about 9 s).
 
 ## 13. Internet play, next (not built)
 

@@ -24,6 +24,7 @@
 //! passed a boundary that needed a record it did not hold. The argument and
 //! the limits are in docs/hw/link-board.md section 12.3.
 
+use crate::late::Lateness;
 use crate::net::Net;
 use crate::wire::*;
 use model2::link::NodeRec;
@@ -107,7 +108,7 @@ pub struct PeerView {
     pub paused: bool,
     /// Its frames made against frames due, percent, if it says.
     pub made_pct: Option<u8>,
-    /// By host, the lateness of that host's records at the peer, quarter frames (`wire::Data::late`).
+    /// By host, the half-sum of lateness of the peer's pair with that host, quarter frames (`wire::Data::late`).
     pub late: [i8; MAX_HOSTS],
 }
 
@@ -188,11 +189,13 @@ pub struct Session {
     /// with every data packet so the session host can see a stall that only this side suffers.
     pub held_pct: u8,
     /// This host's frames made against frames due, percent (`wire::MADE_UNKNOWN`: not measured),
-    /// whether its game is paused, and by host the lateness of that host's records here
+    /// whether its game is paused, and by host the half-sum of lateness of this host's pair with it
     /// (`wire::LATE_UNKNOWN`: not measured): sent with every data packet (`wire::Data`).
     pub made_pct: u8,
     pub paused: bool,
     pub late: Vec<i8>,
+    /// The stamps and samples `late` is made from (`late::Lateness`).
+    pub lateness: Lateness,
     ours: BTreeMap<u64, u64>,
     recent: Vec<(u64, u64)>,
     epoch: Instant,
@@ -271,6 +274,7 @@ impl Session {
             made_pct: MADE_UNKNOWN,
             paused: false,
             late: (0..n_hosts).map(|h| if h == me { 0 } else { LATE_UNKNOWN }).collect(),
+            lateness: Lateness::new(n_hosts, me),
             adaptive,
             ours: BTreeMap::new(),
             recent: Vec::new(),
@@ -359,6 +363,23 @@ impl Session {
             .collect()
     }
 
+    /// By host, its lateness row (`wire::Data::late`): ours as measured, a peer's as it last
+    /// sent it; None for a host that has left.
+    pub fn late_rows(&self) -> Vec<Option<Vec<i8>>> {
+        let n = self.dep.len();
+        (0..n)
+            .map(|h| {
+                if h == self.me {
+                    Some(self.late.clone())
+                } else if self.dep[h].is_some() {
+                    None
+                } else {
+                    self.peers[h].as_ref().map(|p| p.late[..n].to_vec())
+                }
+            })
+            .collect()
+    }
+
     /// Our newest published frame.
     pub fn latest(&self) -> u64 {
         self.latest
@@ -416,6 +437,9 @@ impl Session {
         }
         if node == *self.nodes_of[self.me].last().unwrap() {
             self.latest = self.latest.max(frame);
+            let now = self.now();
+            self.lateness.publish(frame, now);
+            self.late = self.lateness.row();
         }
         self.advance(node);
         self.checkpoint(frame);
@@ -640,6 +664,7 @@ impl Session {
         let mut reports = vec![None; self.dep.len()];
         reports[self.me] = Some(mine);
         self.dep[h] = Some(Dep { reports, mine, decided: None, decided_at: None });
+        self.lateness.forget(h);
         // What the leaver sent that was not compared is not compared now.
         if let Some(p) = self.peers[h].as_mut() {
             p.hashes.clear();
@@ -798,6 +823,7 @@ impl Session {
             flags: if self.paused { FLAG_PAUSED } else { 0 },
             acks: (0..hosts).map(|k| if k == self.me { 0 } else { self.held_of(k) }).collect(),
             late: (0..hosts).map(|k| self.late.get(k).copied().unwrap_or(LATE_UNKNOWN)).collect(),
+            stamps: (0..hosts).map(|k| self.lateness.stamp_for(k, self.latest)).collect(),
             hashes: self.recent.clone(),
             reports,
             drops,
@@ -993,6 +1019,10 @@ impl Session {
             }
             p.latest = p.latest.max(latest);
             p.acked = p.acked.max(d.acks[self.me]);
+            let (back, q) = d.stamps[self.me];
+            if (back, q) != STAMP_NONE && back as u64 <= latest {
+                self.lateness.heard(h, latest - back as u64, q as f32 / 4.0);
+            }
             for (k, a) in d.acks.iter().enumerate().take(p.holds.len()) {
                 p.holds[k] = p.holds[k].max(*a);
             }
@@ -1040,6 +1070,9 @@ impl Session {
             }
             self.store[node].insert(f, rec.clone());
             self.advance(node);
+            if node == self.nodes_of[h][0] {
+                self.lateness.arrive(h, f, now);
+            }
             events.push(Event::Rec { node, frame: f, rec });
             got_new = true;
             self.checkpoint(f);
