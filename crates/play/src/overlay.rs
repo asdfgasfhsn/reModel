@@ -762,7 +762,7 @@ fn paint_full(
         let ms = n.delay as f64 * 1000.0 / f.target_fps;
         kv(
             y,
-            if n.auto { "Delay (auto)" } else { "Delay (fixed)" },
+            &if n.auto { format!("Delay (auto, {})", n.profile.name()) } else { "Delay (fixed)".to_string() },
             format!("{}{} · {ms:.0} ms", n.delay, if n.at_limit { " (limit)" } else { "" }),
             if n.delay >= 6 { theme::YELLOW } else { theme::TEXT },
         );

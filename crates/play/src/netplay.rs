@@ -100,8 +100,6 @@ pub struct NetPlay {
     /// This machine has been paused since the last panel (its windows start again after it).
     rested: bool,
     pending_delay: Vec<String>,
-    /// The last change of the shadow rule logged (ms into the session).
-    late_seen: Option<u64>,
     /// The verdict on show, and the one that differs from it and since when: a verdict changes
     /// only once the new one has held for `SETTLE`, so a start-up or a passing hold does not flicker.
     shown: Option<netverdict::Verdict>,
@@ -178,7 +176,6 @@ impl NetPlay {
             warmed: false,
             rested: false,
             pending_delay: Vec::new(),
-            late_seen: None,
             shown: None,
             cand: None,
             logged: None,
@@ -358,15 +355,26 @@ impl NetPlay {
         let sess = &self.link.sess;
         let mine = sess.held_pct;
         let worst = sess.peer_views().into_iter().max_by_key(|p| p.held_pct);
-        let ask = sess.one_way_p95().map(linknet::adapt::delay_for_p95);
-        let asks = ask.map_or(String::new(), |a| format!("; pings ask for {a}"));
+        // What the lateness asked for when this machine saw the change (the session host decides
+        // on the same rows).
+        let need = &self.link.need;
+        let worst_pair = need.pairs.iter().max_by(|a, b| a.half.total_cmp(&b.half));
+        let late = match (need.target, worst_pair) {
+            (Some(t), Some(p)) => format!(
+                "; the lateness asks for {t} ({} and {}: {:.2} frames)",
+                sess.name_of(p.a),
+                sess.name_of(p.b),
+                p.half
+            ),
+            _ => String::new(),
+        };
         if new < old {
-            return format!("calm for a while, held {mine}% of 4 s{asks}");
+            return format!("calm, held {mine}% of 4 s{late}");
         }
         match worst {
-            Some(w) if w.held_pct > mine => format!("{} held {}% of 4 s{asks}", sess.name_of(w.host), w.held_pct),
-            _ if mine > 0 => format!("this machine held {mine}% of 4 s{asks}"),
-            _ => format!("raised{asks}"),
+            Some(w) if w.held_pct > mine => format!("{} held {}% of 4 s{late}", sess.name_of(w.host), w.held_pct),
+            _ if mine > 0 => format!("this machine held {mine}% of 4 s{late}"),
+            _ => format!("raised{late}"),
         }
     }
 
@@ -397,14 +405,14 @@ impl NetPlay {
         self.live_hosts().into_iter().map(|h| (h, l.hist[h].clone())).collect()
     }
 
-    /// The perf-log's line a second of the lateness rule in shadow.
+    /// The perf-log's line a second of what the lateness says.
     pub fn late_line(&self, stamp: &str) -> String {
-        netverdict::late_line(stamp, self.link.delay(), &self.link.shadow, &self.offsets())
+        netverdict::late_line(stamp, self.link.delay(), &self.link.need, self.profile(), &self.offsets())
     }
 
-    /// The shadow rule's changes since the last call, as log lines.
-    pub fn take_late_lines(&mut self) -> Vec<String> {
-        netverdict::late_rule_lines(&self.link.shadow.changes, &mut self.late_seen)
+    /// The session's delay profile (the session host's choice).
+    pub fn profile(&self) -> linknet::Profile {
+        self.link.sess.params.profile
     }
 
     /// A `netpeer` line for each other machine (players as P-numbers).
@@ -492,7 +500,7 @@ impl NetPlay {
             });
         }
         let held = self.window.share().map_or(0.0, |s| s * 100.0);
-        let asks = sess.one_way_p95().map(linknet::adapt::delay_for_p95);
+        let asks = sess.one_way_p95().map(linknet::delay_for);
         let rtt = sess.worst_rtt().map(|r| r as f64);
         let raw = netverdict::decide(&netverdict::Input {
             speed,
@@ -555,7 +563,8 @@ impl NetPlay {
             players: self.nodes - self.gone.len(),
             delay: self.delay,
             auto,
-            at_limit: auto && self.delay >= linknet::AUTO_MAX,
+            profile: self.profile(),
+            at_limit: auto && self.delay >= self.link.delay_range().1,
             held_pct: held,
             held_count: self.holds.strip_held(),
             rtt_ms: rtt,
@@ -605,6 +614,7 @@ impl NetPlay {
             players: self.nodes,
             delay: self.delay,
             auto: sess.adaptive.is_some(),
+            profile: self.profile(),
             at_limit: false,
             held_pct: 0.0,
             held_count: 0,
@@ -644,7 +654,7 @@ impl NetPlay {
             speed: panel.speed,
             panel: &panel,
             rows: &rows,
-            auto_range: sess.adaptive,
+            auto_range: sess.adaptive.map(|_| self.link.delay_range()),
             delays: &self.delays,
             holds: &self.holds,
             boundaries: st.boundaries,
@@ -659,7 +669,7 @@ impl NetPlay {
             dups: sess.stats.dup_recs,
             bad: sess.stats.bad,
             names: &self.names,
-            late: &netverdict::late_txt(&self.link.shadow, &self.offsets(), &self.late_hists()),
+            late: &netverdict::late_txt(&self.link.need, self.profile(), &self.offsets(), &self.late_hists()),
         })
     }
 }

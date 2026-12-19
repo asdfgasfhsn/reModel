@@ -6,12 +6,12 @@
 //! frame the delay asks for are then in and the machine goes on, exactly as
 //! it would in a same-process run with the same delay.
 
-use crate::adapt::{Auto, Meter};
-use crate::late::{self, LateRule, Pair};
+use crate::late::{self, DelayRule, Pair};
 use crate::session::{End, Event, Session};
 use crate::wire::Params;
 use model2::bus::Model2Bus as Bus;
 use model2::link::{HubLog, LinkHub, NodeRec};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// The machines a host runs, as the boundary exchange sees them: what each local node shows
@@ -62,8 +62,7 @@ impl StallStats {
     /// this long in the warm-up. It is then kept in `start_wait`, and the caller leaves it out of
     /// the stall counts.
     pub fn take_start_wait(&mut self, d: Duration) -> bool {
-        let is =
-            d >= START_WAIT && self.boundaries < crate::adapt::WARMUP_BOUNDARIES as u64 && self.start_wait.is_zero();
+        let is = d >= START_WAIT && self.boundaries < WARMUP_BOUNDARIES as u64 && self.start_wait.is_zero();
         if is {
             self.start_wait = d;
         }
@@ -83,39 +82,75 @@ pub enum Notice {
     DelayChange { from: u64, old: usize, d: usize, announced_at: u64 },
 }
 
-/// The shortest wait that counts as a held boundary (in the stall counts, the held share and the
-/// delay rule): shorter ones are noise from the half-millisecond retry.
+/// The first boundaries a host passes (about 5 s) are left out of the held share it reports: the
+/// machines load and warm up at different speeds, and a held boundary then is a late start, not a
+/// poor network. By boundaries, not by time since the session was made: a host that loads slowly
+/// stalls later in wall time than one that loads fast.
+pub const WARMUP_BOUNDARIES: u32 = 300;
+
+/// The shortest wait that counts as a held boundary (in the stall counts and the held share):
+/// shorter ones are noise from the half-millisecond retry.
 pub const HELD_MIN: std::time::Duration = std::time::Duration::from_millis(1);
-/// The first wait this long in the first `adapt::WARMUP_BOUNDARIES` boundaries is the others' game
-/// still loading (a slow machine, seconds), not a hold: it is left out of the stall counts, the
-/// verdict and the delay rule, as the warm-up is, and kept in [`StallStats::start_wait`]. Only the
-/// first: a later long wait, even in the warm-up, is an outage and counts.
+/// The first wait this long in the first [`WARMUP_BOUNDARIES`] boundaries is the others' game
+/// still loading (a slow machine, seconds), not a hold: it is left out of the stall counts and the
+/// verdict, as the warm-up is, and kept in [`StallStats::start_wait`]. Only the first: a later long
+/// wait, even in the warm-up, is an outage and counts.
 pub const START_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// The lateness rule (proposal A of the link review) in the shadow of the present one: what the
-/// pairs' lateness says and the D the rule would set, worked out at every boundary passed and
-/// logged; D is still set by `auto`.
+/// What the lateness says the link needs (docs/hw/link-board.md 12.10), worked out at every
+/// boundary passed on every host (the session host's [`DelayRule`] sets D from it).
 #[derive(Clone, Debug, Default)]
-pub struct Shadow {
+pub struct Need {
     /// Every pair measured both ways, as this host's lateness rows have it.
     pub pairs: Vec<Pair>,
-    /// The D the pairs need (within the adaptive range, or `AUTO_MIN..=AUTO_MAX`).
+    /// The D the pairs need, within the range D may move in (the session's, or
+    /// `AUTO_MIN..=AUTO_MAX`, and the profile's ceiling).
     pub target: Option<usize>,
-    /// The rule and the D it would have set (the session host with an adaptive D only).
-    pub rule: Option<LateRule>,
-    /// The rule's changes, the last 64.
-    pub changes: Vec<LateChange>,
 }
 
-/// A change the lateness rule in shadow would have made, with what stood at that moment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LateChange {
-    /// Ms since the session began.
-    pub ms: u64,
-    /// The rule's new D, the D in force and the target.
-    pub d: usize,
-    pub in_force: usize,
-    pub target: Option<usize>,
+/// The share of boundaries held over the last few seconds, every held boundary counted, the first
+/// [`WARMUP_BOUNDARIES`] left out: what this host tells the others (`wire::Data::held_pct`).
+#[derive(Clone, Debug, Default)]
+pub struct HeldShare {
+    /// (second, boundaries, held), the last few seconds.
+    secs: VecDeque<(u64, u32, u32)>,
+    seen: u32,
+}
+
+impl HeldShare {
+    /// Seconds the share is over, and the fewest boundaries it is given from.
+    pub const SPAN_S: u64 = 4;
+    pub const MIN: u32 = 30;
+
+    /// A boundary passed at `now_ms`, held or not.
+    pub fn record(&mut self, now_ms: u64, held: bool) {
+        if self.seen < WARMUP_BOUNDARIES {
+            self.seen += 1;
+            return;
+        }
+        let sec = now_ms / 1000;
+        match self.secs.back_mut() {
+            Some(b) if b.0 == sec => {
+                b.1 += 1;
+                b.2 += held as u32;
+            }
+            _ => self.secs.push_back((sec, 1, held as u32)),
+        }
+        while self.secs.front().is_some_and(|b| b.0 + Self::SPAN_S <= sec) {
+            self.secs.pop_front();
+        }
+    }
+
+    /// The percent held over the last [`HeldShare::SPAN_S`] seconds up to `now_ms` (0 with
+    /// fewer than [`HeldShare::MIN`] boundaries).
+    pub fn pct(&self, now_ms: u64) -> u8 {
+        let sec = now_ms / 1000;
+        let (b, h) = self.secs.iter().filter(|k| k.0 + Self::SPAN_S > sec).fold((0, 0), |a, k| (a.0 + k.1, a.1 + k.2));
+        if b < Self::MIN {
+            return 0;
+        }
+        (h as f32 * 100.0 / b as f32).round().min(100.0) as u8
+    }
 }
 
 pub struct NetLink {
@@ -135,17 +170,19 @@ pub struct NetLink {
     pub stalls: StallStats,
     /// The session host's rule for an adaptive D (None: D is fixed, or this host does not decide),
     /// and a scripted plan of `(frame, D)` announcements (a test).
-    pub auto: Option<Auto>,
+    pub rule: Option<DelayRule>,
     pub plan: Vec<(u64, usize)>,
-    /// The held share of boundaries, for the rule and for the other hosts.
-    pub meter: Meter,
+    /// What the lateness says the link needs, and the range its target is kept in.
+    pub need: Need,
+    range: (usize, usize),
+    /// The held share of boundaries, for the other hosts.
+    pub held: HeldShare,
     began: Instant,
     /// The D in force at the last boundary passed.
     cur_d: usize,
     /// The delay changes the hub knows, as `(from, d)`, for the session's log.
     pub history: Vec<(u64, usize)>,
     seen_changes: usize,
-    pub shadow: Shadow,
 }
 
 impl NetLink {
@@ -155,14 +192,15 @@ impl NetLink {
         let local = sess.local_nodes().to_vec();
         let cur_d = hub.delay;
         let began = sess.now();
-        let sess_auto = sess.adaptive.filter(|_| sess.me == 0).map(|(lo, hi)| {
-            let mut a = Auto::new(lo, hi);
-            a.margin = usize::from(sess.hosts() > 2);
-            a
-        });
-        let rule = sess_auto.as_ref().map(|a| LateRule::new(cur_d, a.min, a.max));
+        let profile = sess.params.profile;
+        let (lo, hi) = sess.adaptive.unwrap_or((late::AUTO_MIN, late::AUTO_MAX));
+        let range = DelayRule::new(profile, lo, hi);
+        let rule = sess.adaptive.filter(|_| sess.me == 0).map(|(lo, hi)| DelayRule::new(profile, lo, hi));
         NetLink {
-            shadow: Shadow { rule, ..Shadow::default() },
+            rule,
+            need: Need::default(),
+            range: (range.lo, range.hi),
+            held: HeldShare::default(),
             hub,
             sess,
             notices: Vec::new(),
@@ -172,9 +210,7 @@ impl NetLink {
             wait_paused: false,
             last_wait: None,
             stalls: StallStats::default(),
-            auto: sess_auto,
             plan: Vec::new(),
-            meter: Meter::default(),
             began,
             cur_d,
             history: Vec::new(),
@@ -189,6 +225,12 @@ impl NetLink {
     /// The delay D in force at the last boundary this host passed.
     pub fn delay(&self) -> usize {
         self.cur_d
+    }
+
+    /// The range D may move in on this session (the session's, or `AUTO_MIN..=AUTO_MAX`, within
+    /// the profile's ceiling), the target's.
+    pub fn delay_range(&self) -> (usize, usize) {
+        self.range
     }
 
     /// The D it will be, when a change is announced and not yet reached.
@@ -217,11 +259,7 @@ impl NetLink {
             Some(_) => None,
             None => {
                 let now = self.now_ms();
-                let (peer, p95) = (self.sess.peer_held_pct(), self.sess.one_way_p95());
-                match self.auto.as_mut() {
-                    Some(a) => a.decide(now, d, &self.meter, peer, p95),
-                    None => None,
-                }
+                self.rule.as_mut().and_then(|r| r.decide(now, d))
             }
         };
         let n = want?.clamp(1, 60);
@@ -289,23 +327,15 @@ impl NetLink {
             self.stalls.longest = self.stalls.longest.max(d);
         });
         let now = self.now_ms();
-        let d_now = self.hub.delay_at(frame);
-        if d_now != self.cur_d {
-            // The change takes effect at this boundary: what came before says nothing of the new D.
-            if let Some(a) = self.auto.as_mut() {
-                a.changed(now, self.cur_d, d_now);
-            }
-            self.meter.clear();
-            self.cur_d = d_now;
-        }
-        // (The meter skips the first boundaries: a late start is not the network.)
-        self.meter.record_ms(now, held.map(|d| d.as_secs_f32() * 1000.0));
+        // A change takes effect at this boundary.
+        self.cur_d = self.hub.delay_at(frame);
         // Every held boundary counts in what the others are told (protocol 7).
-        self.sess.held_pct = self.meter.report(now);
+        self.held.record(now, held.is_some());
+        self.sess.held_pct = self.held.pct(now);
         if self.sess.lateness.from().is_none() && self.link_up(frame) {
             self.sess.lateness.begin(frame);
         }
-        self.shadow_step(now);
+        self.need_step(now);
         Step::Done(machines.apply(&mut self.hub, &self.local, frame))
     }
 
@@ -321,17 +351,12 @@ impl NetLink {
         })
     }
 
-    /// The shadow rule's step at a boundary passed, `now` ms into the session.
-    fn shadow_step(&mut self, now: u64) {
-        let (lo, hi) = self.sess.adaptive.unwrap_or((crate::AUTO_MIN, crate::AUTO_MAX));
-        let sh = &mut self.shadow;
-        sh.pairs = late::pairs(&self.sess.late_rows());
-        sh.target = late::target(&sh.pairs, lo, hi);
-        if let Some(d) = sh.rule.as_mut().and_then(|r| r.step(now, sh.target)) {
-            if sh.changes.len() >= 64 {
-                sh.changes.remove(0);
-            }
-            sh.changes.push(LateChange { ms: now, d, in_force: self.cur_d, target: sh.target });
+    /// What the pairs need at a boundary passed, `now` ms into the session; the rule is told.
+    fn need_step(&mut self, now: u64) {
+        self.need.pairs = late::pairs(&self.sess.late_rows());
+        self.need.target = late::target(&self.need.pairs, self.range.0, self.range.1);
+        if let Some(r) = self.rule.as_mut() {
+            r.observe(now, self.need.target);
         }
     }
 
@@ -413,6 +438,39 @@ impl NetLink {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn the_held_share_counts_every_held_boundary_of_the_last_4_s_after_the_warm_up() {
+        let mut h = HeldShare::default();
+        // The warm-up's holds are not counted.
+        for i in 0..WARMUP_BOUNDARIES as u64 {
+            h.record(i * 17, true);
+        }
+        assert_eq!(h.pct(5100), 0);
+        // From 6 s: a quarter held for 4 s, then none; every held boundary counts (runs too).
+        let at = |i: u64| 6000 + i * 1000 / 60;
+        for i in 0..240 {
+            h.record(at(i), i % 4 < 1);
+        }
+        assert_eq!(h.pct(at(239)), 25);
+        for i in 240..420 {
+            h.record(at(i), false);
+        }
+        // 9 to 12 s: the last held second only (15 of 240).
+        assert_eq!(h.pct(at(419)), 6);
+        for i in 420..480 {
+            h.record(at(i), false);
+        }
+        assert_eq!(h.pct(at(479)), 0);
+        // Too few boundaries say nothing.
+        let mut few = HeldShare { seen: WARMUP_BOUNDARIES, ..HeldShare::default() };
+        for i in 0..HeldShare::MIN - 1 {
+            few.record(i as u64 * 100, true);
+        }
+        assert_eq!(few.pct(2900), 0);
+        few.record(2950, true);
+        assert_eq!(few.pct(2950), 100);
+    }
 
     #[test]
     fn only_the_first_long_wait_at_the_start_is_not_a_hold() {

@@ -1298,7 +1298,7 @@ Measured over loopback with a faked display rate: a 170 Hz host against a 60 or
 against 59.94 Hz, held 99.6% on the faster. Same-screen link play is one process
 on one display, so its machines share a clock already. Two machines on one clock keep a fixed phase offset, and the earlier one then
 waits for the other's records for about the same time at every boundary (D can't
-help it, and the delay rule rightly ignores it: 12.7). The player moves that
+help it, and the delay rule never sees it: the offset cancels in the lateness, 12.10). The player moves that
 machine's frame schedule later (and again in a later window while waits persist), by the median wait of 60 boundaries when 15
 of them waited (and it is 2 ms or more) (a wait over a frame is not an offset and is left to the delay
 rule). Slips add up to at most one frame in any 575 boundaries (about 10 s), and none is made
@@ -1306,7 +1306,7 @@ while a peer reports holds, so two machines whose waits are made by each other's
 chase each other into a slow clock; a wait that spans a pause is not counted. Only when the machine runs a frame changes, never what a frame holds, so
 the records and the D schedule are as before. Waits under 1 ms (`HELD_MIN`) are
 timing noise from the half-millisecond retry and count as no hold in the
-stats, the held share or the rule. Section 12.7 has the delay rule that goes
+stats or the held share. Sections 12.7 and 12.10 have the delay rule that goes
 with it, section 12.9 the pacer that runs the frames.
 
 ### 12.5 Measured (two processes, loopback, one shared machine at `nice` 10)
@@ -1422,43 +1422,17 @@ record, with the next survivor starved of its records so that only a relay
 brings the change; a player leaving between the announcement and F; a player
 vanishing at F, under loss).
 
-**The decision** (`crates/linknet/src/adapt.rs`; the host only, from a rule
-that never touches the game). Every boundary adds to a one-second-bucket meter
-of how many boundaries had to wait. Every host reports its held share of the
-last four seconds in each data packet (a byte; from protocol 7 every held
-boundary, below), so the host sees a stall that only a joiner suffers. Also the round trips of the pings (the last 40, raw)
-give a 95th-percentile one-way delay (half the round trip), asked for in
-frames plus one.
-
-* *Which holds count.* A host a hair ahead of the others waits for them at every
-  boundary, one after another; that is not the network being late, and a longer D
-  would only let it run on further. So holds that follow a boundary passed
-  freely (stalls that come and go) always count; holds on boundary after boundary
-  count only while the pings say D is too short for the network (the one-way p95
-  asks for more than D), or before any ping is in. A host reported its held share
-  to the others the same way up to protocol 6; from protocol 7 it reports every
-  held boundary (the measure the link review's delay rule and verdict read), so a
-  host held at boundary after boundary by a slow peer reports a large share. The first 300 boundaries
-  a host passes (about 5 seconds; `WARMUP_BOUNDARIES`) are not counted, by
-  boundaries rather than time since the session was made, so a slow loader's
-  stalls fall inside it: the machines load at different speeds, and a joiner
-  still loading held the first boundaries (D 2 to 4 at frame 124 even with
-  matching clocks).
-* *Raise* when over 10% of the last four seconds' boundaries (at least 120)
-  counted so, by this host or by a peer: D + 1, or D + 2 when over 30% were held,
-  and at least what the pings ask for up to two frames beyond; or when over 3%
-  were held and the pings ask for more than D. Clamped to 8. Held boundaries
-  are the evidence; the pings alone never raise D (a paced loopback link's
-  ping reads one frame because the peer answers once a frame).
-* *Lower* one frame at a time, only after 25 seconds with no change and 20
-  seconds with at most 0.5% held, nothing held by any peer and the pings' D
-  below the current one, never below 2 (a fixed D can be 1).
-* *Hysteresis.* After a change nothing is decided for 4 seconds and the meters
-  start empty. A raise within 60 seconds of a lowering doubles the wait before
-  the next lowering (up to eight times; forgotten after 150 quiet seconds).
-* Pinned: the `net_delay` setting (Input delay 1 to 6, default Automatic) and
-  `REMODEL_NET_DELAY` keep D as it starts; `link-net --delay D` without
-  `--auto-delay` does too.
+**The decision** (the session host only, from a rule that never touches the game):
+from the lateness of the records, section 12.10 (`linknet::late::DelayRule`, in
+`NetLink::pick_change`). Up to this stage it was a rule on the held share (a meter of held
+boundaries over four seconds, the pings' 95th percentile, and guards against its wrong
+guesses: cooldown, undo, futile, backoff); the simulator's ctl-1 to 6 (12.8) were those
+guards getting in each other's way, and it is gone. Every host still reports its held share
+of the last four seconds (a byte; from protocol 7 every held boundary, after the first 300,
+`WARMUP_BOUNDARIES`): the verdict, the panel and the schedule slip read it, the delay rule
+does not. Pinned: the `net_delay` setting (Input delay 1 to 6, default Automatic) and
+`REMODEL_NET_DELAY` keep D as it starts; `link-net --delay D` without `--auto-delay` does
+too.
 
 **Test hooks, logs.** `link-net --delay-plan F:D,...` (host) announces D at the
 host's frame F; `--auto-delay [MIN:MAX]` turns the rule on. Every host logs
@@ -1486,7 +1460,7 @@ controls when D moves, and a raise or lower while a track-select or results scre
 timing the barriers (the changes above came during the boot, the link check and the race,
 not the results and next-race screens).
 
-**Measured** (daytona, two `link-net --realtime` players, 4,600 frames, the joiner behind
+**Measured, with the held-share rule this replaced** (daytona, two `link-net --realtime` players, 4,600 frames, the joiner behind
 a UDP proxy: 10 ms + up to 30 ms each way, 3% loss, an 80 ms spike for 250 ms about every
 8 s; both start at D 3 from the lobby's round trip):
 
@@ -1519,21 +1493,21 @@ the player's panel; a leaver says goodbye or goes silent. In the player's tests 
 player's `NetPlay`, so its holds, slip and verdict run too. Nothing reads the system
 clock, so a scenario's result is the same on every run (a test runs one twice and
 compares a digest of every trace); the 26 scenarios (and the player's 3) take about 3 s (`make link-sim`,
-which prints a line per machine, and the session host's shadow D and targets of the
-lateness rule, 12.10; they are in `make test`).
+which prints a line per machine, with the session host's D path and lateness targets,
+12.10; they are in `make test`).
 
 The link review's findings against 0.21.0-rc7 are scenarios that assert what the
-session should do and fail today (`should_panic`; a fix makes its scenario pass and
-drops that). In the simulator, on loopback-like links (0.3 ms) unless said:
+session should do; each is fixed now and passes (the delay ones under both delay
+profiles, 12.10). In the simulator, on loopback-like links (0.3 ms) unless said:
 
-| id | scenario | today |
-|---|---|---|
-| ctl-1 | D 4 lowered to 3 at 25 s; the joiner makes 93% of its frames from 28 s | D 4, 5, 6, 7, 8 at 29, 33, 37, 42, 46 s: the undo after a lowering stays armed 40 s |
-| ctl-2 | a 4 s outage at 30 s, then 50 ms each way | D stays 2 at about half speed: under 30 boundaries a second, no raise path says anything |
-| ctl-3 | the joiner at 93% from 10 s, 3 ms of jitter | D 3 at 11 s, then a frame each time the 120 s futile timer runs out (7 by 372 s), never down |
-| ctl-4 | 8 ms each way and 20% loss raise D 2 to 3 (13 s); calm; lowered at 38 s; the loss back at 83 s | raised again only at 133 s, 120 s after the first raise |
-| ctl-5 | stalls raise D 2 to 3 on time held (12 s); 5 s later burst loss at 12 ms each way | D 4 only at 132 s; the same bursts at D 3 with no earlier raise: D 4 in 1.4 s |
-| ctl-6 | three machines, D 4 lowered to 3; 25 ms and 12% loss between the two joiners only | back to 4 in 4 s, then down to 3 and up again every 50 to 100 s |
+| id | scenario | rc7 | now (sharp / smooth) |
+|---|---|---|---|
+| ctl-1 | D 4; the joiner makes 93% of its frames from 28 s | D 4, 5, 6, 7, 8 at 29, 33, 37, 42, 46 s: the undo after a lowering stays armed 40 s | D 2 at 3.4 s / 31.5 s (the link is clean), and stays |
+| ctl-2 | a 4 s outage at 30 s, then 50 ms each way | D stays 2 at about half speed: under 30 boundaries a second, no raise path says anything | D 5 at 35.2 s / 34.4 s, as the link comes back |
+| ctl-3 | the joiner at 93% (also 97 and 90%) from 10 s, 3 ms of jitter | D 3 at 11 s, then a frame each time the 120 s futile timer runs out (7 by 372 s), never down | D 2 throughout |
+| ctl-4 | 8 ms each way and 20% loss, then calm, then the loss back | raised again only at 133 s, 120 s after the first raise | D 3 at 12.2 s, 2 at 18.4 s, 3 at 66.7 s / 3 at 10.5 s, 2 at 49.4 s, 3 at 95.1 s: within a second or two of the loss's return |
+| ctl-5 | stalls of 30 ms every 0.5 s raise D 2 to 3; 5 s later burst loss at 12 ms each way | D 4 only at 132 s; the same bursts at D 3 with no earlier raise: D 4 in 1.4 s | the next raise is the bursts' own: as without the first raise (3 at 12.1 s; smooth 4 at 11.8 s) |
+| ctl-6 | three machines; 25 ms and 12% loss between the two joiners only | back to 4 in 4 s, then down to 3 and up again every 50 to 100 s | D 4 by 24.4 s / 21.3 s, and no flapping |
 | proto-1 | three machines, the third never runs a frame | fixed (protocol 7): drop frame 0, the survivors go on and keep comparing state checks; before, both waited for ever (no record to repeat) |
 | proto-2 | a lobby joiner goes silent and is dropped; another joins; start | fixed: the start succeeds; before, it failed at once: "a left while the session was starting" |
 | proto-3 | A and B join, A leaves the lobby, C joins; start | fixed: indices 1 and 2 from the `Start`; before, B and C both had index 2 |
@@ -1547,13 +1521,17 @@ its D, under 1% held and over 99% speed for 10 minutes with two and four machine
 under the `wifi-bad` preset with D moving, every machine switches at the same
 boundary and every view is the definition's; in the player, a clean pair shows
 "Network fine" with no slip, and a joiner at 90% is named slow on both machines.
-So do pauses of 10 and 30 s on each machine in turn: D stays, nothing counts as a
+So do pauses of 10 and 30 s on each machine in turn: D stays (under either profile), nothing counts as a
 hold, both machines are back to full speed after each, and in the player neither is
 called slow; nor does a pause that begins while the machine is held (25 ms each way at a
 fixed D 2, a hold at most boundaries): the wait in progress is dropped at the pause. These numbers are the simulator's, not measured on hardware. With the
 pacer's 2 ms pump a lost record is sent again 12 ms on (`RESEND`) instead of with the
 next frame's, so loss at loopback latency (0.3 ms) no longer holds a boundary: ctl-4
-to 6 were given 8 to 25 ms of latency to keep showing what the delay rule does.
+to 6 were given 8 to 25 ms of latency to keep showing what the delay rule does. The
+mutants of the review's test plan that this rule still has code for are killed: the
+change announced at `frame + 1` instead of `frame + D + 1` (D1b), a second change
+announced while one is still landing (D2), the rule never told the target (D4's
+counterpart now that the meter is gone) and a peer's reported held share read as 0 (S2).
 
 ### 12.9 The network pacer (`linknet::NetPacer`)
 
@@ -1615,19 +1593,25 @@ Not fixed by the pacer: the main thread still runs the frames, so a main thread 
 come later than asked when the event loop is busy. Only a network or emulation thread of
 its own would change that (not built; to be measured on a slower machine first).
 
-### 12.10 Lateness of records, and the delay rule that reads it (in shadow)
+### 12.10 Lateness of records, and the delay rule that reads it
 
-The present delay rule (12.7) infers "is D too short?" from the share of held boundaries.
+The delay rule of rc7 (12.7) inferred "is D too short?" from the share of held boundaries.
 That share depends on D, on the offset between the machines' schedules and on their speed,
-so each raise is a guess, and a set of guards (cooldown, undo, futile, backoff, forget, the
-raise on time held) was added for the wrong guesses; the simulator's ctl-1 to 6 (12.8) are
+so each raise was a guess, and a set of guards (cooldown, undo, futile, backoff, forget, the
+raise on time held) was added for the wrong guesses; the simulator's ctl-1 to 6 (12.8) were
 those guards getting in each other's way. The link review's proposal A measures what D is
-for instead. Built so far: the measurement and the rule, run alongside the present rule and
-logged (`linknet::late`, `NetLink::shadow`); D is still set by the present rule.
+for instead (`linknet::late`; `NetLink::need`, `NetLink::rule`). It ran in shadow, logged
+beside the old rule, until stage 6 of the link-v2 work made it the rule.
 
 **The measure.** Each host stamps its own record of frame f when it publishes it, and every
-other host's record of frame f when it arrives (on the session's clock, at the pump that
-reads it: every 2 ms, every 0.5 ms while held, 12.9). The lateness of host j's records at
+other host's record of frame f when it arrives (on the session's clock: the pump reads the
+socket every 2 ms, every 0.5 ms while held, 12.9, and a record it takes is stamped with the
+time of the pump before, when the socket was read empty, the earliest it can have come; so
+a machine busy making a frame, which reads nothing meanwhile, does not count its own frame
+time as the network's. Stamped when read, as first built, two `link-net --realtime` hosts
+of Sega Super GT that could not keep 60 frames a second (half their frames late by their own
+work) read a clean loopback link as up to a frame late and asked for D 3; stamped this way
+they keep D 2). The lateness of host j's records at
 host i is `L_ij(f) = arrival_i(j, f) - publish_i(f)`, negative when j is ahead; host i passes
 its boundaries without waiting for j exactly when `L_ij <= (D - 1)` frames. For the same
 frame, `L_ij(f) + L_ji(f)` is the transit from j to i plus the transit from i to j: the
@@ -1663,45 +1647,80 @@ one end and the other's early by it at its own); a lateness over about 8.19 s do
 the stamp's field (quarter ms, 16 bits), so the few records around a pause that long are not
 measured.
 
-**The rule.** Each host keeps the last 512 half-sums per other host (about 9 s) and sends
-their 99th percentile in every packet. Any host can then work out every pair, from both ends
-(the larger counts): a pair needs `D = 1 + ceil(half + 0.25)` (frames; a quarter frame of
-margin; the percentile is sent rounded up to the quarter frame, so the rounding never eats into
-the margin), and the target is the largest need of the pairs still in, within the adaptive range
-(2 to 8). The rule, on the session host: raise to the target as soon as it is above D (at
-most once a second), lower by one once the target has stayed at or below D - 1 for 30 s.
-Nothing else: the measure does not depend on D, so a raise cannot be futile and a lowering
-needs no undo. The 99th percentile covers spikes that hit more than about one record in a
-hundred (the owner's choice: dense spikes are D's; rarer ones are left to the sound queue).
+**The rule.** Each host keeps the last half-sums per other host and sends a percentile of
+them in every packet, rounded up to the quarter frame; the smaller of that percentile over
+the whole window and over its newest `recent` half-sums, so the end of a spike shows within
+`recent` frames. Any host can then work out every pair, from both ends (the larger counts):
+a pair needs `D = 1 + ceil(half + 0.25)` (frames; a quarter frame of margin; the rounding up
+to the quarter never eats into it), and the target is the largest need of the pairs still
+in, within the adaptive range and the profile's ceiling. The rule, on the session host
+(`DelayRule`): raise to the target as soon as it is above D, lower by one once the target
+has stayed at or below D - 1 for the profile's calm (counted from the last moment it was
+above that level, so a long calm comes down a level a frame apart). Nothing else: the
+measure does not depend on D, so a raise cannot be futile and a lowering needs no undo.
+Changes go one at a time (a new one only once the last has landed on this host), each
+announced `D + 1` frames ahead as before (12.7).
 
-**Logged.** `--perf-log`'s `late` line a second and `late rule` lines, and `net.txt`'s
-`lateness` section (docs/play.md, "Lateness, and the coming delay rule"). `make
-link-boot-matrix` reads the `late` lines: its report gives each player's shadow D and target
-at most next to D, the first and largest half-sum, and the seconds the target was more than 1
-over D read two ways: against the D in force that second (strict), and against the most D
-the present rule reaches within 5 s (look-ahead: it decides on 4 s windows, the lateness at
-once). The review's shadow criterion is "the new target never exceeds the old rule's D by
-more than 1"; which reading it means is the owner's to decide, so the matrix reports both and
-judges neither.
+**Two profiles**, the same code with other numbers (`late::Tuning`), chosen by the session
+host (`remodel-play --host --net-delay sharp|smooth`, `link-net --net-delay`; no menu entry)
+and carried to the joiners in the start (`Params`, a byte after the adaptive range;
+protocol 7, an unknown value refused):
 
-**In the simulator** (`make link-sim`, the `shadow_` scenarios, and every scenario's line):
-
-| scenario | present rule | lateness rule (shadow) |
+| | sharp (default) | smooth |
 |---|---|---|
-| clean, 2 and 4 machines, 10 min | D 2 | target 2 once measured (1.2 s), D 2 |
-| clean, 4 machines, the lobby's D 3 | D 3 | target 2; D 2 about 31 s in (one lowering) |
-| boards start at frame 1200; a third machine quits at 10 s, while loading | - | the two left measure from the boards' start (a node that has left does not hold the link up) |
-| 50 ms each way from the start (starting D 2) | D 2 at half speed | target 5 at 2.4 s (once measured), D 5 |
-| ctl-3: joiner at 93% from 10 s, 3 ms jitter | D 3 at 11 s, then 4, 6, 7 every 2 min | target 2, D 2 throughout |
-| ctl-1: D 4, joiner at 93% from 28 s | 3 at 25 s, then 4 to 8 by 46 s | target 2; D 3 at 31 s, 2 at 61 s |
-| ctl-2: 4 s outage at 30 s, then 50 ms each way | D 2 at about half speed | D 5 at 34.3 s, as the link comes back |
-| pace-3, and 5 s and 10 s pauses on each machine | D 2 | target 2, D 2 (5 s: every frame measured; 10 s: 4 frames around the pauses not) |
-| three machines, 25 ms only between the two joiners | D 4 at 9 s, 3 at 34 s | target 3 from the joiners' rows (1.5 s); back to 2 when one leaves |
-| `late-stall`: 100 ms stalls about once a second, one way | D 3 at 8 s | target 4 to 5, D 4 at 2.1 s, 5 at 3.2 s; the same half-sums at both ends |
-| `wifi-bad` preset, three machines, 120 s | D 4 at 11.7 s, 5 at 19.8 s, 6 at 58 s, 7 at 91 s | D 5 at 1.9 s, 6 at 7.7 s, 7 at 46.3 s, 6 at 86.3 s (target 4 to 7) |
+| percentile | 95th | 99th |
+| window, recent | 575 (about 10 s), 288 (5 s) | 512 (about 9 s), 512 |
+| ceiling | 5 (lateness beyond: short holds) | 8 (the adaptive range's top) |
+| raise | at once | at once, at most once a second |
+| lower by one | after 2 s at or below D - 1 | after 30 s at or below D - 1 |
+| the lobby's D | at most 5 | at most 8 |
 
-These are the simulator's numbers. **Measured** (`make link-boot-matrix`, real players over
-loopback, 2026-12-19). First build (the first 300 frames left out; Sega Rally, Over Rev and
+Sharp is the owner's arcade choice (2026-12-19): spikes cost a frame or two while they
+last and are gone seconds after; the 2 s of calm keep a percentile at the edge of a frame
+from moving D back and forth (`late-stall`, 100 ms stalls once a second one way: with no
+wait, D went 2 to 3 and back 16 times in a minute; with it, once to 3). Smooth is the
+review's rule: fewer holds through a spike, the extra frames kept longer.
+
+**Logged.** `--perf-log`'s `late` line a second (`late D 2 target 2 profile sharp pairs
+P1-P2 0.25 offset P2 +1.2`), the `delay` line of each change (with the pair that asked) and
+`net.txt`'s `delay` line (the profile) and `lateness` section (docs/play.md, "Lateness").
+The panel's Delay row says `Delay (auto, sharp)`. `make link-boot-matrix` reads the `late`
+lines: its report gives each player's profile and target at most next to D, the first and
+largest half-sum, and the seconds the target was more than 1 over D (a spike beyond
+Sharp's ceiling, or a change still landing), against the D in force and against the most D
+reached within 5 s; reported, not judged. The owner restated stage 5's shadow criterion on
+2026-12-19: where spikes are dense (the boot matrix's e) the target may be above the old
+rule's D, 2 above for a few seconds accepted.
+
+**The Over Rev spike** (`REMODEL_NET_FAULTS=overrev-spike`, docs/play.md "Test hooks"): a
+measured two-machine Over Rev race went from a 25 ms round trip to about 62 ms on average
+(95th percentile about 93 ms) in bursts mid-race. The preset is 12.5 ms each way for 40 s,
+then 20 s of eight bursts (2 s of 18.8 + up to 33.7 ms each way, 0.5 s calm between), every
+minute; its test checks those round trips. In the simulator, two machines from D 2:
+
+| calm | sharp | smooth |
+|---|---|---|
+| the preset's 12.5 ms each way (D 2) | 3 at 40.9 s, 4 at 41.4 s; 2 at 66.4 s (6.9 s after the spike's end); the same the next minute; never above 4 | 4 at 41.3 s; 2 at 98.5 s (39 s after the end) |
+| 15 ms each way (the half-sum's 95th percentile over three quarters of a frame: D 3) | 3 at 1.3 s; 4 at 41.2 s; 3 at 66.3 s; the same the next minute | 3 at 1.3 s; 4 at 40.3 s; 3 at 98.4 s |
+
+**In the simulator** (`make link-sim`; every scenario's line gives the D path):
+
+| scenario | rc7 rule | sharp | smooth |
+|---|---|---|---|
+| clean, 2 and 4 machines, 10 min | D 2 | D 2 | D 2 |
+| clean, 4 machines, the lobby's D 3 | D 3 | D 2 at 3.3 s | D 2 at 31.3 s |
+| 50 ms each way from the start (D 2) | D 2 at half speed | D 5 at 2.5 s | D 5 at 2.5 s |
+| 50 ms each way from 20 to 80 s | - | 5 at 21.2 s, 2 at 87 s | 5 at 20.4 s, 2 at 119 s |
+| 60 ms stalls every 2 s (about 3% late) from 20 to 80 s | - | D 2 (under 5 in 100: holds) | 3 at 23 s, 2 at 116 s |
+| 5% loss, 2 ms each way | - | D 2 | D 2 |
+| 25 ms each way from D 3, then calm | - | 5 at 11.1 s, 3 at 36.9 s | 5 at 11.4 s, 3 at 69.1 s |
+| pace-3, and 5 s and 10 s pauses on each machine | D 2 | D 2 | D 2 |
+| three machines, 25 ms only between the two joiners | D 4 at 9 s, 3 at 34 s | target 3 from the joiners' rows; back to 2 when one leaves | the same |
+| `late-stall`: 100 ms stalls about once a second, one way | D 3 at 8 s | D 3 at 5.7 s; the same half-sums at both ends | - |
+| `wifi-bad` preset, three machines, 120 s | D 4 at 11.7 s, 5 at 19.8 s, 6 at 58 s, 7 at 91 s | D 4 at 2.0 s, 5 at 91.8 s, 4 at 94.0 s | - |
+
+These are the simulator's numbers. **Measured in shadow** (`make link-boot-matrix`, real players over
+loopback, 2026-12-19, the 99th percentile; the old rule set D). First build (the first 300 frames left out; Sega Rally, Over Rev and
 Indy 500, every scenario: a, b, c, d, d5, d8, db, e, f3, f4): in every case but e the target
 was 2 and the shadow D the D in force (2, or the 3 the lobby gives three or four srallyc
 machines), the pairs' half-sum at most 0.5 frames (db, the joiner's main thread held 12 ms a
@@ -1733,7 +1752,8 @@ call before stage 6; until then the matrix reports it and passes no judgement. e
 stands, tests the criterion less than it did, its faults mostly over before the lateness is
 measured.
 
-Not yet run: a logged session between two machines (stage 5's acceptance asks for one).
+Not yet run: a logged session between two machines; the owner's own races will give it
+(deferred by the owner, 2026-12-19).
 
 ## 13. Internet play, next (not built)
 
@@ -2123,11 +2143,10 @@ All run on the shared development machine, with `--jit` (which gives the interpr
   health bars mirrored.
 - `make link-net-test GAMES=von`: clean D=2 and 5% loss D=6 give each host the hash of `link-run`'s node; the scripted and the Wi-Fi-like delay changes, the host found by
   mDNS, a polite leave, a kill and the host leaving with two hosts, a leave with a delay change in flight, a settings byte that differs and a damaged record all pass. (There is no
-  three-host case: the game takes two nodes.) The strict form of `delay-adaptive-clean` (the adaptive rule must not move D on a clean link) needs a game that holds 60 Hz, and `von`
-  does not: a single machine's frame times (`remodel run`, `--jit`, coin, start and shots, 3,106 frames) are 5.0 ms median but have five frames over 33 ms (worst 50 ms at frame 1041,
-  the machine select's loads), so the rule raises D at about frames 1070, 1310 and 2820 even on a quiet link (144 stalls in 4,000 boundaries, longest 30 ms). For `von` that case therefore
-  expects "any" change (`ADAPT_CLEAN` in the script) and still has to pass what matters: each host's hash equals `link-run --delay-at` with the schedule the hosts logged. (`stcc` and
-  `skisuprg` pass the strict case, at load 16-17; `daytona`, untouched, failed it at load 23.)
+  three-host case: the game takes two nodes.) `delay-adaptive-clean` is strict for `von` too since the delay rule reads the records' lateness (12.10):
+  a single machine's frame times (`remodel run`, `--jit`, coin, start and shots, 3,106 frames) are 5.0 ms median with five frames over 33 ms (worst 50 ms at frame 1041,
+  the machine select's loads), which made the held-share rule raise D at about frames 1070, 1310 and 2820 on a quiet link (144 stalls in 4,000 boundaries, longest 30 ms);
+  a machine's own slow frame cancels out of the lateness, so D now stays 2 (`make link-net-test GAMES=von`, 2026-12-19: schedule none, 9 late frames on the hosts).
 - `make link-free-play-test GAMES=von`: deterministic, differs without free play, and a host with `--free-play` and a joiner without end on `link-run`'s hashes (the settings record
   goes with the session's parameters: `Params::base` is up to 1,280 bytes now, `wire::MAX_BASE`; `von`'s image is 1,048). A start press does not begin a game on free play before the
   "PRESS START BUTTON" screen: the script presses at 1100, 1500, 1900 and 2300; the next prompt, "ENGAGE OTHER PLAYER?", takes the default.

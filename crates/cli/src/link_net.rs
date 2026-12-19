@@ -14,7 +14,7 @@ use std::net::{SocketAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 const USAGE_NET: &str = "usage: remodel --game G link-net (--host [PORT] | --join HOST:PORT | --browse [SECS]) [--nodes N] [--frames F] [--input S]
-        [--delay D] [--name NAME] [--no-mdns] [--bind IP] [--timeout S] [--check-every F] [--lobby-wait S] [--eeprom FILE]
+        [--delay D] [--auto-delay [MIN:MAX]] [--net-delay sharp|smooth] [--name NAME] [--no-mdns] [--bind IP] [--timeout S] [--check-every F] [--lobby-wait S] [--eeprom FILE]
         [--shot-every K] [--shot-at F,F,..] [--leave-at F] [--hash-every K] [--realtime]
         [--latency MS] [--jitter MS] [--loss PCT] [--dup PCT] [--seed N] [--faults SPEC] [--corrupt-rx-at F] [--tamper-byte OFF:V]
         [--write-settings FILE [--base-byte OFF:V]] [--fallback]
@@ -24,7 +24,8 @@ const USAGE_NET: &str = "usage: remodel --game G link-net (--host [PORT] | --joi
   --name NAME     the player's user name (default: the login name); at most 16 characters
   --no-mdns       host/browse: broadcast discovery only, no mDNS
   --delay D       host: the link delay D in frames (default: from the measured round trip). D = 1 means no slack
-  --auto-delay [MIN:MAX]  host: let D follow the network (raised when boundaries are held, lowered after a long calm spell; default 2:8); `--delay D` is where it starts
+  --auto-delay [MIN:MAX]  host: let D follow the network (up to the lateness of the others' records as soon as it is above D, down after a calm spell; default 2:8); `--delay D` is where it starts
+  --net-delay sharp|smooth  host: how D follows it (default sharp: the 95th percentile of about 10 s, at most 5, down once 5 s fit a lower D; smooth: the 99th percentile, up to 8, down after 30 s calm); every host measures the host's way
   --delay-plan F:D[,..]   host, a test: announce D becoming D at the host's frame F (the change takes effect a few frames later, on every host)
   --frames F      end after this many frames (every host should give the same)
   --input S       scripted inputs as `run`'s --input, for this host's machine
@@ -52,6 +53,7 @@ struct Args {
     frames: u64,
     delay: Option<usize>,
     auto: Option<(usize, usize)>,
+    profile: linknet::Profile,
     plan: Vec<(u64, usize)>,
     name: String,
     bind: String,
@@ -85,6 +87,7 @@ fn parse(o: &Opts) -> Result<Args, String> {
         frames: 3000,
         delay: None,
         auto: None,
+        profile: linknet::Profile::default(),
         plan: vec![],
         name: String::new(),
         bind: "0.0.0.0".into(),
@@ -156,6 +159,9 @@ fn parse(o: &Opts) -> Result<Args, String> {
                     None => (linknet::AUTO_MIN, linknet::AUTO_MAX),
                 };
                 a.auto = Some((lo, hi));
+            }
+            "--net-delay" => {
+                a.profile = linknet::Profile::parse(&next(&mut i, f)?).ok_or("--net-delay wants sharp or smooth")?
             }
             "--delay-plan" => {
                 for part in next(&mut i, f)?.split(',').filter(|p| !p.is_empty()) {
@@ -349,6 +355,7 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<ExitCode, String> {
             host.local_addr().port()
         );
         host.set_auto_delay(a.auto);
+        host.set_delay_profile(a.profile);
         let t = Instant::now();
         let mut full_at: Option<Instant> = None;
         let mut started = false;
@@ -433,10 +440,19 @@ fn run_session(
     }
     let names: Vec<String> = net.sess.names().to_vec();
     println!(
-        "link-net      {} node {node} of {nodes} (you are {}, player {}), delay D = {delay}, players {names:?}",
+        "link-net      {} node {node} of {nodes} (you are {}, player {}), delay D = {delay}{}, players {names:?}",
         roms.game.id,
         names[me],
-        me + 1
+        me + 1,
+        match net.sess.adaptive {
+            Some(_) => format!(
+                " (automatic, {}, {}..{})",
+                net.sess.params.profile.name(),
+                net.delay_range().0,
+                net.delay_range().1
+            ),
+            None => String::new(),
+        }
     );
     // The machine is built: a peer not heard from yet is timed from here, not from the session's agreement.
     net.sess.begin();
@@ -448,7 +464,8 @@ fn run_session(
     let mut left = false;
     // Late frames (`--realtime`): this host fell behind its own 60 Hz schedule by its own
     // work or a late wake-up, not by waiting for another host. On a busy machine these hold
-    // the peers, and the adaptive delay rightly rises (`link-net-test` reads these lines).
+    // the peers (no D cures that: the delay rule reads the records' lateness, in which a host's
+    // own late frame cancels out; `link-net-test` reads these lines).
     let (mut late, mut latest) = (0u64, Duration::ZERO);
     'frames: while m.frames < a.frames {
         let f0 = m.frames;
@@ -497,8 +514,15 @@ fn run_session(
             next_frame += Duration::from_nanos(16_666_667);
             // Behind with no wait for another host, or woken late from the sleep: this host's own lateness.
             let behind = match next_frame.checked_duration_since(Instant::now()) {
-                Some(d) => {
-                    std::thread::sleep(d);
+                Some(_) => {
+                    // The session is pumped every 2 ms while the frame waits, as the player's pacer
+                    // does (`linknet::pacer::PUMP`): the others' records are taken, and their lateness
+                    // stamped, as they arrive, not once a frame (which read a clean loopback link
+                    // as up to a frame late, and asked for D 3).
+                    while let Some(d) = next_frame.checked_duration_since(Instant::now()) {
+                        std::thread::sleep(d.min(linknet::pacer::PUMP));
+                        net.pump();
+                    }
                     Instant::now().saturating_duration_since(next_frame)
                 }
                 // Behind (a hold): the frames lost are not made up in a sprint.

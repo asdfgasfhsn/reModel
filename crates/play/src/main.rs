@@ -152,6 +152,14 @@ usage: remodel-play [options]
   --join HOST:PORT   network link play with --game: join the host there
   --net-players N    with --host: start when N players (this one included)
                      have joined, without pressing Start
+  --net-delay sharp|smooth
+                     with --host, the input delay Automatic: how D follows
+                     the network. sharp (default): D covers the lateness of
+                     95 records in 100 over about 10 s, never above 5, and
+                     comes down as soon as 5 s fit a lower D; spikes beyond
+                     are short holds. smooth: 99 in 100, up to 8, and comes
+                     down after 30 s calm. Every player uses the host's
+                     (docs/play.md, \"Network link play\")
   --name NAME        network link play: the name the other players see, for
                      this run (default: the one set on the launcher's Link
                      play page, first the login name); at most 16 characters
@@ -658,6 +666,8 @@ struct Options {
     net: Option<NetMode>,
     /// `--net-players`.
     net_players: usize,
+    /// `--net-delay`: how a hosted session's D follows the network.
+    net_profile: linknet::Profile,
     /// `--name`: the player's name for this run.
     name: Option<String>,
 }
@@ -785,6 +795,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         link_keyboard: true,
         net: None,
         net_players: 0,
+        net_profile: linknet::Profile::default(),
         name: None,
     };
     let mut args = std::env::args().skip(1).peekable();
@@ -1137,6 +1148,9 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             "--net-players" => {
                 o.net_players =
                     value()?.parse().ok().filter(|n| (2..=8).contains(n)).ok_or("--net-players wants 2 to 8")?
+            }
+            "--net-delay" => {
+                o.net_profile = linknet::Profile::parse(&value()?).ok_or("--net-delay wants sharp or smooth")?
             }
             "--link-layout" => {
                 let v = value()?;
@@ -5394,11 +5408,10 @@ impl Play {
             }
         }
         let delays = n.take_delay_lines();
-        let late = n.take_late_lines();
         if !logging {
             return;
         }
-        for l in delays.into_iter().chain(late) {
+        for l in delays {
             perf::emit(&format!("{}{l}", perf::stamp()));
         }
         let secs = n.secs();
@@ -6425,9 +6438,10 @@ impl Play {
             let mut page = match (host, join) {
                 (Some(NetMode::Host(port)), _) => {
                     let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
-                    let h = linknet::Host::bind(cfg.clone(), addr).map_err(|e| {
+                    let mut h = linknet::Host::bind(cfg.clone(), addr).map_err(|e| {
                         format!("Can't listen on UDP port {port}: {e} (is another game already hosting on it?)")
                     })?;
+                    h.set_delay_profile(self.opts.net_profile);
                     println!("net link play hosting {} on port {port}", game.id);
                     netpage::NetPage::host(game, cfg, h, self.opts.net_players)
                 }

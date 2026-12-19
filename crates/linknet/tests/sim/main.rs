@@ -2,13 +2,13 @@
 //! delay rule on a made-up clock and network, minutes of play in milliseconds, the same every
 //! run. `make link-sim` runs these with a line per machine.
 //!
-//! The scenarios marked `should_panic` are the review's findings against today's code (the
-//! report's ids: ctl-1 to 6): each asserts what the session should do and fails today, for the
-//! reason its message names. A fix makes its scenario pass, and the `should_panic` goes with the
-//! fix (proto-1 to 5 have: the session's edges; pace-3: the network pacer).
+//! The review's findings (the report's ids: ctl-1 to 6, proto-1 to 5, pace-3) each have a
+//! scenario that asserts what the session should do; they failed on rc7's code for the reason
+//! their messages name, and pass since their fixes. The delay scenarios run under both delay
+//! profiles (`late::Profile`: Sharp and Smooth).
 
 use linknet::sim::*;
-use linknet::{Config, Faults, Host, HostStatus, Join, JoinStatus, SimClock};
+use linknet::{Config, Faults, Host, HostStatus, Join, JoinStatus, Notice, Profile, SimClock};
 use std::sync::Arc;
 
 /// Loopback: a fraction of a millisecond each way.
@@ -41,8 +41,8 @@ fn report(name: &str, w: &World<LinkEnd>) {
             t.ended.as_ref().map_or(String::new(), |e| format!(", ended at {:.1} s: {}", e.0, e.1)),
         );
     }
-    if let Some(m) = w.m.first().filter(|m| !m.trace.shadow_d.is_empty()) {
-        println!("{name:10} m0: {}", m.trace.shadow_text());
+    if let Some(m) = w.m.first() {
+        println!("{name:10} m0: {}", m.trace.path_text());
     }
 }
 
@@ -60,33 +60,40 @@ fn d_at(w: &World<LinkEnd>, t: f64) -> usize {
     w.m[0].trace.d_at(t)
 }
 
-/// The largest D the session host ran with from `t` on.
-fn d_max_from(w: &World<LinkEnd>, t: f64) -> usize {
-    let tr = &w.m[0].trace;
-    tr.d_path.iter().filter(|x| x.0 >= t).map(|x| x.1).max().unwrap_or(0).max(tr.d_at(t))
+/// The session host's path of D and of the target, for messages.
+fn path(w: &World<LinkEnd>) -> String {
+    w.m[0].trace.path_text()
+}
+
+/// A lobby of `profile` starting at D `d` (None: from the pings), D following the network.
+fn auto(profile: Profile, d: Option<usize>) -> Lobby {
+    Lobby { delay: d, profile, ..Lobby::default() }
 }
 
 // The simulator itself.
 
 #[test]
 fn a_clean_link_keeps_its_d_and_runs_at_full_speed_two_and_four_machines() {
-    for n in [2, 4] {
-        let plans = (0..n).map(|i| Plan::at(0.004 * i as f64)).collect();
-        let mut w = World::link(n, &Lobby::default(), plans, |net| net.set_all(lo()));
-        w.run_until(600.0);
-        report(&format!("clean x{n}"), &w);
-        w.check_views().unwrap();
-        for (i, m) in w.m.iter().enumerate() {
-            let t = &m.trace;
-            assert_eq!(t.d_path.len(), 1, "{n} machines, machine {i}: D moved on a clean link: {}", t.d_text());
-            assert!(t.held / 600.0 < 0.01, "{n} machines, machine {i}: held {:.2} s", t.held);
-            assert!(t.speed(5, 600) > 0.99, "{n} machines, machine {i}: speed {:.3}", t.speed(5, 600));
-            assert!(t.ended.is_none());
-            // The lateness rule in shadow: measured, and D 2 is what the link needs.
-            assert_eq!(t.target_max_from(10.0), Some(2), "{n} machines, machine {i}: {}", t.shadow_text());
+    for profile in Profile::ALL {
+        for n in [2, 4] {
+            let plans = (0..n).map(|i| Plan::at(0.004 * i as f64)).collect();
+            let lobby = auto(profile, Some(2));
+            let mut w = World::link(n, &lobby, plans, |net| net.set_all(lo()));
+            w.run_until(600.0);
+            let name = format!("clean x{n} {}", profile.name());
+            report(&name, &w);
+            w.check_views().unwrap();
+            for (i, m) in w.m.iter().enumerate() {
+                let t = &m.trace;
+                assert_eq!(t.d_path.len(), 1, "{name}, machine {i}: D moved on a clean link: {}", t.path_text());
+                assert!(t.held / 600.0 < 0.01, "{name}, machine {i}: held {:.2} s", t.held);
+                assert!(t.speed(5, 600) > 0.99, "{name}, machine {i}: speed {:.3}", t.speed(5, 600));
+                assert!(t.ended.is_none());
+                // Measured, and D 2 is what the link needs.
+                assert_eq!(t.target_max_from(10.0), Some(2), "{name}, machine {i}: {}", t.path_text());
+            }
+            assert_eq!(w.m[0].end.link.need.pairs.len(), n * (n - 1) / 2, "every pair measured");
         }
-        assert_eq!(w.m[0].trace.shadow_d.len(), 1, "{n} machines: {}", w.m[0].trace.shadow_text());
-        assert_eq!(w.m[0].end.link.shadow.pairs.len(), n * (n - 1) / 2, "every pair measured");
     }
 }
 
@@ -138,67 +145,88 @@ fn the_view_check_sees_a_wrong_view_and_a_missed_boundary() {
     assert!(w.check_views().unwrap_err().contains("not one pass per boundary"));
 }
 
-// The delay rule (report section 2, ctl).
+// The delay rule (report section 2, ctl; section 4's delay scenarios), under both profiles.
 
 #[test]
-#[should_panic(expected = "ctl-1")]
 fn ctl_1_a_slow_peer_after_a_lowering_does_not_drive_d_up() {
-    // D 4 at the start is lowered to 3 after its calm spell (25 s); from 28 s the joiner makes
-    // 93% of its frames. Waiting for a slow machine is cured by no D. Today the undo after a
-    // lowering stays armed 40 s and takes D up a frame every 4 s, to 8.
-    let lobby = Lobby { delay: Some(4), ..Lobby::default() };
-    let mut w =
-        World::link(2, &lobby, vec![Plan::default(), Plan::at(0.007).slow_from(28.0, 0.93)], |n| n.set_all(lo()));
-    w.run_until(90.0);
-    report("ctl-1", &w);
-    assert!(d_at(&w, 27.0) < 4, "setup: no lowering before the slowdown: {}", w.m[0].trace.d_text());
-    assert!(
-        d_max_from(&w, 28.0) <= d_at(&w, 28.0),
-        "ctl-1: D rose for a slow peer after a lowering: {}",
-        w.m[0].trace.d_text()
-    );
+    // D 4 at the start; from 28 s the joiner makes 93% of its frames. Waiting for a slow machine
+    // is cured by no D. (rc7: a lowering at 25 s, then the undo, armed for 40 s, took D up a
+    // frame every 4 s, to 8.) The lateness is the link's (D 2): D comes down and stays.
+    for profile in Profile::ALL {
+        let mut w = World::link(
+            2,
+            &auto(profile, Some(4)),
+            vec![Plan::default(), Plan::at(0.007).slow_from(28.0, 0.93)],
+            |n| n.set_all(lo()),
+        );
+        w.run_until(120.0);
+        report(&format!("ctl-1 {}", profile.name()), &w);
+        w.check_views().unwrap();
+        let tr = &w.m[0].trace;
+        assert!(tr.holds > 3000, "setup: the host waits for the slow joiner ({} holds)", tr.holds);
+        assert!(tr.d_path.windows(2).all(|x| x[1].1 < x[0].1), "ctl-1 {}: D rose: {}", profile.name(), path(&w));
+        assert_eq!(tr.d_at(120.0), 2, "ctl-1 {}: {}", profile.name(), path(&w));
+        assert_eq!(tr.target_max_from(0.0), Some(2), "{}", path(&w));
+    }
 }
 
 #[test]
-#[should_panic(expected = "ctl-2")]
 fn ctl_2_after_an_outage_a_slow_link_gets_its_d() {
-    // 30 s clean, a 4 s outage both ways, then 50 ms each way: D must reach what 50 ms needs
-    // (4 at least) within 5 s. Today too few boundaries pass for any raise path to say anything
-    // (fewer than 30 a second): D stays 2 and the game runs at about a third of its speed.
-    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
-    let f = |seed| Faults {
-        seed,
-        phases: vec![(30.0, lo()), (4.0, dead()), (1000.0, Faults { latency_ms: 50.0, ..Faults::default() })],
-        ..Faults::default()
-    };
-    let mut w = World::link(2, &lobby, pair(), |n| {
-        n.set_link(0, 1, f(1));
-        n.set_link(1, 0, f(2));
-    });
-    w.run_until(60.0);
-    report("ctl-2", &w);
-    let when = w.m[0].trace.d_reached(34.0, 4);
-    assert!(
-        when.is_some_and(|t| t <= 39.0),
-        "ctl-2: D {} after the outage (speed {:.0}% from 40 s)",
-        w.m[0].trace.d_text(),
-        w.m[0].trace.speed(40, 60) * 100.0
-    );
+    // 30 s clean, a 4 s outage both ways, then 50 ms each way (about 2.9 frames: D 5): D must
+    // reach 5 within 5 s, and stay there. (rc7: too few boundaries passed for any raise path to
+    // say anything, D stayed 2 and the game ran at about a third of its speed.)
+    for profile in Profile::ALL {
+        let f = |seed| Faults {
+            seed,
+            phases: vec![(30.0, lo()), (4.0, dead()), (1000.0, Faults { latency_ms: 50.0, ..Faults::default() })],
+            ..Faults::default()
+        };
+        let mut w = World::link(2, &auto(profile, Some(2)), pair(), |n| {
+            n.set_link(0, 1, f(1));
+            n.set_link(1, 0, f(2));
+        });
+        w.run_until(90.0);
+        report(&format!("ctl-2 {}", profile.name()), &w);
+        w.check_views().unwrap();
+        let tr = &w.m[0].trace;
+        assert_eq!(tr.d_at(29.0), 2, "{}", path(&w));
+        let when = tr.d_reached(34.0, 5);
+        assert!(
+            when.is_some_and(|t| t <= 39.0),
+            "ctl-2 {}: D {} after the outage (speed {:.0}% from 40 s)",
+            profile.name(),
+            path(&w),
+            tr.speed(40, 60) * 100.0
+        );
+        assert_eq!(tr.d_max_from(34.0), 5, "never above the need: {}", path(&w));
+        assert_eq!(tr.d_at(90.0), 5, "{}", path(&w));
+        assert!(tr.speed(45, 90) > 0.99, "full speed once D covers it: {:.3}", tr.speed(45, 90));
+    }
 }
 
 #[test]
-#[should_panic(expected = "ctl-3")]
 fn ctl_3_holds_no_d_cures_do_not_ratchet_d() {
-    // The joiner makes 93% of its frames from 10 s, on a link with 3 ms of jitter: the host
-    // waits for it at nearly every boundary, a little. No D cures that. Today D climbs a frame
-    // every 120 s (when the futile guard's timer runs out) and never comes down.
-    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
-    let mut w = World::link(2, &lobby, vec![Plan::default(), Plan::at(0.007).slow_from(10.0, 0.93)], |n| {
-        n.set_both(0, 1, Faults { latency_ms: 0.3, jitter_ms: 3.0, seed: 3, ..Faults::default() })
-    });
-    w.run_until(400.0);
-    report("ctl-3", &w);
-    assert!(d_max_from(&w, 10.0) <= d_at(&w, 10.0), "ctl-3: D ratcheted for a slow peer: {}", w.m[0].trace.d_text());
+    // The joiner makes 93% (and in another run 97%, 90%) of its frames from 10 s, on a link with
+    // 3 ms of jitter: the host waits for it at nearly every boundary, a little. No D cures that.
+    // (rc7: D climbed a frame every 120 s, when the futile guard's timer ran out, and never came
+    // down.) The pair's half-sum is the link's: D 2 throughout.
+    for profile in Profile::ALL {
+        for speed in [0.97, 0.93, 0.90] {
+            let mut w = World::link(
+                2,
+                &auto(profile, Some(2)),
+                vec![Plan::default(), Plan::at(0.007).slow_from(10.0, speed)],
+                |n| n.set_both(0, 1, Faults { latency_ms: 0.3, jitter_ms: 3.0, seed: 3, ..Faults::default() }),
+            );
+            w.run_until(400.0);
+            let name = format!("ctl-3 {} {:.0}%", profile.name(), speed * 100.0);
+            report(&name, &w);
+            let tr = &w.m[0].trace;
+            assert!(tr.holds > 1000, "setup: the host is held ({} holds)", tr.holds);
+            assert_eq!(tr.d_path.len(), 1, "{name}: D moved for a slow peer: {}", path(&w));
+            assert_eq!(tr.target_max_from(0.0), Some(2), "{name}: {}", path(&w));
+        }
+    }
 }
 
 /// 8 ms each way and 20% loss (a lost record, sent again 12 ms on, is late for D 2).
@@ -207,32 +235,34 @@ fn lossy(seed: u64) -> Faults {
 }
 
 #[test]
-#[should_panic(expected = "ctl-4")]
 fn ctl_4_trouble_after_a_lowering_is_met_again_promptly() {
-    // Loss raises D 2 to 3 (about 2 s after it starts), the link calms and D comes back to 2,
-    // and 45 s after the lowering (the undo's 40 s over) the same loss returns: D must go up
-    // again as promptly as the first time. Today the futile guard of the first raise outlives
-    // the lowering and the raise waits until 120 s after the first one.
-    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
-    let mut w = World::link(2, &lobby, pair(), |n| n.set_all(lo()));
-    w.run_until(10.0);
-    w.net.set_both(0, 1, lossy(1));
-    let raised = run_while(&mut w, 30.0, |w| d_at(w, w.now()) >= 3);
-    assert!(raised < 15.0, "setup: the loss raised D by 15 s: {}", w.m[0].trace.d_text());
-    w.net.set_all(lo());
-    let lowered = run_while(&mut w, 150.0, |w| d_at(w, w.now()) <= 2);
-    assert!(lowered < 150.0, "setup: D came back to 2: {}", w.m[0].trace.d_text());
-    let back = lowered + 45.0;
-    w.run_until(back);
-    w.net.set_both(0, 1, lossy(11));
-    w.run_until(back + 90.0);
-    report("ctl-4", &w);
-    let again = w.m[0].trace.d_reached(back, 3);
-    assert!(
-        again.is_some_and(|t| t <= back + 5.0),
-        "ctl-4: the loss came back at {back:.1} s, D went up again at {again:?}: {}",
-        w.m[0].trace.d_text()
-    );
+    // Loss raises D 2 to 3, the link calms and D comes back to 2, and 45 s after the lowering
+    // the same loss returns: D must go up again within 5 s. (rc7: the futile guard of the first
+    // raise outlived the lowering, and the raise waited until 120 s after the first one.)
+    for profile in Profile::ALL {
+        let mut w = World::link(2, &auto(profile, Some(2)), pair(), |n| n.set_all(lo()));
+        w.run_until(10.0);
+        w.net.set_both(0, 1, lossy(1));
+        let raised = run_while(&mut w, 30.0, |w| d_at(w, w.now()) >= 3);
+        assert!(raised < 15.0, "setup: the loss raised D within 5 s: {}", path(&w));
+        w.net.set_all(lo());
+        let calm = w.now();
+        let lowered = run_while(&mut w, 150.0, |w| d_at(w, w.now()) <= 2);
+        assert!(lowered < calm + 60.0, "back to 2 within 60 s of the calm: {}", path(&w));
+        let back = lowered + 45.0;
+        w.run_until(back);
+        w.net.set_both(0, 1, lossy(11));
+        w.run_until(back + 90.0);
+        report(&format!("ctl-4 {}", profile.name()), &w);
+        w.check_views().unwrap();
+        let again = w.m[0].trace.d_reached(back, 3);
+        assert!(
+            again.is_some_and(|t| t <= back + 5.0),
+            "ctl-4 {}: the loss came back at {back:.1} s, D went up again at {again:?}: {}",
+            profile.name(),
+            path(&w)
+        );
+    }
 }
 
 /// Burst loss: every lost run holds a record two frames or more.
@@ -241,62 +271,280 @@ fn bursts(seed: u64) -> Faults {
 }
 
 #[test]
-#[should_panic(expected = "ctl-5")]
-fn ctl_5_a_raise_on_time_held_does_not_block_the_next_raise() {
-    // Control: burst loss at D = 3 raises D to 4 within 5 s.
-    let lobby = Lobby { delay: Some(3), ..Lobby::default() };
-    let mut w = World::link(2, &lobby, pair(), |n| n.set_all(lo()));
-    w.run_until(10.0);
-    w.net.set_both(0, 1, bursts(3));
-    w.run_until(40.0);
-    report("ctl-5 ctl", &w);
-    assert!(w.m[0].trace.d_reached(10.0, 4).is_some_and(|t| t <= 15.0), "setup: the control raised D");
-    // Long stalls raise D 2 to 3 on time held; 5 s later the same burst loss as the control.
-    // D must go to 4 as promptly. Today the time raise leaves the share raise's baseline at
-    // nothing, so every share counts as "not fallen" and the raise waits out the 120 s.
-    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
-    let mut w = World::link(2, &lobby, pair(), |n| n.set_all(lo()));
-    w.run_until(10.0);
-    w.net.set_both(0, 1, Faults { latency_ms: 0.3, stall_ms: 80.0, stall_every_s: 1.0, seed: 5, ..Faults::default() });
-    let raised = run_while(&mut w, 30.0, |w| d_at(w, w.now()) >= 3);
-    assert!(raised < 20.0, "setup: the stalls raised D: {}", w.m[0].trace.d_text());
-    w.net.set_all(lo());
-    let back = raised + 5.0;
-    w.run_until(back);
-    w.net.set_both(0, 1, bursts(3));
-    w.run_until(back + 130.0);
-    report("ctl-5", &w);
-    let next = w.m[0].trace.d_reached(back, 4);
-    assert!(
-        next.is_some_and(|t| t <= back + 10.0),
-        "ctl-5: burst loss from {back:.1} s, D 4 at {next:?}: {}",
-        w.m[0].trace.d_text()
-    );
+fn ctl_5_a_raise_for_one_trouble_does_not_block_the_next() {
+    // Control: burst loss alone, from D 2: the D it needs, within 5 s.
+    for profile in Profile::ALL {
+        let mut w = World::link(2, &auto(profile, Some(2)), pair(), |n| n.set_all(lo()));
+        w.run_until(10.0);
+        w.net.set_both(0, 1, bursts(3));
+        w.run_until(40.0);
+        report(&format!("ctl-5 ctl {}", profile.name()), &w);
+        let need = w.m[0].trace.d_at(40.0);
+        assert!(need >= 3, "setup: the bursts raise D: {}", path(&w));
+        assert!(w.m[0].trace.d_reached(10.0, need).is_some_and(|t| t <= 15.0), "{}", path(&w));
+        // Stalls raise D first; 5 s after they end, the same burst loss: D must reach its need as
+        // promptly. (rc7: a raise on time held left the share raise's baseline at nothing, and the
+        // next raise waited out 120 s.)
+        let mut w = World::link(2, &auto(profile, Some(2)), pair(), |n| n.set_all(lo()));
+        w.run_until(10.0);
+        w.net.set_both(
+            0,
+            1,
+            Faults { latency_ms: 0.3, stall_ms: 80.0, stall_every_s: 0.5, seed: 5, ..Faults::default() },
+        );
+        let raised = run_while(&mut w, 30.0, |w| d_at(w, w.now()) >= 3);
+        assert!(raised < 20.0, "setup: the stalls raised D: {}", path(&w));
+        w.net.set_all(lo());
+        let back = raised + 5.0;
+        w.run_until(back);
+        w.net.set_both(0, 1, bursts(3));
+        w.run_until(back + 60.0);
+        report(&format!("ctl-5 {}", profile.name()), &w);
+        w.check_views().unwrap();
+        let next = w.m[0].trace.d_reached(back, need);
+        assert!(
+            next.is_some_and(|t| t <= back + 5.0),
+            "ctl-5 {}: burst loss from {back:.1} s, D {need} at {next:?}: {}",
+            profile.name(),
+            path(&w)
+        );
+    }
 }
 
 #[test]
-#[should_panic(expected = "ctl-6")]
 fn ctl_6_holds_only_the_peers_see_keep_d_up() {
-    // Three machines, D 4 lowered to 3 after the calm spell; then the link between the two
-    // joiners (not the host's) takes 25 ms each way and loses 8%: a lost record is late beyond
-    // D 3, so the joiners are held a few ms on a few percent of their boundaries, and D 4 covers
-    // it. The host is not held. Once D is back at 4 it must stay there. Today the lowering
-    // reads the host's own holds and pings (and a peer's report rounded to 0 for a moment): D
-    // goes down to 3 again every minute or two and back up after the joiners' holds.
-    let lobby = Lobby { delay: Some(4), ..Lobby::default() };
-    let plans = vec![Plan::default(), Plan::at(0.006), Plan::at(0.011)];
-    let mut w = World::link(3, &lobby, plans, |n| n.set_all(lo()));
-    let lowered = run_while(&mut w, 60.0, |w| d_at(w, w.now()) <= 3);
-    assert!(lowered < 60.0, "setup: D was lowered: {}", w.m[0].trace.d_text());
-    let t = lowered + 1.0;
-    w.run_until(t);
-    w.net.set_both(1, 2, Faults { latency_ms: 25.0, loss_pct: 12.0, seed: 9, ..Faults::default() });
-    w.run_until(t + 225.0);
-    report("ctl-6", &w);
-    assert!(w.m[1].trace.holds > 50 && w.m[2].trace.holds > 50, "setup: the joiners were held");
-    let tr = &w.m[0].trace;
-    let low = tr.d_path.iter().filter(|x| x.0 >= t + 10.0).map(|x| x.1).chain([tr.d_at(t + 10.0)]).min().unwrap();
-    assert!(low >= 4, "ctl-6: trouble between the joiners from {t:.1} s, D {}", tr.d_text());
+    // Three machines; from 20 s the link between the two joiners (not the host's) takes 25 ms
+    // each way and loses 12%: the joiners' rows tell the host, which measures neither end of
+    // it. D must go up to cover it within 5 s and stay. (rc7: the lowering read the host's own
+    // holds and pings, and D went down every minute or two and back up after the joiners' holds.)
+    for profile in Profile::ALL {
+        let plans = vec![Plan::default(), Plan::at(0.006), Plan::at(0.011)];
+        let mut w = World::link(3, &auto(profile, Some(2)), plans, |n| n.set_all(lo()));
+        w.run_until(20.0);
+        w.net.set_both(1, 2, Faults { latency_ms: 25.0, loss_pct: 12.0, seed: 9, ..Faults::default() });
+        w.run_until(250.0);
+        report(&format!("ctl-6 {}", profile.name()), &w);
+        w.check_views().unwrap();
+        let tr = &w.m[0].trace;
+        let need = tr.d_at(30.0);
+        assert!(need >= 3, "ctl-6 {}: D stayed at {need}: {}", profile.name(), path(&w));
+        assert!(tr.d_reached(20.0, need).is_some_and(|t| t <= 25.0), "{}", path(&w));
+        let low = tr.d_path.iter().filter(|x| x.0 >= 30.0).map(|x| x.1).chain([need]).min().unwrap();
+        assert!(low >= need, "ctl-6 {}: trouble between the joiners from 20 s, D {}", profile.name(), path(&w));
+        // The joiners are held little once D covers their link.
+        for i in 1..3 {
+            let held = w.m[i].trace.held;
+            assert!(held / 230.0 < 0.02, "ctl-6 {}: joiner {i} held {held:.1} s", profile.name());
+        }
+    }
+}
+
+#[test]
+fn wifi_spikes_loss_and_a_slow_link_get_their_d_and_no_more_and_it_comes_back() {
+    // Section 4's Wi-Fi cases, from 20 s calm to 80 s: 60 ms stalls about every 2 s (about 3% of
+    // the records late, up to 3 frames); 5% loss on a 2 ms link (a lost record comes with the
+    // next packet, under a frame late); 50 ms each way (the outage before it is ctl-2). D reaches
+    // what the trouble needs (`need`, by profile: Sharp covers the 95th percentile of the
+    // lateness and leaves the stalls as holds, Smooth the 99th) within 5 s of its start, never
+    // goes over it by more than one, and 60 s after the trouble ends is back at 2.
+    type Case<'a> = (&'a str, Faults, [(usize, f64); 2]);
+    let cases: Vec<Case> = vec![
+        (
+            "stalls60",
+            Faults { latency_ms: 0.3, stall_ms: 60.0, stall_every_s: 2.0, ..Faults::default() },
+            [(2, 0.0), (3, 5.0)],
+        ),
+        ("loss5", Faults { latency_ms: 2.0, loss_pct: 5.0, ..Faults::default() }, [(2, 0.0), (2, 0.0)]),
+        ("50ms", Faults { latency_ms: 50.0, ..Faults::default() }, [(5, 5.0), (5, 5.0)]),
+    ];
+    for (name, f, needs) in cases {
+        for (profile, (need, within)) in Profile::ALL.into_iter().zip(needs) {
+            let mut w = World::link(2, &auto(profile, Some(2)), pair(), |n| n.set_all(lo()));
+            w.run_until(20.0);
+            w.net.set_both(0, 1, Faults { seed: 21, ..f.clone() });
+            w.run_until(80.0);
+            w.net.set_all(lo());
+            w.run_until(150.0);
+            let name = format!("{name} {}", profile.name());
+            report(&name, &w);
+            w.check_views().unwrap();
+            let tr = &w.m[0].trace;
+            let reached = tr.d_reached(20.0, need);
+            assert!(reached.is_some_and(|t| t <= 20.0 + within), "{name}: D {need} within {within} s: {}", path(&w));
+            assert!(tr.d_max_from(20.0) <= need + 1, "{name}: D over {need} + 1: {}", path(&w));
+            assert_eq!(tr.d_at(80.0 + 60.0), 2, "{name}: back to 2 within 60 s of the calm: {}", path(&w));
+        }
+    }
+}
+
+/// The Over Rev spike (`overrev-spike`: calm 40 s, 20 s of bursts, every minute) between two
+/// machines, its calm at `base` ms each way (the preset's: 12.5).
+fn overrev(profile: Profile, base: f32, secs: f64) -> World<LinkEnd> {
+    let mut f = Faults::parse("overrev-spike,seed=7");
+    f.latency_ms = base;
+    for p in &mut f.phases {
+        if p.1.jitter_ms == 0.0 {
+            p.1.latency_ms = base;
+        }
+    }
+    let mut w = World::link(2, &auto(profile, Some(2)), pair(), |n| n.set_all(lo()));
+    w.net.set_both(0, 1, f);
+    w.run_until(secs);
+    report(&format!("overrev {} {base}", profile.name()), &w);
+    w
+}
+
+/// When the last burst of the first spike of `overrev-spike` ends (the next a minute later).
+const SPIKE_END: f64 = 59.5;
+
+#[test]
+fn sharp_meets_the_over_rev_spike_with_at_most_d_5_and_is_back_within_10_s() {
+    // On the preset's calm (25 ms there and back: D 2) and on a slower one (15 ms each way, its
+    // half-sum's 95th percentile over three quarters of a frame: D 3).
+    for (base, calm) in [(12.5, 2), (15.0, 3)] {
+        let w = overrev(Profile::Sharp, base, 160.0);
+        w.check_views().unwrap();
+        let tr = &w.m[0].trace;
+        assert_eq!(tr.d_at(39.0), calm, "calm before the spike: {}", path(&w));
+        assert!(tr.d_max_from(40.0) >= 4, "the spike is covered: {}", path(&w));
+        assert!(tr.d_path.iter().all(|x| x.1 <= 5), "never over 5: {}", path(&w));
+        for end in [SPIKE_END, SPIKE_END + 60.0] {
+            let back = tr.d_path.iter().find(|x| x.0 > end - 10.0 && x.1 == calm).map(|x| x.0);
+            assert!(
+                back.is_some_and(|t| t <= end + 10.0),
+                "back to {calm} at {back:?}, the spike ended at {end} s: {}",
+                path(&w)
+            );
+            let after = tr.d_path.iter().filter(|x| x.0 >= end + 10.0 && x.0 < end + 40.0).map(|x| x.1);
+            assert_eq!(after.chain([tr.d_at(end + 10.0)]).max(), Some(calm), "and stays: {}", path(&w));
+        }
+    }
+}
+
+#[test]
+fn smooth_covers_the_over_rev_spike_longer_and_is_back_within_60_s() {
+    for (base, calm) in [(12.5, 2), (15.0, 3)] {
+        let smooth = overrev(Profile::Smooth, base, 125.0);
+        let sharp = overrev(Profile::Sharp, base, 125.0);
+        smooth.check_views().unwrap();
+        let (tr, sh) = (&smooth.m[0].trace, &sharp.m[0].trace);
+        assert_eq!(tr.d_at(39.0), calm, "{}", path(&smooth));
+        // Covered: D as high as Sharp's (or higher) within 5 s of the spike, kept through it and
+        // past Sharp's lowering, with no more holds; back within 60 s.
+        let top = tr.d_max_from(40.0);
+        assert!(top >= sh.d_max_from(40.0) && top >= 4, "{} / sharp {}", path(&smooth), path(&sharp));
+        assert!(tr.d_reached(40.0, 4).is_some_and(|t| t <= 45.0), "{}", path(&smooth));
+        assert!(tr.d_path.iter().filter(|x| x.0 > 45.0 && x.0 < SPIKE_END).all(|x| x.1 >= 4), "{}", path(&smooth));
+        assert!(tr.d_at(SPIKE_END + 20.0) > calm, "kept a while after: {}", path(&smooth));
+        assert!(tr.holds <= sh.holds, "holds: smooth {}, sharp {}", tr.holds, sh.holds);
+        let back = tr.d_path.iter().find(|x| x.0 > SPIKE_END && x.1 == calm).map(|x| x.0);
+        assert!(back.is_some_and(|t| t <= SPIKE_END + 60.0), "back within 60 s: {}", path(&smooth));
+    }
+}
+
+#[test]
+fn the_lobby_starts_d_within_the_profile_s_ceiling() {
+    // 100 ms each way in the lobby asks for D 7; Sharp starts at its ceiling 5, Smooth at 7, a D
+    // given (the player's fixed Input delay) is kept, and the joiner's range is the host's.
+    for (profile, d, want) in [(Profile::Sharp, None, 5), (Profile::Smooth, None, 7), (Profile::Sharp, Some(6), 6)] {
+        let slow = Faults { latency_ms: 100.0, ..Faults::default() };
+        let w = World::link(2, &auto(profile, d), pair(), |n| n.set_all(slow.clone()));
+        for m in &w.m {
+            assert_eq!(m.end.link().delay(), want, "{profile:?} {d:?}");
+            assert_eq!(m.end.link().delay_range().1, profile.tuning().ceiling, "{profile:?}");
+        }
+    }
+}
+
+#[test]
+fn both_profiles_move_d_the_same_on_every_machine_and_announce_one_change_at_a_time() {
+    // The changes of D under the spike land on every machine at the same boundary with the
+    // views the definition gives, and the session host announces a change only once the last
+    // has taken effect on it (with the record after the one whose boundary reached it).
+    for profile in Profile::ALL {
+        let mut w = overrev(profile, 12.5, 125.0);
+        w.check_views().unwrap();
+        let ch: Vec<Vec<(u64, usize)>> =
+            w.m.iter().map(|m| m.end.link.hub.changes().iter().map(|c| (c.from, c.d)).collect()).collect();
+        assert!(ch[0].len() >= 4, "{}", path(&w));
+        assert_eq!(ch[0], ch[1]);
+        let ann: Vec<(u64, u64)> = w.m[0]
+            .end
+            .link
+            .take_notices()
+            .into_iter()
+            .filter_map(|n| match n {
+                Notice::DelayChange { from, announced_at, .. } => Some((announced_at, from)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ann.len(), ch[0].len());
+        for x in ann.windows(2) {
+            assert!(
+                x[1].0 > x[0].1,
+                "{}: announced with frame {} while the last change took effect at {}: {ann:?}",
+                profile.name(),
+                x[1].0,
+                x[0].1
+            );
+        }
+        // Each takes effect D + 1 frames after the record that announced it (D then in force).
+        let mut d = 2u64;
+        for (&(a, from), &(_, nd)) in ann.iter().zip(&ch[0]) {
+            assert_eq!(from, a + d + 1, "{}: {ann:?} {:?}", profile.name(), ch[0]);
+            d = nd as u64;
+        }
+    }
+}
+
+#[test]
+fn a_lowering_on_a_link_slower_than_a_frame_lands_everywhere_in_time() {
+    // 25 ms each way (D 3), with 20 s of bursts on top from 10 s: D goes up, then comes down to 3
+    // while the records still take a frame and a half. Every machine takes each
+    // lowering at the same boundary, with the views the definition gives (a change announced
+    // for too soon a frame reaches the other machine after it has passed it).
+    for profile in Profile::ALL {
+        let slow = Faults { latency_ms: 25.0, ..Faults::default() };
+        let spike = Faults { latency_ms: 36.0, jitter_ms: 34.0, ..Faults::default() };
+        let f = |seed| Faults {
+            seed,
+            phases: vec![(10.0, slow.clone()), (20.0, spike.clone()), (1000.0, slow.clone())],
+            ..Faults::default()
+        };
+        let mut w = World::link(2, &auto(profile, Some(3)), pair(), |n| {
+            n.set_link(0, 1, f(1));
+            n.set_link(1, 0, f(2));
+        });
+        w.run_until(100.0);
+        report(&format!("lower-25ms {}", profile.name()), &w);
+        let tr = &w.m[0].trace;
+        assert!(tr.d_max_from(10.0) >= 5, "setup: the spike raised D: {}", path(&w));
+        assert_eq!(tr.d_at(100.0), 3, "setup: lowered back to 3: {}", path(&w));
+        w.check_views().unwrap();
+        for m in &w.m {
+            assert!(m.trace.ended.is_none(), "{:?}", m.trace.ended);
+        }
+    }
+}
+
+#[test]
+fn pauses_and_slow_redraws_do_not_move_d() {
+    // Section 4: 10 s and 30 s pauses on each machine, and a machine whose redraws come 50 ms
+    // apart (its frames run on the pacer's timer): D stays, under both profiles.
+    for profile in Profile::ALL {
+        let mut plans = pair();
+        plans[0].pauses = vec![(20.0, 10.0), (100.0, 30.0)];
+        plans[1].pauses = vec![(50.0, 10.0), (150.0, 30.0)];
+        plans[1].redraw = 0.05;
+        let mut w = World::link(2, &auto(profile, Some(2)), plans, |n| n.set_all(lo()));
+        w.run_until(220.0);
+        report(&format!("pauses {}", profile.name()), &w);
+        for (i, m) in w.m.iter().enumerate() {
+            assert_eq!(m.trace.d_path.len(), 1, "{} machine {i}: D moved: {}", profile.name(), m.trace.path_text());
+            assert!(m.trace.longest < 0.1, "machine {i} counted a {:.1} s hold", m.trace.longest);
+            assert!(m.trace.speed(190, 220) > 0.99, "machine {i}: {:.3} after the pauses", m.trace.speed(190, 220));
+        }
+    }
 }
 
 // The session's edges (report section 2, proto).
@@ -577,25 +825,6 @@ fn a_pause_that_begins_in_a_hold_is_not_counted_as_one() {
     }
 }
 
-#[test]
-fn long_pauses_on_each_machine_move_neither_d_nor_the_speed_after() {
-    // 10 s and 30 s pauses on each machine in turn, Automatic D: D stays, nothing counts as a
-    // hold, and each machine runs at full speed between and after the pauses.
-    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
-    let mut plans = pair();
-    plans[0].pauses = vec![(20.0, 10.0), (100.0, 30.0)];
-    plans[1].pauses = vec![(50.0, 10.0), (150.0, 30.0)];
-    let mut w = World::link(2, &lobby, plans, |n| n.set_all(lo()));
-    w.run_until(220.0);
-    report("pauses", &w);
-    for (i, m) in w.m.iter().enumerate() {
-        assert_eq!(m.trace.d_path.len(), 1, "machine {i}: D moved: {}", m.trace.d_text());
-        assert!(m.trace.longest < 0.1, "machine {i} counted a {:.1} s hold", m.trace.longest);
-        assert!(m.trace.speed(190, 220) > 0.99, "machine {i}: {:.3} after the pauses", m.trace.speed(190, 220));
-        assert!(m.trace.speed(35, 45) > 0.99, "machine {i}: {:.3} between them", m.trace.speed(35, 45));
-    }
-}
-
 // Protocol 7's fields.
 
 #[test]
@@ -608,6 +837,17 @@ fn a_joiner_learns_from_the_start_whether_d_follows_the_network() {
         for m in &w.m {
             assert_eq!(m.end.link.sess.adaptive, auto, "machine {}", m.end.link.sess.me);
         }
+    }
+    // And the host's delay profile: every machine measures the lateness its way.
+    for profile in Profile::ALL {
+        let w = World::link(3, &auto(profile, Some(3)), vec![Plan::default(), Plan::at(0.005), Plan::at(0.009)], |n| {
+            n.set_all(lo())
+        });
+        for m in &w.m {
+            assert_eq!(m.end.link.sess.params.profile, profile);
+            assert_eq!(m.end.link.sess.lateness.tuning, profile.tuning(), "machine {}", m.end.link.sess.me);
+        }
+        assert_eq!(w.m[0].end.link.rule.as_ref().map(|r| r.profile), Some(profile));
     }
 }
 
@@ -631,92 +871,41 @@ fn a_peer_says_when_it_is_paused_and_counts_every_hold_it_reports() {
     assert!(!joiner.paused, "the pause is over");
     assert!(host.held_pct > 50, "the host's held share as the joiner reads it: {}%", host.held_pct);
     assert_eq!(joiner.held_pct, 0, "the joiner is never held");
+    // The most any live peer reports (the player's slip waits while it is above 0).
+    assert_eq!(w.m[1].end.link.sess.peer_held_pct(), host.held_pct);
+    assert_eq!(w.m[0].end.link.sess.peer_held_pct(), 0);
     // Sent, not measured yet: no share of frames made. The pair's lateness is measured: under a
     // frame (quarter frames) though the host is held at nearly every boundary.
     assert_eq!((host.made_pct, host.late[0]), (None, 0));
     assert!((0..4).contains(&host.late[1]), "{:?}", host.late);
 }
 
-// The lateness rule, in the shadow of the present one (report section 3.2; docs/hw/link-board.md
-// 12.10): what it would set, next to what the present rule set.
+// The lateness and the D it sets (report section 3.2; docs/hw/link-board.md 12.7 and 12.10).
 
 #[test]
-fn shadow_a_slow_link_asks_for_its_d_from_the_lateness() {
-    // 50 ms each way from the start (about 2.9 frames): the pairs' half-sum says D 5, and the
-    // shadow rule goes there in one step and stays. The present rule reads the pings (4).
-    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
-    let mut w = World::link(2, &lobby, pair(), |n| n.set_all(Faults { latency_ms: 50.0, ..Faults::default() }));
-    w.run_until(60.0);
-    report("late-50ms", &w);
-    let t = &w.m[0].trace;
-    assert_eq!(t.target_max_from(20.0), Some(5), "{}", t.shadow_text());
-    assert_eq!(t.shadow_d.iter().map(|x| x.1).collect::<Vec<_>>(), vec![2, 5], "{}", t.shadow_text());
-    let p = w.m[0].end.link.shadow.pairs[0];
-    assert!((p.half - 50.0 / linknet::late::FRAME_MS).abs() < 0.3, "{p:?}");
+fn late_a_slow_link_asks_for_its_d_from_the_lateness() {
+    // 50 ms each way from the start (about 2.9 frames): the pairs' half-sum says D 5, and D goes
+    // there in one step and stays, under both profiles. (rc7's rule read the pings: 4.)
+    for profile in Profile::ALL {
+        let mut w = World::link(2, &auto(profile, Some(2)), pair(), |n| {
+            n.set_all(Faults { latency_ms: 50.0, ..Faults::default() })
+        });
+        w.run_until(60.0);
+        report(&format!("late-50ms {}", profile.name()), &w);
+        let t = &w.m[0].trace;
+        assert_eq!(t.target_max_from(20.0), Some(5), "{}", t.path_text());
+        assert_eq!(t.d_path.iter().map(|x| x.1).collect::<Vec<_>>(), vec![2, 5], "{}", t.path_text());
+        assert!(t.d_reached(0.0, 5).is_some_and(|x| x < 5.0), "{}", t.path_text());
+        let p = w.m[0].end.link.need.pairs[0];
+        assert!((p.half - 50.0 / linknet::late::FRAME_MS).abs() < 0.3, "{p:?}");
+        // The joiner works out the same target (it does not decide).
+        assert_eq!(w.m[1].end.link.need.target, Some(5));
+        assert!(w.m[1].end.link.rule.is_none());
+    }
 }
 
 #[test]
-fn shadow_a_slow_peer_moves_neither_the_target_nor_the_shadow_d() {
-    // ctl-3's slow joiner (93% from 10 s, 3 ms of jitter) and ctl-1's (D 4, 93% from 28 s): the
-    // host is held at nearly every boundary, but the half-sum is the link's and says D 2. The
-    // shadow D comes down from 4 by its calm stretches and never rises.
-    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
-    let mut w = World::link(2, &lobby, vec![Plan::default(), Plan::at(0.007).slow_from(10.0, 0.93)], |n| {
-        n.set_both(0, 1, Faults { latency_ms: 0.3, jitter_ms: 3.0, seed: 3, ..Faults::default() })
-    });
-    w.run_until(200.0);
-    report("late-ctl-3", &w);
-    let t = &w.m[0].trace;
-    assert!(t.holds > 5000, "setup: the host is held ({} holds)", t.holds);
-    assert_eq!(t.target_max_from(0.0), Some(2), "{}", t.shadow_text());
-    assert_eq!(t.shadow_d.len(), 1, "{}", t.shadow_text());
-    let off = w.m[0].end.link.sess.lateness.offset_ms(1).unwrap();
-    assert!(off > linknet::late::FRAME_MS, "the host's schedule is ahead of the slow joiner's: offset {off} ms");
-
-    let lobby = Lobby { delay: Some(4), ..Lobby::default() };
-    let mut w =
-        World::link(2, &lobby, vec![Plan::default(), Plan::at(0.007).slow_from(28.0, 0.93)], |n| n.set_all(lo()));
-    w.run_until(90.0);
-    report("late-ctl-1", &w);
-    let t = &w.m[0].trace;
-    assert_eq!(t.target_max_from(0.0), Some(2), "{}", t.shadow_text());
-    let ds: Vec<usize> = t.shadow_d.iter().map(|x| x.1).collect();
-    assert_eq!(ds, vec![4, 3, 2], "{}", t.shadow_text());
-    // About 30 s apart, the first 30 s after the first measure (about 1 s in).
-    assert!((30.0..33.0).contains(&t.shadow_d[1].0) && (60.0..63.0).contains(&t.shadow_d[2].0), "{}", t.shadow_text());
-    // Each change as it was made: the D in force and the target then (the present rule went on
-    // raising D after).
-    let link = &w.m[0].end.link;
-    let ch: Vec<_> = link.shadow.changes.iter().map(|c| (c.d, c.in_force, c.target)).collect();
-    assert_eq!(ch, vec![(3, 4, Some(2)), (2, 8, Some(2))], "{:?}", link.shadow.changes);
-    assert_eq!(link.delay(), 8);
-}
-
-#[test]
-fn shadow_after_an_outage_a_slow_link_gets_its_d_within_5_s() {
-    // ctl-2: 30 s clean, a 4 s outage, then 50 ms each way. The present rule stays at 2; the
-    // lateness says 5 within a few records and the shadow D goes there.
-    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
-    let dead = Faults { loss_pct: 100.0, ..Faults::default() };
-    let f = |seed| Faults {
-        seed,
-        phases: vec![(30.0, lo()), (4.0, dead.clone()), (1000.0, Faults { latency_ms: 50.0, ..Faults::default() })],
-        ..Faults::default()
-    };
-    let mut w = World::link(2, &lobby, pair(), |n| {
-        n.set_link(0, 1, f(1));
-        n.set_link(1, 0, f(2));
-    });
-    w.run_until(60.0);
-    report("late-ctl-2", &w);
-    let t = &w.m[0].trace;
-    assert_eq!(t.shadow_at(29.0), 2, "{}", t.shadow_text());
-    assert!(t.shadow_at(39.0) == 5, "{}", t.shadow_text());
-    assert!(t.target_max_from(34.0).unwrap() <= 6, "never above the need + 1: {}", t.shadow_text());
-}
-
-#[test]
-fn shadow_both_ends_measure_a_one_way_stall_alike() {
+fn late_both_ends_measure_a_one_way_stall_alike() {
     // 100 ms stalls about once a second on 1 -> 0 only. Machine 0 sees the stalled records
     // arrive in bursts; every frame of a burst is sent back to machine 1, so both ends form the
     // same half-sums (not machine 1 only each burst's newest and least late one).
@@ -742,7 +931,7 @@ fn shadow_both_ends_measure_a_one_way_stall_alike() {
 }
 
 #[test]
-fn shadow_pauses_move_neither_the_target_nor_the_shadow_d() {
+fn late_pauses_move_neither_the_target_nor_d() {
     // pace-3's pauses. The records made around a pause are late by the pause at one end and
     // early by it at the other, so their half-sum cancels it: a 5 s pause is measured and reads
     // as the link. (A lateness over about 8.19 s does not fit the stamp's field and is not
@@ -756,9 +945,9 @@ fn shadow_pauses_move_neither_the_target_nor_the_shadow_d() {
         w.run_until(100.0);
         report(name, &w);
         for m in &w.m {
-            assert_eq!(m.trace.target_max_from(0.0), Some(2), "{secs} s: {}", m.trace.shadow_text());
+            assert_eq!(m.trace.target_max_from(0.0), Some(2), "{secs} s: {}", m.trace.path_text());
         }
-        assert_eq!(w.m[0].trace.shadow_d.len(), 1, "{secs} s: {}", w.m[0].trace.shadow_text());
+        assert_eq!(w.m[0].trace.d_path.len(), 1, "{secs} s: {}", w.m[0].trace.path_text());
         // Every frame the two made from the link up on is measured but those across a 10 s pause.
         let l = &w.m[0].end.link.sess.lateness;
         let made = w.m[0].trace.passed - l.from().unwrap();
@@ -773,7 +962,7 @@ fn shadow_pauses_move_neither_the_target_nor_the_shadow_d() {
 }
 
 #[test]
-fn shadow_measures_from_the_link_up_not_the_load() {
+fn late_measures_from_the_link_up_not_the_load() {
     // The boards start at frame 1200 (about 21 s; before it the games are loading and the
     // link is not up): no frame before it is measured, and every frame from it on is.
     let lobby = Lobby { delay: Some(2), ..Lobby::default() };
@@ -784,7 +973,7 @@ fn shadow_measures_from_the_link_up_not_the_load() {
     w.run_until(15.0);
     for m in &w.m {
         assert_eq!(m.end.link.sess.lateness.from(), None, "not up yet");
-        assert_eq!(m.trace.target_max_from(0.0), None, "{}", m.trace.shadow_text());
+        assert_eq!(m.trace.target_max_from(0.0), None, "{}", m.trace.path_text());
     }
     w.run_until(40.0);
     w.check_views().unwrap();
@@ -794,12 +983,12 @@ fn shadow_measures_from_the_link_up_not_the_load() {
         assert!((1200..1205).contains(&l.from().unwrap()), "machine {i}: from {:?}", l.from());
         let made = m.trace.passed - l.from().unwrap();
         assert!(l.hist[1 - i].total() + 2 >= made, "machine {i}: {} of {made}", l.hist[1 - i].total());
-        assert_eq!(m.trace.target_max_from(0.0), Some(2), "{}", m.trace.shadow_text());
+        assert_eq!(m.trace.target_max_from(0.0), Some(2), "{}", m.trace.path_text());
     }
 }
 
 #[test]
-fn shadow_a_packet_whose_records_cannot_be_read_still_gives_its_stamps() {
+fn late_a_packet_whose_records_cannot_be_read_still_gives_its_stamps() {
     // A data packet whose records start from one this machine no longer holds (an old
     // acknowledgement) is not taken; its stamps are, since each is sent only once.
     use linknet::wire::{kind, Data, Writer, LATE_UNKNOWN};
@@ -838,7 +1027,7 @@ fn shadow_a_packet_whose_records_cannot_be_read_still_gives_its_stamps() {
 }
 
 #[test]
-fn shadow_the_session_host_sees_a_slow_link_between_two_joiners() {
+fn late_the_session_host_sees_a_slow_link_between_two_joiners() {
     // ctl-6's case: three machines, 25 ms each way between the two joiners only (about 1.4
     // frames: D 3). Host 0 measures neither end of it; the joiners' rows tell it.
     let lobby = Lobby { delay: Some(2), ..Lobby::default() };
@@ -849,23 +1038,25 @@ fn shadow_the_session_host_sees_a_slow_link_between_two_joiners() {
     });
     w.run_until(40.0);
     report("late-joiners", &w);
-    let sh = &w.m[0].end.link.shadow;
+    let sh = &w.m[0].end.link.need;
     let worst = sh.pairs.iter().max_by(|a, b| a.half.total_cmp(&b.half)).unwrap();
     assert_eq!((worst.a, worst.b, worst.need), (1, 2, 3), "{:?}", sh.pairs);
     assert_eq!(sh.target, Some(3));
-    assert_eq!(sh.rule.as_ref().map(|r| r.d), Some(3));
+    assert_eq!(w.m[0].end.link.delay(), 3);
     // A leaver's pairs go.
     w.m[2].plan.leave = Some((41.0, Exit::Quit));
     w.run_until(50.0);
-    let sh = &w.m[0].end.link.shadow;
+    let sh = &w.m[0].end.link.need;
     assert_eq!(sh.pairs.iter().map(|p| (p.a, p.b)).collect::<Vec<_>>(), vec![(0, 1)]);
     assert_eq!(sh.target, Some(2));
+    // Sharp: back to 2 once the target is.
+    assert_eq!(w.m[0].end.link.delay(), 2, "{}", path(&w));
     // And it is measured no more: what host 0 sends of it is "not measured".
     assert_eq!(w.m[0].end.link.sess.late[2], linknet::wire::LATE_UNKNOWN);
 }
 
 #[test]
-fn shadow_a_node_that_leaves_before_the_link_up_does_not_stop_the_measure() {
+fn late_a_node_that_leaves_before_the_link_up_does_not_stop_the_measure() {
     // Three machines whose boards start at frame 1200 (about 21 s); the third quits at 10 s,
     // while the games are still loading. Its records after its drop frame are a board not
     // started, so the survivors' link up must not wait for it: they measure from the boards'
@@ -885,25 +1076,27 @@ fn shadow_a_node_that_leaves_before_the_link_up_does_not_stop_the_measure() {
     for (i, m) in w.m[..2].iter().enumerate() {
         let from = m.end.link.sess.lateness.from();
         assert!(from.is_some_and(|f| (1200..1205).contains(&f)), "machine {i}: from {from:?}");
-        assert_eq!(m.trace.target_max_from(0.0), Some(2), "machine {i}: {}", m.trace.shadow_text());
+        assert_eq!(m.trace.target_max_from(0.0), Some(2), "machine {i}: {}", m.trace.path_text());
     }
 }
 
 #[test]
-fn shadow_a_four_node_lobby_lowers_from_its_starting_d_on_a_calm_link() {
-    // A four-node lobby starts at D 3 (the matrix's f4); on a clean link the target is 2, so
-    // the host's shadow D comes down to 2 after its 30 s calm stretch, once, and no further.
-    let lobby = Lobby { delay: Some(3), ..Lobby::default() };
-    let plans = vec![Plan::default(), Plan::at(0.005), Plan::at(0.009), Plan::at(0.013)];
-    let mut w = World::link(4, &lobby, plans, |n| n.set_all(lo()));
-    w.run_until(70.0);
-    report("late-f4", &w);
-    for (i, m) in w.m.iter().enumerate() {
-        assert_eq!(m.trace.target_max_from(0.0), Some(2), "machine {i}: {}", m.trace.shadow_text());
+fn late_a_four_node_lobby_lowers_from_its_starting_d_on_a_calm_link() {
+    // A four-node lobby starts at D 3 (the matrix's f4); on a clean link the target is 2, so D
+    // comes down to 2, once, and no further: Sharp as soon as the target is measured, Smooth after
+    // its 30 s calm stretch.
+    for (profile, when) in [(Profile::Sharp, 0.5..4.0), (Profile::Smooth, 30.0..34.0)] {
+        let plans = vec![Plan::default(), Plan::at(0.005), Plan::at(0.009), Plan::at(0.013)];
+        let mut w = World::link(4, &auto(profile, Some(3)), plans, |n| n.set_all(lo()));
+        w.run_until(70.0);
+        report(&format!("late-f4 {}", profile.name()), &w);
+        w.check_views().unwrap();
+        for (i, m) in w.m.iter().enumerate() {
+            assert_eq!(m.trace.target_max_from(0.0), Some(2), "machine {i}: {}", m.trace.path_text());
+            let ds: Vec<usize> = m.trace.d_path.iter().map(|x| x.1).collect();
+            assert_eq!(ds, vec![3, 2], "{} machine {i}: {}", profile.name(), m.trace.path_text());
+        }
+        let t = &w.m[0].trace;
+        assert!(when.contains(&t.d_path[1].0), "{}: {}", profile.name(), t.path_text());
     }
-    // The rule runs where D is decided: the session host.
-    let t = &w.m[0].trace;
-    let ds: Vec<usize> = t.shadow_d.iter().map(|x| x.1).collect();
-    assert_eq!(ds, vec![3, 2], "{}", t.shadow_text());
-    assert!((30.0..34.0).contains(&t.shadow_d[1].0), "{}", t.shadow_text());
 }

@@ -12,6 +12,7 @@
 //! mDNS advert ([`crate::mdns`]) and the broadcast [`Discovery`] here.
 
 use crate::clock::SharedClock;
+use crate::late::{DelayRule, Profile};
 use crate::mdns::{Advert, Lobby, Txt};
 use crate::names::{display_names, sanitize_name};
 use crate::net::{Faults, Net, Transport};
@@ -91,6 +92,8 @@ pub struct Host {
     gone: Vec<String>,
     /// Whether D follows the network once the session runs (`set_auto_delay`), and its range.
     auto: Option<(usize, usize)>,
+    /// How it follows it (`set_delay_profile`).
+    profile: Profile,
     /// When the lobby opened (the lobby's pings are timed from it).
     epoch: Instant,
 }
@@ -124,16 +127,23 @@ impl Host {
             advert_note: None,
             gone: Vec::new(),
             auto: None,
+            profile: Profile::default(),
             epoch: now,
         })
     }
 
     /// Let D follow the network in the session this host starts: it begins at the round-trip
     /// suggestion (or the `delay` given to [`Host::start`]) and then moves within `min..=max`
-    /// (`crate::adapt`, docs/hw/link-board.md section 12.7). Only the host decides; the joiners
-    /// follow. `REMODEL_NET_DELAY` fixes D whatever this says.
+    /// (`crate::late::DelayRule`, docs/hw/link-board.md section 12.7). Only the host decides; the
+    /// joiners follow. `REMODEL_NET_DELAY` fixes D whatever this says.
     pub fn set_auto_delay(&mut self, range: Option<(usize, usize)>) {
         self.auto = range;
+    }
+
+    /// How D follows the network (Sharp unless set): sent to the joiners with the start, as
+    /// every host measures the lateness the profile's way.
+    pub fn set_delay_profile(&mut self, profile: Profile) {
+        self.profile = profile;
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -258,7 +268,13 @@ impl Host {
         if self.joiners.is_empty() {
             return Err("no one has joined".into());
         }
-        let delay = delay.unwrap_or_else(|| self.suggest_delay()).clamp(1, 60);
+        // The suggestion is kept within what the rule may set (Sharp: 5 at most); a D given is not.
+        let auto = self
+            .auto
+            .filter(|_| std::env::var("REMODEL_NET_DELAY").is_err())
+            .map(|(lo, hi)| (lo.clamp(1, 60), hi.clamp(lo.clamp(1, 60), 60)));
+        let most = auto.map_or(60, |(lo, hi)| DelayRule::new(self.profile, lo, hi).hi);
+        let delay = delay.unwrap_or_else(|| self.suggest_delay().min(most)).clamp(1, 60);
         let mut hosts = vec![HostEntry { addr: self.local.to_string(), name: self.cfg.name.clone(), nodes: vec![0] }];
         for (i, j) in self.joiners.iter().enumerate() {
             hosts.push(HostEntry { addr: j.addr.to_string(), name: j.name.clone(), nodes: vec![(i + 1) as u8] });
@@ -271,10 +287,8 @@ impl Host {
             timeout_ms: self.cfg.timeout.as_millis() as u32,
             block: self.cfg.block,
             // `REMODEL_NET_DELAY` (a test) fixes D whatever the lobby says.
-            auto: self
-                .auto
-                .filter(|_| std::env::var("REMODEL_NET_DELAY").is_err())
-                .map(|(lo, hi)| (lo.clamp(1, 60) as u8, hi.clamp(lo.clamp(1, 60), 60) as u8)),
+            auto: auto.map(|(lo, hi)| (lo as u8, hi as u8)),
+            profile: self.profile,
             hosts,
             base,
         };

@@ -445,6 +445,8 @@ pub struct Panel {
     pub players: usize,
     pub delay: usize,
     pub auto: bool,
+    /// How D follows the network (the session host's choice).
+    pub profile: linknet::Profile,
     pub at_limit: bool,
     pub held_pct: f64,
     pub held_count: usize,
@@ -493,7 +495,7 @@ pub struct Report<'a> {
     pub bad: u64,
     /// Names of the hosts by index, for the anonymising: P-number is host + 1.
     pub names: &'a [String],
-    /// The lateness rule in shadow ([`late_txt`]).
+    /// What the lateness says the link needs ([`late_txt`]).
     pub late: &'a [String],
 }
 
@@ -567,8 +569,8 @@ pub fn net_txt(r: &Report) -> String {
         t,
         "delay    {}, now {d} ({:.0} ms)",
         match (r.panel.auto, r.auto_range) {
-            (true, Some((lo, hi))) => format!("automatic {lo}..{hi}"),
-            (true, None) => "automatic".to_string(),
+            (true, Some((lo, hi))) => format!("automatic ({}) {lo}..{hi}", r.panel.profile.name()),
+            (true, None) => format!("automatic ({})", r.panel.profile.name()),
             _ => "fixed".to_string(),
         },
         d as f64 * 1000.0 / model2::pacing::FPS
@@ -653,57 +655,43 @@ fn opt(x: Option<usize>) -> String {
     x.map_or("-".into(), |x| x.to_string())
 }
 
-/// The perf-log's line a second of the lateness rule in shadow (docs/hw/link-board.md 12.10): D
-/// in force, the D the rule would have set (the session host's only), the target, each pair's
-/// half-sum (99th percentile, frames) and this machine's offset against each other one (ms,
-/// positive: this one ahead).
-pub fn late_line(stamp: &str, d: usize, sh: &linknet::Shadow, offsets: &[(usize, f64)]) -> String {
+/// The perf-log's line a second of what the lateness says (docs/hw/link-board.md 12.10): D in
+/// force, the target (the D the pairs need), the delay profile, each pair's half-sum (the
+/// profile's percentile, frames) and this machine's offset against each other one (ms, positive:
+/// this one ahead).
+pub fn late_line(
+    stamp: &str,
+    d: usize,
+    need: &linknet::Need,
+    profile: linknet::Profile,
+    offsets: &[(usize, f64)],
+) -> String {
     let off: Vec<String> = offsets.iter().map(|(h, ms)| format!("{} {ms:+.1}", p(*h))).collect();
     format!(
-        "{stamp}late          D {d} shadow {} target {} pairs {} offset {}",
-        opt(sh.rule.as_ref().map(|r| r.d)),
-        opt(sh.target),
-        pair_text(&sh.pairs),
+        "{stamp}late          D {d} target {} profile {} pairs {} offset {}",
+        opt(need.target),
+        profile.name(),
+        pair_text(&need.pairs),
         if off.is_empty() { "-".into() } else { off.join(" ") }
     )
 }
 
-/// The perf-log's line for a change the lateness rule in shadow would have made: the D in force
-/// and the target as they were at that moment.
-pub fn late_rule_line(c: &linknet::LateChange) -> String {
-    format!(
-        "late rule     shadow D -> {} at {:.1} s (D in force {}, target {})",
-        c.d,
-        c.ms as f64 / 1000.0,
-        c.in_force,
-        opt(c.target)
-    )
-}
-
-/// The perf-log's lines for the changes in `changes` (the shadow rule's last 64) not yet logged:
-/// those after `seen` ms, which then moves to the newest. Each change is logged once.
-pub fn late_rule_lines(changes: &[linknet::LateChange], seen: &mut Option<u64>) -> Vec<String> {
-    let last = *seen;
-    let new: Vec<String> = changes.iter().filter(|c| last.is_none_or(|s| c.ms > s)).map(late_rule_line).collect();
-    if let Some(c) = changes.last().filter(|_| !new.is_empty()) {
-        *seen = Some(c.ms);
-    }
-    new
-}
-
-/// The lateness section of `net.txt`: the shadow rule's target and D, its changes, the pairs,
-/// and per other machine the offset and the histogram of half-sums (whole frames).
-pub fn late_txt(sh: &linknet::Shadow, offsets: &[(usize, f64)], hists: &[(usize, linknet::late::Hist)]) -> Vec<String> {
+/// The lateness section of `net.txt`: the target and the profile, the pairs, and per other
+/// machine the offset and the histogram of half-sums (whole frames).
+pub fn late_txt(
+    need: &linknet::Need,
+    profile: linknet::Profile,
+    offsets: &[(usize, f64)],
+    hists: &[(usize, linknet::late::Hist)],
+) -> Vec<String> {
+    let t = profile.tuning();
     let mut v = vec![format!(
-        "lateness (the coming delay rule, not yet in charge) target D {}, its D {}; pairs (half-sum, frames) {}",
-        opt(sh.target),
-        opt(sh.rule.as_ref().map(|r| r.d)),
-        pair_text(&sh.pairs)
+        "lateness target D {} ({}: the {:.0}th percentile of the half-sum); pairs (half-sum, frames) {}",
+        opt(need.target),
+        profile.name(),
+        t.pct * 100.0,
+        pair_text(&need.pairs)
     )];
-    if !sh.changes.is_empty() {
-        let c: Vec<String> = sh.changes.iter().map(|c| format!("D {} at {:.1} s", c.d, c.ms as f64 / 1000.0)).collect();
-        v.push(format!("  its changes  {}", c.join(", ")));
-    }
     for (h, hist) in hists {
         let b: Vec<String> = hist
             .0
@@ -1060,6 +1048,7 @@ mod tests {
             players: 2,
             delay: 8,
             auto: true,
+            profile: linknet::Profile::Smooth,
             at_limit: true,
             held_pct: 0.0,
             held_count: 0,
@@ -1079,25 +1068,12 @@ mod tests {
         let mut hist = linknet::late::Hist::default();
         hist.0[2] = 900;
         hist.0[3] = 4;
-        let sh = linknet::Shadow {
-            pairs: vec![linknet::late::Pair { a: 0, b: 1, half: 0.5, need: 2 }],
-            target: Some(2),
-            rule: Some(linknet::late::LateRule::new(3, 2, 8)),
-            changes: vec![linknet::LateChange { ms: 40_000, d: 3, in_force: 2, target: Some(3) }],
-        };
-        assert_eq!(late_rule_line(&sh.changes[0]), "late rule     shadow D -> 3 at 40.0 s (D in force 2, target 3)");
-        // Each change is logged once, however often the lines are taken.
-        let mut seen = None;
-        let mut changes = sh.changes.clone();
-        assert_eq!(late_rule_lines(&changes, &mut seen), vec![late_rule_line(&changes[0])]);
-        assert_eq!(late_rule_lines(&changes, &mut seen), Vec::<String>::new());
-        changes.push(linknet::LateChange { ms: 41_000, d: 4, in_force: 2, target: Some(4) });
-        assert_eq!(late_rule_lines(&changes, &mut seen), vec![late_rule_line(&changes[1])]);
-        assert_eq!((late_rule_lines(&changes, &mut seen).len(), seen), (0, Some(41_000)));
-        let late = late_txt(&sh, &[(1, -2.5)], &[(1, hist)]);
+        let need =
+            linknet::Need { pairs: vec![linknet::late::Pair { a: 0, b: 1, half: 0.5, need: 2 }], target: Some(2) };
+        let late = late_txt(&need, linknet::Profile::Sharp, &[(1, -2.5)], &[(1, hist)]);
         assert_eq!(
-            late_line("", 4, &sh, &[(1, -2.5)]),
-            "late          D 4 shadow 3 target 2 pairs P1-P2 0.50 offset P2 -2.5"
+            late_line("", 4, &need, linknet::Profile::Smooth, &[(1, -2.5)]),
+            "late          D 4 target 2 profile smooth pairs P1-P2 0.50 offset P2 -2.5"
         );
         let t = net_txt(&Report {
             version: "0.0",
@@ -1127,11 +1103,11 @@ mod tests {
         });
         assert!(!t.contains("Venom") && !t.contains("Sam"), "{t}");
         assert!(t.contains("P2 runs ahead (held 95%)"), "{t}");
-        assert!(t.contains("delay    automatic 2..8, now 8"), "{t}");
+        assert!(t.contains("delay    automatic (smooth) 2..8, now 8"), "{t}");
         assert!(t.contains("frame    262   2 -> 4   P2 held 95% of 4 s"), "{t}");
         assert!(t.contains("P1 *     host"), "{t}");
         assert!(
-            t.contains("target D 2, its D 3; pairs (half-sum, frames) P1-P2 0.50\n  its changes  D 3 at 40.0 s\n"),
+            t.contains("lateness target D 2 (sharp: the 95th percentile of the half-sum); pairs (half-sum, frames) P1-P2 0.50\n"),
             "{t}"
         );
         assert!(t.contains("  with P2  offset -2.5 ms; half-sums by frames  0..1 900   1..2 4\n"), "{t}");

@@ -20,11 +20,20 @@
 //! recovery) is measured and sent whole, not only its newest and least late frame, so both ends
 //! of a pair form the same half-sums (but for packets lost). (Adding two percentiles each taken
 //! over its own window instead mixes the offset before and after a change: a slow peer or a
-//! change of D read as a frame of lateness for the window's length.) Each host keeps the last [`WINDOW`] half-sums per peer and sends their
-//! 99th percentile in every packet (`wire::Data::late`, quarter frames); any host can then work
-//! out every pair ([`pairs`]) and the D they need ([`target`]). [`LateRule`] is the rule that
-//! will set D from it; for now it runs in the shadow of the present rule (`adapt::Auto`) and is
-//! only logged.
+//! change of D read as a frame of lateness for the window's length.) Each host keeps the newest
+//! half-sums per peer and sends the session's [`Profile`] percentile of them in every packet
+//! (`wire::Data::late`, quarter frames); any host can then work out every pair ([`pairs`]) and the
+//! D they need ([`target`]). [`DelayRule`] sets D from it on the session host
+//! (docs/hw/link-board.md section 12.7).
+//!
+//! The rule has two profiles, chosen by the session host and carried to the others in the start
+//! packet (`wire::Params::profile`), the same numbers and code with other values ([`Tuning`]):
+//! **Sharp** (the default) covers the 95th percentile of about the last 10 s, never sets D above 5
+//! and comes down once the last 5 s of lateness have fitted a lower D for 2 s (the 2 s keep a
+//! percentile at the edge of a frame from moving D back and forth): spikes beyond it are short
+//! holds.
+//! **Smooth** covers the 99th percentile of the last 512 frames up to D 8 and comes down a frame
+//! once the target has stayed lower for 30 s: dense spikes are covered by D for longer.
 
 use std::collections::VecDeque;
 use std::time::Instant;
@@ -33,27 +42,90 @@ use crate::wire::{LATE_UNKNOWN, MAX_STAMPS};
 
 /// The game's frame period, ms.
 pub const FRAME_MS: f64 = 1000.0 / model2::pacing::FPS;
-/// Half-sums kept per peer (about 9 s of frames).
-pub const WINDOW: usize = 512;
 /// The fewest half-sums a percentile is given from.
 pub const MIN_SAMPLES: usize = 64;
-/// The percentile of the half-sum that D covers (the owner's choice: dense spikes, those that
-/// hit more than about one record in a hundred, are covered by D; rarer ones are left to the
-/// sound queue).
-pub const PERCENTILE: f64 = 0.99;
 /// Frames of slack on top of the measured half-sum.
 pub const MARGIN: f64 = 0.25;
+/// The range D follows the network in, unless the session says otherwise (the player's
+/// Automatic): the shortest D the rule lowers to and the longest it picks (a fixed D can be any
+/// 1 to 60). A profile's [`Tuning::ceiling`] may stop it lower.
+pub const AUTO_MIN: usize = 2;
+pub const AUTO_MAX: usize = 8;
+
+/// The numbers of a delay profile: what the hosts measure and how the session host moves D on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tuning {
+    /// The percentile of the half-sum D covers.
+    pub pct: f64,
+    /// The newest half-sums the percentile is taken over, and the newest of those it must hold
+    /// over too (the smaller of the two percentiles is sent: a spike counts while it is both dense
+    /// over the window and still going on). `recent` <= `window`.
+    pub window: usize,
+    pub recent: usize,
+    /// The largest D the rule sets (within the session's range).
+    pub ceiling: usize,
+    /// A raise at most this often (0: whenever the target is above D).
+    pub raise_every_ms: u64,
+    /// D comes down a frame once the target has stayed at or below D - 1 this long (with a short
+    /// `recent`, most of the calm the rule waits for is in the percentile).
+    pub calm_ms: u64,
+}
+
+/// How the session host's D follows the lateness (`--net-delay`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Profile {
+    /// Fast to come down, at most D 5; dense spikes beyond that are short holds.
+    #[default]
+    Sharp,
+    /// Covers dense spikes with D (up to 8) and keeps it 30 s after.
+    Smooth,
+}
+
+impl Profile {
+    pub const ALL: [Profile; 2] = [Profile::Sharp, Profile::Smooth];
+
+    pub fn tuning(self) -> Tuning {
+        match self {
+            // About 10 s and 5 s of frames at 57.524 Hz.
+            Profile::Sharp => {
+                Tuning { pct: 0.95, window: 575, recent: 288, ceiling: 5, raise_every_ms: 0, calm_ms: 2000 }
+            }
+            Profile::Smooth => {
+                Tuning { pct: 0.99, window: 512, recent: 512, ceiling: AUTO_MAX, raise_every_ms: 1000, calm_ms: 30_000 }
+            }
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Profile::Sharp => "sharp",
+            Profile::Smooth => "smooth",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Profile> {
+        Profile::ALL.into_iter().find(|p| p.name() == s.trim().to_ascii_lowercase())
+    }
+
+    /// Its byte in the start packet.
+    pub fn code(self) -> u8 {
+        match self {
+            Profile::Sharp => 0,
+            Profile::Smooth => 1,
+        }
+    }
+
+    pub fn from_code(b: u8) -> Option<Profile> {
+        Profile::ALL.into_iter().find(|p| p.code() == b)
+    }
+}
+
 /// Frames kept by frame number (more than any two machines are apart: 8 frames of lag and D,
 /// and the frames a stamp spends on its way back).
 const KEEP: usize = 512;
 /// Frames measured and not yet sent, kept per peer at most (the oldest go first: a peer not sent
 /// to for this long is gone or about to be).
 const PENDING: usize = 256;
-
-/// The rule's pace: a raise at most this often, a lowering after the target has stayed below D
-/// this long.
-pub const RAISE_EVERY_MS: u64 = 1000;
-pub const LOWER_AFTER_MS: u64 = 30_000;
 
 /// Values by frame, the last [`KEEP`] frames.
 #[derive(Clone)]
@@ -105,6 +177,8 @@ impl Hist {
 /// half-sums they make.
 pub struct Lateness {
     me: usize,
+    /// The session's profile: what percentile of how many half-sums is sent.
+    pub tuning: Tuning,
     published: Ring<Instant>,
     /// By host: arrivals of its records (its first node's).
     arrived: Vec<Ring<Instant>>,
@@ -113,7 +187,7 @@ pub struct Lateness {
     unsent: Vec<VecDeque<u64>>,
     /// By host: `L_h,me` (ms) by frame, as host h sent it.
     theirs: Vec<Ring<f32>>,
-    /// By host: the last [`WINDOW`] half-sums and half-differences (ms).
+    /// By host: the last [`Tuning::window`] half-sums and half-differences (ms).
     halves: Vec<VecDeque<f32>>,
     offsets: Vec<VecDeque<f32>>,
     /// By host, every half-sum made in the session.
@@ -124,9 +198,10 @@ pub struct Lateness {
 }
 
 impl Lateness {
-    pub fn new(hosts: usize, me: usize) -> Lateness {
+    pub fn new(hosts: usize, me: usize, profile: Profile) -> Lateness {
         Lateness {
             me,
+            tuning: profile.tuning(),
             published: Ring::new(),
             arrived: vec![Ring::new(); hosts],
             mine: vec![Ring::new(); hosts],
@@ -217,9 +292,10 @@ impl Lateness {
     /// Both sides of frame f of the pair with host `h`: a half-sum.
     fn pair(&mut self, h: usize, mine: f32, theirs: f32) {
         let half = (mine + theirs) / 2.0;
+        let keep = self.tuning.window;
         for (w, v) in [(&mut self.halves[h], half), (&mut self.offsets[h], (mine - theirs) / 2.0)] {
             w.push_back(v);
-            while w.len() > WINDOW {
+            while w.len() > keep {
                 w.pop_front();
             }
         }
@@ -261,15 +337,20 @@ impl Lateness {
         self.halves[h].iter().copied()
     }
 
-    /// The [`PERCENTILE`] of the pair with host `h`'s half-sum, ms, once [`MIN_SAMPLES`] are in.
+    /// The pair with host `h`'s half-sum as the profile reads it, ms, once [`MIN_SAMPLES`] are
+    /// in: its percentile over the window or over the newest `recent` half-sums, the smaller.
     pub fn quantile_ms(&self, h: usize) -> Option<f64> {
-        quantile(self.halves.get(h)?, PERCENTILE)
+        let s = self.halves.get(h)?;
+        let t = &self.tuning;
+        let all = quantile(s, s.len(), t.pct)?;
+        Some(quantile(s, t.recent, t.pct).map_or(all, |r| r.min(all)))
     }
 
     /// The median offset of this host's schedule against host `h`'s, ms: positive when this host
     /// is ahead (host h's records arrive later here than this host's there).
     pub fn offset_ms(&self, h: usize) -> Option<f64> {
-        quantile(self.offsets.get(h)?, 0.5)
+        let s = self.offsets.get(h)?;
+        quantile(s, s.len(), 0.5)
     }
 
     /// What this host sends (`wire::Data::late`): by host, the percentile in quarter frames,
@@ -281,12 +362,12 @@ impl Lateness {
     }
 }
 
-/// The `p` quantile of `s`, once it holds [`MIN_SAMPLES`].
-fn quantile(s: &VecDeque<f32>, p: f64) -> Option<f64> {
+/// The `p` quantile of the newest `n` of `s`, once it holds [`MIN_SAMPLES`].
+fn quantile(s: &VecDeque<f32>, n: usize, p: f64) -> Option<f64> {
     if s.len() < MIN_SAMPLES {
         return None;
     }
-    let mut v: Vec<f32> = s.iter().copied().collect();
+    let mut v: Vec<f32> = s.iter().skip(s.len().saturating_sub(n)).copied().collect();
     let k = ((p * v.len() as f64).ceil() as usize).clamp(1, v.len()) - 1;
     let (_, x, _) = v.select_nth_unstable_by(k, f32::total_cmp);
     Some(*x as f64)
@@ -338,53 +419,69 @@ pub fn target(pairs: &[Pair], lo: usize, hi: usize) -> Option<usize> {
     pairs.iter().map(|p| p.need).max().map(|n| n.clamp(lo, hi))
 }
 
-/// The delay rule of proposal A: raise to the target at once (at most once every
-/// [`RAISE_EVERY_MS`]), lower by one once the target has stayed at or below D - 1 for
-/// [`LOWER_AFTER_MS`]. Nothing else: the measure does not depend on D, so a raise cannot be
-/// futile and a lowering needs no undo.
+/// The session host's delay rule (proposal A of the link review): it is told the target at every
+/// boundary passed ([`DelayRule::observe`]) and asked for a change when one may be announced
+/// ([`DelayRule::decide`]). Up to the target as soon as it is above D (at most once every
+/// [`Tuning::raise_every_ms`]); down a frame once the target has stayed at or below D - 1 for
+/// [`Tuning::calm_ms`], and again at the next chance if it has stayed at or below D - 2 as long.
+/// Nothing else: the measure does not depend on D, so a raise cannot be futile and a lowering
+/// needs no undo.
 #[derive(Clone, Debug)]
-pub struct LateRule {
-    /// The D the rule has set.
-    pub d: usize,
+pub struct DelayRule {
+    pub profile: Profile,
+    tuning: Tuning,
+    /// The range it moves D in: the session's, with the profile's ceiling.
     pub lo: usize,
     pub hi: usize,
-    changed_at: Option<u64>,
-    calm_since: Option<u64>,
+    /// The target last observed, within the range.
+    pub target: Option<usize>,
+    /// By level `l`, when the target was last above `l` (ms).
+    above: Vec<Option<u64>>,
+    /// Since when a target has been observed without a gap (none: nothing measured).
+    since: Option<u64>,
+    raised_at: Option<u64>,
 }
 
-impl LateRule {
-    pub fn new(d: usize, lo: usize, hi: usize) -> LateRule {
-        LateRule { d, lo, hi, changed_at: None, calm_since: None }
+impl DelayRule {
+    /// D within `lo..=hi` (the profile's ceiling may stop it lower).
+    pub fn new(profile: Profile, lo: usize, hi: usize) -> DelayRule {
+        let t = profile.tuning();
+        let lo = lo.clamp(1, 60);
+        let hi = hi.min(t.ceiling).clamp(lo, 60);
+        DelayRule { profile, tuning: t, lo, hi, target: None, above: vec![None; hi + 1], since: None, raised_at: None }
     }
 
-    /// At `now` ms the target is `target`: the new D, if the rule changes it.
-    pub fn step(&mut self, now: u64, target: Option<usize>) -> Option<usize> {
-        let Some(t) = target else {
-            // Nothing measured (the start, everyone else gone): no change, and no calm.
-            self.calm_since = None;
-            return None;
-        };
-        let t = t.clamp(self.lo, self.hi);
-        if t > self.d {
-            self.calm_since = None;
-            if self.changed_at.is_none_or(|c| now >= c + RAISE_EVERY_MS) {
-                self.d = t;
-                self.changed_at = Some(now);
-                return Some(t);
+    /// The target at `now` ms (None: nothing measured, the start or everyone else gone: no
+    /// change, and the calm starts again).
+    pub fn observe(&mut self, now: u64, target: Option<usize>) {
+        self.target = target.map(|t| t.clamp(self.lo, self.hi));
+        match self.target {
+            None => self.since = None,
+            Some(t) => {
+                self.since.get_or_insert(now);
+                for a in &mut self.above[..t] {
+                    *a = Some(now);
+                }
             }
-            return None;
         }
-        if t < self.d {
-            let since = *self.calm_since.get_or_insert(now);
-            if now >= since + LOWER_AFTER_MS {
-                self.d -= 1;
-                self.changed_at = Some(now);
-                // Another step down needs another calm stretch.
-                self.calm_since = Some(now);
-                return Some(self.d);
+    }
+
+    /// With D = `d` in force at `now` ms: the D to change to, if any.
+    pub fn decide(&mut self, now: u64, d: usize) -> Option<usize> {
+        let t = self.target?;
+        if t > d {
+            if self.raised_at.is_some_and(|r| now < r + self.tuning.raise_every_ms) {
+                return None;
             }
-        } else {
-            self.calm_since = None;
+            self.raised_at = Some(now);
+            return Some(t);
+        }
+        if t < d && d > self.lo {
+            let level = (d - 1).min(self.hi);
+            let calm_from = self.above[level].into_iter().chain(self.since).max()?;
+            if now >= calm_from + self.tuning.calm_ms {
+                return Some(d - 1);
+            }
         }
         None
     }
@@ -402,11 +499,16 @@ mod tests {
     /// The frame the link comes up at in these tests ([`Lateness::begin`]).
     const START: u64 = 300;
 
-    /// Two hosts, measuring from [`START`].
-    fn two() -> [Lateness; 2] {
-        let mut l = [Lateness::new(2, 0), Lateness::new(2, 1)];
+    /// Two hosts of a session of `profile`, measuring from [`START`].
+    fn two_of(profile: Profile) -> [Lateness; 2] {
+        let mut l = [Lateness::new(2, 0, profile), Lateness::new(2, 1, profile)];
         l.iter_mut().for_each(|x| x.begin(START));
         l
+    }
+
+    /// The same, Smooth (the window all the percentile's).
+    fn two() -> [Lateness; 2] {
+        two_of(Profile::Smooth)
     }
 
     /// Two hosts' stamps of the frames `from..from + n`: host 1's schedule `ahead` ms ahead of
@@ -469,7 +571,8 @@ mod tests {
         feed(&mut l, t0, 1, 1000, ahead, |_| 3.0, |_| 5.0);
         for (h, x) in [(1, &l[0]), (0, &l[1])] {
             let n = x.halves(h).count();
-            assert_eq!(n, WINDOW, "every frame from the link up on, the last {WINDOW}");
+            let w = Profile::Smooth.tuning().window;
+            assert_eq!(n, w, "every frame from the link up on, the last {w}");
             assert!(
                 x.halves(h).all(|v| (v - 4.0).abs() < 0.2),
                 "host {}: {:?}",
@@ -493,7 +596,7 @@ mod tests {
         let t0 = Instant::now();
         // Before the link is up nothing is measured (a machine loading its game reads the
         // network late by the load).
-        let mut l = [Lateness::new(2, 0), Lateness::new(2, 1)];
+        let mut l = [Lateness::new(2, 0, Profile::Sharp), Lateness::new(2, 1, Profile::Sharp)];
         feed(&mut l, t0, 1, START - 1, |_| 0.0, |_| 5000.0, |_| 5000.0);
         assert_eq!(l[0].halves(1).count(), 0, "nothing is measured before the link is up");
         assert_eq!(l[0].take_stamps(1, START), vec![]);
@@ -518,7 +621,7 @@ mod tests {
             assert_eq!(l[0].take_stamps(1, latest), vec![], "sent once");
         }
         // A stamp heard twice counts once.
-        let mut m = Lateness::new(2, 0);
+        let mut m = Lateness::new(2, 0, Profile::Sharp);
         m.begin(START);
         m.publish(START, t0);
         m.arrive(1, START, t0 + ms(2.0));
@@ -591,8 +694,10 @@ mod tests {
 
     #[test]
     fn the_percentile_covers_dense_spikes_not_rare_ones() {
+        // Smooth: the 99th percentile of the last 512.
         let t0 = Instant::now();
         let mut l = two();
+        let w = Profile::Smooth.tuning().window as u64;
         let spikes = |every: u64| move |f: u64| if every > 0 && f.is_multiple_of(every) { 78.0 } else { 2.0 };
         let mut f = START;
         let mut run = |l: &mut [Lateness; 2], n: u64, every: u64| {
@@ -602,14 +707,51 @@ mod tests {
         run(&mut l, MIN_SAMPLES as u64 - 1, 0);
         assert_eq!(l[0].quantile_ms(1), None, "too few");
         // One record in 200 late by 78 ms: under the percentile.
-        run(&mut l, WINDOW as u64, 200);
+        run(&mut l, w, 200);
         assert!((l[0].quantile_ms(1).unwrap() - 2.0).abs() < 0.2);
         // One in 50: covered (a half-sum of 40 ms).
-        run(&mut l, WINDOW as u64, 50);
+        run(&mut l, w, 50);
         assert!((l[0].quantile_ms(1).unwrap() - 40.0).abs() < 0.2);
         // The window is the last 512: calm again.
-        run(&mut l, WINDOW as u64, 0);
+        run(&mut l, w, 0);
         assert!((l[0].quantile_ms(1).unwrap() - 2.0).abs() < 0.2);
+    }
+
+    #[test]
+    fn sharp_covers_spikes_dense_over_10_s_and_still_going_on() {
+        // Sharp: the 95th percentile of the last 575 (about 10 s), and of the newest 288 (5 s).
+        let t0 = Instant::now();
+        let mut l = two_of(Profile::Sharp);
+        let (w, r) = (Profile::Sharp.tuning().window as u64, Profile::Sharp.tuning().recent as u64);
+        assert_eq!((w, r), (575, 288));
+        let spikes = |every: u64| move |f: u64| if every > 0 && f.is_multiple_of(every) { 78.0 } else { 2.0 };
+        let mut f = START;
+        let mut run = |l: &mut [Lateness; 2], n: u64, every: u64| {
+            feed(l, t0, f, n, |_| 0.0, spikes(every), |_| 2.0);
+            f += n;
+        };
+        let q = |l: &[Lateness; 2]| l[0].quantile_ms(1).unwrap();
+        // One record in 50: not covered (Smooth's 99th percentile covers it).
+        run(&mut l, w, 50);
+        assert!((q(&l) - 2.0).abs() < 0.2, "{}", q(&l));
+        // One in 10: covered.
+        run(&mut l, w, 10);
+        assert!((q(&l) - 40.0).abs() < 0.2, "{}", q(&l));
+        // Every record late, then calm: the percentile of the window holds the spikes for nearly
+        // 10 s, but the newest 5 s's is calm once under 5% of them are late.
+        run(&mut l, w, 1);
+        run(&mut l, r - 15, 0);
+        assert!((q(&l) - 40.0).abs() < 0.2, "the newest 288 not calm yet: {}", q(&l));
+        run(&mut l, 15, 0);
+        assert!((q(&l) - 2.0).abs() < 0.2, "5 s calm: {}", q(&l));
+        // A burst of 20 late records (a third of a second) after calm: dense in the newest 5 s,
+        // not over 10 s (20 of 575 is under 5%): not covered. Twice that is.
+        run(&mut l, w, 0);
+        feed(&mut l, t0, f, 20, |_| 0.0, |_| 78.0, |_| 2.0);
+        f += 20;
+        assert!((q(&l) - 2.0).abs() < 0.2, "{}", q(&l));
+        feed(&mut l, t0, f, 20, |_| 0.0, |_| 78.0, |_| 2.0);
+        assert!((q(&l) - 40.0).abs() < 0.2, "{}", q(&l));
     }
 
     #[test]
@@ -642,35 +784,89 @@ mod tests {
     }
 
     #[test]
-    fn the_rule_raises_at_once_and_lowers_after_a_calm_stretch() {
-        let mut r = LateRule::new(2, 2, 8);
-        assert_eq!(r.step(0, Some(2)), None);
-        assert_eq!(r.step(100, Some(5)), Some(5), "straight to the target");
-        assert_eq!(r.step(600, Some(6)), None, "a second between raises");
-        assert_eq!(r.step(1100, Some(6)), Some(6));
-        assert_eq!(r.step(1200, Some(20)), None);
-        assert_eq!(r.step(2200, Some(20)), Some(8), "within the range");
-        // Lower: the target at or below D - 1 for 30 s, then one step, then another 30 s.
-        assert_eq!(r.step(3000, Some(2)), None);
-        assert_eq!(r.step(32_999, Some(2)), None);
-        assert_eq!(r.step(33_000, Some(2)), Some(7));
-        assert_eq!(r.step(62_999, Some(2)), None);
-        assert_eq!(r.step(63_000, Some(2)), Some(6));
-        // The target back at D breaks the calm.
-        assert_eq!(r.step(70_000, Some(6)), None);
-        assert_eq!(r.step(93_000, Some(5)), None);
-        assert_eq!(r.step(100_000, Some(5)), None);
-        assert_eq!(r.step(122_999, Some(5)), None);
-        assert_eq!(r.step(123_000, Some(5)), Some(5));
+    fn the_profiles_by_name_and_code() {
+        assert_eq!(Profile::default(), Profile::Sharp);
+        for p in Profile::ALL {
+            assert_eq!(Profile::parse(p.name()), Some(p));
+            assert_eq!(Profile::from_code(p.code()), Some(p));
+            let t = p.tuning();
+            assert!(t.recent <= t.window && t.recent >= MIN_SAMPLES && t.ceiling <= AUTO_MAX);
+        }
+        assert_eq!(Profile::parse(" Smooth "), Some(Profile::Smooth));
+        assert_eq!((Profile::parse("soft"), Profile::from_code(2)), (None, None));
+        assert_eq!((Profile::Sharp.tuning().pct, Profile::Smooth.tuning().pct), (0.95, 0.99));
+        assert_eq!((Profile::Sharp.tuning().ceiling, Profile::Smooth.tuning().ceiling), (5, 8));
+    }
+
+    /// `rule` told `target` at `now` and asked with `d` in force.
+    fn at(rule: &mut DelayRule, now: u64, d: usize, target: Option<usize>) -> Option<usize> {
+        rule.observe(now, target);
+        rule.decide(now, d)
+    }
+
+    #[test]
+    fn smooth_raises_at_once_and_lowers_after_30_s_at_or_below_d_minus_1() {
+        let mut r = DelayRule::new(Profile::Smooth, 2, 8);
+        assert_eq!(r.decide(0, 2), None, "nothing measured");
+        assert_eq!(at(&mut r, 0, 2, Some(2)), None);
+        assert_eq!(at(&mut r, 100, 2, Some(5)), Some(5), "straight to the target");
+        assert_eq!(at(&mut r, 600, 5, Some(6)), None, "a second between raises");
+        assert_eq!(at(&mut r, 1100, 5, Some(6)), Some(6));
+        assert_eq!(at(&mut r, 2100, 6, Some(20)), Some(8), "within the range");
+        // Down a frame once the target has stayed at or below D - 1 for 30 s (it was 8 at 2.1 s).
+        assert_eq!(at(&mut r, 3000, 8, Some(7)), None);
+        assert_eq!(at(&mut r, 32_099, 8, Some(7)), None);
+        assert_eq!(at(&mut r, 32_100, 8, Some(7)), Some(7));
+        // At D - 1 now: no further.
+        assert_eq!(at(&mut r, 34_000, 7, Some(7)), None);
+        // The target falls to 2: 7 to 6 30 s after it was last 7, then every step at once (the
+        // lower levels have held as long), not 30 s each.
+        assert_eq!(at(&mut r, 40_000, 7, Some(2)), None);
+        assert_eq!(at(&mut r, 63_999, 7, Some(2)), None);
+        assert_eq!(at(&mut r, 64_000, 7, Some(2)), Some(6));
+        assert_eq!(at(&mut r, 64_100, 6, Some(2)), Some(5));
+        assert_eq!(at(&mut r, 64_200, 5, Some(2)), Some(4));
+        // The target back above a level breaks that level's calm: 4 to 3 needs 30 s at or below 3.
+        assert_eq!(at(&mut r, 71_000, 4, Some(4)), None);
+        assert_eq!(at(&mut r, 72_000, 4, Some(3)), None);
+        assert_eq!(at(&mut r, 100_999, 4, Some(3)), None);
+        assert_eq!(at(&mut r, 101_000, 4, Some(3)), Some(3));
         // Nothing measured: no change, and the calm starts again.
-        assert_eq!(r.step(130_000, Some(2)), None);
-        assert_eq!(r.step(140_000, None), None);
-        assert_eq!(r.step(165_000, Some(2)), None);
-        assert_eq!(r.step(194_999, Some(2)), None);
-        assert_eq!(r.step(195_000, Some(2)), Some(4));
+        assert_eq!(at(&mut r, 102_000, 3, Some(3)), None);
+        assert_eq!(at(&mut r, 120_000, 3, None), None);
+        assert_eq!(at(&mut r, 125_000, 3, Some(2)), None);
+        assert_eq!(at(&mut r, 154_999, 3, Some(2)), None);
+        assert_eq!(at(&mut r, 155_000, 3, Some(2)), Some(2));
         // Never below the range.
-        let mut low = LateRule::new(2, 2, 8);
-        assert_eq!(low.step(0, Some(1)), None);
-        assert_eq!(low.step(60_000, Some(1)), None);
+        assert_eq!(at(&mut r, 300_000, 2, Some(1)), None);
+    }
+
+    #[test]
+    fn sharp_raises_at_once_up_to_5_and_lowers_2_s_after_the_target_does() {
+        let mut r = DelayRule::new(Profile::Sharp, 2, 8);
+        assert_eq!((r.lo, r.hi), (2, 5), "the profile's ceiling");
+        assert_eq!(DelayRule::new(Profile::Sharp, 2, 3).hi, 3, "a narrower range stays");
+        assert_eq!(at(&mut r, 0, 2, Some(3)), Some(3));
+        assert_eq!(at(&mut r, 50, 3, Some(4)), Some(4), "no wait between raises");
+        assert_eq!(at(&mut r, 100, 4, Some(9)), Some(5), "at most 5");
+        assert_eq!(r.target, Some(5));
+        assert_eq!(at(&mut r, 200, 5, Some(9)), None);
+        // The target (5 s of calm in it already) down: 2 s later, one frame at a time, then each
+        // at once while the target has been lower for 2 s.
+        assert_eq!(at(&mut r, 8999, 5, Some(5)), None);
+        assert_eq!(at(&mut r, 9000, 5, Some(2)), None);
+        assert_eq!(at(&mut r, 10_998, 5, Some(2)), None);
+        assert_eq!(at(&mut r, 10_999, 5, Some(2)), Some(4));
+        assert_eq!(at(&mut r, 11_100, 4, Some(2)), Some(3));
+        // A target back at 3 for a moment: the next lowering waits 2 s from it.
+        assert_eq!(at(&mut r, 11_200, 3, Some(3)), None);
+        assert_eq!(at(&mut r, 11_300, 3, Some(2)), None);
+        assert_eq!(at(&mut r, 13_199, 3, Some(2)), None);
+        assert_eq!(at(&mut r, 13_200, 3, Some(2)), Some(2));
+        assert_eq!(at(&mut r, 13_300, 2, Some(2)), None);
+        // A D above the ceiling (a lobby's) comes down to it.
+        let mut r = DelayRule::new(Profile::Sharp, 2, 8);
+        assert_eq!(at(&mut r, 0, 7, Some(9)), None);
+        assert_eq!(at(&mut r, 2000, 7, Some(9)), Some(6));
     }
 }

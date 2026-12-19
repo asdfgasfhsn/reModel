@@ -162,6 +162,22 @@ impl Faults {
             },
             // wifi-busy with a stall of 150 ms about every 8 s (a scan, power save).
             "wifi-spiky" => Faults { stall_ms: 150.0, stall_every_s: 8.0, ..Faults::preset("wifi-busy")? },
+            // Over Rev's mid-race spike as two machines on Wi-Fi measured it (0.21.0-rc6 logs: the
+            // round trip 25 ms, rising to about 62 ms on average with a 95th percentile of about
+            // 93 ms, in bursts): 40 s at 12.5 ms each way, then 20 s of bursts (2 s at 18.8 ms plus
+            // up to 33.7 ms, 0.5 s back at 12.5 ms; over the 20 s a round trip of 62 ms on average,
+            // 93 ms at the 95th percentile), and again, every minute. A whole timeline: used alone
+            // (a seed may be added), not as a phase.
+            "overrev-spike" => {
+                let base = f(12.5, 0.0, 0.0);
+                let burst = f(18.8, 33.7, 0.0);
+                let mut phases = vec![(40.0, base.clone())];
+                for _ in 0..8 {
+                    phases.push((2.0, burst.clone()));
+                    phases.push((0.5, base.clone()));
+                }
+                Faults { phases, cycle: true, ..base }
+            }
             _ => return None,
         })
     }
@@ -211,7 +227,8 @@ fn apply_items(f: &mut Faults, items: &str, in_phase: bool, err: &mut Option<Str
         let Some((k, v)) = item.split_once('=') else {
             match Faults::preset(item) {
                 Some(p) => {
-                    let (seed, cycle) = (f.seed, f.cycle);
+                    // (A preset that is a timeline of its own cycles as it says.)
+                    let (seed, cycle) = (f.seed, f.cycle || p.cycle);
                     *f = Faults { corrupt_frame: f.corrupt_frame, starve: f.starve, seed, cycle, ..p };
                 }
                 None => {
@@ -506,7 +523,7 @@ mod tests {
 
     #[test]
     fn presets_parse_and_options_override_them() {
-        for n in ["clean", "wifi-good", "wifi-busy", "wifi-bad", "wifi-spiky"] {
+        for n in ["clean", "wifi-good", "wifi-busy", "wifi-bad", "wifi-spiky", "overrev-spike"] {
             assert!(Faults::parse_checked(n).is_ok(), "{n}");
         }
         assert!(!Faults::parse("clean").any());
@@ -534,6 +551,37 @@ mod tests {
         let f = Faults::parse("latency=5, jitter=10,loss=1,seed=7,bogus=1");
         assert_eq!((f.latency_ms, f.jitter_ms, f.loss_pct, f.seed), (5.0, 10.0, 1.0, 7));
         assert!(!Faults::parse("").any());
+    }
+
+    #[test]
+    fn the_over_rev_spike_has_the_measured_round_trips() {
+        let f = Faults::parse("overrev-spike,seed=4");
+        assert!(Faults::parse_checked("overrev-spike").is_ok());
+        assert!(f.cycle && f.seed == 4);
+        // Round trips: one datagram each way, sent at the same moment, through two shapers.
+        let rtts = |from: f64, to: f64| {
+            let (mut a, mut b) = (Shaper::new(f.clone()), Shaper::new(Faults { seed: 5, ..f.clone() }));
+            let mut v: Vec<f64> = Vec::new();
+            let mut t = from;
+            while t < to {
+                v.push(a.shape(t)[0] + b.shape(t)[0]);
+                t += 5.0;
+            }
+            v.sort_by(f64::total_cmp);
+            v
+        };
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        let p95 = |v: &[f64]| v[v.len() * 95 / 100];
+        // Calm for 40 s (25 ms), then the spike's 20 s (about 62 ms, 93 at the 95th percentile),
+        // then calm again, every minute.
+        let calm = rtts(0.0, 40_000.0);
+        assert!((mean(&calm) - 25.0).abs() < 0.01 && (p95(&calm) - 25.0).abs() < 0.01);
+        let spike = rtts(40_000.0, 60_000.0);
+        assert!((mean(&spike) - 62.0).abs() < 2.0, "mean {}", mean(&spike));
+        assert!((p95(&spike) - 93.0).abs() < 3.0, "95th percentile {}", p95(&spike));
+        let again = rtts(100_000.0, 120_000.0);
+        assert!((mean(&again) - 62.0).abs() < 2.0, "the next minute's: {}", mean(&again));
+        assert!((mean(&rtts(60_000.0, 100_000.0)) - 25.0).abs() < 0.01);
     }
 
     #[test]

@@ -148,7 +148,7 @@ drop_case() {
 }
 
 for game in $GAMES; do
-	MAXN=8; JITARG=""; ADAPT_CLEAN=none
+	MAXN=8; JITARG=""
 	case $game in
 	srallyc)
 		INPUT="coin1@1500-1504,coin1@1560-1564,gas=0xff@3430-99999"; FRAMES=4400
@@ -166,9 +166,8 @@ for game in $GAMES; do
 		# Two fighters in a match (the game takes two nodes and no more), each pressing its shots.
 		# On the JIT (the same hashes as the interpreter's): von interpreted is little over real time, so the paced adaptive-delay cases would see holds.
 		INPUT="coin1@1000-1004,start@1100-1104,lshot@2700-99999/6,rshot@2703-99999/9,lup@2700-3200"; FRAMES=4000; MAXN=2; JITARG=--jit
-		# von has frames of 36 to 50 ms (the scene loads, five of them in the first 3,100 frames: `run`'s frame times), so on a clean link
-		# the adaptive rule rightly raises D: that case only has to agree with link-run's hashes for the schedule it logged.
-		ADAPT_CLEAN=any
+		# von has frames of 36 to 50 ms (the scene loads, five of them in the first 3,100 frames: `run`'s frame times); they hold the
+		# other host, but the delay rule reads the records' lateness, in which a host's own late frame cancels out, so D stays.
 		LEAVE_AT=3600; FRAMES_DROP=5000; SHOTS_DROP=3900,4500,5000 ;;
 	stcc)
 		# Coin, start and the select screens' start presses, qualifying alone, then round 1 with the others
@@ -266,18 +265,12 @@ for game in $GAMES; do
 		local r0 r1 g0 g1
 		r0=$(hashes "$OUT/$game/$tag-lr.log" | sed -n 1p | cut -d' ' -f2); r1=$(hashes "$OUT/$game/$tag-lr.log" | sed -n 2p | cut -d' ' -f2)
 		g0=$(hashes "$OUT/$game/$tag-h.log" | cut -d' ' -f2); g1=$(hashes "$OUT/$game/$tag-j.log" | cut -d' ' -f2)
-		local want=1 busy=""
+		# A clean link keeps its D however busy the machine: the delay rule reads the records' lateness
+		# (arrival less publish), in which a host's own late frames (`link-net` logs each one) cancel out.
+		local want=1 busy="" nl
 		case $expect in some) [ -n "$sh" ] || want=0 ;; none) [ -z "$sh" ] || want=0 ;; esac
-		# A clean link whose D rose anyway: right on a busy machine, where the hosts' own late frames
-		# hold each other as surely as a bad link (`link-net` logs each one). "D stays" is checked only
-		# while the machine is quiet: a 1-minute load under 3 when the pair ends; the hashes always are.
-		if [ $want = 0 ] && [ "$expect" = none ]; then
-			local load nl; load=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || echo 0)
-			nl=$(cat "$OUT/$game/$tag-h.log" "$OUT/$game/$tag-j.log" | grep -c "^link-net      late at frame")
-			if awk -v l="$load" 'BEGIN { exit !(l >= 3) }'; then
-				want=1; busy=" (D not checked: the machine was busy, load $load, $nl late frames on the hosts)"
-			fi
-		fi
+		nl=$(cat "$OUT/$game/$tag-h.log" "$OUT/$game/$tag-j.log" | grep -c "^link-net      late at frame")
+		[ "$nl" = 0 ] || busy=" ($nl late frames on the hosts)"
 		if [ $hrc = 0 ] && [ $jrc = 0 ] && [ -n "$r0" ] && [ "$g0" = "$r0" ] && [ "$g1" = "$r1" ] && [ "$sh" = "$sj" ] && [ $want = 1 ]; then
 			ok "$game $tag" "D $d0, schedule ${sh:-none}, node 0 $g0, node 1 $g1 = link-run --delay-at$busy"
 			stat "$OUT/$game/$tag-h.log" | sed "s/^/    host:   /"; stat "$OUT/$game/$tag-j.log" | sed "s/^/    joiner: /"
@@ -290,7 +283,7 @@ for game in $GAMES; do
 	}
 	faultsx="--latency 5 --jitter 50 --loss 5 --dup 5"
 	delay_case delay-plan 3 "--seed 11 --shot-at 2000,3000,3600,4300" "$faultsx --delay-plan 1800:6,2600:4,3300:5,3900:3" "$faultsx --seed 9" some
-	delay_case delay-adaptive-clean 2 "--realtime --auto-delay --seed 12" "--auto-delay" "" ${ADAPT_CLEAN:-none}
+	delay_case delay-adaptive-clean 2 "--realtime --auto-delay --seed 12" "--auto-delay" "" none
 	wifi="--latency 10 --jitter 30 --loss 3"
 	delay_case delay-adaptive-wifi 2 "--realtime --seed 13 --shot-at 2000,3000,3600,4300" "--auto-delay $wifi" "$wifi --seed 9" some
 

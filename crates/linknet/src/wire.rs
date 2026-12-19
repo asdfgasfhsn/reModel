@@ -21,12 +21,14 @@ pub const MAGIC: &[u8; 4] = b"RMLN";
 /// the packets, but a build with the other timing runs linked games' logic at another rate, so it is refused.
 /// 7: the start packet names the joiner's index (a joiner's index from the welcome went stale when
 /// an earlier joiner left the lobby) and carries the adaptive delay's range; the data packet
-/// carries, by host, the 99th percentile of the half-sum of the lateness between the sender and
+/// carries, by host, the session profile's percentile of the half-sum of the lateness between the sender and
 /// that host ([`Data::late`]), the sender's lateness of the receiver's own records for the frames
 /// measured since its last packet to it ([`Data::stamps`], [`MAX_STAMPS`] at most), its share of
 /// frames made against frames due and a flags byte (paused), its held share counts every held boundary, and the agreed drop
 /// frames ride in it (the lowest live host agrees them, the others take its word); datagrams are
-/// read up to [`MAX_DATAGRAM`] = 4,096 bytes (a `von` packet of eight hosts' worst case).
+/// read up to [`MAX_DATAGRAM`] = 4,096 bytes (a `von` packet of eight hosts' worst case); the start
+/// packet carries the session's delay profile (`late::Profile`: which percentile every host sends
+/// in [`Data::late`], and how the session host moves D on it).
 pub const PROTO: u8 = 7;
 /// The size records are packed to (under an Ethernet MTU): a data or relay packet takes another
 /// frame of records only while it stays under `MAX_PACKET` - 200 bytes, one frame at least. What
@@ -148,6 +150,9 @@ pub struct Params {
     pub block: u16,
     /// The range D may move in, if the session host lets it follow the network (None: D stays).
     pub auto: Option<(u8, u8)>,
+    /// How D follows the lateness, and what percentile of it every host measures and sends
+    /// (`late::Profile`; the session host's choice, the same on every host).
+    pub profile: crate::late::Profile,
     /// Per host, its address as the host saw it and the nodes it runs, in
     /// order; host 0 is the master's.
     pub hosts: Vec<HostEntry>,
@@ -171,7 +176,7 @@ impl Params {
     pub fn encode(&self, w: &mut Writer) {
         w.u32(self.session).str(&self.game).u8(self.delay).u16(self.check_every).u32(self.timeout_ms).u16(self.block);
         let (lo, hi) = self.auto.unwrap_or((0, 0));
-        w.u8(lo).u8(hi);
+        w.u8(lo).u8(hi).u8(self.profile.code());
         w.u8(self.hosts.len() as u8);
         for h in &self.hosts {
             w.str(&h.addr).str(&h.name).u8(h.nodes.len() as u8);
@@ -198,6 +203,7 @@ impl Params {
             (lo, hi) if 1 <= lo && lo <= hi && hi <= 60 => Some((lo, hi)),
             _ => return None,
         };
+        let profile = crate::late::Profile::from_code(r.u8()?)?;
         let nh = r.u8()? as usize;
         if !(2..=MAX_HOSTS).contains(&nh) {
             return None;
@@ -222,7 +228,7 @@ impl Params {
             }
             _ => return None,
         };
-        let p = Params { session, game, delay, check_every, timeout_ms, block, auto, hosts, base };
+        let p = Params { session, game, delay, check_every, timeout_ms, block, auto, profile, hosts, base };
         // The nodes are 0..N once each, in host order.
         let all: Vec<u8> = p.hosts.iter().flat_map(|h| h.nodes.iter().copied()).collect();
         if all.len() > MAX_NODES || !all.iter().enumerate().all(|(i, &n)| n as usize == i) {
@@ -294,8 +300,8 @@ pub struct Data {
     pub flags: u8,
     /// By host: the frame up to which the sender holds all of that host's records (its own: 0).
     pub acks: Vec<u64>,
-    /// By host: the 99th percentile of the half-sum of the lateness between the sender and that
-    /// host (`late::Lateness`), quarter frames, saturating; or [`LATE_UNKNOWN`] (docs/hw/link-board.md
+    /// By host: the session profile's percentile of the half-sum of the lateness between the
+    /// sender and that host (`late::Lateness::quantile_ms`), quarter frames, saturating; or [`LATE_UNKNOWN`] (docs/hw/link-board.md
     /// sections 12.2 and 12.10). One per host, as `acks`.
     pub late: Vec<i8>,
     /// The lateness of the receiver's records at the sender (arrival against the sender's
@@ -714,6 +720,7 @@ mod tests {
             timeout_ms: 2000,
             block: MAX_BLOCK as u16,
             auto: Some((2, 8)),
+            profile: crate::late::Profile::Smooth,
             hosts: vec![
                 HostEntry { addr: "a".into(), name: "A".into(), nodes: vec![0] },
                 HostEntry { addr: "b".into(), name: "B".into(), nodes: vec![1] },
@@ -780,6 +787,7 @@ mod tests {
             timeout_ms: 5000,
             block: 448,
             auto: None,
+            profile: crate::late::Profile::Sharp,
             hosts: vec![
                 HostEntry { addr: "10.0.0.1:47890".into(), name: "a".into(), nodes: vec![0] },
                 HostEntry { addr: "10.0.0.2:47891".into(), name: "b".into(), nodes: vec![1, 2] },
@@ -802,6 +810,19 @@ mod tests {
             q.encode(&mut w);
             assert_eq!(Params::decode(&mut Reader::new(&w.0[6..])), ok.then_some(q), "{auto:?}");
         }
+        // The profile rides along (each one), and an unknown one is refused.
+        for profile in crate::late::Profile::ALL {
+            let q = Params { profile, ..p.clone() };
+            let mut w = Writer::new(kind::START);
+            q.encode(&mut w);
+            assert_eq!(Params::decode(&mut Reader::new(&w.0[6..])), Some(q));
+        }
+        let mut w = Writer::new(kind::START);
+        p.encode(&mut w);
+        let at = 6 + 4 + 1 + p.game.len() + 1 + 2 + 4 + 2 + 2;
+        assert_eq!(w.0[at], 0, "setup: the profile's byte");
+        w.0[at] = 2;
+        assert_eq!(Params::decode(&mut Reader::new(&w.0[6..])), None, "an unknown profile");
         let mut bad = p.clone();
         bad.hosts[1].nodes = vec![2, 1];
         let mut w = Writer::new(kind::START);

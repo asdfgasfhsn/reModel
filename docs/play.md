@@ -2314,7 +2314,9 @@ lockstep (`remodel-linknet`, `docs/hw/link-board.md` section 12). Sega Rally
 the game page's **Play together** (key L, or the pad's View button), then **Host a game**. The panel shows this
 machine's LAN address and port ("192.168.1.20:47890"), lists the players as
 they join with their round trip, and has **Start the game** (at least two
-players). `--net-players N` starts by itself once N players are in. The host
+players). `--net-players N` starts by itself once N players are in, and
+`--net-delay sharp|smooth` picks how the Automatic delay follows the network
+(below, "What must match"). The host
 is player 1: CAR 1, the master, and the one whose settings everyone runs
 (its own settings file for the store the game keeps them in: `eeprom.bin`, `io-settings.bin`
 or `sram.bin`; Super GT 24h's coin settings are in `sram.bin` as well, and are sent too; a file that is missing, of the wrong size, another set's or version's record or
@@ -2374,16 +2376,30 @@ delay, from the measured round trip (about one frame per 17 ms of one-way
 delay, plus one): on a wired LAN 1 or 2, over Wi-Fi 3 to 5. That is where it
 starts, not where it stays: with the host's **Input delay** setting on
 **Automatic** (the default; the game's settings, More tab, "Input delay
-(hosting)", or the launcher's game settings), the host watches how often frames
-are held, by itself and by the other players (each reports its share), and
-raises D when more than about a tenth of the frames over four seconds are held, or when 5% or more of those four seconds went in holds averaging a frame or longer on under 30% of the boundaries (late packets the pings' 95th percentile does not ask D for; not again for 2 minutes unless the time held fell by 30%), (it cannot tell a late packet from a late peer: a machine that is itself slow or loaded holds the others in the same way, and its lateness is not on the wire, so the host cannot leave those holds out; on a loaded machine D may rise on a clean link, which `link-net-test` allows when the machine's load is 3 or more or the hosts logged late frames; the `delay` line names the cause),
-and lowers it again, one frame at a time, after a long calm spell (25 s, at
-most 0.5% held), never below 2, never above 8, and slower to lower again after a
-lowering that had to be undone. With more than two machines it keeps a frame of slack over what the pings ask for when lowering, and a lowering that is followed within 40 s by this machine holding over 8% of its boundaries is undone at once (only this host's own holds are read, so holds that fall on a joiner alone after a lowering are not seen; indy500 with four machines on loopback: D 3 to 2, then 16 to 32% held on every machine for good; the others' reported shares count every held boundary from protocol 7; up to protocol 6 only run starts when the pings said D was enough). A raise after which the held share did not fall (under 70% of what it was), while the
-round trip's pings say D already covers the network, is the last one for 2
-minutes: holds that more D did not cure (a machine that makes fewer frames than
-the others, waited for at any D) used to take D from 2 to 8 and then minutes to
-come back. The host announces each change in its own
+(hosting)", or the launcher's game settings), the host sets D from how late the
+records arrive (below, "Lateness"): each pair of machines needs 1 + the
+half-sum of their lateness of each other's records + a quarter frame, rounded
+up, and D follows the largest need. It rises as soon as the need is above D,
+and comes down a frame at a time once the need has stayed lower, never below 2.
+How is the host's **delay profile**, `--net-delay sharp|smooth` on the host's
+command line (there is no menu entry; the joiners take the host's, it comes
+with the start):
+
+- **sharp** (the default): the need covers 95 records in 100 over about the
+  last 10 s, and comes down as soon as the last 5 s fit a lower D, a frame at
+  a time; D never goes above 5, and lateness beyond that is short holds. A
+  spike costs a frame or two for as long as it lasts and is gone a few
+  seconds after it ends: on the Over Rev spike below, D 2 to 4 and back to 2
+  7 s after its end.
+- **smooth**: 99 records in 100 over the last 512 frames (about 9 s), up to 8,
+  and a frame lower only after 30 s at or below it: fewer holds through a
+  spike, the extra frames kept longer (back within 60 s).
+
+A slow or loaded machine, a schedule offset, a pause and a change of D cancel
+out of the half-sum, so they do not move D (holds from a machine that makes
+fewer frames than the others are that machine's, and no D cures them); the
+held share is still shown and logged, and drives the schedule slip below.
+The host announces each change in its own
 record, a few frames ahead; every machine switches at the same frame, so the
 picture and the state stay what they would be anywhere (`docs/hw/link-board.md`
 section 12.7). The cost is felt as a frame later controls and the others' cars a
@@ -2478,10 +2494,9 @@ shows the effect.
 machines must make frames at one rate, and a machine following a 60 Hz display
 would make them 4% faster than one on the exact clock, so it would wait on the
 other at every frame. The
-Automatic delay does not count a hold that runs on boundary after boundary (a
-machine ahead of the others) as network trouble unless the pings say D is too
-short, and does not count the first 300 boundaries (about 5 seconds)
-(`docs/hw/link-board.md` section 12.7). On a 60 Hz display the exact clock
+Automatic delay reads the records' lateness, in which such an offset cancels,
+so a hold that runs on boundary after boundary (a machine ahead of the others)
+does not move D (`docs/hw/link-board.md` section 12.10). On a 60 Hz display the exact clock
 repeats a frame about every 24 refreshes (the usual judder of exact speed),
 which is inherent to one clock for every machine.
 Two machines on one clock keep a fixed offset between their frame times, so
@@ -2508,8 +2523,8 @@ neither has a setting or a flag.
   boundary held for over a quarter second shows "Waiting for Venom" in
   yellow.
 - *The Network section* of the Full overlay: five rows. The **verdict**
-  with its dot; **Delay** (auto or fixed), in frames and ms, "(limit)" at the
-  Automatic range's top; **Held, 10 s**: the boundaries that waited 1 ms or
+  with its dot; **Delay** (auto with the profile, or fixed), in frames and ms,
+  "(limit)" at the top of the Automatic range (5 for sharp); **Held, 10 s**: the boundaries that waited 1 ms or
   more, as a count of the last 575 (ten seconds) and a percent (yellow over
   10%, red over 30%), with a strip of them below, one column per
   boundary, taller for a longer hold (0 to 4 ms; red past a frame);
@@ -2561,23 +2576,22 @@ addresses. The logs (`play.log`, `--perf-log`) write the other players as P1
 to P8 too, in the verdict, `delay` and leave lines. The counters are kept in every network game, without
 `--perf-log`.
 
-**Lateness, and the coming delay rule (in shadow).** Each machine stamps its own
+**Lateness, which Automatic reads.** Each machine stamps its own
 record of a frame when it makes it and each other machine's record of the same
 frame when it arrives, from the moment the link is up (not while the games load);
 the half-sum of the two machines' lateness of each other's records, frame by frame,
 is the network's share of the time and nothing else (a
 slow machine, a schedule offset, a change of D or a pause cancel out:
-docs/hw/link-board.md section 12.10). A rule that sets D from it (the 99th
-percentile over the last 512 frames, plus a quarter frame) will replace the
-present one; for now it only runs alongside and is logged, D is still set as
-above. `--perf-log` writes a `late` line a second, `late D 2 shadow 2 target 2
-pairs P1-P2 0.25 offset P2 +1.2`: the D in force, the D the new rule would have
-set (on the host only), the D the pairs need, each pair's half-sum (99th
+docs/hw/link-board.md section 12.10). Each machine sends everyone its
+percentile of it (the profile's: 95th for sharp, 99th for smooth), rounded up
+to the quarter frame, and the host sets D from the largest ("What must match",
+above). `--perf-log` writes a `late` line a second, `late D 2 target 2
+profile sharp pairs P1-P2 0.25 offset P2 +1.2`: the D in force, the D the pairs
+need, the session's delay profile, each pair's half-sum (the profile's
 percentile, frames, rounded up to the quarter) and this machine's offset
-against each other one (ms, plus when this one is ahead), and a `late rule`
-line when the new rule would have changed D (with the D in force and the
-target at that moment). `net.txt` has the same under `lateness`, with each other machine's
-half-sums counted by whole frames.
+against each other one (ms, plus when this one is ahead); the `delay` line of a
+change names the pair that asked for it. `net.txt` has the same under `lateness`, with each other machine's
+half-sums counted by whole frames, and its `delay` line names the profile.
 
 *Test hooks.* `REMODEL_NET_FAULTS=latency=5,jitter=10,loss=1,dup=0,seed=7` adds
 `remodel link-net`'s faults to what the player sends; `remodel link-net --faults SPEC`
@@ -2599,7 +2613,7 @@ the session-start line in `play.log` is followed by a `net faults:` line. The te
 | `reorder=PCT`, `reordms=MS` | a datagram is held back `reordms` (default 10, randomised 0.5 to 1.5 times) longer, so later ones pass it |
 | `stall=MS`, `stallevery=S` | nothing is delivered for about `stall` ms (0.75 to 1.25 times), then all of it at once; a mean of `stallevery` seconds (default 10) between stalls, 0.5 to 1.5 times, from the seed |
 | `seed=N` | the seed |
-| `wifi-good`, `wifi-busy`, `wifi-bad`, `wifi-spiky`, `clean` | presets; later items override a preset's fields (`wifi-busy,seed=3,loss=2`) |
+| `wifi-good`, `wifi-busy`, `wifi-bad`, `wifi-spiky`, `overrev-spike`, `clean` | presets; later items override a preset's fields (`wifi-busy,seed=3,loss=2`) |
 
 Conditions that change over a run are `;`-separated phases: the first segment is
 the base (the seed, `cycle=1` to start over after the last phase, and the
@@ -2614,7 +2628,11 @@ included: `wifi-good` 2 ms + up to 4 ms, 0.1% loss; `wifi-busy` 4 + 12 ms, burst
 all, and 0.5% of datagrams held back 8 ms; `wifi-bad` 8 + 30 ms, bursts (1.5%, 8
 long, 80%) with 1.5% between, about 9.9% lost in all, 2% reordered by 20 ms and
 0.5% duplicated; `wifi-spiky` is `wifi-busy` with a 150 ms stall about every 8 s
-(a scan or power-save wake). `make link-net-test ONLY="wifi-presets wifi-phases"`
+(a scan or power-save wake). `overrev-spike` is the one measured, not picked: a
+two-machine Over Rev race whose round trip went from 25 ms to about 62 ms on
+average (95th percentile about 93 ms) in bursts mid-race; it is 12.5 ms each way
+for 40 s, then 20 s of eight bursts (2 s of 18.8 ms + up to 33.7 ms each way,
+0.5 s calm between), and again every minute (it cycles). `make link-net-test ONLY="wifi-presets wifi-phases"`
 runs two sessions under them and requires the hashes to equal `link-run`'s.
 The same faults shape the links of `make link-sim`, a simulator of whole sessions (the
 session, the delay rule, this player's pacer, holds, slip and verdict) on a made-up clock and
@@ -2705,7 +2723,8 @@ remodel --game srallyc --input "..." link-net --join 192.168.1.20:47890 --frames
 ```
 
 `--auto-delay [MIN:MAX]` (host) lets D follow the network as in the player (it
-starts at `--delay`, or from the round trip), `--delay-plan F:D,...` (host)
+starts at `--delay`, or from the round trip), `--net-delay sharp|smooth` (host)
+picks its profile as the player's does, `--delay-plan F:D,...` (host)
 announces D becoming D at the host's frame F (a test: the change takes effect a
 few frames later on every host). Each host logs `delay D -> D' from frame F` and
 a last line `delay schedule (for link-run --delay-at): F:D,F:D`; `remodel

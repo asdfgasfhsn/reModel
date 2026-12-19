@@ -196,6 +196,11 @@ pub struct Session {
     pub late: Vec<i8>,
     /// The stamps and samples `late` is made from (`late::Lateness`).
     pub lateness: Lateness,
+    /// When the socket was last read empty, and that time as of the read in progress: a record
+    /// taken now arrived after it, so it is stamped as arriving then (the earliest it can have
+    /// come), not when this machine got round to reading (after a frame's emulation, say).
+    drained_at: Option<Instant>,
+    seen_from: Option<Instant>,
     ours: BTreeMap<u64, u64>,
     recent: Vec<(u64, u64)>,
     epoch: Instant,
@@ -258,6 +263,7 @@ impl Session {
         let n_hosts = params.hosts.len();
         let names = crate::names::display_names(&params.hosts.iter().map(|h| h.name.clone()).collect::<Vec<_>>());
         let adaptive = params.auto.map(|(lo, hi)| (lo as usize, hi as usize));
+        let lateness = Lateness::new(n_hosts, me, params.profile);
         Session {
             net,
             grace: START_GRACE,
@@ -274,7 +280,9 @@ impl Session {
             made_pct: MADE_UNKNOWN,
             paused: false,
             late: (0..n_hosts).map(|h| if h == me { 0 } else { LATE_UNKNOWN }).collect(),
-            lateness: Lateness::new(n_hosts, me),
+            lateness,
+            drained_at: None,
+            seen_from: None,
             adaptive,
             ours: BTreeMap::new(),
             recent: Vec::new(),
@@ -592,9 +600,12 @@ impl Session {
     pub fn pump(&mut self) -> Vec<Event> {
         let mut events = std::mem::take(&mut self.queued);
         self.net.flush();
+        let now = self.now();
+        self.seen_from = self.drained_at;
         while let Some((bytes, from)) = self.net.recv() {
             self.receive(&bytes, from, &mut events);
         }
+        self.drained_at = Some(now);
         if self.end.is_none() {
             self.liveness();
             self.send_due();
@@ -1087,7 +1098,7 @@ impl Session {
             self.store[node].insert(f, rec.clone());
             self.advance(node);
             if node == self.nodes_of[h][0] {
-                self.lateness.arrive(h, f, now);
+                self.lateness.arrive(h, f, self.seen_from.map_or(now, |t| t.min(now)));
             }
             events.push(Event::Rec { node, frame: f, rec });
             got_new = true;

@@ -15,13 +15,12 @@
 //! * [`names`]: player user names.
 //! * [`setup`]: the lobby ([`Host`], [`Join`], [`Discovery`]) and the agreement.
 //! * [`session`]: records, acknowledgements, state checks, liveness, the end.
-//! * [`adapt`]: the decision rule of an adaptive D.
+//! * [`late`]: how late the others' records arrive, and the delay rule set on it ([`DelayRule`]).
 //! * [`driver`]: [`NetLink`], the boundary exchange over a hub.
 //! * [`pacer`]: [`NetPacer`], when a networked machine runs its frames (a timer, not redraws).
 //! * [`clock`]: the clock everything reads ([`SystemClock`], or a made-up [`SimClock`]).
 //! * [`sim`]: a deterministic simulator of whole sessions on a made-up clock and network.
 
-pub mod adapt;
 pub mod clock;
 pub mod driver;
 pub mod faults;
@@ -35,10 +34,10 @@ pub mod setup;
 pub mod sim;
 pub mod wire;
 
-pub use adapt::{Auto, Meter, AUTO_MAX, AUTO_MIN};
 pub use clock::{Clock, SharedClock, SimClock, SystemClock};
-pub use driver::{LateChange, Machines, NetLink, Notice, Shadow, StallStats, Step};
+pub use driver::{HeldShare, Machines, Need, NetLink, Notice, StallStats, Step};
 pub use faults::{Faults, Shaper};
+pub use late::{DelayRule, Profile, AUTO_MAX, AUTO_MIN};
 pub use mdns::{blocker, merge, Advert, Browser, Lobby, Mine, Txt};
 pub use names::{default_name, display_names, name_or_default, sanitize_name, MAX_NAME};
 pub use net::{lan_address, Net, Transport};

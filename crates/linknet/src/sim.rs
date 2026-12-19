@@ -145,8 +145,9 @@ impl Transport for SimTransport {
 pub struct Lobby {
     /// The starting D (None: the lobby's suggestion from its pings).
     pub delay: Option<usize>,
-    /// D follows the network within this range (the player's Automatic: 2 to 8).
+    /// D follows the network within this range (the player's Automatic: 2 to 8), and how.
     pub auto: Option<(usize, usize)>,
+    pub profile: crate::late::Profile,
     /// Bytes in a record's block.
     pub block: u16,
     pub timeout: Duration,
@@ -159,6 +160,7 @@ impl Default for Lobby {
         Lobby {
             delay: None,
             auto: Some((crate::AUTO_MIN, crate::AUTO_MAX)),
+            profile: crate::late::Profile::default(),
             block: 64,
             timeout: Duration::from_secs(5),
             check_every: 60,
@@ -192,6 +194,7 @@ pub fn lobby(clock: &Arc<SimClock>, net: &Network, n: usize, lobby: &Lobby) -> V
     let shared: SharedClock = clock.clone();
     let mut host = Host::on(config("p1", lobby), net.transport(0), shared.clone()).expect("host");
     host.set_auto_delay(lobby.auto);
+    host.set_delay_profile(lobby.profile);
     let mut joins: Vec<Option<Join>> = (1..n).map(|_| None).collect();
     let mut out: Vec<Option<Session>> = (0..n).map(|_| None).collect();
     let mut started = false;
@@ -442,10 +445,8 @@ pub struct Trace {
     pub d_path: Vec<(f64, usize)>,
     /// Boundaries passed by the end of each whole second.
     pub per_sec: Vec<u64>,
-    /// The lateness rule in shadow (`driver::Shadow`): its target at each change (s, target),
-    /// and on the session host the D it would set at each change, the first the starting D.
+    /// What the lateness says the link needs (`driver::Need::target`), at each change (s, target).
     pub targets: Vec<(f64, Option<usize>)>,
-    pub shadow_d: Vec<(f64, usize)>,
     pub ended: Option<(f64, End)>,
 }
 
@@ -480,16 +481,15 @@ impl Trace {
         self.targets.iter().filter(|x| x.0 >= t).filter_map(|x| x.1).chain(before).max()
     }
 
-    /// The shadow rule's D at `t` s.
-    pub fn shadow_at(&self, t: f64) -> usize {
-        self.shadow_d.iter().rev().find(|d| d.0 <= t).or(self.shadow_d.first()).map_or(0, |d| d.1)
+    /// The largest D from `t` s on.
+    pub fn d_max_from(&self, t: f64) -> usize {
+        self.d_path.iter().filter(|x| x.0 >= t).map(|x| x.1).chain([self.d_at(t)]).max().unwrap_or(0)
     }
 
-    /// The shadow rule's path as text, for messages: its D, then its targets.
-    pub fn shadow_text(&self) -> String {
-        let d = self.shadow_d.iter().map(|(t, d)| format!("{d}@{t:.1}s")).collect::<Vec<_>>().join(" ");
+    /// The paths of D and of the target as text, for messages.
+    pub fn path_text(&self) -> String {
         let tg = self.targets.iter().map(|(t, x)| format!("{}@{t:.1}s", x.map_or("-".into(), |x| x.to_string())));
-        format!("shadow D {d}; target {}", tg.collect::<Vec<_>>().join(" "))
+        format!("D {}; target {}", self.d_text(), tg.collect::<Vec<_>>().join(" "))
     }
 
     /// The path of D as text, for messages.
@@ -548,14 +548,9 @@ impl<E: Endpoint> Runner for SimRunner<'_, E> {
             if t.d_path.last().is_none_or(|x| x.1 != d) {
                 t.d_path.push((self.at, d));
             }
-            let sh = &self.end.link().shadow;
-            if t.targets.last().is_none_or(|x| x.1 != sh.target) {
-                t.targets.push((self.at, sh.target));
-            }
-            if let Some(r) = &sh.rule {
-                if t.shadow_d.last().is_none_or(|x| x.1 != r.d) {
-                    t.shadow_d.push((self.at, r.d));
-                }
+            let target = self.end.link().need.target;
+            if t.targets.last().is_none_or(|x| x.1 != target) {
+                t.targets.push((self.at, target));
             }
         }
         p
