@@ -37,7 +37,7 @@ pub mod wire;
 
 pub use adapt::{Auto, Meter, AUTO_MAX, AUTO_MIN};
 pub use clock::{Clock, SharedClock, SimClock, SystemClock};
-pub use driver::{Machines, NetLink, Notice, Shadow, StallStats, Step};
+pub use driver::{LateChange, Machines, NetLink, Notice, Shadow, StallStats, Step};
 pub use faults::{Faults, Shaper};
 pub use mdns::{blocker, merge, Advert, Browser, Lobby, Mine, Txt};
 pub use names::{default_name, display_names, name_or_default, sanitize_name, MAX_NAME};

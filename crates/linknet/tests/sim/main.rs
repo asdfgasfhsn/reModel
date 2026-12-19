@@ -684,6 +684,12 @@ fn shadow_a_slow_peer_moves_neither_the_target_nor_the_shadow_d() {
     assert_eq!(ds, vec![4, 3, 2], "{}", t.shadow_text());
     // About 30 s apart, the first once measured (about 6 s in).
     assert!((35.0..40.0).contains(&t.shadow_d[1].0) && (65.0..70.0).contains(&t.shadow_d[2].0), "{}", t.shadow_text());
+    // Each change as it was made: the D in force and the target then (the present rule went on
+    // raising D after).
+    let link = &w.m[0].end.link;
+    let ch: Vec<_> = link.shadow.changes.iter().map(|c| (c.d, c.in_force, c.target)).collect();
+    assert_eq!(ch, vec![(3, 5, Some(2)), (2, 8, Some(2))], "{:?}", link.shadow.changes);
+    assert_eq!(link.delay(), 8);
 }
 
 #[test]
@@ -707,6 +713,32 @@ fn shadow_after_an_outage_a_slow_link_gets_its_d_within_5_s() {
     assert_eq!(t.shadow_at(29.0), 2, "{}", t.shadow_text());
     assert!(t.shadow_at(39.0) == 5, "{}", t.shadow_text());
     assert!(t.target_max_from(34.0).unwrap() <= 6, "never above the need + 1: {}", t.shadow_text());
+}
+
+#[test]
+fn shadow_both_ends_measure_a_one_way_stall_alike() {
+    // 100 ms stalls about once a second on 1 -> 0 only. Machine 0 sees the stalled records
+    // arrive in bursts; every frame of a burst is sent back to machine 1, so both ends form the
+    // same half-sums (not machine 1 only each burst's newest and least late one).
+    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
+    let mut w = World::link(2, &lobby, pair(), |n| {
+        n.set_all(lo());
+        n.set_link(1, 0, Faults { latency_ms: 0.3, stall_ms: 100.0, stall_every_s: 1.0, seed: 9, ..Faults::default() });
+    });
+    w.run_until(60.0);
+    report("late-stall", &w);
+    let l0 = &w.m[0].end.link.sess.lateness;
+    let l1 = &w.m[1].end.link.sess.lateness;
+    // Half-sums of 2 frames or more.
+    let late = |h: &linknet::late::Hist| {
+        h.0[linknet::late::Hist::bucket(1.01 * linknet::late::FRAME_MS)..].iter().sum::<u64>()
+    };
+    let (a, b) = (late(&l0.hist[1]), late(&l1.hist[0]));
+    let (q0, q1) = (l0.quantile_ms(1).unwrap(), l1.quantile_ms(0).unwrap());
+    println!("late-stall half-sums of 2 frames or more: m0 {a}, m1 {b}; 99th percentiles {q0:.1} and {q1:.1} ms");
+    assert!(a > 100, "setup: stalled frames at machine 0: {:?}", l0.hist[1]);
+    assert!(b * 10 >= a * 9, "machine 1 forms {b} late half-sums, machine 0 {a}");
+    assert!((q0 - q1).abs() < 2.0, "99th percentiles: machine 0 {q0:.1} ms, machine 1 {q1:.1} ms");
 }
 
 #[test]

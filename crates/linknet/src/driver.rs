@@ -103,8 +103,19 @@ pub struct Shadow {
     pub target: Option<usize>,
     /// The rule and the D it would have set (the session host with an adaptive D only).
     pub rule: Option<LateRule>,
-    /// The rule's changes, `(ms since the session began, D)`, the last 64.
-    pub changes: Vec<(u64, usize)>,
+    /// The rule's changes, the last 64.
+    pub changes: Vec<LateChange>,
+}
+
+/// A change the lateness rule in shadow would have made, with what stood at that moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LateChange {
+    /// Ms since the session began.
+    pub ms: u64,
+    /// The rule's new D, the D in force and the target.
+    pub d: usize,
+    pub in_force: usize,
+    pub target: Option<usize>,
 }
 
 pub struct NetLink {
@@ -305,7 +316,7 @@ impl NetLink {
             if sh.changes.len() >= 64 {
                 sh.changes.remove(0);
             }
-            sh.changes.push((now, d));
+            sh.changes.push(LateChange { ms: now, d, in_force: self.cur_d, target: sh.target });
         }
     }
 

@@ -405,17 +405,11 @@ impl NetPlay {
     /// The shadow rule's changes since the last call, as log lines.
     pub fn take_late_lines(&mut self) -> Vec<String> {
         let sh = &self.link.shadow;
-        let new: Vec<(u64, usize)> =
-            sh.changes.iter().copied().filter(|c| self.late_seen.is_none_or(|s| c.0 > s)).collect();
+        let new: Vec<_> = sh.changes.iter().copied().filter(|c| self.late_seen.is_none_or(|s| c.ms > s)).collect();
         let mut out = Vec::new();
-        for (ms, d) in new {
-            self.late_seen = Some(ms);
-            out.push(format!(
-                "late rule     shadow D -> {d} at {:.1} s (D in force {}, target {})",
-                ms as f64 / 1000.0,
-                self.link.delay(),
-                sh.target.map_or("-".into(), |t| t.to_string())
-            ));
+        for c in new {
+            self.late_seen = Some(c.ms);
+            out.push(netverdict::late_rule_line(&c));
         }
         out
     }

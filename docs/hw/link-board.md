@@ -1069,10 +1069,11 @@ frames due (a byte; sent as "not known" until the player measures it); a flags b
 its game is paused, a menu or the launcher over it); per host, an acknowledgement (the frame
 up to which the sender holds all of that host's records), a byte of the network's share of
 the time between the sender and that host (the 99th percentile of the pair's half-sum of
-lateness, quarter frames, signed; -128 while not measured: 12.10), and the lateness of that
-host's record of one recent frame at the sender (a byte: frames before the sender's newest,
-255 for none; two bytes: quarter milliseconds, signed), which the receiver adds to its own
-lateness of the sender's record of that frame (12.10);
+lateness, quarter frames rounded up, signed; -128 while not measured: 12.10); a count (8 at
+most) and the lateness of the receiver's records at the sender for each frame the sender
+measured since its last packet to it, oldest first (a byte: frames before the sender's newest;
+two bytes: quarter milliseconds, signed), which the receiver adds to its own lateness of the
+sender's record of each frame (12.10);
 the sender's last eight checkpoint hashes, **the leave reports it knows** (`(leaver, reporter, frame held)` triples, 10 bytes each, only while someone has left: 12.3), **the drop frames agreed** (`(leaver, frame)`, 9 bytes each) and **every record of the sender's that
 the receiver has not acknowledged**, oldest first. Records are packed while the packet is
 under 1,200 bytes, one frame at least (a record of each of the sender's nodes); the largest
@@ -1633,9 +1634,17 @@ frame, `L_ij(f) + L_ji(f)` is the transit from j to i plus the transit from i to
 publish times cancel, so the clocks' offset, which machine is held, a pause, a change of D
 and a slow machine all drop out. Its half is the network's share; `(L_ij(f) - L_ji(f)) / 2`
 is the offset between the two schedules (positive: i ahead). Every data packet carries the
-sender's lateness of the receiver's records for the newest frame it has measured (12.2), and
-the receiver adds its own for the same frame: a half-sum a frame, for every pair, at both
-ends. Adding two percentiles each over its own window, as the review first proposed, does not
+sender's lateness of the receiver's records for each frame it has measured since its last
+packet to the receiver, oldest first, 8 at most (the rest go in the next packet; 12.2), and
+the receiver adds its own for the same frames: a half-sum a frame, for every pair, at both
+ends, but for the packets lost. Each frame is sent once. Sending only the newest frame
+measured, as first built, thinned one end: records that arrive together after a stall are
+measured together, and only the last and least late of them was sent back, so the end that
+did not see the stall never formed the stall's half-sums (the simulator's `late-stall`, 100
+ms stalls about once a second one way, 60 s: 178 half-sums of 2 frames or more at the end
+that saw them and 85 at the other, 99th percentiles 40.8 and 23.4 ms; sent whole, 178 and
+179, 40.8 ms at both; the larger of the two ends, which `pairs` takes, had hidden it from the
+target, not from each end's histogram and offset). Adding two percentiles each over its own window, as the review first proposed, does not
 work: when the offset moves (a slow machine, a change of D, a pause) each side's window holds
 the old offset and the new for its length, and the sum of their high ends reads the move as
 lateness (in the simulator, a slow joiner read as D 3 for 9 s after every change of D, and
@@ -1645,7 +1654,8 @@ still loading its game reads the network late by the load).
 **The rule.** Each host keeps the last 512 half-sums per other host (about 9 s) and sends
 their 99th percentile in every packet. Any host can then work out every pair, from both ends
 (the larger counts): a pair needs `D = 1 + ceil(half + 0.25)` (frames; a quarter frame of
-margin), and the target is the largest need of the pairs still in, within the adaptive range
+margin; the percentile is sent rounded up to the quarter frame, so the rounding never eats into
+the margin), and the target is the largest need of the pairs still in, within the adaptive range
 (2 to 8). The rule, on the session host: raise to the target as soon as it is above D (at
 most once a second), lower by one once the target has stayed at or below D - 1 for 30 s.
 Nothing else: the measure does not depend on D, so a raise cannot be futile and a lowering
@@ -1671,6 +1681,7 @@ D in force that very second is a note.
 | ctl-2: 4 s outage at 30 s, then 50 ms each way | D 2 at about half speed | D 5 at 34.3 s, as the link comes back |
 | pace-3 and 10 s and 30 s pauses on each machine | D 2 | target 2, D 2 |
 | three machines, 25 ms only between the two joiners | D 2 | target 3 from the joiners' rows; back to 2 when one leaves |
+| `late-stall`: 100 ms stalls about once a second, one way | D 3 at 8 s | target 4 to 5, D 4 at 6.7 s, 5 at 7.9 s; the same half-sums at both ends |
 | `wifi-bad` preset, three machines | D 4 at 12 s, 5, 6, 7 at 91 s | D 5 at 10 s (target 4 to 5; down to 4 at 88 s, 5 again at 91 s) |
 
 These are the simulator's numbers. **Measured** (`make link-boot-matrix` on Sega Rally, Over
@@ -1686,7 +1697,16 @@ reached 7, 6 and 7. The target was over the D in force + 1 for one second in eac
 Indy 500 one over the most D reached in the next 5 s (8 against 6; 7 came 9 s later), so the
 shadow criterion is met on Sega Rally and Over Rev and missed by a frame for one second on
 Indy 500. Once the faults ended the half-sum went to 0 and the target to 2 within the
-window (about 9 s).
+window (about 9 s). Re-run after every measured frame was sent back and the percentile was
+sent rounded up (a, e and f3 on the same three games, 2026-12-19): 9 of 9 cases passed; in e
+the half-sum's percentile was 5.75 frames on all three and the target 7, over the D 5 in force
++ 1 for 1 to 2 s, within 1 of the most D the present rule reached within 5 s (6 on all
+three); elsewhere the half-sum was 0.25 (rounded up) and the target 2 (Indy 500's 8 in the
+first run came from a percentile of 6.0 frames; this run's 5.75 is run-to-run variance, not
+the fix: the criterion sits on its edge in e). The 5 s look-ahead is the implementer's reading
+of the review's criterion and awaits the owner's decision: read strictly, against the D in
+force each second, every e case fails for 1 to 2 s. Not yet run: a logged session between
+two machines (stage 5's acceptance asks for one).
 
 ## 13. Internet play, next (not built)
 

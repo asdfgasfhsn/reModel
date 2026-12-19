@@ -668,6 +668,18 @@ pub fn late_line(stamp: &str, d: usize, sh: &linknet::Shadow, offsets: &[(usize,
     )
 }
 
+/// The perf-log's line for a change the lateness rule in shadow would have made: the D in force
+/// and the target as they were at that moment.
+pub fn late_rule_line(c: &linknet::LateChange) -> String {
+    format!(
+        "late rule     shadow D -> {} at {:.1} s (D in force {}, target {})",
+        c.d,
+        c.ms as f64 / 1000.0,
+        c.in_force,
+        opt(c.target)
+    )
+}
+
 /// The lateness section of `net.txt`: the shadow rule's target and D, its changes, the pairs,
 /// and per other machine the offset and the histogram of half-sums (whole frames).
 pub fn late_txt(sh: &linknet::Shadow, offsets: &[(usize, f64)], hists: &[(usize, linknet::late::Hist)]) -> Vec<String> {
@@ -678,8 +690,7 @@ pub fn late_txt(sh: &linknet::Shadow, offsets: &[(usize, f64)], hists: &[(usize,
         pair_text(&sh.pairs)
     )];
     if !sh.changes.is_empty() {
-        let c: Vec<String> =
-            sh.changes.iter().map(|(ms, d)| format!("D {d} at {:.1} s", *ms as f64 / 1000.0)).collect();
+        let c: Vec<String> = sh.changes.iter().map(|c| format!("D {} at {:.1} s", c.d, c.ms as f64 / 1000.0)).collect();
         v.push(format!("  its changes  {}", c.join(", ")));
     }
     for (h, hist) in hists {
@@ -1061,8 +1072,9 @@ mod tests {
             pairs: vec![linknet::late::Pair { a: 0, b: 1, half: 0.5, need: 2 }],
             target: Some(2),
             rule: Some(linknet::late::LateRule::new(3, 2, 8)),
-            changes: vec![(40_000, 3)],
+            changes: vec![linknet::LateChange { ms: 40_000, d: 3, in_force: 2, target: Some(3) }],
         };
+        assert_eq!(late_rule_line(&sh.changes[0]), "late rule     shadow D -> 3 at 40.0 s (D in force 2, target 3)");
         let late = late_txt(&sh, &[(1, -2.5)], &[(1, hist)]);
         assert_eq!(
             late_line("", 4, &sh, &[(1, -2.5)]),

@@ -2562,7 +2562,7 @@ to P8 too, in the verdict, `delay` and leave lines. The counters are kept in eve
 `--perf-log`.
 
 **Lateness, and the coming delay rule (in shadow).** Each machine stamps its own
-record of a frame when it sends it and each other machine's record of the same
+record of a frame when it makes it and each other machine's record of the same
 frame when it arrives; the half-sum of the two machines' lateness of each other's
 records, frame by frame, is the network's share of the time and nothing else (a
 slow machine, a schedule offset, a change of D or a pause cancel out:
@@ -2570,11 +2570,12 @@ docs/hw/link-board.md section 12.10). A rule that sets D from it (the 99th
 percentile over the last 512 frames, plus a quarter frame) will replace the
 present one; for now it only runs alongside and is logged, D is still set as
 above. `--perf-log` writes a `late` line a second, `late D 2 shadow 2 target 2
-pairs P1-P2 0.09 offset P2 +1.2`: the D in force, the D the new rule would have
+pairs P1-P2 0.25 offset P2 +1.2`: the D in force, the D the new rule would have
 set (on the host only), the D the pairs need, each pair's half-sum (99th
-percentile, frames) and this machine's offset against each other one (ms, plus
-when this one is ahead), and a `late rule` line when the new rule would have
-changed D. `net.txt` has the same under `lateness`, with each other machine's
+percentile, frames, rounded up to the quarter) and this machine's offset
+against each other one (ms, plus when this one is ahead), and a `late rule`
+line when the new rule would have changed D (with the D in force and the
+target at that moment). `net.txt` has the same under `lateness`, with each other machine's
 half-sums counted by whole frames.
 
 *Test hooks.* `REMODEL_NET_FAULTS=latency=5,jitter=10,loss=1,dup=0,seed=7` adds

@@ -814,6 +814,7 @@ impl Session {
             drops.extend(d.decided.map(|f| (p as u8, f)));
         }
         let first = acked + 1;
+        let stamps = self.lateness.take_stamps(h, self.latest);
         Data {
             session: self.params.session,
             me: self.me as u8,
@@ -823,7 +824,7 @@ impl Session {
             flags: if self.paused { FLAG_PAUSED } else { 0 },
             acks: (0..hosts).map(|k| if k == self.me { 0 } else { self.held_of(k) }).collect(),
             late: (0..hosts).map(|k| self.late.get(k).copied().unwrap_or(LATE_UNKNOWN)).collect(),
-            stamps: (0..hosts).map(|k| self.lateness.stamp_for(k, self.latest)).collect(),
+            stamps,
             hashes: self.recent.clone(),
             reports,
             drops,
@@ -1019,9 +1020,10 @@ impl Session {
             }
             p.latest = p.latest.max(latest);
             p.acked = p.acked.max(d.acks[self.me]);
-            let (back, q) = d.stamps[self.me];
-            if (back, q) != STAMP_NONE && back as u64 <= latest {
-                self.lateness.heard(h, latest - back as u64, q as f32 / 4.0);
+            for &(back, q) in &d.stamps {
+                if back as u64 <= latest {
+                    self.lateness.heard(h, latest - back as u64, q as f32 / 4.0);
+                }
             }
             for (k, a) in d.acks.iter().enumerate().take(p.holds.len()) {
                 p.holds[k] = p.holds[k].max(*a);

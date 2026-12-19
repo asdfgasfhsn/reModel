@@ -14,10 +14,13 @@
 //! does not move it.
 //!
 //! The sum is made frame by frame: each data packet carries the sender's lateness of the
-//! receiver's records for one recent frame (`wire::Data::stamps`), and the receiver adds its own
-//! for the same frame. (Adding two percentiles each taken over its own window instead mixes the
-//! offset before and after a change: a slow peer or a change of D read as a frame of lateness for
-//! the window's length.) Each host keeps the last [`WINDOW`] half-sums per peer and sends their
+//! receiver's records for the frames measured since its last packet to it, oldest first, up to
+//! `wire::MAX_STAMPS` (`wire::Data::stamps`), and the receiver adds its own for the same frames.
+//! Every frame measured is sent once: a burst of records that arrive together (a stall, loss
+//! recovery) is measured and sent whole, not only its newest and least late frame, so both ends
+//! of a pair form the same half-sums (but for packets lost). (Adding two percentiles each taken
+//! over its own window instead mixes the offset before and after a change: a slow peer or a
+//! change of D read as a frame of lateness for the window's length.) Each host keeps the last [`WINDOW`] half-sums per peer and sends their
 //! 99th percentile in every packet (`wire::Data::late`, quarter frames); any host can then work
 //! out every pair ([`pairs`]) and the D they need ([`target`]). [`LateRule`] is the rule that
 //! will set D from it; for now it runs in the shadow of the present rule (`adapt::Auto`) and is
@@ -26,7 +29,7 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
-use crate::wire::{LATE_UNKNOWN, STAMP_NONE};
+use crate::wire::{LATE_UNKNOWN, MAX_STAMPS};
 
 /// The game's frame period, ms.
 pub const FRAME_MS: f64 = 1000.0 / model2::pacing::FPS;
@@ -46,6 +49,9 @@ pub const WARMUP_FRAMES: u64 = 300;
 /// Frames kept by frame number (more than any two machines are apart: 8 frames of lag and D,
 /// and the frames a stamp spends on its way back).
 const KEEP: usize = 512;
+/// Frames measured and not yet sent, kept per peer at most (the oldest go first: a peer not sent
+/// to for this long is gone or about to be).
+const PENDING: usize = 256;
 
 /// The rule's pace: a raise at most this often, a lowering after the target has stayed below D
 /// this long.
@@ -71,7 +77,8 @@ impl<T: Copy> Ring<T> {
 }
 
 /// A histogram of half-sums, whole frames: bucket 0 is a frame or more below zero (none, on a
-/// sane clock), bucket `k` up to `k - 1` frames, the last [`Hist::BUCKETS`]` - 2` frames or more.
+/// sane clock), bucket `k` (1 to [`Hist::BUCKETS`]` - 2`) over `k - 2` frames up to `k - 1`, the
+/// last over [`Hist::BUCKETS`]` - 3` (9) frames.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Hist(pub [u64; Hist::BUCKETS]);
 
@@ -104,9 +111,9 @@ pub struct Lateness {
     published: Ring<Instant>,
     /// By host: arrivals of its records (its first node's).
     arrived: Vec<Ring<Instant>>,
-    /// By host: `L_me,h` (ms) by frame, and the newest frame of it.
+    /// By host: `L_me,h` (ms) by frame, and the frames of it not yet sent to host h, oldest first.
     mine: Vec<Ring<f32>>,
-    newest: Vec<Option<u64>>,
+    unsent: Vec<VecDeque<u64>>,
     /// By host: `L_h,me` (ms) by frame, as host h sent it.
     theirs: Vec<Ring<f32>>,
     /// By host: the last [`WINDOW`] half-sums and half-differences (ms).
@@ -124,7 +131,7 @@ impl Lateness {
             published: Ring::new(),
             arrived: vec![Ring::new(); hosts],
             mine: vec![Ring::new(); hosts],
-            newest: vec![None; hosts],
+            unsent: vec![VecDeque::new(); hosts],
             theirs: vec![Ring::new(); hosts],
             halves: vec![VecDeque::new(); hosts],
             offsets: vec![VecDeque::new(); hosts],
@@ -168,21 +175,24 @@ impl Lateness {
             return;
         }
         self.mine[h].put(frame, ms as f32);
-        if self.newest[h].is_none_or(|n| n < frame) {
-            self.newest[h] = Some(frame);
+        let q = &mut self.unsent[h];
+        if q.len() >= PENDING {
+            q.pop_front();
         }
+        q.push_back(frame);
         if let Some(t) = self.theirs[h].get(frame) {
             self.pair(h, ms as f32, t);
         }
     }
 
-    /// Host `h` says its lateness of this host's record of `frame` was `ms`.
+    /// Host `h` says its lateness of this host's record of `frame` was `ms`. (A warm-up frame
+    /// needs no check here: [`Lateness::mine`] keeps none, so it makes no pair.)
     pub fn heard(&mut self, h: usize, frame: u64, ms: f32) {
-        if h == self.me || h >= self.hosts() || frame < WARMUP_FRAMES || self.gone[h] {
+        if h == self.me || h >= self.hosts() || self.gone[h] {
             return;
         }
         if self.theirs[h].get(frame).is_some() {
-            // The same stamp again (it rides in every packet until a newer frame's is made).
+            // The same stamp again (a packet sent twice).
             return;
         }
         self.theirs[h].put(frame, ms);
@@ -203,17 +213,25 @@ impl Lateness {
         self.hist[h].0[Hist::bucket(half as f64)] += 1;
     }
 
-    /// What to tell host `h` (`wire::Data::stamps`), with `latest` the sender's newest frame:
-    /// its record of the newest frame measured here and how late it was, in quarter ms.
-    pub fn stamp_for(&self, h: usize, latest: u64) -> (u8, i16) {
-        let Some(f) = self.newest.get(h).copied().flatten().filter(|&f| f <= latest && latest - f < 255) else {
-            return STAMP_NONE;
-        };
-        match self.mine[h].get(f) {
-            // A lateness beyond what the field holds (seconds: a pause) is not sent.
-            Some(ms) if (ms * 4.0).abs() < i16::MAX as f32 => ((latest - f) as u8, (ms * 4.0).round() as i16),
-            _ => STAMP_NONE,
+    /// What to tell host `h` in the packet now sent to it (`wire::Data::stamps`), with `latest`
+    /// the sender's newest frame: its records of the frames measured here since the last packet
+    /// to it, oldest first, [`MAX_STAMPS`] at most (the rest go in the next), each as (frames
+    /// before `latest`, quarter ms late). Each is sent once.
+    pub fn take_stamps(&mut self, h: usize, latest: u64) -> Vec<(u8, i16)> {
+        let mut out = Vec::new();
+        let Some(q) = self.unsent.get_mut(h) else { return out };
+        while out.len() < MAX_STAMPS {
+            let Some(f) = q.pop_front() else { break };
+            match self.mine[h].get(f) {
+                // Too far back for the field (a peer not sent to for seconds), or a lateness
+                // beyond what it holds (seconds: a pause): not sent.
+                Some(ms) if f <= latest && latest - f <= u8::MAX as u64 && (ms * 4.0).abs() < i16::MAX as f32 => {
+                    out.push(((latest - f) as u8, (ms * 4.0).round() as i16))
+                }
+                _ => {}
+            }
         }
+        out
     }
 
     /// Host `h` has left: its half-sums go, and it is measured no more.
@@ -261,9 +279,10 @@ fn quantile(s: &VecDeque<f32>, p: f64) -> Option<f64> {
     Some(*x as f64)
 }
 
-/// `ms` in quarter frames, rounded, saturating (never [`LATE_UNKNOWN`]).
+/// `ms` in quarter frames, rounded up (a half-sum sent rounded down would eat into
+/// [`MARGIN`]), saturating (never [`LATE_UNKNOWN`]).
 pub fn quarters(ms: f64) -> i8 {
-    (ms / FRAME_MS * 4.0).round().clamp(-127.0, 127.0) as i8
+    (ms / FRAME_MS * 4.0).ceil().clamp(-127.0, 127.0) as i8
 }
 
 /// The D a half-sum of `half` frames needs: `1 + ceil(half + MARGIN)`, at least 1.
@@ -400,15 +419,21 @@ mod tests {
                     l[1].arrive(0, f, t0 + ms(t))
                 }
             }
-            // Each tells the other its newest lateness (as a data packet would), the quarter ms
+            // Each tells the other what it has measured (as a data packet would), the quarter ms
             // the wire has.
             for (a, b) in [(0, 1), (1, 0)] {
-                let (back, q) = l[a].stamp_for(b, f);
-                if (back, q) != STAMP_NONE {
-                    l[b].heard(a, f - back as u64, q as f32 / 4.0);
-                }
+                tell(l, a, b, f);
             }
         }
+    }
+
+    /// Host `a`'s packet to host `b`, sent when `a`'s newest frame is `latest`: its stamps.
+    fn tell(l: &mut [Lateness; 2], a: usize, b: usize, latest: u64) -> usize {
+        let st = l[a].take_stamps(b, latest);
+        for &(back, q) in &st {
+            l[b].heard(a, latest - back as u64, q as f32 / 4.0);
+        }
+        st.len()
     }
 
     #[test]
@@ -446,13 +471,23 @@ mod tests {
         let mut l = [Lateness::new(2, 0), Lateness::new(2, 1)];
         feed(&mut l, t0, 1, WARMUP_FRAMES - 1, |_| 0.0, |_| 5000.0, |_| 5000.0);
         assert_eq!(l[0].halves(1).count(), 0, "the warm-up is not measured");
-        assert_eq!(l[0].stamp_for(1, WARMUP_FRAMES), STAMP_NONE);
-        // A lateness of seconds is not sent (the field holds 8 s), nor one 255 frames back.
-        feed(&mut l, t0, WARMUP_FRAMES, 1, |_| 0.0, |_| 9000.0, |_| 1.0);
-        assert_eq!(l[1].stamp_for(0, WARMUP_FRAMES), STAMP_NONE);
-        assert_ne!(l[0].stamp_for(1, WARMUP_FRAMES), STAMP_NONE);
-        assert_eq!(l[0].stamp_for(1, WARMUP_FRAMES + 255), STAMP_NONE);
-        assert_eq!(l[0].stamp_for(1, WARMUP_FRAMES - 1), STAMP_NONE, "not a frame after latest");
+        assert_eq!(l[0].take_stamps(1, WARMUP_FRAMES), vec![]);
+        // A lateness of seconds is not sent (the field holds 8 s).
+        let one = |l: &mut [Lateness; 2], f: u64, t01: f64| {
+            let p = 1000.0 + f as f64 * FRAME_MS;
+            l[0].publish(f, t0 + ms(p));
+            l[0].arrive(1, f, t0 + ms(p + t01));
+        };
+        one(&mut l, WARMUP_FRAMES, 9000.0);
+        assert_eq!(l[0].take_stamps(1, WARMUP_FRAMES), vec![]);
+        // 255 frames back is sent, 256 is not; nor a frame after latest; each once.
+        for (f, latest, want) in
+            [(400, 655, vec![(255, 4)]), (401, 657, vec![]), (402, 401, vec![]), (403, 403, vec![(0, 4)])]
+        {
+            one(&mut l, f, 1.0);
+            assert_eq!(l[0].take_stamps(1, latest), want, "frame {f}, latest {latest}");
+            assert_eq!(l[0].take_stamps(1, latest), vec![], "sent once");
+        }
         // A stamp heard twice counts once.
         let mut m = Lateness::new(2, 0);
         m.publish(WARMUP_FRAMES, t0);
@@ -471,6 +506,57 @@ mod tests {
         m.arrive(0, WARMUP_FRAMES + 2, t0);
         m.heard(0, WARMUP_FRAMES + 2, 0.0);
         assert_eq!(m.halves(0).count(), 0);
+    }
+
+    #[test]
+    fn a_burst_of_records_is_measured_whole_at_both_ends() {
+        // Host 1's records to host 0 stall 100 ms once a second and then arrive together; each
+        // host publishes a frame every frame period and sends a packet with it. Both ends must
+        // form the same half-sums: the stalled frames' too, not only each burst's newest (and
+        // least late) one.
+        let t0 = Instant::now();
+        let mut l = [Lateness::new(2, 0), Lateness::new(2, 1)];
+        let p = |f: u64| 1000.0 + f as f64 * FRAME_MS;
+        let stall_end = |t: f64| {
+            let s = t.rem_euclid(1000.0);
+            (s < 100.0).then_some(t - s + 100.0)
+        };
+        // (time, host, frame, own): an own record published (and a packet sent), or the other's
+        // arriving.
+        let mut ev: Vec<(f64, usize, u64, bool)> = Vec::new();
+        for f in 1..2000 {
+            ev.push((p(f), 0, f, true));
+            ev.push((p(f), 1, f, true));
+            ev.push((p(f) + 2.0, 1, f, false));
+            ev.push((stall_end(p(f)).unwrap_or(p(f)) + 2.0, 0, f, false));
+        }
+        ev.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.3.cmp(&a.3)));
+        let mut sent = 0;
+        for (t, h, f, own) in ev {
+            if own {
+                l[h].publish(f, t0 + ms(t));
+                sent = sent.max(tell(&mut l, h, 1 - h, f));
+            } else {
+                l[h].arrive(1 - h, f, t0 + ms(t));
+            }
+        }
+        assert!(sent > 1, "a burst is sent in one packet");
+        assert!(l[0].hist[1].0[Hist::bucket(50.0)] > 50, "setup: stalled frames {:?}", l[0].hist[1]);
+        assert_eq!(l[0].hist[1], l[1].hist[0], "the same half-sums at both ends");
+        let (q0, q1) = (l[0].quantile_ms(1).unwrap(), l[1].quantile_ms(0).unwrap());
+        assert!(q0 > 40.0 && (q0 - q1).abs() < 0.2, "{q0} {q1}");
+    }
+
+    #[test]
+    fn the_buckets() {
+        let f = FRAME_MS;
+        for (frames, k) in
+            [(-3.0, 0), (-1.0, 0), (-0.5, 1), (0.0, 1), (0.5, 2), (1.0, 2), (1.01, 3), (8.9, 10), (9.5, 11), (40.0, 11)]
+        {
+            assert_eq!(Hist::bucket(frames * f), k, "{frames} frames");
+        }
+        let labels: Vec<String> = [0, 1, 2, 10, 11].into_iter().map(Hist::label).collect();
+        assert_eq!(labels, ["<=-1", "-1..0", "0..1", "8..9", ">9"]);
     }
 
     #[test]
@@ -506,6 +592,10 @@ mod tests {
         // 50 ms each way: about 2.9 frames, D 5.
         assert_eq!(need(50.0 / FRAME_MS), 5);
         assert_eq!(quarters(FRAME_MS), 4);
+        // Rounded up: 0.8 frames is sent as 1.0 and needs D 3, as 0.8 does.
+        assert_eq!(quarters(0.8 * FRAME_MS), 4);
+        assert_eq!(need(quarters(0.8 * FRAME_MS) as f64 / 4.0), need(0.8));
+        assert_eq!(quarters(-0.3 * FRAME_MS), -1);
         assert_eq!(quarters(-1e9), -127);
         assert_eq!(quarters(1e9), 127);
         let u = LATE_UNKNOWN;
