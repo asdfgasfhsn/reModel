@@ -57,6 +57,8 @@ CHANGE = re.compile(r"^(\d+) -> (\d+) ")
 ASKS = re.compile(r"the lateness asks for (\d+)")
 DROP = re.compile(r"net link play: (P\d+) dropped at frame (\d+)")
 LEFT = re.compile(r"net link play: (P\d+) left")
+# A machine back from a pause (crates/play/src/main.rs): how long, and the frame it stopped at.
+RESUME = re.compile(r"^\[\s*([\d.]+)s\] resume\s+paused ([\d.]+) s; clock reset \(epoch at frame (\d+)")
 
 
 def meta(case):
@@ -74,7 +76,7 @@ def player(path, scenario, after=None, lines=None):
     """Everything measured from one player's log (`after`: the seconds past link ready the
     harness ran it for; what comes later is not judged; `lines`: the log's lines, not read
     from `path`, for the self-test)."""
-    r = {"log": os.path.basename(path), "net": [], "late": [], "verdicts": [], "delays": [], "drops": [], "left": []}
+    r = {"log": os.path.basename(path), "net": [], "late": [], "verdicts": [], "delays": [], "drops": [], "left": [], "pauses": []}
     ready = None
     for line in lines if lines is not None else open(path, errors="replace"):
         line = line.rstrip("\n")
@@ -90,6 +92,10 @@ def player(path, scenario, after=None, lines=None):
             num = lambda x: int(x) if x.isdigit() else None
             halves = [float(x) for x in re.findall(r"P\d+-P\d+ ([\d.-]+)", pairs)]
             r["late"].append((float(t), int(d), prof, num(tg), max(halves, default=None)))
+            continue
+        m = RESUME.match(line)
+        if m:
+            r["pauses"].append((float(m.group(1)), float(m.group(2)), int(m.group(3))))
             continue
         m = READY.search(line)
         if m and ready is None:
@@ -476,8 +482,11 @@ RACE_SPEED = 99.0
 RACE_WINDOW = 95.0
 RACE_CHANGES = 4
 RACE_UNDERRUNS_10MIN = 2.0
-# A pause or an outage: an interval of the once-a-second `net` lines in which no frame was
-# made, or one this much longer than a second (a paused player logs no `net` line).
+# A freeze: an interval of the once-a-second `net` lines in which no frame was made, or one
+# this much longer than a second (a paused player logs no `net` line). A freeze is a pause when
+# a machine of the race logged one (`resume  paused N s; clock reset (epoch at frame F ...)`)
+# within the D in force (+ 1) of the frames the freeze spans: the paused machine stops at F, the
+# others wait at F + D or so. A pause is left out of the race's numbers; any other freeze fails.
 RACE_GAP_S = 2.5
 # After a calm link (the lateness target back at or below the lobby's D), D back at or below
 # the lobby's D within this many seconds, by profile.
@@ -488,19 +497,40 @@ NET_VERDICTS = ("The network is slower", "Network spikes")
 RACE_VERDICT_LOOKBACK_S = 5.0
 
 
-def race_freezes(pts):
-    """The intervals (index k: pts[k] to pts[k + 1]) left out of a race's speed and underruns:
-    the pauses and outages (no frame made, or a gap in the lines), and next to each the partial
-    second at its edge when it runs under RACE_WINDOW (a 5 s window holding it would read
-    about 90%)."""
+def race_freezes(pts, pause_frames=()):
+    """A race's freezes (see RACE_GAP_S) in the intervals k (pts[k] to pts[k + 1]): (the pauses,
+    the other freezes, each as (from s, length s) with the partial second at each edge when it
+    runs under RACE_WINDOW, and the intervals left out of the speed, the windows and the underruns:
+    the pauses with those edges; a 5 s window holding an edge would read about 90%)."""
     rate = [(b[1] - a[1]) / (b[0] - a[0]) / ARCADE_FPS * 100 if b[0] > a[0] else 0.0 for a, b in zip(pts, pts[1:])]
     frozen = {k for k, (a, b) in enumerate(zip(pts, pts[1:])) if b[1] == a[1] or b[0] - a[0] > RACE_GAP_S}
-    edges = {j for k in frozen for j in (k - 1, k + 1) if 0 <= j < len(rate) and j not in frozen and rate[j] < RACE_WINDOW}
-    return frozen, frozen | edges
+    runs = []  # consecutive frozen intervals
+    for k in sorted(frozen):
+        if runs and runs[-1][-1] == k - 1:
+            runs[-1].append(k)
+        else:
+            runs.append([k])
+    pauses, others, out = [], [], set()
+    for run in runs:
+        lo, hi = run[0], run[-1]
+        if lo - 1 >= 0 and lo - 1 not in frozen and rate[lo - 1] < RACE_WINDOW:
+            lo -= 1
+        if hi + 1 < len(rate) and hi + 1 not in frozen and rate[hi + 1] < RACE_WINDOW:
+            hi += 1
+        tol = max(pts[k][2] for k in run) + 1
+        f0, f1 = pts[run[0]][1], pts[run[-1] + 1][1]
+        span = (pts[lo][0], round(pts[hi + 1][0] - pts[lo][0], 1))
+        if any(f0 - tol <= f <= f1 + tol for f in pause_frames):
+            pauses.append(span)
+            out |= set(range(lo, hi + 1))
+        else:
+            others.append(span)
+    return pauses, others, out
 
 
-def race_judge(i, p):
-    """One machine of a race: (checks as (ok, text), lines to print), or None and why."""
+def race_judge(i, p, pause_frames=None):
+    """One machine of a race: (checks as (ok, text), lines to print), or None and why.
+    `pause_frames`: the frames every machine of the race paused at (default: this one's)."""
     net = p["net"]
     if len(net) < 10:
         return None, "too few net lines (was it run with --perf-log?)"
@@ -508,7 +538,9 @@ def race_judge(i, p):
     pts = [x for x in net if start <= x[0] <= end]
     if len(pts) < 2:
         return None, f"under {RACE_WARMUP_S:.0f} s of net lines after the warm-up"
-    frozen, out = race_freezes(pts)
+    if pause_frames is None:
+        pause_frames = [f for _t, _s, f in p["pauses"]]
+    pauses, others, out = race_freezes(pts, pause_frames)
     pairs = list(zip(pts, pts[1:]))
     made = sum(b[1] - a[1] for k, (a, b) in enumerate(pairs) if k not in out)
     secs = sum(b[0] - a[0] for k, (a, b) in enumerate(pairs) if k not in out)
@@ -528,7 +560,7 @@ def race_judge(i, p):
     a, b = pts[0], pts[-1]
     held = (b[6] - a[6]) / (b[5] - a[5]) * 100 if b[5] > a[5] else 0.0
     mins = secs / 60
-    # Underruns: those in the intervals left out (a pause, its edges, an outage) are not the link's.
+    # Underruns: those in the intervals left out (a pause and its edges) are not the link's.
     under = sum(y[4] - x[4] for k, (x, y) in enumerate(pairs) if k not in out)
     under_out = b[4] - a[4] - under
     changes = [c for c in p["changes"] if c[0] >= net[0][0]]
@@ -562,14 +594,16 @@ def race_judge(i, p):
         near = [x for x in late if t - RACE_VERDICT_LOOKBACK_S <= x[0] <= t]
         if near and not any(x[3] is not None and x[3] > x[1] for x in near):
             unfit.append((round(t), v[:40]))
+    unmet = [u for u in p["unmet"] if start <= p["t0"] + u[0] <= end]
     checks = [
+        (not others, f"freezes not from a pause (s, length s): {[(round(t), n) for t, n in others[:20]] or 'none'}"),
         (avg is not None and avg >= RACE_SPEED, f"speed {avg and round(avg, 1)}% (want {RACE_SPEED:.0f}%+)"),
         (low is None or low[1] >= RACE_WINDOW, f"lowest 5 s window {low and round(low[1])}% at {low and round(low[0])} s (want {RACE_WINDOW:.0f}%+)"),
         (held < HELD_MAX, f"held {held:.2f}% of boundaries (want under {HELD_MAX:.0f}%)"),
-        (under <= RACE_UNDERRUNS_10MIN * max(mins, 1) / 10, f"{under} underruns, {under / max(mins, 0.1) * 10:.1f} per 10 min (want {RACE_UNDERRUNS_10MIN:.0f} or fewer){f'; {under_out} more in pauses and outages, left out' if under_out else ''}"),
+        (under <= RACE_UNDERRUNS_10MIN * max(mins, 1) / 10, f"{under} underruns, {under / max(mins, 0.1) * 10:.1f} per 10 min (want {RACE_UNDERRUNS_10MIN:.0f} or fewer){f'; {under_out} more in pauses, left out' if under_out else ''}"),
         (len(changes) <= RACE_CHANGES, f"{len(changes)} changes of D (want {RACE_CHANGES} or fewer): {[(round(t), x, y) for t, x, y in changes]}"),
         (not p["overshoot"], f"raises more than 1 over the target: {[(round(t), x, y, tg) for t, x, y, tg in p['overshoot']] or 'none'}"),
-        (not p["unmet"] or i > 0, f"target above D for over {FOLLOW_S:.0f} s: {len(p['unmet'])} s"),
+        (not unmet or i > 0, f"target above D for over {FOLLOW_S:.0f} s: {len(unmet)} s"),
         (not slow_back, f"D back at the lobby's D {d0} within {back_s:.0f} s of a calm ({profile}): {'late at (s, after s) ' + str(slow_back) if slow_back else 'yes'}{f'; not judged at {not_judged} s (the race ends first)' if not_judged else ''}"),
         (not unfit, f"Network verdicts while the lateness fits D: {unfit or 'none'}"),
     ]
@@ -577,25 +611,19 @@ def race_judge(i, p):
         f"D {net[0][2]} at the start, {net[-1][2]} at the end, at most {p.get('delay_max') or max(x[2] for x in net)}; "
         f"lateness target at most {p.get('target_max')}, half-sum at most {p.get('half_max')} frames"
     ]
-    if frozen:
-        spans = []  # runs of frozen intervals, merged: [from, to] s
-        for k in sorted(frozen):
-            if spans and spans[-1][2] == k - 1:
-                spans[-1][1:] = [pts[k + 1][0], k]
-            else:
-                spans.append([pts[k][0], pts[k + 1][0], k])
-        spans = [(round(a), round(b - a)) for a, b, _ in spans]
-        info.append(f"pauses and outages (s, length s; left out of the speed and the underruns with their edges): {spans[:20]}")
+    if pauses:
+        info.append(f"pauses (s, length s with the slow seconds at their edges; left out of the speed, the windows and the underruns): {[(round(t), n) for t, n in pauses[:20]]}")
     return (checks, info), None
 
 
 def race_cmd(logs):
     """Judge a race's logs (see RACE_*): one block a machine, then the verdict lines side by side."""
     fails = []
-    for i, path in enumerate(logs):
+    players = [player(path, "race") for path in logs]
+    pause_frames = [f for p in players for _t, _s, f in p["pauses"]]
+    for i, (path, p) in enumerate(zip(logs, players)):
         name = "host" if i == 0 else f"join{i}"
-        p = player(path, "race")
-        res, why = race_judge(i, p)
+        res, why = race_judge(i, p, pause_frames)
         if res is None:
             fails.append(f"{name}: {why} in {path}")
             continue
@@ -618,16 +646,24 @@ def selftest():
     def stamp(t):
         return f"[{t:8.1f}s] "
 
-    def race_log(secs=900.0, pauses=(), gap_pauses=(), slow=(), under_at=(), late=None, verdicts=(), d0=2, start_frac=0.37):
+    def race_log(secs=900.0, pauses=(), gap_pauses=(), outages=(), gap_outages=(), slow=(), under_at=(), late=None,
+                 verdicts=(), d0=2, start_frac=0.37):
         """A machine at the arcade rate, a net line a second (from `start_frac` s), frozen in
-        `pauses` ((from, to) s; lines go on) and `gap_pauses` (no lines), at `slow` ((from, to,
+        `pauses` ((from, to) s; lines go on: it waits for the other machine's pause, logged here
+        D frames behind) and `gap_pauses` (no lines: it paused, and logs its `resume` line),
+        and in `outages` and `gap_outages` the same with no pause logged; at `slow` ((from, to,
         speed)); an underrun at each `under_at`; `late(t)` gives (D, target) a second."""
         lines, f, under, t = [], 0.0, 0, start_frac
         step = 0.01
         x = 0.0
+        stops = tuple(pauses) + tuple(gap_pauses) + tuple(outages) + tuple(gap_outages)
         while x < secs:
             rate = 1.0
-            if any(a <= x < b for a, b in tuple(pauses) + tuple(gap_pauses)):
+            for a, b in tuple(pauses) + tuple(gap_pauses):
+                if round(x, 2) == round(b, 2):
+                    back = d0 if (a, b) in pauses else 0
+                    lines.append(f"{stamp(b)}resume        paused {b - a:.1f} s; clock reset (epoch at frame {int(f) - back}, owed 0, 1.0 s since the last redraw)")
+            if any(a <= x < b for a, b in stops):
                 rate = 0.0
             for a, b, r in slow:
                 if a <= x < b:
@@ -637,7 +673,7 @@ def selftest():
             if x >= t - 1e-9:
                 under = sum(1 for u in under_at if u <= t)
                 d, tg = late(t) if late else (d0, d0)
-                if not any(a < t < b for a, b in gap_pauses):
+                if not any(a < t < b for a, b in tuple(gap_pauses) + tuple(gap_outages)):
                     lines.append(f"{stamp(t)}net           frame {int(f)} D {d} held 0.1% lead +0.5 rtt 3.0 p95 4.0 queued_ms 60 audio_step 1.0000 underruns {under} boundaries {int(f)} held 1 held_ms 2 pacing exact")
                     lines.append(f"{stamp(t)}late          D {d} target {tg} profile sharp pairs P1-P2 0.50 offset P1 +0.1")
                 t = round(t + 1.0, 6)
@@ -684,7 +720,7 @@ def selftest():
     assert not failed(race_log(late=spike(3)), "lobby's D")
     assert failed(race_log(late=spike(20)), "lobby's D"), "D back 20 s after the calm passed"
     p = race_log(late=lambda t: (4, 4) if 880 <= t < 890 else (4, 2) if t >= 890 else (2, 2))
-    assert not failed(p, "lobby's D") and "not judged" in race_judge(0, p)[0][0][7][1]
+    assert not failed(p, "lobby's D") and any("not judged" in t for _ok, t in race_judge(0, p)[0][0])
     n += 3
     # 5. A Network verdict while the lateness fits D fails; with the target above D just before, not.
     v = "Network spikes: records came up to 40 ms late both ways in the last 5 s"
@@ -710,6 +746,30 @@ def selftest():
     f, _ = link(None, 40)
     assert f and "not back" in f[0], f
     n += 4
+    # 7. Freezes with no pause logged (link outages) fail, lines going on or not, and stay in
+    #    the speed; a pause logged at other frames does not excuse one; a pause the other
+    #    machine logged (passed in) does.
+    ten = [(100 + 60 * k + 0.5, 103 + 60 * k) for k in range(10)]
+    for gap in (False, True):
+        p = race_log(**({"gap_outages": ten} if gap else {"outages": ten}))
+        assert failed(p, "freezes not from a pause"), f"ten 2.5 s outages passed (no lines: {gap})"
+        assert failed(p, "speed"), f"ten 2.5 s outages left out of the speed (no lines: {gap})"
+        n += 1
+    p = race_log(gap_outages=[(400.5, 403.0)], gap_pauses=[(200.5, 220.5)])
+    bad = failed(p, "freezes not from a pause")
+    assert bad and "(400, " in bad[0] and "(200, " not in bad[0], bad
+    p = race_log(outages=[(400.5, 420.5)])
+    assert failed(p, "freezes not from a pause")
+    f = int(400.5 * ARCADE_FPS)
+    res, _ = race_judge(0, p, [f - 2])
+    assert not [t for ok, t in res[0] if not ok], res[0]
+    n += 2
+    # 8. The host's check of the target above D counts from the warm-up's end, not the lobby.
+    p = race_log(late=lambda t: (2, 4) if 20 <= t < 40 else (2, 2))
+    assert not failed(p, "target above D"), "a target above D in the warm-up failed the race"
+    p = race_log(late=lambda t: (2, 4) if 200 <= t < 220 else (2, 2))
+    assert failed(p, "target above D")
+    n += 1
     print(f"link-boot-matrix judges: {n} cases passed")
     return 0
 

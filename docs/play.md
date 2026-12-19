@@ -2698,7 +2698,7 @@ that, whatever the round trip (it also turns the Automatic rule off for the sess
 `REMODEL_NET_LOG=1` prints a `net` line a second with
 the frame, D, the held share, the lead, the round trip and its 95th percentile,
 the queue, the audio step, the underruns, the boundaries and holds, the pacing
-and D's step (`--perf-log` prints it too, into the log file; `make link-race-check LOGS="HOST.log JOINER.log"` judges a race between real machines from those files), a `netpeer` line
+and D's step (`--perf-log` prints it too, into the log file; `make link-race-check LOGS="HOST.log JOINER.log"` judges a race between real machines from those files: every machine's log, since a freeze is excused only at the frames where one of them logged a pause), a `netpeer` line
 per other machine every five seconds, a `delay` line per change with its reason
 and a `net verdict` line when the verdict changes and at the end. `REMODEL_TEST_REFRESH_HZ=N` (test only) makes
 the player believe its display refreshes at N Hz, which a headless compositor

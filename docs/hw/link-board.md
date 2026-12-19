@@ -1374,6 +1374,10 @@ what will never come (a desync or a lost connection still stops at once).
 
 ### 12.7 A delay D that follows the network (protocol 5)
 
+*Protocol 5 is when D first moved mid-session. Protocol 7 changed what decides it: the
+held-share rule gave way to the lateness rule of 12.10 ("The decision" below); the change
+announcement is as protocol 5 made it.*
+
 D is no longer fixed for the session. The session host (host 0) may change it
 while the game runs, by an announcement that every host applies at the same
 frame, so each machine's link view, and so the game, stays what `link-run
