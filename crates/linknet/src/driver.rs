@@ -398,7 +398,7 @@ impl NetLink {
         self.sess.held_pct = self.held.pct(now);
         let now_f = self.now_f();
         self.made.record(now_f, self.stalls.boundaries, self.waited_ms);
-        self.sess.made_pct = self.made_pct().map_or(MADE_UNKNOWN, |m| m.round().clamp(0.0, 254.0) as u8);
+        self.sess.made_pct = self.made_pct().map_or(MADE_UNKNOWN, crate::wire::made_byte);
         if self.sess.lateness.from().is_none() && self.link_up(frame) {
             self.sess.lateness.begin(frame);
         }

@@ -272,8 +272,8 @@ fn verdicts_spikes_and_an_outage_are_the_network_and_then_fine() {
     report("overrev", &w);
     for i in 0..2 {
         never_a_machine(&w, i);
-        // The holds came before the raise, at D 2: judged against the D in force since (4),
-        // the records were covered and the holds had no cause.
+        // The holds came before the raise, at D 2: judged against the least D of the last 5 s,
+        // the records that held them were later than D covered, so Network spikes.
         assert!(cases_from(&w, i, 40.0).iter().any(|v| v.0 == Case::Spikes), "machine {i}: {:?}", seq(&w, i));
         assert_eq!(cases_from(&w, i, 39.0)[0].0, Case::Fine, "machine {i}: fine before: {:?}", seq(&w, i));
         assert_eq!(cases_from(&w, i, 110.0), [(Case::Fine, None)], "machine {i}: fine after: {:?}", seq(&w, i));
@@ -293,8 +293,11 @@ fn verdicts_spikes_and_an_outage_are_the_network_and_then_fine() {
     report("jitter 70", &w);
     for i in 0..2 {
         never_a_machine(&w, i);
-        let during = cases_from(&w, i, 45.0).into_iter().take_while(|_| true).collect::<Vec<_>>();
-        assert!(during.iter().any(|v| matches!(v.0, Case::Spikes | Case::Late)), "machine {i}: {:?}", seq(&w, i));
+        assert!(
+            cases_from(&w, i, 45.0).iter().any(|v| matches!(v.0, Case::Spikes | Case::Late)),
+            "machine {i}: {:?}",
+            seq(&w, i)
+        );
         assert_eq!(cases_from(&w, i, 39.0)[0].0, Case::Fine, "machine {i}: {:?}", seq(&w, i));
         assert_eq!(cases_from(&w, i, 100.0), [(Case::Fine, None)], "machine {i}: {:?}", seq(&w, i));
     }
@@ -313,8 +316,36 @@ fn verdicts_spikes_and_an_outage_are_the_network_and_then_fine() {
     report("outage", &w);
     for i in 0..2 {
         never_a_machine(&w, i);
-        assert!(cases_from(&w, i, 30.0).iter().any(|v| v.0 == Case::Silent), "machine {i}: {:?}", seq(&w, i));
-        assert_eq!(cases_from(&w, i, 60.0), [(Case::Fine, None)], "machine {i}: {:?}", seq(&w, i));
+        // In order: no records, then the records the outage made late, then fine.
+        let s: Vec<Case> = cases_from(&w, i, 29.0).into_iter().map(|v| v.0).collect();
+        assert_eq!(s, [Case::Fine, Case::Silent, Case::Spikes, Case::Fine], "machine {i}: {:?}", seq(&w, i));
+    }
+}
+
+#[test]
+fn verdicts_spikes_between_two_others_are_seen_by_every_machine() {
+    // Three machines, 20 ms plus up to 70 ms each way between machines 1 and 2 only, from 40 s
+    // to 70 s. Machine 0's own pairs are clean, but it waits for the two that wait for each
+    // other: every machine names the network, from the rows every machine sends.
+    let f = linknet::Faults {
+        phases: vec![
+            (40.0, lo()),
+            (30.0, linknet::Faults { latency_ms: 20.0, jitter_ms: 70.0, ..linknet::Faults::default() }),
+            (1000.0, lo()),
+        ],
+        ..linknet::Faults::default()
+    };
+    let plans = (0..3).map(|i| Plan::at(0.003 * i as f64)).collect();
+    let mut w = world(3, &Lobby::default(), plans, |n| n.set_all(lo()));
+    w.net.set_both(1, 2, f);
+    w.run_until(110.0);
+    report("jitter 1-2", &w);
+    for i in 0..3 {
+        let s = cases_from(&w, i, 0.0);
+        assert!(s.iter().all(|v| !matches!(v.0, Case::Slow | Case::Ahead)), "machine {i}: {:?}", seq(&w, i));
+        assert_eq!(cases_from(&w, i, 39.0)[0].0, Case::Fine, "machine {i}: {:?}", seq(&w, i));
+        assert!(cases_from(&w, i, 40.0).iter().any(|v| v.0 == Case::Spikes), "machine {i}: {:?}", seq(&w, i));
+        assert_eq!(cases_from(&w, i, 100.0), [(Case::Fine, None)], "machine {i}: {:?}", seq(&w, i));
     }
 }
 

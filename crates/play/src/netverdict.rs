@@ -65,6 +65,8 @@ pub struct Input<'a> {
     /// a slow machine's line).
     pub emulate_ms: Option<f64>,
     pub redraws: Option<f64>,
+    /// This machine's host index in the session (ties between machines go to the lowest).
+    pub host: usize,
     /// This machine's held share (percent, the last 4 s: the measure the peers send), its frames
     /// made against due, and how far its schedule is ahead of the furthest behind (ms).
     pub held_pct: f64,
@@ -76,12 +78,22 @@ pub struct Input<'a> {
     pub delay: usize,
     /// The worst pair: the D its half-sum needs (unclamped) and the half-sum, frames.
     pub need: Option<(usize, f64)>,
-    /// This machine's half-sums of the last 5 s that need more than the D of those seconds (the least).
-    pub beyond: Option<linknet::Beyond>,
+    /// The pair whose records of the last 5 s came latest beyond the D of those seconds (the
+    /// least), of every pair of the session.
+    pub spike: Option<Spike>,
     pub peers: &'a [Machine],
     /// How far this machine's schedule was moved later in the last ten seconds, ms: the correction in
     /// progress (for the line that says the machines are being lined up), not the session's total.
     pub slip_ms: f64,
+}
+
+/// A pair of machines whose records came later than D covered: the largest half-sum of the last
+/// 5 s (ms), from the rows every machine sends, so every machine finds the same pair.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spike {
+    pub a: Who,
+    pub b: Who,
+    pub worst_ms: f64,
 }
 
 /// An emulation time a frame (ms) under which a machine that still makes too few frames is not
@@ -184,10 +196,12 @@ fn frames(ms: f64) -> f64 {
 /// 2. Network, no records: a wait in progress of [`SILENT_S`] or more.
 /// 3. With the session slow or a machine held on over [`HELD_NOTE`] percent: Network when the
 ///    worst pair's half-sum needs more D than is set.
-/// 4. With a machine held on over [`HELD_NOTE`] percent, the one held most: ahead when its
+/// 4. With the session slow or a machine held: Network spikes when records of any pair of the
+///    last 5 s came later than the D of those seconds covered. (Before Ahead: a machine whose
+///    own pairs are clean, waiting for two that wait for each other, is ahead of them because of
+///    the network.)
+/// 5. With a machine held on over [`HELD_NOTE`] percent, the one held most: ahead when its
 ///    schedule is [`LEAD_MIN`] frames or more ahead of the furthest behind.
-/// 5. With the session slow or a machine held: Network spikes when records of the last 5 s came
-///    later than the D of those seconds covered.
 /// 6. With a machine held: lining up when the one held most is ahead by an offset the slip acts
 ///    on; else (or slow) settling, no cause found yet.
 /// 7. Otherwise fine.
@@ -198,13 +212,15 @@ pub fn decide(i: &Input) -> Verdict {
     }
     let slow = i.speed.filter(|s| *s < SLOW_BELOW);
     if let Some(speed) = slow {
-        let mut made = vec![(Who::Me, i.made_pct)];
-        made.extend(i.peers.iter().map(|m| (Who::Peer(m.host), m.made_pct)));
+        // Every machine's figure as the peers have it (whole percent, `wire::Data::made_pct`),
+        // this one's too, and a tie to the lowest host: every machine names the same one.
+        let mut made = vec![(i.host, Who::Me, i.made_pct.map(|m| f64::from(linknet::wire::made_byte(m))))];
+        made.extend(i.peers.iter().map(|m| (m.host, Who::Peer(m.host), m.made_pct)));
         let fewest = made
             .into_iter()
-            .filter_map(|(w, m)| Some((w, m.filter(|m| *m < SLOW_BELOW)?)))
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((who, made)) = fewest {
+            .filter_map(|(h, w, m)| Some((h, w, m.filter(|m| *m < SLOW_BELOW)?)))
+            .min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
+        if let Some((_, who, made)) = fewest {
             return slow_verdict(i, who, speed, made);
         }
     }
@@ -235,6 +251,9 @@ pub fn decide(i: &Input) -> Verdict {
                     i.delay
                 ),
             );
+        }
+        if let Some(v) = spikes(i, worst_held) {
+            return v;
         }
     }
     if held {
@@ -268,9 +287,6 @@ pub fn decide(i: &Input) -> Verdict {
                 line,
             };
         }
-        if let Some(v) = spikes(i, worst_held) {
-            return v;
-        }
         if let Some(lead) = lead.filter(|l| *l >= crate::pacing::Slip::LEAST.as_secs_f64() * 1000.0) {
             let cap = who_name(i, who, true);
             // The slip is this machine's own: its figure goes only with a line about this machine.
@@ -288,9 +304,6 @@ pub fn decide(i: &Input) -> Verdict {
         }
     }
     if slow.is_some() || held {
-        if let Some(v) = spikes(i, worst_held) {
-            return v;
-        }
         // Held with no cause found, or slow while a machine's frames made are not known yet: not
         // "fine", though nothing is shown as wrong yet. (Slow with every machine making its
         // frames and nothing held is a passing dip: the network is fine and no machine is short.)
@@ -317,16 +330,19 @@ pub fn decide(i: &Input) -> Verdict {
 
 /// Network spikes, when records of the last seconds came later than D covered.
 fn spikes(i: &Input, worst_held: f64) -> Option<Verdict> {
-    let b = i.beyond.filter(|b| b.over > 0)?;
+    let s = i.spike?;
+    // With two machines there is one pair: naming it says nothing.
+    let between = match i.peers {
+        [_] => String::new(),
+        _ => format!(" between {} and {}", who_name(i, s.a, false), who_name(i, s.b, false)),
+    };
     Some(network(
         Case::Spikes,
-        format!("{:.0}% late · up to {:.0} ms", b.pct(), b.worst_ms),
-        format!("Network spikes · up to {:.0} ms late", b.worst_ms),
+        format!("up to {:.0} ms late · D {}", s.worst_ms, i.delay),
+        format!("Network spikes · up to {:.0} ms late", s.worst_ms),
         format!(
-            "Network spikes: {} of the last {} records came later than D covered (up to {:.0} ms both ways, D = {} now); this machine makes {} of the frames, {worst_held:.0}% are held.",
-            b.over,
-            b.of,
-            b.worst_ms,
+            "Network spikes: records{between} came up to {:.0} ms late both ways in the last 5 s, later than D covered (D = {} now); this machine makes {} of the frames, {worst_held:.0}% are held.",
+            s.worst_ms,
             i.delay,
             i.speed.map_or("-".into(), |s| format!("{s:.0}%"))
         ),
@@ -522,6 +538,7 @@ pub struct Report<'a> {
     pub speed: Option<f64>,
     pub panel: &'a Panel,
     pub rows: &'a [Row],
+    /// The automatic D's range (None: D is fixed).
     pub auto_range: Option<(usize, usize)>,
     pub delays: &'a [DelayRec],
     pub holds: &'a Holds,
@@ -611,10 +628,9 @@ pub fn net_txt(r: &Report) -> String {
     let _ = writeln!(
         t,
         "delay    {}, now {d} ({:.0} ms)",
-        match (r.panel.auto, r.auto_range) {
-            (true, Some((lo, hi))) => format!("automatic ({}) {lo}..{hi}", r.panel.profile.name()),
-            (true, None) => format!("automatic ({})", r.panel.profile.name()),
-            _ => "fixed".to_string(),
+        match r.auto_range {
+            Some((lo, hi)) => format!("automatic ({}) {lo}..{hi}", r.panel.profile.name()),
+            None => "fixed".to_string(),
         },
         d as f64 * 1000.0 / model2::pacing::FPS
     );
@@ -789,22 +805,19 @@ mod tests {
         peer_at(1, name, held, made, lead)
     }
 
-    fn calm() -> linknet::Beyond {
-        linknet::Beyond { over: 0, of: 288, worst_ms: 4.0 }
-    }
-
     fn input<'a>(peers: &'a [Machine]) -> Input<'a> {
         Input {
             speed: Some(100.0),
             emulate_ms: Some(3.1),
             redraws: None,
+            host: 0,
             held_pct: 0.0,
             made_pct: Some(100.0),
             lead_ms: Some(0.0),
             waiting_s: None,
             delay: 2,
             need: Some((2, 0.3)),
-            beyond: Some(calm()),
+            spike: None,
             peers,
             slip_ms: 0.0,
         }
@@ -855,6 +868,15 @@ mod tests {
         let peers = [peer_at(1, "Bo", 25.0, 100.0, 0.5), peer_at(2, "Cy", 0.0, 90.0, 0.0)];
         let v = decide(&Input { speed: Some(90.0), held_pct: 30.0, ..input(&peers) });
         assert_eq!(v.who, Some(Who::Peer(2)));
+        // Two machines nearly as slow: host 0 makes 90.3%, host 1 90.4%, each sending 90. Each
+        // compares the figures the other has (whole percent) and a tie goes to the lowest host,
+        // so both name host 0 (unrounded, each named the other).
+        let on_0 = [peer_at(1, "Bo", 0.0, 90.0, 0.0)];
+        let v = decide(&Input { speed: Some(90.0), made_pct: Some(90.3), ..input(&on_0) });
+        assert_eq!(v.who, Some(Who::Me));
+        let on_1 = [peer_at(0, "Al", 0.0, 90.0, 0.0)];
+        let v = decide(&Input { speed: Some(90.0), host: 1, made_pct: Some(90.4), ..input(&on_1) });
+        assert_eq!(v.who, Some(Who::Peer(0)));
     }
 
     #[test]
@@ -926,16 +948,30 @@ mod tests {
         let overrev = Input { speed: Some(89.5), held_pct: 7.0, delay: 4, ..input(&peers) };
         assert_eq!(decide(&overrev).kind, Kind::Fine);
         // The records that came late: Network spikes, with the figures.
-        let spikes = linknet::Beyond { over: 20, of: 288, worst_ms: 33.4 };
-        let v = decide(&Input { beyond: Some(spikes), ..overrev.clone() });
+        let spike = Some(Spike { a: Who::Me, b: Who::Peer(1), worst_ms: 33.4 });
+        let v = decide(&Input { spike, ..overrev.clone() });
         assert_eq!((v.kind, v.case), (Kind::Network, Case::Spikes));
         assert_eq!(v.cause, "Network spikes · up to 33 ms late");
+        assert_eq!(v.row, "up to 33 ms late · D 4");
         assert_eq!(
             v.line,
-            "Network spikes: 20 of the last 288 records came later than D covered (up to 33 ms both ways, D = 4 now); this machine makes 90% of the frames, 7% are held."
+            "Network spikes: records came up to 33 ms late both ways in the last 5 s, later than D covered (D = 4 now); this machine makes 90% of the frames, 7% are held."
         );
+        // With three machines the pair is named, also when this machine is not in it.
+        let three = [peer_at(1, "Venom", 6.0, 100.0, 0.0), peer_at(2, "Sam", 0.0, 100.0, 0.0)];
+        let spike = Some(Spike { a: Who::Peer(1), b: Who::Peer(2), worst_ms: 95.0 });
+        let v = decide(&Input { spike, ..Input { peers: &three, ..overrev.clone() } });
+        assert_eq!(v.case, Case::Spikes);
+        assert!(
+            v.line.starts_with("Network spikes: records between Venom and Sam came up to 95 ms late"),
+            "{}",
+            v.line
+        );
+        // Ahead of two that wait for each other's late records: the network, not this machine.
+        let v = decide(&Input { spike, ..held(&three, 60.0, 2.0) });
+        assert_eq!((v.case, v.who), (Case::Spikes, None));
         // Late records with nothing held and the session at speed: nothing to say.
-        assert_eq!(decide(&Input { beyond: Some(spikes), ..input(&peers) }).case, Case::Fine);
+        assert_eq!(decide(&Input { spike, ..input(&peers) }).case, Case::Fine);
         // The worst pair needs more D than is set (a fixed D, or at the profile's ceiling).
         let late = Input { held_pct: 40.0, delay: 5, need: Some((7, 4.9)), ..input(&peers) };
         let v = decide(&late);

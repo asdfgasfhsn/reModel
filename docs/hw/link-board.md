@@ -1070,8 +1070,11 @@ still going on too), percent, 254 at most (a byte; "not known", 255, for its fir
 again after a pause of its game; `driver::MadeShare`, read by the verdict: 12.10); a flags byte (bit 0:
 its game is paused, a menu or the launcher over it); per host, an acknowledgement (the frame
 up to which the sender holds all of that host's records), a byte of the network's share of
-the time between the sender and that host (the 99th percentile of the pair's half-sum of
-lateness, quarter frames rounded up, signed; -128 while not measured: 12.10); a count (8 at
+the time between the sender and that host (the session profile's percentile of the pair's
+half-sum of lateness, quarter frames rounded up, signed; -128 while not measured: 12.10) and a
+byte of the largest of that half-sum over the last 5 s (the same units: with it every host
+knows whether any pair's records came later than D covered, the verdict's Network spikes,
+12.10); a count (8 at
 most) and the lateness of the receiver's records at the sender for each frame the sender
 measured since its last packet to it, oldest first (a byte: frames before the sender's newest;
 two bytes: quarter milliseconds, signed), which the receiver adds to its own lateness of the
@@ -1080,10 +1083,10 @@ the sender's last eight checkpoint hashes, **the leave reports it knows** (`(lea
 the receiver has not acknowledged**, oldest first. Records are packed while the packet is
 under 1,200 bytes, one frame at least (a record of each of the sender's nodes); the largest
 packet of eight hosts, six of them gone with every report, and one record of von's 1,792-byte
-block changed all over is about 2,540 bytes (`wire::data_worst`; a test encodes it and reads it
+block changed all over is about 2,550 bytes (`wire::data_worst`; a test encodes it and reads it
 back whole). A host that runs several nodes (12.1) sends a record of each in its one frame: a
-`0x380` game (four nodes) with three on one host is about 2,950 bytes, a `0x1c0` game (eight
-nodes) with seven on one host about 3,490; a test checks every link game of the game table, for
+`0x380` game (four nodes) with three on one host is about 2,960 bytes, a `0x1c0` game (eight
+nodes) with seven on one host about 3,500; a test checks every link game of the game table, for
 any number of nodes on a host, against the 4,096 bytes read. Protocol 6
 read 2,000 bytes, so that packet (2,002 bytes for two hosts) was refused for ever. Records are whole (the
 block is never split: daytona's block checksum would drop a torn one), coded
@@ -1543,8 +1546,9 @@ machine shows over a session (`crates/play/src/netsim.rs`, `verdicts_*`):
 | the joiner's clock 10% fast from 20 s, fixed D 3 | fine, then Ahead about the joiner on both at 23 s |
 | the Over Rev spike, sharp | fine, Network spikes 43 to 48 s (D 2 to 4 at 41 s: the holds before the raise), fine |
 | 30 s of 20 ms plus up to 70 ms each way from 40 s, sharp (D 5 at most) | fine, Network spikes 44 to 49 s, fine |
-| the link steps from loopback to 25 ms each way at 40 s (D 2 to 3 at 40.7 s) | fine, Network spikes 43 to 47 s (the holds before the raise, judged against the D of then), fine |
-| a 4 s outage both ways at 30 s | fine, "No records" at 32 s, Network spikes at 36 s (the records the outage made late), fine at 41 s |
+| the link steps from loopback to 25 ms each way at 40 s (D 2 to 3 at 40.7 s) | fine, Network spikes 43 to 47 s (the holds before the raise, judged against the least D of the last 5 s), fine |
+| a 4 s outage both ways at 30 s | fine, "No records" at 32 s, Network spikes at 36 s (the records the outage made late), fine at 41 s, in that order |
+| three machines, 20 ms plus up to 70 ms each way between the second and third only, 40 to 70 s | fine, Network spikes on all three at 44 s, fine at 52 to 53 s, Network spikes at 60 s, fine at 67 to 68 s (before every pair counted: the first machine fine throughout, or ahead) |
 | three machines, the third at 90% from 20 s, leaves at 40 s | Slow about the third on the other two, Settling, fine; each change logged, and `net.txt` credits no holds to the one left |
 
 In real players (`make link-boot-matrix`, Sega Rally, Over Rev and Indy 500, scenarios a c d
@@ -1554,7 +1558,10 @@ in e (faults until 5 s past link ready) both machines of Sega Rally and of Indy 
 then, up to 79 to 107 ms), then fine; Over Rev's e stayed fine. A first run, before a slow
 session with every machine making its frames and nothing held was made fine, failed Sega
 Rally's f4: two joiners of four on one computer read "Settling" at 98% speed just after the
-warm-up.
+warm-up. Run again with spikes read from every pair's rows (the same three games and
+scenarios, 2026-12-20): 30 of 30 passed; in e both machines of Sega Rally read "Network
+spikes" up to 109 ms and both of Indy 500 up to 91 ms (each pair's figure now the same on
+both machines; before, each machine gave its own count), then fine; Over Rev's e stayed fine.
 
 The
 mutants of the review's test plan that this rule still has code for are killed: the
@@ -1719,9 +1726,15 @@ review's rule: fewer holds through a spike, the extra frames kept longer.
 
 **The verdict's facts** (docs/play.md, "The network badge and panel"). The verdict reads
 the measure too, and each fact is one every machine has the same way: the worst pair's need
-against D (Network when it is more and frames are held); how many of this machine's
-half-sums of the last 5 s (`late::BEYOND_SPAN`, 288) needed more than the least D of those
-seconds (Network spikes: a hold just before a raise was still the network's); the offset
+against D (Network when it is more and frames are held); whether any pair's largest half-sum
+of the last 5 s (`late::BEYOND_SPAN`, 288; `Lateness::worst_ms`, sent by each end in every
+data packet as the lateness percentile is, the larger end taken) needed more than the least
+D of those seconds (Network spikes: a hold just before a raise was still the network's; a
+record needed more than D exactly when the largest did, and rounding it up to quarter
+frames never changes the D it needs). Every pair, not only this machine's: with three
+machines and spikes only between the other two, the third waits for two machines that wait
+for each other, and is ahead of them because of the network; it named itself ahead, or fine,
+while the other two said Network spikes. So spikes come before Ahead. The offset
 against each other machine, the median of its last 2 s (`late::OFFSET_SPAN`, 115: over the
 whole window a machine on a fast clock read as unexplained for 4 s before it read as
 ahead), from which each machine's lead over the one furthest behind (ahead at half a frame,

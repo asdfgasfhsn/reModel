@@ -158,6 +158,7 @@ struct Peer {
     paused: bool,
     made_pct: u8,
     late: [i8; MAX_HOSTS],
+    worst: [i8; MAX_HOSTS],
     last_ping: Instant,
     /// What the peer says it holds of each host's records (frames up to).
     holds: Vec<u64>,
@@ -194,7 +195,9 @@ pub struct Session {
     pub made_pct: u8,
     pub paused: bool,
     pub late: Vec<i8>,
-    /// The stamps and samples `late` is made from (`late::Lateness`).
+    /// By host, the largest half-sum of the last 5 s of this host's pair with it (`wire::Data::worst`).
+    pub worst: Vec<i8>,
+    /// The stamps and samples `late` and `worst` are made from (`late::Lateness`).
     pub lateness: Lateness,
     /// When the socket was last read empty, and that time as of the read in progress: a record
     /// taken now arrived after it, so it is stamped as arriving then (the earliest it can have
@@ -252,6 +255,7 @@ impl Session {
                     paused: false,
                     made_pct: MADE_UNKNOWN,
                     late: [LATE_UNKNOWN; MAX_HOSTS],
+                    worst: [LATE_UNKNOWN; MAX_HOSTS],
                     last_ping: now,
                     holds: vec![0; 8],
                     last_relay: now,
@@ -280,6 +284,7 @@ impl Session {
             made_pct: MADE_UNKNOWN,
             paused: false,
             late: (0..n_hosts).map(|h| if h == me { 0 } else { LATE_UNKNOWN }).collect(),
+            worst: (0..n_hosts).map(|h| if h == me { 0 } else { LATE_UNKNOWN }).collect(),
             lateness,
             drained_at: None,
             seen_from: None,
@@ -379,15 +384,25 @@ impl Session {
     /// By host, its lateness row (`wire::Data::late`): ours as measured, a peer's as it last
     /// sent it; None for a host that has left.
     pub fn late_rows(&self) -> Vec<Option<Vec<i8>>> {
+        self.rows(&self.late, |p| &p.late)
+    }
+
+    /// By host, its row of the largest recent half-sums (`wire::Data::worst`), as
+    /// [`Session::late_rows`].
+    pub fn worst_rows(&self) -> Vec<Option<Vec<i8>>> {
+        self.rows(&self.worst, |p| &p.worst)
+    }
+
+    fn rows(&self, mine: &[i8], theirs: impl Fn(&Peer) -> &[i8; MAX_HOSTS]) -> Vec<Option<Vec<i8>>> {
         let n = self.dep.len();
         (0..n)
             .map(|h| {
                 if h == self.me {
-                    Some(self.late.clone())
+                    Some(mine.to_vec())
                 } else if self.dep[h].is_some() {
                     None
                 } else {
-                    self.peers[h].as_ref().map(|p| p.late[..n].to_vec())
+                    self.peers[h].as_ref().map(|p| theirs(p)[..n].to_vec())
                 }
             })
             .collect()
@@ -453,6 +468,7 @@ impl Session {
             let now = self.now();
             self.lateness.publish(frame, now);
             self.late = self.lateness.row();
+            self.worst = self.lateness.worst_row();
         }
         self.advance(node);
         self.checkpoint(frame);
@@ -840,6 +856,7 @@ impl Session {
             flags: if self.paused { FLAG_PAUSED } else { 0 },
             acks: (0..hosts).map(|k| if k == self.me { 0 } else { self.held_of(k) }).collect(),
             late: (0..hosts).map(|k| self.late.get(k).copied().unwrap_or(LATE_UNKNOWN)).collect(),
+            worst: (0..hosts).map(|k| self.worst.get(k).copied().unwrap_or(LATE_UNKNOWN)).collect(),
             stamps,
             hashes: self.recent.clone(),
             reports,
@@ -1049,8 +1066,9 @@ impl Session {
             p.held_pct = d.held_pct;
             p.paused = d.flags & FLAG_PAUSED != 0;
             p.made_pct = d.made_pct;
-            for (k, &l) in d.late.iter().enumerate().take(MAX_HOSTS) {
+            for (k, (&l, &x)) in d.late.iter().zip(&d.worst).enumerate().take(MAX_HOSTS) {
                 p.late[k] = l;
+                p.worst[k] = x;
             }
             p.latest = p.latest.max(latest);
             p.acked = p.acked.max(d.acks[self.me]);

@@ -22,7 +22,7 @@ pub const MAGIC: &[u8; 4] = b"RMLN";
 /// 7: the start packet names the joiner's index (a joiner's index from the welcome went stale when
 /// an earlier joiner left the lobby) and carries the adaptive delay's range; the data packet
 /// carries, by host, the session profile's percentile of the half-sum of the lateness between the sender and
-/// that host ([`Data::late`]), the sender's lateness of the receiver's own records for the frames
+/// that host ([`Data::late`]) and the largest of that half-sum over the last 5 s ([`Data::worst`]), the sender's lateness of the receiver's own records for the frames
 /// measured since its last packet to it ([`Data::stamps`], [`MAX_STAMPS`] at most), its share of
 /// frames made against frames due and a flags byte (paused), its held share counts every held boundary, and the agreed drop
 /// frames ride in it (the lowest live host agrees them, the others take its word); datagrams are
@@ -278,6 +278,11 @@ pub const LATE_UNKNOWN: i8 = i8::MIN;
 pub const MAX_STAMPS: usize = 8;
 /// [`Data::made_pct`] when the sender does not know its frames made against frames due.
 pub const MADE_UNKNOWN: u8 = u8::MAX;
+
+/// [`Data::made_pct`] of a frames-made percentage: whole percent, 254 at most.
+pub fn made_byte(pct: f64) -> u8 {
+    pct.round().clamp(0.0, 254.0) as u8
+}
 /// [`Data::flags`]: the sender's game is paused (a menu or the launcher over it); its boundaries
 /// wait for no network.
 pub const FLAG_PAUSED: u8 = 1;
@@ -304,6 +309,11 @@ pub struct Data {
     /// sender and that host (`late::Lateness::quantile_ms`), quarter frames, saturating; or [`LATE_UNKNOWN`] (docs/hw/link-board.md
     /// sections 12.2 and 12.10). One per host, as `acks`.
     pub late: Vec<i8>,
+    /// By host: the largest half-sum of the newest 5 s of the sender's pair with that host
+    /// (`late::Lateness::worst_ms`), quarter frames, saturating; or [`LATE_UNKNOWN`]: with
+    /// [`Data::late`], every host knows whether any pair's records came later than D covered
+    /// (the verdict's Network spikes, docs/hw/link-board.md 12.10). One per host, as `acks`.
+    pub worst: Vec<i8>,
     /// The lateness of the receiver's records at the sender (arrival against the sender's
     /// publishing the same frame) for the frames the sender measured since its last packet to
     /// the receiver, oldest first, [`MAX_STAMPS`] at most, each as `(frames before latest,
@@ -328,8 +338,8 @@ impl Data {
     pub fn encode(&self, w: &mut Writer) {
         w.u32(self.session).u8(self.me).u64(self.latest).u8(self.held_pct).u8(self.made_pct).u8(self.flags);
         w.u8(self.acks.len() as u8);
-        for (&a, &l) in self.acks.iter().zip(&self.late) {
-            w.u64(a).u8(l as u8);
+        for ((&a, &l), &x) in self.acks.iter().zip(&self.late).zip(&self.worst) {
+            w.u64(a).u8(l as u8).u8(x as u8);
         }
         w.u8(self.stamps.len() as u8);
         for &(back, q) in &self.stamps {
@@ -360,10 +370,12 @@ impl Data {
         if r.u8()? as usize != hosts || me as usize >= hosts {
             return None;
         }
-        let (mut acks, mut late) = (Vec::with_capacity(hosts), Vec::with_capacity(hosts));
+        let (mut acks, mut late, mut worst) =
+            (Vec::with_capacity(hosts), Vec::with_capacity(hosts), Vec::with_capacity(hosts));
         for _ in 0..hosts {
             acks.push(r.u64()?);
             late.push(r.u8()? as i8);
+            worst.push(r.u8()? as i8);
         }
         let ns = r.u8()? as usize;
         if ns > MAX_STAMPS {
@@ -404,6 +416,7 @@ impl Data {
             flags,
             acks,
             late,
+            worst,
             stamps,
             hashes,
             reports,
@@ -431,6 +444,7 @@ pub fn data_worst(hosts: usize, block: usize, nodes: usize) -> usize {
     let d = Data {
         acks: vec![0; hosts],
         late: vec![0; hosts],
+        worst: vec![0; hosts],
         stamps: vec![(0, 0); MAX_STAMPS],
         hashes: vec![(0, 0); MAX_HASHES],
         reports: vec![(0, 1, 0); gone * (hosts - 1)],
@@ -643,6 +657,7 @@ mod tests {
             flags: FLAG_PAUSED,
             acks: vec![u64::MAX; 8],
             late: vec![LATE_UNKNOWN; 8],
+            worst: vec![i8::MAX; 8],
             stamps: vec![(255, i16::MIN); MAX_STAMPS],
             hashes: vec![(u64::MAX, u64::MAX); MAX_HASHES],
             reports: (1..7u8).flat_map(|p| (0..8u8).filter(move |&k| k != p).map(move |k| (p, k, u64::MAX))).collect(),
@@ -675,6 +690,7 @@ mod tests {
             flags: 0,
             acks: vec![70, 0, 66],
             late: vec![-3, 0, LATE_UNKNOWN],
+            worst: vec![9, 0, LATE_UNKNOWN],
             stamps: vec![(0, -7), (255, 5), (3, 1234)],
             hashes: vec![(60, 1234)],
             reports: vec![(2, 0, 65), (2, 1, 66)],

@@ -2547,8 +2547,10 @@ machine, so two machines say the same thing (docs/hw/link-board.md 12.10):
   sent in every data packet: a slow machine reads 90% on every screen, a machine
   held by it 100%, one on a fast clock over 100%; a pause starts it again;
 - the **lateness** of the records: the worst pair's half-sum and the D it needs, and
-  how many of this machine's half-sums of the last 5 s needed more than the least D
-  of those seconds (a hold before a raise was still the network's);
+  the pair whose records of the last 5 s came latest beyond the least D of those
+  seconds (a hold before a raise was still the network's), of every pair: each
+  machine sends its largest half-sum of the last 5 s with each other one, so a third
+  machine sees spikes between the other two;
 - each machine's **schedule offset** against this one's (the median of the last 2 s),
   from which each machine's lead over the one furthest behind;
 - the **wait in progress**.
@@ -2556,18 +2558,21 @@ machine, so two machines say the same thing (docs/hw/link-board.md 12.10):
 In this order: **Slow** when the session runs under 98.5% of the arcade clock and a
 machine makes under 98.5% of its frames due: the one making fewest, named on every
 machine (a peer slow by under a millisecond a frame holds the others on few
-boundaries, and is still the one named). This machine's line gives its emulation
+boundaries, and is still the one named): each machine's figure is compared as the
+peers have it, in whole percent, and a tie goes to the lowest host. This machine's line gives its emulation
 time; when that is under half a frame period it says its emulation is fast and to
 look at its display or pacing (the main thread kept from its frames), with its
 redraws a second; the other machine's line says the slow one's own screen says why.
 **Network** ("No records") when a wait has gone on for a quarter second or more,
 whoever's frames are made. Then, with the session slow or a machine held on over
 10%: **Network** when the worst pair's half-sum needs more D than is set (a fixed D,
-or Automatic at its profile's ceiling). Then, with a machine held on over 10%: the
-machine held most is **ahead** when its schedule is 0.5 frames or more ahead of the
-furthest behind ("check its pacing. Network fine."). Then, with the session slow or
-a machine held: **Network spikes** when records of the last 5 s came later than D
-covered (with how many, the latest and D); else, held, **lining up** (fine) when the
+or Automatic at its profile's ceiling); else **Network spikes** when records of any
+pair of the last 5 s came later than D covered (with the latest and D, and with three
+or more machines the pair: "records between P2 and P3 came up to 95 ms late"). Then,
+with a machine held on over 10%: the machine held most is **ahead** when its schedule
+is 0.5 frames or more ahead of the furthest behind ("check its pacing. Network
+fine."; after spikes, since a machine waiting for two that wait for each other's late
+records is ahead of them because of the network); else **lining up** (fine) when the
 machine held most is ahead by 2 ms or more, the least offset the schedule slip
 (above) acts on ("P2 is a little ahead (5 ms, held 22%); the machines are lining
 up"; on the machine itself the line gives what the slip moved in the last 10 s, and
@@ -2588,8 +2593,9 @@ simulator (`make link-sim`, the player's `netsim`) the verdicts shown are checke
 over whole sessions: fine throughout on clean links (two and four machines) and with
 50 ms redraws; Slow about the slow machine on both for a peer at 90% and at 97%;
 Ahead about the machine on a 10% fast clock, on both; Network spikes for the Over
-Rev spike and for spikes past the sharp profile's D 5, then fine; "No records" during
-a 4 s outage, then spikes, then fine. **Not confirmed:** the wording, and every line
+Rev spike and for spikes past the sharp profile's D 5, then fine; with three
+machines and spikes between two of them only, Network spikes on all three; "No
+records" during a 4 s outage, then spikes, then fine. **Not confirmed:** the wording, and every line
 but fine on two real machines (the owner's races).
 
 `net.txt`: Help > Report a problem adds it to the zip of a network game,

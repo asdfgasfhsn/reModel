@@ -361,18 +361,13 @@ impl Lateness {
         Some(quantile(s, t.recent, t.pct).map_or(all, |r| r.min(all)))
     }
 
-    /// Of the newest [`BEYOND_SPAN`] half-sums of the pair with host `h`, how many need more than
-    /// `d` ([`need`]), of how many, and the largest (ms), once [`MIN_SAMPLES`] are in: the
-    /// verdict's evidence that the network, not a machine, held frames (a percentile that fits D
-    /// leaves the records beyond it to holds).
-    pub fn beyond(&self, h: usize, d: usize) -> Option<Beyond> {
+    /// The largest of the newest [`BEYOND_SPAN`] half-sums of the pair with host `h`, ms, once
+    /// [`MIN_SAMPLES`] are in: the verdict's evidence that the network, not a machine, held
+    /// frames (a percentile that fits D leaves the records beyond it to holds). A record of the
+    /// pair needed more than a D exactly when this needs more ([`need`] rises with the half-sum).
+    pub fn worst_ms(&self, h: usize) -> Option<f64> {
         let s = self.halves.get(h).filter(|s| s.len() >= MIN_SAMPLES)?;
-        let recent = s.iter().skip(s.len().saturating_sub(BEYOND_SPAN));
-        Some(recent.fold(Beyond::default(), |b, &x| Beyond {
-            over: b.over + (need(x as f64 / FRAME_MS) > d) as usize,
-            of: b.of + 1,
-            worst_ms: b.worst_ms.max(x as f64),
-        }))
+        s.iter().skip(s.len().saturating_sub(BEYOND_SPAN)).copied().reduce(f32::max).map(f64::from)
     }
 
     /// The median offset of this host's schedule against host `h`'s over the newest
@@ -390,35 +385,23 @@ impl Lateness {
             .map(|h| if h == self.me { 0 } else { self.quantile_ms(h).map_or(LATE_UNKNOWN, quarters) })
             .collect()
     }
+
+    /// What this host sends (`wire::Data::worst`): by host, [`Lateness::worst_ms`] in quarter
+    /// frames, its own 0, a host not measured [`LATE_UNKNOWN`].
+    pub fn worst_row(&self) -> Vec<i8> {
+        (0..self.hosts())
+            .map(|h| if h == self.me { 0 } else { self.worst_ms(h).map_or(LATE_UNKNOWN, quarters) })
+            .collect()
+    }
 }
 
 /// The offsets [`Lateness::offset_ms`] is the median of: about the last 2 s (a schedule that
 /// moves, a machine on a fast clock, shows within them; a median of fewer is jitter's).
 pub const OFFSET_SPAN: usize = 115;
 
-/// The half-sums [`Lateness::beyond`] reads: about the last 5 s at the arcade's clock (the
+/// The half-sums [`Lateness::worst_ms`] reads: about the last 5 s at the arcade's clock (the
 /// verdict's speed is over 5 s).
 pub const BEYOND_SPAN: usize = 288;
-
-/// Half-sums that need more than a D ([`Lateness::beyond`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Beyond {
-    pub over: usize,
-    pub of: usize,
-    pub worst_ms: f64,
-}
-
-impl Beyond {
-    /// The two together (several pairs).
-    pub fn with(self, o: Beyond) -> Beyond {
-        Beyond { over: self.over + o.over, of: self.of + o.of, worst_ms: self.worst_ms.max(o.worst_ms) }
-    }
-
-    /// The share over, percent.
-    pub fn pct(&self) -> f64 {
-        self.over as f64 * 100.0 / self.of.max(1) as f64
-    }
-}
 
 /// The `p` quantile of the newest `n` of `s`, once it holds [`MIN_SAMPLES`].
 fn quantile(s: &VecDeque<f32>, n: usize, p: f64) -> Option<f64> {
@@ -620,27 +603,32 @@ mod tests {
     }
 
     #[test]
-    fn beyond_counts_the_recent_half_sums_a_d_does_not_cover() {
+    fn worst_is_the_largest_recent_half_sum_on_both_ends() {
         let t0 = Instant::now();
         let mut l = two();
-        assert_eq!(l[0].beyond(1, 2), None, "nothing measured");
+        assert_eq!(l[0].worst_ms(1), None, "nothing measured");
+        assert_eq!(l[0].worst_row(), vec![0, LATE_UNKNOWN]);
         // 3 ms each way, then 30 frames at 40 ms one way (a half-sum of 21.5 ms: D 3), then calm
         // again for 100 frames, host 1 12 ms behind throughout (the offset does not count).
         let t01 = |f: u64| if (700..730).contains(&f) { 40.0 } else { 3.0 };
         feed(&mut l, t0, 1, 829, |_| -12.0, t01, |_| 3.0);
-        let b = l[0].beyond(1, 2).unwrap();
-        assert_eq!((b.over, b.of), (30, BEYOND_SPAN));
-        assert!((b.worst_ms - 21.5).abs() < 0.3, "{b:?}");
-        assert!((b.pct() - 30.0 * 100.0 / BEYOND_SPAN as f64).abs() < 1e-9);
-        // D 3 covers them; and the far end reads the same.
-        assert_eq!(l[0].beyond(1, 3).unwrap().over, 0);
-        assert_eq!(l[1].beyond(0, 2).unwrap().over, 30);
-        // Only the newest BEYOND_SPAN: 300 calm frames later they have gone.
+        for (x, h) in [(&l[0], 1), (&l[1], 0)] {
+            let w = x.worst_ms(h).unwrap();
+            assert!((w - 21.5).abs() < 0.3, "{w}");
+            assert_eq!(need(w / FRAME_MS), 3);
+        }
+        // Sent in quarter frames, rounded up: the pair it makes from either end's row needs the
+        // same D as the half-sum itself.
+        let rows = [Some(l[0].worst_row()), Some(l[1].worst_row())];
+        assert_eq!(pairs(&rows)[0].need, 3, "{rows:?}");
+        // Only the newest BEYOND_SPAN: 300 calm frames later the spike has gone.
         feed(&mut l, t0, 830, 300, |_| -12.0, |_| 3.0, |_| 3.0);
-        assert_eq!(l[0].beyond(1, 2).unwrap().over, 0);
-        // Two pairs together.
-        let two = Beyond { over: 1, of: 10, worst_ms: 5.0 }.with(Beyond { over: 2, of: 10, worst_ms: 9.0 });
-        assert_eq!(two, Beyond { over: 3, of: 20, worst_ms: 9.0 });
+        assert!(l[0].worst_ms(1).unwrap() < 3.5);
+        // Rounding up to quarter frames never changes the need (need adds a quarter, then rounds up).
+        for k in 0..4000 {
+            let half = k as f64 * 0.0031 - 1.0;
+            assert_eq!(need(quarters(half * FRAME_MS) as f64 / 4.0), need(half), "{half}");
+        }
     }
 
     #[test]

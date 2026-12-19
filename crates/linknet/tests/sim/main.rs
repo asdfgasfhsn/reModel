@@ -1018,6 +1018,7 @@ fn late_a_packet_whose_records_cannot_be_read_still_gives_its_stamps() {
         latest,
         acks: vec![0, 0],
         late: vec![0, LATE_UNKNOWN],
+        worst: vec![0, LATE_UNKNOWN],
         stamps,
         first: 10,
         count: 1,

@@ -398,10 +398,11 @@ impl NetPlay {
         (0..self.names.len()).filter(|h| *h != self.link.sess.me && !self.gone.contains(h)).collect()
     }
 
-    /// The worst pair's need and half-sum (frames), and this machine's half-sums of the last 5 s
-    /// beyond the least D of those seconds (a hold of the last seconds happened at the D then:
-    /// one that a raise has covered since was still the network's), for the verdict.
-    fn late_facts(&mut self, at: f64) -> (Option<(usize, f64)>, Option<linknet::Beyond>) {
+    /// The worst pair's need and half-sum (frames), and the pair whose largest half-sum of the
+    /// last 5 s needs most beyond the least D of those seconds (a hold of the last seconds
+    /// happened at the D then: one that a raise has covered since was still the network's), every
+    /// pair from the hosts' rows as `need.pairs` is, for the verdict.
+    fn late_facts(&mut self, at: f64) -> (Option<(usize, f64)>, Option<netverdict::Spike>) {
         if self.d_seen.back().is_none_or(|x| x.1 != self.delay) {
             self.d_seen.push_back((at, self.delay));
         }
@@ -411,9 +412,14 @@ impl NetPlay {
         }
         let d = self.d_seen.iter().map(|x| x.1).min().unwrap_or(self.delay);
         let need = self.link.need.pairs.iter().max_by(|a, b| a.half.total_cmp(&b.half)).map(|p| (p.need, p.half));
-        let l = &self.link.sess.lateness;
-        let beyond = self.live_hosts().into_iter().filter_map(|h| l.beyond(h, d)).reduce(|a, b| a.with(b));
-        (need, beyond)
+        let me = self.link.sess.me;
+        let who = |h: usize| if h == me { netverdict::Who::Me } else { netverdict::Who::Peer(h) };
+        let spike = linknet::late::pairs(&self.link.sess.worst_rows())
+            .into_iter()
+            .filter(|p| p.need > d)
+            .max_by(|a, b| a.half.total_cmp(&b.half))
+            .map(|p| netverdict::Spike { a: who(p.a), b: who(p.b), worst_ms: p.half * linknet::late::FRAME_MS });
+        (need, spike)
     }
 
     /// Make the panel for this redraw: the speed from the frames made (`at` seconds on any
@@ -442,7 +448,7 @@ impl NetPlay {
         }
         self.speed.sample(at, frames);
         let speed = self.speed.percent(fps);
-        let (need, beyond) = self.late_facts(at);
+        let (need, spike) = self.late_facts(at);
         let sess = &self.link.sess;
         let (my_lead, leads) = self.leads();
         let lead_of = |h: usize| leads.iter().find(|x| x.0 == h).and_then(|x| x.1);
@@ -462,13 +468,14 @@ impl NetPlay {
             speed,
             emulate_ms: self.emulate.get(),
             redraws: self.redraw_rate(),
+            host: sess.me,
             held_pct: sess.held_pct as f64,
             made_pct: self.link.made_pct(),
             lead_ms: Some(my_lead),
             waiting_s: self.link.held_for().map(|w| w.as_secs_f64()),
             delay: self.delay,
             need,
-            beyond,
+            spike,
             peers: &peers,
             slip_ms: self.slip.recent_total().as_secs_f64() * 1000.0,
         });
