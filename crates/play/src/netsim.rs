@@ -1,7 +1,7 @@
 //! The link simulator (`linknet::sim`, docs/hw/link-board.md section 12.8) driving this
 //! player's own session glue: [`NetPlay`] with its holds, its slip (`pacing::Slip`) and its
 //! verdict (`netverdict::decide`, through `NetPlay::tick`), on the simulator's clock and
-//! network. The pacing around it is the simulator's model of today's `App::emulate`.
+//! network, its frames run by the player's own pacer (`linknet::NetPacer`).
 
 use crate::netplay::NetPlay;
 use crate::netverdict::{Kind, Who};
@@ -29,6 +29,10 @@ impl Endpoint for PlayEnd {
 
     fn keepalive(&mut self) {
         self.np.keepalive();
+    }
+
+    fn pump(&mut self) {
+        self.np.pump();
     }
 
     fn link(&self) -> &NetLink {
@@ -116,4 +120,28 @@ fn a_slow_joiner_is_named_on_both_machines() {
     let last = |i: usize| w.m[i].end.verdicts.last().map(|v| (v.1, v.2));
     assert_eq!(last(0), Some((Kind::Slow, Some(Who::Peer(1)))), "the host names the joiner");
     assert_eq!(last(1), Some((Kind::Slow, Some(Who::Me))), "the joiner names itself");
+    // The player's hold record (the panel's strip, net.txt) reads the link's one hold timer:
+    // the host waits on the joiner, the joiner on no one.
+    let strip = |i: usize| w.m[i].end.np.holds.strip_held();
+    assert!(strip(0) > 0, "the host's strip shows its holds");
+    assert_eq!(strip(1), 0, "the joiner is never held");
+}
+
+#[test]
+fn pauses_on_either_machine_bring_no_slow_verdict_and_no_change_of_d() {
+    // 10 s and 30 s pauses on each machine in turn (photo mode, the launcher over the game),
+    // Automatic D. A pause is not a hold (pace-3): D stays, neither machine is called slow, and
+    // after each pause the pair reads Fine again.
+    let mut plans = vec![Plan::default(), Plan::at(0.007)];
+    plans[0].pauses = vec![(20.0, 10.0), (100.0, 30.0)];
+    plans[1].pauses = vec![(50.0, 10.0), (150.0, 30.0)];
+    let mut w = world(2, &Lobby { delay: Some(2), ..Lobby::default() }, plans, |n| n.set_all(lo()));
+    w.run_until(220.0);
+    report("pauses", &w);
+    for (i, m) in w.m.iter().enumerate() {
+        assert_eq!(m.trace.d_path.len(), 1, "machine {i}: D moved: {}", m.trace.d_text());
+        assert!(m.end.verdicts.iter().all(|v| v.1 != Kind::Slow), "machine {i}: {:?}", m.end.verdicts);
+        assert_eq!(m.end.verdicts.last().map(|v| v.1), Some(Kind::Fine), "machine {i}: {:?}", m.end.verdicts);
+        assert_eq!(m.end.np.holds.strip_held(), 0, "machine {i} counted holds");
+    }
 }

@@ -13,6 +13,9 @@
 #   b   the joiner starts JOIN_LATE seconds after the host
 #   c   the joiner starts JOIN_LATE seconds before the host (it keeps asking for 30 s)
 #   d   the joiner's redraws are 50 ms apart (REMODEL_TEST_REDRAW_MS=50)
+#   d5, d8  the same, and each of the joiner's frames costs 5 or 8 ms more (REMODEL_TEST_EMU_MS)
+#   db  the joiner's redraws hold its main thread 12 ms each (REMODEL_TEST_BLOCK_MS=12)
+#       (d5, d8 and db are not in the default list)
 #   e   latency, jitter, loss and stalls on every player's sends until 5 s after the clean
 #       run's link ready (REMODEL_NET_FAULTS), then clean
 #   f3  3 nodes, clean (games that allow 3)
@@ -96,8 +99,11 @@ run_case() {
     for i in $order; do
         local role=(--host "$port" --net-players "$nodes")
         ((i > 0)) && role=(--join "127.0.0.1:$port")
-        local redraw= f=
-        [[ $scen == d && $i -eq 1 ]] && redraw=50
+        local redraw= f= emu= block=
+        [[ $scen == d* && $scen != db && $i -eq 1 ]] && redraw=50
+        [[ $scen == d5 && $i -eq 1 ]] && emu=5
+        [[ $scen == d8 && $i -eq 1 ]] && emu=8
+        [[ $scen == db && $i -eq 1 ]] && block=12
         [[ $scen == e ]] && f=$faults
         if [[ $scen == c ]]; then
             ((i == 0)) && sleep "$join_late" # the joiner has been asking for that long
@@ -106,7 +112,7 @@ run_case() {
             ((i == 1)) && [[ $scen != b ]] && sleep 3 # the host's window and listener first
             ((i > 1)) && sleep 1
         fi
-        REMODEL_TEST_REDRAW_MS=$redraw REMODEL_NET_FAULTS=$f \
+        REMODEL_TEST_REDRAW_MS=$redraw REMODEL_TEST_EMU_MS=$emu REMODEL_TEST_BLOCK_MS=$block REMODEL_NET_FAULTS=$f \
             "$root/tools/headless-sway" -t "$limit" -- "$root/tools/capped" "$bin" \
             --game "$game" --rom "$roms" "${role[@]}" --perf-log --input coin-start \
             > "$dir/p$i.log" 2>&1 &

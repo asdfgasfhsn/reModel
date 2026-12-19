@@ -6,18 +6,20 @@
 //! nothing reads the system clock, so a scenario gives the same result every time and minutes
 //! of a session take well under a second.
 //!
-//! What a machine does between boundaries is a model of the player's pacing today
-//! ([`Plan`], [`World::run_until`]): a frame is due every 1/57.524 s on the machine's clock (at
-//! its [`Plan::speed`]), a held boundary is tried again every 0.5 ms, a hold's time is lost (the
-//! clock starts again from the boundary that passed), a pause keeps the session alive and runs
-//! nothing, and a machine that leaves says goodbye or goes silent. The records are made up
-//! ([`synth_rec`]); [`Synth`] checks that every view a boundary gets is the one the definition
-//! gives.
+//! What a machine does between boundaries is the player's own pacing: each machine's frames are
+//! run by a real [`NetPacer`] (frames due on the machine's clock at its [`Plan::speed`], a held
+//! boundary tried again every 0.5 ms and its time lost, the session pumped every 2 ms, a pause
+//! that keeps the session alive and runs nothing), woken when it asks; redraws come every
+//! [`Plan::redraw`] and only feed the player's panel. A machine that leaves says goodbye or
+//! goes silent. The records are made up ([`synth_rec`]); [`Synth`] checks that every view a
+//! boundary gets is the one the definition gives.
 
 use crate::clock::{SharedClock, SimClock};
 use crate::driver::{Machines, NetLink, Step};
 use crate::faults::{Faults, Pipe, Shaper};
 use crate::net::Transport;
+pub use crate::pacer::Pass;
+use crate::pacer::{NetPacer, Runner};
 use crate::session::{End, Session};
 use crate::setup::{Config, Host, HostStatus, Join, JoinStatus};
 use model2::link::{HubLog, LinkHub, NodeRec};
@@ -28,12 +30,6 @@ use std::time::Duration;
 
 /// The game's frame period, s.
 pub const FRAME: f64 = 1.0 / model2::pacing::FPS;
-/// The player's retry of a held boundary, s (`NET_POLL`).
-pub const RETRY: f64 = 0.0005;
-/// Frames a machine may fall behind its clock before the clock starts again from now (`NET_LAG_MAX`).
-pub const LAG_MAX: f64 = 8.0;
-/// A redraw while paused, s.
-const PAUSED_REDRAW: f64 = 1.0 / 60.0;
 
 /// The made-up network: an inbox per machine, and per directed link a [`Shaper`] that decides
 /// what each datagram's journey does (on the simulated time, so phases are by the clock).
@@ -315,14 +311,6 @@ impl Machines for Synth {
     }
 }
 
-/// What a boundary did.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Pass {
-    Done,
-    Held,
-    End(End),
-}
-
 /// One machine as the simulator drives it: the boundary exchange and what the player does
 /// around it. [`LinkEnd`] is the bare [`NetLink`]; the player's tests wrap its own session glue.
 pub trait Endpoint {
@@ -330,6 +318,10 @@ pub trait Endpoint {
     fn boundary(&mut self, frame: u64) -> Pass;
     /// Paused: keep the session alive.
     fn keepalive(&mut self);
+    /// Between boundaries: pump the session.
+    fn pump(&mut self) {
+        self.link_mut().pump();
+    }
     fn link(&self) -> &NetLink;
     fn link_mut(&mut self) -> &mut NetLink;
     /// A shift of this machine's schedule (later) it asks for after a boundary (the player's slip).
@@ -396,11 +388,13 @@ pub struct Plan {
     /// Pauses: `(from, seconds)`.
     pub pauses: Vec<(f64, f64)>,
     pub leave: Option<(f64, Exit)>,
+    /// Its redraws come this far apart, s (they only feed the panel: frames run on the pacer's timer).
+    pub redraw: f64,
 }
 
 impl Default for Plan {
     fn default() -> Plan {
-        Plan { start: 0.0, speed: vec![(0.0, 1.0)], pauses: Vec::new(), leave: None }
+        Plan { start: 0.0, speed: vec![(0.0, 1.0)], pauses: Vec::new(), leave: None, redraw: 1.0 / 60.0 }
     }
 }
 
@@ -477,15 +471,66 @@ pub struct Mach<E: Endpoint> {
     pub end: E,
     pub plan: Plan,
     pub trace: Trace,
-    /// The next boundary to pass.
-    pub frame: u64,
-    next_at: f64,
+    pub pacer: NetPacer,
     wake: f64,
-    held_since: Option<f64>,
     started: bool,
-    paused: bool,
     pub gone: bool,
-    last_redraw: f64,
+    next_redraw: f64,
+}
+
+/// A machine as its pacer drives it.
+struct SimRunner<'a, E: Endpoint> {
+    end: &'a mut E,
+    trace: &'a mut Trace,
+    clock: &'a SimClock,
+    /// The simulated time of the step, s from the game's start.
+    at: f64,
+}
+
+impl<E: Endpoint> Runner for SimRunner<'_, E> {
+    type Error = std::convert::Infallible;
+
+    fn now(&self) -> std::time::Instant {
+        crate::clock::Clock::now(self.clock)
+    }
+
+    fn frames(&self) -> u64 {
+        self.trace.passed
+    }
+
+    fn run_frame(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn boundary(&mut self) -> Pass {
+        let p = self.end.boundary(self.trace.passed + 1);
+        if p == Pass::Done {
+            let t = &mut *self.trace;
+            if let Some(h) = self.end.link().last_wait.map(|d| d.as_secs_f64()).filter(|h| *h >= 0.001) {
+                t.holds += 1;
+                t.held += h;
+                t.longest = t.longest.max(h);
+            }
+            t.passed += 1;
+            let d = self.end.link().delay();
+            if t.d_path.last().is_none_or(|x| x.1 != d) {
+                t.d_path.push((self.at, d));
+            }
+        }
+        p
+    }
+
+    fn pump(&mut self) {
+        self.end.pump();
+    }
+
+    fn keepalive(&mut self) {
+        self.end.keepalive();
+    }
+
+    fn take_slip(&mut self) -> Option<Duration> {
+        self.end.take_slip()
+    }
 }
 
 /// N machines on one clock and one network. Its times (the plans', the traces', [`World::now`])
@@ -526,13 +571,10 @@ impl<E: Endpoint> World<E> {
                     end,
                     plan,
                     trace: Trace { d_path: vec![(0.0, d)], ..Trace::default() },
-                    frame: 1,
-                    next_at: 0.0,
-                    held_since: None,
+                    pacer: NetPacer::default(),
                     started: false,
-                    paused: false,
                     gone: false,
-                    last_redraw: f64::NEG_INFINITY,
+                    next_redraw: f64::NEG_INFINITY,
                 }
             })
             .collect();
@@ -550,7 +592,12 @@ impl<E: Endpoint> World<E> {
         let next = |m: &[Mach<E>]| {
             m.iter().enumerate().map(|(i, m)| (i, m.wake)).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
         };
+        // A bound on the steps (a broken pacer that asks for the same instant again and again
+        // fails here rather than loop and fill memory): far above the 2,000 a second of polls.
+        let from = next(&self.m).map_or(t, |x| x.1.min(t));
+        let mut left = ((t - from).max(0.0) * 20_000.0 * self.m.len() as f64) as u64 + 10_000;
         while let Some((i, w)) = next(&self.m).filter(|x| x.1 <= t) {
+            left = left.checked_sub(1).expect("the simulator stepped without end");
             self.clock.set(at(self.t0 + w));
             self.step(i, w);
         }
@@ -561,6 +608,7 @@ impl<E: Endpoint> World<E> {
     }
 
     fn step(&mut self, i: usize, now: f64) {
+        let t0 = self.t0;
         let m = &mut self.m[i];
         m.wake = f64::INFINITY;
         if m.gone || m.trace.ended.is_some() {
@@ -570,7 +618,6 @@ impl<E: Endpoint> World<E> {
         if !m.started {
             m.started = true;
             m.end.link_mut().sess.begin();
-            m.next_at = now;
         }
         if let Some((_, how)) = m.plan.leave.filter(|l| l.0 <= now) {
             if how == Exit::Quit {
@@ -579,61 +626,29 @@ impl<E: Endpoint> World<E> {
             m.gone = true;
             return;
         }
-        if let Some(until) = m.plan.paused_at(now) {
-            m.paused = true;
-            m.end.keepalive();
-            m.wake = (now + PAUSED_REDRAW).min(until);
+        let paused = m.plan.paused_at(now).is_some();
+        if paused != m.pacer.paused() {
+            m.pacer.set_paused(paused);
+        }
+        let fps = model2::pacing::FPS * m.plan.speed_at(now);
+        if fps != m.pacer.fps() {
+            m.pacer.set_fps(crate::clock::Clock::now(&*self.clock), fps);
+        }
+        if now >= m.next_redraw {
+            m.next_redraw = now + m.plan.redraw;
+            if !paused {
+                let passed = m.trace.passed;
+                m.end.redraw(now, passed);
+            }
+        }
+        let mut r = SimRunner { end: &mut m.end, trace: &mut m.trace, clock: &self.clock, at: now };
+        let Ok(w) = m.pacer.wake(&mut r);
+        if let Some(e) = w.end {
+            m.trace.ended = Some((now, e));
             return;
         }
-        if m.paused {
-            m.paused = false;
-            m.next_at = now + FRAME / m.plan.speed_at(now);
-        }
-        let held = m.held_since.is_some();
-        if !held && m.next_at > now {
-            m.wake = m.next_at;
-            return;
-        }
-        if !held && now - m.last_redraw >= PAUSED_REDRAW {
-            m.last_redraw = now;
-            let passed = m.trace.passed;
-            m.end.redraw(now, passed);
-        }
-        match m.end.boundary(m.frame) {
-            Pass::Done => {
-                let period = FRAME / m.plan.speed_at(now);
-                if let Some(s) = m.held_since.take() {
-                    let h = now - s;
-                    if h >= 0.001 {
-                        m.trace.holds += 1;
-                        m.trace.held += h;
-                        m.trace.longest = m.trace.longest.max(h);
-                    }
-                    // The hold's time is lost: the clock goes on from here.
-                    m.next_at = now + period;
-                } else {
-                    m.next_at += period;
-                    if now - m.next_at >= LAG_MAX * period {
-                        m.next_at = now + period;
-                    }
-                }
-                if let Some(d) = m.end.take_slip() {
-                    m.next_at += d.as_secs_f64();
-                }
-                m.trace.passed += 1;
-                m.frame += 1;
-                let d = m.end.link().delay();
-                if m.trace.d_path.last().is_none_or(|x| x.1 != d) {
-                    m.trace.d_path.push((now, d));
-                }
-                m.wake = m.next_at.max(now);
-            }
-            Pass::Held => {
-                m.held_since.get_or_insert(now);
-                m.wake = now + RETRY;
-            }
-            Pass::End(e) => m.trace.ended = Some((now, e)),
-        }
+        let at = self.clock.since_start(w.at).as_secs_f64() - t0;
+        m.wake = at.max(now).min(m.next_redraw);
     }
 
     /// A digest of every machine's trace and views: two runs of a scenario are the same run

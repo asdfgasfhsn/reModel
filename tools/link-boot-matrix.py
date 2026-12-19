@@ -52,7 +52,8 @@ def player(path, scenario):
         m = NET.match(line)
         if m:
             t, f, d, held, lead, rtt, p95, q, step, under, bnd, h, hms = m.groups()
-            r["net"].append((float(t), int(f), int(d), float(held), int(under), int(bnd), int(h), int(hms)))
+            p95v = float(p95) if re.fullmatch(r"[\d.]+", p95) else None
+            r["net"].append((float(t), int(f), int(d), float(held), int(under), int(bnd), int(h), int(hms), p95v))
             continue
         m = READY.search(line)
         if m and ready is None:
@@ -111,6 +112,10 @@ def player(path, scenario):
         r["underruns_total"] = net[-1][4]
         r["delay_end"] = net[-1][2]
         r["delay_max"] = max(p[2] for p in net)
+        r["delay_start"] = net[0][2]
+        # The round trip's 95th percentile (ms) as the panel had it, median over the run from 5 s on.
+        p95s = sorted(p[8] for p in pts if p[8] is not None)
+        r["p95_ms"] = p95s[len(p95s) // 2] if p95s else None
     return r
 
 
@@ -137,6 +142,10 @@ def judge(case, m):
                 fails.append(f"{name}: average speed {p['avg_speed']:.0f}% from {SKIP_S:.0f} s on (want {PASS_AVG:.0f}%)")
             if p["min_window"] is not None and p["min_window"] < PASS_MIN_WINDOW:
                 fails.append(f"{name}: a 5 s window at {p['min_window']:.0f}% (want {PASS_MIN_WINDOW:.0f}%)")
+        # A slow-redraw or slow-frame joiner (d, d5, d8, db): its frames run on the pacer's timer,
+        # so D does not move for it (rc7 went 2 to 3 for d).
+        if scen.startswith("d") and p.get("delay_max") is not None and p["delay_max"] > p["delay_start"]:
+            fails.append(f"{name}: D rose from {p['delay_start']} to {p['delay_max']} for a slow-redraw joiner")
         # drops: only those well before the end are unexpected (killing both players at the end
         # makes the first to go look like a drop to the other)
         for who, f in p["drops"]:
@@ -175,6 +184,7 @@ def judge(case, m):
                 "underruns_total": p.get("underruns_total"),
                 "delay_end": p.get("delay_end"),
                 "delay_max": p.get("delay_max"),
+                "p95_ms": p.get("p95_ms"),
                 "delay_changes": len(p["delays"]),
                 "verdicts": [f"{t:.0f}s {v}" for t, v in p["verdicts"]],
                 "drops": p["drops"],
@@ -241,8 +251,25 @@ def report_cmd(out):
     L.append("|---|" + "---|" * len(scens))
     for g in games:
         L.append(f"| {g} | " + " | ".join(cell(cases.get((g, s))) for s in scens) + " |")
-    L += ["", "## Failures and notes", ""]
+    # The host's round trip with a slow-redraw joiner against the clean run's: the joiner's
+    # acknowledgements and pongs go out on the pacer's 2 ms pump, not on its redraws.
     nfail = 0
+    for (g, s), r in sorted(cases.items()):
+        clean = cases.get((g, "a"))
+        if not s.startswith("d") or clean is None:
+            continue
+        mine, base = r["players"][0].get("p95_ms"), clean["players"][0].get("p95_ms")
+        if mine is not None and base is not None:
+            line = f"host round trip p95 {mine:.1f} ms against {base:.1f} ms clean"
+            # (Judged for d only: a frame or a draw that holds the joiner's main thread N ms
+            # delays its answers by up to N ms, as d5, d8 and db show; only a thread of the
+            # network's own would change that.)
+            if s == "d" and mine > base + 5:
+                r["fails"].append(line + " (more than 5 ms over)")
+                r["pass"] = False
+            else:
+                r["notes"].append(line)
+    L += ["", "## Failures and notes", ""]
     for (g, s), r in sorted(cases.items()):
         if r["pass"] and not r["notes"]:
             continue
@@ -263,14 +290,14 @@ def report_cmd(out):
                 L.append(f"    - verdict {v}")
         L.append("")
         nfail += not r["pass"]
-    L += ["## Timing per case", "", "| game | scenario | player | ready s from frame 0 | frames/57.52 | avg % | min 5 s % | held % | underruns (after 5 s/total) | D end/max | verdicts |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    L += ["## Timing per case", "", "| game | scenario | player | ready s from frame 0 | frames/57.52 | avg % | min 5 s % | held % | underruns (after 5 s/total) | D end/max | p95 ms | verdicts |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for (g, s), r in sorted(cases.items()):
         for p in r["players"]:
             exp = p["ready_frame"] / ARCADE_FPS if p["ready_frame"] else None
             f = lambda x, n=1: "-" if x is None else f"{x:.{n}f}"
             L.append(
                 f"| {g} | {s} | {p['name']} | {f(p['ready_s'])} | {f(exp)} | {f(p['avg_speed'], 0)} | {f(p['min_window'], 0)} | "
-                f"{f(p['held_pct'])} | {p['underruns']}/{p['underruns_total']} | {p['delay_end']}/{p['delay_max']} | "
+                f"{f(p['held_pct'])} | {p['underruns']}/{p['underruns_total']} | {p['delay_end']}/{p['delay_max']} | {f(p.get('p95_ms'))} | "
                 f"{'; '.join(p['verdicts']) or '-'} |"
             )
     open(os.path.join(out, "boot-matrix-report.md"), "w").write("\n".join(L) + "\n")

@@ -17,6 +17,7 @@
 //! * [`session`]: records, acknowledgements, state checks, liveness, the end.
 //! * [`adapt`]: the decision rule of an adaptive D.
 //! * [`driver`]: [`NetLink`], the boundary exchange over a hub.
+//! * [`pacer`]: [`NetPacer`], when a networked machine runs its frames (a timer, not redraws).
 //! * [`clock`]: the clock everything reads ([`SystemClock`], or a made-up [`SimClock`]).
 //! * [`sim`]: a deterministic simulator of whole sessions on a made-up clock and network.
 
@@ -27,6 +28,7 @@ pub mod faults;
 pub mod mdns;
 pub mod names;
 pub mod net;
+pub mod pacer;
 pub mod session;
 pub mod setup;
 pub mod sim;
@@ -39,6 +41,7 @@ pub use faults::{Faults, Shaper};
 pub use mdns::{blocker, merge, Advert, Browser, Lobby, Mine, Txt};
 pub use names::{default_name, display_names, name_or_default, sanitize_name, MAX_NAME};
 pub use net::{lan_address, Net, Transport};
+pub use pacer::{NetPacer, Pass, Runner};
 pub use session::{End, Event, PeerView, Session, Stats};
 pub use setup::{delay_for, Config, Discovery, Found, Host, HostStatus, Join, JoinStatus, DEFAULT_PORT};
 pub use wire::{fnv, Params, FNV_START};

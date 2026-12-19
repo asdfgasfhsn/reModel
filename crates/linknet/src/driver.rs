@@ -98,10 +98,14 @@ pub struct NetLink {
     notices: Vec<Notice>,
     local: Vec<usize>,
     put_frame: u64,
+    /// The one hold timer: since when the boundary now held has waited (not across a pause of
+    /// this machine), and whether another machine said it was paused during the wait.
     waiting_since: Option<Instant>,
+    wait_paused: bool,
+    /// The wait that ended at the last boundary passed, if it counts as one (not the start
+    /// wait, not a pause of any machine; shorter than `HELD_MIN` included).
+    pub last_wait: Option<Duration>,
     pub stalls: StallStats,
-    /// Whether the wait that ended at the last boundary was the start wait ([`START_WAIT`]).
-    pub start_wait_now: bool,
     /// The session host's rule for an adaptive D (None: D is fixed, or this host does not decide),
     /// and a scripted plan of `(frame, D)` announcements (a test).
     pub auto: Option<Auto>,
@@ -135,8 +139,9 @@ impl NetLink {
             local,
             put_frame: 0,
             waiting_since: None,
+            wait_paused: false,
+            last_wait: None,
             stalls: StallStats::default(),
-            start_wait_now: false,
             auto: sess_auto,
             plan: Vec::new(),
             meter: Meter::default(),
@@ -237,16 +242,18 @@ impl NetLink {
         if !self.hub.has_all(frame, &self.local) {
             let now = self.sess.now();
             self.waiting_since.get_or_insert(now);
+            // Waiting on a machine that is paused is a pause, not a hold (pace-3).
+            self.wait_paused |= self.sess.peer_paused();
             return Step::Stalled;
         }
         // A wait under `HELD_MIN` is timing noise (the held frame is tried every half
         // millisecond), not a hold.
-        self.start_wait_now = false;
         let now_i = self.sess.now();
         let waited = self.waiting_since.take().map(|t| now_i - t);
-        self.start_wait_now = waited.is_some_and(|d| self.stalls.take_start_wait(d));
-        let start_wait_now = self.start_wait_now;
-        let held = waited.filter(|d| *d >= HELD_MIN && !start_wait_now).inspect(|&d| {
+        let paused = std::mem::take(&mut self.wait_paused);
+        let start_wait = !paused && waited.is_some_and(|d| self.stalls.take_start_wait(d));
+        self.last_wait = waited.filter(|_| !start_wait && !paused);
+        let held = self.last_wait.filter(|d| *d >= HELD_MIN).inspect(|&d| {
             self.stalls.stalls += 1;
             self.stalls.stall_time += d;
             self.stalls.longest = self.stalls.longest.max(d);
@@ -271,9 +278,25 @@ impl NetLink {
     /// While the machine is not running (a menu over the game): keep the session
     /// alive and take what arrives, so the others see a host that is only paused.
     pub fn keepalive(&mut self) {
-        // The others are told (`wire::FLAG_PAUSED`).
+        // The others are told (`wire::FLAG_PAUSED`), and a wait in progress starts again when
+        // the game runs again: a pause is not a hold.
         self.sess.paused = true;
+        self.waiting_since = None;
+        self.wait_paused = false;
         self.take_events();
+    }
+
+    /// Pump the session between boundaries (acknowledgements, pings and resends on time, the
+    /// others' records into the hub as they come).
+    pub fn pump(&mut self) {
+        self.sess.paused = false;
+        self.take_events();
+    }
+
+    /// How long the boundary now held has waited, if it is held (from the end of a pause of
+    /// this machine, if one came in between).
+    pub fn held_for(&self) -> Option<Duration> {
+        self.waiting_since.map(|t| self.sess.now().saturating_duration_since(t))
     }
 
     /// Pump the session and take what it brought: records into the hub, a player's leaving

@@ -2399,9 +2399,20 @@ host's changes, and the console says "delay 3 -> 5 frames from frame F"
 (`--perf-log`'s `delay` line adds why). Lockstep never
 guesses, so a late packet holds *every* machine's frame and a slow machine slows
 everyone; the cure is a larger D (which Automatic applies by itself) or a better
-network. A network game makes up to 8 frames in a redraw (within half a frame period beyond the first 2) and, when not held, keeps its frame clock unless it is 8 frames behind: a machine whose redraws come every 50 ms made 2 frames of the 3 due, lost the third each time, ran at 62% and held the others (rc6, Sega Rally's boot; why those redraws were 50 ms apart is not confirmed, a display or compositor that slows on a still picture is suspected; `REMODEL_TEST_REDRAW_MS=N`, test only, spaces redraws N ms apart, `make link-slow-redraw-test`); a held frame is tried again every half millisecond (a timer in
-the player's event loop, nothing spins), so it runs when the record lands
-rather than at the next redraw. The audio is not slowed by a hold shorter than
+network. A network game's frames run on a timer in the player's event loop
+(`linknet::NetPacer`, docs/hw/link-board.md section 12.9; nothing spins), not on
+redraws: each frame when it is due on the arcade clock, a held frame tried again every
+half millisecond (so it runs when the record lands), the connection served every 2 ms,
+and a redraw only shows the newest frame. So a window whose redraws come 50 ms apart,
+or one that is hidden, still makes all its frames and answers the others on time (rc6:
+redraws 50 ms apart on Sega Rally's boot made 2 frames of the 3 due, 62% speed; rc7
+made them up but the others read a 50 ms link and D rose; why those redraws were 50 ms
+apart is not confirmed, a display or compositor that slows on a still picture is
+suspected; `REMODEL_TEST_REDRAW_MS=N`, test only, spaces redraws N ms apart, `make
+link-slow-redraw-test`). A machine 8 frames behind its clock is slow, not late: its
+clock starts again rather than sprint. A pause (photo mode, the launcher over the game)
+tells the others, and the waiting it causes is not a hold: it moves neither D nor the
+verdict. The audio is not slowed by a hold shorter than
 about 100 ms (6 frames): the sound queue, kept 58 to 80 ms deep in a network game
 (below), absorbs it as far as it is deep, and only a longer hold, or a game that is slow with nothing held,
 slows the pitch as it does in a single-player game
@@ -2588,7 +2599,7 @@ long, 80%) with 1.5% between, about 9.9% lost in all, 2% reordered by 20 ms and
 (a scan or power-save wake). `make link-net-test ONLY="wifi-presets wifi-phases"`
 runs two sessions under them and requires the hashes to equal `link-run`'s.
 The same faults shape the links of `make link-sim`, a simulator of whole sessions (the
-session, the delay rule, this player's holds, slip and verdict) on a made-up clock and
+session, the delay rule, this player's pacer, holds, slip and verdict) on a made-up clock and
 network: no ROMs, a few seconds, the same result every run (`docs/hw/link-board.md`
 section 12.8).
 `REMODEL_NET_DELAY=N` makes the host's D
@@ -2610,7 +2621,11 @@ non-finite values are ignored), a steady offset from the others (past the delay'
 machine then waits at every boundary, until it slips its schedule); nothing in the records, D
 or a hash moves. `REMODEL_TEST_NO_SLIP=1` (test only) turns that slip off. The slip itself is
 capped at one frame in any ten seconds and is skipped while a peer reports holds; the "schedule
-moved" line says how much has been slipped in all.
+moved" line says how much has been slipped in all. `REMODEL_TEST_EMU_MS=N` (test only) makes
+every game frame cost N ms more (the main thread waits before it runs), as a slower computer's
+would; `REMODEL_TEST_BLOCK_MS=N` (test only) holds the main thread N ms more at every redraw
+that draws, as a draw hand-over waiting for the GPU would (`make link-boot-matrix
+SCENARIOS="d5 d8 db"` runs a joiner with them).
 
 **What is off.** Smooth motion and run-ahead (as in same-screen link play; their
 rows in the menu are greyed during a game; the settings are saved for

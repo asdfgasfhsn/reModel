@@ -64,16 +64,10 @@ pub struct NetPlay {
     pub nodes: usize,
     pub delay: usize,
     pub names: Vec<String>,
-    /// The machine has run its frame and is waiting for the other hosts' records.
-    pub pending: bool,
     /// Why the session ended, once it has.
     pub ended: Option<String>,
-    /// Redraws that held the frame for the network, and since when the
-    /// current wait began.
-    pub held: u64,
-    waiting_since: Option<Instant>,
-    /// The longest hold that ended since `take_longest_hold` last said: holds
-    /// that clear between two redraws (the retry timer) are never seen by `held_for`.
+    /// The longest hold that ended since `take_longest_hold` last said: holds that clear
+    /// between two redraws are never seen by `held_for`. (The hold timer is the link's.)
     longest_ended: Duration,
     began: Instant,
     window: StallWindow,
@@ -103,6 +97,8 @@ pub struct NetPlay {
     hold_at: std::collections::VecDeque<(f64, f64, u64)>,
     /// The start-up is over: the windows were started again.
     warmed: bool,
+    /// This machine has been paused since the last panel (its windows start again after it).
+    rested: bool,
     pending_delay: Vec<String>,
     /// The verdict on show, and the one that differs from it and since when: a verdict changes
     /// only once the new one has held for `SETTLE`, so a start-up or a passing hold does not flicker.
@@ -160,10 +156,7 @@ impl NetPlay {
             nodes: params.nodes(),
             delay: params.delay as usize,
             names: sess_names,
-            pending: false,
             ended: None,
-            held: 0,
-            waiting_since: None,
             longest_ended: Duration::ZERO,
             began,
             window: StallWindow::default(),
@@ -181,6 +174,7 @@ impl NetPlay {
             redraw_at: Default::default(),
             hold_at: Default::default(),
             warmed: false,
+            rested: false,
             pending_delay: Vec::new(),
             shown: None,
             cand: None,
@@ -217,9 +211,20 @@ impl NetPlay {
 
     /// While the machine is paused (a menu over the game): keep the session alive.
     pub fn keepalive(&mut self) {
-        // A wait that spans a pause is not a steady offset.
-        self.waiting_since = None;
+        // (A wait that spans a pause is not a hold, nor a steady offset: the link's hold timer
+        // starts again after it.)
         self.link.keepalive();
+        self.rested = true;
+        self.after_pump();
+    }
+
+    /// Between boundaries: pump the session (records, acknowledgements and pings on time).
+    pub fn pump(&mut self) {
+        self.link.pump();
+        self.after_pump();
+    }
+
+    fn after_pump(&mut self) {
         self.collect_notices();
         if let Some(e) = self.link.sess.end.clone() {
             self.ended.get_or_insert(e.to_string());
@@ -273,10 +278,9 @@ impl NetPlay {
                 for l in log {
                     println!("link          frame {frame}: {l}");
                 }
-                self.pending = false;
                 self.delay = self.link.delay();
                 let now = self.now();
-                let waited = self.waiting_since.take().map(|t| now - t).filter(|_| !self.link.start_wait_now);
+                let waited = self.link.last_wait;
                 self.longest_ended = self.longest_ended.max(waited.unwrap_or_default());
                 self.holds
                     .note(frame, waited.filter(|w| *w >= linknet::driver::HELD_MIN).map(|w| w.as_secs_f64() * 1000.0));
@@ -288,13 +292,7 @@ impl NetPlay {
                 self.window.sample((now - self.began).as_secs_f64(), st.boundaries, st.stalls);
                 true
             }
-            Step::Stalled => {
-                self.pending = true;
-                self.held += 1;
-                let now = self.now();
-                self.waiting_since.get_or_insert(now);
-                false
-            }
+            Step::Stalled => false,
             Step::End(e) => {
                 self.ended = Some(e.to_string());
                 false
@@ -331,7 +329,7 @@ impl NetPlay {
 
     /// How long the boundary now held has been waiting, if it is.
     pub fn held_for(&self) -> Option<Duration> {
-        self.waiting_since.map(|t| self.now() - t)
+        self.link.held_for()
     }
 
     /// The longest hold that ended since this was last called (zero: none).
@@ -436,11 +434,16 @@ impl NetPlay {
         // The first ten seconds are a start, not a verdict. When
         // they end the windows start again, so none of them holds the start.
         let warm = netverdict::warming(self.link.stalls.boundaries);
-        if !warm && !self.warmed {
-            self.warmed = true;
+        // A pause, this machine's or another's, is not slowness nor a hold: the windows start
+        // again after it, as after the start, and the verdict on show stays meanwhile.
+        let resting = std::mem::take(&mut self.rested) || self.link.sess.peer_paused();
+        if (!warm && !self.warmed) || resting {
+            self.warmed |= !warm;
             self.window = StallWindow::default();
             self.speed = SpeedMeter::default();
             self.leads.iter_mut().for_each(|s| *s = Smooth::default());
+            self.hold_at.clear();
+            self.cand = None;
         }
         self.speed.sample(at, frames);
         let speed = self.speed.percent(fps);
@@ -485,6 +488,7 @@ impl NetPlay {
         });
         let key = (raw.kind, raw.who);
         let shown_key = self.shown.as_ref().map(|v| (v.kind, v.who));
+        let warm = warm || resting || speed.is_none() && self.shown.is_some();
         match (self.shown.is_some(), warm) {
             (false, true) => {}
             (false, false) if raw.kind == netverdict::Kind::Fine => self.shown = Some(raw.clone()),
@@ -516,7 +520,7 @@ impl NetPlay {
             line: "Network starting.".to_string(),
         });
         let waiting =
-            self.waiting_since.filter(|t| now - *t > Duration::from_millis(250)).map(|_| match peers.as_slice() {
+            self.link.held_for().filter(|w| *w > Duration::from_millis(250)).map(|_| match peers.as_slice() {
                 [p] => format!("Waiting for {}", p.name),
                 _ => "Waiting for the other players".to_string(),
             });

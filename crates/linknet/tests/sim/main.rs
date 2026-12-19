@@ -3,9 +3,9 @@
 //! run. `make link-sim` runs these with a line per machine.
 //!
 //! The scenarios marked `should_panic` are the review's findings against today's code (the
-//! report's ids: ctl-1 to 6, pace-3): each asserts what the session should do and fails today, for
-//! the reason its message names. A fix makes its scenario pass, and the `should_panic` goes with
-//! the fix (proto-1 to 5 have: the session's edges).
+//! report's ids: ctl-1 to 6): each asserts what the session should do and fails today, for the
+//! reason its message names. A fix makes its scenario pass, and the `should_panic` goes with the
+//! fix (proto-1 to 5 have: the session's edges; pace-3: the network pacer).
 
 use linknet::sim::*;
 use linknet::{Config, Faults, Host, HostStatus, Join, JoinStatus, SimClock};
@@ -194,9 +194,9 @@ fn ctl_3_holds_no_d_cures_do_not_ratchet_d() {
     assert!(d_max_from(&w, 10.0) <= d_at(&w, 10.0), "ctl-3: D ratcheted for a slow peer: {}", w.m[0].trace.d_text());
 }
 
-/// 20% loss each way (records late by a frame, pings unaffected).
+/// 8 ms each way and 20% loss (a lost record, sent again 12 ms on, is late for D 2).
 fn lossy(seed: u64) -> Faults {
-    Faults { latency_ms: 0.3, loss_pct: 20.0, seed, ..Faults::default() }
+    Faults { latency_ms: 8.0, loss_pct: 20.0, seed, ..Faults::default() }
 }
 
 #[test]
@@ -230,7 +230,7 @@ fn ctl_4_trouble_after_a_lowering_is_met_again_promptly() {
 
 /// Burst loss: every lost run holds a record two frames or more.
 fn bursts(seed: u64) -> Faults {
-    Faults { latency_ms: 0.3, burst_pct: 10.0, burst_len: 2.0, burst_loss_pct: 100.0, seed, ..Faults::default() }
+    Faults { latency_ms: 12.0, burst_pct: 15.0, burst_len: 2.0, burst_loss_pct: 100.0, seed, ..Faults::default() }
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn ctl_6_holds_only_the_peers_see_keep_d_up() {
     assert!(lowered < 60.0, "setup: D was lowered: {}", w.m[0].trace.d_text());
     let t = lowered + 1.0;
     w.run_until(t);
-    w.net.set_both(1, 2, Faults { latency_ms: 25.0, loss_pct: 8.0, seed: 9, ..Faults::default() });
+    w.net.set_both(1, 2, Faults { latency_ms: 25.0, loss_pct: 12.0, seed: 9, ..Faults::default() });
     w.run_until(t + 225.0);
     report("ctl-6", &w);
     assert!(w.m[1].trace.holds > 50 && w.m[2].trace.holds > 50, "setup: the joiners were held");
@@ -530,11 +530,11 @@ fn proto_5_a_machine_alone_keeps_a_bounded_record_store() {
 // Pacing (report section 2, pace).
 
 #[test]
-#[should_panic(expected = "pace-3")]
 fn pace_3_a_pause_is_not_a_hold() {
     // The joiner pauses 10 s at 30 s (its menu, a launcher over the game), later the host does.
-    // A pause is not the network: D must not move. Today the host counts the joiner's pause as
-    // one 10 s hold and raises D about 2 s after it.
+    // A pause is not the network: D must not move, and no machine counts a hold for it (the
+    // one waiting on a paused machine sees its pause flag). rc7 counted the joiner's pause as
+    // one 10 s hold on the host and raised D about 2 s after it.
     let lobby = Lobby { delay: Some(2), ..Lobby::default() };
     let mut plans = pair();
     plans[1].pauses.push((30.0, 10.0));
@@ -543,6 +543,50 @@ fn pace_3_a_pause_is_not_a_hold() {
     w.run_until(100.0);
     report("pace-3", &w);
     assert_eq!(w.m[0].trace.d_path.len(), 1, "pace-3: D moved over the pauses: {}", w.m[0].trace.d_text());
+    for (i, m) in w.m.iter().enumerate() {
+        assert!(m.trace.longest < 0.1, "pace-3: machine {i} counted a {:.1} s hold", m.trace.longest);
+        let st = &m.end.link.stalls;
+        assert!(st.longest < std::time::Duration::from_millis(100), "pace-3: machine {i}'s stall counts: {st:?}");
+    }
+}
+
+#[test]
+fn a_pause_that_begins_in_a_hold_is_not_counted_as_one() {
+    // A slow link for a fixed D of 2 (25 ms each way, about 3 frames there and back): a
+    // boundary is held most of the time, so each machine is held when its pause begins. The
+    // wait in progress is dropped at the pause and starts again when the game runs again, so
+    // no hold counts the pause's 10 s.
+    let lobby = Lobby { delay: Some(2), auto: None, ..Lobby::default() };
+    let mut plans = pair();
+    plans[0].pauses.push((20.0, 10.0));
+    plans[1].pauses.push((50.0, 10.0));
+    let slow = Faults { latency_ms: 25.0, ..Faults::default() };
+    let mut w = World::link(2, &lobby, plans, |n| n.set_all(slow));
+    w.run_until(80.0);
+    report("held-pause", &w);
+    for (i, m) in w.m.iter().enumerate() {
+        assert!(m.trace.holds > 100, "setup: machine {i} was held {} times", m.trace.holds);
+        assert!(m.trace.longest < 1.0, "machine {i} counted a {:.1} s hold", m.trace.longest);
+    }
+}
+
+#[test]
+fn long_pauses_on_each_machine_move_neither_d_nor_the_speed_after() {
+    // 10 s and 30 s pauses on each machine in turn, Automatic D: D stays, nothing counts as a
+    // hold, and each machine runs at full speed between and after the pauses.
+    let lobby = Lobby { delay: Some(2), ..Lobby::default() };
+    let mut plans = pair();
+    plans[0].pauses = vec![(20.0, 10.0), (100.0, 30.0)];
+    plans[1].pauses = vec![(50.0, 10.0), (150.0, 30.0)];
+    let mut w = World::link(2, &lobby, plans, |n| n.set_all(lo()));
+    w.run_until(220.0);
+    report("pauses", &w);
+    for (i, m) in w.m.iter().enumerate() {
+        assert_eq!(m.trace.d_path.len(), 1, "machine {i}: D moved: {}", m.trace.d_text());
+        assert!(m.trace.longest < 0.1, "machine {i} counted a {:.1} s hold", m.trace.longest);
+        assert!(m.trace.speed(190, 220) > 0.99, "machine {i}: {:.3} after the pauses", m.trace.speed(190, 220));
+        assert!(m.trace.speed(35, 45) > 0.99, "machine {i}: {:.3} between them", m.trace.speed(35, 45));
+    }
 }
 
 // Protocol 7's fields.

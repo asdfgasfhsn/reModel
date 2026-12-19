@@ -1299,11 +1299,11 @@ machine's frame schedule later (and again in a later window while waits persist)
 of them waited (and it is 2 ms or more) (a wait over a frame is not an offset and is left to the delay
 rule). Slips add up to at most one frame in any 575 boundaries (about 10 s), and none is made
 while a peer reports holds, so two machines whose waits are made by each other's slips cannot
-chase each other into a slow clock; a wait that spans a menu pause is not counted. Only when the machine runs a frame changes, never what a frame holds, so
+chase each other into a slow clock; a wait that spans a pause is not counted. Only when the machine runs a frame changes, never what a frame holds, so
 the records and the D schedule are as before. Waits under 1 ms (`HELD_MIN`) are
 timing noise from the half-millisecond retry and count as no hold in the
 stats, the held share or the rule. Section 12.7 has the delay rule that goes
-with it.
+with it, section 12.9 the pacer that runs the frames.
 
 ### 12.5 Measured (two processes, loopback, one shared machine at `nice` 10)
 
@@ -1508,15 +1508,13 @@ simulator's network in a test). Each directed link is shaped by the same `Faults
 `REMODEL_NET_FAULTS` (latency, jitter, loss, bursts, stalls, phases), and a scenario
 can change a link at any time. The records are made up; at every boundary passed the
 simulator checks that the view frame is the definition's (section 12.7) and that each
-record in it is the real one, and that each boundary passed once. What a machine
-does between boundaries is a model of the player's pacing (`App::emulate`, as of
-0.21.0-rc7): a frame is due every 1/57.524 s at the machine's speed, a held boundary
-is tried every 0.5 ms, a hold's time is lost (the clock restarts at the boundary that
-passed), a clock 8 frames behind restarts too, a pause keeps the session alive and
-runs nothing, a leaver says goodbye or goes silent. In the player's tests (`crates/play/src/netsim.rs`) each machine is the
+record in it is the real one, and that each boundary passed once. Each machine's
+frames are run by the player's own pacer (`NetPacer`, section 12.9) at the machine's
+speed, woken when it asks; its redraws (every 1/60 s unless a scenario says) only feed
+the player's panel; a leaver says goodbye or goes silent. In the player's tests (`crates/play/src/netsim.rs`) each machine is the
 player's `NetPlay`, so its holds, slip and verdict run too. Nothing reads the system
 clock, so a scenario's result is the same on every run (a test runs one twice and
-compares a digest of every trace); the 20 scenarios take about 3 s (`make link-sim`,
+compares a digest of every trace); the 22 scenarios take about 3 s (`make link-sim`,
 which prints a line per machine; they are in `make test`).
 
 The link review's findings against 0.21.0-rc7 are scenarios that assert what the
@@ -1528,25 +1526,89 @@ drops that). In the simulator, on loopback-like links (0.3 ms) unless said:
 | ctl-1 | D 4 lowered to 3 at 25 s; the joiner makes 93% of its frames from 28 s | D 4, 5, 6, 7, 8 at 29, 33, 37, 42, 46 s: the undo after a lowering stays armed 40 s |
 | ctl-2 | a 4 s outage at 30 s, then 50 ms each way | D stays 2 at about half speed: under 30 boundaries a second, no raise path says anything |
 | ctl-3 | the joiner at 93% from 10 s, 3 ms of jitter | D 3 at 11 s, then a frame each time the 120 s futile timer runs out (7 by 372 s), never down |
-| ctl-4 | 20% loss raises D 2 to 3 (12 s); calm; lowered at 37 s; the loss back at 82 s | raised again only at 132 s, 120 s after the first raise |
-| ctl-5 | stalls raise D 2 to 3 on time held (12 s); 5 s later burst loss | D 4 only at 132 s; the same bursts at D 3 with no earlier raise: D 4 in 4.6 s |
-| ctl-6 | three machines, D 4 lowered to 3; 25 ms and 8% loss between the two joiners only | back to 4 in 3 s, then down to 3 and up again every 100 s or so |
+| ctl-4 | 8 ms each way and 20% loss raise D 2 to 3 (13 s); calm; lowered at 38 s; the loss back at 83 s | raised again only at 133 s, 120 s after the first raise |
+| ctl-5 | stalls raise D 2 to 3 on time held (12 s); 5 s later burst loss at 12 ms each way | D 4 only at 132 s; the same bursts at D 3 with no earlier raise: D 4 in 1.4 s |
+| ctl-6 | three machines, D 4 lowered to 3; 25 ms and 12% loss between the two joiners only | back to 4 in 4 s, then down to 3 and up again every 50 to 100 s |
 | proto-1 | three machines, the third never runs a frame | fixed (protocol 7): drop frame 0, the survivors go on and keep comparing state checks; before, both waited for ever (no record to repeat) |
 | proto-2 | a lobby joiner goes silent and is dropped; another joins; start | fixed: the start succeeds; before, it failed at once: "a left while the session was starting" |
 | proto-3 | A and B join, A leaves the lobby, C joins; start | fixed: indices 1 and 2 from the `Start`; before, B and C both had index 2 |
 | proto-4 | four machines, two leave within a few seconds, reports crossing a 20 ms link | fixed: one drop frame everywhere (the agreer's); before, 1145 and 1151 |
 | proto-4 late | four machines; the third's last records reach only the fourth, which reports them and quits before F is agreed | fixed: F from the reports of the hosts still in, both survivors go on; counting the fourth's report (1149) ended the session "records lost" |
 | proto-5 | one machine alone for 200,000 frames | fixed: 257 records kept at most; before, 199,683 (nothing pruned once no packet arrived) |
-| pace-3 | the joiner pauses 10 s at 30 s | D 2 to 3 at 42.2 s (a pause counted as one 10 s hold) |
+| pace-3 | the joiner pauses 10 s at 30 s, the host 10 s at 70 s | fixed (the pacer, 12.9): D stays 2 and no machine counts a hold; before, D 2 to 3 at 42.2 s (a pause counted as one 10 s hold) |
 
 Passing scenarios check the simulator and the code it drives: a clean link keeps
 its D, under 1% held and over 99% speed for 10 minutes with two and four machines;
 under the `wifi-bad` preset with D moving, every machine switches at the same
 boundary and every view is the definition's; in the player, a clean pair shows
 "Network fine" with no slip, and a joiner at 90% is named slow on both machines.
-These numbers are the simulator's, not measured on hardware: its pacing is a model,
-and its pings are paced by the same pumps as the player's (a loopback round trip
-reads about a frame, as in 12.5).
+So do pauses of 10 and 30 s on each machine in turn: D stays, nothing counts as a
+hold, both machines are back to full speed after each, and in the player neither is
+called slow; nor does a pause that begins while the machine is held (25 ms each way at a
+fixed D 2, a hold at most boundaries): the wait in progress is dropped at the pause. These numbers are the simulator's, not measured on hardware. With the
+pacer's 2 ms pump a lost record is sent again 12 ms on (`RESEND`) instead of with the
+next frame's, so loss at loopback latency (0.3 ms) no longer holds a boundary: ctl-4
+to 6 were given 8 to 25 ms of latency to keep showing what the delay rule does.
+
+### 12.9 The network pacer (`linknet::NetPacer`)
+
+A network game's frames run on a timer, not on redraws. Until 0.21.0-rc7 the player ran a
+network game's frames only when the window redrew (and retried a held boundary every
+0.5 ms between redraws), and pumped the session only then: a machine whose redraws came
+50 ms apart made its frames in bursts, its acknowledgements and pongs left in bursts, the
+host read a 50 ms link on loopback (round trip p95 17 to 51 ms in the review's runs) and D
+rose for it; a hidden window (about one redraw a second) held the whole session; the
+launcher over a running game retried holds only at its own redraws; and the catch-up
+rules (`NET_CATCH_UP`, `NET_CATCH_UP_TIME`, the retry's `net_due` and `net_budget`) were
+there only to make up what late redraws had not run.
+
+`NetPacer` (`crates/linknet/src/pacer.rs`) has one rule. On each wake it pumps the
+session, then runs frames while the next one's due time on the machine's clock has
+passed (frame n + 1 is due 1/57.524 s after frame n, from the clock's anchor), passing
+each frame's boundary as it goes. A frame whose boundary is held is run once and only its
+boundary is tried again on later wakes; when it passes, the hold's time is lost (the
+clock starts again from the pass). It asks to be woken 0.5 ms later while held (`POLL`),
+otherwise at the next frame's due time or 2 ms on (`PUMP`), whichever is sooner. A wake
+that has run a frame period's worth of frames and still has more due returns at once, so
+input and redraws get a turn, and is woken again straight away. A machine still 8 frames
+or more behind its clock after a wake (`LAG_MAX`) is slow, not late: its clock starts
+again from then. The schedule slip (12.4) moves the anchor later. In the player the event
+loop wakes it (`about_to_wait`, a timer, nothing spins), whether the window redraws or
+not, and a redraw first lets it run what is due and then shows the newest frame; its
+bookkeeping (the audio rate, the panel) takes the frames run since the last redraw. The
+simulator (12.8) drives the same pacer.
+
+A pause (photo mode, the launcher over the game; not the menu, under which a network game
+runs on) runs nothing and keeps the session alive every 2 ms, telling the others it is
+paused (`wire::FLAG_PAUSED`). It is not a hold: the link's one hold timer (`NetLink`)
+stops at a pause of this machine and starts again after it, and a wait during which
+another machine said it was paused counts nowhere (stall counts, the held share sent and
+read by the delay rule, the slip, the hold strip). When the game runs again its clock
+starts from then, so there is no sprint to make up the pause; the verdict's windows start
+again after any machine's pause, as after the start, so a pause does not read as a slow
+machine.
+
+The pacer's tests (`make test`) run it on a made-up clock under a made-up event loop: over
+redraws 17, 33, 50, 100 and 1,000 ms apart and frames that cost 1, 5, 8 and 15 ms, with a
+2 ms draw, it makes 99% or more of its frames and pumps the session no further apart than
+2 ms plus a frame's cost plus the draw; a held frame is run once however often its
+boundary is tried; a hold's time is lost; a wake after a 120 ms block runs a frame
+period's worth and returns; a slip moves the next frames later; a pause runs nothing and
+starts the clock again after it. `REMODEL_TEST_EMU_MS=N` (each frame costs N ms more) and
+`REMODEL_TEST_BLOCK_MS=N` (each redraw that draws holds the main thread N ms more) put the
+same conditions on a real player (`make link-boot-matrix SCENARIOS="d5 d8 db"`). Measured
+on Sega Rally over loopback (two real players, 2026-12-19): with the joiner's redraws 50 ms
+apart, D stayed 2, both ran at 100%, and the host's round-trip p95 was 3 ms, as in the clean
+run (the rc7 code in the same runs: 34 ms clean against 53 ms, D 2 to 3; the review's: 17
+against 51 ms); with the joiner's frames costing 5 or 8 ms more, or its redraws holding its
+main thread 12 ms, D stayed 2 and the speed 98 to 100%, and the host's p95 was 6, 8 and 12
+ms: a busy main thread answers late by about as long as it is busy. `make
+link-slow-redraw-test`: 99% on the late machine, joiner and host.
+
+Not fixed by the pacer: the main thread still runs the frames, so a main thread blocked
+(in the draw hand-over, a long load) stops the frames and the pumps alike, and a wake can
+come later than asked when the event loop is busy. Only a network or emulation thread of
+its own would change that (not built; to be measured on a slower machine first).
 
 ## 13. Internet play, next (not built)
 

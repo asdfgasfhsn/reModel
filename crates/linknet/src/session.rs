@@ -324,6 +324,14 @@ impl Session {
             .unwrap_or(0)
     }
 
+    /// A live peer says its game is paused.
+    pub fn peer_paused(&self) -> bool {
+        (0..self.peers.len())
+            .filter(|&h| self.dep[h].is_none())
+            .filter_map(|h| self.peers[h].as_ref())
+            .any(|p| p.paused)
+    }
+
     /// What each live peer reports, for the panel: its held share, the newest frame it
     /// says it made, the round trip to it (ms, the latest, and the 95th percentile of the
     /// one-way delay once there are samples).
