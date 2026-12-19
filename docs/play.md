@@ -882,9 +882,10 @@ starts again after an underrun (or at the start, or after a state load) once
 one queue target of frames is queued (`Queue::prime`; the target already
 holds the longest recent redraw gap with headroom and two device periods).
 Until 2026-12-19 the check compared interleaved samples, so the player
-started at half a target in frames, not the one the commit that introduced
-`Queue::prime` meant (and measured); the value was never compared at the
-units it names. Re-measured at frames (Daytona USA, 1920x1080 headless sway,
+started at half a target in frames. The commit that introduced
+`Queue::prime` meant one target but measured at half, since its measurement
+ran with the sample-count check; the value was never compared at the units
+it names. Re-measured at frames (Daytona USA, 1920x1080 headless sway,
 a lone 300 ms stall, `REMODEL_TEST_STALL=300@20`): `REMODEL_TEST_PRIME=0.5`,
 `1.0` and `2.0` each give one underrun and no second one, the queue at 40 to
 54 ms in the next status line at 0.5 and 1.0; the pitch trim stays within
@@ -2614,7 +2615,8 @@ moved" line says how much has been slipped in all.
 **What is off.** Smooth motion and run-ahead (as in same-screen link play; their
 rows in the menu are greyed during a game; the settings are saved for
 single-player games, and stay off in network games),
-texture packs' temporal parts, the bezel and photo mode as there, and
+temporal anti-aliasing (the row stays, but the game is drawn without it: there is
+no motion recording, as in link play), texture packs' temporal parts, the bezel and photo mode as there, and
 **save states, quick save/load, Continue and Reset game**: the machines
 cannot be saved or reset alone (the menu says so). The session's settings
 are the master's and nothing of your own (EEPROM, resume state) is written.

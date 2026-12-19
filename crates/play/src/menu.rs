@@ -1346,6 +1346,15 @@ const OPERATOR_ARMED: &str = "again to confirm";
 const OPERATOR_NET_NOTE: &str = "Not in a network game";
 const OPERATOR_LINK_NOTE: &str = "Not in link play";
 
+/// Why Smooth motion and Run-ahead are greyed in a network or link game.
+fn fixed_session_note(view: &View) -> &'static str {
+    if view.running {
+        "Fixed for this network game."
+    } else {
+        "Fixed for this link game."
+    }
+}
+
 /// What Factory settings says on More, and when it has been pressed once.
 const FACTORY_HELP: &str = "Puts the game's own settings (its test menu: difficulty, coins, records) back to the \
     factory's and restarts it. Save slots, controls and reModel's settings are kept; Continue is cleared.";
@@ -1831,12 +1840,19 @@ fn motion_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &
     let fixed = view.running || view.link.is_some();
     let was = rows.dim;
     rows.dim = was || fixed;
+    let fixed_note = |help: &str| {
+        if fixed {
+            format!("{help} {}", fixed_session_note(view))
+        } else {
+            help.to_string()
+        }
+    };
     if !s.geo_chip {
         rows.toggle(
             ui,
             "Smooth motion",
             &mut s.smooth,
-            "Draws in-between frames on screens faster than 60 Hz, a frame later.",
+            &fixed_note("Draws in-between frames on screens faster than 60 Hz, a frame later."),
         );
     }
     let max = run_ahead_max(view.game);
@@ -1848,8 +1864,8 @@ fn motion_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &
     }
     if run_ahead_shown(view.game) {
         let list: Vec<(u32, &str)> = RUN_AHEAD.iter().copied().filter(|(n, _)| *n <= max).collect();
-        let help = run_ahead_help(view.game, view.run_ahead_dropped, view.run_ahead_room, s.run_ahead);
-        rows.choose(ui, "Run-ahead", &mut s.run_ahead, &list, &help);
+        let help = run_ahead_help(view.game, view.run_ahead_dropped && !fixed, view.run_ahead_room, s.run_ahead);
+        rows.choose(ui, "Run-ahead", &mut s.run_ahead, &list, &fixed_note(&help));
     }
     rows.dim = was;
 }

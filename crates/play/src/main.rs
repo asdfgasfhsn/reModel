@@ -1374,6 +1374,25 @@ fn runs_alone(link: bool, net: bool) -> bool {
     !link && !net
 }
 
+/// What `apply_values` does to the machine's run-ahead and motion recording
+/// when the settings change: `Some((frames, smooth))` to apply, `None` to
+/// leave the machine alone (a network or link game's is fixed for the
+/// session; nothing changed; previews have no recording).
+fn motion_change(
+    alone: bool,
+    preview: bool,
+    dropped: bool,
+    old: &GameSettings,
+    new: &GameSettings,
+) -> Option<(u32, bool)> {
+    let motion = |v: &GameSettings| !preview && v.motion_on();
+    if !alone || (motion(old), old.run_ahead) == (motion(new), new.run_ahead) {
+        return None;
+    }
+    let dropped = dropped && old.run_ahead == new.run_ahead;
+    Some((if dropped { 0 } else { new.run_ahead }, motion(new)))
+}
+
 impl Session {
     /// `runs_alone` for this session.
     fn alone(&self) -> bool {
@@ -3222,15 +3241,14 @@ impl Play {
                 snd.set_mix(new.sfx_db, new.music_db);
             }
         }
-        // Smooth motion's recording: previews have none.
-        let motion = |v: &GameSettings| !preview && v.motion_on();
-        if (motion(&old), old.run_ahead) != (motion(&new), new.run_ahead) {
+        let dropped = self.session.as_ref().is_some_and(|s| s.run_ahead_dropped);
+        let alone = self.session.as_ref().is_some_and(|s| s.alone());
+        if let Some((frames, smooth)) = motion_change(alone, preview, dropped, &old, &new) {
             let rom = self.settings.rom.clone();
-            if let Some(s) = self.session.as_mut().filter(|s| s.alone()) {
+            if let Some(s) = self.session.as_mut() {
                 // Setting it again tries again after it was dropped.
                 s.run_ahead_dropped &= old.run_ahead == new.run_ahead;
-                let frames = if s.run_ahead_dropped { 0 } else { new.run_ahead };
-                s.set_run_ahead(frames, motion(&new), None, &rom);
+                s.set_run_ahead(frames, smooth, None, &rom);
             }
         }
         if old.side_channel_on() != new.side_channel_on() && !preview {
@@ -5547,10 +5565,10 @@ impl Play {
         // Every image (game frame, in-between, late, run-ahead) is shaded
         // by the renderer from the polygons it draws.
         let mut quality = if s.preview { preview_quality() } else { self.values.quality(self.temporal_supported) };
-        // Linked machines draw without temporal anti-aliasing (no motion data) and
-        // smooth motion.
+        // Linked and network machines draw without temporal anti-aliasing (no
+        // motion data: their recording is never on) and smooth motion.
         let linked = s.link.is_some();
-        if linked {
+        if !s.alone() {
             quality.temporal = 0;
         }
         let preview = s.preview;
@@ -8409,7 +8427,28 @@ mod backup_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{refresh_divisor, refreshes_gone, runs_alone, ResumeWatch};
+    use super::{motion_change, refresh_divisor, refreshes_gone, runs_alone, ResumeWatch};
+
+    /// Turning temporal anti-aliasing or run-ahead on mid-game changes the
+    /// machine of a lone game only; a network or link game's stays as started.
+    #[test]
+    fn motion_changes_reach_only_a_lone_machine() {
+        let old = super::GameSettings::default();
+        let mut taa = old.clone();
+        taa.temporal = true;
+        let mut ra = old.clone();
+        ra.run_ahead = 1;
+        for new in [&taa, &ra] {
+            let lone = runs_alone(false, false);
+            assert!(motion_change(lone, false, false, &old, new).is_some(), "lone game applies it");
+            assert_eq!(motion_change(runs_alone(false, true), false, false, &old, new), None, "network");
+            assert_eq!(motion_change(runs_alone(true, false), false, false, &old, new), None, "link");
+        }
+        assert_eq!(motion_change(true, false, false, &old, &taa), Some((0, true)));
+        assert_eq!(motion_change(true, false, false, &old, &ra), Some((1, false)));
+        assert_eq!(motion_change(true, true, false, &old, &taa), None, "previews have no recording");
+        assert_eq!(motion_change(true, false, false, &old, &old), None);
+    }
 
     /// A network or same-screen link game's machine is never changed by a
     /// menu setting (run-ahead, smooth motion): `apply_values` and the
