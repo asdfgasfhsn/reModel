@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Start-up with a large ROM folder (#53): the folder's index (every zip's and 7z's members, by path, size and modification time) is kept in `rom-sha1.tsv.index` beside the hash cache, so a start opens only the archives that are new or changed; a damaged or other-version file is a scan, as before (docs/usage.md). The by-content match no longer unpacks and hashes members whose directory CRC-32 is not the chip's. The launcher and `remodel scan` log `scan: N sets in T`. The scan still runs before the window opens. On a made-up folder of 4,200 archives with a game missing by name: scan 1.9 s to 0.13 s cold (hashing), 0.13 s to 0.08 s warm in a warm disk cache; the 50 s of the report was not reproduced here (see the issue).
+
 ## 0.21.0 (2026-12-20): network link play rebuilt
 
 Everything since 0.20.0. The release candidates below (0.21.0-rc1 to rc7) have the details; the list after this one is what changed since rc7.

@@ -1658,7 +1658,9 @@ fn cmd_scan(o: &Opts) -> ExitCode {
     let rom_dir = &o.rom_dir;
     // The loads below share what the 7z blocks decoded for the one before (a game, then its variants).
     let _blocks = romset::keep_blocks(rom_dir);
+    let started = std::time::Instant::now();
     let sets = romset::sets_with_clones(rom_dir);
+    eprintln!("scan: {} sets in {:.2?} ({})", sets.len(), started.elapsed(), rom_dir.display());
     if sets.is_empty() {
         eprintln!("no sets in {} (expected <set>.zip, <set>.7z or <set>/)", rom_dir.display());
         return ExitCode::FAILURE;

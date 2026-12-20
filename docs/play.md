@@ -4097,7 +4097,8 @@ the current directory has an `out/`: the files below, the log, the photos
 (`<data>/photos/<set>/`, whatever `photos_root` says; `--photo-dir` still
 wins), the texture packs (`<data>/<set>/texpack/`; `packs_root` is ignored),
 and what can be made again in `<data>/cache` (`cache/jit/<set>/hot.txt`, the
-hot-block list; `cache/rom-sha1.tsv`, the ROM hash cache, unless
+hot-block list; `cache/rom-sha1.tsv`, the ROM hash cache, and
+`cache/rom-sha1.tsv.index`, the ROM folder's index, unless
 `REMODEL_ROM_CACHE` says otherwise). With no ROM folder chosen it looks in
 `<data>/roms`. Without the variable nothing changes. The player has no
 update check, so there is nothing for `RECOMPLAUNCHER=1` to turn off.
