@@ -53,7 +53,10 @@ CLEAN = ("a", "b", "c", "f3", "f4")
 NET = re.compile(
     r"^\[\s*([\d.]+)s\] net\s+frame (\d+) D (\d+) held ([\d.]+)% lead ([+-][\d.]+) rtt (\S+) p95 (\S+) "
     r"queued_ms (\d+) audio_step ([\d.]+) underruns (\d+) boundaries (\d+) held (\d+) held_ms (\d+)"
+    r"(?:.* stops (\d+) stopped_ms (\d+))?"
 )
+# A joiner's log names the host among its peers.
+PEER_HOST = re.compile(r"netpeer\s+P\d+ host ")
 READY = re.compile(r"link\s+frame (\d+): link ready")
 VERDICT = re.compile(r"^\[\s*([\d.]+)s\] net verdict\s+(.*)$")
 LATE = re.compile(r"^\[\s*([\d.]+)s\] late\s+D (\d+) target (\S+) profile (\S+) pairs (.*) offset (.*)$")
@@ -81,14 +84,23 @@ def player(path, scenario, after=None, lines=None):
     """Everything measured from one player's log (`after`: the seconds past link ready the
     harness ran it for; what comes later is not judged; `lines`: the log's lines, not read
     from `path`, for the self-test)."""
-    r = {"log": os.path.basename(path), "net": [], "late": [], "verdicts": [], "delays": [], "drops": [], "left": [], "pauses": []}
+    r = {"log": os.path.basename(path), "net": [], "late": [], "verdicts": [], "delays": [], "drops": [], "left": [], "pauses": [],
+         "stops": [], "role": None}
     ready = None
+    last_stops, last_frame = 0, 0
     for line in lines if lines is not None else open(path, errors="replace"):
         line = line.rstrip("\n")
         m = NET.match(line)
         if m:
-            t, f, d, held, lead, rtt, p95, q, step, under, bnd, h, hms = m.groups()
+            t, f, d, held, lead, rtt, p95, q, step, under, bnd, h, hms, nstops, _sms = m.groups()
             p95v = float(p95) if re.fullmatch(r"[\d.]+", p95) else None
+            # This machine's stops (#54: its game ran nothing for 250 ms or more; the others
+            # waited): the frames between the line before and this one, when the count rose.
+            if nstops is not None:
+                if int(nstops) > last_stops:
+                    r["stops"].append((last_frame, int(f)))
+                last_stops = int(nstops)
+            last_frame = int(f)
             r["net"].append((float(t), int(f), int(d), float(held), int(under), int(bnd), int(h), int(hms), p95v))
             continue
         m = LATE.match(line)
@@ -123,6 +135,11 @@ def player(path, scenario, after=None, lines=None):
         m = LEFT.search(line)
         if m:
             r["left"].append(m.group(1))
+            continue
+        if PEER_HOST.search(line):
+            r["role"] = "joiner"
+        elif r["role"] is None and " netpeer " in line:
+            r["role"] = "host"
     r["ready_frame"] = ready
     net = r["net"]
     if not net:
@@ -519,6 +536,9 @@ RACE_BACK_S = {"sharp": 10.0, "smooth": 60.0}
 # how far back a `late` line with the target above D excuses one.
 NET_VERDICTS = ("The network is slower", "Network spikes")
 RACE_VERDICT_LOOKBACK_S = 5.0
+# ... and how far after it: the `late` lines come once a second, so a verdict on a spike's
+# rising edge can come before the line that shows the target above D.
+RACE_VERDICT_AHEAD_S = 2.0
 
 
 def spike_episodes(late, d0, gap_s):
@@ -533,11 +553,17 @@ def spike_episodes(late, d0, gap_s):
     return eps
 
 
-def race_freezes(pts, pause_frames=()):
+def race_freezes(pts, pause_frames=(), stop_spans=()):
     """A race's freezes (see RACE_GAP_S) in the intervals k (pts[k] to pts[k + 1]): (the pauses,
     the other freezes, each as (from s, length s) with the partial second at each edge when it
-    runs under RACE_WINDOW, and the intervals left out of the speed, the windows and the underruns:
-    the pauses with those edges; a 5 s window holding an edge would read about 90%)."""
+    runs under RACE_WINDOW, the intervals left out of the speed, the windows and the underruns:
+    the pauses with those edges; a 5 s window holding an edge would read about 90%), and the
+    stops (#54): the intervals within the D in force (+ 1) of the frames (from, to) a machine of
+    the race logged a stop in (`stop_spans`), as (from s, length s), left out as a pause is: a
+    machine's own stall is the verdict's to name, not the link's."""
+    def stopped(f0, f1, tol):
+        return any(a - tol <= f1 and f0 <= b + tol for a, b in stop_spans)
+
     rate = [(b[1] - a[1]) / (b[0] - a[0]) / ARCADE_FPS * 100 if b[0] > a[0] else 0.0 for a, b in zip(pts, pts[1:])]
     frozen = {k for k, (a, b) in enumerate(zip(pts, pts[1:])) if b[1] == a[1] or b[0] - a[0] > RACE_GAP_S}
     runs = []  # consecutive frozen intervals
@@ -556,17 +582,26 @@ def race_freezes(pts, pause_frames=()):
         tol = max(pts[k][2] for k in run) + 1
         f0, f1 = pts[run[0]][1], pts[run[-1] + 1][1]
         span = (pts[lo][0], round(pts[hi + 1][0] - pts[lo][0], 1))
-        if any(f0 - tol <= f <= f1 + tol for f in pause_frames):
+        if any(f0 - tol <= f <= f1 + tol for f in pause_frames) or stopped(f0, f1, tol):
             pauses.append(span)
             out |= set(range(lo, hi + 1))
         else:
             others.append(span)
-    return pauses, others, out
+    stops = []
+    for k, (a, b) in enumerate(zip(pts, pts[1:])):
+        if k not in out and stopped(a[1], b[1], a[2] + 1):
+            out.add(k)
+            if stops and abs(stops[-1][0] + stops[-1][1] - a[0]) < 0.01:
+                stops[-1] = (stops[-1][0], round(b[0] - stops[-1][0], 1))
+            else:
+                stops.append((a[0], round(b[0] - a[0], 1)))
+    return pauses, others, out, stops
 
 
-def race_judge(i, p, pause_frames=None):
+def race_judge(i, p, pause_frames=None, stop_spans=None):
     """One machine of a race: (checks as (ok, text), lines to print), or None and why.
-    `pause_frames`: the frames every machine of the race paused at (default: this one's)."""
+    `pause_frames`: the frames every machine of the race paused at (default: this one's);
+    `stop_spans`: the frames (from, to) every machine logged a stop in (default: this one's)."""
     net = p["net"]
     if len(net) < 10:
         return None, "too few net lines (was it run with --perf-log?)"
@@ -576,7 +611,14 @@ def race_judge(i, p, pause_frames=None):
         return None, f"under {RACE_WARMUP_S:.0f} s of net lines after the warm-up"
     if pause_frames is None:
         pause_frames = [f for _t, _s, f in p["pauses"]]
-    pauses, others, out = race_freezes(pts, pause_frames)
+    if stop_spans is None:
+        stop_spans = p.get("stops", [])
+    pauses, others, out, stops = race_freezes(pts, pause_frames, stop_spans)
+    # The seconds of the pauses and stops, by time, for the checks that count seconds.
+    away = [(t, t + n) for t, n in pauses + stops]
+
+    def away_s(a, b):
+        return sum(max(0.0, min(b, y) - max(a, x)) for x, y in away)
     pairs = list(zip(pts, pts[1:]))
     made = sum(b[1] - a[1] for k, (a, b) in enumerate(pairs) if k not in out)
     secs = sum(b[0] - a[0] for k, (a, b) in enumerate(pairs) if k not in out)
@@ -613,11 +655,12 @@ def race_judge(i, p, pause_frames=None):
         rise = next((y[0] for y in late[k:] if y[3] is not None and y[3] > d0), None)
         back = next((y[0] for y in late[k:] if y[1] <= d0), None)
         if back is not None and (rise is None or back <= rise):
-            if back - calm > back_s + 1.0:  # (the `late` lines come once a second)
-                slow_back.append((round(calm), round(back - calm, 1)))
-        elif rise is not None and rise - calm <= back_s:
+            # (the `late` lines come once a second; a pause or a stop between is not the profile's)
+            if back - calm - away_s(calm, back) > back_s + 1.0:
+                slow_back.append((round(calm), round(back - calm - away_s(calm, back), 1)))
+        elif rise is not None and rise - calm - away_s(calm, rise) <= back_s:
             continue  # the target rose again before D was due back
-        elif (rise if rise is not None else late[-1][0]) - calm < back_s:
+        elif (lim := rise if rise is not None else late[-1][0]) - calm - away_s(calm, lim) < back_s:
             not_judged.append(round(calm))
         else:
             slow_back.append((round(calm), None))
@@ -633,11 +676,28 @@ def race_judge(i, p, pause_frames=None):
     else:
         eps = spike_episodes([x for x in p["late"] if x[0] >= net[0][0]], d0, back_s)
         most, per = RACE_CHANGES * max(eps, 1), f", {RACE_CHANGES} a spike episode on {profile}: {eps} episodes"
+    # Or, however many steps a spike takes (2 -> 5 -> 2 is six): no more swings of direction
+    # than the way down from the lobby's D and one up and one down an episode. Flapping is
+    # swings, not steps.
+    runs = sum(1 for k, c in enumerate(changes) if k == 0 or (c[2] > c[1]) != (changes[k - 1][2] > changes[k - 1][1]))
+    first_down = bool(changes) and changes[0][2] < changes[0][1]
+    swings_ok = profile != "smooth" and runs <= first_down + 2 * max(eps, 1)
+    # A spike verdict is also right when frames were held in the RACE_VERDICT_LOOKBACK_S before
+    # it: a burst of a few late records holds the game without moving the lateness target (a
+    # percentile), so the target fits D and the verdict still names what happened. A verdict in
+    # a pause or a stop (or its edges) is the pause's.
+    def held_before(t):
+        h = [x[6] for x in net if t - RACE_VERDICT_LOOKBACK_S - 1.0 <= x[0] <= t + 1.0]
+        return len(h) >= 2 and h[-1] > h[0]
     unfit = []
     for t, v in p["verdicts"]:
         if not v.startswith(NET_VERDICTS) or not start <= t <= end:
             continue
-        near = [x for x in late if t - RACE_VERDICT_LOOKBACK_S <= x[0] <= t]
+        if any(a - 1.0 <= t <= b + 1.0 for a, b in away):
+            continue
+        if v.startswith("Network spikes") and held_before(t):
+            continue
+        near = [x for x in late if t - RACE_VERDICT_LOOKBACK_S <= x[0] <= t + RACE_VERDICT_AHEAD_S]
         if near and not any(x[3] is not None and x[3] > x[1] or x[1] >= ceiling for x in near):
             unfit.append((round(t), v[:40]))
     # The host's rise not made and any raise over the target, from the warm-up's end (the lobby
@@ -650,7 +710,7 @@ def race_judge(i, p, pause_frames=None):
         (low is None or low[1] >= RACE_WINDOW, f"lowest 5 s window {low and round(low[1])}% at {low and round(low[0])} s (want {RACE_WINDOW:.0f}%+)"),
         (held < HELD_MAX, f"held {held:.2f}% of boundaries (want under {HELD_MAX:.0f}%)"),
         (under <= RACE_UNDERRUNS_10MIN * max(mins, 1) / 10, f"{under} underruns, {under / max(mins, 0.1) * 10:.1f} per 10 min (want {RACE_UNDERRUNS_10MIN:.0f} or fewer){f'; {under_out} more in pauses, left out' if under_out else ''}"),
-        (len(changes) <= most, f"{len(changes)} changes of D (want {most} or fewer{per}): {[(round(t), x, y) for t, x, y in changes]}"),
+        (len(changes) <= most or swings_ok, f"{len(changes)} changes of D in {runs} runs one way (want {most} or fewer{per}, or no more runs than one down and one up and down an episode): {[(round(t), x, y) for t, x, y in changes]}"),
         (not overshoot, f"raises more than 1 over the target: {[(round(t), x, y, tg) for t, x, y, tg in overshoot] or 'none'}"),
         (not unmet or i > 0, f"target above D for over {FOLLOW_S:.0f} s: {len(unmet)} s"),
         (not slow_back, f"D back at the lobby's D {d0} within {back_s:.0f} s of a calm ({profile}): {'late at (s, after s) ' + str(slow_back) if slow_back else 'yes'}{f'; not judged at {not_judged} s (the race ends first)' if not_judged else ''}"),
@@ -660,9 +720,22 @@ def race_judge(i, p, pause_frames=None):
         f"D {net[0][2]} at the start, {net[-1][2]} at the end, at most {p.get('delay_max') or max(x[2] for x in net)}; "
         f"lateness target at most {p.get('target_max')}, half-sum at most {p.get('half_max')} frames"
     ]
+    if stops:
+        info.append(f"stops (#54; s, length s; a machine's game ran nothing for 250 ms or more; left out as a pause is): {[(round(t), n) for t, n in stops[:20]]}")
     if pauses:
         info.append(f"pauses (s, length s with the slow seconds at their edges; left out of the speed, the windows and the underruns): {[(round(t), n) for t, n in pauses[:20]]}")
     return (checks, info), None
+
+
+def race_names(players):
+    """Each log's (name, is the host), by the role it shows (a joiner's log names the host among
+    its peers); a log with no peer lines is taken as the host when it comes first."""
+    names, joiners = [], 0
+    for i, p in enumerate(players):
+        host = (p.get("role") or ("host" if i == 0 else "joiner")) == "host"
+        joiners += not host
+        names.append(("host" if host else f"join{joiners}", host))
+    return names
 
 
 def race_cmd(logs):
@@ -670,9 +743,9 @@ def race_cmd(logs):
     fails = []
     players = [player(path, "race") for path in logs]
     pause_frames = [f for p in players for _t, _s, f in p["pauses"]]
-    for i, (path, p) in enumerate(zip(logs, players)):
-        name = "host" if i == 0 else f"join{i}"
-        res, why = race_judge(i, p, pause_frames)
+    stop_spans = [s for p in players for s in p["stops"]]
+    for i, ((name, host), path, p) in enumerate(zip(race_names(players), logs, players)):
+        res, why = race_judge(0 if host else 1, p, pause_frames, stop_spans)
         if res is None:
             fails.append(f"{name}: {why} in {path}")
             continue
@@ -697,7 +770,7 @@ def selftest():
 
     def race_log(secs=900.0, pauses=(), gap_pauses=(), outages=(), gap_outages=(), slow=(), under_at=(), late=None,
                  verdicts=(), d0=2, start_frac=0.37, held_frac=0.0, delays=(), profile="sharp", ready=None, extra=(),
-                 scenario="race", after=None):
+                 scenario="race", after=None, stopped=(), holds_at=()):
         """A machine at the arcade rate, a net line a second (from `start_frac` s), frozen in
         `pauses` ((from, to) s; lines go on: it waits for the other machine's pause, logged here
         D frames behind) and `gap_pauses` (no lines: it paused, and logs its `resume` line),
@@ -705,11 +778,12 @@ def selftest():
         speed)); an underrun at each `under_at`; `late(t)` gives (D, target) a second; a
         boundary in `held_frac` held; a `delay` line for each (s, old D, new D, what the
         lateness asked for) of `delays`; `profile` in the late lines; the link hub's link ready at
-        `ready` s; `extra` lines ((s, text)); read as `scenario` with `after` (`player`)."""
+        `ready` s; `extra` lines ((s, text)); read as `scenario` with `after` (`player`); frozen
+        in `stopped` ((from, to) s) with a stop counted (#54) at its end; a hold at each `holds_at`."""
         lines, f, under, t = [], 0.0, 0, start_frac
         step = 0.01
         x = 0.0
-        stops = tuple(pauses) + tuple(gap_pauses) + tuple(outages) + tuple(gap_outages)
+        stops = tuple(pauses) + tuple(gap_pauses) + tuple(outages) + tuple(gap_outages) + tuple(stopped)
         while x < secs:
             rate = 1.0
             for a, b in tuple(pauses) + tuple(gap_pauses):
@@ -727,7 +801,9 @@ def selftest():
                 under = sum(1 for u in under_at if u <= t)
                 d, tg = late(t) if late else (d0, d0)
                 if not any(a < t < b for a, b in tuple(gap_pauses) + tuple(gap_outages)):
-                    lines.append(f"{stamp(t)}net           frame {int(f)} D {d} held 0.1% lead +0.5 rtt 3.0 p95 4.0 queued_ms 60 audio_step 1.0000 underruns {under} boundaries {int(f)} held {1 + int(f * held_frac)} held_ms 2 pacing exact")
+                    nst = sum(1 for _a, b in stopped if b <= t)
+                    held = 1 + int(f * held_frac) + sum(1 for h in holds_at if h <= t)
+                    lines.append(f"{stamp(t)}net           frame {int(f)} D {d} held 0.1% lead +0.5 rtt 3.0 p95 4.0 queued_ms 60 audio_step 1.0000 underruns {under} boundaries {int(f)} held {held} held_ms 2 pacing exact delay {d} redraws 60/s stops {nst} stopped_ms {nst * 400}")
                     lines.append(f"{stamp(t)}late          D {d} target {tg} profile {profile} pairs P1-P2 0.50 offset P1 +0.1")
                 t = round(t + 1.0, 6)
         for vt, v in verdicts:
@@ -787,6 +863,26 @@ def selftest():
     assert not failed(p, "Network verdicts")
     assert not failed(race_log(verdicts=[(500.2, "Network fine: 0.1% of frames held.")]), "Network verdicts")
     n += 3
+    # 5b. On a spike's rising edge the verdict can come before the `late` line that shows the
+    #     target above D: one within RACE_VERDICT_AHEAD_S after it passes, one 4 s before fails.
+    edge = lambda t: (3, 4) if 501 <= t < 503 else (3, 3) if 503 <= t < 520 else (2, 2)
+    assert not failed(race_log(verdicts=[(500.2, v)], late=edge), "Network verdicts")
+    assert failed(race_log(verdicts=[(497.0, v)], late=edge), "Network verdicts")
+    # 5c. A burst that held frames with the target still at D (sharp's 95th percentile does not
+    #     move for a few late records): its spike verdict is right; with no hold it is not, and
+    #     a hold does not excuse a "slower" verdict.
+    assert not failed(race_log(verdicts=[(500.2, v)], holds_at=[498.3, 498.4]), "Network verdicts")
+    slower = "The network is slower: records came 30 ms late"
+    assert failed(race_log(verdicts=[(500.2, slower)], holds_at=[498.3]), "Network verdicts")
+    # 5d. A verdict in a pause (or a second after) is the pause's.
+    assert not failed(race_log(verdicts=[(310.0, v)], pauses=[(300.5, 320.5)]), "Network verdicts")
+    n += 3
+    # 5e. The names follow the role a log shows: a joiner's log alone (or first) is no host.
+    peer = lambda role: race_log(extra=[(50.0, f"netpeer       P1 {role} held 0% lead +0.0 rtt 5.0 p95 -")])
+    assert [x for x, _ in race_names([peer("host")])] == ["join1"]
+    assert [x for x, _ in race_names([peer("host"), peer("joiner"), peer("host")])] == ["join1", "host", "join2"]
+    assert [x for x, _ in race_names([race_log(), race_log()])] == ["host", "join1"]
+    n += 1
     # 6. judge_link, sharp: the time D reached 2 after the calm, not the D at the end; a run
     #    too short to judge says so.
     def link(back, end):
@@ -821,6 +917,36 @@ def selftest():
     f = int(400.5 * ARCADE_FPS)
     res, _ = race_judge(0, p, [f - 2])
     assert not [t for ok, t in res[0] if not ok], res[0]
+    n += 2
+    # 7b. A stop (#54: one machine's game ran nothing; the others waited) is left out as a pause
+    #     is: on the machine that stopped, and on another machine given its frames; with its
+    #     underruns. The same freeze with no stop logged fails.
+    p = race_log(stopped=[(400.5, 401.3)], under_at=[401.0])
+    assert not [t for ok, t in race_judge(0, p)[0][0] if not ok], race_judge(0, p)[0][0]
+    assert any("stops (#54" in x for x in race_judge(0, p)[0][1])
+    q = race_log(outages=[(400.5, 401.3)], under_at=[401.0, 500.0, 600.0])
+    assert failed(q, "lowest 5 s window") and failed(q, "underruns")
+    res, _ = race_judge(1, q, [], p["stops"])
+    assert not failed(race_log(outages=[(400.5, 401.3)]), "freezes")  # under RACE_GAP_S: no freeze
+    # A stop long enough to freeze whole seconds is no link freeze either.
+    long_stop = race_log(stopped=[(400.5, 403.5)])
+    assert not [t for ok, t in race_judge(0, long_stop)[0][0] if not ok], race_judge(0, long_stop)[0][0]
+    assert not [t for ok, t in res[0] if not ok and ("window" in t or "underruns" in t)], res[0]
+    n += 2
+    # 7d. Sharp, one spike to its ceiling and back (six steps, one up run and one down) passes;
+    #     flapping 2 -> 3 -> 2 three times in one episode fails.
+    up = [(400.0 + k, 2 + k, 3 + k, 3 + k) for k in range(3)] + [(420.0 + k, 5 - k, 4 - k, 4 - k) for k in range(3)]
+    spike5 = lambda t: (5, 5) if 400 <= t < 418 else (2, 2)
+    assert not failed(race_log(late=spike5, delays=up), "changes of D"), race_judge(0, race_log(late=spike5, delays=up))[0][0]
+    flap = [(400.0 + 2 * k, 2 + k % 2, 3 - k % 2, 3 - k % 2) for k in range(6)]
+    assert failed(race_log(late=lambda t: (3, 3) if 400 <= t < 412 else (2, 2), delays=flap), "changes of D")
+    n += 2
+    # 7c. A pause during a calm is not counted against D's way back down: a 20 s pause 2 s into
+    #     the calm, D back 5 s of racing later, passes; D back 15 s of racing later still fails.
+    def calm_pause(back):
+        return lambda t: ((4, 4) if 300 <= t < 330 else (4, 2) if 330 <= t < 352 + back else (2, 2))
+    assert not failed(race_log(late=calm_pause(5), gap_pauses=[(332.2, 352.2)]), "lobby's D")
+    assert failed(race_log(late=calm_pause(15), gap_pauses=[(332.2, 352.2)]), "lobby's D")
     n += 2
     # 8. The host's check of the target above D counts from the warm-up's end, not the lobby.
     p = race_log(late=lambda t: (2, 4) if 20 <= t < 40 else (2, 2))
