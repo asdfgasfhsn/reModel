@@ -2450,7 +2450,10 @@ makes the machines wait for each other, and the audio device is starting up).
 At the 58 ms base the first hold of roughly 60 to 100 ms after a quiet stretch can
 therefore run the queue dry once; the floor then rises, and the next such hold is
 absorbed. The floor stays at 80 ms for 60 s after the last trouble, then steps down by 10 ms
-after each 30 s without one, back to 58 ms; it never goes below 58 or above 80 ms
+after each 30 s without one, back to 58 ms. An underrun outside a long hold means the floor it
+came at is too shallow for that machine's audio device, so for the rest of the session the floor
+stops one step (10 ms) above it: a Linux PC whose device ran dry at 58 ms every 150 s (the floor
+stepping 80, 70, 60, 58 between) settles at 68 ms after the first. It never goes below 58 or above 80 ms
 (the redraw-gap rule, which raises the target to 150 ms at most, applies on top). The floor only
 moves the queue's target, which the target follows over about half a second and
 the rate control then nudges the queue to, so a change is a slow drift of the
