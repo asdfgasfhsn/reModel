@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, Game, PadAxis, PadButton, Role};
 
 /// Dynamite Baseball '97 (Rev A, Japan), Model 2B-CRX: the first of Sega's
@@ -16,6 +17,7 @@ pub static DYNABB97: Game = Game {
     year: 1997,
     genre: "Baseball",
     kind: crate::Kind::Sports,
+    cabinet: crate::Cabinet::StickAndButtons,
     board: Board::Model2B,
     // The attract demo: a batter at the plate facing the pitcher.
     attract_frame: 1850,
@@ -102,6 +104,14 @@ const CONTROLS: Controls = Controls {
     // test's BAT VOLUME reads 0 at 0x50 and 0xFF from 0xC0 up; pulling to
     // 0xC0 and letting go back to 0x50 swings (holding it doesn't). That
     // 0x50 is where the lever rests is inferred from that.
+    roles: &[
+        role("sw1", 1, K::Button(1)),
+        role("sw2", 1, K::Button(2)),
+        role("sw1_2", 2, K::Button(1)),
+        role("sw2_2", 2, K::Button(2)),
+        role("bat", 1, K::Axis(1)),
+        role("bat2", 2, K::Axis(1)),
+    ],
     analogs: &[
         AnalogInput {
             name: "bat",

@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{Board, Controls, Dropout, Game, PadButton, Protection, ProtectionInterface, ProtectionReply, Role};
 
 /// Dead or Alive (Tecmo, Japan), Model 2B-CRX. Pairs are listed low
@@ -16,6 +17,7 @@ pub static DOA: Game = Game {
     year: 1996,
     genre: "Fighting",
     kind: crate::Kind::Fighting,
+    cabinet: crate::Cabinet::StickAndButtons,
     board: Board::Model2B,
     // The attract demo: two fighters in the ring.
     attract_frame: 2000,
@@ -118,6 +120,14 @@ const CONTROLS: Controls = Controls {
         button("up2", 2, 0x20, &[], &[]),
         button("right2", 2, 0x40, &[], &[]),
         button("left2", 2, 0x80, &[], &[]),
+    ],
+    roles: &[
+        role("hold", 1, K::Button(1)),
+        role("hold2", 2, K::Button(1)),
+        role("punch", 1, K::Button(2)),
+        role("punch2", 2, K::Button(2)),
+        role("kick", 1, K::Button(3)),
+        role("kick2", 2, K::Button(3)),
     ],
     analogs: &[],
     guns: &[],

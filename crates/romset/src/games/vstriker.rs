@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{Board, Controls, Game, PadButton, Role};
 
 /// Virtua Striker (Rev A), Model 2B-CRX: Sega's, with geometrizer and copro
@@ -17,6 +18,7 @@ pub static VSTRIKER: Game = Game {
     year: 1994,
     genre: "Football",
     kind: crate::Kind::Sports,
+    cabinet: crate::Cabinet::StickAndButtons,
     board: Board::Model2B,
     // The attract mode's sweep over the stadium before kick-off.
     attract_frame: 1200,
@@ -104,6 +106,14 @@ const CONTROLS: Controls = Controls {
         button("up2", 2, 0x20, &[], &[]),
         button("right2", 2, 0x40, &[], &[]),
         button("left2", 2, 0x80, &[], &[]),
+    ],
+    roles: &[
+        role("pass", 1, K::Button(1)),
+        role("pass2", 2, K::Button(1)),
+        role("shoot", 1, K::Button(2)),
+        role("shoot2", 2, K::Button(2)),
+        role("long", 1, K::Button(3)),
+        role("long2", 2, K::Button(3)),
     ],
     analogs: &[],
     guns: &[],

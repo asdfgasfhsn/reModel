@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, Game, KeyRamp, PadAxis, PadButton, Role, Shifter};
 
 /// Daytona USA (revision A), the original Model 2 board (`docs/games/daytona.md`,
@@ -26,6 +27,7 @@ pub static DAYTONA: Game = Game {
     year: 1994,
     genre: "Racing",
     kind: crate::Kind::Racing,
+    cabinet: crate::Cabinet::Driving,
     board: Board::Model2,
     attract_frame: 1500,
     scenes: &[],
@@ -151,6 +153,12 @@ const CONTROLS: Controls = Controls {
         button("neutral", 1, 0x00, &["KeyX"], &[]).labelled("Neutral"),
         button("shiftup", 1, 0x00, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Gear +"),
         button("shiftdown", 1, 0x00, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear −"),
+    ],
+    roles: &[
+        role("view1", 1, K::View(1)),
+        role("view2", 1, K::View(2)),
+        role("view3", 1, K::View(3)),
+        role("view4", 1, K::View(4)),
     ],
     analogs: &[
         AnalogInput {

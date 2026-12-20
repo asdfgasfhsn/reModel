@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, Game, KeyRamp, PadAxis, PadButton, Role};
 
 /// Manx TT Superbike (revision D, deluxe cabinet), Model 2A-CRX
@@ -26,6 +27,7 @@ pub static MANXTT: Game = Game {
     year: 1995,
     genre: "Motorbike racing",
     kind: crate::Kind::Racing,
+    cabinet: crate::Cabinet::Handlebar,
     board: Board::Model2A,
     attract_frame: 2700,
     scenes: &[],
@@ -111,6 +113,7 @@ pub(super) const CONTROLS: Controls = Controls {
         button("shiftup", 1, 0x10, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Shift up"),
         button("shiftdown", 1, 0x20, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Shift down"),
     ],
+    roles: &[role("shiftup", 1, K::ShiftUp), role("shiftdown", 1, K::ShiftDown)],
     analogs: &[
         AnalogInput {
             name: "throttle",

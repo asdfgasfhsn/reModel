@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, Game, PadAxis, PadButton, Role};
 
 /// Sky Target, Model 2A-CRX (`docs/games/skytargt.md`, `docs/hw/model2a.md`).
@@ -19,6 +20,7 @@ pub static SKYTARGT: Game = Game {
     year: 1995,
     genre: "Flight shooter",
     kind: crate::Kind::Shooting,
+    cabinet: crate::Cabinet::FlightStick,
     board: Board::Model2A,
     attract_frame: 2000,
     scenes: &[],
@@ -92,6 +94,13 @@ const CONTROLS: Controls = Controls {
         button("gun", 1, 0x10, &["KeyX", "Space"], &[PadButton::South, PadButton::RightTrigger])
             .labelled("Machine gun"),
         button("missile", 1, 0x20, &["KeyZ"], &[PadButton::East, PadButton::LeftTrigger]).labelled("Missile"),
+    ],
+    roles: &[
+        role("stickx", 1, K::StickX),
+        role("sticky", 1, K::StickY),
+        role("view", 1, K::View(1)),
+        role("gun", 1, K::Action(1)),
+        role("missile", 1, K::Action(2)),
     ],
     analogs: &[
         AnalogInput {

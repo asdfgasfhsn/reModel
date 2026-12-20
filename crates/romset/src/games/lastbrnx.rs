@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{Board, Controls, Game, PadButton, Role};
 
 /// Last Bronx (Export, Rev A), Model 2B-CRX: Sega's, with the shared
@@ -19,6 +20,7 @@ pub static LASTBRNX: Game = Game {
     year: 1996,
     genre: "Weapons fighting",
     kind: crate::Kind::Fighting,
+    cabinet: crate::Cabinet::StickAndButtons,
     board: Board::Model2B,
     // The attract mode's fight in the Cross Street stage.
     attract_frame: 700,
@@ -92,6 +94,14 @@ const CONTROLS: Controls = Controls {
         button("up2", 2, 0x20, &[], &[]),
         button("right2", 2, 0x40, &[], &[]),
         button("left2", 2, 0x80, &[], &[]),
+    ],
+    roles: &[
+        role("punch", 1, K::Button(1)),
+        role("punch2", 2, K::Button(1)),
+        role("kick", 1, K::Button(2)),
+        role("kick2", 2, K::Button(2)),
+        role("guard", 1, K::Button(3)),
+        role("guard2", 2, K::Button(3)),
     ],
     analogs: &[],
     guns: &[],

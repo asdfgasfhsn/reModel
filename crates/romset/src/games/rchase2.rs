@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::{button, AnalogInput};
+use crate::controls::{role, RoleKind as K};
 use crate::{Board, Controls, Game, Gun, GunSource, PadAxis, PadButton, Reload, Role};
 
 /// Rail Chase 2 (Sega, 1995), Model 2B-CRX: the program writes both SHARCs'
@@ -21,6 +22,7 @@ pub static RCHASE2: Game = Game {
     year: 1995,
     genre: "Rail shooter",
     kind: crate::Kind::Shooting,
+    cabinet: crate::Cabinet::Gun,
     board: Board::Model2B,
     // The title screen over the cliff-side track.
     attract_frame: 4000,
@@ -94,6 +96,12 @@ const CONTROLS: Controls = Controls {
         button("start2", 0, 0x20, &["Digit2"], &[]).labelled("Start 2"),
         button("shot", 1, 0x01, &["KeyX", "Space"], &[PadButton::South, PadButton::RightShoulder]).labelled("Shot"),
         button("shot2", 1, 0x02, &[], &[]),
+    ],
+    roles: &[
+        role("stickx", 1, K::StickX),
+        role("sticky", 1, K::StickY),
+        role("stick2x", 2, K::StickX),
+        role("stick2y", 2, K::StickY),
     ],
     analogs: &[
         AnalogInput {
