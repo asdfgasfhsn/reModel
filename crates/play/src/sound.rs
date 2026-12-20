@@ -70,17 +70,27 @@ pub const SPIKE_CALM: f64 = 10.0;
 /// start up (the network panel also holds its verdict for the first 10 s).
 pub const NET_STARTUP: f64 = 10.0;
 
-/// The output device's pull (`Device`): callbacks that start less than
-/// `BURST_JOIN` seconds after the one before are one pull (PipeWire and
-/// CoreAudio ask for two or more buffers back to back). The first
-/// `BURST_GRACE` seconds of callbacks are a stream starting (a device fills
-/// its own buffer at once): their pulls are taken as single callbacks and
-/// forgotten after. The largest pull is kept, and forgotten over
-/// `BURST_MEMORY` seconds: a device that keeps pulling the same keeps it as
-/// it is; a one-off (the callback thread held up, then caught up) fades.
+/// The output device's pull (`Device`): a callback that starts less than
+/// `BURST_JOIN` seconds after the one before, and less than half the one
+/// before's own length, is part of the same pull (PipeWire and CoreAudio ask
+/// for two or more buffers back to back). The second rule keeps a device
+/// whose own callbacks come every 2 ms or less (PipeWire or JACK at a
+/// 64-frame quantum, 1.3 ms at 48 kHz) from joining each callback to the one
+/// before for ever. The first `BURST_GRACE` seconds of callbacks are a stream
+/// starting (a device fills its own buffer at once): their pulls are taken as
+/// single callbacks and forgotten after, so for that second the pull, and a
+/// network game's floor with it, can read as high as the device's first fill
+/// (up to `AUDIO_TARGET_MAX`), which only deepens the start. The largest pull
+/// is kept, and forgotten over `BURST_MEMORY` seconds: a device that keeps
+/// pulling the same keeps it as it is; a one-off (the callback thread held
+/// up, then caught up) fades.
 pub const BURST_JOIN: f64 = 0.002;
 pub const BURST_GRACE: f64 = 1.0;
 pub const BURST_MEMORY: f64 = 60.0;
+/// A network game's floor is logged when it rises by a millisecond or more,
+/// and when it falls by this much (seconds): a one-off catch-up pull fades
+/// over `BURST_MEMORY` a millisecond at a time.
+const FLOOR_LOG_FALL: f64 = 0.005;
 /// The queue's low point is the least left after a callback over the last
 /// one to two of these (seconds).
 const LOW_WINDOW: f64 = 0.5;
@@ -89,9 +99,11 @@ const LOW_WINDOW: f64 = 0.5;
 /// once, and the least audio left in the queue after a pull.
 #[derive(Clone, Debug)]
 pub struct Device {
-    /// Seconds (the callbacks' clock) of the first callback, and the last.
+    /// Seconds (the callbacks' clock) of the first callback, and the last,
+    /// with the last one's length.
     first: Option<f64>,
     last: f64,
+    last_secs: f64,
     /// The pull going on (seconds, callbacks), and the largest (decaying) with when it was last decayed.
     cur: (f64, u32),
     burst: (f64, u32),
@@ -112,6 +124,7 @@ impl Default for Device {
         Device {
             first: None,
             last: 0.0,
+            last_secs: 0.0,
             cur: (0.0, 0),
             burst: (0.0, 0),
             burst_at: 0.0,
@@ -134,12 +147,14 @@ impl Device {
             self.burst = (0.0, 0);
             self.period = 0.0;
         }
-        if self.settled && self.cur.1 > 0 && now - self.last < BURST_JOIN {
+        let gap = now - self.last;
+        if self.settled && self.cur.1 > 0 && gap < BURST_JOIN && gap < self.last_secs / 2.0 {
             self.cur = (self.cur.0 + secs, self.cur.1 + 1);
         } else {
             self.cur = (secs, 1);
         }
         self.last = now;
+        self.last_secs = secs;
         self.period = self.period.max(secs);
         self.burst.0 *= (-(now - self.burst_at).max(0.0) / BURST_MEMORY).exp();
         self.burst_at = now;
@@ -156,6 +171,12 @@ impl Device {
     /// `queued` seconds were left in the queue after a callback that played.
     fn left(&mut self, queued: f64) {
         self.low[1] = self.low[1].min(queued);
+    }
+
+    /// The queue starts playing (again): the low points before, down to a
+    /// dry callback's nothing, say nothing of the queue it is now.
+    fn primed(&mut self) {
+        self.low = [f64::INFINITY; 2];
     }
 
     /// The most the device pulls at once (seconds; the stream's first
@@ -313,7 +334,8 @@ impl Aim {
     /// has lasted `held_frames` frames (None: not held; a hold that ended
     /// since the last redraw counts by its length), `holds` the boundaries
     /// held and passed so far, `underruns` the device's so far. Returns the
-    /// floor (seconds) and why when it changed (by 1 ms or more), for the log.
+    /// floor (seconds) and why when it rose by 1 ms or more or fell by
+    /// `FLOOR_LOG_FALL`, for the log.
     pub fn net_tick(
         &mut self,
         dt: f64,
@@ -364,7 +386,7 @@ impl Aim {
             n.told = n.floor;
             return Some((n.floor, "calm"));
         }
-        if !n.spike && (n.floor - n.told).abs() >= 0.001 {
+        if !n.spike && (n.floor - n.told >= 0.001 || n.told - n.floor >= FLOOR_LOG_FALL) {
             n.told = n.floor;
             return Some((n.floor, "the audio device's pull"));
         }
@@ -970,6 +992,7 @@ fn pull<T: Copy>(q: &mut Queue, out: &mut [T], channels: usize, conv: impl Fn(f3
     }
     if !q.primed && (q.samples.len() / 2) as f64 >= q.target * q.rate * q.prime {
         q.primed = true;
+        q.device.primed();
     }
     if !q.primed {
         out.iter_mut().for_each(|s| *s = conv(0.0));
@@ -988,8 +1011,7 @@ fn pull<T: Copy>(q: &mut Queue, out: &mut [T], channels: usize, conv: impl Fn(f3
             *s = conv(if c % 2 == 0 { l } else { r });
         }
     }
-    let left = q.samples.len() as f64 / 2.0 / rate;
-    q.device.left(left);
+    q.device.left(q.samples.len() as f64 / 2.0 / rate);
     if dry {
         q.underruns += 1;
         q.dry_at = Some(std::time::Instant::now());
@@ -1330,6 +1352,9 @@ mod tests {
     const PIPEWIRE: Dev = Dev { rate: 48000.0, calls: 2, frames: 512, every: 1024.0 / 48000.0 };
     const PIPEWIRE_2048: Dev = Dev { rate: 48000.0, calls: 1, frames: 2048, every: 2048.0 / 48000.0 };
     const COREAUDIO: Dev = Dev { rate: 44100.0, calls: 1, frames: 1024, every: 1024.0 / 44100.0 };
+    /// Low-latency devices: PipeWire or JACK at a 64- and 128-frame quantum.
+    const QUANTUM_64: Dev = Dev { rate: 48000.0, calls: 1, frames: 64, every: 64.0 / 48000.0 };
+    const QUANTUM_128: Dev = Dev { rate: 48000.0, calls: 1, frames: 128, every: 128.0 / 48000.0 };
 
     #[derive(Debug, Default)]
     struct SimOut {
@@ -1353,8 +1378,27 @@ mod tests {
     /// being made, meanwhile, as `Sound::queued` does). `holds` (start, seconds):
     /// the game held for the network (a network game: `net`), its frames'
     /// schedule moved on, not made up.
+    ///
+    /// `jitter` (seconds; 0: all on the beat): each pull's first callback and
+    /// each redraw come up to that late (never before the one before), the
+    /// back-to-back callbacks of a pull up to 0.5 ms apart, and the audio of a
+    /// redraw takes half to one and a half times `render` to make (in turn).
     #[allow(clippy::too_many_arguments)]
-    fn sim(dev: Dev, hz: f64, render: f64, net: bool, secs: f64, holds: &[(f64, f64)], calm_from: f64) -> SimOut {
+    fn sim(
+        dev: Dev,
+        hz: f64,
+        render: f64,
+        jitter: f64,
+        net: bool,
+        secs: f64,
+        holds: &[(f64, f64)],
+        calm_from: f64,
+    ) -> SimOut {
+        let mut seed = 0x5eed_u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 8) as f64 / (1u32 << 24) as f64
+        };
         let fps = model2::pacing::FPS;
         let mut q = Queue { rate: dev.rate, target: AUDIO_TARGET_START, prime: 1.0, ..Queue::default() };
         let (mut aim, mut pace, mut feed) = (Aim::default(), Pace::default(), NetFeed::default());
@@ -1364,8 +1408,9 @@ mod tests {
         }
         q.target = aim.target();
         let mut out = vec![0f32; dev.frames * 2];
-        let dt = 1.0 / hz;
-        let (mut t_cb, mut burst_at, mut call, mut t_rd) = (0.0f64, 0.0f64, 0usize, dt);
+        let beat = 1.0 / hz;
+        let (mut t_cb, mut burst_at, mut call, mut t_rd) = (0.0f64, 0.0f64, 0usize, beat);
+        let (mut rd_beat, mut rd_last) = (beat, 0.0f64);
         let (mut step, mut owed, mut part) = (1.0f64, 0.0f64, 0.0f64);
         let (mut held_b, mut bounds) = (0u64, 0u64);
         let mut r = SimOut { low_ms: f64::INFINITY, ..SimOut::default() };
@@ -1398,16 +1443,17 @@ mod tests {
                 }
                 call += 1;
                 if call < dev.calls {
-                    t_cb += 0.0001;
+                    t_cb += 0.0001 + if jitter > 0.0 { random() * 0.0004 } else { 0.0 };
                 } else {
                     call = 0;
                     burst_at += dev.every;
-                    t_cb = burst_at;
+                    t_cb = (burst_at + random() * jitter).max(t_cb + 0.0001);
                 }
                 continue;
             }
             // A redraw: the frames that fell due outside the holds run.
-            let (from, to) = (t_rd - dt, t_rd);
+            let dt = t_rd - rd_last;
+            let (from, to) = (rd_last, t_rd);
             let held_time: f64 = holds.iter().map(|h| (to.min(h.0 + h.1) - from.max(h.0)).max(0.0)).sum();
             owed += (dt - held_time) * fps;
             let ran = owed.floor();
@@ -1425,7 +1471,9 @@ mod tests {
             let n = part.floor();
             part -= n;
             if n > 0.0 {
-                making.push_back((t_rd + render, n as usize));
+                let took = if jitter > 0.0 { render * (0.5 + random()) } else { render };
+                let after = making.back().map_or(0.0, |m| m.0);
+                making.push_back(((t_rd + took).max(after), n as usize));
             }
             let due = dt * fps;
             let fed = if net {
@@ -1454,7 +1502,9 @@ mod tests {
                     (false, _) => None,
                 };
             }
-            t_rd += dt;
+            rd_last = t_rd;
+            rd_beat += beat;
+            t_rd = (rd_beat + random() * jitter).max(t_rd + 0.0005);
         }
         r.underruns = q.underruns;
         r.steady_ms = area / area_t.max(1e-9) * 1000.0;
@@ -1489,6 +1539,8 @@ mod tests {
     /// The sound thread's time to make a redraw's audio, in the model sessions (assumed:
     /// it is not measured in the players' logs).
     const RENDER: f64 = 0.006;
+    /// How late a callback or a redraw comes in the model sessions that jitter (seconds).
+    const JITTER: f64 = 0.002;
 
     const CASES: [(&str, Dev, f64); 6] = [
         ("PipeWire 2x512 60 Hz", PIPEWIRE, 60.0),
@@ -1526,21 +1578,132 @@ mod tests {
     }
 
     #[test]
+    fn a_device_whose_callbacks_come_every_2_ms_or_less_pulls_one_callback_at_a_time() {
+        // PipeWire or JACK at 64, 96 and 128 frames (1.3, 2.0 and 2.7 ms at 48 kHz), for
+        // 10 s on the callbacks' own clock: each callback is a pull of its own (joined
+        // to the one before, a 64-frame device's pull grew without end, 9 s after 10 s),
+        // and the log is told of it once.
+        for frames in [64.0, 96.0, 128.0] {
+            let period = frames / 48000.0;
+            let mut d = Device::default();
+            let (mut t, mut told) = (0.0, 0);
+            while t < 10.0 {
+                d.callback(t, period);
+                d.left(0.04);
+                told += usize::from(d.news().is_some());
+                t += period;
+            }
+            assert!((d.burst() - period).abs() < 1e-6, "{frames} frames: pull {} ms", d.burst() * 1000.0);
+            assert_eq!(told, 1, "{frames} frames");
+        }
+    }
+
+    #[test]
+    fn sound_on_a_low_latency_device_keeps_its_latency() {
+        // A single-player game on a 64- and a 128-frame device, callbacks and redraws
+        // jittered by 0.5 ms: the target stays at the 50 ms floor (it went to 150 ms when
+        // every callback was joined into one pull), no underrun. A network game: the floor
+        // is a callback or two over a frame, a 3-frame hold and the margin (77 ms).
+        let lowest = (1.0 + NET_FLOOR_HOLD_FRAMES) / model2::pacing::FPS + NET_MARGIN;
+        let mut fails = vec![];
+        for (name, dev) in [("64 frames", QUANTUM_64), ("128 frames", QUANTUM_128)] {
+            let s = sim(dev, 60.0, RENDER, 0.0005, false, 60.0, &[], 60.0);
+            let n = sim(dev, 60.0, RENDER, 0.0005, true, 60.0, &[], 60.0);
+            eprintln!(
+                "{name}: single player target {:.1} ms, {} underruns; network floor {:.1} ms, {} underruns",
+                s.target_ms, s.underruns, n.floor_ms, n.underruns
+            );
+            if s.target_ms > AUDIO_TARGET * 1000.0 + 1.0 || s.underruns > 0 {
+                fails.push(format!("{name}: target {:.1} ms, {} underruns", s.target_ms, s.underruns));
+            }
+            if n.floor_ms > lowest * 1000.0 + 6.0 || n.underruns > 0 {
+                fails.push(format!("{name}: network floor {:.1} ms, {} underruns", n.floor_ms, n.underruns));
+            }
+        }
+        assert!(fails.is_empty(), "{fails:?}");
+    }
+
+    #[test]
+    fn a_queue_primed_again_forgets_the_low_point_of_the_dry_callback() {
+        let mut q = Queue { rate: 1000.0, target: 0.1, prime: 1.0, ..Queue::default() };
+        let mut out = [0f32; 20];
+        q.samples.extend(std::iter::repeat_n(0.5, 200));
+        pull(&mut q, &mut out, 2, |v| v, 0.0);
+        // Runs dry: the 90 frames left go, and nothing is left.
+        let mut big = [0f32; 400];
+        pull(&mut q, &mut big, 2, |v| v, 0.01);
+        assert_eq!(q.underruns, 1);
+        // Primed again with 150 frames, 140 left after the callback: that is the low point,
+        // not the dry callback's nothing (the level would read 0 for up to a second and
+        // trim the pitch its full 3% with the queue already full), nor the 90 ms before.
+        q.samples.extend(std::iter::repeat_n(0.5, 300));
+        pull(&mut q, &mut out, 2, |v| v, 0.02);
+        assert!(q.primed);
+        let low = q.device.low_point().unwrap();
+        assert!((low - 0.14).abs() < 1e-9, "{low}");
+    }
+
+    #[test]
+    fn a_one_off_catch_up_pull_is_logged_rising_and_not_at_every_millisecond_it_fades() {
+        // PipeWire's 1024 quantum (two callbacks back to back), and at 20 s the callback
+        // thread held up and caught up: six callbacks back to back. The floor rises with
+        // that pull, and fades back over `BURST_MEMORY`: the log hears of the rise and of
+        // falls of 5 ms, not of each millisecond (about 30 lines before).
+        let mut dev = Device::default();
+        let mut aim = Aim::default();
+        aim.set_net(None);
+        let (period, dt) = (512.0 / 48000.0, 1.0 / 60.0);
+        let (mut t_cb, mut t, mut b) = (0.0, 0.0, (0u64, 0u64));
+        let mut lines = vec![];
+        let mut caught_up = false;
+        while t < 200.0 {
+            while t_cb <= t {
+                let calls = if !caught_up && t_cb >= 20.0 {
+                    caught_up = true;
+                    6
+                } else {
+                    2
+                };
+                for k in 0..calls {
+                    dev.callback(t_cb + k as f64 * 0.0001, period);
+                }
+                t_cb += 2.0 * period;
+            }
+            aim.redraw(dt, &dev);
+            b.1 += 1;
+            if let Some(c) = aim.net_tick(dt, None, b, 0) {
+                lines.push(c);
+            }
+            t += dt;
+        }
+        let rises = lines.windows(2).filter(|w| w[1].0 > w[0].0).count();
+        assert!(caught_up && rises == 1, "{lines:?}");
+        assert!(lines.len() <= 12, "{} lines: {lines:?}", lines.len());
+        let last = lines.last().unwrap().0;
+        assert!((last - net_floor(2.0 * period)).abs() < FLOOR_LOG_FALL + 0.001, "{lines:?}");
+    }
+
+    #[test]
     fn network_sound_rides_out_holds_of_up_to_3_frames_with_any_device_and_redraw_rate() {
-        // Ten minutes each, holds as `random_holds`: no underrun, and in steady play the
-        // low point holds a 3-frame hold (`net_floor`), never under 10 ms, and no more
-        // than the margin (5 ms) over it.
+        // Ten minutes each, holds as `random_holds`, callbacks, redraws and the sound
+        // thread's work jittered (`JITTER`): no underrun, and in steady play the low point
+        // holds a 3-frame hold (`net_floor`), never under 10 ms, and no more than the
+        // margin (5 ms) over it.
         let secs = 600.0;
         let mut fails = vec![];
         for (i, (name, dev, hz)) in CASES.into_iter().enumerate() {
-            let r = sim(dev, hz, RENDER, true, secs, &random_holds(secs, 7 + i as u32), secs);
-            let s = sim(dev, hz, RENDER, true, 120.0, &[], 120.0);
+            let r = sim(dev, hz, RENDER, JITTER, true, secs, &random_holds(secs, 7 + i as u32), secs);
+            let s = sim(dev, hz, RENDER, 0.0, true, 120.0, &[], 120.0);
+            let j = sim(dev, hz, RENDER, JITTER, true, 120.0, &[], 120.0);
             eprintln!(
-                "{name}: {} underruns with holds; steady {:.1} ms queued, low point {:.1} ms, floor {:.1} ms",
-                r.underruns, s.steady_ms, s.low_ms, s.floor_ms
+                "{name}: {} underruns with holds and jitter; steady {:.1} ms queued, low point {:.1} ms, floor {:.1} ms; jittered {:.1} ms, low point {:.1} ms",
+                r.underruns, s.steady_ms, s.low_ms, s.floor_ms, j.steady_ms, j.low_ms
             );
-            if r.underruns > 0 || s.underruns > 0 {
-                fails.push(format!("{name}: {} underruns with holds, {} steady", r.underruns, s.underruns));
+            if r.underruns > 0 || s.underruns > 0 || j.underruns > 0 {
+                fails.push(format!(
+                    "{name}: {} underruns with holds, {} steady, {} steady with jitter",
+                    r.underruns, s.underruns, j.underruns
+                ));
             }
             // Held where the floor puts it (a hold and the margin), not by the queue's peak:
             // read just after a redraw's audio went in, the peak held the low point up to
@@ -1566,7 +1729,7 @@ mod tests {
         let mut fails = vec![];
         for (name, dev, hz) in CASES {
             for (what, holds) in &bursts {
-                let r = sim(dev, hz, RENDER, true, 120.0, holds, 60.2);
+                let r = sim(dev, hz, RENDER, JITTER, true, 120.0, holds, 60.2);
                 eprintln!(
                     "{name}, {what}: {} underruns, aim back at the floor {:?} s after the calm ({:.1} ms, floor {:.1} ms)",
                     r.underruns, r.back_after, r.target_ms, r.floor_ms
@@ -1586,7 +1749,7 @@ mod tests {
         // of the device and a callback more (two 512-frame callbacks were taken for one
         // pull of 10.7 ms, so the target came 10.7 ms short of that).
         let mut fails = vec![];
-        let s = sim(PIPEWIRE, 30.0, RENDER, false, 60.0, &[], 60.0);
+        let s = sim(PIPEWIRE, 30.0, RENDER, 0.0, false, 60.0, &[], 60.0);
         let want = (GAP_HEADROOM / 30.0 + 2.0 * 512.0 / 48000.0 + 512.0 / 48000.0) * 1000.0;
         eprintln!(
             "PipeWire 2x512 30 Hz, single player: target {:.1} ms (want {want:.1}), {} underruns",
@@ -1596,7 +1759,7 @@ mod tests {
             fails.push(format!("30 Hz: target {:.1} ms, {} underruns", s.target_ms, s.underruns));
         }
         for (name, dev, hz) in CASES {
-            let s = sim(dev, hz, RENDER, false, 120.0, &[], 120.0);
+            let s = sim(dev, hz, RENDER, JITTER, false, 120.0, &[], 120.0);
             eprintln!(
                 "{name}, single player: steady {:.1} ms queued, low point {:.1} ms, {} underruns",
                 s.steady_ms, s.low_ms, s.underruns
