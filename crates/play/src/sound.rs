@@ -42,7 +42,12 @@ pub const NET_SHORT_HOLD_FRAMES: f64 = 6.0;
 /// A network game's sound queue floor (`net_floor`): at its low point (just
 /// after the device's pull, just before the next frame's audio) the queue
 /// still holds a hold of `NET_FLOOR_HOLD_FRAMES` frames, with `NET_MARGIN`
-/// seconds to spare.
+/// seconds to spare. These two set the margin against running dry: the rate
+/// control holds the low point at the floor less the pull and a frame
+/// (`Aim::level`), so the pull cancels out and the low point is these two
+/// whatever pull the device is measured at (in the model, a pull read as one
+/// callback gave the same low point and no more underruns). The pull sets
+/// only the floor and target reported, and the queue's depth above the low point.
 pub const NET_FLOOR_HOLD_FRAMES: f64 = 3.0;
 pub const NET_MARGIN: f64 = 0.010;
 
@@ -59,9 +64,10 @@ pub fn net_floor(burst: f64) -> f64 {
 /// boundaries of the last second held (at least `SPIKE_BOUNDARIES` of them
 /// passed), a hold longer than the floor covers (over `NET_FLOOR_HOLD_FRAMES`
 /// frames) or an underrun. While one lasts the queue's aim is
-/// `AUDIO_TARGET_MAX`, so the holds after the first drain a deep queue instead
-/// of running a shallow one dry and re-priming it again and again; it goes
-/// back to the floor `SPIKE_CALM` seconds after the last.
+/// `AUDIO_TARGET_MAX`, so the holds after the first drain a deeper queue and
+/// a stretch of trouble runs it dry and re-primes it fewer times (a hold's
+/// audio is gone for good, and the trim gives back only 3% between holds); it
+/// goes back to the floor `SPIKE_CALM` seconds after the last.
 pub const SPIKE_SHARE: f64 = 0.03;
 pub const SPIKE_BOUNDARIES: u64 = 20;
 pub const SPIKE_CALM: f64 = 10.0;
@@ -1356,6 +1362,15 @@ mod tests {
     const QUANTUM_64: Dev = Dev { rate: 48000.0, calls: 1, frames: 64, every: 64.0 / 48000.0 };
     const QUANTUM_128: Dev = Dev { rate: 48000.0, calls: 1, frames: 128, every: 128.0 / 48000.0 };
 
+    /// A model session's game: single-player, a network game, or one whose floor is
+    /// the device's (`net_floor`) fixed, with no spikes (to show what they do).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Net {
+        Single,
+        On,
+        NoSpikes,
+    }
+
     #[derive(Debug, Default)]
     struct SimOut {
         underruns: u64,
@@ -1377,7 +1392,9 @@ mod tests {
     /// resampler's step (the sound thread making it; counted as queued, still
     /// being made, meanwhile, as `Sound::queued` does). `holds` (start, seconds):
     /// the game held for the network (a network game: `net`), its frames'
-    /// schedule moved on, not made up.
+    /// schedule moved on, not made up. `stalls` (start, seconds): the machine's
+    /// own stall, no redraw in it, and the frames that fell due in it caught up
+    /// at the redraw after (not a hold: no spike counts it).
     ///
     /// `jitter` (seconds; 0: all on the beat): each pull's first callback and
     /// each redraw come up to that late (never before the one before), the
@@ -1389,9 +1406,10 @@ mod tests {
         hz: f64,
         render: f64,
         jitter: f64,
-        net: bool,
+        net: Net,
         secs: f64,
         holds: &[(f64, f64)],
+        stalls: &[(f64, f64)],
         calm_from: f64,
     ) -> SimOut {
         let mut seed = 0x5eed_u32;
@@ -1402,8 +1420,14 @@ mod tests {
         let fps = model2::pacing::FPS;
         let mut q = Queue { rate: dev.rate, target: AUDIO_TARGET_START, prime: 1.0, ..Queue::default() };
         let (mut aim, mut pace, mut feed) = (Aim::default(), Pace::default(), NetFeed::default());
+        match net {
+            Net::Single => {}
+            // The floor the device's pull gives, fixed: `Aim` with no spikes.
+            Net::NoSpikes => aim.set_net(Some(net_floor(dev.calls as f64 * dev.frames as f64 / dev.rate))),
+            Net::On => aim.set_net(None),
+        }
+        let net = net != Net::Single;
         if net {
-            aim.set_net(None);
             pace.set_net(Some(NET_PITCH_CAP_CENTS));
         }
         q.target = aim.target();
@@ -1415,7 +1439,7 @@ mod tests {
         let (mut held_b, mut bounds) = (0u64, 0u64);
         let mut r = SimOut { low_ms: f64::INFINITY, ..SimOut::default() };
         let (mut area, mut area_t, mut last_t) = (0.0f64, 0.0f64, 0.0f64);
-        let steady = |t: f64| t >= 20.0 && !holds.iter().any(|h| t >= h.0 && t < h.0 + h.1 + 10.0);
+        let steady = |t: f64| t >= 20.0 && !holds.iter().chain(stalls).any(|h| t >= h.0 && t < h.0 + h.1 + 10.0);
         let mut back_at: Option<f64> = None;
         let mut making = std::collections::VecDeque::<(f64, usize)>::new();
         let max = (AUDIO_MAX * dev.rate) as usize * 2;
@@ -1505,6 +1529,14 @@ mod tests {
             rd_last = t_rd;
             rd_beat += beat;
             t_rd = (rd_beat + random() * jitter).max(t_rd + 0.0005);
+            // A stall that starts before the next redraw: that redraw comes `st.1` after
+            // this one, and the beat goes on from there.
+            if let Some(st) = stalls.iter().find(|st| st.0 >= rd_last && st.0 < t_rd) {
+                t_rd = rd_last + st.1;
+                while rd_beat <= t_rd {
+                    rd_beat += beat;
+                }
+            }
         }
         r.underruns = q.underruns;
         r.steady_ms = area / area_t.max(1e-9) * 1000.0;
@@ -1532,6 +1564,23 @@ mod tests {
                 holds.push((t, frames / model2::pacing::FPS));
             }
             t += 4.0 + random() * 8.0;
+        }
+        holds
+    }
+
+    /// A stretch of trouble (race 2's pattern, drawn out): from `from` for `secs`, holds of
+    /// 3 to 6 frames, 0.6 to 1.4 s apart.
+    fn trouble(from: f64, secs: f64, seed: u32) -> Vec<(f64, f64)> {
+        let mut seed = seed;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 8) as f64 / (1u32 << 24) as f64
+        };
+        let (mut t, mut holds) = (from, vec![]);
+        while t < from + secs {
+            let frames = 3.0 + (random() * 4.0).floor();
+            holds.push((t, frames / model2::pacing::FPS));
+            t += frames / model2::pacing::FPS + 0.6 + random() * 0.8;
         }
         holds
     }
@@ -1607,8 +1656,8 @@ mod tests {
         let lowest = (1.0 + NET_FLOOR_HOLD_FRAMES) / model2::pacing::FPS + NET_MARGIN;
         let mut fails = vec![];
         for (name, dev) in [("64 frames", QUANTUM_64), ("128 frames", QUANTUM_128)] {
-            let s = sim(dev, 60.0, RENDER, 0.0005, false, 60.0, &[], 60.0);
-            let n = sim(dev, 60.0, RENDER, 0.0005, true, 60.0, &[], 60.0);
+            let s = sim(dev, 60.0, RENDER, 0.0005, Net::Single, 60.0, &[], &[], 60.0);
+            let n = sim(dev, 60.0, RENDER, 0.0005, Net::On, 60.0, &[], &[], 60.0);
             eprintln!(
                 "{name}: single player target {:.1} ms, {} underruns; network floor {:.1} ms, {} underruns",
                 s.target_ms, s.underruns, n.floor_ms, n.underruns
@@ -1685,16 +1734,16 @@ mod tests {
 
     #[test]
     fn network_sound_rides_out_holds_of_up_to_3_frames_with_any_device_and_redraw_rate() {
-        // Ten minutes each, holds as `random_holds`, callbacks, redraws and the sound
-        // thread's work jittered (`JITTER`): no underrun, and in steady play the low point
-        // holds a 3-frame hold (`net_floor`), never under 10 ms, and no more than the
-        // margin (5 ms) over it.
+        // Ten minutes each, holds as `random_holds` (its 57 ms holds, 3.3 frames, each start
+        // a spike), callbacks, redraws and the sound thread's work jittered (`JITTER`): no
+        // underrun, and in steady play the low point holds a 3-frame hold (`net_floor`),
+        // never under 10 ms, and no more than the margin (5 ms) over it.
         let secs = 600.0;
         let mut fails = vec![];
         for (i, (name, dev, hz)) in CASES.into_iter().enumerate() {
-            let r = sim(dev, hz, RENDER, JITTER, true, secs, &random_holds(secs, 7 + i as u32), secs);
-            let s = sim(dev, hz, RENDER, 0.0, true, 120.0, &[], 120.0);
-            let j = sim(dev, hz, RENDER, JITTER, true, 120.0, &[], 120.0);
+            let r = sim(dev, hz, RENDER, JITTER, Net::On, secs, &random_holds(secs, 7 + i as u32), &[], secs);
+            let s = sim(dev, hz, RENDER, 0.0, Net::On, 120.0, &[], &[], 120.0);
+            let j = sim(dev, hz, RENDER, JITTER, Net::On, 120.0, &[], &[], 120.0);
             eprintln!(
                 "{name}: {} underruns with holds and jitter; steady {:.1} ms queued, low point {:.1} ms, floor {:.1} ms; jittered {:.1} ms, low point {:.1} ms",
                 r.underruns, s.steady_ms, s.low_ms, s.floor_ms, j.steady_ms, j.low_ms
@@ -1729,7 +1778,7 @@ mod tests {
         let mut fails = vec![];
         for (name, dev, hz) in CASES {
             for (what, holds) in &bursts {
-                let r = sim(dev, hz, RENDER, JITTER, true, 120.0, holds, 60.2);
+                let r = sim(dev, hz, RENDER, JITTER, Net::On, 120.0, holds, &[], 60.2);
                 eprintln!(
                     "{name}, {what}: {} underruns, aim back at the floor {:?} s after the calm ({:.1} ms, floor {:.1} ms)",
                     r.underruns, r.back_after, r.target_ms, r.floor_ms
@@ -1743,13 +1792,66 @@ mod tests {
     }
 
     #[test]
+    fn a_machines_own_57_ms_stall_is_ridden_out_unless_a_hold_came_just_before() {
+        // The owner's third race: the host's 57 ms was a redraw gap of its own (its frames
+        // caught up at the redraw after; no hold, so no spike), while the other machine
+        // was held for it. One every 20 s for five minutes, jittered: no underrun (the low
+        // point's 3 frames and 10 ms are 62 ms; the stall and the sound thread's work 60
+        // to 66 ms, as the redraws fall). Half a second after a hold of 3 frames, not yet
+        // given back by the trim (about 15 ms of its 52), the two are more than the floor
+        // covers: 6 to 10 of the 14 ran dry (printed, not judged).
+        let stalls: Vec<_> = (1..15).map(|k| (20.0 * k as f64, 0.057)).collect();
+        let f = 1.0 / model2::pacing::FPS;
+        let after_hold: Vec<_> = stalls.iter().map(|s| (s.0 - 0.5, 3.0 * f)).collect();
+        let mut fails = vec![];
+        for (name, dev, hz) in CASES {
+            let r = sim(dev, hz, RENDER, JITTER, Net::On, 300.0, &[], &stalls, 300.0);
+            let h = sim(dev, hz, RENDER, JITTER, Net::On, 300.0, &after_hold, &stalls, 300.0);
+            eprintln!(
+                "{name}: 14 stalls of 57 ms: {} underruns; each half a second after a 3-frame hold: {}",
+                r.underruns, h.underruns
+            );
+            if r.underruns > 0 {
+                fails.push(format!("{name}: {} underruns", r.underruns));
+            }
+        }
+        assert!(fails.is_empty(), "{fails:?}");
+    }
+
+    #[test]
+    fn a_spike_runs_the_queue_dry_fewer_times_in_a_stretch_of_trouble() {
+        // 10 s of holds of 3 to 6 frames, 0.6 to 1.4 s apart, from 60 s. Each takes 52 to
+        // 104 ms of audio for good (the frames' schedule moves on), more than the 3%
+        // trim gives back between them (18 to 42 ms), so the queue runs dry with or
+        // without the spike. With it, the queue re-primes to a deeper target and runs dry
+        // fewer times: 2 to 4 a case where the floor fixed with no spike gives 3 to 6
+        // (17 against 27 over the six cases).
+        let mut fails = vec![];
+        for (i, (name, dev, hz)) in CASES.into_iter().enumerate() {
+            let holds = trouble(60.0, 10.0, 3 + i as u32);
+            let on = sim(dev, hz, RENDER, JITTER, Net::On, 90.0, &holds, &[], 90.0);
+            let off = sim(dev, hz, RENDER, JITTER, Net::NoSpikes, 90.0, &holds, &[], 90.0);
+            eprintln!(
+                "{name}, {} holds in 10 s: {} underruns with the spike, {} without",
+                holds.len(),
+                on.underruns,
+                off.underruns
+            );
+            if on.underruns > 4 || on.underruns >= off.underruns {
+                fails.push(format!("{name}: {} underruns with the spike, {} without", on.underruns, off.underruns));
+            }
+        }
+        assert!(fails.is_empty(), "{fails:?}");
+    }
+
+    #[test]
     fn single_player_sound_keeps_its_latency_and_runs_steady() {
         // The same devices in a single-player game, and redraws at 30 Hz: no underrun in
         // steady play, and the target holds the redraw gap with its headroom, a whole pull
         // of the device and a callback more (two 512-frame callbacks were taken for one
         // pull of 10.7 ms, so the target came 10.7 ms short of that).
         let mut fails = vec![];
-        let s = sim(PIPEWIRE, 30.0, RENDER, 0.0, false, 60.0, &[], 60.0);
+        let s = sim(PIPEWIRE, 30.0, RENDER, 0.0, Net::Single, 60.0, &[], &[], 60.0);
         let want = (GAP_HEADROOM / 30.0 + 2.0 * 512.0 / 48000.0 + 512.0 / 48000.0) * 1000.0;
         eprintln!(
             "PipeWire 2x512 30 Hz, single player: target {:.1} ms (want {want:.1}), {} underruns",
@@ -1759,7 +1861,7 @@ mod tests {
             fails.push(format!("30 Hz: target {:.1} ms, {} underruns", s.target_ms, s.underruns));
         }
         for (name, dev, hz) in CASES {
-            let s = sim(dev, hz, RENDER, JITTER, false, 120.0, &[], 120.0);
+            let s = sim(dev, hz, RENDER, JITTER, Net::Single, 120.0, &[], &[], 120.0);
             eprintln!(
                 "{name}, single player: steady {:.1} ms queued, low point {:.1} ms, {} underruns",
                 s.steady_ms, s.low_ms, s.underruns
