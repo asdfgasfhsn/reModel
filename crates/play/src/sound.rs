@@ -47,7 +47,10 @@ pub const NET_AUDIO_TARGET: f64 = 0.08;
 /// raises it to `NET_AUDIO_TARGET` on trouble (an underrun, a hold of more
 /// than `NET_FLOOR_HOLD_FRAMES` frames), keeps it there for `NET_FLOOR_RAISED`
 /// seconds after the last, then steps it down by `NET_FLOOR_STEP` after each
-/// `NET_FLOOR_STEADY` quiet seconds, back to the base.
+/// `NET_FLOOR_STEADY` quiet seconds, back to the base. An underrun outside a
+/// long hold says the floor it came at is too shallow for this machine's
+/// audio device: the floor never steps below one step above it again in the
+/// session (a 58 ms floor ran dry every 150 s on a Linux PC, 2026-12-20).
 pub const NET_FLOOR_BASE: f64 = 0.058;
 pub const NET_FLOOR_HOLD_FRAMES: f64 = 3.0;
 pub const NET_FLOOR_RAISED: f64 = 60.0;
@@ -73,7 +76,10 @@ pub struct NetFloor {
     stepped_at: f64,
     underruns: u64,
     in_hold: bool,
-    /// What the last raise was for, for the log.
+    /// The lowest the floor steps down to: the base, raised past any floor
+    /// that ran dry outside a long hold.
+    least: f64,
+    /// What the last change was for, for the log.
     pub reason: &'static str,
     /// Trouble left out at the start (seconds into the session, what), for the log.
     pub ignored: Vec<(f64, &'static str)>,
@@ -89,6 +95,7 @@ impl NetFloor {
             stepped_at: 0.0,
             underruns: 0,
             in_hold: false,
+            least: base,
             reason: "",
             ignored: Vec::new(),
         }
@@ -96,6 +103,12 @@ impl NetFloor {
 
     pub fn floor(&self) -> f64 {
         self.floor
+    }
+
+    /// The lowest the floor steps down to now.
+    #[cfg(test)]
+    pub fn least(&self) -> f64 {
+        self.least
     }
 
     /// At `now` seconds: the device's underruns so far and the network hold's
@@ -115,16 +128,24 @@ impl NetFloor {
         let was = self.floor;
         if trouble {
             self.reason = if new_underrun { "audio underrun" } else { "hold of over 3 frames" };
+            if new_underrun && !long {
+                // Not a hold's doing: this machine needs more than the floor it ran dry at.
+                self.least = (self.floor + NET_FLOOR_STEP).min(self.raised).max(self.least);
+                if self.least > self.base {
+                    self.reason = "audio underrun; the floor it ran dry at is not used again";
+                }
+            }
             self.trouble_at = now;
             self.floor = self.raised;
         } else if long {
             // A hold that goes on is still trouble: the raise is not over while it lasts.
             self.trouble_at = now;
-        } else if self.floor > self.base
+        } else if self.floor > self.least
             && now - self.trouble_at >= NET_FLOOR_RAISED
             && now - self.stepped_at.max(self.trouble_at + NET_FLOOR_RAISED - NET_FLOOR_STEADY) >= NET_FLOOR_STEADY
         {
-            self.floor = (self.floor - NET_FLOOR_STEP).max(self.base);
+            self.floor = (self.floor - NET_FLOOR_STEP).max(self.least);
+            self.reason = "calm";
             self.stepped_at = now;
         }
         if trouble {
@@ -855,10 +876,38 @@ mod tests {
         let got = run_floor(&mut nf, 120, 400, &[(130, 1, None)]);
         let at: Vec<u32> = got.iter().map(|g| g.0).collect();
         assert_eq!(got[0], (130, NET_AUDIO_TARGET));
-        assert_eq!(at, vec![130, 190, 220, 250]);
-        assert_eq!(nf.floor(), NET_FLOOR_BASE);
+        // It ran dry at the base, so it stops one step above it.
+        assert_eq!(at, vec![130, 190, 220]);
+        assert!((nf.floor() - (NET_FLOOR_BASE + NET_FLOOR_STEP)).abs() < 1e-9);
         assert!(got.windows(2).all(|w| (w[0].1 - w[1].1).abs() <= NET_FLOOR_STEP + 1e-9 || w[1].1 == NET_AUDIO_TARGET));
         assert!(got.iter().all(|g| g.1 >= NET_FLOOR_BASE && g.1 <= NET_AUDIO_TARGET));
+    }
+
+    #[test]
+    fn net_floor_does_not_step_back_below_a_floor_that_ran_dry() {
+        // The 2026-12-20 race: after each underrun the floor stepped 80 -> 70 -> 60 -> 58 ms
+        // and the device ran dry at 58 again, every 150 s. Now it stops at 68 after the first.
+        let mut nf = NetFloor::new(NET_FLOOR_BASE, NET_AUDIO_TARGET);
+        let got = run_floor(&mut nf, 0, 400, &[(40, 1, None)]);
+        assert_eq!(got[0], (40, NET_AUDIO_TARGET));
+        assert!((nf.least() - (NET_FLOOR_BASE + NET_FLOOR_STEP)).abs() < 1e-9);
+        assert!((nf.floor() - nf.least()).abs() < 1e-9, "{got:?}");
+        assert!(got.iter().all(|g| g.1 >= nf.least() - 1e-9), "{got:?}");
+        assert_eq!(nf.reason, "calm");
+        // Dry again at 68: one more step up.
+        run_floor(&mut nf, 400, 800, &[(410, 2, None)]);
+        assert!((nf.floor() - (NET_FLOOR_BASE + 2.0 * NET_FLOOR_STEP)).abs() < 1e-9);
+        // Never above the raised floor, however often it runs dry.
+        for (i, t) in (800..1400).step_by(100).enumerate() {
+            run_floor(&mut nf, t, t + 100, &[(t + 1, 3 + i as u64, None)]);
+        }
+        assert!(nf.least() <= NET_AUDIO_TARGET + 1e-9);
+        // An underrun inside a long hold is the hold's doing: it raises the floor
+        // for a while but the floor still steps back to the base.
+        let mut nf = NetFloor::new(NET_FLOOR_BASE, NET_AUDIO_TARGET);
+        run_floor(&mut nf, 0, 400, &[(40, 0, Some(9.0)), (41, 1, Some(10.0)), (42, 1, None)]);
+        assert_eq!(nf.least(), NET_FLOOR_BASE);
+        assert_eq!(nf.floor(), NET_FLOOR_BASE);
     }
 
     #[test]
@@ -871,7 +920,7 @@ mod tests {
         assert_eq!(nf.floor(), NET_FLOOR_BASE);
         // The same after it does.
         assert_eq!(run_floor(&mut nf, 30, 40, &[(33, 2, None)]), vec![(33, NET_AUDIO_TARGET)]);
-        assert_eq!(nf.reason, "audio underrun");
+        assert!(nf.reason.starts_with("audio underrun"), "{}", nf.reason);
     }
 
     #[test]
