@@ -1,0 +1,9 @@
+# Sources embedded in the binary with include_str!: keep LF on every
+# platform, so a Windows checkout (CRLF by default) builds the same text.
+# Shaders (photo.wgsl is cut on its "//// split" lines).
+*.wgsl text eol=lf
+# Per-game tables (tours, pokes, values, moves) and the pace test's data.
+crates/romset/src/games/**/*.txt text eol=lf
+crates/model2/tests/data/*.txt text eol=lf
+# The issue form, which the report tests check the app's fields against.
+.github/ISSUE_TEMPLATE/*.yml text eol=lf

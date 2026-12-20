@@ -160,9 +160,27 @@ struct LastPhoto {
     bind: wgpu::BindGroup,
 }
 
+/// The shader's parts: the text between lines that are `//// split`. A line
+/// ending of `\r\n` (a Windows checkout) splits the same as `\n`, and the
+/// parts keep their own line endings.
+fn split_parts(src: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut at = 0;
+    for line in src.split_inclusive('\n') {
+        if line.trim_end_matches(['\r', '\n']) == "//// split" {
+            parts.push(&src[start..at]);
+            start = at + line.len();
+        }
+        at += line.len();
+    }
+    parts.push(&src[start..]);
+    parts
+}
+
 fn module(device: &wgpu::Device, part: usize) -> wgpu::ShaderModule {
     let src = include_str!("photo.wgsl");
-    let parts: Vec<&str> = src.split("//// split\n").collect();
+    let parts = split_parts(src);
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("photo"),
         source: wgpu::ShaderSource::Wgsl(format!("{}{}", parts[0], parts[part]).into()),
@@ -751,5 +769,18 @@ mod tests {
         // On the cut edge from (0,0) to (10,0), 1/z halfway between.
         assert!(c.iter().any(|p| p[0] == 5.0 && p[1] == 0.0 && (p[2] - 1.5).abs() < 1e-6));
         assert!(clip(&tri, 1, 20.0, true).is_empty());
+    }
+
+    #[test]
+    fn the_shader_splits_the_same_with_windows_line_endings() {
+        let lf = include_str!("photo.wgsl").replace("\r\n", "\n");
+        let crlf = lf.replace('\n', "\r\n");
+        let (a, b) = (split_parts(&lf), split_parts(&crlf));
+        assert_eq!(a.len(), 5, "the shader has four split lines");
+        assert_eq!(a.len(), b.len());
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!(x.replace("\r\n", "\n"), y.replace("\r\n", "\n"));
+        }
+        assert!(a.iter().all(|p| !p.contains("//// split")));
     }
 }

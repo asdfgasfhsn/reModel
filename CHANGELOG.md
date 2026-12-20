@@ -13,10 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## 0.21.1 (2026-12-21): faster start with large ROM folders
+## 0.21.1 (2026-12-21): photo mode on Windows, faster start with large ROM folders
 
-One fix since 0.21.0.
+Two fixes since 0.21.0.
 
+- Photo mode no longer crashes on Windows when opened (#52): the Windows build was made from a checkout with CRLF line endings, so the photo shader's split lines were not found and the shader could not be cut into its parts. The shader is now split on its lines whatever the line ending, and `.gitattributes` keeps embedded text sources LF.
 - Start-up with a large ROM folder (#53): the folder's index (every zip's and 7z's members, by path, size and modification time) is kept in `rom-sha1.tsv.index` beside the hash cache, so a start opens only the archives that are new or changed; a damaged or other-version file is a scan, as before (docs/usage.md). The by-content match no longer unpacks and hashes members whose directory CRC-32 is not the chip's. The launcher and `remodel scan` log `scan: N sets in T`. The scan still runs before the window opens. On a made-up folder of 1,200 zips and 7z files whose members have real chip sizes, with six games missing: the scan took 16.5 s on 0.21.0's first start and 0.05 s now (0.04 s on the second), with the same list of games; in a warm disk cache 0.21.0's own second start was already 0.07 s, so the 50 s on every start of the report was not reproduced here (see the issue). An archive that fails to open is not kept in the index, so it is tried again on the next start.
 
 ## 0.21.0 (2026-12-20): network link play rebuilt

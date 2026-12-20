@@ -1106,7 +1106,7 @@ mod tests {
 
     #[test]
     fn every_kind_fills_in_an_option_the_form_has() {
-        let form = include_str!("../../../.github/ISSUE_TEMPLATE/bug.yml");
+        let form = include_str!("../../../.github/ISSUE_TEMPLATE/bug.yml").replace("\r\n", "\n");
         let at = form.find("id: kind").expect("the form has a kind field");
         let section = &form[at..form[at..].find("id: game").map_or(form.len(), |e| at + e)];
         for k in &KINDS {
@@ -1121,7 +1121,7 @@ mod tests {
 
     #[test]
     fn the_prefilled_fields_are_the_forms_ids() {
-        let form = include_str!("../../../.github/ISSUE_TEMPLATE/bug.yml");
+        let form = include_str!("../../../.github/ISSUE_TEMPLATE/bug.yml").replace("\r\n", "\n");
         for id in ["version", "kind", "game", "os", "hardware", "started"] {
             assert!(form.contains(&format!("id: {id}\n")), "the form has no field {id}");
         }
