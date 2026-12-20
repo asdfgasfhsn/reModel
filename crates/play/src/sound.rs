@@ -29,130 +29,404 @@ const TARGET_TAU: f64 = 0.5;
 /// A network game: the audio's pace ignores a hold shorter than this many
 /// frames (about 100 ms) for the other machines' records. Another player's
 /// Wi-Fi hiccup is a pause in the game, not a slow game: the queue covers it
-/// as far as it is deep (`NetFloor`: 58 ms to start, so the first hold of
-/// roughly 60 to 100 ms after a quiet stretch can still run it dry once,
-/// and then the floor rises), where following it as `Pace` follows a slow
-/// geometrizer would bend the pitch down at every cluster of them. A hold that
+/// as far as it is deep (`net_floor`: a hold of `NET_FLOOR_HOLD_FRAMES` frames
+/// at its low point; a longer one can run it dry once, and then `Aim` deepens
+/// it), where following it as `Pace` follows a slow geometrizer would bend the
+/// pitch down at every cluster of them. A hold that
 /// lasts longer is followed, but the pitch goes no lower than
 /// `NET_PITCH_CAP_CENTS`; a game that is steadily behind with nothing held
 /// (a slow computer or peer: `NetFeed::steady`) is followed as in a
 /// single-player game, without the cap.
 pub const NET_SHORT_HOLD_FRAMES: f64 = 6.0;
-/// The queue a network game's audio holds at the least (seconds) once
-/// `NetFloor` has seen trouble: the time a short hold can run it down by,
-/// with the redraw gaps' headroom.
-pub const NET_AUDIO_TARGET: f64 = 0.08;
 
-/// A network game's floor: it starts at `NET_FLOOR_BASE` and `NetFloor`
-/// raises it to `NET_AUDIO_TARGET` on trouble (an underrun, a hold of more
-/// than `NET_FLOOR_HOLD_FRAMES` frames), keeps it there for `NET_FLOOR_RAISED`
-/// seconds after the last, then steps it down by `NET_FLOOR_STEP` after each
-/// `NET_FLOOR_STEADY` quiet seconds, back to the base. An underrun outside a
-/// long hold says the floor it came at is too shallow for this machine's
-/// audio device: the floor never steps below one step above it again in the
-/// session (a 58 ms floor ran dry every 150 s on a Linux PC, 2026-12-20).
-pub const NET_FLOOR_BASE: f64 = 0.058;
+/// A network game's sound queue floor (`net_floor`): at its low point (just
+/// after the device's pull, just before the next frame's audio) the queue
+/// still holds a hold of `NET_FLOOR_HOLD_FRAMES` frames, with `NET_MARGIN`
+/// seconds to spare. These two set the margin against running dry: the rate
+/// control holds the low point at the floor less the pull and a frame
+/// (`Aim::level`), so the pull cancels out and the low point is these two
+/// whatever pull the device is measured at (in the model, a pull read as one
+/// callback gave the same low point and no more underruns). The pull sets
+/// only the floor and target reported, and the queue's depth above the low point.
 pub const NET_FLOOR_HOLD_FRAMES: f64 = 3.0;
-pub const NET_FLOOR_RAISED: f64 = 60.0;
-pub const NET_FLOOR_STEADY: f64 = 30.0;
-pub const NET_FLOOR_STEP: f64 = 0.010;
-/// Seconds at the start of a session in which trouble is not counted: the
-/// game start has the machines wait for each other and the audio device
-/// start up (the network panel also holds its verdict for the first 10 s).
-pub const NET_FLOOR_STARTUP: f64 = 10.0;
+pub const NET_MARGIN: f64 = 0.010;
 
-/// What `Sound` does with a network game's queue floor (seconds): a small
-/// state machine driven by the time and the events. It only chooses the
-/// floor; the queue reaches it as it reaches any target (`Sound::set_speed`:
-/// the target eases over about half a second and the rate control nudges the
-/// queue to it, never a jump), so a change is a gentle drift, not a pitch step.
-#[derive(Clone, Debug)]
-pub struct NetFloor {
-    base: f64,
-    raised: f64,
-    floor: f64,
-    /// Seconds (the clock given to `update`) of the last trouble, and of the last step down.
-    trouble_at: f64,
-    stepped_at: f64,
-    underruns: u64,
-    in_hold: bool,
-    /// The lowest the floor steps down to: the base, raised past any floor
-    /// that ran dry outside a long hold.
-    least: f64,
-    /// What the last change was for, for the log.
-    pub reason: &'static str,
-    /// Trouble left out at the start (seconds into the session, what), for the log.
-    pub ignored: Vec<(f64, &'static str)>,
+/// A network game's floor (seconds) for a device that pulls `burst` seconds
+/// at once: the queue's peak, just after a frame's audio went in, is its low
+/// point plus that pull plus that frame, and the low point must hold
+/// `NET_FLOOR_HOLD_FRAMES` frames and `NET_MARGIN` (about 100 ms with a
+/// device that pulls 21 ms at once). Never above `AUDIO_TARGET_MAX`.
+pub fn net_floor(burst: f64) -> f64 {
+    (burst + (1.0 + NET_FLOOR_HOLD_FRAMES) / model2::pacing::FPS + NET_MARGIN).min(AUDIO_TARGET_MAX)
 }
 
-impl NetFloor {
-    pub fn new(base: f64, raised: f64) -> NetFloor {
-        NetFloor {
-            base,
-            raised,
-            floor: base,
-            trouble_at: f64::NEG_INFINITY,
-            stepped_at: 0.0,
-            underruns: 0,
-            in_hold: false,
-            least: base,
-            reason: "",
-            ignored: Vec::new(),
+/// A spike on the link (`Aim::net_tick`): more than `SPIKE_SHARE` of the
+/// boundaries of the last second held (at least `SPIKE_BOUNDARIES` of them
+/// passed), a hold longer than the floor covers (over `NET_FLOOR_HOLD_FRAMES`
+/// frames) or an underrun. While one lasts the queue's aim is
+/// `AUDIO_TARGET_MAX`, so the holds after the first drain a deeper queue and
+/// a stretch of trouble runs it dry and re-primes it fewer times (a hold's
+/// audio is gone for good, and the trim gives back only 3% between holds); it
+/// goes back to the floor `SPIKE_CALM` seconds after the last.
+pub const SPIKE_SHARE: f64 = 0.03;
+pub const SPIKE_BOUNDARIES: u64 = 20;
+pub const SPIKE_CALM: f64 = 10.0;
+/// Seconds at the start of a session in which no spike is counted: the
+/// game start has the machines wait for each other and the audio device
+/// start up (the network panel also holds its verdict for the first 10 s).
+pub const NET_STARTUP: f64 = 10.0;
+
+/// The output device's pull (`Device`): a callback that starts less than
+/// `BURST_JOIN` seconds after the one before, and less than half the one
+/// before's own length, is part of the same pull (PipeWire and CoreAudio ask
+/// for two or more buffers back to back). The second rule keeps a device
+/// whose own callbacks come every 2 ms or less (PipeWire or JACK at a
+/// 64-frame quantum, 1.3 ms at 48 kHz) from joining each callback to the one
+/// before for ever. The first `BURST_GRACE` seconds of callbacks are a stream
+/// starting (a device fills its own buffer at once): their pulls are taken as
+/// single callbacks and forgotten after, so for that second the pull, and a
+/// network game's floor with it, can read as high as the device's first fill
+/// (up to `AUDIO_TARGET_MAX`), which only deepens the start. The largest pull
+/// is kept, and forgotten over `BURST_MEMORY` seconds: a device that keeps
+/// pulling the same keeps it as it is; a one-off (the callback thread held
+/// up, then caught up) fades.
+pub const BURST_JOIN: f64 = 0.002;
+pub const BURST_GRACE: f64 = 1.0;
+pub const BURST_MEMORY: f64 = 60.0;
+/// A network game's floor is logged when it rises by a millisecond or more,
+/// and when it falls by this much (seconds): a one-off catch-up pull fades
+/// over `BURST_MEMORY` a millisecond at a time.
+const FLOOR_LOG_FALL: f64 = 0.005;
+/// The queue's low point is the least left after a callback over the last
+/// one to two of these (seconds).
+const LOW_WINDOW: f64 = 0.5;
+
+/// What the output device's callbacks show (`fill`): how much it pulls at
+/// once, and the least audio left in the queue after a pull.
+#[derive(Clone, Debug)]
+pub struct Device {
+    /// Seconds (the callbacks' clock) of the first callback, and the last,
+    /// with the last one's length.
+    first: Option<f64>,
+    last: f64,
+    last_secs: f64,
+    /// The pull going on (seconds, callbacks), and the largest (decaying) with when it was last decayed.
+    cur: (f64, u32),
+    burst: (f64, u32),
+    burst_at: f64,
+    /// The largest single callback (seconds), as `burst` but never decaying.
+    period: f64,
+    /// Past the grace: pulls are joined from then on.
+    settled: bool,
+    /// The largest pull the log was told of.
+    told: f64,
+    /// The least queued after a callback in the window before last and the last one, and when that one started.
+    low: [f64; 2],
+    low_at: f64,
+}
+
+impl Default for Device {
+    fn default() -> Device {
+        Device {
+            first: None,
+            last: 0.0,
+            last_secs: 0.0,
+            cur: (0.0, 0),
+            burst: (0.0, 0),
+            burst_at: 0.0,
+            period: 0.0,
+            settled: false,
+            told: 0.0,
+            low: [f64::INFINITY; 2],
+            low_at: 0.0,
+        }
+    }
+}
+
+impl Device {
+    /// A callback at `now` seconds asking for `secs` of audio.
+    fn callback(&mut self, now: f64, secs: f64) {
+        let first = *self.first.get_or_insert(now);
+        if !self.settled && now - first >= BURST_GRACE {
+            // The stream's start is over: what it pulled then says nothing of the device.
+            self.settled = true;
+            self.burst = (0.0, 0);
+            self.period = 0.0;
+        }
+        let gap = now - self.last;
+        if self.settled && self.cur.1 > 0 && gap < BURST_JOIN && gap < self.last_secs / 2.0 {
+            self.cur = (self.cur.0 + secs, self.cur.1 + 1);
+        } else {
+            self.cur = (secs, 1);
+        }
+        self.last = now;
+        self.last_secs = secs;
+        self.period = self.period.max(secs);
+        self.burst.0 *= (-(now - self.burst_at).max(0.0) / BURST_MEMORY).exp();
+        self.burst_at = now;
+        if self.cur.0 >= self.burst.0 {
+            self.burst = self.cur;
+        }
+        if now - self.low_at >= LOW_WINDOW {
+            let last = if now - self.low_at < 2.0 * LOW_WINDOW { self.low[1] } else { f64::INFINITY };
+            self.low = [last, f64::INFINITY];
+            self.low_at = now;
         }
     }
 
+    /// `queued` seconds were left in the queue after a callback that played.
+    fn left(&mut self, queued: f64) {
+        self.low[1] = self.low[1].min(queued);
+    }
+
+    /// The queue starts playing (again): the low points before, down to a
+    /// dry callback's nothing, say nothing of the queue it is now.
+    fn primed(&mut self) {
+        self.low = [f64::INFINITY; 2];
+    }
+
+    /// The most the device pulls at once (seconds; the stream's first
+    /// `BURST_GRACE` seconds: the largest single callback so far).
+    pub fn burst(&self) -> f64 {
+        self.burst.0
+    }
+
+    /// The largest single callback (seconds).
+    pub fn period(&self) -> f64 {
+        self.period
+    }
+
+    /// The least audio left in the queue after a callback over the last
+    /// `LOW_WINDOW` or two (seconds; None while nothing played in them).
+    pub fn low_point(&self) -> Option<f64> {
+        let low = self.low[0].min(self.low[1]);
+        low.is_finite().then_some(low)
+    }
+
+    /// The device's pull, once known (a second past the grace) and again
+    /// whenever it grows by a millisecond or more: (seconds, callbacks).
+    fn news(&mut self) -> Option<(f64, u32)> {
+        let known = self.settled && self.first.is_some_and(|f| self.last - f >= 2.0 * BURST_GRACE);
+        (known && self.burst.0 >= self.told + 0.001).then(|| {
+            self.told = self.burst.0;
+            self.burst
+        })
+    }
+}
+
+/// The queue's target (seconds): what the queue holds at its peak, just
+/// after a frame's audio went in. It holds the longest recent redraw gap with
+/// headroom, the device's pull and one callback more, and never less than the
+/// floor: `AUDIO_TARGET`, or in a network game `net_floor` (`AUDIO_TARGET_MAX`
+/// during a spike). In a network game the rate control holds the queue's low
+/// point, not its peak, at the target less the pull and a frame
+/// (`Aim::level`), so the low point keeps its margin whatever the phase of
+/// the device's pulls and the redraws.
+#[derive(Clone, Debug)]
+pub struct Aim {
+    /// The longest recent gap between redraws (seconds, decaying), and the
+    /// longest since the log last asked.
+    gap: f64,
+    worst_gap: f64,
+    target: f64,
+    net: Option<NetAim>,
+}
+
+/// A network game's part of `Aim`.
+#[derive(Clone, Debug)]
+struct NetAim {
+    /// `REMODEL_TEST_NET_AUDIO_MS`: a floor fixed by a test, no spikes.
+    fixed: Option<f64>,
+    /// The floor from the device's pull, and the floor the log was last told of.
+    floor: f64,
+    told: f64,
+    /// Seconds (the redraws' clock), and the last trouble's.
+    clock: f64,
+    trouble_at: f64,
+    spike: bool,
+    underruns: u64,
+    in_hold: bool,
+    busy: bool,
+    /// (clock, held boundaries, boundaries) over the last second.
+    seen: std::collections::VecDeque<(f64, u64, u64)>,
+    /// Trouble left out at the start (seconds into the session, what), for the log.
+    ignored: Vec<(f64, &'static str)>,
+}
+
+impl Default for Aim {
+    fn default() -> Aim {
+        Aim { gap: 0.0, worst_gap: 0.0, target: AUDIO_TARGET_START, net: None }
+    }
+}
+
+impl Aim {
+    /// A network game's aim; `fixed`: a floor (seconds) fixed by a test.
+    pub fn set_net(&mut self, fixed: Option<f64>) {
+        self.net = Some(NetAim {
+            fixed: fixed.map(|f| f.min(AUDIO_TARGET_MAX)),
+            floor: fixed.unwrap_or(net_floor(0.0)).min(AUDIO_TARGET_MAX),
+            told: 0.0,
+            clock: 0.0,
+            trouble_at: f64::NEG_INFINITY,
+            spike: false,
+            underruns: 0,
+            in_hold: false,
+            busy: false,
+            seen: Default::default(),
+            ignored: Vec::new(),
+        });
+        self.target = self.target.max(self.floor());
+    }
+
+    pub fn target(&self) -> f64 {
+        self.target
+    }
+
+    /// The least the target is now.
     pub fn floor(&self) -> f64 {
-        self.floor
+        match &self.net {
+            None => AUDIO_TARGET,
+            Some(n) if n.spike => AUDIO_TARGET_MAX,
+            Some(n) => n.floor,
+        }
     }
 
-    /// The lowest the floor steps down to now.
+    /// A network game's floor outside a spike (None: not a network game).
+    pub fn net_floor(&self) -> Option<f64> {
+        self.net.as_ref().map(|n| n.fixed.unwrap_or(n.floor))
+    }
+
+    /// In a spike (a network game).
     #[cfg(test)]
-    pub fn least(&self) -> f64 {
-        self.least
+    pub fn spike(&self) -> bool {
+        self.net.as_ref().is_some_and(|n| n.spike)
     }
 
-    /// At `now` seconds: the device's underruns so far and the network hold's
-    /// length now in frames (None: not held). Returns the new floor when it changed.
-    pub fn update(&mut self, now: f64, underruns: u64, held_frames: Option<f64>) -> Option<f64> {
+    /// The longest redraw gap since this was last asked (seconds).
+    pub fn take_worst_gap(&mut self) -> f64 {
+        std::mem::take(&mut self.worst_gap)
+    }
+
+    /// A redraw `dt` seconds after the last, with the device as `dev` shows
+    /// it: the target, followed over `TARGET_TAU`.
+    pub fn redraw(&mut self, dt: f64, dev: &Device) -> f64 {
+        if dt > 0.0 && dt <= model2::pacing::Pace::GAP {
+            self.gap = (self.gap * (-dt / GAP_MEMORY).exp()).max(dt);
+            self.worst_gap = self.worst_gap.max(dt);
+            if let Some(n) = &mut self.net {
+                n.floor = n.fixed.unwrap_or_else(|| net_floor(dev.burst()));
+            }
+            let goal = (self.gap * GAP_HEADROOM + dev.burst() + dev.period()).clamp(self.floor(), AUDIO_TARGET_MAX);
+            self.target += (goal - self.target) * (dt / TARGET_TAU).min(1.0);
+        }
+        self.target
+    }
+
+    /// The queue's level for the rate control, against `target`. A network
+    /// game: its low point plus the device's pull and a frame, what it holds
+    /// at its peak when the low point is where the target puts it (`queued`,
+    /// the seconds queued or still being made, before the device has
+    /// played). A single-player game: `queued`, read just after a redraw's
+    /// audio went in, near the peak (its 50 ms target was measured so; held at
+    /// the low point its queue would sit 3 to 25 ms lower, with a smaller margin).
+    pub fn level(&self, dev: &Device, queued: f64) -> f64 {
+        match dev.low_point() {
+            Some(low) if self.net.is_some() => low + dev.burst() + 1.0 / model2::pacing::FPS,
+            _ => queued,
+        }
+    }
+
+    /// A network game, once a redraw: `dt` seconds passed, the lockstep hold
+    /// has lasted `held_frames` frames (None: not held; a hold that ended
+    /// since the last redraw counts by its length), `holds` the boundaries
+    /// held and passed so far, `underruns` the device's so far. Returns the
+    /// floor (seconds) and why when it rose by 1 ms or more or fell by
+    /// `FLOOR_LOG_FALL`, for the log.
+    pub fn net_tick(
+        &mut self,
+        dt: f64,
+        held_frames: Option<f64>,
+        holds: (u64, u64),
+        underruns: u64,
+    ) -> Option<(f64, &'static str)> {
+        let n = self.net.as_mut()?;
+        n.clock += dt;
+        let clock = n.clock;
+        n.seen.push_back((clock, holds.0, holds.1));
+        while n.seen.len() > 2 && n.seen[1].0 <= clock - 1.0 {
+            n.seen.pop_front();
+        }
+        let (_, h0, b0) = n.seen[0];
+        let passed = holds.1.saturating_sub(b0);
+        let busy = passed >= SPIKE_BOUNDARIES && holds.0.saturating_sub(h0) as f64 > SPIKE_SHARE * passed as f64;
         let long = held_frames.is_some_and(|h| h > NET_FLOOR_HOLD_FRAMES);
-        let new_underrun = underruns > self.underruns;
-        let trouble = new_underrun || (long && !self.in_hold);
-        self.underruns = underruns;
-        self.in_hold = long;
-        if now < NET_FLOOR_STARTUP {
-            if trouble {
-                self.ignored.push((now, if new_underrun { "audio underrun" } else { "hold of over 3 frames" }));
+        let new_underrun = underruns > n.underruns;
+        let why = if new_underrun {
+            Some("audio underrun")
+        } else if long {
+            Some("hold of over 3 frames")
+        } else if busy {
+            Some("over 3% of a second's boundaries held")
+        } else {
+            None
+        };
+        let fresh = new_underrun || (long && !n.in_hold) || (busy && !n.busy);
+        (n.underruns, n.in_hold, n.busy) = (underruns, long, busy);
+        if n.fixed.is_some() {
+            return None;
+        }
+        if clock < NET_STARTUP {
+            if let Some(why) = why.filter(|_| fresh) {
+                n.ignored.push((clock, why));
             }
             return None;
         }
-        let was = self.floor;
-        if trouble {
-            self.reason = if new_underrun { "audio underrun" } else { "hold of over 3 frames" };
-            if new_underrun && !long {
-                // Not a hold's doing: this machine needs more than the floor it ran dry at.
-                self.least = (self.floor + NET_FLOOR_STEP).min(self.raised).max(self.least);
-                if self.least > self.base {
-                    self.reason = "audio underrun; the floor it ran dry at is not used again";
-                }
+        if let Some(why) = why {
+            n.trouble_at = clock;
+            if !n.spike {
+                n.spike = true;
+                return Some((AUDIO_TARGET_MAX, why));
             }
-            self.trouble_at = now;
-            self.floor = self.raised;
-        } else if long {
-            // A hold that goes on is still trouble: the raise is not over while it lasts.
-            self.trouble_at = now;
-        } else if self.floor > self.least
-            && now - self.trouble_at >= NET_FLOOR_RAISED
-            && now - self.stepped_at.max(self.trouble_at + NET_FLOOR_RAISED - NET_FLOOR_STEADY) >= NET_FLOOR_STEADY
-        {
-            self.floor = (self.floor - NET_FLOOR_STEP).max(self.least);
-            self.reason = "calm";
-            self.stepped_at = now;
+        } else if n.spike && clock - n.trouble_at >= SPIKE_CALM {
+            n.spike = false;
+            n.told = n.floor;
+            return Some((n.floor, "calm"));
         }
-        if trouble {
-            self.stepped_at = now;
+        if !n.spike && (n.floor - n.told >= 0.001 || n.told - n.floor >= FLOOR_LOG_FALL) {
+            n.told = n.floor;
+            return Some((n.floor, "the audio device's pull"));
         }
-        (self.floor != was).then_some(self.floor)
+        None
     }
+
+    /// Trouble `net_tick` left out as the session started, since last asked.
+    pub fn take_ignored(&mut self) -> Vec<(f64, &'static str)> {
+        self.net.as_mut().map(|n| std::mem::take(&mut n.ignored)).unwrap_or_default()
+    }
+}
+
+/// One redraw's steering of the queue (`Sound::set_speed`, and the model
+/// tests): the target for the queue, and the resampler's step unless the
+/// redraw came after a hitch (`STALL`: a pause in the game, not the game
+/// running slow; it would show to the rate control as a few frames run of
+/// many due and drag the pitch down for seconds after, so it is left to the
+/// queue). `queued`: seconds queued or still being made.
+#[allow(clippy::too_many_arguments)]
+pub fn steer(
+    aim: &mut Aim,
+    pace: &mut model2::pacing::Pace,
+    dev: &Device,
+    queued: f64,
+    speed: f64,
+    dt: f64,
+    ran: f64,
+    due: f64,
+) -> (f64, Option<f64>) {
+    let target = aim.redraw(dt, dev);
+    if dt > STALL {
+        return (target, None);
+    }
+    (target, Some(pace.update(dt, speed, ran, due, Some(aim.level(dev, queued)), target)))
 }
 
 /// A network game: the most (cents) the pace may pull the audio's pitch
@@ -352,10 +626,12 @@ pub struct Queue {
     rate: f64,
     /// Seconds queued before playing (again) after running dry.
     target: f64,
-    /// The device's callback period (seconds; the longest seen): the queue
-    /// drains in steps this long (one before a gap ends, one more of slack),
-    /// so it must hold two of them more than the gap.
-    period: f64,
+    /// The device's pulls and the queue's low point (`Device`); the target
+    /// holds one pull before a gap ends and one callback of slack more than
+    /// the gap (`Aim`).
+    pub device: Device,
+    /// When the first callback came: the callbacks' clock.
+    started: Option<std::time::Instant>,
     /// When the audio last ran dry.
     dry_at: Option<std::time::Instant>,
     /// The game is paused (the menu, photo mode): the device plays silence
@@ -383,23 +659,14 @@ pub struct Sound {
     /// relative to real time, times the drift correction.
     ratio: Arc<AtomicU64>,
     /// The rate control: follows the game's actual pace, holds the queue
-    /// at `AUDIO_TARGET`.
+    /// at its target.
     pace: model2::pacing::Pace,
-    /// The longest recent gap between redraws (seconds, decaying), and the
-    /// queue target it sets.
-    gap: f64,
-    target: f64,
-    /// The least the target is (`AUDIO_TARGET`; deeper in a network game).
-    floor: f64,
-    /// A network game's floor control, and its clock (the redraws' seconds).
-    net_floor: Option<NetFloor>,
-    clock: f64,
+    /// The queue's target (`Aim`).
+    aim: Aim,
     /// The lowest and highest pitch the rate control set since the status
     /// line last took them (the step over the game's speed; 1: its own
     /// pitch), for the log (issue #24).
     pitch: Option<(f64, f64)>,
-    /// The longest gap between redraws since the log last said (seconds).
-    worst_gap: f64,
     /// What `pause` last told the device queue.
     paused: bool,
 }
@@ -531,12 +798,7 @@ impl Sound {
             rate,
             ratio,
             pace: Default::default(),
-            gap: 0.0,
-            target: AUDIO_TARGET_START,
-            floor: AUDIO_TARGET,
-            net_floor: None,
-            clock: 0.0,
-            worst_gap: 0.0,
+            aim: Aim::default(),
             pitch: None,
             paused: false,
         })
@@ -558,7 +820,7 @@ impl Sound {
         }
     }
 
-    /// This is a network game's audio: the queue is kept deeper (`NET_AUDIO_TARGET`)
+    /// This is a network game's audio: the queue is kept deeper (`net_floor`)
     /// to ride out short holds for the other machines.
     pub fn set_net_play(&mut self) {
         // `REMODEL_TEST_NET_AUDIO_MS=N` (test only) holds the floor at N ms, to
@@ -570,16 +832,8 @@ impl Sound {
                 None
             }
         });
-        match fixed {
-            Some(ms) => self.floor = (ms / 1000.0).min(AUDIO_TARGET_MAX),
-            None => {
-                let nf = NetFloor::new(NET_FLOOR_BASE, NET_AUDIO_TARGET);
-                self.floor = nf.floor();
-                self.net_floor = Some(nf);
-            }
-        }
-        self.target = self.target.max(self.floor);
-        self.queue.lock().unwrap().target = self.target;
+        self.aim.set_net(fixed.map(|ms| ms / 1000.0));
+        self.queue.lock().unwrap().target = self.aim.target();
         self.pace.set_net(net_pitch_cap_cents());
         // `REMODEL_TEST_NET_TRIM=F` (test only): the trim below the target, 0.01 for the old 1%.
         if let Ok(v) = std::env::var("REMODEL_TEST_NET_TRIM") {
@@ -590,51 +844,43 @@ impl Sound {
         }
     }
 
-    /// A network game, once a redraw: `dt` seconds passed and the lockstep
-    /// hold has lasted `held_frames` frames (None: not held). Returns the new
-    /// floor (seconds) when it changed, for the log.
-    pub fn net_floor_tick(&mut self, dt: f64, held_frames: Option<f64>) -> Option<(f64, &'static str)> {
-        self.net_floor.as_ref()?;
-        self.clock += dt;
+    /// A network game, once a redraw: `dt` seconds passed, the lockstep hold
+    /// has lasted `held_frames` frames (None: not held), `holds` the
+    /// boundaries held and passed so far (`Aim::net_tick`). Returns the new
+    /// floor (seconds) and why when it changed, for the log.
+    pub fn net_tick(&mut self, dt: f64, held_frames: Option<f64>, holds: (u64, u64)) -> Option<(f64, &'static str)> {
         let underruns = self.queue.lock().unwrap().underruns;
-        let nf = self.net_floor.as_mut()?;
-        let new = nf.update(self.clock, underruns, held_frames)?;
-        let reason = nf.reason;
-        self.floor = new;
-        Some((new, reason))
+        self.aim.net_tick(dt, held_frames, holds, underruns)
     }
 
-    /// Trouble `net_floor_tick` left out as the session started, since last asked.
+    /// Trouble `net_tick` left out as the session started, since last asked.
     pub fn take_ignored_trouble(&mut self) -> Vec<(f64, &'static str)> {
-        self.net_floor.as_mut().map(|nf| std::mem::take(&mut nf.ignored)).unwrap_or_default()
+        self.aim.take_ignored()
+    }
+
+    /// The device's pull (seconds, callbacks back to back), once known and
+    /// again when it grows (`Device`), with a network game's floor outside a
+    /// spike (seconds), for the log.
+    pub fn take_device_news(&mut self) -> Option<(f64, u32, Option<f64>)> {
+        let (pull, calls) = self.queue.lock().unwrap().device.news()?;
+        Some((pull, calls, self.aim.net_floor()))
     }
 
     /// Set the game's speed relative to real time (1 = exact), after `dt`
     /// seconds in which it ran `ran` frames of the `due` it should have:
-    /// the audio plays at that speed, held at the queue target (`AUDIO_TARGET`,
-    /// deeper while redraws come unevenly) and
+    /// the audio plays at that speed, held at the queue target (`Aim`:
+    /// `AUDIO_TARGET`, deeper while redraws come unevenly) and
     /// slowed with the game once it persistently can't keep it
     /// (`model2::pacing::Pace`).
     pub fn set_speed(&mut self, speed: f64, dt: f64, ran: f64, due: f64) {
-        // Redraws that come further apart than usual (a slow draw, a frame
-        // that takes several refreshes) need a deeper queue; the rate control's
-        // patience scales with it.
-        if dt > 0.0 && dt <= model2::pacing::Pace::GAP {
-            self.gap = (self.gap * (-dt / GAP_MEMORY).exp()).max(dt);
-            self.worst_gap = self.worst_gap.max(dt);
-            let period = self.queue.lock().unwrap().period;
-            let goal = (self.gap * GAP_HEADROOM + 2.0 * period).clamp(self.floor, AUDIO_TARGET_MAX);
-            self.target += (goal - self.target) * (dt / TARGET_TAU).min(1.0);
-            self.queue.lock().unwrap().target = self.target;
-        }
-        // A hitch (a driver or window-system stall) is a pause in the game,
-        // not the game running slow: it would show to the rate control as a
-        // few frames run of many due and drag the pitch down for seconds
-        // after, so it is left to the queue.
-        if dt > STALL {
-            return;
-        }
-        let step = self.pace.update(dt, speed, ran, due, Some(self.queued()), self.target);
+        let (dev, in_queue) = {
+            let q = self.queue.lock().unwrap();
+            (q.device.clone(), q.samples.len() as f64 / 2.0 / self.rate as f64)
+        };
+        let queued = in_queue + self.in_flight();
+        let (target, step) = steer(&mut self.aim, &mut self.pace, &dev, queued, speed, dt, ran, due);
+        self.queue.lock().unwrap().target = target;
+        let Some(step) = step else { return };
         self.ratio.store(step.to_bits(), Ordering::Relaxed);
         if speed > 0.0 {
             let p = step / speed;
@@ -668,7 +914,7 @@ impl Sound {
         let in_queue = q.samples.len() as f64 / 2.0 / self.rate as f64;
         let ago = q.dry_at.map(|t| t.elapsed().as_secs_f64());
         drop(q);
-        (in_queue, ago, std::mem::take(&mut self.worst_gap))
+        (in_queue, ago, self.aim.take_worst_gap())
     }
 
     /// The performance overlay's audio facts (one lock): the queue's fill and
@@ -681,7 +927,7 @@ impl Sound {
         };
         crate::overlay::Audio {
             queued: in_queue + self.in_flight(),
-            aim: self.target,
+            aim: self.aim.target(),
             underruns,
             ratio: self.step(),
             from: model2::audio::RATE,
@@ -736,13 +982,23 @@ fn fill<T: Copy>(q: &Mutex<Queue>, out: &mut [T], channels: usize, conv: impl Fn
     watch::test_hang(&watch::AUDIO);
     watch::run!(watch::AUDIO, "in the audio callback");
     let mut q = q.lock().unwrap();
-    q.period = q.period.max(out.len() as f64 / channels as f64 / q.rate);
+    let now = q.started.get_or_insert_with(std::time::Instant::now).elapsed().as_secs_f64();
+    pull(&mut q, out, channels, conv, now);
+    watch::run!(watch::AUDIO, "waiting for the next audio callback");
+}
+
+/// `fill`, for a callback at `now` seconds (the callbacks' own clock; the
+/// model tests' made-up one).
+fn pull<T: Copy>(q: &mut Queue, out: &mut [T], channels: usize, conv: impl Fn(f32) -> T, now: f64) {
+    let rate = q.rate;
+    q.device.callback(now, (out.len() / channels) as f64 / rate);
     if q.paused {
         out.iter_mut().for_each(|s| *s = conv(0.0));
         return;
     }
     if !q.primed && (q.samples.len() / 2) as f64 >= q.target * q.rate * q.prime {
         q.primed = true;
+        q.device.primed();
     }
     if !q.primed {
         out.iter_mut().for_each(|s| *s = conv(0.0));
@@ -761,18 +1017,23 @@ fn fill<T: Copy>(q: &Mutex<Queue>, out: &mut [T], channels: usize, conv: impl Fn
             *s = conv(if c % 2 == 0 { l } else { r });
         }
     }
+    q.device.left(q.samples.len() as f64 / 2.0 / rate);
     if dry {
         q.underruns += 1;
         q.dry_at = Some(std::time::Instant::now());
         q.primed = false;
     }
-    watch::run!(watch::AUDIO, "waiting for the next audio callback");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use model2::pacing::Pace;
+
+    /// A network game's floor with a device that pulls 1024 frames at 48 kHz at once.
+    const NET_TARGET: f64 = 0.1013;
+    /// The low point a network game's floor keeps: a hold of `NET_FLOOR_HOLD_FRAMES` and `NET_MARGIN`.
+    const NET_LOW: f64 = NET_FLOOR_HOLD_FRAMES / model2::pacing::FPS + NET_MARGIN;
 
     /// Playing (again) starts at one full target queued, counted in frames:
     /// the queue holds interleaved left, right samples, so half the target
@@ -843,115 +1104,10 @@ mod tests {
             let (ran, due) = (if held { 0.0 } else { 1.0 }, 1.0);
             let ran = if ruled { feed.feed(dt, ran, due, held.then_some(hold_frames)) } else { ran };
             // The queue is not what is under test: it stays at its target.
-            let step = pace.update(dt, 1.0, ran, due, Some(NET_AUDIO_TARGET), NET_AUDIO_TARGET);
+            let step = pace.update(dt, 1.0, ran, due, Some(NET_TARGET), NET_TARGET);
             lo = lo.min(step);
         }
         -1200.0 * lo.log2()
-    }
-
-    /// Drive a `NetFloor` once a second from `from` to `to`, with `events`
-    /// (second, underruns so far, hold frames); the floors it returned.
-    fn run_floor(nf: &mut NetFloor, from: u32, to: u32, ev: &[(u32, u64, Option<f64>)]) -> Vec<(u32, f64)> {
-        let mut out = vec![];
-        let mut u = 0;
-        for t in from..to {
-            let mut h = None;
-            if let Some(&(_, uu, hh)) = ev.iter().find(|e| e.0 == t) {
-                (u, h) = (uu, hh);
-            }
-            if let Some(f) = nf.update(t as f64, u.max(nf.underruns), h) {
-                out.push((t, f));
-            }
-        }
-        out
-    }
-
-    #[test]
-    fn net_floor_raises_on_trouble_and_steps_back_down() {
-        let mut nf = NetFloor::new(NET_FLOOR_BASE, NET_AUDIO_TARGET);
-        // Quiet and short holds (3 frames) change nothing.
-        assert!(run_floor(&mut nf, 0, 120, &[(10, 0, Some(3.0))]).is_empty());
-        assert_eq!(nf.floor(), NET_FLOOR_BASE);
-        // An underrun raises it at once; nothing else for a minute, then 10 ms steps every 30 s.
-        let got = run_floor(&mut nf, 120, 400, &[(130, 1, None)]);
-        let at: Vec<u32> = got.iter().map(|g| g.0).collect();
-        assert_eq!(got[0], (130, NET_AUDIO_TARGET));
-        // It ran dry at the base, so it stops one step above it.
-        assert_eq!(at, vec![130, 190, 220]);
-        assert!((nf.floor() - (NET_FLOOR_BASE + NET_FLOOR_STEP)).abs() < 1e-9);
-        assert!(got.windows(2).all(|w| (w[0].1 - w[1].1).abs() <= NET_FLOOR_STEP + 1e-9 || w[1].1 == NET_AUDIO_TARGET));
-        assert!(got.iter().all(|g| g.1 >= NET_FLOOR_BASE && g.1 <= NET_AUDIO_TARGET));
-    }
-
-    #[test]
-    fn net_floor_does_not_step_back_below_a_floor_that_ran_dry() {
-        // The 2026-12-20 race: after each underrun the floor stepped 80 -> 70 -> 60 -> 58 ms
-        // and the device ran dry at 58 again, every 150 s. Now it stops at 68 after the first.
-        let mut nf = NetFloor::new(NET_FLOOR_BASE, NET_AUDIO_TARGET);
-        let got = run_floor(&mut nf, 0, 400, &[(40, 1, None)]);
-        assert_eq!(got[0], (40, NET_AUDIO_TARGET));
-        assert!((nf.least() - (NET_FLOOR_BASE + NET_FLOOR_STEP)).abs() < 1e-9);
-        assert!((nf.floor() - nf.least()).abs() < 1e-9, "{got:?}");
-        assert!(got.iter().all(|g| g.1 >= nf.least() - 1e-9), "{got:?}");
-        assert_eq!(nf.reason, "calm");
-        // Dry again at 68: one more step up.
-        run_floor(&mut nf, 400, 800, &[(410, 2, None)]);
-        assert!((nf.floor() - (NET_FLOOR_BASE + 2.0 * NET_FLOOR_STEP)).abs() < 1e-9);
-        // Never above the raised floor, however often it runs dry.
-        for (i, t) in (800..1400).step_by(100).enumerate() {
-            run_floor(&mut nf, t, t + 100, &[(t + 1, 3 + i as u64, None)]);
-        }
-        assert!(nf.least() <= NET_AUDIO_TARGET + 1e-9);
-        // An underrun inside a long hold is the hold's doing: it raises the floor
-        // for a while but the floor still steps back to the base.
-        let mut nf = NetFloor::new(NET_FLOOR_BASE, NET_AUDIO_TARGET);
-        run_floor(&mut nf, 0, 400, &[(40, 0, Some(9.0)), (41, 1, Some(10.0)), (42, 1, None)]);
-        assert_eq!(nf.least(), NET_FLOOR_BASE);
-        assert_eq!(nf.floor(), NET_FLOOR_BASE);
-    }
-
-    #[test]
-    fn net_floor_ignores_trouble_while_the_session_starts() {
-        let mut nf = NetFloor::new(NET_FLOOR_BASE, NET_AUDIO_TARGET);
-        // A game-start hold and an underrun in the first seconds change nothing, and a
-        // hold that goes on past the start is not counted as a new one.
-        let got = run_floor(&mut nf, 0, 30, &[(3, 0, Some(9.0)), (4, 1, None), (9, 1, Some(5.0)), (10, 1, Some(6.0))]);
-        assert!(got.is_empty(), "{got:?}");
-        assert_eq!(nf.floor(), NET_FLOOR_BASE);
-        // The same after it does.
-        assert_eq!(run_floor(&mut nf, 30, 40, &[(33, 2, None)]), vec![(33, NET_AUDIO_TARGET)]);
-        assert!(nf.reason.starts_with("audio underrun"), "{}", nf.reason);
-    }
-
-    #[test]
-    fn net_floor_counts_a_hold_that_ended_between_redraws() {
-        // The caller gives the longest hold that completed since the last redraw as a
-        // hold length for that redraw: a 4-frame one is trouble, a 3-frame one is not.
-        let mut nf = NetFloor::new(NET_FLOOR_BASE, NET_AUDIO_TARGET);
-        assert!(run_floor(&mut nf, 0, 40, &[(20, 0, Some(3.0))]).is_empty());
-        assert_eq!(run_floor(&mut nf, 40, 50, &[(45, 0, Some(4.0))]), vec![(45, NET_AUDIO_TARGET)]);
-        assert_eq!(nf.reason, "hold of over 3 frames");
-    }
-
-    #[test]
-    fn net_floor_long_hold_raises_and_more_trouble_extends() {
-        let mut nf = NetFloor::new(NET_FLOOR_BASE, NET_AUDIO_TARGET);
-        let got = run_floor(&mut nf, 0, 50, &[(15, 0, Some(4.0))]);
-        assert_eq!(got, vec![(15, NET_AUDIO_TARGET)]);
-        // Another hold 50 s later: the minute starts again, so no step down at 65.
-        let got = run_floor(&mut nf, 50, 120, &[(55, 0, Some(9.0)), (56, 0, Some(10.0))]);
-        assert!(got.iter().all(|g| g.0 >= 116), "{got:?}");
-        assert_eq!(got[0], (116, NET_AUDIO_TARGET - NET_FLOOR_STEP));
-    }
-
-    #[test]
-    fn net_floor_never_leaves_its_bounds() {
-        let mut nf = NetFloor::new(NET_FLOOR_BASE, NET_AUDIO_TARGET);
-        for t in 0..2000u32 {
-            let u = (t / 7) as u64 * u64::from(t % 3 == 0);
-            nf.update(t as f64, u, (t % 11 == 0).then_some(8.0));
-            assert!((NET_FLOOR_BASE..=NET_AUDIO_TARGET).contains(&nf.floor()));
-        }
     }
 
     #[test]
@@ -986,8 +1142,8 @@ mod tests {
                 let hold_frames = (i - 299) as f64;
                 let ran = feed.feed(dt, if held { 0.0 } else { 1.0 }, 1.0, held.then_some(hold_frames));
                 // A queue short of its target, as after a hold that drained it.
-                let q = if (300..400).contains(&i) { NET_AUDIO_TARGET * 0.4 } else { NET_AUDIO_TARGET };
-                lo = lo.min(1200.0 * pace.update(dt, 1.0, ran, 1.0, Some(q), NET_AUDIO_TARGET).log2());
+                let q = if (300..400).contains(&i) { NET_TARGET * 0.4 } else { NET_TARGET };
+                lo = lo.min(1200.0 * pace.update(dt, 1.0, ran, 1.0, Some(q), NET_TARGET).log2());
             }
             lo
         };
@@ -1035,21 +1191,22 @@ mod tests {
     #[test]
     fn the_queue_refills_while_up_to_three_percent_is_held() {
         // Forgiven holds of 2, 3 and 4 frames at 0.5 to 2% of the time held, against the
-        // 80 ms target a raised floor gives (a hold over `NET_FLOOR_HOLD_FRAMES` raises it,
-        // so 4-frame holds always run there), and 2- and 3-frame ones against the 58 ms a
-        // session starts with (4-frame holds are deeper than that queue and raise the
-        // floor), and 3% held with one-frame holds. The 1% trim ran dry from about 1%;
-        // the trim of twice the offset below the target, up to 3%, balances them all.
+        // 101 ms floor a device that pulls 21 ms at once gives, and 2- and 3-frame ones
+        // against the low point that floor keeps (`NET_LOW`: what is left after the
+        // device's pull, the queue's level in this model; 4-frame holds are deeper than
+        // the floor covers and make a spike), and 3% held with one-frame holds. The 1%
+        // trim ran dry from about 1%; the trim of twice the offset below the target, up
+        // to 3%, balances them all.
         let mut cases = vec![];
         for frames in [2, 3, 4] {
             for share in [0.005, 0.01, 0.02] {
-                cases.push((NET_AUDIO_TARGET, share, frames));
+                cases.push((NET_TARGET, share, frames));
                 if frames < 4 {
-                    cases.push((NET_FLOOR_BASE, share, frames));
+                    cases.push((NET_LOW, share, frames));
                 }
             }
         }
-        cases.extend([(NET_AUDIO_TARGET, 0.03, 1), (NET_FLOOR_BASE, 0.03, 1)]);
+        cases.extend([(NET_TARGET, 0.03, 1), (NET_LOW, 0.03, 1)]);
         for (target, share, frames) in cases {
             let (under, lowest, lo) = refill_run(share, frames, target);
             assert_eq!(under, 0, "{target} {share} {frames}f: {under} underruns, lowest queue {lowest}");
@@ -1068,16 +1225,16 @@ mod tests {
             pace.set_net(Some(NET_PITCH_CAP_CENTS));
             let dt = 1.0 / 60.0;
             let due = model2::pacing::FPS * dt;
-            let (mut q, mut under, mut lo) = (NET_AUDIO_TARGET, 0, 0.0f64);
+            let (mut q, mut under, mut lo) = (NET_TARGET, 0, 0.0f64);
             for i in 0..60 * 60 {
                 let ran = feed.feed(dt, due * 0.9, due, None);
                 if exempt {
                     pace.set_net_slow(feed.steady());
                 }
-                let step = pace.update(dt, 1.0, ran, due, Some(q), NET_AUDIO_TARGET);
+                let step = pace.update(dt, 1.0, ran, due, Some(q), NET_TARGET);
                 q += ran / model2::pacing::FPS / step - dt;
                 if q < 0.0 {
-                    q = NET_AUDIO_TARGET;
+                    q = NET_TARGET;
                     if i > 20 * 60 {
                         under += 1;
                     }
@@ -1091,7 +1248,7 @@ mod tests {
         assert!(lo < -NET_PITCH_CAP_CENTS - 40.0, "{lo} cents: followed past the cap");
         // Held to the cap alone, the queue would run dry again and again.
         let (under, _) = run(false);
-        assert!(under > 10, "{under} underruns without the exemption");
+        assert!(under > 5, "{under} underruns without the exemption");
     }
 
     #[test]
@@ -1184,5 +1341,605 @@ mod tests {
         }
         assert!(seen.steady());
         assert!(!longest.steady());
+    }
+
+    /// The device side of a model session (`sim`): `calls` callbacks of `frames`
+    /// frames back to back (0.1 ms apart) every `every` seconds, at `rate`.
+    #[derive(Clone, Copy, Debug)]
+    struct Dev {
+        rate: f64,
+        calls: usize,
+        frames: usize,
+        every: f64,
+    }
+
+    /// PipeWire through ALSA at a 1024 quantum (two 512-frame callbacks back to back),
+    /// a 2048 quantum, and CoreAudio at 44.1 kHz.
+    const PIPEWIRE: Dev = Dev { rate: 48000.0, calls: 2, frames: 512, every: 1024.0 / 48000.0 };
+    const PIPEWIRE_2048: Dev = Dev { rate: 48000.0, calls: 1, frames: 2048, every: 2048.0 / 48000.0 };
+    const COREAUDIO: Dev = Dev { rate: 44100.0, calls: 1, frames: 1024, every: 1024.0 / 44100.0 };
+    /// Low-latency devices: PipeWire or JACK at a 64- and 128-frame quantum.
+    const QUANTUM_64: Dev = Dev { rate: 48000.0, calls: 1, frames: 64, every: 64.0 / 48000.0 };
+    const QUANTUM_128: Dev = Dev { rate: 48000.0, calls: 1, frames: 128, every: 128.0 / 48000.0 };
+
+    /// A model session's game: single-player, a network game, or one whose floor is
+    /// the device's (`net_floor`) fixed, with no spikes (to show what they do).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Net {
+        Single,
+        On,
+        NoSpikes,
+    }
+
+    #[derive(Debug, Default)]
+    struct SimOut {
+        underruns: u64,
+        /// Queued (ms, the device's queue, averaged over time) and its lowest after a
+        /// callback that played, from 20 s on and outside the 10 s after each hold.
+        steady_ms: f64,
+        low_ms: f64,
+        /// The target (ms) at the end, and the seconds after `calm_from` until it was
+        /// back within 1 ms of the floor for good (None: never).
+        target_ms: f64,
+        floor_ms: f64,
+        back_after: Option<f64>,
+    }
+
+    /// A model session of `secs` seconds through the real queue (`pull`, the
+    /// device's measures), `Aim`, `Pace` and `NetFeed`, on a made-up clock: the
+    /// device `dev` pulling, redraws at `hz` running the arcade's frames, each
+    /// redraw's audio going into the queue `render` seconds after it at the
+    /// resampler's step (the sound thread making it; counted as queued, still
+    /// being made, meanwhile, as `Sound::queued` does). `holds` (start, seconds):
+    /// the game held for the network (a network game: `net`), its frames'
+    /// schedule moved on, not made up. `stalls` (start, seconds): the machine's
+    /// own stall, no redraw in it, and the frames that fell due in it caught up
+    /// at the redraw after (not a hold: no spike counts it).
+    ///
+    /// `jitter` (seconds; 0: all on the beat): each pull's first callback and
+    /// each redraw come up to that late (never before the one before), the
+    /// back-to-back callbacks of a pull up to 0.5 ms apart, and the audio of a
+    /// redraw takes half to one and a half times `render` to make (in turn).
+    #[allow(clippy::too_many_arguments)]
+    fn sim(
+        dev: Dev,
+        hz: f64,
+        render: f64,
+        jitter: f64,
+        net: Net,
+        secs: f64,
+        holds: &[(f64, f64)],
+        stalls: &[(f64, f64)],
+        calm_from: f64,
+    ) -> SimOut {
+        let mut seed = 0x5eed_u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 8) as f64 / (1u32 << 24) as f64
+        };
+        let fps = model2::pacing::FPS;
+        let mut q = Queue { rate: dev.rate, target: AUDIO_TARGET_START, prime: 1.0, ..Queue::default() };
+        let (mut aim, mut pace, mut feed) = (Aim::default(), Pace::default(), NetFeed::default());
+        match net {
+            Net::Single => {}
+            // The floor the device's pull gives, fixed: `Aim` with no spikes.
+            Net::NoSpikes => aim.set_net(Some(net_floor(dev.calls as f64 * dev.frames as f64 / dev.rate))),
+            Net::On => aim.set_net(None),
+        }
+        let net = net != Net::Single;
+        if net {
+            pace.set_net(Some(NET_PITCH_CAP_CENTS));
+        }
+        q.target = aim.target();
+        let mut out = vec![0f32; dev.frames * 2];
+        let beat = 1.0 / hz;
+        let (mut t_cb, mut burst_at, mut call, mut t_rd) = (0.0f64, 0.0f64, 0usize, beat);
+        let (mut rd_beat, mut rd_last) = (beat, 0.0f64);
+        let (mut step, mut owed, mut part) = (1.0f64, 0.0f64, 0.0f64);
+        let (mut held_b, mut bounds) = (0u64, 0u64);
+        let mut r = SimOut { low_ms: f64::INFINITY, ..SimOut::default() };
+        let (mut area, mut area_t, mut last_t) = (0.0f64, 0.0f64, 0.0f64);
+        let steady = |t: f64| t >= 20.0 && !holds.iter().chain(stalls).any(|h| t >= h.0 && t < h.0 + h.1 + 10.0);
+        let mut back_at: Option<f64> = None;
+        let mut making = std::collections::VecDeque::<(f64, usize)>::new();
+        let max = (AUDIO_MAX * dev.rate) as usize * 2;
+        while t_rd < secs {
+            let made_at = making.front().map_or(f64::INFINITY, |m| m.0);
+            let t = t_cb.min(t_rd).min(made_at);
+            let queued = q.samples.len() as f64 / 2.0 / dev.rate;
+            if steady(last_t) {
+                area += queued * (t - last_t);
+                area_t += t - last_t;
+            }
+            last_t = t;
+            if made_at <= t_cb.min(t_rd) {
+                let (_, n) = making.pop_front().unwrap();
+                q.samples.extend(std::iter::repeat_n(0.5f32, 2 * n));
+                let excess = q.samples.len().saturating_sub(max);
+                q.samples.drain(..excess);
+                continue;
+            }
+            if t_cb <= t_rd {
+                let primed = q.primed;
+                pull(&mut q, &mut out, 2, |v| v, t_cb);
+                if primed && q.primed && steady(t_cb) {
+                    r.low_ms = r.low_ms.min(q.samples.len() as f64 / 2.0 / dev.rate * 1000.0);
+                }
+                call += 1;
+                if call < dev.calls {
+                    t_cb += 0.0001 + if jitter > 0.0 { random() * 0.0004 } else { 0.0 };
+                } else {
+                    call = 0;
+                    burst_at += dev.every;
+                    t_cb = (burst_at + random() * jitter).max(t_cb + 0.0001);
+                }
+                continue;
+            }
+            // A redraw: the frames that fell due outside the holds run.
+            let dt = t_rd - rd_last;
+            let (from, to) = (rd_last, t_rd);
+            let held_time: f64 = holds.iter().map(|h| (to.min(h.0 + h.1) - from.max(h.0)).max(0.0)).sum();
+            owed += (dt - held_time) * fps;
+            let ran = owed.floor();
+            owed -= ran;
+            let now = holds.iter().find(|h| to >= h.0 && to < h.0 + h.1).map(|h| (to - h.0) * fps);
+            let ended = holds
+                .iter()
+                .filter(|h| h.0 + h.1 > from && h.0 + h.1 <= to)
+                .map(|h| h.1 * fps)
+                .fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.max(b))));
+            let held_frames = now.into_iter().chain(ended).reduce(f64::max);
+            held_b += holds.iter().filter(|h| h.0 >= from && h.0 < to).count() as u64;
+            bounds += ran as u64;
+            part += ran / fps / step * dev.rate;
+            let n = part.floor();
+            part -= n;
+            if n > 0.0 {
+                let took = if jitter > 0.0 { render * (0.5 + random()) } else { render };
+                let after = making.back().map_or(0.0, |m| m.0);
+                making.push_back(((t_rd + took).max(after), n as usize));
+            }
+            let due = dt * fps;
+            let fed = if net {
+                let f = feed.feed_longest(dt, ran, due, now, held_frames);
+                pace.set_net_slow(feed.steady());
+                f
+            } else {
+                kept_feed(due, 0.0)
+            };
+            let in_flight = making.iter().map(|m| m.1).sum::<usize>() as f64 / dev.rate;
+            let queued = q.samples.len() as f64 / 2.0 / dev.rate + in_flight;
+            let dev_now = q.device.clone();
+            let (target, s) = steer(&mut aim, &mut pace, &dev_now, queued, 1.0, dt, fed, due);
+            q.target = target;
+            if let Some(s) = s {
+                step = s;
+            }
+            if net {
+                aim.net_tick(dt, held_frames, (held_b, bounds), q.underruns);
+            }
+            if t_rd >= calm_from {
+                let at_floor = (aim.target() - aim.floor()).abs() < 0.001 && !aim.spike();
+                back_at = match (at_floor, back_at) {
+                    (true, None) => Some(t_rd),
+                    (true, b) => b,
+                    (false, _) => None,
+                };
+            }
+            rd_last = t_rd;
+            rd_beat += beat;
+            t_rd = (rd_beat + random() * jitter).max(t_rd + 0.0005);
+            // A stall that starts before the next redraw: that redraw comes `st.1` after
+            // this one, and the beat goes on from there.
+            if let Some(st) = stalls.iter().find(|st| st.0 >= rd_last && st.0 < t_rd) {
+                t_rd = rd_last + st.1;
+                while rd_beat <= t_rd {
+                    rd_beat += beat;
+                }
+            }
+        }
+        r.underruns = q.underruns;
+        r.steady_ms = area / area_t.max(1e-9) * 1000.0;
+        r.target_ms = aim.target() * 1000.0;
+        r.floor_ms = aim.floor() * 1000.0;
+        r.back_after = back_at.map(|b| b - calm_from);
+        r
+    }
+
+    /// Holds at random times (every 4 to 12 s from 15 s on) of 1, 2 or 3 frames, and one
+    /// of 57 ms every minute (a machine's own stall in the owner's third race).
+    fn random_holds(secs: f64, seed: u32) -> Vec<(f64, f64)> {
+        let mut seed = seed;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 8) as f64 / (1u32 << 24) as f64
+        };
+        let (mut t, mut holds, mut minute) = (15.0, vec![], 1.0);
+        while t < secs - 5.0 {
+            let frames = 1.0 + (random() * 3.0).floor();
+            if t >= minute * 60.0 {
+                holds.push((t, 0.057));
+                minute += 1.0;
+            } else {
+                holds.push((t, frames / model2::pacing::FPS));
+            }
+            t += 4.0 + random() * 8.0;
+        }
+        holds
+    }
+
+    /// A stretch of trouble (race 2's pattern, drawn out): from `from` for `secs`, holds of
+    /// 3 to 6 frames, 0.6 to 1.4 s apart.
+    fn trouble(from: f64, secs: f64, seed: u32) -> Vec<(f64, f64)> {
+        let mut seed = seed;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 8) as f64 / (1u32 << 24) as f64
+        };
+        let (mut t, mut holds) = (from, vec![]);
+        while t < from + secs {
+            let frames = 3.0 + (random() * 4.0).floor();
+            holds.push((t, frames / model2::pacing::FPS));
+            t += frames / model2::pacing::FPS + 0.6 + random() * 0.8;
+        }
+        holds
+    }
+
+    /// The sound thread's time to make a redraw's audio, in the model sessions (assumed:
+    /// it is not measured in the players' logs).
+    const RENDER: f64 = 0.006;
+    /// How late a callback or a redraw comes in the model sessions that jitter (seconds).
+    const JITTER: f64 = 0.002;
+
+    const CASES: [(&str, Dev, f64); 6] = [
+        ("PipeWire 2x512 60 Hz", PIPEWIRE, 60.0),
+        ("PipeWire 2x512 120 Hz", PIPEWIRE, 120.0),
+        ("PipeWire 2048 60 Hz", PIPEWIRE_2048, 60.0),
+        ("PipeWire 2048 120 Hz", PIPEWIRE_2048, 120.0),
+        ("CoreAudio 1024 44.1k 60 Hz", COREAUDIO, 60.0),
+        ("CoreAudio 1024 44.1k 120 Hz", COREAUDIO, 120.0),
+    ];
+
+    #[test]
+    fn the_device_pull_joins_callbacks_back_to_back_and_the_low_point_is_after_them() {
+        let mut d = Device::default();
+        // The stream's start: a whole buffer at once, then the device's own rhythm.
+        d.callback(0.0, 0.085);
+        let mut t = 0.0;
+        for _ in 0..200 {
+            t += 0.0213;
+            d.callback(t, 0.0107);
+            d.left(0.05);
+            d.callback(t + 0.0001, 0.0107);
+            d.left(0.04);
+        }
+        assert!((d.burst() - 0.0213).abs() < 1e-4, "{}", d.burst());
+        assert!((d.period() - 0.0107).abs() < 1e-4, "{}", d.period());
+        assert_eq!(d.low_point(), Some(0.04));
+        assert_eq!(d.news().map(|n| n.1), Some(2));
+        assert_eq!(d.news(), None, "told once");
+        // Callbacks 2 ms or more apart are pulls of their own.
+        let mut d = Device::default();
+        for i in 0..200 {
+            d.callback(i as f64 * 0.0107, 0.0107);
+        }
+        assert!((d.burst() - 0.0107).abs() < 1e-4, "{}", d.burst());
+    }
+
+    #[test]
+    fn a_device_whose_callbacks_come_every_2_ms_or_less_pulls_one_callback_at_a_time() {
+        // PipeWire or JACK at 64, 96 and 128 frames (1.3, 2.0 and 2.7 ms at 48 kHz), for
+        // 10 s on the callbacks' own clock: each callback is a pull of its own (joined
+        // to the one before, a 64-frame device's pull grew without end, 9 s after 10 s),
+        // and the log is told of it once.
+        for frames in [64.0, 96.0, 128.0] {
+            let period = frames / 48000.0;
+            let mut d = Device::default();
+            let (mut t, mut told) = (0.0, 0);
+            while t < 10.0 {
+                d.callback(t, period);
+                d.left(0.04);
+                told += usize::from(d.news().is_some());
+                t += period;
+            }
+            assert!((d.burst() - period).abs() < 1e-6, "{frames} frames: pull {} ms", d.burst() * 1000.0);
+            assert_eq!(told, 1, "{frames} frames");
+        }
+    }
+
+    #[test]
+    fn sound_on_a_low_latency_device_keeps_its_latency() {
+        // A single-player game on a 64- and a 128-frame device, callbacks and redraws
+        // jittered by 0.5 ms: the target stays at the 50 ms floor (it went to 150 ms when
+        // every callback was joined into one pull), no underrun. A network game: the floor
+        // is a callback or two over a frame, a 3-frame hold and the margin (77 ms).
+        let lowest = (1.0 + NET_FLOOR_HOLD_FRAMES) / model2::pacing::FPS + NET_MARGIN;
+        let mut fails = vec![];
+        for (name, dev) in [("64 frames", QUANTUM_64), ("128 frames", QUANTUM_128)] {
+            let s = sim(dev, 60.0, RENDER, 0.0005, Net::Single, 60.0, &[], &[], 60.0);
+            let n = sim(dev, 60.0, RENDER, 0.0005, Net::On, 60.0, &[], &[], 60.0);
+            eprintln!(
+                "{name}: single player target {:.1} ms, {} underruns; network floor {:.1} ms, {} underruns",
+                s.target_ms, s.underruns, n.floor_ms, n.underruns
+            );
+            if s.target_ms > AUDIO_TARGET * 1000.0 + 1.0 || s.underruns > 0 {
+                fails.push(format!("{name}: target {:.1} ms, {} underruns", s.target_ms, s.underruns));
+            }
+            if n.floor_ms > lowest * 1000.0 + 6.0 || n.underruns > 0 {
+                fails.push(format!("{name}: network floor {:.1} ms, {} underruns", n.floor_ms, n.underruns));
+            }
+        }
+        assert!(fails.is_empty(), "{fails:?}");
+    }
+
+    #[test]
+    fn a_queue_primed_again_forgets_the_low_point_of_the_dry_callback() {
+        let mut q = Queue { rate: 1000.0, target: 0.1, prime: 1.0, ..Queue::default() };
+        let mut out = [0f32; 20];
+        q.samples.extend(std::iter::repeat_n(0.5, 200));
+        pull(&mut q, &mut out, 2, |v| v, 0.0);
+        // Runs dry: the 90 frames left go, and nothing is left.
+        let mut big = [0f32; 400];
+        pull(&mut q, &mut big, 2, |v| v, 0.01);
+        assert_eq!(q.underruns, 1);
+        // Primed again with 150 frames, 140 left after the callback: that is the low point,
+        // not the dry callback's nothing (the level would read 0 for up to a second and
+        // trim the pitch its full 3% with the queue already full), nor the 90 ms before.
+        q.samples.extend(std::iter::repeat_n(0.5, 300));
+        pull(&mut q, &mut out, 2, |v| v, 0.02);
+        assert!(q.primed);
+        let low = q.device.low_point().unwrap();
+        assert!((low - 0.14).abs() < 1e-9, "{low}");
+    }
+
+    #[test]
+    fn a_one_off_catch_up_pull_is_logged_rising_and_not_at_every_millisecond_it_fades() {
+        // PipeWire's 1024 quantum (two callbacks back to back), and at 20 s the callback
+        // thread held up and caught up: six callbacks back to back. The floor rises with
+        // that pull, and fades back over `BURST_MEMORY`: the log hears of the rise and of
+        // falls of 5 ms, not of each millisecond (about 30 lines before).
+        let mut dev = Device::default();
+        let mut aim = Aim::default();
+        aim.set_net(None);
+        let (period, dt) = (512.0 / 48000.0, 1.0 / 60.0);
+        let (mut t_cb, mut t, mut b) = (0.0, 0.0, (0u64, 0u64));
+        let mut lines = vec![];
+        let mut caught_up = false;
+        while t < 200.0 {
+            while t_cb <= t {
+                let calls = if !caught_up && t_cb >= 20.0 {
+                    caught_up = true;
+                    6
+                } else {
+                    2
+                };
+                for k in 0..calls {
+                    dev.callback(t_cb + k as f64 * 0.0001, period);
+                }
+                t_cb += 2.0 * period;
+            }
+            aim.redraw(dt, &dev);
+            b.1 += 1;
+            if let Some(c) = aim.net_tick(dt, None, b, 0) {
+                lines.push(c);
+            }
+            t += dt;
+        }
+        let rises = lines.windows(2).filter(|w| w[1].0 > w[0].0).count();
+        assert!(caught_up && rises == 1, "{lines:?}");
+        assert!(lines.len() <= 12, "{} lines: {lines:?}", lines.len());
+        let last = lines.last().unwrap().0;
+        assert!((last - net_floor(2.0 * period)).abs() < FLOOR_LOG_FALL + 0.001, "{lines:?}");
+    }
+
+    #[test]
+    fn network_sound_rides_out_holds_of_up_to_3_frames_with_any_device_and_redraw_rate() {
+        // Ten minutes each, holds as `random_holds` (its 57 ms holds, 3.3 frames, each start
+        // a spike), callbacks, redraws and the sound thread's work jittered (`JITTER`): no
+        // underrun, and in steady play the low point holds a 3-frame hold (`net_floor`),
+        // never under 10 ms, and no more than the margin (5 ms) over it.
+        let secs = 600.0;
+        let mut fails = vec![];
+        for (i, (name, dev, hz)) in CASES.into_iter().enumerate() {
+            let r = sim(dev, hz, RENDER, JITTER, Net::On, secs, &random_holds(secs, 7 + i as u32), &[], secs);
+            let s = sim(dev, hz, RENDER, 0.0, Net::On, 120.0, &[], &[], 120.0);
+            let j = sim(dev, hz, RENDER, JITTER, Net::On, 120.0, &[], &[], 120.0);
+            eprintln!(
+                "{name}: {} underruns with holds and jitter; steady {:.1} ms queued, low point {:.1} ms, floor {:.1} ms; jittered {:.1} ms, low point {:.1} ms",
+                r.underruns, s.steady_ms, s.low_ms, s.floor_ms, j.steady_ms, j.low_ms
+            );
+            if r.underruns > 0 || s.underruns > 0 || j.underruns > 0 {
+                fails.push(format!(
+                    "{name}: {} underruns with holds, {} steady, {} steady with jitter",
+                    r.underruns, s.underruns, j.underruns
+                ));
+            }
+            // Held where the floor puts it (a hold and the margin), not by the queue's peak:
+            // read just after a redraw's audio went in, the peak held the low point up to
+            // 16 ms higher than it needs to be with the larger pulls and at 120 Hz.
+            let hold = NET_FLOOR_HOLD_FRAMES / model2::pacing::FPS * 1000.0;
+            if s.low_ms < 10.0 || s.low_ms < hold || s.low_ms > NET_LOW * 1000.0 + 5.0 {
+                fails.push(format!("{name}: low point {:.1} ms", s.low_ms));
+            }
+        }
+        assert!(fails.is_empty(), "{fails:?}");
+    }
+
+    #[test]
+    fn a_burst_of_holds_runs_dry_once_at_most_and_the_aim_is_back_at_the_floor_soon_after() {
+        // 200 ms of Wi-Fi trouble at 60 s: four holds of 2 frames a frame apart, and one
+        // 200 ms hold. At most one underrun; the queue's aim is back at the floor within
+        // 30 s of the calm.
+        let f = 1.0 / model2::pacing::FPS;
+        let bursts = [
+            ("four 2-frame holds", (0..4).map(|k| (60.0 + k as f64 * 3.0 * f, 2.0 * f)).collect::<Vec<_>>()),
+            ("one 200 ms hold", vec![(60.0, 0.2)]),
+        ];
+        let mut fails = vec![];
+        for (name, dev, hz) in CASES {
+            for (what, holds) in &bursts {
+                let r = sim(dev, hz, RENDER, JITTER, Net::On, 120.0, holds, &[], 60.2);
+                eprintln!(
+                    "{name}, {what}: {} underruns, aim back at the floor {:?} s after the calm ({:.1} ms, floor {:.1} ms)",
+                    r.underruns, r.back_after, r.target_ms, r.floor_ms
+                );
+                if r.underruns > 1 || r.back_after.is_none_or(|b| b > 30.0) {
+                    fails.push(format!("{name}, {what}: {} underruns, back after {:?}", r.underruns, r.back_after));
+                }
+            }
+        }
+        assert!(fails.is_empty(), "{fails:?}");
+    }
+
+    #[test]
+    fn a_machines_own_57_ms_stall_is_ridden_out_unless_a_hold_came_just_before() {
+        // The owner's third race: the host's 57 ms was a redraw gap of its own (its frames
+        // caught up at the redraw after; no hold, so no spike), while the other machine
+        // was held for it. One every 20 s for five minutes, jittered: no underrun (the low
+        // point's 3 frames and 10 ms are 62 ms; the stall and the sound thread's work 60
+        // to 66 ms, as the redraws fall). Half a second after a hold of 3 frames, not yet
+        // given back by the trim (about 15 ms of its 52), the two are more than the floor
+        // covers: 6 to 10 of the 14 ran dry (printed, not judged).
+        let stalls: Vec<_> = (1..15).map(|k| (20.0 * k as f64, 0.057)).collect();
+        let f = 1.0 / model2::pacing::FPS;
+        let after_hold: Vec<_> = stalls.iter().map(|s| (s.0 - 0.5, 3.0 * f)).collect();
+        let mut fails = vec![];
+        for (name, dev, hz) in CASES {
+            let r = sim(dev, hz, RENDER, JITTER, Net::On, 300.0, &[], &stalls, 300.0);
+            let h = sim(dev, hz, RENDER, JITTER, Net::On, 300.0, &after_hold, &stalls, 300.0);
+            eprintln!(
+                "{name}: 14 stalls of 57 ms: {} underruns; each half a second after a 3-frame hold: {}",
+                r.underruns, h.underruns
+            );
+            if r.underruns > 0 {
+                fails.push(format!("{name}: {} underruns", r.underruns));
+            }
+        }
+        assert!(fails.is_empty(), "{fails:?}");
+    }
+
+    #[test]
+    fn a_spike_runs_the_queue_dry_fewer_times_in_a_stretch_of_trouble() {
+        // 10 s of holds of 3 to 6 frames, 0.6 to 1.4 s apart, from 60 s. Each takes 52 to
+        // 104 ms of audio for good (the frames' schedule moves on), more than the 3%
+        // trim gives back between them (18 to 42 ms), so the queue runs dry with or
+        // without the spike. With it, the queue re-primes to a deeper target and runs dry
+        // fewer times: 2 to 4 a case where the floor fixed with no spike gives 3 to 6
+        // (17 against 27 over the six cases).
+        let mut fails = vec![];
+        for (i, (name, dev, hz)) in CASES.into_iter().enumerate() {
+            let holds = trouble(60.0, 10.0, 3 + i as u32);
+            let on = sim(dev, hz, RENDER, JITTER, Net::On, 90.0, &holds, &[], 90.0);
+            let off = sim(dev, hz, RENDER, JITTER, Net::NoSpikes, 90.0, &holds, &[], 90.0);
+            eprintln!(
+                "{name}, {} holds in 10 s: {} underruns with the spike, {} without",
+                holds.len(),
+                on.underruns,
+                off.underruns
+            );
+            if on.underruns > 4 || on.underruns >= off.underruns {
+                fails.push(format!("{name}: {} underruns with the spike, {} without", on.underruns, off.underruns));
+            }
+        }
+        assert!(fails.is_empty(), "{fails:?}");
+    }
+
+    #[test]
+    fn single_player_sound_keeps_its_latency_and_runs_steady() {
+        // The same devices in a single-player game, and redraws at 30 Hz: no underrun in
+        // steady play, and the target holds the redraw gap with its headroom, a whole pull
+        // of the device and a callback more (two 512-frame callbacks were taken for one
+        // pull of 10.7 ms, so the target came 10.7 ms short of that).
+        let mut fails = vec![];
+        let s = sim(PIPEWIRE, 30.0, RENDER, 0.0, Net::Single, 60.0, &[], &[], 60.0);
+        let want = (GAP_HEADROOM / 30.0 + 2.0 * 512.0 / 48000.0 + 512.0 / 48000.0) * 1000.0;
+        eprintln!(
+            "PipeWire 2x512 30 Hz, single player: target {:.1} ms (want {want:.1}), {} underruns",
+            s.target_ms, s.underruns
+        );
+        if s.target_ms < want - 0.5 || s.underruns > 0 {
+            fails.push(format!("30 Hz: target {:.1} ms, {} underruns", s.target_ms, s.underruns));
+        }
+        for (name, dev, hz) in CASES {
+            let s = sim(dev, hz, RENDER, JITTER, Net::Single, 120.0, &[], &[], 120.0);
+            eprintln!(
+                "{name}, single player: steady {:.1} ms queued, low point {:.1} ms, {} underruns",
+                s.steady_ms, s.low_ms, s.underruns
+            );
+            if s.underruns > 0 || s.low_ms < 5.0 {
+                fails.push(format!("{name}: {} underruns, low point {:.1} ms", s.underruns, s.low_ms));
+            }
+        }
+        assert!(fails.is_empty(), "{fails:?}");
+    }
+
+    #[test]
+    fn a_spike_deepens_the_aim_and_a_calm_brings_it_back_to_the_floor() {
+        // A device that pulls 1024 frames at 48 kHz at once: the floor holds that pull, a
+        // frame and a hold of 3 frames with 10 ms to spare.
+        let mut dev = Device::default();
+        for i in 0..400 {
+            dev.callback(i as f64 * 0.02133, 0.01067);
+            dev.callback(i as f64 * 0.02133 + 0.0001, 0.01067);
+        }
+        let fps = model2::pacing::FPS;
+        assert!((net_floor(dev.burst()) - (0.02133 + 4.0 / fps + NET_MARGIN)).abs() < 1e-4);
+        let start = || {
+            let mut aim = Aim::default();
+            aim.set_net(None);
+            aim
+        };
+        // Once a redraw at 60 Hz for `secs` from `t`: `held(redraw)` gives the hold now (frames)
+        // and whether a boundary was held; underruns as `under`. Returns the changes.
+        let run =
+            |aim: &mut Aim, secs: f64, b: &mut (u64, u64), under: u64, held: &dyn Fn(usize) -> (Option<f64>, bool)| {
+                let mut changes = vec![];
+                for i in 0..(secs * 60.0) as usize {
+                    aim.redraw(1.0 / 60.0, &dev);
+                    let (h, hb) = held(i);
+                    b.1 += 1;
+                    b.0 += u64::from(hb);
+                    if let Some(c) = aim.net_tick(1.0 / 60.0, h, *b, under) {
+                        changes.push(c);
+                    }
+                }
+                changes
+            };
+        let calm = |_: usize| (None, false);
+        let floor = net_floor(dev.burst());
+        // The session's start: trouble is noted, not acted on; then the floor is told once.
+        let mut aim = start();
+        let mut b = (0, 0);
+        assert!(run(&mut aim, 5.0, &mut b, 1, &|i| ((i == 60).then_some(5.0), i == 60)).is_empty());
+        assert_eq!(aim.take_ignored().len(), 2, "the underrun and the hold, left out");
+        let got = run(&mut aim, 10.0, &mut b, 1, &calm);
+        assert_eq!(got.len(), 1);
+        assert!((got[0].0 - floor).abs() < 1e-9 && (aim.floor() - floor).abs() < 1e-9, "{got:?}");
+        // A boundary held in 90 (at most 2% of a second's): calm. One in 20 (5%): a spike, the aim 150 ms.
+        assert!(run(&mut aim, 5.0, &mut b, 1, &|i| (None, i % 90 == 0)).is_empty());
+        let got = run(&mut aim, 2.0, &mut b, 1, &|i| (None, i % 20 == 0));
+        assert_eq!(got, vec![(AUDIO_TARGET_MAX, "over 3% of a second's boundaries held")]);
+        assert_eq!(aim.floor(), AUDIO_TARGET_MAX);
+        // Back at the floor 10 s after the last trouble, and the target follows it there.
+        let got = run(&mut aim, 9.0, &mut b, 1, &calm);
+        assert!(got.is_empty(), "{got:?}");
+        let got = run(&mut aim, 2.0, &mut b, 1, &calm);
+        assert_eq!(got, vec![(floor, "calm")]);
+        run(&mut aim, 5.0, &mut b, 1, &calm);
+        assert!((aim.target() - floor).abs() < 0.001, "{}", aim.target());
+        // A hold of 3 frames is covered; one of more is a spike; so is an underrun.
+        assert!(run(&mut aim, 2.0, &mut b, 1, &|i| ((i == 10).then_some(3.0), i == 10)).is_empty());
+        let got = run(&mut aim, 2.0, &mut b, 1, &|i| ((i == 10).then_some(3.5), i == 10));
+        assert_eq!(got, vec![(AUDIO_TARGET_MAX, "hold of over 3 frames")]);
+        run(&mut aim, 12.0, &mut b, 1, &calm);
+        assert_eq!(aim.floor(), floor);
+        let got = run(&mut aim, 2.0, &mut b, 2, &calm);
+        assert_eq!(got, vec![(AUDIO_TARGET_MAX, "audio underrun")]);
+        // A floor fixed by a test: no spike.
+        let mut aim = Aim::default();
+        aim.set_net(Some(0.07));
+        let mut b = (0, 0);
+        assert!(run(&mut aim, 30.0, &mut b, 3, &|i| (Some(8.0), i % 10 == 0)).is_empty());
+        assert_eq!(aim.floor(), 0.07);
     }
 }

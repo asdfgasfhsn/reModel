@@ -277,6 +277,11 @@ impl NetPlay {
         self.link.held_for()
     }
 
+    /// The boundaries held and the boundaries passed so far (the warm-up's start wait left out).
+    pub fn held_boundaries(&self) -> (u64, u64) {
+        (self.link.stalls.stalls, self.link.stalls.boundaries)
+    }
+
     /// The longest hold that ended since this was last called (zero: none).
     pub fn take_longest_hold(&mut self) -> Duration {
         std::mem::take(&mut self.longest_ended)
