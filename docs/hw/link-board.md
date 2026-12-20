@@ -1033,6 +1033,9 @@ from loopback runs of two real processes (`make link-net-test`).
   carries three new fields and the agreed drop frames (12.2, 12.3), its held share counts
   every held boundary, and datagrams are read up to 4,096 bytes. A peer of version 6 gets
   the version refusal.
+  **Protocol 8**: no packet's layout changed, but a block may be up to 4,096 bytes and a
+  datagram is read up to 16,384 bytes (12.2); a build of protocol 7 (0.21.x) would drop
+  those, so it gets the version refusal.
 
 * **Names and discovery (as built later).** The protocol is version 2: the
   `Lobby` packet carries every player's name (host first) so a joiner sees who
@@ -1622,9 +1625,9 @@ there only to make up what late redraws had not run.
 
 `NetPacer` (`crates/linknet/src/pacer.rs`) has one rule. On each wake it pumps the
 session, then runs frames while the next one's due time on the machine's clock has
-passed (frame n + 1 is due a frame period after frame n, from the clock's anchor: 1/57.524 s;
-the period, as the lateness's frames and D, is the session's, `linknet::Config::fps`, which the
-player takes from its machine), passing
+passed (frame n + 1 is due 1/57.524 s after frame n, from the clock's anchor; the lateness's
+frames and D count the session's frame period, `linknet::Config::fps`, which the player takes
+from its machine and which is the same 57.524), passing
 each frame's boundary as it goes. A frame whose boundary is held is run once and only its
 boundary is tried again on later wakes; when it passes, the hold's time is lost (the
 clock starts again from the pass). It asks to be woken 0.5 ms later while held (`POLL`),
@@ -2261,7 +2264,7 @@ The game accepts two nodes only (any other total is "Illegal Nodes"), so `max_no
 - `SettingsStore::BackupRam`, `SumKind::Table` and `RecordCrc::table`; `Model2Bus::settings_load` and
   `settings_dump` (the three stores in one place); `RecordCrc::fix` copies a second copy up to the end of the image.
 - `remodel-linknet`: a block was limited to 1,024 bytes; it is now 1,792 (`wire::MAX_BLOCK`) and a datagram is
-  read up to 2,000 bytes (4,096 from protocol 7: 12.2). A record of a block that changed all over is as large as the block (about 1.85 KB), so
+  read up to 2,000 bytes (4,096 from protocol 7, 16,384 from protocol 8, which also allows blocks up to 4,096 bytes: 12.2). A record of a block that changed all over is as large as the block (about 1.85 KB), so
   the IP layer fragments that datagram on an Ethernet link; the delta coding sends far less than that in play
   (286 bytes a frame in a fight).
 - No other hub change: other games' hashes are untouched (`make link-net-test GAMES="daytona srallyc"`).

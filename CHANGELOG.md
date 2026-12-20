@@ -13,6 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Network link play: the protocol is now 8, which allows larger link blocks (up to 4,096 bytes) and datagrams (read up to 16,384 bytes); no packet's layout changed and today's games send the same packets, but this build cannot link with 0.21.x (protocol 7), which is refused at the start with a message to use the same version. A received datagram is read into a buffer the socket keeps, not a new one each read.
+- Link play, code: same-screen and network link play reach each machine, and the link hub each link board, through a common interface; the frame period the network session counts in comes from the machine. No change in behaviour: the same frame period (57.524 Hz), delays, state hashes and save layout.
+
 ## 0.21.0 (2026-12-20): network link play rebuilt
 
 Everything since 0.20.0. The release candidates below (0.21.0-rc1 to rc7) have the details; the list after this one is what changed since rc7.

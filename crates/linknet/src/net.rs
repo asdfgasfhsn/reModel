@@ -73,6 +73,9 @@ pub struct Net {
     pub pkts_tx: u64,
     pub pkts_rx: u64,
     pub lost_by_fault: u64,
+    /// What a datagram is read into: one byte more than is read (a larger datagram arrives cut
+    /// to this and is refused whole), kept so a read neither clears nor allocates 16 KB.
+    rx: Box<[u8]>,
 }
 
 impl Net {
@@ -96,6 +99,7 @@ impl Net {
             pkts_tx: 0,
             pkts_rx: 0,
             lost_by_fault: 0,
+            rx: vec![0u8; crate::wire::MAX_DATAGRAM + 1].into_boxed_slice(),
         }
     }
 
@@ -151,12 +155,10 @@ impl Net {
 
     /// A datagram waiting, if any.
     pub fn recv(&mut self) -> Option<(Vec<u8>, SocketAddr)> {
-        // One byte more than is read: a larger datagram arrives cut to this and is refused whole.
-        let mut buf = [0u8; crate::wire::MAX_DATAGRAM + 1];
-        let (n, from) = self.tr.recv_from(&mut buf)?;
+        let (n, from) = self.tr.recv_from(&mut self.rx)?;
         self.bytes_rx += n as u64;
         self.pkts_rx += 1;
-        Some((buf[..n].to_vec(), from))
+        Some((self.rx[..n].to_vec(), from))
     }
 }
 
