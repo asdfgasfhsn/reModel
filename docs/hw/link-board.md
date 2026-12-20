@@ -949,7 +949,8 @@ from loopback runs of two real processes (`make link-net-test`).
 * **One node per host, any number of hosts** (2 to the game's `max_nodes`:
   4 srallyc, 8 daytona), a full mesh of UDP between them. One host hosts and
   owns node 0 (CAR 1, the master); the others join by `IP:port` and are
-  numbered in the order they joined. The protocol carries a node list per
+  numbered in the order they joined (among those still in the lobby at the
+  start: the `Start` packet tells each joiner its index, protocol 7). The protocol carries a node list per
   host, so a host with several local nodes (split screen plus LAN) fits the
   wire and the hub (`LinkHub::apply` takes any set of local nodes); the
   command line and the player run one.
@@ -984,13 +985,12 @@ from loopback runs of two real processes (`make link-net-test`).
 * **Lockstep and stalls.** A host runs a frame, makes its record and sends it,
   then passes the boundary if the others' records of frame F - (D - 1)
   are all in; if not it **waits** (no guessing: a stall shows as a held
-  frame; `NetLink::boundary` returns `Stalled` and the player tries again
-  on the next redraw). The first D - 1 boundaries need nothing. A host
+  frame; `NetLink::boundary` returns `Stalled` and the pacer tries again
+  every half millisecond, 12.9). The first D - 1 boundaries need nothing. A host
   is never more than D - 1 frames ahead of the slowest, so the hosts run at
   the speed of the slowest (a slow machine slows everyone: lockstep's price).
 * **Settings.** The master's settings record (the host's own file for the store: srallyc's EEPROM image, daytona's
-  128-byte I/O board record, von's backup SRAM, whose first 1,048 bytes are the record and its copy; from protocol 7
-  on the protocol is still 6: a client of 0.21.0-rc2 already loads the settings it is sent into the game's own store and hashes them the same way, so it agrees with a new host; before, the I/O board and SRAM games' hosts sent the manifest's default) is sent at the start and every node builds its own
+  128-byte I/O board record, von's backup SRAM, whose first 1,048 bytes are the record and its copy; before 0.21.0-rc3 the I/O board and SRAM games' hosts sent the manifest's default, and that change needed no new protocol: a client of 0.21.0-rc2 already loads the settings it is sent into the game's own store and hashes them the same way, so it agrees with a new host) is sent at the start and every node builds its own
   image from it (role byte, cabinet number, CRC) exactly as `link-run`
   does. `sgt24h`, whose image runs on into the backup SRAM (its coin settings), takes that part from the host's `sram.bin` (its size and the game's marker checked). A host file that is not this game's record (wrong size, another set's or version's
   header, a failed checksum) is left out and the session starts from the default record. Each joiner reports a hash of the image it will run, and the host
@@ -1021,6 +1021,13 @@ from loopback runs of two real processes (`make link-net-test`).
   rate (old timing) and one that runs it once a frame would play one lockstep
   session at different speeds, so a peer of version 5 gets the version refusal
   ("use the same reModel version") at set-up, in the lobby and in the mDNS record.
+  **Protocol 7** (0.21.0, from the link review): the `Start` packet names the joiner's
+  index (protocol 6's came from the `Welcome` and went stale when an earlier joiner left
+  the lobby: two joiners had the same one and the start failed) and carries the range D
+  may move in (None: D fixed), so a joiner's session knows D can move; the `Data` packet
+  carries three new fields and the agreed drop frames (12.2, 12.3), its held share counts
+  every held boundary, and datagrams are read up to 4,096 bytes. A peer of version 6 gets
+  the version refusal.
 
 * **Names and discovery (as built later).** The protocol is version 2: the
   `Lobby` packet carries every player's name (host first) so a joiner sees who
@@ -1048,16 +1055,42 @@ from loopback runs of two real processes (`make link-net-test`).
 
 ### 12.2 The packets
 
-UDP, `RMLN` + protocol version + kind; at most 1,400 bytes; everything
+UDP, `RMLN` + protocol version + kind; packed to 1,400 bytes (a datagram of one record of a
+large block may be larger, and is read up to 4,096 bytes: below); everything
 little-endian and bounds-checked, and **a malformed packet is dropped whole,
 never trusted** (sizes, node ids, host indexes, frame ranges; the session id
 and the source address must match the table). Kinds: Hello, Welcome, Refuse,
 Lobby, Ping, Pong, Start, StartAck, Go, **Data**, Bye, Abort, Discover, Info (protocol 2 as above), **Relay** (protocol 3: see 12.3).
 
-A **Data** packet carries the sender's newest frame, an acknowledgement per
-host (the frame up to which the sender holds all of that host's records), the
-sender's last eight checkpoint hashes, **the leave reports it knows** (`(leaver, reporter, frame held)` triples, 10 bytes each, only while someone has left: 12.3) and **every record of the sender's that
-the receiver has not acknowledged**, oldest first. Records are whole (the
+A **Data** packet (`wire::Data`, protocol 7) carries the sender's newest frame; its held
+share of the last four seconds (every held boundary, a byte: 12.7); its frames made against
+frames due over the last five seconds, its waits for the others' records left out (a wait
+still going on too), percent, 254 at most (a byte; "not known", 255, for its first 2 s and
+again after a pause of its game; `driver::MadeShare`, read by the verdict: 12.10); a flags byte (bit 0:
+its game is paused: no player action does it today, only the test hook `REMODEL_TEST_NET_PAUSE`, 12.9);
+the longest stop of its game ended in the last 5 s, hundredths of a second (two bytes, 0: none; a
+stop is a gap of 250 ms or more between two calls of the machine's main thread into the link, a
+PC that stalled: 12.10, "A machine that stops"; issue #54); per host, an acknowledgement (the frame
+up to which the sender holds all of that host's records), a byte of the network's share of
+the time between the sender and that host (the session profile's percentile of the pair's
+half-sum of lateness, quarter frames rounded up, signed; -128 while not measured: 12.10) and a
+byte of the largest of that half-sum over the last 5 s (the same units: with it every host
+knows whether any pair's records came later than D covered, the verdict's Network spikes,
+12.10); a count (8 at
+most) and the lateness of the receiver's records at the sender for each frame the sender
+measured since its last packet to it, oldest first (a byte: frames before the sender's newest;
+two bytes: quarter milliseconds, signed), which the receiver adds to its own lateness of the
+sender's record of each frame (12.10);
+the sender's last eight checkpoint hashes, **the leave reports it knows** (`(leaver, reporter, frame held)` triples, 10 bytes each, only while someone has left: 12.3), **the drop frames agreed** (`(leaver, frame)`, 9 bytes each) and **every record of the sender's that
+the receiver has not acknowledged**, oldest first. Records are packed while the packet is
+under 1,200 bytes, one frame at least (a record of each of the sender's nodes); the largest
+packet of eight hosts, six of them gone with every report, and one record of von's 1,792-byte
+block changed all over is about 2,550 bytes (`wire::data_worst`; a test encodes it and reads it
+back whole). A host that runs several nodes (12.1) sends a record of each in its one frame: a
+`0x380` game (four nodes) with three on one host is about 2,960 bytes, a `0x1c0` game (eight
+nodes) with seven on one host about 3,500; a test checks every link game of the game table, for
+any number of nodes on a host, against the 4,096 bytes read. Protocol 6
+read 2,000 bytes, so that packet (2,002 bytes for two hosts) was refused for ever. Records are whole (the
 block is never split: daytona's block checksum would drop a torn one), coded
 against the same node's block of the frame before (a run of unchanged bytes
 is two bytes; an unchanged block costs about 15). So loss costs nothing but a
@@ -1066,7 +1099,12 @@ a record is made, again after 12 ms while unacknowledged, 6 ms after
 receiving something (to carry the acknowledgement if no record of ours does)
 and every 100 ms at least. A record that arrives twice or late is kept once
 (the first); the 5% duplication of the test runs shows as "duplicate
-records" in the stats and does nothing.
+records" in the stats and does nothing. A read that fails with "connection
+reset", "refused" or "aborted" (on Windows, what comes back once for each
+datagram sent to a player who has gone) is skipped and the read goes on
+(`net::recv_past_resets`; protocol 6 stopped reading for that pump). Tested
+with made-up errors only: not yet run on Windows (unconfirmed; on the
+two-machine acceptance list).
 
 ### 12.3 Desync, players leaving, the end
 
@@ -1103,11 +1141,39 @@ records" in the stats and does nothing.
      added to every data packet S sends, together with the reports S has
      been told of (gossip), so it is repeated until the end and a lost
      packet costs nothing.
-  2. *Agree.* When every host still in the session has reported on P, F is
-     the **largest report**. Every survivor computes the same F from the
-     same set of reports. (A host that leaves while this is going on is
-     dropped from the set that must report; its report still counts if it
-     is known.)
+  2. *Agree.* One host agrees F: the **agreer**, the lowest-numbered host still in
+     the session as it sees things (host 0 unless it has left). When every host
+     still in the session has reported on P, F is the **largest of their
+     reports**; a host that has left since does not count, whether or not its
+     report came (it consumes nothing more). F then rides in every data packet
+     (`(P, F)`, passed on by every host) and the others take it as it comes; a
+     survivor never settles F itself. (Protocol 6 had every survivor settle on
+     the reports it had, counting a leaver's report if it had come: with two
+     players leaving close together, one survivor settled before the second
+     leaver's report reached it and another after, two different F, and the
+     next state check ended the session; the simulator's proto-4.) Leaving
+     out a host that left since is what lets the survivors get F: if its report
+     was the largest and only it held P's records up to it, counting it set an F
+     that no survivor could get by relay, and the session ended "records lost"
+     (the simulator's "proto-4 late").
+     *Limits.* A network split longer than the timeout makes two agreers, and
+     then the drop events in the state check end the session. So can a
+     handover: if the agreer settles F and leaves before its `(P, F)` has
+     reached every survivor, a survivor that times it out first becomes the
+     next agreer and settles F' from the reports of the hosts still in, which no
+     longer count the old agreer's; when the old agreer's report was the
+     largest, F' < F, and a survivor that took F from a packet that did arrive
+     and one that took F' have two drop frames: the next state check ends the
+     session. If the old agreer's report was the largest and every survivor took
+     F, the survivors may lack P's records up to F, and the session ends
+     "records lost" as protocol 6 could. Both need the agreer to leave within
+     about a packet's travel of settling (not seen in a run; not fixed:
+     unconfirmed beyond the reasoning here).
+     A player lost before its first record (its game never ran a frame, and it
+     was never heard from in the 30 s grace) has F = 0: its record "of frame 0"
+     is a board not started, as a cabinet switched off (protocol 6 had none to
+     repeat, and the others waited for ever; proto-1). What the game does then
+     is the game's: the link does not come up with a node that never started.
   3. *Relay.* A survivor that holds P's records up to F sends the others
      what they lack as `Relay` packets (kind 15: origin node, first frame,
      the records coded as in `Data`, up to F, repeated until the receiver's
@@ -1239,16 +1305,30 @@ Measured over loopback with a faked display rate: a 170 Hz host against a 60 or
 against 59.94 Hz, held 99.6% on the faster. Same-screen link play is one process
 on one display, so its machines share a clock already. Two machines on one clock keep a fixed phase offset, and the earlier one then
 waits for the other's records for about the same time at every boundary (D can't
-help it, and the delay rule rightly ignores it: 12.7). The player moves that
+help it, and the delay rule never sees it: the offset cancels in the lateness, 12.10). The player moves that
 machine's frame schedule later (and again in a later window while waits persist), by the median wait of 60 boundaries when 15
 of them waited (and it is 2 ms or more) (a wait over a frame is not an offset and is left to the delay
 rule). Slips add up to at most one frame in any 575 boundaries (about 10 s), and none is made
 while a peer reports holds, so two machines whose waits are made by each other's slips cannot
-chase each other into a slow clock; a wait that spans a menu pause is not counted. Only when the machine runs a frame changes, never what a frame holds, so
+chase each other into a slow clock; a wait that spans a pause is not counted.
+
+The slip is found from this machine's own waits, not from the lateness offset
+(`late::offset_ms`, 12.10) that the verdict's Ahead and "lining up" read, as the link review's
+plan (its 3.3) had it. That is deliberate: the waits are what an offset costs, and an offset
+inside D's slack makes no waits and costs nothing, so moving the schedule for it would buy
+nothing; and the offset is half the difference of the two ways' lateness, which takes the two
+routes as equally long, so on a route slower one way it shows an offset that is not there, and
+a slip made from it would chase that. So there are two readings: the verdict says "lining up"
+once a held machine (held over 10%) is ahead by 2 ms or more, while the slip acts only once 15%
+of a window's boundaries waited; a machine held 10 to 15% reads "lining up" before any slip is
+made (said of another machine, the line says only that the machines are lining up; of this
+one, it gives the schedule moved only once a slip was made). Not yet compared on two real machines (the owner's races).
+
+Only when the machine runs a frame changes, never what a frame holds, so
 the records and the D schedule are as before. Waits under 1 ms (`HELD_MIN`) are
 timing noise from the half-millisecond retry and count as no hold in the
-stats, the held share or the rule. Section 12.7 has the delay rule that goes
-with it.
+stats or the held share. Sections 12.7 and 12.10 have the delay rule that goes
+with it, section 12.9 the pacer that runs the frames.
 
 ### 12.5 Measured (two processes, loopback, one shared machine at `nice` 10)
 
@@ -1259,7 +1339,7 @@ From `make link-net-test`: the scripted race to frame 4,400 (srallyc) or
 |---|---|---|
 | each host's state hash equals `link-run`'s for its node: D = 2 clean, D = 6 under faults | yes, 4,400 frames | yes, 4,600 frames |
 | D chosen by the host on loopback (round trips of 0.1 to 0.3 ms in the lobby: under a frame, so `ceil(..) + 1`) | **2** | **2** |
-| paced at 60 frames/s (`--realtime`), clean, D = 2: boundaries that had to wait | 1 of 4,400 (0.5 ms) on the host, 0 on the joiner | 1 of 4,700 (6.5 ms), 0 |
+| paced at 60 frames/s (`--realtime` then; since the link review it runs at 57.524 on the player's pacer, 12.9), clean, D = 2: boundaries that had to wait | 1 of 4,400 (0.5 ms) on the host, 0 on the joiner | 1 of 4,700 (6.5 ms), 0 |
 | bandwidth each way, clean (one packet a frame, **191 bytes a frame**) | 11.2 KB/s at 60 frames/s | 11.2 KB/s |
 | paced, 5% loss, 5% duplication, 5 ms + up to 50 ms jitter on what each host sends, D = 6: waits | host 48 of 4,400 (1.1%, 561 ms in all, longest 45 ms), joiner 0 | not run paced |
 | bandwidth each way under those faults (every unacknowledged record rides in each packet: 5% duplicate records is 19,000 repeats in 4,400 frames) | 17 KB/s | 22 KB/s (unpaced run) |
@@ -1270,9 +1350,12 @@ From `make link-net-test`: the scripted race to frame 4,400 (srallyc) or
 | a settings byte changed on a joiner | the host refuses to start, naming both hashes | same |
 | a player leaves mid-race (polite, killed, the host; two and three hosts) | the others notice at once (`Bye`) or after the 2 s timeout (kill), agree the drop frame, relay what one lacks and run to the last frame, each survivor's hash equal to `link-run --leave NODE:F` for the drop frame it logged (section 12.3) | same |
 
-The round trip shown in a paced run (16 to 19 ms) is mostly the other host's
-own frame period: a ping is answered when the other host next pumps its
-session, once a frame. The lobby's, polled every 2 ms, is the network's own.
+The table is of protocol 4 (2026-11). The round trip a paced run showed then (16 to 19 ms)
+was mostly the other host's own frame period: a ping was answered when the other host next
+pumped its session, once a frame. `link-net --realtime` now runs on the player's pacer
+(`linknet::NetPacer`, 12.9), which pumps the session every 2 ms between frames, so the round
+trip shown is the network's, as the lobby's (polled every 2 ms) always was: 2.3 ms on
+loopback, srallyc, `link-net-test`'s delay-adaptive-clean (2026-12-20).
 
 One bug of this work, for the record: a host that finished its last frame
 first said goodbye, and the other treated the goodbye as the end of the
@@ -1307,6 +1390,10 @@ what will never come (a desync or a lost connection still stops at once).
   network passes broadcast (guest Wi-Fi often does not).
 
 ### 12.7 A delay D that follows the network (protocol 5)
+
+*Protocol 5 is when D first moved mid-session. Protocol 7 changed what decides it: the
+held-share rule gave way to the lateness rule of 12.10 ("The decision" below); the change
+announcement is as protocol 5 made it.*
 
 D is no longer fixed for the session. The session host (host 0) may change it
 while the game runs, by an announcement that every host applies at the same
@@ -1363,41 +1450,17 @@ record, with the next survivor starved of its records so that only a relay
 brings the change; a player leaving between the announcement and F; a player
 vanishing at F, under loss).
 
-**The decision** (`crates/linknet/src/adapt.rs`; the host only, from a rule
-that never touches the game). Every boundary adds to a one-second-bucket meter
-of how many boundaries had to wait. Every host reports its held share of the
-last four seconds in each data packet (a byte), so the host sees a stall that
-only a joiner suffers. Also the round trips of the pings (the last 40, raw)
-give a 95th-percentile one-way delay (half the round trip), asked for in
-frames plus one.
-
-* *Which holds count.* A host a hair ahead of the others waits for them at every
-  boundary, one after another; that is not the network being late, and a longer D
-  would only let it run on further. So holds that follow a boundary passed
-  freely (stalls that come and go) always count; holds on boundary after boundary
-  count only while the pings say D is too short for the network (the one-way p95
-  asks for more than D), or before any ping is in. A host reports its held share
-  to the others the same way. The first 300 boundaries
-  a host passes (about 5 seconds; `WARMUP_BOUNDARIES`) are not counted, by
-  boundaries rather than time since the session was made, so a slow loader's
-  stalls fall inside it: the machines load at different speeds, and a joiner
-  still loading held the first boundaries (D 2 to 4 at frame 124 even with
-  matching clocks).
-* *Raise* when over 10% of the last four seconds' boundaries (at least 120)
-  counted so, by this host or by a peer: D + 1, or D + 2 when over 30% were held,
-  and at least what the pings ask for up to two frames beyond; or when over 3%
-  were held and the pings ask for more than D. Clamped to 8. Held boundaries
-  are the evidence; the pings alone never raise D (a paced loopback link's
-  ping reads one frame because the peer answers once a frame).
-* *Lower* one frame at a time, only after 25 seconds with no change and 20
-  seconds with at most 0.5% held, nothing held by any peer and the pings' D
-  below the current one, never below 2 (a fixed D can be 1).
-* *Hysteresis.* After a change nothing is decided for 4 seconds and the meters
-  start empty. A raise within 60 seconds of a lowering doubles the wait before
-  the next lowering (up to eight times; forgotten after 150 quiet seconds).
-* Pinned: the `net_delay` setting (Input delay 1 to 6, default Automatic) and
-  `REMODEL_NET_DELAY` keep D as it starts; `link-net --delay D` without
-  `--auto-delay` does too.
+**The decision** (the session host only, from a rule that never touches the game):
+from the lateness of the records, section 12.10 (`linknet::late::DelayRule`, in
+`NetLink::pick_change`). Up to this stage it was a rule on the held share (a meter of held
+boundaries over four seconds, the pings' 95th percentile, and guards against its wrong
+guesses: cooldown, undo, futile, backoff); the simulator's ctl-1 to 6 (12.8) were those
+guards getting in each other's way, and it is gone. Every host still reports its held share
+of the last four seconds (a byte; from protocol 7 every held boundary, after the first 300,
+`WARMUP_BOUNDARIES`): the verdict, the panel and the schedule slip read it, the delay rule
+does not. Pinned: the `net_delay` setting (Input delay 1 to 6, default Automatic) and
+`REMODEL_NET_DELAY` keep D as it starts; `link-net --delay D` without `--auto-delay` does
+too.
 
 **Test hooks, logs.** `link-net --delay-plan F:D,...` (host) announces D at the
 host's frame F; `--auto-delay [MIN:MAX]` turns the rule on. Every host logs
@@ -1425,7 +1488,7 @@ controls when D moves, and a raise or lower while a track-select or results scre
 timing the barriers (the changes above came during the boot, the link check and the race,
 not the results and next-race screens).
 
-**Measured** (daytona, two `link-net --realtime` players, 4,600 frames, the joiner behind
+**Measured, with the held-share rule this replaced** (daytona, two `link-net --realtime` players, 4,600 frames, the joiner behind
 a UDP proxy: 10 ms + up to 30 ms each way, 3% loss, an 80 ms spike for 250 ms about every
 8 s; both start at D 3 from the lobby's round trip):
 
@@ -1440,6 +1503,381 @@ On a clean loopback link D stays 2 with or without the rule (no boundary held in
 change). The price is the controls: each frame of D is 16.7 ms more between a press and its
 effect on the others' screens; the player's own car is not delayed (its own record is
 immediate; the others' cars are shown D - 1 frames late).
+
+### 12.8 The simulator (`make link-sim`)
+
+`linknet::sim` runs whole sessions on a made-up clock and network, one event at a
+time on one thread: N machines, each the real `Session`, `NetLink` and delay rule
+over a `LinkHub` (the session, the lobby and the driver read a `Clock`, and send
+through a `Transport`: the system clock and a UDP socket in a game, `SimClock` and the
+simulator's network in a test). Each directed link is shaped by the same `Faults` as
+`REMODEL_NET_FAULTS` (latency, jitter, loss, bursts, stalls, phases), and a scenario
+can change a link at any time. The records are made up; at every boundary passed the
+simulator checks that the view frame is the definition's (section 12.7) and that each
+record in it is the real one, and that each boundary passed once. Each machine's
+frames are run by the player's own pacer (`NetPacer`, section 12.9) at the machine's
+speed, woken when it asks; its redraws (every 1/60 s unless a scenario says) only feed
+the player's panel; a leaver says goodbye or goes silent. In the player's tests (`crates/play/src/netsim.rs`) each machine is the
+player's `NetPlay`, so its holds, slip and verdict run too. Nothing reads the system
+clock, so a scenario's result is the same on every run (a test runs one twice and
+compares a digest of every trace); the 36 tests (and the player's 10) take about 10 s (`make link-sim`,
+which prints a line per machine, with the session host's D path and lateness targets,
+12.10; they are in `make test`).
+
+The link review's findings against 0.21.0-rc7 are scenarios that assert what the
+session should do; each is fixed now and passes (the delay ones under both delay
+profiles, 12.10). In the simulator, on loopback-like links (0.3 ms) unless said:
+
+| id | scenario | rc7 | now (sharp / smooth) |
+|---|---|---|---|
+| ctl-1 | D 4; the joiner makes 93% of its frames from 28 s | D 4, 5, 6, 7, 8 at 29, 33, 37, 42, 46 s: the undo after a lowering stays armed 40 s | D 2 at 3.4 s / 31.5 s (the link is clean), and stays |
+| ctl-2 | a 4 s outage at 30 s, then 50 ms each way | D stays 2 at about half speed: under 30 boundaries a second, no raise path says anything | D 5 at 35.2 s / 34.4 s, as the link comes back |
+| ctl-3 | the joiner at 93% (also 97 and 90%) from 10 s, 3 ms of jitter | D 3 at 11 s, then a frame each time the 120 s futile timer runs out (7 by 372 s), never down | D 2 throughout |
+| ctl-4 | 8 ms each way and 20% loss, then calm, then the loss back | raised again only at 133 s, 120 s after the first raise | D 3 at 12.2 s, 2 at 18.4 s, 3 at 66.7 s / 3 at 10.5 s, 2 at 49.4 s, 3 at 95.1 s: within a second or two of the loss's return |
+| ctl-5 | stalls of 30 ms every 0.5 s raise D 2 to 3; 5 s later burst loss at 12 ms each way | D 4 only at 132 s; the same bursts at D 3 with no earlier raise: D 4 in 1.4 s | the next raise is the bursts' own: as without the first raise (3 at 12.1 s; smooth 4 at 11.8 s) |
+| ctl-6 | three machines; 25 ms and 12% loss between the two joiners only | back to 4 in 4 s, then down to 3 and up again every 50 to 100 s | D 4 by 24.4 s / 21.3 s, and no flapping |
+| proto-1 | three machines, the third never runs a frame | fixed (protocol 7): drop frame 0, the survivors go on and keep comparing state checks; before, both waited for ever (no record to repeat) |
+| proto-2 | a lobby joiner goes silent and is dropped; another joins; start | fixed: the start succeeds; before, it failed at once: "a left while the session was starting" |
+| proto-3 | A and B join, A leaves the lobby, C joins; start | fixed: indices 1 and 2 from the `Start`; before, B and C both had index 2 |
+| proto-4 | four machines, two leave within a few seconds, reports crossing a 20 ms link | fixed: one drop frame everywhere (the agreer's); before, 1145 and 1151 |
+| proto-4 late | four machines; the third's last records reach only the fourth, which reports them and quits before F is agreed | fixed: F from the reports of the hosts still in, both survivors go on; counting the fourth's report (1149) ended the session "records lost" |
+| proto-5 | one machine alone for 200,000 frames | fixed: 257 records kept at most; before, 199,683 (nothing pruned once no packet arrived) |
+| pace-3 | the joiner pauses 10 s at 30 s, the host 10 s at 70 s | fixed (the pacer, 12.9): D stays 2 and no machine counts a hold; before, D 2 to 3 at 42.2 s (a pause counted as one 10 s hold) |
+
+Passing scenarios check the simulator and the code it drives: a clean link keeps
+its D, under 1% held and over 99% speed for 10 minutes with two and four machines;
+under the `wifi-bad` preset with D moving, every machine switches at the same
+boundary and every view is the definition's; in the player, a clean pair shows
+"Network fine" with no slip, and a joiner at 90% is named slow on both machines.
+So do pauses of 10 and 30 s on each machine in turn: D stays (under either profile), nothing counts as a
+hold, both machines are back to full speed after each, and in the player neither is
+called slow; nor does a pause that begins while the machine is held (25 ms each way at a
+fixed D 2, a hold at most boundaries): the wait in progress is dropped at the pause. These numbers are the simulator's, not measured on hardware. With the
+pacer's 2 ms pump a lost record is sent again 12 ms on (`RESEND`) instead of with the
+next frame's, so loss at loopback latency (0.3 ms) no longer holds a boundary: ctl-4
+to 6 were given 8 to 25 ms of latency to keep showing what the delay rule does. A machine
+that leaves stops counting in the worst round trip (the panel's, the badge's; dead-3: a
+third machine 40 ms away kept the host's at 80 ms after it left). The verdict (docs/play.md,
+"The network badge and panel"; 12.10, "The verdict's facts") is checked as the sequence each
+machine shows over a session (`crates/play/src/netsim.rs`, `verdicts_*`):
+
+| scenario | each machine shows |
+|---|---|
+| clean, two and four machines, 90 s | fine throughout |
+| a joiner whose redraws come every 50 ms | fine throughout |
+| the joiner at 90% from 20 s (and at 97%) | fine, then Slow about the joiner on both (at 23 s; at 25 s), nothing between |
+| the joiner's clock 10% fast from 20 s, fixed D 3 | fine, then Ahead about the joiner on both at 23 s |
+| the Over Rev spike, sharp | fine, Network spikes 43 to 48 s (D 2 to 4 at 41 s: the holds before the raise), fine |
+| 30 s of 20 ms plus up to 70 ms each way from 40 s, sharp (D 5 at most) | fine, Network spikes 44 to 49 s, fine |
+| the link steps from loopback to 25 ms each way at 40 s (D 2 to 3 at 40.7 s) | fine, Network spikes 43 to 47 s (the holds before the raise, judged against the least D of the last 5 s), fine |
+| a 4 s outage both ways at 30 s | fine, "No records" at 32 s, Network spikes at 36 s (the records the outage made late), fine at 41 s, in that order |
+| three machines, 20 ms plus up to 70 ms each way between the second and third only, 40 to 70 s | fine, Network spikes on all three at 44 s, fine at 52 to 53 s, Network spikes at 60 s, fine at 67 to 68 s (before every pair counted: the first machine fine throughout, or ahead) |
+| three machines, the third at 90% from 20 s, leaves at 40 s | Slow about the third on the other two, Settling, fine; each change logged, and `net.txt` credits no holds to the one left |
+| three machines, the third's game stops 1.1 s at 40 s and 0.4 s again 350 ms after (issue #54) | fine, "p3 stopped for 1.1 s" on all three at 43.9 s (on the third, "This machine stopped"), fine at 48.9 s; never Slow, D 2 throughout (sharp; in the bare link both profiles keep D 2 and the target 2) |
+| three machines, the third at 90% from 40 s | fine, then Slow about the third on all three (43 s) |
+
+In real players (`make link-boot-matrix`, Sega Rally, Over Rev and Indy 500, scenarios a c d
+e f3 f4, 2026-12-20): 30 of 30 passed; every clean case read "Network fine" throughout, and
+in e (faults until 5 s past link ready) both machines of Sega Rally and of Indy 500 read
+"Network spikes" for a few seconds (2 to 10 of the last 186 to 288 records beyond the D of
+then, up to 79 to 107 ms), then fine; Over Rev's e stayed fine. A first run, before a slow
+session with every machine making its frames and nothing held was made fine, failed Sega
+Rally's f4: two joiners of four on one computer read "Settling" at 98% speed just after the
+warm-up. Run again with spikes read from every pair's rows (the same three games and
+scenarios, 2026-12-20): 30 of 30 passed; in e both machines of Sega Rally read "Network
+spikes" up to 109 ms and both of Indy 500 up to 91 ms (each pair's figure now the same on
+both machines; before, each machine gave its own count), then fine; Over Rev's e stayed fine.
+All 11 link games, scenarios a b c d e es f3 f4 (2026-12-20, with the judges of 12.10): 86 of
+86 passed, every clean and slow-joiner case "Network fine" throughout.
+
+The
+mutants of the review's test plan that this rule still has code for are killed: the
+change announced at `frame + 1` instead of `frame + D + 1` (D1b), a second change
+announced while one is still landing (D2), the rule never told the target (D4's
+counterpart now that the meter is gone) and a peer's reported held share read as 0 (S2).
+`make mutants` runs them again from the tree (tools/mutants.json, with the pacer's P7, P29 and
+P33 and the judges' own), each built and then run capped, one at a time.
+
+### 12.9 The network pacer (`linknet::NetPacer`)
+
+A network game's frames run on a timer, not on redraws. Until 0.21.0-rc7 the player ran a
+network game's frames only when the window redrew (and retried a held boundary every
+0.5 ms between redraws), and pumped the session only then: a machine whose redraws came
+50 ms apart made its frames in bursts, its acknowledgements and pongs left in bursts, the
+host read a 50 ms link on loopback (round trip p95 17 to 51 ms in the review's runs) and D
+rose for it; a hidden window (about one redraw a second) held the whole session; the
+launcher over a running game retried holds only at its own redraws; and the catch-up
+rules (`NET_CATCH_UP`, `NET_CATCH_UP_TIME`, the retry's `net_due` and `net_budget`) were
+there only to make up what late redraws had not run.
+
+`NetPacer` (`crates/linknet/src/pacer.rs`) has one rule. On each wake it pumps the
+session, then runs frames while the next one's due time on the machine's clock has
+passed (frame n + 1 is due 1/57.524 s after frame n, from the clock's anchor), passing
+each frame's boundary as it goes. A frame whose boundary is held is run once and only its
+boundary is tried again on later wakes; when it passes, the hold's time is lost (the
+clock starts again from the pass). It asks to be woken 0.5 ms later while held (`POLL`),
+otherwise at the next frame's due time or 2 ms on (`PUMP`), whichever is sooner. A wake
+that has run a frame period's worth of frames and still has more due returns at once, so
+input and redraws get a turn, and is woken again straight away. A machine still 8 frames
+or more behind its clock after a wake (`LAG_MAX`) is slow, not late: its clock starts
+again from then. The schedule slip (12.4) moves the anchor later. In the player the event
+loop wakes it (`about_to_wait`, a timer, nothing spins), whether the window redraws or
+not, and a redraw first lets it run what is due and then shows the newest frame; its
+bookkeeping (the audio rate, the panel) takes the frames run since the last redraw. The
+simulator (12.8) drives the same pacer.
+
+A pause runs nothing and keeps the session alive every 2 ms, telling the others it is
+paused (`wire::FLAG_PAUSED`). It is not a hold: the link's one hold timer (`NetLink`)
+stops at a pause of this machine and starts again after it, and a wait during which
+another machine said it was paused counts nowhere (stall counts, the held share sent and
+read by the delay rule, the slip, the hold strip). When the game runs again its clock
+starts from then, so there is no sprint to make up the pause; the verdict's windows start
+again after any machine's pause, as after the start, so a pause does not read as a slow
+machine.
+
+No player action pauses a network game: the menu is no pause (the game runs on under it),
+photo mode is refused ("not in a network game") and the launcher leaves the game. The pause
+is the simulator's and the player's test hook `REMODEL_TEST_NET_PAUSE=SECS@AT[,SECS@AT...]`
+(paused SECS seconds from AT seconds after the player started), which the owner's
+acceptance races use for their 20 s pauses. `make link-race-check` leaves out a freeze
+where a machine of the race logged a pause, within D + 1 frames of the frames it spans: in
+a real Sega Rally race over loopback (2026-12-20, `20@90` on the joiner and `20@140` on the
+host, both after the 60 s warm-up) the waiting machine stopped 2 frames off the paused
+one's frame each time (D 2), both pauses were left out on both machines and the race
+passed at 100% speed, lowest 5 s window 99%, no underrun outside the pauses.
+
+The pacer's tests (`make test`) run it on a made-up clock under a made-up event loop: over
+redraws 17, 33, 50, 100 and 1,000 ms apart and frames that cost 1, 5, 8 and 15 ms, with a
+2 ms draw, it makes 99% or more of its frames and pumps the session no further apart than
+2 ms plus a frame's cost plus the draw; a held frame is run once however often its
+boundary is tried; a hold's time is lost; a wake after a 120 ms block runs a frame
+period's worth and returns; a slip moves the next frames later; a pause runs nothing and
+starts the clock again after it. `REMODEL_TEST_EMU_MS=N` (each frame costs N ms more) and
+`REMODEL_TEST_BLOCK_MS=N` (each redraw that draws holds the main thread N ms more) put the
+same conditions on a real player (`make link-boot-matrix SCENARIOS="d5 d8 db"`). Measured
+on Sega Rally over loopback (two real players, 2026-12-19): with the joiner's redraws 50 ms
+apart, D stayed 2, both ran at 100%, and the host's round-trip p95 was 3 ms, as in the clean
+run (the rc7 code in the same runs: 34 ms clean against 53 ms, D 2 to 3; the review's: 17
+against 51 ms); with the joiner's frames costing 5 or 8 ms more, or its redraws holding its
+main thread 12 ms, D stayed 2 and the speed 98 to 100%, and the host's p95 was 6, 8 and 12
+ms: a busy main thread answers late by about as long as it is busy. `make
+link-slow-redraw-test`: 99% on the late machine, joiner and host.
+
+Not fixed by the pacer: the main thread still runs the frames, so a main thread blocked
+(in the draw hand-over, a long load) stops the frames and the pumps alike, and a wake can
+come later than asked when the event loop is busy. Only a network or emulation thread of
+its own would change that (not built; to be measured on a slower machine first).
+
+### 12.10 Lateness of records, and the delay rule that reads it
+
+The delay rule of rc7 (12.7) inferred "is D too short?" from the share of held boundaries.
+That share depends on D, on the offset between the machines' schedules and on their speed,
+so each raise was a guess, and a set of guards (cooldown, undo, futile, backoff, forget, the
+raise on time held) was added for the wrong guesses; the simulator's ctl-1 to 6 (12.8) were
+those guards getting in each other's way. The link review's proposal A measures what D is
+for instead (`linknet::late`; `NetLink::need`, `NetLink::rule`). It ran in shadow, logged
+beside the old rule, until stage 6 of the link-v2 work made it the rule.
+
+**The measure.** Each host stamps its own record of frame f when it publishes it, and every
+other host's record of frame f when it arrives (on the session's clock: the pump reads the
+socket every 2 ms, every 0.5 ms while held, 12.9, and a record it takes is stamped with the
+time of the pump before, when the socket was read empty, the earliest it can have come; so
+a machine busy making a frame, which reads nothing meanwhile, does not count its own frame
+time as the network's. Stamped when read, as first built, two `link-net --realtime` hosts
+of Sega Super GT that could not keep 60 frames a second (half their frames late by their own
+work) read a clean loopback link as up to a frame late and asked for D 3; stamped this way
+they keep D 2. The price: the measure is optimistic by up to the gap between two reads,
+which while a frame is made can be several ms, against a margin of a quarter frame; a stamp
+before this host's publish of the frame is negative lateness whether the record is read
+before the publish or after it). The lateness of host j's records at
+host i is `L_ij(f) = arrival_i(j, f) - publish_i(f)`, negative when j is ahead; host i passes
+its boundaries without waiting for j exactly when `L_ij <= (D - 1)` frames. For the same
+frame, `L_ij(f) + L_ji(f)` is the transit from j to i plus the transit from i to j: the
+publish times cancel, so the clocks' offset, which machine is held, a pause, a change of D
+and a slow machine all drop out. Its half is the network's share; `(L_ij(f) - L_ji(f)) / 2`
+is the offset between the two schedules (positive: i ahead). Every data packet carries the
+sender's lateness of the receiver's records for each frame it has measured since its last
+packet to the receiver, oldest first, 8 at most (the rest go in the next packet; 12.2), and
+the receiver adds its own for the same frames: a half-sum a frame, for every pair, at both
+ends, but for the packets lost. Each frame is sent once, so a packet that is otherwise not
+taken (its records start from one the receiver no longer holds) still gives its stamps. Sending only the newest frame
+measured, as first built, thinned one end: records that arrive together after a stall are
+measured together, and only the last and least late of them was sent back, so the end that
+did not see the stall never formed the stall's half-sums (the simulator's `late-stall`, 100
+ms stalls about once a second one way, 60 s, measured from frame 300 then: 178 half-sums of
+2 frames or more at the end that saw them and 85 at the other, 99th percentiles 40.8 and 23.4
+ms; sent whole, 178 and 179, 40.8 ms at both; measured from the link up as now, 190 and 191; the larger of the two ends, which `pairs` takes, had hidden it from the
+target, not from each end's histogram and offset). Adding two percentiles each over its own window, as the review first proposed, does not
+work: when the offset moves (a slow machine, a change of D, a pause) each side's window holds
+the old offset and the new for its length, and the sum of their high ends reads the move as
+lateness (in the simulator, a slow joiner read as D 3 for 9 s after every change of D, and
+the rule then followed the present one up). Nothing is measured before the link is up: from
+the first boundary at which every node's record that the views take says its board has
+started (what the game's "link ready" waits for; `NetLink` calls `Lateness::begin`); a node
+that has left counts as started, or a player who quits while the games load would stop the
+measure for good. Before
+it a machine is still loading its game and reads the network late by the load (its pump
+hitches), which is not the network: with the first 300 frames left out instead, as first
+built, a clean Sega Rally run over loopback measured a half-sum of 0.75 frames at 11.4 s, a
+quarter frame short of asking for D 3, while its link was ready at about 16 s. A pause
+cancels in the half-sum as the offset does (the paused machine's records are late by it at
+one end and the other's early by it at its own); a lateness over about 8.19 s does not fit
+the stamp's field (quarter ms, 16 bits), so the few records around a pause that long are not
+measured.
+
+**The rule.** Each host keeps the last half-sums per other host and sends a percentile of
+them in every packet, rounded up to the quarter frame; the smaller of that percentile over
+the whole window and over its newest `recent` half-sums, so the end of a spike shows within
+`recent` frames. Any host can then work out every pair, from both ends (the larger counts):
+a pair needs `D = 1 + ceil(half + 0.25)` (frames; a quarter frame of margin; the rounding up
+to the quarter never eats into it), and the target is the largest need of the pairs still
+in, within the adaptive range and the profile's ceiling. The rule, on the session host
+(`DelayRule`): raise to the target as soon as it is above D, lower by one once the target
+has stayed at or below D - 1 for the profile's calm (counted from the last moment it was
+above that level, so a long calm comes down a level a frame apart). Nothing else: the
+measure does not depend on D, so a raise cannot be futile and a lowering needs no undo.
+Changes go one at a time (a new one only once the last has landed on this host), each
+announced `D + 1` frames ahead as before (12.7).
+
+**Two profiles**, the same code with other numbers (`late::Tuning`), chosen by the session
+host (`remodel-play --host --net-delay sharp|smooth`, `link-net --net-delay`; no menu entry)
+and carried to the joiners in the start (`Params`, a byte after the adaptive range;
+protocol 7, an unknown value refused):
+
+| | sharp (default) | smooth |
+|---|---|---|
+| percentile | 95th | 99th |
+| window, recent | 575 (about 10 s), 288 (5 s) | 512 (about 9 s), 512 |
+| ceiling | 5 (lateness beyond: short holds) | 8 (the adaptive range's top) |
+| raise | at once | at once, at most once a second |
+| lower by one | after 2 s at or below D - 1 (the newest 5 s must fit it: about 7 s from a spike's end) | after 30 s at or below D - 1 |
+| the lobby's D | at most 5 | at most 8 |
+
+Sharp is the owner's arcade choice (2026-12-19): spikes cost a frame or two while they
+last and are gone seconds after; the 2 s of calm keep a percentile at the edge of a frame
+from moving D back and forth (`late-stall`, 100 ms stalls once a second one way: with no
+wait, D went 2 to 3 and back 16 times in a minute; with it, once to 3). The 2 s is at the
+edge on Wi-Fi-like faults: in `make link-net-test`'s `delay-adaptive-wifi` (2026-12-19, two
+runs) a lowering from 5 to 4 was undone 57 frames later on Sega Super GT, and in the second
+run 242 and 8 frames later on Sega Super GT and 24 frames later on Sega Touring Car (every
+hash matched); whether that is felt is for the owner's races (unconfirmed). Smooth is the
+review's rule: fewer holds through a spike, the extra frames kept longer.
+
+**The verdict's facts** (docs/play.md, "The network badge and panel"). The verdict reads
+the measure too, and each fact is one every machine has the same way: the worst pair's need
+against D (Network when it is more and frames are held); whether any pair's largest half-sum
+of the last 5 s (`late::BEYOND_SPAN`, 288; `Lateness::worst_ms`, sent by each end in every
+data packet as the lateness percentile is, the larger end taken) needed more than the least
+D of those seconds (Network spikes: a hold just before a raise was still the network's; a
+record needed more than D exactly when the largest did, and rounding it up to quarter
+frames never changes the D it needs). Every pair, not only this machine's: with three
+machines and spikes only between the other two, the third waits for two machines that wait
+for each other, and is ahead of them because of the network; it named itself ahead, or fine,
+while the other two said Network spikes. So spikes come before Ahead. The offset
+against each other machine, the median of its last 2 s (`late::OFFSET_SPAN`, 115: over the
+whole window a machine on a fast clock read as unexplained for 4 s before it read as
+ahead), from which each machine's lead over the one furthest behind (ahead at half a frame,
+lining up from the 2 ms the slip acts on); and the frames made against due (12.2), which
+names the slow machine on every screen whoever is held. The pings no longer feed it.
+
+**A machine that stops** (issue #54). A tester's PC stalled now and then for 0.2 to 2.2 s:
+its game ran nothing, every machine waited for it (as lockstep requires), and the panels
+then said it was too slow for the next seconds, though its speed was fine before and after:
+the stop counted as frames due it never made. A gap of `driver::STOP_MIN` (250 ms) or more
+between two calls of a machine's main thread into the link (a boundary tried, a pump, a
+keepalive) is a stop: a running machine calls every 2 ms or so (the pacer's pump), a slow
+one every frame, a paused one keeps the session alive. The stop is left out of that
+machine's frames made against due, as a wait for the others is, and out of a wait it
+interrupts (it is no hold); the longest of the last 5 s (`driver::STOP_NEWS`) goes in every
+data packet (12.2). The verdict names it, after "No records" and before everything else
+but Slow: "P3 stopped for 1.1 s: its game ran nothing, and every machine waited for it.
+Not counted as slowness". A machine slow all the time still makes too few frames outside
+any stop, and is still Slow. The delay rule does not move for a stop: the records the
+stopped machine sends after it come late by the stop, and its lateness of the others'
+records is early by as much, so the pair's half-sum (12.10, above) does not change; in the
+simulator neither profile's target leaves 2. Checked in the simulator (12.8; the bare
+link's `issue_54_*`: D and the target under both profiles, a stop in a hold not counted as
+a hold, the stops not counted as frames due). **Not confirmed** on the tester's machines.
+
+**Logged.** `--perf-log`'s `late` line a second (`late D 2 target 2 profile sharp pairs
+P1-P2 0.25 offset P2 +1.2`), the `delay` line of each change (with the pair that asked) and
+`net.txt`'s `delay` line (the profile) and `lateness` section (docs/play.md, "Lateness").
+The panel's Delay row says `Delay (auto, sharp)`. `make link-boot-matrix` reads the `late`,
+`delay` and `net` lines and judges them (below, "Judged in real players"); `make
+link-race-check` reads the same lines from two real machines' `--perf-log` files.
+
+**The Over Rev spike** (`REMODEL_NET_FAULTS=overrev-spike`, docs/play.md "Test hooks"): a
+measured two-machine Over Rev race went from a 25 ms round trip to about 62 ms on average
+(95th percentile about 93 ms) in bursts mid-race. The preset is 12.5 ms each way for 40 s,
+then 20 s of eight bursts (2 s of 18.8 + up to 33.7 ms each way, 0.5 s calm between), every
+minute; its test checks those round trips. In the simulator, two machines from D 2:
+
+| calm | sharp | smooth |
+|---|---|---|
+| the preset's 12.5 ms each way (D 2) | 3 at 40.9 s, 4 at 41.4 s; 2 at 66.4 s (6.9 s after the spike's end); the same the next minute; never above 4 | 4 at 41.3 s; 2 at 98.5 s (39 s after the end) |
+| 15 ms each way (the half-sum's 95th percentile over three quarters of a frame: D 3) | 3 at 1.3 s; 4 at 41.2 s; 3 at 66.3 s; the same the next minute | 3 at 1.3 s; 4 at 40.3 s; 3 at 98.4 s |
+
+**In the simulator** (`make link-sim`; every scenario's line gives the D path):
+
+| scenario | rc7 rule | sharp | smooth |
+|---|---|---|---|
+| clean, 2 and 4 machines, 10 min | D 2 | D 2 | D 2 |
+| clean, 4 machines, the lobby's D 3 | D 3 | D 2 at 3.3 s | D 2 at 31.3 s |
+| 50 ms each way from the start (D 2) | D 2 at half speed | D 5 at 2.5 s | D 5 at 2.5 s |
+| 50 ms each way from 20 to 80 s | - | 5 at 21.2 s, 2 at 87 s | 5 at 20.4 s, 2 at 119 s |
+| 60 ms stalls every 2 s (about 3% late) from 20 to 80 s | - | D 2 (under 5 in 100: holds) | 3 at 23 s, 2 at 116 s |
+| 5% loss, 2 ms each way | - | D 2 | D 2 |
+| 25 ms each way from D 3, then calm | - | 5 at 11.1 s, 3 at 36.9 s | 5 at 11.4 s, 3 at 69.1 s |
+| pace-3, and 5 s and 10 s pauses on each machine | D 2 | D 2 | D 2 |
+| three machines, 25 ms only between the two joiners | D 4 at 9 s, 3 at 34 s | target 3 from the joiners' rows; back to 2 when one leaves | the same |
+| `late-stall`: 100 ms stalls about once a second, one way | D 3 at 8 s | D 3 at 5.7 s; the same half-sums at both ends | - |
+| `wifi-bad` preset, three machines, 120 s | D 4 at 11.7 s, 5 at 19.8 s, 6 at 58 s, 7 at 91 s | D 4 at 2.0 s, 5 at 91.8 s, 4 at 94.0 s | - |
+
+These are the simulator's numbers. **Judged in real players** (`make link-boot-matrix`, two to
+four `remodel-play` players over loopback, each on a headless sway; every link game, 2026-12-20,
+86 of 86 cases passed). Each case is judged from 5 s after frame 0 to the frame the harness waits
+for (link ready + 20 s, e + 30 s, es + 80 s; the players being stopped after it hold each other). Clean
+(a, b, c, f3, f4) and a slow joiner (d): D never above the D the session started with, held share
+under 2% (at most 0.14% on any of the 158 players), no underrun clean (none), a slow joiner's
+underruns at most the clean run's + 1 (none), and for d the host's round-trip p95 within 5 ms of
+the clean run's. Spikes (e: 15 ms of latency, 30 of jitter, 2% loss and 120 ms stalls every 4 s on
+every player's sends until 5 s after the clean run's link ready, then clean; the lobby's D 5,
+which in e is already sharp's ceiling, so there the host's rise cannot fall short and is judged
+in es only, as sharp's rise is in the simulator and `make link-net-test`'s Wi-Fi-like case;
+the host on sharp in e, on smooth in es): on the host, the lateness target never stays above D for 5 s
+(a target a second above D right after a raise, back the next second, is one change at a time
+at work, not a rise missed: smooth raises at most once a second), and no raise goes more than 1 above what the lateness asked for (the
+`delay` line's figure; the once-a-second `late` lines can miss a target that moved between
+them); on every player D within the profile's ceiling, no raise once the target is back at 2,
+and D back at 2 after that, timed by the `delay` line of the change to 2 (sharp within 10 s,
+smooth within 60 s, as in the simulator and the races; it asked only for a lowering by one within
+40 s, which a smooth rule stalled at 3 or 4 would pass); a run that ends sooner after the calm is noted "not judged", which
+is why e runs 30 s past link ready: at 20 s it ended 10.0 to 11.1 s after the calm and a second
+of jitter would have switched the judge off, and es 80 s: at 70 s it ended 55 to 58 s after the
+calm, short of the 60 s). Re-run of e on all 11 games with this judge (2026-12-20, 11 of 11
+passed): D at 2 2.1 to 2.9 s after the target was back at 2, on every player; speed 98 to 100%,
+lowest window 93 to 99%. Re-run of es at 80 s (2026-12-20, 11 of 11 passed; Sega Rally's first
+run, made while `make check-changed` loaded the machine, had a 5 s window at 78 to 80% and passed
+run again alone): D at 2 30.2 to 31.0 s after the target was back at 2 on every player, each run
+judged 65 to 68 s past it; speed 99 to 100%, lowest window 92 to 99%. Measured:
+
+| | sharp (e) | smooth (es) |
+|---|---|---|
+| target at most (11 games) | 4 or 5 (the ceiling) | 5 to 8 |
+| D at most | the lobby's 5 | 5 to 8 (7 on six games, 8 on Super GT) |
+| back to 2, s after frame 0 | 13 to 28 (Sega Rally the last: its link is ready at 16 s) | 45 to 61 |
+| speed, average / lowest 5 s window | 98 to 100% / 92 to 98% | 99 to 100% / 92 to 97% |
+| held share (host, joiner) | 0 to 0.7%, 0.4 to 1.8% | 0 to 0.3%, 0.2 to 0.6% |
+| underruns (host, joiner) | 0 to 5, 1 to 7 | 0 to 5, 1 to 6 |
+
+Smooth keeps the extra frames longer and holds less through the spike; sharp is back in seconds
+and holds a little more. Which is felt as better is for the owner's races (`make
+link-race-check`). Until stage 6 the lateness rule ran in shadow beside the held-share rule;
+its measured comparison (the target above the old rule's D by up to 2 for 1 to 3 s in e, as
+the owner's restated criterion of 2026-12-19 allowed) is in the git history of this section.
+
+Not yet run: a logged session between two machines; the owner's own races will give it
+(deferred by the owner, 2026-12-19).
 
 ## 13. Internet play, next (not built)
 
@@ -1811,7 +2249,7 @@ The game accepts two nodes only (any other total is "Illegal Nodes"), so `max_no
 - `SettingsStore::BackupRam`, `SumKind::Table` and `RecordCrc::table`; `Model2Bus::settings_load` and
   `settings_dump` (the three stores in one place); `RecordCrc::fix` copies a second copy up to the end of the image.
 - `remodel-linknet`: a block was limited to 1,024 bytes; it is now 1,792 (`wire::MAX_BLOCK`) and a datagram is
-  read up to 2,000 bytes. A record of a block that changed all over is as large as the block (about 1.85 KB), so
+  read up to 2,000 bytes (4,096 from protocol 7: 12.2). A record of a block that changed all over is as large as the block (about 1.85 KB), so
   the IP layer fragments that datagram on an Ethernet link; the delta coding sends far less than that in play
   (286 bytes a frame in a fight).
 - No other hub change: other games' hashes are untouched (`make link-net-test GAMES="daytona srallyc"`).
@@ -1829,11 +2267,10 @@ All run on the shared development machine, with `--jit` (which gives the interpr
   health bars mirrored.
 - `make link-net-test GAMES=von`: clean D=2 and 5% loss D=6 give each host the hash of `link-run`'s node; the scripted and the Wi-Fi-like delay changes, the host found by
   mDNS, a polite leave, a kill and the host leaving with two hosts, a leave with a delay change in flight, a settings byte that differs and a damaged record all pass. (There is no
-  three-host case: the game takes two nodes.) The strict form of `delay-adaptive-clean` (the adaptive rule must not move D on a clean link) needs a game that holds 60 Hz, and `von`
-  does not: a single machine's frame times (`remodel run`, `--jit`, coin, start and shots, 3,106 frames) are 5.0 ms median but have five frames over 33 ms (worst 50 ms at frame 1041,
-  the machine select's loads), so the rule raises D at about frames 1070, 1310 and 2820 even on a quiet link (144 stalls in 4,000 boundaries, longest 30 ms). For `von` that case therefore
-  expects "any" change (`ADAPT_CLEAN` in the script) and still has to pass what matters: each host's hash equals `link-run --delay-at` with the schedule the hosts logged. (`stcc` and
-  `skisuprg` pass the strict case, at load 16-17; `daytona`, untouched, failed it at load 23.)
+  three-host case: the game takes two nodes.) `delay-adaptive-clean` is strict for `von` too since the delay rule reads the records' lateness (12.10):
+  a single machine's frame times (`remodel run`, `--jit`, coin, start and shots, 3,106 frames) are 5.0 ms median with five frames over 33 ms (worst 50 ms at frame 1041,
+  the machine select's loads), which made the held-share rule raise D at about frames 1070, 1310 and 2820 on a quiet link (144 stalls in 4,000 boundaries, longest 30 ms);
+  a machine's own slow frame cancels out of the lateness, so D now stays 2 (`make link-net-test GAMES=von`, 2026-12-19: schedule none, 9 late frames on the hosts).
 - `make link-free-play-test GAMES=von`: deterministic, differs without free play, and a host with `--free-play` and a joiner without end on `link-run`'s hashes (the settings record
   goes with the session's parameters: `Params::base` is up to 1,280 bytes now, `wire::MAX_BASE`; `von`'s image is 1,048). A start press does not begin a game on free play before the
   "PRESS START BUTTON" screen: the script presses at 1100, 1500, 1900 and 2300; the next prompt, "ENGAGE OTHER PLAYER?", takes the default.

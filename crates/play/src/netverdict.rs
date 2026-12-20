@@ -3,29 +3,38 @@
 //! machine is the cause), the counters kept in every network game, and the
 //! texts made from them: the `net.txt` of a report, the perf-log lines.
 //!
-//! The verdict is a pure function of numbers this machine has: its own held
-//! share and speed, each peer's held share (which the peers send) and the
-//! newest frame each has said it made. No other machine's pacing is known
-//! here, so a peer that is ahead is named without a reason. The thresholds
-//! come from the approved mock-up; "too slow" and "network" have no measured
-//! case yet and are marked as such in docs/play.md.
+//! The verdict is a pure function of facts this machine has, each the same
+//! measure on every machine (docs/hw/link-board.md 12.10): every machine's
+//! held share (its own and the ones the peers send, all over the same 4 s) and
+//! its frames made against the frames due with its waits left out (so a slow
+//! machine reads low on every screen, and one held by it does not); the
+//! lateness of the records (the pairs' half-sums, which no machine's speed or
+//! schedule moves); each machine's schedule against this one's (the offset);
+//! and the wait in progress. A network verdict needs lateness evidence, a slow
+//! one a machine that makes too few frames, an ahead or lining-up one an
+//! offset.
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 
-/// Speed (percent of the arcade clock) under which the session is slow.
+/// Speed (percent of the arcade clock) under which the session is slow, and the share of its
+/// frames due (percent) under which a machine is the slow one.
 pub const SLOW_BELOW: f64 = 98.5;
 /// Held share (percent) from which a machine is called held, and from which it shows red.
 pub const HELD_NOTE: f64 = 10.0;
 pub const HELD_RED: f64 = 30.0;
-/// A machine is ahead of the others by at least this many frames.
+/// A machine whose schedule is at least this many frames ahead of the furthest behind, and held,
+/// runs ahead; under it, a held machine ahead by an offset the schedule slip acts on
+/// (`pacing::Slip::LEAST`) is being lined up.
 pub const LEAD_MIN: f64 = 0.5;
+/// A wait in progress this long (s) is records not coming at all (the panel's "Waiting for" too).
+pub const SILENT_S: f64 = 0.25;
 /// Boundaries in the strip: ten seconds at the arcade clock.
 pub const STRIP: usize = 575;
 
 /// The start of a session, in boundaries (ten seconds at the arcade clock), in which no verdict
-/// is shown: the windows it is read from (held share 10 s, speed 5 s, the peers' share 4 s) and a
-/// steady offset between two machines starting apart all settle in it.
+/// is shown: the windows it is read from (held share 4 s, speed and frames made 5 s, the
+/// lateness) and a steady offset between two machines starting apart all settle in it.
 pub const WARM: u64 = STRIP as u64;
 
 /// Whether `boundaries` passed is still the start.
@@ -39,11 +48,15 @@ pub struct Machine {
     /// Its host index in the session (stable when another host leaves).
     pub host: usize,
     pub name: String,
-    /// The share of its boundaries it says it held (percent).
+    /// The share of its boundaries it says it held (percent, the last 4 s).
     pub held_pct: f64,
-    /// Frames it is ahead of the slowest machine, smoothed.
-    pub lead: f64,
-    pub rtt_ms: Option<f64>,
+    /// Its frames made against due, its waits left out (percent), as it says.
+    pub made_pct: Option<f64>,
+    /// How far its schedule is ahead of the machine furthest behind, ms (None: not measured).
+    pub lead_ms: Option<f64>,
+    /// The longest stop of its game of the last few seconds, s, as it says
+    /// (`linknet::driver::STOP_MIN`; issue #54).
+    pub stopped_s: Option<f64>,
 }
 
 /// What [`decide`] reads.
@@ -51,44 +64,42 @@ pub struct Machine {
 pub struct Input<'a> {
     /// The session's speed, percent of the arcade clock, once measured.
     pub speed: Option<f64>,
-    /// This machine's emulation time per frame, ms.
+    /// This machine's emulation time per frame, ms, and its redraws a second (for the wording of
+    /// a slow machine's line).
     pub emulate_ms: Option<f64>,
-    /// This machine's held share (percent, last 10 s), and how far ahead it is.
+    pub redraws: Option<f64>,
+    /// This machine's host index in the session (ties between machines go to the lowest).
+    pub host: usize,
+    /// This machine's held share (percent, the last 4 s: the measure the peers send), its frames
+    /// made against due, and how far its schedule is ahead of the furthest behind (ms).
     pub held_pct: f64,
-    pub lead: f64,
-    /// D now, and the D the round trip's 95th percentile asks for.
+    pub made_pct: Option<f64>,
+    pub lead_ms: Option<f64>,
+    /// The longest stop of this machine's game of the last few seconds, s.
+    pub stopped_s: Option<f64>,
+    /// How long the boundary now held has waited, s.
+    pub waiting_s: Option<f64>,
+    /// D now.
     pub delay: usize,
-    pub asks: Option<usize>,
-    /// The worst round trip, ms.
-    pub rtt_ms: Option<f64>,
+    /// The worst pair: the D its half-sum needs (unclamped) and the half-sum, frames.
+    pub need: Option<(usize, f64)>,
+    /// The pair whose records of the last 5 s came latest beyond the D of those seconds (the
+    /// least), of every pair of the session.
+    pub spike: Option<Spike>,
     pub peers: &'a [Machine],
-    /// The rate of the display this machine follows, if it follows one.
-    pub display_hz: Option<f64>,
-    /// A steady offset is being corrected (the schedule is slipping, or has just): a machine
-    /// held for it is not reported as ahead.
-    pub suppress_ahead: bool,
     /// How far this machine's schedule was moved later in the last ten seconds, ms: the correction in
     /// progress (for the line that says the machines are being lined up), not the session's total.
     pub slip_ms: f64,
-    /// How many times a second this machine redraws (over the speed's window), once measured.
-    pub redraws: Option<f64>,
-    /// The share of the last seconds this machine spent waiting for the others' records
-    /// (percent), and the mean wait, ms.
-    pub hold_time_pct: Option<f64>,
-    pub hold_mean_ms: Option<f64>,
-    /// The worst round trip's 95th percentile, ms.
-    pub p95_ms: Option<f64>,
 }
 
-/// A machine that loses at least this share of its time (percent) to holds, each lasting about a
-/// frame or more, on few of its boundaries, is slowed by late packets: not by its display, and not
-/// by a slow peer, which holds this one on a third of its boundaries or more (the rc6 Sega Rally
-/// host at 62%: held 34%, holds of 17 ms and over).
-pub const SPIKE_TIME_PCT: f64 = 5.0;
-/// (Under the 16.7 ms the delay's time trigger asks for on purpose: the verdict explains a loss
-/// already seen, so it is a little more ready to name it than D is to change.)
-pub const SPIKE_MEAN_MS: f64 = 12.0;
-pub const SPIKE_MAX_HELD_PCT: f64 = 15.0;
+/// A pair of machines whose records came later than D covered: the largest half-sum of the last
+/// 5 s (ms), from the rows every machine sends, so every machine finds the same pair.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spike {
+    pub a: Who,
+    pub b: Who,
+    pub worst_ms: f64,
+}
 
 /// An emulation time a frame (ms) under which a machine that still makes too few frames is not
 /// held up by its CPU: over half the arcade's frame period it might be.
@@ -99,7 +110,34 @@ pub enum Kind {
     Fine,
     Ahead,
     Slow,
+    /// A machine's game stopped for a moment (issue #54): no slowness, no network.
+    Stopped,
     Network,
+}
+
+/// Which verdict, finer than its [`Kind`]: each has its own line, and a change between two of the
+/// same kind is a change (it settles and is logged).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Case {
+    /// Fine.
+    Fine,
+    Alone,
+    /// A machine a little ahead, the schedule slip moving it.
+    Lining,
+    /// Held, or slow, with no cause found yet.
+    Settling,
+    /// Ahead.
+    Ahead,
+    /// Slow.
+    Slow,
+    /// A machine's game stopped for a moment, and every machine waited for it.
+    Stopped,
+    /// Network: the link needs more D than is set.
+    Late,
+    /// Network: records beyond what D covers, now and then.
+    Spikes,
+    /// Network: no records for a while.
+    Silent,
 }
 
 /// The machine a verdict is about: this one, or another by its host index in the session.
@@ -112,6 +150,7 @@ pub enum Who {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Verdict {
     pub kind: Kind,
+    pub case: Case,
     pub who: Option<Who>,
     /// The last row of the Network section: "Ahead", "Slow", "Network" or "Others".
     pub label: &'static str,
@@ -126,6 +165,24 @@ impl Verdict {
     pub fn wrong(&self) -> bool {
         self.kind != Kind::Fine
     }
+
+    /// What tells two verdicts apart (a change of it settles, and is logged).
+    pub fn key(&self) -> (Case, Option<Who>) {
+        (self.case, self.who)
+    }
+
+    /// The verdict before there is one.
+    pub fn starting() -> Verdict {
+        fine(Case::Fine, "level".into(), "Network starting.".into())
+    }
+}
+
+fn fine(case: Case, row: String, line: String) -> Verdict {
+    Verdict { kind: Kind::Fine, case, who: None, label: "Others", row, cause: String::new(), line }
+}
+
+fn network(case: Case, row: String, cause: String, line: String) -> Verdict {
+    Verdict { kind: Kind::Network, case, who: None, label: "Network", row, cause, line }
 }
 
 fn who_name(i: &Input, w: Who, cap: bool) -> String {
@@ -136,209 +193,258 @@ fn who_name(i: &Input, w: Who, cap: bool) -> String {
     }
 }
 
-/// The verdict for `i`: Slow is looked for first (a session under [`SLOW_BELOW`] percent speed
-/// is waiting for its slowest machine, the one held least), then a link that asks for more D
-/// than is set while frames are held, then a machine held on [`HELD_NOTE`] percent of frames
-/// that is ahead of the others; a machine held on [`HELD_RED`] percent with no cause found is
-/// the network's. Otherwise fine.
+/// Frames of `ms`.
+fn frames(ms: f64) -> f64 {
+    ms / linknet::late::FRAME_MS
+}
+
+/// The verdict for `i`, in this order:
+///
+/// 1. Slow: the session is under [`SLOW_BELOW`] percent speed and a machine makes under
+///    [`SLOW_BELOW`] percent of its frames due: the one making fewest is named, on every machine.
+/// 2. Network, no records: a wait in progress of [`SILENT_S`] or more.
+/// 3. Stopped: a machine's game ran nothing for `linknet::driver::STOP_MIN` or more in the last
+///    few seconds (a stalled PC; every machine waited for it, as lockstep requires): the one
+///    stopped longest is named with the stop's length, on every machine. The stop is left out of
+///    its frames made against due (as a wait is), so it never reads as slow (issue #54); a
+///    machine slow all the time still is (1).
+/// 4. With the session slow or a machine held on over [`HELD_NOTE`] percent: Network when the
+///    worst pair's half-sum needs more D than is set.
+/// 5. With the session slow or a machine held: Network spikes when records of any pair of the
+///    last 5 s came later than the D of those seconds covered. (Before Ahead: a machine whose
+///    own pairs are clean, waiting for two that wait for each other, is ahead of them because of
+///    the network.)
+/// 6. With a machine held on over [`HELD_NOTE`] percent, the one held most: ahead when its
+///    schedule is [`LEAD_MIN`] frames or more ahead of the furthest behind.
+/// 7. With a machine held: lining up when the one held most is ahead by an offset the slip acts
+///    on; else (or slow) settling, no cause found yet.
+/// 8. Otherwise fine.
 pub fn decide(i: &Input) -> Verdict {
     // Alone (the others have left) there is no one to wait for or be ahead of.
     if i.peers.is_empty() {
-        return Verdict {
-            kind: Kind::Fine,
-            who: None,
-            label: "Others",
-            row: "alone".into(),
-            cause: String::new(),
-            line: "Racing on alone.".into(),
-        };
+        return fine(Case::Alone, "alone".into(), "Racing on alone.".into());
     }
-    let most_peer = i.peers.iter().map(|p| p.held_pct).fold(0.0, f64::max);
-    // Slow because of waits that are few and long: the network's spikes, though few boundaries
-    // are held (Over Rev, rc6: 89.5% speed, held on 7% of boundaries, 12% of the time, 33 ms a hold).
-    if let (Some(speed), Some(t), Some(m)) = (i.speed.filter(|s| *s < SLOW_BELOW), i.hold_time_pct, i.hold_mean_ms) {
-        if t >= SPIKE_TIME_PCT && m >= SPIKE_MEAN_MS && i.held_pct < SPIKE_MAX_HELD_PCT {
-            let rtt = i.p95_ms.or(i.rtt_ms).map_or("-".to_string(), |r| format!("{r:.0} ms"));
-            return Verdict {
-                kind: Kind::Network,
-                who: None,
-                label: "Network",
-                row: format!("held {t:.0}% of the time · {m:.0} ms a hold"),
-                cause: format!("Network spikes · {t:.0}% of the time held"),
-                line: format!(
-                    "Network spikes: this machine makes {speed:.0}% of the frames, waiting {t:.0}% of its time for the others' records in holds of {m:.0} ms on {:.0}% of boundaries (round trip p95 {rtt}, D = {}).",
-                    i.held_pct, i.delay
-                ),
-            };
+    let slow = i.speed.filter(|s| *s < SLOW_BELOW);
+    if let Some(speed) = slow {
+        // Every machine's figure as the peers have it (whole percent, `wire::Data::made_pct`),
+        // this one's too, and a tie to the lowest host: every machine names the same one.
+        let mut made = vec![(i.host, Who::Me, i.made_pct.map(|m| f64::from(linknet::wire::made_byte(m))))];
+        made.extend(i.peers.iter().map(|m| (m.host, Who::Peer(m.host), m.made_pct)));
+        let fewest = made
+            .into_iter()
+            .filter_map(|(h, w, m)| Some((h, w, m.filter(|m| *m < SLOW_BELOW)?)))
+            .min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
+        if let Some((_, who, made)) = fewest {
+            return slow_verdict(i, who, speed, made);
         }
     }
-    if let Some(speed) = i.speed.filter(|s| *s < SLOW_BELOW) {
-        // The machine the others wait for: held least. This one unless a peer is held less
-        // while this one is held.
-        let slowest_peer = i.peers.iter().min_by(|a, b| a.held_pct.total_cmp(&b.held_pct));
-        let who = match slowest_peer {
-            Some(m) if i.held_pct > HELD_NOTE && m.held_pct < i.held_pct => Who::Peer(m.host),
-            _ => Who::Me,
+    if let Some(w) = i.waiting_s.filter(|w| *w >= SILENT_S) {
+        let whose = match i.peers {
+            [p] => format!("{}'s", p.name),
+            _ => "the others'".to_string(),
         };
-        let (row, cause, line) = match who {
-            Who::Me => {
-                let ms = i.emulate_ms.map_or(String::new(), |m| format!(" · {m:.1} ms"));
-                let others = match i.peers {
-                    [p] => p.name.clone(),
-                    _ => "the others".to_string(),
-                };
-                let verb = if i.peers.len() == 1 { "waits" } else { "wait" };
-                // Fast emulation and not held itself: neither its emulation nor a wait for the others
-                // holds it down (they wait for it, it waits for none), so what paces its redraws
-                // (display, compositor, presenting, drawing) is suspected. Said with what is known.
-                let line = match i.emulate_ms.filter(|m| *m < FAST_EMULATION_MS && i.held_pct <= HELD_NOTE) {
-                    Some(m) => {
-                        let redraws = i.redraws.map_or(String::new(), |r| format!(", {r:.0} redraws a second"));
-                        format!(
-                            "This machine makes {speed:.0}% of the frames ({m:.1} ms a frame{redraws}) and is held on {:.0}% of boundaries: its emulation is fast and nothing holds it, so check its display or pacing. {others} {verb}.",
-                            i.held_pct
-                        )
-                    }
-                    None => {
-                        let each = i.emulate_ms.map_or(String::new(), |m| format!("{m:.1} ms a frame, "));
-                        format!("This machine is too slow ({each}{speed:.0}% speed): {others} {verb}.")
-                    }
-                };
-                (format!("this machine · {speed:.1}%{ms}"), format!("This machine too slow · {speed:.0}% speed"), line)
-            }
-            Who::Peer(h) => {
-                let m = i.peers.iter().find(|m| m.host == h).expect("a peer of the input");
-                (
-                    format!("{} · {speed:.1}% speed · held {:.0}%", m.name, m.held_pct),
-                    format!("{} too slow · {speed:.0}% speed", m.name),
-                    format!(
-                        "{} is too slow ({speed:.0}% speed): this machine waits on {:.0}% of frames. Its own screen says why.",
-                        m.name, i.held_pct
-                    ),
-                )
-            }
-        };
-        return Verdict { kind: Kind::Slow, who: Some(who), label: "Slow", row, cause, line };
+        return network(
+            Case::Silent,
+            format!("no records for {w:.1} s"),
+            format!("No records for {w:.0} s"),
+            format!(
+                "No records: this machine has waited {w:.1} s for {whose}. The network, or a machine that has stopped."
+            ),
+        );
     }
-    let worst_held = i.held_pct.max(most_peer);
-    if worst_held > HELD_NOTE {
-        // The round trip asks for more than is set: the link, not a machine.
-        if let Some(asks) = i.asks.filter(|a| *a > i.delay) {
-            let rtt = i.rtt_ms.map_or("-".to_string(), |r| format!("{r:.0} ms"));
-            return Verdict {
-                kind: Kind::Network,
-                who: None,
-                label: "Network",
-                row: format!("round trip {rtt} · asks D {asks}"),
-                cause: format!("Network trouble · round trip {rtt}"),
-                line: format!(
-                    "Network trouble: the round trip ({rtt}) asks for a delay of {asks} and {} is set; {worst_held:.0}% of frames are held.",
+    if let Some(v) = stopped(i) {
+        return v;
+    }
+    let worst_held = i.peers.iter().map(|p| p.held_pct).fold(i.held_pct, f64::max);
+    let held = worst_held > HELD_NOTE;
+    if slow.is_some() || held {
+        if let Some((need, half)) = i.need.filter(|n| n.0 > i.delay) {
+            return network(
+                Case::Late,
+                format!("needs D {need} · D {}", i.delay),
+                format!("Network slow · needs D {need}"),
+                format!(
+                    "The network is slower than D allows: the records arrive {half:.2} frames late both ways, which needs D = {need}, and D is {}; {worst_held:.0}% of frames are held.",
                     i.delay
                 ),
-            };
+            );
         }
-        // The machine held most that is ahead of the others.
-        let mut cand: Vec<(Who, f64, f64)> = vec![(Who::Me, i.held_pct, i.lead)];
-        cand.extend(i.peers.iter().map(|m| (Who::Peer(m.host), m.held_pct, m.lead)));
-        let ahead = cand
-            .into_iter()
-            .filter(|(_, held, lead)| *held > HELD_NOTE && *lead >= LEAD_MIN)
-            .max_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((who, held, lead)) = ahead.filter(|_| !i.suppress_ahead) {
-            let name = who_name(i, who, false);
-            let cause = match who {
-                Who::Me => match i.display_hz {
-                    Some(hz) => format!("This machine ahead · {hz:.0} Hz display"),
-                    None => "This machine ahead · check its pacing".to_string(),
-                },
-                Who::Peer(_) => format!("{name} ahead · check its display or pacing"),
-            };
+        if let Some(v) = spikes(i, worst_held) {
+            return v;
+        }
+    }
+    if held {
+        // The machine held most (this one on a tie), and how far ahead it is.
+        let (who, h, lead) = i
+            .peers
+            .iter()
+            .map(|m| (Who::Peer(m.host), m.held_pct, m.lead_ms))
+            .fold((Who::Me, i.held_pct, i.lead_ms), |a, b| if b.1 > a.1 { b } else { a });
+        let name = who_name(i, who, false);
+        if let Some(lead) = lead.filter(|l| frames(*l) >= LEAD_MIN) {
+            let f = frames(lead);
             let line = match who {
-                Who::Me => match i.display_hz {
-                    Some(hz) => format!(
-                        "This machine runs ahead (held {held:.0}%): it follows its {hz:.0} Hz display. Network fine."
-                    ),
-                    None => format!("This machine runs ahead (held {held:.0}%): check its pacing. Network fine."),
-                },
-                Who::Peer(_) => {
-                    format!("{name} runs ahead (held {held:.0}%): check its display or pacing. Network fine.")
-                }
+                Who::Me => format!(
+                    "This machine runs ahead of the others by {f:.1} frames (held {h:.0}%, makes {} of its frames due): check its pacing. Network fine.",
+                    i.made_pct.map_or("-".into(), |m| format!("{m:.0}%"))
+                ),
+                Who::Peer(_) => format!("{name} runs ahead by {f:.1} frames (held {h:.0}%): check its pacing. Network fine."),
+            };
+            let cause = match who {
+                Who::Me => "This machine ahead · check its pacing".to_string(),
+                Who::Peer(_) => format!("{name} ahead · check its pacing"),
             };
             return Verdict {
                 kind: Kind::Ahead,
+                case: Case::Ahead,
                 who: Some(who),
                 label: "Ahead",
-                row: format!("{name} · held {held:.0}% · +{lead:.1}"),
+                row: format!("{name} · held {h:.0}% · +{f:.1}"),
                 cause,
                 line,
             };
         }
-        if worst_held > HELD_RED && !(i.suppress_ahead && ahead.is_some()) {
-            return Verdict {
-                kind: Kind::Network,
-                who: None,
-                label: "Network",
-                row: format!("held {worst_held:.0}% · no machine ahead"),
-                cause: format!("Held on {worst_held:.0}% of frames"),
-                line: format!(
-                    "Frames are held on {worst_held:.0}% of boundaries and no machine is ahead or slow: look at the network."
+        if let Some(lead) = lead.filter(|l| *l >= crate::pacing::Slip::LEAST.as_secs_f64() * 1000.0) {
+            let cap = who_name(i, who, true);
+            // The slip is this machine's own: its figure goes only with a line about this machine.
+            let line = match who {
+                Who::Me if i.slip_ms >= 1.0 => format!(
+                    "{cap} is a little ahead ({lead:.0} ms, held {h:.0}%); lining the machines up (schedule moved {:.0} ms in the last 10 s).",
+                    i.slip_ms
                 ),
+                Who::Me => format!("{cap} is a little ahead ({lead:.0} ms, held {h:.0}%)."),
+                Who::Peer(_) => {
+                    format!("{cap} is a little ahead ({lead:.0} ms, held {h:.0}%); the machines are lining up.")
+                }
             };
+            return fine(Case::Lining, format!("lining up · {name} held {h:.0}%"), line);
         }
     }
-    // A steady offset the schedule slip is correcting (a machine early by a few ms, not a frame): said
-    // plainly and not as a fault, whoever is held most.
-    if i.suppress_ahead && worst_held > HELD_NOTE {
-        let (who, held) = if i.held_pct >= most_peer {
-            (Who::Me, i.held_pct)
-        } else {
-            let m = i.peers.iter().max_by(|a, b| a.held_pct.total_cmp(&b.held_pct)).expect("a peer is held most");
-            (Who::Peer(m.host), m.held_pct)
+    if slow.is_some() || held {
+        // Held with no cause found, or slow while a machine's frames made are not known yet: not
+        // "fine", though nothing is shown as wrong yet. (Slow with every machine making its
+        // frames and nothing held is a passing dip: the network is fine and no machine is short.)
+        let unknown = i.made_pct.is_none() || i.peers.iter().any(|p| p.made_pct.is_none());
+        let line = match slow {
+            _ if held => format!("Settling: {worst_held:.0}% of frames held, no cause found yet."),
+            Some(s) if unknown => format!("Settling: this machine makes {s:.0}% of the frames, no cause found yet."),
+            _ => {
+                return fine(
+                    Case::Fine,
+                    format!("level · held {worst_held:.0}%"),
+                    format!("Network fine: {worst_held:.1}% of frames held."),
+                )
+            }
         };
-        let name = who_name(i, who, true);
-        // The slip is this machine's own: its figure goes only with a line about this machine.
-        let line = match who {
-            Who::Me if i.slip_ms >= 1.0 => format!(
-                "{name} is a little ahead (held {held:.0}%); lining the machines up (schedule moved {:.0} ms in the last 10 s).",
-                i.slip_ms
-            ),
-            Who::Me => format!("{name} is a little ahead (held {held:.0}%); lining the machines up (a schedule move is due)."),
-            Who::Peer(_) => format!("{name} is a little ahead (held {held:.0}%); the machines are lining up."),
-        };
-        return Verdict {
-            kind: Kind::Fine,
-            who: None,
-            label: "Others",
-            row: format!("lining up · {name} held {held:.0}%"),
-            cause: String::new(),
-            line,
-        };
+        return fine(Case::Settling, format!("level · held {worst_held:.0}%"), line);
     }
-    // Held on a share that is not nothing, with no cause named (a steady offset is being corrected,
-    // or no one is ahead): not "fine", though nothing is shown as wrong yet.
-    let line = if worst_held > HELD_NOTE {
-        format!("Settling: {worst_held:.0}% of frames held, no cause found yet.")
-    } else {
-        format!("Network fine: {:.1}% of frames held.", i.held_pct)
-    };
-    Verdict {
-        kind: Kind::Fine,
-        who: None,
-        label: "Others",
-        row: format!("level · most held {most_peer:.0}%"),
-        cause: String::new(),
-        line,
-    }
+    fine(
+        Case::Fine,
+        format!("level · held {worst_held:.0}%"),
+        format!("Network fine: {worst_held:.1}% of frames held."),
+    )
 }
 
-/// How far ahead of the slowest machine each is, in frames: `mine` is this machine's newest
-/// frame and `theirs` each peer's newest as last heard with its one-way delay in frames
-/// (a packet is that old when it arrives). Index 0 is this machine, then the peers in order.
-pub fn leads(mine: u64, theirs: &[(u64, f64)]) -> Vec<f64> {
-    let mut all = vec![mine as f64];
-    all.extend(theirs.iter().map(|&(f, ow)| f as f64 + ow));
-    let low = all.iter().copied().fold(f64::MAX, f64::min);
-    all.iter().map(|f| f - low).collect()
+/// Stopped, when a machine's game stopped in the last few seconds: the longest stop (a tie to the
+/// lowest host).
+fn stopped(i: &Input) -> Option<Verdict> {
+    let mut all = vec![(i.host, Who::Me, i.stopped_s)];
+    all.extend(i.peers.iter().map(|m| (m.host, Who::Peer(m.host), m.stopped_s)));
+    let (_, who, secs) = all
+        .into_iter()
+        .filter_map(|(h, w, s)| Some((h, w, s?)))
+        .max_by(|a, b| a.2.total_cmp(&b.2).then(b.0.cmp(&a.0)))?;
+    let name = who_name(i, who, false);
+    let cap = who_name(i, who, true);
+    let line = match who {
+        Who::Me => format!(
+            "{cap} stopped for {secs:.1} s: its game ran nothing, and the others waited for it. Not counted as slowness; if it happens often, look at what else this machine runs."
+        ),
+        Who::Peer(_) => format!(
+            "{cap} stopped for {secs:.1} s: its game ran nothing, and every machine waited for it. Not counted as slowness; its own screen says the same."
+        ),
+    };
+    Some(Verdict {
+        kind: Kind::Stopped,
+        case: Case::Stopped,
+        who: Some(who),
+        label: "Stopped",
+        row: format!("{name} · stopped {secs:.1} s"),
+        cause: format!("{cap} stopped for {secs:.1} s"),
+        line,
+    })
+}
+
+/// Network spikes, when records of the last seconds came later than D covered.
+fn spikes(i: &Input, worst_held: f64) -> Option<Verdict> {
+    let s = i.spike?;
+    // With two machines there is one pair: naming it says nothing.
+    let between = match i.peers {
+        [_] => String::new(),
+        _ => format!(" between {} and {}", who_name(i, s.a, false), who_name(i, s.b, false)),
+    };
+    Some(network(
+        Case::Spikes,
+        format!("up to {:.0} ms late · D {}", s.worst_ms, i.delay),
+        format!("Network spikes · up to {:.0} ms late", s.worst_ms),
+        format!(
+            "Network spikes: records{between} came up to {:.0} ms late both ways in the last 5 s, later than D covered (D = {} now); this machine makes {} of the frames, {worst_held:.0}% are held.",
+            s.worst_ms,
+            i.delay,
+            i.speed.map_or("-".into(), |s| format!("{s:.0}%"))
+        ),
+    ))
+}
+
+/// The Slow verdict about `who`, who makes `made` percent of its frames, the session at `speed`.
+fn slow_verdict(i: &Input, who: Who, speed: f64, made: f64) -> Verdict {
+    let (row, cause, line) = match who {
+        Who::Me => {
+            let ms = i.emulate_ms.map_or(String::new(), |m| format!(" · {m:.1} ms"));
+            let others = match i.peers {
+                [p] => p.name.clone(),
+                _ => "the others".to_string(),
+            };
+            let verb = if i.peers.len() == 1 { "waits" } else { "wait" };
+            // Fast emulation: its emulation does not hold it down, so what paces its frames
+            // (the main thread kept from them by drawing, presenting, the compositor) is suspected.
+            let line = match i.emulate_ms.filter(|m| *m < FAST_EMULATION_MS) {
+                Some(m) => {
+                    let redraws = i.redraws.map_or(String::new(), |r| format!(", {r:.0} redraws a second"));
+                    format!(
+                        "This machine makes {made:.0}% of its frames due ({m:.1} ms a frame{redraws}): its emulation is fast, so check its display or pacing. {others} {verb}."
+                    )
+                }
+                None => {
+                    let each = i.emulate_ms.map_or(String::new(), |m| format!("{m:.1} ms a frame, "));
+                    format!("This machine is too slow ({each}{made:.0}% of its frames due): {others} {verb}.")
+                }
+            };
+            (format!("this machine · {speed:.1}%{ms}"), format!("This machine too slow · {speed:.0}% speed"), line)
+        }
+        Who::Peer(h) => {
+            let m = i.peers.iter().find(|m| m.host == h).expect("a peer of the input");
+            (
+                format!("{} · {speed:.1}% speed · makes {made:.0}%", m.name),
+                format!("{} too slow · {speed:.0}% speed", m.name),
+                format!(
+                    "{} is too slow (it makes {made:.0}% of its frames due, {speed:.0}% speed): this machine waits for it. Its own screen says why.",
+                    m.name
+                ),
+            )
+        }
+    };
+    Verdict { kind: Kind::Slow, case: Case::Slow, who: Some(who), label: "Slow", row, cause, line }
+}
+
+/// Each machine's schedule ahead of the one furthest behind, ms: this machine's first, then by
+/// `offsets` (this machine's offset against each other, ms, positive when this one is ahead; None:
+/// not measured) in the same order.
+pub fn leads_ms(offsets: &[Option<f64>]) -> (f64, Vec<Option<f64>>) {
+    // Where each schedule is against this machine's (later is behind).
+    let pos: Vec<Option<f64>> = offsets.iter().map(|o| o.map(|o| -o)).collect();
+    let low = pos.iter().flatten().copied().fold(0.0, f64::min);
+    (-low, pos.into_iter().map(|x| x.map(|x| x - low)).collect())
 }
 
 /// A value smoothed over the samples it is fed (an exponential average).
@@ -445,6 +551,8 @@ pub struct Panel {
     pub players: usize,
     pub delay: usize,
     pub auto: bool,
+    /// How D follows the network (the session host's choice).
+    pub profile: linknet::Profile,
     pub at_limit: bool,
     pub held_pct: f64,
     pub held_count: usize,
@@ -477,6 +585,7 @@ pub struct Report<'a> {
     pub speed: Option<f64>,
     pub panel: &'a Panel,
     pub rows: &'a [Row],
+    /// The automatic D's range (None: D is fixed).
     pub auto_range: Option<(usize, usize)>,
     pub delays: &'a [DelayRec],
     pub holds: &'a Holds,
@@ -484,6 +593,8 @@ pub struct Report<'a> {
     pub stalls: u64,
     pub stall_secs: f64,
     pub longest_ms: f64,
+    /// This machine's stops (its game ran nothing for a moment): how many, and their time, s.
+    pub stops: (u64, f64),
     pub waited_for: Option<usize>,
     pub audio: Option<AudioNote>,
     pub sent: (u64, u64),
@@ -493,6 +604,8 @@ pub struct Report<'a> {
     pub bad: u64,
     /// Names of the hosts by index, for the anonymising: P-number is host + 1.
     pub names: &'a [String],
+    /// What the lateness says the link needs ([`late_txt`]).
+    pub late: &'a [String],
 }
 
 /// The audio's side, for the report.
@@ -564,15 +677,17 @@ pub fn net_txt(r: &Report) -> String {
     let _ = writeln!(
         t,
         "delay    {}, now {d} ({:.0} ms)",
-        match (r.panel.auto, r.auto_range) {
-            (true, Some((lo, hi))) => format!("automatic {lo}..{hi}"),
-            (true, None) => "automatic".to_string(),
-            _ => "fixed".to_string(),
+        match r.auto_range {
+            Some((lo, hi)) => format!("automatic ({}) {lo}..{hi}", r.panel.profile.name()),
+            None => "fixed".to_string(),
         },
         d as f64 * 1000.0 / model2::pacing::FPS
     );
     for c in r.delays {
         let _ = writeln!(t, "  frame {:>6}   {} -> {}   {}", c.from, c.old, c.new, anonymised(&c.why, r.names, me));
+    }
+    for l in r.late {
+        let _ = writeln!(t, "{l}");
     }
     let h = r.holds;
     let _ = writeln!(
@@ -584,6 +699,13 @@ pub fn net_txt(r: &Report) -> String {
         r.stall_secs,
         r.longest_ms
     );
+    if r.stops.0 > 0 {
+        let _ = writeln!(
+            t,
+            "stops    {}, {:.1} s in all (this machine's game ran nothing; the others waited)",
+            r.stops.0, r.stops.1
+        );
+    }
     let under1 = r.boundaries.saturating_sub(h.buckets.iter().sum::<u64>());
     let _ = writeln!(
         t,
@@ -637,6 +759,72 @@ fn bytes(n: u64) -> String {
     }
 }
 
+fn pair_text(pairs: &[linknet::late::Pair]) -> String {
+    if pairs.is_empty() {
+        return "-".into();
+    }
+    pairs.iter().map(|x| format!("{}-{} {:.2}", p(x.a), p(x.b), x.half)).collect::<Vec<_>>().join(" ")
+}
+
+fn opt(x: Option<usize>) -> String {
+    x.map_or("-".into(), |x| x.to_string())
+}
+
+/// The perf-log's line a second of what the lateness says (docs/hw/link-board.md 12.10): D in
+/// force, the target (the D the pairs need), the delay profile, each pair's half-sum (the
+/// profile's percentile, frames) and this machine's offset against each other one (ms, positive:
+/// this one ahead).
+pub fn late_line(
+    stamp: &str,
+    d: usize,
+    need: &linknet::Need,
+    profile: linknet::Profile,
+    offsets: &[(usize, f64)],
+) -> String {
+    let off: Vec<String> = offsets.iter().map(|(h, ms)| format!("{} {ms:+.1}", p(*h))).collect();
+    format!(
+        "{stamp}late          D {d} target {} profile {} pairs {} offset {}",
+        opt(need.target),
+        profile.name(),
+        pair_text(&need.pairs),
+        if off.is_empty() { "-".into() } else { off.join(" ") }
+    )
+}
+
+/// The lateness section of `net.txt`: the target and the profile, the pairs, and per other
+/// machine the offset and the histogram of half-sums (whole frames).
+pub fn late_txt(
+    need: &linknet::Need,
+    profile: linknet::Profile,
+    offsets: &[(usize, f64)],
+    hists: &[(usize, linknet::late::Hist)],
+) -> Vec<String> {
+    let t = profile.tuning();
+    let mut v = vec![format!(
+        "lateness target D {} ({}: the {:.0}th percentile of the half-sum); pairs (half-sum, frames) {}",
+        opt(need.target),
+        profile.name(),
+        t.pct * 100.0,
+        pair_text(&need.pairs)
+    )];
+    for (h, hist) in hists {
+        let b: Vec<String> = hist
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n > 0)
+            .map(|(k, n)| format!("{} {n}", linknet::late::Hist::label(k)))
+            .collect();
+        let off = offsets.iter().find(|o| o.0 == *h).map_or("-".into(), |o| format!("{:+.1} ms", o.1));
+        v.push(format!(
+            "  with {}  offset {off}; half-sums by frames  {}",
+            p(*h),
+            if b.is_empty() { "none yet".into() } else { b.join("   ") }
+        ));
+    }
+    v
+}
+
 /// The perf-log's line a second.
 #[allow(clippy::too_many_arguments)]
 pub fn perf_net_line(
@@ -658,183 +846,364 @@ pub fn perf_net_line(
     )
 }
 
+/// A change of D in words (`--perf-log`'s `delay` line, net.txt): lowered ("calm") or raised,
+/// what the lateness asked for (the delay rule's reason, when this machine knows it), then
+/// the held share (not a reason: the delay rule does not read it).
+pub fn delay_why(lower: bool, late: Option<String>, held: &str) -> String {
+    let head = if lower { "calm" } else { "raised" };
+    match late {
+        Some(l) => format!("{head}: {l}; {held}"),
+        None => format!("{head}; {held}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn peer(name: &str, held: f64, lead: f64) -> Machine {
-        peer_at(1, name, held, lead)
+    const F: f64 = linknet::late::FRAME_MS;
+
+    #[test]
+    fn a_delay_change_names_the_lateness_first_and_the_held_share_after() {
+        let late = || Some("the lateness asks for 4 (Alex and P2: 2.50 frames)".to_string());
+        assert_eq!(
+            delay_why(true, late(), "this machine held 0% of 4 s"),
+            "calm: the lateness asks for 4 (Alex and P2: 2.50 frames); this machine held 0% of 4 s"
+        );
+        assert_eq!(
+            delay_why(false, late(), "P2 held 12% of 4 s"),
+            "raised: the lateness asks for 4 (Alex and P2: 2.50 frames); P2 held 12% of 4 s"
+        );
+        assert_eq!(delay_why(false, None, "P2 held 12% of 4 s"), "raised; P2 held 12% of 4 s");
     }
 
-    fn peer_at(host: usize, name: &str, held: f64, lead: f64) -> Machine {
-        Machine { host, name: name.into(), held_pct: held, lead, rtt_ms: Some(1.0) }
+    /// A peer held `held`%, making `made`% of its frames, `lead` frames ahead of the furthest behind.
+    fn peer_at(host: usize, name: &str, held: f64, made: f64, lead: f64) -> Machine {
+        Machine {
+            host,
+            name: name.into(),
+            held_pct: held,
+            made_pct: Some(made),
+            lead_ms: Some(lead * F),
+            stopped_s: None,
+        }
+    }
+
+    fn peer(name: &str, held: f64, made: f64, lead: f64) -> Machine {
+        peer_at(1, name, held, made, lead)
     }
 
     fn input<'a>(peers: &'a [Machine]) -> Input<'a> {
         Input {
             speed: Some(100.0),
             emulate_ms: Some(3.1),
-            held_pct: 0.0,
-            lead: 0.0,
-            delay: 2,
-            asks: Some(2),
-            rtt_ms: Some(1.0),
-            peers,
-            display_hz: None,
-            suppress_ahead: false,
-            slip_ms: 0.0,
             redraws: None,
-            hold_time_pct: None,
-            hold_mean_ms: None,
-            p95_ms: None,
+            host: 0,
+            held_pct: 0.0,
+            made_pct: Some(100.0),
+            lead_ms: Some(0.0),
+            stopped_s: None,
+            waiting_s: None,
+            delay: 2,
+            need: Some((2, 0.3)),
+            spike: None,
+            peers,
+            slip_ms: 0.0,
         }
+    }
+
+    /// The input with this machine held `held`% and `lead` frames ahead.
+    fn held<'a>(peers: &'a [Machine], held: f64, lead: f64) -> Input<'a> {
+        Input { held_pct: held, lead_ms: Some(lead * F), ..input(peers) }
+    }
+
+    #[test]
+    fn a_stop_names_the_machine_and_its_length_and_slowness_comes_first() {
+        // Issue #54: P3 stopped 1.1 s, P2 0.4 s; every machine names P3, this one too.
+        let peers = [
+            Machine { stopped_s: Some(0.4), ..peer_at(1, "Venom", 0.0, 100.0, 0.0) },
+            Machine { stopped_s: Some(1.1), ..peer_at(2, "Sam", 0.0, 100.0, 0.0) },
+        ];
+        let v = decide(&Input { speed: Some(80.0), ..input(&peers) });
+        assert_eq!((v.kind, v.case, v.who), (Kind::Stopped, Case::Stopped, Some(Who::Peer(2))));
+        assert_eq!(v.cause, "Sam stopped for 1.1 s");
+        assert_eq!(v.row, "Sam · stopped 1.1 s");
+        assert!(v.line.starts_with("Sam stopped for 1.1 s: its game ran nothing") && v.wrong(), "{}", v.line);
+        let v = decide(&Input { stopped_s: Some(1.1), ..input(&peers) });
+        assert_eq!(v.who, Some(Who::Me), "a tie goes to the lowest host");
+        assert!(v.line.starts_with("This machine stopped for 1.1 s"), "{}", v.line);
+        // A machine that makes too few frames is slow, a stop or not.
+        let slow = [Machine { stopped_s: Some(1.1), ..peer_at(2, "Sam", 0.0, 90.0, 0.0) }];
+        assert_eq!(decide(&Input { speed: Some(90.0), ..input(&slow) }).case, Case::Slow);
     }
 
     #[test]
     fn a_healthy_link_is_fine_and_says_so() {
-        let peers = [peer("Venom", 0.0, 0.1)];
+        let peers = [peer("Venom", 0.0, 100.0, 0.1)];
         let v = decide(&input(&peers));
-        assert_eq!(v.kind, Kind::Fine);
+        assert_eq!((v.kind, v.case), (Kind::Fine, Case::Fine));
         assert!(v.cause.is_empty() && !v.wrong());
         assert_eq!(v.label, "Others");
-        assert_eq!(v.row, "level · most held 0%");
+        assert_eq!(v.row, "level · held 0%");
         assert_eq!(v.line, "Network fine: 0.0% of frames held.");
     }
 
     #[test]
-    fn a_held_machine_that_runs_ahead_is_named_from_either_side() {
-        // #45: the machine on the display's clock is held on 95% of frames, 7 frames ahead.
-        let peers = [peer("Sam", 0.0, 0.0)];
-        let me = Input { held_pct: 95.0, lead: 7.0, delay: 8, ..input(&peers) };
-        let v = decide(&me);
-        assert_eq!((v.kind, v.who), (Kind::Ahead, Some(Who::Me)));
-        assert_eq!(v.cause, "This machine ahead · check its pacing");
-        assert_eq!(v.row, "this machine · held 95% · +7.0");
-        let me = Input { display_hz: Some(60.0), ..me };
-        assert_eq!(decide(&me).cause, "This machine ahead · 60 Hz display");
-
-        let peers = [peer("Venom", 95.0, 7.0)];
-        let host = Input { delay: 8, ..input(&peers) };
-        let v = decide(&host);
-        assert_eq!((v.kind, v.who), (Kind::Ahead, Some(Who::Peer(1))));
-        assert_eq!(v.cause, "Venom ahead · check its display or pacing");
-        assert_eq!(v.line, "Venom runs ahead (held 95%): check its display or pacing. Network fine.");
-    }
-
-    #[test]
-    fn a_session_under_speed_names_the_machine_the_others_wait_for() {
-        // This machine is held on nothing, the other on 88%: this one is slow.
-        let peers = [peer("Sam", 88.0, 7.0)];
-        let me = Input { speed: Some(92.0), delay: 8, ..input(&peers) };
-        let v = decide(&me);
-        assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Me)));
-        assert_eq!(v.cause, "This machine too slow · 92% speed");
-        assert_eq!(v.row, "this machine · 92.0% · 3.1 ms");
-        // 3.1 ms a frame is no slow CPU, and this machine is held on nothing: not called a slow machine.
-        assert_eq!(
-            v.line,
-            "This machine makes 92% of the frames (3.1 ms a frame) and is held on 0% of boundaries: its emulation is fast and nothing holds it, so check its display or pacing. Sam waits."
-        );
-        let slow_cpu = Input { emulate_ms: Some(14.0), ..me.clone() };
-        assert_eq!(decide(&slow_cpu).line, "This machine is too slow (14.0 ms a frame, 92% speed): Sam waits.");
-        // Seen from the other machine: held on 88%, so the peer held least is the cause.
-        let peers = [peer("Venom", 0.0, 0.0)];
-        let host = Input { speed: Some(92.0), held_pct: 88.0, lead: 7.0, delay: 8, ..input(&peers) };
+    fn the_slow_machine_is_the_one_that_makes_too_few_frames_on_every_machine() {
+        // The joiner makes 92% of its frames; the host, held on 88% waiting for it, makes all it is let.
+        let joiner_seen = [peer("Venom", 0.0, 92.0, 0.0)];
+        let host = Input { speed: Some(92.0), ..held(&joiner_seen, 88.0, 1.0) };
         let v = decide(&host);
         assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Peer(1))));
         assert_eq!(v.cause, "Venom too slow · 92% speed");
-        assert_eq!(v.row, "Venom · 92.0% speed · held 0%");
+        assert_eq!(v.row, "Venom · 92.0% speed · makes 92%");
         assert_eq!(
             v.line,
-            "Venom is too slow (92% speed): this machine waits on 88% of frames. Its own screen says why."
+            "Venom is too slow (it makes 92% of its frames due, 92% speed): this machine waits for it. Its own screen says why."
+        );
+        let host_seen = [peer("Sam", 88.0, 100.0, 1.0)];
+        let joiner = Input { speed: Some(92.0), made_pct: Some(92.0), emulate_ms: Some(14.0), ..input(&host_seen) };
+        let v = decide(&joiner);
+        assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Me)));
+        assert_eq!(v.cause, "This machine too slow · 92% speed");
+        assert_eq!(v.row, "this machine · 92.0% · 14.0 ms");
+        assert_eq!(v.line, "This machine is too slow (14.0 ms a frame, 92% of its frames due): Sam waits.");
+        // verdict-4: a peer slow by under 1 ms a frame holds this machine on few boundaries (5%);
+        // the held share (rc7: "held least") named this machine on both; the frames made name the peer.
+        let slight = [peer("Venom", 0.0, 97.5, 0.0)];
+        let v = decide(&Input { speed: Some(97.5), held_pct: 5.0, ..input(&slight) });
+        assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Peer(1))));
+        // verdict-2, three machines: the one making fewest frames is named, whoever is held least.
+        let peers = [peer_at(1, "Bo", 25.0, 100.0, 0.5), peer_at(2, "Cy", 0.0, 90.0, 0.0)];
+        let v = decide(&Input { speed: Some(90.0), held_pct: 30.0, ..input(&peers) });
+        assert_eq!(v.who, Some(Who::Peer(2)));
+        // Two machines nearly as slow: host 0 makes 90.3%, host 1 90.4%, each sending 90. Each
+        // compares the figures the other has (whole percent) and a tie goes to the lowest host,
+        // so both name host 0 (unrounded, each named the other).
+        let on_0 = [peer_at(1, "Bo", 0.0, 90.0, 0.0)];
+        let v = decide(&Input { speed: Some(90.0), made_pct: Some(90.3), ..input(&on_0) });
+        assert_eq!(v.who, Some(Who::Me));
+        let on_1 = [peer_at(0, "Al", 0.0, 90.0, 0.0)];
+        let v = decide(&Input { speed: Some(90.0), host: 1, made_pct: Some(90.4), ..input(&on_1) });
+        assert_eq!(v.who, Some(Who::Peer(0)));
+    }
+
+    #[test]
+    fn a_fast_machine_that_makes_few_frames_is_named_by_its_redraws() {
+        // rc6, Sega Rally's boot: 62% speed, 0.2 ms a frame, 47 redraws a second.
+        let peers = [peer("P1", 35.0, 100.0, 8.0)];
+        let me = Input {
+            speed: Some(62.0),
+            made_pct: Some(62.0),
+            emulate_ms: Some(0.2),
+            redraws: Some(47.0),
+            delay: 6,
+            ..input(&peers)
+        };
+        let v = decide(&me);
+        assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Me)));
+        assert_eq!(
+            v.line,
+            "This machine makes 62% of its frames due (0.2 ms a frame, 47 redraws a second): its emulation is fast, so check its display or pacing. P1 waits."
         );
     }
 
     #[test]
-    fn a_fast_machine_that_makes_few_frames_is_named_by_its_redraws_not_called_network_fine() {
-        // rc6, Sega Rally's boot: 62% speed, 0.2 ms a frame, held on nothing, 47 redraws a second;
-        // the other machine, held on a third, was told "P2 is too slow ... Network fine".
-        let peers = [peer("P1", 35.0, 8.0)];
-        let me = Input { speed: Some(62.0), emulate_ms: Some(0.2), redraws: Some(47.0), delay: 6, ..input(&peers) };
-        let v = decide(&me);
-        assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Me)));
-        assert!(v.line.contains("0.2 ms a frame, 47 redraws a second"), "{}", v.line);
-        assert!(v.line.contains("its emulation is fast"), "{}", v.line);
-        assert!(!v.line.contains("Network fine") && !v.line.contains("too slow ("), "{}", v.line);
-        // The other machine's side says whose screen to look at, not that the network is fine.
-        let peers = [peer("P2", 0.0, 0.0)];
-        let host = Input { speed: Some(62.0), held_pct: 35.0, lead: 8.0, delay: 6, ..input(&peers) };
-        let v = decide(&host);
-        assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Peer(1))));
-        assert!(!v.line.contains("Network fine"), "{}", v.line);
+    fn slow_needs_both_a_slow_session_and_a_machine_that_makes_too_few_frames() {
+        let peers = [peer("Venom", 0.0, 100.0, 0.0)];
+        // Session speed at the edge, every machine making its frames, nothing held: a dip, fine
+        // (four players booting on one machine read 97 to 98% for a few seconds).
+        assert_eq!(decide(&Input { speed: Some(98.4), ..input(&peers) }).case, Case::Fine);
+        // A peer's frames made not known yet: no cause found yet.
+        let unknown = [Machine { made_pct: None, ..peer("Venom", 0.0, 100.0, 0.0) }];
+        let v = decide(&Input { speed: Some(98.4), ..input(&unknown) });
+        assert_eq!(v.case, Case::Settling);
+        assert_eq!(v.line, "Settling: this machine makes 98% of the frames, no cause found yet.");
+        // This machine at the edge.
+        let made = |m: f64| decide(&Input { speed: Some(98.4), made_pct: Some(m), ..input(&peers) }).case;
+        assert_eq!(made(98.4), Case::Slow);
+        assert_eq!(made(98.6), Case::Fine);
+        // A machine short of frames with the session at speed: nothing slow.
+        assert_eq!(decide(&Input { speed: Some(98.6), made_pct: Some(90.0), ..input(&peers) }).case, Case::Fine);
+        assert_eq!(decide(&Input { speed: None, made_pct: Some(90.0), ..input(&peers) }).case, Case::Fine);
+        // Slow comes before ahead.
+        let v = decide(&Input { speed: Some(92.0), ..held(&[peer("Venom", 0.0, 92.0, 0.0)], 88.0, 7.0) });
+        assert_eq!(v.kind, Kind::Slow);
     }
 
     #[test]
-    fn few_long_holds_that_cost_a_tenth_of_the_time_are_the_networks_spikes() {
-        // Over Rev, rc6, mid-race, joiner log 675.7 to 706.0 s: 89.5% speed, 1.6 ms a frame, 60
-        // redraws a second, 113 holds in 30 s (7% of boundaries), 12% of the time, 33 ms each, round
-        // trip p95 93 ms; each machine said its own display, or the other, was the cause.
-        let peers = [peer("P1", 6.0, 0.5)];
-        let me = Input {
-            speed: Some(89.5),
-            emulate_ms: Some(1.6),
-            redraws: Some(60.0),
-            held_pct: 7.0,
-            hold_time_pct: Some(12.0),
-            hold_mean_ms: Some(33.0),
-            p95_ms: Some(93.0),
-            delay: 4,
-            ..input(&peers)
-        };
-        let v = decide(&me);
-        assert_eq!((v.kind, v.who), (Kind::Network, None));
-        assert!(v.line.starts_with("Network spikes"), "{}", v.line);
-        assert!(!v.line.contains("display"), "{}", v.line);
-        // The rc6 Sega Rally boot, seen from the host that waited for a joiner at 62%: held on 34%
-        // of boundaries for 17 ms and over, 25% of the time. Still a slow peer, named.
-        let peers = [peer("P2", 0.0, 0.0)];
-        let host = Input {
-            speed: Some(62.0),
-            held_pct: 34.0,
-            lead: 8.0,
-            hold_time_pct: Some(25.0),
-            hold_mean_ms: Some(20.0),
-            delay: 6,
-            ..input(&peers)
-        };
-        let v = decide(&host);
-        assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Peer(1))));
-        assert!(v.line.starts_with("P2 is too slow"), "{}", v.line);
-        // Full speed: nothing to say.
-        assert_eq!(decide(&Input { speed: Some(100.0), ..me }).kind, Kind::Fine);
+    fn a_wait_in_progress_is_records_not_coming_not_this_machine_slow() {
+        // verdict-3: 1.5 s into a wait, speed falls; the frames made leave the wait out (100%), so
+        // no machine is slow: the records are not coming.
+        let peers = [peer("Venom", 0.0, 100.0, 0.0)];
+        let v = decide(&Input { speed: Some(70.0), waiting_s: Some(1.5), ..input(&peers) });
+        assert_eq!((v.kind, v.case, v.who), (Kind::Network, Case::Silent, None));
+        assert_eq!(
+            v.line,
+            "No records: this machine has waited 1.5 s for Venom's. The network, or a machine that has stopped."
+        );
+        assert_eq!(v.cause, "No records for 2 s");
+        // The edge.
+        let at = |w: f64| decide(&Input { waiting_s: Some(w), ..input(&peers) }).case;
+        assert_eq!(at(SILENT_S), Case::Silent);
+        assert_eq!(at(SILENT_S - 0.01), Case::Fine);
     }
 
     #[test]
-    fn slow_is_looked_for_before_ahead_and_needs_a_speed() {
-        // The same held 88% with full speed is "ahead", with an unmeasured speed too.
-        let peers = [peer("Venom", 0.0, 0.0)];
-        let held = Input { held_pct: 88.0, lead: 7.0, delay: 8, ..input(&peers) };
-        assert_eq!(decide(&held).kind, Kind::Ahead);
-        assert_eq!(decide(&Input { speed: None, ..held.clone() }).kind, Kind::Ahead);
-        assert_eq!(decide(&Input { speed: Some(92.0), ..held }).kind, Kind::Slow);
-        // Speed in tolerance is not slow.
-        assert_eq!(decide(&Input { speed: Some(98.6), ..input(&peers) }).kind, Kind::Fine);
-        assert_eq!(decide(&Input { speed: Some(98.4), ..input(&peers) }).kind, Kind::Slow);
+    fn the_network_is_named_only_on_lateness_evidence() {
+        let peers = [peer("Venom", 6.0, 100.0, 0.0)];
+        // verdict-6, Over Rev (rc6): 89.5% speed, held on 7% of boundaries, every machine making
+        // its frames. With no record later than D covers it is not the network.
+        let overrev = Input { speed: Some(89.5), held_pct: 7.0, delay: 4, ..input(&peers) };
+        assert_eq!(decide(&overrev).kind, Kind::Fine);
+        // The records that came late: Network spikes, with the figures.
+        let spike = Some(Spike { a: Who::Me, b: Who::Peer(1), worst_ms: 33.4 });
+        let v = decide(&Input { spike, ..overrev.clone() });
+        assert_eq!((v.kind, v.case), (Kind::Network, Case::Spikes));
+        assert_eq!(v.cause, "Network spikes · up to 33 ms late");
+        assert_eq!(v.row, "up to 33 ms late · D 4");
+        assert_eq!(
+            v.line,
+            "Network spikes: records came up to 33 ms late both ways in the last 5 s, later than D covered (D = 4 now); this machine makes 90% of the frames, 7% are held."
+        );
+        // With three machines the pair is named, also when this machine is not in it.
+        let three = [peer_at(1, "Venom", 6.0, 100.0, 0.0), peer_at(2, "Sam", 0.0, 100.0, 0.0)];
+        let spike = Some(Spike { a: Who::Peer(1), b: Who::Peer(2), worst_ms: 95.0 });
+        let v = decide(&Input { spike, ..Input { peers: &three, ..overrev.clone() } });
+        assert_eq!(v.case, Case::Spikes);
+        assert!(
+            v.line.starts_with("Network spikes: records between Venom and Sam came up to 95 ms late"),
+            "{}",
+            v.line
+        );
+        // Ahead of two that wait for each other's late records: the network, not this machine.
+        let v = decide(&Input { spike, ..held(&three, 60.0, 2.0) });
+        assert_eq!((v.case, v.who), (Case::Spikes, None));
+        // Late records with nothing held and the session at speed: nothing to say.
+        assert_eq!(decide(&Input { spike, ..input(&peers) }).case, Case::Fine);
+        // The worst pair needs more D than is set (a fixed D, or at the profile's ceiling).
+        let late = Input { held_pct: 40.0, delay: 5, need: Some((7, 4.9)), ..input(&peers) };
+        let v = decide(&late);
+        assert_eq!((v.kind, v.case), (Kind::Network, Case::Late));
+        assert_eq!(v.cause, "Network slow · needs D 7");
+        assert_eq!(
+            v.line,
+            "The network is slower than D allows: the records arrive 4.90 frames late both ways, which needs D = 7, and D is 5; 40% of frames are held."
+        );
+        // A need that D meets is not evidence.
+        assert_eq!(decide(&Input { need: Some((5, 3.5)), ..late.clone() }).case, Case::Settling);
     }
 
     #[test]
-    fn a_link_that_asks_for_more_delay_than_is_set_is_the_network() {
-        let peers = [peer("Venom", 0.0, 0.0)];
-        let i = Input { held_pct: 40.0, lead: 3.0, delay: 4, asks: Some(7), rtt_ms: Some(110.0), ..input(&peers) };
-        let v = decide(&i);
-        assert_eq!((v.kind, v.who), (Kind::Network, None));
-        assert_eq!(v.cause, "Network trouble · round trip 110 ms");
-        // A hold that the round trip does not explain, with no machine ahead, is still reported, but only when large.
-        let i = Input { held_pct: 40.0, asks: Some(2), ..input(&peers) };
-        assert_eq!(decide(&i).kind, Kind::Network);
-        assert_eq!(decide(&i).cause, "Held on 40% of frames");
-        let i = Input { held_pct: 20.0, asks: Some(2), ..input(&peers) };
-        assert_eq!(decide(&i).kind, Kind::Fine, "between 10 and 30% with no cause is only yellow");
+    fn a_held_machine_that_runs_ahead_is_named_from_either_side() {
+        // A machine on a faster clock than the others: held on 95% of frames, 3 frames ahead.
+        let peers = [peer("Sam", 0.0, 100.0, 0.0)];
+        let v = decide(&Input { made_pct: Some(110.0), ..held(&peers, 95.0, 3.0) });
+        assert_eq!((v.kind, v.case, v.who), (Kind::Ahead, Case::Ahead, Some(Who::Me)));
+        assert_eq!(v.cause, "This machine ahead · check its pacing");
+        assert_eq!(v.row, "this machine · held 95% · +3.0");
+        assert_eq!(
+            v.line,
+            "This machine runs ahead of the others by 3.0 frames (held 95%, makes 110% of its frames due): check its pacing. Network fine."
+        );
+        let peers = [peer("Venom", 95.0, 110.0, 3.0)];
+        let v = decide(&input(&peers));
+        assert_eq!((v.kind, v.who), (Kind::Ahead, Some(Who::Peer(1))));
+        assert_eq!(v.cause, "Venom ahead · check its pacing");
+        assert_eq!(v.line, "Venom runs ahead by 3.0 frames (held 95%): check its pacing. Network fine.");
+    }
+
+    #[test]
+    fn ahead_starts_at_lead_min_and_held_note() {
+        let peers = [peer("Venom", 0.0, 100.0, 0.0)];
+        // LEAD_MIN: just under it a held machine is being lined up, from it on it runs ahead.
+        assert_eq!(decide(&held(&peers, 50.0, LEAD_MIN - 0.01)).case, Case::Lining);
+        assert_eq!(decide(&held(&peers, 50.0, LEAD_MIN)).case, Case::Ahead);
+        let peer_lead = |l: f64| decide(&input(&[peer("Venom", 50.0, 100.0, l)])).case;
+        assert_eq!(peer_lead(LEAD_MIN - 0.01), Case::Lining);
+        assert_eq!(peer_lead(LEAD_MIN), Case::Ahead);
+        // HELD_NOTE: held on it is not held; just over it is.
+        assert_eq!(decide(&held(&peers, HELD_NOTE, 3.0)).case, Case::Fine);
+        assert_eq!(decide(&held(&peers, HELD_NOTE + 0.1, 3.0)).case, Case::Ahead);
+        let peer_held = |h: f64| decide(&input(&[peer("Venom", h, 100.0, 3.0)])).case;
+        assert_eq!(peer_held(HELD_NOTE), Case::Fine);
+        assert_eq!(peer_held(HELD_NOTE + 0.1), Case::Ahead);
+    }
+
+    #[test]
+    fn a_small_offset_is_lining_up_with_no_promise_and_no_network() {
+        let peers = [peer("Venom", 0.0, 100.0, 0.0)];
+        // A sub-frame offset (0.2 frames, 3.5 ms), held 22%, the slip moving the schedule.
+        let small = Input { slip_ms: 13.2, ..held(&peers, 22.0, 0.2) };
+        let v = decide(&small);
+        assert_eq!((v.kind, v.case), (Kind::Fine, Case::Lining));
+        assert_eq!(v.row, "lining up · this machine held 22%");
+        assert_eq!(
+            v.line,
+            "This machine is a little ahead (3 ms, held 22%); lining the machines up (schedule moved 13 ms in the last 10 s)."
+        );
+        // verdict-1: no move made: no move promised.
+        let v = decide(&Input { slip_ms: 0.0, ..small.clone() });
+        assert_eq!(v.line, "This machine is a little ahead (3 ms, held 22%).");
+        // verdict-5: held over 30% on a sub-frame offset is still lining up, not the network.
+        assert_eq!(decide(&held(&peers, 45.0, 0.2)).case, Case::Lining);
+        // A peer held most: the peer is named, with none of this machine's figure.
+        let theirs = [peer("Cy", 30.0, 100.0, 0.2)];
+        let v = decide(&Input { slip_ms: 13.2, ..held(&theirs, 12.0, 0.0) });
+        assert_eq!(v.line, "Cy is a little ahead (3 ms, held 30%); the machines are lining up.");
+        // An offset under what the slip acts on is no offset: held with no cause.
+        let tiny = (crate::pacing::Slip::LEAST.as_secs_f64() * 1000.0 - 0.5) / F;
+        assert_eq!(decide(&held(&peers, 22.0, tiny)).case, Case::Settling);
+    }
+
+    #[test]
+    fn every_case_has_its_own_key_and_settling_says_one_figure() {
+        let peers = [peer("Venom", 12.0, 100.0, 0.0)];
+        // verdict-8: the row and the line say the worst held share.
+        let v = decide(&held(&peers, 25.0, 0.0));
+        assert_eq!(v.case, Case::Settling);
+        assert_eq!(v.row, "level · held 25%");
+        assert_eq!(v.line, "Settling: 25% of frames held, no cause found yet.");
+        // verdict-7: fine, settling, lining up and alone are all Fine, each its own key.
+        let calm = [peer("Venom", 0.0, 100.0, 0.0)];
+        let all = [decide(&input(&calm)), v, decide(&held(&peers, 25.0, 0.2)), decide(&input(&[]))];
+        assert_eq!(
+            all.iter().map(|v| v.case).collect::<Vec<_>>(),
+            [Case::Fine, Case::Settling, Case::Lining, Case::Alone]
+        );
+        assert!(all.iter().all(|v| v.kind == Kind::Fine), "{all:?}");
+        let keys: Vec<_> = all.iter().map(|v| v.key()).collect();
+        for (a, x) in keys.iter().enumerate() {
+            for y in &keys[a + 1..] {
+                assert_ne!(x, y);
+            }
+        }
+        let alone = decide(&Input { speed: Some(90.0), ..held(&[], 90.0, 0.0) });
+        assert_eq!((alone.kind, alone.case, alone.row.as_str()), (Kind::Fine, Case::Alone, "alone"));
+    }
+
+    #[test]
+    fn a_peer_is_named_by_its_host_not_its_place_in_the_list() {
+        // Host 1 has left: the one peer left is host 2 and the verdict is about it.
+        let peers = [peer_at(2, "Cy", 95.0, 100.0, 3.0)];
+        let v = decide(&input(&peers));
+        assert_eq!(v.who, Some(Who::Peer(2)));
+        assert_eq!(v.cause, "Cy ahead · check its pacing");
+        let slow = [peer_at(2, "Cy", 0.0, 90.0, 0.0)];
+        let v = decide(&Input { speed: Some(90.0), ..held(&slow, 88.0, 1.0) });
+        assert_eq!((v.kind, v.who), (Kind::Slow, Some(Who::Peer(2))));
+        // Two peers: the one held most is named, whichever place it has.
+        let peers = [peer_at(1, "Bo", 0.0, 100.0, 0.0), peer_at(3, "Dee", 60.0, 100.0, 4.0)];
+        assert_eq!(decide(&input(&peers)).who, Some(Who::Peer(3)));
+    }
+
+    #[test]
+    fn the_leads_are_against_the_schedule_furthest_behind() {
+        // Peer 1 10 ms ahead of this machine (this one's offset against it -10), peer 2 5 ms behind.
+        let (me, them) = leads_ms(&[Some(-10.0), Some(5.0), None]);
+        assert_eq!(me, 5.0);
+        assert_eq!(them, [Some(15.0), Some(0.0), None]);
+        assert_eq!(leads_ms(&[]), (0.0, vec![]));
     }
 
     #[test]
@@ -842,56 +1211,6 @@ mod tests {
         assert!(warming(0) && warming(574));
         assert!(!warming(575));
         assert!(WARM as f64 / model2::pacing::FPS > 9.9);
-    }
-
-    #[test]
-    fn a_peer_is_named_by_its_host_not_its_place_in_the_list() {
-        // Host 1 has left: the one peer left is host 2 and the verdict is about it.
-        let peers = [peer_at(2, "Cy", 95.0, 7.0)];
-        let v = decide(&Input { delay: 8, ..input(&peers) });
-        assert_eq!(v.who, Some(Who::Peer(2)));
-        assert_eq!(v.cause, "Cy ahead · check its display or pacing");
-        let calm = [peer_at(2, "Cy", 0.0, 0.0)];
-        let slow = decide(&Input { speed: Some(92.0), held_pct: 88.0, ..input(&calm) });
-        assert_eq!((slow.kind, slow.who), (Kind::Slow, Some(Who::Peer(2))));
-        // Two peers: the one held most is named, whichever place it has.
-        let peers = [peer_at(1, "Bo", 0.0, 0.0), peer_at(3, "Dee", 60.0, 4.0)];
-        assert_eq!(decide(&Input { delay: 8, ..input(&peers) }).who, Some(Who::Peer(3)));
-    }
-
-    #[test]
-    fn a_steady_offset_being_corrected_is_not_ahead_and_alone_is_fine() {
-        let peers = [peer("Venom", 0.0, 0.0)];
-        let held = Input { held_pct: 90.0, lead: 3.0, delay: 4, ..input(&peers) };
-        assert_eq!(decide(&held).kind, Kind::Ahead);
-        let v = decide(&Input { suppress_ahead: true, ..held.clone() });
-        assert_eq!(v.kind, Kind::Fine, "no Network verdict either: the slip is fixing it");
-        assert!(!v.line.contains("Network fine"), "held on 90%: not called fine: {}", v.line);
-        assert!(v.line.contains("a little ahead") && v.line.contains("lining the machines up"), "{}", v.line);
-        assert!(!v.line.contains("Settling") && !v.line.contains("check its"), "{}", v.line);
-        // A sub-frame offset (lead under 0.5), held 22%: named the same, not "Settling".
-        let small = Input { held_pct: 22.0, lead: 0.2, delay: 2, suppress_ahead: true, slip_ms: 13.2, ..input(&peers) };
-        let v = decide(&small);
-        assert_eq!(v.kind, Kind::Fine);
-        assert_eq!(v.line, "This machine is a little ahead (held 22%); lining the machines up (schedule moved 13 ms in the last 10 s).");
-        // A peer held most while this machine slips: the peer is named, with none of this machine's figure.
-        let theirs = [peer_at(1, "Cy", 30.0, 0.2)];
-        let v = decide(&Input {
-            held_pct: 12.0,
-            lead: 0.2,
-            delay: 2,
-            suppress_ahead: true,
-            slip_ms: 13.2,
-            ..input(&theirs)
-        });
-        assert_eq!(v.line, "Cy is a little ahead (held 30%); the machines are lining up.");
-        assert!(!v.line.contains(" ms"), "{}", v.line);
-        let v = decide(&Input { suppress_ahead: false, ..small });
-        assert!(v.line.starts_with("Settling"), "without the slip it is still unexplained: {}", v.line);
-        // A slow session is not an offset, and a link that asks for more is still the network.
-        assert_eq!(decide(&Input { suppress_ahead: true, speed: Some(92.0), ..held.clone() }).kind, Kind::Slow);
-        let alone = decide(&Input { speed: Some(90.0), held_pct: 90.0, ..input(&[]) });
-        assert_eq!((alone.kind, alone.row.as_str()), (Kind::Fine, "alone"));
     }
 
     #[test]
@@ -908,23 +1227,6 @@ mod tests {
         let mut s = Smooth::default();
         s.feed(0.0, 0.0);
         assert!((s.feed(1.0, 1.0 / 57.52) - 0.1).abs() < 0.001);
-    }
-
-    #[test]
-    fn a_hold_under_the_threshold_is_not_a_problem() {
-        let peers = [peer("Venom", 10.0, 3.0)];
-        let i = Input { held_pct: 10.0, lead: 3.0, ..input(&peers) };
-        let v = decide(&i);
-        assert_eq!(v.kind, Kind::Fine);
-        assert_eq!(v.row, "level · most held 10%");
-    }
-
-    #[test]
-    fn the_lead_is_against_the_slowest_machine() {
-        // Mine is 7 frames past a peer whose newest frame arrived one frame old.
-        let l = leads(1007, &[(1000, 1.0), (1006, 1.0)]);
-        assert_eq!(l, [6.0, 0.0, 6.0]);
-        assert_eq!(leads(10, &[]), [0.0]);
     }
 
     #[test]
@@ -966,6 +1268,7 @@ mod tests {
         let panel = Panel {
             verdict: Verdict {
                 kind: Kind::Ahead,
+                case: Case::Ahead,
                 who: Some(Who::Peer(1)),
                 label: "Ahead",
                 row: String::new(),
@@ -975,6 +1278,7 @@ mod tests {
             players: 2,
             delay: 8,
             auto: true,
+            profile: linknet::Profile::Smooth,
             at_limit: true,
             held_pct: 0.0,
             held_count: 0,
@@ -991,6 +1295,16 @@ mod tests {
         ];
         let delays = [DelayRec { from: 262, old: 2, new: 4, why: "Venom held 95% of 4 s".into() }];
         let holds = Holds::default();
+        let mut hist = linknet::late::Hist::default();
+        hist.0[2] = 900;
+        hist.0[3] = 4;
+        let need =
+            linknet::Need { pairs: vec![linknet::late::Pair { a: 0, b: 1, half: 0.5, need: 2 }], target: Some(2) };
+        let late = late_txt(&need, linknet::Profile::Sharp, &[(1, -2.5)], &[(1, hist)]);
+        assert_eq!(
+            late_line("", 4, &need, linknet::Profile::Smooth, &[(1, -2.5)]),
+            "late          D 4 target 2 profile smooth pairs P1-P2 0.50 offset P2 -2.5"
+        );
         let t = net_txt(&Report {
             version: "0.0",
             proto: 5,
@@ -1007,6 +1321,7 @@ mod tests {
             stalls: 0,
             stall_secs: 0.0,
             longest_ms: 0.0,
+            stops: (2, 1.5),
             waited_for: Some(1),
             audio: None,
             sent: (10, 2048),
@@ -1015,11 +1330,18 @@ mod tests {
             dups: 0,
             bad: 0,
             names: &names,
+            late: &late,
         });
         assert!(!t.contains("Venom") && !t.contains("Sam"), "{t}");
         assert!(t.contains("P2 runs ahead (held 95%)"), "{t}");
-        assert!(t.contains("delay    automatic 2..8, now 8"), "{t}");
+        assert!(t.contains("delay    automatic (smooth) 2..8, now 8"), "{t}");
+        assert!(t.contains("stops    2, 1.5 s in all"), "{t}");
         assert!(t.contains("frame    262   2 -> 4   P2 held 95% of 4 s"), "{t}");
         assert!(t.contains("P1 *     host"), "{t}");
+        assert!(
+            t.contains("lateness target D 2 (sharp: the 95th percentile of the half-sum); pairs (half-sum, frames) P1-P2 0.50\n"),
+            "{t}"
+        );
+        assert!(t.contains("  with P2  offset -2.5 ms; half-sums by frames  0..1 900   1..2 4\n"), "{t}");
     }
 }

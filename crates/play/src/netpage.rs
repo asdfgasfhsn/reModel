@@ -288,9 +288,12 @@ impl NetPage {
                                 "Needs UDP port {port} reachable from the other machines (a firewall may need it opened). \
                                  {}",
                                 if *net_delay == 0 {
+                                    // As the start will have it: the suggestion within Automatic's range.
+                                    host.set_auto_delay(Some((linknet::AUTO_MIN, linknet::AUTO_MAX)));
                                     format!(
-                                        "The input delay starts from the measured round trip (D = {} now) and follows the network while you play.",
-                                        host.suggest_delay()
+                                        "The input delay starts from the measured round trip (D = {} now) and follows the network while you play ({} delay profile; the host's --net-delay sharp|smooth chooses).",
+                                        host.suggest_delay(),
+                                        host.delay_profile().name()
                                     )
                                 } else {
                                     format!("The input delay is fixed at D = {} frames (a game setting).", net_delay)

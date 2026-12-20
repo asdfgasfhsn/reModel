@@ -393,7 +393,10 @@ impl LinkHub {
             return;
         }
         self.left[node] = Some(drop_frame);
-        self.last[node] = self.recs[node].get(&drop_frame).cloned();
+        // Drop frame 0: the node left before its first record (its game never ran a frame), so its
+        // board never started, as a cabinet that is switched off.
+        self.last[node] =
+            self.recs[node].get(&drop_frame).cloned().or_else(|| (drop_frame == 0).then(NodeRec::default));
     }
 
     /// The frame node `node` left at, if it has.
@@ -570,18 +573,23 @@ impl LinkHub {
                 }
             }
         }
-        // The drop frame's record is kept whatever is forgotten.
-        for i in 0..n {
+        self.forget(frame);
+        log
+    }
+
+    /// Boundary `frame` has passed: forget the records no view will ask for again (the drop
+    /// frame's record of a node that left is kept whatever is forgotten). [`LinkHub::apply`]
+    /// does this; a caller that reads the views without machines calls it itself.
+    pub fn forget(&mut self, frame: u64) {
+        for i in 0..self.nodes {
             if let (Some(fl), None) = (self.left[i], &self.last[i]) {
                 self.last[i] = self.recs[i].get(&fl).cloned();
             }
         }
-        // Forget what no view will ask for again.
         let lo = frame.saturating_sub(self.max_delay() as u64 + self.keep);
         for r in &mut self.recs {
             *r = r.split_off(&lo);
         }
-        log
     }
 
     /// The hub's state and the local nodes' board flags, for a save together

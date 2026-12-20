@@ -8,45 +8,7 @@
 use crate::netverdict::{self, DelayRec, Holds, Machine, Panel, Smooth, SpeedMeter};
 use linknet::{Config, NetLink, Notice, Params, Step};
 use model2::link::LinkHub;
-use std::collections::VecDeque;
 use std::time::{Duration, Instant};
-
-/// The share of frame boundaries that had to wait for another machine over
-/// the last `SPAN` seconds, for the status line: sampled now and then from
-/// the session's running counts.
-#[derive(Default)]
-pub struct StallWindow {
-    /// (seconds since the session began, boundaries passed, of them held).
-    samples: VecDeque<(f64, u64, u64)>,
-}
-
-impl StallWindow {
-    /// Seconds the share covers.
-    pub const SPAN: f64 = 10.0;
-    /// Samples are kept this far apart (seconds).
-    const EVERY: f64 = 0.25;
-    /// The least the window must hold before it says anything: boundaries.
-    const MIN: u64 = 60;
-
-    /// The counts at `at` seconds.
-    pub fn sample(&mut self, at: f64, boundaries: u64, stalls: u64) {
-        if self.samples.back().is_some_and(|b| at - b.0 < Self::EVERY) {
-            return;
-        }
-        self.samples.push_back((at, boundaries, stalls));
-        // Keep one sample from before the span, to measure it from.
-        while self.samples.len() > 1 && at - self.samples[1].0 >= Self::SPAN {
-            self.samples.pop_front();
-        }
-    }
-
-    /// The fraction of boundaries held over the window, once there are enough.
-    pub fn share(&self) -> Option<f64> {
-        let (old, new) = (self.samples.front()?, self.samples.back()?);
-        let boundaries = new.1.saturating_sub(old.1);
-        (boundaries >= Self::MIN).then(|| new.2.saturating_sub(old.2) as f64 / boundaries as f64)
-    }
-}
 
 /// A session dropped without leaving (a failed start after the machine joined, a game replaced)
 /// still tells the others, so they do not wait out the silence.
@@ -56,6 +18,9 @@ impl Drop for NetPlay {
     }
 }
 
+/// What tells two verdicts apart ([`netverdict::Verdict::key`]).
+type VerdictKey = (netverdict::Case, Option<netverdict::Who>);
+
 /// The running session of this window's machine.
 pub struct NetPlay {
     pub link: NetLink,
@@ -64,19 +29,12 @@ pub struct NetPlay {
     pub nodes: usize,
     pub delay: usize,
     pub names: Vec<String>,
-    /// The machine has run its frame and is waiting for the other hosts' records.
-    pub pending: bool,
     /// Why the session ended, once it has.
     pub ended: Option<String>,
-    /// Redraws that held the frame for the network, and since when the
-    /// current wait began.
-    pub held: u64,
-    waiting_since: Option<Instant>,
-    /// The longest hold that ended since `take_longest_hold` last said: holds
-    /// that clear between two redraws (the retry timer) are never seen by `held_for`.
+    /// The longest hold that ended since `take_longest_hold` last said: holds that clear
+    /// between two redraws are never seen by `held_for`. (The hold timer is the link's.)
     longest_ended: Duration,
     began: Instant,
-    window: StallWindow,
     /// A steady wait at the boundaries (this machine early), and the shift of its
     /// schedule it asks for (`pacing::Slip`).
     slip: crate::pacing::Slip,
@@ -86,29 +44,29 @@ pub struct NetPlay {
     /// The delay changes the session has seen, with what this machine knew of why (the last 16).
     pub delays: Vec<DelayRec>,
     speed: SpeedMeter,
-    /// How far ahead of the slowest machine each host is, smoothed, by host.
-    leads: Vec<Smooth>,
     /// This machine's emulation ms per frame, smoothed.
     pub emulate: Smooth,
     /// The panel as of the last [`NetPlay::tick`], and the verdict it was last logged with.
     pub panel: Option<std::sync::Arc<Panel>>,
     /// When the panel was last made (it is made about ten times a second), and the clock of
-    /// the last time the averages were fed.
+    /// the last time the emulation time was fed.
     panel_at: Option<Instant>,
-    last_at: Option<f64>,
     emu_at: Option<f64>,
     /// When the last redraws were (seconds on the clock `tick` is given), for `redraw_rate`.
     redraw_at: std::collections::VecDeque<f64>,
-    /// (seconds, time held in all, holds in all) as of the last redraws, for `hold_time`.
-    hold_at: std::collections::VecDeque<(f64, f64, u64)>,
-    /// The start-up is over: the windows were started again.
+    /// D as the panels of the last seconds saw it, `(s, D)` at each change (one kept from
+    /// before): the records of the last seconds are judged against the least of them.
+    d_seen: std::collections::VecDeque<(f64, usize)>,
+    /// The start-up is over: the speed was started again.
     warmed: bool,
+    /// This machine has been paused since the last panel (its speed starts again after it).
+    rested: bool,
     pending_delay: Vec<String>,
     /// The verdict on show, and the one that differs from it and since when: a verdict changes
     /// only once the new one has held for `SETTLE`, so a start-up or a passing hold does not flicker.
     shown: Option<netverdict::Verdict>,
-    cand: Option<((netverdict::Kind, Option<netverdict::Who>), Instant)>,
-    logged: Option<(netverdict::Kind, Option<netverdict::Who>)>,
+    cand: Option<(VerdictKey, Instant)>,
+    logged: Option<VerdictKey>,
     /// The hosts that have left (the others carry on without them).
     pub gone: Vec<usize>,
     /// Notices (a player left, a connection lost) not yet shown as toasts.
@@ -151,35 +109,30 @@ impl NetPlay {
         sess.begin();
         let node = params.hosts[sess.me].nodes[0] as usize;
         let sess_names = sess.names().to_vec();
-        let n_names = sess_names.len();
         let hub = LinkHub::for_game(params.nodes(), params.delay as usize, play);
+        let began = sess.now();
         NetPlay {
             link: NetLink::new(hub, sess),
             node,
             nodes: params.nodes(),
             delay: params.delay as usize,
             names: sess_names,
-            pending: false,
             ended: None,
-            held: 0,
-            waiting_since: None,
             longest_ended: Duration::ZERO,
-            began: Instant::now(),
-            window: StallWindow::default(),
+            began,
             slip: Default::default(),
             slip_to: None,
             holds: Holds::default(),
             delays: Vec::new(),
             speed: SpeedMeter::default(),
-            leads: vec![Smooth::default(); n_names],
             emulate: Smooth::default(),
             panel: None,
             panel_at: None,
-            last_at: None,
             emu_at: None,
             redraw_at: Default::default(),
-            hold_at: Default::default(),
+            d_seen: Default::default(),
             warmed: false,
+            rested: false,
             pending_delay: Vec::new(),
             shown: None,
             cand: None,
@@ -193,9 +146,20 @@ impl NetPlay {
     /// records are in. Returns true when it was passed (the next frame may
     /// run), false if the frame is held or the session ended.
     pub fn boundary(&mut self, m: &mut model2::Machine) -> bool {
-        let r = self.boundary_inner(m);
+        let buses: &mut [&mut model2::bus::Model2Bus] = &mut [&mut m.bus];
+        self.boundary_of(m.frames, buses)
+    }
+
+    /// The same for any machines (the simulator's: `linknet::sim`), at boundary `frame`.
+    pub fn boundary_of<M: linknet::Machines + ?Sized>(&mut self, frame: u64, m: &mut M) -> bool {
+        let r = self.boundary_inner(frame, m);
         self.collect_notices();
         r
+    }
+
+    /// The time on the session's clock.
+    fn now(&self) -> Instant {
+        self.link.sess.now()
     }
 
     /// The notices since the last call, for the menu's toasts.
@@ -205,9 +169,20 @@ impl NetPlay {
 
     /// While the machine is paused (a menu over the game): keep the session alive.
     pub fn keepalive(&mut self) {
-        // A wait that spans a pause is not a steady offset.
-        self.waiting_since = None;
+        // (A wait that spans a pause is not a hold, nor a steady offset: the link's hold timer
+        // starts again after it.)
         self.link.keepalive();
+        self.rested = true;
+        self.after_pump();
+    }
+
+    /// Between boundaries: pump the session (records, acknowledgements and pings on time).
+    pub fn pump(&mut self) {
+        self.link.pump();
+        self.after_pump();
+    }
+
+    fn after_pump(&mut self) {
         self.collect_notices();
         if let Some(e) = self.link.sess.end.clone() {
             self.ended.get_or_insert(e.to_string());
@@ -255,49 +230,29 @@ impl NetPlay {
         }
     }
 
-    fn boundary_inner(&mut self, m: &mut model2::Machine) -> bool {
-        match self.link.boundary(m.frames, &mut [&mut m.bus]) {
+    fn boundary_inner<M: linknet::Machines + ?Sized>(&mut self, frame: u64, m: &mut M) -> bool {
+        match self.link.step(frame, m) {
             Step::Done(log) => {
                 for l in log {
-                    println!("link          frame {}: {l}", m.frames);
+                    println!("link          frame {frame}: {l}");
                 }
-                self.pending = false;
                 self.delay = self.link.delay();
-                let waited = self.waiting_since.take().map(|t| t.elapsed()).filter(|_| !self.link.start_wait_now);
+                let waited = self.link.last_wait;
                 self.longest_ended = self.longest_ended.max(waited.unwrap_or_default());
-                self.holds.note(
-                    m.frames,
-                    waited.filter(|w| *w >= linknet::driver::HELD_MIN).map(|w| w.as_secs_f64() * 1000.0),
-                );
+                self.holds
+                    .note(frame, waited.filter(|w| *w >= linknet::driver::HELD_MIN).map(|w| w.as_secs_f64() * 1000.0));
                 let peer_holds = self.link.sess.peer_held_pct() > 0;
                 if let Some(d) = self.slip.note(waited.unwrap_or_default(), model2::pacing::FPS, peer_holds) {
                     self.slip_to = Some(d);
                 }
-                let st = &self.link.stalls;
-                self.window.sample(self.began.elapsed().as_secs_f64(), st.boundaries, st.stalls);
                 true
             }
-            Step::Stalled => {
-                self.pending = true;
-                self.held += 1;
-                self.waiting_since.get_or_insert_with(Instant::now);
-                false
-            }
+            Step::Stalled => false,
             Step::End(e) => {
                 self.ended = Some(e.to_string());
                 false
             }
         }
-    }
-
-    /// The share of the last seconds spent in holds (percent) and the mean hold (ms, if there were any).
-    fn hold_time(&self) -> Option<(f64, Option<f64>)> {
-        let (a, b) = (self.hold_at.front()?, self.hold_at.back()?);
-        (b.0 - a.0 >= netverdict::SpeedMeter::MIN).then(|| {
-            let held = b.1 - a.1;
-            let n = b.2.saturating_sub(a.2);
-            (held / (b.0 - a.0) * 100.0, (n > 0).then(|| held / n as f64 * 1000.0))
-        })
     }
 
     /// Redraws a second over the last few seconds, once at least two have been seen.
@@ -319,7 +274,12 @@ impl NetPlay {
 
     /// How long the boundary now held has been waiting, if it is.
     pub fn held_for(&self) -> Option<Duration> {
-        self.waiting_since.map(|t| t.elapsed())
+        self.link.held_for()
+    }
+
+    /// The boundaries held and the boundaries passed so far (the warm-up's start wait left out).
+    pub fn held_boundaries(&self) -> (u64, u64) {
+        (self.link.stalls.stalls, self.link.stalls.boundaries)
     }
 
     /// The longest hold that ended since this was last called (zero: none).
@@ -340,36 +300,81 @@ impl NetPlay {
         )
     }
 
-    /// What this machine knew when D changed, in words: who was held, or the calm that lowered it.
+    /// What this machine knew when D changed, in words: what the lateness asked for (what
+    /// decides), then who was held.
     fn delay_reason(&self, old: usize, new: usize) -> String {
         let sess = &self.link.sess;
         let mine = sess.held_pct;
         let worst = sess.peer_views().into_iter().max_by_key(|p| p.held_pct);
-        let ask = sess.one_way_p95().map(linknet::adapt::delay_for_p95);
-        let asks = ask.map_or(String::new(), |a| format!("; pings ask for {a}"));
-        if new < old {
-            return format!("calm for a while, held {mine}% of 4 s{asks}");
-        }
-        match worst {
-            Some(w) if w.held_pct > mine => format!("{} held {}% of 4 s{asks}", sess.name_of(w.host), w.held_pct),
-            _ if mine > 0 => format!("this machine held {mine}% of 4 s{asks}"),
-            _ => format!("raised{asks}"),
-        }
+        // What the lateness asked for when this machine saw the change (the session host decides
+        // on the same rows).
+        let need = &self.link.need;
+        let worst_pair = need.pairs.iter().max_by(|a, b| a.half.total_cmp(&b.half));
+        let late = match (need.target, worst_pair) {
+            (Some(t), Some(p)) => Some(format!(
+                "the lateness asks for {t} ({} and {}: {:.2} frames)",
+                sess.name_of(p.a),
+                sess.name_of(p.b),
+                p.half
+            )),
+            _ => None,
+        };
+        let held = match worst {
+            Some(w) if w.held_pct > mine => format!("{} held {}% of 4 s", sess.name_of(w.host), w.held_pct),
+            _ => format!("this machine held {mine}% of 4 s"),
+        };
+        netverdict::delay_why(new < old, late, &held)
     }
 
-    /// This machine's lead over the slowest, smoothed.
+    /// This machine's schedule ahead of the furthest behind, frames (0 until measured).
     pub fn lead_of_me(&self) -> f64 {
-        self.leads.get(self.link.sess.me).and_then(|s| s.get()).unwrap_or(0.0)
+        self.leads().0 / linknet::late::FRAME_MS
+    }
+
+    /// How far each schedule is ahead of the furthest behind, ms: this machine's, then each
+    /// other machine still in by host (None: not measured), from the offsets.
+    fn leads(&self) -> (f64, Vec<(usize, Option<f64>)>) {
+        let l = &self.link.sess.lateness;
+        let hosts = self.live_hosts();
+        let (me, them) = netverdict::leads_ms(&hosts.iter().map(|&h| l.offset_ms(h)).collect::<Vec<_>>());
+        (me, hosts.into_iter().zip(them).collect())
+    }
+
+    /// A host's schedule ahead of the furthest behind, frames (0 until measured).
+    fn lead_of(&self, host: usize) -> f64 {
+        self.leads().1.iter().find(|x| x.0 == host).and_then(|x| x.1).unwrap_or(0.0) / linknet::late::FRAME_MS
     }
 
     /// Seconds since the session began.
     pub fn secs(&self) -> f64 {
-        self.began.elapsed().as_secs_f64()
+        (self.now() - self.began).as_secs_f64()
     }
 
     /// The `delay` lines not yet logged.
     pub fn take_delay_lines(&mut self) -> Vec<String> {
         std::mem::take(&mut self.pending_delay)
+    }
+
+    /// This machine's schedule offset against each other one still in, ms (positive: this one
+    /// ahead), where measured.
+    pub fn offsets(&self) -> Vec<(usize, f64)> {
+        let l = &self.link.sess.lateness;
+        self.live_hosts().into_iter().filter_map(|h| Some((h, l.offset_ms(h)?))).collect()
+    }
+
+    fn late_hists(&self) -> Vec<(usize, linknet::late::Hist)> {
+        let l = &self.link.sess.lateness;
+        self.live_hosts().into_iter().map(|h| (h, l.hist[h].clone())).collect()
+    }
+
+    /// The perf-log's line a second of what the lateness says.
+    pub fn late_line(&self, stamp: &str) -> String {
+        netverdict::late_line(stamp, self.link.delay(), &self.link.need, self.profile(), &self.offsets())
+    }
+
+    /// The session's delay profile (the session host's choice).
+    pub fn profile(&self) -> linknet::Profile {
+        self.link.sess.params.profile
     }
 
     /// A `netpeer` line for each other machine (players as P-numbers).
@@ -383,7 +388,7 @@ impl NetPlay {
                     v.host + 1,
                     if v.host == 0 { "host" } else { "joiner" },
                     v.held_pct,
-                    self.leads.get(v.host).and_then(|s| s.get()).unwrap_or(0.0),
+                    self.lead_of(v.host),
                     v.rtt_ms.map_or("-".to_string(), |r| format!("{r:.1}")),
                     v.one_way_p95.map_or("-".to_string(), |r| format!("{:.1}", r * 2.0)),
                 )
@@ -391,87 +396,98 @@ impl NetPlay {
             .collect()
     }
 
-    /// The share of boundaries held over the last ten seconds, once there are enough.
-    pub fn held_share(&self) -> Option<f64> {
-        self.window.share()
-    }
-
     /// The hosts still in the session besides this one, by host index.
     fn live_hosts(&self) -> Vec<usize> {
         (0..self.names.len()).filter(|h| *h != self.link.sess.me && !self.gone.contains(h)).collect()
     }
 
-    /// Make the panel for this redraw: the speed from the frames made (`at` seconds on any
-    /// steady clock), the leads, and the verdict. `display_hz` is the display this machine
-    /// follows, if it does.
-    pub fn tick(&mut self, at: f64, frames: u64, display_hz: Option<f64>) {
-        let st = &self.link.stalls;
-        self.hold_at.push_back((at, st.stall_time.as_secs_f64(), st.stalls));
-        while self.hold_at.len() > 1 && at - self.hold_at[1].0 >= netverdict::SpeedMeter::SPAN {
-            self.hold_at.pop_front();
+    /// The worst pair's need and half-sum (frames), and the pair whose largest half-sum of the
+    /// last 5 s needs most beyond the least D of those seconds (a hold of the last seconds
+    /// happened at the D then: one that a raise has covered since was still the network's), every
+    /// pair from the hosts' rows as `need.pairs` is, for the verdict.
+    fn late_facts(&mut self, at: f64) -> (Option<(usize, f64)>, Option<netverdict::Spike>) {
+        if self.d_seen.back().is_none_or(|x| x.1 != self.delay) {
+            self.d_seen.push_back((at, self.delay));
         }
+        let span = linknet::late::BEYOND_SPAN as f64 / model2::pacing::FPS;
+        while self.d_seen.len() > 1 && at - self.d_seen[1].0 >= span {
+            self.d_seen.pop_front();
+        }
+        let d = self.d_seen.iter().map(|x| x.1).min().unwrap_or(self.delay);
+        let need = self.link.need.pairs.iter().max_by(|a, b| a.half.total_cmp(&b.half)).map(|p| (p.need, p.half));
+        let me = self.link.sess.me;
+        let who = |h: usize| if h == me { netverdict::Who::Me } else { netverdict::Who::Peer(h) };
+        let spike = linknet::late::pairs(&self.link.sess.worst_rows())
+            .into_iter()
+            .filter(|p| p.need > d)
+            .max_by(|a, b| a.half.total_cmp(&b.half))
+            .map(|p| netverdict::Spike { a: who(p.a), b: who(p.b), worst_ms: p.half * linknet::late::FRAME_MS });
+        (need, spike)
+    }
+
+    /// Make the panel for this redraw: the speed from the frames made (`at` seconds on any
+    /// steady clock) and the verdict.
+    pub fn tick(&mut self, at: f64, frames: u64) {
         self.redraw_at.push_back(at);
         while self.redraw_at.len() > 1 && at - self.redraw_at[1] >= netverdict::SpeedMeter::SPAN {
             self.redraw_at.pop_front();
         }
-        if self.panel_at.is_some_and(|t| t.elapsed() < Self::PANEL_EVERY) {
+        let now = self.now();
+        if self.panel_at.is_some_and(|t| now - t < Self::PANEL_EVERY) {
             return;
         }
-        self.panel_at = Some(Instant::now());
-        let dt = at - self.last_at.replace(at).unwrap_or(at);
+        self.panel_at = Some(now);
         let fps = model2::pacing::FPS;
-        // The first ten seconds are a start, not a verdict. When
-        // they end the windows start again, so none of them holds the start.
+        // The first ten seconds are a start, not a verdict. When they end the speed starts
+        // again, so it does not hold the start.
         let warm = netverdict::warming(self.link.stalls.boundaries);
-        if !warm && !self.warmed {
-            self.warmed = true;
-            self.window = StallWindow::default();
+        // A pause, this machine's or another's, is not slowness nor a hold: the speed starts
+        // again after it, as after the start, and the verdict on show stays meanwhile.
+        let resting = std::mem::take(&mut self.rested) || self.link.sess.peer_paused();
+        if (!warm && !self.warmed) || resting {
+            self.warmed |= !warm;
             self.speed = SpeedMeter::default();
-            self.leads.iter_mut().for_each(|s| *s = Smooth::default());
+            self.cand = None;
         }
         self.speed.sample(at, frames);
         let speed = self.speed.percent(fps);
+        let (need, spike) = self.late_facts(at);
         let sess = &self.link.sess;
-        let views = sess.peer_views();
-        // Each peer's newest frame is as old as its packet: half a round trip.
-        let theirs: Vec<(u64, f64)> =
-            views.iter().map(|v| (v.latest, v.rtt_ms.map_or(0.0, |r| r as f64 / 2000.0 * fps))).collect();
-        let leads = netverdict::leads(sess.latest(), &theirs);
-        let me = sess.me;
-        let my_lead = self.leads.get_mut(me).map_or(0.0, |s| s.feed(leads[0], dt));
-        let mut peers = Vec::new();
-        for (v, l) in views.iter().zip(leads.iter().skip(1)) {
-            let lead = self.leads.get_mut(v.host).map_or(*l, |s| s.feed(*l, dt));
-            peers.push(Machine {
+        let (my_lead, leads) = self.leads();
+        let lead_of = |h: usize| leads.iter().find(|x| x.0 == h).and_then(|x| x.1);
+        let peers: Vec<Machine> = sess
+            .peer_views()
+            .iter()
+            .map(|v| Machine {
                 host: v.host,
                 name: sess.name_of(v.host),
                 held_pct: v.held_pct as f64,
-                lead,
-                rtt_ms: v.rtt_ms.map(|r| r as f64),
-            });
-        }
-        let held = self.window.share().map_or(0.0, |s| s * 100.0);
-        let asks = sess.one_way_p95().map(linknet::adapt::delay_for_p95);
+                made_pct: v.made_pct.map(f64::from),
+                lead_ms: lead_of(v.host),
+                stopped_s: v.stopped_s,
+            })
+            .collect();
         let rtt = sess.worst_rtt().map(|r| r as f64);
         let raw = netverdict::decide(&netverdict::Input {
             speed,
             emulate_ms: self.emulate.get(),
-            held_pct: held,
-            lead: my_lead,
-            delay: self.delay,
-            asks,
-            rtt_ms: rtt,
-            peers: &peers,
-            display_hz,
-            suppress_ahead: !Self::slip_off() && (self.slip.pending() || self.slip.recently()),
-            slip_ms: self.slip.recent_total().as_secs_f64() * 1000.0,
             redraws: self.redraw_rate(),
-            hold_time_pct: self.hold_time().map(|h| h.0),
-            hold_mean_ms: self.hold_time().and_then(|h| h.1),
-            p95_ms: sess.one_way_p95().map(|p| p as f64 * 2.0),
+            host: sess.me,
+            held_pct: sess.held_pct as f64,
+            made_pct: self.link.made_pct(),
+            lead_ms: Some(my_lead),
+            // As the others have it (hundredths of a second).
+            stopped_s: self.link.stopped().map(|d| f64::from(linknet::driver::stop_cs(d)) / 100.0),
+            waiting_s: self.link.held_for().map(|w| w.as_secs_f64()),
+            delay: self.delay,
+            need,
+            spike,
+            peers: &peers,
+            slip_ms: self.slip.recent_total().as_secs_f64() * 1000.0,
         });
-        let key = (raw.kind, raw.who);
-        let shown_key = self.shown.as_ref().map(|v| (v.kind, v.who));
+        let key = raw.key();
+        let shown_key = self.shown.as_ref().map(|v| v.key());
+        let warm = warm || resting || speed.is_none() && self.shown.is_some();
         match (self.shown.is_some(), warm) {
             (false, true) => {}
             (false, false) if raw.kind == netverdict::Kind::Fine => self.shown = Some(raw.clone()),
@@ -484,42 +500,38 @@ impl NetPlay {
                 let since = match self.cand {
                     Some((k, t)) if k == key => t,
                     _ => {
-                        let t = Instant::now();
-                        self.cand = Some((key, t));
-                        t
+                        self.cand = Some((key, now));
+                        now
                     }
                 };
-                if since.elapsed() >= Self::SETTLE {
+                if now - since >= Self::SETTLE {
                     self.shown = Some(raw.clone());
                     self.cand = None;
                 }
             }
         }
-        let verdict = self.shown.clone().unwrap_or_else(|| netverdict::Verdict {
-            kind: netverdict::Kind::Fine,
-            who: None,
-            label: "Others",
-            row: "level".to_string(),
-            cause: String::new(),
-            line: "Network starting.".to_string(),
-        });
+        let verdict = self.shown.clone().unwrap_or_else(netverdict::Verdict::starting);
         let waiting =
-            self.waiting_since.filter(|t| t.elapsed() > Duration::from_millis(250)).map(|_| match peers.as_slice() {
+            self.link.held_for().filter(|w| w.as_secs_f64() >= netverdict::SILENT_S).map(|_| match peers.as_slice() {
                 [p] => format!("Waiting for {}", p.name),
                 _ => "Waiting for the other players".to_string(),
             });
         let auto = sess.adaptive.is_some();
+        // The Held row and its strip are one measure: the boundaries of the last ten seconds.
+        let strip: Vec<u16> = self.holds.strip.iter().copied().collect();
+        let held_count = self.holds.strip_held();
         let panel = Panel {
             verdict,
             players: self.nodes - self.gone.len(),
             delay: self.delay,
             auto,
-            at_limit: auto && self.delay >= linknet::AUTO_MAX,
-            held_pct: held,
-            held_count: self.holds.strip_held(),
+            profile: self.profile(),
+            at_limit: auto && self.delay >= self.link.delay_range().1,
+            held_pct: held_count as f64 * 100.0 / strip.len().max(1) as f64,
+            held_count,
             rtt_ms: rtt,
             p95_ms: sess.one_way_p95().map(|v| v as f64 * 2.0),
-            strip: self.holds.strip.iter().copied().collect(),
+            strip,
             speed,
             waiting,
         };
@@ -530,7 +542,7 @@ impl NetPlay {
     /// asked (for the log), else None.
     pub fn verdict_change(&mut self) -> Option<String> {
         let v = &self.panel.as_ref()?.verdict;
-        let now = (v.kind, v.who);
+        let now = v.key();
         if self.logged == Some(now) {
             return None;
         }
@@ -544,26 +556,11 @@ impl NetPlay {
     pub fn report_text(&self, game: &str, frame: u64, audio: Option<netverdict::AudioNote>) -> String {
         let sess = &self.link.sess;
         let panel = self.panel.as_deref().cloned().unwrap_or_else(|| Panel {
-            verdict: netverdict::decide(&netverdict::Input {
-                speed: None,
-                emulate_ms: None,
-                held_pct: 0.0,
-                lead: 0.0,
-                delay: self.delay,
-                asks: None,
-                rtt_ms: None,
-                peers: &[],
-                display_hz: None,
-                suppress_ahead: false,
-                slip_ms: 0.0,
-                redraws: None,
-                hold_time_pct: None,
-                hold_mean_ms: None,
-                p95_ms: None,
-            }),
+            verdict: netverdict::Verdict::starting(),
             players: self.nodes,
             delay: self.delay,
             auto: sess.adaptive.is_some(),
+            profile: self.profile(),
             at_limit: false,
             held_pct: 0.0,
             held_count: 0,
@@ -577,8 +574,8 @@ impl NetPlay {
             host: sess.me,
             me: true,
             role: if sess.me == 0 { "host" } else { "joiner" },
-            held_pct: self.held_share().map_or(0.0, |s| s * 100.0),
-            lead: self.leads.get(sess.me).and_then(|s| s.get()).unwrap_or(0.0),
+            held_pct: sess.held_pct as f64,
+            lead: self.lead_of_me(),
             rtt_ms: None,
         }];
         for v in sess.peer_views() {
@@ -587,7 +584,7 @@ impl NetPlay {
                 me: false,
                 role: if v.host == 0 { "host" } else { "joiner" },
                 held_pct: v.held_pct as f64,
-                lead: self.leads.get(v.host).and_then(|s| s.get()).unwrap_or(0.0),
+                lead: self.lead_of(v.host),
                 rtt_ms: v.rtt_ms.map(|r| r as f64),
             });
         }
@@ -598,19 +595,21 @@ impl NetPlay {
             version: env!("CARGO_PKG_VERSION"),
             proto: linknet::wire::PROTO,
             game,
-            secs: self.began.elapsed().as_secs_f64(),
+            secs: (self.now() - self.began).as_secs_f64(),
             frame,
             speed: panel.speed,
             panel: &panel,
             rows: &rows,
-            auto_range: sess.adaptive,
+            auto_range: sess.adaptive.map(|_| self.link.delay_range()),
             delays: &self.delays,
             holds: &self.holds,
             boundaries: st.boundaries,
             stalls: st.stalls,
             stall_secs: st.stall_time.as_secs_f64(),
             longest_ms: st.longest.as_secs_f64() * 1000.0,
-            waited_for: (others.len() == 1).then(|| others[0]),
+            stops: (self.link.stops.count, self.link.stops.total.as_secs_f64()),
+            // Every hold is this one peer's only if it was the only other machine all along.
+            waited_for: (others.len() == 1 && self.gone.is_empty()).then(|| others[0]),
             audio,
             sent: (sess.stats.pkts_tx, sess.stats.bytes_tx),
             received: (sess.stats.pkts_rx, sess.stats.bytes_rx),
@@ -618,6 +617,7 @@ impl NetPlay {
             dups: sess.stats.dup_recs,
             bad: sess.stats.bad,
             names: &self.names,
+            late: &netverdict::late_txt(&self.link.need, self.profile(), &self.offsets(), &self.late_hists()),
         })
     }
 }
@@ -691,33 +691,6 @@ mod tests {
         assert!(line.contains("players 2") && line.contains("P1"), "{line}");
         let ended = netverdict::anonymised("bob_smith left - racing on alone", &names, 0);
         assert_eq!(ended, "P2 left - racing on alone");
-    }
-
-    #[test]
-    fn the_stall_share_covers_the_last_ten_seconds() {
-        let mut w = StallWindow::default();
-        assert_eq!(w.share(), None);
-        // 60 boundaries a second; the first 10 s held one in four, then none.
-        let (mut b, mut st) = (0u64, 0u64);
-        let mut run = |w: &mut StallWindow, from: u32, to: u32, every: u64| {
-            for i in from..to {
-                b += 1;
-                if every > 0 && b % every == 0 {
-                    st += 1;
-                }
-                w.sample(i as f64 / 60.0, b, st);
-            }
-        };
-        run(&mut w, 0, 600, 4);
-        let p = w.share().unwrap();
-        assert!((p - 0.25).abs() < 0.02, "{p}");
-        run(&mut w, 600, 1200, 0);
-        assert!(w.share().unwrap() < 0.02, "old stalls fall out of the window");
-        // Too little to say anything yet.
-        let mut w = StallWindow::default();
-        w.sample(0.0, 0, 0);
-        w.sample(0.5, 30, 10);
-        assert_eq!(w.share(), None);
     }
 
     #[test]

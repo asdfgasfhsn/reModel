@@ -1346,6 +1346,15 @@ const OPERATOR_ARMED: &str = "again to confirm";
 const OPERATOR_NET_NOTE: &str = "Not in a network game";
 const OPERATOR_LINK_NOTE: &str = "Not in link play";
 
+/// Why Smooth motion and Run-ahead are greyed in a network or link game.
+fn fixed_session_note(view: &View) -> &'static str {
+    if view.running {
+        "Fixed for this network game."
+    } else {
+        "Fixed for this link game."
+    }
+}
+
 /// What Factory settings says on More, and when it has been pressed once.
 const FACTORY_HELP: &str = "Puts the game's own settings (its test menu: difficulty, coins, records) back to the \
     factory's and restarts it. Save slots, controls and reModel's settings are kept; Continue is cleared.";
@@ -1826,12 +1835,24 @@ fn motion_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &
         "The arcade board runs at 57.5 frames a second. Off shows one game frame per screen refresh: about 4% \
          fast, but smooth.",
     );
+    // In a link or network game the picture's recording is fixed at the start
+    // (the others would wait for a machine that changed): greyed, not changeable.
+    let fixed = view.running || view.link.is_some();
+    let was = rows.dim;
+    rows.dim = was || fixed;
+    let fixed_note = |help: &str| {
+        if fixed {
+            format!("{help} {}", fixed_session_note(view))
+        } else {
+            help.to_string()
+        }
+    };
     if !s.geo_chip {
         rows.toggle(
             ui,
             "Smooth motion",
             &mut s.smooth,
-            "Draws in-between frames on screens faster than 60 Hz, a frame later.",
+            &fixed_note("Draws in-between frames on screens faster than 60 Hz, a frame later."),
         );
     }
     let max = run_ahead_max(view.game);
@@ -1843,9 +1864,10 @@ fn motion_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &
     }
     if run_ahead_shown(view.game) {
         let list: Vec<(u32, &str)> = RUN_AHEAD.iter().copied().filter(|(n, _)| *n <= max).collect();
-        let help = run_ahead_help(view.game, view.run_ahead_dropped, view.run_ahead_room, s.run_ahead);
-        rows.choose(ui, "Run-ahead", &mut s.run_ahead, &list, &help);
+        let help = run_ahead_help(view.game, view.run_ahead_dropped && !fixed, view.run_ahead_room, s.run_ahead);
+        rows.choose(ui, "Run-ahead", &mut s.run_ahead, &list, &fixed_note(&help));
     }
+    rows.dim = was;
 }
 
 fn sound_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &View) {
@@ -1910,8 +1932,8 @@ fn more_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &Vi
                 (5, "5 frames"),
                 (6, "6 frames"),
             ],
-            "For network games you host, from the next game. Automatic follows the network. A number fixes it: more \
-             frames ride out a worse network, but the controls answer later.",
+            "For network games you host, from the next game. Automatic follows the network (sharp; or \
+             --net-delay smooth). A number fixes it: more frames, fewer holds, later controls.",
         );
     }
     rows.choose(
@@ -2052,6 +2074,8 @@ mod tests {
         texts: Vec<String>,
         /// A network game's menu (the game runs on under it).
         running: bool,
+        /// A same-screen link game's machine count.
+        link: Option<usize>,
         /// Started with `--game`, the launcher not yet shown.
         quit_row: bool,
         /// The game's cheats as the menu is shown them.
@@ -2112,6 +2136,7 @@ mod tests {
                 size: egui::vec2(1920.0, 1080.0),
                 texts: Vec::new(),
                 running: false,
+                link: None,
                 quit_row: false,
                 rumble: Default::default(),
                 pad: Default::default(),
@@ -2161,7 +2186,7 @@ mod tests {
                 materials: None,
                 look: self.look.as_ref(),
                 pad: self.pad,
-                link: None,
+                link: self.link,
                 running: self.running,
                 quit_row: self.quit_row,
                 rumble: self.rumble.clone(),
@@ -3373,6 +3398,40 @@ mod tests {
         assert_eq!(r.s.run_ahead, 1);
         r.press(2, Nav::Down).press(5, Nav::Left);
         assert_eq!(r.s.run_ahead, 0);
+    }
+
+    /// A link or network game's menu greys Smooth motion and Run-ahead: they
+    /// change the machine, which the others cannot follow mid-game.
+    #[test]
+    fn motion_rows_are_greyed_in_a_network_game() {
+        let mut r = Rig::new("stcc");
+        r.s.smooth = false;
+        r.open_tab(Tab::Motion);
+        r.running = true;
+        r.press(1, Nav::Down).press(1, Nav::Right);
+        assert!(!r.s.smooth, "smooth motion changed in a network game");
+        r.press(1, Nav::Down).press(5, Nav::Right);
+        assert_eq!(r.s.run_ahead, 0, "run-ahead changed in a network game");
+        // The speed row stays live.
+        let mut r = Rig::new("stcc");
+        let exact = r.s.exact;
+        r.open_tab(Tab::Motion);
+        r.running = true;
+        r.press(1, Nav::Right);
+        assert_ne!(r.s.exact, exact);
+    }
+
+    /// The same-screen link game's menu greys them too (`view.link`).
+    #[test]
+    fn motion_rows_are_greyed_in_a_link_game() {
+        let mut r = Rig::new("stcc");
+        r.s.smooth = false;
+        r.open_tab(Tab::Motion);
+        r.link = Some(2);
+        r.press(1, Nav::Down).press(1, Nav::Right);
+        assert!(!r.s.smooth, "smooth motion changed in a link game");
+        r.press(1, Nav::Down).press(5, Nav::Right);
+        assert_eq!(r.s.run_ahead, 0, "run-ahead changed in a link game");
     }
 
     #[test]
