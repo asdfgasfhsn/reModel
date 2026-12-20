@@ -2456,7 +2456,7 @@ leaves 10 ms. The old floor (58 to 80 ms, read at the peak) left 20 to 30 ms at 
 low point, and single short holds ran it dry in the owner's races on a Linux PC and a
 Mac. The cost is latency: about 30 to 40 ms more queued with a 21 to 23 ms pull.
 After a hold the low point reads low for up to a second after the queue refilled,
-so the pitch trims down that long; that is to be judged by ear (`make link-listen`).
+so the pitch trims down that long (`make link-listen` plays it).
 
 During a spike the aim is 150 ms instead: more than 3% of the last second's
 boundaries held, a hold longer than 3 frames, or an underrun. A machine's own stall
