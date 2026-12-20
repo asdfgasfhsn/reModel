@@ -131,7 +131,7 @@
   "id": "setup-60hz",
   "why": "the suggestion counts 60 Hz frames, not the arcade's",
   "file": "crates/linknet/src/setup.rs",
-  "old": "(one_way_ms as f64 / crate::late::FRAME_MS).ceil()",
+  "old": "(one_way_ms as f64 / (1000.0 / fps)).ceil()",
   "new": "(one_way_ms as f64 / (1000.0 / 60.0)).ceil()",
   "cmd": "cargo test -p remodel-linknet --lib setup"
  },
