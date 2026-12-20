@@ -674,7 +674,10 @@ def race_judge(i, p, pause_frames=None, stop_spans=None):
     if profile == "smooth":
         most, per = RACE_CHANGES, ""
     else:
-        eps = spike_episodes([x for x in p["late"] if x[0] >= net[0][0]], d0, back_s)
+        # Episodes above the D the race rests at (the lobby can start above it: a jittery
+        # link's lobby D 4 rests at 3, and every burst takes it back to 4).
+        rest = min([d0] + [x[1] for x in late])
+        eps = spike_episodes([x for x in p["late"] if x[0] >= net[0][0]], rest, back_s)
         most, per = RACE_CHANGES * max(eps, 1), f", {RACE_CHANGES} a spike episode on {profile}: {eps} episodes"
     # Or, however many steps a spike takes (2 -> 5 -> 2 is six): no more swings of direction
     # than the way down from the lobby's D and one up and one down an episode. Flapping is
@@ -941,6 +944,12 @@ def selftest():
     flap = [(400.0 + 2 * k, 2 + k % 2, 3 - k % 2, 3 - k % 2) for k in range(6)]
     assert failed(race_log(late=lambda t: (3, 3) if 400 <= t < 412 else (2, 2), delays=flap), "changes of D")
     n += 2
+    # 7e. Sharp, a lobby at D 4 resting at 3 with bursts every minute taking it to 4 and back:
+    #     each burst is an episode above the resting D, not none above the lobby's.
+    rest3 = lambda t: (4, 4) if t < 15 or (t % 60) < 20 else (3, 3)
+    ups = [(60.0 * k + 1, 3, 4, 4) for k in range(1, 4)] + [(60.0 * k + 25, 4, 3, 3) for k in range(0, 4)]
+    assert not failed(race_log(late=rest3, d0=4, delays=ups, secs=240.0), "changes of D"), race_judge(0, race_log(late=rest3, d0=4, delays=ups, secs=240.0))[0][0]
+    n += 1
     # 7c. A pause during a calm is not counted against D's way back down: a 20 s pause 2 s into
     #     the calm, D back 5 s of racing later, passes; D back 15 s of racing later still fails.
     def calm_pause(back):
