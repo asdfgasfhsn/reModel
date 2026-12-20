@@ -95,14 +95,41 @@ pub enum GpuFault {
 pub fn catch<T>(device: &wgpu::Device, f: impl FnOnce() -> T) -> Result<T, GpuFault> {
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-    let out = f();
+    // A panic in `f` is a fault too (its scopes are popped either way).
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
     let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
     let oom = pollster::block_on(memory.pop());
     let other = pollster::block_on(validation.pop());
-    match (oom, other) {
-        (Some(_), _) => Err(GpuFault::OutOfMemory),
-        (None, Some(e)) => Err(GpuFault::Other(e.to_string())),
-        (None, None) => Ok(out),
+    match (oom, other, out) {
+        (Some(_), _, _) => Err(GpuFault::OutOfMemory),
+        (None, Some(e), _) => Err(GpuFault::Other(e.to_string())),
+        (None, None, Err(p)) => Err(GpuFault::Other(panic_text(&*p))),
+        (None, None, Ok(out)) => Ok(out),
+    }
+}
+
+/// A panic's message.
+pub fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic".into())
+}
+
+/// Run `f` on `t`, and put `get`'s value back with `set` however `f`
+/// ends, a panic included (which then goes on).
+pub(crate) fn restoring<T, S, R>(
+    t: &mut T,
+    get: impl Fn(&T) -> S,
+    set: impl Fn(&mut T, S),
+    f: impl FnOnce(&mut T) -> R,
+) -> R {
+    let saved = get(t);
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(t)));
+    set(t, saved);
+    match out {
+        Ok(r) => r,
+        Err(p) => std::panic::resume_unwind(p),
     }
 }
 
@@ -338,6 +365,12 @@ fn params(values: &[[u8; 4]]) -> Vec<u8> {
 }
 
 impl Renderer {
+    /// What a photo draw sets and puts back (for tests).
+    #[cfg(test)]
+    pub(crate) fn photo_state(&self) -> ((bool, bool), u32, f32) {
+        (self.photo_hide, self.bloom_extra, self.photo_near)
+    }
+
     /// The photo pass's texture `label`: the one kept from the last call
     /// if it is this size and format, else a new one (the old is dropped).
     fn photo_texture(&mut self, label: &'static str, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
@@ -381,6 +414,7 @@ impl Renderer {
             p.last = None;
         }
         self.photo_depth = None;
+        (self.photo_hide, self.bloom_extra, self.photo_near) = ((false, false), 0, 0.0);
         self.textures.clear();
         self.texture_used.clear();
         self.bloom.release();
@@ -449,6 +483,26 @@ impl Renderer {
     /// the images at `req.view`'s size, their depth, depth of field, the
     /// look and the HUD there, then brought down to `out`. Submits.
     pub fn photo(
+        &mut self,
+        f: &BoardFrame,
+        req: &Request,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        origin: (u32, u32),
+        out: (u32, u32),
+    ) {
+        // What the draw sets in the renderer (the HUD hidden, bloom's extra
+        // levels, the near plane) comes back even if it panics: the game
+        // draws on after a caught panic.
+        restoring(
+            self,
+            |r| (r.photo_hide, r.bloom_extra, r.photo_near),
+            |r, (h, b, n)| (r.photo_hide, r.bloom_extra, r.photo_near) = (h, b, n),
+            |r| r.photo_draw(f, req, target, format, origin, out),
+        )
+    }
+
+    fn photo_draw(
         &mut self,
         f: &BoardFrame,
         req: &Request,
@@ -719,6 +773,11 @@ impl Renderer {
     /// picture, if one was drawn there (0: nothing, or infinitely far).
     /// Blocks: native only.
     pub fn photo_iz_at(&self, x: u32, y: u32) -> Option<f32> {
+        // A fault (or a lost device) is no answer, not a panic.
+        catch(&self.device, || self.photo_iz_read(x, y)).ok().flatten()
+    }
+
+    fn photo_iz_read(&self, x: u32, y: u32) -> Option<f32> {
         let iz = self.photo.as_ref()?.iz.as_ref()?;
         if x >= iz.width() || y >= iz.height() {
             return None;

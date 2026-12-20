@@ -13,6 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Photo mode failures now show a message and return to the game instead of
+  closing the player; very large scripted photos are refused with a message.
+
 ## 0.21.1 (2026-12-21): photo mode on Windows, faster start with large ROM folders
 
 Two fixes since 0.21.0.

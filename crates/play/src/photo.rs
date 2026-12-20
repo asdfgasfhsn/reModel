@@ -507,6 +507,34 @@ fn multisampling(w: u32, h: u32, k: u32, cost: f64) -> u32 {
     }
 }
 
+/// What a fault says.
+fn fault_text(e: &gpu::GpuFault) -> String {
+    match e {
+        gpu::GpuFault::OutOfMemory => "the GPU ran out of memory".into(),
+        gpu::GpuFault::Other(e) => e.clone(),
+    }
+}
+
+/// Why a photo of `w` x `h` cannot be taken on a GPU with textures up to
+/// `max_side` a side and buffers up to `max_buffer` bytes, if it cannot: a
+/// very wide window at a big size, or a size whose readback buffer is
+/// over the limit.
+fn refusal(w: u32, h: u32, max_side: u32, max_buffer: u64) -> Option<String> {
+    if w > max_side || h > max_side {
+        return Some(format!(
+            "A {w}x{h} photo is over this GPU's largest picture ({max_side} a side): choose a smaller size, or a narrower window"
+        ));
+    }
+    let need = gpu::Renderer::readback_bytes(w, h, 4);
+    (need > max_buffer).then(|| {
+        format!(
+            "A {w}x{h} photo is too large for this GPU (its readback needs {} MB, the most is {} MB): choose a smaller size",
+            need >> 20,
+            max_buffer >> 20
+        )
+    })
+}
+
 /// What to try, in order, for a photo of `w` x `h` at `cost` bytes a
 /// pixel: the first step is 1080p at 4x (7680x4320), 1440p at 3x, 4K at 2x,
 /// then each smaller supersampling (no multisampling), then the picture at
@@ -917,6 +945,10 @@ impl crate::Play {
         let Some(g) = &mut self.gpu else { return };
         g.drawer.finish();
         self.take_report();
+        if self.photo.is_none() {
+            // The photo's draw failed: photo mode closed.
+            return;
+        }
         // The window's preview: at most 8 motion blur images, to keep it
         // moving (the photo takes them all).
         let job = self.photo_job(1, 4).map(|mut j| {
@@ -957,6 +989,9 @@ impl crate::Play {
         g.drawer.submit(job);
         if !g.drawer.overlaps() {
             self.take_report();
+        }
+        if self.photo.is_none() {
+            return;
         }
         for a in actions {
             self.photo_action(a);
@@ -1048,38 +1083,55 @@ impl crate::Play {
             g.drawer.core().renderer.photo_release();
         }
         self.photo_capture();
-        self.autofocus();
+        if let Err(e) = self.autofocus() {
+            // The first photo draw builds the photo pipelines: a GPU that
+            // cannot is a message, not the end of the player.
+            eprintln!("photo         failed to open: {e}");
+            self.leave_photo();
+            return Err(format!("failed: {e}"));
+        }
         Ok(())
     }
 
     /// Focus on what is in the middle of the picture, a little below the
     /// centre (where third-person games put the player): a small draw of
     /// the photo, its depth read at a few points there, the nearest kept.
-    fn autofocus(&mut self) {
-        let Some(job) = self.photo_job(1, 1) else { return };
-        let (Some(g), Some(m)) = (&mut self.gpu, &mut self.photo) else { return };
+    fn autofocus(&mut self) -> Result<(), String> {
+        let Some(job) = self.photo_job(1, 1) else { return Ok(()) };
+        let (Some(g), Some(m)) = (&mut self.gpu, &mut self.photo) else { return Ok(()) };
         let view = g.view;
         let (w, h) = (view.width as u32, view.height as u32);
         let core = g.drawer.core();
-        let texture = core.renderer.device().create_texture(&wgpu::TextureDescriptor {
-            label: Some("photo focus"),
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
+        let device = core.renderer.device().clone();
+        let found = gpu::catch(&device, || {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("photo focus"),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            draw(core, &job, &texture.create_view(&Default::default()), &view, (0, 0), wgpu::TextureFormat::Rgba8Unorm);
+            let at = [(0.5, 0.55), (0.5, 0.65), (0.45, 0.6), (0.55, 0.6), (0.5, 0.5)];
+            at.iter()
+                .filter_map(|&(x, y)| core.renderer.photo_iz_at((w as f32 * x) as u32, (h as f32 * y) as u32))
+                .filter(|iz| *iz > 0.0)
+                .fold(0.0f32, f32::max)
         });
-        draw(core, &job, &texture.create_view(&Default::default()), &view, (0, 0), wgpu::TextureFormat::Rgba8Unorm);
-        let at = [(0.5, 0.55), (0.5, 0.65), (0.45, 0.6), (0.55, 0.6), (0.5, 0.5)];
-        let nearest = at
-            .iter()
-            .filter_map(|&(x, y)| core.renderer.photo_iz_at((w as f32 * x) as u32, (h as f32 * y) as u32))
-            .filter(|iz| *iz > 0.0)
-            .fold(0.0f32, f32::max);
-        if nearest > 0.0 {
-            m.look.focus = 1.0 / nearest;
+        match found {
+            Ok(nearest) => {
+                if nearest > 0.0 {
+                    m.look.focus = 1.0 / nearest;
+                }
+                Ok(())
+            }
+            Err(e) => {
+                g.drawer.core().renderer.photo_release();
+                Err(fault_text(&e))
+            }
         }
     }
 
@@ -1189,7 +1241,11 @@ impl crate::Play {
         let frame = m.frame;
         let (hw, hew) = (s.game.hud_windows, s.game.hud_element_windows);
         let g = self.gpu.as_mut().unwrap();
-        let max_side = g.drawer.core().renderer.device().limits().max_texture_dimension_2d;
+        let device_limits = g.drawer.core().renderer.device().limits();
+        let max_side = device_limits.max_texture_dimension_2d;
+        if let Some(why) = refusal(w, h, max_side, device_limits.max_buffer_size) {
+            return Err(why);
+        }
         let steps = ladder(w, h, max_side, cost);
         let view = model2::video::View::new(h as usize, w as f32 / h as f32, hud_mode)
             .with_hud_windows(hw, hew)
@@ -1220,13 +1276,32 @@ impl crate::Play {
             });
             match drawn {
                 Ok(texture) => {
-                    done = Some((k, msaa, core.renderer.read_texture(&texture, w, h)));
-                    break;
+                    // The photo's big textures are freed before the
+                    // readback, which is caught like the draw.
+                    let read = gpu::catch(&device, || {
+                        core.renderer.photo_release();
+                        core.renderer.try_read_texture(&texture, w, h)
+                    });
+                    match read {
+                        Ok(Ok(rgba)) => {
+                            done = Some((k, msaa, rgba));
+                            break;
+                        }
+                        Ok(Err(e)) => {
+                            core.renderer.photo_release();
+                            return Err(format!("The photo could not be read back: {e}"));
+                        }
+                        Err(gpu::GpuFault::OutOfMemory) => short.push(describe_sampling(w, h, k, msaa)),
+                        Err(e) => {
+                            core.renderer.photo_release();
+                            return Err(format!("The photo could not be read back: {}", fault_text(&e)));
+                        }
+                    }
                 }
                 Err(gpu::GpuFault::OutOfMemory) => short.push(describe_sampling(w, h, k, msaa)),
-                Err(gpu::GpuFault::Other(e)) => {
+                Err(e) => {
                     core.renderer.photo_release();
-                    return Err(format!("A draw failed: {e}"));
+                    return Err(format!("A draw failed: {}", fault_text(&e)));
                 }
             }
             core.renderer.photo_release();
@@ -1650,6 +1725,23 @@ impl crate::Play {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_photo_the_gpu_cannot_read_back_is_refused_with_a_reason() {
+        // 8640 high at 16:9 is 15360 wide: 530 MB of readback, over the
+        // portable 256 MiB and fine on a GPU that allows 1 GiB.
+        assert!(refusal(15360, 8640, 16384, 256 << 20).is_some());
+        assert_eq!(refusal(15360, 8640, 16384, 1 << 30), None);
+        assert_eq!(refusal(10000, 6000, 16384, 256 << 20), None);
+        // A wider window at 8640: over the buffer limit.
+        let why = refusal(20000, 8640, 32768, 256 << 20).unwrap();
+        assert!(why.contains("readback") && why.contains("MB"), "{why}");
+        // Over the texture limit: its own message.
+        let why = refusal(20000, 8640, 16384, 1 << 30).unwrap();
+        assert!(why.contains("largest picture"), "{why}");
+        // The same photo is fine where the buffer limit is raised.
+        assert_eq!(refusal(20000, 8640, 32768, 1 << 30), None);
+    }
 
     const MAX: u32 = 16384;
     const PLAIN: f64 = 28.0;
