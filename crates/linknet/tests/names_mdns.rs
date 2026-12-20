@@ -14,6 +14,7 @@ fn cfg(name: &str) -> Config {
         name: name.into(),
         block: 448,
         max_hosts: 4,
+        fps: model2::pacing::FPS,
         faults: Faults::default(),
         timeout: Duration::from_millis(700),
         check_every: 10,

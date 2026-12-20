@@ -11,6 +11,7 @@
 //! experimental [`LinkHub`] joins several machines run in lockstep, the
 //! way `remodel link-run` does.
 
+pub use romset::link_port::LinkPort;
 use romset::LinkBoard;
 
 /// A fitted link board.
@@ -239,6 +240,27 @@ pub struct DelayChange {
 
 type Bus = crate::bus::Model2Bus;
 
+/// The hub reaches a Model 2 board through its bus: the flags in its [`Link`], the rest in the link RAM.
+impl LinkPort for Bus {
+    fn link_flags(&self) -> (bool, bool, u64) {
+        self.link.as_ref().map_or((false, false, 0), |l| (l.started, l.master, l.start_frame))
+    }
+    fn set_link_flags(&mut self, started: bool, master: bool, start_frame: u64) {
+        if let Some(l) = self.link.as_mut() {
+            (l.started, l.master, l.start_frame) = (started, master, start_frame);
+        }
+    }
+    fn link_ram(&self) -> Option<&[u8]> {
+        Bus::link_ram(self)
+    }
+    fn link_set_ready(&mut self, ready: bool, id: u8, total: u8) {
+        Bus::link_set_ready(self, ready, id, total)
+    }
+    fn link_rx_write_at(&mut self, rx: usize, block: usize, k: usize, data: &[u8]) {
+        Bus::link_rx_write_at(self, rx, block, k, data)
+    }
+}
+
 /// The node (by ID, 0-based) whose block goes in received block `k` of the node `me`, among `n`.
 /// Layout 3 is the one `srallyc` works with (`docs/hw/link-board.md` section 4): the node's own
 /// block comes last and the master (ID 0) is where the game looks for it, at block
@@ -425,9 +447,8 @@ impl LinkHub {
 
     /// Record local node `node`'s machine at the boundary `frame`: its board
     /// flags and, while the board is started, its own block.
-    pub fn put_local(&mut self, node: usize, frame: u64, bus: &Bus) -> NodeRec {
-        let (started, master, start_frame) =
-            bus.link.as_ref().map_or((false, false, 0), |l| (l.started, l.master, l.start_frame));
+    pub fn put_local<P: LinkPort + ?Sized>(&mut self, node: usize, frame: u64, bus: &P) -> NodeRec {
+        let (started, master, start_frame) = bus.link_flags();
         let tx = match bus.link_ram() {
             Some(r) if started => r[self.tx..self.tx + self.block].to_vec(),
             _ => Vec::new(),
@@ -492,18 +513,18 @@ impl LinkHub {
     }
 
     /// One frame boundary with every node here: every machine has run frame `frame - 1`.
-    pub fn exchange(&mut self, frame: u64, buses: &mut [&mut Bus]) -> HubLog {
+    pub fn exchange<P: LinkPort + ?Sized>(&mut self, frame: u64, buses: &mut [&mut P]) -> HubLog {
         assert_eq!(buses.len(), self.nodes);
         for (i, b) in buses.iter().enumerate() {
-            self.put_local(i, frame, b);
+            self.put_local(i, frame, &**b);
         }
-        let mut local: Vec<(usize, &mut Bus)> = buses.iter_mut().enumerate().map(|(i, b)| (i, &mut **b)).collect();
+        let mut local: Vec<(usize, &mut P)> = buses.iter_mut().enumerate().map(|(i, b)| (i, &mut **b)).collect();
         self.apply(frame, &mut local)
     }
 
     /// Boundary `frame` for the local machines `(node, bus)`, whose records
     /// of it ([`LinkHub::put_local`]) and the others' needed ([`LinkHub::has_all`]) are in.
-    pub fn apply(&mut self, frame: u64, local: &mut [(usize, &mut Bus)]) -> HubLog {
+    pub fn apply<P: LinkPort + ?Sized>(&mut self, frame: u64, local: &mut [(usize, &mut P)]) -> HubLog {
         let mut log = HubLog::new();
         let n = self.nodes;
         for (slot, (j, bus)) in local.iter_mut().enumerate() {
@@ -595,18 +616,18 @@ impl LinkHub {
     /// The hub's state and the local nodes' board flags, for a save together
     /// with the machines' (the flags live in each bus's [`Link`], outside the
     /// machine's own state). `buses` is every node's, in node order.
-    pub fn save(&self, buses: &[&mut Bus]) -> Vec<u8> {
+    pub fn save<P: LinkPort + ?Sized>(&self, buses: &[&mut P]) -> Vec<u8> {
         let mut o = vec![self.nodes as u8, self.delay as u8];
         o.extend((self.block as u16).to_le_bytes());
         o.extend(self.delays.iter().map(|&d| d as u8));
         o.extend(self.drop_at.to_le_bytes());
         for (i, b) in buses.iter().enumerate() {
-            let l = b.link.as_ref();
+            let (started, master, start_frame) = b.link_flags();
             o.extend([self.ready[i] as u8]);
             o.extend(&self.ids[i]);
             o.extend(self.seen[i].iter().map(|&s| s as u8));
-            o.extend([l.is_some_and(|l| l.started) as u8, l.is_some_and(|l| l.master) as u8]);
-            o.extend(l.map_or(0, |l| l.start_frame).to_le_bytes());
+            o.extend([started as u8, master as u8]);
+            o.extend(start_frame.to_le_bytes());
         }
         for r in &self.recs {
             o.extend((r.len() as u32).to_le_bytes());
@@ -638,7 +659,7 @@ impl LinkHub {
         o
     }
 
-    pub fn load(data: &[u8], buses: &mut [&mut Bus]) -> Result<Self, String> {
+    pub fn load<P: LinkPort + ?Sized>(data: &[u8], buses: &mut [&mut P]) -> Result<Self, String> {
         let short = || "link hub state truncated".to_string();
         let nodes = *data.first().ok_or_else(short)? as usize;
         let delay = *data.get(1).ok_or_else(short)? as usize;
@@ -664,10 +685,7 @@ impl LinkHub {
                 *s = *v != 0;
             }
             let g = &f[1 + 2 * nodes..];
-            if let Some(l) = b.link.as_mut() {
-                (l.started, l.master) = (g[0] != 0, g[1] != 0);
-                l.start_frame = u64::from_le_bytes(g[2..10].try_into().unwrap());
-            }
+            b.set_link_flags(g[0] != 0, g[1] != 0, u64::from_le_bytes(g[2..10].try_into().unwrap()));
         }
         for i in 0..nodes {
             let count = u32::from_le_bytes(data.get(at..at + 4).ok_or_else(short)?.try_into().unwrap());

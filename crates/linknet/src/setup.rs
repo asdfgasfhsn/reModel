@@ -37,6 +37,8 @@ pub struct Config {
     pub block: u16,
     /// The most hosts the game can link.
     pub max_hosts: usize,
+    /// The game's frames a second (its machine's): the frame its pacing, D and lateness count.
+    pub fps: f64,
     pub faults: Faults,
     /// Silence that ends a session or a lobby.
     pub timeout: Duration,
@@ -252,7 +254,7 @@ impl Host {
             [a] => *a,
             [a, b, ..] => a + b,
         };
-        let d = delay_for(one_way);
+        let d = delay_for(one_way, self.cfg.fps);
         self.auto_range().map_or(d, |(lo, hi)| d.clamp(lo, hi))
     }
 
@@ -399,7 +401,7 @@ impl Host {
                 }
             }
             let net = self.net.reopen(self.cfg.faults.clone()).expect("socket");
-            return HostStatus::Ready(Box::new(Session::new(net, 0, params.clone(), addrs)), params);
+            return HostStatus::Ready(Box::new(Session::new(net, 0, params.clone(), addrs, self.cfg.fps)), params);
         }
         HostStatus::Starting
     }
@@ -535,9 +537,9 @@ impl Host {
     }
 }
 
-/// D for a one-way delay of `ms`: frames of it, plus one for the frame's own length.
-pub fn delay_for(one_way_ms: f32) -> usize {
-    ((one_way_ms as f64 / crate::late::FRAME_MS).ceil() as usize + 1).max(1)
+/// D for a one-way delay of `ms` at `fps` frames a second: frames of it, plus one for the frame's own length.
+pub fn delay_for(one_way_ms: f32, fps: f64) -> usize {
+    ((one_way_ms as f64 / (1000.0 / fps)).ceil() as usize + 1).max(1)
 }
 
 /// What a joiner is doing.
@@ -797,7 +799,7 @@ impl Join {
         }
         self.phase = JoinPhase::Done;
         let net = self.net.reopen(self.cfg.faults.clone()).expect("socket");
-        JoinStatus::Ready(Box::new(Session::new(net, idx, params.clone(), addrs)), params)
+        JoinStatus::Ready(Box::new(Session::new(net, idx, params.clone(), addrs, self.cfg.fps)), params)
     }
 }
 
@@ -933,9 +935,11 @@ mod tests {
     fn the_suggestion_counts_arcade_frames() {
         // 57.524 Hz: a frame is 17.38 ms. A one-way 17 ms is one frame (+ 1); on a 60 Hz frame
         // (16.67 ms) it read as two.
-        assert_eq!(delay_for(17.0), 2);
-        assert_eq!(delay_for(17.5), 3);
-        assert_eq!(delay_for(0.0), 1);
+        let fps = model2::pacing::FPS;
+        assert_eq!(delay_for(17.0, fps), 2);
+        assert_eq!(delay_for(17.5, fps), 3);
+        assert_eq!(delay_for(0.0, fps), 1);
+        assert_eq!(delay_for(17.0, 60.0), 3);
     }
 
     #[test]

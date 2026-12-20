@@ -592,7 +592,12 @@ behaves the same way.
   `remodel link-run`'s for the same inputs (section 9.3). What the LAN step
   can take from it: `link::LinkSet::step` is where the exchange sits (one
   frame boundary, all machines' blocks in, all received blocks out), and
-  `LinkSet::save`/`load` are the state a rollback needs.
+  `LinkSet::save`/`load` are the state a rollback needs. `LinkSet` and the
+  network session (`netplay::NetPlay`) reach the machines through a trait,
+  `link::Board` (a frame, the link board as `romset::link_port::LinkPort`,
+  settings, state, hash, sound, frames a second), and the hub reaches each
+  board through `LinkPort`, not a machine's bus; `model2::Machine` and
+  `Model2Bus` implement them.
 - **LAN**: each side runs one machine, sends its 448-byte block at the
   frame boundary and gets the other's `D` frames late into its block
   `(i + k + 1) mod N` with its own echo in the last. Two things from this
@@ -977,7 +982,7 @@ from loopback runs of two real processes (`make link-net-test`).
 * **D** (protocol 5 on: it can change mid-session, 12.7) is the hub's delay as before (1: the others' blocks of the same
   frame, which a network cannot give except by waiting a trip every frame;
   2: of the frame before, and so on). The host picks it at the start from the
-  measured round trips: `ceil(one-way / 16.7 ms) + 1`, the one-way time being
+  measured round trips: `ceil(one-way / frame period) + 1` (the game's frame, 17.4 ms at 57.524 Hz), the one-way time being
   half the worst round trip (between two joiners, the sum of their halves to
   the host), at least 1; `--delay N` forces it. On loopback it comes out as
   **2** (a round trip under a frame still costs one frame plus the one); the
@@ -1028,6 +1033,9 @@ from loopback runs of two real processes (`make link-net-test`).
   carries three new fields and the agreed drop frames (12.2, 12.3), its held share counts
   every held boundary, and datagrams are read up to 4,096 bytes. A peer of version 6 gets
   the version refusal.
+  **Protocol 8**: no packet's layout changed, but a block may be up to 4,096 bytes and a
+  datagram is read up to 16,384 bytes (12.2); a build of protocol 7 (0.21.x) would drop
+  those, so it gets the version refusal.
 
 * **Names and discovery (as built later).** The protocol is version 2: the
   `Lobby` packet carries every player's name (host first) so a joiner sees who
@@ -1056,7 +1064,7 @@ from loopback runs of two real processes (`make link-net-test`).
 ### 12.2 The packets
 
 UDP, `RMLN` + protocol version + kind; packed to 1,400 bytes (a datagram of one record of a
-large block may be larger, and is read up to 4,096 bytes: below); everything
+large block may be larger, and is read up to 16,384 bytes: below); everything
 little-endian and bounds-checked, and **a malformed packet is dropped whole,
 never trusted** (sizes, node ids, host indexes, frame ranges; the session id
 and the source address must match the table). Kinds: Hello, Welcome, Refuse,
@@ -1089,8 +1097,13 @@ block changed all over is about 2,550 bytes (`wire::data_worst`; a test encodes 
 back whole). A host that runs several nodes (12.1) sends a record of each in its one frame: a
 `0x380` game (four nodes) with three on one host is about 2,960 bytes, a `0x1c0` game (eight
 nodes) with seven on one host about 3,500; a test checks every link game of the game table, for
-any number of nodes on a host, against the 4,096 bytes read. Protocol 6
-read 2,000 bytes, so that packet (2,002 bytes for two hosts) was refused for ever. Records are whole (the
+any number of nodes on a host, against the 16,384 bytes read. Protocol 6
+read 2,000 bytes, so that packet (2,002 bytes for two hosts) was refused for ever. Protocol 8
+gave the limits headroom, with no packet's layout changed: a block may be up to 4,096 bytes
+(`wire::MAX_BLOCK`; 1,792 before) and a datagram is read up to 16,384 bytes
+(`wire::MAX_DATAGRAM`; 4,096 before), enough for three nodes of the largest block on one host;
+an older build would refuse those, so the version check refuses it. The existing games' packets
+are the same size as before. Records are whole (the
 block is never split: daytona's block checksum would drop a torn one), coded
 against the same node's block of the frame before (a run of unchanged bytes
 is two bytes; an unchanged block costs about 15). So loss costs nothing but a
@@ -1612,7 +1625,9 @@ there only to make up what late redraws had not run.
 
 `NetPacer` (`crates/linknet/src/pacer.rs`) has one rule. On each wake it pumps the
 session, then runs frames while the next one's due time on the machine's clock has
-passed (frame n + 1 is due 1/57.524 s after frame n, from the clock's anchor), passing
+passed (frame n + 1 is due 1/57.524 s after frame n, from the clock's anchor; the lateness's
+frames and D count the session's frame period, `linknet::Config::fps`, which the player takes
+from its machine and which is the same 57.524), passing
 each frame's boundary as it goes. A frame whose boundary is held is run once and only its
 boundary is tried again on later wakes; when it passes, the hold's time is lost (the
 clock starts again from the pass). It asks to be woken 0.5 ms later while held (`POLL`),
@@ -2249,7 +2264,7 @@ The game accepts two nodes only (any other total is "Illegal Nodes"), so `max_no
 - `SettingsStore::BackupRam`, `SumKind::Table` and `RecordCrc::table`; `Model2Bus::settings_load` and
   `settings_dump` (the three stores in one place); `RecordCrc::fix` copies a second copy up to the end of the image.
 - `remodel-linknet`: a block was limited to 1,024 bytes; it is now 1,792 (`wire::MAX_BLOCK`) and a datagram is
-  read up to 2,000 bytes (4,096 from protocol 7: 12.2). A record of a block that changed all over is as large as the block (about 1.85 KB), so
+  read up to 2,000 bytes (4,096 from protocol 7, 16,384 from protocol 8, which also allows blocks up to 4,096 bytes: 12.2). A record of a block that changed all over is as large as the block (about 1.85 KB), so
   the IP layer fragments that datagram on an Ethernet link; the delta coding sends far less than that in play
   (286 bytes a frame in a fight).
 - No other hub change: other games' hashes are untouched (`make link-net-test GAMES="daytona srallyc"`).

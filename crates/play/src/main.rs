@@ -2688,7 +2688,7 @@ impl Play {
                     // A network session's settings are the master's, never the player's own.
                     let (sess, p) = net.as_ref().unwrap();
                     let node = p.hosts[sess.me].nodes[0] as usize;
-                    link::load_settings(&mut machine.bus, net_play.unwrap(), p.base.as_deref(), node, p.nodes());
+                    link::load_settings(&mut machine, net_play.unwrap(), p.base.as_deref(), node, p.nodes());
                 }
                 // A replay's machine is the recording's: its EEPROM (the factory one, or the
                 // file kept with it), none of this player's settings, free play or calibration.
@@ -2732,7 +2732,7 @@ impl Play {
                 Some(lp) => {
                     let own = std::fs::read(link_dir.join("eeprom-0.bin")).ok().or(mine.clone());
                     let base = lp.base_with_free_play(own.as_deref(), free_play);
-                    link::load_settings(&mut machine.bus, lp, base.as_deref(), 0, players);
+                    link::load_settings(&mut machine, lp, base.as_deref(), 0, players);
                 }
             }
             let sound = if self.opts.sound {
@@ -2946,7 +2946,7 @@ impl Play {
             let (mut m, _) = self.new_machine(roms, game, values, false, true);
             let own = std::fs::read(link_dir.join(format!("eeprom-{i}.bin"))).ok().or(mine.map(<[u8]>::to_vec));
             let base = lp.base_with_free_play(own.as_deref(), free_play);
-            link::load_settings(&mut m.bus, lp, base.as_deref(), i, players);
+            link::load_settings(&mut m, lp, base.as_deref(), i, players);
             machines.push(m);
             sounds.push(if self.opts.sound && values.link_audio.gains(i, players).is_some() {
                 Sound::new(roms, (values.sfx_db, values.music_db)).ok()
@@ -6489,7 +6489,7 @@ impl Play {
             let play = link::play_for(game.id).ok_or_else(|| format!("{} can't link over a network", game.title))?;
             let roms = romset::RomSet::load(game, &self.settings.rom, false).map_err(|e| e.to_string())?;
             let name = self.opts.name.clone().unwrap_or_else(|| self.settings.player_name.clone());
-            let cfg = netplay::config(game, &roms, play, name);
+            let cfg = netplay::config::<model2::Machine>(game, &roms, play, name);
             let (values, _) = self.settings.resolve(set);
             let free_play = values.free_play.on(true);
             let mut page = match (host, join) {

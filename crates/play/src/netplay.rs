@@ -145,9 +145,10 @@ impl NetPlay {
     /// The machine has run frame `frame - 1`: pass the boundary if the others'
     /// records are in. Returns true when it was passed (the next frame may
     /// run), false if the frame is held or the session ended.
-    pub fn boundary(&mut self, m: &mut model2::Machine) -> bool {
-        let buses: &mut [&mut model2::bus::Model2Bus] = &mut [&mut m.bus];
-        self.boundary_of(m.frames, buses)
+    pub fn boundary<B: crate::link::Board>(&mut self, m: &mut B) -> bool {
+        let frame = m.frames();
+        let ports: &mut [&mut dyn romset::link_port::LinkPort] = &mut [m.link_port()];
+        self.boundary_of(frame, ports)
     }
 
     /// The same for any machines (the simulator's: `linknet::sim`), at boundary `frame`.
@@ -160,6 +161,15 @@ impl NetPlay {
     /// The time on the session's clock.
     fn now(&self) -> Instant {
         self.link.sess.now()
+    }
+
+    /// The game's frames a second, and its frame period in ms.
+    fn fps(&self) -> f64 {
+        self.link.sess.fps
+    }
+
+    fn frame_ms(&self) -> f64 {
+        1000.0 / self.fps()
     }
 
     /// The notices since the last call, for the menu's toasts.
@@ -242,7 +252,7 @@ impl NetPlay {
                 self.holds
                     .note(frame, waited.filter(|w| *w >= linknet::driver::HELD_MIN).map(|w| w.as_secs_f64() * 1000.0));
                 let peer_holds = self.link.sess.peer_held_pct() > 0;
-                if let Some(d) = self.slip.note(waited.unwrap_or_default(), model2::pacing::FPS, peer_holds) {
+                if let Some(d) = self.slip.note(waited.unwrap_or_default(), self.fps(), peer_holds) {
                     self.slip_to = Some(d);
                 }
                 true
@@ -328,7 +338,7 @@ impl NetPlay {
 
     /// This machine's schedule ahead of the furthest behind, frames (0 until measured).
     pub fn lead_of_me(&self) -> f64 {
-        self.leads().0 / linknet::late::FRAME_MS
+        self.leads().0 / self.frame_ms()
     }
 
     /// How far each schedule is ahead of the furthest behind, ms: this machine's, then each
@@ -342,7 +352,7 @@ impl NetPlay {
 
     /// A host's schedule ahead of the furthest behind, frames (0 until measured).
     fn lead_of(&self, host: usize) -> f64 {
-        self.leads().1.iter().find(|x| x.0 == host).and_then(|x| x.1).unwrap_or(0.0) / linknet::late::FRAME_MS
+        self.leads().1.iter().find(|x| x.0 == host).and_then(|x| x.1).unwrap_or(0.0) / self.frame_ms()
     }
 
     /// Seconds since the session began.
@@ -409,19 +419,19 @@ impl NetPlay {
         if self.d_seen.back().is_none_or(|x| x.1 != self.delay) {
             self.d_seen.push_back((at, self.delay));
         }
-        let span = linknet::late::BEYOND_SPAN as f64 / model2::pacing::FPS;
+        let span = linknet::late::BEYOND_SPAN as f64 / self.fps();
         while self.d_seen.len() > 1 && at - self.d_seen[1].0 >= span {
             self.d_seen.pop_front();
         }
         let d = self.d_seen.iter().map(|x| x.1).min().unwrap_or(self.delay);
         let need = self.link.need.pairs.iter().max_by(|a, b| a.half.total_cmp(&b.half)).map(|p| (p.need, p.half));
-        let me = self.link.sess.me;
+        let (me, frame_ms) = (self.link.sess.me, self.frame_ms());
         let who = |h: usize| if h == me { netverdict::Who::Me } else { netverdict::Who::Peer(h) };
         let spike = linknet::late::pairs(&self.link.sess.worst_rows())
             .into_iter()
             .filter(|p| p.need > d)
             .max_by(|a, b| a.half.total_cmp(&b.half))
-            .map(|p| netverdict::Spike { a: who(p.a), b: who(p.b), worst_ms: p.half * linknet::late::FRAME_MS });
+            .map(|p| netverdict::Spike { a: who(p.a), b: who(p.b), worst_ms: p.half * frame_ms });
         (need, spike)
     }
 
@@ -437,7 +447,7 @@ impl NetPlay {
             return;
         }
         self.panel_at = Some(now);
-        let fps = model2::pacing::FPS;
+        let fps = self.fps();
         // The first ten seconds are a start, not a verdict. When they end the speed starts
         // again, so it does not hold the start.
         let warm = netverdict::warming(self.link.stalls.boundaries);
@@ -483,6 +493,7 @@ impl NetPlay {
             need,
             spike,
             peers: &peers,
+            frame_ms: self.frame_ms(),
             slip_ms: self.slip.recent_total().as_secs_f64() * 1000.0,
         });
         let key = raw.key();
@@ -594,6 +605,7 @@ impl NetPlay {
         netverdict::net_txt(&netverdict::Report {
             version: env!("CARGO_PKG_VERSION"),
             proto: linknet::wire::PROTO,
+            fps: self.fps(),
             game,
             secs: (self.now() - self.began).as_secs_f64(),
             frame,
@@ -622,9 +634,14 @@ impl NetPlay {
     }
 }
 
-/// The session's configuration for `game` on this machine: what a host and a
+/// The session's configuration for `game` on this machine, a `B`: what a host and a
 /// joiner must agree on (docs/hw/link-board.md section 12).
-pub fn config(game: &romset::Game, roms: &romset::RomSet, play: &romset::LinkPlay, name: String) -> Config {
+pub fn config<B: crate::link::Board>(
+    game: &romset::Game,
+    roms: &romset::RomSet,
+    play: &romset::LinkPlay,
+    name: String,
+) -> Config {
     Config {
         game: game.id.to_string(),
         rom_hash: linknet::rom_hash(roms),
@@ -632,6 +649,7 @@ pub fn config(game: &romset::Game, roms: &romset::RomSet, play: &romset::LinkPla
         name,
         block: play.block as u16,
         max_hosts: play.max_nodes,
+        fps: B::FPS,
         faults: faults_from_env(),
         timeout: Duration::from_secs(5),
         check_every: 60,

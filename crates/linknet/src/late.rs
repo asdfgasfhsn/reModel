@@ -48,8 +48,6 @@ fn ms_after(a: Instant, b: Instant) -> f64 {
     }
 }
 
-/// The game's frame period, ms.
-pub const FRAME_MS: f64 = 1000.0 / model2::pacing::FPS;
 /// The fewest half-sums a percentile is given from.
 pub const MIN_SAMPLES: usize = 64;
 /// Frames of slack on top of the measured half-sum.
@@ -162,9 +160,9 @@ pub struct Hist(pub [u64; Hist::BUCKETS]);
 impl Hist {
     pub const BUCKETS: usize = 12;
 
-    /// The bucket of `ms`.
-    pub fn bucket(ms: f64) -> usize {
-        ((ms / FRAME_MS).ceil() + 1.0).clamp(0.0, (Self::BUCKETS - 1) as f64) as usize
+    /// The bucket of `ms`, frames of `frame_ms`.
+    pub fn bucket(ms: f64, frame_ms: f64) -> usize {
+        ((ms / frame_ms).ceil() + 1.0).clamp(0.0, (Self::BUCKETS - 1) as f64) as usize
     }
 
     /// Bucket `k`'s label (frames).
@@ -185,6 +183,8 @@ impl Hist {
 /// half-sums they make.
 pub struct Lateness {
     me: usize,
+    /// The game's frame period, ms: what the half-sums are counted in.
+    pub frame_ms: f64,
     /// The session's profile: what percentile of how many half-sums is sent.
     pub tuning: Tuning,
     published: Ring<Instant>,
@@ -206,9 +206,10 @@ pub struct Lateness {
 }
 
 impl Lateness {
-    pub fn new(hosts: usize, me: usize, profile: Profile) -> Lateness {
+    pub fn new(hosts: usize, me: usize, profile: Profile, frame_ms: f64) -> Lateness {
         Lateness {
             me,
+            frame_ms,
             tuning: profile.tuning(),
             published: Ring::new(),
             arrived: vec![Ring::new(); hosts],
@@ -314,7 +315,7 @@ impl Lateness {
                 w.pop_front();
             }
         }
-        self.hist[h].0[Hist::bucket(half as f64)] += 1;
+        self.hist[h].0[Hist::bucket(half as f64, self.frame_ms)] += 1;
     }
 
     /// What to tell host `h` in the packet now sent to it (`wire::Data::stamps`), with `latest`
@@ -382,7 +383,13 @@ impl Lateness {
     /// its own 0, a host not measured [`LATE_UNKNOWN`].
     pub fn row(&self) -> Vec<i8> {
         (0..self.hosts())
-            .map(|h| if h == self.me { 0 } else { self.quantile_ms(h).map_or(LATE_UNKNOWN, quarters) })
+            .map(|h| {
+                if h == self.me {
+                    0
+                } else {
+                    self.quantile_ms(h).map_or(LATE_UNKNOWN, |ms| quarters(ms, self.frame_ms))
+                }
+            })
             .collect()
     }
 
@@ -390,7 +397,15 @@ impl Lateness {
     /// frames, its own 0, a host not measured [`LATE_UNKNOWN`].
     pub fn worst_row(&self) -> Vec<i8> {
         (0..self.hosts())
-            .map(|h| if h == self.me { 0 } else { self.worst_ms(h).map_or(LATE_UNKNOWN, quarters) })
+            .map(
+                |h| {
+                    if h == self.me {
+                        0
+                    } else {
+                        self.worst_ms(h).map_or(LATE_UNKNOWN, |ms| quarters(ms, self.frame_ms))
+                    }
+                },
+            )
             .collect()
     }
 }
@@ -414,10 +429,10 @@ fn quantile(s: &VecDeque<f32>, n: usize, p: f64) -> Option<f64> {
     Some(*x as f64)
 }
 
-/// `ms` in quarter frames, rounded up (a half-sum sent rounded down would eat into
+/// `ms` in quarter frames of `frame_ms`, rounded up (a half-sum sent rounded down would eat into
 /// [`MARGIN`]), saturating (never [`LATE_UNKNOWN`]).
-pub fn quarters(ms: f64) -> i8 {
-    (ms / FRAME_MS * 4.0).ceil().clamp(-127.0, 127.0) as i8
+pub fn quarters(ms: f64, frame_ms: f64) -> i8 {
+    (ms / frame_ms * 4.0).ceil().clamp(-127.0, 127.0) as i8
 }
 
 /// The D a half-sum of `half` frames needs: `1 + ceil(half + MARGIN)`, at least 1.
@@ -533,6 +548,9 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    /// The arcade's frame period, ms.
+    const FRAME_MS: f64 = 1000.0 / model2::pacing::FPS;
+
     fn ms(x: f64) -> Duration {
         Duration::from_secs_f64(x / 1000.0)
     }
@@ -542,7 +560,7 @@ mod tests {
 
     /// Two hosts of a session of `profile`, measuring from [`START`].
     fn two_of(profile: Profile) -> [Lateness; 2] {
-        let mut l = [Lateness::new(2, 0, profile), Lateness::new(2, 1, profile)];
+        let mut l = [Lateness::new(2, 0, profile, FRAME_MS), Lateness::new(2, 1, profile, FRAME_MS)];
         l.iter_mut().for_each(|x| x.begin(START));
         l
     }
@@ -627,7 +645,7 @@ mod tests {
         // Rounding up to quarter frames never changes the need (need adds a quarter, then rounds up).
         for k in 0..4000 {
             let half = k as f64 * 0.0031 - 1.0;
-            assert_eq!(need(quarters(half * FRAME_MS) as f64 / 4.0), need(half), "{half}");
+            assert_eq!(need(quarters(half * FRAME_MS, FRAME_MS) as f64 / 4.0), need(half), "{half}");
         }
     }
 
@@ -650,8 +668,8 @@ mod tests {
                 x.halves(h).collect::<Vec<_>>()
             );
             assert!((x.quantile_ms(h).unwrap() - 4.0).abs() < 0.2);
-            assert_eq!(x.row()[h], quarters(4.0));
-            assert_eq!(x.hist[h].0[Hist::bucket(4.0)], 1000 - START + 1);
+            assert_eq!(x.row()[h], quarters(4.0, FRAME_MS));
+            assert_eq!(x.hist[h].0[Hist::bucket(4.0, FRAME_MS)], 1000 - START + 1);
         }
         // The offset: host 0 is 40 ms ahead now (host 1's records arrive later at host 0).
         assert!((l[0].offset_ms(1).unwrap() - 41.0).abs() < 0.3, "{:?}", l[0].offset_ms(1));
@@ -666,7 +684,7 @@ mod tests {
         // The session stamps a record with the time the socket was last read empty, which can
         // be before this host's publish of the frame though the record is read after it.
         let t0 = Instant::now();
-        let mut l = Lateness::new(2, 0, Profile::Sharp);
+        let mut l = Lateness::new(2, 0, Profile::Sharp, FRAME_MS);
         l.begin(1);
         // Read first: the publish comes 5 ms after the arrival's stamp.
         l.arrive(1, 1, t0);
@@ -684,7 +702,7 @@ mod tests {
         let t0 = Instant::now();
         // Before the link is up nothing is measured (a machine loading its game reads the
         // network late by the load).
-        let mut l = [Lateness::new(2, 0, Profile::Sharp), Lateness::new(2, 1, Profile::Sharp)];
+        let mut l = [Lateness::new(2, 0, Profile::Sharp, FRAME_MS), Lateness::new(2, 1, Profile::Sharp, FRAME_MS)];
         feed(&mut l, t0, 1, START - 1, |_| 0.0, |_| 5000.0, |_| 5000.0);
         assert_eq!(l[0].halves(1).count(), 0, "nothing is measured before the link is up");
         assert_eq!(l[0].take_stamps(1, START), vec![]);
@@ -709,7 +727,7 @@ mod tests {
             assert_eq!(l[0].take_stamps(1, latest), vec![], "sent once");
         }
         // A stamp heard twice counts once.
-        let mut m = Lateness::new(2, 0, Profile::Sharp);
+        let mut m = Lateness::new(2, 0, Profile::Sharp, FRAME_MS);
         m.begin(START);
         m.publish(START, t0);
         m.arrive(1, START, t0 + ms(2.0));
@@ -762,7 +780,7 @@ mod tests {
             }
         }
         assert!(sent > 1, "a burst is sent in one packet");
-        assert!(l[0].hist[1].0[Hist::bucket(50.0)] > 50, "setup: stalled frames {:?}", l[0].hist[1]);
+        assert!(l[0].hist[1].0[Hist::bucket(50.0, FRAME_MS)] > 50, "setup: stalled frames {:?}", l[0].hist[1]);
         assert_eq!(l[0].hist[1], l[1].hist[0], "the same half-sums at both ends");
         let (q0, q1) = (l[0].quantile_ms(1).unwrap(), l[1].quantile_ms(0).unwrap());
         assert!(q0 > 40.0 && (q0 - q1).abs() < 0.2, "{q0} {q1}");
@@ -774,7 +792,7 @@ mod tests {
         for (frames, k) in
             [(-3.0, 0), (-1.0, 0), (-0.5, 1), (0.0, 1), (0.5, 2), (1.0, 2), (1.01, 3), (8.9, 10), (9.5, 11), (40.0, 11)]
         {
-            assert_eq!(Hist::bucket(frames * f), k, "{frames} frames");
+            assert_eq!(Hist::bucket(frames * f, FRAME_MS), k, "{frames} frames");
         }
         let labels: Vec<String> = [0, 1, 2, 10, 11].into_iter().map(Hist::label).collect();
         assert_eq!(labels, ["<=-1", "-1..0", "0..1", "8..9", ">9"]);
@@ -851,13 +869,13 @@ mod tests {
         assert_eq!(need(-3.0), 1);
         // 50 ms each way: about 2.9 frames, D 5.
         assert_eq!(need(50.0 / FRAME_MS), 5);
-        assert_eq!(quarters(FRAME_MS), 4);
+        assert_eq!(quarters(FRAME_MS, FRAME_MS), 4);
         // Rounded up: 0.8 frames is sent as 1.0 and needs D 3, as 0.8 does.
-        assert_eq!(quarters(0.8 * FRAME_MS), 4);
-        assert_eq!(need(quarters(0.8 * FRAME_MS) as f64 / 4.0), need(0.8));
-        assert_eq!(quarters(-0.3 * FRAME_MS), -1);
-        assert_eq!(quarters(-1e9), -127);
-        assert_eq!(quarters(1e9), 127);
+        assert_eq!(quarters(0.8 * FRAME_MS, FRAME_MS), 4);
+        assert_eq!(need(quarters(0.8 * FRAME_MS, FRAME_MS) as f64 / 4.0), need(0.8));
+        assert_eq!(quarters(-0.3 * FRAME_MS, FRAME_MS), -1);
+        assert_eq!(quarters(-1e9, FRAME_MS), -127);
+        assert_eq!(quarters(1e9, FRAME_MS), 127);
         let u = LATE_UNKNOWN;
         // Pair (0, 1) measured at both ends (the larger counts), (0, 2) at one, (1, 2) at
         // neither, host 3 gone.
