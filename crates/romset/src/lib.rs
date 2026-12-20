@@ -1837,7 +1837,10 @@ mod locate_tests {
     }
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("remodel-locate-{name}-{}", std::process::id()));
+        // Under the repo's git-ignored scratch (not /tmp, which is memory here).
+        let d = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../out/scratch/romset-tests")
+            .join(format!("remodel-locate-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
@@ -2092,8 +2095,15 @@ mod locate_tests {
             let (x, y) = (chip(a * 2 + 1), chip(a * 2 + 2));
             fs::write(root.join(format!("s{a}.7z")), sevenz_of(&[("one", &x), ("two", &y)], a % 2 == 0)).unwrap();
         }
+        // The cache files live in the folder's sibling, removed with it by `done`.
         let cache = tmp(&format!("{name}-cache")).join("sha1.tsv");
         (root, cache)
+    }
+
+    /// Remove an index test's folders.
+    fn done(root: &Path, cache: &Path) {
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(cache.parent().unwrap()).unwrap();
     }
 
     fn walk(root: &Path, cache: &Path) -> (Vec<String>, (usize, usize)) {
@@ -2119,7 +2129,7 @@ mod locate_tests {
         assert_eq!(data, chip(3));
         assert!(c.label().ends_with("s1.7z:one"), "{}", c.label());
         assert_eq!(l.walk_stats().0, 0);
-        fs::remove_dir_all(&root).unwrap();
+        done(&root, &cache);
     }
 
     #[test]
@@ -2140,7 +2150,7 @@ mod locate_tests {
         drop(f);
         assert_eq!(walk(&root, &cache).1, (1, 2));
         assert_eq!(walk(&root, &cache).1, (0, 3));
-        fs::remove_dir_all(&root).unwrap();
+        done(&root, &cache);
     }
 
     #[test]
@@ -2159,6 +2169,7 @@ mod locate_tests {
             ("other version", format!("remodel-rom-index\t0\n{lies}")),
             ("no version", lies.clone()),
             ("truncated", good[..good.len() / 2].to_string()),
+            ("cut inside the last line", good[..good.len() - 3].to_string()),
             ("bad count", good.replacen("\t2\n", "\t9\n", 1)),
             ("bad crc", good.replacen("\t-\n", "\tzz\n", 1).replacen("M\tone\t64\t", "M\tone\t64\tzz", 1)),
         ];
@@ -2176,7 +2187,143 @@ mod locate_tests {
         assert_eq!(walk(&root, &cache), (want.clone(), (3, 0)));
         let mut l = Locator::cached(&root, &HashCache::memory());
         assert_eq!((l.walk_stats(), l.listing()), ((3, 0), want));
+        done(&root, &cache);
+    }
+
+    #[test]
+    fn an_archive_that_failed_to_open_is_tried_again_and_a_zip_is_cached_like_a_7z() {
+        let (root, cache) = index_folder("idx-fail");
+        let members = [("one", chip(11)), ("two", chip(12))];
+        let refs: Vec<(&str, &[u8])> = members.iter().map(|(n, d)| (*n, d.as_slice())).collect();
+        let good = archive_of(&refs, 8);
+        // Unreadable on the first run (damaged), found on the second.
+        fs::write(root.join("z.zip"), &good[..good.len() / 2]).unwrap();
+        let (first, stats) = walk(&root, &cache);
+        assert_eq!(stats, (4, 0));
+        assert!(!first.iter().any(|l| l.contains("z.zip")));
+        let index_file = cache.with_file_name("sha1.tsv.index");
+        assert!(!fs::read_to_string(&index_file).unwrap().contains("z.zip"), "not remembered");
+        // Same size and time, now readable (as when another program let go of it).
+        let t = fs::metadata(root.join("z.zip")).unwrap().modified().unwrap();
+        fs::write(root.join("z.zip"), &good).unwrap();
+        fs::OpenOptions::new().write(true).open(root.join("z.zip")).unwrap().set_modified(t).unwrap();
+        let (second, stats) = walk(&root, &cache);
+        assert_eq!(stats, (1, 3), "only the one that failed is opened");
+        assert_eq!(second.iter().filter(|l| l.contains("z.zip:")).count(), 2, "{second:?}");
+        // From now on a zip is served from the cache.
+        let (third, stats) = walk(&root, &cache);
+        assert_eq!((third, stats), (second, (0, 4)));
+        done(&root, &cache);
+    }
+
+    #[test]
+    fn another_folders_entries_survive_and_a_removed_archive_drops_out() {
+        let (a, cache) = index_folder("idx-two-a");
+        let (b, cache_b) = index_folder("idx-two-b");
+        walk(&a, &cache);
+        walk(&b, &cache);
+        // Both folders are in the one file.
+        let text = fs::read_to_string(cache.with_file_name("sha1.tsv.index")).unwrap();
+        assert!(text.contains(&a.display().to_string()) && text.contains(&b.display().to_string()));
+        assert_eq!(walk(&a, &cache).1, (0, 3));
+        assert_eq!(walk(&b, &cache).1, (0, 3));
+        // An archive removed from a: gone from its listing and from the file; b keeps its own.
+        fs::remove_file(a.join("s1.7z")).unwrap();
+        let (listing, stats) = walk(&a, &cache);
+        assert_eq!(stats, (0, 2));
+        assert!(!listing.iter().any(|l| l.contains("s1.7z")));
+        let text = fs::read_to_string(cache.with_file_name("sha1.tsv.index")).unwrap();
+        assert!(!text.contains(&a.join("s1.7z").display().to_string()));
+        assert!(text.contains(&b.join("s1.7z").display().to_string()));
+        assert_eq!(walk(&b, &cache).1, (0, 3));
+        done(&a, &cache);
+        done(&b, &cache_b);
+    }
+
+    #[test]
+    fn a_start_with_nothing_new_does_not_rewrite_the_index() {
+        let (root, cache) = index_folder("idx-norewrite");
+        fs::write(root.join("bad.zip"), b"not a zip").unwrap();
+        walk(&root, &cache);
+        let index_file = cache.with_file_name("sha1.tsv.index");
+        let t = fs::metadata(&index_file).unwrap().modified().unwrap() - std::time::Duration::from_secs(100);
+        fs::OpenOptions::new().write(true).open(&index_file).unwrap().set_modified(t).unwrap();
+        // The failed archive is tried again each start, but it is no reason to write the file.
+        assert_eq!(walk(&root, &cache).1, (1, 3));
+        assert_eq!(fs::metadata(&index_file).unwrap().modified().unwrap(), t, "not rewritten");
+        done(&root, &cache);
+    }
+
+    #[test]
+    fn a_relative_rom_folder_is_cached_under_absolute_paths() {
+        let (root, cache) = index_folder("idx-rel");
+        let cwd = std::env::current_dir().unwrap();
+        let rel = pathdiff(&root, &cwd);
+        let (listing, _) = walk(&rel, &cache);
+        assert!(!listing.is_empty());
+        let text = fs::read_to_string(cache.with_file_name("sha1.tsv.index")).unwrap();
+        assert!(text.lines().filter(|l| l.starts_with("A\t")).all(|l| l.split('\t').nth(1).unwrap().starts_with('/')
+            || l.split('\t').nth(1).unwrap().chars().nth(1) == Some(':')));
+        // The same folder given absolute hits the same entries.
+        assert_eq!(walk(&root, &cache).1, (0, 3));
+        done(&root, &cache);
+    }
+
+    /// `to` as a path relative to `from` (both absolute, under the same prefix here).
+    fn pathdiff(to: &Path, from: &Path) -> PathBuf {
+        let (t, f): (Vec<_>, Vec<_>) = (to.components().collect(), from.components().collect());
+        let common = t.iter().zip(&f).take_while(|(a, b)| a == b).count();
+        let mut out = PathBuf::new();
+        for _ in common..f.len() {
+            out.push("..");
+        }
+        for c in &t[common..] {
+            out.push(c);
+        }
+        out
+    }
+
+    #[test]
+    fn listing_a_real_folder_twice_through_the_on_disk_cache_gives_the_same_sets() {
+        // Real sets, when this tree has them: each linked under another name (found by
+        // content, variants through their parent's chips) and one under its own name.
+        let rom = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rom");
+        let sets: Vec<PathBuf> = fs::read_dir(&rom)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "zip") && p.is_file())
+            .filter(|p| !p.file_name().unwrap().to_string_lossy().starts_with("m2emu"))
+            .collect();
+        if sets.len() < 2 {
+            eprintln!("skipped: no rom/ in this tree");
+            return;
+        }
+        let root = tmp("e2e");
+        let cachedir = tmp("e2e-cache");
+        let abs = |p: &Path| fs::canonicalize(p).unwrap();
+        for (i, p) in sets.iter().enumerate() {
+            let name = p.file_name().unwrap().to_string_lossy().to_string();
+            let target = if i == 0 { name } else { format!("renamed_{name}") };
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(abs(p), root.join(target)).unwrap();
+            #[cfg(not(unix))]
+            fs::copy(p, root.join(target)).unwrap();
+        }
+        let plain = sets_with_clones_in(&root, &mut HashCache::memory());
+        let file = cachedir.join("sha1.tsv");
+        let mut cache = HashCache::at(&file);
+        let cold = sets_with_clones_in(&root, &mut cache);
+        cache.save();
+        let mut cache = HashCache::at(&file);
+        let warm = sets_with_clones_in(&root, &mut cache);
+        assert_eq!(cold, plain, "the cache changes nothing");
+        assert_eq!(warm, plain, "nor does a cache hit");
+        assert!(file.with_file_name("sha1.tsv.index").exists());
+        assert!(plain.len() > sets.len() - 1, "{plain:?}");
         fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(&cachedir).unwrap();
     }
 
     #[test]

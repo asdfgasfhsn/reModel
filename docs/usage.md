@@ -332,8 +332,10 @@ game when files with every chip's SHA-1 are anywhere in the folder.
   members (name, size, CRC-32), keyed by the archive's path, size and
   modification time, with a format version. A start opens only the archives
   that are new or changed. A file of another version, or one that is damaged
-  in any line, is ignored and the folder is scanned as before; delete it any
-  time. A chip whose directory CRC-32 is not the manifest's is no longer
+  in any line (or cut off before its last newline), is ignored and the folder
+  is scanned as before; delete it any time. An archive that fails to open is
+  not remembered (it is tried again next start), and the keys are absolute
+  paths, so a relative ROM folder shares them. A chip whose directory CRC-32 is not the manifest's is no longer
   unpacked and hashed to see whether it matches. The launcher still scans on
   the main thread before its window opens, and logs `scan: N sets in T`.
 

@@ -161,6 +161,13 @@ pub(crate) struct LazyArchive {
 }
 
 impl LazyArchive {
+    /// `z`, already open, under `stamp` (the walk's own: the stamp comes from one source).
+    fn opened_as(z: &Arc<Archive>, path: PathBuf, stamp: String) -> Arc<LazyArchive> {
+        let inner = OnceLock::new();
+        let _ = inner.set(Some(z.clone()));
+        Arc::new(LazyArchive { path: Some(path), stamp, inner })
+    }
+
     fn opened(z: &Arc<Archive>) -> Arc<LazyArchive> {
         let inner = OnceLock::new();
         let _ = inner.set(Some(z.clone()));
@@ -325,6 +332,10 @@ impl IndexCache {
     }
 
     fn parse(text: &str) -> Option<HashMap<String, CachedArchive>> {
+        // A file cut off mid-line (the writer ends every line with a newline) is no cache.
+        if !text.ends_with('\n') {
+            return None;
+        }
         let mut lines = text.lines();
         if lines.next()? != format!("remodel-rom-index\t{INDEX_VERSION}") {
             return None;
@@ -393,14 +404,21 @@ struct Index {
     by_size: HashMap<u64, Vec<Candidate>>,
     /// The archives walked, for the index cache.
     seen: HashMap<String, CachedArchive>,
-    /// Whether any archive was opened (not taken from the cache).
+    /// How many archives were opened (not taken from the cache).
     opened: usize,
+    /// How many archives were taken from the cache.
     cached: usize,
+    /// Whether `seen` holds an archive the cache file does not.
+    new_entries: bool,
+    /// The working folder, to make cache keys absolute when the ROM folder was given relative.
+    cwd: Option<PathBuf>,
 }
 
 impl Index {
     fn scan(root: &Path, cache: &IndexCache) -> Index {
-        let mut index = Index { by_size: HashMap::new(), seen: HashMap::new(), opened: 0, cached: 0 };
+        let cwd = if root.is_absolute() { None } else { std::env::current_dir().ok() };
+        let mut index =
+            Index { by_size: HashMap::new(), seen: HashMap::new(), opened: 0, cached: 0, new_entries: false, cwd };
         index.walk(root, 0, cache);
         index
     }
@@ -414,15 +432,25 @@ impl Index {
 
     fn walk(&mut self, dir: &Path, depth: usize, cache: &IndexCache) {
         let Ok(rd) = fs::read_dir(dir) else { return };
-        let mut paths: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-        paths.sort();
-        for p in paths {
+        // (The entry's own metadata where it is not a link: no second call per file.)
+        let mut entries: Vec<(PathBuf, Option<fs::Metadata>)> = rd
+            .flatten()
+            .map(|e| {
+                let m = match e.metadata() {
+                    Ok(m) if !m.file_type().is_symlink() => Some(m),
+                    _ => fs::metadata(e.path()).ok(),
+                };
+                (e.path(), m)
+            })
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        for (p, m) in entries {
             // (Hidden files, and the m2emu emulator download: never read, whatever its size.)
             let hidden = p
                 .file_name()
                 .and_then(|n| n.to_str())
                 .is_none_or(|n| n.starts_with('.') || n.to_ascii_lowercase().starts_with("m2emu"));
-            let Ok(m) = fs::metadata(&p) else { continue };
+            let Some(m) = m else { continue };
             if hidden {
                 continue;
             }
@@ -443,8 +471,12 @@ impl Index {
 
     fn add_archive_file(&mut self, p: PathBuf, m: &fs::Metadata, cache: &IndexCache) {
         let stamp = file_stamp(m);
-        // Only a path that survives the cache's text format is kept in it.
-        let key = p.to_str().filter(|k| !k.contains(['\t', '\n'])).map(str::to_string);
+        // Only a path that survives the cache's text format is kept in it, as an absolute one.
+        let abs = match &self.cwd {
+            Some(c) => c.join(&p),
+            None => p.clone(),
+        };
+        let key = abs.to_str().filter(|k| !k.contains(['\t', '\n'])).map(str::to_string);
         if let Some(key) = &key {
             if let Some(c) = cache.archives.get(key).filter(|c| c.stamp == stamp) {
                 let z = LazyArchive::unopened(p, stamp.clone());
@@ -455,20 +487,17 @@ impl Index {
             }
         }
         self.opened += 1;
-        let members: Vec<(String, u64, Option<u32>)> = match Archive::open(&p) {
-            Ok(z) => {
-                let z = Arc::new(z);
-                let members: Vec<_> =
-                    z.members().into_iter().map(|mem| (mem.name, mem.size, mem.has_crc.then_some(mem.crc))).collect();
-                // The archive is open already: keep it for reads rather than open it again.
-                self.add_archive(&LazyArchive::opened(&z), &members);
-                members
-            }
-            Err(_) => Vec::new(),
-        };
+        // An archive that fails to open is not remembered: the failure may be temporary.
+        let Ok(z) = Archive::open(&p) else { return };
+        let z = Arc::new(z);
+        let members: Vec<_> =
+            z.members().into_iter().map(|mem| (mem.name, mem.size, mem.has_crc.then_some(mem.crc))).collect();
+        // The archive is open already: keep it for reads rather than open it again.
+        self.add_archive(&LazyArchive::opened_as(&z, p, stamp.clone()), &members);
         if let Some(key) = key {
             if !members.iter().any(|(n, _, _)| n.contains(['\t', '\n'])) {
                 self.seen.insert(key, CachedArchive { stamp, members });
+                self.new_entries = true;
             }
         }
     }
@@ -498,11 +527,11 @@ impl Locator {
         self.index.get_or_insert_with(|| {
             let cache = IndexCache::load(file.clone());
             let index = Index::scan(root, &cache);
-            let changed = index.opened > 0
-                || index.seen.len()
-                    != cache.archives.iter().filter(|(k, _)| Path::new(k.as_str()).starts_with(root)).count();
-            if changed {
-                cache.save(root, &index.seen);
+            let abs = if root.is_absolute() { root.clone() } else { index.cwd.clone().unwrap_or_default().join(root) };
+            // Rewritten only when an archive was added or one is gone.
+            let before = cache.archives.keys().filter(|k| Path::new(k.as_str()).starts_with(&abs)).count();
+            if index.new_entries || index.seen.len() != before {
+                cache.save(&abs, &index.seen);
             }
             index
         })
