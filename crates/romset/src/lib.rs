@@ -2197,7 +2197,11 @@ mod locate_tests {
         let refs: Vec<(&str, &[u8])> = members.iter().map(|(n, d)| (*n, d.as_slice())).collect();
         let good = archive_of(&refs, 8);
         // Unreadable on the first run (damaged), found on the second.
-        fs::write(root.join("z.zip"), &good[..good.len() / 2]).unwrap();
+        // Damaged but the same length: its end-of-central-directory record is overwritten.
+        let mut damaged = good.clone();
+        let at = damaged.len() - 22;
+        damaged[at..].fill(0);
+        fs::write(root.join("z.zip"), &damaged).unwrap();
         let (first, stats) = walk(&root, &cache);
         assert_eq!(stats, (4, 0));
         assert!(!first.iter().any(|l| l.contains("z.zip")));
@@ -2208,7 +2212,7 @@ mod locate_tests {
         fs::write(root.join("z.zip"), &good).unwrap();
         fs::OpenOptions::new().write(true).open(root.join("z.zip")).unwrap().set_modified(t).unwrap();
         let (second, stats) = walk(&root, &cache);
-        assert_eq!(stats, (1, 3), "only the one that failed is opened");
+        assert_eq!(stats, (1, 3), "only the one that failed is opened (same size and time as before)");
         assert_eq!(second.iter().filter(|l| l.contains("z.zip:")).count(), 2, "{second:?}");
         // From now on a zip is served from the cache.
         let (third, stats) = walk(&root, &cache);
@@ -2321,7 +2325,10 @@ mod locate_tests {
         assert_eq!(cold, plain, "the cache changes nothing");
         assert_eq!(warm, plain, "nor does a cache hit");
         assert!(file.with_file_name("sha1.tsv.index").exists());
-        assert!(plain.len() > sets.len() - 1, "{plain:?}");
+        let (opened, cached) = Locator::cached(&root, &HashCache::at(&file)).walk_stats();
+        assert_eq!((opened, cached > 0), (0, true), "the warm walk used the cache");
+        let second = sets[1].file_stem().unwrap().to_string_lossy().to_string();
+        assert!(plain.contains(&second), "{second} (linked under another name) not in {plain:?}");
         fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(&cachedir).unwrap();
     }
