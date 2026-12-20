@@ -16,7 +16,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::archive::{Archive, EXTENSIONS};
 use crate::sha1::sha1_hex;
@@ -85,6 +85,14 @@ impl HashCache {
         }
     }
 
+    /// Where the folder index is kept beside this cache (none for a memory-only cache).
+    fn index_path(&self) -> Option<PathBuf> {
+        let p = self.path.as_ref()?;
+        let mut name = p.file_name()?.to_os_string();
+        name.push(".index");
+        Some(p.with_file_name(name))
+    }
+
     /// How many hashes it holds.
     pub fn len(&self) -> usize {
         self.map.len()
@@ -134,7 +142,7 @@ impl HashCache {
 #[derive(Clone)]
 enum Loc {
     File { path: PathBuf, stamp: String },
-    Member { zip: Arc<Archive>, name: String, crc: Option<u32> },
+    Member { zip: Arc<LazyArchive>, name: String, crc: Option<u32> },
 }
 
 /// Somewhere a chip's bytes could be: a file, or a member of a zip.
@@ -144,7 +152,47 @@ pub(crate) struct Candidate {
     pub size: u64,
 }
 
-fn member_key(zip: &Archive, name: &str, crc: Option<u32>) -> String {
+/// An archive known by its path and stamp, opened (its directory read) only when a member
+/// is read, so an index loaded from the index cache opens nothing.
+pub(crate) struct LazyArchive {
+    path: Option<PathBuf>,
+    stamp: String,
+    inner: OnceLock<Option<Arc<Archive>>>,
+}
+
+impl LazyArchive {
+    fn opened(z: &Arc<Archive>) -> Arc<LazyArchive> {
+        let inner = OnceLock::new();
+        let _ = inner.set(Some(z.clone()));
+        Arc::new(LazyArchive { path: z.path().map(Path::to_path_buf), stamp: z.stamp().to_string(), inner })
+    }
+
+    fn unopened(path: PathBuf, stamp: String) -> Arc<LazyArchive> {
+        Arc::new(LazyArchive { path: Some(path), stamp, inner: OnceLock::new() })
+    }
+
+    fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    fn stamp(&self) -> &str {
+        &self.stamp
+    }
+
+    fn get(&self) -> Option<&Arc<Archive>> {
+        self.inner.get_or_init(|| Archive::open(self.path.as_deref()?).ok().map(Arc::new)).as_ref()
+    }
+
+    fn read(&self, name: &str) -> Option<Result<Vec<u8>, String>> {
+        self.get()?.read(name)
+    }
+
+    fn block_mates(&self, name: &str) -> Vec<crate::zip::Member> {
+        self.get().map(|a| a.block_mates(name)).unwrap_or_default()
+    }
+}
+
+fn member_key(zip: &LazyArchive, name: &str, crc: Option<u32>) -> String {
     format!(
         "z|{}|{}|{name}|{}",
         zip.path().map_or(String::new(), |p| p.display().to_string()),
@@ -170,7 +218,7 @@ impl Candidate {
         let m = zip.member(name)?;
         Some(Candidate {
             size: m.size,
-            loc: Loc::Member { zip: zip.clone(), name: m.name, crc: m.has_crc.then_some(m.crc) },
+            loc: Loc::Member { zip: LazyArchive::opened(zip), name: m.name, crc: m.has_crc.then_some(m.crc) },
         })
     }
 
@@ -252,19 +300,119 @@ impl Candidate {
     }
 }
 
+/// Version of the index cache's format; another version's file is ignored.
+const INDEX_VERSION: u32 = 1;
+
+/// One archive's directory as the index cache keeps it.
+struct CachedArchive {
+    stamp: String,
+    members: Vec<(String, u64, Option<u32>)>,
+}
+
+/// The directories of the archives under the ROM folders walked before, by path, each valid
+/// while the archive's size and modification time are what they were. A file that cannot be
+/// read, is of another version or is malformed in any line is no cache at all.
+#[derive(Default)]
+struct IndexCache {
+    path: Option<PathBuf>,
+    archives: HashMap<String, CachedArchive>,
+}
+
+impl IndexCache {
+    fn load(path: Option<PathBuf>) -> IndexCache {
+        let archives = path.as_deref().and_then(|p| fs::read_to_string(p).ok()).and_then(|t| Self::parse(&t));
+        IndexCache { path, archives: archives.unwrap_or_default() }
+    }
+
+    fn parse(text: &str) -> Option<HashMap<String, CachedArchive>> {
+        let mut lines = text.lines();
+        if lines.next()? != format!("remodel-rom-index\t{INDEX_VERSION}") {
+            return None;
+        }
+        let mut out = HashMap::new();
+        while let Some(head) = lines.next() {
+            let mut f = head.split('\t');
+            if f.next()? != "A" {
+                return None;
+            }
+            let (path, stamp) = (f.next()?.to_string(), f.next()?.to_string());
+            let n: usize = f.next()?.parse().ok()?;
+            if f.next().is_some() {
+                return None;
+            }
+            let mut members = Vec::with_capacity(n.min(10_000));
+            for _ in 0..n {
+                let mut f = lines.next()?.split('\t');
+                if f.next()? != "M" {
+                    return None;
+                }
+                let name = f.next()?.to_string();
+                let size = f.next()?.parse().ok()?;
+                let crc = match f.next()? {
+                    "-" => None,
+                    c => Some(u32::from_str_radix(c, 16).ok()?),
+                };
+                if f.next().is_some() {
+                    return None;
+                }
+                members.push((name, size, crc));
+            }
+            out.insert(path, CachedArchive { stamp, members });
+        }
+        Some(out)
+    }
+
+    /// Write `seen` (the archives walked under `root`) and what the file held for other folders.
+    fn save(&self, root: &Path, seen: &HashMap<String, CachedArchive>) {
+        let Some(path) = &self.path else { return };
+        let mut all: Vec<(&String, &CachedArchive)> = seen.iter().collect();
+        all.extend(self.archives.iter().filter(|(k, _)| !Path::new(k.as_str()).starts_with(root)));
+        all.sort_by(|a, b| a.0.cmp(b.0));
+        let mut text = format!("remodel-rom-index\t{INDEX_VERSION}\n");
+        for (k, a) in all {
+            text.push_str(&format!("A\t{k}\t{}\t{}\n", a.stamp, a.members.len()));
+            for (name, size, crc) in &a.members {
+                match crc {
+                    Some(c) => text.push_str(&format!("M\t{name}\t{size}\t{c:08x}\n")),
+                    None => text.push_str(&format!("M\t{name}\t{size}\t-\n")),
+                }
+            }
+        }
+        if let Some(dir) = path.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+        if fs::write(&tmp, text).is_err() || fs::rename(&tmp, path).is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+}
+
 /// Every file under a ROM folder (and every member of its zips), by size.
 struct Index {
     by_size: HashMap<u64, Vec<Candidate>>,
+    /// The archives walked, for the index cache.
+    seen: HashMap<String, CachedArchive>,
+    /// Whether any archive was opened (not taken from the cache).
+    opened: usize,
+    cached: usize,
 }
 
 impl Index {
-    fn scan(root: &Path) -> Index {
-        let mut index = Index { by_size: HashMap::new() };
-        index.walk(root, 0);
+    fn scan(root: &Path, cache: &IndexCache) -> Index {
+        let mut index = Index { by_size: HashMap::new(), seen: HashMap::new(), opened: 0, cached: 0 };
+        index.walk(root, 0, cache);
         index
     }
 
-    fn walk(&mut self, dir: &Path, depth: usize) {
+    fn add_archive(&mut self, z: &Arc<LazyArchive>, members: &[(String, u64, Option<u32>)]) {
+        for (name, size, crc) in members {
+            let loc = Loc::Member { zip: z.clone(), name: name.clone(), crc: *crc };
+            self.by_size.entry(*size).or_default().push(Candidate { size: *size, loc });
+        }
+    }
+
+    fn walk(&mut self, dir: &Path, depth: usize, cache: &IndexCache) {
         let Ok(rd) = fs::read_dir(dir) else { return };
         let mut paths: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
         paths.sort();
@@ -280,22 +428,47 @@ impl Index {
             }
             if m.is_dir() {
                 if depth < MAX_DEPTH {
-                    self.walk(&p, depth + 1);
+                    self.walk(&p, depth + 1, cache);
                 }
             } else if p.extension().is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x))) {
                 if m.len() <= MAX_ZIP {
-                    if let Ok(z) = Archive::open(&p) {
-                        let z = Arc::new(z);
-                        for mem in z.members() {
-                            let loc =
-                                Loc::Member { zip: z.clone(), name: mem.name, crc: mem.has_crc.then_some(mem.crc) };
-                            self.by_size.entry(mem.size).or_default().push(Candidate { size: mem.size, loc });
-                        }
-                    }
+                    self.add_archive_file(p, &m, cache);
                 }
             } else if m.is_file() {
                 let c = Candidate { size: m.len(), loc: Loc::File { stamp: file_stamp(&m), path: p } };
                 self.by_size.entry(c.size).or_default().push(c);
+            }
+        }
+    }
+
+    fn add_archive_file(&mut self, p: PathBuf, m: &fs::Metadata, cache: &IndexCache) {
+        let stamp = file_stamp(m);
+        // Only a path that survives the cache's text format is kept in it.
+        let key = p.to_str().filter(|k| !k.contains(['\t', '\n'])).map(str::to_string);
+        if let Some(key) = &key {
+            if let Some(c) = cache.archives.get(key).filter(|c| c.stamp == stamp) {
+                let z = LazyArchive::unopened(p, stamp.clone());
+                self.add_archive(&z, &c.members);
+                self.seen.insert(key.clone(), CachedArchive { stamp, members: c.members.clone() });
+                self.cached += 1;
+                return;
+            }
+        }
+        self.opened += 1;
+        let members: Vec<(String, u64, Option<u32>)> = match Archive::open(&p) {
+            Ok(z) => {
+                let z = Arc::new(z);
+                let members: Vec<_> =
+                    z.members().into_iter().map(|mem| (mem.name, mem.size, mem.has_crc.then_some(mem.crc))).collect();
+                // The archive is open already: keep it for reads rather than open it again.
+                self.add_archive(&LazyArchive::opened(&z), &members);
+                members
+            }
+            Err(_) => Vec::new(),
+        };
+        if let Some(key) = key {
+            if !members.iter().any(|(n, _, _)| n.contains(['\t', '\n'])) {
+                self.seen.insert(key, CachedArchive { stamp, members });
             }
         }
     }
@@ -305,16 +478,55 @@ impl Index {
 pub(crate) struct Locator {
     root: PathBuf,
     index: Option<Index>,
+    /// Where the folder index is kept between runs, if anywhere.
+    cache_file: Option<PathBuf>,
 }
 
 impl Locator {
     pub fn new(root: &Path) -> Self {
-        Locator { root: root.to_path_buf(), index: None }
+        Locator { root: root.to_path_buf(), index: None, cache_file: None }
+    }
+
+    /// A locator that keeps its folder index beside `cache`'s file, so the next run opens
+    /// only the archives that changed.
+    pub fn cached(root: &Path, cache: &HashCache) -> Self {
+        Locator { cache_file: cache.index_path(), ..Self::new(root) }
     }
 
     fn index(&mut self) -> &Index {
-        let root = &self.root;
-        self.index.get_or_insert_with(|| Index::scan(root))
+        let (root, file) = (&self.root, &self.cache_file);
+        self.index.get_or_insert_with(|| {
+            let cache = IndexCache::load(file.clone());
+            let index = Index::scan(root, &cache);
+            let changed = index.opened > 0
+                || index.seen.len()
+                    != cache.archives.iter().filter(|(k, _)| Path::new(k.as_str()).starts_with(root)).count();
+            if changed {
+                cache.save(root, &index.seen);
+            }
+            index
+        })
+    }
+
+    /// (archives opened, archives taken from the index cache) by the walk; for tests.
+    #[cfg(test)]
+    pub fn walk_stats(&mut self) -> (usize, usize) {
+        let i = self.index();
+        (i.opened, i.cached)
+    }
+
+    /// Every file and member indexed as `size label crc`, sorted; for tests.
+    #[cfg(test)]
+    pub fn listing(&mut self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .index()
+            .by_size
+            .values()
+            .flatten()
+            .map(|c| format!("{} {} {:?}", c.size, c.label(), c.listed_crc32()))
+            .collect();
+        v.sort();
+        v
     }
 
     /// How many files and members have exactly `size` bytes.
@@ -329,7 +541,8 @@ impl Locator {
         // Members whose directory CRC-32 and size are the chip's come first, so the usual case
         // unpacks one member and not every member of that size. A scan (nothing to read) takes
         // such a member as it is; a load reads it and checks the SHA-1 as ever.
-        if let Some(crc) = crate::games::crc32_of(rom.sha1) {
+        let want_crc = crate::games::crc32_of(rom.sha1);
+        if let Some(crc) = want_crc {
             for c in cands.iter().filter(|c| c.listed_crc32() == Some(crc)) {
                 if !read {
                     return Some((c.clone(), Vec::new()));
@@ -341,7 +554,10 @@ impl Locator {
                 }
             }
         }
-        for c in cands {
+        // A member whose directory CRC-32 is not the chip's cannot have its SHA-1 (an archive
+        // whose bytes disagree with its directory is an error to read), so it is not unpacked
+        // and hashed; only members and files with no CRC to compare are.
+        for c in cands.into_iter().filter(|c| want_crc.is_none() || c.listed_crc32().is_none()) {
             if c.sha1(cache).is_ok_and(|h| h == rom.sha1) {
                 if !read {
                     return Some((c, Vec::new()));

@@ -326,6 +326,16 @@ game when files with every chip's SHA-1 are anywhere in the folder.
   it in memory. It is only a speed-up: delete it any time. A cached hash for
   a zip member is shared with other members of the same CRC-32 and size; a
   chip picked by content is read and hashed again before it is used.
+- The folder's index is cached too (a folder with thousands of archives took
+  tens of seconds to start when a game was not found under its set name,
+  #53): `rom-sha1.tsv.index` beside the hash cache lists each zip's or 7z's
+  members (name, size, CRC-32), keyed by the archive's path, size and
+  modification time, with a format version. A start opens only the archives
+  that are new or changed. A file of another version, or one that is damaged
+  in any line, is ignored and the folder is scanned as before; delete it any
+  time. A chip whose directory CRC-32 is not the manifest's is no longer
+  unpacked and hashed to see whether it matches. The launcher still scans on
+  the main thread before its window opens, and logs `scan: N sets in T`.
 
 ## Picture regression baseline
 

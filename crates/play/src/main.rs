@@ -2295,7 +2295,9 @@ struct FfTest {
 impl Play {
     /// Find the playable games in the ROM folder.
     fn scan(&mut self) {
+        let started = Instant::now();
         let sets = romset::sets_with_clones(&self.settings.rom);
+        eprintln!("scan: {} sets in {:.2?} ({})", sets.len(), started.elapsed(), self.settings.rom.display());
         self.games = sets.iter().filter_map(|s| romset::games::playable(s)).collect();
         self.unsupported = sets.len() - self.games.len();
         self.launcher.rom_text = self.settings.rom.display().to_string();
