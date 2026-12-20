@@ -2441,102 +2441,44 @@ once the frames run over the last five seconds are under 97% of those due
 (a machine ahead of the others, held at every boundary) the audio follows the
 frames really made (`sound::NetFeed`), so the queue does not drain.
 
-The queue's floor in a network game is set by the audio device (`sound::net_floor`,
-`sound::Aim`). The output device does not take audio a callback at a time: PipeWire
-through ALSA asks for two 512-frame buffers back to back (a 1024-frame quantum, 21.3
-ms at 48 kHz), CoreAudio for 1024 frames at 44.1 kHz (23.2 ms), so the queue drops by
-a whole pull at once, and rises by a frame's audio at each frame. A callback that
-starts less than 2 ms after the one before, and less than half the one before's own
-length, is counted into the same pull (`sound::Device`). The second rule is for
-devices whose own callbacks come every 2 ms or less (PipeWire or JACK at a 64-frame
-quantum, 1.3 ms at 48 kHz): without it every callback joined the one before, the pull
-grew without end (9 s after 10 s in a model of one), a single-player game's queue sat
-at 150 ms instead of 50 and the `audio device` line was printed at nearly every
-redraw. The largest pull is kept (forgotten over a minute, so a one-off from a
-held-up callback fades while a device that keeps pulling the same keeps it), and the
-first second of the stream is left out (a device fills its own buffer at once when
-it starts; during that second the pull reads as the largest single callback, that
-first fill included, so the floor and the target can head toward 150 ms for the
-first second and come back down, which only deepens the start). The floor
-is that pull, a frame, a hold of 3 frames and 10 ms: about 101 ms with PipeWire's
-1024 quantum, 103 ms with CoreAudio's 1024 frames, 122 ms with a 2048 quantum. It
-holds for the session as long as the device pulls the same. The rate control keeps
-the queue's low point, the least left after a callback over the last half second or
-second (not the level read just after a redraw's audio went in, near its peak), at
-the floor less the pull and a frame: 3 frames and 10 ms, so a hold of 3 frames at any
-moment leaves the queue 10 ms. The old floor, 58 to 80 ms with the largest single
-callback taken for the device's pull, left 20 to 30 ms at the low point, and a hold of
-one to three frames ran it dry (the owner's races: 9 underruns a machine in 40
-minutes of Over Rev, 2 a machine in 4.5 minutes of Daytona, most at single short
-holds with the floor at 58 or 68 ms, both on a Linux PC through PipeWire and on a
-Mac). What keeps the margin is holding the low point: the rate control's level is the
-low point plus the pull and a frame, and the floor is the pull, a frame, the hold and
-the margin, so the pull cancels out and the low point sits at the hold and the margin
-(`NET_FLOOR_HOLD_FRAMES`, `NET_MARGIN`: those two are the knobs) whatever pull is
-measured. In the model, with the pull read as one callback (PipeWire's floor 90 ms
-instead of 101) there are no more underruns and the low point is the same. The
-measured pull sets the floor and the target the log reports, the queue's depth above
-the low point, and a single-player game's target. The deeper floor alone, with the
-level read at the peak as before, also gives no underrun in the model, but the low
-point then sits up to 18.5 ms higher than held at the low point (78.5 ms against 60.0
-with a 2048 quantum at 120 Hz; up to 16 ms over the 62 ms the floor asks for). When
-the queue has run dry and primes again, the low point starts afresh: the dry
-callback's empty queue, kept for up to a second, read as a queue still empty and
-held the trim at its full 3% after the queue had refilled. The low point is still a least over half a second to a second, so after a
-hold the rate control sees the queue low for up to a second after it has refilled and
-trims the pitch down that long; that sag is to be judged by ear (`make link-listen`).
-`--perf-log` prints an `audio device` line once the
-pull is known (about 2 s into the stream) and again if it grows, with the floor it
-gives; the console prints it without `--perf-log` too, in single-player games as well
-(again at each rise of 1 ms or more, such as a one-off pull from a held-up callback).
+The queue's floor in a network game is set by the audio device (`sound::Device`,
+`sound::net_floor`, `sound::Aim`). A device takes audio in pulls, not single
+callbacks: PipeWire through ALSA asks for two 512-frame buffers back to back (21.3 ms
+at 48 kHz), CoreAudio for 1024 frames at 44.1 kHz (23.2 ms). Callbacks under 2 ms
+apart, each under half the one before's length, count as one pull; the largest pull
+is kept, fading over a minute, and the stream's first second is left out. The floor
+is that pull, a frame, a 3-frame hold and 10 ms: about 101 ms with PipeWire, 103 ms
+with CoreAudio, 122 ms with a 2048-frame quantum. The rate control keeps the queue's
+low point (the least left after a callback over the last half second to a second),
+not its level just after a redraw, at 3 frames and 10 ms
+(`NET_FLOOR_HOLD_FRAMES`, `NET_MARGIN`), so a 3-frame hold at any moment still
+leaves 10 ms. The old floor (58 to 80 ms, read at the peak) left 20 to 30 ms at the
+low point, and single short holds ran it dry in the owner's races on a Linux PC and a
+Mac. The cost is latency: about 30 to 40 ms more queued with a 21 to 23 ms pull.
+After a hold the low point reads low for up to a second after the queue refilled,
+so the pitch trims down that long; that is to be judged by ear (`make link-listen`).
 
-During a spike on the link the aim is 150 ms instead (the most the queue's target
-goes to): more than 3% of the last second's boundaries held (20 or more passed), a hold
-longer than 3 frames (one that ended between redraws counts by the length the lockstep
-measured; a 57 ms hold, 3.3 frames, is one), or an audio underrun. A machine's own
-stall, a redraw gap with its frames caught up after, is not a hold and not a spike.
-The holds after the first then drain a deeper queue, so a stretch of trouble runs it
-dry fewer times (below), not none. It goes back
-to the floor 10 s after the last; the target follows over about half a second and the
-rate control moves the queue by its trim (up to 3% below the target, 1% above it), so
-the way up bends the pitch down by up to about 50 cents for a second or two and the
-way down is a fraction of a percent over several seconds, not a step. Trouble in the
-first 10 s of a session is left out (the game start makes the machines wait for each
-other, and the audio device is starting up). `--perf-log` (and `REMODEL_NET_LOG=1`)
-prints an `audio floor` line at each change, with its cause (outside a spike, when the
-device's pull moves it up by 1 ms or more or down by 5 ms or more, so a one-off pull
-fading over a minute gives a few lines, not one a millisecond), and one for trouble
-left out at the start. The model tests (`sound.rs`, the real queue, device measures,
-`Aim`, `Pace` and `NetFeed` on a made-up clock; the device pulling 2x512 frames every
-21.3 ms or 2048 every 42.7 ms at 48 kHz, or 1024 at 44.1 kHz; redraws at 60 and 120 Hz;
-the sound thread taking 6 ms, an assumption) give over 10 minutes with holds of 1, 2
-and 3 frames every 4 to 12 s and one of 57 ms a minute (each a spike), with each
-pull's callbacks and each redraw up to 2 ms late and the sound thread taking 3 to 9 ms, no underrun in any
-case (the old rule, without the lateness: 0 to 30), the low point in steady play 58.6
-to 60.2 ms (55.8 to 59.0 with the lateness; the old: 17 to 55), and the
-queue 84 to 97 ms deep on average (the old: 44 to 92, 54 to 92 once at 68 ms): the
-cost is about 30 to 40 ms of latency with a device that pulls 21 to 23 ms at once,
-4 to 8 ms with one that pulls 43 ms. A 200 ms burst of holds (four 2-frame holds a
-frame apart, or one 200 ms hold) runs it dry once, and the aim is back at the floor
-12 to 13 s after the calm (the old rule: 60 s or more). A stretch of trouble, 10 s of
-holds of 3 to 6 frames 0.6 to 1.4 s apart, runs the queue dry with or without the
-spike, since each hold takes 52 to 104 ms of audio for good and the 3% trim gives
-back 18 to 42 ms between them; with the spike it re-primes deeper and runs dry 2 to 4
-times a case, against 3 to 6 with the floor fixed and no spike (17 against 27 over the
-six cases). A machine's own 57 ms stall (the redraws stop, the frames are caught up
-after; the owner's third race) gives no underrun every 20 s for five minutes; half a
-second after a 3-frame hold, which the trim has not yet given back, the two are more
-than the floor covers and 6 to 10 of 14 ran dry. On a device at a 64- or
-128-frame quantum the floor is 81 to 82 ms in the model. `REMODEL_TEST_NET_AUDIO_MS=N`
-(test only) fixes the floor at N ms and turns the spikes off, to measure the choice (a
-value that is not a number above 0 is reported and ignored).
-Single-player games keep their 50 ms floor and the level read just after a redraw
-(held at the low point their queue sat 3 to 25 ms lower in the same model, with a
-smaller margin); their target now counts the device's whole pull, and one callback
-more, over the redraw gap (it counted two of the largest single callback: with
-PipeWire's two 512-frame callbacks 10.7 ms short of a pull and a callback; 2.8 ms more
-queued at 60 Hz in the model, the other devices unchanged). On a device at a 64- or
-128-frame quantum their target stays at the 50 ms floor in the model.
+During a spike the aim is 150 ms instead: more than 3% of the last second's
+boundaries held, a hold longer than 3 frames, or an underrun. A machine's own stall
+(a redraw gap with its frames caught up after) is not a spike. The aim goes back to
+the floor 10 s after the last, through the rate control's trim, not a step. A
+stretch of trouble still runs the queue dry, fewer times: each long hold takes more
+audio than the trim gives back before the next. Trouble in a session's first 10 s is
+left out. `--perf-log` prints an `audio device` line once the pull is known (and
+again if it grows; on the console too) and an `audio floor` line at each change of
+the floor, with its cause. `REMODEL_TEST_NET_AUDIO_MS=N` (test only) fixes the floor
+at N ms and turns the spikes off.
+
+The model tests in `sound.rs` run the real queue, device measures and rate control on
+a made-up clock (three devices, 60 and 120 Hz redraws, 10 minutes of 1- to 3-frame
+holds every 4 to 12 s and a 57 ms one a minute): no underrun in any case, where the
+old rule gave 0 to 30. Two cases still run dry by design: a machine's own 57 ms stall
+half a second after a 3-frame hold, and a stretch of 3- to 6-frame holds (2 to 4
+underruns in 10 s). Not yet confirmed in a race between two machines.
+
+Single-player games keep their 50 ms floor and their level read after a redraw;
+their target now counts the device's whole pull and one callback over the redraw gap
+(2.8 ms more queued with PipeWire at 60 Hz, the other devices unchanged).
 
 The pitch in a network game is limited further. A hold of 100 ms or more
 is fed to the rate control as frames not run, and the pace it follows then
