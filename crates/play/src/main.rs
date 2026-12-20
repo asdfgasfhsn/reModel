@@ -5668,6 +5668,16 @@ impl Play {
         let Some(r) = g.drawer.take_report() else { return };
         let drawing = self.drawing.take();
         if let Some(msg) = r.failed {
+            // In photo mode every draw is the photo's: a fault there drops
+            // out of photo mode (the game goes on) instead of failing at
+            // every redraw until the player quits.
+            if self.photo.is_some() {
+                eprintln!("photo         draw failed: {msg}");
+                self.leave_photo();
+                self.menu.error(format!("Photo mode failed: {msg}"));
+                self.draw_failures_in_row = 0;
+                return;
+            }
             // A draw that panicked (draw::run_guarded): say so once, carry
             // on, and give up cleanly if every draw fails.
             if self.draw_failures == 0 {

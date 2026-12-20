@@ -84,6 +84,19 @@ pub struct BoardFrame {
 }
 
 impl BoardFrame {
+    /// An empty board's memories at full size (nothing drawn), for tests
+    /// that need a frame without a game.
+    #[cfg(test)]
+    pub(crate) fn blank() -> Self {
+        BoardFrame {
+            render_ram: vec![0; 0x70_0000],
+            palette: vec![0; 0x2_0000],
+            tiles: vec![0; 0x20_0000],
+            texture_rom: Some(vec![0u16; 0x1000].into()),
+            ..Default::default()
+        }
+    }
+
     /// Copy `bus`'s current frame: the geometrizer's frame just finished
     /// (as `present_bus` draws), or with `late` the one before it (as
     /// `present_bus_last` draws, while the newest is still being worked
