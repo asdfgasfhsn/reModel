@@ -29,20 +29,24 @@ pub const MAGIC: &[u8; 4] = b"RMLN";
 /// read up to [`MAX_DATAGRAM`] = 4,096 bytes (a `von` packet of eight hosts' worst case); the start
 /// packet carries the session's delay profile (`late::Profile`: which percentile every host sends
 /// in [`Data::late`], and how the session host moves D on it).
-pub const PROTO: u8 = 7;
+/// 8: blocks up to [`MAX_BLOCK`] = 4,096 bytes (1,792 before) and datagrams read up to
+/// [`MAX_DATAGRAM`] = 16,384 bytes (4,096 before): no packet's layout changed, but an older
+/// build would refuse the larger blocks and packets, so it is refused at the start.
+pub const PROTO: u8 = 8;
 /// The size records are packed to (under an Ethernet MTU): a data or relay packet takes another
 /// frame of records only while it stays under `MAX_PACKET` - 200 bytes, one frame at least. What
 /// is read is [`MAX_DATAGRAM`].
 pub const MAX_PACKET: usize = 1400;
-/// The largest block (`LinkPlay::block`): `von`'s is 1,792 bytes. A record of a block that changed
+/// The largest block (`LinkPlay::block`): `von`'s is 1,792 bytes, and there is headroom above it. A record of a block that changed
 /// all over is about as large as the block, so a datagram holding one (and only one: more are
 /// only packed while the packet is under [`MAX_PACKET`] - 200) may be larger than a packet
 /// that fits an Ethernet frame (the IP layer fragments it), and is read up to [`MAX_DATAGRAM`].
-pub const MAX_BLOCK: usize = 1792;
+pub const MAX_BLOCK: usize = 4096;
 /// The largest datagram read: a data packet of [`MAX_HOSTS`] hosts with every field at its
-/// largest and one record of a [`MAX_BLOCK`] block changed all over (the tests' `data_worst`), with room;
-/// every link game's worst, whatever nodes a host runs, fits (a test checks the game table).
-pub const MAX_DATAGRAM: usize = 4096;
+/// largest and the records of up to three nodes of a [`MAX_BLOCK`] block changed all over (the
+/// tests' `data_worst`), with room; every link game's worst, whatever nodes a host runs, fits (a
+/// test checks the game table).
+pub const MAX_DATAGRAM: usize = 16384;
 /// The largest settings record the host sends the others with the session's parameters (`Params::base`):
 /// `von`'s image of its backup SRAM is 1,048 bytes, the EEPROM games' 128.
 pub const MAX_BASE: usize = 1280;
@@ -651,8 +655,10 @@ mod tests {
             }
         }
         for hosts in 2..=MAX_HOSTS {
-            let n = data_worst(hosts, MAX_BLOCK, 1);
-            assert!(n <= MAX_DATAGRAM, "{hosts} hosts: {n}");
+            for nodes in 1..=3 {
+                let n = data_worst(hosts, MAX_BLOCK, nodes);
+                assert!(n <= MAX_DATAGRAM, "{hosts} hosts, {nodes} nodes on one: {n}");
+            }
         }
         // The packet itself, as a session sends it: eight hosts, six of them gone with every report.
         let tx: Vec<u8> = (0..MAX_BLOCK).map(|i| (i as u8).wrapping_mul(37) | 1).collect();
