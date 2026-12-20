@@ -55,12 +55,15 @@ mod log;
 mod menu;
 mod netpage;
 mod netplay;
+#[cfg(test)]
+mod netsim;
 mod netverdict;
 mod operator;
 mod overlay;
 mod pacing;
 mod pack;
 mod pad;
+mod padhub;
 mod perf;
 mod perfcheck;
 mod photo;
@@ -174,6 +177,15 @@ usage: remodel-play [options]
   --join HOST:PORT   network link play with --game: join the host there
   --net-players N    with --host: start when N players (this one included)
                      have joined, without pressing Start
+  --net-delay sharp|smooth
+                     with --host, the input delay Automatic: how D follows
+                     the network. sharp (default): D covers the lateness of
+                     95 records in 100 over about 10 s, never above 5, and
+                     comes down once the last 5 s have fitted a lower D
+                     for 2 s; spikes beyond
+                     are short holds. smooth: 99 in 100, up to 8, and comes
+                     down after 30 s calm. Every player uses the host's
+                     (docs/play.md, \"Network link play\")
   --name NAME        network link play: the name the other players see, for
                      this run (default: the one set on the launcher's Link
                      play page, first the login name); at most 16 characters
@@ -524,21 +536,78 @@ fn refreshes_gone(part: &mut f64, dt: f64, hz: f64) -> u64 {
     n as u64
 }
 
-/// How often a network game's held frame boundary is tried again between
-/// redraws (the others' records are read from the socket then).
-const NET_POLL: Duration = Duration::from_micros(500);
-
-/// The sooner of the loop's own wake-up times, if it has any.
-fn el_flow_deadline(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
-    match (a, b) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }
-}
-
 /// Frames run in one redraw to catch up with the game's time (the least
 /// the player's pacing allows; `model2::pacing::MAX_CATCH_UP` bounds it).
 const CATCH_UP: u32 = 2;
+
+// A network game's frames are not run here but by its pacer (`linknet::NetPacer`), on a timer
+// from the event loop (`about_to_wait`): rc6's joiner, whose redraws came 50 ms apart, ran at
+// 62% when frames ran only on redraws.
+
+/// `REMODEL_TEST_REDRAW_MS=N` (test only): redraws come at least N ms apart, as a display or
+/// compositor that slows down on a still picture would make them.
+fn test_redraw_gap() -> Option<Duration> {
+    test_ms("REMODEL_TEST_REDRAW_MS")
+}
+
+/// A test hook's milliseconds (a number above 0), once read.
+fn test_ms(var: &'static str) -> Option<Duration> {
+    static MS: std::sync::Mutex<Vec<(&str, Option<Duration>)>> = std::sync::Mutex::new(Vec::new());
+    let mut m = MS.lock().unwrap();
+    if let Some(v) = m.iter().find(|v| v.0 == var) {
+        return v.1;
+    }
+    let d = std::env::var(var)
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|ms| Duration::from_secs_f64(ms / 1000.0));
+    m.push((var, d));
+    d
+}
+
+/// `REMODEL_TEST_NET_PAUSE=SECS@AT[,SECS@AT...]` (test only): a network game is paused SECS
+/// seconds from AT seconds after the player started (`net_paused_now`), as if a player had
+/// paused it; the races' way to pause, since no player action pauses a network game.
+fn test_net_pauses() -> &'static [(f64, f64)] {
+    static P: std::sync::OnceLock<Vec<(f64, f64)>> = std::sync::OnceLock::new();
+    P.get_or_init(|| {
+        let v = std::env::var("REMODEL_TEST_NET_PAUSE").unwrap_or_default();
+        parse_net_pauses(&v).unwrap_or_else(|| {
+            eprintln!("REMODEL_TEST_NET_PAUSE={v}: want SECS@AT[,SECS@AT...]; no pause");
+            Vec::new()
+        })
+    })
+}
+
+/// `SECS@AT[,SECS@AT...]` as (from, to) seconds; None if malformed (empty: no pause).
+fn parse_net_pauses(v: &str) -> Option<Vec<(f64, f64)>> {
+    v.split(',')
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| {
+            let (secs, at) = p.trim().split_once('@')?;
+            let (secs, at) = (secs.parse::<f64>().ok()?, at.parse::<f64>().ok()?);
+            (secs.is_finite() && at.is_finite() && secs > 0.0 && at >= 0.0).then_some((at, at + secs))
+        })
+        .collect()
+}
+
+/// `t` s falls within one of the pauses.
+fn in_net_pause(pauses: &[(f64, f64)], t: f64) -> bool {
+    pauses.iter().any(|&(from, to)| from <= t && t < to)
+}
+
+/// `REMODEL_TEST_EMU_MS=N` (test only): every game frame costs N ms more to emulate (the main
+/// thread waits that long before it runs), as a slower computer's would.
+fn test_emu_cost() -> Option<Duration> {
+    test_ms("REMODEL_TEST_EMU_MS")
+}
+
+/// `REMODEL_TEST_BLOCK_MS=N` (test only): every redraw that draws holds the main thread N ms
+/// more, as a draw hand-over that waits for the GPU would.
+fn test_block() -> Option<Duration> {
+    test_ms("REMODEL_TEST_BLOCK_MS")
+}
 
 /// Frames due but not run (`CATCH_UP`) that the next redraw runs on top of
 /// its own. The display's presents come in bursts after a stall (a late
@@ -662,6 +731,8 @@ struct Options {
     net: Option<NetMode>,
     /// `--net-players`.
     net_players: usize,
+    /// `--net-delay`: how a hosted session's D follows the network.
+    net_profile: linknet::Profile,
     /// `--name`: the player's name for this run.
     name: Option<String>,
 }
@@ -799,6 +870,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         link_keyboard: true,
         net: None,
         net_players: 0,
+        net_profile: linknet::Profile::default(),
         name: None,
     };
     let mut args = std::env::args().skip(1).peekable();
@@ -1206,6 +1278,9 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                 o.net_players =
                     value()?.parse().ok().filter(|n| (2..=8).contains(n)).ok_or("--net-players wants 2 to 8")?
             }
+            "--net-delay" => {
+                o.net_profile = linknet::Profile::parse(&value()?).ok_or("--net-delay wants sharp or smooth")?
+            }
             "--link-layout" => {
                 let v = value()?;
                 if link::Layout::parse(&v).is_none() {
@@ -1412,7 +1487,39 @@ fn resume_path(set: &str) -> PathBuf {
     saves::resume_file(set)
 }
 
+/// Whether a machine runs on its own: no same-screen link, no network game.
+/// Only then may the player change what the machine runs (run-ahead, the
+/// picture's recording, photo history): in the others every machine's frame
+/// depends on the rest, so the choice is fixed at the start.
+fn runs_alone(link: bool, net: bool) -> bool {
+    !link && !net
+}
+
+/// What `apply_values` does to the machine's run-ahead and motion recording
+/// when the settings change: `Some((frames, smooth))` to apply, `None` to
+/// leave the machine alone (a network or link game's is fixed for the
+/// session; nothing changed; previews have no recording).
+fn motion_change(
+    alone: bool,
+    preview: bool,
+    dropped: bool,
+    old: &GameSettings,
+    new: &GameSettings,
+) -> Option<(u32, bool)> {
+    let motion = |v: &GameSettings| !preview && v.motion_on();
+    if !alone || (motion(old), old.run_ahead) == (motion(new), new.run_ahead) {
+        return None;
+    }
+    let dropped = dropped && old.run_ahead == new.run_ahead;
+    Some((if dropped { 0 } else { new.run_ahead }, motion(new)))
+}
+
 impl Session {
+    /// `runs_alone` for this session.
+    fn alone(&self) -> bool {
+        runs_alone(self.link.is_some(), self.net.is_some())
+    }
+
     /// A session of `game` on `machine` with everything else off: the
     /// starting points of a game and of a launcher preview.
     fn new(game: &'static romset::Game, machine: model2::Machine, sound: Option<Sound>, geo_chip: bool) -> Session {
@@ -1937,6 +2044,11 @@ struct Play {
     copy_hold: u32,
     gpu: Option<Gpu>,
     keys: HashSet<KeyCode>,
+    /// Presses since the game last read its inputs (`controls::Taps`): a tap shorter than a
+    /// frame still reaches it.
+    taps: controls::Taps,
+    /// Every pad that holds no seat, each with its own gate (`padhub`).
+    hub: padhub::PadHub<gilrs::GamepadId>,
     gilrs: Option<Gilrs>,
     /// `gilrs` was built with its force feedback thread (a setting asked for
     /// rumble at start-up).
@@ -2013,21 +2125,15 @@ struct Play {
     /// first seconds after it ran again, for `--perf-log` (`ResumeWatch`).
     paused_at: Option<Instant>,
     resume_watch: Option<ResumeWatch>,
-    /// A network game: what the redraw left due and its catch-up room, the
-    /// frames run between redraws not yet counted for the audio, and the last
-    /// log line (`REMODEL_NET_LOG`).
-    net_due: u64,
-    net_budget: u32,
-    net_credit: u32,
+    /// A network game: when its frames run (woken from `about_to_wait`; the redraws only show
+    /// them), the audio rate's view of its holds, and the last log line (`REMODEL_NET_LOG`).
+    net_pacer: linknet::NetPacer,
+    net_wake_at: Option<Instant>,
     net_feed: sound::NetFeed,
     /// The service or test input was pressed last frame of a network game (the toast says so once).
     net_op_toast: bool,
-    /// Frames the retries ran, for the overlay's count (`net_credit` is
-    /// the sound's).
-    overlay_credit: u32,
     /// The last redraw took an overlay sample; if not, the next resumes.
     overlay_fed: bool,
-    net_poll_at: Instant,
     net_log_at: Option<Instant>,
     /// The five-second period the last `netpeer` lines were logged in.
     net_peer_at: u64,
@@ -2212,6 +2318,25 @@ fn frame_budget(refresh: Option<f64>, exact: bool) -> Duration {
 /// purpose (after the start-up, which would absorb it). Nothing in the records, D or a hash
 /// moves, only when a frame runs.
 const NET_PHASE_FRAME: u64 = 600;
+
+/// `REMODEL_TEST_SLOW_EMU=F` (test only; 0.5 up to but not 1): this machine's own clock
+/// runs at F of the arcade's, as a slow computer would make F of the frames a
+/// second, to measure the audio's rate control against steady slowness
+/// (docs/play.md, "Test hooks"). It applies wherever the game follows the
+/// clock, not a display (a network game, `--exact`, variable refresh, a
+/// headless run), and every conversion between frames and the clock's time.
+fn slow_emu() -> f64 {
+    static F: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *F.get_or_init(|| {
+        let f = std::env::var("REMODEL_TEST_SLOW_EMU").ok().and_then(|v| v.parse::<f64>().ok());
+        f.filter(|f| (0.5..1.0).contains(f)).unwrap_or(1.0)
+    })
+}
+
+/// The frames a second this machine's clock makes (`FPS`, but for the test hook).
+fn clock_fps() -> f64 {
+    FPS * slow_emu()
+}
 
 fn net_phase() -> Duration {
     static PHASE: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
@@ -2795,6 +2920,10 @@ impl Play {
                 println!("{}", np.start_line(game.title));
                 s.net = Some(np);
                 // A fresh session: nothing of an earlier one's pacing history carries over.
+                self.net_pacer = linknet::NetPacer::new(clock_fps());
+                self.net_pacer.fast = self.opts.fast;
+                self.net_pacer.stop_at = self.opts.frames;
+                self.net_wake_at = None;
                 self.net_feed = Default::default();
                 self.last_emulate = None;
             }
@@ -2862,7 +2991,7 @@ impl Play {
             }
             s.perf = Some(perf::PerfLog::new(game.id, &s.machine, self.opts.perf_log || self.rec.is_some()));
             // Photo mode's time scrub: the game's last seconds.
-            if self.opts.photo_history > 0.0 && s.link.is_none() && s.net.is_none() {
+            if self.opts.photo_history > 0.0 && s.alone() {
                 let mut h = model2::photo::History::new(self.opts.photo_history, 60);
                 if s.run_ahead.is_none() {
                     h.copy_through(&roms, &mut s.machine);
@@ -2879,7 +3008,7 @@ impl Play {
                     values.run_ahead, game.id, game.run_ahead_max
                 );
             }
-            if s.link.is_none() && s.net.is_none() {
+            if s.alone() {
                 s.set_run_ahead(values.run_ahead, values.motion_on(), Some(&roms), &self.settings.rom);
             }
             // The report's ROM sources, once nothing can fail the start any more.
@@ -3039,7 +3168,7 @@ impl Play {
             let core = g.drawer.core();
             core.forget_frame();
         }
-        self.epoch = Instant::now() - Duration::from_secs_f64(machine.frames as f64 / FPS);
+        self.epoch = Instant::now() - Duration::from_secs_f64(machine.frames as f64 / clock_fps());
         self.session = Some(Session { preview: true, ..Session::new(game, machine, sound, self.values.geo_chip) });
         self.preview.shown = None;
         self.preview.leaving = None;
@@ -3224,7 +3353,7 @@ impl Play {
                 }
                 s.states_loaded.push(path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned()));
                 let marked = !s.machine.bus.holds.is_empty();
-                self.epoch = Instant::now() - Duration::from_secs_f64(s.machine.frames as f64 / FPS);
+                self.epoch = Instant::now() - Duration::from_secs_f64(s.machine.frames as f64 / clock_fps());
                 // A jump the motion data doesn't know of; memory the
                 // frame copy's versions don't describe.
                 if let Some(g) = &mut self.gpu {
@@ -3269,15 +3398,14 @@ impl Play {
                 snd.set_mix(new.sfx_db, new.music_db);
             }
         }
-        // Smooth motion's recording: previews have none.
-        let motion = |v: &GameSettings| !preview && v.motion_on();
-        if (motion(&old), old.run_ahead) != (motion(&new), new.run_ahead) {
+        let dropped = self.session.as_ref().is_some_and(|s| s.run_ahead_dropped);
+        let alone = self.session.as_ref().is_some_and(|s| s.alone());
+        if let Some((frames, smooth)) = motion_change(alone, preview, dropped, &old, &new) {
             let rom = self.settings.rom.clone();
-            if let Some(s) = self.session.as_mut().filter(|s| s.link.is_none()) {
+            if let Some(s) = self.session.as_mut() {
                 // Setting it again tries again after it was dropped.
                 s.run_ahead_dropped &= old.run_ahead == new.run_ahead;
-                let frames = if s.run_ahead_dropped { 0 } else { new.run_ahead };
-                s.set_run_ahead(frames, motion(&new), None, &rom);
+                s.set_run_ahead(frames, smooth, None, &rom);
             }
         }
         if old.side_channel_on() != new.side_channel_on() && !preview {
@@ -4295,7 +4423,7 @@ impl Play {
         {
             return None;
         }
-        pacing::next_frame_at(now, self.epoch, s.machine.frames, FPS)
+        pacing::next_frame_at(now, self.epoch, s.machine.frames, clock_fps())
     }
 
     /// The controller check: what each of the game's buttons holds now,
@@ -4311,7 +4439,16 @@ impl Play {
         let mut dirs = romset::StickDirs::default();
         let dirs = controls::read_sticks(&mut dirs, pad.as_ref(), tuning);
         let gate = pad::Gate::default();
-        let devices = controls::Devices { keys: &self.keys, pad, gate: &gate, tuning, dirs, steer: [0.0; 8] };
+        let devices = controls::Devices {
+            keys: &self.keys,
+            pad,
+            taps: self.taps.pad(None),
+            pads: None,
+            gate: &gate,
+            tuning,
+            dirs,
+            steer: [0.0; 8],
+        };
         inputcheck::with(|l| {
             if l.acts.len() != n {
                 let acts = (0..n)
@@ -4396,7 +4533,7 @@ impl Play {
     /// and Select held long enough to open the menu.
     fn poll_pads(&mut self) {
         let now = Instant::now();
-        let mut events: Vec<(pad::Event, bool, Option<usize>)> = Vec::new();
+        let mut events: Vec<(pad::Event, bool, Src)> = Vec::new();
         let link = !self.launcher.open && self.session.as_ref().is_some_and(|s| s.link.is_some());
         // One cabinet with its seats taken (`cabinet`): seated pads play their own seat.
         let cabinet_n = if self.launcher.open || self.menu.open {
@@ -4434,6 +4571,10 @@ impl Play {
                         if let Some(f) = &mut self.ff {
                             f.stop();
                         }
+                        self.hub.forget(ev.id);
+                        if self.pad == Some(ev.id) {
+                            self.pad = None;
+                        }
                         if let Some(seat) = self.seats.unplug(ev.id) {
                             println!("seats         player {} lost their controller", seat + 1);
                         }
@@ -4452,6 +4593,10 @@ impl Play {
                 if let Some(screen) = &mut self.players {
                     if press && self.seats.seat_of(seats::Who::Pad(ev.id)).is_none() {
                         if let Some(seat) = self.seats.join_pad(ev.id, screen.n) {
+                            self.hub.forget(ev.id);
+                            if self.pad == Some(ev.id) {
+                                self.pad = None;
+                            }
                             let name = g.gamepad(ev.id).name().to_string();
                             println!("seats         {name} took seat P{}", seat + 1);
                             screen.note(format!("{name} took seat P{}", seat + 1));
@@ -4464,6 +4609,7 @@ impl Play {
                     }
                 }
                 if link {
+                    self.hub.forget(ev.id);
                     // Link play: a gamepad's first button press takes the next free seat
                     // (and is not the game's); each seat's pad has its own gate; the menu
                     // follows the pad used last.
@@ -4484,29 +4630,34 @@ impl Play {
                         self.pad = Some(ev.id);
                     }
                     if seat.is_some() || Some(ev.id) == self.pad {
-                        events.extend(pad::Event::from_gilrs(&ev.event).map(|e| (e, false, seat)));
+                        events.extend(
+                            pad::Event::from_gilrs(&ev.event)
+                                .map(|e| (e, false, seat.map_or(Src::Player, |s| Src::Seat(s, ev.id)))),
+                        );
                     }
                     continue;
                 }
                 if let Some(seat) = self.seats.seat_of(seats::Who::Pad(ev.id)).filter(|&s| s < cabinet_n) {
+                    self.hub.forget(ev.id);
                     // One cabinet: a seated pad plays its own seat, through its own gate.
-                    events.extend(pad::Event::from_gilrs(&ev.event).map(|e| (e, false, Some(seat))));
+                    events.extend(pad::Event::from_gilrs(&ev.event).map(|e| (e, false, Src::Seat(seat, ev.id))));
                     continue;
                 }
-                if matches!(ev.event, gilrs::EventType::ButtonPressed(..) | gilrs::EventType::AxisChanged(..))
-                    && self.pad != Some(ev.id)
-                {
-                    self.pad = Some(ev.id);
-                    self.gate = pad::Gate::default();
-                }
-                if Some(ev.id) == self.pad {
-                    events.extend(pad::Event::from_gilrs(&ev.event).map(|e| (e, false, None)));
+                // Every pad that holds no seat plays P1 together (`padhub`): its own gate, its
+                // buttons always the game's; the pad in use is the one with the last deliberate
+                // input, and keeps the sticks.
+                if let Some(e) = pad::Event::from_gilrs(&ev.event) {
+                    let r = self.hub.event(ev.id, e, self.pad);
+                    if r.took_over {
+                        self.pad = Some(ev.id);
+                    }
+                    events.extend(r.forward.map(|e| (e, false, Src::Pad(ev.id))));
                 }
             }
         }
         let secs = (now - self.started).as_secs_f64();
         while self.opts.nav.front().is_some_and(|n| n.0 <= secs) {
-            events.push((self.opts.nav.pop_front().unwrap().1, true, None));
+            events.push((self.opts.nav.pop_front().unwrap().1, true, Src::Player));
         }
         self.stress_tick(now);
         self.live_tick(now);
@@ -4535,12 +4686,39 @@ impl Play {
         if !events.is_empty() {
             self.last_input = now;
         }
-        for (ev, scripted, seat) in events {
-            // The seat's own gate stands in for the player's for this event.
-            let swapped = seat.is_some_and(|i| self.swap_gate(i));
+        for (ev, scripted, src) in events {
+            // The pad's own gate (a seat's, or an unseated pad's) stands in for the player's
+            // for this event.
+            let swap = |app: &mut Self| match src {
+                Src::Seat(i, _) => app.swap_gate(i),
+                Src::Pad(id) => {
+                    std::mem::swap(&mut app.gate, app.hub.gate_mut(id));
+                    true
+                }
+                Src::Player => false,
+            };
+            let swapped = swap(self);
             self.pad_event(ev, scripted, now);
-            if let (true, Some(i)) = (swapped, seat) {
-                self.swap_gate(i);
+            // A press over before the game reads still lasts a frame (`controls::Taps`), unless
+            // the gate keeps it from the game (a hotkey's second half, a menu's, the operator's).
+            let press = match ev {
+                pad::Event::Pressed(b) if !scripted && pad::tappable(b) => Some(b),
+                _ => None,
+            };
+            let playing = !self.menu.open
+                && !self.launcher.open
+                && self.photo.is_none()
+                && self.session.as_ref().is_some_and(|s| !s.preview);
+            if let (Some(b), true, Src::Seat(_, id)) = (press, playing, src) {
+                if !self.gate.keeps(b) {
+                    self.taps.pad_press(id, b);
+                }
+            }
+            if swapped {
+                swap(self);
+            }
+            if let (Some(b), true, Src::Pad(id)) = (press, playing, src) {
+                self.hub.tap(id, b);
             }
         }
         if (self.launcher.open || self.menu.open) && self.menu.capture.is_none() {
@@ -4552,6 +4730,7 @@ impl Play {
         }
         if !self.launcher.open && !self.menu.open && self.photo.is_none() {
             let mut open = self.gate.tick(now);
+            open |= self.hub.tick(now);
             if let Some(l) = self.session.as_mut().and_then(|s| s.link.as_mut()) {
                 for seat in &mut l.seats {
                     open |= seat.gate.tick(now);
@@ -4660,6 +4839,7 @@ impl Play {
         self.operator = None;
         self.operator_armed = None;
         self.gate.operator = false;
+        self.hub.gates_mut().for_each(|g| g.operator = false);
     }
 
     /// What Select and a button do with the menu closed (`pad::Hotkey`):
@@ -4759,9 +4939,6 @@ impl Play {
     /// One redraw's sample for the overlay (only while it is on), and the
     /// audio's state beside it.
     fn overlay_sample(&mut self, ran: u32, emulate: Duration) {
-        // The frames a network game's retries ran since the last redraw count
-        // with this one's, however this returns.
-        let ran = ran + std::mem::take(&mut self.overlay_credit);
         if self.overlay_set.mode == overlay::Mode::Off {
             return;
         }
@@ -4887,6 +5064,9 @@ impl Play {
     /// the game's bindings (`romset::Controls`), or the `--input` script.
     fn apply_inputs(&mut self) {
         self.apply_inputs_read();
+        // What was pressed since the last read has been read.
+        self.taps.clear();
+        self.hub.end_read();
         // A network game has no service or test switch (`operator_allowed`): whatever they are
         // bound to, on either path, they are let go.
         if let Some(s) = self.session.as_mut().filter(|s| s.net.is_some() && !s.preview) {
@@ -4908,6 +5088,9 @@ impl Play {
         self.poll_pads();
         let pad = self.gilrs.as_ref().and_then(|g| self.pad.map(|id| g.gamepad(id)));
         let mouse_aim = self.mouse_aim();
+        // The keys held, and those pressed and let go since the last read.
+        let keys_now = self.taps.keys(&self.keys);
+        let taps = &self.taps;
         let Some(s) = &mut self.session else { return };
         if let Some(l) = s.link.as_mut() {
             // Link play: each player drives their machine, by their seat's devices.
@@ -4924,13 +5107,22 @@ impl Play {
                 }
                 let pad = gilrs.and_then(|g| seat.pad.map(|id| g.gamepad(id)));
                 let dirs = controls::read_sticks(&mut seat.dirs, pad.as_ref(), tuning);
-                let keys = if l.keyboard == Some(i) { &self.keys } else { &none };
+                let keys = if l.keyboard == Some(i) { &*keys_now } else { &none };
                 if self.steer_filters.len() <= i {
                     self.steer_filters.resize(i + 1, steer::SteerFilter::default());
                 }
                 let raw = pad.as_ref().map(controls::raw_axes);
                 let steer = self.steer_filters[i].step(raw.as_ref(), tuning);
-                let devices = controls::Devices { keys, pad, gate: &seat.gate, tuning, dirs, steer };
+                let devices = controls::Devices {
+                    keys,
+                    pad,
+                    taps: taps.pad(seat.pad),
+                    pads: None,
+                    gate: &seat.gate,
+                    tuning,
+                    dirs,
+                    steer,
+                };
                 model2::input::apply_player(&mut m.bus, &[(&s.bindings, &devices)]);
             }
             return;
@@ -4944,12 +5136,14 @@ impl Play {
             let loose_pad =
                 self.pad.filter(|&id| self.seats.seat_of(seats::Who::Pad(id)).is_none_or(|seat| seat >= players));
             let frame = cabinet::Frame {
-                keys: &self.keys,
+                keys: &keys_now,
+                taps,
                 gilrs: self.gilrs.as_ref(),
                 seats: &self.seats,
                 players,
                 loose_pad,
-                loose_gate: &self.gate,
+                loose_gate: self.hub.gate(loose_pad),
+                loose_taps: self.hub.taps(loose_pad),
                 loose_dirs: &mut self.stick_dirs,
                 loose_steer: &mut self.steer_filters[0],
                 loose_stick: &mut self.stick,
@@ -4964,7 +5158,7 @@ impl Play {
         // are the menu's, the game's let go.
         let in_menu = self.menu.open;
         let none = HashSet::new();
-        let (pad, keys) = if in_menu { (None, &none) } else { (pad, &self.keys) };
+        let (pad, keys) = if in_menu { (None, &none) } else { (pad, &*keys_now) };
         match &s.script {
             Some(script) => script.apply(s.machine.frames, &mut s.machine.bus),
             None => {
@@ -4984,7 +5178,19 @@ impl Play {
                 }
                 // Operator mode: the pad's d-pad down and A are service and test, not the game's.
                 self.gate.operator = self.operator.as_ref().is_some_and(|o| o.remaps_pad());
-                let devices = controls::Devices { keys, pad, gate: &self.gate, tuning, dirs, steer };
+                for g in self.hub.gates_mut() {
+                    g.operator = self.operator.as_ref().is_some_and(|o| o.remaps_pad());
+                }
+                let devices = controls::Devices {
+                    keys,
+                    pad,
+                    taps: taps.pad(self.pad),
+                    pads: (!in_menu).then_some(&self.hub),
+                    gate: self.hub.gate(self.pad),
+                    tuning,
+                    dirs,
+                    steer,
+                };
                 let bus = &mut s.machine.bus;
                 let b = &s.bindings;
                 model2::input::apply_player(bus, &[(b, &devices)]);
@@ -5237,15 +5443,12 @@ impl Play {
         }
     }
 
-    /// Run the frames that are due (unless paused in the menu). `retry`: a
-    /// network game's held boundary tried again between redraws (`net_retry`):
-    /// the frames the last redraw left due, within the catch-up it had left, and
-    /// none of that redraw's bookkeeping.
-    fn emulate(&mut self, retry: bool) -> Result<u32, i960::cpu::Stop> {
+    /// Run the frames that are due (unless paused in the menu). A network game's frames run
+    /// on its pacer's timer (`net_wake`), not here: a redraw takes the frames run since the
+    /// last one for its bookkeeping (the audio rate, the panel).
+    fn emulate(&mut self) -> Result<u32, i960::cpu::Stop> {
         let now = Instant::now();
-        if !retry {
-            self.redraws += 1;
-        }
+        self.redraws += 1;
         // A network session that ended (a player left, the connection was lost, the
         // states differ): back to the launcher with the reason, unless this is a
         // scripted run, which reports it as it stops.
@@ -5268,14 +5471,11 @@ impl Play {
         // A network game doesn't pause for the menu: the others would wait for
         // it. The game runs on underneath with this player's controls let go.
         let net_game = self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview);
-        if (self.menu.open && !net_game)
-            || self.session.is_none()
-            || self.photo.is_some()
-            || (self.launcher.open && self.launcher_rested)
-        {
-            // A network game keeps its link alive while paused (the others wait for it).
-            if let Some(n) = self.session.as_mut().and_then(|s| s.net.as_mut()) {
-                n.keepalive();
+        if (self.menu.open && !net_game) || self.session.is_none() || self.net_paused_now() {
+            // A network game keeps its link alive while paused (the others wait for it): its
+            // pacer, paused, does that on its timer.
+            if net_game {
+                self.net_wake();
             }
             self.owed = 0;
             if let Some(s) = &mut self.session {
@@ -5287,14 +5487,14 @@ impl Play {
             self.ff_stop();
             // Paused: keep the clock with the game for when it resumes.
             if let Some(s) = &self.session {
-                self.epoch = now - Duration::from_secs_f64(s.machine.frames as f64 / FPS);
+                self.epoch = now - Duration::from_secs_f64(s.machine.frames as f64 / clock_fps());
             }
             return Ok(0);
         }
         self.pause_sound(false);
         // Test hook: `REMODEL_TEST_STALL=MS@SECONDS` stops this thread once, MS
         // milliseconds, SECONDS into the run (an audio underrun not from a pause).
-        if !retry {
+        {
             static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if let Some((ms, at)) = std::env::var("REMODEL_TEST_STALL").ok().and_then(|v| {
                 let (a, b) = v.split_once('@')?;
@@ -5305,7 +5505,7 @@ impl Play {
                 }
             }
         }
-        if let Some(t) = self.paused_at.take().filter(|_| self.opts.perf_log && !retry) {
+        if let Some(t) = self.paused_at.take().filter(|_| self.opts.perf_log) {
             let snd = self.session.as_ref().and_then(|s| s.sound.as_ref());
             perf::emit(&format!(
                 "{}resume        paused {:.1} s; clock reset (epoch at frame {}, owed {}, {} since the last redraw){}",
@@ -5323,13 +5523,12 @@ impl Play {
             self.resume_watch = Some(ResumeWatch::new(now));
         }
         // A live replay: the next part's state is loaded where the recording loaded it.
-        if !retry {
-            self.live_boundary();
-        }
+        self.live_boundary();
         let frames = self.session.as_ref().map_or(0, |s| s.machine.frames);
         // Follow the display (one frame per refresh, or per two) or the clock.
         let (due, speed) = match self.per_refresh() {
-            _ if retry => (self.net_due, 1.0),
+            // A network game: its pacer's (below).
+            _ if net_game => (frames, 1.0),
             // `--fast`: as fast as it goes.
             // `--shot-frames`: one frame per draw, each one shot.
             _ if self.opts.fast && self.opts.shot_frames.is_some() => (frames + 1, 1.0),
@@ -5347,7 +5546,7 @@ impl Play {
                 let f = if k == 1.0 { n } else { self.refreshes / 2 - before / 2 };
                 (frames + f + std::mem::take(&mut self.owed), hz * k / FPS)
             }
-            None => (((now - self.epoch).as_secs_f64() * FPS) as u64, 1.0),
+            None => (((now - self.epoch).as_secs_f64() * clock_fps()) as u64, 1.0),
         };
         // `--frames`: the game stops at that frame.
         let due =
@@ -5357,29 +5556,32 @@ impl Play {
             Some(l) if self.session.as_ref().is_some_and(|s| !s.preview) => due.min(l.until()),
             _ => due,
         };
-        // Late: at most one frame more than due is run to catch up, the rest
+        // Late: a single game makes up to `CATCH_UP` frames to catch up, the rest
         // of the lateness dropped (the clock moves on below), rather than a
         // sprint of several frames in one redraw that shows as the game
         // running fast.
-        let catch_up = if retry {
-            self.net_budget
-        } else if self.opts.fast {
-            MAX_CATCH_UP
-        } else {
-            MAX_CATCH_UP.min(CATCH_UP)
-        };
+        let catch_up = if self.opts.fast { MAX_CATCH_UP } else { MAX_CATCH_UP.min(CATCH_UP) };
         let mut ran = 0;
         let t_real = Instant::now();
-        let held = |s: &Session| s.net.as_ref().is_some_and(|n| n.pending);
-        while self.session.as_ref().is_some_and(|s| s.machine.frames < due || held(s)) && ran < catch_up {
-            if self.session.as_ref().is_some_and(|s| !s.preview && !held(s)) {
+        let net_emulate = if net_game {
+            // What is due now runs before the picture is taken, and the frames run since the
+            // last redraw are this one's.
+            self.net_wake();
+            let (n, emu) = self.net_pacer.take_ran();
+            ran = n;
+            Some(emu)
+        } else {
+            None
+        };
+        while !net_game && self.session.as_ref().is_some_and(|s| s.machine.frames < due) && ran < catch_up {
+            if self.session.as_ref().is_some_and(|s| !s.preview) {
                 if self.live.is_some() {
                     self.live_step();
                 } else {
                     self.apply_inputs();
                 }
-                // The pad opened the menu: pause now (not in a network game).
-                if self.menu.open && !net_game {
+                // The pad opened the menu: pause now.
+                if self.menu.open {
                     break;
                 }
             }
@@ -5412,78 +5614,16 @@ impl Play {
                     r.before_frame(s, self.started.elapsed().as_secs_f64());
                 }
             }
-            // Photo mode's history: the inputs this frame runs with, and a
-            // save state now and then (nothing in the machine changes).
-            if let Some(h) = &mut s.history {
-                if s.run_ahead.is_some() && h.copies() {
-                    h.stop_copying();
-                }
-                h.before_frame(&mut s.machine);
-            }
-            // The cheats that are on, held as a tour's pokes are (after the
-            // history noted them: its replays hold them too).
-            s.machine.bus.apply_holds();
-            if let Some(n) = &mut s.net {
-                // One cabinet of a network session: run the frame once, then pass the
-                // boundary when the other machines' records are in; until then the frame
-                // is held (the screen keeps the last one) and tried again next time.
-                if !n.pending {
+            Self::before_frame(s);
+            match &mut s.link {
+                // Every machine a frame, alongside each other, then the link blocks across.
+                Some(l) => l.step(&mut s.machine)?,
+                None => {
                     s.machine.run_slice(u64::MAX)?;
                 }
-                if !n.boundary(&mut s.machine) {
-                    break;
-                }
-                // (`net_phase`: test only, the schedule moves that much later once.)
-                if s.machine.frames == NET_PHASE_FRAME && !net_phase().is_zero() {
-                    self.epoch += net_phase();
-                }
-                // Early by a steady amount: move the schedule later by it, so the machine
-                // stops waiting at every boundary (`pacing::Slip`; no frame is dropped).
-                if let Some(d) = n.take_slip() {
-                    self.epoch += d;
-                    println!(
-                        "net link play: schedule moved {:.1} ms later (a steady wait at the boundaries; {:.1} ms in all)",
-                        d.as_secs_f64() * 1000.0,
-                        n.slipped_total().as_secs_f64() * 1000.0
-                    );
-                }
-            } else {
-                match &mut s.link {
-                    // Every machine a frame, alongside each other, then the link blocks across.
-                    Some(l) => l.step(&mut s.machine)?,
-                    None => {
-                        s.machine.run_slice(u64::MAX)?;
-                    }
-                }
             }
-            if let Some(c) = &mut s.catalogue {
-                c.tick(&mut s.machine.bus);
-            }
-            if let Some(log) = &mut self.sound_log {
-                use std::io::Write;
-                for &(cycle, control, byte) in &s.machine.bus.uart_log {
-                    let ctl = if control { " ctl" } else { "" };
-                    let _ = writeln!(log, "{} {} {cycle} {byte:02x}{ctl}", s.game.id, s.machine.frames);
-                }
-                let _ = log.flush();
-            }
-            match &mut s.sound {
-                Some(snd) => snd.send(&mut s.machine.bus),
-                None => s.machine.bus.uart_log.clear(),
-            }
-            if let Some(l) = &mut s.link {
-                l.send_sound();
-            }
-            self.ff_frame();
+            self.after_frame();
             ran += 1;
-        }
-        if retry {
-            // Between redraws: what ran is counted with the next redraw's, and the
-            // draw shows it then.
-            self.net_credit += ran;
-            self.overlay_credit += ran;
-            self.net_budget -= ran;
-            return Ok(ran);
         }
         if let Some(w) = &mut self.resume_watch {
             let snd = self.session.as_ref().and_then(|s| s.sound.as_ref()).map(|s| (s.step(), s.queued()));
@@ -5491,9 +5631,7 @@ impl Play {
                 self.resume_watch = None;
             }
         }
-        self.net_due = due;
-        self.net_budget = catch_up - ran;
-        self.real_emulate = t_real.elapsed();
+        self.real_emulate = net_emulate.unwrap_or_else(|| t_real.elapsed());
         // Frames the display's pace asked for that there was no room for,
         // when the game is not itself too slow to follow it.
         let still_due = due.saturating_sub(self.session.as_ref().map_or(due, |s| s.machine.frames));
@@ -5533,32 +5671,59 @@ impl Play {
         // so they are not dropped.
         let late = match self.session.as_ref().map(|s| s.machine.frames) {
             Some(f) if f < due && self.per_refresh().is_some() => (due - f).saturating_sub(self.owed) as f64,
-            Some(f) if f < due => (now - self.epoch).as_secs_f64() * FPS - f as f64,
+            Some(f) if f < due => (now - self.epoch).as_secs_f64() * clock_fps() - f as f64,
             _ => 0.0,
         };
         if let Some(s) = self.session.as_mut() {
             if dt > 0.0 {
                 let others = s.link.iter_mut().flat_map(|l| l.sounds.iter_mut().flatten());
-                // A network game: frames the retries ran since the last redraw count
-                // as this one's, and a short hold is not slowness (`sound::net_feed`).
-                let credit = std::mem::take(&mut self.net_credit);
+                // A network game: a short hold is not slowness (`sound::net_feed`).
                 let held = s.net.as_ref().and_then(|n| n.held_for());
                 let due_f = dt * FPS * speed;
-                let ran_f = match &s.net {
-                    Some(_) => {
-                        self.net_feed.feed(dt, ran as f64 + credit as f64, due_f, held.map(|h| h.as_secs_f64() * FPS))
-                    }
-                    None => sound::kept_feed(due_f, late),
-                };
                 // The hold now, or the longest that ended since the last redraw (one that
                 // cleared through the retry timer is never seen as held).
                 let ended = s.net.as_mut().map(|n| n.take_longest_hold()).unwrap_or_default();
                 let held_frames =
                     held.into_iter().chain(Some(ended).filter(|d| !d.is_zero())).max().map(|h| h.as_secs_f64() * FPS);
+                let ran_f = match &s.net {
+                    // The forgiveness is for the hold still on; what kind of slowness this
+                    // is, for the longest of them (`NetFeed::feed_longest`).
+                    Some(_) => self.net_feed.feed_longest(
+                        dt,
+                        ran as f64,
+                        due_f,
+                        held.map(|h| h.as_secs_f64() * FPS),
+                        held_frames,
+                    ),
+                    None => sound::kept_feed(due_f, late),
+                };
+                if s.net.is_some() {
+                    if let Some(snd) = s.sound.as_mut() {
+                        snd.set_net_slow(self.net_feed.steady());
+                    }
+                }
                 for snd in s.sound.iter_mut().chain(others) {
                     snd.set_speed(speed, dt, ran_f, due_f);
                 }
-                let floor_change = s.sound.as_mut().and_then(|snd| snd.net_floor_tick(dt, held_frames));
+                let holds = s.net.as_ref().map(|n| n.held_boundaries());
+                let floor_change = s.sound.as_mut().zip(holds).and_then(|(snd, h)| snd.net_tick(dt, held_frames, h));
+                if let Some((pull, calls, floor)) = s.sound.as_mut().and_then(|snd| snd.take_device_news()) {
+                    // Known about a second after the stream starts, and again if it grows.
+                    let line = format!(
+                        "audio device  pulls {:.1} ms at once ({calls} callback{} back to back){}",
+                        pull * 1000.0,
+                        if calls == 1 { "" } else { "s" },
+                        floor.map_or(String::new(), |f| format!(
+                            "; the network game's sound queue floor is {:.0} ms",
+                            f * 1000.0
+                        ))
+                    );
+                    if self.opts.perf_log {
+                        perf::emit(&format!("{}{line}", perf::stamp()));
+                    } else {
+                        println!("{line}");
+                    }
+                }
                 if self.opts.perf_log || std::env::var_os("REMODEL_NET_LOG").is_some() {
                     for (at, why) in s.sound.as_mut().map(|snd| snd.take_ignored_trouble()).unwrap_or_default() {
                         perf::emit(&format!(
@@ -5610,11 +5775,95 @@ impl Play {
             }
         }
         let frames = self.session.as_ref().map_or(0, |s| s.machine.frames);
-        if self.per_refresh().is_some() || frames < due {
+        if net_game {
+            // (The pacer keeps the clock.)
+        } else if self.per_refresh().is_some() || frames < due {
             // Following the display (or fell behind): keep the clock current.
-            self.epoch = now - Duration::from_secs_f64(frames as f64 / FPS);
+            self.epoch = now - Duration::from_secs_f64(frames as f64 / clock_fps());
         }
         Ok(ran)
+    }
+
+    /// What a frame of the session runs with, before it runs: photo mode's history and the
+    /// cheats that are on.
+    fn before_frame(s: &mut Session) {
+        if let Some(d) = test_emu_cost().filter(|_| !s.preview) {
+            std::thread::sleep(d);
+        }
+        // Photo mode's history: the inputs this frame runs with, and a
+        // save state now and then (nothing in the machine changes).
+        if let Some(h) = &mut s.history {
+            if s.run_ahead.is_some() && h.copies() {
+                h.stop_copying();
+            }
+            h.before_frame(&mut s.machine);
+        }
+        // The cheats that are on, held as a tour's pokes are (after the
+        // history noted them: its replays hold them too).
+        s.machine.bus.apply_holds();
+    }
+
+    /// After a frame of the session has run (and, in a network game, passed its boundary):
+    /// the catalogue, the sound, the fast-forward count.
+    fn after_frame(&mut self) {
+        let Some(s) = self.session.as_mut() else { return };
+        if let Some(c) = &mut s.catalogue {
+            c.tick(&mut s.machine.bus);
+        }
+        if let Some(log) = &mut self.sound_log {
+            use std::io::Write;
+            for &(cycle, control, byte) in &s.machine.bus.uart_log {
+                let ctl = if control { " ctl" } else { "" };
+                let _ = writeln!(log, "{} {} {cycle} {byte:02x}{ctl}", s.game.id, s.machine.frames);
+            }
+            let _ = log.flush();
+        }
+        match &mut s.sound {
+            Some(snd) => snd.send(&mut s.machine.bus),
+            None => s.machine.bus.uart_log.clear(),
+        }
+        if let Some(l) = &mut s.link {
+            l.send_sound();
+        }
+        self.ff_frame();
+    }
+
+    /// A network game is paused: its pacer runs nothing and keeps the session alive, and the
+    /// others wait without counting it a hold. No player action does it: the menu is no pause
+    /// (the game runs on under it), photo mode is refused (`photo::refused`) and the launcher
+    /// leaves the game (`open_launcher`). Only the test hook `REMODEL_TEST_NET_PAUSE` pauses
+    /// (the races' 20 s pauses); photo mode is kept here in case it is ever allowed.
+    fn net_paused_now(&self) -> bool {
+        self.photo.is_some() || in_net_pause(test_net_pauses(), self.started.elapsed().as_secs_f64())
+    }
+
+    /// A network game's frames: what its pacer says is due now (`linknet::NetPacer`), and when
+    /// it wants to be woken next (None: no network game).
+    fn net_wake(&mut self) -> Option<Instant> {
+        self.session.as_ref().filter(|s| !s.preview && s.net.is_some())?;
+        let paused = self.net_paused_now();
+        if paused != self.net_pacer.paused() {
+            self.net_pacer.set_paused(paused);
+        }
+        let mut p = std::mem::take(&mut self.net_pacer);
+        let r = p.wake(&mut NetFrames(self));
+        self.net_pacer = p;
+        let (at, ended) = match r {
+            Ok(w) => (w.at, w.end.is_some()),
+            Err(e) => {
+                self.game_stopped(e);
+                return None;
+            }
+        };
+        if let Some(e) = self.net_pacer.epoch() {
+            self.epoch = e;
+        }
+        if ended {
+            // The next redraw goes back to the launcher with the reason.
+            self.redraw();
+        }
+        self.net_wake_at = Some(at);
+        Some(at)
     }
 
     /// A network game's panel for this redraw (the verdict, the badge and the Network
@@ -5638,7 +5887,7 @@ impl Play {
         if ran > 0 {
             n.feed_emulate(emulate_ms / ran as f64, at);
         }
-        n.tick(at, frames, display_hz);
+        n.tick(at, frames);
         if let Some(line) = n.verdict_change() {
             let line = n.anon(&line);
             if logging {
@@ -5678,13 +5927,17 @@ impl Play {
             step,
             underruns,
             &format!(
-                "boundaries {} held {} held_ms {:.0} pacing {pacing} delay {delay}",
+                "boundaries {} held {} held_ms {:.0} pacing {pacing} delay {delay} redraws {}/s stops {} stopped_ms {:.0}",
                 st.boundaries,
                 st.stalls,
-                st.stall_time.as_secs_f64() * 1000.0
+                st.stall_time.as_secs_f64() * 1000.0,
+                n.redraw_rate().map_or("-".to_string(), |r| format!("{r:.0}")),
+                n.link.stops.count,
+                n.link.stops.total.as_secs_f64() * 1000.0
             ),
         );
         perf::emit(&line);
+        perf::emit(&n.late_line(&perf::stamp()));
         let sec5 = (secs as u64) / 5;
         if self.net_peer_at != sec5 {
             self.net_peer_at = sec5;
@@ -5696,43 +5949,19 @@ impl Play {
 
     /// Emulate what's due and keep the stats; false if the game stopped.
     fn run_due(&mut self) -> (u32, Duration) {
-        self.run_due_as(false)
-    }
-
-    /// A network game is holding its frame boundary for the others' records.
-    fn net_held(&self) -> bool {
-        !self.opts.fast
-            && !self.launcher.open
-            && self.session.as_ref().is_some_and(|s| !s.preview && s.net.as_ref().is_some_and(|n| n.pending))
-    }
-
-    /// A network game's held boundary, tried again between redraws: when the
-    /// others' records have come the frame runs now, not at the next vblank
-    /// (about_to_wait calls this every `NET_POLL` while it is held).
-    fn net_retry(&mut self) {
-        let held = self.session.as_ref().is_some_and(|s| !s.preview && s.net.as_ref().is_some_and(|n| n.pending));
-        if held && !self.launcher.open && self.photo.is_none() {
-            self.net_poll_at = Instant::now();
-            self.run_due_as(true);
-        }
-    }
-
-    fn run_due_as(&mut self, retry: bool) -> (u32, Duration) {
         let t0 = Instant::now();
         let span = perf::spans::begin();
         watch::run!(watch::MAIN, "emulate");
-        // Frames the retries ran since the last redraw: a redraw with none left to run is not a repeat.
-        let retried = self.net_credit;
-        let result = self.emulate(retry);
+        let result = self.emulate();
         watch::run!(watch::MAIN, "after emulate");
         perf::spans::end(perf::spans::Kind::Emulate, span);
         if let (Ok(1..), Some(s)) = (&result, &self.session) {
             // When the newest frame was due: on the clock, or now when
             // following the display (which sets the clock to now).
-            self.smooth_at = self.epoch + Duration::from_secs_f64(s.machine.frames as f64 / FPS);
+            self.smooth_at = self.epoch + Duration::from_secs_f64(s.machine.frames as f64 / clock_fps());
         }
         let emulate_time = t0.elapsed();
-        if let (Ok(ran), Some(s), false) = (&result, &mut self.session, retry) {
+        if let (Ok(ran), Some(s)) = (&result, &mut self.session) {
             if let Some(p) = &mut s.perf {
                 p.redraw(&s.machine, *ran, emulate_time, s.sound.as_ref().map(|snd| snd.queued()));
             }
@@ -5742,28 +5971,34 @@ impl Play {
                 let st = &mut self.stats;
                 st.emulating += emulate_time;
                 st.emulated += ran;
-                if ran == 0 && retried == 0 && !retry && !self.menu.open && self.photo.is_none() {
+                if ran == 0 && !self.menu.open && self.photo.is_none() {
                     st.repeats += 1;
-                } else if ran > 0 || retried > 0 {
+                } else if ran > 0 {
                     st.longest_gap = st.longest_gap.max(st.last_new.elapsed());
                     st.last_new = Instant::now();
                 }
                 (ran, emulate_time)
             }
             Err(e) => {
-                eprintln!("stopped: {e:?}");
-                let preview = self.session.as_ref().filter(|s| s.preview).map(|s| s.game.id.to_string());
-                self.session = None;
-                match preview {
-                    Some(set) => {
-                        self.preview.failed.insert(set, format!("the game stopped ({e:?})"));
-                    }
-                    None => {
-                        self.menu.error(format!("The game stopped: {e:?}"));
-                        self.open_launcher();
-                    }
-                }
+                self.game_stopped(e);
                 (0, emulate_time)
+            }
+        }
+    }
+
+    /// The game's CPU stopped: the session ends, with the reason in the menu (or in the
+    /// launcher's preview).
+    fn game_stopped(&mut self, e: i960::cpu::Stop) {
+        eprintln!("stopped: {e:?}");
+        let preview = self.session.as_ref().filter(|s| s.preview).map(|s| s.game.id.to_string());
+        self.session = None;
+        match preview {
+            Some(set) => {
+                self.preview.failed.insert(set, format!("the game stopped ({e:?})"));
+            }
+            None => {
+                self.menu.error(format!("The game stopped: {e:?}"));
+                self.open_launcher();
             }
         }
     }
@@ -5801,10 +6036,10 @@ impl Play {
         // Every image (game frame, in-between, late, run-ahead) is shaded
         // by the renderer from the polygons it draws.
         let mut quality = if s.preview { preview_quality() } else { self.values.quality(self.temporal_supported) };
-        // Linked machines draw without temporal anti-aliasing (no motion data) and
-        // smooth motion.
+        // Linked and network machines draw without temporal anti-aliasing (no
+        // motion data: their recording is never on) and smooth motion.
         let linked = s.link.is_some();
-        if linked {
+        if !s.alone() {
             quality.temporal = 0;
         }
         let preview = s.preview;
@@ -6082,10 +6317,25 @@ impl Play {
             self.overlay_fed = false;
             return self.launcher_frame(el);
         }
+        if let Some(gap) = test_redraw_gap() {
+            static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+            let mut last = LAST.lock().unwrap();
+            let now = Instant::now();
+            match *last {
+                Some(t) if now < t + gap => {
+                    self.waiting = Some(t + gap);
+                    return;
+                }
+                _ => *last = Some(now),
+            }
+        }
         self.waiting = self.next_start();
         if self.waiting.is_some() {
             perf::spans::mark(perf::spans::Kind::Defer);
             return;
+        }
+        if let Some(d) = test_block() {
+            std::thread::sleep(d);
         }
         // Variable refresh: no redraw (so no present) before the next game frame is due.
         self.waiting = self.vrr_wait(Instant::now());
@@ -6739,9 +6989,10 @@ impl Play {
             let mut page = match (host, join) {
                 (Some(NetMode::Host(port)), _) => {
                     let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
-                    let h = linknet::Host::bind(cfg.clone(), addr).map_err(|e| {
+                    let mut h = linknet::Host::bind(cfg.clone(), addr).map_err(|e| {
                         format!("Can't listen on UDP port {port}: {e} (is another game already hosting on it?)")
                     })?;
+                    h.set_delay_profile(self.opts.net_profile);
                     println!("net link play hosting {} on port {port}", game.id);
                     netpage::NetPage::host(game, cfg, h, self.opts.net_players)
                 }
@@ -7288,8 +7539,11 @@ impl Play {
         // Keys held when the menu opened would stay pressed otherwise; the
         // pad's Start and Select are kept from the game until released.
         self.keys.clear();
+        self.taps.clear();
         self.steer_filters.clear();
         self.gate.menu_changed();
+        self.hub.gates_mut().for_each(|g| g.menu_changed());
+        self.hub.end_read();
         if let Some(l) = self.session.as_mut().and_then(|s| s.link.as_mut()) {
             l.seats.iter_mut().for_each(|seat| seat.gate.menu_changed());
         }
@@ -7332,7 +7586,7 @@ impl Play {
         let at_frame = self.opts.frames.is_some_and(|n| {
             self.session
                 .as_ref()
-                .is_some_and(|s| !s.preview && s.machine.frames >= n && !s.net.as_ref().is_some_and(|n| n.pending))
+                .is_some_and(|s| !s.preview && s.machine.frames >= n && !(s.net.is_some() && self.net_pacer.held()))
         });
         // A scripted network run also stops when its session ends.
         let net_over = self.opts.frames.is_some()
@@ -7480,6 +7734,15 @@ fn pad_seats(gil: Option<&Gilrs>) -> seats::Seats<gilrs::GamepadId> {
         s.sight(id, seats::pad_key(&p), seats::pad_detail(&p));
     }
     s
+}
+
+/// Where a pad event comes from: the player's own (scripted `--nav`), a seat, or a pad that
+/// holds none (`padhub`).
+#[derive(Clone, Copy)]
+enum Src {
+    Player,
+    Seat(usize, gilrs::GamepadId),
+    Pad(gilrs::GamepadId),
 }
 
 /// How many players' seats a running game reads from `seats`: those of one cabinet (a game
@@ -7631,6 +7894,78 @@ fn run_overlay<T: Default>(
     let jobs = o.ctx.tessellate(out.shapes, out.pixels_per_point);
     let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: size, pixels_per_point: out.pixels_per_point };
     (draw::OverlayPaint { jobs, textures: out.textures_delta, screen, clear }, result)
+}
+
+/// A network game's machine as its pacer (`linknet::NetPacer`) drives it: this player's
+/// inputs and the frame, then the boundary and what follows a frame (the sound).
+struct NetFrames<'a>(&'a mut Play);
+
+impl NetFrames<'_> {
+    fn net(&mut self) -> &mut netplay::NetPlay {
+        self.0.session.as_mut().and_then(|s| s.net.as_mut()).expect("a network game")
+    }
+}
+
+impl linknet::Runner for NetFrames<'_> {
+    type Error = i960::cpu::Stop;
+
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn frames(&self) -> u64 {
+        self.0.session.as_ref().map_or(0, |s| s.machine.frames)
+    }
+
+    fn run_frame(&mut self) -> Result<(), Self::Error> {
+        let app = &mut *self.0;
+        app.apply_inputs();
+        let s = app.session.as_mut().expect("a network game");
+        Play::before_frame(s);
+        s.machine.run_slice(u64::MAX)?;
+        Ok(())
+    }
+
+    fn boundary(&mut self) -> linknet::Pass {
+        let s = self.0.session.as_mut().expect("a network game");
+        let n = s.net.as_mut().expect("a network game");
+        if !n.boundary(&mut s.machine) {
+            return match n.link.sess.end.clone() {
+                Some(e) => linknet::Pass::End(e),
+                None => linknet::Pass::Held,
+            };
+        }
+        self.0.after_frame();
+        linknet::Pass::Done
+    }
+
+    fn pump(&mut self) {
+        self.net().pump();
+    }
+
+    fn keepalive(&mut self) {
+        self.net().keepalive();
+    }
+
+    fn take_slip(&mut self) -> Option<Duration> {
+        let frames = self.frames();
+        let n = self.net();
+        // (`net_phase`: test only, the schedule moves that much later once.)
+        let phase = Some(net_phase()).filter(|p| frames == NET_PHASE_FRAME && !p.is_zero());
+        // Early by a steady amount: move the schedule later by it, so the machine stops
+        // waiting at every boundary (`pacing::Slip`; no frame is dropped).
+        let slip = n.take_slip().inspect(|d| {
+            println!(
+                "net link play: schedule moved {:.1} ms later (a steady wait at the boundaries; {:.1} ms in all)",
+                d.as_secs_f64() * 1000.0,
+                n.slipped_total().as_secs_f64() * 1000.0
+            );
+        });
+        match (phase, slip) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or_default() + b.unwrap_or_default()),
+        }
+    }
 }
 
 /// The draw thread's call to the event loop (`next_start`).
@@ -7859,22 +8194,30 @@ impl ApplicationHandler<Wake> for Play {
                 el.set_control_flow(ControlFlow::WaitUntil(at));
             }
         }
-        // A network game's held boundary is tried again every `NET_POLL` rather
-        // than at the next redraw, so a record that lands in between is run
-        // within a millisecond (a timer, not a spin: the loop sleeps between).
-        if self.net_held() {
-            let next = self.net_poll_at + NET_POLL;
-            if Instant::now() >= next {
-                self.net_retry();
-            }
-            if self.net_held() {
-                let at = (self.net_poll_at + NET_POLL).max(Instant::now());
-                match el_flow_deadline(
-                    self.waiting,
-                    self.opts.seconds.map(|s| self.started + Duration::from_secs_f64(s)),
-                ) {
-                    Some(d) if d < at => {}
-                    _ => el.set_control_flow(ControlFlow::WaitUntil(at)),
+        // A network game's frames run here, on its pacer's timer, not on redraws: a held
+        // boundary is tried again within a millisecond, the session is pumped every 2 ms
+        // (acknowledgements and pings on time), and a window that redraws seldom (a hidden one,
+        // a compositor that slows down) still makes its frames. (A timer, not a spin: the loop
+        // sleeps between.)
+        if self.session.as_ref().is_some_and(|s| !s.preview && s.net.is_some()) {
+            let at = match self.net_wake_at {
+                Some(at) if Instant::now() < at => Some(at),
+                _ => {
+                    let t0 = Instant::now();
+                    let at = self.net_wake();
+                    self.stats.emulating += t0.elapsed();
+                    at
+                }
+            };
+            if let Some(at) = at {
+                let at = at.max(Instant::now());
+                let sooner = match el.control_flow() {
+                    ControlFlow::WaitUntil(t) => at < t,
+                    ControlFlow::Wait => true,
+                    ControlFlow::Poll => false,
+                };
+                if sooner {
+                    el.set_control_flow(ControlFlow::WaitUntil(at));
                 }
             }
         }
@@ -8246,6 +8589,7 @@ impl ApplicationHandler<Wake> for Play {
                 }
                 if pressed {
                     self.keys.insert(code);
+                    self.taps.key_press(code);
                 } else {
                     self.keys.remove(&code);
                 }
@@ -8440,6 +8784,8 @@ fn main() {
         frame_lookups: Default::default(),
         gpu: None,
         keys: HashSet::new(),
+        taps: controls::Taps::default(),
+        hub: padhub::PadHub::default(),
         gilrs,
         ff_main,
         ff_own: None,
@@ -8476,14 +8822,11 @@ fn main() {
         report_was_open: false,
         paused_at: None,
         resume_watch: None,
-        net_due: 0,
-        net_budget: 0,
-        net_credit: 0,
+        net_pacer: Default::default(),
+        net_wake_at: None,
         net_feed: Default::default(),
         net_op_toast: false,
-        overlay_credit: 0,
         overlay_fed: false,
-        net_poll_at: Instant::now(),
         net_log_at: None,
         net_peer_at: u64::MAX,
         sync: sync::Sync::default(),
@@ -8729,7 +9072,56 @@ mod backup_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{refresh_divisor, refreshes_gone, ResumeWatch};
+    use super::{motion_change, refresh_divisor, refreshes_gone, runs_alone, ResumeWatch};
+
+    /// `REMODEL_TEST_NET_PAUSE` (the races' pauses): each SECS@AT is a pause from AT s for
+    /// SECS s; a malformed spec is refused whole.
+    #[test]
+    fn test_net_pauses_are_read_and_timed() {
+        use super::{in_net_pause, parse_net_pauses};
+        let p = parse_net_pauses("20@300, 20@600").unwrap();
+        assert_eq!(p, vec![(300.0, 320.0), (600.0, 620.0)]);
+        for (t, paused) in [(299.9, false), (300.0, true), (319.9, true), (320.0, false), (610.0, true), (700.0, false)]
+        {
+            assert_eq!(in_net_pause(&p, t), paused, "at {t} s");
+        }
+        assert_eq!(parse_net_pauses(""), Some(vec![]));
+        for bad in ["20", "x@300", "20@300,5", "0@10", "-5@10", "5@-1"] {
+            assert_eq!(parse_net_pauses(bad), None, "{bad}");
+        }
+    }
+
+    /// Turning temporal anti-aliasing or run-ahead on mid-game changes the
+    /// machine of a lone game only; a network or link game's stays as started.
+    #[test]
+    fn motion_changes_reach_only_a_lone_machine() {
+        let old = super::GameSettings::default();
+        let mut taa = old.clone();
+        taa.temporal = true;
+        let mut ra = old.clone();
+        ra.run_ahead = 1;
+        for new in [&taa, &ra] {
+            let lone = runs_alone(false, false);
+            assert!(motion_change(lone, false, false, &old, new).is_some(), "lone game applies it");
+            assert_eq!(motion_change(runs_alone(false, true), false, false, &old, new), None, "network");
+            assert_eq!(motion_change(runs_alone(true, false), false, false, &old, new), None, "link");
+        }
+        assert_eq!(motion_change(true, false, false, &old, &taa), Some((0, true)));
+        assert_eq!(motion_change(true, false, false, &old, &ra), Some((1, false)));
+        assert_eq!(motion_change(true, true, false, &old, &taa), None, "previews have no recording");
+        assert_eq!(motion_change(true, false, false, &old, &old), None);
+    }
+
+    /// A network or same-screen link game's machine is never changed by a
+    /// menu setting (run-ahead, smooth motion): `apply_values` and the
+    /// session start both go through this.
+    #[test]
+    fn only_a_lone_machine_takes_motion_changes() {
+        assert!(runs_alone(false, false));
+        assert!(!runs_alone(true, false), "same-screen link");
+        assert!(!runs_alone(false, true), "network game");
+        assert!(!runs_alone(true, true));
+    }
 
     /// The game follows 60 Hz displays a frame a refresh, 120 Hz ones a frame
     /// every other refresh, and nothing else.

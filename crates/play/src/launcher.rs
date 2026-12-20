@@ -1827,7 +1827,7 @@ impl Launcher {
                 ui.add_space(10.0 * u);
                 ui.label(
                     egui::RichText::new(
-                        "reModel looks for MAME sets (zips or folders, e.g. topskatr.zip) in this folder:",
+                        "reModel looks for MAME sets (zips, 7z archives or folders, e.g. topskatr.zip) in this folder:",
                     )
                     .size(18.0 * u)
                     .color(theme::TEXT_2),

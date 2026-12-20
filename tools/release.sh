@@ -54,7 +54,7 @@ bench_all() {
             }
         else
             folder=$("${REMODEL:-target/release/remodel}" --game "$set" --rom "$ROM" rom-folder 2>/dev/null) || folder=$set
-            if [ ! -e "$ROM/$folder" ] && [ ! -e "$ROM/$folder.zip" ]; then
+            if [ ! -e "$ROM/$folder" ] && [ ! -e "$ROM/$folder.zip" ] && [ ! -e "$ROM/$folder.7z" ]; then
                 skipped="$skipped $set"
                 continue
             fi

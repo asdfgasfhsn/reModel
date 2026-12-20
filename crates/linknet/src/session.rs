@@ -15,12 +15,16 @@
 //! synthesised by the hub (`LinkHub::leave`: repeats of frame F's). Each
 //! survivor reports what it holds of the leaver's records the moment it
 //! notices (and takes no more of them), the reports ride in every data packet
-//! (gossiped), F is the largest report once every survivor has reported, and
-//! a survivor that lacks records up to F gets them from one that has them
-//! (`kind::RELAY`). Nothing is consumed beyond F: a survivor cannot have
+//! (gossiped). One host agrees F, the lowest-numbered one still in the session
+//! (its *agreer*): F is the largest report of the hosts still in, once every one
+//! of them has reported, and it rides in every data packet from then on, the
+//! others taking it as it comes (two hosts that each settled on the reports they
+//! had could settle two frames when two players left close together). A survivor
+//! that lacks records up to F gets them from one that has them (`kind::RELAY`). Nothing is consumed beyond F: a survivor cannot have
 //! passed a boundary that needed a record it did not hold. The argument and
 //! the limits are in docs/hw/link-board.md section 12.3.
 
+use crate::late::Lateness;
 use crate::net::Net;
 use crate::wire::*;
 use model2::link::NodeRec;
@@ -36,8 +40,8 @@ const HEARTBEAT: Duration = Duration::from_millis(100);
 const PING_EVERY: Duration = Duration::from_millis(500);
 /// Frames of records kept behind the newest, as bases for the deltas.
 const RETAIN: u64 = 256;
-/// Checkpoint hashes carried in each packet.
-const HASHES: usize = 8;
+/// The record of a node that left before it made one (drop frame 0): its board never started.
+static NOT_STARTED: NodeRec = NodeRec { started: false, master: false, start_frame: 0, tx: Vec::new(), change: None };
 /// How long a peer that has not been heard from at all since the game started may stay silent
 /// before it counts as gone (its game may be loading), where a peer heard from has the timeout.
 pub const START_GRACE: Duration = Duration::from_secs(30);
@@ -100,6 +104,14 @@ pub struct PeerView {
     pub latest: u64,
     pub rtt_ms: Option<f32>,
     pub one_way_p95: Option<f32>,
+    /// Its game is paused (it says so).
+    pub paused: bool,
+    /// Its frames made against frames due, percent, if it says.
+    pub made_pct: Option<u8>,
+    /// The longest stop of its game of the last few seconds, s, if it had one (`wire::Data::stopped`).
+    pub stopped_s: Option<f64>,
+    /// By host, the half-sum of lateness of the peer's pair with that host, quarter frames (`wire::Data::late`).
+    pub late: [i8; MAX_HOSTS],
 }
 
 #[derive(Clone, Debug, Default)]
@@ -138,12 +150,19 @@ struct Peer {
     /// A record of ours the peer has not been sent yet.
     fresh: bool,
     rtt_ms: Option<f32>,
-    /// The last round trips measured (raw), for the delay decision's percentile.
+    /// The last round trips measured (raw), for the panel's percentile (the delay follows the
+    /// records' lateness, not the pings).
     rtts: std::collections::VecDeque<f32>,
     /// The share of its boundaries (percent, last few seconds) the peer says it held.
     held_pct: u8,
     /// The newest frame the peer has said it made.
     latest: u64,
+    /// What it says of itself besides (`wire::Data`).
+    paused: bool,
+    made_pct: u8,
+    stopped: u16,
+    late: [i8; MAX_HOSTS],
+    worst: [i8; MAX_HOSTS],
     last_ping: Instant,
     /// What the peer says it holds of each host's records (frames up to).
     holds: Vec<u64>,
@@ -151,6 +170,18 @@ struct Peer {
     /// The peer's checkpoint hashes not yet compared, and the frames already compared.
     hashes: BTreeMap<u64, u64>,
     compared: std::collections::BTreeSet<u64>,
+}
+
+impl Peer {
+    /// The 95th percentile of the one-way delay (half the round trip, ms) over the last
+    /// round trips, if there are at least 8.
+    fn one_way_p95(&self) -> Option<f32> {
+        (self.rtts.len() >= 8).then(|| {
+            let mut v: Vec<f32> = self.rtts.iter().copied().collect();
+            v.sort_by(|a, b| a.total_cmp(b));
+            v[((v.len() as f32 * 0.95).ceil() as usize).clamp(1, v.len()) - 1] / 2.0
+        })
+    }
 }
 
 pub struct Session {
@@ -169,13 +200,28 @@ pub struct Session {
     contig: Vec<u64>,
     /// Our newest published frame.
     latest: u64,
-    /// The newest frame any peer has reported.
-    pub peer_latest: u64,
     /// The session host's range for an adaptive D (None: D stays as agreed at the start).
     pub adaptive: Option<(usize, usize)>,
-    /// This host's share of held boundaries (percent over the last few seconds), sent with
-    /// every data packet so the session host can see a stall that only this side suffers.
+    /// This host's share of held boundaries (percent over the last few seconds, every hold), sent
+    /// with every data packet so the session host can see a stall that only this side suffers.
     pub held_pct: u8,
+    /// This host's frames made against frames due, percent (`wire::MADE_UNKNOWN`: not measured),
+    /// whether its game is paused, and by host the half-sum of lateness of this host's pair with it
+    /// (`wire::LATE_UNKNOWN`: not measured): sent with every data packet (`wire::Data`).
+    pub made_pct: u8,
+    pub paused: bool,
+    /// The longest stop of this host's game of the last few seconds (`wire::Data::stopped`).
+    pub stopped: u16,
+    pub late: Vec<i8>,
+    /// By host, the largest half-sum of the last 5 s of this host's pair with it (`wire::Data::worst`).
+    pub worst: Vec<i8>,
+    /// The stamps and samples `late` and `worst` are made from (`late::Lateness`).
+    pub lateness: Lateness,
+    /// When the socket was last read empty, and that time as of the read in progress: a record
+    /// taken now arrived after it, so it is stamped as arriving then (the earliest it can have
+    /// come), not when this machine got round to reading (after a frame's emulation, say).
+    drained_at: Option<Instant>,
+    seen_from: Option<Instant>,
     ours: BTreeMap<u64, u64>,
     recent: Vec<(u64, u64)>,
     epoch: Instant,
@@ -204,7 +250,7 @@ impl Session {
     /// A session of `params` as host `me`, on `net`, with the other hosts at `addrs`
     /// (indexed by host; ours is ignored).
     pub fn new(net: Net, me: usize, params: Params, addrs: Vec<SocketAddr>) -> Session {
-        let now = Instant::now();
+        let now = net.clock.now();
         let n = params.nodes();
         let nodes_of: Vec<Vec<usize>> =
             params.hosts.iter().map(|h| h.nodes.iter().map(|&x| x as usize).collect()).collect();
@@ -224,6 +270,11 @@ impl Session {
                     rtts: Default::default(),
                     held_pct: 0,
                     latest: 0,
+                    paused: false,
+                    made_pct: MADE_UNKNOWN,
+                    stopped: 0,
+                    late: [LATE_UNKNOWN; MAX_HOSTS],
+                    worst: [LATE_UNKNOWN; MAX_HOSTS],
                     last_ping: now,
                     holds: vec![0; 8],
                     last_relay: now,
@@ -234,6 +285,8 @@ impl Session {
             .collect();
         let n_hosts = params.hosts.len();
         let names = crate::names::display_names(&params.hosts.iter().map(|h| h.name.clone()).collect::<Vec<_>>());
+        let adaptive = params.auto.map(|(lo, hi)| (lo as usize, hi as usize));
+        let lateness = Lateness::new(n_hosts, me, params.profile);
         Session {
             net,
             grace: START_GRACE,
@@ -246,9 +299,16 @@ impl Session {
             store: vec![BTreeMap::new(); n],
             contig: vec![0; n],
             latest: 0,
-            peer_latest: 0,
             held_pct: 0,
-            adaptive: None,
+            made_pct: MADE_UNKNOWN,
+            paused: false,
+            stopped: 0,
+            late: (0..n_hosts).map(|h| if h == me { 0 } else { LATE_UNKNOWN }).collect(),
+            worst: (0..n_hosts).map(|h| if h == me { 0 } else { LATE_UNKNOWN }).collect(),
+            lateness,
+            drained_at: None,
+            seen_from: None,
+            adaptive,
             ours: BTreeMap::new(),
             recent: Vec::new(),
             epoch: now,
@@ -271,9 +331,14 @@ impl Session {
         self.peers.iter().map(|p| p.as_ref().and_then(|p| p.rtt_ms)).collect()
     }
 
-    /// The largest measured round trip.
+    /// The largest measured round trip to a host still in (one that left is no longer waited for).
     pub fn worst_rtt(&self) -> Option<f32> {
-        self.rtts().into_iter().flatten().fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b))))
+        self.rtts()
+            .into_iter()
+            .enumerate()
+            .filter(|(h, _)| self.dep[*h].is_none())
+            .filter_map(|(_, r)| r)
+            .fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b))))
     }
 
     /// The 95th percentile of the one-way delay (half the round trip, ms) to the slowest
@@ -282,12 +347,7 @@ impl Session {
         (0..self.peers.len())
             .filter(|&h| self.dep[h].is_none())
             .filter_map(|h| self.peers[h].as_ref())
-            .filter(|p| p.rtts.len() >= 8)
-            .map(|p| {
-                let mut v: Vec<f32> = p.rtts.iter().copied().collect();
-                v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                v[((v.len() as f32 * 0.95).ceil() as usize).clamp(1, v.len()) - 1] / 2.0
-            })
+            .filter_map(Peer::one_way_p95)
             .fold(None, |a: Option<f32>, b| Some(a.map_or(b, |a| a.max(b))))
     }
 
@@ -301,6 +361,14 @@ impl Session {
             .unwrap_or(0)
     }
 
+    /// A live peer says its game is paused.
+    pub fn peer_paused(&self) -> bool {
+        (0..self.peers.len())
+            .filter(|&h| self.dep[h].is_none())
+            .filter_map(|h| self.peers[h].as_ref())
+            .any(|p| p.paused)
+    }
+
     /// What each live peer reports, for the panel: its held share, the newest frame it
     /// says it made, the round trip to it (ms, the latest, and the 95th percentile of the
     /// one-way delay once there are samples).
@@ -309,12 +377,45 @@ impl Session {
             .filter(|&h| self.dep[h].is_none())
             .filter_map(|h| {
                 let p = self.peers[h].as_ref()?;
-                let one_way_p95 = (p.rtts.len() >= 8).then(|| {
-                    let mut v: Vec<f32> = p.rtts.iter().copied().collect();
-                    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                    v[((v.len() as f32 * 0.95).ceil() as usize).clamp(1, v.len()) - 1] / 2.0
-                });
-                Some(PeerView { host: h, held_pct: p.held_pct, latest: p.latest, rtt_ms: p.rtt_ms, one_way_p95 })
+                let one_way_p95 = p.one_way_p95();
+                Some(PeerView {
+                    host: h,
+                    held_pct: p.held_pct,
+                    latest: p.latest,
+                    rtt_ms: p.rtt_ms,
+                    one_way_p95,
+                    paused: p.paused,
+                    made_pct: (p.made_pct != MADE_UNKNOWN).then_some(p.made_pct),
+                    stopped_s: (p.stopped > 0).then(|| f64::from(p.stopped) / 100.0),
+                    late: p.late,
+                })
+            })
+            .collect()
+    }
+
+    /// By host, its lateness row (`wire::Data::late`): ours as measured, a peer's as it last
+    /// sent it; None for a host that has left.
+    pub fn late_rows(&self) -> Vec<Option<Vec<i8>>> {
+        self.rows(&self.late, |p| &p.late)
+    }
+
+    /// By host, its row of the largest recent half-sums (`wire::Data::worst`), as
+    /// [`Session::late_rows`].
+    pub fn worst_rows(&self) -> Vec<Option<Vec<i8>>> {
+        self.rows(&self.worst, |p| &p.worst)
+    }
+
+    fn rows(&self, mine: &[i8], theirs: impl Fn(&Peer) -> &[i8; MAX_HOSTS]) -> Vec<Option<Vec<i8>>> {
+        let n = self.dep.len();
+        (0..n)
+            .map(|h| {
+                if h == self.me {
+                    Some(mine.to_vec())
+                } else if self.dep[h].is_some() {
+                    None
+                } else {
+                    self.peers[h].as_ref().map(|p| theirs(p)[..n].to_vec())
+                }
             })
             .collect()
     }
@@ -322,6 +423,11 @@ impl Session {
     /// Our newest published frame.
     pub fn latest(&self) -> u64 {
         self.latest
+    }
+
+    /// Records this host holds of its own nodes (kept for resends and the state checks).
+    pub fn stored(&self) -> usize {
+        self.nodes_of[self.me].iter().map(|&n| self.store[n].len()).sum()
     }
 
     pub fn peers(&self) -> usize {
@@ -344,6 +450,11 @@ impl Session {
     }
 
     /// The nodes host `h` runs.
+    /// How many hosts (machines) are in the session, this one included.
+    pub fn hosts(&self) -> usize {
+        self.peers.len()
+    }
+
     pub fn nodes_of_host(&self, h: usize) -> &[usize] {
         &self.nodes_of[h]
     }
@@ -366,9 +477,15 @@ impl Session {
         }
         if node == *self.nodes_of[self.me].last().unwrap() {
             self.latest = self.latest.max(frame);
+            let now = self.now();
+            self.lateness.publish(frame, now);
+            self.late = self.lateness.row();
+            self.worst = self.lateness.worst_row();
         }
         self.advance(node);
         self.checkpoint(frame);
+        // Alone, nothing arrives to prune after (proto-5: every record was kept, about 120 MB an hour).
+        self.prune();
     }
 
     fn advance(&mut self, node: usize) {
@@ -396,7 +513,7 @@ impl Session {
             match self.dep[self.host_of_node(i)].as_ref() {
                 Some(Dep { decided: Some(f), .. }) if frame > *f => {
                     drops.push((i, *f));
-                    recs.push(self.store[i].get(f));
+                    recs.push(if *f == 0 { Some(&NOT_STARTED) } else { self.store[i].get(f) });
                 }
                 // Left, the drop frame not agreed: only a frame this host holds is certainly real.
                 Some(Dep { decided: None, mine, .. }) if frame > *mine => waits = true,
@@ -418,7 +535,7 @@ impl Session {
         self.pending_cp.remove(&frame);
         self.ours.insert(frame, h);
         self.recent.push((frame, h));
-        if self.recent.len() > HASHES {
+        if self.recent.len() > MAX_HASHES {
             self.recent.remove(0);
         }
         self.compare(frame);
@@ -497,13 +614,18 @@ impl Session {
                 continue;
             }
             for _ in 0..3 {
-                let _ = self.net.sock.send_to(&w.0, p.addr);
+                self.net.send_unshaped(p.addr, &w.0);
             }
         }
     }
 
     fn now_ms(&self) -> u32 {
-        self.epoch.elapsed().as_millis() as u32
+        (self.now() - self.epoch).as_millis() as u32
+    }
+
+    /// The time on this session's clock.
+    pub fn now(&self) -> Instant {
+        self.net.clock.now()
     }
 
     /// Do what is due: read what arrived, send what should go, check the
@@ -511,9 +633,12 @@ impl Session {
     pub fn pump(&mut self) -> Vec<Event> {
         let mut events = std::mem::take(&mut self.queued);
         self.net.flush();
+        let now = self.now();
+        self.seen_from = self.drained_at;
         while let Some((bytes, from)) = self.net.recv() {
             self.receive(&bytes, from, &mut events);
         }
+        self.drained_at = Some(now);
         if self.end.is_none() {
             self.liveness();
             self.send_due();
@@ -529,8 +654,9 @@ impl Session {
 
     /// Something arrived from host `h`: it is alive.
     fn hear(&mut self, h: usize) -> Option<()> {
+        let now = self.now();
         let p = self.peers[h].as_mut()?;
-        p.last_heard = Instant::now();
+        p.last_heard = now;
         p.heard = true;
         Some(())
     }
@@ -538,7 +664,7 @@ impl Session {
     /// The game is up and about to run its first frame: a peer not heard from yet is timed from
     /// now, not from when the session was agreed (the game's load time is not silence).
     pub fn begin(&mut self) {
-        let now = Instant::now();
+        let now = self.now();
         for p in self.peers.iter_mut().flatten().filter(|p| !p.heard) {
             p.last_heard = now;
         }
@@ -546,11 +672,12 @@ impl Session {
 
     fn liveness(&mut self) {
         let timeout = Duration::from_millis(self.params.timeout_ms as u64);
+        let now = self.now();
         // Records of a leaver that no player left holds (a second player lost before it could relay
         // them): the game cannot go on, and says so instead of waiting for ever.
         for lv in 0..self.dep.len() {
             if let Some(Dep { decided: Some(f), decided_at: Some(at), .. }) = &self.dep[lv] {
-                if self.held_of(lv) < *f && at.elapsed() > timeout * 3 {
+                if self.held_of(lv) < *f && now - *at > timeout * 3 {
                     let name = self.name_of(lv);
                     return self.finish(End::Aborted(format!(
                         "the records of {name} up to frame {f} are lost (no player left has them)"
@@ -564,7 +691,7 @@ impl Session {
             }
             if let Some(p) = &self.peers[h] {
                 let limit = if p.heard { timeout } else { timeout.max(self.grace) };
-                if p.last_heard.elapsed() > limit {
+                if now - p.last_heard > limit {
                     self.depart(h, true);
                 }
             }
@@ -581,6 +708,7 @@ impl Session {
         let mut reports = vec![None; self.dep.len()];
         reports[self.me] = Some(mine);
         self.dep[h] = Some(Dep { reports, mine, decided: None, decided_at: None });
+        self.lateness.forget(h);
         // What the leaver sent that was not compared is not compared now.
         if let Some(p) = self.peers[h].as_mut() {
             p.hashes.clear();
@@ -590,33 +718,50 @@ impl Session {
         self.settle();
     }
 
-    /// Agree every drop frame that has all its reports: the largest, once every host still in the
-    /// session has reported (the reports of hosts that have left since count too, as far as known).
+    /// The host that agrees drop frames: the lowest-numbered one still in the session as this host
+    /// sees it (this one included).
+    fn agreer(&self) -> usize {
+        (0..self.dep.len())
+            .find(|&h| h == self.me || (self.peers[h].is_some() && self.dep[h].is_none()))
+            .unwrap_or(self.me)
+    }
+
+    /// As the agreer, agree every drop frame whose reports are all in: once every host still in the
+    /// session has reported, the largest of their reports. A host that has left since does not
+    /// count, whether or not its report came: it consumes nothing more, and only the hosts still in
+    /// must not have passed F (proto-4: counting what had come of it settled two frames).
     fn settle(&mut self) {
-        let mut decided = false;
+        if self.agreer() != self.me {
+            return;
+        }
+        let now = self.now();
         for p in 0..self.dep.len() {
             let Some(d) = self.dep[p].as_ref() else { continue };
             if d.decided.is_some() {
                 continue;
             }
-            let live_reported =
-                (0..self.dep.len()).filter(|&k| k != p && self.dep[k].is_none()).all(|k| d.reports[k].is_some());
-            if !live_reported {
+            let live: Vec<usize> = (0..self.dep.len()).filter(|&k| k != p && self.dep[k].is_none()).collect();
+            if !live.iter().all(|&k| d.reports[k].is_some()) {
                 continue;
             }
-            let f = d.reports.iter().flatten().copied().max().unwrap_or(0);
-            let d = self.dep[p].as_mut().unwrap();
-            (d.decided, d.decided_at) = (Some(f), Some(Instant::now()));
-            self.queued.push(Event::Dropped { host: p, frame: f });
-            decided = true;
-        }
-        if decided {
-            self.retry_checkpoints();
+            let f = live.iter().filter_map(|&k| d.reports[k]).max().unwrap_or(0);
+            self.decide(p, f, now);
         }
     }
 
+    /// The drop frame of host `p` is `f` (agreed here, or by the agreer).
+    fn decide(&mut self, p: usize, f: u64, now: Instant) {
+        let Some(d) = self.dep[p].as_mut() else { return };
+        if d.decided.is_some() {
+            return;
+        }
+        (d.decided, d.decided_at) = (Some(f), Some(now));
+        self.queued.push(Event::Dropped { host: p, frame: f });
+        self.retry_checkpoints();
+    }
+
     fn send_due(&mut self) {
-        let now = Instant::now();
+        let now = self.now();
         for h in 0..self.peers.len() {
             if self.peers[h].is_none() || self.dep[h].is_some() {
                 continue;
@@ -635,12 +780,13 @@ impl Session {
                 }
                 self.send_data(h);
             }
+            let t = self.now_ms();
             let Some(p) = &mut self.peers[h] else { continue };
             if now.duration_since(p.last_ping) >= PING_EVERY {
                 p.last_ping = now;
                 let to = p.addr;
                 let mut w = Writer::new(kind::PING);
-                w.u32(self.params.session).u8(self.me as u8).u32(self.epoch.elapsed().as_millis() as u32);
+                w.u32(self.params.session).u8(self.me as u8).u32(t);
                 self.net.send(to, &w.0);
             }
         }
@@ -654,7 +800,8 @@ impl Session {
             (p.holds[lv], p.last_relay)
         };
         let upto = self.held_of(lv).min(f);
-        if holds >= upto || last.elapsed() < RESEND {
+        let now = self.now();
+        if holds >= upto || now - last < RESEND {
             return;
         }
         let block = self.params.block as usize;
@@ -693,7 +840,7 @@ impl Session {
         w.0[count_at] = count;
         self.stats.relayed_tx += count as u64;
         let p = self.peers[h].as_mut().unwrap();
-        p.last_relay = Instant::now();
+        p.last_relay = now;
         let to = p.addr;
         self.net.send(to, &w.0);
     }
@@ -702,33 +849,36 @@ impl Session {
     fn send_data(&mut self, h: usize) {
         let mut w = Writer::new(kind::DATA);
         let acked = self.peers[h].as_ref().unwrap().acked;
-        w.u32(self.params.session).u8(self.me as u8).u64(self.latest).u8(self.held_pct);
-        w.u8(self.peers.len() as u8);
-        for k in 0..self.peers.len() {
-            w.u64(if k == self.me { 0 } else { self.held_of(k) });
-        }
-        w.u8(self.recent.len() as u8);
-        for &(f, hash) in &self.recent {
-            w.u64(f).u64(hash);
-        }
-        // The leave reports this host knows (its own and those gossiped to it).
-        let mut reps: Vec<(u8, u8, u64)> = Vec::new();
+        let hosts = self.peers.len();
+        // The leave reports this host knows (its own and those gossiped to it), and the drop frames agreed.
+        let (mut reports, mut drops) = (Vec::new(), Vec::new());
         for (p, d) in self.dep.iter().enumerate() {
-            if let Some(d) = d {
-                for (k, r) in d.reports.iter().enumerate() {
-                    if let Some(r) = r {
-                        reps.push((p as u8, k as u8, *r));
-                    }
-                }
-            }
-        }
-        w.u8(reps.len() as u8);
-        for (p, k, r) in reps {
-            w.u8(p).u8(k).u64(r);
+            let Some(d) = d else { continue };
+            reports.extend(d.reports.iter().enumerate().filter_map(|(k, r)| Some((p as u8, k as u8, (*r)?))));
+            drops.extend(d.decided.map(|f| (p as u8, f)));
         }
         let first = acked + 1;
-        let count_at = w.0.len() + 8;
-        w.u64(first).u8(0);
+        let stamps = self.lateness.take_stamps(h, self.latest);
+        Data {
+            session: self.params.session,
+            me: self.me as u8,
+            latest: self.latest,
+            held_pct: self.held_pct.min(100),
+            made_pct: self.made_pct,
+            flags: if self.paused { FLAG_PAUSED } else { 0 },
+            stopped: self.stopped,
+            acks: (0..hosts).map(|k| if k == self.me { 0 } else { self.held_of(k) }).collect(),
+            late: (0..hosts).map(|k| self.late.get(k).copied().unwrap_or(LATE_UNKNOWN)).collect(),
+            worst: (0..hosts).map(|k| self.worst.get(k).copied().unwrap_or(LATE_UNKNOWN)).collect(),
+            stamps,
+            hashes: self.recent.clone(),
+            reports,
+            drops,
+            first,
+            count: 0,
+        }
+        .encode(&mut w);
+        let count_at = w.0.len() - 1;
         let mut count = 0u8;
         let block = self.params.block as usize;
         let zeros = vec![0u8; block];
@@ -763,8 +913,9 @@ impl Session {
             f += 1;
         }
         w.0[count_at] = count;
+        let now = self.now();
         let p = self.peers[h].as_mut().unwrap();
-        p.last_send = Instant::now();
+        p.last_send = now;
         p.owe_ack = None;
         p.fresh = false;
         let to = p.addr;
@@ -861,47 +1012,32 @@ impl Session {
         Some(())
     }
 
+    /// Host `h`'s lateness of this host's records, as its data packet `d` carries them.
+    fn hear_stamps(&mut self, h: usize, d: &Data) {
+        for &(back, q) in &d.stamps {
+            if back as u64 <= d.latest {
+                self.lateness.heard(h, d.latest - back as u64, q as f32 / 4.0);
+            }
+        }
+    }
+
     fn on_data(&mut self, r: &mut Reader, from: SocketAddr, events: &mut Vec<Event>) -> Option<()> {
-        let (s, h) = (r.u32()?, r.u8()? as usize);
-        if s != self.params.session || h >= self.peers.len() || h == self.me || self.host_of(from) != Some(h) {
+        let d = Data::decode(r, self.peers.len())?;
+        let h = d.me as usize;
+        if d.session != self.params.session || h == self.me || self.host_of(from) != Some(h) {
             return None;
         }
         if self.dep[h].is_some() {
             // Whatever a host that has left still sends is not taken.
             return Some(());
         }
+        // Each stamp is sent once, so a packet given up on from here on (no peer slot for its
+        // sender, records further ahead than the link allows, records that do not decode) loses its
+        // stamps for good. That is accepted: none of these is a packet of a working link, and a
+        // far-ahead peer's lateness is measured again once it is back within the horizon. The one
+        // common early return, a packet starting from a record no longer held, keeps them (below).
         self.hear(h)?;
-        let latest = r.u64()?;
-        let held_pct = r.u8()?.min(100);
-        if r.u8()? as usize != self.peers.len() {
-            return None;
-        }
-        let mut acks = Vec::new();
-        for _ in 0..self.peers.len() {
-            acks.push(r.u64()?);
-        }
-        let nh = r.u8()? as usize;
-        if nh > HASHES {
-            return None;
-        }
-        let mut hashes = Vec::new();
-        for _ in 0..nh {
-            hashes.push((r.u64()?, r.u64()?));
-        }
-        let nr = r.u8()? as usize;
-        let mut reps = Vec::new();
-        for _ in 0..nr {
-            let (p, k, v) = (r.u8()? as usize, r.u8()? as usize, r.u64()?);
-            if p >= self.dep.len() || k >= self.dep.len() || p == k {
-                return None;
-            }
-            reps.push((p, k, v));
-        }
-        let first = r.u64()?;
-        let count = r.u8()? as usize;
-        if count > MAX_FRAMES || first == 0 || latest > first.saturating_add(1 << 40) {
-            return None;
-        }
+        let (first, count, latest) = (d.first, d.count as usize, d.latest);
         // The peer cannot be further ahead of us than the link delay and the packets in flight allow.
         let horizon = self.latest + 2 * self.params.delay as u64 + 8 + RETAIN;
         if first > horizon || first + count as u64 > horizon + 1 {
@@ -919,8 +1055,12 @@ impl Session {
                     Some(b) if b.tx.len() == block => b.tx.clone(),
                     Some(_) => zeros.clone(),
                     None if f == 1 => zeros.clone(),
-                    // Not held (an old acknowledgement): wait for a newer packet.
-                    None => return Some(()),
+                    // Not held (an old acknowledgement): wait for a newer packet. Its stamps
+                    // are taken all the same: each is sent once.
+                    None => {
+                        self.hear_stamps(h, &d);
+                        return Some(());
+                    }
                 };
                 let rec = decode_rec(r, &base, block)?;
                 prev.insert(node, rec.clone());
@@ -931,19 +1071,25 @@ impl Session {
             return None;
         }
         // Accepted.
-        let now = Instant::now();
-        self.peer_latest = self.peer_latest.max(latest);
+        let now = self.now();
         {
             let p = self.peers[h].as_mut().unwrap();
             p.last_heard = now;
             p.heard = true;
-            p.held_pct = held_pct;
+            p.held_pct = d.held_pct;
+            p.paused = d.flags & FLAG_PAUSED != 0;
+            p.made_pct = d.made_pct;
+            p.stopped = d.stopped;
+            for (k, (&l, &x)) in d.late.iter().zip(&d.worst).enumerate().take(MAX_HOSTS) {
+                p.late[k] = l;
+                p.worst[k] = x;
+            }
             p.latest = p.latest.max(latest);
-            p.acked = p.acked.max(acks[self.me]);
-            for (k, a) in acks.iter().enumerate().take(p.holds.len()) {
+            p.acked = p.acked.max(d.acks[self.me]);
+            for (k, a) in d.acks.iter().enumerate().take(p.holds.len()) {
                 p.holds[k] = p.holds[k].max(*a);
             }
-            for (f, hash) in hashes {
+            for &(f, hash) in &d.hashes {
                 if f != 0 && !p.compared.contains(&f) {
                     p.hashes.entry(f).or_insert(hash);
                 }
@@ -953,17 +1099,24 @@ impl Session {
                 p.hashes.remove(&first);
             }
         }
+        self.hear_stamps(h, &d);
         // Leave reports: a host that others say has left has left (its goodbye may have been lost).
-        for (p, k, v) in reps {
+        for &(p, k, v) in &d.reports {
+            let (p, k) = (p as usize, k as usize);
             if p == self.me {
                 continue;
             }
             self.depart(p, true);
-            if let Some(d) = self.dep[p].as_mut() {
-                if d.reports[k].is_none() {
-                    d.reports[k] = Some(v);
+            if let Some(dp) = self.dep[p].as_mut() {
+                if dp.reports[k].is_none() {
+                    dp.reports[k] = Some(v);
                 }
             }
+        }
+        // Drop frames the agreer has agreed (passed on by any host).
+        for &(p, f) in &d.drops {
+            self.depart(p as usize, true);
+            self.decide(p as usize, f, now);
         }
         self.settle();
         let mut got_new = false;
@@ -981,6 +1134,9 @@ impl Session {
             }
             self.store[node].insert(f, rec.clone());
             self.advance(node);
+            if node == self.nodes_of[h][0] {
+                self.lateness.arrive(h, f, self.seen_from.map_or(now, |t| t.min(now)));
+            }
             events.push(Event::Rec { node, frame: f, rec });
             got_new = true;
             self.checkpoint(f);
@@ -1063,10 +1219,11 @@ impl Session {
             } else {
                 self.contig[node].saturating_sub(RETAIN)
             };
-            if let Some((&first, _)) = self.store[node].iter().next() {
-                if first < keep_from {
-                    self.store[node] = self.store[node].split_off(&keep_from);
+            while let Some(e) = self.store[node].first_entry() {
+                if *e.key() >= keep_from {
+                    break;
                 }
+                e.remove();
             }
         }
     }

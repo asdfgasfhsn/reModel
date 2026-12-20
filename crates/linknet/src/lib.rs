@@ -10,30 +10,38 @@
 //! are not touched here: this crate carries `model2::link::NodeRec`s.
 //!
 //! * [`wire`]: the packet formats, parsed defensively.
-//! * [`net`]: the UDP socket and fault injection (loss, delay, jitter, duplication).
+//! * [`net`]: the UDP socket ([`Transport`]) and fault injection (loss, delay, jitter, duplication).
 //! * [`mdns`]: mDNS / DNS-SD discovery (host advert, browser, merged list).
 //! * [`names`]: player user names.
 //! * [`setup`]: the lobby ([`Host`], [`Join`], [`Discovery`]) and the agreement.
 //! * [`session`]: records, acknowledgements, state checks, liveness, the end.
-//! * [`adapt`]: the decision rule of an adaptive D.
+//! * [`late`]: how late the others' records arrive, and the delay rule set on it ([`DelayRule`]).
 //! * [`driver`]: [`NetLink`], the boundary exchange over a hub.
+//! * [`pacer`]: [`NetPacer`], when a networked machine runs its frames (a timer, not redraws).
+//! * [`clock`]: the clock everything reads ([`SystemClock`], or a made-up [`SimClock`]).
+//! * [`sim`]: a deterministic simulator of whole sessions on a made-up clock and network.
 
-pub mod adapt;
+pub mod clock;
 pub mod driver;
 pub mod faults;
+pub mod late;
 pub mod mdns;
 pub mod names;
 pub mod net;
+pub mod pacer;
 pub mod session;
 pub mod setup;
+pub mod sim;
 pub mod wire;
 
-pub use adapt::{Auto, Meter, AUTO_MAX, AUTO_MIN};
-pub use driver::{NetLink, Notice, StallStats, Step};
+pub use clock::{Clock, SharedClock, SimClock, SystemClock};
+pub use driver::{HeldShare, Machines, MadeShare, Need, NetLink, Notice, StallStats, Step};
 pub use faults::{Faults, Shaper};
+pub use late::{DelayRule, Profile, AUTO_MAX, AUTO_MIN};
 pub use mdns::{blocker, merge, Advert, Browser, Lobby, Mine, Txt};
 pub use names::{default_name, display_names, name_or_default, sanitize_name, MAX_NAME};
-pub use net::{lan_address, Net};
+pub use net::{lan_address, Net, Transport};
+pub use pacer::{NetPacer, Pass, Runner};
 pub use session::{End, Event, PeerView, Session, Stats};
 pub use setup::{delay_for, Config, Discovery, Found, Host, HostStatus, Join, JoinStatus, DEFAULT_PORT};
 pub use wire::{fnv, Params, FNV_START};

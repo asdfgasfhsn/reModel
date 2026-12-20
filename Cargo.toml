@@ -4,7 +4,7 @@ members = ["crates/i960", "crates/romset", "crates/analyze", "crates/model2", "c
 
 [workspace.package]
 edition = "2021"
-version = "0.21.0-rc4"
+version = "0.21.0"
 license = "MIT"
 
 [workspace.dependencies]
@@ -48,4 +48,8 @@ opt-level = 2
 [profile.test.package.remodel-model2]
 opt-level = 2
 [profile.test.package.remodel-gpu]
+opt-level = 2
+# The link simulator (crates/linknet/tests/sim): hours of simulated sessions, 16 s
+# unoptimised, about 1 s optimised.
+[profile.test.package.remodel-linknet]
 opt-level = 2

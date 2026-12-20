@@ -29,6 +29,33 @@ impl Event {
     }
 }
 
+/// Whether a gilrs event from a pad that is not the one in use makes it the one in use: a
+/// button press, or a stick or trigger moved well off its rest. A device that only drifts or
+/// jitters (a second, virtual pad that a Steam Input setup adds beside the real one, a
+/// motion sensor) must not take the controls from the pad being played, which would drop
+/// what that pad holds and hand the game a pad that holds nothing.
+pub fn takes_over(ev: &Event) -> bool {
+    match *ev {
+        Event::Pressed(_) => true,
+        Event::Axis(_, v) => deliberate(v),
+        Event::Released(_) => false,
+    }
+}
+
+/// Whether a press of `b` that was over before the game read is still given to it (a tap
+/// shorter than a frame): not Start, Select or Mode, which the gate times itself.
+pub fn tappable(b: Button) -> bool {
+    !matches!(b, Button::Start | Button::Select | Button::Mode)
+}
+
+/// Whether an axis value is a stick or trigger moved on purpose, not drift or jitter.
+fn deliberate(v: f32) -> bool {
+    v.abs() >= TAKE_OVER_DEFLECTION
+}
+
+/// How far an axis goes to take the controls (a stick or trigger half way).
+const TAKE_OVER_DEFLECTION: f32 = 0.5;
+
 /// The gamepad as `Nav`s: buttons, and the d-pad and left stick repeating
 /// while held.
 #[derive(Default)]
@@ -300,6 +327,11 @@ impl Gate {
         self.chording = false;
     }
 
+    /// Whether the menu or a hotkey keeps `b` from the game until it is released.
+    pub fn keeps(&self, b: Button) -> bool {
+        self.kept.contains(&b)
+    }
+
     /// Keep `b` from the game until it's released (pressed for something
     /// else: skipping the splash, the menu).
     pub fn keep(&mut self, b: Button) {
@@ -334,6 +366,12 @@ impl Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_big_deflection_is_deliberate() {
+        assert!(deliberate(-0.8) && deliberate(0.5) && deliberate(1.0));
+        assert!(!deliberate(0.04) && !deliberate(-0.3) && !deliberate(0.0));
+    }
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)

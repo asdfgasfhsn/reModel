@@ -1,0 +1,162 @@
+[
+ {
+  "id": "D1b",
+  "why": "a change of D announced at frame + 1, not frame + D + 1: a host gets it after its boundary",
+  "file": "crates/linknet/src/driver.rs",
+  "old": "(n != d).then_some((frame + d as u64 + 1, n as u8))",
+  "new": "(n != d).then_some((frame + 1, n as u8))",
+  "cmd": "cargo test -p remodel-linknet"
+ },
+ {
+  "id": "D2",
+  "why": "a second change announced while one is still landing",
+  "file": "crates/linknet/src/driver.rs",
+  "old": "|| self.cur_d != self.hub.delay_at(frame) ||",
+  "new": "||",
+  "cmd": "cargo test -p remodel-linknet"
+ },
+ {
+  "id": "D4",
+  "why": "the delay rule never told the target (the old D4: the meter never told of a change)",
+  "file": "crates/linknet/src/driver.rs",
+  "old": "            r.observe(now, self.need.target);",
+  "new": "            let _ = (now, &r);",
+  "cmd": "cargo test -p remodel-linknet"
+ },
+ {
+  "id": "S2",
+  "why": "a peer's reported held share read as 0",
+  "file": "crates/linknet/src/session.rs",
+  "old": "            .map(|p| p.held_pct)\n            .max()\n            .unwrap_or(0)",
+  "new": "            .map(|_p| 0u8)\n            .max()\n            .unwrap_or(0)",
+  "cmd": "cargo test -p remodel-linknet --test sim"
+ },
+ {
+  "id": "P7",
+  "why": "a wake that is behind runs everything due before input and redraws get a turn (the old catch-up time)",
+  "file": "crates/linknet/src/pacer.rs",
+  "old": "if ran > 0 && now.saturating_duration_since(start) >= self.budget() {",
+  "new": "if false && ran > 0 && now.saturating_duration_since(start) >= self.budget() {",
+  "cmd": "cargo test -p remodel-linknet --lib pacer"
+ },
+ {
+  "id": "P7-zero",
+  "why": "a wake's budget of no time",
+  "file": "crates/linknet/src/pacer.rs",
+  "old": "Duration::from_secs_f64(1.0 / self.fps.max(1.0))",
+  "new": "Duration::ZERO",
+  "cmd": "cargo test -p remodel-linknet --lib pacer"
+ },
+ {
+  "id": "P29",
+  "why": "a held frame run again when its boundary is retried",
+  "file": "crates/linknet/src/pacer.rs",
+  "old": "                pumped = true;\n                match r.boundary() {",
+  "new": "                pumped = true;\n                r.run_frame()?;\n                match r.boundary() {",
+  "cmd": "cargo test -p remodel-linknet --lib pacer"
+ },
+ {
+  "id": "P33",
+  "why": "the schedule slip taken and not applied to the clock",
+  "file": "crates/linknet/src/pacer.rs",
+  "old": "        if let Some(d) = r.take_slip() {\n            self.shift(d);\n        }",
+  "new": "        let _ = r.take_slip();",
+  "cmd": "cargo test -p remodel-linknet --lib pacer"
+ },
+ {
+  "id": "pacer-hold-time-kept",
+  "why": "a hold's time made up after it (frames bunched after every hold)",
+  "file": "crates/linknet/src/pacer.rs",
+  "old": "        if after_hold {",
+  "new": "        if false && after_hold {",
+  "cmd": "cargo test -p remodel-linknet --lib pacer"
+ },
+ {
+  "id": "pacer-lag-kept",
+  "why": "a machine far behind its clock never lets it go",
+  "file": "crates/linknet/src/pacer.rs",
+  "old": "        if far {\n            self.anchor",
+  "new": "        if false && far {\n            self.anchor",
+  "cmd": "cargo test -p remodel-linknet --lib pacer"
+ },
+ {
+  "id": "pacer-pause-keeps-clock",
+  "why": "a pause keeps the clock: the frames of the pause run after it",
+  "file": "crates/linknet/src/pacer.rs",
+  "old": "        if paused {\n            self.anchor = None;\n        }",
+  "new": "",
+  "cmd": "cargo test -p remodel-linknet --lib pacer"
+ },
+ {
+  "id": "pacer-no-pump",
+  "why": "a wake that runs no frame does not pump the session",
+  "file": "crates/linknet/src/pacer.rs",
+  "old": "        if !pumped {\n            r.pump();\n        }",
+  "new": "",
+  "cmd": "cargo test -p remodel-linknet --lib pacer"
+ },
+ {
+  "id": "pacer-no-PUMP-wake",
+  "why": "no wake between frames to pump the session",
+  "file": "crates/linknet/src/pacer.rs",
+  "old": "        Ok(Wake { at: next.min(now + PUMP), ran, end: None })",
+  "new": "        Ok(Wake { at: next, ran, end: None })",
+  "cmd": "cargo test -p remodel-linknet --lib pacer"
+ },
+ {
+  "id": "pace-3",
+  "why": "a wait across another machine's pause counted as a hold",
+  "file": "crates/linknet/src/driver.rs",
+  "old": "            self.wait_paused |= self.sess.peer_paused();\n",
+  "new": "",
+  "cmd": "cargo test -p remodel-linknet --test sim pause"
+ },
+ {
+  "id": "keepalive-hold-timer",
+  "why": "this machine's pause left in the hold timer",
+  "file": "crates/linknet/src/driver.rs",
+  "old": "        self.sess.paused = true;\n        self.waiting_since = None;\n",
+  "new": "        self.sess.paused = true;\n",
+  "cmd": "cargo test -p remodel-linknet --test sim pause"
+ },
+ {
+  "id": "setup-least",
+  "why": "an Automatic suggestion below the range's least (a joiner not measured yet: D 1)",
+  "file": "crates/linknet/src/setup.rs",
+  "old": "self.auto_range().map_or(d, |(lo, hi)| d.clamp(lo, hi))",
+  "new": "self.auto_range().map_or(d, |(_lo, hi)| d.min(hi))",
+  "cmd": "cargo test -p remodel-linknet --lib setup"
+ },
+ {
+  "id": "setup-60hz",
+  "why": "the suggestion counts 60 Hz frames, not the arcade's",
+  "file": "crates/linknet/src/setup.rs",
+  "old": "(one_way_ms as f64 / crate::late::FRAME_MS).ceil()",
+  "new": "(one_way_ms as f64 / (1000.0 / 60.0)).ceil()",
+  "cmd": "cargo test -p remodel-linknet --lib setup"
+ },
+ {
+  "id": "fixed-target-clamped",
+  "why": "a fixed D's target kept in the default profile's range (the verdict's needs D 5 for 7)",
+  "file": "crates/linknet/src/driver.rs",
+  "old": "let range = sess.adaptive.map_or((1, 60), |(lo, hi)| {",
+  "new": "let range = sess.adaptive.or(Some((late::AUTO_MIN, late::AUTO_MAX))).map_or((1, 60), |(lo, hi)| {",
+  "cmd": "cargo test -p remodel-linknet --test sim fixed_d"
+ },
+ {
+  "id": "judge-one-sample-unmet",
+  "why": "a target above D for one `late` line, back the next second, failed as a rise not made",
+  "file": "tools/link-boot-matrix.py",
+  "old": "        if all(above(y) for y in span):",
+  "new": "        if x[3] > max(y[1] for y in span):",
+  "cmd": "python3 -I tools/link-boot-matrix.py selftest"
+ },
+ {
+  "id": "race-changes-flat",
+  "why": "sharp's changes of D limited to 4 in the race, not 4 a spike episode",
+  "file": "tools/link-boot-matrix.py",
+  "old": "most, per = RACE_CHANGES * max(eps, 1), f\"",
+  "new": "most, per = RACE_CHANGES, f\"",
+  "cmd": "python3 -I tools/link-boot-matrix.py selftest"
+ }
+]

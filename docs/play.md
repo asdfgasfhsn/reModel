@@ -878,14 +878,26 @@ the same, step within 0.9978 to 0.9997. Before: queue 22 to 146 ms, step
 that ran several. The cost is the paused frame drawn again each refresh:
 about 11 ms of GPU time at 3840x2160 (65% of a 60 Hz refresh) and 35 W more
 than resting, for as long as the menu is open over a game. (2) Playing
-starts again after an underrun (or at the start, or after a state load) at
-one queue target, not two (`Queue::prime`): the target already holds the
-longest recent redraw gap with headroom and two device periods, and a
-second target was an overfill that the rate control drained at 1%, seconds
-at +17 cents. A lone 300 ms stall (`REMODEL_TEST_STALL=300@40`) gives one
-underrun and no second one at one target as at two, the queue back to
-45 to 53 ms in the next status line either way; the two differ only in
-the gap before sound resumes. `REMODEL_TEST_PRIME=N` sets the number of
+starts again after an underrun (or at the start, or after a state load) once
+one queue target of frames is queued (`Queue::prime`; the target already
+holds the longest recent redraw gap with headroom and two device periods).
+Until 2026-12-19 the check compared interleaved samples, so the player
+started at half a target in frames. The commit that introduced
+`Queue::prime` meant one target but measured at half, since its measurement
+ran with the sample-count check; the value was never compared at the units
+it names. Re-measured at frames (Daytona USA, 1920x1080 headless sway,
+a lone 300 ms stall, `REMODEL_TEST_STALL=300@20`): `REMODEL_TEST_PRIME=0.5`,
+`1.0` and `2.0` each give one underrun and no second one, the queue at 40 to
+54 ms in the next status line at 0.5 and 1.0; the pitch trim stays within
+1 cent at 0.5 and 1.0 and rises to +7 to +10 cents for the rest of the run
+at 2.0, which is the overfill. 0.5 against 1.0 is not told apart by that
+run (the two differ in the gap before sound resumes and in a few cents of
+trim); one target is kept because it is the largest value that did not
+overfill and refills the queue to what the longest recent gap needs. The
+5 s menu pause (`--nav guide@15,guide@20`) held the queue (28 to 42 ms) and
+re-primed at neither value: a headless sway's GPU does not drop to a low
+power state, so the underrun after a pause is *unconfirmed* here and was
+only seen on a real display. `REMODEL_TEST_PRIME=N` sets the number of
 targets, for measuring. Photo mode is not changed: it draws a cached
 picture and does no GPU work to keep up. *Unconfirmed:* that this is what the
 reporter on a real display saw.
@@ -2302,7 +2314,9 @@ lockstep (`remodel-linknet`, `docs/hw/link-board.md` section 12). Sega Rally
 the game page's **Play together** (key L, or the pad's View button), then **Host a game**. The panel shows this
 machine's LAN address and port ("192.168.1.20:47890"), lists the players as
 they join with their round trip, and has **Start the game** (at least two
-players). `--net-players N` starts by itself once N players are in. The host
+players). `--net-players N` starts by itself once N players are in, and
+`--net-delay sharp|smooth` picks how the Automatic delay follows the network
+(below, "What must match"). The host
 is player 1: CAR 1, the master, and the one whose settings everyone runs
 (its own settings file for the store the game keeps them in: `eeprom.bin`, `io-settings.bin`
 or `sram.bin`; Super GT 24h's coin settings are in `sram.bin` as well, and are sent too; a file that is missing, of the wrong size, another set's or version's record or
@@ -2312,7 +2326,7 @@ line in the log saying so; for the EEPROM games the file is exactly 128 bytes wi
 **Joining.** `remodel-play --game srallyc --join 192.168.1.20:47890`, or the
 game page's **Play together**, **Join a game**: type the host's address
 (the port may be left out) and press Enter, or pick a host the panel found on
-the network. The list merges two ways of finding hosts (see **Finding hosts
+the network. A host that does not answer yet is asked again for 30 seconds (the panel says "Waiting for the host at ..." with the seconds left; Back cancels), then it says no answer. The list merges two ways of finding hosts (see **Finding hosts
 and names** below) and shows each host's name, game and players ("Alex   Sega Rally
 1/4"); a host you cannot join is greyed out with the reason (another reModel
 version, other ROMs, a game you don't have, full, already starting). Each joiner
@@ -2356,18 +2370,37 @@ players with one name are shown "Sam" and "Sam (2)". Names are only shown: they
 are not part of any machine's state or hash, so the same inputs still give the
 same state hashes.
 
-**What must match.** The same game (a variant is its own game: the same version of the title), the same ROM files (a hash over every chip the game loads, not the program alone, so a set with one other data or sound chip is refused), the same reModel version (the crate version) and protocol (5). A joiner
+**What must match.** The same game (a variant is its own game: the same version of the title), the same ROM files (a hash over every chip the game loads, not the program alone, so a set with one other data or sound chip is refused), the same reModel version (the crate version) and protocol (7). A joiner
 that does not match is refused with the reason. The host picks D, the link
-delay, from the measured round trip (about one frame per 17 ms of one-way
-delay, plus one): on a wired LAN 1 or 2, over Wi-Fi 3 to 5. That is where it
+delay, from the measured round trip (one frame per 17.4 ms, the arcade's frame,
+of one-way delay, rounded up, plus one): on a wired LAN 1 or 2, over Wi-Fi 3 to 5;
+on Automatic within its range (2 at least, sharp's 5 at most). That is where it
 starts, not where it stays: with the host's **Input delay** setting on
 **Automatic** (the default; the game's settings, More tab, "Input delay
-(hosting)", or the launcher's game settings), the host watches how often frames
-are held, by itself and by the other players (each reports its share), and
-raises D when more than about a tenth of the frames over four seconds are held,
-and lowers it again, one frame at a time, after a long calm spell (25 s, at
-most 0.5% held), never below 2, never above 8, and slower to lower again after a
-lowering that had to be undone. The host announces each change in its own
+(hosting)", or the launcher's game settings), the host sets D from how late the
+records arrive (below, "Lateness"): each pair of machines needs 1 + the
+half-sum of their lateness of each other's records + a quarter frame, rounded
+up, and D follows the largest need. It rises as soon as the need is above D,
+and comes down a frame at a time once the need has stayed lower, never below 2.
+How is the host's **delay profile**, `--net-delay sharp|smooth` on the host's
+command line (there is no menu entry; the hosting page and the "Input delay
+(hosting)" row name it; the joiners take the host's, it comes with the start):
+
+- **sharp** (the default): the need covers 95 records in 100 over about the
+  last 10 s, and comes down a frame at a time once the last 5 s fit a lower D
+  and have for 2 s (about 7 s after a spike ends); D never goes above 5, and lateness beyond that is short holds. A
+  spike costs a frame or two for as long as it lasts and is gone a few
+  seconds after it ends: on the Over Rev spike below, D 2 to 4 and back to 2
+  7 s after its end.
+- **smooth**: 99 records in 100 over the last 512 frames (about 9 s), up to 8,
+  and a frame lower only after 30 s at or below it: fewer holds through a
+  spike, the extra frames kept longer (back within 60 s).
+
+A slow or loaded machine, a schedule offset, a pause and a change of D cancel
+out of the half-sum, so they do not move D (holds from a machine that makes
+fewer frames than the others are that machine's, and no D cures them); the
+held share is still shown and logged, and drives the schedule slip below.
+The host announces each change in its own
 record, a few frames ahead; every machine switches at the same frame, so the
 picture and the state stay what they would be anywhere (`docs/hw/link-board.md`
 section 12.7). The cost is felt as a frame later controls and the others' cars a
@@ -2383,10 +2416,24 @@ host's changes, and the console says "delay 3 -> 5 frames from frame F"
 (`--perf-log`'s `delay` line adds why). Lockstep never
 guesses, so a late packet holds *every* machine's frame and a slow machine slows
 everyone; the cure is a larger D (which Automatic applies by itself) or a better
-network. A held frame is tried again every half millisecond (a timer in
-the player's event loop, nothing spins), so it runs when the record lands
-rather than at the next redraw. The audio is not slowed by a hold shorter than
-about 100 ms (6 frames): the sound queue, kept 58 to 80 ms deep in a network game
+network. A network game's frames run on a timer in the player's event loop
+(`linknet::NetPacer`, docs/hw/link-board.md section 12.9; nothing spins), not on
+redraws: each frame when it is due on the arcade clock, a held frame tried again every
+half millisecond (so it runs when the record lands), the connection served every 2 ms,
+and a redraw only shows the newest frame. So a window whose redraws come 50 ms apart,
+or one that is hidden, still makes all its frames and answers the others on time (rc6:
+redraws 50 ms apart on Sega Rally's boot made 2 frames of the 3 due, 62% speed; rc7
+made them up but the others read a 50 ms link and D rose; why those redraws were 50 ms
+apart is not confirmed, a display or compositor that slows on a still picture is
+suspected; `REMODEL_TEST_REDRAW_MS=N`, test only, spaces redraws N ms apart, `make
+link-slow-redraw-test`). A machine 8 frames behind its clock is slow, not late: its
+clock starts again rather than sprint. A paused machine tells the others, and the waiting
+it causes is not a hold: it moves neither D nor the verdict. No player action pauses a
+network game (the menu runs it on, photo mode is refused, the launcher leaves the game):
+the pause is there for the protocol and its tests, and `REMODEL_TEST_NET_PAUSE=SECS@AT[,SECS@AT...]`
+(test only) pauses a player SECS seconds from AT seconds after it started, as the
+owner's races and the simulator do. The audio is not slowed by a hold shorter than
+about 100 ms (6 frames): the sound queue, kept about 100 ms deep in a network game
 (below), absorbs it as far as it is deep, and only a longer hold, or a game that is slow with nothing held,
 slows the pitch as it does in a single-player game
 (`model2::pacing::Pace`, `sound::net_feed`). That forgiveness is for hiccups:
@@ -2394,41 +2441,110 @@ once the frames run over the last five seconds are under 97% of those due
 (a machine ahead of the others, held at every boundary) the audio follows the
 frames really made (`sound::NetFeed`), so the queue does not drain.
 
-The queue's floor in a network game is adaptive (`sound::NetFloor`): it starts
-at 58 ms, so sound cues sit closer to the picture than at the old fixed 80 ms,
-and goes to 80 ms on an audio underrun or on a lockstep hold of more than 3
-frames (holds that end between two redraws count, by the length the lockstep
-measured). Trouble in the first 10 s of a session is left out (the game start
-makes the machines wait for each other, and the audio device is starting up).
-At the 58 ms base the first hold of roughly 60 to 100 ms after a quiet stretch can
-therefore run the queue dry once; the floor then rises, and the next such hold is
-absorbed. The floor stays at 80 ms for 60 s after the last trouble, then steps down by 10 ms
-after each 30 s without one, back to 58 ms; it never goes below 58 or above 80 ms
-(the redraw-gap rule, which raises the target to 150 ms at most, applies on top). The floor only
-moves the queue's target, which the target follows over about half a second and
-the rate control then nudges the queue to, so a change is a slow drift of the
-pitch (a fraction of a percent), not a step. `--perf-log` (and `REMODEL_NET_LOG=1`)
-prints an `audio floor` line at each change, with its cause, and one for trouble
-left out at the start. `REMODEL_TEST_NET_AUDIO_MS=N` (test
-only) fixes the floor at N ms and turns the adaptation off, to measure the choice
-(a value that is not a number above 0 is reported and ignored).
-Single-player games keep their 50 ms floor.
+The queue's floor in a network game is set by the audio device (`sound::Device`,
+`sound::net_floor`, `sound::Aim`). A device takes audio in pulls, not single
+callbacks: PipeWire through ALSA asks for two 512-frame buffers back to back (21.3 ms
+at 48 kHz), CoreAudio for 1024 frames at 44.1 kHz (23.2 ms). Callbacks under 2 ms
+apart, each under half the one before's length, count as one pull; the largest pull
+is kept, fading over a minute, and the stream's first second is left out. The floor
+is that pull, a frame, a 3-frame hold and 10 ms: about 101 ms with PipeWire, 103 ms
+with CoreAudio, 122 ms with a 2048-frame quantum. The rate control keeps the queue's
+low point (the least left after a callback over the last half second to a second),
+not its level just after a redraw, at 3 frames and 10 ms
+(`NET_FLOOR_HOLD_FRAMES`, `NET_MARGIN`), so a 3-frame hold at any moment still
+leaves 10 ms. The old floor (58 to 80 ms, read at the peak) left 20 to 30 ms at the
+low point, and single short holds ran it dry in the owner's races on a Linux PC and a
+Mac. The cost is latency: about 30 to 40 ms more queued with a 21 to 23 ms pull.
+After a hold the low point reads low for up to a second after the queue refilled,
+so the pitch trims down that long (`make link-listen` plays it).
+
+During a spike the aim is 150 ms instead: more than 3% of the last second's
+boundaries held, a hold longer than 3 frames, or an underrun. A machine's own stall
+(a redraw gap with its frames caught up after) is not a spike. The aim goes back to
+the floor 10 s after the last, through the rate control's trim, not a step. A
+stretch of trouble still runs the queue dry, fewer times: each long hold takes more
+audio than the trim gives back before the next. Trouble in a session's first 10 s is
+left out. `--perf-log` prints an `audio device` line once the pull is known (and
+again if it grows; on the console too) and an `audio floor` line at each change of
+the floor, with its cause. `REMODEL_TEST_NET_AUDIO_MS=N` (test only) fixes the floor
+at N ms and turns the spikes off.
+
+The model tests in `sound.rs` run the real queue, device measures and rate control on
+a made-up clock (three devices, 60 and 120 Hz redraws, 10 minutes of 1- to 3-frame
+holds every 4 to 12 s and a 57 ms one a minute): no underrun in any case, where the
+old rule gave 0 to 30. Two cases still run dry by design: a machine's own 57 ms stall
+half a second after a 3-frame hold, and a stretch of 3- to 6-frame holds (2 to 4
+underruns in 10 s). Not yet confirmed in a race between two machines.
+
+Single-player games keep their 50 ms floor and their level read after a redraw;
+their target now counts the device's whole pull and one callback over the redraw gap
+(2.8 ms more queued with PipeWire at 60 Hz, the other devices unchanged).
+
+The pitch in a network game is limited further. A hold of 100 ms or more
+is fed to the rate control as frames not run, and the pace it follows then
+stays down for a second or more after the queue has refilled, which was heard
+as a tape slowing (down to 650 to 800 cents low, with the queue over 250 ms
+against a target of 70 to 77 ms). In a network game the pace is not followed
+down while the queue is at or above its target, and it never pulls the pitch
+down by more than about 100 cents, a semitone, plus the queue's own trim
+(`sound::NET_PITCH_CAP_CENTS`; picked by ear against 150 and 200 under
+`wifi-spiky`). A hold deeper than the queue drains it, and it re-primes after
+a short gap instead of sliding lower (it starts again once a full target of
+frames is queued). Neither rule applies while the game is
+steadily slow, and then the pitch follows the game down as in a single-player
+game, since a capped pitch would let the queue run dry every second or two for
+as long as it lasted. That is told from trouble on the link by the holds, not
+the rate: at least 5 of the last 6 seconds ran under 95% of the frames due
+with no hold of 1.5 frames or more in them, the longest of those still on at a
+redraw and those that ended between two (`sound::NetFeed::steady`); a hold of 6
+frames or more ends it at once, and it has to be seen again. A slow peer or
+computer gives that (the other machine is held a frame at a time, the slow one
+not at all; measured at 90%, where the cap alone drained the queue 68 times a
+minute; at 95% the cap alone is enough). Below about 67% of the frames the
+waiting machine's holds are 1.5 frames or more, so it is never taken for steady
+and stays capped. Wi-Fi trouble holds for several frames at once: at the start
+of a phased run the game made 70 to 90% of its frames, most seconds with holds
+of 2 to 5 frames and now and then 6 or more, which is capped like the rest,
+not followed. The queue's trim is 1% as in a
+single-player game above its target, but up to 3% (about 50 cents) below it
+(`Pace::NET_QUEUE`), so that holds the game forgave, which are never made up,
+are refilled while up to 3% of the time is held, the share at which the game
+is called slow; with the 1% trim the queue ran dry again and again from about
+1% held. Below the target the trim is twice the queue's offset from it
+(`Pace::NET_QUEUE_GAIN`), capped at that 3%, so it is full from a queue half
+empty. The model test (`sound.rs`, periodic holds, 120 s) gives no underruns
+with forgiven holds of 2, 3 and 4 frames at 0.5, 1 and 2% held against a 101 ms
+target (the floor with PipeWire's 1024 quantum; the queue's lowest 28 ms or more, the
+pitch 25 to 53 cents low), and with 2- and 3-frame holds against the 62 ms low point
+that floor keeps (the level in that model; lowest 12 ms or more, 38 to 53 cents low),
+and at 3% held with one-frame holds (81 to 101 cents low). 4-frame holds are deeper
+than the floor covers and make a spike. (Measured against the floors before them, 80
+and 58 ms: at 2.5% held the queue still stayed up, lowest 8 to 30 ms, but the pitch
+sagged 66 to 92 cents; with a gain of 1, 4-frame holds at 80 ms ran dry from 2%
+held: 15 underruns in 100 s.) The trim multiplies on top of the capped follow, so the pitch can
+reach about 152 cents low (about 117 before), not the 100 of the cap alone: an
+open decision for the owner, with the gain. Upward correction is as in a
+single-player game, and single-player and same-screen link audio does
+not take this path (a network game is never also a same-screen one).
+`REMODEL_TEST_NET_PITCH_CAP_CENTS=N` (test only) sets another cap; 0 or `off`
+turns both rules off, for the old behaviour. `REMODEL_TEST_NET_TRIM=F` (test
+only) sets the trim below the target (0 to 0.1, default 0.03; 0.01 for the old 1%; other values are reported and the default is used). `--perf-log`'s pitch range
+shows the effect.
 
 **One clock.** Every machine in a network game paces on the exact arcade clock
 (57.52 Hz), whatever its display, as with variable refresh or `--exact`: the
 machines must make frames at one rate, and a machine following a 60 Hz display
 would make them 4% faster than one on the exact clock, so it would wait on the
 other at every frame. The
-Automatic delay does not count a hold that runs on boundary after boundary (a
-machine ahead of the others) as network trouble unless the pings say D is too
-short, and does not count the first 300 boundaries (about 5 seconds)
-(`docs/hw/link-board.md` section 12.7). On a 60 Hz display the exact clock
+Automatic delay reads the records' lateness, in which such an offset cancels,
+so a hold that runs on boundary after boundary (a machine ahead of the others)
+does not move D (`docs/hw/link-board.md` section 12.10). On a 60 Hz display the exact clock
 repeats a frame about every 24 refreshes (the usual judder of exact speed),
 which is inherent to one clock for every machine.
 Two machines on one clock keep a fixed offset between their frame times, so
 the earlier one can wait for the other's records for much the same time at
 most boundaries, indefinitely (a "held 100%" on a healthy link). When a
-quarter of 60 boundaries waited, the machine moves its frame schedule later (again in a later window, while waits persist),
+15% of 60 boundaries (9) waited, the machine moves its frame schedule later (again in a later window, while waits persist),
 by the median of those waits (if it is 2 ms or more, under a frame) (`pacing::Slip`; the log says "schedule moved N ms
 later"): no frame is dropped or repeated, the records and D are untouched. A
 wait under 1 millisecond is not counted as held anywhere (the held frame is
@@ -2442,64 +2558,127 @@ neither has a setting or a flag.
 - *The badge* replaces the old status line. With the performance overlay Off
   it is a pill at the top centre: "Link · 2 players · Delay 3 · 12 ms", dim
   while the link is fine, and when something is wrong the cause in red and
-  "F7 for detail" ("Venom ahead · check its display or pacing"). With the
+  "F7 for detail" ("Venom too slow · 92% speed"). With the
   overlay up it is only the cause, and absent while the link is fine, since
   the overlay shows the delay and the held share: with Full in the top
   corner the overlay is not in, with Compact under the Compact line. A
   boundary held for over a quarter second shows "Waiting for Venom" in
   yellow.
 - *The Network section* of the Full overlay: five rows. The **verdict**
-  with its dot; **Delay** (auto or fixed), in frames and ms, "(limit)" at the
-  Automatic range's top; **Held, 10 s**: the boundaries that waited 1 ms or
-  more, as a count of the last 575 (ten seconds) and a percent (yellow over
-  10%, red over 30%), with a strip of them below, one column per
-  boundary, taller for a longer hold (0 to 4 ms; red past a frame);
+  with its dot; **Delay** (auto with the profile, or fixed), in frames and ms,
+  "(limit)" at the top of the Automatic range (5 for sharp); **Held, 10 s**: the boundaries that waited 1 ms or
+  more, as a count of the last 575 (ten seconds) and that count as a percent
+  (yellow over 10%, red over 30%), with a strip of the same boundaries below,
+  one column per boundary, taller for a longer hold (0 to 4 ms; red past a frame);
   **Round trip** with the 95th percentile; and a last row that names the
-  machine the verdict is about: **Slow** (this machine or a peer, with its
-  speed), **Ahead** (held share and lead in frames), **Network**, or **Others**
-  (level, with the largest held share among the others) while the link is fine.
+  machine the verdict is about: **Slow** (this machine with its speed and
+  emulation time, or a peer with the speed and its frames made), **Stopped** (the
+  machine whose game stopped a moment, and for how long), **Ahead** (held
+  share and lead in frames), **Network** (what the records showed), or
+  **Others** (level, or lining up, with the largest held share) while the link
+  is fine.
   In a window too small for the panel the histogram is left out.
 
-The verdict (`netverdict::decide`, a function of numbers this machine has):
-**Slow** is looked for first: when the session runs under 98.5% of the
-arcade clock, the machine the others wait for is the one held least (this
-one, unless it is held on over 10% and a peer is held less). Otherwise, with a
-machine held on over 10% of its boundaries: the **network** if the round
-trip's 95th percentile asks for a longer delay than is set; else the
-machine held most that is **ahead** of the others (by 0.5 frames or more; the
-lead is each machine's newest frame, a peer's corrected by half the round
-trip, against the slowest, smoothed); else, over 30%, the network again
-("Held on 40% of frames"). Nothing is said under those lines. A verdict
-shows once it has held for 2 seconds. Nothing is shown for the first 575
-boundaries (10 seconds): the windows it reads (the held share's ten
-seconds, the speed's five, the peers' four) and two machines that started
-apart settle in that time, and they are started again when it ends. A
-machine held for a steady offset is not "ahead" while the schedule slip
-(below) is correcting it or has just; a slow session or a link that asks for
-more delay is still reported. With the other players gone there is no verdict
-("Racing on alone"). The speed is the frames made over the last five seconds. A peer's held
-share is what it reports in every data packet; its pacing is not known
-here, so a peer that is ahead is named without a reason, and this machine's
-own reads "check its pacing" (or "60 Hz display" when it follows a display,
-which a network game does not now). **Not confirmed:** the wording, and the
-"slow" and "network" lines, have no measured case yet; "ahead" is the
-#45 case (a machine held on 95% of frames, 7 frames ahead).
+The verdict (`netverdict::decide`) reads facts that are the same measure on every
+machine, so two machines say the same thing (docs/hw/link-board.md 12.10):
+
+- every machine's **held share**: the boundaries that waited 1 ms or more over the
+  last 4 s (the warm-up's 300 left out), this machine's own and each peer's as it
+  sends it in every data packet;
+- every machine's **frames made** against the frames its clock made due over the
+  last 5 s, its waits for the others and its stops left out (a wait still going on too), also
+  sent in every data packet: a slow machine reads 90% on every screen, a machine
+  held by it 100%, one on a fast clock over 100%; a pause starts it again;
+- the **lateness** of the records: the worst pair's half-sum and the D it needs, and
+  the pair whose records of the last 5 s came latest beyond the least D of those
+  seconds (a hold before a raise was still the network's), of every pair: each
+  machine sends its largest half-sum of the last 5 s with each other one, so a third
+  machine sees spikes between the other two;
+- each machine's **schedule offset** against this one's (the median of the last 2 s),
+  from which each machine's lead over the one furthest behind;
+- the **wait in progress**.
+
+In this order: **Slow** when the session runs under 98.5% of the arcade clock and a
+machine makes under 98.5% of its frames due: the one making fewest, named on every
+machine (a peer slow by under a millisecond a frame holds the others on few
+boundaries, and is still the one named): each machine's figure is compared as the
+peers have it, in whole percent, and a tie goes to the lowest host. This machine's line gives its emulation
+time; when that is under half a frame period it says its emulation is fast and to
+look at its display or pacing (the main thread kept from its frames), with its
+redraws a second; the other machine's line says the slow one's own screen says why.
+**Network** ("No records") when a wait has gone on for a quarter second or more,
+whoever's frames are made. Then **Stopped** when a machine's game ran nothing for a
+quarter second or more in the last 5 s (a PC that stalled; every machine waited for it,
+as lockstep requires): "P3 stopped for 1.1 s: its game ran nothing, and every machine
+waited for it. Not counted as slowness", the longest stop named, on every machine, for
+about 5 s; the stop is left out of that machine's frames made, so a one-off stop never
+reads as too slow and does not move D, while a machine slow all the time is still Slow;
+`net.txt` counts this machine's stops (issue #54). Then, with the session slow or a machine held on over
+10%: **Network** when the worst pair's half-sum needs more D than is set (a fixed D,
+or Automatic at its profile's ceiling); else **Network spikes** when records of any
+pair of the last 5 s came later than D covered (with the latest and D, and with three
+or more machines the pair: "records between P2 and P3 came up to 95 ms late"). Then,
+with a machine held on over 10%: the machine held most is **ahead** when its schedule
+is 0.5 frames or more ahead of the furthest behind ("check its pacing. Network
+fine."; after spikes, since a machine waiting for two that wait for each other's late
+records is ahead of them because of the network); else **lining up** (fine) when the
+machine held most is ahead by 2 ms or more, the least offset the schedule slip
+(above) acts on ("P2 is a little ahead (5 ms, held 22%); the machines are lining
+up"; on the machine itself the line gives what the slip moved in the last 10 s, and
+promises no move it has not made); else **Settling** (fine) when a machine is held,
+with the same held share on the row and the line, or when the session is slow while
+a machine's frames made are not known yet. Otherwise fine: a session a little under
+speed with every machine making its frames and nothing held is a passing dip (four
+players booting on one computer read 97 to 98% for a few seconds), not a cause. A network verdict always has
+lateness evidence, a slow one a machine short of frames, an ahead or lining-up one
+an offset. Each verdict and each fine one (fine, settling, lining up, alone) is its
+own: a change between any two shows once the new one has held for 2 seconds, and is
+logged. Nothing is shown for the first 575 boundaries (10 seconds): the windows it
+reads and two machines that started apart settle in that time, and the speed starts
+again when it ends. A pause on any machine starts the speed again, and the verdict
+on show stays meanwhile. With the other players gone there is no verdict ("Racing
+on alone"). The speed is the frames made over the last five seconds. In the
+simulator (`make link-sim`, the player's `netsim`) the verdicts shown are checked
+over whole sessions: fine throughout on clean links (two and four machines) and with
+50 ms redraws; Slow about the slow machine on both for a peer at 90% and at 97%;
+Ahead about the machine on a 10% fast clock, on both; Network spikes for the Over
+Rev spike and for spikes past the sharp profile's D 5, then fine; with three
+machines and spikes between two of them only, Network spikes on all three; "No
+records" during a 4 s outage, then spikes, then fine. **Not confirmed:** the wording, and every line
+but fine on two real machines (the owner's races).
 
 `net.txt`: Help > Report a problem adds it to the zip of a network game,
 ticked for every kind of report: the verdict, each machine's role, held
-share, lead and round trip, this machine's speed, the delay and its changes
-with what was known of why, holds by length and the longest twelve, the
-audio, and the traffic (the resend timer's count says little above a
+share (the 4 s one each sends), lead (frames, from the schedule offsets) and round trip, this machine's speed, the delay and its changes
+with what was known of why, the lateness of the records (below), holds by
+length and the longest twelve, the audio, and the traffic (the resend timer's count says little above a
 12 ms round trip: every record is sent again before its acknowledgement). Other
 players are written P1 to P8 by host (this machine marked), and there are no
 addresses. The logs (`play.log`, `--perf-log`) write the other players as P1
 to P8 too, in the verdict, `delay` and leave lines. The counters are kept in every network game, without
 `--perf-log`.
 
+**Lateness, which Automatic reads.** Each machine stamps its own
+record of a frame when it makes it and each other machine's record of the same
+frame when it arrives, from the moment the link is up (not while the games load);
+the half-sum of the two machines' lateness of each other's records, frame by frame,
+is the network's share of the time and nothing else (a
+slow machine, a schedule offset, a change of D or a pause cancel out:
+docs/hw/link-board.md section 12.10). Each machine sends everyone its
+percentile of it (the profile's: 95th for sharp, 99th for smooth), rounded up
+to the quarter frame, and the host sets D from the largest ("What must match",
+above). `--perf-log` writes a `late` line a second, `late D 2 target 2
+profile sharp pairs P1-P2 0.25 offset P2 +1.2`: the D in force, the D the pairs
+need, the session's delay profile, each pair's half-sum (the profile's
+percentile, frames, rounded up to the quarter) and this machine's offset
+against each other one (ms, plus when this one is ahead); the `delay` line of a
+change names the pair that asked for it. `net.txt` has the same under `lateness`, with each other machine's
+half-sums counted by whole frames, and its `delay` line names the profile.
+
 *Test hooks.* `REMODEL_NET_FAULTS=latency=5,jitter=10,loss=1,dup=0,seed=7` adds
 `remodel link-net`'s faults to what the player sends; `remodel link-net --faults SPEC`
 takes the same text. A delayed datagram is sent when the session next polls, so in
-the player a delay is rounded up to the next poll (up to about a frame, 16 ms),
+the player a delay is rounded up to the next poll (every 2 ms, every 0.5 ms while a frame is held),
 and delays shorter than that mostly disappear: for realistic timing put a UDP proxy
 between the machines instead. The faults are seeded, but a live run is not
 repeatable (the clock is wall time and what is sent depends on timing): the same
@@ -2516,7 +2695,7 @@ the session-start line in `play.log` is followed by a `net faults:` line. The te
 | `reorder=PCT`, `reordms=MS` | a datagram is held back `reordms` (default 10, randomised 0.5 to 1.5 times) longer, so later ones pass it |
 | `stall=MS`, `stallevery=S` | nothing is delivered for about `stall` ms (0.75 to 1.25 times), then all of it at once; a mean of `stallevery` seconds (default 10) between stalls, 0.5 to 1.5 times, from the seed |
 | `seed=N` | the seed |
-| `wifi-good`, `wifi-busy`, `wifi-bad`, `wifi-spiky`, `clean` | presets; later items override a preset's fields (`wifi-busy,seed=3,loss=2`) |
+| `wifi-good`, `wifi-busy`, `wifi-bad`, `wifi-spiky`, `overrev-spike`, `clean` | presets; later items override a preset's fields (`wifi-busy,seed=3,loss=2`) |
 
 Conditions that change over a run are `;`-separated phases: the first segment is
 the base (the seed, `cycle=1` to start over after the last phase, and the
@@ -2531,28 +2710,46 @@ included: `wifi-good` 2 ms + up to 4 ms, 0.1% loss; `wifi-busy` 4 + 12 ms, burst
 all, and 0.5% of datagrams held back 8 ms; `wifi-bad` 8 + 30 ms, bursts (1.5%, 8
 long, 80%) with 1.5% between, about 9.9% lost in all, 2% reordered by 20 ms and
 0.5% duplicated; `wifi-spiky` is `wifi-busy` with a 150 ms stall about every 8 s
-(a scan or power-save wake). `make link-net-test ONLY="wifi-presets wifi-phases"`
+(a scan or power-save wake). `overrev-spike` is the one measured, not picked: a
+two-machine Over Rev race whose round trip went from 25 ms to about 62 ms on
+average (95th percentile about 93 ms) in bursts mid-race; it is 12.5 ms each way
+for 40 s, then 20 s of eight bursts (2 s of 18.8 ms + up to 33.7 ms each way,
+0.5 s calm between), and again every minute (it cycles). `make link-net-test ONLY="wifi-presets wifi-phases"`
 runs two sessions under them and requires the hashes to equal `link-run`'s.
+The same faults shape the links of `make link-sim`, a simulator of whole sessions (the
+session, the delay rule, this player's pacer, holds, slip and verdict) on a made-up clock and
+network: no ROMs, a few seconds, the same result every run (`docs/hw/link-board.md`
+section 12.8).
 `REMODEL_NET_DELAY=N` makes the host's D
 that, whatever the round trip (it also turns the Automatic rule off for the session);
 `REMODEL_NET_LOG=1` prints a `net` line a second with
 the frame, D, the held share, the lead, the round trip and its 95th percentile,
-the queue, the audio step, the underruns, the boundaries and holds, the pacing
-and D's step (`--perf-log` prints it too, into the log file), a `netpeer` line
+the queue, the audio step, the underruns, the boundaries and holds, the pacing,
+D's step, the redraws a second and this machine's stops so far, with their time (`--perf-log` prints it too, into the log file; `make link-race-check LOGS="HOST.log JOINER.log"` judges a race between real machines from those files: every machine's log, since a freeze is excused only at the frames where one of them logged a pause), a `netpeer` line
 per other machine every five seconds, a `delay` line per change with its reason
 and a `net verdict` line when the verdict changes and at the end. `REMODEL_TEST_REFRESH_HZ=N` (test only) makes
 the player believe its display refreshes at N Hz, which a headless compositor
 does not report, to exercise the display-following pacing.
-`REMODEL_TEST_NET_PHASE_MS=N` (test only) moves this machine's frame schedule in a
+`REMODEL_TEST_SLOW_EMU=F` (test only, 0.5 up to but not 1, wherever the game follows the clock rather than a
+display: a network game, `--exact`, variable refresh, a headless run) makes this machine's clock
+run at F of the arcade's, as a slow computer would (`0.9`: 90%), to measure the audio's pitch
+against steady slowness. `REMODEL_TEST_NET_PHASE_MS=N` (test only) moves this machine's frame schedule in a
 network game N milliseconds later once, at frame 600 (an offset, not a rate change; negative or
 non-finite values are ignored), a steady offset from the others (past the delay's slack the other
 machine then waits at every boundary, until it slips its schedule); nothing in the records, D
 or a hash moves. `REMODEL_TEST_NO_SLIP=1` (test only) turns that slip off. The slip itself is
 capped at one frame in any ten seconds and is skipped while a peer reports holds; the "schedule
-moved" line says how much has been slipped in all.
+moved" line says how much has been slipped in all. `REMODEL_TEST_EMU_MS=N` (test only) makes
+every game frame cost N ms more (the main thread waits before it runs), as a slower computer's
+would; `REMODEL_TEST_BLOCK_MS=N` (test only) holds the main thread N ms more at every redraw
+that draws, as a draw hand-over waiting for the GPU would (`make link-boot-matrix
+SCENARIOS="d5 d8 db"` runs a joiner with them).
 
-**What is off.** Smooth motion and run-ahead (as in same-screen link play),
-texture packs' temporal parts, the bezel and photo mode as there, and
+**What is off.** Smooth motion and run-ahead (as in same-screen link play; their
+rows in the menu are greyed during a game; the settings are saved for
+single-player games, and stay off in network games),
+temporal anti-aliasing (the row stays, but the game is drawn without it: there is
+no motion recording, as in link play), texture packs' temporal parts, the bezel and photo mode as there, and
 **save states, quick save/load, Continue and Reset game**: the machines
 cannot be saved or reset alone (the menu says so). The session's settings
 are the master's and nothing of your own (EEPROM, resume state) is written.
@@ -2608,7 +2805,8 @@ remodel --game srallyc --input "..." link-net --join 192.168.1.20:47890 --frames
 ```
 
 `--auto-delay [MIN:MAX]` (host) lets D follow the network as in the player (it
-starts at `--delay`, or from the round trip), `--delay-plan F:D,...` (host)
+starts at `--delay`, or from the round trip), `--net-delay sharp|smooth` (host)
+picks its profile as the player's does, `--delay-plan F:D,...` (host)
 announces D becoming D at the host's frame F (a test: the change takes effect a
 few frames later on every host). Each host logs `delay D -> D' from frame F` and
 a last line `delay schedule (for link-run --delay-at): F:D,F:D`; `remodel
@@ -2624,14 +2822,17 @@ that node with the same inputs and delay: they must be equal), the stalls and
 the bandwidth. Fault injection for tests: `--latency MS --jitter MS --loss PCT
 --dup PCT --seed N` (on what that host sends), `--corrupt-rx-at F` (damage a
 received record: the state check must report it), `--tamper-byte OFF:V` (a
-settings byte changed after agreeing: the host refuses to start), `--leave-at F` (say goodbye at frame F and stop: the others go on), `--starve H:F` (hold this host's records from frame F back from host H, so the others must relay them when it leaves); `--realtime` holds the machine to 60 frames a second, so the stall counts are what a
-player would see (otherwise the hosts run as fast as they can and wait for each other).
-`make link-net-test` runs the whole set over loopback for both games
-(clean, 5% loss with 50 ms jitter, a settings mismatch, a damaged record,
-and, mid-race with two and with three hosts, a polite leave, a kill and the
+settings byte changed after agreeing: the host refuses to start), `--leave-at F` (say goodbye at frame F and stop: the others go on), `--starve H:F` (hold this host's records from frame F back from host H, so the others must relay them when it leaves); `--realtime` runs the machine at the arcade's 57.524 frames a second on the player's own pacer (`linknet::NetPacer`: frames when due, the session pumped every 2 ms between them), so the stall counts are those of
+the player's pacing (otherwise the hosts run as fast as they can and wait for each other); it has no schedule slip
+(`pacing::Slip`), so a host that starts ahead stays ahead, and its holds can read higher than a player's.
+`make link-net-test` runs the whole set over loopback for every link game
+(clean, 5% loss with 50 ms jitter, Wi-Fi-like faults, a settings mismatch, a damaged record,
+a scripted change of D, the Automatic delay on a paced link in both profiles (on a clean
+link it must not move; under Wi-Fi-like faults it rises, to no more than the profile's
+ceiling), and, mid-race with two and with three hosts, a polite leave, a kill and the
 host leaving, the others running on to the last frame) and checks every hash
-against `link-run` (for a leave, `link-run --leave NODE:F` with the drop frame
-F the survivors logged); it needs the ROMs.
+against `link-run` (for a change of D, `link-run --delay-at` with the schedule logged; for a
+leave, `link-run --leave NODE:F` with the drop frame F the survivors logged); it needs the ROMs.
 
 ## Keys
 
@@ -2647,6 +2848,43 @@ The player's own keys are the same for every game:
 | F11 | fullscreen |
 
 F1 and F2 are the cabinet's Service and Test switches, bound for every game (below).
+
+### How the game reads the keys and buttons
+
+The game reads its controls once a game frame (17 ms), as a level: what is held at that
+moment. A key or pad button pressed and let go between two reads would never be seen, so
+the player keeps every press since the last read and the next read sees it held, for one
+frame; the read after it sees what is held then. A normal press is not made longer, and
+the arcade's own timing is untouched (replays, recordings and `--input` scripts set the
+game's inputs directly and do not go through this). Start, Select and Mode keep the
+gate's own timing (Start and Select, "Gamepad shortcuts" below). One frame is enough for
+Top Skater's jump (`docs/games/topskatr.md`).
+
+Pads: every connected gamepad that holds no seat plays player 1 together
+(`crates/play/src/padhub.rs`). A press on any of them reaches the game, through that
+pad's own gate: Start, Select and Mode timing, the hotkeys and what the menu keeps from
+the game are per pad, so Start held on one pad is not dropped when another twitches, and
+Start on one pad with Select on another is not the menu chord. A second device for one pad
+(Steam Input can add a virtual pad beside the real one) no longer takes the controls from
+the pad being played, and a press on either is the game's. A button held on two pads
+stays held until both let go. A button that is a hotkey's second half, or that the menu
+keeps from the game, is not given to the game as a tap either.
+
+What one pad alone can give follows **the pad in use**: the pad with the last deliberate
+input, a button press or a stick or trigger moved at least half way (drift and jitter
+never count). Its sticks and triggers steer, work the pedals and aim the gun; the menu's
+stick navigation and the rumble follow it too (rumble goes to that one pad, not to every
+pad: a twin of it would shake twice or fail). Analog values are not merged across pads,
+because a trigger that rests at -1 on one pad would beat a pedal pressed on another and a
+noisy second device would add jitter to a stick. So when another pad presses a button or
+moves a stick or trigger half way, the sticks and pedals pass to it at once: a pedal held
+on the first pad lets go. Any pad's buttons navigate the menu.
+
+Seated pads (the Players screen, link play) keep their own seats as before, and a short
+tap is kept for them too. In a cabinet game with seats (two players on one machine) only
+the pad in use, of the pads without a seat, plays player 1 beside the keyboard. The
+mouse buttons (a gun's trigger) and the browser's touch controls are read as they are,
+without the short-press latch.
 
 ### Gamepad shortcuts
 

@@ -38,6 +38,8 @@ pub struct Member {
     pub name: String,
     pub size: u64,
     pub crc: u32,
+    /// Whether the archive stores a CRC for it (a zip always does; a 7z may not).
+    pub has_crc: bool,
 }
 
 fn u16_at(b: &[u8], o: usize) -> Option<u16> {
@@ -158,19 +160,7 @@ impl Zip {
     /// at the top of the archive, else the first one of that name in any
     /// folder. Case-insensitive.
     fn entry(&self, name: &str) -> Option<&Entry> {
-        let want = name.to_ascii_lowercase();
-        if want.contains('/') {
-            let tail = format!("/{want}");
-            return self.entries.iter().find(|e| {
-                let n = e.name.to_ascii_lowercase();
-                n == want || n.ends_with(&tail)
-            });
-        }
-        let base = |n: &str| n.rsplit('/').next().unwrap_or(n).to_ascii_lowercase();
-        self.entries
-            .iter()
-            .find(|e| e.name.to_ascii_lowercase() == want)
-            .or_else(|| self.entries.iter().find(|e| base(&e.name) == want))
+        crate::archive::pick_name(self.entries.iter().map(|e| e.name.as_str()), name).map(|i| &self.entries[i])
     }
 
     /// Whether the archive has a member `name` (as [`Zip::read`] finds it).
@@ -212,7 +202,7 @@ impl Zip {
 
 impl Entry {
     fn member(&self) -> Member {
-        Member { name: self.name.clone(), size: self.size as u64, crc: self.crc }
+        Member { name: self.name.clone(), size: self.size as u64, crc: self.crc, has_crc: true }
     }
 }
 

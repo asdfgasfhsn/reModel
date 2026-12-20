@@ -181,7 +181,7 @@ fmt: ## Format all Rust code
 fmt-check: ## Fail if any Rust code is unformatted
 	$(CARGO) fmt --all -- --check
 
-check: fmt-check provenance-check lint lock-test release-test test web-check ## Everything a change must pass before commit
+check: fmt-check provenance-check link-judges-test lint lock-test release-test test web-check ## Everything a change must pass before commit
 
 provenance-check: ## Clean-room guard: fail if a file cites another emulator's source code (C++ file names, MAME's or Supermodel's source tree, Mednafen) beyond the baseline of old citations still being re-derived (tools/provenance-baseline.txt, only ever lowered)
 	@tools/provenance-check.sh
@@ -194,7 +194,7 @@ CHANGED      := env CARGO="$(CARGO)" python3 -I tools/changed.py
 changed: ## Say what a change since CHANGED_BASE (default origin/main) can affect: the crates to test (those touched and every crate depending on them), web-check, lock-test and whether the benchmarks can move
 	@$(CHANGED) why $(CHANGED_BASE)
 
-check-changed: fmt-check provenance-check ## `make check` for what changed since CHANGED_BASE only: clippy and tests on the affected crates (`make changed`), lock-test and web-check when they apply; `make check` stays the full gate (releases, core changes)
+check-changed: fmt-check provenance-check link-judges-test ## `make check` for what changed since CHANGED_BASE only: clippy and tests on the affected crates (`make changed`), lock-test and web-check when they apply; `make check` stays the full gate (releases, core changes)
 	@$(CHANGED) why $(CHANGED_BASE)
 	@set -e; crates=$$($(CHANGED) crates $(CHANGED_BASE)); \
 	if [ "$$crates" = all ]; then sel=--workspace; else sel="$$crates"; fi; \
@@ -341,8 +341,29 @@ link-net: release ## Networked link play without a window: one machine of GAME (
 link-browse: release ## List the hosts of a network link game found on this network (mDNS and broadcast; SECS to look, default 3; GAME to judge which could be joined): name, game, players, address, version, ROM hash, delay and whether this machine can join each (docs/play.md, "Network link play")
 	$(RUN) link-net --browse $(or $(SECS),3)
 
-link-net-test: release ## Networked link play over loopback, two processes per case, srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h and overrev, and von, stcc and skisuprg (GAMES; also the variants daytonas, daytonase, indy500d, indy500to): each host's state hash equals link-run's for its node, clean, under 5% loss with 50 ms jitter and under Wi-Fi-like faults (bursts, reordering, stalls, conditions changing over the run: ONLY="wifi-presets wifi-phases"); player names in the lobby and the messages, the host found by mDNS (--browse) with its TXT record before it is joined; a polite leave, a kill, a settings byte that differs and a damaged record end cleanly with a message; a host's own settings file (made by `link-net --write-settings`, read by `--eeprom`) reaches the joiner in every game (the EEPROM games' 128-byte file checked for the game's header and checksums too), a damaged file is refused and with `--fallback` the defaults run; the delay D changing mid-session (a scripted plan under faults, and the adaptive rule paced with Wi-Fi-like faults, where D rises and on a clean link does not; each host's hash equals `link-run --delay-at` with the logged schedule), and players leaving mid-race with two and three hosts (also with a delay change in flight) (a polite leave, a kill, the host leaving; with the leaver's newest records held back from one survivor so the other must relay them): the survivors run to the last frame and end on the hashes of `link-run --leave NODE:F` for the drop frame they logged (needs the ROMs; about 5 minutes a game)
+link-net-test: release ## Networked link play over loopback, two processes per case, srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h and overrev, and von, stcc and skisuprg (GAMES; also the variants daytonas, daytonase, indy500d, indy500to): each host's state hash equals link-run's for its node, clean, under 5% loss with 50 ms jitter and under Wi-Fi-like faults (bursts, reordering, stalls, conditions changing over the run: ONLY="wifi-presets wifi-phases"); player names in the lobby and the messages, the host found by mDNS (--browse) with its TXT record before it is joined; a polite leave, a kill, a settings byte that differs and a damaged record end cleanly with a message; a host's own settings file (made by `link-net --write-settings`, read by `--eeprom`) reaches the joiner in every game (the EEPROM games' 128-byte file checked for the game's header and checksums too), a damaged file is refused and with `--fallback` the defaults run; the delay D changing mid-session (a scripted plan under faults, and the adaptive rule paced at the arcade rate on the player's pacer with Wi-Fi-like faults, in both delay profiles, where D rises to no more than the profile's ceiling, and on a clean link does not, busy machine or not; each host's hash equals `link-run --delay-at` with the logged schedule), and players leaving mid-race with two and three hosts (also with a delay change in flight) (a polite leave, a kill, the host leaving; with the leaver's newest records held back from one survivor so the other must relay them): the survivors run to the last frame and end on the hashes of `link-run --leave NODE:F` for the drop frame they logged (needs the ROMs; about 5 minutes a game)
 	tools/link-net-test.sh $(CURDIR)/$(REMODEL) $(ROM) out/link-net-test $(GAMES)
+
+link-sim: ## The network link simulator (no ROMs, no network, a few seconds): whole sessions of the real session, boundary exchange, delay rule (both profiles, sharp and smooth, against the link review's delay scenarios ctl-1 to 6, Wi-Fi spikes, the Over Rev spike and a machine whose game stops a moment, #54) and (in the player) its holds, slip and verdict, on a made-up clock and network, the same every run; a line per machine and scenario (crates/linknet/tests/sim, crates/play/src/netsim.rs; docs/hw/link-board.md section 12.8)
+	$(LOCK_TEST) $(CARGO) test -p remodel-linknet --test sim -- --nocapture --test-threads 1
+	$(LOCK_TEST) $(CARGO) test -p remodel-play netsim -- --nocapture --test-threads 1
+
+link-slow-redraw-test: ## Network link play (GAME, default srallyc) with the joiner's, then the host's, redraws held 50 ms apart (REMODEL_TEST_REDRAW_MS) in two real players on private headless sways: the late machine must keep 90% speed or more (rc6 made 68%); a real-time run of about 2 minutes
+	$(call release_build,remodel-play)
+	$(LOCK_RENDER) tools/link-slow-redraw-test.sh $(abspath $(PLAY)) $(abspath $(ROM)) out/link-slow-redraw-test $(if $(filter command line environment,$(origin GAME)),$(GAME),srallyc)
+
+link-boot-matrix: ## Network link play's boot under real-player conditions, over loopback, every link game (GAMES, default all 11; SCENARIOS, default "a b c d e es f3 f4": clean, joiner 5 s late, host 5 s late, joiner redraws 50 ms apart, faults in the handshake window on the sharp delay profile and on smooth (es, run 80 s past link ready), 3 and 4 nodes; also d5 and d8, d with frames costing 5 or 8 ms more, and db, redraws holding the joiner's main thread 12 ms): real remodel-play players, each on its own headless sway, started with coin and start; judged per run: link ready in every player, speed from 5 s on and the lowest 5 s window, verdicts and drops; clean and slow-joiner cases: D never above its start, held share under 2%, no underrun clean (slow joiner: the clean run's + 1; d also the host's round-trip p95 within 5 ms of clean); spikes (e run 30 s past link ready): the lateness target never above D for 5 s, no raise more than 1 over it, the profile's ceiling, and back at 2 after the calm, timed by the change (sharp within 10 s, smooth within 60 s; a run too short after the calm is noted not judged); writes OUT/boot-matrix-report.md (about 6 minutes a game; needs the ROMs, the GPU and sway; at most 4 players at once, each capped at MEMCAP)
+	$(call release_build,remodel-play)
+	$(LOCK_RENDER) tools/link-boot-matrix.sh $(abspath $(PLAY)) $(abspath $(ROM)) $(abspath $(or $(REMODEL_SCRATCH),out/scratch))/link-boot-matrix $(GAMES)
+
+link-race-check: ## Judge a network race between real machines from their --perf-log files, LOGS="HOST.log JOINER.log ..." (the host's first): per machine, from 60 s in (WARMUP=S), speed 99%+ with no 5 s window under 95%, held share under 2%, at most 2 underruns per 10 min (a pause, a second with no frame made or a gap in the lines at the frames a machine logged a pause at, is left out of the speed, the windows and the underruns with its partial edge seconds, and listed; any other freeze fails), at most 4 changes of D (smooth: in the race; sharp, built to come back down in seconds: 4 a spike episode), none more than 1 over the lateness target, the host's target never above D for 5 s, D back at the lobby's D within 10 s of a calm (smooth: 60 s), no Network lateness verdict while the target fits D and D is under the profile's ceiling (at sharp's 5, lateness beyond it is held by design); then each machine's verdicts with their times (docs/play.md, "Network link play")
+	python3 -I tools/link-boot-matrix.py race $(LOGS)
+
+link-judges-test: ## The judges of link-boot-matrix and link-race-check on made-up logs (pauses at every alignment, slowdowns, underruns, D's back-down, verdicts against the lateness), a second; part of check and check-changed
+	@python3 -I tools/link-boot-matrix.py selftest
+
+mutants: ## The link code's named mutants (tools/mutants.json: the link review's must-kills D1b D2 D4 S2 P7 P29 P33, the pacer's, the setup's and the judges'), each a small change a test must catch: per mutant the tests are built (`cargo test --no-run`), then run under MEMCAP=4G tools/capped and a 300 s timeout (a mutant killed by either counts as killed; one that does not build counts as neither); MUTANTS="ID..." runs those only; fails if any survives or no longer applies; not part of check (about ten minutes)
+	$(LOCK_TEST) env CARGO="$(CARGO)" python3 tools/mutants.py $(MUTANTS)
 
 link-free-play-test: release ## Free play in linked play, srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev, overrevb, von, stcc and skisuprg (GAMES; also the variants daytonas, daytonase, indy500d, indy500to): a two-node race started with start presses only (no coins) on the game's own FREE PLAY setting: deterministic, differs from the same inputs without it, and over loopback a host with --free-play and a joiner without end on link-run's hashes; race pictures in out/link-free-play-test/GAME/captures (needs the ROMs; about a minute a game)
 	tools/link-free-play-test.sh $(CURDIR)/$(REMODEL) $(ROM) out/link-free-play-test $(GAMES)
@@ -436,6 +457,10 @@ pack-lint: release ## Check texture pack PACK= against the pack format, no ROM o
 play: ## Play in a native window: the launcher (carousel or grid of the games, live attract previews, quick resume, saves, settings), or straight into GAME= if given; GPU, live sound, gamepads, Esc menu, save states (on the JITs; JIT=0: without them; RECOMP=1 JIT=0: recompiled code; PLAY_ARGS); PLAYERS=2..4 with GAME= (srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev): that many linked machines on one split screen, one controller each (docs/play.md, "Link play")
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) $(if $(filter command line environment,$(origin GAME)),--game $(GAME)) $(if $(PLAYERS),--players $(PLAYERS)) --rom $(ROM) $(if $(filter 0,$(JIT)),--no-jit) $(PLAY_ARGS)
+
+link-listen: ## A listening sample for the network sound trim: two Daytona players on loopback under spiky Wi-Fi faults, one with a window and sound (TRIM=0.03 the trim at its 3% limit, 0.01 the old 1%; 150 s; docs/play.md, network audio)
+	$(call release_build,remodel-play)
+	tools/link-listen.sh $(PLAY) $(or $(TRIM),0.03)
 
 # `make joy-dump`: how long to listen (seconds).
 JOY_SECS ?= 20
@@ -893,7 +918,7 @@ state-roundtrip: release ## Save state round trips for several sets at several f
 	@set -e; mkdir -p $(OUT)/state-rt; bad=0; \
 	for g in $(STATE_RT_GAMES); do \
 	  folder=$$($(REMODEL) --game $$g --rom $(ROM) rom-folder 2>/dev/null) || folder=$$g; \
-	  if [ ! -e $(ROM)/$$folder ] && [ ! -e $(ROM)/$$folder.zip ]; then echo "state-rt      $$g: no ROMs (not checked)"; continue; fi; \
+	  if [ ! -e $(ROM)/$$folder ] && [ ! -e $(ROM)/$$folder.zip ] && [ ! -e $(ROM)/$$folder.7z ]; then echo "state-rt      $$g: no ROMs (not checked)"; continue; fi; \
 	  eval "in=\$${STATE_RT_INPUT_$$g:-$(BENCH_INPUT)}"; \
 	  run="$(CAP) $(REMODEL) --game $$g --rom $(ROM) --out $(OUT)/state-rt --input $$in"; \
 	  $$run run $(STATE_RT_STEPS) >/dev/null; \
@@ -1053,6 +1078,12 @@ jit-hitch: release ## Frame-time hitches: the bench session (BENCH_STEPS; JIT_HI
 
 bench-all: release ## `make bench` for every set in tools/expected-hashes.txt that has ROMs; report any state hash that differs
 	@ROM=$(ROM) MAKE="$(MAKE)" REMODEL=$(REMODEL) sh tools/release.sh bench-all
+
+chip-crcs: ## Regenerate crates/romset/src/games/chip_crcs.rs (each manifest chip's CRC-32 by SHA-1, metadata only) from the sets in ROM; run it when a game's chips are added or changed (scans match archive members by it, docs/roms.md)
+	python3 -I tools/gen-chip-crcs.py $(ROM)
+
+sevenz-bench: release ## Cold by-content scan through SEVENZ_ARCHIVES (default 20) solid 7z archives of synthetic 512 KB members, made with a 7z tool on PATH (7zz, 7z or 7za) in out/scratch and deleted again: wall time and true peak memory (MiB) of `remodel verify` on them, for reproducing the 7z memory/time figures (docs/roms.md)
+	python3 -I tools/sevenz-bench.py $(REMODEL) $(CURDIR)/out/scratch $(or $(SEVENZ_ARCHIVES),20)
 
 bench-variants: release ## `make bench` for every variant in tools/expected-variant-hashes.txt whose ROMs are there (the other releases of a title: `--game topskatrj`...; docs/variants.md); report any state hash that differs. Kept apart from bench-all, which release-tag gates on
 	@ROM=$(ROM) MAKE="$(MAKE)" REMODEL=$(REMODEL) sh tools/release.sh bench-variants

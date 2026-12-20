@@ -22,6 +22,103 @@ changes, whether it runs on its parent's manifest and what it needs. A supported
   been reviewed, and what remains unconfirmed is marked in the docs and is being
   re-derived from the games and manuals. gk board facts are hypotheses (see `docs/hw/model2c.md` and `docs/architecture.md`).
 
+## Formats reModel accepts
+
+A ROM folder holds sets as MAME keeps them, in any mix of:
+
+- `<set>.zip` (stored or deflated members);
+- `<set>.7z`, solid or not (since 0.21.0; #51, for people who keep their sets in 7z so as not to duplicate them). Read with the pure-Rust `sevenz-rust2` crate (Apache-2.0): LZMA, LZMA2, PPMd, BZip2 and Deflate, with the BCJ, BCJ2 and delta filters. Encrypted archives are refused. Native builds only; the browser build reads zips;
+- `<set>/` folders of loose chips, and loose chips in the folder itself.
+
+Where a set has both a zip and a 7z, the zip is read. A chip is taken by its
+name first (`<set>.7z`, whatever its size, is opened by name), then by SHA-1
+under any member name, in an archive of any name up to 4 folders down, as with
+zips; only that by-content scan skips an archive file over 128 MB (it is not
+taken for a set). A member over 128 MB is never read, and a decoder asking for
+more than 256 MB of dictionary memory is refused.
+
+A solid 7z is decoded one compressed block at a time. Decoded blocks go in one
+cache for the whole process, least recently used out first, within 256 MB in
+all (a block over that is not kept and is decoded again for each chip it
+holds: slow but bounded). That figure bounds what is kept between reads, not
+the peak: a block being decoded (up to its unpacked size, or a chip's size for
+a block over the budget) and the decoder's dictionary come on top, and with
+threads each holds a dictionary and a unit. The
+archives themselves hold nothing, so scanning a folder of many large 7z sets
+does not pile up memory; a set load or a scan drops what it cached when it
+ends. When a block is decoded for a by-content search, the SHA-1 of every
+member in it goes into the hash cache at once, so the search for chips of
+other sizes does not decode it again.
+
+Measured with `make sevenz-bench` (`tools/sevenz-bench.py`: 20 solid 7z
+archives of 220 unique synthetic 512 KB members, 112 MB a block, made by
+7-Zip 26.03, `verify` of a game whose chips are not there, hash cache off;
+peak memory is `ru_maxrss` of the child, in MiB): 1888 MiB with the first
+version of this support (a block kept per archive), about 297 MiB since, 12 s.
+A cold by-content search through 32 solid 7z archives (559 MB, the 32 sets
+here repacked by 7-Zip, `verify` of the last one alphabetically): 48.8 s
+before the hash-cache change and 24.6 s after, peak 353 and 326 MiB.
+
+A listing does not unpack. `crates/romset/src/games/chip_crcs.rs` holds the
+CRC-32 of each manifest chip, keyed by its SHA-1, as DAT files carry them:
+identifiers only (name, size, hashes), no ROM content. It is generated from
+the sets in a local ROM folder by `tools/gen-chip-crcs.py` (`make chip-crcs`,
+which merges with what is there); run it when a game, or a chip, is added or
+changed (a chip missing from it still works, a scan hashes it). The
+launcher's start-up scan and the set listing of `make scan` take an archive
+member whose directory CRC-32 and size are a chip's as that chip, zip or 7z,
+without reading it; a chip not in the table is hashed as before. Loading a set
+always reads the chips and checks their SHA-1 (a member with the right CRC-32
+is tried first, so a by-content load unpacks one member, not every member of
+the size), and `make scan` loads every set it lists to verify it, so it does
+unpack; it keeps decoded blocks across those loads (per ROM folder, a game and
+then its variants).
+
+Threads. The player decodes a block on one thread, so loads running beside a
+game take one core. The command line tool (`make scan`, `verify`, benchmarks)
+may use up to 4. The crate's multi-threaded LZMA2 reader decodes each unit (the
+stretch between dictionary resets) whole into memory, several ahead, and it
+has no memory limit when threaded (it treats `usize::MAX / 1024` KiB as "no
+limit"; with a limit it decodes on one thread). So reModel uses more than one
+thread only for a block that is a single LZMA2 coder of at most 64 MiB whose
+chunk headers, walked before decoding (they fix every chunk's unpacked size),
+add up to the declared size with no unit over 64 MiB, and it never stops such a
+decode early. Other blocks decode on one thread under the 256 MB limit, which
+the crate checks against the smaller of the declared dictionary and the block's
+size (for LZMA and LZMA2; a PPMd model counts in full). A block is also kept off
+threads when its packed size is well over its unpacked size, as the threaded
+reader buffers a unit's compressed bytes whole. Archives 7-Zip packs with `-mmt1`, or in one unit, decode on one thread
+(about 4x slower on those).
+
+Cold and warm `make scan` on the 32 sets here (61 supported games, 93 listed
+with variants; 559 MB as solid 7z made by 7-Zip 26.03 `-mx=1`, named
+`packN.7z` so every set is found by content; a cold run has no hash cache):
+
+| | zip, cold | zip, warm | 7z, cold | 7z, warm |
+|---|---|---|---|---|
+| first 7z support | 29.5 s | 19.5 s | 120.6 s | 85.8 s |
+| now | 23.0 s | 16.8 s | 29.8 s | 29.8 s |
+
+(Peak memory 102 MiB zip, about 410 MiB 7z. The warm 7z run does as much
+work as the cold one now because loading verifies by unpacking.) Before the
+change a cold 7z scan hashed every member of every archive.
+
+Errors say what is wrong: not a 7z, damaged (checksum), encrypted, or a
+compression method the decoder lacks.
+
+What was tested. Unit tests write 7z archives with the crate's own writer
+(LZMA2, solid, non-solid and several solid blocks). The crate's decoders for
+PPMd, BZip2, Deflate, LZMA, BCJ (x86), BCJ2 and delta were checked with tiny
+archives made by 7-Zip 26.03 itself from synthetic bytes
+(`crates/romset/testdata/`, each read back and CRC-checked). Other 7-Zip
+versions, other filters (ARM, PPC and so on), Zstd/Brotli/LZ4 forks and
+archives with encrypted headers were not tested; the crate is built without
+Zstd, Brotli, LZ4 and encryption. The archives behind the measured load times
+(`dynamcop`, `lastbrnx`) were made with the crate's LZMA2 writer, not 7-Zip.
+Measured (`dynamcop`, 35 chips, hash cache off, `verify`): zip 1.8 s, solid 7z
+2.3 s, non-solid 7z 2.3 s; `make bench` for `lastbrnx` gives the zip's state
+hash from a solid and a non-solid 7z.
+
 ## What's in the folder
 
 - 32 set zips, each byte-identical to the "Model 2 Romset (Merged)" folder

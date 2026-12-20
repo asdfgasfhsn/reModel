@@ -7,7 +7,8 @@ use crate::steer::{Feel, Smoothing};
 use gilrs::{Axis, Button};
 use romset::bindings::Capture;
 use romset::{PadAxis, PadButton, StickDirs};
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use winit::keyboard::KeyCode;
 
 /// How a deflection reads: its curve, and a dead zone and sensitivity in
@@ -225,9 +226,68 @@ pub fn is_stick(a: PadAxis) -> bool {
     matches!(a, PadAxis::LeftStickX | PadAxis::LeftStickY | PadAxis::RightStickX | PadAxis::RightStickY)
 }
 
+/// Presses seen since the game last read its inputs, so one that came and
+/// went between two reads (shorter than a game frame, 17 ms) still lasts a
+/// frame: the game reads its controls once a frame, as a level, and would
+/// never see it. A press is let go by the next read after it was taken
+/// (`clear`), so a normal press is not made any longer; and the game's own
+/// edge detection sees one frame of it, which it takes (`docs/games/topskatr.md`).
+pub struct Taps<I = gilrs::GamepadId> {
+    pads: HashMap<I, HashSet<Button>>,
+    keys: HashSet<KeyCode>,
+}
+
+impl<I> Default for Taps<I> {
+    fn default() -> Self {
+        Taps { pads: HashMap::new(), keys: HashSet::new() }
+    }
+}
+
+/// What a pad with no taps holds.
+static NO_BUTTONS: std::sync::LazyLock<HashSet<Button>> = std::sync::LazyLock::new(HashSet::new);
+
+impl<I: Copy + Eq + std::hash::Hash> Taps<I> {
+    /// A pad button went down (and the gate did not keep it from the game).
+    pub fn pad_press(&mut self, id: I, b: Button) {
+        self.pads.entry(id).or_default().insert(b);
+    }
+
+    /// A key went down.
+    pub fn key_press(&mut self, k: KeyCode) {
+        self.keys.insert(k);
+    }
+
+    /// The game read its inputs (or cannot now): the taps are spent.
+    pub fn clear(&mut self) {
+        self.pads.clear();
+        self.keys.clear();
+    }
+
+    /// The buttons `id` pressed since the last read.
+    pub fn pad(&self, id: Option<I>) -> &HashSet<Button> {
+        id.and_then(|i| self.pads.get(&i)).unwrap_or(&NO_BUTTONS)
+    }
+
+    /// `held` with the keys pressed since the last read (a copy only when a
+    /// key was pressed and let go in between).
+    pub fn keys<'a>(&self, held: &'a HashSet<KeyCode>) -> Cow<'a, HashSet<KeyCode>> {
+        if self.keys.iter().all(|k| held.contains(k)) {
+            Cow::Borrowed(held)
+        } else {
+            Cow::Owned(held.union(&self.keys).copied().collect())
+        }
+    }
+}
+
 pub struct Devices<'a> {
     pub keys: &'a HashSet<KeyCode>,
     pub pad: Option<gilrs::Gamepad<'a>>,
+    /// The pad's presses since the game last read (`Taps`); empty set for none.
+    pub taps: &'a HashSet<Button>,
+    /// Every pad that holds no seat, together (`padhub::PadHub`): when set, their buttons
+    /// (each through its own gate, taps included) are the game's, and `pad`, `gate` and
+    /// `taps` serve only the pad in use's sticks. Unset for a seat's own pad.
+    pub pads: Option<&'a crate::padhub::PadHub<gilrs::GamepadId>>,
     /// Which of the pad's buttons the game sees (not the menu's).
     pub gate: &'a crate::pad::Gate,
     /// The player's tuning of the sticks and triggers.
@@ -270,7 +330,14 @@ impl model2::input::PlayerInput for Devices<'_> {
         if b.is_stick_dir() {
             return self.dirs.held(b);
         }
-        self.pad.as_ref().is_some_and(|p| self.gate.passes(button(b), p.is_pressed(button(b))))
+        let b = button(b);
+        if let Some(hub) = self.pads {
+            return hub.button(b);
+        }
+        let own = self.pad.as_ref().is_some_and(|p| {
+            self.gate.passes(b, p.is_pressed(b) || (crate::pad::tappable(b) && self.taps.contains(&b)))
+        });
+        own
     }
 
     fn pad_axis(&self, a: PadAxis) -> f32 {
@@ -485,5 +552,90 @@ mod tests {
         for b in PadButton::ALL {
             assert_eq!(pad_button(button(b)), Some(b));
         }
+    }
+}
+
+#[cfg(test)]
+mod tap_tests {
+    use super::*;
+
+    #[test]
+    fn a_key_pressed_and_let_go_between_reads_is_held_for_one() {
+        let mut taps = Taps::<u8>::default();
+        let mut held = HashSet::new();
+        taps.key_press(KeyCode::KeyZ);
+        // (released before the read: not in `held`)
+        assert!(taps.keys(&held).contains(&KeyCode::KeyZ));
+        taps.clear();
+        assert!(!taps.keys(&held).contains(&KeyCode::KeyZ), "a tap lasts one read");
+        // A key still held is the same with or without the tap, and no copy is made.
+        held.insert(KeyCode::KeyX);
+        taps.key_press(KeyCode::KeyX);
+        assert!(matches!(taps.keys(&held), Cow::Borrowed(_)));
+    }
+
+    /// What the game reads for its jump through the keyboard's path, frame by frame.
+    #[test]
+    fn a_short_tap_is_one_frame_of_the_game_and_a_long_press_is_not_lengthened() {
+        let c = &romset::games::find("topskatr").unwrap().controls;
+        let b = romset::Bindings::defaults(c);
+        let jump = c.buttons.iter().position(|x| x.name == "jumpfront").unwrap();
+        let gate = crate::pad::Gate::default();
+        let (mut held, mut taps) = (HashSet::new(), Taps::<u8>::default());
+        let read = |held: &HashSet<KeyCode>, taps: &mut Taps<u8>| {
+            let keys = taps.keys(held);
+            let devices = Devices {
+                keys: &keys,
+                pad: None,
+                taps: taps.pad(None),
+                pads: None,
+                gate: &gate,
+                tuning: Tuning::default(),
+                dirs: StickDirs::default(),
+                steer: [0.0; 8],
+            };
+            let down = model2::input::held(&devices, b.button(jump));
+            taps.clear();
+            down
+        };
+        // Down and up between two reads: read as held once, then let go.
+        held.insert(KeyCode::KeyZ);
+        taps.key_press(KeyCode::KeyZ);
+        held.remove(&KeyCode::KeyZ);
+        assert!(read(&held, &mut taps));
+        assert!(!read(&held, &mut taps));
+        // Held over three reads: three frames, let go at the first read after.
+        held.insert(KeyCode::KeyZ);
+        taps.key_press(KeyCode::KeyZ);
+        assert!([read(&held, &mut taps), read(&held, &mut taps), read(&held, &mut taps)] == [true; 3]);
+        held.remove(&KeyCode::KeyZ);
+        assert!(!read(&held, &mut taps));
+        // Two quick taps, one between each pair of reads: one frame each.
+        taps.key_press(KeyCode::KeyZ);
+        assert!(read(&held, &mut taps));
+        taps.key_press(KeyCode::KeyZ);
+        assert!(read(&held, &mut taps));
+        assert!(!read(&held, &mut taps));
+    }
+
+    #[test]
+    fn pad_taps_are_per_pad_and_not_for_start_select_mode() {
+        assert!(
+            crate::pad::tappable(Button::South)
+                && crate::pad::tappable(Button::DPadUp)
+                && crate::pad::tappable(Button::LeftTrigger2)
+        );
+        assert!(
+            !crate::pad::tappable(Button::Start)
+                && !crate::pad::tappable(Button::Select)
+                && !crate::pad::tappable(Button::Mode)
+        );
+        // A seat's pad (link play, a cabinet's seats) keeps its own taps.
+        let mut taps = Taps::<u8>::default();
+        taps.pad_press(3, Button::South);
+        assert!(taps.pad(Some(3)).contains(&Button::South));
+        assert!(taps.pad(Some(4)).is_empty() && taps.pad(None).is_empty());
+        taps.clear();
+        assert!(taps.pad(Some(3)).is_empty());
     }
 }

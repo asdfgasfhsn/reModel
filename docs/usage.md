@@ -36,10 +36,10 @@ make m68k-tests       # 68000 core vs the SingleStepTests suite (fetches ~200 MB
 make z80-test         # Z80 core vs the zexdoc/zexall exercisers in out/z80-tests (docs/hw/z80.md)
 make sharc-test       # ADSP-21062 (SHARC) tests, plus the 2B programs if captured (docs/hw/adsp2106x.md)
 
-# With ROM sets in ./rom, as MAME keeps them (rom/topskatr.zip, or unpacked in rom/topskatr/):
+# With ROM sets in ./rom, as MAME keeps them (rom/topskatr.zip or rom/topskatr.7z, or unpacked in rom/topskatr/):
 make games            # the games with manifests
 make verify           # check every chip
-make scan             # list the sets in rom/ (MAME zips or folders) and check the supported ones
+make scan             # list the sets in rom/ (MAME zips, 7z archives or folders) and check the supported ones
 make colour-survey     # each game's colour translation tables (tile column shape, 3D tables, fades), one line a game
 make boot             # boot record and system-table entry points
 make analyze          # code discovery -> out/topskatr/program.lst
@@ -82,6 +82,8 @@ make bench                # timed run into a race: speed, state hash and frame t
 make latency              # frames from a wheel change to the game reacting and its polygons (LATENCY_CHANGE, LATENCY_FRAME)
 make recomp               # recompile the game's i960 code and TGP or SHARC programs (after a `run`; builds only what changed)
 make recomp-workspace     # rewrite out/recomp's Cargo workspace and crate manifests (after updating reModel or moving the checkout)
+make chip-crcs            # regenerate the manifests' chip CRC-32 table from the sets in rom/ (after adding or changing a game's chips)
+make sevenz-bench        # time and peak memory of a cold scan through 20 large solid 7z archives (synthetic, made with a 7z tool on PATH in out/scratch; SEVENZ_ARCHIVES=N; docs/roms.md)
 make bench RECOMP=1       # same run on the recompiled build: same hash, about twice as fast
 make bench JIT=1          # same run with the i960 and the copro programs on their JITs (no recompiled build needed): same hash, the JITs' counters (docs/jit.md; --jit-copro off: the i960's alone)
 make jit-translate        # the whole i960 program translated by the JIT ahead of time (on its workers), as `make recomp` cuts it, timed
@@ -96,7 +98,14 @@ make link-browse          # list the network link hosts found on this network (m
 make link-free-play-test  # free play in linked play (srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev, overrevb, von, stcc, skisuprg): a two-node race started with start presses only, on the game's own FREE PLAY coin setting, in link-run and over loopback (docs/play.md, "Free play"); `link-run --free-play`, `link-net --free-play`, the player's `--free-play`
 make link-record-test     # the settings records linked play writes against what manxtt, indy500, motoraid, waverunr, sgt24h, overrev, overrevb, von, stcc (and stcca, stccb) and skisuprg save themselves (docs/hw/eeprom-records.md); `remodel --game G link-settings FILE` checks one image
 make link-pack-test       # packs in linked play (daytona; GAMES=): the split-screen player's combined hash equals link-run's with a synthetic pack on both views, on one and on none (`--link-pack`), and the picture shows it only where asked (opens a window briefly; docs/play.md, "Link play")
-make link-net-test        # two processes over loopback, srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev, von, stcc and skisuprg: each host's state hash equals link-run's, under 5% loss and 50 ms jitter too, and under Wi-Fi-like presets (`--faults wifi-busy`: bursts, reordering, stalls, phases), and across mid-session changes of the delay D (scripted, and adaptive under Wi-Fi-like faults: `link-run --delay-at` with the logged schedule); a named host is found by `--browse` over mDNS and joined; leave, kill, settings and desync cases end with a message
+make link-net-test        # two processes over loopback, srallyc, daytona, manxtt, indy500, motoraid, waverunr, sgt24h, overrev, von, stcc and skisuprg: each host's state hash equals link-run's, under 5% loss and 50 ms jitter too, and under Wi-Fi-like presets (`--faults wifi-busy`: bursts, reordering, stalls, phases), and across mid-session changes of the delay D (scripted, and the Automatic delay on a link paced at the arcade rate, sharp and smooth, under Wi-Fi-like faults within the profile's ceiling: `link-run --delay-at` with the logged schedule); a named host is found by `--browse` over mDNS and joined; leave, kill, settings and desync cases end with a message
+make link-sim               # the network link simulator: whole sessions of the real session, delay rule, slip and verdict on a made-up clock and network, a few seconds, no ROMs; the link review's scenarios, which now pass, for both delay profiles (docs/hw/link-board.md section 12.8)
+make link-listen            # a listening sample for the network sound trim: two Daytona players on loopback under spiky Wi-Fi faults, one with sound; TRIM=0.03 (3% limit) or 0.01 (old) (docs/play.md, network audio)
+make link-slow-redraw-test  # two real players on headless sways, the joiner's then the host's redraws held 50 ms apart: the late machine keeps 90% speed or more (docs/play.md, "Network link play")
+make link-boot-matrix       # every link game's boot over loopback in real players (clean, joiner 5 s late, slow redraws, faults on the sharp and the smooth delay profile, 3 and 4 nodes; SCENARIOS="d5 d8 db" adds slow frames and a blocked main thread), judged: link ready frame, speed, verdicts, drops; D, held share and underruns on clean links; D following the lateness and coming back down under faults; into out/scratch/.../link-boot-matrix/boot-matrix-report.md (GAMES=, SCENARIOS=; about an hour for all 11 games)
+make link-race-check LOGS="host.log joiner.log"  # a race between real machines judged from their --perf-log files: speed, held share, underruns (logged pauses left out with their edge seconds; any other freeze fails), changes of D against the lateness (sharp: 4 a spike episode), D back at the lobby's D after a calm, no Network lateness verdict while the lateness fits D below the profile's ceiling, each machine's verdicts
+make link-judges-test     # the judges of link-boot-matrix and link-race-check on made-up logs (a second; in make check)
+make mutants               # the link code's named mutants (tools/mutants.json), each built, then run capped (MEMCAP 4G, 300 s): every one must be caught by a test; MUTANTS="D1b P29" for some (about ten minutes; not in make check)
 make link-state-check     # experimental: the same for two linked Daytonas (link-run), saved at 1900, 3100, 3200 and 3300
 make link-rate-check      # experimental: a linked Daytona's game logic ticks once a frame, as a single machine's (link-run --changes-from)
 make bench-all            # `make bench` for every set in tools/expected-hashes.txt; fails if a set is unchecked (no ROMs: ALLOW_MISSING_ROMS=1 skips them) or a state hash differs
@@ -110,7 +119,7 @@ make play                 # the launcher: pick a game (live attract previews, se
 make play GAME=hotd       # straight into a game (Esc or pad Guide or Start+Select menu, F5/F9 quick save/load, F6 steering feel, F7 overlay, F8 photo mode, F11 fullscreen; docs/play.md, "Keys")
 make play GAME=srallyc PLAYERS=2   # link play: 2 to 4 linked machines of the game on one split screen, one controller each (keyboard P1, gamepads join with a button press; --players N, the launcher's Link play button; docs/play.md, "Link play")
 make play GAME=srallyc PLAYERS=3 PLAY_ARGS="--input coin-start --input2 coin-start --input3 coin-start"   # a scripted run of the link-play seats: --input is every seat's script unless --input2, --input3 or --input4 give that seat its own (docs/play.md, "Link play")
-make play GAME=srallyc PLAY_ARGS="--host"   # network link play: host (the lobby shows this machine's address; --net-players N starts by itself); PLAY_ARGS="--join HOST:PORT" on the other machines, or the launcher's Link play, Host or Join a network game (docs/play.md, "Network link play")
+make play GAME=srallyc PLAY_ARGS="--host"   # network link play: host (the lobby shows this machine's address; --net-players N starts by itself; --net-delay sharp|smooth, how the Automatic delay follows the network: sharp, the default, recovers in seconds and stays at 5 or under, smooth covers more and comes down after 30 s); PLAY_ARGS="--join HOST:PORT" on the other machines, or the launcher's Link play, Host or Join a network game (docs/play.md, "Network link play")
 make joy-dump              # print every raw event of the connected controllers (wheels and pedals included) with native code and value for JOY_SECS= seconds (default 20), no game and no window (docs/play.md, "Controller check")
 make stick-log             # play Daytona with a log of the gamepad's sticks (out/stick-log.csv), and a summary of how noisy each is at rest on quitting (docs/play.md, "Measuring a pad")
 make steer-feel            # the steering feel table: synthetic stick traces through Direct, Smooth and Arcade on Daytona's wheel (docs/play.md, "Steering feel")

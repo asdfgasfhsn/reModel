@@ -1,5 +1,5 @@
 //! Finding a chip by what it is (its SHA-1), wherever the ROM folder keeps it:
-//! in a zip under any member name, loose under any file name, in any
+//! in a zip or 7z under any member name, loose under any file name, in any
 //! subfolder. A manifest's chip name is where [`crate::RomSet`] looks first;
 //! this is what it falls back to when the name finds nothing or finds a
 //! different dump.
@@ -18,11 +18,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::archive::{Archive, EXTENSIONS};
 use crate::sha1::sha1_hex;
-use crate::zip::Zip;
 use crate::RomFile;
 
-/// Archives larger than this are not ROM sets (no Model 2 set's zip is a
+/// Archive files (zip or 7z) larger than this are not ROM sets (no Model 2 set's zip is a
 /// tenth of it): an emulator's download bundling whole sets is skipped
 /// unread rather than searched.
 const MAX_ZIP: u64 = 128 << 20;
@@ -134,7 +134,7 @@ impl HashCache {
 #[derive(Clone)]
 enum Loc {
     File { path: PathBuf, stamp: String },
-    Member { zip: Arc<Zip>, name: String, crc: u32 },
+    Member { zip: Arc<Archive>, name: String, crc: Option<u32> },
 }
 
 /// Somewhere a chip's bytes could be: a file, or a member of a zip.
@@ -142,6 +142,15 @@ enum Loc {
 pub(crate) struct Candidate {
     loc: Loc,
     pub size: u64,
+}
+
+fn member_key(zip: &Archive, name: &str, crc: Option<u32>) -> String {
+    format!(
+        "z|{}|{}|{name}|{}",
+        zip.path().map_or(String::new(), |p| p.display().to_string()),
+        zip.stamp(),
+        crc.map_or("none".to_string(), |c| format!("{c:08x}"))
+    )
 }
 
 fn file_stamp(m: &fs::Metadata) -> String {
@@ -156,16 +165,19 @@ impl Candidate {
         Some(Candidate { size: m.len(), loc: Loc::File { stamp: file_stamp(&m), path } })
     }
 
-    /// Member `name` (as [`Zip::read`] finds it) of `zip`.
-    pub fn member(zip: &Arc<Zip>, name: &str) -> Option<Candidate> {
+    /// Member `name` (as [`Archive::read`] finds it) of `zip`.
+    pub fn member(zip: &Arc<Archive>, name: &str) -> Option<Candidate> {
         let m = zip.member(name)?;
-        Some(Candidate { size: m.size, loc: Loc::Member { zip: zip.clone(), name: m.name, crc: m.crc } })
+        Some(Candidate {
+            size: m.size,
+            loc: Loc::Member { zip: zip.clone(), name: m.name, crc: m.has_crc.then_some(m.crc) },
+        })
     }
 
-    /// A zip member's CRC-32 from the archive's directory (a file has none to hand).
+    /// An archive member's CRC-32 from the archive's directory (a file has none to hand).
     pub fn listed_crc32(&self) -> Option<u32> {
         match &self.loc {
-            Loc::Member { crc, .. } => Some(*crc),
+            Loc::Member { crc, .. } => *crc,
             Loc::File { .. } => None,
         }
     }
@@ -184,13 +196,7 @@ impl Candidate {
     fn key(&self) -> String {
         match &self.loc {
             Loc::File { path, stamp } => format!("f|{}|{stamp}", path.display()),
-            Loc::Member { zip, name, crc } => {
-                format!(
-                    "z|{}|{}|{name}|{crc:08x}",
-                    zip.path().map_or(String::new(), |p| p.display().to_string()),
-                    zip.stamp()
-                )
-            }
+            Loc::Member { zip, name, crc } => member_key(zip, name, *crc),
         }
     }
 
@@ -211,7 +217,8 @@ impl Candidate {
             return Ok(h);
         }
         let same = match &self.loc {
-            Loc::Member { crc, .. } => Some(format!("c|{crc:08x}|{}", self.size)),
+            Loc::Member { crc: Some(crc), .. } => Some(format!("c|{crc:08x}|{}", self.size)),
+            Loc::Member { crc: None, .. } => None,
             Loc::File { .. } => None,
         };
         if let Some(h) = same.as_deref().and_then(|k| cache.get(k)) {
@@ -222,6 +229,24 @@ impl Candidate {
         cache.put(key, h.clone());
         if let Some(k) = same {
             cache.put(k, h.clone());
+        }
+        // A solid block was just decoded for this member: hash its other members now, while
+        // they are in memory, so probes for chips of other sizes do not decode it again.
+        if let Loc::Member { zip, name, .. } = &self.loc {
+            for m in zip.block_mates(name) {
+                let crc = m.has_crc.then_some(m.crc);
+                let mk = member_key(zip, &m.name, crc);
+                if m.name == *name || m.size == 0 || cache.get(&mk).is_some() {
+                    continue;
+                }
+                if let Some(Ok(data)) = zip.read(&m.name) {
+                    let mh = sha1_hex(&data);
+                    cache.put(mk, mh.clone());
+                    if let Some(c) = crc {
+                        cache.put(format!("c|{c:08x}|{}", m.size), mh);
+                    }
+                }
+            }
         }
         Ok(h)
     }
@@ -257,12 +282,13 @@ impl Index {
                 if depth < MAX_DEPTH {
                     self.walk(&p, depth + 1);
                 }
-            } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+            } else if p.extension().is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x))) {
                 if m.len() <= MAX_ZIP {
-                    if let Ok(z) = Zip::open(&p) {
+                    if let Ok(z) = Archive::open(&p) {
                         let z = Arc::new(z);
                         for mem in z.members() {
-                            let loc = Loc::Member { zip: z.clone(), name: mem.name, crc: mem.crc };
+                            let loc =
+                                Loc::Member { zip: z.clone(), name: mem.name, crc: mem.has_crc.then_some(mem.crc) };
                             self.by_size.entry(mem.size).or_default().push(Candidate { size: mem.size, loc });
                         }
                     }
@@ -300,6 +326,21 @@ impl Locator {
     /// again (so a cached hash that was wrong cannot put a wrong chip in).
     pub fn find(&mut self, rom: &RomFile, cache: &mut HashCache, read: bool) -> Option<(Candidate, Vec<u8>)> {
         let cands = self.index().by_size.get(&(rom.size as u64))?.clone();
+        // Members whose directory CRC-32 and size are the chip's come first, so the usual case
+        // unpacks one member and not every member of that size. A scan (nothing to read) takes
+        // such a member as it is; a load reads it and checks the SHA-1 as ever.
+        if let Some(crc) = crate::games::crc32_of(rom.sha1) {
+            for c in cands.iter().filter(|c| c.listed_crc32() == Some(crc)) {
+                if !read {
+                    return Some((c.clone(), Vec::new()));
+                }
+                if let Ok(data) = c.read() {
+                    if sha1_hex(&data) == rom.sha1 {
+                        return Some((c.clone(), data));
+                    }
+                }
+            }
+        }
         for c in cands {
             if c.sha1(cache).is_ok_and(|h| h == rom.sha1) {
                 if !read {

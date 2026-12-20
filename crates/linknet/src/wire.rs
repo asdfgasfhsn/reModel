@@ -19,16 +19,30 @@ pub const MAGIC: &[u8; 4] = b"RMLN";
 /// held share of frames.
 /// 6: the link board's heartbeat bit flips inside the frame (docs/hw/link-board.md 10.2): no change to
 /// the packets, but a build with the other timing runs linked games' logic at another rate, so it is refused.
-pub const PROTO: u8 = 6;
-/// The largest datagram sent (under an Ethernet MTU) and read.
+/// 7: the start packet names the joiner's index (a joiner's index from the welcome went stale when
+/// an earlier joiner left the lobby) and carries the adaptive delay's range; the data packet
+/// carries, by host, the session profile's percentile of the half-sum of the lateness between the sender and
+/// that host ([`Data::late`]) and the largest of that half-sum over the last 5 s ([`Data::worst`]), the sender's lateness of the receiver's own records for the frames
+/// measured since its last packet to it ([`Data::stamps`], [`MAX_STAMPS`] at most), its share of
+/// frames made against frames due and a flags byte (paused), its held share counts every held boundary, and the agreed drop
+/// frames ride in it (the lowest live host agrees them, the others take its word); datagrams are
+/// read up to [`MAX_DATAGRAM`] = 4,096 bytes (a `von` packet of eight hosts' worst case); the start
+/// packet carries the session's delay profile (`late::Profile`: which percentile every host sends
+/// in [`Data::late`], and how the session host moves D on it).
+pub const PROTO: u8 = 7;
+/// The size records are packed to (under an Ethernet MTU): a data or relay packet takes another
+/// frame of records only while it stays under `MAX_PACKET` - 200 bytes, one frame at least. What
+/// is read is [`MAX_DATAGRAM`].
 pub const MAX_PACKET: usize = 1400;
 /// The largest block (`LinkPlay::block`): `von`'s is 1,792 bytes. A record of a block that changed
 /// all over is about as large as the block, so a datagram holding one (and only one: more are
 /// only packed while the packet is under [`MAX_PACKET`] - 200) may be larger than a packet
 /// that fits an Ethernet frame (the IP layer fragments it), and is read up to [`MAX_DATAGRAM`].
 pub const MAX_BLOCK: usize = 1792;
-/// The largest datagram read: [`MAX_BLOCK`] and the fields round it.
-pub const MAX_DATAGRAM: usize = 2000;
+/// The largest datagram read: a data packet of [`MAX_HOSTS`] hosts with every field at its
+/// largest and one record of a [`MAX_BLOCK`] block changed all over (the tests' `data_worst`), with room;
+/// every link game's worst, whatever nodes a host runs, fits (a test checks the game table).
+pub const MAX_DATAGRAM: usize = 4096;
 /// The largest settings record the host sends the others with the session's parameters (`Params::base`):
 /// `von`'s image of its backup SRAM is 1,048 bytes, the EEPROM games' 128.
 pub const MAX_BASE: usize = 1280;
@@ -134,6 +148,11 @@ pub struct Params {
     pub timeout_ms: u32,
     /// Bytes in a link block (`LinkPlay::block`).
     pub block: u16,
+    /// The range D may move in, if the session host lets it follow the network (None: D stays).
+    pub auto: Option<(u8, u8)>,
+    /// How D follows the lateness, and what percentile of it every host measures and sends
+    /// (`late::Profile`; the session host's choice, the same on every host).
+    pub profile: crate::late::Profile,
     /// Per host, its address as the host saw it and the nodes it runs, in
     /// order; host 0 is the master's.
     pub hosts: Vec<HostEntry>,
@@ -156,6 +175,8 @@ impl Params {
 
     pub fn encode(&self, w: &mut Writer) {
         w.u32(self.session).str(&self.game).u8(self.delay).u16(self.check_every).u32(self.timeout_ms).u16(self.block);
+        let (lo, hi) = self.auto.unwrap_or((0, 0));
+        w.u8(lo).u8(hi).u8(self.profile.code());
         w.u8(self.hosts.len() as u8);
         for h in &self.hosts {
             w.str(&h.addr).str(&h.name).u8(h.nodes.len() as u8);
@@ -177,6 +198,12 @@ impl Params {
     pub fn decode(r: &mut Reader) -> Option<Params> {
         let (session, game, delay) = (r.u32()?, r.str()?, r.u8()?);
         let (check_every, timeout_ms, block) = (r.u16()?, r.u32()?, r.u16()?);
+        let auto = match (r.u8()?, r.u8()?) {
+            (0, 0) => None,
+            (lo, hi) if 1 <= lo && lo <= hi && hi <= 60 => Some((lo, hi)),
+            _ => return None,
+        };
+        let profile = crate::late::Profile::from_code(r.u8()?)?;
         let nh = r.u8()? as usize;
         if !(2..=MAX_HOSTS).contains(&nh) {
             return None;
@@ -201,7 +228,7 @@ impl Params {
             }
             _ => return None,
         };
-        let p = Params { session, game, delay, check_every, timeout_ms, block, hosts, base };
+        let p = Params { session, game, delay, check_every, timeout_ms, block, auto, profile, hosts, base };
         // The nodes are 0..N once each, in host order.
         let all: Vec<u8> = p.hosts.iter().flat_map(|h| h.nodes.iter().copied()).collect();
         if all.len() > MAX_NODES || !all.iter().enumerate().all(|(i, &n)| n as usize == i) {
@@ -240,6 +267,202 @@ pub fn header(p: &[u8]) -> Option<(u8, u8, Reader<'_>)> {
         return None;
     }
     Some((p[4], p[5], Reader::new(&p[6..])))
+}
+
+/// Checkpoint hashes carried in a data packet, at most.
+pub const MAX_HASHES: usize = 8;
+/// [`Data::late`] of a host whose pair with the sender is not measured.
+pub const LATE_UNKNOWN: i8 = i8::MIN;
+/// [`Data::stamps`] in one packet, at most (a burst of records measured together after a
+/// 100 ms stall is about 6 frames; the rest go in the next packet).
+pub const MAX_STAMPS: usize = 8;
+/// [`Data::made_pct`] when the sender does not know its frames made against frames due.
+pub const MADE_UNKNOWN: u8 = u8::MAX;
+
+/// [`Data::made_pct`] of a frames-made percentage: whole percent, 254 at most.
+pub fn made_byte(pct: f64) -> u8 {
+    pct.round().clamp(0.0, 254.0) as u8
+}
+/// [`Data::flags`]: the sender's game is paused (no player action does it today: the test hook
+/// `REMODEL_TEST_NET_PAUSE`); its boundaries
+/// wait for no network.
+pub const FLAG_PAUSED: u8 = 1;
+
+/// The fields of a data packet ahead of its records (`count` records of each of the sender's
+/// nodes, frames `first` on, follow).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Data {
+    pub session: u32,
+    /// The sender's index among the hosts.
+    pub me: u8,
+    /// The newest frame the sender has made.
+    pub latest: u64,
+    /// The sender's share of boundaries held over the last few seconds, every hold counted (percent).
+    pub held_pct: u8,
+    /// The sender's frames made against frames due over the last few seconds (percent, 254 at
+    /// most), or [`MADE_UNKNOWN`].
+    pub made_pct: u8,
+    /// [`FLAG_PAUSED`].
+    pub flags: u8,
+    /// The longest stop of the sender's game of the last few seconds (its main thread ran
+    /// nothing, nor pumped the session, for [`crate::driver::STOP_MIN`] or more: a stalled PC),
+    /// in hundredths of a second, saturating; 0: none (issue #54; `driver::Stops`).
+    pub stopped: u16,
+    /// By host: the frame up to which the sender holds all of that host's records (its own: 0).
+    pub acks: Vec<u64>,
+    /// By host: the session profile's percentile of the half-sum of the lateness between the
+    /// sender and that host (`late::Lateness::quantile_ms`), quarter frames, saturating; or [`LATE_UNKNOWN`] (docs/hw/link-board.md
+    /// sections 12.2 and 12.10). One per host, as `acks`.
+    pub late: Vec<i8>,
+    /// By host: the largest half-sum of the newest 5 s of the sender's pair with that host
+    /// (`late::Lateness::worst_ms`), quarter frames, saturating; or [`LATE_UNKNOWN`]: with
+    /// [`Data::late`], every host knows whether any pair's records came later than D covered
+    /// (the verdict's Network spikes, docs/hw/link-board.md 12.10). One per host, as `acks`.
+    pub worst: Vec<i8>,
+    /// The lateness of the receiver's records at the sender (arrival against the sender's
+    /// publishing the same frame) for the frames the sender measured since its last packet to
+    /// the receiver, oldest first, [`MAX_STAMPS`] at most, each as `(frames before latest,
+    /// quarter ms)`: the receiver adds its own lateness of the sender's record of each frame to
+    /// make the pair's half-sums (`late::Lateness`).
+    pub stamps: Vec<(u8, i16)>,
+    /// Checkpoint hashes: `(frame, hash)`, [`MAX_HASHES`] at most.
+    pub hashes: Vec<(u64, u64)>,
+    /// Leave reports the sender knows: `(leaver, reporter, frame)`, the reporter holding all the
+    /// leaver's records up to the frame when it noticed the leave.
+    pub reports: Vec<(u8, u8, u64)>,
+    /// Drop frames agreed: `(leaver, frame)`.
+    pub drops: Vec<(u8, u64)>,
+    /// The first frame of the records that follow, and how many frames of them.
+    pub first: u64,
+    pub count: u8,
+}
+
+impl Data {
+    /// Write the fields; `count` is the last byte written (the sender sets it once it has packed
+    /// the records).
+    pub fn encode(&self, w: &mut Writer) {
+        w.u32(self.session).u8(self.me).u64(self.latest).u8(self.held_pct).u8(self.made_pct).u8(self.flags);
+        w.u16(self.stopped);
+        w.u8(self.acks.len() as u8);
+        for ((&a, &l), &x) in self.acks.iter().zip(&self.late).zip(&self.worst) {
+            w.u64(a).u8(l as u8).u8(x as u8);
+        }
+        w.u8(self.stamps.len() as u8);
+        for &(back, q) in &self.stamps {
+            w.u8(back).u16(q as u16);
+        }
+        w.u8(self.hashes.len() as u8);
+        for &(f, h) in &self.hashes {
+            w.u64(f).u64(h);
+        }
+        w.u8(self.reports.len() as u8);
+        for &(p, k, f) in &self.reports {
+            w.u8(p).u8(k).u64(f);
+        }
+        w.u8(self.drops.len() as u8);
+        for &(p, f) in &self.drops {
+            w.u8(p).u64(f);
+        }
+        w.u64(self.first).u8(self.count);
+    }
+
+    /// Read the fields of a session of `hosts` hosts; None if anything is out of range.
+    pub fn decode(r: &mut Reader, hosts: usize) -> Option<Data> {
+        let (session, me, latest) = (r.u32()?, r.u8()?, r.u64()?);
+        let (held_pct, made_pct, flags) = (r.u8()?, r.u8()?, r.u8()?);
+        if held_pct > 100 || (made_pct > 254 && made_pct != MADE_UNKNOWN) || flags & !FLAG_PAUSED != 0 {
+            return None;
+        }
+        let stopped = r.u16()?;
+        if r.u8()? as usize != hosts || me as usize >= hosts {
+            return None;
+        }
+        let (mut acks, mut late, mut worst) =
+            (Vec::with_capacity(hosts), Vec::with_capacity(hosts), Vec::with_capacity(hosts));
+        for _ in 0..hosts {
+            acks.push(r.u64()?);
+            late.push(r.u8()? as i8);
+            worst.push(r.u8()? as i8);
+        }
+        let ns = r.u8()? as usize;
+        if ns > MAX_STAMPS {
+            return None;
+        }
+        let stamps = (0..ns).map(|_| Some((r.u8()?, r.u16()? as i16))).collect::<Option<Vec<_>>>()?;
+        let nh = r.u8()? as usize;
+        if nh > MAX_HASHES {
+            return None;
+        }
+        let hashes = (0..nh).map(|_| Some((r.u64()?, r.u64()?))).collect::<Option<Vec<_>>>()?;
+        let nr = r.u8()? as usize;
+        if nr > hosts * (hosts - 1) {
+            return None;
+        }
+        let reports = (0..nr).map(|_| Some((r.u8()?, r.u8()?, r.u64()?))).collect::<Option<Vec<_>>>()?;
+        if reports.iter().any(|&(p, k, _)| p as usize >= hosts || k as usize >= hosts || p == k) {
+            return None;
+        }
+        let nd = r.u8()? as usize;
+        if nd > hosts {
+            return None;
+        }
+        let drops = (0..nd).map(|_| Some((r.u8()?, r.u64()?))).collect::<Option<Vec<_>>>()?;
+        if drops.iter().any(|&(p, _)| p as usize >= hosts || p == me) {
+            return None;
+        }
+        let (first, count) = (r.u64()?, r.u8()?);
+        if count as usize > MAX_FRAMES || first == 0 || latest > first.saturating_add(1 << 40) {
+            return None;
+        }
+        Some(Data {
+            session,
+            me,
+            latest,
+            held_pct,
+            made_pct,
+            flags,
+            stopped,
+            acks,
+            late,
+            worst,
+            stamps,
+            hashes,
+            reports,
+            drops,
+            first,
+            count,
+        })
+    }
+}
+
+/// The most bytes [`encode_rec`] writes for a record of a `block`-byte block: the flags, the start
+/// frame, a delay change, and the block's bytes with two bytes for each run (a run of changed bytes
+/// is 255 long at most, and a shorter one ends at three unchanged bytes, which the next run's
+/// count of unchanged bytes covers).
+pub fn rec_max(block: usize) -> usize {
+    1 + 8 + 9 + block + 2 * (block.div_ceil(255) + 1)
+}
+
+/// The largest data packet a session of `hosts` hosts with `block`-byte blocks sends from a host
+/// that runs `nodes` nodes: every field at its largest (every host but the sender and one receiver
+/// gone, with every report and drop frame) and one frame of the sender's records (a record per
+/// node). Only one frame is packed when it is this large.
+#[cfg(test)]
+pub(crate) fn data_worst(hosts: usize, block: usize, nodes: usize) -> usize {
+    let gone = hosts.saturating_sub(2);
+    let d = Data {
+        acks: vec![0; hosts],
+        late: vec![0; hosts],
+        worst: vec![0; hosts],
+        stamps: vec![(0, 0); MAX_STAMPS],
+        hashes: vec![(0, 0); MAX_HASHES],
+        reports: vec![(0, 1, 0); gone * (hosts - 1)],
+        drops: vec![(0, 0); gone],
+        ..Data::default()
+    };
+    let mut w = Writer::new(kind::DATA);
+    d.encode(&mut w);
+    w.0.len() + nodes * rec_max(block)
 }
 
 /// Encode a record against `base` (the same node's previous frame's block):
@@ -369,20 +592,153 @@ mod tests {
         }
     }
 
+    /// Blocks that cost [`encode_rec`] the most: changed in every byte, and runs that end as soon as
+    /// they may.
+    fn worst_blocks(block: usize) -> Vec<Vec<u8>> {
+        let mut out = vec![(0..block).map(|i| (i as u8).wrapping_mul(37) | 1).collect::<Vec<u8>>()];
+        for (on, off) in [(1usize, 3usize), (2, 3), (1, 1), (1, 2), (254, 1), (255, 3), (256, 3)] {
+            out.push((0..block).map(|i| if i % (on + off) < on { 0x5a } else { 0 }).collect());
+        }
+        // A made-up mix (a fixed LCG).
+        let mut x = 0x2545_f491u32;
+        for _ in 0..64 {
+            out.push(
+                (0..block)
+                    .map(|_| {
+                        x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        if x >> 30 == 0 {
+                            0
+                        } else {
+                            (x >> 8) as u8 | 1
+                        }
+                    })
+                    .collect(),
+            );
+        }
+        out
+    }
+
     #[test]
-    fn the_largest_block_changed_all_over_fits_a_datagram_and_params_take_it() {
-        // `von`'s block is 1,792 bytes; a record of one that changed in every byte is the worst case.
+    fn every_link_games_worst_data_packet_is_read_whole_whatever_nodes_a_host_runs() {
+        // A host may run several of a session's nodes (12.1), and its packets always carry one frame
+        // of all of them: a host of k nodes shares the session with max_nodes - k others at most.
+        let ids = romset::games::ALL.iter().map(|g| g.id).chain(romset::variants::all().iter().map(|v| v.id));
+        let mut seen = 0;
+        for id in ids {
+            let Some(p) = romset::games::link_play(id) else { continue };
+            assert!(p.block <= MAX_BLOCK && p.max_nodes <= MAX_HOSTS, "{id}: block {} nodes {}", p.block, p.max_nodes);
+            for k in 1..p.max_nodes {
+                let n = data_worst(p.max_nodes - k + 1, p.block, k);
+                assert!(n <= MAX_DATAGRAM, "{id}: a host of {k} nodes sends {n} bytes");
+            }
+            seen += 1;
+        }
+        assert!(seen >= 11, "the link games: {seen}");
+    }
+
+    #[test]
+    fn the_worst_data_packet_of_eight_hosts_and_the_largest_block_is_read_whole() {
+        // proto-6: `von`'s block (1,792 bytes) changed all over, every field of the packet at its
+        // largest. Protocol 6 read 2,000 bytes at most, and such a packet (2,002 bytes) was
+        // refused for ever: the record was sent again and again and never taken.
+        for block in [0x1c0, 0x380, MAX_BLOCK] {
+            for tx in worst_blocks(block) {
+                let r =
+                    NodeRec { started: true, master: true, start_frame: u64::MAX, tx, change: Some((u64::MAX, 60)) };
+                let mut w = Writer::new(kind::DATA);
+                encode_rec(&mut w, &r, &vec![0u8; block], block);
+                assert!(w.0.len() - 6 <= rec_max(block), "block {block}: {} > {}", w.0.len() - 6, rec_max(block));
+            }
+        }
+        for hosts in 2..=MAX_HOSTS {
+            let n = data_worst(hosts, MAX_BLOCK, 1);
+            assert!(n <= MAX_DATAGRAM, "{hosts} hosts: {n}");
+        }
+        // The packet itself, as a session sends it: eight hosts, six of them gone with every report.
         let tx: Vec<u8> = (0..MAX_BLOCK).map(|i| (i as u8).wrapping_mul(37) | 1).collect();
-        let r = NodeRec { started: true, master: false, start_frame: 519, tx, change: None };
+        let r = NodeRec { started: true, master: false, start_frame: 519, tx, change: Some((1 << 40, 60)) };
+        let d = Data {
+            session: 9,
+            me: 7,
+            latest: 1 << 40,
+            held_pct: 100,
+            made_pct: 254,
+            flags: FLAG_PAUSED,
+            stopped: u16::MAX,
+            acks: vec![u64::MAX; 8],
+            late: vec![LATE_UNKNOWN; 8],
+            worst: vec![i8::MAX; 8],
+            stamps: vec![(255, i16::MIN); MAX_STAMPS],
+            hashes: vec![(u64::MAX, u64::MAX); MAX_HASHES],
+            reports: (1..7u8).flat_map(|p| (0..8u8).filter(move |&k| k != p).map(move |k| (p, k, u64::MAX))).collect(),
+            drops: (1..7u8).map(|p| (p, u64::MAX)).collect(),
+            first: 1 << 40,
+            count: 1,
+        };
         let base = vec![0u8; MAX_BLOCK];
         let mut w = Writer::new(kind::DATA);
-        w.u32(1).u8(0).u64(1000).u8(0).u8(2);
+        d.encode(&mut w);
         encode_rec(&mut w, &r, &base, MAX_BLOCK);
-        assert!(w.0.len() <= MAX_DATAGRAM, "{} bytes", w.0.len());
-        assert!(header(&w.0).is_some(), "a datagram of that size is read");
-        let mut rd = Reader::new(&w.0[6 + 4 + 1 + 8 + 1 + 1..]);
+        assert!(w.0.len() > 2000 && w.0.len() <= data_worst(8, MAX_BLOCK, 1), "{} bytes", w.0.len());
+        let (ver, k, mut rd) = header(&w.0).expect("a datagram of that size is read");
+        assert_eq!((ver, k), (PROTO, kind::DATA));
+        assert_eq!(Data::decode(&mut rd, 8).as_ref(), Some(&d));
         assert_eq!(decode_rec(&mut rd, &base, MAX_BLOCK).as_ref(), Some(&r));
-        // Params for it are accepted; one block more is not.
+        assert_eq!(rd.left(), 0);
+        // One byte more than the largest is not read.
+        assert!(header(&vec![0u8; MAX_DATAGRAM + 1]).is_none());
+    }
+
+    #[test]
+    fn a_data_header_round_trips_and_bad_fields_are_refused() {
+        let d = Data {
+            session: 3,
+            me: 1,
+            latest: 77,
+            held_pct: 12,
+            made_pct: MADE_UNKNOWN,
+            flags: 0,
+            stopped: 110,
+            acks: vec![70, 0, 66],
+            late: vec![-3, 0, LATE_UNKNOWN],
+            worst: vec![9, 0, LATE_UNKNOWN],
+            stamps: vec![(0, -7), (255, 5), (3, 1234)],
+            hashes: vec![(60, 1234)],
+            reports: vec![(2, 0, 65), (2, 1, 66)],
+            drops: vec![(2, 66)],
+            first: 71,
+            count: 7,
+        };
+        let enc = |d: &Data| {
+            let mut w = Writer::new(kind::DATA);
+            d.encode(&mut w);
+            w.0
+        };
+        let w = enc(&d);
+        assert_eq!(Data::decode(&mut Reader::new(&w[6..]), 3), Some(d.clone()));
+        assert_eq!(Data::decode(&mut Reader::new(&w[6..]), 4), None, "another host count");
+        for cut in 0..w.len() - 6 {
+            assert!(Data::decode(&mut Reader::new(&w[6..6 + cut]), 3).is_none(), "cut {cut}");
+        }
+        for bad in [
+            Data { held_pct: 101, ..d.clone() },
+            Data { flags: 2, ..d.clone() },
+            Data { me: 3, ..d.clone() },
+            Data { reports: vec![(2, 2, 1)], ..d.clone() },
+            Data { reports: vec![(3, 0, 1)], ..d.clone() },
+            Data { drops: vec![(1, 5)], ..d.clone() },
+            Data { first: 0, ..d.clone() },
+            Data { count: MAX_FRAMES as u8 + 1, ..d.clone() },
+            Data { hashes: vec![(1, 1); MAX_HASHES + 1], ..d.clone() },
+            Data { stamps: vec![(0, -7); MAX_STAMPS + 1], ..d.clone() },
+        ] {
+            assert!(Data::decode(&mut Reader::new(&enc(&bad)[6..]), 3).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_largest_block_and_settings_fit_the_start_packet() {
+        // Params for the largest block are accepted; one byte more is not.
         let p = Params {
             session: 1,
             game: "von".into(),
@@ -390,6 +746,8 @@ mod tests {
             check_every: 60,
             timeout_ms: 2000,
             block: MAX_BLOCK as u16,
+            auto: Some((2, 8)),
+            profile: crate::late::Profile::Smooth,
             hosts: vec![
                 HostEntry { addr: "a".into(), name: "A".into(), nodes: vec![0] },
                 HostEntry { addr: "b".into(), name: "B".into(), nodes: vec![1] },
@@ -455,6 +813,8 @@ mod tests {
             check_every: 60,
             timeout_ms: 5000,
             block: 448,
+            auto: None,
+            profile: crate::late::Profile::Sharp,
             hosts: vec![
                 HostEntry { addr: "10.0.0.1:47890".into(), name: "a".into(), nodes: vec![0] },
                 HostEntry { addr: "10.0.0.2:47891".into(), name: "b".into(), nodes: vec![1, 2] },
@@ -464,6 +824,32 @@ mod tests {
         let mut w = Writer::new(kind::START);
         p.encode(&mut w);
         assert_eq!(Params::decode(&mut Reader::new(&w.0[6..])), Some(p.clone()));
+        // The adaptive range rides along, and a range out of 1..=60 or upside down is refused.
+        for (auto, ok) in [
+            (Some((2u8, 8u8)), true),
+            (Some((1, 60)), true),
+            (Some((0, 8)), false),
+            (Some((5, 4)), false),
+            (Some((2, 61)), false),
+        ] {
+            let q = Params { auto, ..p.clone() };
+            let mut w = Writer::new(kind::START);
+            q.encode(&mut w);
+            assert_eq!(Params::decode(&mut Reader::new(&w.0[6..])), ok.then_some(q), "{auto:?}");
+        }
+        // The profile rides along (each one), and an unknown one is refused.
+        for profile in crate::late::Profile::ALL {
+            let q = Params { profile, ..p.clone() };
+            let mut w = Writer::new(kind::START);
+            q.encode(&mut w);
+            assert_eq!(Params::decode(&mut Reader::new(&w.0[6..])), Some(q));
+        }
+        let mut w = Writer::new(kind::START);
+        p.encode(&mut w);
+        let at = 6 + 4 + 1 + p.game.len() + 1 + 2 + 4 + 2 + 2;
+        assert_eq!(w.0[at], 0, "setup: the profile's byte");
+        w.0[at] = 2;
+        assert_eq!(Params::decode(&mut Reader::new(&w.0[6..])), None, "an unknown profile");
         let mut bad = p.clone();
         bad.hosts[1].nodes = vec![2, 1];
         let mut w = Writer::new(kind::START);
