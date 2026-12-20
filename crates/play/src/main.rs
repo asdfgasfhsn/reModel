@@ -5269,7 +5269,25 @@ impl Play {
                 for snd in s.sound.iter_mut().chain(others) {
                     snd.set_speed(speed, dt, ran_f, due_f);
                 }
-                let floor_change = s.sound.as_mut().and_then(|snd| snd.net_floor_tick(dt, held_frames));
+                let holds = s.net.as_ref().map(|n| n.held_boundaries());
+                let floor_change = s.sound.as_mut().zip(holds).and_then(|(snd, h)| snd.net_tick(dt, held_frames, h));
+                if let Some((pull, calls, floor)) = s.sound.as_mut().and_then(|snd| snd.take_device_news()) {
+                    // Known about a second after the stream starts, and again if it grows.
+                    let line = format!(
+                        "audio device  pulls {:.1} ms at once ({calls} callback{} back to back){}",
+                        pull * 1000.0,
+                        if calls == 1 { "" } else { "s" },
+                        floor.map_or(String::new(), |f| format!(
+                            "; the network game's sound queue floor is {:.0} ms",
+                            f * 1000.0
+                        ))
+                    );
+                    if self.opts.perf_log {
+                        perf::emit(&format!("{}{line}", perf::stamp()));
+                    } else {
+                        println!("{line}");
+                    }
+                }
                 if self.opts.perf_log || std::env::var_os("REMODEL_NET_LOG").is_some() {
                     for (at, why) in s.sound.as_mut().map(|snd| snd.take_ignored_trouble()).unwrap_or_default() {
                         perf::emit(&format!(
