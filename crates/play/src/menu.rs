@@ -236,9 +236,16 @@ pub struct Inherit {
     pub own: [bool; KEYS.len()],
     /// How many of the game's settings differ from the system's.
     pub differ: usize,
+    /// Where each setting's value comes from (`KEYS` order).
+    pub origins: [crate::settings::Source; KEYS.len()],
 }
 
 impl Inherit {
+    /// Where setting `key`'s value comes from.
+    pub fn origin(&self, key: &str) -> crate::settings::Source {
+        KEYS.iter().position(|k| *k == key).map_or(crate::settings::Source::Default, |i| self.origins[i])
+    }
+
     /// The game has its own value for setting `key`.
     pub fn is_own(&self, key: &str) -> bool {
         KEYS.iter().position(|k| *k == key).is_some_and(|i| self.own[i])
@@ -2970,7 +2977,12 @@ mod tests {
     #[test]
     fn a_games_rows_are_the_systems_or_its_own() {
         let inherit = |own: &[&str]| {
-            let mut i = Inherit { system: GameSettings::default(), own: [false; KEYS.len()], differ: own.len() };
+            let mut i = Inherit {
+                system: GameSettings::default(),
+                own: [false; KEYS.len()],
+                differ: own.len(),
+                origins: [crate::settings::Source::Default; KEYS.len()],
+            };
             for k in own {
                 i.own[KEYS.iter().position(|x| x == k).unwrap()] = true;
             }
@@ -3115,7 +3127,12 @@ mod tests {
     #[test]
     fn the_picture_page_says_where_it_is_saved() {
         let mut r = Rig::new("topskatr");
-        r.inherit = Some(Inherit { system: GameSettings::default(), own: [false; KEYS.len()], differ: 0 });
+        r.inherit = Some(Inherit {
+            system: GameSettings::default(),
+            own: [false; KEYS.len()],
+            differ: 0,
+            origins: [crate::settings::Source::Default; KEYS.len()],
+        });
         r.open_picture();
         assert!(r.shows("Saved for Top Skater. The system uses Sharp."), "{:?}", r.texts);
         assert!(!r.shows("All games") && !r.shows("only"), "{:?}", r.texts);
@@ -3126,7 +3143,12 @@ mod tests {
         assert_eq!(r.menu.page, Page::Advanced, "A on the last widget (Advanced), not the reset");
         // With its own picture the button hands it back.
         let mut r = Rig::new("topskatr");
-        let mut i = Inherit { system: GameSettings::default(), own: [false; KEYS.len()], differ: 1 };
+        let mut i = Inherit {
+            system: GameSettings::default(),
+            own: [false; KEYS.len()],
+            differ: 1,
+            origins: [crate::settings::Source::Default; KEYS.len()],
+        };
         i.own[0] = true;
         r.inherit = Some(i);
         r.open_picture().press(60, Nav::Down).run(&[&[Nav::Accept]]);

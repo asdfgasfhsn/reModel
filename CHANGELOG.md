@@ -13,6 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Settings can be kept for every game on a family of boards, on one board revision or with one kind of cabinet, in `scopes/board-<name>.txt` and `scopes/kind-<name>.txt` in the data folder (docs/play.md, "Files"): the most specific scope that sets a value wins, the game's own file and the command line still on top. The player does not write these files and has no page for them yet; without them nothing changes, and no existing file is rewritten. The start-up `settings` line and a problem report name where each value came from.
+- Every game now states the kind of cabinet it is played on (driving, handlebar, ride-on, gun, twin stick, stick and buttons, flight stick, special), the roles of its inputs and its board's family and revision, ready for the controls and artwork that will look them up. No visible change.
+
 ## 0.21.1 (2026-12-21): photo mode on Windows, faster start with large ROM folders
 
 Two fixes since 0.21.0.

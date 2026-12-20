@@ -18,6 +18,7 @@ pub mod kept;
 pub mod locate;
 pub mod operator;
 pub mod pokes;
+pub mod scopes;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sevenz;
 #[cfg(not(target_arch = "wasm32"))]

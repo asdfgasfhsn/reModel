@@ -2359,7 +2359,7 @@ impl Play {
             self.sources[i] == settings::Source::Game && self.values.get(KEYS[i]) != system.get(KEYS[i])
         });
         let differ = self.settings.differing(set);
-        menu::Inherit { system, own, differ }
+        menu::Inherit { system, own, differ, origins: self.sources }
     }
 
     /// What System settings' pages say besides the settings: the folders,
