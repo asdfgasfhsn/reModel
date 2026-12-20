@@ -9,8 +9,7 @@
 use crate::late::{self, DelayRule, Pair};
 use crate::session::{End, Event, Session};
 use crate::wire::{Params, MADE_UNKNOWN};
-use model2::bus::Model2Bus as Bus;
-use model2::link::{HubLog, LinkHub, NodeRec};
+use model2::link::{HubLog, LinkHub, LinkPort, NodeRec};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -25,13 +24,13 @@ pub trait Machines {
     fn apply(&mut self, hub: &mut LinkHub, local: &[usize], frame: u64) -> HubLog;
 }
 
-impl Machines for [&mut Bus] {
+impl<P: LinkPort + ?Sized> Machines for [&mut P] {
     fn record(&mut self, hub: &mut LinkHub, k: usize, node: usize, frame: u64) -> NodeRec {
-        hub.put_local(node, frame, self[k])
+        hub.put_local(node, frame, &*self[k])
     }
 
     fn apply(&mut self, hub: &mut LinkHub, local: &[usize], frame: u64) -> HubLog {
-        let mut local: Vec<(usize, &mut Bus)> = local.iter().copied().zip(self.iter_mut().map(|b| &mut **b)).collect();
+        let mut local: Vec<(usize, &mut P)> = local.iter().copied().zip(self.iter_mut().map(|b| &mut **b)).collect();
         hub.apply(frame, &mut local)
     }
 }
@@ -341,7 +340,7 @@ impl NetLink {
     /// a wait in progress left out as well.
     pub fn made_pct(&self) -> Option<f64> {
         let open = self.held_for().map_or(0.0, |w| w.as_secs_f64() * 1000.0);
-        self.made.pct(self.now_f(), self.stalls.boundaries, self.waited_ms + open, model2::pacing::FPS)
+        self.made.pct(self.now_f(), self.stalls.boundaries, self.waited_ms + open, self.sess.fps)
     }
 
     /// The delay D in force at the last boundary this host passed.
@@ -402,7 +401,7 @@ impl NetLink {
     /// The machines have run frame `frame - 1` (`frame` counts from 1, as `Machine::frames`
     /// does): make their records, send them, and pass the boundary if the
     /// others' have arrived.
-    pub fn boundary(&mut self, frame: u64, buses: &mut [&mut Bus]) -> Step {
+    pub fn boundary<P: LinkPort + ?Sized>(&mut self, frame: u64, buses: &mut [&mut P]) -> Step {
         assert_eq!(buses.len(), self.local.len());
         self.step(frame, buses)
     }

@@ -87,6 +87,8 @@ pub struct Input<'a> {
     /// least), of every pair of the session.
     pub spike: Option<Spike>,
     pub peers: &'a [Machine],
+    /// The game's frame period, ms.
+    pub frame_ms: f64,
     /// How far this machine's schedule was moved later in the last ten seconds, ms: the correction in
     /// progress (for the line that says the machines are being lined up), not the session's total.
     pub slip_ms: f64,
@@ -193,9 +195,9 @@ fn who_name(i: &Input, w: Who, cap: bool) -> String {
     }
 }
 
-/// Frames of `ms`.
-fn frames(ms: f64) -> f64 {
-    ms / linknet::late::FRAME_MS
+/// Frames of `ms`, of `i`'s game.
+fn frames(i: &Input, ms: f64) -> f64 {
+    ms / i.frame_ms
 }
 
 /// The verdict for `i`, in this order:
@@ -281,8 +283,8 @@ pub fn decide(i: &Input) -> Verdict {
             .map(|m| (Who::Peer(m.host), m.held_pct, m.lead_ms))
             .fold((Who::Me, i.held_pct, i.lead_ms), |a, b| if b.1 > a.1 { b } else { a });
         let name = who_name(i, who, false);
-        if let Some(lead) = lead.filter(|l| frames(*l) >= LEAD_MIN) {
-            let f = frames(lead);
+        if let Some(lead) = lead.filter(|l| frames(i, *l) >= LEAD_MIN) {
+            let f = frames(i, lead);
             let line = match who {
                 Who::Me => format!(
                     "This machine runs ahead of the others by {f:.1} frames (held {h:.0}%, makes {} of its frames due): check its pacing. Network fine.",
@@ -579,6 +581,8 @@ pub struct Row {
 pub struct Report<'a> {
     pub version: &'a str,
     pub proto: u8,
+    /// The game's frames a second.
+    pub fps: f64,
     pub game: &'a str,
     pub secs: f64,
     pub frame: u64,
@@ -681,7 +685,7 @@ pub fn net_txt(r: &Report) -> String {
             Some((lo, hi)) => format!("automatic ({}) {lo}..{hi}", r.panel.profile.name()),
             None => "fixed".to_string(),
         },
-        d as f64 * 1000.0 / model2::pacing::FPS
+        d as f64 * 1000.0 / r.fps
     );
     for c in r.delays {
         let _ = writeln!(t, "  frame {:>6}   {} -> {}   {}", c.from, c.old, c.new, anonymised(&c.why, r.names, me));
@@ -861,7 +865,7 @@ pub fn delay_why(lower: bool, late: Option<String>, held: &str) -> String {
 mod tests {
     use super::*;
 
-    const F: f64 = linknet::late::FRAME_MS;
+    const F: f64 = 1000.0 / model2::pacing::FPS;
 
     #[test]
     fn a_delay_change_names_the_lateness_first_and_the_held_share_after() {
@@ -908,6 +912,7 @@ mod tests {
             need: Some((2, 0.3)),
             spike: None,
             peers,
+            frame_ms: F,
             slip_ms: 0.0,
         }
     }
@@ -1308,6 +1313,7 @@ mod tests {
         let t = net_txt(&Report {
             version: "0.0",
             proto: 5,
+            fps: model2::pacing::FPS,
             game: "daytona",
             secs: 216.0,
             frame: 12430,

@@ -12,12 +12,126 @@
 //! hash, which the player's `--frames` run prints too).
 //!
 //! What a game needs to be linked this way is its manifest's
-//! `romset::LinkPlay`; this module knows nothing of any one game.
+//! `romset::LinkPlay`; this module knows nothing of any one game. The
+//! machines are reached through [`Board`], so it holds no one machine's type.
 
 use crate::pad;
 use model2::link::LinkHub;
 use model2::Machine;
+use romset::link_port::LinkPort;
 use std::path::PathBuf;
+
+/// A machine of a link session as the session runs it (`LinkSet` on one
+/// screen, `netplay::NetPlay` over a network): its frames, its link board,
+/// its settings, its state and its sound boards.
+///
+/// # Safety
+///
+/// Implementing it says a machine may be handed to another thread for one
+/// frame and back ([`Hand`]), used by one thread at a time.
+pub unsafe trait Board {
+    /// The game's frames a second: what the link's pacing counts.
+    const FPS: f64;
+    /// Why a frame stopped (a CPU's fault).
+    type Stop: Send;
+    /// The machine's sound boards, as the player plays them.
+    type Sound;
+    /// A scripted input (`--input`).
+    type Script;
+
+    /// Frames run so far.
+    fn frames(&self) -> u64;
+    /// Run until the frame count moves on.
+    fn run_frame(&mut self) -> Result<(), Self::Stop>;
+    /// The link board, as the hub reaches it.
+    fn link_port(&mut self) -> &mut dyn LinkPort;
+    /// Load a settings `image` where the game keeps them (`store`) and fit a
+    /// link board that has joined a session.
+    fn join_link(&mut self, store: romset::SettingsStore, image: &[u8]);
+    /// The whole machine's state, and back.
+    fn save_state(&mut self) -> Vec<u8>;
+    fn load_state(&mut self, data: &[u8]) -> Result<(), String>;
+    /// A hash of the machine's state (its part of the combined hash).
+    fn state_hash(&mut self) -> u64;
+    /// Hand the sound boards what the game sent them this frame (None: they
+    /// don't run, and it is dropped).
+    fn send_sound(&mut self, sound: Option<&mut Self::Sound>);
+    /// The sound boards' state, and back (for this machine, just loaded).
+    fn save_sound(sound: &Self::Sound) -> Vec<u8>;
+    fn load_sound(&self, sound: &mut Self::Sound, saved: Vec<u8>) -> Result<(), String>;
+    /// The sound boards' left and right gain.
+    fn set_gain(sound: &Self::Sound, left: f32, right: f32);
+}
+
+// SAFETY: `Machine` isn't `Send` only because the JIT's fast-page table holds raw
+// pointers into memory the same machine owns, and the interpreter's decode
+// cache holds `Rc`s no other machine sees. Nothing in a machine is tied to
+// the thread that made it (its only thread-local, the JIT pool's inline
+// compiler, is for jobs run where they were asked for and is made by the
+// thread that runs them) and nothing is shared between machines but the
+// compile pool's locked queue, so a machine used by one thread at a time,
+// handed over and back by the scope's spawn and join, is as safe as it is
+// on the thread that made it.
+unsafe impl Board for Machine {
+    const FPS: f64 = model2::pacing::FPS;
+    type Stop = i960::cpu::Stop;
+    type Sound = crate::sound::Sound;
+    type Script = model2::input::InputScript;
+
+    fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    fn run_frame(&mut self) -> Result<(), Self::Stop> {
+        let f0 = self.frames;
+        while self.frames == f0 {
+            self.run_slice(u64::MAX)?;
+        }
+        Ok(())
+    }
+
+    fn link_port(&mut self) -> &mut dyn LinkPort {
+        &mut self.bus
+    }
+
+    fn join_link(&mut self, store: romset::SettingsStore, image: &[u8]) {
+        self.bus.settings_load(store, image);
+        let kind = self.bus.link.as_ref().map_or(romset::LinkBoard::Idle, |l| l.kind());
+        self.bus.link = Some(model2::link::Link::new(kind).joined());
+    }
+
+    fn save_state(&mut self) -> Vec<u8> {
+        Machine::save_state(self)
+    }
+
+    fn load_state(&mut self, data: &[u8]) -> Result<(), String> {
+        Machine::load_state(self, data)
+    }
+
+    fn state_hash(&mut self) -> u64 {
+        self.bus.geo.sync();
+        self.bus.state_hash()
+    }
+
+    fn send_sound(&mut self, sound: Option<&mut Self::Sound>) {
+        match sound {
+            Some(snd) => snd.send(&mut self.bus),
+            None => self.bus.uart_log.clear(),
+        }
+    }
+
+    fn save_sound(sound: &Self::Sound) -> Vec<u8> {
+        sound.save()
+    }
+
+    fn load_sound(&self, sound: &mut Self::Sound, saved: Vec<u8>) -> Result<(), String> {
+        sound.load(saved, &self.bus)
+    }
+
+    fn set_gain(sound: &Self::Sound, left: f32, right: f32) {
+        sound.set_gain(left, right)
+    }
+}
 
 /// The games the player splits the screen for, and the most machines on
 /// one screen (the layout's quadrants).
@@ -51,20 +165,12 @@ pub fn max_players(play: &romset::LinkPlay) -> usize {
 
 /// Machine `i`'s settings image (`base`: the settings the session starts from, see
 /// `romset::LinkPlay::base_with_free_play`) with its role and car number set, loaded into
-/// its bus where the game keeps them.
-pub fn load_settings(
-    bus: &mut model2::bus::Model2Bus,
-    play: &romset::LinkPlay,
-    base: Option<&[u8]>,
-    i: usize,
-    nodes: usize,
-) {
+/// the machine where the game keeps them.
+pub fn load_settings<B: Board>(m: &mut B, play: &romset::LinkPlay, base: Option<&[u8]>, i: usize, nodes: usize) {
     let role = *play.roles.get(i).or(play.roles.last()).unwrap();
     let car = play.node_set(i, nodes, &[]);
     let image = play.settings.image(base, play.role_off, role, &car);
-    bus.settings_load(play.settings.store, &image);
-    let kind = bus.link.as_ref().map_or(romset::LinkBoard::Idle, |l| l.kind());
-    bus.link = Some(model2::link::Link::new(kind).joined());
+    m.join_link(play.settings.store, &image);
 }
 
 /// Whether a game starts on free play (the `free_play` setting, `--free-play`): the
@@ -346,13 +452,13 @@ pub struct Seat {
 
 /// The machines beyond the session's own, the hub that joins them, and the
 /// players' seats.
-pub struct LinkSet {
+pub struct LinkSet<B: Board = Machine> {
     /// Seats 1 to n-1 (seat 0 is `Session::machine`).
-    pub machines: Vec<Machine>,
+    pub machines: Vec<B>,
     pub hub: LinkHub,
     /// Their sound boards (None where the audio mode leaves them out), and
     /// seat 0's mode and level.
-    pub sounds: Vec<Option<crate::sound::Sound>>,
+    pub sounds: Vec<Option<B::Sound>>,
     pub audio: Audio,
     pub seats: Vec<Seat>,
     /// The seat the keyboard plays (`sync`), if it holds one.
@@ -360,7 +466,7 @@ pub struct LinkSet {
     /// Where the set's own EEPROMs and saves are (never the player's own).
     pub dir: PathBuf,
     /// Per seat from 1, a scripted input (`--input`, `--input2`..).
-    pub scripts: Vec<Option<model2::input::InputScript>>,
+    pub scripts: Vec<Option<B::Script>>,
     /// Host time the last frame's machines took running (the slowest of
     /// them, the barrier) and the exchange.
     pub last_step: std::time::Duration,
@@ -370,8 +476,8 @@ pub struct LinkSet {
     pub busiest_total: std::time::Duration,
 }
 
-impl LinkSet {
-    pub fn new(machines: Vec<Machine>, hub: LinkHub, sounds: Vec<Option<crate::sound::Sound>>, dir: PathBuf) -> Self {
+impl<B: Board> LinkSet<B> {
+    pub fn new(machines: Vec<B>, hub: LinkHub, sounds: Vec<Option<B::Sound>>, dir: PathBuf) -> Self {
         let n = machines.len() + 1;
         LinkSet {
             scripts: (0..n - 1).map(|_| None).collect(),
@@ -414,21 +520,21 @@ impl LinkSet {
     }
 
     /// Set every sound board's level for the audio mode.
-    pub fn apply_audio(&self, m0: Option<&crate::sound::Sound>) {
+    pub fn apply_audio(&self, m0: Option<&B::Sound>) {
         let n = self.n();
         if let (Some(snd), Some((l, r))) = (m0, self.audio.gains(0, n)) {
-            snd.set_gain(l, r);
+            B::set_gain(snd, l, r);
         }
         for (i, s) in self.sounds.iter().enumerate() {
             if let (Some(snd), Some((l, r))) = (s, self.audio.gains(i + 1, n)) {
-                snd.set_gain(l, r);
+                B::set_gain(snd, l, r);
             }
         }
     }
 
     /// Run one frame of every machine (`m0` is seat 0's) and carry the link
     /// blocks across: each machine on its own thread, the frame a barrier.
-    pub fn step(&mut self, m0: &mut Machine) -> Result<(), i960::cpu::Stop> {
+    pub fn step(&mut self, m0: &mut B) -> Result<(), B::Stop> {
         let t = std::time::Instant::now();
         let mut busiest = std::time::Duration::ZERO;
         let result = std::thread::scope(|sc| {
@@ -443,13 +549,13 @@ impl LinkSet {
                         .spawn_scoped(sc, move || {
                             let m = hand.into_inner();
                             let t = std::time::Instant::now();
-                            run_frame(m).map(|_| t.elapsed())
+                            m.run_frame().map(|_| t.elapsed())
                         })
                         .expect("link machine thread")
                 })
                 .collect();
             let t0 = std::time::Instant::now();
-            let first = run_frame(m0).map(|_| t0.elapsed());
+            let first = m0.run_frame().map(|_| t0.elapsed());
             let mut r = first.map(|d| busiest = busiest.max(d));
             for h in handles {
                 match h.join().expect("a machine's thread panicked") {
@@ -460,9 +566,8 @@ impl LinkSet {
             r
         });
         result?;
-        let frame = m0.frames;
-        let mut buses: Vec<&mut model2::bus::Model2Bus> =
-            std::iter::once(&mut m0.bus).chain(self.machines.iter_mut().map(|m| &mut m.bus)).collect();
+        let frame = m0.frames();
+        let mut buses = ports(m0, &mut self.machines);
         for line in self.hub.exchange(frame, &mut buses) {
             println!("link          frame {frame}: {line}");
         }
@@ -477,27 +582,22 @@ impl LinkSet {
     /// a machine whose board doesn't run).
     pub fn send_sound(&mut self) {
         for (m, s) in self.machines.iter_mut().zip(&mut self.sounds) {
-            match s {
-                Some(snd) => snd.send(&mut m.bus),
-                None => m.bus.uart_log.clear(),
-            }
+            m.send_sound(s.as_mut());
         }
     }
 
     /// The whole set for a save: after the session's own machine's state,
     /// as its "live" tail. Seat 0's sound board state comes in as
     /// `sound0`.
-    pub fn save(&mut self, m0: &mut Machine, sound0: Option<Vec<u8>>) -> Vec<u8> {
+    pub fn save(&mut self, m0: &mut B, sound0: Option<Vec<u8>>) -> Vec<u8> {
         let mut o = b"LINKSET1".to_vec();
         o.push(self.n() as u8);
         put(&mut o, &sound0.unwrap_or_default());
         for (m, s) in self.machines.iter_mut().zip(&self.sounds) {
             put(&mut o, &m.save_state());
-            put(&mut o, &s.as_ref().map(|s| s.save()).unwrap_or_default());
+            put(&mut o, &s.as_ref().map(B::save_sound).unwrap_or_default());
         }
-        let buses: Vec<&mut model2::bus::Model2Bus> =
-            std::iter::once(&mut m0.bus).chain(self.machines.iter_mut().map(|m| &mut m.bus)).collect();
-        let hub = self.hub.save(&buses);
+        let hub = self.hub.save(&ports(m0, &mut self.machines));
         put(&mut o, &hub);
         o
     }
@@ -505,7 +605,7 @@ impl LinkSet {
     /// Load what [`LinkSet::save`] wrote into the other machines and the
     /// hub (seat 0's machine is loaded already); returns seat 0's sound
     /// state.
-    pub fn load(&mut self, m0: &mut Machine, data: &[u8]) -> Result<Vec<u8>, String> {
+    pub fn load(&mut self, m0: &mut B, data: &[u8]) -> Result<Vec<u8>, String> {
         let short = || "link save truncated".to_string();
         let rest = data.strip_prefix(b"LINKSET1").ok_or("not a link play save (a single machine's?)")?;
         let n = *rest.first().ok_or_else(short)? as usize;
@@ -518,19 +618,17 @@ impl LinkSet {
             m.load_state(take(rest, &mut at).ok_or_else(short)?)?;
             let sound = take(rest, &mut at).ok_or_else(short)?;
             if let (Some(snd), false) = (s, sound.is_empty()) {
-                snd.load(sound.to_vec(), &m.bus)?;
+                m.load_sound(snd, sound.to_vec())?;
             }
         }
         let hub = take(rest, &mut at).ok_or_else(short)?;
-        let mut buses: Vec<&mut model2::bus::Model2Bus> =
-            std::iter::once(&mut m0.bus).chain(self.machines.iter_mut().map(|m| &mut m.bus)).collect();
-        self.hub = LinkHub::load(hub, &mut buses)?;
+        self.hub = LinkHub::load(hub, &mut ports(m0, &mut self.machines))?;
         Ok(sound0)
     }
 
     /// FNV of every machine's state hash and the hub's state, the combined
     /// hash `remodel link-run` prints.
-    pub fn combined_hash(&mut self, m0: &mut Machine) -> u64 {
+    pub fn combined_hash(&mut self, m0: &mut B) -> u64 {
         let fold = |mut h: u64, bytes: &[u8]| {
             for &b in bytes {
                 h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
@@ -539,44 +637,27 @@ impl LinkSet {
         };
         let mut h = 0xcbf2_9ce4_8422_2325u64;
         for m in std::iter::once(&mut *m0).chain(self.machines.iter_mut()) {
-            m.bus.geo.sync();
-            h = fold(h, &m.bus.state_hash().to_le_bytes());
+            h = fold(h, &m.state_hash().to_le_bytes());
         }
-        let buses: Vec<&mut model2::bus::Model2Bus> =
-            std::iter::once(&mut m0.bus).chain(self.machines.iter_mut().map(|m| &mut m.bus)).collect();
-        fold(h, &self.hub.save(&buses))
+        fold(h, &self.hub.save(&ports(m0, &mut self.machines)))
     }
 }
 
-/// A machine handed to a thread for one frame.
-///
-/// `Machine` isn't `Send` only because the JIT's fast-page table holds raw
-/// pointers into memory the same machine owns, and the interpreter's decode
-/// cache holds `Rc`s no other machine sees. Nothing in a machine is tied to
-/// the thread that made it (its only thread-local, the JIT pool's inline
-/// compiler, is for jobs run where they were asked for and is made by the
-/// thread that runs them) and nothing is shared between machines but the
-/// compile pool's locked queue, so a machine used by one thread at a time,
-/// handed over and back by the scope's spawn and join, is as safe as it is
-/// on the thread that made it.
-struct Hand<'a>(&'a mut Machine);
+/// Every machine's link board, seat 0's (`m0`) first.
+fn ports<'a, B: Board>(m0: &'a mut B, others: &'a mut [B]) -> Vec<&'a mut dyn LinkPort> {
+    std::iter::once(m0.link_port()).chain(others.iter_mut().map(|m| m.link_port())).collect()
+}
 
-// SAFETY: see `Hand`.
-unsafe impl Send for Hand<'_> {}
+/// A machine handed to a thread for one frame (see [`Board`]'s safety).
+struct Hand<'a, B>(&'a mut B);
 
-impl<'a> Hand<'a> {
-    fn into_inner(self) -> &'a mut Machine {
+// SAFETY: a `Board` may be used from another thread, one at a time.
+unsafe impl<B: Board> Send for Hand<'_, B> {}
+
+impl<'a, B> Hand<'a, B> {
+    fn into_inner(self) -> &'a mut B {
         self.0
     }
-}
-
-/// Run `m` until its frame count moves on.
-fn run_frame(m: &mut Machine) -> Result<(), i960::cpu::Stop> {
-    let f0 = m.frames;
-    while m.frames == f0 {
-        m.run_slice(u64::MAX)?;
-    }
-    Ok(())
 }
 
 fn put(o: &mut Vec<u8>, b: &[u8]) {

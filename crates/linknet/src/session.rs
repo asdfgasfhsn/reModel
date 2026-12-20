@@ -191,6 +191,8 @@ pub struct Session {
     pub me: usize,
     names: Vec<String>,
     pub params: Params,
+    /// The game's frames a second (`Config::fps`): what its frames, D and the lateness are counted in.
+    pub fps: f64,
     peers: Vec<Option<Peer>>,
     nodes_of: Vec<Vec<usize>>,
     n: usize,
@@ -248,8 +250,8 @@ impl Session {
     }
 
     /// A session of `params` as host `me`, on `net`, with the other hosts at `addrs`
-    /// (indexed by host; ours is ignored).
-    pub fn new(net: Net, me: usize, params: Params, addrs: Vec<SocketAddr>) -> Session {
+    /// (indexed by host; ours is ignored), of a game that runs `fps` frames a second.
+    pub fn new(net: Net, me: usize, params: Params, addrs: Vec<SocketAddr>, fps: f64) -> Session {
         let now = net.clock.now();
         let n = params.nodes();
         let nodes_of: Vec<Vec<usize>> =
@@ -286,13 +288,14 @@ impl Session {
         let n_hosts = params.hosts.len();
         let names = crate::names::display_names(&params.hosts.iter().map(|h| h.name.clone()).collect::<Vec<_>>());
         let adaptive = params.auto.map(|(lo, hi)| (lo as usize, hi as usize));
-        let lateness = Lateness::new(n_hosts, me, params.profile);
+        let lateness = Lateness::new(n_hosts, me, params.profile, 1000.0 / fps);
         Session {
             net,
             grace: START_GRACE,
             me,
             names,
             params,
+            fps,
             peers,
             nodes_of,
             n,

@@ -178,6 +178,7 @@ pub fn config(name: &str, lobby: &Lobby) -> Config {
         name: name.into(),
         block: lobby.block,
         max_hosts: 8,
+        fps: model2::pacing::FPS,
         faults: Faults::default(),
         timeout: lobby.timeout,
         check_every: lobby.check_every,

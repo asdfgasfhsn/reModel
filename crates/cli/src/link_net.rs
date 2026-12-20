@@ -285,6 +285,7 @@ fn go(o: &Opts, roms: &RomSet, a: &Args) -> Result<ExitCode, String> {
         name: linknet::name_or_default(&a.name),
         block: play.block as u16,
         max_hosts: play.max_nodes,
+        fps: model2::pacing::FPS,
         faults: a.faults.clone(),
         timeout: Duration::from_secs_f32(a.timeout),
         check_every: a.check_every,

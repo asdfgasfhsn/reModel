@@ -396,6 +396,8 @@ fn overrev(profile: Profile, base: f32, secs: f64) -> World<LinkEnd> {
 
 /// When the last burst of the first spike of `overrev-spike` ends (the next a minute later).
 const SPIKE_END: f64 = 59.5;
+/// The simulated machines' frame period, ms.
+const FRAME_MS: f64 = 1000.0 / model2::pacing::FPS;
 
 #[test]
 fn sharp_meets_the_over_rev_spike_with_at_most_d_5_and_is_back_within_10_s() {
@@ -969,7 +971,7 @@ fn late_a_slow_link_asks_for_its_d_from_the_lateness() {
         assert_eq!(t.d_path.iter().map(|x| x.1).collect::<Vec<_>>(), vec![2, 5], "{}", t.path_text());
         assert!(t.d_reached(0.0, 5).is_some_and(|x| x < 5.0), "{}", t.path_text());
         let p = w.m[0].end.link.need.pairs[0];
-        assert!((p.half - 50.0 / linknet::late::FRAME_MS).abs() < 0.3, "{p:?}");
+        assert!((p.half - 50.0 / FRAME_MS).abs() < 0.3, "{p:?}");
         // The joiner works out the same target (it does not decide).
         assert_eq!(w.m[1].end.link.need.target, Some(5));
         assert!(w.m[1].end.link.rule.is_none());
@@ -991,9 +993,8 @@ fn late_both_ends_measure_a_one_way_stall_alike() {
     let l0 = &w.m[0].end.link.sess.lateness;
     let l1 = &w.m[1].end.link.sess.lateness;
     // Half-sums of 2 frames or more.
-    let late = |h: &linknet::late::Hist| {
-        h.0[linknet::late::Hist::bucket(1.01 * linknet::late::FRAME_MS)..].iter().sum::<u64>()
-    };
+    let late =
+        |h: &linknet::late::Hist| h.0[linknet::late::Hist::bucket(1.01 * FRAME_MS, FRAME_MS)..].iter().sum::<u64>();
     let (a, b) = (late(&l0.hist[1]), late(&l1.hist[0]));
     let (q0, q1) = (l0.quantile_ms(1).unwrap(), l1.quantile_ms(0).unwrap());
     println!("late-stall half-sums of 2 frames or more: m0 {a}, m1 {b}; 99th percentiles {q0:.1} and {q1:.1} ms");
