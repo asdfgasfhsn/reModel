@@ -545,3 +545,57 @@ unchecked). No `SkySpec` needed.
 
 - *Confirmed (by running it, 16:9, `--hud edges`):* the attract text the game slides across the screen (`CREDIT      0`, `INSERT        COIN(S)`) has its words in different thirds at times, and each third's edge rule pulled them apart (frames 1500, 2700, 3240 and 4440 of an attract run; a coin-start run at 11880). Joining the cells of a text row (at most three blank cells between words, pieces at most three rows tall) moves a line as one piece by its centre; docs/play.md, "HUD at the edges". At frame 2520 the game draws `CREDIT 0` tight under `INSERT COIN(S)` (4:3 shows it so); the two lines are one piece four cell rows tall, which did not join the `0` beside it and left it alone in the right third. A tall piece now takes a word beside it across at most two blank cells, the word going by the tall piece's third, and `CREDIT 0` stays together (2026-12-12).
 
+
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`,
+"Surround layers"); the data is `crates/romset/src/games/signals/topskatr.txt`.
+All of it was read with `remodel ram show` over the Novice and Expert tours
+and the 14000-frame attract demo (every 15 to 300 frames, 2026-12), and
+matched to pictures where said. The game keeps no number for its speed (the
+HUD's speed is a dial), so the speed is confirmed as motion only.
+
+- *Confirmed (as motion, not against a readout):* **the speed** is the IEEE
+  single at work RAM `0x582F90`, in units a frame: 0 standing and while the
+  rider is down, 2 to 3 on a Novice run, 5.56 the highest seen in a run
+  (Expert tour, frame 3000 to 8400, 15 frames apart). The surround's
+  maximum, 6, is that rounded up, not a limit the game states. `0x5828A0`
+  holds about 21 times the value (81 at 3.90, 31 at 1.67) and may be the dial;
+  unchecked.
+- *Confirmed (against the HUD, by running it):* **the clock** is the 16-bit
+  word at `0x5830B0`, in frames: the big LIMIT number is floor(v / 60)
+  (v 1203 read 20 at frame 5000 of the Expert tour; v 73 read 1 at frame
+  6130). It read 3659 at the start of the Novice run and 3059 on the Expert
+  course, falls by 1 a frame, rose by 180 (3 s) at checkpoints (2303 to 2183
+  over 300 frames, so 3 s given) and reads 0 at time up and outside a run.
+  `game.time_left` is the word over 3660, so it reads under 1 from the start of
+  the Expert course and reads 1 until a longer start has run down.
+- *Confirmed (by running it):* **the play gate** is derived from that clock
+  (`ge 1`), not a flag the game keeps. The attract demo plays the game: over
+  its 14000 frames the speed word read up to 6.95 and the wipe-out word 10
+  twice, while the clock read 0 at all 45 samples (frames 300 to 13500,
+  300 apart). The character screens after a coin (frames 1400 to 2800 of the
+  Novice tour) hold the speed word at 20.0 with the clock at 0. With the gate
+  both read as absent, so a frame falls back to the controls there. The clock
+  reads above 0 at every sample from the start of a run (frame 3000) to time up.
+  At the start of a run the clock is above 0 a moment before the rider moves
+  (3059 at frames 3040 and 3120 of the Expert tour, speed 0), so the gate opens a little before the speed
+  does. *Unconfirmed:* the continue screen.
+- *Confirmed (against pictures, three tours):* **the wipe-out** is the 32-bit
+  word at `0x582FE0`: 0 riding, 1 for the stumble (the "Trick Miss" banner;
+  1 at frames 3990 to 4075 of the Novice tour, banner at 4025), 10 for a
+  wipe-out with the board off and the rider down (10 at 4560 to 4600 of the
+  Expert tour: board off at 4560, rider down at 4580 and 4600, riding again
+  from 4620; also 5790 to 5825 and 7550 to 7625 of the Novice tour). The table
+  scales it `0 10` as the level `game.wipeout`, so a stumble reads 0.1 and
+  **a wipe-out reads 1.0**; a bind that wants "down" reads 1 and one that wants
+  riding reads 0. A wipe-out lasts about 60 to 80 frames. It is 0 outside a run.
+- *Left out:* the airborne flag (`0x509E65`, a byte: 1 at most samples of a
+  run that jumps every 60 frames, not shown to be the air), the trick points
+  (`0x5DCD70`: matched a pop-up once and read 0 under another) and the score
+  (`0x582FC0`, a counter; no bind wants it). *Not found:* a low-time state
+  (the clock number's yellow ring appears by 1 s; where it starts is not
+  known, so the table has no `game.time_low`), and the START and SELECT lamp
+  bits (the test menu's OUTPUT TEST lists START, SELECT LEFT, SELECT RIGHT
+  and six more lamps; the register bits are not read yet, so a frame lights its
+  deck lamps from the controls, `input.start`, `input.sel1` and `input.sel2`).

@@ -476,6 +476,7 @@ are the same for every game, so a frame is written once for a kind of game:
 | `game.lives.p1`, `.p2`, `game.last_life.p1`, `.p2` | the share of the starting lives; 1 on the last one |
 | `game.ammo.p1`, `.p2` | 1 a full load, 0 the game's reload |
 | `game.wins.p1`, `.p2` | 0 to 1 of the rounds needed |
+| `game.wipeout` | a fall state word as a level, the fall at 1: Top Skater's is 0 riding, 0.1 a stumble, 1.0 a wipe-out |
 | `lamp.start`, `lamp.start2`, `lamp.view1` to `lamp.view4`, `lamp.leader`, `lamp.danger`, `lamp.brake`, `lamp.winner1`, `lamp.winner2` | 0 or 1: the cabinet's lamps as the game's output register holds them |
 | `out.motor1`, `out.motor2`, `out.fire` | 0 or 1: the gun motors and the fire output |
 
@@ -497,6 +498,7 @@ so it cannot say more or less than they do.
 <!-- signals-table:start -->
 | Game | Signals its table provides |
 |---|---|
+| [Top Skater](games/topskatr.md) | `game.speed`, `game.time_left`, `game.wipeout`, `game.playing` |
 | [Sega Ski Super G](games/skisuprg.md) | `game.speed` |
 | [Sega Touring Car Championship](games/stcc.md) | `game.speed`, `game.time_low`, `game.playing` |
 | [Wave Runner](games/waverunr.md) | `game.speed`, `game.playing` |

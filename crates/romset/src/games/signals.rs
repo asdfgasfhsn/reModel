@@ -43,7 +43,7 @@ use crate::signal_port::SignalPort;
 
 /// The game's levels a bind may name, each 0 to 1 unless its table line says
 /// `raw`. A name without the player suffix (`game.health`) is `.p1`.
-pub const LEVELS: [&str; 17] = [
+pub const LEVELS: [&str; 18] = [
     "game.speed",
     "game.rpm",
     "game.gear",
@@ -61,6 +61,7 @@ pub const LEVELS: [&str; 17] = [
     "game.ammo.p2",
     "game.wins.p1",
     "game.wins.p2",
+    "game.wipeout",
 ];
 
 /// The signals that say a credit is in play: any player, then each.
@@ -595,6 +596,24 @@ mod tests {
         f.ram[0..4].copy_from_slice(&(-3.0f32).to_le_bytes());
         assert_eq!(level(&flt, &f, "game.speed"), Some(0.0));
         assert_eq!(Table::default().read(&f), Values::default());
+    }
+
+    #[test]
+    fn a_state_word_reads_as_a_level_with_its_down_state_at_one() {
+        // Top Skater's wipe-out word: 0 riding, 1 a stumble, 10 down.
+        let t = parse("game.wipeout|0x500008:l|0 10|n\n").unwrap();
+        let mut f = fake();
+        for (word, want) in [(0u32, 0.0), (1, 0.1), (10, 1.0), (11, 1.0)] {
+            f.ram[8..12].copy_from_slice(&word.to_le_bytes());
+            assert_eq!(level(&t, &f, "game.wipeout"), Some(want), "{word}");
+        }
+        // The shipped table has it, with the clock's gate.
+        let g = crate::games::find("topskatr").unwrap();
+        let t = parse(crate::games::signals_text(g)).unwrap();
+        let names = t.provided();
+        for n in ["game.speed", "game.time_left", "game.wipeout", "game.playing"] {
+            assert!(names.contains(&n), "{n}");
+        }
     }
 
     #[test]
