@@ -304,8 +304,8 @@ fn parse_box(s: &str) -> Option<[f32; 4]> {
 fn parse_on(tail: &[&str], what: &str) -> Result<Option<usize>, String> {
     match tail {
         [] => Ok(None),
-        ["on", side] if side.eq_ignore_ascii_case("left") => Ok(Some(0)),
-        ["on", side] if side.eq_ignore_ascii_case("right") => Ok(Some(1)),
+        [on, side] if on.eq_ignore_ascii_case("on") && side.eq_ignore_ascii_case("left") => Ok(Some(0)),
+        [on, side] if on.eq_ignore_ascii_case("on") && side.eq_ignore_ascii_case("right") => Ok(Some(1)),
         _ => Err(format!("{what}: only `on left` or `on right` may follow the box")),
     }
 }
