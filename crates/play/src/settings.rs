@@ -127,6 +127,67 @@ pub const PRESET_KEYS: [&str; 18] = [
     "run_ahead",
 ];
 
+/// The Aspect row: the shape the game's picture is drawn at in a window
+/// (docs/bezels-reference.md, "Picture shapes and ultra-wide displays"). Kept
+/// in the `wide` key: `true` is Fit, `false` is 4:3 (as in every earlier
+/// build) and `16:9` is the newer choice. A build that does not know `16:9`
+/// logs the line and keeps its default, which is Fit.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Aspect {
+    /// The window's own shape, from 4:3 to 32:9: the game drawn wider than its frame.
+    #[default]
+    Fit,
+    /// The original 4:3.
+    Four3,
+    /// The window's own shape up to 16:9; a wider window has the picture at 16:9, centred,
+    /// with the sides drawn as beside a 4:3 picture.
+    Wide169,
+}
+
+impl Aspect {
+    /// The value in the settings files (`wide = ...`) and `--aspect`'s argument.
+    pub fn name(self) -> &'static str {
+        match self {
+            Aspect::Fit => "true",
+            Aspect::Four3 => "false",
+            Aspect::Wide169 => "16:9",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Aspect::Fit => "Fit the window",
+            Aspect::Four3 => "4:3",
+            Aspect::Wide169 => "16:9",
+        }
+    }
+
+    /// `true`/`false` (and `fit`, `4:3`) as the files and `--aspect` write them, and `16:9`.
+    pub fn parse(v: &str) -> Option<Aspect> {
+        match v.trim() {
+            "true" | "fit" => Some(Aspect::Fit),
+            "false" | "4:3" => Some(Aspect::Four3),
+            "16:9" => Some(Aspect::Wide169),
+            _ => None,
+        }
+    }
+
+    /// The game is drawn wider than 4:3 for some windows (the HUD position row applies).
+    pub fn wide(self) -> bool {
+        self != Aspect::Four3
+    }
+
+    /// The shape of the picture in a window of shape `window` (width over height):
+    /// `lo` to `hi` is the widest the game's view goes (4:3 to 32:9).
+    pub fn picture(self, window: f32, lo: f32, hi: f32) -> f32 {
+        match self {
+            Aspect::Fit => window.clamp(lo, hi),
+            Aspect::Four3 => lo,
+            Aspect::Wide169 => window.clamp(lo, (16.0 / 9.0f32).min(hi)),
+        }
+    }
+}
+
 /// The Picture page's bezel rows: the frame (or the cabinet's art), what to
 /// do when the picture is shaped unlike it, the edge glow and the lighting.
 /// The player's, whatever the style.
@@ -159,9 +220,9 @@ pub struct GameSettings {
     pub sfx_db: f32,
     pub music_db: f32,
     pub hud_edges: bool,
-    /// Draw the game wider than its 4:3 frame to fill a wide window (else
-    /// the 4:3 picture, with the bezel beside it if `bezel`).
-    pub wide: bool,
+    /// The picture's shape: fit the window (the game wider than its 4:3
+    /// frame), 4:3 (with the bezel beside it if `bezel`) or 16:9 (key `wide`).
+    pub aspect: Aspect,
     /// The game's bezel: the player's frame (`bezel_frame`) or the built-in
     /// art beside a 4:3 picture in a wider window. False: none (Off).
     pub bezel: bool,
@@ -299,7 +360,7 @@ impl Default for GameSettings {
             sfx_db: model2::audio::DEFAULT_MIX.0,
             music_db: model2::audio::DEFAULT_MIX.1,
             hud_edges: true,
-            wide: true,
+            aspect: Aspect::Fit,
             bezel: true,
             bezel_frame: String::new(),
             bezel_wide: Default::default(),
@@ -436,7 +497,7 @@ impl GameSettings {
             "sfx_db" => self.sfx_db.to_string(),
             "music_db" => self.music_db.to_string(),
             "hud_edges" => self.hud_edges.to_string(),
-            "wide" => self.wide.to_string(),
+            "wide" => self.aspect.name().to_string(),
             "bezel" => self.bezel.to_string(),
             "bezel_frame" => self.bezel_frame.clone(),
             "bezel_wide" => self.bezel_wide.name().to_string(),
@@ -522,7 +583,7 @@ impl GameSettings {
             "sfx_db" => db(v).map(|x| self.sfx_db = x).is_some(),
             "music_db" => db(v).map(|x| self.music_db = x).is_some(),
             "hud_edges" => flag(v).map(|x| self.hud_edges = x).is_some(),
-            "wide" => flag(v).map(|x| self.wide = x).is_some(),
+            "wide" => Aspect::parse(v).map(|x| self.aspect = x).is_some(),
             // `on` and `auto` are the Auto row, `off` the Off row.
             "bezel" => match v {
                 "true" | "on" | "auto" => {
@@ -2087,12 +2148,35 @@ mod tests {
     }
 
     #[test]
+    fn aspect_16_9_is_a_value_of_wide_and_older_values_keep_their_meaning() {
+        let mut g = GameSettings::default();
+        assert_eq!(g.aspect, Aspect::Fit);
+        for (text, want) in [("true", Aspect::Fit), ("false", Aspect::Four3), ("16:9", Aspect::Wide169)] {
+            assert!(g.set("wide", text), "{text}");
+            assert_eq!(g.aspect, want);
+            assert_eq!(g.get("wide"), text, "written back as it was read");
+        }
+        assert!(!g.set("wide", "21:9") && g.aspect == Aspect::Wide169, "an unknown shape changes nothing");
+        // As a file says it (True, quotes) and in a game's layer.
+        let s = Settings::parse("wide = \"16:9\"\n");
+        assert_eq!(s.defaults.get("wide").map(String::as_str), Some("16:9"));
+        // The shapes: 16:9 is the window's up to 16:9, then 16:9; Fit up to 32:9; 4:3 always.
+        let (lo, hi) = (4.0 / 3.0, 32.0 / 9.0);
+        let at = |a: Aspect, w: f32| a.picture(w, lo, hi);
+        assert_eq!(at(Aspect::Wide169, 21.0 / 9.0), 16.0 / 9.0);
+        assert_eq!(at(Aspect::Wide169, 1.5), 1.5, "narrower than 16:9 it fits");
+        assert_eq!(at(Aspect::Wide169, 1.0), lo);
+        assert_eq!(at(Aspect::Fit, 21.0 / 9.0), 21.0 / 9.0);
+        assert_eq!(at(Aspect::Four3, 21.0 / 9.0), lo);
+    }
+
+    #[test]
     fn layers_in_order() {
         let mut s = Settings::parse("sfx_db = 4\nmusic_db = -2\nbezel = false\n");
         s = with_game(s, "hotd", &[("sfx_db", "6"), ("wide", "false"), ("smooth", "nonsense")]);
         s.cli.insert("music_db".into(), "-12".into());
         let (v, src) = s.resolve("hotd");
-        assert_eq!((v.sfx_db, v.music_db, v.bezel, v.wide, v.smooth), (6.0, -12.0, false, false, false));
+        assert_eq!((v.sfx_db, v.music_db, v.bezel, v.aspect, v.smooth), (6.0, -12.0, false, Aspect::Four3, false));
         let at = |k: &str| src[KEYS.iter().position(|x| *x == k).unwrap()];
         assert_eq!(at("sfx_db"), Source::Game);
         assert_eq!(at("music_db"), Source::CommandLine);
@@ -2102,7 +2186,7 @@ mod tests {
         // directory, or empty), the rest the same.
         s.games.insert("stcc".into(), Layer::new());
         let (v, _) = s.resolve("stcc");
-        assert_eq!((v.sfx_db, v.music_db, v.wide), (4.0, -12.0, true));
+        assert_eq!((v.sfx_db, v.music_db, v.aspect), (4.0, -12.0, Aspect::Fit));
     }
 
     #[test]

@@ -329,7 +329,7 @@ impl Menu {
             }
         }
         let (picture, sound, speed) = summary(settings, view.game);
-        let aspect = if settings.wide { "Fit the window" } else { "4:3" };
+        let aspect = settings.aspect.label();
         let rom = view.system.map(|v| v.rom.clone()).unwrap_or_default();
         let s = theme::scale(ctx);
         let hints = if self.pad_used {

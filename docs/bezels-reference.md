@@ -263,14 +263,27 @@ there are.
 
 ## Picture shapes and ultra-wide displays
 
-The picture is 4:3 with Aspect "4:3", else the window's own shape (between
-4:3 and 32:9). Where it has the shape of the frame's window (within 4%) the
+The picture is 4:3 with Aspect "4:3", 16:9 with Aspect "16:9" (the window's
+own shape in a window narrower than that, as Fit), else the window's own
+shape (between 4:3 and 32:9). Where it has the shape of the frame's window (within 4%) the
 art is drawn as it was made. Otherwise **Wide picture** decides: **Stretch frame**
 (the default) keeps the corners at their size and stretches the edges (nine
 slices; the borders may shrink to half to keep the picture most of the
 window's height), **Plain frame** draws a plain frame in the art's colour,
 **No frame** draws none (the built-in strips, if any, beside a 4:3 picture). A
 `stretch = no` frame draws a plain frame where Stretch would stretch.
+
+*Aspect 16:9 on an ultra-wide display.* The game draws its wide view at 16:9,
+centred, and the window's sides (21:9, 32:9) are treated as beside a 4:3
+picture: the built-in strips, the Edge glow spill and speed lines when a
+frame's layers ask for them, and lighting. Nothing is drawn into the sides
+by the game, so the HUD, the light guns and the mouse see the 16:9 view as
+they do under Fit (the sides count as off the screen). With a frame of your
+own, 16:9 is the picture shape that goes into the stretch below, and the
+1.34 cap is unchanged. In a window narrower than 16:9 it behaves as Fit.
+The setting is the `wide` key (`wide = 16:9`; `true` is Fit and `false`
+4:3, as before) and `--aspect 16:9`; a build from before 16:9 logs the line
+and keeps Fit.
 
 *Ultra-wide displays.* A stretched picture is capped in shape: it is at
 most 1.34 times wider than the art's window is (so 16:9 in a frame made for

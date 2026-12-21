@@ -1109,7 +1109,7 @@ fn advanced_rows(ui: &mut egui::Ui, adv: &mut Adv, s: &mut GameSettings, view: &
             "Shows each a frame later.",
         );
     }
-    if s.wide {
+    if s.aspect.wide() {
         let mut edges = s.hud_edges;
         if adv.choose(
             ui,

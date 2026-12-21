@@ -117,8 +117,11 @@ usage: remodel-play [options]
   --no-sound         don't run the sound boards
   --hud center|edges wide windows: keep the HUD centred, or move each HUD
                      element to the nearest screen edge (default edges)
-  --aspect fit|4:3   fit the window, drawing the game wider than its frame
-                     (the default), or keep its 4:3 picture
+  --aspect fit|4:3|16:9
+                     fit the window, drawing the game wider than its frame
+                     (the default), keep its 4:3 picture, or draw it at 16:9
+                     (up to the window's shape, centred in a wider one, with
+                     the bezel and the glow beside it)
   --bezel auto|off|FILE
                      the game's bezel: your frame from the bezels folder
                      (by set, kind, board), else the built-in art beside a
@@ -896,12 +899,13 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                 cli("hud_edges", &edges.to_string());
             }
             "--aspect" => {
-                let wide = match value()?.as_str() {
-                    "fit" => true,
-                    "4:3" => false,
-                    _ => return Err("--aspect wants fit or 4:3".into()),
+                let aspect = match value()?.as_str() {
+                    "fit" => settings::Aspect::Fit,
+                    "4:3" => settings::Aspect::Four3,
+                    "16:9" => settings::Aspect::Wide169,
+                    _ => return Err("--aspect wants fit, 4:3 or 16:9".into()),
                 };
-                cli("wide", &wide.to_string());
+                cli("wide", aspect.name());
             }
             "--bezel" => {
                 // on or auto: Auto; off: none; else a file in the bezels folder.
@@ -3425,7 +3429,7 @@ impl Play {
         self.sync_surface_copy();
         if frame_changed
             || old.hud_edges != new.hud_edges
-            || old.wide != new.wide
+            || old.aspect != new.aspect
             || old.bezel_wide != new.bezel_wide
             || old.bezel_fill != new.bezel_fill
             || old.surround() != new.surround()
@@ -3460,7 +3464,7 @@ impl Play {
             }
             return (view, (px, py));
         }
-        let a = if self.values.wide { aspect.clamp(ASPECTS.0, ASPECTS.1) } else { ASPECTS.0 };
+        let a = self.values.aspect.picture(aspect, ASPECTS.0, ASPECTS.1);
         let vh = if a < aspect { h } else { (w as f32 / a) as u32 };
         let hud = if self.values.hud_edges { model2::video::Hud::Edges } else { model2::video::Hud::Center };
         let mut view = model2::video::View::new(vh.max(1) as usize, a, hud);
@@ -3481,7 +3485,7 @@ impl Play {
         self.photo.is_none().then_some(())?;
         self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
         let window = w as f32 / h.max(1) as f32;
-        let pa = if self.values.wide { window.clamp(ASPECTS.0, ASPECTS.1) } else { ASPECTS.0 };
+        let pa = self.values.aspect.picture(window, ASPECTS.0, ASPECTS.1);
         let mut plan = f.plan_fill(self.values.bezel_wide, pa, self.values.surround(), self.values.bezel_fill)?;
         // A sidecar's `wide = spill` with Edge glow off needs the surface
         // copy the spill reads; without it the fill is dark.
@@ -3594,6 +3598,17 @@ impl Play {
         bezel_light::effective(self.values.lighting, suggested, art && can_copy && self.photo.is_none())
     }
 
+    /// The widening a view counts for the built-in strips: a wide view draws the
+    /// game where they would go, except at Aspect 16:9, which holds the picture
+    /// at 16:9 and leaves the sides of a wider window to the strips (and the glow).
+    fn strip_pad(&self, pad: f32) -> f32 {
+        if self.values.aspect == settings::Aspect::Wide169 {
+            0.0
+        } else {
+            pad
+        }
+    }
+
     /// Where the built-in strips' art goes when this pass draws it (lit):
     /// `bezel::layout`, with the same conditions as `bezel_at`.
     fn strip_rect(&self, w: u32, pic: [u32; 4], pad: f32, snap: bool) -> Option<[f32; 4]> {
@@ -3605,7 +3620,7 @@ impl Play {
         if self.lighting_for(true, snap, false) == bezel_frame::Lighting::Off {
             return None;
         }
-        bezel::layout(w, (pic[0], pic[1], pic[2], pic[3]), pad, b.size)
+        bezel::layout(w, (pic[0], pic[1], pic[2], pic[3]), self.strip_pad(pad), b.size)
     }
 
     /// The surface is copyable (`COPY_SRC`) just while a surround job reads
@@ -3717,7 +3732,7 @@ impl Play {
                 && self.session.as_ref().is_some_and(|s| !s.preview && s.link.is_none())
         })?;
         let pic = (origin.0, origin.1, view.width as u32, view.height as u32);
-        let rect = bezel::layout(w, pic, view.pad, b.size)?;
+        let rect = bezel::layout(w, pic, self.strip_pad(view.pad), b.size)?;
         // Lit, the surround pass draws the strips instead.
         if self.strip_rect(w, [pic.0, pic.1, pic.2, pic.3], view.pad, snap).is_some() {
             return None;
@@ -7147,7 +7162,7 @@ impl Play {
             settings: {
                 let (picture, sound, speed) = menu::summary(&self.values, None);
                 launcher::SettingsLine {
-                    display: if self.values.wide { "Fit the window" } else { "4:3" }.to_string(),
+                    display: self.values.aspect.label().to_string(),
                     picture: picture.to_string(),
                     sound,
                     speed,
@@ -9075,6 +9090,32 @@ mod backup_tests {
 
 #[cfg(test)]
 mod tests {
+    use crate::{settings, ASPECTS};
+    /// Aspect 16:9 on a 21:9 window: the picture is 16:9 and centred, and the
+    /// mouse maps through it (the sides are off the game, as with a gun pointed
+    /// off the screen).
+    #[test]
+    fn the_mouse_aims_through_a_16_9_picture_in_a_21_9_window() {
+        let (w, h) = (2560u32, 1080u32);
+        let window = w as f32 / h as f32;
+        let a = settings::Aspect::Wide169.picture(window, ASPECTS.0, ASPECTS.1);
+        let vh = if a < window { h } else { (w as f32 / a) as u32 };
+        let view = model2::video::View::new(vh as usize, a, model2::video::Hud::Edges);
+        let origin = ((w - view.width as u32) / 2, (h - view.height as u32) / 2);
+        assert_eq!((view.width, view.height, origin), (1920, 1080, (320, 0)));
+        let aim = |x: f32, y: f32| view.to_view_fraction(x - origin.0 as f32, y - origin.1 as f32);
+        let (fx, fy) = aim(1280.0, 540.0).expect("the window's centre is on the game");
+        assert!((fx - 0.5).abs() < 0.01 && (fy - 0.5).abs() < 0.01, "{fx} {fy}");
+        // The 4:3 game is centred in the 16:9 view: its edges are where the view's pad ends.
+        let left = view.pad * view.sx;
+        assert!(aim(origin.0 as f32 + left - 2.0, 540.0).is_none(), "the widened area is off the screen");
+        assert!(aim(origin.0 as f32 + left + 2.0, 540.0).is_some());
+        assert!(aim(100.0, 540.0).is_none(), "the bars beside the 16:9 picture are off it");
+        // Fit would have drawn the window's whole width; both centre the same point.
+        let fit = settings::Aspect::Fit.picture(window, ASPECTS.0, ASPECTS.1);
+        assert!(fit > a);
+    }
+
     use super::{motion_change, refresh_divisor, refreshes_gone, runs_alone, ResumeWatch};
 
     /// `REMODEL_TEST_NET_PAUSE` (the races' pauses): each SECS@AT is a pause from AT s for

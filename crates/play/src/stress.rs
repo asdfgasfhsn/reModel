@@ -13,7 +13,7 @@ use crate::settings::Preset;
 /// values it takes (a test checks they parse). Controls are not here: they
 /// are tuned live and have no graphics to hang on.
 pub const CHOICES: &[(&str, &[&str])] = &[
-    ("wide", &["true", "false"]),
+    ("wide", &["true", "false", "16:9"]),
     ("bezel", &["true", "false"]),
     ("bezel_frame", &["default.png", "kind-driving.png", "kind-driving.webp", "no-such-frame.png"]),
     ("bezel_wide", &["stretch", "frame", "hide"]),

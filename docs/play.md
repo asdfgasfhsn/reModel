@@ -3601,7 +3601,10 @@ events only, not yet with a real pad.
   Under System settings the same rows are the defaults, and the foot says
   which games keep their own.
   - **Display**: the aspect (fit the window, the default, drawing the game
-    wider than its frame from 4:3 to 32:9; or 4:3, `--aspect 4:3`), where
+    wider than its frame from 4:3 to 32:9; 4:3, `--aspect 4:3`; or 16:9,
+    `--aspect 16:9`, which stops the picture at 16:9 and leaves the sides of a
+    wider window to the bezel and the glow; the setting is `wide`, with
+    `16:9` as a third value beside `true` and `false`), where
     the HUD goes on wide windows (shown for fit the window), fullscreen (as F11), and the
     performance overlay (Off, Compact, Full) with its corner ("Performance
     overlay", above; player-wide, as fullscreen is), and variable refresh

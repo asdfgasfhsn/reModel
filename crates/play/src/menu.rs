@@ -33,7 +33,7 @@ use crate::focus::Focus;
 use crate::hints::{run_ahead_help, run_ahead_max, run_ahead_shown, RUN_AHEAD};
 use crate::launcher::{Nav, DIM};
 use crate::saves::{self, SlotInfo};
-use crate::settings::{GameSettings, Preset, KEYS};
+use crate::settings::{Aspect, GameSettings, Preset, KEYS};
 
 mod cheats;
 mod controls;
@@ -1028,7 +1028,7 @@ impl Menu {
                     if focus.menu_row(ui, "Picture", &format!("{picture} ›")) {
                         go = Some((Page::Picture, Tab::Display));
                     }
-                    let aspect = if settings.wide { "Fit the window" } else { "4:3" };
+                    let aspect = settings.aspect.label();
                     if focus.menu_row(ui, "Display", &format!("{aspect} ›")) {
                         go = Some((Page::Settings, Tab::Display));
                     }
@@ -1799,12 +1799,16 @@ fn display_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, prefs:
     rows.choose(
         ui,
         "Aspect",
-        &mut s.wide,
-        &[(true, "Fit the window"), (false, "4:3")],
+        &mut s.aspect,
+        &[
+            (crate::settings::Aspect::Fit, "Fit the window"),
+            (crate::settings::Aspect::Four3, "4:3"),
+            (crate::settings::Aspect::Wide169, "16:9"),
+        ],
         "Fit the window draws the game wider than its 4:3 frame to fill the window. 4:3 keeps the original shape, \
-         with the cabinet's bezel beside it in a wider window.",
+         with the bezel beside it. 16:9 stops there: a wider window gets the bezel and glow at the sides.",
     );
-    if s.wide {
+    if s.aspect.wide() {
         rows.choose(
             ui,
             "HUD position",
@@ -2696,7 +2700,7 @@ mod tests {
                     let ra = |n: u32| if dropped { 0 } else { n };
                     for settings in [
                         GameSettings::default(),
-                        GameSettings { wide: false, pack: true, run_ahead: ra(3), ..Default::default() },
+                        GameSettings { aspect: Aspect::Four3, pack: true, run_ahead: ra(3), ..Default::default() },
                         GameSettings { geo_chip: true, run_ahead: ra(9), ..Default::default() },
                     ] {
                         for tab in Tab::ALL {
@@ -2923,13 +2927,18 @@ mod tests {
     #[test]
     fn rows_change_with_left_and_right() {
         let mut r = Rig::new("topskatr");
-        assert!(r.s.wide);
-        // Aspect: right to 4:3 (left again at the end of the choices does
-        // nothing); the HUD row goes, Left back to Fit the window brings it.
-        r.open_settings().run(&[&[Nav::Right], &[Nav::Right]]);
-        assert!(!r.s.wide);
+        assert_eq!(r.s.aspect, Aspect::Fit);
+        // Aspect: right to 4:3, where the HUD row goes, and on to 16:9, where it
+        // is back (right again at the end of the choices does nothing); Left
+        // twice goes back to Fit the window.
+        r.open_settings().run(&[&[Nav::Right]]);
+        assert_eq!(r.s.aspect, Aspect::Four3);
+        r.run(&[&[Nav::Right]]);
+        assert_eq!(r.s.aspect, Aspect::Wide169);
+        r.run(&[&[Nav::Right]]);
+        assert_eq!(r.s.aspect, Aspect::Wide169);
         r.run(&[&[Nav::Left], &[Nav::Left]]);
-        assert!(r.s.wide);
+        assert_eq!(r.s.aspect, Aspect::Fit);
         r.run(&[&[Nav::Down], &[Nav::Right]]);
         assert!(!r.s.hud_edges, "At the edges is the first choice: right goes on to Centred");
     }
@@ -2945,7 +2954,7 @@ mod tests {
         // 4:3: no HUD row; Fullscreen is the second.
         let mut r = Rig::new("topskatr");
         r.open_settings().run(&[&[Nav::Right], &[Nav::Down], &[Nav::Accept]]);
-        assert!(!r.s.wide && r.s.hud_edges);
+        assert!(r.s.aspect == Aspect::Four3 && r.s.hud_edges);
     }
 
     /// The Picture page's Bezel rows: five, always there, in the same order
@@ -3218,7 +3227,7 @@ mod tests {
         assert_eq!(r.menu.tab, Tab::Display);
         // The arrow keys move and change a row like the pad's d-pad.
         r.frame(&[], vec![key(egui::Key::ArrowRight, false)]);
-        assert!(!r.s.wide);
+        assert_eq!(r.s.aspect, Aspect::Four3);
         assert!(!r.menu.pad_used, "the keyboard isn't the pad");
         assert!(r.menu.keys_used);
     }
@@ -3295,9 +3304,9 @@ mod tests {
         // test: "System: 4:3" beside it), the HUD and the rest inherited.
         let mut r = Rig::new("topskatr");
         let mut i = inherit(&["wide"]);
-        i.system.wide = false;
+        i.system.aspect = Aspect::Four3;
         r.inherit = Some(i);
-        r.s.wide = true;
+        r.s.aspect = Aspect::Fit;
         r.open_tab(Tab::Display);
         assert!(r.shows("System: 4:3"), "{:?}", r.texts);
         assert!(r.shows("Top Skater"), "the game's tag: {:?}", r.texts);
