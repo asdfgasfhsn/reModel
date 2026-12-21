@@ -16,8 +16,9 @@ prompt  ->  make bezel-gen  ->  make bezel-cut  ->  make bezel-sidecar  ->  remo
 The prompts and the recipes (one small file a frame, below) are in git.
 Everything made is not: generated images, cut frames and contact sheets go
 to `out/bezel-art/` and `out/scratch/bezel-sheet/`, which are git-ignored.
-The shipped examples are the six frames made for the 0.22.0 work
-(`tools/bezel-art/recipes/`, `tools/bezel-art/prompts/`).
+The recipes and prompts of the showcase frames made for the 0.22.0 work are in
+`tools/bezel-art/recipes/` and `tools/bezel-art/prompts/`; the frames' art
+itself goes in `assets/bezels` once it is approved.
 
 The tools are standard-library Python 3 and ImageMagick (`magick`, or
 `convert` and `identify` of ImageMagick 6). The sheet also needs `sway` and a

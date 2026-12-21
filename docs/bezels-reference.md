@@ -108,9 +108,13 @@ only Frame Off dims the rows under it. The six keys (`bezel`, `bezel_frame`,
 the picture style: choosing a style does not set them, and the Picture page's
 reset drops them with the rest.
 
+*Going back to 0.21.x.* A 0.21.x build ignores `wide = 16:9` and the six keys
+above, and the next time it saves a game's settings file it drops them from
+that file; settings written in 0.22.0 do not survive a run of the older build.
+
 ## Which frame is used
 
-**Where.** Frames go in `<data>/bezels/` (the data folder is as in "Files" in docs/play.md). With Frame not Off and a game playing alone,
+**Where.** Frames go in `<data>/bezels/` (the data folder is as in "Files" in docs/play.md). With Frame not Off and a game played alone or over the network,
 the player looks for the first of these that exists, each as `.png`, `.webp`,
 `.jpg` or `.jpeg`. They are the same scopes, in the same order, as the
 settings files (see "Files" in docs/play.md):
@@ -295,9 +299,7 @@ they do under Fit (the sides count as off the screen). With a frame of your
 own, 16:9 is the picture shape that goes into the stretch below, and the
 1.34 cap is unchanged. In a window narrower than 16:9 it behaves as Fit.
 The setting is the `wide` key (`wide = 16:9`; `true` is Fit and `false`
-4:3, as before) and `--aspect 16:9`; a 0.21.x build does not know
-`16:9`, logs the line and ignores it, so it uses the value from the layer below
-(a scope, the all-games settings or the default, Fit).
+4:3, as before) and `--aspect 16:9`.
 
 *Ultra-wide displays.* A stretched picture is capped in shape: it is at
 most 1.34 times wider than the art's window is (so 16:9 in a frame made for
