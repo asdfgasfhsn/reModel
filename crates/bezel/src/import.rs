@@ -133,10 +133,14 @@ pub fn resolve_path(base: &Path, raw: &str) -> Result<PathBuf, String> {
         return Err(format!("the image path {raw} is a Windows drive or network path; copy the image next to the cfg"));
     }
     if p.starts_with('~') {
-        return Err(format!("the image path {raw} starts with ~, which is not expanded here; use a path next to the cfg"));
+        return Err(format!(
+            "the image path {raw} starts with ~, which is not expanded here; use a path next to the cfg"
+        ));
     }
     if !p.starts_with('/') && p.split('/').any(|c| c == "..") {
-        return Err(format!("the image path {raw} climbs out of the cfg's folder with ..; copy the image next to the cfg"));
+        return Err(format!(
+            "the image path {raw} climbs out of the cfg's folder with ..; copy the image next to the cfg"
+        ));
     }
     let p = PathBuf::from(p);
     Ok(if p.is_absolute() { p } else { base.join(p) })
@@ -189,8 +193,9 @@ fn choose_overlay(cfg_path: &Path, cfg: &[(String, String)], notes: &mut Vec<Str
     let mut first_err: Option<String> = None;
     let mut portrait: Option<(usize, PathBuf)> = None;
     for (i, raw) in &found {
-        let named_portrait = get(cfg, &format!("overlay{i}_name"))
-            .is_some_and(|n| n.to_ascii_lowercase().contains("portrait") || n.to_ascii_lowercase().contains("vertical"));
+        let named_portrait = get(cfg, &format!("overlay{i}_name")).is_some_and(|n| {
+            n.to_ascii_lowercase().contains("portrait") || n.to_ascii_lowercase().contains("vertical")
+        });
         let path = match resolve_path(base, raw) {
             Ok(p) => p,
             Err(e) => {
@@ -243,7 +248,8 @@ fn choose_overlay(cfg_path: &Path, cfg: &[(String, String)], notes: &mut Vec<Str
 
 fn viewport_of(cfg: &[(String, String)]) -> Option<[f64; 4]> {
     let n = |k: &str| get(cfg, k).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
-    let (x, y, w, h) = (n("custom_viewport_x")?, n("custom_viewport_y")?, n("custom_viewport_width")?, n("custom_viewport_height")?);
+    let (x, y, w, h) =
+        (n("custom_viewport_x")?, n("custom_viewport_y")?, n("custom_viewport_width")?, n("custom_viewport_height")?);
     (w > 0.0 && h > 0.0).then_some([x, y, w, h])
 }
 
@@ -259,7 +265,8 @@ pub fn import(src: &Path, o: &Options) -> Result<Outcome, String> {
         b.truncate(n);
         b
     };
-    let is_image = head.starts_with(b"\x89PNG") || head.starts_with(&[0xFF, 0xD8]) || (head.len() > 12 && &head[..4] == b"RIFF");
+    let is_image =
+        head.starts_with(b"\x89PNG") || head.starts_with(&[0xFF, 0xD8]) || (head.len() > 12 && &head[..4] == b"RIFF");
 
     let mut viewport = o.viewport;
     let mut screen = o.screen;
@@ -269,24 +276,29 @@ pub fn import(src: &Path, o: &Options) -> Result<Outcome, String> {
         notes.push(format!("source: image {}", src.display()));
     } else {
         let cfg = read_cfg(src)?;
-        let (overlay_cfg_path, overlay_cfg, game_cfg) = if get(&cfg, "overlay0_overlay").is_some() || get(&cfg, "overlays").is_some() {
-            (src.to_path_buf(), cfg, None)
-        } else if let Some(io) = get(&cfg, "input_overlay") {
-            let p = resolve_path(src.parent().unwrap_or(Path::new(".")), io)?;
-            notes.push(format!("game config: its overlay is {}", p.display()));
-            if !is_image_name(&p) {
-                let c = read_cfg(&p)?;
-                (p, c, Some(cfg))
+        let (overlay_cfg_path, overlay_cfg, game_cfg) =
+            if get(&cfg, "overlay0_overlay").is_some() || get(&cfg, "overlays").is_some() {
+                (src.to_path_buf(), cfg, None)
+            } else if let Some(io) = get(&cfg, "input_overlay") {
+                let p = resolve_path(src.parent().unwrap_or(Path::new(".")), io)?;
+                notes.push(format!("game config: its overlay is {}", p.display()));
+                if !is_image_name(&p) {
+                    let c = read_cfg(&p)?;
+                    (p, c, Some(cfg))
+                } else {
+                    return Err(format!("{}: input_overlay names an image, not an overlay cfg", src.display()));
+                }
             } else {
-                return Err(format!("{}: input_overlay names an image, not an overlay cfg", src.display()));
-            }
-        } else {
-            return Err(format!(
-                "{}: no overlay in it: it has neither overlayN_overlay lines nor an input_overlay line",
-                src.display()
-            ));
-        };
-        notes.push(format!("source: {} {}", if game_cfg.is_some() { "game config" } else { "overlay cfg" }, src.display()));
+                return Err(format!(
+                    "{}: no overlay in it: it has neither overlayN_overlay lines nor an input_overlay line",
+                    src.display()
+                ));
+            };
+        notes.push(format!(
+            "source: {} {}",
+            if game_cfg.is_some() { "game config" } else { "overlay cfg" },
+            src.display()
+        ));
         let chosen = choose_overlay(&overlay_cfg_path, &overlay_cfg, &mut notes)?;
         image_path = chosen.image;
         let full_screen = chosen.full_screen;
@@ -340,7 +352,9 @@ pub fn import(src: &Path, o: &Options) -> Result<Outcome, String> {
     // The window.
     let mut win: [f64; 4] = if let Some([vx, vy, vw, vh]) = viewport {
         let [sw, sh] = screen.unwrap_or_else(|| {
-            notes.push("no screen size (--screen WxH or video_fullscreen_x/y): taking the image's size as the screen's".into());
+            notes.push(
+                "no screen size (--screen WxH or video_fullscreen_x/y): taking the image's size as the screen's".into(),
+            );
             [iw, ih]
         });
         let (kx, ky) = (iw as f64 / sw as f64, ih as f64 / sh as f64);
@@ -373,7 +387,11 @@ pub fn import(src: &Path, o: &Options) -> Result<Outcome, String> {
     if win[2] < frame::MIN_SIDE as f64 || win[3] < frame::MIN_SIDE as f64 {
         return Err(format!(
             "window {}x{} (at {},{}) is outside the image or smaller than {} pixels a side",
-            win[2], win[3], win[0], win[1], frame::MIN_SIDE
+            win[2],
+            win[3],
+            win[0],
+            win[1],
+            frame::MIN_SIDE
         ));
     }
     let shape = win[2] / win[3];
@@ -401,7 +419,12 @@ pub fn import(src: &Path, o: &Options) -> Result<Outcome, String> {
         size = [(iw as f64 * k).round() as usize, (ih as f64 * k).round() as usize];
         rgba = frame::resample(&rgba, [iw, ih], size);
         win = win.map(|v| (v * k).round());
-        notes.push(format!("image: {iw}x{ih} scaled down to {}x{} (the player's limit is {} a side)", size[0], size[1], frame::MAX_SIDE));
+        notes.push(format!(
+            "image: {iw}x{ih} scaled down to {}x{} (the player's limit is {} a side)",
+            size[0],
+            size[1],
+            frame::MAX_SIDE
+        ));
     }
     let window = [win[0] as usize, win[1] as usize, win[2] as usize, win[3] as usize];
 
@@ -411,7 +434,10 @@ pub fn import(src: &Path, o: &Options) -> Result<Outcome, String> {
     let kind = names::classify(&name);
     if o.dry_run {
         match kind {
-            names::NameKind::Unknown | names::NameKind::BadKind(_) | names::NameKind::BadBoard(_) | names::NameKind::Retired { .. } => {
+            names::NameKind::Unknown
+            | names::NameKind::BadKind(_)
+            | names::NameKind::BadBoard(_)
+            | names::NameKind::Retired { .. } => {
                 notes.push(format!("warning: the name {name} is not one the player looks up (a set name, kind-<cabinet>, board-<revision> or default)"));
             }
             _ => {}
@@ -422,10 +448,8 @@ pub fn import(src: &Path, o: &Options) -> Result<Outcome, String> {
             return Err(format!("{} exists; nothing written (--force overwrites)", p.display()));
         }
     }
-    let src_name: String = src
-        .file_name()
-        .map(|n| n.to_string_lossy().chars().filter(|c| !c.is_control()).collect())
-        .unwrap_or_default();
+    let src_name: String =
+        src.file_name().map(|n| n.to_string_lossy().chars().filter(|c| !c.is_control()).collect()).unwrap_or_default();
     let side = format!(
         "# Made by `remodel bezel import` from {src_name}.\n# Overlays have no lamps, so the lighting is off.\nwindow = {},{},{},{}\nlighting = off\n",
         window[0], window[1], window[2], window[3]
@@ -436,7 +460,8 @@ pub fn import(src: &Path, o: &Options) -> Result<Outcome, String> {
         return Ok(Outcome { notes, png: png_path, txt: txt_path, window, size, report: None });
     }
     std::fs::create_dir_all(&o.out).map_err(|e| format!("{}: {e}", o.out.display()))?;
-    std::fs::write(&png_path, png::encode_rgba(size[0], size[1], &rgba)).map_err(|e| format!("{}: {e}", png_path.display()))?;
+    std::fs::write(&png_path, png::encode_rgba(size[0], size[1], &rgba))
+        .map_err(|e| format!("{}: {e}", png_path.display()))?;
     std::fs::write(&txt_path, side).map_err(|e| format!("{}: {e}", txt_path.display()))?;
     notes.push(format!("wrote {} and {}", png_path.display(), txt_path.display()));
     let report = check::check(&png_path, o.game.as_deref());
@@ -523,7 +548,8 @@ mod tests {
         .enumerate()
         {
             let cfg = d.0.join(format!("ov{i}.cfg"));
-            std::fs::write(&cfg, format!("overlays = 1\n{line}\noverlay0_full_screen = true\noverlay0_descs = 0\n")).unwrap();
+            std::fs::write(&cfg, format!("overlays = 1\n{line}\noverlay0_full_screen = true\noverlay0_descs = 0\n"))
+                .unwrap();
             let o = import(&cfg, &Options { name: None, ..opts(&d.0.join(format!("out{i}"))) }).unwrap();
             assert_eq!(o.window, [80, 60, 480, 360], "{line}");
             assert_eq!(o.png.file_name().unwrap().to_string_lossy(), "ov".to_string() + &i.to_string() + ".png");
@@ -546,7 +572,8 @@ mod tests {
         let d = dir("viewport");
         // Opaque 1000x500 art; the screen is 2000x1000, the viewport 400,100 1200x800 -> 4:3? no: 3:2
         std::fs::write(d.0.join("art.png"), overlay_png(1000, 500, None)).unwrap();
-        std::fs::write(d.0.join("art.cfg"), "overlays = 1\noverlay0_overlay = art.png\noverlay0_full_screen = true\n").unwrap();
+        std::fs::write(d.0.join("art.cfg"), "overlays = 1\noverlay0_overlay = art.png\noverlay0_full_screen = true\n")
+            .unwrap();
         std::fs::write(
             d.0.join("game.cfg"),
             "input_overlay = \"art.cfg\"\ncustom_viewport_x = \"400\"\ncustom_viewport_y = \"100\"\ncustom_viewport_width = \"1200\"\n\
@@ -562,7 +589,11 @@ mod tests {
         // And a screen given on the command line.
         let o2 = import(
             &d.0.join("art.cfg"),
-            &Options { viewport: Some([400.0, 100.0, 1200.0, 900.0]), screen: Some([2000, 1000]), ..opts(&d.0.join("out2")) },
+            &Options {
+                viewport: Some([400.0, 100.0, 1200.0, 900.0]),
+                screen: Some([2000, 1000]),
+                ..opts(&d.0.join("out2"))
+            },
         )
         .unwrap();
         assert_eq!(o2.window, [200, 50, 600, 450]);
@@ -654,7 +685,7 @@ mod tests {
         let o = import(&src, &Options { dry_run: true, name: Some("my-frame".into()), ..opts(&out) }).unwrap();
         assert!(!out.exists());
         assert!(o.report.is_none());
-        assert!(o.notes.iter().any(|n| n.contains("dry run") ));
+        assert!(o.notes.iter().any(|n| n.contains("dry run")));
         assert!(o.notes.iter().any(|n| n.contains("not one the player looks up")));
     }
 
@@ -673,7 +704,11 @@ mod tests {
         assert!(import(&d.0.join("bin.cfg"), &o).is_err());
         std::fs::write(d.0.join("notimg.cfg"), "overlays = 1\noverlay0_overlay = a.cfg\n").unwrap();
         assert!(import(&d.0.join("notimg.cfg"), &o).is_err());
-        assert!(import(&d.0.join("fake.png"), &Options { game: Some("topskatr".into()), name: Some("x".into()), ..o.clone() }).is_err());
+        assert!(import(
+            &d.0.join("fake.png"),
+            &Options { game: Some("topskatr".into()), name: Some("x".into()), ..o.clone() }
+        )
+        .is_err());
         assert!(!d.0.join("out").exists());
     }
 
@@ -683,6 +718,8 @@ mod tests {
         let src = good(&d.0);
         let o = import(&src, &Options { name: None, game: Some("topskatr".into()), ..opts(&d.0.join("out")) }).unwrap();
         assert!(o.png.ends_with("topskatr.png"));
-        assert!(import(&src, &Options { name: None, game: Some("nosuchgame".into()), ..opts(&d.0.join("o2")) }).is_err());
+        assert!(
+            import(&src, &Options { name: None, game: Some("nosuchgame".into()), ..opts(&d.0.join("o2")) }).is_err()
+        );
     }
 }

@@ -108,7 +108,7 @@ fn import(global_game: Option<&str>, args: &[String]) -> ExitCode {
                     "--out" => out = Some(PathBuf::from(v)),
                     "--screen" => {
                         let n: Vec<usize> = v.split(['x', 'X']).filter_map(|p| p.trim().parse().ok()).collect();
-                        if n.len() != 2 || n.iter().any(|&p| p == 0) {
+                        if n.len() != 2 || n.contains(&0) {
                             want("--screen wants WIDTHxHEIGHT, e.g. 1920x1080");
                             return misuse();
                         }
@@ -116,7 +116,12 @@ fn import(global_game: Option<&str>, args: &[String]) -> ExitCode {
                     }
                     _ => {
                         let n: Vec<f64> = v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
-                        if n.len() != 4 || v.split(',').count() != 4 || n[2] <= 0.0 || n[3] <= 0.0 || n.iter().any(|p| !p.is_finite()) {
+                        if n.len() != 4
+                            || v.split(',').count() != 4
+                            || n[2] <= 0.0
+                            || n[3] <= 0.0
+                            || n.iter().any(|p| !p.is_finite())
+                        {
                             want("--viewport wants X,Y,WIDTH,HEIGHT in screen pixels");
                             return misuse();
                         }
@@ -148,7 +153,10 @@ fn import(global_game: Option<&str>, args: &[String]) -> ExitCode {
             for n in &r.notes {
                 println!("{n}");
             }
-            println!("window: x {}, y {}, {}x{} in a {}x{} image", r.window[0], r.window[1], r.window[2], r.window[3], r.size[0], r.size[1]);
+            println!(
+                "window: x {}, y {}, {}x{} in a {}x{} image",
+                r.window[0], r.window[1], r.window[2], r.window[3], r.size[0], r.size[1]
+            );
             match r.report {
                 Some(rep) => {
                     println!("{}", r.png.display());
