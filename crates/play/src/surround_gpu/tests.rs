@@ -121,6 +121,21 @@ pub(super) fn job(mode: Mode) -> Job {
     }
 }
 
+/// Streaks alone draw no spill (so no backdrop is left to it, and no copy is
+/// asked for the spill); with the rows turned on (Edge glow On, or the
+/// `wide = spill` boost) the spill is rows.
+#[test]
+fn a_streaks_only_job_draws_no_spill() {
+    let mut j = job(Mode::Both);
+    j.spec = Arc::new(Spec { layers: vec![Layer::Streaks], ..Spec::default() });
+    j.rows = false;
+    assert!(j.spill_style().is_none() && j.streaks());
+    j.rows = true;
+    assert_eq!(j.spill_style(), Some(crate::surround::SpillStyle::Rows));
+    let off = job(Mode::Art);
+    assert!(off.spill_style().is_none() && !off.streaks());
+}
+
 /// A frame (`Draw`) that puts `img` (the window's size, premultiplied) on the
 /// window pixel for pixel: one slice mapped one to one, no feather, nothing
 /// else. `gloss`: a mask the same way (its red is its luma times alpha).

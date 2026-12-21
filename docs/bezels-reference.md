@@ -68,7 +68,10 @@ this order, so that on a pad the fifth row is always the fifth row:
    spill as rows unless a `layer` line says otherwise; Off draws none, even
    what a frame asks for. Key `edge_glow = auto|on|off` (`true` and `false`
    still read as on and off; a file without the key is auto),
-   `--edge-glow auto|on|off`.
+   `--edge-glow auto|on|off`. Files from before Edge glow had its own row
+   (`surround = art|spill|both|off`) read as explicit `on` or `off`, never
+   Auto. A build before this one ignores a per-game `edge_glow = auto` (it
+   logs the line and uses the value from the layer below).
 3. **Frame lighting**: Auto, Off, Subtle, Cabinet, Showroom ("Bezel
    lighting", below). It lights whatever Frame draws, the strips included.
    Key `lighting = auto|off|subtle|cabinet|showroom` (`auto`, the default, is
@@ -79,7 +82,7 @@ this order, so that on a pad the fifth row is always the fifth row:
 5. **Side fill**: Auto, Dark, Glow, Wings: what fills the sides of an
    ultra-wide display beside the frame
    ("Picture shapes and ultra-wide displays"). Auto is the frame's own
-   `wide`, else Glow where Edge glow is drawing for the frame, else Dark (the row says which, as
+   `wide`, else Glow where a spill is drawn for the frame, else Dark (the row says which, as
    "Auto (Glow)"). Wings is offered only when the frame has a wing loaded (in
    System settings always); chosen with none loaded it acts as Auto. It does
    not depend on the window's shape, so it is there before going fullscreen.
@@ -247,7 +250,7 @@ plain name beside the frame, no folders.
 | `lighting` | `off`, `subtle`, `cabinet`, `showroom` | the level this frame suggests ("Bezel lighting"); the player's own pick in the menu wins |
 | `gloss` | a file beside the frame | an image as large as the art whose brightness says how glossy each part is ("Bezel lighting"); PNG, WebP or JPEG |
 | `keep` | `top` or `bottom`, then `X0-X1` spans (commas between) | parts of the top or bottom border, in the art's pixels across, that keep their size when the frame stretches (a deck, a row of buttons); the parts between them take the stretch. A span is finite, from 0 up, with X1 above X0. More than one line adds spans. If the gaps would have to shrink below a fifth of their size, the border stretches evenly instead |
-| `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can stretch to ("Picture shapes"); default `spill` where Edge glow is drawing for the frame, else `dark` |
+| `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can stretch to ("Picture shapes"); default `spill` where a spill is drawn for the frame (Edge glow On, or Auto and a `layer = spill` line), else `dark` |
 | `wing` | `left\|right\|both FILE [mirror]` | a side panel picture for `wide = wings`; may repeat |
 | `marquee` | `FILE` | a picture above the frame, drawn with wings |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
@@ -330,14 +333,16 @@ the end of this section), which beats the sidecar:
 Wings and the marquee are read from any sidecar that has `wing` and
 `marquee` lines (each is scaled down once to a small size when the frame is
 loaded); `wide = wings` only makes Wings the Auto fill, and the Side fill row
-can pick Wings on any frame that ships wing art. They are drawn whenever the frame leaves room at the sides: at least 2% of
-the window's width on each side, or the picture held at the cap. (A 16:9
-art frame on a 21:9 display leaves 6 to 13% each side and gets its wings,
-cropped to the inner part where the side is narrower than the wing.) The
-room is judged from the window's size alone, so a given size always draws
-the same and a resize cannot flicker between two. With less room than that
-the frame is drawn as without them (the fill is Glow where Edge glow is
-drawing for it, else Dark), and nothing is reserved for the marquee. Files are PNG,
+can pick Wings on any frame that ships wing art. **Wings** are drawn when the picture is held at the cap, or when the frame
+leaves at least 5% of the window's width on each side (a side narrower than
+the wing shows the wing's inner part). The **marquee** keeps the stricter
+rule: the picture held at the cap, or a fifth of the width each side, so it
+never shrinks the picture on a 16:9 display. (A frame on a 21:9 display
+leaves from a few percent to about 12% each side, by frame, and gets its
+wings.) The room is judged from the window's size alone, so a given size
+always draws the same and a resize cannot flicker between two. With less
+room than that the frame is drawn as without them (the fill is Glow where a
+spill is drawn for it, else Dark), and nothing is reserved for the marquee. Files are PNG,
 WebP or JPEG. A wing must be at most as wide as tall and at most 8 times as
 tall as wide, a marquee between 1 and 12 times as wide as tall; one that
 fails this or cannot be read is logged (`bezel: FILE: ...`) and left out.
@@ -379,7 +384,7 @@ instead.
 | **Screen shadow**: the frame's lip darkens the picture's edge, deeper at the top | 0.28 | 0.38 | 0.50 |
 | **Reflection**: a blurred, mirrored picture on the frame's glossy parts | none | 0.20 | 0.38 |
 | **Glare**: a soft, static highlight along the glass's rim | none | 0.10 | 0.18 |
-| **Wall glow**: on a dark fill beside the frame (a display wider than the frame's stretch limit, `wide = dark` or the default where Edge glow is not drawing), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
+| **Wall glow**: on a dark fill beside the frame (a display wider than the frame can stretch to, `wide = dark` or the default where Edge glow is not drawing), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
 
 The strengths are in `crates/play/src/bezel_light.rs`; the effects are
 `surround_light.wgsl`, drawn by the surround pass.

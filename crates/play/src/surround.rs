@@ -74,6 +74,17 @@ impl Glow {
     }
 }
 
+/// `mode` as far as the spill goes: Both only where a spill is really drawn
+/// (Edge glow On, or Auto and the frame has a `layer = spill` line). A frame
+/// that asks only for streaks draws no spill to fill the sides with: its fill
+/// default, its backdrop and the `wide = spill` boost are those of Art.
+pub fn plan_mode(mode: Mode, glow: Glow, spill_layer: bool) -> Mode {
+    match mode {
+        Mode::Both if glow == Glow::Auto && !spill_layer => Mode::Art,
+        m => m,
+    }
+}
+
 impl Mode {
     /// The mode for a Frame that is drawn (or not) and Edge glow on or off.
     pub fn of(frame: bool, glow: bool) -> Mode {
@@ -650,6 +661,19 @@ mod tests {
         for g in Glow::ALL {
             assert_eq!(Glow::parse(g.name()), Some(g));
         }
+    }
+
+    /// Auto with a streaks-only frame keeps the plan's mode Art (no spill to
+    /// fill the sides, so a dark wall, and the `wide = spill` boost stays on);
+    /// a spill layer or On is Both.
+    #[test]
+    fn a_streaks_only_frame_plans_as_art() {
+        let both = Mode::of(true, Glow::Auto.on(true));
+        assert_eq!(plan_mode(both, Glow::Auto, false), Mode::Art);
+        assert_eq!(plan_mode(both, Glow::Auto, true), Mode::Both);
+        assert_eq!(plan_mode(Mode::of(true, true), Glow::On, false), Mode::Both);
+        assert_eq!(plan_mode(Mode::Art, Glow::Off, true), Mode::Art);
+        assert_eq!(plan_mode(Mode::Spill, Glow::On, false), Mode::Spill);
     }
 
     #[test]

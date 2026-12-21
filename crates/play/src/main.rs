@@ -131,8 +131,8 @@ usage: remodel-play [options]
                      a frame for a picture shaped unlike its window:
                      stretched, a plain frame, or none (default stretch)
   --bezel-fill auto|dark|spill|wings
-                     what fills the sides of an ultra-wide display beside a
-                     frame at its stretch limit: dark, the game's spill,
+                     what fills the sides of a display wider than the frame
+                     can stretch to: dark, the game's spill,
                      or the frame's wing pictures (default auto: the frame's own `wide`)
   --edge-glow auto|on|off the game's own picture carried outwards as light behind
                      any frame (default auto: the layers
@@ -3489,11 +3489,20 @@ impl Play {
         self.frame.as_ref().filter(|_| self.values.bezel).is_some_and(|f| !f.sidecar.spec.layers.is_empty())
     }
 
+    /// `surround_mode` as far as the spill goes: Both only where a spill is
+    /// really drawn (Edge glow On, or Auto with a `layer = spill` line). A
+    /// frame that asks only for streaks has no spill to fill the sides with:
+    /// its fill default, its backdrop and the `wide = spill` boost are those of Art.
+    fn plan_mode(&self) -> surround::Mode {
+        let spill_layer = self.frame.as_ref().is_some_and(|f| f.sidecar.spec.spill().is_some());
+        surround::plan_mode(self.surround_mode(), self.values.edge_glow, spill_layer)
+    }
+
     /// What the Side fill row's Auto names: the frame's `wide`, else Glow
-    /// where Edge glow is drawing for it.
+    /// where a spill is drawn for it.
     fn fill_hint(&self) -> Option<bezel_frame::Fill> {
         let f = self.frame.as_ref().filter(|_| self.values.bezel)?;
-        f.sidecar.wide.or(self.surround_mode().spill().then_some(bezel_frame::Fill::Spill))
+        f.sidecar.wide.or(self.plan_mode().spill().then_some(bezel_frame::Fill::Spill))
     }
 
     /// The player's frame and how it is drawn in a `w` x `h` window, when it
@@ -3507,11 +3516,11 @@ impl Play {
         self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
         let window = w as f32 / h.max(1) as f32;
         let pa = self.values.aspect.picture(window, ASPECTS.0, ASPECTS.1);
-        let mut plan = f.plan_fill(self.values.bezel_wide, pa, self.surround_mode(), self.values.bezel_fill)?;
+        let mut plan = f.plan_fill(self.values.bezel_wide, pa, self.plan_mode(), self.values.bezel_fill)?;
         // A sidecar's `wide = spill` with Edge glow off needs the surface
         // copy the spill reads; without it the fill is dark.
         if plan.fill == bezel_frame::Fill::Spill
-            && self.surround_mode() == surround::Mode::Art
+            && self.plan_mode() == surround::Mode::Art
             && !self.gpu.as_ref().is_some_and(|g| g.copy_src_offered)
         {
             plan.fill = bezel_frame::Fill::Dark;
@@ -3536,10 +3545,16 @@ impl Play {
         // Edge glow On draws the spill (rows unless the sidecar says); Auto
         // draws only the layers the frame declares.
         let mut rows = self.values.edge_glow == surround::Glow::On;
+        // Edge glow Auto is for a frame that is drawn: with it hidden (Wide
+        // picture: No frame) its layers are not, and the strips are as usual.
+        if self.values.edge_glow == surround::Glow::Auto && self.frame_plan(w, h).is_none() {
+            mode = surround::Mode::of(self.values.bezel, false);
+        }
         // A frame whose sidecar says `wide = spill` has the spill beside it
-        // even with Edge glow off, once the frame leaves room there (taken
-        // from 4 px of room, kept down to 1: a resize across it does not flicker).
-        if mode == surround::Mode::Art {
+        // even where no spill is drawn (Edge glow off, or a frame that asks
+        // only for streaks), once the frame leaves room there (taken from
+        // 4 px of room, kept down to 1: a resize across it does not flicker).
+        if self.plan_mode() == surround::Mode::Art {
             let room = self
                 .frame_plan(w, h)
                 .filter(|(_, p)| p.fill == bezel_frame::Fill::Spill)
@@ -3565,10 +3580,11 @@ impl Play {
         let game = s.game.id;
         let signals = Self::surround_signals(&s.machine, s.game);
         let plan = self.frame_plan(w, h).map(|(_, p)| p);
-        let spill = mode.spill();
         let bezel = self.values.bezel;
         let frame = self.frame.as_mut().filter(|_| bezel);
         let spec = frame.as_ref().map(|f| f.sidecar.spec.clone()).unwrap_or_else(|| self.no_spec.clone());
+        // The backdrop is left to the spill only when a spill is drawn.
+        let spill = mode.spill() && (rows || spec.spill().is_some());
         // The frame is laid out for this window's size, whatever it is now: the pass
         // draws it from its sources, so a resize needs nothing made. A dark fill
         // beside it is the wall the screen lights.

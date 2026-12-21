@@ -675,8 +675,8 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
     // shapes and ultra-wide displays"). Not judged by the window's shape: the
     // player may be about to go fullscreen.
     let d = adv.differs(st, &["bezel_fill"]);
-    let help = "What fills the sides beside a frame at its stretch limit. Auto: the frame's choice, else Glow where \
-                Edge glow draws for it, else Dark. Wings: its side art.";
+    let help = "What fills a wide display's sides. Auto: the frame's choice, else Glow where a spill \
+                is drawn, else Dark (also with no frame). Wings: its side art.";
     if let Some(why) = dims[4] {
         adv.dim_row(ui, "Side fill", why, help);
     } else {

@@ -251,8 +251,12 @@ pub struct Plan {
 }
 
 /// The share of the window's width the frame must leave on each side for the
-/// wings to be drawn there (a few pixels of room are not worth a wing).
-const WING_ROOM: f32 = 0.02;
+/// wings to be drawn there (less is a sliver, not worth a wing).
+const WING_ROOM: f32 = 0.05;
+
+/// The share each side must leave for the marquee (which shrinks the picture
+/// to make room above it): the old rule, so it never does on a 16:9 display.
+const MARQUEE_ROOM: f32 = 0.2;
 
 /// How a source picture's texels are laid out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -718,11 +722,10 @@ impl Frame {
         }
     }
 
-    /// The fill in effect in a `w` x `h` window: wings (and the marquee)
-    /// whenever the frame leaves room on its sides (at least `WING_ROOM` of
-    /// the width each; a side narrower than the wing shows the wing's inner
-    /// part) or the picture has been held to the stretch limit; else the
-    /// plan's base fill. The room is judged from the window alone, so the
+    /// The fill in effect in a `w` x `h` window: wings whenever the frame
+    /// leaves room on its sides (at least `WING_ROOM` of the width each; a
+    /// side narrower than the wing shows the wing's inner part) or the
+    /// picture has been held to the stretch cap; else the plan's base fill. The room is judged from the window alone, so the
     /// same size always gives the same answer and a resize cannot flicker
     /// between two.
     fn fill_in(&self, plan: Plan, w: u32, h: u32) -> Fill {
@@ -738,10 +741,18 @@ impl Frame {
     }
 
     /// Pixels reserved above the frame for the marquee: only with wings
-    /// in effect, at most 12% of the height and a size that keeps the sign
+    /// in effect and the picture held to the cap or a fifth of the width free each side, at most 12% of the height and a size that keeps the sign
     /// well inside the frame's width.
     fn top(&self, plan: Plan, w: u32, h: u32) -> f32 {
-        let Some(m) = self.sources.marquee.as_ref().filter(|_| self.fill_in(plan, w, h) == Fill::Wings) else {
+        // The marquee needs the wings and more room still: the cap, or a
+        // fifth of the width each side.
+        let room = |share: f32| layout(&self.art, plan.fit, w as f32, h as f32, plan.aspect).fr[0] >= w as f32 * share;
+        let Some(m) = self
+            .sources
+            .marquee
+            .as_ref()
+            .filter(|_| self.fill_in(plan, w, h) == Fill::Wings && (plan.capped || room(MARQUEE_ROOM)))
+        else {
             return 0.0;
         };
         let l = layout(&self.art, plan.fit, w as f32, h as f32, plan.aspect);
@@ -1319,7 +1330,8 @@ mod tests {
         assert_eq!(f.fill_in(plan, 1920, 1080), Fill::Dark);
         assert_eq!(f.top(plan, 1920, 1080), 0.0);
         // A plain (unstretched) 16:9 frame on a 2:1 display is below the
-        // cap, but leaves 5% each side: the wings are drawn there, and the marquee.
+        // cap, but leaves 5.5% each side: the wings are drawn there, the
+        // marquee (which would shrink the picture) is not.
         let (sc, _) = Sidecar::parse("wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
         let pic = |w: usize, h: usize| Tex::from_rgba([w, h], &vec![200; w * h * 4]);
         let extras = Extras {
@@ -1327,12 +1339,18 @@ mod tests {
             marquee: Some(pic(120, 20)),
         };
         let g = Frame::new("g.png".into(), art(1600, 900, (0, 0, 1600, 900)), sc, extras, None);
-        let plan = g.plan(Wide::Frame, 2.0, Mode::Art).unwrap();
-        assert!(!plan.capped);
-        let room = g.side_space(plan, 3200, 1600);
-        assert!(room > 3200.0 * WING_ROOM && room < 3200.0 * 0.2, "{room}");
-        assert_eq!(g.fill_in(plan, 3200, 1600), Fill::Wings);
-        assert!(g.top(plan, 3200, 1600) > 0.0);
+        // The art as authored (Made), centred, leaves the rest of a wider window.
+        let made = Plan { fit: Fit::Made, aspect: 16.0 / 9.0, fill: Fill::Wings, base: Fill::Dark, capped: false };
+        let room = g.side_space(made, 3680, 1600);
+        assert!(room > 3680.0 * WING_ROOM && room < 3680.0 * MARQUEE_ROOM, "{room}");
+        assert_eq!(g.fill_in(made, 3680, 1600), Fill::Wings);
+        assert_eq!(g.top(made, 3680, 1600), 0.0, "no marquee below a fifth of room");
+        // No room: no wings.
+        assert_eq!(g.fill_in(made, 1920, 1080), Fill::Dark);
+        // A sliver (under 5% each side, here about 3%) is not enough for wings.
+        let room = g.side_space(made, 3000, 1600);
+        assert!(room > 0.0 && room < 3000.0 * WING_ROOM, "{room}");
+        assert_eq!(g.fill_in(made, 3000, 1600), Fill::Dark);
         // Past it they are in effect, and with the spill the base is spill.
         let plan = f.plan(Wide::Stretch, 32.0 / 9.0, Mode::Both).unwrap();
         assert!(plan.capped);
@@ -1557,6 +1575,18 @@ mod tests {
             (f.fill(Mode::Art), f.fill(Mode::Spill), f.fill(Mode::Both)),
             (Fill::Dark, Fill::Spill, Fill::Spill)
         );
+    }
+
+    /// A frame that asks only for streaks (Auto) plans as Art: the default
+    /// fill is Dark; its `wide = spill` and a Side fill of Glow still give
+    /// the spill (which the surround turns on beside the frame).
+    #[test]
+    fn a_streaks_only_frame_keeps_the_dark_wall_and_its_spill_choices() {
+        let f = wide_frame("layer = streaks\n");
+        assert_eq!(f.plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap().fill, Fill::Dark);
+        let w = wide_frame("layer = streaks\nwide = spill\n");
+        assert_eq!(w.plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap().fill, Fill::Spill);
+        assert_eq!(f.plan_fill(Wide::Stretch, 21.0 / 9.0, Mode::Art, Some(Fill::Spill)).unwrap().fill, Fill::Spill);
     }
 
     #[test]
