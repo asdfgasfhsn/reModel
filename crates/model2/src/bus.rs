@@ -417,7 +417,7 @@ impl romset::signal_port::SignalPort for Model2Bus {
         let opt = |name: &str| c.button(name).map(|b| (self.inputs[b.port as usize] & b.bit == 0) as u8 as f32);
         let first = |names: &[&str; 2]| names.iter().find_map(|n| opt(n));
         let fire = [first(&romset::signal_port::FIRE_CONTROLS[0]), first(&romset::signal_port::FIRE_CONTROLS[1])];
-        let btn = romset::signal_port::BTN_CONTROLS.map(|row| row.map(|n| opt(n)));
+        let btn = romset::signal_port::BTN_CONTROLS.map(|row| row.map(&opt));
         romset::signal_port::ControlSignals {
             start: down("start"),
             start2: opt("start2"),
