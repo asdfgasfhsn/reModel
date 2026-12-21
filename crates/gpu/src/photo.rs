@@ -103,7 +103,15 @@ pub fn catch<T>(device: &wgpu::Device, f: impl FnOnce() -> T) -> Result<T, GpuFa
     match (oom, other, out) {
         (Some(_), _, _) => Err(GpuFault::OutOfMemory),
         (None, Some(e), _) => Err(GpuFault::Other(e.to_string())),
-        (None, None, Err(p)) => Err(GpuFault::Other(panic_text(&*p))),
+        (None, None, Err(p)) => {
+            // The panic hook has already printed the panic and a backtrace:
+            // say that it was handled, so a log does not read as a crash.
+            let text = panic_text(&*p);
+            eprintln!(
+                "gpu           recovered from the panic above ({text}): the draw is abandoned, the player goes on"
+            );
+            Err(GpuFault::Other(text))
+        }
         (None, None, Ok(out)) => Ok(out),
     }
 }
