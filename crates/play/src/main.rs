@@ -133,10 +133,6 @@ usage: remodel-play [options]
                      or the frame's wing pictures (default auto: the frame's own `wide`)
   --edge-glow on|off the game's own picture carried outwards as light behind
                      any frame (default off)
-  --surround art|spill|both|off
-                     the older form of --bezel and --edge-glow together:
-                     art is Edge glow off; spill is on with no frame; both is
-                     on; off is no frame and no glow
   --lighting auto|off|subtle|cabinet|showroom
                      how strongly the frame (or the built-in strips) is lit
                      by the game's picture: glow, room light, shadow;
@@ -944,6 +940,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                     None => return Err(format!("--edge-glow wants on or off, not {v}")),
                 };
             }
+            // Branch-era alias (see `settings::surround_parts`); not documented.
             "--surround" => {
                 let v = value()?;
                 let Some((glow, frame)) = settings::surround_parts(&v) else {

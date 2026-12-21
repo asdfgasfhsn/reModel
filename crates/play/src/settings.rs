@@ -1204,6 +1204,10 @@ fn layer<'a>(file: &Path, lines: impl Iterator<Item = (&'a str, &'a str)>) -> La
     out
 }
 
+/// BRANCH-ERA TRANSLATION, not a released format: the Surround row existed
+/// only in builds of the bezels branch before 0.22.0, and is kept for settings
+/// files written by them. It is not documented.
+///
 /// What the old Surround value `v` (`art`, `spill`, `both`, `off`) comes to:
 /// whether Edge glow is on and whether the frame's art is drawn (Frame not
 /// Off). None for anything else. `--surround` is an alias for the same.
@@ -1217,13 +1221,15 @@ pub fn surround_parts(v: &str) -> Option<(bool, bool)> {
     })
 }
 
+/// BRANCH-ERA TRANSLATION (see `surround_parts`; not documented).
+///
 /// Files from before Edge glow had its own row kept it in `surround` (with
 /// whether the frame's art was drawn): read as `edge_glow`, and `bezel =
 /// false` where the art was off (`surround_parts`), in the file that has it.
 /// Where the art was on, `bezel = true` too unless the file says otherwise,
 /// so a game's `art` still beats a system's `spill`. A layer that has
 /// `edge_glow` already was written by the new rows and keeps them. One
-/// corner remains (docs/play.md, "Bezels"): each file is translated alone,
+/// corner remains: each file is translated alone,
 /// so a system file's `surround = spill` no longer reaches a game file that
 /// sets only `bezel = true`: that game now shows its frame over the glow.
 pub fn migrate_surround(layer: &mut Layer, surround: Option<(bool, bool)>) {
@@ -1781,7 +1787,7 @@ mod tests {
     /// Each file is translated alone: a system file's `surround = spill`
     /// (glow, no frame) and a game file that sets only `bezel = true` give
     /// the game its frame over the glow (the one corner the translation
-    /// accepts, docs/play.md, "Bezels").
+    /// accepts, docs/bezels-reference.md, "Bezels").
     #[test]
     fn the_surround_migration_is_per_file() {
         let sys = layer_of_file(Path::new("play-settings.txt"), "surround = spill\n");
