@@ -1,0 +1,3 @@
+# Super GT 24h's surround signals (docs/games/sgt24h.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+game.speed|0x51119C:w|260|The speedometer's km/h. Read equal to the digits at several frames of two runs, 0 at rest; the top seen was 235, so MAX 260 is that rounded up

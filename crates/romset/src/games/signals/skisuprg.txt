@@ -1,0 +1,3 @@
+# Ski Super G's surround signals (docs/games/skisuprg.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+game.speed|0x58afc8:l:float|1.5|Units a frame as an IEEE single: km/h = floor(v * 108), equal at several frames of two runs, 0 after the finish; 1.41 (152 km/h) was the top seen, so MAX 1.5 is that rounded up

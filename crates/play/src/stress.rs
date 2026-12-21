@@ -15,7 +15,7 @@ use crate::settings::Preset;
 pub const CHOICES: &[(&str, &[&str])] = &[
     ("wide", &["true", "false"]),
     ("bezel", &["true", "false"]),
-    ("bezel_frame", &["default.png", "kind-racing.png", "kind-racing.webp", "no-such-frame.png"]),
+    ("bezel_frame", &["default.png", "kind-driving.png", "kind-driving.webp", "no-such-frame.png"]),
     ("bezel_wide", &["stretch", "frame", "hide"]),
     ("bezel_fill", &["auto", "dark", "spill", "wings"]),
     ("edge_glow", &["on", "off"]),

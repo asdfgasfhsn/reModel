@@ -1,0 +1,4 @@
+# Motor Raid's surround signals (docs/games/motoraid.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+game.speed|0x57b930:l:float|2.1|Units a frame as an IEEE single: km/h = floor(v * 216), equal at several frames of two runs; 2.01 (435 km/h) was the top seen, so MAX 2.1 is that rounded up
+gate|0x517bc0:w|gt 0|Derived, not a flag the game keeps: the clock in frames reads 0 outside the race, and the speed reads 0.1 in attract

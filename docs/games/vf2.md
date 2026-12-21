@@ -465,3 +465,10 @@ the versions are named.
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC4-15 and RAM IC45-55, 79-89 all GOOD.
+
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/vf2.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+
+- *Confirmed (by running it):* the play gate is the phase byte at work RAM `0x500030`: 9 while a fight runs, `0xd` decided, `0xf` replay, `0x11` winner, `0x15` continue, 0 in attract. The table opens the gate at 9 only.
+- *Confirmed, not in the table yet:* health (`0x510b2c`, `0x512b2c`, full 176), the round clock (`0x500028`, the seconds shown are v / 64, not the (v - 120) / 60 the pokes table says) and the rounds won (`0x50004f`, `0x500051`).

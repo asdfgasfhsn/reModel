@@ -1,0 +1,5 @@
+# Indy 500's surround signals (docs/games/indy500.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+game.time_left|0x5EE634:w|0 3900|The race clock in frames, 3900 at the rolling start of the Indy 500 course (65 s shown). Read equal to the digits over a run; the start value on the other course is not checked, and a larger one reads 1
+game.time_low|0x5EE634:w|lt 360|The same clock under 6 s: the digits flash from 5 s. Read off the screen
+gate|0x5EE634:w|gt 0|Derived, not a flag the game keeps: the clock reads 0 in attract and outside a race

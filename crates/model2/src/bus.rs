@@ -177,6 +177,10 @@ pub struct Timer {
     running: bool,
 }
 
+/// Where `peek` shows the output registers: register N is the byte at
+/// `OUTPUT_WINDOW + N`. Nothing the game addresses is there.
+pub const OUTPUT_WINDOW: u32 = 0xF000_0000;
+
 pub struct Model2Bus {
     /// The board revision (from the game's manifest): 2B has SHARCs where
     /// 2C has MB86235s, and moves the sound UART.
@@ -387,6 +391,36 @@ fn backup_ram(game: &romset::Game) -> Vec<u8> {
         ram[at..at + bytes.len()].copy_from_slice(bytes);
     }
     ram
+}
+
+/// The bezel surround reads a Model 2 board through its work RAMs, output
+/// registers and input ports.
+impl romset::signal_port::SignalPort for Model2Bus {
+    fn signal_ram(&self, addr: u32, len: usize) -> Option<&[u8]> {
+        let (base, bytes) =
+            self.work_ram().into_iter().find(|(b, r)| addr >= *b && (addr - *b) as usize + len <= r.len())?;
+        let o = (addr - base) as usize;
+        Some(&bytes[o..o + len])
+    }
+
+    fn signal_outputs(&self) -> &[u8] {
+        self.output_regs()
+    }
+
+    fn signal_controls(&self) -> romset::signal_port::ControlSignals {
+        let c = self.controls;
+        let down =
+            |name: &str| c.button(name).map_or(0.0, |b| (self.inputs[b.port as usize] & b.bit == 0) as u8 as f32);
+        let gas = c.analog("gas").map(|a| {
+            ((self.analog[a.channel as usize] as f32 - a.centre as f32) / a.span.max(1) as f32).clamp(0.0, 1.0)
+        });
+        romset::signal_port::ControlSignals {
+            start: down("start"),
+            // (Sega Rally and others have one `view` button: it is View 1.)
+            view: [down("view1").max(down("view")), down("view2"), down("view3"), down("view4")],
+            gas,
+        }
+    }
 }
 
 impl Model2Bus {
@@ -1377,7 +1411,15 @@ impl Model2Bus {
     /// `n` bytes of memory at `addr`, little-endian (RAM or ROM; None where
     /// nothing is mapped). Reads nothing with side effects: `ram search` and
     /// tours look at the machine with it.
+    ///
+    /// The output registers are readable too, as bytes at
+    /// [`OUTPUT_WINDOW`] `+ N` (register N, as [`Self::output_regs`] has it).
     pub fn peek(&self, addr: u32, n: usize) -> Option<u32> {
+        if let Some(i) = addr.checked_sub(OUTPUT_WINDOW) {
+            let regs = self.output_regs();
+            let b = regs.get(i as usize..(i as usize).checked_add(n.min(4))?)?;
+            return Some(b.iter().enumerate().fold(0u32, |v, (k, x)| v | (*x as u32) << (8 * k)));
+        }
         self.mem_read(addr, n)
     }
 

@@ -2959,12 +2959,12 @@ mod tests {
         assert!(r.s.bezel && r.s.bezel_frame.is_empty());
         // Frames found for the game: Auto names the first; each is a choice.
         let mut r = Rig::new("daytona");
-        r.bezel_files = vec!["kind-racing.png".into(), "default.png".into()];
+        r.bezel_files = vec!["kind-driving.png".into(), "default.png".into()];
         r.has_frame = true;
         r.open_picture().press(9, Nav::Down);
-        assert!(r.shows("Auto (kind-racing.png)"), "{:?}", r.texts);
+        assert!(r.shows("Auto (kind-driving.png)"), "{:?}", r.texts);
         r.press(1, Nav::Right);
-        assert!(r.s.bezel && r.s.bezel_frame == "kind-racing.png", "{:?}", r.s.bezel_frame);
+        assert!(r.s.bezel && r.s.bezel_frame == "kind-driving.png", "{:?}", r.s.bezel_frame);
         r.press(1, Nav::Right);
         assert_eq!(r.s.bezel_frame, "default.png");
         r.press(3, Nav::Left);
@@ -2982,7 +2982,7 @@ mod tests {
         // A 720p window shows them too.
         let mut r = Rig::new("daytona");
         r.size = egui::vec2(1280.0, 720.0);
-        r.bezel_files = vec!["kind-racing.png".into()];
+        r.bezel_files = vec!["kind-driving.png".into()];
         r.open_picture().press(9, Nav::Down);
         assert!(r.shows("Frame") && r.shows("Auto"), "{:?}", r.texts);
     }
@@ -3035,7 +3035,7 @@ mod tests {
     fn the_edge_glow_row_and_side_fill_auto() {
         use crate::bezel_frame::Fill;
         let mut r = Rig::new("daytona");
-        r.bezel_files = vec!["kind-racing.png".into()];
+        r.bezel_files = vec!["kind-driving.png".into()];
         r.has_frame = true;
         assert!(!r.s.edge_glow);
         r.open_picture().press(10, Nav::Down).press(1, Nav::Right);
@@ -3050,7 +3050,7 @@ mod tests {
         assert!(r.shows("Auto (Dark)"), "{:?}", r.texts);
         // The sidecar's own fill is what Auto names.
         let mut r = Rig::new("daytona");
-        r.bezel_files = vec!["kind-racing.png".into()];
+        r.bezel_files = vec!["kind-driving.png".into()];
         r.has_frame = true;
         r.fill_hint = Some(Fill::Spill);
         r.open_picture();
@@ -3070,7 +3070,7 @@ mod tests {
         use crate::bezel_frame::Fill;
         let rig = |wings: bool| {
             let mut r = Rig::new("daytona");
-            r.bezel_files = vec!["kind-racing.png".into()];
+            r.bezel_files = vec!["kind-driving.png".into()];
             r.has_frame = true;
             r.has_wings = wings;
             r

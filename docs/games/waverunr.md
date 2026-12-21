@@ -218,3 +218,11 @@ code kept). Compare `docs/games/daytona.md`, "Wide views: the sky seam".
 
 - *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* **the test menu's settings are in the EEPROM.** GAME ASSIGNMENTS (GAME DIFFICULTY HARD, HANDICAP OFF; the page also has RACE MODE, ADVERTISE SOUND, COUNTRY, NETWORK TYPE and CABINET ID, the last two the link settings the player leaves alone) and COIN ASSIGNMENTS (COIN/CREDIT SETTING # 18) set and the menu left; a start with only `eeprom.bin` shows them as set. GAME ASSIGNMENTS is the 7th row from EXIT, COIN ASSIGNMENTS the 8th. No SRAM change with any setting. The player keeps only the EEPROM, which is enough.
 - *Confirmed:* SRAM writes outside the menu: block `0x0000` only (31 bytes differ from frame 1250 after a 5500-frame run that included a race): a few bytes at a steady beat plus bursts of a dozen or so during play; counters or bookkeeping. *Unconfirmed:* what the bytes are; no race ended, no records seen.
+
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/waverunr.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+
+- *Confirmed (by running it):* **the speed** is the float at work RAM `0x51df64`, units a frame: km/h is about v * 153.6 (within 1 of the digits at several frames of two runs); 0.66 (101 km/h) was the top seen (the table's maximum, 0.7, is that rounded up). **The clock** is the word `0x511fc0`, frames, HUD seconds = floor(v / 60), 0 at time up and outside a race.
+- *Derived, not a flag the game keeps:* the play gate is the clock above 0.
+- *Unconfirmed:* the trick score word `0x50085a`; the position word `0x51205c` is confirmed (1 to 10) but not in the table yet.

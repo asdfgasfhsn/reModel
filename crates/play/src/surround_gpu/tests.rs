@@ -256,7 +256,7 @@ fn a_lamp_lights_where_it_is_put() {
     s.draw(&device, &queue, &t, &j);
     assert_eq!(read(&device, &queue, &t), before, "unlit, the lamp is nothing");
     let mut s = Surround::new(&device, FORMAT);
-    j.signals.start = 1.0;
+    j.signals = j.signals.with("input.start", Some(1.0));
     s.draw(&device, &queue, &t, &j);
     let px = read(&device, &queue, &t);
     let on = at(&px, 320, 22, 22);
@@ -377,7 +377,7 @@ fn surround_pass_cost() {
                             color: [1.0, 0.8, 0.3],
                         });
                     }
-                    j.signals.start = 1.0;
+                    j.signals = j.signals.with("input.start", Some(1.0));
                     Arc::make_mut(&mut j.spec).add("bind", "l0 input.start").unwrap();
                 }
             }
@@ -841,7 +841,7 @@ fn the_glass_fades_out_with_no_step_at_the_bands_edge() {
                     Arc::make_mut(&mut j.spec).lamps =
                         vec![Lamp { name: "go".into(), rect: [0.0; 4], color: [1.0, 1.0, 1.0] }];
                     Arc::make_mut(&mut j.spec).add("bind", "go input.start").unwrap();
-                    j.signals.start = 1.0;
+                    j.signals = j.signals.with("input.start", Some(1.0));
                 }
                 s.draw(&device, &queue, &t, &j);
                 let px = read(&device, &queue, &t);

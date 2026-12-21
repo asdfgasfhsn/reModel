@@ -178,3 +178,10 @@ Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (i
 - *Confirmed (by running it):* **both the game settings and the coin settings are in the backup SRAM (`0x1D00000`), not in the EEPROM.** GAME ASSIGNMENTS (eighth row from EXIT; GAME DIFFICULTY is its fourth row) set to EASY and COIN ASSIGNMENTS' FREE PLAY (third row of the seventh) set to ON survived a restart that loaded the saved SRAM alone, and were back to NORMAL and OFF with the saved EEPROM alone. SRAM bytes `0x12` (free play) and `0x14` change when the settings change. The player keeps `sram.bin` for the title (`kept.rs`), so the setting survives as it is.
 - *Confirmed:* the EEPROM holds a 36-word record the game writes at its first boot; this audit did not find which of its bytes a settings change moves, if any (`docs/hw/eeprom-records.md` has the record).
 - *Confirmed (by running it):* other SRAM writes: a counter byte at `0x68` that changes every frame in attract (with its carry into `0x69`), and, in a game on coin-start, a few bytes at `0x58`-`0x135` and `0x68`-`0x6c` when a play ends or a coin goes in (looks like bookkeeping and the ranking). Not run to a game over with a high score. *Unconfirmed:* which bytes are which.
+
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/sgt24h.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+
+- *Confirmed (by running it):* **the speed** is the 16-bit word at work RAM `0x51119C`, km/h, equal to the digits at several frames of two runs and 0 at rest; 235 was the top seen (the table's maximum, 260, is that rounded up). The clock is the word at `0x51124C` (frames; digits red from 8 s), the damage bar `0x5111B8`; neither is in the table.
+- *Unconfirmed:* the position word (read 14 at every frame, the player never passed or was passed) and the lamps (no output test in the test menu).

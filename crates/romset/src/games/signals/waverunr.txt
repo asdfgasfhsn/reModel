@@ -1,0 +1,4 @@
+# Wave Runner's surround signals (docs/games/waverunr.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+game.speed|0x51df64:l:float|0.7|Units a frame as an IEEE single: km/h is about v * 153.6, within 1 of the digits at several frames of two runs; 0.66 (101 km/h) was the top seen, so MAX 0.7 is that rounded up
+gate|0x511fc0:w|gt 0|Derived, not a flag the game keeps: the clock in frames reads 0 at time up and outside the race

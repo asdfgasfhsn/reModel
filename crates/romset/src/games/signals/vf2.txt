@@ -1,0 +1,3 @@
+# Virtua Fighter 2's surround signals (docs/games/vf2.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+gate|0x500030:b|eq 9|The game's phase byte reads 9 while a fight runs; 0xd (decided), 0xf (replay), 0x11 (winner), 0x15 (continue) and 0 (attract) are the other phases seen. A level is hidden outside a fight

@@ -3497,28 +3497,12 @@ impl Play {
         Some((f, plan))
     }
 
-    /// The tier 0 signals a frame's bindings can use (`surround::SIGNALS`):
-    /// the player's controls as the game's ports hold them.
-    fn surround_signals(machine: &model2::Machine, game: &romset::Game) -> surround::Signals {
-        let bus = &machine.bus;
-        let c = bus.controls;
-        let down = |name: &str| c.button(name).map_or(0.0, |b| (bus.inputs[b.port as usize] & b.bit == 0) as u8 as f32);
-        let gas = c.analog("gas").map(|a| {
-            ((bus.analog[a.channel as usize] as f32 - a.centre as f32) / a.span.max(1) as f32).clamp(0.0, 1.0)
-        });
-        // The game's own: its speed word and the lamps it drives (read
-        // here, on this machine, so network play needs nothing sent).
-        let table = surround::game_table(game);
-        let regs = bus.output_regs();
-        let lamp = romset::games::signals::LAMPS.map(|n| table.lamp_of(n, regs));
-        surround::Signals {
-            start: down("start"),
-            // (Sega Rally and others have one `view` button: it is View 1.)
-            view: [down("view1").max(down("view")), down("view2"), down("view3"), down("view4")],
-            gas,
-            speed: table.speed_of(&bus.work_ram()),
-            lamp,
-        }
+    /// The signals a frame's bindings can use (`surround::signal_names`):
+    /// the player's controls and what the game's table reads of the machine
+    /// (here, on this machine, so network play needs nothing sent), through
+    /// the machine's board-neutral signal port.
+    fn surround_signals(machine: &impl link::Board, game: &romset::Game) -> surround::Signals {
+        surround::Signals::read(machine.signal_port(), &surround::game_table(game))
     }
 
     /// What the surround pass draws for a `w` x `h` window with the picture

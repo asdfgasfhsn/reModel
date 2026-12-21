@@ -136,6 +136,18 @@ pub fn signals_text(game: &Game) -> &'static str {
     match game.id {
         "daytona" => include_str!("signals/daytona.txt"),
         "srallyc" => include_str!("signals/srallyc.txt"),
+        "indy500" => include_str!("signals/indy500.txt"),
+        "stcc" => include_str!("signals/stcc.txt"),
+        "sgt24h" => include_str!("signals/sgt24h.txt"),
+        "overrev" => include_str!("signals/overrev.txt"),
+        "manxtt" => include_str!("signals/manxtt.txt"),
+        "motoraid" => include_str!("signals/motoraid.txt"),
+        "waverunr" => include_str!("signals/waverunr.txt"),
+        "skisuprg" => include_str!("signals/skisuprg.txt"),
+        "desert" => include_str!("signals/desert.txt"),
+        "vcop" => include_str!("signals/vcop.txt"),
+        "hotd" => include_str!("signals/hotd.txt"),
+        "vf2" => include_str!("signals/vf2.txt"),
         _ => "",
     }
 }

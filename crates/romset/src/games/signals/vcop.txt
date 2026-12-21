@@ -1,0 +1,4 @@
+# Virtua Cop's surround signals (docs/games/vcop.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+gate.p1|0x50ee30:b|eq 1|Player 1 is playing: 1 while that player's credit is in play, not in attract (confirmed by running the game)
+gate.p2|0x50ee34:b|eq 1|The same for player 2

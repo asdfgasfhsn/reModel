@@ -1,0 +1,3 @@
+# Desert Tank's surround signals (docs/games/desert.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+gate|0x521040:w|gt 0|Derived, not a flag the game keeps: the mission clock (32 to the second) reads 0 outside a mission

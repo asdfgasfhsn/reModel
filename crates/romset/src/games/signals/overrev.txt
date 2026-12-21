@@ -1,0 +1,3 @@
+# Over Rev's surround signals (docs/games/overrev.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+game.speed|0x595AB8:l:float|55|Metres a second as an IEEE single: the km/h drawn is floor(v * 3.6), equal at several frames of two cars; 49.2 (177 km/h) was the top seen, so MAX 55 is that rounded up

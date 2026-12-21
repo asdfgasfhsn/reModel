@@ -192,3 +192,11 @@ save states round-trip.
 
 - *Confirmed (by running it, 2026-12-10):* **the settings, game and coin, are in the EEPROM** (25 words programmed). TEST MENU rows: MEMORY, INPUT, SOUND, C.R.T., GAME ASSIGNMENTS (5th), COIN ASSIGNMENTS (6th), BOOKKEEPING, BACKUP DATA CLEAR, OUTPUT, EXIT. ADVERTISE SOUND ON to OFF, LAXEY GAME DIFFICULTY NORMAL to HARD and COIN/CREDIT SETTING #1 to #2 were set. A second start with only `eeprom.bin` showed all three, so the EEPROM alone keeps them, as the player does (no `Kept` entry).
 - *Confirmed (by running it):* the backup SRAM is written all the time (about 8 bytes nearly every frame, spread over `0x0`-`0x17E2`, and 16 bytes every few seconds: counters or timers, *unconfirmed*); after a coin and start another 40 or so bytes in blocks 0-2 and `0x16`-`0x19` (bookkeeping, *unconfirmed*; a game over was not reached). The test menu's changes made no distinct SRAM write. The player does not keep `sram.bin` for it.
+
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/manxtt.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+
+- *Confirmed (by running it):* **the speed** is the 16-bit word at work RAM `0x5009d0`, km/h, equal to the SPEED digits at several frames of three runs (Laxey and the TT course), 0 before GO and at rest; 160 was the top seen (the table's maximum, 170, is that rounded up). **The clock** is `0x5330e8`: the seconds shown are floor(v / 56.3) (an empirical fit, floor(v / 60) is wrong), 0xcff before GO, 0 at TIME UP.
+- *Derived, not a flag the game keeps:* the play gate is the clock above 0.
+- *Unconfirmed:* position, checkpoint and lap (no scripted run reached them); the lamp names (START/VR, LEADER, BRAKE) are on the lamp page but their bits were not read.

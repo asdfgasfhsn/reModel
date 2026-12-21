@@ -136,3 +136,11 @@ frame 2,900 of a race) and the brake; the punch shows 1 frame. As for
 
 - *Confirmed (by running it, 2026-12-10):* **the settings, game and coin, are in the EEPROM** (40 words programmed). TEST MENU rows as `skytargt`'s: GAME ASSIGNMENTS is the 7th, COIN ASSIGNMENTS the 8th. GAME DIFFICULTY NORMAL to HARD, ENGINE VOLUME STANDARD to HALF and COIN/CREDIT SETTING #12 to #15 were set. A second start with only `eeprom.bin` showed all three, so the EEPROM alone keeps them, as the player does (no `Kept` entry).
 - *Confirmed (by running it):* the backup SRAM's first 8 bytes change constantly (a counter or clock, *unconfirmed*), and after a coin and start a few dozen more in blocks 0 and 1 (bookkeeping, *unconfirmed*; a game over was not reached). The test menu's changes made no SRAM write of their own. The player does not keep `sram.bin`.
+
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/motoraid.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+
+- *Confirmed (by running it):* **the speed** is the float at work RAM `0x57b930`, units a frame: km/h = floor(v * 216), equal at several frames of two runs; 2.01 (435 km/h) was the top seen (the table's maximum, 2.1, is that rounded up). **The clock** is the word `0x517bc0`, frames, HUD seconds = floor(v / 60), 0 outside a race; it rises by 1620 (27 s) at the checkpoint.
+- *Derived, not a flag the game keeps:* the play gate is the clock above 0 (the speed reads 0.1 in attract).
+- *Unconfirmed:* the points word `0x57baa8`; the lamp bits (START/VIEW, BRAKE, RACE LEADER are named on the lamp page).

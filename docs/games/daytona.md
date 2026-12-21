@@ -352,6 +352,16 @@ layers"); the data is `crates/romset/src/games/signals/daytona.txt`.
   (Beginner, automatic); *unconfirmed* on the other courses, with a manual
   gearbox, or in a linked race. The surround's maximum, 320, is the top
   speed seen rounded up, not a game limit.
+- *Confirmed (by running it):* **the race clock** is the 16-bit word at work
+  RAM `0x5010D0`: the digits show floor(v / 64), it falls by 1 a frame, and
+  it read 0xC80 (50 s) at the start of the race on the course run. It is 0 in
+  attract, in the demo race (the speed word above reads 262 to 320 there), at
+  the credit and selection screens, and 0xFFFF after time up. The table
+  derives the play gate from it (1 to 0xFFFE): a gate the game does not keep
+  as a flag, checked at ten frames of the attract tour to frame 4500 and at thirteen of a
+  coin-start run to the end of its race, not against every demo screen; *unconfirmed*
+  on the other courses. Another course may start the clock higher than 3200
+  (`game.time_left` then reads 1 until it falls below that).
 - *Confirmed (OUTPUT TEST, LAMP, by running it):* **the lamps** are output
   register 15 (`0x1C0001E`), one bit each: bit 0 (a pulse of
   about 6 frames at each coin, not a lamp; that it is the coin counter is

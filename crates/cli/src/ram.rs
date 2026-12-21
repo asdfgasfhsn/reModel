@@ -127,7 +127,12 @@ fn snapshots(roms: &RomSet, script: &model2::input::InputScript, at: &[u64]) -> 
     }
     let mut out = Vec::new();
     let mut next = 0;
-    let take = |m: &model2::Machine| m.bus.work_ram().iter().map(|(a, b)| (*a, b.to_vec())).collect::<Vec<_>>();
+    // Work RAM, and the output registers (lamps, motors) at `OUTPUT_WINDOW + N`.
+    let take = |m: &model2::Machine| {
+        let mut s: Snapshot = m.bus.work_ram().iter().map(|(a, b)| (*a, b.to_vec())).collect();
+        s.push((model2::bus::OUTPUT_WINDOW, m.bus.output_regs().to_vec()));
+        s
+    };
     // Frame 0, then each frame as it starts, before its scripted inputs.
     script.apply(0, &mut m.bus);
     let mut last = 0;
@@ -505,7 +510,9 @@ fn read_raw(snap: &Snapshot, addr: u32, w: usize) -> Option<u32> {
     })
 }
 
-/// `ram show TOUR --at F ADDR[:w]...`: the values at those addresses.
+/// `ram show TOUR --at F ADDR[:w]...`: the values at those addresses. The
+/// output registers (lamps, motors) are the bytes at `0xF0000000 + N`, N the
+/// register's number as the game's output test and the surround tables name it.
 fn show(args: &[String], at: &[u64], c: &tour::Common, roms: &RomSet) -> Answer {
     let usage = "remodel ram show TOUR --at F ADDR[:b|:w|:l]...";
     let game = roms.game;
@@ -533,7 +540,9 @@ fn show(args: &[String], at: &[u64], c: &tour::Common, roms: &RomSet) -> Answer 
                 None => {
                     return fail(
                         answer::BAD_REQUEST,
-                        format!("{spec}: not in work RAM (0x200000, 0x500000)"),
+                        format!(
+                            "{spec}: not in work RAM (0x200000, 0x500000) or the output registers (0xF0000000 + N)"
+                        ),
                         Some(usage),
                     )
                 }

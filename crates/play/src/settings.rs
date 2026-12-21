@@ -1716,7 +1716,7 @@ mod tests {
     }
 
     /// The layer a settings file with `text` makes.
-    fn layer_of(file: &Path, text: &str) -> Layer {
+    fn layer_of_file(file: &Path, text: &str) -> Layer {
         layer(file, lines(text))
     }
 
@@ -1756,7 +1756,7 @@ mod tests {
             // too, so that a game's art still beats a system's spill.
             assert_eq!(layer["bezel"], if frame { "true" } else { "false" }, "{old}");
             // The same through `layer`, whatever the order of the lines.
-            let l = layer_of(f, &format!("bezel = true\nsurround = {old}\n"));
+            let l = layer_of_file(f, &format!("bezel = true\nsurround = {old}\n"));
             assert_eq!(l["bezel"] == "true", frame, "{old}");
         }
         // Spill beats a `bezel = true` in the same file (it had no art).
@@ -1764,7 +1764,7 @@ mod tests {
         // A `bezel = false` of the file's own stays where the art was on.
         assert_eq!(
             read("bezel = false\nsurround = both\n"),
-            (true, false, layer_of(f, "bezel = false\nedge_glow = on\n"))
+            (true, false, layer_of_file(f, "bezel = false\nedge_glow = on\n"))
         );
         // A file that has `edge_glow` already was written by the new rows.
         assert!(!read("edge_glow = off\nsurround = both\n").0);
@@ -1784,13 +1784,13 @@ mod tests {
     /// accepts, docs/play.md, "Bezels").
     #[test]
     fn the_surround_migration_is_per_file() {
-        let sys = layer_of(Path::new("play-settings.txt"), "surround = spill\n");
-        let game = layer_of(Path::new("daytona/settings.txt"), "bezel = true\n");
+        let sys = layer_of_file(Path::new("play-settings.txt"), "surround = spill\n");
+        let game = layer_of_file(Path::new("daytona/settings.txt"), "bezel = true\n");
         let (v, _) = Settings::stack(&[(&sys, Source::AllGames), (&game, Source::Game)], "daytona");
         assert!(v.bezel && v.edge_glow);
         assert_eq!(v.surround(), crate::surround::Mode::Both);
         // A game file with its own surround is its own.
-        let game = layer_of(Path::new("daytona/settings.txt"), "surround = art\n");
+        let game = layer_of_file(Path::new("daytona/settings.txt"), "surround = art\n");
         let (v, _) = Settings::stack(&[(&sys, Source::AllGames), (&game, Source::Game)], "daytona");
         assert_eq!((v.bezel, v.edge_glow), (true, false), "art: the frame, no glow");
         // `--surround` is the same translation.
@@ -2852,6 +2852,35 @@ mod tests {
         // The inherited baseline of a game: what it plays with under its own.
         assert_eq!(s.system_for("hotd").sfx_db, 5.0);
         assert_eq!(s.system_for("").sfx_db, plain.sfx_db);
+    }
+
+    /// The six bezel keys are ordinary scoped keys: every scope accepts them
+    /// and the chain resolves them like the rest (a board family's, a revision's,
+    /// a kind's, the game's own, in that order of strength).
+    #[test]
+    fn the_bezel_keys_are_scoped_at_every_scope() {
+        for k in BEZEL_KEYS {
+            assert_eq!(key_class(k), Some(KeyClass::Scoped), "{k}");
+        }
+        let at = |k: &str| KEYS.iter().position(|x| *x == k).unwrap();
+        let mut s = Settings::default();
+        s.scopes.insert("board-model2".into(), layer_of(&[("lighting", "showroom"), ("edge_glow", "on")]));
+        s.scopes.insert("board-model2-original".into(), layer_of(&[("lighting", "cabinet"), ("bezel_frame", "a.png")]));
+        s.scopes.insert("kind-driving".into(), layer_of(&[("bezel_frame", "b.png"), ("bezel_wide", "stretch")]));
+        s.games.insert("daytona".into(), layer_of(&[("bezel", "false")]));
+        let mut s = without_scope_files(s);
+        let (d, src) = s.resolve("daytona");
+        assert_eq!((d.lighting.map(|l| l.name()), d.edge_glow), (Some("cabinet"), true));
+        assert_eq!((d.bezel_frame.as_str(), d.bezel), ("b.png", false));
+        assert_eq!(src[at("edge_glow")], Source::BoardFamily);
+        assert_eq!(src[at("lighting")], Source::BoardRevision);
+        assert_eq!(src[at("bezel_frame")], Source::Cabinet);
+        assert_eq!(src[at("bezel")], Source::Game);
+        // A game on another revision sees the family's values, not the revision's.
+        let (v, _) = s.resolve("vf2");
+        assert_eq!((v.lighting.map(|l| l.name()), v.edge_glow), (Some("showroom"), true), "vf2 is on the family");
+        let (g, _) = s.resolve("hotd");
+        assert_eq!(g.bezel_frame, "", "a gun game does not take the driving kind's frame");
     }
 
     /// An edit that gives a game what its kind already gives it is not

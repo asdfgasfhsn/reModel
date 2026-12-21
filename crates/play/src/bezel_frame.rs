@@ -638,30 +638,25 @@ pub fn from_pixels(name: &str, size: [usize; 2], mut rgba: Vec<u8>, window: Opti
     Ok(Art { size, rgba, win, avg, keep: Default::default() })
 }
 
-/// The names a game's frame may have, best first, without extension: its
-/// set, its parent set, its kind, its board, `default`.
-pub fn stems(game: &romset::Game) -> Vec<String> {
-    let mut v: Vec<String> = vec![game.id.to_string()];
+/// The names a game's frame may have, best first, without extension: the
+/// game's scope chain (`romset::scopes`: its set, `kind-<cabinet>`, its
+/// board revision, its board family, `default`), with the game's parent set
+/// (and a variant's title) tried straight after the game itself.
+pub fn stems(game: &'static romset::Game) -> Vec<String> {
+    let mut v = romset::scopes::chain_names(game);
+    let mut at = 1;
     for p in [game.parent, Some(romset::variants::title_of(game.id))].into_iter().flatten() {
         if !v.iter().any(|s| s == p) {
-            v.push(p.to_string());
+            v.insert(at, p.to_string());
+            at += 1;
         }
     }
-    v.push(format!("kind-{}", game.kind.label().to_ascii_lowercase()));
-    match game.board {
-        romset::Board::Model2 => v.push("board-model2".into()),
-        romset::Board::Model2A => v.push("board-model2a".into()),
-        romset::Board::Model2B => v.push("board-model2b".into()),
-        romset::Board::Model2C => v.push("board-model2c".into()),
-        romset::Board::Unconfirmed => {}
-    }
-    v.push("default".into());
     v
 }
 
 /// The frame files in `dir` that apply to `game`, in lookup order: for
 /// each name in `stems`, the first of `.png`, `.webp`, `.jpg`, `.jpeg`.
-pub fn files(dir: &Path, game: &romset::Game) -> Vec<PathBuf> {
+pub fn files(dir: &Path, game: &'static romset::Game) -> Vec<PathBuf> {
     stems(game)
         .iter()
         .filter_map(|stem| {
@@ -987,7 +982,7 @@ const P_BOT: usize = P_MID + 8;
 /// The frame for `game`: the player's pick (a file name in `dir`, "" for
 /// none), else the first usable file `files` finds. Files that cannot be
 /// frames are logged and skipped.
-pub fn lookup(dir: &Path, game: &romset::Game, pick: &str) -> Option<Frame> {
+pub fn lookup(dir: &Path, game: &'static romset::Game, pick: &str) -> Option<Frame> {
     let mut order: Vec<PathBuf> = Vec::new();
     if !pick.is_empty() && plain_name(pick) {
         let p = dir.join(pick);
@@ -1062,7 +1057,7 @@ pub fn dir() -> PathBuf {
 
 /// The files the menu lists for `game`: those that apply and can be frames
 /// by their type (a JPEG cannot).
-pub fn listed(dir: &Path, game: &romset::Game) -> Vec<String> {
+pub fn listed(dir: &Path, game: &'static romset::Game) -> Vec<String> {
     files(dir, game)
         .iter()
         .filter(|p| !matches!(p.extension().and_then(|e| e.to_str()), Some("jpg" | "jpeg")))
@@ -2283,26 +2278,27 @@ mod tests {
     fn lookup_goes_set_parent_kind_board_default() {
         let game = romset::games::find("daytona").unwrap();
         let stems = stems(game);
-        assert_eq!(stems.first().map(String::as_str), Some("daytona"));
-        assert_eq!(stems.last().map(String::as_str), Some("default"));
-        assert!(stems.contains(&"kind-racing".to_string()));
-        let board = format!("board-{}", game.board.name().to_ascii_lowercase().replace([' '], ""));
-        assert!(stems.contains(&board), "{stems:?} {board}");
-        let kind = stems.iter().position(|s| s == "kind-racing").unwrap();
-        let bpos = stems.iter().position(|s| *s == board).unwrap();
-        assert!(kind < bpos && bpos < stems.len() - 1);
+        assert_eq!(stems, ["daytona", "kind-driving", "board-model2-original", "board-model2", "default"]);
 
         let d = dir("order");
         assert!(lookup(&d, game, "").is_none());
         put(&d, "default.png", true);
         assert_eq!(lookup(&d, game, "").unwrap().name, "default.png");
-        put(&d, &format!("{board}.png"), true);
-        assert_eq!(lookup(&d, game, "").unwrap().name, format!("{board}.png"));
-        put(&d, "kind-racing.png", true);
-        assert_eq!(lookup(&d, game, "").unwrap().name, "kind-racing.png");
-        // A fighting game does not take the racing frame, but takes the default.
+        put(&d, "board-model2.png", true);
+        assert_eq!(lookup(&d, game, "").unwrap().name, "board-model2.png");
+        // The family's file serves a game on any revision; a revision's file only its own.
+        let hotd = romset::games::find("hotd").unwrap();
+        assert_eq!(lookup(&d, hotd, "").unwrap().name, "board-model2.png");
+        put(&d, "board-model2c.png", true);
+        assert_eq!(lookup(&d, hotd, "").unwrap().name, "board-model2c.png");
+        assert_eq!(lookup(&d, game, "").unwrap().name, "board-model2.png");
+        put(&d, "board-model2-original.png", true);
+        assert_eq!(lookup(&d, game, "").unwrap().name, "board-model2-original.png");
+        put(&d, "kind-driving.png", true);
+        assert_eq!(lookup(&d, game, "").unwrap().name, "kind-driving.png");
+        // A fighting game does not take the driving frame, but takes the default.
         let vf = romset::games::find("fvipers").unwrap();
-        assert_ne!(lookup(&d, vf, "").unwrap().name, "kind-racing.png");
+        assert_ne!(lookup(&d, vf, "").unwrap().name, "kind-driving.png");
         put(&d, "daytona.png", true);
         assert_eq!(lookup(&d, game, "").unwrap().name, "daytona.png");
         // The player's pick wins; a pick that is not there falls back to the lookup.
@@ -2311,7 +2307,7 @@ mod tests {
             assert!(!plain_name(bad), "{bad}");
             assert_eq!(lookup(&d, game, bad).unwrap().name, "daytona.png", "{bad}");
         }
-        assert!(plain_name("kind-racing.png"));
+        assert!(plain_name("kind-driving.png"));
         assert_eq!(lookup(&d, game, "missing.png").unwrap().name, "daytona.png");
         assert_eq!(listed(&d, game).first().map(String::as_str), Some("daytona.png"));
         std::fs::remove_dir_all(&d).ok();
@@ -2329,11 +2325,11 @@ mod tests {
         let game = romset::games::find("srallyc").unwrap();
         let jpg = [0xFFu8, 0xD8, 0xFF, 0xE0, 0, 0];
         std::fs::write(d.join("srallyc.jpg"), jpg).unwrap();
-        put(&d, "kind-racing.png", true);
-        assert_eq!(lookup(&d, game, "").unwrap().name, "kind-racing.png");
-        assert_eq!(listed(&d, game), ["kind-racing.png"]);
+        put(&d, "kind-driving.png", true);
+        assert_eq!(lookup(&d, game, "").unwrap().name, "kind-driving.png");
+        assert_eq!(listed(&d, game), ["kind-driving.png"]);
         // Without another frame the JPEG gives none, with a reason.
-        std::fs::remove_file(d.join("kind-racing.png")).unwrap();
+        std::fs::remove_file(d.join("kind-driving.png")).unwrap();
         assert!(lookup(&d, game, "").is_none());
         let e = load_art(&d.join("srallyc.jpg"));
         assert!(e.err().is_some_and(|m| m.contains("no transparency")));

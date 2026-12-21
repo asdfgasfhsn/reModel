@@ -45,6 +45,9 @@ pub unsafe trait Board {
     fn run_frame(&mut self) -> Result<(), Self::Stop>;
     /// The link board, as the hub reaches it.
     fn link_port(&mut self) -> &mut dyn LinkPort;
+    /// The machine as the bezel surround reads it (the game's variables,
+    /// lamps and the player's controls), for display only.
+    fn signal_port(&self) -> &dyn romset::signal_port::SignalPort;
     /// Load a settings `image` where the game keeps them (`store`) and fit a
     /// link board that has joined a session.
     fn join_link(&mut self, store: romset::SettingsStore, image: &[u8]);
@@ -92,6 +95,10 @@ unsafe impl Board for Machine {
 
     fn link_port(&mut self) -> &mut dyn LinkPort {
         &mut self.bus
+    }
+
+    fn signal_port(&self) -> &dyn romset::signal_port::SignalPort {
+        &self.bus
     }
 
     fn join_link(&mut self, store: romset::SettingsStore, image: &[u8]) {

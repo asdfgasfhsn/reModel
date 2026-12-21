@@ -159,3 +159,10 @@ bezel). The third game on the original Model 2 board
 - *Confirmed (by running it):* the game issues the save once at boot too (with its defaults), the load twice, and command 1 every frame. The backup SRAM at `0x1D00000` is written constantly at its top end (the last 768 bytes: one byte every frame, a few more every few frames; in attract 12 bytes in blocks `0x3D`-`0x3F` differ from frame 1250), and after a coin and start block `0x3C` as well (73 bytes in all). What they are is *unconfirmed* (counters and bookkeeping, by their pattern); a game over was not reached. The player does not keep `sram.bin` for this game.
 
 - *Fixed (2026-12-14, `docs/hw/model2.md` 6.2):* same as `daytona.md`: tile colours (sky, HUD) used to skip the tile column and be lifted with the pedestal; they now go through the column, which gives a sky gradient instead of flat blue (*unconfirmed* on hardware).
+
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/desert.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+
+- *Derived, not a flag the game keeps:* the play gate is the mission clock at work RAM `0x521040` above 0 (32 to the second; it reads 0 outside a mission and jumps up at TIME EXTENSION).
+- *Confirmed (by running it), not in the table yet:* the health word `0x500494` (full 400; the bar turns yellow near 37% and red near 20%) and the view lamps (output register 15: view1 `0x08`, view2 `0x10`, view3 `0x20`, steady for the current view).

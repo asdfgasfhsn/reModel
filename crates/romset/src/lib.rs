@@ -22,6 +22,7 @@ pub mod pokes;
 pub mod scopes;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sevenz;
+pub mod signal_port;
 #[cfg(not(target_arch = "wasm32"))]
 pub use sevenz::set_decode_threads;
 #[cfg(test)]

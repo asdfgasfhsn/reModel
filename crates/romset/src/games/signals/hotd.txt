@@ -1,0 +1,4 @@
+# The House of the Dead's surround signals (docs/games/hotd.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+gate.p1|0x51ec04:b|eq 5|Player 1 is playing: 5 while that player's credit is in play, not in attract (confirmed by running the game)
+gate.p2|0x51ecd0:b|eq 5|The same for player 2

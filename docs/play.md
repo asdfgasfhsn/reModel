@@ -4158,12 +4158,17 @@ files written by the branch builds had a `surround` key.
 **Where.** Frames go in `<data>/bezels/` (the data folder is as in "Files",
 below). With Frame not Off and a game playing alone,
 the player looks for the first of these that exists, each as `.png`, `.webp`,
-`.jpg` or `.jpeg`:
+`.jpg` or `.jpeg`. They are the same scopes, in the same order, as the
+settings files (see "Files"):
 
-1. `<set>`: one game (`daytona.png`)
-2. its parent set, then its title (a version of a game uses the game's)
-3. `kind-<racing|fighting|shooting|sports>`: the game's kind
-4. `board-<model2|model2a|model2b|model2c>`: the game's board
+1. `<set>`: one game (`daytona.png`); then its parent set, then its title (a
+   version of a game uses the game's)
+2. `kind-<cabinet>`: the game's cabinet (`kind-driving`, `kind-handlebar`,
+   `kind-ride-on`, `kind-gun`, `kind-twin-stick`, `kind-stick-and-buttons`,
+   `kind-flight-stick`, `kind-special`)
+3. `board-<revision>`: the game's board revision (`board-model2-original`,
+   `board-model2a`, `board-model2b`, `board-model2c`)
+4. `board-model2`: every game of the family
 5. `default`
 
 A frame you pick for the game in the menu (or `--bezel FILE`) comes before
@@ -4186,7 +4191,7 @@ built-in strips are used.
   sidecar's coordinates are scaled with them). The frame is scaled to the
   window with a filter (an area average going down, bilinear going up), so
   it does not shimmer. A window under 32 pixels on a side gets no frame.
-- A text file with the frame's name and `.txt` beside it (`kind-racing.txt`)
+- A text file with the frame's name and `.txt` beside it (`kind-driving.txt`)
   is its sidecar ("Sidecar reference", below).
 
 **When changes take effect.** The frame is looked up, decoded and its
@@ -4210,7 +4215,7 @@ on the CPU or waited for, and a resized window, a new picture shape and `--shot`
 terminal and to `<data>/play.log` (and to a problem report). The lines start
 `bezel:`:
 
-- `bezel: daytona uses kind-racing.png`: the frame in use.
+- `bezel: daytona uses kind-driving.png`: the frame in use.
 - `bezel: skipped FILE: ...`: a file that cannot be a frame, and why (a JPEG,
   no see-through window, a window shape that is not a picture's).
 - `bezel: FILE.txt: ...`: a sidecar line that did not read (an unknown key, a
@@ -4309,7 +4314,7 @@ plain name beside the frame, no folders.
 | `marquee` | `FILE` | a picture above the frame, drawn with wings |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
 | `lamp` | `NAME x,y,w,h COLOUR` | a lamp in the art ("Surround layers"); may repeat |
-| `bind` | `TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS]` | a value for a layer or lamp from a signal ("Surround layers"); may repeat |
+| `bind` | `TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [decay MS] [add]` | a value for a layer or lamp from a signal ("Surround layers"); may repeat |
 
 Names and values:
 
@@ -4317,7 +4322,7 @@ Names and values:
   `spill`, and is not used by another lamp. Its rectangle is finite, with a
   positive width and height, and every coordinate within 65536. Its colour is
   `#rrggbb` or `#rgb`; the `#` may be left out.
-- `smooth` takes 0 to 5000 milliseconds. A bind needs a target that is
+- `smooth` and `decay` take 0 to 5000 milliseconds, each at most once in a bind, and `add` once. A bind needs a target that is
   `streaks`, `spill` or a lamp of the file, and a signal from the list in
   "Surround layers".
 
@@ -4476,14 +4481,25 @@ notice, and nothing is promised to frames made for it.
    outside it (a lamp wholly inside is put out); its glow can still reach
    into the picture.
 
-*Bindings.* `bind = TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS]`:
+*Bindings.* `bind = TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS]
+[decay MS] [add]`:
 `TARGET` is `streaks` (its rate), `spill` (its brightness) or a lamp's name;
 `SIGNAL` is one of the list below. The signal is mapped from `in_lo..in_hi`
 (default `0 1`) to `out_lo..out_hi` (default `0 1`) and clamped, then
 smoothed with a time constant of MS milliseconds (default 0, at most 5000).
-That is all a binding can do: no expressions, no timers. Where several
-lines name one target, the first whose signal the running game has is used,
-so a frame works on a game that lacks a signal. A bound value is also held
+`decay MS` (0 to 5000) is how long the bound value takes to fall from its
+peak back to rest: it follows the signal upwards at once and falls no faster
+than that. It defaults to 550 for a `lamp.*` signal (see "Flash limits") and
+to 0, no hold, for any other. `smooth`, `decay` and `add` may come in any
+order, each once. That is all a binding can do: no expressions, no timers.
+
+Where several lines name one target, the first line without `add` whose
+signal the running game has is the target's value (and its `smooth` the
+target's), so a frame works on a game that lacks a signal; with none, the
+target keeps its default (streaks 0.25, spill 1, a lamp 0). A line with
+`add` is not a candidate: each one whose signal the game has is **added** to
+that value, and the sum is held to the target's range. An `add` line's own
+`smooth` and `decay` shape only its part. A bound value is also held
 to its target's range (streaks 0 to 1, spill 0 to 1.5, a lamp 0 to 1) and
 moves by at most 2.5 of that range a second ("Flash limits"). A bind whose
 target is not `streaks`, `spill` or a lamp of the file is logged and does
@@ -4498,33 +4514,73 @@ Rally, has it as `input.view1`), and `input.gas` (the accelerator 0 to 1;
 absent in games without one). The picture-derived light is not a signal a
 bind can name yet: it is what the spill and streaks are made from.
 
-*Signals, tier 1 (from the game).* `game.speed` (the car's speed, 0 to 1 of
-the maximum the game's table gives) and `lamp.view1` to `lamp.view4`,
-`lamp.leader` (and `lamp.start` where a game's table has it; 0 or 1: the
-cabinet lamps as the game's output register holds them). They are read on
-this machine, at each redraw, from work RAM and the output register as the
-game last left them, for display only: nothing reads back into the game, so
-state hashes do not move, and the read is a word and a few bytes (not
-measured). The surround runs for a game playing alone, so network play has
-nothing to send. Per game, in `crates/romset/src/games/signals/`
-(`docs/games/daytona.md`, "Surround signals"): Daytona has the speed and
-the four view lamps and leader (confirmed); its start lamp is left out
-because it was never seen lit outside the lamp test. Sega Rally has no
-active signal: its one candidate, a view lamp seen blinking on output port 5
-bit 5, is commented out in its table as *unconfirmed*
-(`docs/games/srallyc.md`, "Surround signals"). A signal the game does not
-have is absent, and a bind names its fallback by listing the stand-in after
-it (the first bind whose signal exists wins):
+*Signals, tier 1 (from the game).* Each game has a short table of the
+words of its memory and output bits found by running it
+(`crates/romset/src/games/signals/`, one line each, with the note of how it
+was found; per game in `docs/games/<set>.md`, "Surround signals"). The names
+are the same for every game, so a frame is written once for a kind of game:
+
+| Name | Value |
+|---|---|
+| `game.playing`, `game.playing.p1`, `.p2` | 1 while a credit is in play (the player's own for `.p1`/`.p2`), 0 in attract; absent where the game has no gate in its table |
+| `game.speed` | 0 to 1 of the table's maximum (the top speed seen, rounded up) |
+| `game.time_left` | 0 to 1 of the clock's starting value |
+| `game.time_low` | 1 once the clock is at or under the point where the game itself turns its digits red |
+| `game.rpm`, `game.gear`, `game.lap` | the tachometer 0 to 1; the gear number; laps completed |
+| `game.position` | 1 first, 0 last |
+| `game.health.p1`, `.p2` | 1 full, 0 empty (`game.health` is `.p1`) |
+| `game.lives.p1`, `.p2`, `game.last_life.p1`, `.p2` | the share of the starting lives; 1 on the last one |
+| `game.ammo.p1`, `.p2` | 1 a full load, 0 the game's reload |
+| `game.wins.p1`, `.p2` | 0 to 1 of the rounds needed |
+| `lamp.start`, `lamp.start2`, `lamp.view1` to `lamp.view4`, `lamp.leader`, `lamp.danger`, `lamp.brake`, `lamp.winner1`, `lamp.winner2` | 0 or 1: the cabinet's lamps as the game's output register holds them |
+| `out.motor1`, `out.motor2`, `out.fire` | 0 or 1: the gun motors and the fire output |
+
+These are the final names, and a bind may name any of them. A game's table
+provides only what was confirmed in it; a signal the game does not have is
+**absent**, and the bind is skipped (the next line for the target, or the
+default). Today the tables provide: `game.speed` for Daytona USA, Sega Rally,
+the Touring Car, Super GT 24h, Over Rev, Manx TT, Motor Raid, Wave Runner and
+Ski Super G; `game.time_left` for Sega Rally and Indy 500; `game.time_low` for
+Sega Rally, the Touring Car and Indy 500; a play gate for those with a
+clock (Sega Rally, the Touring Car, Indy 500, Manx TT, Motor Raid, Wave Runner,
+Desert Tank), for Virtua Cop and The House of the Dead (per player) and for
+Virtua Fighter 2; and the lamps of Daytona USA: the four view lamps and the
+leader lamp (`lamp.start` is left out: it was never seen lit outside the
+lamp test). Health, lives, ammo, wins, position and the rest have no table
+yet: a bind naming them is accepted and does nothing until a game has them.
+*Not in this release:* events (a hit, an overtake, a checkpoint), the
+`edge` and `tint` targets, and per-game counters.
+
+**The play gate.** A game's attract demo moves the same words the game
+does (Daytona USA's speed reads 262 to 320 in its demo), so a table can
+carry a gate: a word and what it must be while a credit is in play. While a
+game has a gate and it is closed, every `game.*` signal is absent, so a
+frame falls back to the controls and the lamps in attract instead of
+following the demo; `game.playing` reads 0. A gate is best a flag the game
+keeps; where none was found it is derived (the race clock above 0), which can
+let the frame follow a demo for a few seconds at worst. **Lamps are never
+gated**: a cabinet's lamps blink in attract and the frame should too.
+
+The signals are read on this machine, at each redraw, through the machine's
+board-neutral signal port (work memory, the output lines and the controls),
+as the game last left them, for display only: nothing reads back into the
+game, so state hashes do not move, and the read is a few words and bytes
+(not measured). The surround runs for a game playing alone, so network play
+has nothing to send. Every address was found in one set and mostly one
+stage or course, with default settings; none is checked in a linked game.
+`remodel ram show` and `session.read` read the output registers too, as the
+bytes at `0xF0000000 + N` (register N), which is how the lamp bits are found.
 
 ```
 bind = streaks game.speed 0.1 0.9 0.1 1 smooth 250
 bind = streaks input.gas 0 1 0.1 1 smooth 350
 bind = start lamp.start
 bind = start input.start 0 1 0.12 1 smooth 60
+bind = spill game.time_low 0 1 0 0.3 smooth 400 add
 ```
 
 A bind fed by a `lamp.*` signal holds its peak (see "Flash limits").
-Binds fed by `input.*` are not held.
+Binds fed by `input.*` are not held unless they say `decay`.
 
 *Example* (a sidecar for a racing frame, art not shipped):
 
@@ -4573,7 +4629,8 @@ player presses. The limits, all in `crates/play/src/surround.rs` and
   Daytona's chosen view lamp is 8 frames on, 8 off, 3.59 Hz at 57.5 Hz,
   which is more flashes a second than the general limit of three. A bind fed
   by a `lamp.*` signal therefore **holds its peak and lets it fall over
-  0.55 s** (about two blink periods), then goes through the usual smoothing
+  0.55 s** (about two blink periods, `decay 550`, the default for a `lamp.*`
+  bind; `decay` sets it for any bind), then goes through the usual smoothing
   and the 2.5-ranges-a-second cap: a blinking lamp reads as lit with a ripple
   of about a quarter of its range, and a lamp that goes off for good fades out
   in about half a second.
@@ -4748,7 +4805,7 @@ driver, under the user's cache folder).
 - `reports/report-GAME-YYYYMMDD-HHMMSS.zip`: what Help > Report a problem saved (above, ["Reporting a problem"](#reporting-a-problem)); never deleted by the player.
 - `<set>/controls.txt`: the game's remapped controls, only what differs
   from its manifest (above, "Remapping").
-- `bezels/`: your own bezel frames, `<set>.png`, `kind-racing.webp`,
+- `bezels/`: your own bezel frames, `<set>.png`, `kind-driving.webp`,
   `default.png` and so on, each with an optional `.txt` sidecar, and the
   wing, marquee and gloss pictures a sidecar names (above, "Bezels").
 - `covers/`: your own launcher covers, `<set>.png|webp|jpg|jpeg` (above,

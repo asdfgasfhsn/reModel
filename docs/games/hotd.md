@@ -143,3 +143,10 @@ Found by running the game (`make ram-search GAME=hotd TOUR=idle`/`fire`, tours i
 
 - *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* **the test menu's settings are in the EEPROM, and the game writes them when the test menu is left.** GAME ASSIGNMENTS (GAME DIFFICULTY MEDIUM HARD, BLOOD COLOR BLUE) set and only the page left: a restart with that `eeprom.bin` showed the defaults (NORMAL, GREEN); with the whole test menu left through its EXIT row the restart shows them as set. COIN ASSIGNMENTS (COIN CHUTE TYPE COMMON) also survived. GAME ASSIGNMENTS is the 7th row from EXIT, COIN ASSIGNMENTS the 8th. No SRAM change with any setting. The player keeps only the EEPROM, which is enough; a session ended while still inside the test menu loses the pending changes, as the cabinet would.
 - *Confirmed:* SRAM writes outside the menu: block `0x0000` only, a few bytes at a steady beat (22 bytes differ from frame 1250 after 5500 frames): counters or a clock. *Unconfirmed:* what the bytes are; no game was started (it asks 2 credits, the script gave one coin), so nothing about play or high scores.
+
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/hotd.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+
+- *Confirmed (by running it):* the play gate is a byte per player at work RAM `0x51ec04` (player 1) and `0x51ecd0` (player 2), 5 while that player's credit is in play. The table gives `game.playing.p1` and `.p2` from them.
+- *Confirmed, not in the table yet:* lives (`0x51ec10`, `0x51ecdc`), the hit timer (`0x51ef60`, `0x51ef64`, 89 falling), ammo (`0x51ec41`, `0x51ed0d`) and the start lamps (output port 5: start `0x04`, start 2 `0x08`).

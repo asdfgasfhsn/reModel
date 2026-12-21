@@ -197,3 +197,11 @@ Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (i
 
 - *Confirmed (by running it):* **the settings are in the EEPROM** (40 words at first boot, the `S32A` record of the section above). GAME ASSIGNMENTS (seventh row from EXIT) GAME DIFFICULTY HARD and COIN ASSIGNMENTS' (eighth) COIN/CREDIT SETTING # 13 survived a restart from the saved EEPROM alone; the SRAM does not change with a setting. The title is not in `kept.rs`, so the player keeps `eeprom.bin` only: right.
 - *Confirmed (by running it):* other SRAM writes: bytes `0x4`-`0x7` change about once a second in attract (a counter or clock), with `0x0` as its carry; in a race on coin-start nothing else was written (not run to a game over, so any ranking or record is unconfirmed).
+
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/indy500.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+
+- *Confirmed (by running it):* **the clock** is the word at work RAM `0x5EE634`, frames, 3900 at the rolling start of the Indy 500 course (65 s shown) and equal to the digits at several frames; the digits flash from 5 s, which the table uses (`game.time_low`, under 6 s). The start value on the other course was read from a seconds copy only.
+- *Derived, not a flag the game keeps:* the play gate is the clock above 0.
+- *Unconfirmed:* the speed word `0x53C6E4` (a float, km/h; the mph drawn is within about 2% of it, 4% at a fast drop), so it is not in the table; the position word `0x5EE594`. The lamps (output port 5: start `0x04`, view1 `0x10`, view2 `0x20`, leader `0x80`, the leader lamp blinking in the race even in last place) are not in the table yet.
