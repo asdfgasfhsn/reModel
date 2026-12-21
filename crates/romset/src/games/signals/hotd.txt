@@ -2,3 +2,13 @@
 # crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
 gate.p1|0x51ec04:b|eq 5|Player 1 is playing: 5 while that player's credit is in play, not in attract (confirmed by running the game)
 gate.p2|0x51ecd0:b|eq 5|The same for player 2
+game.lives.p1|0x51ec10:b|0 3|The life torches, 3 at the start, one less at each hit, 0 dead. Confirmed by running the duo-idle tour (both players in, guns idle: 3, 2, 2, 2, 1 at frames 2300 to 2900) and by the picture at 2400: two torches lit and one dark on player 1's side, three lit on player 2's. The word at 0x51ec14 is a copy a frame later that stays at 1 after death and is not used
+game.lives.p2|0x51ecdc:b|0 3|The same for player 2: 3 at 2300, 2 from 2600, 1 at 3150, 0 at 3320 of the duo-idle tour
+game.ammo.p1|0x51ec41:b|0 6|The bullets, 6 full, one less a shot, 0 empty. Confirmed by running the duo-fire tour (6, 5, 3, 1, 0 at frames 2240 to 2400)
+game.ammo.p2|0x51ed0d:b|0 6|The same for player 2 (the same run, the same counts)
+event.life_lost.p1|derived|-|A life lost: the lives word above falling; seen at each drop of the duo-idle tour (between 2300 and 2400, and 2900 to 3000)
+event.life_lost.p2|derived|-|The same for player 2 (drops between 2500 and 2600, 3000 to 3150, and 3150 to 3320)
+event.hit.p1|derived|-|A hit on the player: no health bar, so a life lost (strength 1). The game's own hit timer at 0x51ef60 is set (69 and 64 read) at the same steps
+event.hit.p2|derived|-|The same for player 2
+event.shot.p1|derived|-|A shot fired: the bullets word falling (confirmed above)
+event.shot.p2|derived|-|The same for player 2

@@ -1050,4 +1050,24 @@ mod tests {
         b.step(&s, &lv(0.0), dt);
         assert!(b.step(&s, &lv(1.0), 0.1).lamps[0] > 0.0);
     }
+
+    /// A level alone gives no event: the game's table has to say it was seen (`Signals::events`).
+    #[test]
+    fn an_event_the_table_does_not_confirm_is_absent() {
+        let (s, _) =
+            spec(&[("lamp", "go 0,0,9,9 #fff"), ("bind", "go event.wipeout"), ("bind", "go input.start 0 1 0.2 0.2")]);
+        let dt = 1.0 / 60.0;
+        let sig = |w: f32| Signals::default().with("game.wipeout", Some(w));
+        let mut b = Binder::default();
+        b.step(&s, &sig(0.0), dt);
+        // Not confirmed: the bind is skipped and the next line decides.
+        for _ in 0..30 {
+            let v = b.step(&s, &sig(1.0), dt).lamps[0];
+            assert!(v <= 0.2 + 1e-6, "{v}");
+        }
+        let mut b = Binder::default();
+        b.step(&s, &sig(0.0).all_events(), dt);
+        let peak = (0..30).map(|_| b.step(&s, &sig(1.0).all_events(), dt).lamps[0]).fold(0.0f32, f32::max);
+        assert!(peak > 0.3, "{peak}");
+    }
 }

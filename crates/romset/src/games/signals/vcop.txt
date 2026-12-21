@@ -2,3 +2,13 @@
 # crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
 gate.p1|0x50ee30:b|eq 1|Player 1 is playing: 1 while that player's credit is in play, not in attract (confirmed by running the game)
 gate.p2|0x50ee34:b|eq 1|The same for player 2
+game.lives.p1|0x50ee70:b|0 6|The lives left, 6 at the start (the game's LIFE setting, default), one less at each hit, 0 when dead. Confirmed by running the stand-still tour (6 at 1500, 5 at 2100, 3 at 2400, 2 at 2700, 0 at 3000) and by the picture: the heart row shows 5 hearts at 2110, after the drop at about 2076, with the game's own red hit flash on
+game.lives.p2|0x50ee74:b|0 6|The same for player 2. Confirmed by running the duo-still tour (both credited, only the lives moving): 6, 5, 5, 4, 3, 3, 2, 1 at frames 2000 to 2700, independent of player 1's (6, 6, 5, 4, 4, 3, 3, 2)
+game.ammo.p1|0x50ee38:b|0 6|The cylinder, 6 full, one less a shot, 0 empty (the reload prompt). Confirmed by running the fire tour (6 at 1590, 5 at 1650, 4 at 1690, down to 0)
+game.ammo.p2|0x50ee3c:b|0 6|The same for player 2. Confirmed by running the duo-fire tour (6, 5, 4, 2, 1, 0 at frames 1600 to 1900, a shot every 40 frames from 1620)
+event.life_lost.p1|derived|-|A life lost: the lives word above falling (read at each redraw against the last); seen at the 6 to 5 drop at about 2076 of the stand-still tour
+event.life_lost.p2|derived|-|The same for player 2 (the duo-still tour)
+event.hit.p1|derived|-|A hit on the player: this game has no health bar, so a hit is a life lost (strength 1); the game's own hit timer at 0x50ee80 (set to 60 at the drop, 1 less a step) rose in the same step, and its picture shows the red flash
+event.hit.p2|derived|-|The same for player 2
+event.shot.p1|derived|-|A shot fired: the cylinder word falling (confirmed above); a held trigger repeats it every 40 frames at the fastest read, within the flash limit's ease
+event.shot.p2|derived|-|The same for player 2

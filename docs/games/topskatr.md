@@ -555,6 +555,7 @@ and the 14000-frame attract demo (every 15 to 300 frames, 2026-12), and
 matched to pictures where said. The game keeps no number for its speed (the
 HUD's speed is a dial), so the speed is confirmed as motion only.
 
+- *Confirmed (by running it, 2026-12-21):* **`game.time_low`** is the play clock under 600 frames: the LIMIT digits turn from green to red when the shown second goes under 10 (clock 703 reads 11 green, 603 reads 10 green, 583 reads 9 red, and red to the end), in the Expert tour with the pictures of the same run. **`event.wipeout`** (the wipe-out word reaching 10 at frames 7680 to 7720) and **`event.checkpoint`** (the clock rising from 43 to 1803, about 30 s, at frame 6200, with the LIMIT sign reading 30 after) are derived from the clock and the fall word (`docs/bezels-reference.md`, "Events").
 - *Confirmed (as motion, not against a readout):* **the speed** is the IEEE
   single at work RAM `0x582F90`, in units a frame: 0 standing and while the
   rider is down, 2 to 3 on a Novice run, 5.56 the highest seen in a run

@@ -1446,7 +1446,7 @@ mod tests {
         for i in 0..40 {
             text += &format!("lamp = l{i} 1,1,5,5 #fff\n");
         }
-        for _ in 0..60 {
+        for _ in 0..140 {
             text += "bind = streaks lamp.start\n";
         }
         for _ in 0..30 {

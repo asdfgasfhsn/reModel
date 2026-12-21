@@ -120,6 +120,7 @@ fn event_source(i: usize) -> usize {
         "event.wipeout" => "game.wipeout",
         "event.checkpoint" => "game.time_left",
         "event.overtaken" | "event.overtake" => "game.position",
+        // A hit is a fall of health, or where the game has no health bar, of lives (`event_needs`).
         "event.hit.p1" => "game.health.p1",
         "event.hit.p2" => "game.health.p2",
         "event.life_lost.p1" => "game.lives.p1",
@@ -130,6 +131,17 @@ fn event_source(i: usize) -> usize {
         "event.round_win.p1" => "game.wins.p1",
         _ => "game.wins.p2",
     })
+}
+
+/// Whether `t` has what event `i` is derived from: its level, and for a hit
+/// the health or the lives.
+fn event_has_source(t: &Table, i: usize) -> bool {
+    let own = |n: &str| LEVELS.iter().position(|l| *l == n).is_some_and(|l| t.levels[l].is_some());
+    match EVENTS[i] {
+        "event.hit.p1" => own("game.health.p1") || own("game.lives.p1"),
+        "event.hit.p2" => own("game.health.p2") || own("game.lives.p2"),
+        _ => t.levels[event_source(i)].is_some(),
+    }
 }
 
 /// A level must move at least this (of its 0 to 1) to be an event: float noise is not a hit.
@@ -161,7 +173,15 @@ impl EventState {
         let mut out = [None; EVENTS.len()];
         for (i, slot) in out.iter_mut().enumerate() {
             let src = event_source(i);
-            let Some(now) = levels[src] else { continue };
+            let hit = EVENTS[i].starts_with("event.hit.");
+            let lives_ix = |own: &str| LEVELS.iter().position(|l| *l == own).unwrap_or(0);
+            let lives = lives_ix(if EVENTS[i].ends_with("p1") { "game.lives.p1" } else { "game.lives.p2" });
+            // A hit with no health level reads the lives (a game with no health bar); else the health.
+            let (src, now) = match levels[src] {
+                Some(n) => (src, n),
+                None if hit && levels[lives].is_some() => (lives, levels[lives].unwrap_or(0.0)),
+                None => continue,
+            };
             let strength = match self.prev[src] {
                 None => 0.0,
                 Some(was) => match EVENTS[i] {
@@ -171,12 +191,10 @@ impl EventState {
                     "event.overtake" => (now - was > EVENT_EPS) as u8 as f32,
                     "event.hit.p1" | "event.hit.p2" => {
                         // A fall of health, by the share of the bar it was (at least the floor); a fall of lives is 1.
-                        let own = if EVENTS[i].ends_with("p1") { "game.lives.p1" } else { "game.lives.p2" };
-                        let l = LEVELS.iter().position(|l| *l == own).unwrap_or(0);
-                        let life = matches!((self.prev[l], levels[l]), (Some(a), Some(b)) if a - b > EVENT_EPS);
+                        let life = matches!((self.prev[lives], levels[lives]), (Some(a), Some(b)) if a - b > EVENT_EPS);
                         if life {
                             1.0
-                        } else if was - now > EVENT_EPS {
+                        } else if src != lives && was - now > EVENT_EPS {
                             (was - now).clamp(HIT_FLOOR, 1.0)
                         } else {
                             0.0
@@ -520,8 +538,12 @@ pub fn parse(text: &str) -> Result<Table, String> {
         }
     }
     for &i in &t.events {
-        if t.levels[event_source(i)].is_none() {
-            return Err(format!("signals: {} needs {} in the same table", EVENTS[i], LEVELS[event_source(i)]));
+        if !event_has_source(&t, i) {
+            return Err(format!(
+                "signals: {} needs {} (or for a hit, the lives) in the same table",
+                EVENTS[i],
+                LEVELS[event_source(i)]
+            ));
         }
     }
     Ok(t)

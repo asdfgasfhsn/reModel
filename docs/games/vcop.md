@@ -221,5 +221,6 @@ show only in other stages. No fix is asked for on this evidence.
 
 What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/vcop.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
 
+- *Confirmed (by running it, 2026-12-21), now in the table:* **lives** `0x50ee70` and `0x50ee74` (0 to 6; 6, 5, 3, 2, 0 at frames 1500 to 3000 of the stand-still tour; the heart row shows 5 at 2110), **ammo** `0x50ee38` and `0x50ee3c` (0 to 6, one a shot, the fire and duo-fire tours) and the events derived from them: `event.life_lost.pN` and `event.hit.pN` (no health bar: a hit is a life lost; the game's own hit timer at `0x50ee80` is set to 60 in the same step) and `event.shot.pN`.
 - *Confirmed (by running it):* the play gate is a byte per player at work RAM `0x50ee30` (player 1) and `0x50ee34` (player 2), 1 while that player's credit is in play. The table gives `game.playing.p1` and `.p2` from them.
-- *Confirmed, not in the table yet:* lives (`0x50ee70`, `0x50ee74`), the hit timer (`0x50ee80`, `0x50ee84`, 60 falling), ammo (`0x50ee38`, `0x50ee3c`, 6) and the start lamps (output register 15: start `0x04`, start 2 `0x08`).
+- *Confirmed (the lives are now in the table, above):* lives (`0x50ee70`, `0x50ee74`), the hit timer (`0x50ee80`, `0x50ee84`, 60 falling), ammo (`0x50ee38`, `0x50ee3c`, 6) and the start lamps (output register 15: start `0x04`, start 2 `0x08`).

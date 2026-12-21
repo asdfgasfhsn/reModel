@@ -618,6 +618,48 @@ mod tests {
         assert!(r.mentions("lamps (1 of 16)"));
     }
 
+    /// The new bind words are read, shown in the report, and checked against the game's table
+    /// (an event the game lacks is a skipped bind).
+    #[test]
+    fn attack_release_sub_pulse_lists_and_events_are_reported_and_checked() {
+        let d = dir("mods");
+        let p = put(&d, "topskatr.png", &frame_png(400, 300, [60, 30, 340, 240]));
+        put(
+            &d,
+            "topskatr.txt",
+            b"lamp = a 1,260,20,20 #fff\nlamp = b 30,260,20,20 #fff\n\
+              bind = a,b game.wipeout 0 1 0.4 0 attack 1800 release 60\n\
+              bind = a,b event.wipeout 0 1 0 0.5 sub decay 900\n\
+              bind = a,b game.time_low 0 1 0 1 pulse 1.5 add\n",
+        );
+        let r = check(&p, None);
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        assert_eq!(r.warnings(), 0, "{}", r.render());
+        for want in [
+            "attack 1800",
+            "release 60",
+            "sub",
+            "pulse 1.5",
+            "binds (6 of 128)",
+            "a <- event.wipeout",
+            "b <- game.time_low",
+        ] {
+            assert!(r.mentions(want), "{want}: {}", r.render());
+        }
+        // An event the game has no line for is skipped there, as any other signal.
+        put(&d, "topskatr.txt", b"lamp = a 1,260,20,20 #fff\nbind = a event.overtake\n");
+        let r = check(&p, None);
+        assert!(r.mentions("topskatr's table does not provide event.overtake"), "{}", r.render());
+        // Mistakes in the new words are errors.
+        put(
+            &d,
+            "topskatr.txt",
+            b"lamp = a 1,260,20,20 #fff\nbind = a game.speed pulse 9\nbind = a game.speed add sub\nbind = a,a game.speed\n",
+        );
+        let r = check(&p, None);
+        assert_eq!(r.errors(), 3, "{}", r.render());
+    }
+
     #[test]
     fn a_bad_sidecar_line_is_an_error_and_the_rest_is_still_read() {
         let d = dir("bad");

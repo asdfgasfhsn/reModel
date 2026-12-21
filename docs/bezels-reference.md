@@ -243,7 +243,7 @@ plain name beside the frame, no folders.
 | `marquee` | `FILE` | a picture above the frame, drawn with wings |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
 | `lamp` | `NAME x,y,w,h COLOUR` | a lamp in the art ("Surround layers"); may repeat |
-| `bind` | `TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [decay MS] [add]` | a value for a layer or lamp from a signal ("Surround layers"); may repeat |
+| `bind` | `TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ] [add\|sub]` | a value for a layer or lamp (or several) from a signal ("Surround layers"); may repeat |
 
 Names and values:
 
@@ -251,11 +251,12 @@ Names and values:
   `spill`, and is not used by another lamp. Its rectangle is finite, with a
   positive width and height, and every coordinate within 65536. Its colour is
   `#rrggbb` or `#rgb`; the `#` may be left out.
-- `smooth` and `decay` take 0 to 5000 milliseconds, each at most once in a bind, and `add` once. A bind needs a target that is
-  `streaks`, `spill` or a lamp of the file, and a signal from the list in
-  "Surround layers".
+- `smooth`, `attack`, `release` and `decay` take 0 to 5000 milliseconds, `pulse` 0 above to 3 hertz, each at most once in a bind,
+  and a bind has `add` or `sub`, not both. A bind needs a target that is
+  `streaks`, `spill` or a lamp of the file (`a,b,c` is several, each once: one bind for each), and a signal from the
+  list in "Surround layers".
 
-Limits: 16 layers, 16 lamps, 32 binds and 16 `keep` spans for each of the
+Limits: 16 layers, 16 lamps, 128 binds (a list of targets counts each) and 16 `keep` spans for each of the
 top and bottom borders; wings and the marquee are scaled down once to 2048
 pixels on a side. Entries past a limit are dropped and reported in one line
 (`bezel: FILE.txt: N entries over the limits ... were ignored`), however many
@@ -426,29 +427,55 @@ notice, and nothing is promised to frames made for it.
    outside it (a lamp wholly inside is put out); its glow can still reach
    into the picture.
 
-*Bindings.* `bind = TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [decay MS] [add]`:
-`TARGET` is `streaks` (its rate), `spill` (its brightness) or a lamp's name;
-`SIGNAL` is one of the list below. The signal is mapped from `in_lo..in_hi`
+*Bindings.* `bind = TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ] [add|sub]`:
+`TARGET` is `streaks` (its rate), `spill` (its brightness) or a lamp's name,
+or several of them with commas (`fl1,fl2,fl3`: the same line for each, which
+saves writing a flagship frame's twelve lamps out); `SIGNAL` is one of the
+list below. The signal is mapped from `in_lo..in_hi`
 (default `0 1`) to `out_lo..out_hi` (default `0 1`) and clamped, then
 smoothed with a time constant of MS milliseconds (default 0, at most 5000).
-`decay MS` (0 to 5000) is how long the bound value takes to fall from its
-peak back to rest: it follows the signal upwards at once and falls no faster
-than that. It defaults to 550 for a `lamp.*` signal (see "Flash limits") and
-to 0, no hold, for any other. `smooth`, `decay` and `add` may come in any
-order, each once. That is all a binding can do: no expressions, no timers.
+The words after the numbers may come in any order, each once:
 
-Where several lines name one target, the first line without `add` whose
-signal the running game has is the target's value (and its `smooth` the
-target's), so a frame works on a game that lacks a signal; with none, the
-target keeps its default (streaks 0.25, spill 1, a lamp 0). A line with
-`add` is not a candidate: each one whose signal the game has is **added** to
-that value, and the sum is held to the target's range. An `add` line's own
-`smooth` and `decay` shape only its part. A bound value is also held
+- `smooth MS`: the time constant, rising and falling. `attack MS` sets it
+  for the way up only and `release MS` for the way down only, either over
+  `smooth`'s, so a dip can fall at once and recover slowly
+  (`attack 1500 release 40`, with the dip's remap running downwards).
+  The rise and fall are still held to the swing limit ("Flash limits").
+- `decay MS` (0 to 5000) is how long the bound value takes to fall from its
+  peak back to rest: it follows the signal upwards at once and falls no
+  faster than that. It defaults to 550 for a `lamp.*` signal and 600 for an
+  `event.*` one (see "Flash limits" and "Events"), and to 0, no hold, for
+  any other.
+- `pulse HZ` (above 0, at most 3, the general flash limit) multiplies the
+  value, after the decay, by a wave of that rate that runs from 0 to 1 and
+  back: the target oscillates while the value is above 0, and the value is
+  how high it goes (a value of 0.5 pulses to half). With no signal, or the
+  value at 0, it is dark. The wave is a raised cosine on the bindings' clock,
+  which counts the seconds the surround has run (it stops while the game does,
+  and starts at 0 with the game and the sidecar), so the same run gives the
+  same flashes. The swing limit holds it too: at 3 Hz a full-range pulse
+  cannot reach its full height. There is no `blink`: a pulse is as fast as
+  a blink can be.
+- `add` / `sub`: the bind is not a candidate for the value but is added to
+  it (`add`) or taken from it (`sub`), as below.
+
+Where several lines name one target, the first line without `add` or `sub` whose
+signal the running game has is the target's value (and its `smooth`,
+`attack` and `release` the target's), so a frame works on a game that lacks
+a signal; with none, the target keeps its default (streaks 0.25, spill 1, a
+lamp 0). A line with `add` is not a candidate: each one whose signal the game
+has is **added** to that value, each `sub` one **taken** from it, and the
+result is held to the target's range (so a `sub` dims a lamp to dark and no
+further, and a dip is `sub` of the wipe-out level). An `add` or `sub` line's
+own `smooth`, `attack`, `release`, `decay` and `pulse` shape only its part.
+A bound value is also held
 to its target's range (streaks 0 to 1, spill 0 to 1.5, a lamp 0 to 1) and
 moves by at most 2.5 of that range a second ("Flash limits"). A bind whose
 target is not `streaks`, `spill` or a lamp of the file is logged and does
 nothing. A lamp with no usable bind stays off. The limits on layers, lamps
-and binds are in "Sidecar reference".
+and binds are in "Sidecar reference". The bindings cost the game's frame
+nothing measurable: a full 128 binds step in under 3 microseconds (a test
+measures it), so the limit is for the author's sake.
 
 *Signals, tier 0 (from the controls).*
 `input.start`, `input.view1` to `input.view4` (0 or 1: the buttons the
@@ -493,14 +520,48 @@ are the same for every game, so a frame is written once for a kind of game:
 | `game.wipeout` | a fall state word as a level, the fall at 1: Top Skater's is 0 riding, 0.1 a stumble, 1.0 a wipe-out |
 | `lamp.start`, `lamp.start2`, `lamp.view1` to `lamp.view4`, `lamp.leader`, `lamp.danger`, `lamp.brake`, `lamp.winner1`, `lamp.winner2` | 0 or 1: the cabinet's lamps as the game's output register holds them |
 | `out.motor1`, `out.motor2`, `out.fire` | 0 or 1: the gun motors and the fire output |
+| `event.wipeout`, `event.checkpoint`, `event.overtaken`, `event.overtake`, `event.hit.p1`, `.p2`, `event.life_lost.p1`, `.p2`, `event.shot.p1`, `.p2`, `event.lap`, `event.round_win.p1`, `.p2` | moments, 0 or a strength up to 1 for the redraw they happen in ("Events") |
 
 These are the final names, and a bind may name any of them. A game's table
 provides only what was confirmed in it; a signal the game does not have is
 **absent**, and the bind is skipped (the next line for the target, or the
-default). Health, lives, ammo, wins, position, rpm, gear and lap have no
-table yet: a bind naming them is accepted and does nothing until a game has
-them. *Not in this release:* events (a hit, an overtake, a checkpoint), the
-`edge` and `tint` targets, and per-game counters.
+default). Health, wins, rpm, gear and lap have no table yet (lives and ammo
+are in the two light-gun games', position in Sega Rally's): a bind naming
+them is accepted and does nothing until a game has them. *Not in this
+release:* the `edge` and `tint` targets, and per-game counters.
+
+**Events.** An event is a moment, which a level does not show: the surround
+makes it by comparing this redraw's level with the last one, in
+`romset::games::signals::EventState`, so it cannot be missed when the window
+redraws less often than the game runs. An event is **0 most of the time and
+jumps to a strength (1, or for a hit on a health bar the share of the bar
+lost, at least 0.3) for the redraw its rule fires in**; a bind's `decay`
+turns that into a shape (600 ms unless it says, and `smooth`, `attack` and
+`pulse` work on it like any signal). The rules:
+
+| Event | Fires when |
+|---|---|
+| `event.wipeout` | `game.wipeout` reaches 1 (from below 0.5): the fall, not the stumble |
+| `event.checkpoint` | `game.time_left` rises by at least 0.4% of its range, from above 0 |
+| `event.overtaken`, `event.overtake` | `game.position` gets worse, better |
+| `event.hit.pN` | `game.health.pN` falls (its share lost, at least 0.3), or `game.lives.pN` falls (1); a game with only lives has hits from them |
+| `event.life_lost.pN` | `game.lives.pN` falls |
+| `event.shot.pN` | `game.ammo.pN` falls |
+| `event.lap` | `game.lap` rises |
+| `event.round_win.pN` | `game.wins.pN` rises |
+
+Nothing fires on the first redraw a level is present (a round or a credit
+starting is not an event) or after the play gate closes and opens again, and
+a rise of health or lives is never a hit. A game has an event only when its
+table has an `event.NAME|derived|-|note` line, put there once the event was
+seen to fire in a run of the game; a level alone (Daytona USA's clock, say)
+gives none, so a bind to an event a game lacks is skipped like any absent
+signal. Because the rise of a bound value is held to 2.5 of its range a
+second, an event on a lamp is a swell (the peak a little under 1 for a one-
+redraw event) rather than a flash; `decay 1000` or more and a remap such as
+`0 1 0.3 1`, with a lamp that is lit dimly otherwise, read as a flash.
+Events are the same to the picture's flash limit as any signal, and shots
+repeat no faster than a trigger does.
 
 **Signals by game.** What each game's table provides today (a game not
 listed has none; the controls, `input.*`, are in every game). Each link is
@@ -512,18 +573,18 @@ so it cannot say more or less than they do.
 <!-- signals-table:start -->
 | Game | Signals its table provides |
 |---|---|
-| [Top Skater](games/topskatr.md) | `game.speed`, `game.time_left`, `game.wipeout`, `game.playing` |
+| [Top Skater](games/topskatr.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.wipeout`, `game.playing`, `event.wipeout`, `event.checkpoint` |
 | [Sega Ski Super G](games/skisuprg.md) | `game.speed` |
 | [Sega Touring Car Championship](games/stcc.md) | `game.speed`, `game.time_low`, `game.playing` |
 | [Wave Runner](games/waverunr.md) | `game.speed`, `game.playing` |
 | [Over Rev](games/overrev.md) | `game.speed` |
-| [The House of the Dead](games/hotd.md) | `game.playing`, `game.playing.p1`, `game.playing.p2` |
+| [The House of the Dead](games/hotd.md) | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
 | [Super GT 24h](games/sgt24h.md) | `game.speed` |
 | [Indianapolis 500](games/indy500.md) | `game.time_left`, `game.time_low`, `game.playing` |
-| [Sega Rally Championship](games/srallyc.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.playing` |
+| [Sega Rally Championship](games/srallyc.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.position`, `game.playing`, `event.overtake`, `event.overtaken`, `event.checkpoint` |
 | [Virtua Fighter 2](games/vf2.md) | `game.playing` |
 | [Daytona USA](games/daytona.md) | `game.speed`, `game.time_left`, `game.playing`, `lamp.view1`, `lamp.view2`, `lamp.view3`, `lamp.view4`, `lamp.leader` |
-| [Virtua Cop](games/vcop.md) | `game.playing`, `game.playing.p1`, `game.playing.p2` |
+| [Virtua Cop](games/vcop.md) | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
 | [Desert Tank](games/desert.md) | `game.playing` |
 | [Manx TT Superbike](games/manxtt.md) | `game.speed`, `game.playing` |
 | [Motor Raid](games/motoraid.md) | `game.speed`, `game.playing` |
@@ -613,7 +674,9 @@ player presses. The limits, all in `crates/play/src/surround.rs` and
   screen shadow and the glare are static.
 - **Bound values** (lamps, the spill's brightness, the streaks' rate) are
   held to their range and move by at most 2.5 of it a second, whatever the
-  binding says, so a mashed button cannot make one strobe.
+  binding says, so a mashed button cannot make one strobe. `attack`, `release`
+  and `sub` change how a value is reached, not this; a `pulse` is held to 3
+  hertz and is limited by the same swing.
 - **Lamps fed by the game's output** (`lamp.*`) blink as the cabinet's do:
   Daytona's chosen view lamp is 8 frames on, 8 off, 3.59 Hz at 57.5 Hz,
   which is more flashes a second than the general limit of three. A bind fed

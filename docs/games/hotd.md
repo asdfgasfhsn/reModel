@@ -148,5 +148,6 @@ Found by running the game (`make ram-search GAME=hotd TOUR=idle`/`fire`, tours i
 
 What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/hotd.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
 
+- *Confirmed (by running it, 2026-12-21), now in the table:* **lives** `0x51ec10` and `0x51ecdc` (0 to 3; the duo-idle tour reads 3, 2, 2, 2, 1 for player 1 at frames 2300 to 2900, and the picture at 2400 shows two lit torches for player 1 and three for player 2), **ammo** `0x51ec41` and `0x51ed0d` (0 to 6, duo-fire) and the events from them: `event.life_lost.pN`, `event.hit.pN` (a life lost; the game's hit timer at `0x51ef60` is set at the same steps) and `event.shot.pN`.
 - *Confirmed (by running it):* the play gate is a byte per player at work RAM `0x51ec04` (player 1) and `0x51ecd0` (player 2), 5 while that player's credit is in play. The table gives `game.playing.p1` and `.p2` from them.
-- *Confirmed, not in the table yet:* lives (`0x51ec10`, `0x51ecdc`), the hit timer (`0x51ef60`, `0x51ef64`, 89 falling), ammo (`0x51ec41`, `0x51ed0d`) and the start lamps (output port 5: start `0x04`, start 2 `0x08`).
+- *Confirmed (the lives and ammo are now in the table, above):* lives (`0x51ec10`, `0x51ecdc`), the hit timer (`0x51ef60`, `0x51ef64`, 89 falling), ammo (`0x51ec41`, `0x51ed0d`) and the start lamps (output port 5: start `0x04`, start 2 `0x08`).
