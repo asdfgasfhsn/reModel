@@ -147,7 +147,14 @@ fn import(global_game: Option<&str>, args: &[String]) -> ExitCode {
         want("--game and --name both name the output: give one");
         return misuse();
     }
+    let named = out.is_some();
     o.out = out.unwrap_or_else(|| crate::scene::data_dir().join("bezels"));
+    // Said before anything is written: the default is the real bezels folder.
+    println!(
+        "output folder: {}{}",
+        std::path::absolute(&o.out).unwrap_or_else(|_| o.out.clone()).display(),
+        if named { "" } else { " (the bezels folder of the data folder; --out DIR writes elsewhere)" }
+    );
     match bezel::import::import(&src, &o) {
         Ok(r) => {
             for n in &r.notes {

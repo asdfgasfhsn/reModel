@@ -637,9 +637,9 @@ output folder.
 | `PATH` | An overlay `.cfg`, a game `.cfg` naming one (`input_overlay`), or a PNG, WebP or JPEG image. |
 | `--game SET` | Name the output after the game (`SET.png`, `SET.txt`); the check is run for that game. |
 | `--name NAME` | Name the output `NAME` (no path separators). Without `--game` and `--name` the cfg's or image's file name is used. |
-| `--out DIR` | The folder to write to. Default: `bezels/` in the data folder. |
+| `--out DIR` | The folder to write to, given after `import` (`--out` before `bezel` is refused, exit 2). Default: `bezels/` in the data folder; the full folder is printed before anything is written. |
 | `--force` | Overwrite an existing `NAME.png` or `NAME.txt`. Without it nothing is written if either exists. |
-| `--dry-run` | Say what would be found and written; write nothing. |
+| `--dry-run` | Say what would be found and written, and where; write nothing. |
 | `--fit-4x3` | Snap a window that is not about 4:3 (within 0.05) to the largest 4:3 rectangle inside it, centred. |
 | `--screen WxH` | The screen size the viewport is in. Default: `video_fullscreen_x/y` of the cfg, else the image's own size. |
 | `--viewport X,Y,W,H` | The game picture's area in screen pixels, over the cfg's custom viewport. |
@@ -653,19 +653,25 @@ What is read:
   landscape (not named `portrait`/`vertical`, not taller than wide) is taken,
   and said.
 - Image paths are relative to the cfg's folder, as documented; Windows
-  separators (`\`) are accepted. A relative path with `..`, a drive letter
-  or UNC path (`C:\...`, `\\host\...`) and `~` are refused: copy the image
-  next to the cfg. An absolute path is used as written.
+  separators (`\`) are accepted. `..` is followed, and the path the image
+  was read from is printed. A drive letter or UNC path (`C:\...`,
+  `\\host\...`) and `~` cannot be resolved here and are refused: copy the
+  image next to the cfg. An absolute path is used as written.
 - Game cfg: `input_overlay` (the overlay cfg, relative to the game cfg),
   `custom_viewport_x/_y/_width/_height` (pixels of the screen from its top
   left), `video_fullscreen_x/_y` (the screen), and `aspect_ratio_index` and
   `video_aspect_ratio` (reported only). A viewport is used when the overlay is
   `full_screen = true`, or when you give `--viewport`; otherwise the overlay
   is drawn over the game's viewport and the see-through area is used.
-- The window: the viewport scaled from the screen to the image, else the
-  largest see-through area (alpha under 50%) of the image, else an error that
-  says to give the viewport. An image see-through almost everywhere is an
-  error too.
+- The window: the viewport scaled from the screen to the image (values over
+  a million pixels are refused), else the largest see-through area (alpha
+  under 50%) of the image with its edges found at full size, else an error
+  that says to give the viewport. If that area fills less than 95% of its
+  bounding box (a see-through line out to the edge, a notch), it is not a
+  clean rectangle: the largest rectangle of see-through pixels inside it is
+  used instead, and said. A window covering 97% or more of the image, from
+  the alpha or the viewport, is an error (no frame is left), as is one under
+  32 pixels a side.
 
 What is written: `NAME.png` (always PNG; scaled down once if over 4096 on a
 side, the window with it) and `NAME.txt` with a comment naming the source file
@@ -677,6 +683,12 @@ read from the alpha is written as a `window` line, so its corners are square.
 Not supported: shader-based bezel presets (`.slangp`, `.glslp`), overlays
 without an image, descriptor-only overlays, WebP output.
 
+Files are written without following links: an existing output is refused
+without `--force`, and a symbolic link is never written through, with or
+without it. The sidecar is written first and removed again if the picture
+cannot be written. Anything that is not a regular file (a pipe, a device) is
+refused before it is opened.
+
 Exit codes: 0 done (dry run included); 1 nothing written or the check found
 errors (a missing or unreadable image, no window, an existing output, a bad
 name); 2 the command was misused.
@@ -686,8 +698,10 @@ Sources for the format: RetroArch's public documentation,
 overlay cfg keys and path rules) and
 <https://docs.libretro.com/guides/libretro-overlays/> (a game's
 `input_overlay`). The custom viewport and aspect keys are read as they stand
-in a config file; the documentation pages used here did not describe them, so
-their meaning (screen pixels from the top left) is treated as unconfirmed.
+in a config file (`custom_viewport_x/_y/_width/_height`, `video_fullscreen_x/_y`,
+`aspect_ratio_index`, `video_aspect_ratio`); the documentation pages used here
+did not describe them, so their meaning (screen pixels from the top left) is
+treated as unconfirmed.
 No RetroArch source or overlay pack was consulted.
 
 ## Costs and limits
