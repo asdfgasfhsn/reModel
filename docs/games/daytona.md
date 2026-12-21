@@ -358,9 +358,11 @@ layers"); the data is `crates/romset/src/games/signals/daytona.txt`.
   attract, in the demo race (the speed word above reads 262 to 320 there), at
   the credit and selection screens, and 0xFFFF after time up. The table
   derives the play gate from it (1 to 0xFFFE): a gate the game does not keep
-  as a flag, checked at ten frames of the attract tour to frame 4500 and at thirteen of a
-  coin-start run to the end of its race, not against every demo screen; *unconfirmed*
-  on the other courses. Another course may start the clock higher than 3200
+  as a flag. A 30,000-frame run from power-on with no input, read every 10 frames
+  (3,000 samples), reads the clock 0 at every sample while the speed word reads 1 to 320
+  at 2,981 of them (the demo races), so the gate stays shut through the whole attract
+  loop; at thirteen frames of a coin-start run it reads 0 at the credit and selection
+  screens and above 0 to the end of its race; *unconfirmed* on the other courses. Another course may start the clock higher than 3200
   (`game.time_left` then reads 1 until it falls below that).
 - *Confirmed (OUTPUT TEST, LAMP, by running it):* **the lamps** are output
   register 15 (`0x1C0001E`), one bit each: bit 0 (a pulse of
