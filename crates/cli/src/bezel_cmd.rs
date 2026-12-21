@@ -5,11 +5,12 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: remodel bezel check PATH [--game SET]";
+const USAGE: &str = "usage: remodel bezel check PATH [--game SET]\n       remodel bezel signals SET";
 
 pub fn main(global_game: Option<&str>, args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
         Some("check") => check(global_game, &args[1..]),
+        Some("signals") => signals(global_game, &args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::FAILURE
@@ -53,4 +54,25 @@ fn check(global_game: Option<&str>, args: &[String]) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// `signals SET`: one line a signal the game's table provides (the controls'
+/// `input.*` are in every game and not listed), for the frame tools.
+fn signals(global_game: Option<&str>, args: &[String]) -> ExitCode {
+    let Some(set) = args.first().map(String::as_str).or(global_game) else {
+        eprintln!("{USAGE}");
+        return ExitCode::FAILURE;
+    };
+    let game = match romset::games::find(set) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let table = romset::games::signals::parse(romset::games::signals_text(game)).unwrap_or_default();
+    for n in table.provided() {
+        println!("{n}");
+    }
+    ExitCode::SUCCESS
 }

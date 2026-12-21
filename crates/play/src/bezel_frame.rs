@@ -15,9 +15,15 @@
 
 use std::path::{Path, PathBuf};
 
-pub use bezel::frame::{files, find_window, from_pixels, load_art, resample, stems, Art};
-pub use bezel::frame::{EXTRA_SIDE, MARQUEE_SHAPE, MAX_SIDE, MIN_SIDE, WING_SHAPE};
-pub use bezel::sidecar::{plain_name, Fill, Lighting, Sidecar, MAX_KEEP};
+#[cfg(test)]
+pub use bezel::frame::MAX_SIDE;
+pub use bezel::frame::{files, load_art, resample, Art};
+#[cfg(test)]
+pub use bezel::frame::{find_window, from_pixels, stems};
+pub use bezel::frame::{EXTRA_SIDE, MARQUEE_SHAPE, MIN_SIDE, WING_SHAPE};
+#[cfg(test)]
+pub use bezel::sidecar::MAX_KEEP;
+pub use bezel::sidecar::{plain_name, Fill, Lighting, Sidecar};
 
 /// How the frame meets a picture whose shape differs from its window's
 /// (the "Wide picture" row; `bezel_wide` in the settings files).

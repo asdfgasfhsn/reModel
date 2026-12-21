@@ -21,7 +21,9 @@ pub fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
     })
 }
 
-pub use bezel::art::{decode_file, header_size, Picture, MIN_COVER_SIDE};
+#[cfg(test)]
+pub use bezel::art::header_size;
+pub use bezel::art::{decode_file, Picture, MIN_COVER_SIDE};
 
 /// The player's cover for `game` in `dir` (`<set>.png|webp|jpg|jpeg`, its
 /// parent's if it has none), cropped to the cards' 2:3 and at most 1536
