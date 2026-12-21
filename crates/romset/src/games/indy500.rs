@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, DriveBoard, Game, PadAxis, PadButton, Role};
 
 /// Indianapolis 500 (Rev A, Twin, the newer revision), Model 2B-CRX: Sega's
@@ -21,6 +22,7 @@ pub static INDY500: Game = Game {
     year: 1995,
     genre: "Racing",
     kind: crate::Kind::Racing,
+    cabinet: crate::Cabinet::Driving,
     board: Board::Model2B,
     // The attract demo: the car under the flyover on the street course.
     attract_frame: 1500,
@@ -93,6 +95,12 @@ const CONTROLS: Controls = Controls {
         // VIEW1 (zoom in) and VIEW2 (zoom out) step through the four views.
         button("view1", 1, 0x01, &["KeyV"], &[PadButton::North]).labelled("View in"),
         button("view2", 1, 0x02, &["KeyB"], &[PadButton::South]).labelled("View out"),
+    ],
+    roles: &[
+        role("shiftup", 1, K::ShiftUp),
+        role("shiftdown", 1, K::ShiftDown),
+        role("view1", 1, K::View(1)),
+        role("view2", 1, K::View(2)),
     ],
     analogs: &[
         // The wheel: lower values steer left. It also picks the course

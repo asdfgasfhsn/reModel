@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, Game, PadAxis, PadButton, Role};
 
 /// Super GT 24h, Model 2B-CRX (Jaleco): the second 2B game, uploading the
@@ -18,6 +19,7 @@ pub static SGT24H: Game = Game {
     year: 1996,
     genre: "Racing",
     kind: crate::Kind::Racing,
+    cabinet: crate::Cabinet::Driving,
     board: Board::Model2B,
     // The attract demo: the AUTO MAX car on the grid before the grandstand.
     attract_frame: 1150,
@@ -86,6 +88,11 @@ const CONTROLS: Controls = Controls {
         // Cycles the camera views. (VIEW 2, bit 1, is
         // listed only for I/O types B and D.)
         button("view", 1, 0x01, &["KeyV"], &[PadButton::North]).labelled("View"),
+    ],
+    roles: &[
+        role("shiftup", 1, K::ShiftUp),
+        role("shiftdown", 1, K::ShiftDown),
+        role("view", 1, K::View(1)),
     ],
     analogs: &[
         // The wheel: 0x30 steers left, 0xD0 right. It also moves the

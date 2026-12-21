@@ -19,10 +19,13 @@ pub mod link_port;
 pub mod locate;
 pub mod operator;
 pub mod pokes;
+pub mod scopes;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sevenz;
 #[cfg(not(target_arch = "wasm32"))]
 pub use sevenz::set_decode_threads;
+#[cfg(test)]
+mod cabinet_tests;
 mod sha1;
 pub mod variants;
 pub mod zip;
@@ -36,7 +39,8 @@ use locate::{Candidate, HashCache, Locator};
 
 pub use bindings::Bindings;
 pub use controls::{
-    AnalogInput, ButtonInput, Controls, Gun, GunSource, KeyRamp, PadAxis, PadButton, Reload, Shifter, StickDirs,
+    AnalogInput, ButtonInput, Controls, Dir, Gun, GunSource, InputRole, KeyRamp, PadAxis, PadButton, Reload, RoleKind,
+    Shifter, StickDirs,
 };
 pub use feedback::{Feedback, FfProtocol};
 pub use kept::Kept;
@@ -645,6 +649,127 @@ impl Board {
     pub fn has_tgp_2a(self) -> bool {
         matches!(self, Board::Model2 | Board::Model2A)
     }
+
+    /// The family of boards this one belongs to: the scope "every game on
+    /// this kind of board" (`<data>/scopes/board-<family slug>.txt`).
+    pub fn family(self) -> BoardFamily {
+        BoardFamily::Model2
+    }
+
+    /// The family's file-name slug (`model2`): [`BoardFamily::slug`].
+    pub fn family_slug(self) -> &'static str {
+        self.family().slug()
+    }
+
+    /// The revision's file-name slug (`model2-original`, `model2a`,
+    /// `model2b`, `model2c`): the scope "every game on this revision". None
+    /// while the revision is unconfirmed (such a game has the family scope
+    /// only).
+    pub fn slug(self) -> Option<&'static str> {
+        match self {
+            Board::Model2 => Some("model2-original"),
+            Board::Model2A => Some("model2a"),
+            Board::Model2B => Some("model2b"),
+            Board::Model2C => Some("model2c"),
+            Board::Unconfirmed => None,
+        }
+    }
+}
+
+/// A family of boards sharing a name: the widest board scope. Revisions
+/// ([`Board`]) are its members.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardFamily {
+    Model2,
+}
+
+impl BoardFamily {
+    /// Every family a game list can hold, in menu order.
+    pub const ALL: [BoardFamily; 1] = [BoardFamily::Model2];
+
+    /// File-name slug.
+    pub fn slug(self) -> &'static str {
+        match self {
+            BoardFamily::Model2 => "model2",
+        }
+    }
+
+    /// What players see it called.
+    pub fn name(self) -> &'static str {
+        match self {
+            BoardFamily::Model2 => "Model 2",
+        }
+    }
+}
+
+/// The kind of cabinet a game is played on: what its controls are, as a
+/// player meets them. The scope "every game with this kind of cabinet"
+/// (`<data>/scopes/kind-<slug>.txt`) and the control profiles are by it.
+/// Not the genre ([`Kind`], the launcher's filter).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Cabinet {
+    /// Wheel and pedals, often a gear lever.
+    Driving,
+    /// A handlebar that banks and steers, with a throttle.
+    Handlebar,
+    /// A board or skis ridden: lean and slide.
+    RideOn,
+    /// Light guns.
+    Gun,
+    /// Two levers per player (one player).
+    TwinStick,
+    /// A lever and buttons for each player.
+    StickAndButtons,
+    /// A flight stick with a trigger and weapons.
+    FlightStick,
+    /// A cabinet of its own kind: bound per game.
+    Special,
+}
+
+impl Cabinet {
+    pub const ALL: [Cabinet; 8] = [
+        Cabinet::Driving,
+        Cabinet::Handlebar,
+        Cabinet::RideOn,
+        Cabinet::Gun,
+        Cabinet::TwinStick,
+        Cabinet::StickAndButtons,
+        Cabinet::FlightStick,
+        Cabinet::Special,
+    ];
+
+    /// File-name slug.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Cabinet::Driving => "driving",
+            Cabinet::Handlebar => "handlebar",
+            Cabinet::RideOn => "ride-on",
+            Cabinet::Gun => "gun",
+            Cabinet::TwinStick => "twin-stick",
+            Cabinet::StickAndButtons => "stick-and-buttons",
+            Cabinet::FlightStick => "flight-stick",
+            Cabinet::Special => "special",
+        }
+    }
+
+    /// What players see it called.
+    pub fn name(self) -> &'static str {
+        match self {
+            Cabinet::Driving => "Driving",
+            Cabinet::Handlebar => "Handlebar",
+            Cabinet::RideOn => "Ride-on",
+            Cabinet::Gun => "Gun",
+            Cabinet::TwinStick => "Twin stick",
+            Cabinet::StickAndButtons => "Stick and buttons",
+            Cabinet::FlightStick => "Flight stick",
+            Cabinet::Special => "Special",
+        }
+    }
+
+    /// The cabinet with file-name slug `slug`.
+    pub fn from_slug(slug: &str) -> Option<Cabinet> {
+        Cabinet::ALL.into_iter().find(|c| c.slug() == slug)
+    }
 }
 
 /// The broad sort of a game, for the launcher's filters (the finer one is
@@ -846,6 +971,9 @@ pub struct Game {
     pub genre: &'static str,
     /// The launcher's filter it falls under.
     pub kind: Kind,
+    /// The kind of cabinet it is played on ([`Cabinet`]), stated per game
+    /// and held to the controls by a test; a variant takes its parent's.
+    pub cabinet: Cabinet,
     pub board: Board,
     /// A frame of the attract mode (counted from boot, no inputs) that shows
     /// the game well: the browser build's game card screenshot

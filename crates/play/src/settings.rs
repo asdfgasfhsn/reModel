@@ -11,15 +11,18 @@
 //! stipple, depth buffer, smooth shading, its crease angle and finer
 //! levels, texture
 //! pack and its filtering, material maps and their rule, geometrizer, and
-//! the picture preset that sets many of them) come in layers, lowest first, as
-//! in the browser build (`crates/web/settings.js`): the built-in defaults, the defaults for
-//! all games (`play-settings.txt`), the game's own (`<set>/settings.txt`)
-//! and the command line (this run only). A layer keeps only what it sets,
-//! so changing the defaults for all games reaches every game that hasn't
-//! set its own.
+//! the picture preset that sets many of them) come in layers, lowest first: the
+//! built-in defaults, the defaults for all games (`play-settings.txt`), the
+//! game's board family, board revision and cabinet kind
+//! (`scopes/<name>.txt`: `romset::scopes`), the game's own
+//! (`<set>/settings.txt`) and the command line (this run only). The browser
+//! build (`crates/web/settings.js`) keeps the two middle ones only. A layer
+//! keeps only what it sets, so changing the defaults for all games reaches
+//! every game that hasn't set its own.
 
 use crate::controls::{Curve, Response, Tuning};
 use model2::enhance::TexFilter;
+use romset::scopes::Scope;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -741,10 +744,83 @@ pub type Layer = BTreeMap<String, String>;
 /// Where a game setting's value came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
+    /// The built-in value: no layer set it.
     Default,
+    /// `play-settings.txt`: the default scope.
     AllGames,
+    /// `scopes/board-<family>.txt`.
+    BoardFamily,
+    /// `scopes/board-<revision>.txt`.
+    BoardRevision,
+    /// `scopes/kind-<cabinet>.txt`.
+    Cabinet,
+    /// `<set>/settings.txt`.
     Game,
     CommandLine,
+}
+
+impl Source {
+    /// The scope's name for `game` (`built-in`, `default`, `board-model2`,
+    /// `board-model2a`, `kind-driving`, the set's id, `command line`): what
+    /// the log line and the report say a value came from.
+    pub fn scope_name(self, game: Option<&'static romset::Game>) -> String {
+        use romset::scopes::Scope;
+        let of = |f: fn(&'static romset::Game) -> Scope| game.map_or_else(|| "?".to_string(), |g| f(g).name());
+        match self {
+            Source::Default => "built-in".into(),
+            Source::AllGames => Scope::Default.name(),
+            Source::BoardFamily => of(|g| Scope::BoardFamily(g.board.family())),
+            Source::BoardRevision => of(|g| Scope::BoardRevision(g.board)),
+            Source::Cabinet => of(|g| Scope::Cabinet(g.cabinet)),
+            Source::Game => game.map_or_else(|| "this game".to_string(), |g| g.id.to_string()),
+            Source::CommandLine => "command line".into(),
+        }
+    }
+}
+
+/// How far a game setting may be set along the scope chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyClass {
+    /// At every scope.
+    Scoped,
+    /// At the default, kind and game scopes, not a board's: a control panel
+    /// does not change with the board behind it.
+    NoBoard,
+}
+
+/// Keys of [`KEYS`] kept to [`KeyClass::NoBoard`]: the control panel's own
+/// tuning that a board scope does not own.
+const NO_BOARD_KEYS: [&str; 2] = ["steer_lock", "gear_lever"];
+
+/// Keys of `play-settings.txt` that hold one value for the whole player
+/// (not game settings, and no scope's but the default file's): a scope file
+/// that has one has it ignored. (`version.<title>` keys likewise.)
+pub const GLOBAL_KEYS: [&str; 14] = [
+    "player_name",
+    "scope",
+    "show_hacks",
+    "rom",
+    "game",
+    "recent",
+    "fullscreen",
+    "view",
+    "overlay",
+    "overlay_corner",
+    "vrr",
+    "gpu_backend",
+    "packs_root",
+    "photos_root",
+];
+
+/// The class of game setting `key`, or None if it is not one.
+pub fn key_class(key: &str) -> Option<KeyClass> {
+    if NO_BOARD_KEYS.contains(&key) {
+        Some(KeyClass::NoBoard)
+    } else if KEYS.contains(&key) {
+        Some(KeyClass::Scoped)
+    } else {
+        None
+    }
 }
 
 /// The settings kept between runs (`play-settings.txt`) and this run's
@@ -783,6 +859,9 @@ pub struct Settings {
     pub defaults: Layer,
     /// Each game's own settings, read when first needed.
     games: BTreeMap<String, Layer>,
+    /// The board family, board revision and cabinet kind scopes' settings
+    /// (`scopes/<name>.txt`), by scope name, read when first needed.
+    scopes: BTreeMap<String, Layer>,
     /// The command line's, for this run only (never saved).
     pub cli: Layer,
 }
@@ -804,6 +883,7 @@ impl Default for Settings {
             versions: BTreeMap::new(),
             defaults: Layer::new(),
             games: BTreeMap::new(),
+            scopes: BTreeMap::new(),
             cli: Layer::new(),
         }
     }
@@ -912,11 +992,11 @@ pub fn photos_root() -> Option<PathBuf> {
 /// For the log: the settings `set` plays with that aren't the built-in
 /// defaults, each with where it came from, and the files read.
 pub fn describe(set: &str, v: &GameSettings, sources: &[Source; KEYS.len()]) -> String {
+    let game = romset::games::find(set).ok();
     let from = |src: Source| match src {
-        Source::Default => "default",
-        Source::AllGames => "all games",
-        Source::Game => "this game",
-        Source::CommandLine => "command line",
+        Source::AllGames => "all games".to_string(),
+        Source::Game => "this game".to_string(),
+        src => src.scope_name(game),
     };
     let set_here: Vec<String> = KEYS
         .iter()
@@ -927,7 +1007,31 @@ pub fn describe(set: &str, v: &GameSettings, sources: &[Source; KEYS.len()]) -> 
     let list =
         if set_here.is_empty() { "all defaults".to_string() } else { set_here.join(", ") + "; the rest default" };
     let file = |p: PathBuf| format!("{}{}", p.display(), if p.exists() { "" } else { " (none)" });
-    format!("{set}: {list}; files {}, {}", file(path()), file(game_path(set)))
+    // The scope files besides the two always named: only those that exist.
+    let extra: Vec<String> = game
+        .map(|g| {
+            romset::scopes::chain(g)
+                .into_iter()
+                .filter(|sc| matches!(sc, Scope::BoardFamily(_) | Scope::BoardRevision(_) | Scope::Cabinet(_)))
+                .map(|sc| scope_path(&sc.name()))
+                .filter(|p| p.exists())
+                .map(|p| p.display().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let extra = if extra.is_empty() { String::new() } else { format!(", {}", extra.join(", ")) };
+    format!("{set}: {list}; files {}, {}{extra}", file(path()), file(game_path(set)))
+}
+
+/// `<data dir>/scopes/<name>.txt`: a board family's, board revision's or
+/// cabinet kind's settings (`board-model2`, `board-model2a`, `kind-driving`).
+fn scope_path(name: &str) -> PathBuf {
+    // (Tests read no real data folder: a scope file there would change what
+    // every test resolves. A test that wants scopes sets them on `Settings`.)
+    #[cfg(test)]
+    return PathBuf::from("out/scratch/no-scope-files-in-tests").join(format!("{name}.txt"));
+    #[cfg(not(test))]
+    data_dir().join("scopes").join(format!("{name}.txt"))
 }
 
 fn game_path(set: &str) -> PathBuf {
@@ -1024,6 +1128,27 @@ pub fn migrate_temporal(layer: &mut Layer) {
     layer.entry("render".into()).or_insert_with(|| if n == 100 { "screen".into() } else { n.to_string() });
 }
 
+/// A board family, board revision or cabinet kind scope file's settings:
+/// those of [`KEYS`] it may set. A key its scope's class does not accept
+/// (a board's [`KeyClass::NoBoard`] key) or a player-wide one is ignored,
+/// with a warning.
+fn scope_from_text(file: &Path, text: &str, src: Source) -> Layer {
+    let board = matches!(src, Source::BoardFamily | Source::BoardRevision);
+    let mut kept = Vec::new();
+    for (k, v) in lines(text) {
+        let refused =
+            (board && key_class(k) == Some(KeyClass::NoBoard)) || GLOBAL_KEYS.contains(&k) || k.starts_with("version.");
+        if refused {
+            eprintln!("warning: {}: `{k}` can't be set for a scope like this; ignored", file.display());
+        } else if !KEYS.contains(&k) {
+            eprintln!("warning: {}: `{k}` is not a game setting; ignored", file.display());
+        } else {
+            kept.push((k, v));
+        }
+    }
+    layer(file, kept.into_iter())
+}
+
 fn write(path: &Path, text: &str) {
     if let Some(d) = path.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -1035,11 +1160,23 @@ impl Settings {
     /// Some layer (all games, a game's own, the command line) turns
     /// controller rumble on: gilrs' force feedback thread is only started
     /// then (it is built when the player starts).
-    pub fn any_rumble(&self) -> bool {
+    pub fn any_rumble(&mut self) -> bool {
         let on = |l: &Layer| {
             l.get("force_feedback").is_some_and(|v| crate::ff::Mode::parse(v) == Some(crate::ff::Mode::Rumble))
         };
-        on(&self.defaults) || on(&self.cli) || self.games.values().any(on)
+        // Every board family, revision and kind scope any game is in.
+        for g in romset::games::ALL {
+            for sc in romset::scopes::chain(g) {
+                let src = match sc {
+                    Scope::BoardFamily(_) => Source::BoardFamily,
+                    Scope::BoardRevision(_) => Source::BoardRevision,
+                    Scope::Cabinet(_) => Source::Cabinet,
+                    Scope::Default | Scope::Game(_) => continue,
+                };
+                self.scope_layer(&sc.name(), src);
+            }
+        }
+        on(&self.defaults) || on(&self.cli) || self.games.values().any(on) || self.scopes.values().any(on)
     }
 
     /// Saved settings, or the defaults.
@@ -1154,15 +1291,57 @@ impl Settings {
     /// The picture style the games without their own settings play with
     /// (the defaults for all games), as `set` would have it: what "other
     /// games keep" in the picture menu says.
-    pub fn all_games_preset(&self, set: &str) -> Preset {
-        Self::stack(&[(&self.defaults, Source::AllGames)], set).0.preset
+    ///
+    /// That is what `set` inherits: the defaults for all games under the
+    /// board family, board revision and cabinet kind scopes it is in.
+    /// (S1: "Use for all games" still writes the default scope; where a
+    /// kind or board scope has the key too, that one keeps winning for the
+    /// game, and the row's origin is what should say so.)
+    pub fn all_games_preset(&mut self, set: &str) -> Preset {
+        self.system_for(set).preset
     }
 
     /// The settings `set` plays with, and where each came from (by
     /// `KEYS` order).
     pub fn resolve(&mut self, set: &str) -> (GameSettings, [Source; KEYS.len()]) {
         let own = self.game_layer(set).clone();
-        Self::stack(&[(&self.defaults, Source::AllGames), (&own, Source::Game), (&self.cli, Source::CommandLine)], set)
+        let mut layers = self.inherited_layers(set);
+        layers.push((own, Source::Game));
+        layers.push((self.cli.clone(), Source::CommandLine));
+        let layers: Vec<(&Layer, Source)> = layers.iter().map(|(l, s)| (l, *s)).collect();
+        Self::stack(&layers, set)
+    }
+
+    /// The layers under a game's own, lowest first: the defaults for all
+    /// games, then the board family's, board revision's and cabinet kind's
+    /// scopes that `set` is in and has a file for.
+    fn inherited_layers(&mut self, set: &str) -> Vec<(Layer, Source)> {
+        let mut out = vec![(self.defaults.clone(), Source::AllGames)];
+        let Ok(game) = romset::games::find(set) else { return out };
+        for sc in romset::scopes::chain(game).into_iter().rev() {
+            let src = match sc {
+                Scope::BoardFamily(_) => Source::BoardFamily,
+                Scope::BoardRevision(_) => Source::BoardRevision,
+                Scope::Cabinet(_) => Source::Cabinet,
+                Scope::Default | Scope::Game(_) => continue,
+            };
+            let l = self.scope_layer(&sc.name(), src);
+            if !l.is_empty() {
+                out.push((l, src));
+            }
+        }
+        out
+    }
+
+    /// The scope `name`'s layer (`scopes/<name>.txt`, read the first time).
+    fn scope_layer(&mut self, name: &str, src: Source) -> Layer {
+        self.scopes
+            .entry(name.to_string())
+            .or_insert_with(|| {
+                let p = scope_path(name);
+                scope_from_text(&p, &std::fs::read_to_string(&p).unwrap_or_default(), src)
+            })
+            .clone()
     }
 
     /// `layers` (lowest first) over the built-in defaults. A layer's
@@ -1215,10 +1394,14 @@ impl Settings {
         }
     }
 
-    /// The system's settings alone: what a game with none of its own plays
-    /// with (as `set` has them: a preset like Smooth modern is per game).
-    pub fn system_for(&self, set: &str) -> GameSettings {
-        Self::stack(&[(&self.defaults, Source::AllGames)], set).0
+    /// The inherited settings alone: what a game with none of its own plays
+    /// with, from the defaults for all games and the board family, board
+    /// revision and cabinet kind scopes it is in (as `set` has them: a
+    /// preset like Smooth modern is per game).
+    pub fn system_for(&mut self, set: &str) -> GameSettings {
+        let layers = self.inherited_layers(set);
+        let layers: Vec<(&Layer, Source)> = layers.iter().map(|(l, s)| (l, *s)).collect();
+        Self::stack(&layers, set).0
     }
 
     /// [`Settings::edit`] without saving: whether the defaults for all
@@ -2241,5 +2424,232 @@ mod tests {
         let again = Settings::parse(&text.text());
         assert_eq!((again.packs_root, again.photos_root), (text.packs_root, text.photos_root));
         assert!(!Settings::parse("").text().contains("packs_root"));
+    }
+    // ---- the scope chain (board family, board revision, cabinet kind) ----
+
+    /// Every set the player can run: titles and the variants that resolve.
+    fn every_set() -> Vec<&'static str> {
+        let mut v: Vec<&'static str> = romset::games::ALL.iter().map(|g| g.id).collect();
+        v.extend(romset::variants::all().iter().filter(|x| romset::variants::resolve(x).is_some()).map(|x| x.id));
+        v
+    }
+
+    /// `s` with an empty layer for every scope file of every set, so no
+    /// test reads the machine's own data folder.
+    fn without_scope_files(mut s: Settings) -> Settings {
+        for set in every_set() {
+            for sc in romset::scopes::chain(romset::games::find(set).unwrap()) {
+                s.scopes.entry(sc.name()).or_default();
+            }
+        }
+        s
+    }
+
+    fn layer_of(pairs: &[(&str, &str)]) -> Layer {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    /// With only today's files (the defaults for all games, a game's own
+    /// layer, the command line) every setting of every set resolves, with
+    /// its origin, exactly as the three-layer stack gave it before there
+    /// were more scopes.
+    #[test]
+    fn with_only_todays_files_every_set_resolves_as_before() {
+        let defaults = [
+            ("sfx_db", "4"),
+            ("music_db", "-2"),
+            ("bezel", "false"),
+            ("wide", "false"),
+            ("stick_dead", "25"),
+            ("steer_sens", "70"),
+            ("aa", "4"),
+            ("depth", "true"),
+        ];
+        let owns: [&[(&str, &str)]; 4] = [
+            &[],
+            &[("sfx_db", "6"), ("smooth", "false")],
+            &[("preset", "crt"), ("exact", "false")],
+            &[("music_db", "3"), ("steer_sens", "60"), ("run_ahead", "1")],
+        ];
+        for (i, set) in every_set().into_iter().enumerate() {
+            let mut s = Settings { defaults: layer_of(&defaults[..1 + i % defaults.len()]), ..Settings::default() };
+            s.games.insert(set.to_string(), layer_of(owns[i % owns.len()]));
+            if i % 3 == 0 {
+                s.cli.insert("music_db".into(), "-12".into());
+            }
+            let mut s = without_scope_files(s);
+            for (k, v) in defaults.iter().chain(owns.iter().flat_map(|o| o.iter())) {
+                assert!(GameSettings::default().set(k, v), "{k} = {v} is not a value");
+            }
+            let own = s.games[set].clone();
+            let (old, old_src) = Settings::stack(
+                &[(&s.defaults, Source::AllGames), (&own, Source::Game), (&s.cli, Source::CommandLine)],
+                set,
+            );
+            let (new, new_src) = s.resolve(set);
+            for k in KEYS {
+                assert_eq!(new.get(k), old.get(k), "{set}: {k}");
+            }
+            assert_eq!(new_src, old_src, "{set}");
+            assert_eq!(new, old, "{set}");
+            let sys_old = Settings::stack(&[(&s.defaults, Source::AllGames)], set).0;
+            assert_eq!(s.system_for(set), sys_old, "{set}");
+        }
+    }
+
+    /// Of any two scopes that set the same key, the more specific wins, and
+    /// the origin names it.
+    #[test]
+    fn the_more_specific_scope_wins_for_each_pair() {
+        let game = romset::games::find("daytona").unwrap();
+        let names = romset::scopes::chain_names(game);
+        assert_eq!(names, ["daytona", "kind-driving", "board-model2-original", "board-model2", "default"]);
+        // Lowest first: default, family, revision, kind, game, command line.
+        let order = [
+            Source::AllGames,
+            Source::BoardFamily,
+            Source::BoardRevision,
+            Source::Cabinet,
+            Source::Game,
+            Source::CommandLine,
+        ];
+        for lo in 0..order.len() {
+            for hi in lo + 1..order.len() {
+                let mut s = Settings::default();
+                let put = |s: &mut Settings, i: usize, v: &str| match order[i] {
+                    Source::AllGames => {
+                        s.defaults.insert("sfx_db".into(), v.into());
+                    }
+                    Source::BoardFamily => {
+                        s.scopes.entry("board-model2".into()).or_default().insert("sfx_db".into(), v.into());
+                    }
+                    Source::BoardRevision => {
+                        s.scopes.entry("board-model2-original".into()).or_default().insert("sfx_db".into(), v.into());
+                    }
+                    Source::Cabinet => {
+                        s.scopes.entry("kind-driving".into()).or_default().insert("sfx_db".into(), v.into());
+                    }
+                    Source::Game => {
+                        s.games.entry("daytona".into()).or_default().insert("sfx_db".into(), v.into());
+                    }
+                    Source::CommandLine => {
+                        s.cli.insert("sfx_db".into(), v.into());
+                    }
+                    Source::Default => {}
+                };
+                put(&mut s, lo, "1");
+                put(&mut s, hi, "2");
+                s.games.entry("daytona".into()).or_default();
+                let mut s = without_scope_files(s);
+                let (v, src) = s.resolve("daytona");
+                let at = KEYS.iter().position(|k| *k == "sfx_db").unwrap();
+                assert_eq!((v.sfx_db, src[at]), (2.0, order[hi]), "{:?} over {:?}", order[hi], order[lo]);
+                // Only the lower one set: it is the origin.
+                let mut t = Settings::default();
+                put(&mut t, lo, "1");
+                t.games.entry("daytona".into()).or_default();
+                let mut t = without_scope_files(t);
+                let (v, src) = t.resolve("daytona");
+                assert_eq!((v.sfx_db, src[at]), (1.0, order[lo]));
+            }
+        }
+    }
+
+    /// A scope reaches only the games in it: a kind's file, the other
+    /// kinds' games and the other boards' do not see.
+    #[test]
+    fn a_scope_reaches_only_its_games() {
+        let mut s = Settings::default();
+        s.scopes.insert("kind-gun".into(), layer_of(&[("sfx_db", "5")]));
+        s.scopes.insert("board-model2c".into(), layer_of(&[("music_db", "-3")]));
+        let mut s = without_scope_files(s);
+        let (hotd, src) = s.resolve("hotd");
+        assert_eq!((hotd.sfx_db, hotd.music_db), (5.0, -3.0));
+        let at = |k: &str| KEYS.iter().position(|x| *x == k).unwrap();
+        assert_eq!((src[at("sfx_db")], src[at("music_db")]), (Source::Cabinet, Source::BoardRevision));
+        let (d, src) = s.resolve("daytona");
+        let plain = without_scope_files(Settings::default()).resolve("daytona").0;
+        assert_eq!((d.sfx_db, d.music_db), (plain.sfx_db, plain.music_db));
+        assert_eq!(src[at("sfx_db")], Source::Default);
+        // The inherited baseline of a game: what it plays with under its own.
+        assert_eq!(s.system_for("hotd").sfx_db, 5.0);
+        assert_eq!(s.system_for("").sfx_db, plain.sfx_db);
+    }
+
+    /// An edit that gives a game what its kind already gives it is not
+    /// stored in the game's file; one that differs is.
+    #[test]
+    fn a_game_keeps_only_what_differs_from_its_scopes() {
+        let mut s = Settings::default();
+        s.scopes.insert("kind-gun".into(), layer_of(&[("sfx_db", "5")]));
+        let mut s = without_scope_files(s);
+        s.games.insert("hotd".into(), Layer::new());
+        let mut v = s.resolve("hotd").0;
+        v.music_db = 2.0;
+        s.apply_edit("hotd", &v, false);
+        assert_eq!(s.games["hotd"], layer_of(&[("music_db", "2")]));
+        v.sfx_db = 7.0;
+        s.apply_edit("hotd", &v, false);
+        assert_eq!(s.games["hotd"].get("sfx_db").map(String::as_str), Some("7"));
+        v.sfx_db = 5.0;
+        s.apply_edit("hotd", &v, false);
+        assert!(!s.games["hotd"].contains_key("sfx_db"));
+    }
+
+    #[test]
+    fn scope_files_refuse_what_their_class_does_not_accept() {
+        let f = Path::new("scopes/x.txt");
+        let text = "sfx_db = 4\ngear_lever = x\nrom = /a\nfullscreen = true\nversion.vf = vf2\nnonsense = 1\n";
+        let board = scope_from_text(f, text, Source::BoardRevision);
+        assert_eq!(board, layer_of(&[("sfx_db", "4")]));
+        // A kind may set a no-board key (it is not in the game keys yet, so
+        // only the others are checked here), and never a global one.
+        let kind = scope_from_text(f, text, Source::Cabinet);
+        assert_eq!(kind, layer_of(&[("sfx_db", "4")]));
+        assert_eq!(key_class("gear_lever"), Some(KeyClass::NoBoard));
+        assert_eq!(key_class("sfx_db"), Some(KeyClass::Scoped));
+        assert_eq!(key_class("rom"), None);
+        assert!(GLOBAL_KEYS.iter().all(|k| !KEYS.contains(k)));
+        // The preset and the old temporal form read as in any layer.
+        let l = scope_from_text(f, "preset = crt\ntemporal = 75\n", Source::Cabinet);
+        assert_eq!(l.get("temporal").map(String::as_str), Some("on"));
+        assert_eq!(l.get("render").map(String::as_str), Some("75"));
+    }
+
+    /// Scope files parse as any settings file does (CRLF, quotes, comments).
+    #[test]
+    fn scope_files_read_like_other_settings_files() {
+        let l = scope_from_text(Path::new("x"), "\u{feff}# kind\r\nsfx_db=\"4\"\r\nwide = False\r\n", Source::Cabinet);
+        assert_eq!(l, layer_of(&[("sfx_db", "4"), ("wide", "false")]));
+    }
+
+    #[test]
+    fn origins_have_scope_names() {
+        let h = romset::games::find("hotd").ok();
+        let name = |s: Source| s.scope_name(h);
+        assert_eq!(name(Source::Default), "built-in");
+        assert_eq!(name(Source::AllGames), "default");
+        assert_eq!(name(Source::BoardFamily), "board-model2");
+        assert_eq!(name(Source::BoardRevision), "board-model2c");
+        assert_eq!(name(Source::Cabinet), "kind-gun");
+        assert_eq!(name(Source::Game), "hotd");
+        assert_eq!(name(Source::CommandLine), "command line");
+        // The log line names the new scopes, and keeps the old words.
+        let mut src = [Source::Default; KEYS.len()];
+        src[KEYS.iter().position(|k| *k == "sfx_db").unwrap()] = Source::Cabinet;
+        src[KEYS.iter().position(|k| *k == "wide").unwrap()] = Source::AllGames;
+        let line = describe("hotd", &GameSettings::default(), &src);
+        assert!(line.contains(" (kind-gun)") && line.contains(" (all games)"), "{line}");
+    }
+    /// Rumble asked for in a scope file counts at start-up, and the picture
+    /// style the other games keep includes what a kind scope gives.
+    #[test]
+    fn scope_layers_count_for_rumble_and_the_inherited_style() {
+        let mut s = without_scope_files(Settings::default());
+        assert!(!s.any_rumble());
+        s.scopes.insert("kind-gun".into(), layer_of(&[("force_feedback", "rumble"), ("preset", "crt")]));
+        assert!(s.any_rumble());
+        assert_eq!(s.all_games_preset("hotd"), Preset::Crt);
+        assert_ne!(s.all_games_preset("daytona"), Preset::Crt);
     }
 }

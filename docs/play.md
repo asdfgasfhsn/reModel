@@ -4112,16 +4112,42 @@ driver, under the user's cache folder).
   (`version.<title> = <set>`), `show_hacks`, and the system's game settings
   (the defaults for all games). An old `scope` line is ignored.
 - `<set>/settings.txt`: the game's own settings, only where they differ
-  from those for all games.
+  from those for all games (and from the scope files below).
+- `scopes/board-<family>.txt`, `scopes/board-<revision>.txt` and
+  `scopes/kind-<cabinet>.txt`: settings for every game on a family of
+  boards (`board-model2`), on one revision (`board-model2-original`,
+  `board-model2a`, `board-model2b`, `board-model2c`) or with one kind of
+  cabinet (`kind-driving`, `-handlebar`, `-ride-on`, `-gun`, `-twin-stick`,
+  `-stick-and-buttons`, `-flight-stick`, `-special`). They are the same
+  `key = value` lines as a game's file, with only the keys set there. The
+  player does not write them and has no page for them yet: they are for
+  writing by hand. A data folder without a `scopes` folder (every folder
+  made so far) plays as before, and a player of an earlier version ignores
+  the folder.
 
-  A game setting whose value doesn't parse, in either file, is ignored
-  with a warning on the terminal (the setting falls back to the next
-  layer down, or its default).
+  How a value is found: for each game setting, the most specific scope that
+  sets it wins. From widest to most specific: the built-in value, the
+  defaults for all games (`play-settings.txt`), the board family, the board
+  revision, the cabinet kind, the game's own file, the command line. (A
+  variant with no file of its own reads its parent's, as before.) A scope
+  file's player-wide keys (the ROM folder, fullscreen, the chosen versions
+  and the like) are ignored, as is any key that is not a game setting, with
+  a warning. A scope file is read once per run, when a game first needs it
+  (rumble's, at start-up), so an edit takes a restart. What a game page's rows show as "the defaults" (and the
+  "equal to the inherited value is not stored" rule) are the values from
+  the widest scopes up to the cabinet kind.
+
+  A game setting whose value doesn't parse, in any of these files, is
+  ignored with a warning on the terminal (the setting falls back to the
+  next layer down, or its default).
 
   Starting a game prints a `settings` line on the terminal: every game
   setting that isn't the built-in default, with where it came from (all
-  games, this game, the command line), and the two files read; changing
-  one in the launcher or menu prints what changed and where it was saved:
+  games, a scope's name such as `kind-driving` or `board-model2a`, this
+  game, the command line), and the files read (the scope files only if
+  they exist); a report's `settings.txt` marks each value's origin the
+  same way. Changing one in the launcher or menu prints what changed and
+  where it was saved:
 
   ```
   settings      srallyc: temporal taa (this game), aa 8 (all games); the rest default; files out/play-settings.txt, out/srallyc/settings.txt

@@ -16,6 +16,7 @@ pub static GUNBLADE: Game = Game {
     year: 1995,
     genre: "Light gun",
     kind: crate::Kind::Shooting,
+    cabinet: crate::Cabinet::Gun,
     board: Board::Model2B,
     // The attract demo: a New York street with a truck.
     attract_frame: 1500,
@@ -77,6 +78,7 @@ const CONTROLS: Controls = Controls {
         button("trigger1", 1, 0x01, &["Space"], &[]).labelled("Trigger"),
         button("trigger2", 1, 0x02, &[], &[]).labelled("Trigger 2"),
     ],
+    roles: &[],
     analogs: &[],
     // Each gun's yaw and pitch are potentiometers on the ADC (player 1 on
     // channels 0 and 2, player 2 on 1 and 3, from the input test): yaw grows

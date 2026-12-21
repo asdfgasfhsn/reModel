@@ -17,6 +17,7 @@ pub static VCOP2: Game = Game {
     year: 1995,
     genre: "Light gun",
     kind: crate::Kind::Shooting,
+    cabinet: crate::Cabinet::Gun,
     board: Board::Model2A,
     attract_frame: 1500,
     scenes: &[],
@@ -91,6 +92,7 @@ const CONTROLS: Controls = Controls {
         button("trigger1", 1, 0x01, &["Space"], &[]).labelled("Trigger"),
         button("trigger2", 1, 0x02, &[], &[]).labelled("Trigger 2"),
     ],
+    roles: &[],
     analogs: &[],
     guns: &[
         Gun {

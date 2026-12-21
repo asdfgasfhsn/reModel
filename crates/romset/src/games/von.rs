@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, Dir, RoleKind as K};
 use crate::{Board, Controls, Game, PadButton, Role};
 
 /// Cyber Troopers Virtual-On (USA, Sega), Model 2B-CRX: `indy500`'s
@@ -18,6 +19,7 @@ pub static VON: Game = Game {
     year: 1996,
     genre: "Mech fighting",
     kind: crate::Kind::Fighting,
+    cabinet: crate::Cabinet::TwinStick,
     board: Board::Model2B,
     // The attract demo: a robot's sword swing under the "GO AGAINST OTHER
     // PLAYER!" banner.
@@ -103,6 +105,20 @@ const CONTROLS: Controls = Controls {
         button("rup", 2, 0x20, &["ArrowUp"], &[PadButton::RightStickUp]).labelled("Right up"),
         button("rright", 2, 0x40, &["ArrowRight"], &[PadButton::RightStickRight]).labelled("Right right"),
         button("rleft", 2, 0x80, &["ArrowLeft"], &[PadButton::RightStickLeft]).labelled("Right left"),
+    ],
+    roles: &[
+        role("lup", 1, K::LeftLever(Dir::Up)),
+        role("ldown", 1, K::LeftLever(Dir::Down)),
+        role("lleft", 1, K::LeftLever(Dir::Left)),
+        role("lright", 1, K::LeftLever(Dir::Right)),
+        role("lshot", 1, K::LeftButton(1)),
+        role("ldash", 1, K::LeftButton(2)),
+        role("rup", 1, K::RightLever(Dir::Up)),
+        role("rdown", 1, K::RightLever(Dir::Down)),
+        role("rleft", 1, K::RightLever(Dir::Left)),
+        role("rright", 1, K::RightLever(Dir::Right)),
+        role("rshot", 1, K::RightButton(1)),
+        role("rdash", 1, K::RightButton(2)),
     ],
     analogs: &[],
     guns: &[],

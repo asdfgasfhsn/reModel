@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, DriveBoard, Game, PadAxis, PadButton, Role};
 
 /// Sega Ski Super G, Model 2C-CRX. Same layout as `topskatr` plus a second
@@ -11,6 +12,7 @@ pub static SKISUPRG: Game = Game {
     year: 1996,
     genre: "Skiing",
     kind: crate::Kind::Sports,
+    cabinet: crate::Cabinet::RideOn,
     board: Board::Model2C,
     attract_frame: 3750,
     scenes: &[],
@@ -79,6 +81,17 @@ const CONTROLS: Controls = Controls {
         button("selright", 0, 0x20, &["KeyE"], &[PadButton::RightShoulder]).labelled("▶"),
         button("selleft", 1, 0x01, &["KeyQ"], &[PadButton::LeftShoulder]).labelled("◀"),
         button("decide", 1, 0x10, &["KeyW"], &[PadButton::North]),
+    ],
+    roles: &[
+        role("edge", 1, K::Axis(1)),
+        role("swing", 1, K::Axis(2)),
+        role("push", 1, K::Axis(3)),
+        role("blue", 1, K::Start),
+        role("red", 1, K::Action(2)),
+        role("green", 1, K::Action(3)),
+        role("selright", 1, K::Action(4)),
+        role("selleft", 1, K::Action(5)),
+        role("decide", 1, K::Action(6)),
     ],
     analogs: &[
         // The skis' two angle sensors; both turn the skier, in opposite

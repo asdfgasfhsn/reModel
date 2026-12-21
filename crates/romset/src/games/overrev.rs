@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, Game, PadAxis, PadButton, Role};
 
 /// Over Rev, Model 2C-CRX (Jaleco). The zip also holds the 2B clone's
@@ -15,6 +16,7 @@ pub static OVERREV: Game = Game {
     year: 1997,
     genre: "Racing",
     kind: crate::Kind::Racing,
+    cabinet: crate::Cabinet::Driving,
     board: Board::Model2C,
     // The attract demo: two cars drifting past the grandstand.
     attract_frame: 1700,
@@ -81,6 +83,11 @@ pub(super) const CONTROLS: Controls = Controls {
         button("shiftdown", 1, 0x20, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear −"),
         // Cycles the camera: chase, cockpit, bumper.
         button("view", 1, 0x01, &["KeyV"], &[PadButton::North]).labelled("View"),
+    ],
+    roles: &[
+        role("shiftup", 1, K::ShiftUp),
+        role("shiftdown", 1, K::ShiftDown),
+        role("view", 1, K::View(1)),
     ],
     analogs: &[
         // The wheel: 0x30 steers left, 0xD0 right. It also moves the

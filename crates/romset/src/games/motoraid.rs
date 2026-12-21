@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, Game, KeyRamp, PadAxis, PadButton, Role};
 
 /// Motor Raid, Model 2A-CRX (`docs/games/motoraid.md`, `docs/hw/model2a.md`).
@@ -25,6 +26,7 @@ pub static MOTORAID: Game = Game {
     year: 1997,
     genre: "Motorbike combat",
     kind: crate::Kind::Racing,
+    cabinet: crate::Cabinet::Handlebar,
     board: Board::Model2A,
     attract_frame: 3900,
     scenes: &[],
@@ -106,6 +108,7 @@ const CONTROLS: Controls = Controls {
         button("punch", 1, 0x10, &["KeyX"], &[PadButton::South, PadButton::RightShoulder]).labelled("Punch"),
         button("kick", 1, 0x20, &["KeyZ"], &[PadButton::West, PadButton::LeftShoulder]).labelled("Kick"),
     ],
+    roles: &[role("punch", 1, K::Action(1)), role("kick", 1, K::Action(2))],
     analogs: &[
         AnalogInput {
             name: "throttle",

@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, Game, PadAxis, PadButton, Role};
 
 /// Sega Water Ski (Japan), Model 2C-CRX. Pairs are listed low half-word
@@ -15,6 +16,7 @@ pub static SEGAWSKI: Game = Game {
     year: 1997,
     genre: "Water skiing",
     kind: crate::Kind::Sports,
+    cabinet: crate::Cabinet::RideOn,
     board: Board::Model2C,
     hud_windows: &[],
     hud_element_windows: &[],
@@ -92,6 +94,14 @@ const CONTROLS: Controls = Controls {
     ],
     // SLIDE: the platform sliding sideways; low steers left (confirmed
     // by scripted runs).
+    roles: &[
+        role("slide", 1, K::Axis(1)),
+        role("set", 1, K::Start),
+        role("selup", 1, K::Action(2)),
+        role("seldown", 1, K::Action(3)),
+        role("pitchleft", 1, K::Action(4)),
+        role("pitchright", 1, K::Action(5)),
+    ],
     analogs: &[AnalogInput {
         name: "slide",
         channel: 0,

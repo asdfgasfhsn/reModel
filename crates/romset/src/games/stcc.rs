@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, DriveBoard, Game, PadAxis, PadButton, Role};
 
 /// Sega Touring Car Championship, Model 2C-CRX, with the newest of the
@@ -21,6 +22,7 @@ pub static STCC: Game = Game {
     year: 1996,
     genre: "Racing",
     kind: crate::Kind::Racing,
+    cabinet: crate::Cabinet::Driving,
     board: Board::Model2C,
     attract_frame: 1050,
     scenes: &[],
@@ -94,6 +96,12 @@ const CONTROLS: Controls = Controls {
         // view 2 ("zoom out") is from the input test only, not yet tried.
         button("view1", 1, 0x01, &["KeyV"], &[PadButton::North]).labelled("View"),
         button("view2", 1, 0x02, &["KeyB"], &[PadButton::South]).labelled("View 2"),
+    ],
+    roles: &[
+        role("shiftup", 1, K::ShiftUp),
+        role("shiftdown", 1, K::ShiftDown),
+        role("view1", 1, K::View(1)),
+        role("view2", 1, K::View(2)),
     ],
     analogs: &[
         // The wheel: 0x30 steers left, 0xD0 right. It also moves the

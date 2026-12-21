@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, Game, PadAxis, PadButton, Role};
 
 /// Wave Runner, Model 2C-CRX. Pairs are listed low half-word first, and
@@ -16,6 +17,7 @@ pub static WAVERUNR: Game = Game {
     year: 1996,
     genre: "Jet-ski racing",
     kind: crate::Kind::Racing,
+    cabinet: crate::Cabinet::Handlebar,
     board: Board::Model2C,
     // The attract demo's race, three craft side by side.
     attract_frame: 1800,
@@ -83,6 +85,11 @@ const CONTROLS: Controls = Controls {
         button("service", 0, 0x08, &[], &[]),
         button("start", 0, 0x40, &["Enter"], &[PadButton::Start]),
         button("view", 0, 0x80, &["KeyV"], &[PadButton::North]).labelled("View"),
+    ],
+    roles: &[
+        role("view", 1, K::View(1)),
+        role("roll", 1, K::Roll),
+        role("pitch", 1, K::Pitch),
     ],
     analogs: &[
         // Handlebar: 0x30 steers left, 0xD0 right. Also moves the course

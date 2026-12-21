@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, Game, PadAxis, PadButton, Role, Scene};
 
 /// Model 2C-CRX. Roles and interleave order follow the board wiring;
@@ -10,6 +11,7 @@ pub static TOPSKATR: Game = Game {
     year: 1997,
     genre: "Skateboarding",
     kind: crate::Kind::Sports,
+    cabinet: crate::Cabinet::RideOn,
     board: Board::Model2C,
     attract_frame: 1650,
     // Named moments of a coin-start run (frame numbers are the machine's own; `remodel scene verify` checks them).
@@ -102,6 +104,13 @@ const CONTROLS: Controls = Controls {
         button("start", 0, 0x40, &["Enter"], &[PadButton::Start]),
         button("selleft", 0, 0x80, &["KeyQ"], &[PadButton::LeftShoulder]).labelled("◀"),
         button("jumptail", 1, 0x01, &["KeyX"], &[PadButton::West]).labelled("Tail"),
+    ],
+    roles: &[
+        role("slide", 1, K::Axis(1)),
+        role("selright", 1, K::Action(1)),
+        role("selleft", 1, K::Action(2)),
+        role("jumpfront", 1, K::Action(3)),
+        role("jumptail", 1, K::Action(4)),
     ],
     analogs: &[
         // Steering: 0x10 carves right, 0xF0 left, 0x80 centred.

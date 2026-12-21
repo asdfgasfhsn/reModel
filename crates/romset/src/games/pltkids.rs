@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{Board, Controls, Game, PadButton, Protection, ProtectionInterface, ProtectionReply, Role};
 
 /// Pilot Kids (Psikyo), Model 2B-CRX: the program writes both SHARCs' host
@@ -18,6 +19,7 @@ pub static PLTKIDS: Game = Game {
     year: 1998,
     genre: "Shoot 'em up",
     kind: crate::Kind::Shooting,
+    cabinet: crate::Cabinet::StickAndButtons,
     board: Board::Model2B,
     // The title screen.
     attract_frame: 3010,
@@ -102,6 +104,12 @@ const CONTROLS: Controls = Controls {
         button("up2", 2, 0x20, &[], &[]),
         button("right2", 2, 0x40, &[], &[]),
         button("left2", 2, 0x80, &[], &[]),
+    ],
+    roles: &[
+        role("shot", 1, K::Button(1)),
+        role("shot2", 2, K::Button(1)),
+        role("bomb", 1, K::Button(2)),
+        role("bomb2", 2, K::Button(2)),
     ],
     analogs: &[],
     guns: &[],

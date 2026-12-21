@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, Game, PadAxis, PadButton, Role, Shifter};
 
 /// Desert Tank, the original Model 2 board (`docs/games/desert.md`,
@@ -20,6 +21,7 @@ pub static DESERT: Game = Game {
     year: 1994,
     genre: "Tank shooter",
     kind: crate::Kind::Shooting,
+    cabinet: crate::Cabinet::Special,
     board: Board::Model2,
     attract_frame: 1500,
     scenes: &[],
@@ -104,6 +106,18 @@ const CONTROLS: Controls = Controls {
         button("leverdown", 1, 0x00, &[], &[]),
         button("mgun", 1, 0x10, &["Space"], &[PadButton::South, PadButton::RightShoulder]).labelled("Machine gun"),
         button("cannon", 1, 0x20, &["KeyZ"], &[PadButton::East, PadButton::LeftShoulder]).labelled("Cannon"),
+    ],
+    roles: &[
+        role("view1", 1, K::View(1)),
+        role("view2", 1, K::View(2)),
+        role("view3", 1, K::View(3)),
+        role("turret", 1, K::StickX),
+        role("forward", 1, K::Action(1)),
+        role("reverse", 1, K::Action(2)),
+        role("leverup", 1, K::Action(3)),
+        role("leverdown", 1, K::Action(4)),
+        role("mgun", 1, K::Action(5)),
+        role("cannon", 1, K::Action(6)),
     ],
     analogs: &[
         AnalogInput {

@@ -15,6 +15,7 @@ pub static HOTD: Game = Game {
     year: 1996,
     genre: "Light gun",
     kind: crate::Kind::Shooting,
+    cabinet: crate::Cabinet::Gun,
     board: Board::Model2C,
     // The attract demo: a zombie close up, with the HUD.
     attract_frame: 4080,
@@ -88,6 +89,7 @@ const CONTROLS: Controls = Controls {
         button("trigger1", 1, 0x01, &["Space"], &[]).labelled("Trigger"),
         button("trigger2", 1, 0x02, &[], &[]).labelled("Trigger 2"),
     ],
+    roles: &[],
     analogs: &[],
     // Each gun's X and Y are counter pairs of the gun interface (Y first:
     // the game reads counters 0/1 as player 1's Y), and counter 8 has a

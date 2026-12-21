@@ -69,11 +69,19 @@ fn clip(text: &str) -> String {
 }
 
 /// The game's settings as lines, each marked if the game has its own.
-fn settings_text(settings: &GameSettings, inherit: Option<&Inherit>) -> String {
+fn settings_text(settings: &GameSettings, inherit: Option<&Inherit>, game: Option<&'static romset::Game>) -> String {
+    use crate::settings::Source;
     let mut s = String::new();
     for key in KEYS {
         let own = inherit.is_some_and(|i| i.is_own(key));
-        s.push_str(&format!("{key} = {}{}\n", settings.get(key), if own { "   # this game's own" } else { "" }));
+        // Where a value not the built-in one comes from (the scope's name).
+        let from = inherit.map(|i| i.origin(key)).filter(|o| !matches!(o, Source::Default | Source::Game));
+        let note = match from {
+            _ if own => "   # this game's own".to_string(),
+            Some(o) => format!("   # from {}", o.scope_name(game)),
+            None => String::new(),
+        };
+        s.push_str(&format!("{key} = {}{note}\n", settings.get(key)));
     }
     s
 }
@@ -247,7 +255,7 @@ impl Menu {
             data: &data,
             game,
             kind: self.report.kind,
-            settings: game.map(|_| settings_text(settings, view.inherit)),
+            settings: game.map(|_| settings_text(settings, view.inherit, view.game)),
             check,
             system,
         };

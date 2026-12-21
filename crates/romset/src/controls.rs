@@ -26,6 +26,75 @@ pub struct Controls {
     /// Coin up and start a game, in the `--input` script syntax: what
     /// `coin-start` in a script stands for (`make capture`, `make bench`).
     pub coin_start: &'static str,
+    /// Roles of the inputs the names do not give away ([`InputRole`]); see
+    /// [`Controls::role_of`] for what is derived without being listed.
+    pub roles: &'static [(&'static str, InputRole)],
+}
+
+/// A direction of a lever.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Dir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// What an input is for on the cabinet, apart from what the game calls it:
+/// the unit a control profile binds ("steer", "gas"), so one binding
+/// serves every game of a [`crate::Cabinet`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RoleKind {
+    Coin,
+    Start,
+    Service,
+    Test,
+    /// The wheel, handlebar or main banking axis.
+    Steer,
+    Gas,
+    Brake,
+    /// A gear of a lever, counted from 1.
+    Gear(u8),
+    Neutral,
+    ShiftUp,
+    ShiftDown,
+    /// A camera button, counted from 1.
+    View(u8),
+    /// A direction of the one lever of a stick-and-buttons cabinet.
+    Lever(Dir),
+    /// Directions of the left and right lever of a twin-stick cabinet.
+    LeftLever(Dir),
+    RightLever(Dir),
+    /// A panel button, counted from 1 in the order of the port's bits.
+    Button(u8),
+    LeftButton(u8),
+    RightButton(u8),
+    /// A light gun's aim and trigger.
+    Aim,
+    Trigger,
+    /// A stick's two axes (flight stick, a gun cabinet's stick).
+    StickX,
+    StickY,
+    /// An axis of a ridden or held thing beside the steering: counted from 1.
+    Axis(u8),
+    /// Rolling and pitching of a handlebar that does both.
+    Roll,
+    Pitch,
+    /// A button with its own meaning in the game, counted from 1.
+    Action(u8),
+}
+
+/// A role and whose it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct InputRole {
+    /// 0: the cabinet's (test, service); 1 and up: that player's.
+    pub player: u8,
+    pub kind: RoleKind,
+}
+
+/// An entry of [`Controls::roles`].
+pub const fn role(name: &'static str, player: u8, kind: RoleKind) -> (&'static str, InputRole) {
+    (name, InputRole { player, kind })
 }
 
 /// A gear lever that stays where it is put: an H gate (or any lever whose
@@ -539,6 +608,65 @@ impl PadAxis {
 }
 
 impl Controls {
+    /// The role of input `name`: the one listed in [`Controls::roles`], else
+    /// the one its place gives it: coins, starts, test and service by name;
+    /// the steering analog; analogs named gas, throttle, accel and brake;
+    /// the gears and shift buttons of the shifter; a lever's `up`, `down`,
+    /// `left` and `right` (a trailing `2` is player 2's); a gun's aim and
+    /// trigger. None: bound by its own name only.
+    pub fn role_of(&self, name: &str) -> Option<InputRole> {
+        if let Some((_, r)) = self.roles.iter().find(|(n, _)| *n == name) {
+            return Some(*r);
+        }
+        let of = |player: u8, kind: RoleKind| Some(InputRole { player, kind });
+        match name {
+            "coin1" => return of(1, RoleKind::Coin),
+            "coin2" => return of(2, RoleKind::Coin),
+            "start" => return of(1, RoleKind::Start),
+            "start2" => return of(2, RoleKind::Start),
+            "test" => return of(0, RoleKind::Test),
+            "service" => return of(0, RoleKind::Service),
+            _ => {}
+        }
+        if let Some(a) = self.analog(name) {
+            return match name {
+                _ if a.steering => of(1, RoleKind::Steer),
+                "gas" | "throttle" | "accel" => of(1, RoleKind::Gas),
+                "brake" => of(1, RoleKind::Brake),
+                _ => None,
+            };
+        }
+        if let Some(sh) = &self.shifter {
+            if let Some(i) = sh.gears.iter().position(|g| *g == name) {
+                return of(1, RoleKind::Gear(i as u8 + 1));
+            }
+            if name == sh.neutral {
+                return of(1, RoleKind::Neutral);
+            }
+            if name == sh.up {
+                return of(1, RoleKind::ShiftUp);
+            }
+            if name == sh.down {
+                return of(1, RoleKind::ShiftDown);
+            }
+        }
+        if let Some((i, _)) = self.gun(name) {
+            return of(i as u8 + 1, RoleKind::Aim);
+        }
+        if let Some(i) = self.guns.iter().position(|g| g.trigger == name) {
+            return of(i as u8 + 1, RoleKind::Trigger);
+        }
+        let (base, player) = name.strip_suffix('2').map_or((name, 1), |b| (b, 2));
+        let dir = match base {
+            "up" => Dir::Up,
+            "down" => Dir::Down,
+            "left" => Dir::Left,
+            "right" => Dir::Right,
+            _ => return None,
+        };
+        self.button(name).and(of(player, RoleKind::Lever(dir)))
+    }
+
     pub fn button(&self, name: &str) -> Option<&ButtonInput> {
         self.buttons.iter().find(|b| b.name == name)
     }

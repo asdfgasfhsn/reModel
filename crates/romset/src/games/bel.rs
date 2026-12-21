@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{Board, Controls, Game, Gun, GunSource, PadButton, Reload, Role};
 
 /// Behind Enemy Lines, Model 2C-CRX (Sega / EPL). Pairs are listed low
@@ -15,6 +16,7 @@ pub static BEL: Game = Game {
     year: 1997,
     genre: "Shooter",
     kind: crate::Kind::Shooting,
+    cabinet: crate::Cabinet::Gun,
     board: Board::Model2C,
     // The attract demo: the vehicle driving up a forest track.
     attract_frame: 3900,
@@ -99,6 +101,10 @@ const CONTROLS: Controls = Controls {
         button("trigger2", 1, 0x02, &[], &[]).labelled("Trigger 2"),
         button("missile1", 1, 0x10, &["KeyX"], &[]).labelled("Missile"),
         button("missile2", 1, 0x20, &[], &[]).labelled("Missile 2"),
+    ],
+    roles: &[
+        role("missile1", 1, K::Action(1)),
+        role("missile2", 2, K::Action(1)),
     ],
     analogs: &[],
     // Each gun's yaw and pitch are potentiometers on the ADC: yaw grows to

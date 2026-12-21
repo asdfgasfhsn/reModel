@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{AnalogInput, Board, Controls, Game, PadAxis, PadButton, Role, Shifter};
 
 /// Sega Rally Championship (revision C), Model 2A-CRX (docs/games/srallyc.md, `docs/hw/model2a.md`).
@@ -33,6 +34,7 @@ pub static SRALLYC: Game = Game {
     year: 1995,
     genre: "Rally",
     kind: crate::Kind::Racing,
+    cabinet: crate::Cabinet::Driving,
     board: Board::Model2A,
     attract_frame: 1500,
     scenes: &[],
@@ -129,6 +131,7 @@ const CONTROLS: Controls = Controls {
         button("shiftup", 1, 0x00, &["KeyA"], &[PadButton::RightShoulder, PadButton::East]).labelled("Gear +"),
         button("shiftdown", 1, 0x00, &["KeyZ"], &[PadButton::LeftShoulder, PadButton::West]).labelled("Gear −"),
     ],
+    roles: &[role("view", 1, K::View(1))],
     analogs: &[
         AnalogInput {
             name: "wheel",

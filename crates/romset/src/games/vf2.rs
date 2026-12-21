@@ -1,5 +1,6 @@
 use super::rom;
 use crate::controls::button;
+use crate::controls::{role, RoleKind as K};
 use crate::{Board, Controls, Game, PadButton, Role, Scene};
 
 /// Virtua Fighter 2 (2.1), Model 2A-CRX (`docs/games/vf2.md`, `docs/hw/model2a.md`).
@@ -21,6 +22,7 @@ pub static VF2: Game = Game {
     year: 1995,
     genre: "Fighting",
     kind: crate::Kind::Fighting,
+    cabinet: crate::Cabinet::StickAndButtons,
     board: Board::Model2A,
     attract_frame: 1500,
     // Named moments of a coin-start run (frame numbers are the machine's own; `remodel scene verify` checks them).
@@ -130,6 +132,14 @@ const CONTROLS: Controls = Controls {
         button("up2", 2, 0x20, &[], &[]),
         button("right2", 2, 0x40, &[], &[]),
         button("left2", 2, 0x80, &[], &[]),
+    ],
+    roles: &[
+        role("punch", 1, K::Button(1)),
+        role("punch2", 2, K::Button(1)),
+        role("kick", 1, K::Button(2)),
+        role("kick2", 2, K::Button(2)),
+        role("guard", 1, K::Button(3)),
+        role("guard2", 2, K::Button(3)),
     ],
     analogs: &[],
     guns: &[],

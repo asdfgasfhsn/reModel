@@ -17,6 +17,8 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 
 - Network link play: the protocol is now 8, which allows larger link blocks (up to 4,096 bytes) and datagrams (read up to 16,384 bytes); no packet's layout changed and today's games send the same packets, but this build cannot link with 0.21.x (protocol 7), which is refused at the start with a message to use the same version. A received datagram is read into a buffer the socket keeps, not a new one each read.
 - Link play, code: same-screen and network link play reach each machine, and the link hub each link board, through a common interface; the frame period the network session counts in comes from the machine. No change in behaviour: the same frame period (57.524 Hz), delays, state hashes and save layout.
+- Settings can be kept for every game on a family of boards, on one board revision or with one kind of cabinet, in `scopes/board-<name>.txt` and `scopes/kind-<name>.txt` in the data folder (docs/play.md, "Files"): the most specific scope that sets a value wins, the game's own file and the command line still on top. The player does not write these files and has no page for them yet; without them nothing changes, and no existing file is rewritten. The start-up `settings` line and a problem report name where each value came from.
+- Every game now states the kind of cabinet it is played on (driving, handlebar, ride-on, gun, twin stick, stick and buttons, flight stick, special), the roles of its inputs and its board's family and revision, ready for the controls and artwork that will look them up. No visible change.
 
 ## 0.21.2 (2026-12-21): photo mode fails safely
 
