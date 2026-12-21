@@ -90,8 +90,7 @@ pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 /// A frame in use.
 pub struct Frame {
-    /// The file's name, as the menu lists it (tests read it).
-    #[allow(dead_code)]
+    /// The file's name, as the menu lists it.
     pub name: String,
     /// The art's layout facts (its pixels live in `sources`, as the GPU reads them).
     pub art: std::sync::Arc<Art>,

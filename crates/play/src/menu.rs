@@ -291,6 +291,9 @@ pub struct View<'a> {
     pub frame_loading: bool,
     /// The level the frame in use suggests (its sidecar), for the Frame lighting row.
     pub light_hint: Option<crate::bezel_frame::Lighting>,
+    /// The window's surface cannot be copied from (no `COPY_SRC`), which the
+    /// lighting reads the picture through: the Frame lighting row is unavailable.
+    pub no_surface_copy: bool,
     /// A frame of the player's is in use (Frame is not Off and one was found).
     pub has_frame: bool,
     /// The fill the frame in use asks for (its sidecar `wide`), for the Side fill row.
@@ -2133,6 +2136,8 @@ mod tests {
         has_frame: bool,
         fill_hint: Option<crate::bezel_frame::Fill>,
         has_wings: bool,
+        /// The surface cannot be copied from (the lighting is unavailable).
+        no_surface_copy: bool,
     }
 
     impl Rig {
@@ -2149,6 +2154,7 @@ mod tests {
                 frame_name: None,
                 frame_loading: false,
                 light_hint: None,
+                no_surface_copy: false,
                 has_frame: false,
                 fill_hint: None,
                 has_wings: false,
@@ -2203,6 +2209,7 @@ mod tests {
                 has_frame: false,
                 fill_hint: None,
                 has_wings: false,
+                no_surface_copy: false,
             };
             // One frame to lay it out.
             rig.frame(&[], Vec::new());
@@ -2242,6 +2249,7 @@ mod tests {
                 frame_name: self.frame_name.as_deref(),
                 frame_loading: self.frame_loading,
                 light_hint: None,
+                no_surface_copy: self.no_surface_copy,
                 has_frame: self.has_frame,
                 fill_hint: self.fill_hint,
                 has_wings: self.has_wings,
@@ -2574,6 +2582,7 @@ mod tests {
                 frame_name: None,
                 frame_loading: false,
                 light_hint: None,
+                no_surface_copy: false,
                 has_frame: false,
                 fill_hint: None,
                 has_wings: false,
@@ -3085,6 +3094,43 @@ mod tests {
         assert_eq!(picture::bezel_dims(&s, &v), [None; 5]);
         s.bezel = false;
         assert_eq!(picture::bezel_dims(&s, &v), [None, None, off, off, off]);
+    }
+
+    /// Frame lighting's Auto names the level it comes to (Subtle with no
+    /// suggestion), and the row is unavailable, with its reason, where the
+    /// window's surface cannot be copied from.
+    #[test]
+    fn the_lighting_row_names_auto_and_says_when_it_is_unavailable() {
+        let mut r = Rig::new("daytona");
+        r.has_bezel = true;
+        r.open_picture().press(9, Nav::Down);
+        assert!(r.shows("Auto (Subtle)"), "{:?}", r.texts);
+        let mut r = Rig::new("daytona");
+        r.has_bezel = true;
+        r.no_surface_copy = true;
+        r.open_picture().press(9, Nav::Down);
+        assert!(r.shows("Unavailable") && !r.shows("Auto (Subtle)"), "{:?}", r.texts);
+        let mut v = r.view_for_test();
+        v.has_bezel = true;
+        v.no_surface_copy = true;
+        let s = GameSettings::default();
+        assert_eq!(picture::bezel_dims(&s, &v)[2], Some("Unavailable"));
+        // Frame Off says so first: the surface is not what is wrong.
+        let off = GameSettings { bezel: false, ..GameSettings::default() };
+        assert_eq!(picture::bezel_dims(&off, &v)[2], Some("Frame is off"));
+    }
+
+    /// The Frame row's Auto names the strips when a frame is loaded but hidden
+    /// for this picture (Wide picture: No frame), since they are what is drawn.
+    #[test]
+    fn the_frame_row_names_the_strips_when_the_frame_is_hidden() {
+        let mut r = Rig::new("daytona");
+        r.has_bezel = true;
+        r.has_frame = true;
+        r.bezel_files = vec!["kind-driving.png".into()];
+        r.frame_name = None;
+        r.open_picture().press(9, Nav::Down);
+        assert!(r.shows("Auto (strips)"), "{:?}", r.texts);
     }
 
     /// The Edge glow row: Auto by default, then On and Off, the key
@@ -3799,6 +3845,7 @@ mod tests {
                 frame_name: None,
                 frame_loading: false,
                 light_hint: None,
+                no_surface_copy: false,
                 has_frame: false,
                 fill_hint: None,
                 has_wings: false,
@@ -3892,6 +3939,7 @@ mod tests {
                 frame_name: None,
                 frame_loading: false,
                 light_hint: None,
+                no_surface_copy: false,
                 has_frame: false,
                 fill_hint: None,
                 has_wings: false,
@@ -4181,6 +4229,7 @@ mod tests {
             frame_name: None,
             frame_loading: false,
             light_hint: None,
+            no_surface_copy: false,
             has_frame: false,
             fill_hint: None,
             has_wings: false,

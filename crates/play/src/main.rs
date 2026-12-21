@@ -2485,14 +2485,10 @@ impl Play {
                 .filter(|k| v.get(k) != self.values.get(k))
                 .map(|k| format!("{k} {} -> {}", self.values.get(k), v.get(k)))
                 .collect();
-            if self.stress.is_some() {
-                // `--stress-settings`: the changes are not the player's.
-                println!("settings      {set}: {} (not saved: stress run)", changed.join(", "));
-                self.settings.edit(set, &v);
-            } else {
-                println!("settings      {set}: {} (saved for this game)", changed.join(", "));
-                self.settings.edit(set, &v);
-            }
+            // `--stress-settings`: the changes are not the player's.
+            let kept = if self.stress.is_some() { "not saved: stress run" } else { "saved for this game" };
+            println!("settings      {set}: {} ({kept})", changed.join(", "));
+            self.settings.edit(set, &v);
         }
         self.use_values(set);
     }
@@ -3873,7 +3869,9 @@ impl Play {
             let fill_hint = self.fill_hint();
             let has_wings = self.frame.as_ref().is_some_and(|f| f.has_wings());
             let bezel_files = self.bezel_files();
-            let frame_name = self.frame.as_ref().filter(|_| self.values.bezel).map(|f| f.name.clone());
+            // (Named only while it is drawn: hidden for this picture shape, the strips are.)
+            let frame_name =
+                self.frame.as_ref().filter(|_| self.values.bezel && frame_plan.is_some()).map(|f| f.name.clone());
             let frame_loading = self.frame_load.is_some();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let inherit = self.session.as_ref().map(|s| s.game.id).map(|id| self.inherit_for(id));
@@ -3938,6 +3936,7 @@ impl Play {
                 frame_name: frame_name.as_deref(),
                 frame_loading,
                 light_hint,
+                no_surface_copy: false,
                 has_frame,
                 fill_hint,
                 has_wings,
@@ -6511,7 +6510,10 @@ impl Play {
             let fill_hint = self.fill_hint();
             let has_wings = self.frame.as_ref().is_some_and(|f| f.has_wings());
             let bezel_files = self.bezel_files();
-            let frame_name = self.frame.as_ref().filter(|_| self.values.bezel).map(|f| f.name.clone());
+            // (Named only while it is drawn: hidden for this picture shape, the strips are.)
+            let frame_name =
+                self.frame.as_ref().filter(|_| self.values.bezel && frame_plan.is_some()).map(|f| f.name.clone());
+            let no_surface_copy = self.gpu.as_ref().is_some_and(|g| !g.copy_src_offered);
             let frame_loading = self.frame_load.is_some();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let keeps = match self.session.as_ref().map(|s| s.game.id) {
@@ -6537,6 +6539,7 @@ impl Play {
                 frame_name: frame_name.as_deref(),
                 frame_loading,
                 light_hint,
+                no_surface_copy,
                 has_frame,
                 fill_hint,
                 has_wings,
@@ -7269,6 +7272,7 @@ impl Play {
             frame_name: None,
             frame_loading: false,
             light_hint: None,
+            no_surface_copy: false,
             has_frame: false,
             fill_hint: None,
             has_wings: false,
@@ -8384,6 +8388,9 @@ impl ApplicationHandler<Wake> for Play {
         let copy_src_offered = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
         if self.opts.frame_log.is_some() || (copy_src_offered && self.surround_mode().spill()) {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
+            // Held as a job that reads the picture holds it, so the first frame's
+            // sync does not take it off to put it back on a moment later.
+            self.copy_hold = 120;
         }
         log::step("graphics surface setup");
         surface.configure(&device, &config);

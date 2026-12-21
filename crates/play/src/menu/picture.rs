@@ -542,6 +542,9 @@ pub(super) fn has_art(view: &View) -> bool {
     view.has_bezel || !view.bezel_files.is_empty() || view.system.is_some()
 }
 
+/// What the Frame lighting row says where the window's surface cannot be copied from.
+const LIGHT_UNAVAILABLE: &str = "Unavailable";
+
 /// Why each Bezel row cannot do anything now (docs/bezels-reference.md, "Bezel settings"), in
 /// the page's order: Frame, Edge glow, Frame lighting, Wide picture, Side
 /// fill. A row that cannot stays in place, dimmed, with the reason for its
@@ -564,7 +567,13 @@ pub(super) fn bezel_dims(st: &GameSettings, view: &View) -> [Option<&'static str
     [
         (!art).then_some("No art found"),
         None,
-        if !art { Some("No art found") } else { (!on).then_some("Frame is off") },
+        if !art {
+            Some("No art found")
+        } else if !on {
+            Some("Frame is off")
+        } else {
+            view.no_surface_copy.then_some(LIGHT_UNAVAILABLE)
+        },
         wide,
         wide.or(hidden.then_some("No frame when wide")),
     ]
@@ -649,11 +658,17 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
     let help = "Lights the frame or strips from the picture. Auto: the frame's level, else Subtle. The strips cover a \
                 4:3 picture's sides, hiding Edge glow there.";
     if let Some(why) = dims[2] {
+        let help = if why == LIGHT_UNAVAILABLE {
+            "The window's surface cannot be copied from here (this GPU or display does not allow it), and the lighting \
+             reads the picture through a copy"
+        } else {
+            help
+        };
         adv.dim_row(ui, "Frame lighting", why, help);
     } else {
         let auto = match view.light_hint {
             Some(l) => format!("Auto ({})", l.label()),
-            None => "Auto".to_string(),
+            None => format!("Auto ({})", Lighting::default().label()),
         };
         let mut levels: Vec<(Option<Lighting>, &str)> = vec![(None, auto.as_str())];
         levels.extend(Lighting::ALL.iter().map(|l| (Some(*l), l.label())));

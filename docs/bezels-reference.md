@@ -58,7 +58,8 @@ this order, so that on a pad the fifth row is always the fifth row:
 1. **Frame**: Off, Auto (the lookup in "Which frame is used"), or one of the
    frames found that apply to this game, by file name. Auto's value says what
    it found: "Auto (daytona.png)", or "Auto (strips)" for the built-in
-   strips. Keys `bezel = true|false` (`on` and `auto` also read as true, `off`
+   strips, also when a frame was found but Wide picture is No frame and the
+   picture's shape hides it, so the strips are what is drawn. Keys `bezel = true|false` (`on` and `auto` also read as true, `off`
    as false; `--bezel on|off|auto`) and `bezel_frame = FILE` (a plain file
    name in the bezels folder; empty for Auto; `--bezel FILE` sets both).
 2. **Edge glow**: Auto (the default), On or Off: the game's own picture
@@ -74,7 +75,8 @@ this order, so that on a pad the fifth row is always the fifth row:
 3. **Frame lighting**: Auto, Off, Subtle, Cabinet, Showroom ("Bezel
    lighting", below). It lights whatever Frame draws, the strips included.
    Key `lighting = auto|off|subtle|cabinet|showroom` (`auto`, the default, is
-   the frame's own suggestion, else Subtle), `--lighting`.
+   the frame's own suggestion, else Subtle; the row says which, as "Auto
+   (Subtle)"), `--lighting`.
 4. **Wide picture**: Stretch frame, Plain frame, No frame ("Picture shapes",
    below). Applies to your own frames. Key `bezel_wide =
    stretch|frame|hide`, `--bezel-wide`.
@@ -97,6 +99,7 @@ the row applies again. The reasons, first match wins:
 | Frame | No art found | the game has no strips and no frame of yours |
 | Frame lighting | No art found | as above |
 | Frame lighting | Frame is off | Frame is Off |
+| Frame lighting | Unavailable | the window's surface cannot be copied from (the lighting reads the picture through a copy; see "Costs and limits") |
 | Wide picture | Frame is off | Frame is Off |
 | Wide picture | No frame file | no frame of yours is in use: none applies to the game, the one found could not be used, or the lookup is still running (so only the strips can be drawn) |
 | Side fill | Frame is off, No frame file | as Wide picture |
@@ -369,8 +372,8 @@ lighting** row of the Picture page's Bezel section: **Subtle** (the default
 once a frame is on), **Cabinet**, **Showroom**, or **Off**, which draws
 exactly what was drawn before. A frame's sidecar may suggest a level
 (`lighting = cabinet`); **Auto**, the default, takes it (the row shows it,
-"Auto (Cabinet)"), else Subtle, and the player's own pick wins. `--lighting
-auto` goes back to it. Nothing is lit where nothing is drawn (Frame Off, a link-play window, photo mode) or where the window surface cannot be
+"Auto (Cabinet)", or "Auto (Subtle)"), else Subtle, and the player's own pick wins. `--lighting
+auto` goes back to it. Nothing is lit where nothing is drawn (Frame Off, a same-screen link window, photo mode) or where the window surface cannot be
 copied from (the glow needs the picture; the strips are then drawn by egui,
 unlit). A hidden frame's suggestion does not apply to the strips drawn
 instead.
