@@ -414,8 +414,16 @@ impl romset::signal_port::SignalPort for Model2Bus {
         let gas = c.analog("gas").map(|a| {
             ((self.analog[a.channel as usize] as f32 - a.centre as f32) / a.span.max(1) as f32).clamp(0.0, 1.0)
         });
+        let opt = |name: &str| c.button(name).map(|b| (self.inputs[b.port as usize] & b.bit == 0) as u8 as f32);
+        let first = |names: &[&str; 2]| names.iter().find_map(|n| opt(n));
+        let fire = [first(&romset::signal_port::FIRE_CONTROLS[0]), first(&romset::signal_port::FIRE_CONTROLS[1])];
+        let btn = romset::signal_port::BTN_CONTROLS.map(|row| row.map(|n| opt(n)));
         romset::signal_port::ControlSignals {
             start: down("start"),
+            start2: opt("start2"),
+            fire,
+            btn,
+            sel: romset::signal_port::SEL_CONTROLS.map(opt),
             // (Sega Rally and others have one `view` button: it is View 1.)
             view: [down("view1").max(down("view")), down("view2"), down("view3"), down("view4")],
             gas,

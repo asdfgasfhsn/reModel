@@ -78,6 +78,14 @@ impl Signals {
             s.v[1 + i] = Some(*w);
         }
         s.v[5] = c.gas;
+        s.v[6] = c.start2;
+        s.v[7] = c.fire[0];
+        s.v[8] = c.fire[1];
+        for (p, row) in c.btn.iter().enumerate() {
+            s.v[9 + 3 * p..12 + 3 * p].copy_from_slice(row);
+        }
+        s.v[15] = c.sel[0];
+        s.v[16] = c.sel[1];
         s.v[FIRST_LEVEL..FIRST_PLAYING].copy_from_slice(&g.levels);
         s.v[FIRST_PLAYING..FIRST_OUTPUT].copy_from_slice(&g.playing);
         s.v[FIRST_OUTPUT..].copy_from_slice(&g.outputs);

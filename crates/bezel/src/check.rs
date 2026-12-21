@@ -398,6 +398,10 @@ fn spec_report(
         }
         None => (None, String::new()),
     };
+    let control_inputs: Option<Vec<&'static str>> = match table_game {
+        Some(Ok(g)) => Some(romset::signal_port::control_signals_of(&g.controls)),
+        _ => None,
+    };
     let scope = scope_games(kind);
     let scope_tables: Vec<Vec<&'static str>> = scope.iter().map(|g| provided_by(g)).collect();
     if provided.is_some() {
@@ -431,7 +435,18 @@ fn spec_report(
         if b.add {
             line.push_str(" add");
         }
-        let available = if sig.starts_with("input.") {
+        let extra_input = spec::INPUTS[6..].contains(&sig);
+        let available = if extra_input && table_game.as_ref().is_some_and(|g| g.is_ok()) {
+            // The player-specific controls exist only in games that have those buttons.
+            let has = control_inputs.as_ref().is_some_and(|c| c.contains(&sig));
+            if has {
+                line.push_str("  [controls]");
+            } else {
+                line.push_str(&format!("  [not in {who}'s controls: skipped]"));
+                later.push(format!("{} <- {sig}: {who} has no such control, so the bind is skipped there", b.target));
+            }
+            has
+        } else if sig.starts_with("input.") {
             line.push_str("  [controls]");
             true
         } else if let Some(p) = &provided {
@@ -591,6 +606,29 @@ mod tests {
         assert!(r.mentions("hotd's table does not provide game.rpm"));
         let r = check(&p, Some("nosuchgame"));
         assert!(r.mentions("not a game set"));
+    }
+
+    #[test]
+    fn the_player_buttons_exist_only_in_games_that_have_them() {
+        let d = dir("buttons");
+        let p = put(&d, "hotd.png", &frame_png(400, 300, [60, 30, 340, 240]));
+        put(
+            &d,
+            "hotd.txt",
+            b"lamp = a 1,260,20,20 #fff\nlamp = b 30,260,20,20 #fff\nbind = a input.fire1 decay 200\nbind = b input.p1.btn1\n",
+        );
+        let r = check(&p, None);
+
+        assert!(
+            !r.mentions("a <- input.fire1: hotd has no such control"),
+            "a light-gun game has a trigger: {}",
+            r.render()
+        );
+        assert!(r.mentions("b <- input.p1.btn1: hotd has no such control"), "{}", r.render());
+        let r = check(&p, Some("daytona"));
+        assert!(r.mentions("a <- input.fire1: daytona has no such control"), "{}", r.render());
+        let r = check(&p, Some("vf2"));
+        assert!(!r.mentions("b <- input.p1.btn1: vf2 has no such control"), "{}", r.render());
     }
 
     #[test]

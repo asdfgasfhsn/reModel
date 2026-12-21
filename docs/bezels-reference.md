@@ -455,7 +455,15 @@ and binds are in "Sidecar reference".
 game's own controls name, as the game's ports hold them, so a pad, keys or
 an `--input` script count alike; a game with one `view` button, as Sega
 Rally, has it as `input.view1`), and `input.gas` (the accelerator 0 to 1;
-absent in games without one). The picture-derived light is not a signal a
+absent in games without one). The buttons of the games that have them, absent
+in the rest: `input.start2` (the second player's start), `input.fire1` and
+`input.fire2` (each player's trigger: a light-gun game's `trigger1` and
+`trigger2`, Rail Chase 2's `shot` and `shot2`) and `input.p1.btn1` to
+`input.p1.btn3` and `input.p2.btn1` to `input.p2.btn3` (a fighting game's
+punch, kick and guard for each player), and `input.sel1` and `input.sel2` (the
+two select buttons of Top Skater and Sega Ski Super G, its `selleft` and
+`selright`). `remodel bezel check --game SET`
+says whether the game has each. The picture-derived light is not a signal a
 bind can name yet: it is what the spill and streaks are made from.
 
 *Signals, tier 1 (from the game).* Each game has a short table of the

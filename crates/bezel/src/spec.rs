@@ -83,7 +83,25 @@ pub struct Spec {
 }
 
 /// The tier 0 signals, from the player's controls (docs/bezels-reference.md).
-pub const INPUTS: [&str; 6] = ["input.start", "input.view1", "input.view2", "input.view3", "input.view4", "input.gas"];
+pub const INPUTS: [&str; 17] = [
+    "input.start",
+    "input.view1",
+    "input.view2",
+    "input.view3",
+    "input.view4",
+    "input.gas",
+    "input.start2",
+    "input.fire1",
+    "input.fire2",
+    "input.p1.btn1",
+    "input.p1.btn2",
+    "input.p1.btn3",
+    "input.p2.btn1",
+    "input.p2.btn2",
+    "input.p2.btn3",
+    "input.sel1",
+    "input.sel2",
+];
 
 /// Every signal a bind may name, in the order `Signals` holds them: the
 /// controls, then the game's levels, whether a credit is in play, and its
