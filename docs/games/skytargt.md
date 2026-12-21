@@ -96,6 +96,14 @@ game over, sound. Not yet played by hand. The fourth Model 2A game.
   *Unconfirmed:* which on-screen clock each is.
 - *Checked against MAME 0.289 (2026-12-10, a black-box run: `-video none -nothrottle`, a Lua script reading RAM each frame, placeholder files for the I/O board ROM that is not in the set):* the step counter `0x5259B8` changed 812 times in the first 1,725 frames (0.47 a frame, 28 steps a second), as reModel does now (809); before the 30 Hz fix reModel had 1,613 (0.94 a frame). Controls in the same runs: `hotd` (60 Hz mode) 1,570 in MAME against 1,575 in reModel; `vstriker` (30 Hz mode) 0.49 steps a frame in MAME's match counter against 0.5. MAME's behaviour is evidence, not truth, but it agrees with the game's own writes and its `divi 30` clocks. The on-screen clock of `skytargt` was not found.
 
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/skytargt.txt`. Found by running the game in reModel's own tools (the `idle` tour in `crates/romset/src/games/tours/skytargt.txt`, `make ram-search`, `remodel ram show`, states at marks drawn with `run --load-state`), in mission 1 at the default settings; *unconfirmed* in the later missions.
+
+- *Confirmed (by running it, 2026-12-22), in the table:* **power** (the POWER gauge at the bottom right, the plane's health), a byte at work RAM `0x529434`, 100 full. The `idle` tour reads 100 at frames 2700 to 3800, 80 at 4000 to 4400, 20 at 4600 to 4900 and 0 at 5000; the pictures show the gauge at 100% (2700 to 3700), 80% (4200, a missile's burst) and 20% (4700), and the CONTINUE screen at 5000. It reads `0xF0` (out of range) in attract and at the fighter select, 0 through the continue count, and `0xF0` again by frame 7500. The table has it as `game.health.p1` with `valid 0 100` and derives `event.hit.p1` from its falls. A second word, `0x529430`, tracks it (0x91 and 0xFF out of play) and is not used.
+- *Confirmed (by running it), in the table as a derived gate:* `game.playing` and `.p1` are the power byte at or under 100, so from the carrier launch to the end of the continue count. The game's own credit flag was not found; the sibling bytes at `0x527b3f` to `0x527b5c` that rise at the start and fall at the end were not told from scene flags.
+- *Not in the table:* lives (the game has none) and ammo (the machine gun does not run out and the missiles' count was not found), so there is no `event.life_lost` or `event.shot`.
+
 ## Next
 
 1. Play it by hand; listing, poster, recompiled and browser builds.

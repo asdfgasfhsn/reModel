@@ -1,0 +1,9 @@
+# Sky Target's tours: LABEL|LENGTH|INPUT (docs/uplift-studio.md, "Tours").
+# Inputs only, from power-on; nothing taken from the ROMs.
+#
+# bench: what `make bench` runs (BENCH_STEPS, coin-start).
+bench|600000000|coin-start
+# Attract, two coins, start, the carrier launch and mission 1 with the machine gun held.
+coin-start|6000f|coin-start
+# Two coins and start, then no input: the plane is hit until the continue screen (for `ram show`).
+idle|9000f|coin1@1100-1104,coin1@1130-1134,start@1300-1304
