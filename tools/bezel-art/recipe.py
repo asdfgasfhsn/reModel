@@ -5,6 +5,7 @@ finds the file; the folders are the ones the make targets use.
 """
 import os
 import re
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -135,6 +136,35 @@ def load(name_or_path):
     path = find(name_or_path)
     with open(path) as f:
         return path, parse(f.read(), os.path.basename(path))
+
+
+MAX_BYTES = 64 * 1024 * 1024  # the most any answer, download or image is read as
+
+
+def sniff(head):
+    """The image type ("png", "webp" or "jpg") of a file starting with `head`, from its
+    magic bytes, else None: the one thing every tool here goes by, never a file name."""
+    if head[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    if head[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    return None
+
+
+def take(args, flag, usage):
+    """Remove `flag VALUE` from `args` and return VALUE (None if the flag is not there);
+    a flag with no value is a usage error (exit 2, `usage` printed), not an IndexError."""
+    if flag not in args:
+        return None
+    i = args.index(flag)
+    if i + 1 >= len(args) or args[i + 1].startswith("--"):
+        print(f"{flag} wants a value\n\n{usage}", file=sys.stderr)
+        raise SystemExit(2)
+    v = args[i + 1]
+    del args[i:i + 2]
+    return v
 
 
 def source_path(r):

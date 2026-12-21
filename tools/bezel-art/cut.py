@@ -28,8 +28,21 @@ def magick_cmds():
     raise SystemExit("cut.py: ImageMagick is not installed (magick, or convert and identify)")
 
 
+def coder(path):
+    """`path` with an explicit ImageMagick coder prefix (png:, webp: or jpeg:) from its magic
+    bytes, so a file named .png that is an SVG, MVG or MSL is refused, not interpreted."""
+    with open(path, "rb") as f:
+        head = f.read(16)
+    kind = R.sniff(head)
+    if kind is None:
+        raise SystemExit(f"cut.py: {path} is not a PNG, WebP or JPEG image")
+    if os.path.getsize(path) > R.MAX_BYTES:
+        raise SystemExit(f"cut.py: {path} is over {R.MAX_BYTES // (1024 * 1024)} MB")
+    return {"png": "png:", "webp": "webp:", "jpg": "jpeg:"}[kind] + path
+
+
 def size_of(path, ident):
-    out = subprocess.run(ident + ["-format", "%w %h", path + "[0]"], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(ident + ["-format", "%w %h", coder(path) + "[0]"], capture_output=True, text=True, check=True).stdout
     w, h = out.split()[:2]
     return int(w), int(h)
 
@@ -46,7 +59,7 @@ def cut(r, out, conv=None, ident=None):
     w = round(w0 * squeeze)
     t0, t1, ct = int(r.get("t0", 10)), int(r.get("t1", 38)), int(r.get("ct", 10))
     floor = float(r.get("floor", 0))
-    cmd = conv + [src + "[0]", "-alpha", "off"]
+    cmd = conv + [coder(src) + "[0]", "-alpha", "off"]
     if w != w0:
         cmd += ["-filter", "Lanczos", "-resize", f"{w}x{h}!"]
     raw = bytearray(subprocess.run(cmd + ["-depth", "8", "rgb:-"], capture_output=True, check=True).stdout)
@@ -138,13 +151,10 @@ def cut(r, out, conv=None, ident=None):
 
 def main(argv):
     args = argv[1:]
-    out = None
-    if "--out" in args:
-        i = args.index("--out")
-        out = args[i + 1]
-        del args[i:i + 2]
+    out = R.take(args, "--out", __doc__)
     if len(args) != 1:
-        raise SystemExit(__doc__)
+        print(__doc__, file=sys.stderr)
+        raise SystemExit(2)
     try:
         path, r = R.load(args[0])
     except R.RecipeError as e:

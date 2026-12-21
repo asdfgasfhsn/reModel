@@ -71,6 +71,15 @@ prompt text and the key in the request's header. Nothing from your data
 folder, your ROMs or your machine is sent. With `codex` the prompt goes to
 whatever the Codex CLI is configured to use.
 
+What comes back is not trusted: a returned image link is fetched only over
+https (or from this machine), a redirect keeps the key to the host it was sent
+to and never goes to a `file:` or plain-http address, every answer is read up
+to 64 MB, and the bytes must start as a PNG, WebP or JPEG. The file is named
+by what it is, so a WebP answer is `NAME.webp` (the path is printed; point the
+recipe's `source` at it), and anything else is refused with nothing written.
+`bezel-cut` gives ImageMagick the type it found (`png:`, `webp:` or `jpeg:`),
+so a file named `.png` that is really an SVG never reaches it.
+
 | Backend | What it does | Environment | Example |
 |---|---|---|---|
 | `codex` | the Codex CLI's image generation (`codex exec`), run in `out/bezel-art/gen/` | what `codex` itself needs | `make bezel-gen NAME=vf2-arena` |
@@ -237,7 +246,7 @@ again.
 ## Check it
 
 ```
-remodel bezel check out/bezel-art/frames/topskatr-park/topskatr.webp
+remodel bezel check out/bezel-art/frames/topskatr-park/topskatr.webp --game topskatr
 remodel bezel check frames/daytona.png --game daytona
 ```
 
@@ -279,22 +288,33 @@ path may be given. The report has:
   games of that scope are counted instead. `input.*` signals are the
   controls and are in every game.
 
-It exits with 1 when there is an error, else 0. For the old-syntax Top
-Skater sidecar of the first treatments:
+It exits with 1 when there is an error, 2 when the command is misused (a
+flag with no value, no path), else 0. `make bezel-sidecar RECIPE=topskatr-park`
+(after `make bezel-gen NAME=topskatr-park` and `make bezel-cut
+RECIPE=topskatr-park`) writes the sidecar and runs the check on it; the report
+for that recipe, with the middle of the lamp and bind lists left out, is:
 
 ```
-$ remodel bezel check out/scratch/bezel-treatments/bezels/topskatr.txt
-  a sidecar was given: checking the image beside it, .../topskatr.webp
-  name: topskatr is a set name; looked up for topskatr and its versions
+$ remodel bezel check out/bezel-art/frames/topskatr-park/topskatr.webp --game topskatr
+out/bezel-art/frames/topskatr-park/topskatr.webp
+  name: topskatr is a set name; looked up for topskatr and, after a file of their own, for the clones and versions that have topskatr as their parent or title
   image: 1672x941 WebP
   window: x 384..1289, y 46..725 (905x679), shape 1.33, from the window line of topskatr.txt, square corners
   ...
-  signals checked against topskatr's table (from the file name)
+  signals checked against topskatr's table (named by --game)
   binds (12 of 32):
     streaks <- input.start  0..1 -> 0.35..0.35  [controls]  (a steady value: out_lo = out_hi)
     ...
+    start <- input.start  0..1 -> 0.3..1 smooth 80  [controls]
+    ...
 0 errors, 0 warnings
 ```
+
+Top Skater has no signal table, so every bind there is one of the controls
+(`input.*`) or a steady value, and the recipe's `lamp.start` is replaced by
+`input.start` (the sidecar tool says so). The image is what you generate: it
+differs from run to run, so the window and sizes above are those of the one
+this was made from.
 
 The player says the same about a retired name when the Frame is looked up: one
 line a file, once a run, in `play.log` and on the terminal:

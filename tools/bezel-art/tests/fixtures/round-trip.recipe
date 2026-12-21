@@ -1,0 +1,10 @@
+# The recipe the round-trip test turns into crates/bezel/tests/fixtures/round-trip.txt
+# (with the signals daytona's table gives), which the bezel crate then checks.
+game = daytona
+source = gen/round-trip.png
+window = 60,30,280,210
+key = 0,0,10,10
+lighting = cabinet
+streaks = speed
+lamp = view1 10,260,30,30 #ff4a4a view1
+lamp = go 50,260,30,30 #ffffff start 0.2 1

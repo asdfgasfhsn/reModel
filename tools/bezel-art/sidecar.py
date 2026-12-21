@@ -201,16 +201,14 @@ def run(recipe_arg, game=None, check=True):
 
 def main(argv):
     args = argv[1:]
-    game, check = None, True
-    if "--game" in args:
-        i = args.index("--game")
-        game = args[i + 1]
-        del args[i:i + 2]
+    check = True
+    game = R.take(args, "--game", __doc__)
     if "--no-check" in args:
         args.remove("--no-check")
         check = False
     if len(args) != 1:
-        raise SystemExit(__doc__)
+        print(__doc__, file=sys.stderr)
+        raise SystemExit(2)
     try:
         sys.exit(run(args[0], game, check))
     except R.RecipeError as e:

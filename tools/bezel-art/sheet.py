@@ -66,12 +66,8 @@ def main(argv):
     args = argv[1:]
 
     def opt(flag, default=None):
-        if flag in args:
-            i = args.index(flag)
-            v = args[i + 1]
-            del args[i:i + 2]
-            return v
-        return default
+        v = R.take(args, flag, __doc__)
+        return default if v is None else v
 
     game = opt("--game")
     frames = opt("--frames")

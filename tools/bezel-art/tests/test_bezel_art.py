@@ -15,12 +15,21 @@ import recipe as R  # noqa: E402
 import sidecar as S  # noqa: E402
 import sheet as H  # noqa: E402
 
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
 def read(path):
     with open(path) as f:
         return f.read()
 
 
 SCRATCH = os.path.join(R.ROOT, "out", "scratch", "test-bezel-art")
+
+
+def tearDownModule():
+    shutil.rmtree(SCRATCH, ignore_errors=True)
 
 
 def scratch(name):
@@ -152,6 +161,18 @@ class Sidecars(unittest.TestCase):
         with self.assertRaises(R.RecipeError):
             S.generate(r, set())
 
+    def test_the_committed_round_trip_fixture_is_what_the_tool_writes(self):
+        """crates/bezel reads this file and checks it against daytona's real signal table
+        (check.rs, `a_sidecar_the_art_tool_wrote_checks_clean`): the two halves of the round
+        trip, in the gate with no binary. UPDATE_FIXTURES=1 rewrites the file."""
+        _, r = R.load(os.path.join(HERE, "fixtures", "round-trip.recipe"))
+        text, _ = S.generate(r, {"game.speed", "lamp.view1"})
+        fixture = os.path.join(R.ROOT, "crates", "bezel", "tests", "fixtures", "round-trip.txt")
+        if os.environ.get("UPDATE_FIXTURES"):
+            with open(fixture, "w") as f:
+                f.write(text)
+        self.assertEqual(read(fixture), text, "run UPDATE_FIXTURES=1 make bezel-art-test")
+
     def test_the_sidecar_reads_with_the_players_reader_when_a_cli_is_built(self):
         remodel = os.environ.get("REMODEL")
         if not remodel or not os.path.exists(os.path.abspath(remodel)):
@@ -221,7 +242,7 @@ class Generation(unittest.TestCase):
         self.assertEqual(G.parse_images({"data": [{"b64_json": "data:image/png;base64," + base64.b64encode(raw).decode()}]}), ("b64", raw))
         self.assertEqual(G.parse_images({"created": 1, "data": [{"url": "https://x.example/a.png", "media_type": "image/png"}]}),
                          ("url", "https://x.example/a.png"))
-        for bad in ({}, {"data": []}, {"data": [{}]}, {"data": "x"}):
+        for bad in ({}, {"data": []}, {"data": [{}]}, {"data": "x"}, [], "text", None):
             with self.assertRaises(G.GenError, msg=bad):
                 G.parse_images(bad)
         with self.assertRaises(G.GenError) as c:
@@ -269,9 +290,9 @@ class Generation(unittest.TestCase):
         with open(prompt, "w") as fh:
             fh.write("a wide frame, no text\n")
         out = os.path.join(d, "out", "x.png")
-        env = {"BEZEL_GEN_CMD_COPY": 'cp "$PROMPT_FILE" "$OUT"', "OPENAI_API_KEY": self.KEY}
+        env = {"BEZEL_GEN_CMD_COPY": 'printf "\\211PNG\\r\\n\\032\\nx" > "$OUT"; cat "$PROMPT_FILE" >> "$OUT"', "OPENAI_API_KEY": self.KEY}
         G.generate("x", backend="copy", prompt_file=prompt, out=out, env=env)
-        self.assertEqual(read(out), "a wide frame, no text\n")
+        self.assertTrue(read_bytes(out).endswith(b"a wide frame, no text\n"))
         rec = read(out + ".gen.txt")
         self.assertIn("backend: copy", rec)
         self.assertIn("a wide frame, no text", rec)
@@ -287,6 +308,113 @@ class Generation(unittest.TestCase):
         with self.assertRaises(G.GenError):
             G.generate("x", backend="openai", prompt_file=os.path.join(d, "missing.prompt"), out=out, env={})
 
+    def serve(self, handler):
+        """A fake service on 127.0.0.1 answering with `handler(path, headers) -> (status, headers, body)`."""
+        import http.server
+        import threading
+        seen = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(s):
+                seen.append((s.path, dict(s.headers)))
+                code, hdrs, body = handler(s.path, s.headers)
+                s.send_response(code)
+                for k, v in hdrs.items():
+                    s.send_header(k, v)
+                s.send_header("Content-Length", str(len(body)))
+                s.end_headers()
+                s.wfile.write(body)
+            do_POST = do_GET
+
+            def log_message(s, *a):
+                pass
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+        return srv.server_address[1], seen
+
+    def test_a_redirect_does_not_carry_the_key_to_another_host(self):
+        other, seen_other = self.serve(lambda p, h: (200, {}, b"ok"))
+        port, seen = self.serve(lambda p, h: (302, {"Location": f"http://localhost:{other}/there"}, b""))
+        got = G.http(f"http://127.0.0.1:{port}/v1/images", {"Authorization": "Bearer " + self.KEY, "Content-Type": "application/json"},
+                     {"prompt": "x"}, [self.KEY])
+        self.assertEqual(got, b"ok")
+        self.assertEqual(seen[0][1].get("Authorization"), "Bearer " + self.KEY, "the service itself gets the key")
+        self.assertEqual(len(seen_other), 1)
+        self.assertNotIn("Authorization", seen_other[0][1])
+        self.assertNotIn("authorization", {k.lower() for k in seen_other[0][1]})
+
+    def test_a_redirect_to_a_file_or_plain_http_elsewhere_is_refused(self):
+        for target in ("file:///etc/passwd", "http://example.invalid/x", "ftp://example.invalid/x"):
+            port, _ = self.serve(lambda p, h, t=target: (302, {"Location": t}, b""))
+            with self.assertRaises(G.GenError, msg=target):
+                G.http(f"http://127.0.0.1:{port}/", {})
+
+    def test_returned_links_are_fetched_only_over_https_or_from_this_machine(self):
+        self.assertTrue(G.url_ok("https://cdn.example/a.png"))
+        for u in ("http://127.0.0.1:1/a", "http://localhost/a", "http://[::1]:9/a"):
+            self.assertTrue(G.url_ok(u), u)
+        for u in ("http://cdn.example/a.png", "file:///etc/passwd", "ftp://x/a", "data:image/png;base64,AAAA", "gopher://x"):
+            self.assertFalse(G.url_ok(u), u)
+        # And the backend refuses before any request.
+        import base64
+        port, seen = self.serve(lambda p, h: (200, {}, json.dumps({"data": [{"url": "http://cdn.example/a.png"}]}).encode()))
+        env = {"BEZEL_GEN_BASE_URL": f"http://127.0.0.1:{port}/v1"}
+        with self.assertRaises(G.GenError) as c:
+            G.images_backend(G.build_openai, "p", env)
+        self.assertIn("not https", str(c.exception))
+        self.assertEqual(len(seen), 1)
+
+    def test_a_download_is_capped(self):
+        port, _ = self.serve(lambda p, h: (200, {}, b"x" * 5000))
+        with self.assertRaises(G.GenError) as c:
+            G.http(f"http://127.0.0.1:{port}/", {}, limit=1000)
+        self.assertIn("MB", str(c.exception))
+        self.assertEqual(len(G.http(f"http://127.0.0.1:{port}/", {}, limit=5000)), 5000)
+
+    def test_what_comes_back_must_be_an_image_and_is_named_by_its_type(self):
+        import base64
+        d = scratch("types")
+        png = b"\x89PNG\r\n\x1a\n" + b"x" * 20
+        webp = b"RIFF\x10\x00\x00\x00WEBPVP8 " + b"x" * 20
+        self.assertEqual((R.sniff(png), R.sniff(webp), R.sniff(b"\xff\xd8\xff\xe0abc"), R.sniff(b"<svg xmlns")), ("png", "webp", "jpg", None))
+        prompt = os.path.join(d, "p.prompt")
+        with open(prompt, "w") as f:
+            f.write("a frame, no text\n")
+        for body, ext in ((png, "png"), (webp, "webp")):
+            port, _ = self.serve(lambda p, h, b=body: (200, {}, json.dumps({"data": [{"b64_json": base64.b64encode(b).decode()}]}).encode()))
+            env = {"BEZEL_GEN_BASE_URL": f"http://127.0.0.1:{port}/v1"}
+            out = G.generate("x", backend="openai", prompt_file=prompt, out=os.path.join(d, "x.png"), env=env)
+            self.assertTrue(out.endswith("." + ext), out)
+            self.assertEqual(read_bytes(out), body)
+        for bad in (b"<svg xmlns='http://www.w3.org/2000/svg'/>", b"push graphic-context", b"GIF89a"):
+            port, _ = self.serve(lambda p, h, b=bad: (200, {}, json.dumps({"data": [{"b64_json": base64.b64encode(b).decode()}]}).encode()))
+            env = {"BEZEL_GEN_BASE_URL": f"http://127.0.0.1:{port}/v1"}
+            gone = os.path.join(d, "bad.png")
+            with self.assertRaises(G.GenError, msg=bad):
+                G.generate("x", backend="openai", prompt_file=prompt, out=gone, env=env)
+            self.assertFalse(os.path.exists(gone))
+        # A command that writes SVG under a .png name is refused too.
+        env = {"BEZEL_GEN_CMD_SVG": 'echo "<svg/>" > "$OUT"'}
+        with self.assertRaises(G.GenError):
+            G.generate("x", backend="svg", prompt_file=prompt, out=os.path.join(d, "s.png"), env=env)
+
+    def test_a_flag_without_a_value_is_usage_not_a_traceback(self):
+        for script in ("gen.py", "cut.py", "sidecar.py", "sheet.py"):
+            flag = {"gen.py": "--backend", "cut.py": "--out", "sidecar.py": "--game", "sheet.py": "--sizes"}[script]
+            p = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(HERE), script), "x", flag], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 2, script)
+            self.assertNotIn("Traceback", p.stderr, script)
+            self.assertIn("wants a value", p.stderr, script)
+
+    def test_a_record_uses_the_environment_it_is_given(self):
+        d = scratch("record")
+        out = os.path.join(d, "x.png")
+        G.record(out, "openai", "p", "", {"BEZEL_GEN_MODEL": "model-from-env"})
+        self.assertIn("model: model-from-env", read(out + ".gen.txt"))
+
     def test_the_prompts_follow_the_rules(self):
         for f in os.listdir(R.PROMPTS):
             text = read(os.path.join(R.PROMPTS, f)).lower()
@@ -296,6 +424,27 @@ class Generation(unittest.TestCase):
 
 
 class Cuts(unittest.TestCase):
+    def test_a_source_that_is_not_a_png_webp_or_jpeg_never_reaches_imagemagick(self):
+        d = scratch("coder")
+        for name, body in (("a.png", b"<svg xmlns='http://www.w3.org/2000/svg'/>"), ("b.png", b"push graphic-context\n"),
+                           ("c.png", b"<?xml version='1.0'?><image/>")):
+            f = os.path.join(d, name)
+            with open(f, "wb") as fh:
+                fh.write(body)
+            with self.assertRaises(SystemExit) as c:
+                C.coder(f)
+            self.assertIn("not a PNG, WebP or JPEG", str(c.exception))
+        f = os.path.join(d, "ok.dat")
+        with open(f, "wb") as fh:
+            fh.write(b"\x89PNG\r\n\x1a\nrest")
+        self.assertEqual(C.coder(f), "png:" + f)
+        with open(f, "wb") as fh:
+            fh.write(b"RIFF\x00\x00\x00\x00WEBPrest")
+        self.assertEqual(C.coder(f), "webp:" + f)
+        with open(f, "wb") as fh:
+            fh.write(b"\xff\xd8\xff\xe0")
+        self.assertEqual(C.coder(f), "jpeg:" + f)
+
     def setUp(self):
         try:
             self.conv, self.ident = C.magick_cmds()

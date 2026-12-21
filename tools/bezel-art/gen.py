@@ -99,9 +99,11 @@ def build_openrouter(prompt, env):
 
 def parse_images(doc):
     """The first image of an images answer: ("b64", bytes) or ("url", str). `doc` is the parsed JSON."""
-    if isinstance(doc, dict) and isinstance(doc.get("error"), dict):
+    if not isinstance(doc, dict):
+        raise GenError("the answer is not a JSON object")
+    if isinstance(doc.get("error"), dict):
         raise GenError("the service said: " + str(doc["error"].get("message") or doc["error"]))
-    data = doc.get("data") if isinstance(doc, dict) else None
+    data = doc.get("data")
     if not isinstance(data, list) or not data:
         raise GenError("the answer has no data[] of images")
     first = data[0]
@@ -160,18 +162,57 @@ def comfy_image(history, prompt_id):
 
 # ---- the network ----
 
-def http(url, headers, body=None, secrets=(), timeout=600, method=None):
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def url_ok(url):
+    """https, or http to this machine: the only places a returned link may be fetched from."""
+    p = urllib.parse.urlsplit(url)
+    return p.scheme == "https" or (p.scheme == "http" and (p.hostname or "").lower() in LOCAL_HOSTS)
+
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to a place url_ok allows."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not url_ok(newurl):
+            raise GenError(f"redirected to {strip_userinfo(newurl)}, which is not https or this machine")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def opener():
+    """http and https only (no file:, ftp: or data:), redirects checked."""
+    o = urllib.request.OpenerDirector()
+    for h in (urllib.request.ProxyHandler(), urllib.request.HTTPHandler(), urllib.request.HTTPSHandler(),
+              urllib.request.HTTPDefaultErrorHandler(), _Redirects(), urllib.request.HTTPErrorProcessor()):
+        o.add_handler(h)
+    return o
+
+
+def http(url, headers, body=None, secrets=(), timeout=600, method=None, limit=R.MAX_BYTES):
+    """The answer's bytes (at most `limit`). The key goes in an unredirected header, so a
+    redirect to another host does not carry it."""
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, headers=headers, method=method or ("POST" if body is not None else "GET"))
+    plain = {k: v for k, v in headers.items() if k.lower() != "authorization"}
+    req = urllib.request.Request(url, data=data, headers=plain, method=method or ("POST" if body is not None else "GET"))
+    for k, v in headers.items():
+        if k.lower() == "authorization":
+            req.add_unredirected_header(k, v)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.read()
+        with opener().open(req, timeout=timeout) as r:
+            got = r.read(limit + 1)
+        if len(got) > limit:
+            raise GenError(f"the answer from {strip_userinfo(url)} is over {limit // (1024 * 1024)} MB")
+        return got
+    except GenError:
+        raise
     except urllib.error.HTTPError as e:
         detail = ""
         try:
-            detail = e.read().decode("utf-8", "replace")[:500]
+            detail = e.read(2000).decode("utf-8", "replace")[:500]
         except Exception:
             pass
+        e.close()
         raise GenError(redact(f"HTTP {e.code} from {strip_userinfo(url)}: {detail}", secrets))
     except Exception as e:
         raise GenError(redact(f"cannot reach {strip_userinfo(url)}: {e}", secrets))
@@ -197,7 +238,10 @@ def images_backend(build, prompt, env):
         raise GenError(redact(e, secrets))
     if kind == "b64":
         return val, strip_userinfo(url)
-    # A signed download link: fetched without the key (it belongs to the service, not the link's host).
+    # A signed download link: fetched without the key (it belongs to the service, not the link's host),
+    # and only from https or this machine.
+    if not url_ok(val):
+        raise GenError(f"the answer's image link {strip_userinfo(val)} is not https (or this machine): not fetched")
     return http(val, {}, None, secrets), strip_userinfo(url)
 
 
@@ -209,7 +253,7 @@ def comfy_backend(prompt, env):
     with open(wf) as f:
         endpoint, body = build_comfy(prompt, f.read(), url)
     ans = json.loads(http(endpoint, {"Content-Type": "application/json"}, body))
-    pid = ans.get("prompt_id")
+    pid = ans.get("prompt_id") if isinstance(ans, dict) else None
     if not pid:
         raise GenError("ComfyUI gave no prompt_id")
     deadline = time.time() + int(env.get("BEZEL_GEN_TIMEOUT") or 900)
@@ -260,13 +304,14 @@ def run_template(cmd, prompt_file, out, env):
 
 # ---- the record ----
 
-def record(out, backend, prompt, where):
+def record(out, backend, prompt, where, env=None):
     """OUT.gen.txt: the backend and the prompt used (never a key)."""
+    env = os.environ if env is None else env
     lines = [f"backend: {backend}", f"date: {time.strftime('%Y-%m-%d %H:%M:%S')}"]
     if where:
         lines.append(f"service: {where}")
-    if os.environ.get("BEZEL_GEN_MODEL") and backend in ("openai", "openrouter"):
-        lines.append(f"model: {os.environ['BEZEL_GEN_MODEL']}")
+    if env.get("BEZEL_GEN_MODEL") and backend in ("openai", "openrouter"):
+        lines.append(f"model: {env['BEZEL_GEN_MODEL']}")
     lines += ["prompt:", prompt.rstrip(), ""]
     with open(out + ".gen.txt", "w") as f:
         f.write("\n".join(lines))
@@ -298,9 +343,22 @@ def generate(name, backend=None, prompt_file=None, out=None, env=None):
     else:
         raise GenError(f"unknown backend {backend} (codex, openai, openrouter, comfyui, or one from backends.txt: {', '.join(sorted(cmds))})")
     if data is not None:
+        kind = R.sniff(data[:16])
+        if kind is None:
+            raise GenError("the answer is not a PNG, WebP or JPEG image: nothing written")
+        out = os.path.splitext(out)[0] + "." + kind
         with open(out, "wb") as f:
             f.write(data)
-    record(out, backend, prompt, where)
+    else:
+        with open(out, "rb") as f:
+            kind = R.sniff(f.read(16))
+        if kind is None:
+            raise GenError(f"{out} (made by the command) is not a PNG, WebP or JPEG image")
+        real = os.path.splitext(out)[0] + "." + kind
+        if real != out:
+            os.replace(out, real)
+            out = real
+    record(out, backend, prompt, where, env)
     return out
 
 
@@ -308,12 +366,12 @@ def main(argv):
     args = argv[1:]
     opts = {}
     for flag, key in (("--backend", "backend"), ("--prompt", "prompt_file"), ("--out", "out")):
-        if flag in args:
-            i = args.index(flag)
-            opts[key] = args[i + 1]
-            del args[i:i + 2]
-    if len(args) != 1:
-        raise SystemExit(__doc__)
+        v = R.take(args, flag, __doc__)
+        if v is not None:
+            opts[key] = v
+    if len(args) != 1 or args[0].startswith("--"):
+        print(__doc__, file=sys.stderr)
+        raise SystemExit(2)
     try:
         out = generate(args[0], **opts)
     except GenError as e:

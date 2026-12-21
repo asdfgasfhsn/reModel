@@ -1,0 +1,13 @@
+# Written from the recipe by tools/bezel-art/sidecar.py: change the recipe, not this file.
+window = 60,30,280,210
+lighting = cabinet
+layer = streaks
+# Lamps: x,y,w,h in the art's pixels.
+lamp = view1 10,260,30,30 #ff4a4a
+lamp = go 50,260,30,30 #ffffff
+# Binds: the game's own signal first, the controls where it has none.
+bind = streaks game.speed 0.1 0.9 0.1 1 smooth 250
+bind = streaks input.gas 0 1 0.1 1 smooth 350
+bind = view1 lamp.view1
+bind = view1 input.view1 0 1 0.12 1 smooth 60
+bind = go input.start 0 1 0.2 1 smooth 80
