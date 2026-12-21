@@ -595,6 +595,7 @@ so it cannot say more or less than they do.
 | [Super GT 24h](games/sgt24h.md) | `game.speed` |
 | [Dead or Alive](games/doa.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
 | [Indianapolis 500](games/indy500.md) | `game.time_left`, `game.time_low`, `game.playing` |
+| [Last Bronx](games/lastbrnx.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
 | [Sega Rally Championship](games/srallyc.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.position`, `game.playing`, `event.overtake`, `event.overtaken`, `event.checkpoint` |
 | [Virtua Fighter 2](games/vf2.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
 | [Daytona USA](games/daytona.md) | `game.speed`, `game.time_left`, `game.playing`, `lamp.view1`, `lamp.view2`, `lamp.view3`, `lamp.view4`, `lamp.leader` |
