@@ -605,6 +605,7 @@ so it cannot say more or less than they do.
 | [Desert Tank](games/desert.md) | `game.playing` |
 | [Manx TT Superbike](games/manxtt.md) | `game.speed`, `game.playing` |
 | [Motor Raid](games/motoraid.md) | `game.speed`, `game.playing` |
+| [Cyber Troopers Virtual-On](games/von.md) | `game.playing` |
 <!-- signals-table:end -->
 
 Where a game has `game.playing`, its table has a play gate: a flag the game

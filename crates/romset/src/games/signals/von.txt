@@ -1,0 +1,3 @@
+# Cyber Troopers Virtual-On's surround signals (docs/games/von.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+gate|0x5006ec:b|ge 1|1 from the READY before the first fight, the frame the game sets both armour gauges full (1890 of the coin-start tour), through every fight, briefing and result of a credit, 0 from the CONTINUE? screen (6606 of coin-start, 6342 of an idle-P1 tour) and again 1 from the READY after a continue (8444). 0 at every second frame of a 14,000-frame attract run, demo fights included. Not the phase byte at 0x503a00: it is 0xa while a fight runs, but the attract demo passes through 0xa for one frame a cycle (3870 and 8056 of the attract run)
