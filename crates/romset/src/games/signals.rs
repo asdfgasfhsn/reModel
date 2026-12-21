@@ -173,7 +173,7 @@ pub struct Cond(pub Vec<(Op, f64)>);
 
 impl Cond {
     fn parse(words: &[&str]) -> Option<Cond> {
-        if words.is_empty() || words.len() > 4 || words.len() % 2 != 0 {
+        if words.is_empty() || words.len() > 4 || !words.len().is_multiple_of(2) {
             return None;
         }
         let mut v = Vec::new();
