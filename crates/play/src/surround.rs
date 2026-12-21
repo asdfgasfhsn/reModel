@@ -469,6 +469,13 @@ impl Default for Binder {
 /// What a streaks layer runs at with nothing bound to it: a slow crawl.
 pub const STREAKS_IDLE: f32 = 0.25;
 
+/// One step's facts: whether it is the first (values are taken at once), and its seconds.
+#[derive(Clone, Copy)]
+struct Tick {
+    first: bool,
+    dt: f32,
+}
+
 impl Binder {
     /// Forget the values: the next step takes them at once (a new game,
     /// mode or sidecar must not ease in from the last one's).
@@ -478,7 +485,8 @@ impl Binder {
 
     /// Bind `i`'s mapped value, held at its peak for its decay: None if its
     /// signal is absent (its state is then at rest).
-    fn bound(&mut self, spec: &Spec, signals: &Signals, i: usize, range: f32, first: bool, dt: f32) -> Option<f32> {
+    fn bound(&mut self, spec: &Spec, signals: &Signals, i: usize, range: f32, st: Tick) -> Option<f32> {
+        let Tick { first, dt } = st;
         let b = &spec.binds[i];
         let Some(v) = signals.at(b.sig) else {
             self.held[i] = 0.0;
@@ -499,16 +507,8 @@ impl Binder {
     /// One target's value this step: the first bind (not `add`) whose signal
     /// the game has, or `default`, plus every `add` bind whose signal it has,
     /// kept to `range`; and the smoothing of the bind that decided it.
-    fn target(
-        &mut self,
-        spec: &Spec,
-        signals: &Signals,
-        slot: Slot,
-        default: f32,
-        range: f32,
-        first: bool,
-        dt: f32,
-    ) -> (f32, f32) {
+    fn target(&mut self, spec: &Spec, signals: &Signals, slot: Slot, default: f32, range: f32, st: Tick) -> (f32, f32) {
+        let Tick { first, dt } = st;
         let mut base: Option<(f32, f32)> = None;
         let mut sum = 0.0;
         for i in 0..spec.binds.len() {
@@ -516,7 +516,7 @@ impl Binder {
                 continue;
             }
             if spec.binds[i].add {
-                match self.bound(spec, signals, i, range, first, dt) {
+                match self.bound(spec, signals, i, range, st) {
                     Some(v) => {
                         // An add bind's own smoothing softens only its part (no slew: the target's limit follows).
                         let a = if spec.binds[i].smooth_ms <= 0.0 {
@@ -530,7 +530,7 @@ impl Binder {
                     None => self.soft[i] = 0.0,
                 }
             } else if base.is_none() {
-                base = self.bound(spec, signals, i, range, first, dt).map(|v| (v, spec.binds[i].smooth_ms));
+                base = self.bound(spec, signals, i, range, st).map(|v| (v, spec.binds[i].smooth_ms));
             } else {
                 // A later candidate that is not in use is at rest.
                 self.held[i] = 0.0;
@@ -546,7 +546,7 @@ impl Binder {
         self.started = true;
         let dt = dt.clamp(0.0, 0.25);
         let go = |this: &mut Binder, slot: Slot, default: f32, range: f32| -> f32 {
-            let (to, ms) = this.target(spec, signals, slot, default, range, first, dt);
+            let (to, ms) = this.target(spec, signals, slot, default, range, Tick { first, dt });
             let cur = match slot {
                 Slot::Streaks => this.out.rate,
                 Slot::Spill => this.out.spill,
@@ -1019,13 +1019,13 @@ mod tests {
         ]);
         let dt = 1.0 / 60.0;
         let mut b = Binder::default();
-        let mut prev = None;
+        let mut prev: Option<f32> = None;
         for f in 0..300u32 {
             let on = ((f / 2) % 2) as f32;
             let sig = Signals::default().with("game.speed", Some(1.0)).with("game.time_low", Some(on));
             let v = b.step(&s, &sig, dt).lamps[0];
             if let Some(p) = prev {
-                assert!((v - p as f32).abs() <= MAX_SLEW * dt + 1e-5, "frame {f}: {p} to {v}");
+                assert!((v - p).abs() <= MAX_SLEW * dt + 1e-5, "frame {f}: {p} to {v}");
             }
             prev = Some(v);
         }
