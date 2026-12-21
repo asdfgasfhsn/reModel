@@ -250,6 +250,10 @@ pub struct Plan {
     pub capped: bool,
 }
 
+/// The share of the window's width the frame must leave on each side for the
+/// wings to be drawn there (a few pixels of room are not worth a wing).
+const WING_ROOM: f32 = 0.02;
+
 /// How a source picture's texels are laid out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TexFormat {
@@ -714,14 +718,18 @@ impl Frame {
         }
     }
 
-    /// The fill in effect in a `w` x `h` window: wings (and the marquee) only
-    /// once the picture has been held to the stretch limit, or the frame
-    /// leaves a fifth of the width on each side; else the plan's base fill.
+    /// The fill in effect in a `w` x `h` window: wings (and the marquee)
+    /// whenever the frame leaves room on its sides (at least `WING_ROOM` of
+    /// the width each; a side narrower than the wing shows the wing's inner
+    /// part) or the picture has been held to the stretch limit; else the
+    /// plan's base fill. The room is judged from the window alone, so the
+    /// same size always gives the same answer and a resize cannot flicker
+    /// between two.
     fn fill_in(&self, plan: Plan, w: u32, h: u32) -> Fill {
         if plan.fill != Fill::Wings {
             return plan.fill;
         }
-        let room = layout(&self.art, plan.fit, w as f32, h as f32, plan.aspect).fr[0] >= w as f32 * 0.2;
+        let room = layout(&self.art, plan.fit, w as f32, h as f32, plan.aspect).fr[0] >= w as f32 * WING_ROOM;
         if plan.capped || room {
             Fill::Wings
         } else {
@@ -1302,13 +1310,29 @@ mod tests {
     }
 
     #[test]
-    fn wings_and_the_marquee_wait_for_the_limit() {
+    fn wings_and_the_marquee_come_with_side_room() {
         let f = wide_frame("wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
-        // 16:9 on a 4:3-window frame is below the limit: no wings, no marquee.
+        // 16:9 on a 4:3-window frame is below the limit and fills its window:
+        // no room at the sides, no wings, no marquee.
         let plan = f.plan(Wide::Stretch, 16.0 / 9.0, Mode::Art).unwrap();
         assert!(!plan.capped);
         assert_eq!(f.fill_in(plan, 1920, 1080), Fill::Dark);
         assert_eq!(f.top(plan, 1920, 1080), 0.0);
+        // A plain (unstretched) 16:9 frame on a 2:1 display is below the
+        // cap, but leaves 5% each side: the wings are drawn there, and the marquee.
+        let (sc, _) = Sidecar::parse("wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
+        let pic = |w: usize, h: usize| Tex::from_rgba([w, h], &vec![200; w * h * 4]);
+        let extras = Extras {
+            wings: [0, 1].map(|i| sc.wings[i].as_ref().map(|w| (pic(40, 100), w.inner_left))),
+            marquee: Some(pic(120, 20)),
+        };
+        let g = Frame::new("g.png".into(), art(1600, 900, (0, 0, 1600, 900)), sc, extras, None);
+        let plan = g.plan(Wide::Frame, 2.0, Mode::Art).unwrap();
+        assert!(!plan.capped);
+        let room = g.side_space(plan, 3200, 1600);
+        assert!(room > 3200.0 * WING_ROOM && room < 3200.0 * 0.2, "{room}");
+        assert_eq!(g.fill_in(plan, 3200, 1600), Fill::Wings);
+        assert!(g.top(plan, 3200, 1600) > 0.0);
         // Past it they are in effect, and with the spill the base is spill.
         let plan = f.plan(Wide::Stretch, 32.0 / 9.0, Mode::Both).unwrap();
         assert!(plan.capped);

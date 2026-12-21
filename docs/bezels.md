@@ -19,7 +19,9 @@ a Bezel section with five rows, always in this order:
    frame for the game if you have one, else the built-in artwork for it; its
    value says which ("Auto (daytona.png)", "Auto (strips)").
 2. **Edge glow**: the game's own picture carried outwards as light behind
-   the frame. Off until you turn it on.
+   the frame. Auto (the default) draws what your frame's own text file asks
+   for (speed streaks, a spill) and nothing for a frame that asks for none;
+   On always draws the glow; Off never does.
 3. **Frame lighting**: how much the picture lights the frame (Off, Subtle,
    Cabinet, Showroom). Auto takes the frame's own suggestion.
 4. **Wide picture**: what to do when the picture's shape is not the shape the
@@ -86,7 +88,7 @@ A frame made for 4:3 also works in a window of another shape: see
 ## Light it up from the game
 
 The same text file can make the frame react. Streaks that follow Daytona's
-speed (Edge glow has to be on to see them), and a lamp on a button that
+speed (Edge glow Auto, the default, shows them; Off hides them), and a lamp on a button that
 lights with the game's own view lamp, or with the button if the game has no
 lamp for it:
 

@@ -134,8 +134,9 @@ usage: remodel-play [options]
                      what fills the sides of an ultra-wide display beside a
                      frame at its stretch limit: dark, the game's spill,
                      or the frame's wing pictures (default auto: the frame's own `wide`)
-  --edge-glow on|off the game's own picture carried outwards as light behind
-                     any frame (default off)
+  --edge-glow auto|on|off the game's own picture carried outwards as light behind
+                     any frame (default auto: the layers
+                     a frame itself asks for)
   --lighting auto|off|subtle|cabinet|showroom
                      how strongly the frame (or the built-in strips) is lit
                      by the game's picture: glow, room light, shadow;
@@ -939,9 +940,9 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             }
             "--edge-glow" => {
                 let v = value()?;
-                match settings::parse_bool(&v) {
-                    Some(on) => cli("edge_glow", if on { "on" } else { "off" }),
-                    None => return Err(format!("--edge-glow wants on or off, not {v}")),
+                match surround::Glow::parse(&v) {
+                    Some(g) => cli("edge_glow", g.name()),
+                    None => return Err(format!("--edge-glow wants auto, on or off, not {v}")),
                 };
             }
             // Branch-era alias (see `settings::surround_parts`); not documented.
@@ -3432,7 +3433,8 @@ impl Play {
             || old.aspect != new.aspect
             || old.bezel_wide != new.bezel_wide
             || old.bezel_fill != new.bezel_fill
-            || old.surround() != new.surround()
+            || old.bezel != new.bezel
+            || old.edge_glow != new.edge_glow
             || old.lighting != new.lighting
             || old.link_layout != new.link_layout
         {
@@ -3475,22 +3477,41 @@ impl Play {
         (view, origin)
     }
 
+    /// What is drawn round the picture: the Frame and Edge glow settings,
+    /// with Edge glow Auto following the frame in use: on when its sidecar
+    /// declares surround layers.
+    fn surround_mode(&self) -> surround::Mode {
+        self.values.surround_for(self.frame_layers())
+    }
+
+    /// The player's frame (Frame not Off) declares surround layers.
+    fn frame_layers(&self) -> bool {
+        self.frame.as_ref().filter(|_| self.values.bezel).is_some_and(|f| !f.sidecar.spec.layers.is_empty())
+    }
+
+    /// What the Side fill row's Auto names: the frame's `wide`, else Glow
+    /// where Edge glow is drawing for it.
+    fn fill_hint(&self) -> Option<bezel_frame::Fill> {
+        let f = self.frame.as_ref().filter(|_| self.values.bezel)?;
+        f.sidecar.wide.or(self.surround_mode().spill().then_some(bezel_frame::Fill::Spill))
+    }
+
     /// The player's frame and how it is drawn in a `w` x `h` window, when it
     /// is: a game playing alone, Bezel not Off, the frame not hidden for
     /// this picture shape. The picture is 4:3, or with Aspect "Fit the
     /// window" the window's own shape (between `ASPECTS`).
     fn frame_plan(&self, w: u32, h: u32) -> Option<(&bezel_frame::Frame, bezel_frame::Plan)> {
-        let f = self.frame.as_ref().filter(|_| self.values.bezel && self.values.surround().art())?;
+        let f = self.frame.as_ref().filter(|_| self.values.bezel && self.surround_mode().art())?;
         // Photo mode paints no frame, so its picture is not fitted into one.
         self.photo.is_none().then_some(())?;
         self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
         let window = w as f32 / h.max(1) as f32;
         let pa = self.values.aspect.picture(window, ASPECTS.0, ASPECTS.1);
-        let mut plan = f.plan_fill(self.values.bezel_wide, pa, self.values.surround(), self.values.bezel_fill)?;
+        let mut plan = f.plan_fill(self.values.bezel_wide, pa, self.surround_mode(), self.values.bezel_fill)?;
         // A sidecar's `wide = spill` with Edge glow off needs the surface
         // copy the spill reads; without it the fill is dark.
         if plan.fill == bezel_frame::Fill::Spill
-            && self.values.surround() == surround::Mode::Art
+            && self.surround_mode() == surround::Mode::Art
             && !self.gpu.as_ref().is_some_and(|g| g.copy_src_offered)
         {
             plan.fill = bezel_frame::Fill::Dark;
@@ -3511,7 +3532,10 @@ impl Play {
     /// at `pic` (None: nothing; the egui strips, if any, are the surround).
     /// `snap`: a still, which takes the picture at once.
     fn surround_job(&mut self, w: u32, h: u32, pic: [u32; 4], pad: f32, snap: bool) -> Option<surround_gpu::Job> {
-        let mut mode = self.values.surround();
+        let mut mode = self.surround_mode();
+        // Edge glow On draws the spill (rows unless the sidecar says); Auto
+        // draws only the layers the frame declares.
+        let mut rows = self.values.edge_glow == surround::Glow::On;
         // A frame whose sidecar says `wide = spill` has the spill beside it
         // even with Edge glow off, once the frame leaves room there (taken
         // from 4 px of room, kept down to 1: a resize across it does not flicker).
@@ -3527,6 +3551,7 @@ impl Play {
             }
             if up {
                 mode = surround::Mode::Both;
+                rows = true;
             }
         }
         let s = self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
@@ -3573,6 +3598,7 @@ impl Play {
         let paused = (self.menu.open && !net_game) || self.paused_at.is_some() || self.photo.is_some();
         Some(surround_gpu::Job {
             mode,
+            rows,
             pic,
             spec,
             game,
@@ -3615,7 +3641,7 @@ impl Play {
     fn strip_rect(&self, w: u32, pic: [u32; 4], pad: f32, snap: bool) -> Option<[f32; 4]> {
         let b = self.bezel.as_ref().filter(|_| {
             self.values.bezel
-                && self.values.surround().art()
+                && self.surround_mode().art()
                 && self.session.as_ref().is_some_and(|s| !s.preview && s.link.is_none())
         })?;
         if self.lighting_for(true, snap, false) == bezel_frame::Lighting::Off {
@@ -3729,7 +3755,7 @@ impl Play {
     ) -> Option<([f32; 4], (f32, f32))> {
         let b = self.bezel.as_ref().filter(|_| {
             self.values.bezel
-                && self.values.surround().art()
+                && self.surround_mode().art()
                 && self.session.as_ref().is_some_and(|s| !s.preview && s.link.is_none())
         })?;
         let pic = (origin.0, origin.1, view.width as u32, view.height as u32);
@@ -3807,7 +3833,7 @@ impl Play {
             let has_bezel = self.bezel.is_some();
             let light_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.lighting);
             let has_frame = self.frame.is_some() && self.values.bezel;
-            let fill_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.wide);
+            let fill_hint = self.fill_hint();
             let has_wings = self.frame.as_ref().is_some_and(|f| f.has_wings());
             let bezel_files = self.bezel_files();
             let frame_name = self.frame.as_ref().filter(|_| self.values.bezel).map(|f| f.name.clone());
@@ -6445,7 +6471,7 @@ impl Play {
             let has_bezel = self.bezel.is_some();
             let light_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.lighting);
             let has_frame = self.frame.is_some() && self.values.bezel;
-            let fill_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.wide);
+            let fill_hint = self.fill_hint();
             let has_wings = self.frame.as_ref().is_some_and(|f| f.has_wings());
             let bezel_files = self.bezel_files();
             let frame_name = self.frame.as_ref().filter(|_| self.values.bezel).map(|f| f.name.clone());
@@ -8319,7 +8345,7 @@ impl ApplicationHandler<Wake> for Play {
         // The surround pass copies the picture out of the surface.
         // (Only with a spill on: Art, Off and a plain window do not copy.)
         let copy_src_offered = caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
-        if self.opts.frame_log.is_some() || (copy_src_offered && self.values.surround().spill()) {
+        if self.opts.frame_log.is_some() || (copy_src_offered && self.surround_mode().spill()) {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
         }
         log::step("graphics surface setup");

@@ -35,8 +35,9 @@ drawn there, and the **Frame** and **Edge glow** rows of the Picture page
   window the game shows in, drawn at any picture shape, including a window
   4:3 or taller. It replaces the strips. The [guide](bezels.md#make-your-first-frame) says how
   to make one.
-- **The edge glow** (Edge glow On): the game's own picture carried outwards,
-  behind any frame ("Surround layers", below).
+- **The edge glow** (Edge glow On, or Auto with a frame whose sidecar asks
+  for layers): the game's own picture carried outwards, behind any frame
+  ("Surround layers", below).
 
 All of it is drawn by one wgpu pass over the window, after the game's picture
 and before the menu, and it is only drawn: emulation, the HUD and the light
@@ -57,9 +58,17 @@ this order, so that on a pad the fifth row is always the fifth row:
    strips. Keys `bezel = true|false` (`on` and `auto` also read as true, `off`
    as false; `--bezel on|off|auto`) and `bezel_frame = FILE` (a plain file
    name in the bezels folder; empty for Auto; `--bezel FILE` sets both).
-2. **Edge glow**: Off (the default) or On: the game's own picture carried
-   outwards as light (the spill, and the streaks a frame's sidecar adds),
-   behind any frame. Key `edge_glow = on|off`, `--edge-glow on|off`.
+2. **Edge glow**: Auto (the default), On or Off: the game's own picture
+   carried outwards as light (the spill, and the streaks a frame's sidecar
+   adds), behind any frame. Auto draws what the frame in use asks for with
+   `layer = ...` lines (as if Edge glow were On for that frame, but only the
+   layers it names: a frame that asks only for streaks gets no spill rows),
+   and nothing when the frame asks for none or there is no frame of yours
+   (the built-in strips ask for none). On draws the glow with any frame, the
+   spill as rows unless a `layer` line says otherwise; Off draws none, even
+   what a frame asks for. Key `edge_glow = auto|on|off` (`true` and `false`
+   still read as on and off; a file without the key is auto),
+   `--edge-glow auto|on|off`.
 3. **Frame lighting**: Auto, Off, Subtle, Cabinet, Showroom ("Bezel
    lighting", below). It lights whatever Frame draws, the strips included.
    Key `lighting = auto|off|subtle|cabinet|showroom` (`auto`, the default, is
@@ -68,9 +77,9 @@ this order, so that on a pad the fifth row is always the fifth row:
    below). Applies to your own frames. Key `bezel_wide =
    stretch|frame|hide` (`procedural` also reads as `frame`), `--bezel-wide`.
 5. **Side fill**: Auto, Dark, Glow, Wings: what fills the sides of an
-   ultra-wide display once the picture is held at the frame's stretch limit
+   ultra-wide display beside the frame
    ("Picture shapes and ultra-wide displays"). Auto is the frame's own
-   `wide`, else Glow with Edge glow on, else Dark (the row says which, as
+   `wide`, else Glow where Edge glow is drawing for the frame, else Dark (the row says which, as
    "Auto (Glow)"). Wings is offered only when the frame has a wing loaded (in
    System settings always); chosen with none loaded it acts as Auto. It does
    not depend on the window's shape, so it is there before going fullscreen.
@@ -238,7 +247,7 @@ plain name beside the frame, no folders.
 | `lighting` | `off`, `subtle`, `cabinet`, `showroom` | the level this frame suggests ("Bezel lighting"); the player's own pick in the menu wins |
 | `gloss` | a file beside the frame | an image as large as the art whose brightness says how glossy each part is ("Bezel lighting"); PNG, WebP or JPEG |
 | `keep` | `top` or `bottom`, then `X0-X1` spans (commas between) | parts of the top or bottom border, in the art's pixels across, that keep their size when the frame stretches (a deck, a row of buttons); the parts between them take the stretch. A span is finite, from 0 up, with X1 above X0. More than one line adds spans. If the gaps would have to shrink below a fifth of their size, the border stretches evenly instead |
-| `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can stretch to ("Picture shapes"); default `spill` with Edge glow on, else `dark` |
+| `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can stretch to ("Picture shapes"); default `spill` where Edge glow is drawing for the frame, else `dark` |
 | `wing` | `left\|right\|both FILE [mirror]` | a side panel picture for `wide = wings`; may repeat |
 | `marquee` | `FILE` | a picture above the frame, drawn with wings |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
@@ -303,7 +312,7 @@ the end of this section), which beats the sidecar:
   beside the frame; the frame's top and bottom edges still feather into it).
   With lighting, the wall is lit ("Bezel lighting").
 - `spill`: the surround's spill, feathered into the frame's edge. With
-  Edge glow off, a sidecar saying `wide = spill` turns the spill on
+  Edge glow not drawing, a sidecar saying `wide = spill` turns the spill on
   beside the frame, when the display's surface can be copied (otherwise
   the fill is dark).
 - `wings`: side panel pictures. `wing = both FILE` draws FILE as it is on
@@ -321,10 +330,14 @@ the end of this section), which beats the sidecar:
 Wings and the marquee are read from any sidecar that has `wing` and
 `marquee` lines (each is scaled down once to a small size when the frame is
 loaded); `wide = wings` only makes Wings the Auto fill, and the Side fill row
-can pick Wings on any frame that ships wing art. They are drawn only once the picture has been held to the cap, or when the
-frame leaves a fifth of the window's width on each side; below that the
-frame is drawn as without them (the fill is Glow with Edge glow on,
-else Dark), and nothing is reserved for the marquee. Files are PNG,
+can pick Wings on any frame that ships wing art. They are drawn whenever the frame leaves room at the sides: at least 2% of
+the window's width on each side, or the picture held at the cap. (A 16:9
+art frame on a 21:9 display leaves 6 to 13% each side and gets its wings,
+cropped to the inner part where the side is narrower than the wing.) The
+room is judged from the window's size alone, so a given size always draws
+the same and a resize cannot flicker between two. With less room than that
+the frame is drawn as without them (the fill is Glow where Edge glow is
+drawing for it, else Dark), and nothing is reserved for the marquee. Files are PNG,
 WebP or JPEG. A wing must be at most as wide as tall and at most 8 times as
 tall as wide, a marquee between 1 and 12 times as wide as tall; one that
 fails this or cannot be read is logged (`bezel: FILE: ...`) and left out.
@@ -339,7 +352,7 @@ The **Side fill** row on the Picture page (Auto, Dark, Glow, Wings;
 `bezel_fill = auto|dark|spill|wings`, where `spill` is the Glow choice; `--bezel-fill`) picks the fill
 over the sidecar's `wide`; Auto leaves it to the sidecar. Glow keeps the
 rules above (it needs the surface copy with Edge glow off, else the fill is
-dark, and with Edge glow off the spill is turned on beside the frame). Wings needs a
+dark, and with Edge glow not drawing the spill is turned on beside the frame). Wings needs a
 wing loaded (a `wing` line in the sidecar, whatever its `wide` says), so a
 frame without wing art offers no Wings; chosen anyway it acts as Auto.
 A sidecar's `wide = mirror` is not a fill: it is logged as `bezel:` and ignored (the default fill is used). Changing the row draws the frame again at once. See "Bezel settings".
@@ -366,7 +379,7 @@ instead.
 | **Screen shadow**: the frame's lip darkens the picture's edge, deeper at the top | 0.28 | 0.38 | 0.50 |
 | **Reflection**: a blurred, mirrored picture on the frame's glossy parts | none | 0.20 | 0.38 |
 | **Glare**: a soft, static highlight along the glass's rim | none | 0.10 | 0.18 |
-| **Wall glow**: on a dark fill beside the frame (a display wider than the frame's stretch limit, `wide = dark` or the default with Edge glow off), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
+| **Wall glow**: on a dark fill beside the frame (a display wider than the frame's stretch limit, `wide = dark` or the default where Edge glow is not drawing), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
 
 The strengths are in `crates/play/src/bezel_light.rs`; the effects are
 `surround_light.wgsl`, drawn by the surround pass.
@@ -404,14 +417,14 @@ notice, and nothing is promised to frames made for it.
 
 *What it draws,* back to front, outside the picture rectangle:
 
-1. **Spill** (Edge glow On). A copy of the picture is cut into 64 x 48
+1. **Spill** (Edge glow On, or a `layer = spill ...` line with Auto). A copy of the picture is cut into 64 x 48
    cells and eased towards the picture, limited in how fast it can change
    ("Flash limits"). `spill rows` (the default) carries each edge row or
    column of the picture outwards, blurred more and dimmer with distance:
    sky stays sky and the road stays road. `spill ambient` is the whole
    picture, heavily blurred, as light. With several `layer = spill ...` lines
    the last wins.
-2. **Streaks** (`layer = streaks`, with Edge glow On): lines leaving the
+2. **Streaks** (`layer = streaks`, with Edge glow Auto or On): lines leaving the
    picture's middle, drawn in the shader from the time and one rate, tinted
    by the picture's edge. The rate is the `streaks` target (below); unbound
    it is a slow crawl (0.25). The streaks, and every bound value, stand still
@@ -786,7 +799,7 @@ No RetroArch source or overlay pack was consulted.
 The surface is asked for `COPY_SRC` (where the GPU offers it) only while a
 pass reads the picture back (the spill, the lighting, kept a little after
 the last one) or `--frame-log` does, so the pass can copy the picture out of
-it; a picture that fills the window, a hidden frame and Frame Off with Edge glow Off never
+it; a picture that fills the window, a hidden frame and Frame Off with Edge glow Off, and a frame that asks for no layers with Edge glow Auto, never
 ask. Without it the spill is dark, the lighting is off (the strips are drawn
 by egui, unlit) and the rest still draws. The pass runs on the window only
 (not in link play or the launcher's previews) and the web build does not

@@ -34,6 +34,10 @@ const BAKE_GLOSS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 pub struct Job {
     /// Never `Off`.
     pub mode: Mode,
+    /// The spill is drawn as rows when the spec names no spill layer (Edge
+    /// glow On, or a sidecar's `wide = spill` beside the frame); else only
+    /// the layers the spec declares are.
+    pub rows: bool,
     /// The picture in the target: x, y, width, height.
     pub pic: [u32; 4],
     pub spec: Arc<Spec>,
@@ -90,10 +94,23 @@ fn regions(target: [u32; 2], pic: [u32; 4], band: u32, full: bool) -> Vec<[u32; 
 }
 
 impl Job {
+    /// The streaks are drawn (they take their colour from the picture).
+    pub fn streaks(&self) -> bool {
+        self.mode.spill() && self.spec.streaks()
+    }
+
+    /// The spill this job draws, if any.
+    pub fn spill_style(&self) -> Option<SpillStyle> {
+        if !self.mode.spill() {
+            return None;
+        }
+        self.spec.spill().or(self.rows.then_some(SpillStyle::Rows))
+    }
+
     /// This job reads the picture back out of the target (the spill or the
     /// lighting) when the picture does not fill the window.
     pub fn wants_copy(&self, target: [u32; 2]) -> bool {
-        (self.mode.spill() || self.light != Lighting::Off) && !fills(self.pic, target)
+        ((self.spill_style().is_some() || self.streaks()) || self.light != Lighting::Off) && !fills(self.pic, target)
     }
 }
 
@@ -401,14 +418,14 @@ impl Surround {
         p[4..8].copy_from_slice(&job.pic.map(|v| v as f32));
         let out = self.binder.step(&job.spec, &job.signals, anim_dt);
         let mut flags = 0u32;
-        if job.mode.spill() {
-            flags |= match job.spec.spill().unwrap_or(SpillStyle::Rows) {
+        if let Some(style) = job.spill_style() {
+            flags |= match style {
                 SpillStyle::Rows => 1,
                 SpillStyle::Ambient => 2,
             };
-            if job.spec.streaks() {
-                flags |= 4;
-            }
+        }
+        if job.streaks() {
+            flags |= 4;
         }
         if job.frame.is_some() {
             flags |= 8;
@@ -497,7 +514,7 @@ impl Surround {
         // Lighting reads the picture's small copy, so it needs the target copyable.
         let copyable = target.usage().contains(wgpu::TextureUsages::COPY_SRC);
         let light = if copyable { job.light } else { Lighting::Off };
-        let wants_copy = (job.mode.spill() || light != Lighting::Off) && copyable;
+        let wants_copy = ((job.spill_style().is_some() || job.streaks()) || light != Lighting::Off) && copyable;
         // The copy and the small copy every second draw (the ease sums the time);
         // the first after a reset, and a still, take the picture at once.
         let snap = job.snap || !self.primed;

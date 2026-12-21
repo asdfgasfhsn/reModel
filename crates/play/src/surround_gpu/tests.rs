@@ -105,6 +105,7 @@ fn scene(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
 pub(super) fn job(mode: Mode) -> Job {
     Job {
         mode,
+        rows: true,
         pic: [80, 0, 160, 240],
         spec: Arc::new(Spec::default()),
         game: "test",

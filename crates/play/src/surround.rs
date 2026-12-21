@@ -25,6 +25,55 @@ pub enum Mode {
     Off,
 }
 
+/// The Edge glow row (`edge_glow`): whether the picture is carried outwards.
+/// Auto (the default) draws what the player's frame itself declares
+/// (`layer = ...` lines in its sidecar) and nothing for a frame without any.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Glow {
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl Glow {
+    pub const ALL: [Glow; 3] = [Glow::Auto, Glow::On, Glow::Off];
+
+    /// `auto`, or the old `on`/`off` words (and `true`/`false`).
+    pub fn parse(s: &str) -> Option<Glow> {
+        match s.trim() {
+            "auto" => Some(Glow::Auto),
+            v => crate::settings::parse_bool(v).map(|on| if on { Glow::On } else { Glow::Off }),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Glow::Auto => "auto",
+            Glow::On => "on",
+            Glow::Off => "off",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Glow::Auto => "Auto",
+            Glow::On => "On",
+            Glow::Off => "Off",
+        }
+    }
+
+    /// Whether the glow layers are drawn, given whether the frame in use
+    /// declares surround layers.
+    pub fn on(self, frame_layers: bool) -> bool {
+        match self {
+            Glow::Auto => frame_layers,
+            Glow::On => true,
+            Glow::Off => false,
+        }
+    }
+}
+
 impl Mode {
     /// The mode for a Frame that is drawn (or not) and Edge glow on or off.
     pub fn of(frame: bool, glow: bool) -> Mode {
@@ -584,6 +633,23 @@ mod tests {
         assert_eq!(Mode::of(false, false), Mode::Off);
         assert!(Mode::Art.art() && !Mode::Art.spill() && Mode::Both.art() && Mode::Both.spill());
         assert!(!Mode::Off.art() && !Mode::Off.spill() && Mode::Spill.spill() && !Mode::Spill.art());
+    }
+
+    /// Edge glow Auto follows the frame's own layers; On and Off do not.
+    #[test]
+    fn glow_auto_follows_the_frames_layers() {
+        assert_eq!(Glow::default(), Glow::Auto);
+        assert!(Glow::Auto.on(true) && !Glow::Auto.on(false));
+        assert!(Glow::On.on(false) && !Glow::Off.on(true));
+        for (s, g) in
+            [("auto", Glow::Auto), ("on", Glow::On), ("off", Glow::Off), ("true", Glow::On), ("false", Glow::Off)]
+        {
+            assert_eq!(Glow::parse(s), Some(g), "{s}");
+        }
+        assert_eq!(Glow::parse("spill"), None);
+        for g in Glow::ALL {
+            assert_eq!(Glow::parse(g.name()), Some(g));
+        }
     }
 
     #[test]
