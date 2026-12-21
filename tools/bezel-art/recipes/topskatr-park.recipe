@@ -1,0 +1,29 @@
+# Top Skater, direction B: the screen on a truss in a skate park at night.
+# The black sky, the fence's mesh and the truss's gaps are see-through: the spill is the sky.
+# Recipe for tools/bezel-art (docs/bezel-art.md); the source image is made by `make bezel-gen NAME=topskatr-park`.
+game   = topskatr
+source = gen/topskatr-park.png
+window = 384,46,905,679
+key = 0,0,384,790
+key = 1289,0,1672,790
+key = 384,0,1289,46
+key = 384,725,1289,790
+
+lighting = cabinet
+layer = spill rows
+layer = streaks
+keep = bottom 470-1100, 1150-1230
+
+# lamp = NAME x,y,w,h COLOUR WHAT   (WHAT: see "Place the lamps" in docs/bezel-art.md)
+lamp = fl1 97,7,56,56 #dff0ff steady 0.75
+lamp = fl2 172,4,56,56 #dff0ff steady 0.75
+lamp = fl3 94,70,56,56 #dff0ff steady 0.75
+lamp = fl4 170,72,56,56 #dff0ff steady 0.75
+lamp = fr1 1444,4,56,56 #dff0ff steady 0.75
+lamp = fr2 1518,2,56,56 #dff0ff steady 0.75
+lamp = fr3 1442,72,56,56 #dff0ff steady 0.75
+lamp = fr4 1520,68,56,56 #dff0ff steady 0.75
+lamp = left 335,825,50,46 #ffa028 steady 0.45
+lamp = start 1165,825,50,46 #f4f6ff start 0.3 1
+lamp = right 1313,825,50,46 #ffa028 steady 0.45
+streaks = steady 0.35

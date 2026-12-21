@@ -1,0 +1,34 @@
+# Virtua Fighter 2, direction A: a two-player fighting cabinet.
+# Recipe for tools/bezel-art (docs/bezel-art.md); the source image is made by `make bezel-gen NAME=vf2-cabinet`.
+game   = vf2
+source = gen/vf2-cabinet.png
+window = 381,42,911,683
+flood = 2,2
+flood = 1669,2
+flood = 2,300
+flood = 1669,300
+t1 = 20
+radius = 22
+
+lighting = cabinet
+layer = spill ambient
+keep = bottom 300-605, 755-915, 1068-1375
+keep = top 260-400, 1270-1410
+
+# lamp = NAME x,y,w,h COLOUR WHAT   (WHAT: see "Place the lamps" in docs/bezel-art.md)
+lamp = b1 266,6,26,22 #3a7bff steady 0.6
+lamp = b2 319,6,26,22 #3a7bff steady 0.6
+lamp = b3 371,6,26,22 #3a7bff steady 0.6
+lamp = r1 1274,6,26,22 #ff3030 steady 0.6
+lamp = r2 1327,6,26,22 #ff3030 steady 0.6
+lamp = r3 1379,6,26,22 #ff3030 steady 0.6
+lamp = stripl 344,78,14,620 #5a9bff steady 0.5
+lamp = stripr 1312,78,14,620 #ff5a5a steady 0.5
+lamp = start1 762,796,56,52 #f4f6ff start 0.3 1
+lamp = start2 852,796,56,52 #f4f6ff steady 0.25
+lamp = pb1 302,790,92,76 #2f6bff steady 0.3
+lamp = pb2 412,791,86,74 #2f6bff steady 0.3
+lamp = pb3 515,791,86,74 #2f6bff steady 0.3
+lamp = pr1 1072,791,86,74 #ff2a2a steady 0.3
+lamp = pr2 1175,791,86,74 #ff2a2a steady 0.3
+lamp = pr3 1279,790,92,76 #ff2a2a steady 0.3

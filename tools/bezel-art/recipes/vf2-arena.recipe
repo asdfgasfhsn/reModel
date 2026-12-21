@@ -1,0 +1,36 @@
+# Virtua Fighter 2, direction B: the screen hung over a stone stage, a crowd either side.
+# Behind the crowd and the banners the art is see-through: the fight lights the hall.
+# Recipe for tools/bezel-art (docs/bezel-art.md); the source image is made by `make bezel-gen NAME=vf2-arena`.
+game   = vf2
+source = gen/vf2-arena.png
+window = 383,47,906,680
+t0 = 3
+t1 = 14
+ct = 12
+key = 0,0,383,770
+key = 1289,0,1672,770
+key = 383,0,1289,47
+key = 383,727,1289,765
+below = 0,385,44,770
+below = 44,446,282,770
+below = 282,385,330,770
+below = 1345,385,1392,770
+below = 1392,446,1632,770
+below = 1632,385,1672,770
+
+lighting = cabinet
+layer = spill ambient
+
+# lamp = NAME x,y,w,h COLOUR WHAT   (WHAT: see "Place the lamps" in docs/bezel-art.md)
+lamp = sl1 43,49,50,54 #fff0d0 steady 0.6
+lamp = sl2 102,49,50,54 #fff0d0 steady 0.6
+lamp = sl3 162,49,50,54 #fff0d0 steady 0.6
+lamp = sl4 222,51,50,54 #fff0d0 steady 0.6
+lamp = sr1 1400,49,50,54 #fff0d0 steady 0.6
+lamp = sr2 1460,49,50,54 #fff0d0 steady 0.6
+lamp = sr3 1520,49,50,54 #fff0d0 steady 0.6
+lamp = sr4 1580,49,50,54 #fff0d0 steady 0.6
+lamp = lanl 88,728,54,48 #6aa0ff steady 0.8
+lamp = lanr 1528,728,54,48 #ff6a5a steady 0.8
+lamp = gong 772,830,120,100 #ffc860 start 0.12 1
+spill = steady 0.8

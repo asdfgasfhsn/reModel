@@ -181,7 +181,7 @@ fmt: ## Format all Rust code
 fmt-check: ## Fail if any Rust code is unformatted
 	$(CARGO) fmt --all -- --check
 
-check: fmt-check provenance-check link-judges-test lint lock-test release-test test web-check ## Everything a change must pass before commit
+check: fmt-check provenance-check link-judges-test bezel-art-test lint lock-test release-test test web-check ## Everything a change must pass before commit
 
 provenance-check: ## Clean-room guard: fail if a file cites another emulator's source code (C++ file names, MAME's or Supermodel's source tree, Mednafen) beyond the baseline of old citations still being re-derived (tools/provenance-baseline.txt, only ever lowered)
 	@tools/provenance-check.sh
@@ -194,7 +194,7 @@ CHANGED      := env CARGO="$(CARGO)" python3 -I tools/changed.py
 changed: ## Say what a change since CHANGED_BASE (default origin/main) can affect: the crates to test (those touched and every crate depending on them), web-check, lock-test and whether the benchmarks can move
 	@$(CHANGED) why $(CHANGED_BASE)
 
-check-changed: fmt-check provenance-check link-judges-test ## `make check` for what changed since CHANGED_BASE only: clippy and tests on the affected crates (`make changed`), lock-test and web-check when they apply; `make check` stays the full gate (releases, core changes)
+check-changed: fmt-check provenance-check link-judges-test bezel-art-test ## `make check` for what changed since CHANGED_BASE only: clippy and tests on the affected crates (`make changed`), lock-test and web-check when they apply; `make check` stays the full gate (releases, core changes)
 	@$(CHANGED) why $(CHANGED_BASE)
 	@set -e; crates=$$($(CHANGED) crates $(CHANGED_BASE)); \
 	if [ "$$crates" = all ]; then sel=--workspace; else sel="$$crates"; fi; \
@@ -269,6 +269,28 @@ sharc-test: ## ADSP-21062 (SHARC) unit tests; then decode, discovery and a boot 
 	else \
 		echo "no SHARC program images in out/overrevb (docs/hw/adsp2106x.md): unit tests only"; \
 	fi
+
+##@ Bezel art (docs/bezel-art.md; the art and the contact sheets stay in out/, the recipes and prompts are in tools/bezel-art/)
+
+bezel-gen: ## Make a frame's source image from tools/bezel-art/prompts/NAME.prompt (PROMPT=FILE for another) into out/bezel-art/gen/NAME.png with BACKEND= codex (default), openai (any OpenAI-compatible images API: BEZEL_GEN_BASE_URL, BEZEL_GEN_API_KEY or OPENAI_API_KEY, BEZEL_GEN_MODEL), openrouter (OPENROUTER_API_KEY, BEZEL_GEN_MODEL), comfyui (BEZEL_GEN_COMFYUI_URL, BEZEL_GEN_COMFYUI_WORKFLOW) or one in tools/bezel-art/backends.txt; keys only from the environment; the backend and prompt are recorded in NAME.png.gen.txt; a hosted backend sends the prompt to that service
+	@test -n "$(NAME)" || { echo "bezel-gen: NAME= is required (the prompt tools/bezel-art/prompts/NAME.prompt)"; exit 2; }
+	python3 -I tools/bezel-art/gen.py $(NAME) $(if $(BACKEND),--backend $(BACKEND)) $(if $(PROMPT),--prompt $(PROMPT))
+
+bezel-cut: ## Cut a generated image into a frame with the window and glass made see-through, as RECIPE= says (a name in tools/bezel-art/recipes/ or a file): out/bezel-art/frames/RECIPE/NAME.webp; needs ImageMagick (magick or convert)
+	@test -n "$(RECIPE)" || { echo "bezel-cut: RECIPE= is required (tools/bezel-art/recipes/NAME.recipe or a file)"; exit 2; }
+	python3 -I tools/bezel-art/cut.py $(RECIPE)
+
+bezel-sidecar: release ## Write the frame's sidecar from RECIPE= in the final syntax, each lamp and the streaks on the game's real signal where its table has one, the controls where it has none (GAME= overrides the recipe's game), then run `remodel bezel check` on the result
+	@test -n "$(RECIPE)" || { echo "bezel-sidecar: RECIPE= is required"; exit 2; }
+	REMODEL=$(abspath $(REMODEL)) python3 -I tools/bezel-art/sidecar.py $(RECIPE) $(if $(filter command line environment,$(origin GAME)),--game $(GAME))
+
+bezel-sheet: release ## Draw frames in the player on a headless sway (no window) at 1440x1080, 1920x1080 and 2560x1080, idle and in play, into an HTML contact sheet in out/scratch/bezel-sheet/: RECIPE= its cut frame, or DIR= every frame in a folder (GAME= for frames not named for a set; SHEET_OPTS="--frames 3000 --idle-frames 300 --sizes 1920x1080"); needs ROM
+	@test -n "$(RECIPE)$(DIR)" || { echo "bezel-sheet: RECIPE= or DIR= is required"; exit 2; }
+	$(call release_build,remodel-play)
+	$(LOCK_RENDER) env PLAY=$(abspath $(PLAY)) REMODEL=$(abspath $(REMODEL)) ROM=$(abspath $(ROM)) python3 -I tools/bezel-art/sheet.py $(if $(DIR),--dir $(DIR),$(RECIPE)) $(if $(filter command line environment,$(origin GAME)),--game $(GAME)) $(SHEET_OPTS)
+
+bezel-art-test: ## The bezel art tools' own tests, no network, ROM or GPU: recipe parsing and checks, the sidecar the recipes give, request building and response parsing of every generation backend on canned JSON (no key ever in an error), and a cut of a synthetic image (skipped without ImageMagick)
+	python3 -I -m unittest discover -s tools/bezel-art/tests -t tools/bezel-art
 
 ##@ Agents and shared-machine locks (docs/uplift/agent-environment.md)
 

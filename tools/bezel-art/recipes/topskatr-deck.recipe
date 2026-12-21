@@ -1,0 +1,18 @@
+# Top Skater, direction A: the cabinet. A deck for a control panel, rails either side.
+# Recipe for tools/bezel-art (docs/bezel-art.md); the source image is made by `make bezel-gen NAME=topskatr-deck`.
+game   = topskatr
+source = gen/topskatr-deck.png
+window = 349,48,894,670
+squeeze = 0.95215
+flood = 2,2
+flood = 1589,2
+t1 = 22
+
+lighting = cabinet
+layer = spill rows
+
+# lamp = NAME x,y,w,h COLOUR WHAT   (WHAT: see "Place the lamps" in docs/bezel-art.md)
+lamp = left 218,777,78,70 #ffa028 steady 0.45
+lamp = start 1251,779,72,66 #f4f6ff start 0.3 1
+lamp = right 1372,777,78,70 #ffa028 steady 0.45
+lamp = bar 328,14,934,22 #ffb050 start 0.55 1

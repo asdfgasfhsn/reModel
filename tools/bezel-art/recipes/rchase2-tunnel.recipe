@@ -1,0 +1,29 @@
+# Rail Chase 2, direction B: the screen is the tunnel mouth, seen from the cart.
+# The dark between the timbers is see-through: the picture's edge carries on down the tunnel.
+# Recipe for tools/bezel-art (docs/bezel-art.md); the source image is made by `make bezel-gen NAME=rchase2-tunnel`.
+game   = rchase2
+source = gen/rchase2-tunnel.png
+window = 383,46,906,680
+radius = 20
+t0 = 3
+t1 = 14
+ct = 12
+key = 0,0,125,420
+below = 0,190,125,420
+key = 225,100,300,300
+below = 225,200,300,300
+key = 1547,0,1672,420
+below = 1547,190,1672,420
+key = 1380,100,1445,300
+below = 1380,200,1445,300
+
+lighting = cabinet
+layer = spill rows
+layer = streaks
+
+# lamp = NAME x,y,w,h COLOUR WHAT   (WHAT: see "Place the lamps" in docs/bezel-art.md)
+lamp = lanl 130,130,80,110 #ffb45a steady 0.8
+lamp = lanr 1463,130,80,110 #ffb45a steady 0.8
+lamp = blue 575,844,80,72 #4a8cff steady 0.6
+lamp = red 1015,844,80,72 #ff4a3a steady 0.6
+streaks = steady 0.6

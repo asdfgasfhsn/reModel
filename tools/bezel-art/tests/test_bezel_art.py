@@ -1,0 +1,344 @@
+"""Tests of the bezel art tools: recipes, sidecars, generation backends (on
+canned JSON, no network) and a cut of a synthetic image. No committed art."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import cut as C  # noqa: E402
+import gen as G  # noqa: E402
+import recipe as R  # noqa: E402
+import sidecar as S  # noqa: E402
+import sheet as H  # noqa: E402
+
+def read(path):
+    with open(path) as f:
+        return f.read()
+
+
+SCRATCH = os.path.join(R.ROOT, "out", "scratch", "test-bezel-art")
+
+
+def scratch(name):
+    d = os.path.join(SCRATCH, name)
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    return d
+
+
+GOOD = """# A note
+game = daytona
+source = gen/x.png
+window = 360,90,1200,900   # the hole
+squeeze = 0.95
+key = 0,0,360,1080
+key = 1560,0,1920,1080
+flood = 2,2
+t0 = 4
+t1 = 20
+lighting = cabinet
+layer = spill rows
+keep = bottom 700-1220
+streaks = speed
+lamp = view1 300,1000,60,60 #ff4a4a view1   # a comment
+lamp = go 100,1000,60,60 #fff start 0.2 1
+"""
+
+
+class Recipes(unittest.TestCase):
+    def test_a_good_recipe_reads(self):
+        r = R.parse(GOOD)
+        self.assertEqual(R.window(r), [360, 90, 1200, 900])
+        self.assertEqual(r["key"], ["0,0,360,1080", "1560,0,1920,1080"])
+        self.assertEqual(r["lamp"][0], "view1 300,1000,60,60 #ff4a4a view1")
+        self.assertEqual(r["lamp"][1], "go 100,1000,60,60 #fff start 0.2 1")
+        self.assertEqual(r["game"], "daytona")
+
+    def test_mistakes_are_said_with_the_line(self):
+        bad = [
+            ("source = a\n", "window = x,y,w,h is required"),
+            ("window = 1,2,3,4\n", "source = IMAGE is required"),
+            ("source = a\nwindow = 1,2,3\n", "window: want 4 whole numbers"),
+            ("source = a\nwindow = 1,2,0,4\n", "above 0"),
+            ("source = a\nwindow = 1,2,3,4\nfrob = 1\n", "recipe:3: unknown key frob"),
+            ("source = a\nwindow = 1,2,3,4\nt0 = 30\nt1 = 20\n", "t1 must be above t0"),
+            ("source = a\nwindow = 1,2,3,4\nsqueeze = 0\n", "squeeze must be above 0"),
+            ("source = a\nwindow = 1,2,3,4\nflood = 1\n", "flood: want 2"),
+            ("source = a\nwindow = 1,2,3,4\nsource = b\n", "source given twice"),
+            ("source = a\nwindow = 1,2,3,4\nlamp = a 1,2,3,4 #fff\nlamp = a 1,2,3,4 #fff\n", "lamp a twice"),
+            ("source = a\nwindow = 1,2,3,4\nlamp = a 1,2,3\n", "lamp = NAME"),
+            ("source = a\nwindow = 1,2,3,4\njust words\n", "not key = value"),
+        ]
+        for text, want in bad:
+            with self.assertRaises(R.RecipeError, msg=text) as c:
+                R.parse(text)
+            self.assertIn(want, str(c.exception), text)
+
+    def test_every_shipped_recipe_reads_and_has_its_prompt(self):
+        names = [f[:-7] for f in os.listdir(R.RECIPES) if f.endswith(".recipe")]
+        self.assertGreaterEqual(len(names), 6)
+        for n in names:
+            path, r = R.load(n)
+            self.assertTrue(r.get("game"), n)
+            prompt = os.path.join(R.PROMPTS, os.path.splitext(os.path.basename(r["source"]))[0] + ".prompt")
+            self.assertTrue(os.path.isfile(prompt), f"{n}: {prompt}")
+            # And its sidecar comes out whatever the game's table has.
+            for provided in (None, set(), {"game.speed", "lamp.start", "lamp.view1", "game.playing"}):
+                text, _ = S.generate(r, provided)
+                self.assertIn(f"lamp = {r['lamp'][0].split()[0]}", text) if r["lamp"] else None
+
+    def test_names_and_paths(self):
+        r = R.parse("source = gen/a.png\nwindow = 1,2,3,4\nname = foo\n")
+        self.assertEqual(R.source_path(r), os.path.join(R.ART, "gen", "a.png"))
+        self.assertTrue(R.frame_file("/x/park.recipe", r).endswith(os.path.join("frames", "park", "foo.webp")))
+        self.assertEqual(R.default_name({"game": "vf2"}, "/x/arena.recipe"), "vf2")
+
+
+class Sidecars(unittest.TestCase):
+    def setUp(self):
+        self.r = R.parse(GOOD)
+
+    def binds(self, text):
+        return [l for l in text.splitlines() if l.startswith("bind")]
+
+    def test_real_signals_come_first_and_the_controls_follow(self):
+        text, notes = S.generate(self.r, {"game.speed", "lamp.view1", "lamp.start"})
+        b = self.binds(text)
+        self.assertEqual(b[0], "bind = streaks game.speed 0.1 0.9 0.1 1 smooth 250")
+        self.assertEqual(b[1], "bind = streaks input.gas 0 1 0.1 1 smooth 350")
+        self.assertIn("bind = view1 lamp.view1", b)
+        self.assertEqual(b[b.index("bind = view1 lamp.view1") + 1], "bind = view1 input.view1 0 1 0.12 1 smooth 60")
+        self.assertIn("bind = go lamp.start", b)
+        self.assertIn("bind = go input.start 0 1 0.2 1 smooth 80", b)
+        self.assertEqual(notes, [])
+        self.assertIn("layer = streaks", text)
+        self.assertIn("keep = bottom 700-1220", text)
+        # This recipe has glass (key, flood), so the window is written: the alpha's areas may join.
+        self.assertIn("window = 360,90,1200,900", text)
+        plain, _ = S.generate(R.parse("source = a\nwindow = 1,2,30,40\n"), set())
+        self.assertNotIn("window =", plain)
+        forced, _ = S.generate(R.parse("source = a\nwindow = 1,2,30,40\nwindow_in_sidecar = yes\n"), set())
+        self.assertIn("window = 1,2,30,40", forced)
+
+    def test_a_game_without_the_signals_gets_the_controls_and_a_note_each(self):
+        text, notes = S.generate(self.r, set())
+        self.assertNotIn("game.speed", text)
+        self.assertNotIn("lamp.view1", text)
+        self.assertIn("bind = streaks input.gas 0 1 0.1 1 smooth 350", text)
+        self.assertEqual(len(notes), 3, notes)
+        text, _ = S.generate(self.r, None)
+        self.assertIn("input.view1", text)
+
+    def test_a_lamp_nothing_stands_in_for_is_steady_and_said(self):
+        r = R.parse("source = a\nwindow = 1,2,3,4\nlamp = l 1,2,3,4 #fff leader\nlamp = s 1,2,3,4 #fff steady 0.6\n"
+                    "spill = time_low\nstreaks = steady 0.35\nlamp = p 9,9,3,4 #fff playing\n")
+        text, notes = S.generate(r, {"game.time_low", "lamp.leader", "game.playing"})
+        self.assertIn("bind = l lamp.leader", text)
+        self.assertIn("bind = s input.start 0 1 0.6 0.6", text)
+        self.assertIn("bind = spill game.time_low 0 1 0 0.3 smooth 400 add", text)
+        self.assertIn("bind = streaks input.start 0 1 0.35 0.35", text)
+        self.assertIn("bind = p game.playing 0 1 0.3 1 smooth 200", text)
+        text, notes = S.generate(r, set())
+        self.assertNotIn("bind = spill", text)
+        self.assertTrue(any("no control stands for it" in n for n in notes), notes)
+        self.assertIn("bind = l input.start 0 1 0.3 0.3", text)
+
+    def test_unknown_what_is_refused(self):
+        r = R.parse("source = a\nwindow = 1,2,3,4\nlamp = l 1,2,3,4 #fff glow\n")
+        with self.assertRaises(R.RecipeError):
+            S.generate(r, set())
+
+    def test_the_sidecar_reads_with_the_players_reader_when_a_cli_is_built(self):
+        remodel = os.environ.get("REMODEL")
+        if not remodel or not os.path.exists(os.path.abspath(remodel)):
+            self.skipTest("REMODEL is not built")
+        conv, ident = (["magick"], None) if shutil.which("magick") else (["convert"], None)
+        if not shutil.which(conv[0]):
+            self.skipTest("no ImageMagick")
+        d = scratch("check")
+        img = os.path.join(d, "daytona.png")
+        subprocess.run(conv + ["-size", "400x300", "xc:#334", "-alpha", "set", "(", "-size", "400x300", "xc:none", "-fill", "white",
+                               "-draw", "rectangle 60,30 339,239", ")", "-compose", "DstOut", "-composite", "png32:" + img], check=True)
+        small = R.parse("source = a\nwindow = 60,30,280,210\nkey = 0,0,10,10\nlighting = cabinet\nstreaks = speed\n"
+                        "lamp = view1 10,260,30,30 #ff4a4a view1\nlamp = go 50,260,30,30 #fff start 0.2 1\n")
+        text, _ = S.generate(small, {"game.speed", "lamp.view1"})
+        with open(os.path.join(d, "daytona.txt"), "w") as f:
+            f.write(text)
+        p = subprocess.run([os.path.abspath(remodel), "bezel", "check", img, "--game", "daytona"], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
+class Generation(unittest.TestCase):
+    KEY = "sk-test-0123456789abcdef"
+
+    def test_openai_builds_the_request_from_the_environment(self):
+        url, headers, body = G.build_openai("a frame", {"OPENAI_API_KEY": self.KEY, "BEZEL_GEN_MODEL": "m1", "BEZEL_GEN_SIZE": "1536x1024"})
+        self.assertEqual(url, "https://api.openai.com/v1/images/generations")
+        self.assertEqual(headers["Authorization"], "Bearer " + self.KEY)
+        self.assertEqual(body, {"prompt": "a frame", "n": 1, "model": "m1", "size": "1536x1024"})
+        # BEZEL_GEN_API_KEY wins over OPENAI_API_KEY; the base URL is changeable.
+        url, headers, body = G.build_openai("p", {"BEZEL_GEN_API_KEY": "other-key-1234", "OPENAI_API_KEY": self.KEY,
+                                                  "BEZEL_GEN_BASE_URL": "http://localhost:8080/v1/", "BEZEL_GEN_QUALITY": "high"})
+        self.assertEqual(url, "http://localhost:8080/v1/images/generations")
+        self.assertEqual(headers["Authorization"], "Bearer other-key-1234")
+        self.assertEqual(body["quality"], "high")
+        self.assertNotIn("model", body)
+
+    def test_a_missing_key_names_the_variables_and_a_local_server_needs_none(self):
+        with self.assertRaises(G.GenError) as c:
+            G.build_openai("p", {})
+        self.assertIn("BEZEL_GEN_API_KEY", str(c.exception))
+        self.assertIn("OPENAI_API_KEY", str(c.exception))
+        url, headers, _ = G.build_openai("p", {"BEZEL_GEN_BASE_URL": "http://127.0.0.1:1234/v1"})
+        self.assertNotIn("Authorization", headers)
+        with self.assertRaises(G.GenError) as c:
+            G.build_openrouter("p", {"BEZEL_GEN_MODEL": "x/y"})
+        self.assertIn("OPENROUTER_API_KEY", str(c.exception))
+
+    def test_openrouter_builds_its_images_request(self):
+        url, headers, body = G.build_openrouter("a frame", {"OPENROUTER_API_KEY": self.KEY, "BEZEL_GEN_MODEL": "vendor/image-model"})
+        self.assertEqual(url, "https://openrouter.ai/api/v1/images")
+        self.assertEqual(headers["Authorization"], "Bearer " + self.KEY)
+        self.assertEqual(body["model"], "vendor/image-model")
+        self.assertEqual(body["prompt"], "a frame")
+        self.assertEqual(body["aspect_ratio"], "16:9")
+        self.assertEqual(body["response_format"], "b64_json")
+        with self.assertRaises(G.GenError) as c:
+            G.build_openrouter("p", {"OPENROUTER_API_KEY": self.KEY})
+        self.assertIn("BEZEL_GEN_MODEL", str(c.exception))
+        # The key is not used by the openai backend for openrouter, and not the other way round.
+        with self.assertRaises(G.GenError):
+            G.build_openai("p", {"OPENROUTER_API_KEY": self.KEY})
+
+    def test_responses_with_b64_json_or_a_url_parse(self):
+        import base64
+        raw = b"\x89PNG\r\n\x1a\nfake"
+        self.assertEqual(G.parse_images({"data": [{"b64_json": base64.b64encode(raw).decode()}]}), ("b64", raw))
+        self.assertEqual(G.parse_images({"data": [{"b64_json": "data:image/png;base64," + base64.b64encode(raw).decode()}]}), ("b64", raw))
+        self.assertEqual(G.parse_images({"created": 1, "data": [{"url": "https://x.example/a.png", "media_type": "image/png"}]}),
+                         ("url", "https://x.example/a.png"))
+        for bad in ({}, {"data": []}, {"data": [{}]}, {"data": "x"}):
+            with self.assertRaises(G.GenError, msg=bad):
+                G.parse_images(bad)
+        with self.assertRaises(G.GenError) as c:
+            G.parse_images({"error": {"message": "billing hard limit reached"}})
+        self.assertIn("billing hard limit reached", str(c.exception))
+
+    def test_secrets_and_authorization_headers_are_redacted(self):
+        t = G.redact(f"HTTP 401: Authorization: Bearer {self.KEY} and {self.KEY} again", [self.KEY])
+        self.assertNotIn(self.KEY, t)
+        self.assertIn("[redacted]", t)
+        self.assertNotIn("abcdef", G.redact("authorization=Bearer abcdefghijklmnop"))
+        self.assertEqual(G.strip_userinfo("https://user:pw@host.example:8443/v1/x?k=v"), "https://host.example:8443/v1/x")
+
+    def test_comfyui_puts_the_prompt_in_the_workflow_and_finds_the_image(self):
+        wf = json.dumps({"3": {"class_type": "CLIPTextEncode", "inputs": {"text": "__PROMPT__", "n": [1, 0]}}, "9": {"inputs": {"text": "bad"}}})
+        url, body = G.build_comfy("a frame, no text", wf, "http://127.0.0.1:8188/")
+        self.assertEqual(url, "http://127.0.0.1:8188/prompt")
+        self.assertEqual(body["prompt"]["3"]["inputs"]["text"], "a frame, no text")
+        self.assertEqual(body["prompt"]["9"]["inputs"]["text"], "bad")
+        with self.assertRaises(G.GenError):
+            G.build_comfy("p", json.dumps({"1": {"inputs": {"text": "none"}}}), "http://x")
+        with self.assertRaises(G.GenError):
+            G.build_comfy("p", "not json", "http://x")
+        done = {"abc": {"status": {"status_str": "success"}, "outputs": {"7": {"images": [{"filename": "o_00001_.png", "subfolder": "", "type": "output"}]}}}}
+        self.assertEqual(G.comfy_image(done, "abc"), ("o_00001_.png", "", "output"))
+        self.assertIsNone(G.comfy_image({}, "abc"))
+        self.assertIsNone(G.comfy_image({"abc": {"outputs": {}}}, "abc"))
+        with self.assertRaises(G.GenError):
+            G.comfy_image({"abc": {"status": {"status_str": "error"}}}, "abc")
+
+    def test_command_backends_come_from_the_file_and_the_environment(self):
+        d = scratch("backends")
+        f = os.path.join(d, "backends.txt")
+        with open(f, "w") as fh:
+            fh.write("# comment\nmine = echo hi > \"$OUT\"\n\nbad line\n")
+        t = G.templates({"BEZEL_GEN_CMD_OTHER": "true"}, f)
+        self.assertIn("codex", t)
+        self.assertEqual(t["mine"], 'echo hi > "$OUT"')
+        self.assertEqual(t["other"], "true")
+        self.assertIn("codex exec", t["codex"])
+
+    def test_a_command_backend_runs_and_the_backend_and_prompt_are_recorded(self):
+        d = scratch("run")
+        prompt = os.path.join(d, "p.prompt")
+        with open(prompt, "w") as fh:
+            fh.write("a wide frame, no text\n")
+        out = os.path.join(d, "out", "x.png")
+        env = {"BEZEL_GEN_CMD_COPY": 'cp "$PROMPT_FILE" "$OUT"', "OPENAI_API_KEY": self.KEY}
+        G.generate("x", backend="copy", prompt_file=prompt, out=out, env=env)
+        self.assertEqual(read(out), "a wide frame, no text\n")
+        rec = read(out + ".gen.txt")
+        self.assertIn("backend: copy", rec)
+        self.assertIn("a wide frame, no text", rec)
+        self.assertNotIn(self.KEY, rec)
+        # A command that makes nothing is an error naming its log; an unknown backend lists the known.
+        env = {"BEZEL_GEN_CMD_NOTHING": "true"}
+        with self.assertRaises(G.GenError) as c:
+            G.generate("x", backend="nothing", prompt_file=prompt, out=os.path.join(d, "y.png"), env=env)
+        self.assertIn("is not there", str(c.exception))
+        with self.assertRaises(G.GenError) as c:
+            G.generate("x", backend="nope", prompt_file=prompt, out=os.path.join(d, "z.png"), env={})
+        self.assertIn("openrouter", str(c.exception))
+        with self.assertRaises(G.GenError):
+            G.generate("x", backend="openai", prompt_file=os.path.join(d, "missing.prompt"), out=out, env={})
+
+    def test_the_prompts_follow_the_rules(self):
+        for f in os.listdir(R.PROMPTS):
+            text = read(os.path.join(R.PROMPTS, f)).lower()
+            self.assertIn("no text", text, f)
+            self.assertIn("original design", text, f)
+            self.assertNotIn("sega", text, f)
+
+
+class Cuts(unittest.TestCase):
+    def setUp(self):
+        try:
+            self.conv, self.ident = C.magick_cmds()
+        except SystemExit:
+            self.skipTest("no ImageMagick")
+
+    def test_a_synthetic_image_is_cut_with_a_clear_window_and_glass(self):
+        d = scratch("cut")
+        src = os.path.join(d, "src.png")
+        # 160x100: grey frame, black screen area 40..120 x 15..75, a black "sky" strip top-left.
+        subprocess.run(self.conv + ["-size", "160x100", "xc:#808890", "-fill", "black", "-draw", "rectangle 40,15 119,74",
+                                    "-draw", "rectangle 0,0 30,10", "png24:" + src], check=True)
+        r = R.parse("source = %s\nwindow = 40,15,80,60\nradius = 6\nkey = 0,0,35,12\nt0 = 5\nt1 = 20\n" % src)
+        out = os.path.join(d, "out", "f.png")
+        line = C.cut(r, out, self.conv, self.ident)
+        self.assertIn("window 40,15,80,60 radius 6", line)
+
+        def alpha(x, y):
+            v = subprocess.run(self.conv + [out, "-format", "%[fx:round(255*p{" + f"{x},{y}" + "}.a)]", "info:"], capture_output=True, text=True, check=True).stdout
+            return int(float(v))
+        self.assertEqual(alpha(80, 45), 0, "the window is clear")
+        self.assertEqual(alpha(10, 50), 255, "the frame is solid")
+        self.assertEqual(alpha(10, 5), 0, "black in a key area is glass")
+        self.assertEqual(alpha(40, 15), 255, "the window's corner is rounded, so its square corner stays solid")
+        self.assertEqual(alpha(46, 21), 0)
+        # The same recipe with the source missing is a clear error.
+        with self.assertRaises(SystemExit):
+            C.cut(R.parse("source = %s\nwindow = 1,1,5,5\n" % os.path.join(d, "none.png")), out, self.conv, self.ident)
+        # A window outside the picture is refused.
+        with self.assertRaises(SystemExit):
+            C.cut(R.parse("source = %s\nwindow = 100,50,80,60\n" % src), out, self.conv, self.ident)
+
+
+class Sheets(unittest.TestCase):
+    def test_the_contact_sheet_has_a_cell_for_every_state_and_size(self):
+        cells = {(s, z): f"a-{s}-{z}.png" for s, _, _ in H.STATES for z in H.SIZES[:2]}
+        cells[("idle", H.SIZES[0])] = "failed (exit 1), see a.log"
+        t = H.page("Frame a", [("a.webp", "daytona", cells)], H.SIZES[:2], ["note"])
+        self.assertEqual(t.count("<img"), 3)
+        self.assertIn("failed (exit 1)", t)
+        self.assertIn("in play", t)
+        self.assertIn("daytona", t)
+
+
+if __name__ == "__main__":
+    unittest.main()
