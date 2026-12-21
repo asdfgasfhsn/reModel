@@ -5,5 +5,5 @@ game.health.p1|0x510b2c:b|0 176|Player 1's health, 176 (0xb0) full at the start 
 game.health.p2|0x512b2c:b|0 176|The same for player 2 (the CPU opponent here), one player slot (0x2000) on: 94 at frame 1800 of the coin-start tour with the bar about half full in the picture, 176 at 1500, 7 at 2300
 game.wins.p1|0x50004f:b|0 2|Player 1's rounds won in this match, 2 to win (the default match). Rises as the round is decided: 0 to 1 at frame 2342 of the coin-start tour (a ring out), 1 to 2 by 3900, back to 0 for the next opponent (4500). The picture at 3000 shows one WIN box lit on P1's side
 game.wins.p2|0x500051:b|0 2|The same for player 2: 0 to 1 by frame 3000 and 2 by 4500 of the idle-P1 tour, where the CPU wins; the picture at 3500 shows one WIN box lit on P2's side and none on P1's
-event.round_win.p1|derived|-|A round won: the rounds-won word above rising (0 to 1 at frame 2342 of the coin-start tour, inside the gate)
+event.round_win.p1|derived|-|A round won: the rounds-won byte above rising (0 to 1 at frame 2342 of the coin-start tour, inside the gate)
 event.round_win.p2|derived|-|The same for player 2 (the idle-P1 tour)
