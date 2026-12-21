@@ -163,6 +163,109 @@ as without it: for `topskatr`, 0.04% coverage and 8.9% colour (1.6% over
 the texture-coordinate differences described above plus the two
 resolve filters.
 
+## The surround pass
+
+The player draws what is round the game's picture (the frame's art, the
+spill of the picture outwards, speed streaks, lamps, the frame's lighting;
+docs/play.md, "Bezels") in one pass over the window, after the picture and
+before the menu (`crates/play/src/surround_gpu.rs`, `surround.wgsl`,
+`surround_light.wgsl`). The pass is scissored to the area outside the picture
+and a thin band inside its edge (3.5% of the picture's height and 2 pixels),
+so the picture's middle costs nothing. With the spill or the lighting on it
+also copies the picture's rectangle out of the surface (`COPY_SRC`) and
+reduces it to a 64 x 48 eased copy in a second, tiny pass; the copy and the
+small copy are made every second draw (the ease is 0.12 s and sums the time;
+`--shot-frames` makes them every draw).
+The lighting (docs/play.md, "Bezel lighting") is the same pass: the frame's
+pixels read the small copy, with a 4 x 4 mean, the glow's blur (12 taps) and,
+from Cabinet, the reflection's blur (12 more); the glass's shadow and glare
+are arithmetic. Cabinet and Showroom differ in strengths only.
+
+Both passes are measured with timestamp queries round the pass alone (the
+encoder's, not a frame's): `cargo test -p remodel-play --release -- --ignored
+--nocapture surround_pass_cost`, a 4:3 picture covering 90% of the height, a
+grey opaque frame for the "opaque frame" rows, 140 runs each on an RTX 2080 SUPER, Vulkan (ms, the mean).
+The table sets the border-only draw (after) against the full-window pass it
+replaced (before):
+
+| | 1080p before | 1080p after | 4K before | 4K after |
+|---|---|---|---|---|
+| spill rows | 0.135 | 0.096 | 0.367 | 0.263 |
+| spill rows + streaks | 0.157 | 0.117 | 0.440 | 0.333 |
+| art only | 0.033 | 0.019 | 0.104 | 0.057 |
+| both + streaks + 5 lamps | 0.207 | 0.149 | 0.628 | 0.454 |
+| opaque frame, lighting off | 0.036 | 0.023 | 0.113 | 0.065 |
+| opaque frame, subtle | 0.244 | 0.130 | 0.790 | 0.377 |
+| opaque frame, cabinet | 0.305 | 0.192 | 0.993 | 0.569 |
+| opaque frame, showroom | 0.277 | 0.164 | 0.993 | 0.569 |
+| strips, subtle | 0.182 | 0.101 | 0.617 | 0.324 |
+| strips, showroom | 0.232 | 0.147 | 0.793 | 0.491 |
+
+The frame's art is drawn on the GPU too (`surround_frame.wgsl`). The player
+uploads the art, the gloss mask, the wings and the marquee once, as loaded
+(premultiplied, no mips; the gloss as two 8-bit channels). For each window size
+and layout (the slice edges, the picture, the fills, the wing and marquee
+rectangles: 220 floats from `Frame::draw`) the pass first **bakes** the frame:
+one pass over the window (`fs_bake`) finds each pixel's slice (the keep spans
+split the top and bottom bands), maps it to the source art and filters it
+exactly (linear going up, the area average of the pixel's box going down, kept
+inside its slice so nothing bleeds in), with the backdrop, the wings and their
+fade, the marquee, the "Plain frame" and the feather, into a
+window-sized `Rgba8Unorm` texture (and the gloss into an `R8Unorm` one). A
+frame then reads that texture once a pixel, so the sampling quality of a
+scaled frame costs nothing per frame. The bake runs again only when the size
+or the layout changes, on the GPU and with no CPU work, so a resize is right
+on the next frame and `--shot` at any size draws the same way. It costs the
+window's size in video memory (4 bytes a pixel, 33 MB at 4K; 1 more with a
+gloss mask), the CPU image's size, but on the GPU and made without waiting.
+
+The bake is held to the CPU composition it replaced by a test, and since then
+to stored small reference renders
+(`crates/play/src/surround_gpu/frame_refs/`), on synthetic art: no pixel of
+the 23 cases differs by more than 1 of 255 (slice seams included; 2 allowed),
+the gloss mask by more than 3 (4 allowed). On four real frames at 1920 x 1080,
+3840 x 1080 and 3840 x 2160 `--shot` against the CPU composition's differs by
+1 at most, except one frame with a soft alpha edge at its opening: a one-pixel
+line along the picture's bottom and right edge differs by 10 at most, because
+the CPU image left the backdrop's colour at alpha 0 there and the shader has
+none (art colour never exceeds its alpha over the picture). A cheaper first version, up to
+8 x 8 bilinear taps from a mip chain read every frame, differed by up to 17 and
+cost 2 to 4 times as much a frame; it was dropped for the bake.
+
+Costs, `surround_pass_cost` on the same card (ms, the mean; "drawn" rows
+take a real `Frame::draw` layout, art 1920 x 1080, the 32:9 row a window of
+that height, so 3840 x 1080 and 7680 x 2160), the per-frame draw alone:
+
+| | 1080p | 4K |
+|---|---|---|
+| art only (was 0.019 / 0.060) | 0.015 | 0.054 |
+| opaque frame, subtle (was 0.129 / 0.373) | 0.122 | 0.359 |
+| opaque frame, showroom (was 0.190 / 0.563) | 0.182 | 0.545 |
+| drawn frame, subtle | 0.125 | 0.411 |
+| drawn frame, showroom | 0.187 | 0.636 |
+| drawn wings at 32:9, subtle (3840 x 1080, 7680 x 2160) | 0.287 | 1.043 |
+
+The first draw at a new size also bakes (`surround_resize_cost`, layout, bake
+and draw to completion, median of runs on a machine with a desktop running):
+0.7 ms at 1080p, about 4 ms at 4K, about 6 ms for wings at 3840 x 1080 and
+about 17 ms at 7680 x 2160 (worst about twice that). Nothing waits for it:
+that frame is right.
+
+So the whole surround, lit, is about 0.2 ms at 1080p at most and about 0.6 ms
+at 4K, or 1.2% and 3.4% of a 60 Hz frame. Lighting is on by default with a
+frame (Subtle), so a frame costs 0.13 ms at 1080p and 0.38 ms at 4K instead
+of 0.02 and 0.07 with it Off; Off costs what it did. The art-only row has a
+see-through image (nothing written); an opaque frame adds the write of the
+window. Frame Off with Edge glow Off, or no frame and no lit strips (Lighting Off
+leaves the strips to egui), runs no pass at all; with lit strips the pass
+runs and draws them (one filtered read each pixel beside the picture).
+The surface being asked for `COPY_SRC` is the one change to what every player
+pays: it is asked for only while a job reads the picture back (the spill, the
+lighting; kept a little after the last job) or `--frame-log` does, and only
+where the surface's capabilities list it. Whether it costs the compositor
+anything on other drivers is not measured here, and a target that cannot be
+copied from leaves the spill black and the lighting off, the rest drawn.
+
 ## Texture packs
 
 `set_pack` takes a `model2::enhance::TexturePack` (the player's directory

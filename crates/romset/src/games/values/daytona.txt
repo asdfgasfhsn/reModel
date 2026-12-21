@@ -1,0 +1,4 @@
+# Daytona USA's named game values: NAME|ADDR:WIDTH[:signed|:float]|what it is, how it was found
+# (docs/uplift-studio.md, "Named values"; the same word is the surround's game.speed,
+# games/signals/daytona.txt). Work-RAM words found by running the game with `remodel ram search`.
+speed|0x505198:w|The car's speed as the speedometer shows it, km/h. Confirmed: found by search for a word that read 287, 293, 311 and 270 at frames 2300, 2400, 2600 and 2800 of the coin-start race with gas=0xff from frame 2100 (the speedometer digits read off rendered frames at those frames), then also 304 at 2500 and 318 at 2700. Beginner course, automatic; not checked on other courses
