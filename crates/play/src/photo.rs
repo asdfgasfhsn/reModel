@@ -510,7 +510,7 @@ fn multisampling(w: u32, h: u32, k: u32, cost: f64) -> u32 {
 /// What a fault says.
 fn fault_text(e: &gpu::GpuFault) -> String {
     match e {
-        gpu::GpuFault::OutOfMemory => "the GPU ran out of memory".into(),
+        gpu::GpuFault::OutOfMemory => "out of GPU memory".into(),
         gpu::GpuFault::Other(e) => e.clone(),
     }
 }
@@ -1291,7 +1291,8 @@ impl crate::Play {
                             core.renderer.photo_release();
                             return Err(format!("The photo could not be read back: {e}"));
                         }
-                        Err(gpu::GpuFault::OutOfMemory) => short.push(describe_sampling(w, h, k, msaa)),
+                        // The photo's size is the same at any step: a smaller
+                        // draw would not help the readback.
                         Err(e) => {
                             core.renderer.photo_release();
                             return Err(format!("The photo could not be read back: {}", fault_text(&e)));
