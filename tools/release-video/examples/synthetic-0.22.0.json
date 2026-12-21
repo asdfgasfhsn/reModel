@@ -1,0 +1,322 @@
+{
+ "template": "release",
+ "version": "0.22.0",
+ "_note": "Synthetic data object for 0.22.0, built from the Unreleased section of origin/bezels-b2 to exercise the pipeline with placeholder footage. Not the 0.22.0 video.",
+ "title": {
+  "text": "Your own bezels",
+  "src": [
+   "CHANGELOG: Your own bezels and covers (issue #27)"
+  ]
+ },
+ "repo": {
+  "text": "github.com/asdfgasfhsn/reModel",
+  "src": [
+   "README.md: From a [release](https://github.com/asdfgasfhsn/reModel/releases): put"
+  ]
+ },
+ "safe": {
+  "bottom": 246
+ },
+ "assets": {
+  "topskatr": "$ART/topskatr/topskatr.webp",
+  "kind-driving": "$ART/kind-driving/kind-driving.webp"
+ },
+ "hook": {
+  "art": "topskatr",
+  "window": {
+   "x": 441,
+   "y": 54,
+   "w": 1039,
+   "h": 780
+  },
+  "bars": 1.5,
+  "eyebrow": {
+   "text": "reModel 0.22.0",
+   "src": [
+    "=version"
+   ]
+  },
+  "headline": {
+   "text": "Your own bezels",
+   "src": [
+    "CHANGELOG: Your own bezels and covers (issue #27)"
+   ],
+   "accent": "bezels"
+  },
+  "lead": {
+   "text": "Frames round the picture that light up from what the game is doing.",
+   "src": [
+    "docs/bezels.md: A bezel is artwork round the game's picture",
+    "docs/bezels.md: make it light up from what the game is doing"
+   ]
+  },
+  "chips": [
+   {
+    "text": "game.speed",
+    "src": [
+     "CHANGELOG: `game.speed` for 10 games (Daytona USA, Sega Rally, Sega Touring Car, Super GT 24h"
+    ]
+   },
+   {
+    "text": "game.wipeout",
+    "src": [
+     "CHANGELOG: `game.wipeout` for Top Skater"
+    ]
+   },
+   {
+    "text": "lamps",
+    "src": [
+     "CHANGELOG: A frame's `.txt` can add layers, lamps, pictures and bindings"
+    ]
+   },
+   {
+    "text": "remodel bezel check",
+    "src": [
+     "CHANGELOG: `remodel bezel check FRAME [--game SET]` reads a frame"
+    ]
+   }
+  ]
+ },
+ "beats": [
+  {
+   "kind": "footage",
+   "id": "floods",
+   "bars": 2.5,
+   "shot": "ts-bail",
+   "eyebrow": {
+    "text": "01 · TOP SKATER · AN EXAMPLE FRAME",
+    "src": [
+     "CHANGELOG: `game.wipeout` for Top Skater"
+    ]
+   },
+   "captions": [
+    {
+     "from": 0,
+     "headline": {
+      "text": "Floods follow the speed",
+      "src": [
+       "CHANGELOG: `game.speed` for 10 games (Daytona USA, Sega Rally, Sega Touring Car, Super GT 24h"
+      ],
+      "accent": "speed"
+     }
+    },
+    {
+     "from": 130,
+     "headline": {
+      "text": "A bail cuts them",
+      "src": [
+       "CHANGELOG: `game.wipeout` for Top Skater",
+       "CHANGELOG: [attack MS] [release MS] [decay MS]"
+      ],
+      "accent": "cuts"
+     }
+    }
+   ],
+   "details": [
+    {
+     "text": "bind = fl1,fr1 game.speed .. add",
+     "src": [
+      "CHANGELOG: `game.speed` for 10 games (Daytona USA, Sega Rally, Sega Touring Car, Super GT 24h"
+     ],
+     "from": 0,
+     "to": 130
+    },
+    {
+     "text": "bind = fl1,..,fr3 game.wipeout .. release 60",
+     "src": [
+      "CHANGELOG: `game.wipeout` for Top Skater",
+      "CHANGELOG: [attack MS] [release MS] [decay MS]"
+     ],
+     "from": 130
+    }
+   ]
+  },
+  {
+   "kind": "compare",
+   "id": "gantry",
+   "bars": 2,
+   "shots": [
+    "gantry-a",
+    "gantry-b"
+   ],
+   "eyebrow": {
+    "text": "02 · DRIVING CABINETS",
+    "src": [
+     "CHANGELOG: found by game, then the cabinet's kind (`kind-driving`"
+    ]
+   },
+   "headline": {
+    "text": "One frame, every driving cabinet",
+    "src": [
+     "CHANGELOG: found by game, then the cabinet's kind (`kind-driving`"
+    ],
+    "accent": "every"
+   },
+   "labels": [
+    {
+     "text": "SEGA RALLY",
+     "src": [
+      "CHANGELOG: `game.speed` for 10 games (Daytona USA, Sega Rally, Sega Touring Car, Super GT 24h"
+     ]
+    },
+    {
+     "text": "DAYTONA USA",
+     "src": [
+      "CHANGELOG: `game.speed` for 10 games (Daytona USA, Sega Rally, Sega Touring Car, Super GT 24h"
+     ]
+    }
+   ]
+  },
+  {
+   "kind": "menu",
+   "id": "rows",
+   "bars": 1.5,
+   "eyebrow": {
+    "text": "03 · THE PICTURE PAGE",
+    "src": [
+     "CHANGELOG: Five Bezel rows on the Picture page, always there and in the same order"
+    ]
+   },
+   "headline": {
+    "text": "Five rows, always there",
+    "src": [
+     "CHANGELOG: Five Bezel rows on the Picture page, always there and in the same order"
+    ],
+    "accent": "Five"
+   },
+   "stills": [
+    {
+     "placeholder": true,
+     "label": "placeholder: the Picture page, Bezel rows",
+     "show": "1000,600"
+    }
+   ]
+  },
+  {
+   "kind": "terminal",
+   "id": "check",
+   "bars": 1.5,
+   "eyebrow": {
+    "text": "04 · YOUR OWN FRAME",
+    "src": [
+     "CHANGELOG: Your own bezels and covers (issue #27)"
+    ]
+   },
+   "headline": {
+    "text": "The player checks it",
+    "src": [
+     "CHANGELOG: `remodel bezel check FRAME [--game SET]` reads a frame"
+    ],
+    "accent": "checks"
+   },
+   "command": {
+    "text": "remodel bezel check bezels/daytona.png --game daytona",
+    "src": [
+     "CHANGELOG: `remodel bezel check FRAME [--game SET]` reads a frame"
+    ]
+   },
+   "output": {
+    "placeholder": true,
+    "lines": [
+     "(placeholder: the real report of the command goes here)",
+     "...",
+     "0 errors, 0 warnings"
+    ]
+   }
+  },
+  {
+   "kind": "list",
+   "id": "also",
+   "bars": 1.5,
+   "eyebrow": {
+    "text": "05 · ALSO IN THIS RELEASE",
+    "src": [
+     "CHANGELOG: Your own bezels and covers (issue #27)"
+    ]
+   },
+   "headline": {
+    "text": "Also in this release",
+    "src": [
+     "CHANGELOG: Your own bezels and covers (issue #27)"
+    ],
+    "accent": "release"
+   },
+   "rows": [
+    {
+     "text": "Aspect has a third choice, 16:9",
+     "src": [
+      "CHANGELOG: Aspect has a third choice, 16:9"
+     ]
+    },
+    {
+     "text": "Frame lighting: Off, Subtle, Cabinet or Showroom",
+     "src": [
+      "CHANGELOG: Off, Subtle, Cabinet or Showroom"
+     ]
+    },
+    {
+     "text": "Settings for a family of boards or a kind of cabinet",
+     "src": [
+      "CHANGELOG: Settings can be kept for every game on a family of boards, on one board revision or with one kind of cabinet"
+     ]
+    }
+   ]
+  }
+ ],
+ "end": {
+  "bars": 1,
+  "art": "kind-driving",
+  "eyebrow": {
+   "text": "Bezels",
+   "src": [
+    "CHANGELOG: Your own bezels and covers"
+   ]
+  },
+  "title": {
+   "text": "reModel 0.22.0",
+   "src": [
+    "=version"
+   ]
+  },
+  "lines": [
+   {
+    "text": "Bezels guide: docs/bezels.md",
+    "src": [
+     "docs/bezels.md: # Bezels: guide"
+    ]
+   },
+   {
+    "text": "Everything in this release: CHANGELOG.md",
+    "src": [
+     "README.md: [CHANGELOG.md](CHANGELOG.md): the tagged versions"
+    ]
+   }
+  ],
+  "url": {
+   "text": "github.com/asdfgasfhsn/reModel",
+   "src": [
+    "README.md: From a [release](https://github.com/asdfgasfhsn/reModel/releases): put"
+   ]
+  },
+  "limits": [
+   {
+    "text": "Frames draw for a game played alone or over the network.",
+    "src": [
+     "CHANGELOG: for a game played alone or over the network (`--host`, `--join`)"
+    ]
+   },
+   {
+    "text": "The frame text format is version 1 and may change.",
+    "src": [
+     "CHANGELOG: This sidecar format is version 1 and experimental, and may change"
+    ]
+   }
+  ],
+  "credit": {
+   "text": "Game picture: reModel's own render. Frame art: original, made for reModel.",
+   "src": [
+    "=fixed"
+   ]
+  }
+ }
+}

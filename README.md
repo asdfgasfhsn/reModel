@@ -136,6 +136,7 @@ Guides:
 - [docs/photo-mode.md](docs/photo-mode.md): the player's photo mode (free camera, time scrub, depth of field, captures).
 - [docs/replay.md](docs/replay.md): recording a played session (`make record`) and replaying it exactly without a window (`make replay`), to check that emulation changes leave real play alone.
 - [docs/web.md](docs/web.md): the browser build.
+- [docs/release-video.md](docs/release-video.md): the release-video tooling (build machine only): data object, claims check, stills check, footage interface, upload.
 - [site/README.md](site/README.md): the promo website, how it is built from your ROMs and published.
 - [docs/roms.md](docs/roms.md): the ROM sets, their boards and what each game needs.
 - [docs/variants.md](docs/variants.md): a survey of every clone (revision, region, hack) of the supported games, what each needs, and how they could show as versions of a title.

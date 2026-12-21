@@ -1,0 +1,8 @@
+{
+  "name": "remodel-release-video",
+  "private": true,
+  "type": "module",
+  "description": "reModel release videos: a deterministic HTML page captured frame by frame. No dependencies; node's own fetch, WebSocket and test runner.",
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test test/" }
+}

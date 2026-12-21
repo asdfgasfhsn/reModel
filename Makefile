@@ -1168,6 +1168,33 @@ site-serve: site ## Assemble the website and serve it on http://127.0.0.1:SITE_P
 site-deploy: site ## Publish the website: assemble it, then force-push SITE_OUT as the single commit of origin's gh-pages branch, which GitHub Pages serves (DRY_RUN=1: commit, don't push)
 	SITE_OUT=$(SITE_OUT) DRY_RUN=$(DRY_RUN) sh tools/site-deploy.sh
 
+##@ Release videos (docs/release-video.md; Node, ffmpeg, ImageMagick; build machine only)
+
+# DATA is the release's data object, OUT its build folder (git-ignored). REF/UNRELEASED say where the
+# claims check reads the CHANGELOG section from (a git ref, and "Unreleased" instead of VERSION).
+RV_DATA ?= $(or $(DATA),tools/release-video/releases/$(VERSION).json)
+# With DATA= and no VERSION=, the version (and so the output folder) comes from the data file.
+RV_VERSION = $(or $(VERSION),$(shell sed -n 's/^ *"version": *"\([0-9.]*\)".*/\1/p' $(RV_DATA) 2>/dev/null | head -1))
+RV_OUT  ?= out/release-video/$(RV_VERSION)
+RV_ARGS  = $(RV_DATA) --out $(RV_OUT) $(if $(SHOTS),--shots $(SHOTS)) $(if $(REF),--ref $(REF)) $(if $(UNRELEASED),--unreleased) $(if $(ALLOW_PLACEHOLDER),--allow-placeholder) $(if $(MAX_MB),--max-mb $(MAX_MB))
+
+release-video-doctor: ## Check node, ffmpeg and ImageMagick, and fetch into out/release-video/cache/ the pinned chrome-headless-shell and three OFL fonts (hashes verified; no project details are sent)
+	@node tools/release-video/doctor.mjs
+
+release-video-test: ## The release-video tests (claims check, layout checks, timeline, shots, youtube text): node's test runner, no network, a second; not part of check (it needs node, which the rest of check does not)
+	@cd tools/release-video && node --test test/
+
+release-video-claims: ## The claims check alone for VERSION (DATA=, REF=GITREF, UNRELEASED=1): every on-screen string must carry a src found word for word in that version's CHANGELOG section or a docs file
+	@node tools/release-video/claims.mjs $(RV_DATA) $(if $(REF),--ref $(REF)) $(if $(UNRELEASED),--unreleased) --out $(RV_OUT)/claims.txt
+
+release-video-stills: ## Build the page for VERSION, capture about a dozen frames, check the layout (nothing crosses its panel, the frame window or the safe area; text above the minimum size; the brand keeps its case; three frames recapture identically) and write sheet.png and sheet-phone.png under RV_OUT (default out/release-video/VERSION) (needs release-video-doctor; ALLOW_PLACEHOLDER=1 for stand-in footage, ART=DIR for frame art)
+	@test -n "$(RV_DATA)" -a -f "$(RV_DATA)" || { echo "release-video-stills: no data object $(RV_DATA); set VERSION=x.y.z or DATA=FILE"; exit 2; }
+	node tools/release-video/stills.mjs $(RV_ARGS)
+
+release-video: ## Make the release video for VERSION: stills check, then every frame captured into ffmpeg (H.264, 1920x1080, 57.5 fps, silent; MUSIC=1 is reserved), the poster, youtube.txt (title, description; no chapters) and report.txt under RV_OUT; the owner uploads it by hand. Options as release-video-stills, plus MAX_MB
+	@test -n "$(RV_DATA)" -a -f "$(RV_DATA)" || { echo "release-video: no data object $(RV_DATA); set VERSION=x.y.z or DATA=FILE"; exit 2; }
+	node tools/release-video/render.mjs $(RV_ARGS)
+
 ##@ Housekeeping
 
 CLEAN_DAYS ?= 2
