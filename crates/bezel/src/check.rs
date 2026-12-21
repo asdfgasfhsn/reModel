@@ -410,6 +410,7 @@ fn provided_by(game: &romset::Game) -> Vec<&'static str> {
 }
 
 /// Layers, lamps and binds.
+#[allow(clippy::too_many_arguments)]
 fn spec_report(
     r: &mut Report,
     sp: &spec::Spec,
