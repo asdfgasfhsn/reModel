@@ -1,0 +1,11 @@
+# Rail Chase 2's tours: LABEL|LENGTH|INPUT (docs/uplift-studio.md, "Tours").
+# Inputs only, from power-on; nothing taken from the ROMs.
+#
+# bench: what `make bench` runs (BENCH_STEPS, coin-start).
+bench|600000000|coin-start
+# Attract, two coins, start, the first stage with the shot held every 20 frames.
+coin-start|6000f|coin-start
+# The first stage with no input after the start: the enemies hit player 1 until the continue screen (for `ram show`).
+idle|9000f|coin1@1100-1104,coin1@1150-1154,start@1250-1254
+# Four coins, both starts, no input: both health bars fall.
+duo|9000f|coin1@1100-1104,coin1@1150-1154,coin1@1170-1174,coin1@1190-1194,start@1250-1254,start2@1250-1254

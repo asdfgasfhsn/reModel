@@ -157,6 +157,14 @@ Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky se
 5. Player 2's pointer (player 2's stick has the same mapping, channels 0
    and 2, *unmeasured*); a real light gun or Wiimote through a pointer.
 
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/rchase2.txt`. All found by running the game in reModel's own tools (the tours in `crates/romset/src/games/tours/rchase2.txt`, `make ram-search`, `remodel ram show`, states at marks drawn with `run --load-state`), in the first stage at the default settings; *unconfirmed* in the other stages, at other difficulties and in a linked game.
+
+- *Confirmed (by running it, 2026-12-22), in the table:* **health**, a byte per rider at work RAM `0x501e70` (player 1, FLINT) and `0x501e72` (player 2, MARY), 208 when full, down with each hit. The `idle` tour reads 208, 184, 164, 129, 99, 75, 25 at frames 3000, 3250, 3750, 4250, 4750, 5000, 5250, and the bar in the pictures at those frames is 1.00, 0.88, 0.79, 0.62, 0.47, 0.36 and 0.12 of its length, the same ratios; the game's DAMAGE! flash shows where it falls. Player 2's byte is 0 in a one-player ride and 208 in the `duo` tour (four coins, both starts), 202, 128, 26 at 3000, 4000, 5000 with player 2's bar nearly full, then about an eighth. After death player 1's byte reads out of range (`0xFF`, `0xFD`), so the level has `valid 0 208`. `event.hit.pN` is derived from the fall (there are no lives).
+- *Confirmed (by running it), in the table as a derived gate:* `game.playing.p1` and `.p2` are the health byte in 1 to 208: 0 in attract, filling from 54 at frame 1300 (the bar fills as the stage starts), 0xFF or 0 after death. The game's own credit flag was not found (the bytes that rise in play and fall at game over were not told from scene flags), so a rider who has been killed reads as not playing while the continue count runs.
+- *Not in the table:* **lives** and **ammo** (the game has neither: a bar, and a shot that does not run out), so there is no `event.life_lost` or `event.shot`. *Unconfirmed:* the maximum 208 at other difficulties (the game's setting was left at its default).
+
 ## Settings persistence
 
 - *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* the operator settings are in the **EEPROM only**. GAME ASSIGNMENTS (fifth row from EXIT; ADVERTISE SOUND and GAME DIFFICULTY changed) and COIN ASSIGNMENTS (sixth; 1PLAYER START CREDIT changed) both came back after a restart from `eeprom.bin` alone. The SRAM did not change when a setting did.

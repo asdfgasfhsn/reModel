@@ -1,0 +1,8 @@
+# Rail Chase 2's surround signals (docs/games/rchase2.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+gate.p1|0x501e70:b|ge 1 le 208|Player 1 is playing: the health byte below is in 1 to 208, which it is from the start press to death and 0 in attract, 0xFF or 0xFD (out of range) after death and at the continue screen. A gate from the health byte, not a flag of its own (confirmed by running the game: 0 at frame 1000 and in attract, 54 to 208 as the bar fills from 1300, in range down to the bar's end, 0xFF from 5750 of the idle tour)
+gate.p2|0x501e72:b|ge 1 le 208|The same for player 2 (0 in a one-player ride, 208 at 1500 of the duo tour, 0 after death)
+game.health.p1|0x501e70:b|0 208|valid 0 208|The health bar (FLINT's, bottom left), 208 full, falling with each hit, out of range after death. Confirmed by running the idle tour and matching the bar's length in the pictures at 3000, 3250, 3750, 4250, 4750, 5000 and 5250 (word 208, 184, 164, 129, 99, 75, 25: bar 1.00, 0.88, 0.79, 0.62, 0.47, 0.36, 0.12). The word at 0x5121d0 is a copy
+game.health.p2|0x501e72:b|0 208|valid 0 208|The same for player 2 (MARY's bar, bottom right). Confirmed by running the duo tour, 4 coins and both starts: 208 at 1500 and 2000, 202 at 3000, 128 at 4000, 26 at 5000, and the pictures at 3000 (both bars nearly full) and 5000 (player 1's about a third, player 2's about an eighth) agree
+event.hit.p1|derived|-|A hit on the player: the health word falling (read at each redraw against the last); the game's own DAMAGE! flash shows at 5000 of the idle tour where the word fell
+event.hit.p2|derived|-|The same for player 2 (the duo tour)
