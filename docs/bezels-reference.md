@@ -636,8 +636,12 @@ A table line turns the game's word into its 0 to 1 with a scale: `LO HI` (or
 field, or `over ADDR:WIDTH`, the word over a maximum the game keeps in a second
 word, for a gauge whose full value changes with the character or the opponent
 (Virtual-On's armour). An `over` level is absent while that maximum reads 0,
-and `valid A B` still tests the word itself. The format's full notes are at
-the top of `crates/romset/src/games/signals.rs`.
+and `valid A B` still tests the word itself. A gate line may test up to four
+words joined by ` & ` (`gate|0x5144b0:b|eq 7 & 0x513c80:b eq 3`), and holds
+while every one does, for a game where no one word marks play alone (Virtua
+Striker: its main state says a human game, its match state says a match, and
+the demo runs the match state too). Separate gate lines still OR. The format's
+full notes are at the top of `crates/romset/src/games/signals.rs`.
 
 **The play gate.** A game's attract demo moves the same words the game
 does (Daytona USA's speed reads 262 to 320 in its demo), so a table can

@@ -8,6 +8,7 @@
 //! NAME|ADDR:WIDTH[:signed|:float]|SCALE|note                   a level
 //! NAME|ADDR:WIDTH[:signed|:float]|SCALE|valid A B|note         a level, absent outside A..B
 //! gate[.p1|.p2]|ADDR:WIDTH|OP N [OP N]|note                    the game is being played
+//! gate[.p1|.p2]|ADDR:WIDTH|OP N [OP N] & ADDR:WIDTH OP N [OP N]|note   ... while every word holds
 //! lamp.NAME|REG|MASK|note                                      an output bit
 //! out.NAME|REG|MASK|note
 //! event.NAME|derived|-|note                                    an event confirmed for this game
@@ -36,7 +37,11 @@
 //! frame falls back to the controls and the lamps), and `game.playing` is 0.
 //! Lines `gate.p1` and `gate.p2` are the two players' own (`game.playing.p1`
 //! and `.p2`); any line holding is `game.playing`. Lamps and outputs are
-//! never gated: a cabinet's lamps blink in attract. A level named for a player
+//! never gated: a cabinet's lamps blink in attract. One gate line may test
+//! up to [`GATE_TERMS`] words, its terms joined by ` & `
+//! (`gate|0x5144b0:b|eq 7 & 0x513c80:b eq 3|note`): the line holds while
+//! every term holds, for a game whose play is one word's state and another's
+//! together. Separate lines still OR. A level named for a player
 //! (`.p1`, `.p2`) is also absent while that player's own gate line (if the table has
 //! one) does not hold.
 //!
@@ -405,13 +410,23 @@ pub struct LampDef {
     pub mask: u8,
 }
 
-/// A gate line: a word and what it must be.
+/// The most words one gate line tests (its terms joined by ` & `).
+pub const GATE_TERMS: usize = 4;
+
+/// A gate line: words and what each must be, all at once.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GateDef {
     /// 0: `gate` (any player), 1: `gate.p1`, 2: `gate.p2`.
     pub who: usize,
-    pub word: Word,
-    pub cond: Cond,
+    /// Each word and its test; the line holds while every one does.
+    pub terms: Vec<(Word, Cond)>,
+}
+
+impl GateDef {
+    /// Whether every term holds now (a word that cannot be read does not).
+    fn holds(&self, port: &dyn SignalPort) -> bool {
+        self.terms.iter().all(|(w, c)| w.read(port).is_some_and(|v| c.holds(v)))
+    }
 }
 
 /// What a game offers the surround.
@@ -519,13 +534,24 @@ pub fn parse(text: &str) -> Result<Table, String> {
             "gate.p2" => Some(2),
             _ => None,
         } {
-            let w: Vec<&str> = b.split_whitespace().collect();
-            let word = word(a, &bad)?;
-            let cond = Cond::parse(&w).ok_or_else(|| bad("a gate wants OP N [OP N], OP one of eq ne gt ge lt le"))?;
             if valid.is_some() {
                 return Err(bad("a gate has no valid range"));
             }
-            t.gates.push(GateDef { who, word, cond });
+            let want = "a gate wants OP N [OP N] (OP one of eq ne gt ge lt le), more words as & ADDR:WIDTH OP N [OP N]";
+            let mut parts = b.split('&');
+            let first: Vec<&str> = parts.next().unwrap_or("").split_whitespace().collect();
+            let mut terms = vec![(word(a, &bad)?, Cond::parse(&first).ok_or_else(|| bad(want))?)];
+            for p in parts {
+                let w: Vec<&str> = p.split_whitespace().collect();
+                let [addr, test @ ..] = w.as_slice() else {
+                    return Err(bad(want));
+                };
+                terms.push((word(addr, &bad)?, Cond::parse(test).ok_or_else(|| bad(want))?));
+            }
+            if terms.len() > GATE_TERMS {
+                return Err(bad(&format!("a gate line tests at most {GATE_TERMS} words")));
+            }
+            t.gates.push(GateDef { who, terms });
         } else if name.starts_with("lamp.") || name.starts_with("out.") {
             let Some(which) = OUTPUTS.iter().position(|o| *o == name) else {
                 return Err(bad(&format!("unknown {name} (known: {})", OUTPUTS.join(", "))));
@@ -673,7 +699,7 @@ impl Table {
                 // `gate` lines are every player's; `game.playing.pN` is its own gate's.
                 let mut mine = self.gates.iter().filter(|g| who == 0 || g.who == who).peekable();
                 if mine.peek().is_some() {
-                    *slot = Some(mine.any(|g| g.word.read(port).is_some_and(|v| g.cond.holds(v))) as u8 as f32);
+                    *slot = Some(mine.any(|g| g.holds(port)) as u8 as f32);
                 }
             }
             out.playing[0] == Some(1.0)
@@ -793,7 +819,12 @@ mod tests {
         for g in crate::games::ALL {
             let t = parse(crate::games::signals_text(g)).unwrap_or_else(|e| panic!("{}: {e}", g.id));
             // Every word a table reads is in the two work RAMs a game keeps its variables in.
-            let words = t.levels.iter().flatten().map(|l| l.word).chain(t.gates.iter().map(|g| g.word));
+            let words = t
+                .levels
+                .iter()
+                .flatten()
+                .map(|l| l.word)
+                .chain(t.gates.iter().flat_map(|g| g.terms.iter().map(|(w, _)| *w)));
             for w in words {
                 assert!(in_work_ram(&w), "{}: {:#x} is not in work RAM", g.id, w.addr);
             }
@@ -1066,6 +1097,60 @@ mod tests {
             assert_eq!(event(&e, "event.life_lost.p1"), Some(lost), "{lives}");
             assert_eq!(event(&e, "event.hit.p1"), Some(lost), "{lives}");
             assert_eq!(event(&e, "event.shot.p1"), Some(shot), "{ammo}");
+        }
+    }
+
+    /// A gate line of several words (` & `) holds while every one does; lines still OR.
+    #[test]
+    fn a_gate_of_several_words_holds_while_all_do_and_lines_still_or() {
+        let t = parse(
+            "game.speed|0x500002:w|100|n\n\
+             gate|0x500000:b|eq 7 & 0x500001:b eq 3|n\n\
+             gate|0x500004:b|eq 1|n\n",
+        )
+        .unwrap();
+        assert_eq!(t.gates.len(), 2);
+        assert_eq!(t.gates[0].terms.len(), 2);
+        let mut f = fake();
+        set16(&mut f, 2, 50);
+        let playing = |f: &Fake| t.read(f).playing[0];
+        assert_eq!(playing(&f), Some(0.0));
+        f.ram[0] = 7;
+        assert_eq!(playing(&f), Some(0.0), "one word of two is not enough");
+        assert_eq!(level(&t, &f, "game.speed"), None);
+        f.ram[1] = 3;
+        assert_eq!(playing(&f), Some(1.0));
+        assert_eq!(level(&t, &f, "game.speed"), Some(0.5));
+        f.ram[0] = 2;
+        assert_eq!(playing(&f), Some(0.0));
+        f.ram[4] = 1;
+        assert_eq!(playing(&f), Some(1.0), "another line still opens it");
+        // Two-sided tests in a term, up to four words, and the players' own lines.
+        let p = parse(
+            "gate.p1|0x500000:b|ge 1 le 2 & 0x500001:b ne 0 & 0x500002:b eq 1 & 0x500003:b eq 1|n\n\
+             gate.p2|0x500004:b|eq 1 & 0x500005:b eq 1|n\n",
+        )
+        .unwrap();
+        let mut f = fake();
+        f.ram[..6].copy_from_slice(&[2, 9, 1, 1, 1, 0]);
+        let r = p.read(&f);
+        assert_eq!((r.playing[0], r.playing[1], r.playing[2]), (Some(1.0), Some(1.0), Some(0.0)));
+        f.ram[0] = 3;
+        f.ram[5] = 1;
+        let r = p.read(&f);
+        assert_eq!((r.playing[0], r.playing[1], r.playing[2]), (Some(1.0), Some(0.0), Some(1.0)));
+        for bad in [
+            "gate|0x500000:b|eq 7 &|n",
+            "gate|0x500000:b|eq 7 & eq 3|n",
+            "gate|0x500000:b|eq 7 & 0x500001:b|n",
+            "gate|0x500000:b|eq 7 & 0x500001:q eq 3|n",
+            "gate|0x500000:b|eq 7 & 0x500001:b eq|n",
+            "gate|0x500000:b|& 0x500001:b eq 3|n",
+            "gate|0x500000:b|eq 7 && 0x500001:b eq 3|n",
+            "gate|0x500000:b|eq 1 & 0x500001:b eq 1 & 0x500002:b eq 1 & 0x500003:b eq 1 & 0x500004:b eq 1|n",
+            "gate|0x500000:b|eq 7 & 0x500001:b eq 3|valid 0 1|n",
+        ] {
+            assert!(parse(bad).is_err(), "{bad} should be refused");
         }
     }
 
