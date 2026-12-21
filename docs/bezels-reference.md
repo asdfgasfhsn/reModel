@@ -606,8 +606,9 @@ so it cannot say more or less than they do.
 <!-- signals-table:end -->
 
 Where a game has `game.playing`, its table has a play gate: a flag the game
-keeps (Virtua Cop and The House of the Dead, a byte for each player; Virtua
-Fighter 2, its phase byte) or one derived from the game's clock being above 0
+keeps (Virtua Cop and The House of the Dead, a byte for each player; the
+fighters, a byte the game sets while a round runs and clears in attract, the
+demo fights included) or one derived from the game's clock being above 0
 (Daytona USA, Sega Rally, the Touring Car, Indy 500, Manx TT, Motor Raid,
 Wave Runner, Desert Tank, Top Skater). Each game's page says which.
 
