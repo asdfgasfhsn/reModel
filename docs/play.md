@@ -2760,7 +2760,7 @@ controls let go while it is open, so nobody else's race is held up.
 
 **When a player leaves.** The game goes on for the players left. A player
 who quits (the Esc menu, closing the window), whose machine crashes or whose
-connection goes silent for 12 seconds is "gone" (the others show "Waiting for Sam · 7 s" meanwhile; 12 s rides out a freeze of the other PC of 6 s, issue #45) (a machine not heard from at all since the game began gets 30 seconds, so a slow
+connection goes silent for 12 seconds is "gone" (the others show "Waiting for Sam · 7 s" meanwhile, the whole time; 12 s rides out a freeze of the other PC of 6 s, issue #45; a lobby keeps its own 5 s) (a machine not heard from at all since the game began gets 30 seconds, so a slow
 start-up, with the game still loading when the others are running, is not a leave): a notice says so for a
 few seconds ("Sam left - racing on", or "Sam's connection was lost - racing
 on"; "racing on alone" when no one else is left), and the badge counts
@@ -2780,7 +2780,17 @@ leaving costs nothing of that kind. When the master's machine leaves, a second n
 `LinkPlay::master_leaves`): Sega Rally's next race waits for it, and Daytona's race
 can't finish without it (its lap count stops); other games say nothing more yet.
 
-**When it ends.** Only for a real error: if the machines' state checks
+A machine that is dropped but still running (its game froze past the timeout and woke up)
+is told, and ends: **"the other players carried on without this machine (nothing heard from
+it for 12 s); they dropped it and this game cannot rejoin"** (when it was another player
+that lost the connection: "(another player lost its connection to it)"; it ends once every
+player it still has has said so; a machine with none left that has not was dropped by its own
+timeout and races on alone). The others do not answer its pings meanwhile, so it cannot take
+its own wait for a live session. Every machine should run the same version: a 0.21.2 machine
+reads the notice as the others leaving ("racing on alone", it does not end), a 0.21.2 host
+brings its own 5 s timeout to the session, and a 0.21.2 joiner does not send the notice.
+
+**When it ends.** For a real error, or for a machine the others have dropped (above): if the machines' state checks
 disagree (every 60 frames each host hashes the records it feeds its link,
 the leavers' agreed last frames included; a damaged or misdelivered record
 shows) the session stops on every machine with the frame and both hashes.

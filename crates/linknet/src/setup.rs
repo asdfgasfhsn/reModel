@@ -50,6 +50,10 @@ const RETRY: Duration = Duration::from_millis(150);
 /// How long a joiner keeps asking a host that does not answer (not up yet, or the wrong address)
 /// before it says so: the host may be a few seconds behind, the way people start a game together.
 pub const HELLO_WAIT: Duration = Duration::from_secs(30);
+/// The lobby's own silence timeout: the session's ([`crate::SILENCE_TIMEOUT`], 12 s) is for a
+/// running game, where a frozen PC is waited for; a joiner that vanishes from the lobby still
+/// lingers 5 s, and a start that is not answered aborts after 10 s, as before issue #45.
+pub const LOBBY_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn send(net: &mut Net, to: SocketAddr, w: Writer) {
     net.send(to, &w.0);
@@ -325,7 +329,7 @@ impl Host {
             self.on_packet(&bytes, from);
         }
         let now = self.net.clock.now();
-        let timeout = self.cfg.timeout;
+        let timeout = self.cfg.timeout.min(LOBBY_TIMEOUT);
         for j in self.joiners.iter().filter(|j| now.duration_since(j.last_heard) >= timeout) {
             self.gone.push(j.name.clone());
         }
@@ -746,7 +750,7 @@ impl Join {
             }
             JoinPhase::Lobby { players, names, .. } => {
                 let (players, names) = (*players, names.clone());
-                if now.duration_since(self.last_heard) > self.cfg.timeout {
+                if now.duration_since(self.last_heard) > self.cfg.timeout.min(LOBBY_TIMEOUT) {
                     self.phase = JoinPhase::Done;
                     return JoinStatus::Failed("the host went away".into());
                 }
@@ -764,7 +768,7 @@ impl Join {
                     let params = params.clone();
                     return self.finish(params);
                 }
-                if now.duration_since(self.last_heard) > self.cfg.timeout {
+                if now.duration_since(self.last_heard) > self.cfg.timeout.min(LOBBY_TIMEOUT) {
                     self.phase = JoinPhase::Done;
                     return JoinStatus::Failed("the host went away before the start".into());
                 }

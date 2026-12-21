@@ -1177,7 +1177,15 @@ two-machine acceptance list).
      it sends it a `Bye` whose reason starts `dropped: ` (at once, and again,
      at most every 0.5 s, when more of the dropped machine's packets arrive).
      A reason is free text in the existing `Bye`, so the protocol does not
-     change. A host that has been told so by every host still in the session
+     change; a 0.21.2 host that receives it takes the sender as having left
+     (`depart`, not lost), races on alone and does not end, and does not send
+     it (so a 0.21.2 machine that is dropped is not told). The reason says
+     what is true: "nothing heard from it for N s" only when the sender's own
+     liveness check timed the host out (N is the silence it waited, 30 s for a
+     host not heard from since the game began), else "another player lost its
+     connection to it" (the drop came by a leave report). A notice is forgotten
+     when its sender is itself dropped, and a machine ends only while it has a
+     live host to be told by. A host that has been told so by every host still in the session
      ends with "the other players carried on without this machine (nothing
      heard from it for 12 s); they dropped it and this game cannot rejoin"
      (`End::Dropped`); told by only some, it drops nobody for it (a drop that
@@ -1601,7 +1609,7 @@ machine shows over a session (`crates/play/src/netsim.rs`, `verdicts_*`):
 | a 4 s outage both ways at 30 s | fine, "No records" at 32 s, Network spikes at 36 s (the records the outage made late), fine at 41 s, in that order |
 | three machines, 20 ms plus up to 70 ms each way between the second and third only, 40 to 70 s | fine, Network spikes on all three at 44 s, fine at 52 to 53 s, Network spikes at 60 s, fine at 67 to 68 s (before every pair counted: the first machine fine throughout, or ahead) |
 | three machines, the third at 90% from 20 s, leaves at 40 s | Slow about the third on the other two, Settling, fine; each change logged, and `net.txt` credits no holds to the one left |
-| three machines, the third's game stops 1.1 s at 40 s and 0.4 s again 350 ms after (issue #54) | fine, "p3 paused for 1.1 s" on all three at 43.9 s (on the third, "This machine stopped"), fine at 48.9 s; never Slow, D 2 throughout (sharp; in the bare link both profiles keep D 2 and the target 2) |
+| three machines, the third's game stops 1.1 s at 40 s and 0.4 s again 350 ms after (issue #54) | fine, "p3 paused for 1.1 s" on all three at 43.9 s (on the third, "This machine paused"), fine at 48.9 s; never Slow, D 2 throughout (sharp; in the bare link both profiles keep D 2 and the target 2) |
 | three machines, the third at 90% from 40 s | fine, then Slow about the third on all three (43 s) |
 
 In real players (`make link-boot-matrix`, Sega Rally, Over Rev and Indy 500, scenarios a c d

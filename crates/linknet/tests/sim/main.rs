@@ -1276,3 +1276,175 @@ fn a_12_s_timeout_rides_out_a_6_s_freeze_of_the_host() {
     assert!(matches!(w.m[0].trace.ended, Some((_, linknet::End::Dropped(_)))), "{:?}", w.m[0].trace.ended);
     assert!(w.m[1].trace.ended.is_none() && w.m[2].trace.ended.is_none());
 }
+
+// ---- Dropped notices: who ends, who races on, and mixed versions (issue #45 review) ----
+
+#[test]
+fn dropped_a_stale_notice_does_not_end_a_survivor_when_its_last_peer_quits() {
+    // Machine 2 stops hearing machine 0 at 30 s (0 -> 2 dead) and cannot reach machine 1 (2 -> 1
+    // dead), so its leave report never gets to 1. It drops 0 at 35 s and tells it "dropped:";
+    // 1 times 2 out, 0 does at 40 s: they race on as a pair. At 50 s machine 1 quits with a
+    // goodbye: machine 0 races on alone and must not end as "dropped" for 2's old notice.
+    let mut plans = vec![Plan::default(), Plan::at(0.004), Plan::at(0.008)];
+    plans[1].leave = Some((50.0, Exit::Quit));
+    let mut w = World::link(3, &short_timeout(), plans, |n| n.set_all(lo()));
+    w.run_until(30.0);
+    w.net.set_link(0, 2, dead());
+    w.net.set_link(2, 1, dead());
+    w.run_until(48.0);
+    assert!(w.m[0].trace.ended.is_none() && w.m[1].trace.ended.is_none(), "the pair races on");
+    w.run_until(60.0);
+    assert!(w.m[0].trace.ended.is_none(), "machine 0 races on alone, ended {:?}", w.m[0].trace.ended);
+    assert_eq!(w.m[0].end.link.sess.live_peers(), 0);
+}
+
+#[test]
+fn dropped_the_reason_says_only_what_is_true() {
+    // Machine 2 hears nobody from 30 s (their packets to it are dead); they hear it. It drops
+    // both on its own timeout and tells them so ("nothing heard from it for 5 s": its own
+    // silence, true). The one it told first reports the other's loss to the other: what that one
+    // is told by its peer, who did not time it out, says no more than the connection was lost.
+    let mut w =
+        World::link(3, &short_timeout(), vec![Plan::default(), Plan::at(0.004), Plan::at(0.008)], |n| n.set_all(lo()));
+    w.run_until(30.0);
+    w.net.set_link(0, 2, dead());
+    w.net.set_link(1, 2, dead());
+    w.run_until(45.0);
+    let mut told = Vec::new();
+    for m in &w.m {
+        if let Some((_, linknet::End::Dropped(why))) = &m.trace.ended {
+            told.push(why.clone());
+        }
+    }
+    assert!(!told.is_empty(), "someone is told");
+    for why in &told {
+        assert!(why == "nothing heard from it for 5 s" || why == "another player lost its connection to it", "{why}");
+    }
+}
+
+#[test]
+fn dropped_partition_a_b_with_c_seeing_both() {
+    // Links 0<->1 dead from 30 s; 2 sees both. Exactly one of 0/1 is dropped by everyone, the
+    // other races on with 2; no desync.
+    let lobby = short_timeout();
+    let plans = vec![Plan::default(), Plan::at(0.004), Plan::at(0.008)];
+    let mut w = World::link(3, &lobby, plans, |n| n.set_all(lo()));
+    w.run_until(30.0);
+    w.net.set_both(0, 1, dead());
+    w.run_until(60.0);
+    for i in 0..3 {
+        eprintln!(
+            "m{i}: live {} ended {:?} passed {}",
+            w.m[i].end.link.sess.live_peers(),
+            w.m[i].trace.ended,
+            w.m[i].trace.passed
+        );
+    }
+    let ended: Vec<usize> = (0..3).filter(|&i| w.m[i].trace.ended.is_some()).collect();
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    assert!(matches!(w.m[ended[0]].trace.ended, Some((_, linknet::End::Dropped(_)))));
+    assert!(w.m[2].trace.ended.is_none());
+}
+
+#[test]
+fn dropped_four_hosts_a_frozen_joiner_is_told_by_all() {
+    let lobby = short_timeout();
+    let mut plans = vec![Plan::default(), Plan::at(0.004), Plan::at(0.008), Plan::at(0.012)];
+    plans[2].stops = vec![(30.0, 7.0)];
+    let mut w = World::link(4, &lobby, plans, |n| n.set_all(lo()));
+    w.run_until(60.0);
+    for i in 0..4 {
+        eprintln!("m{i}: live {} ended {:?}", w.m[i].end.link.sess.live_peers(), w.m[i].trace.ended);
+    }
+    assert!(matches!(w.m[2].trace.ended, Some((_, linknet::End::Dropped(_)))));
+    for i in [0, 1, 3] {
+        assert!(w.m[i].trace.ended.is_none());
+        assert_eq!(w.m[i].end.link.sess.live_peers(), 2);
+    }
+}
+
+#[test]
+fn dropped_one_way_loss_from_one_host_only() {
+    // Only host 0 stops hearing machine 2 (2->0 dead) for good from 30 s. 0 drops 2; its report
+    // spreads; 2 is told by both and ends; 0 and 1 race on.
+    let lobby = short_timeout();
+    let plans = vec![Plan::default(), Plan::at(0.004), Plan::at(0.008)];
+    let mut w = World::link(3, &lobby, plans, |n| n.set_all(lo()));
+    w.run_until(30.0);
+    w.net.set_link(2, 0, dead());
+    w.run_until(60.0);
+    for i in 0..3 {
+        eprintln!("m{i}: live {} ended {:?}", w.m[i].end.link.sess.live_peers(), w.m[i].trace.ended);
+    }
+    assert!(matches!(w.m[2].trace.ended, Some((_, linknet::End::Dropped(_)))));
+    assert!(w.m[0].trace.ended.is_none() && w.m[1].trace.ended.is_none());
+}
+
+// Mixed versions: `sess.old` makes a machine behave as 0.21.2 does on these paths (no notices
+// sent or taken, the pings of dropped hosts answered).
+
+fn mixed(n: usize, old: &[usize], plans: Vec<Plan>, setup: impl Fn(&mut World<LinkEnd>)) -> World<LinkEnd> {
+    let lobby = short_timeout();
+    let mut w = World::link(n, &lobby, plans, |net| net.set_all(lo()));
+    for &i in old {
+        w.m[i].end.link.sess.old = true;
+    }
+    setup(&mut w);
+    w
+}
+
+fn dump(tag: &str, w: &World<LinkEnd>) {
+    for i in 0..w.m.len() {
+        eprintln!(
+            "{tag} m{i}: live {} ended {:?} passed {}",
+            w.m[i].end.link.sess.live_peers(),
+            w.m[i].trace.ended.as_ref().map(|(t, e)| format!("{t:.2} {e}")),
+            w.m[i].trace.passed
+        );
+    }
+}
+
+#[test]
+fn dropped_mixed_old_host_frozen_new_joiners() {
+    let mut plans = vec![Plan::default(), Plan::at(0.004), Plan::at(0.008)];
+    plans[0].stops = vec![(30.0, 7.0)];
+    let mut w = mixed(3, &[0], plans, |_| {});
+    w.run_until(60.0);
+    dump("old host frozen", &w);
+    for i in 1..3 {
+        assert!(w.m[i].trace.ended.is_none());
+        assert_eq!(w.m[i].end.link.sess.live_peers(), 1);
+    }
+}
+
+#[test]
+fn dropped_mixed_new_host_frozen_one_old_joiner() {
+    let mut plans = vec![Plan::default(), Plan::at(0.004), Plan::at(0.008)];
+    plans[0].stops = vec![(30.0, 7.0)];
+    let mut w = mixed(3, &[1], plans, |_| {});
+    w.run_until(60.0);
+    dump("new host frozen, old joiner 1", &w);
+    for i in 1..3 {
+        assert!(w.m[i].trace.ended.is_none());
+        assert_eq!(w.m[i].end.link.sess.live_peers(), 1);
+    }
+}
+
+#[test]
+fn dropped_mixed_one_way_loss_old_victim() {
+    // 0 stops hearing 2 (old) from 30 s. 0 drops 2 and tells it; 2 (old) takes the notice as 0
+    // leaving and reports so to 1.
+    let plans = vec![Plan::default(), Plan::at(0.004), Plan::at(0.008)];
+    let mut w = mixed(3, &[2], plans, |_| {});
+    w.run_until(30.0);
+    w.net.set_link(2, 0, dead());
+    w.run_until(60.0);
+    dump("one-way, old victim", &w);
+    // As between two 0.21.2 machines, the old one's report makes the others drop each other (the
+    // leave reports keep every machine's drops the same); what is new is only that the machine 1
+    // dropped says so, truthfully, instead of sitting on its frame. Machine 2 and 1 race on.
+    assert!(w.m[2].trace.ended.is_none() && w.m[1].trace.ended.is_none());
+    if let Some((_, end)) = &w.m[0].trace.ended {
+        assert_eq!(end.to_string(), "the other players carried on without this machine (another player lost its connection to it); they dropped it and this game cannot rejoin");
+    }
+}
