@@ -1147,3 +1147,69 @@ fn surround_resize_cost() {
         );
     }
 }
+
+/// The images' bake is held to twice the window's area and 8192 a side, whatever the
+/// device holds: the images over that are left out whole, in order, and said.
+#[test]
+fn the_image_bake_is_capped_in_area() {
+    let pic = [400, 400, 200, 200];
+    let full = [0.0, 0.0, 1000.0, 1000.0];
+    let (lay, size, left_out) = image_layout(&[full, full, full], pic, [1000, 1000], 16384);
+    assert_eq!(left_out, [2], "two fit in two windows' area, the third does not");
+    assert!(lay[2].iter().all(|b| b[2] == 0.0));
+    assert!(lay[0][0][2] > 0.0 && lay[1][0][2] > 0.0);
+    assert!(size[0] <= 8192 && size[1] <= 8192, "{size:?}");
+    // A side over 8192 is never made, on a device that could.
+    let (_, _, left_out) = image_layout(&[[0.0, 0.0, 9000.0, 100.0]], [0, 50, 10, 10], [9000, 9000], 16384);
+    assert_eq!(left_out, [0]);
+}
+
+/// A frame with a picture over the device's texture size is not drawn (and is said once):
+/// no texture is made, no validation error, and the rest of the pass is as without a frame.
+#[test]
+fn a_frame_over_the_device_limit_is_not_drawn() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut s = Surround::new(&device, FORMAT);
+    s.max_dim = 2048; // a device whose textures are 2048 a side
+    let big = Image { id: 5, pixels: Arc::new(egui::ColorImage::filled([4096, 8], egui::Color32::from_gray(200))) };
+    let mut with = job(Mode::Art);
+    with.frame = Some(draw_of(&big, None));
+    let t = scene(&device, &queue);
+    s.draw(&device, &queue, &t, &with);
+    let with_px = read(&device, &queue, &t);
+    assert!(s.frame_tex.is_none() && s.baked.is_none(), "nothing of the frame is uploaded or baked");
+    assert_eq!(s.said.len(), 1, "said once for the load");
+    let t = scene(&device, &queue);
+    s.draw(&device, &queue, &t, &with);
+    assert_eq!(s.said.len(), 1, "not again each frame");
+    let t = scene(&device, &queue);
+    s.draw(&device, &queue, &t, &job(Mode::Art));
+    assert_eq!(with_px, read(&device, &queue, &t), "drawn as without a frame");
+    // Within the limit it is drawn.
+    s.max_dim = 4096;
+    let t = scene(&device, &queue);
+    s.draw(&device, &queue, &t, &with);
+    assert!(s.frame_tex.is_some());
+}
+
+/// A target that cannot be copied from (a surface the platform gives no `COPY_SRC`) has
+/// the spill left dark and the lighting off, and the rest still draws: no copy is made, no
+/// validation error.
+#[test]
+fn a_target_without_copy_src_draws_without_the_copy() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut s = Surround::new(&device, FORMAT);
+    let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+    let t = texture(&device, "no copy_src", [320, 240], FORMAT, usage);
+    let mut j = job(Mode::Both);
+    j.frame = Some(frame_round(320, 240, j.pic));
+    j.light = Lighting::Cabinet;
+    for _ in 0..3 {
+        s.draw(&device, &queue, &t, &j);
+    }
+    assert!(s.copy.is_none() && !s.primed, "the picture is never copied out");
+    // The same job on a copyable target does copy.
+    let t = scene(&device, &queue);
+    s.draw(&device, &queue, &t, &j);
+    assert!(s.primed);
+}

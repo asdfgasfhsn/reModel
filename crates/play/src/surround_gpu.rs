@@ -233,17 +233,27 @@ fn image_strips(r: [f32; 4], pic: [u32; 4], target: [u32; 2]) -> [[f32; 4]; 4] {
     out
 }
 
+/// The most a side of the images' bake is, whatever the device holds.
+const BAKE_MAX_SIDE: u32 = 8192;
+
+/// The bake's area in all, as a multiple of the window's: more images than that
+/// are left out (the bake costs a pass over its area when the frame is made).
+const BAKE_AREA_WINDOWS: u64 = 2;
+
 /// What the images' bake holds: per image and strip its rectangle in the bake (x, y, w, h;
 /// zero width: none), the bake's size, and the images left out because their strips do not
-/// all fit in `limit` (the device's largest texture) a side. The strips are shelf-packed
-/// image by image.
+/// all fit in `limit` (the device's largest texture, and never over `BAKE_MAX_SIDE`) a
+/// side, or take the bake over `BAKE_AREA_WINDOWS` windows' area in all. The strips are
+/// shelf-packed image by image.
 fn image_layout(
     rects: &[[f32; 4]],
     pic: [u32; 4],
     target: [u32; 2],
     limit: u32,
 ) -> (Vec<[[f32; 4]; 4]>, [u32; 2], Vec<usize>) {
-    let limit = limit.clamp(1, 16384);
+    let limit = limit.clamp(1, BAKE_MAX_SIDE);
+    let max_area = BAKE_AREA_WINDOWS * target[0] as u64 * target[1] as u64;
+    let mut area = 0u64;
     let mut out = vec![[[0.0f32; 4]; 4]; rects.len()];
     let mut left_out = Vec::new();
     let (mut x, mut y, mut row, mut width) = (0u32, 0u32, 0u32, 0u32);
@@ -253,6 +263,7 @@ fn image_layout(
         let (mut tx, mut ty, mut trow, mut twidth) = (x, y, row, width);
         let mut placed = [[0.0f32; 4]; 4];
         let mut fits = true;
+        let mut tarea = area;
         for (k, st) in strips.iter().enumerate() {
             if st[2] <= 0.0 {
                 continue;
@@ -265,7 +276,8 @@ fn image_layout(
             if tx + w > limit {
                 (tx, ty, trow) = (0, ty + trow, 0);
             }
-            if ty + h > limit {
+            tarea += w as u64 * h as u64;
+            if ty + h > limit || tarea > max_area {
                 fits = false;
                 break;
             }
@@ -278,11 +290,35 @@ fn image_layout(
             left_out.push(i);
         } else if placed.iter().any(|b| b[2] > 0.0) {
             (x, y, row, width) = (tx, ty, trow, twidth);
+            area = tarea;
             out[i] = placed;
         }
     }
     let height = out.iter().flatten().map(|r| (r[1] + r[3]) as u32).max().unwrap_or(0);
     (out, [width, height], left_out)
+}
+
+/// What the images' bake holds for one frame of the window (`image_layout`).
+#[derive(Default)]
+struct ImageBake {
+    lay: Vec<[[f32; 4]; 4]>,
+    size: [u32; 2],
+}
+
+/// The side of the largest of a frame's sources, and which one it is.
+fn largest_source(s: &crate::bezel_frame::Sources) -> (u32, &'static str) {
+    let all = [
+        ("art", s.art.as_ref()),
+        ("gloss", s.gloss.as_ref()),
+        ("left wing", s.wings[0].as_ref().map(|w| &w.0)),
+        ("right wing", s.wings[1].as_ref().map(|w| &w.0)),
+        ("marquee", s.marquee.as_ref()),
+        ("images", s.images.as_ref().map(|a| &a.tex)),
+    ];
+    all.into_iter()
+        .filter_map(|(n, t)| t.map(|t| (t.size[0].max(t.size[1]), n)))
+        .max_by_key(|(side, _)| *side)
+        .unwrap_or((0, ""))
 }
 
 /// A frame's sources on the GPU: the art, gloss mask, wings and marquee.
@@ -518,6 +554,8 @@ impl Surround {
     fn params(
         &mut self,
         job: &Job,
+        frame: Option<&Draw>,
+        images: &ImageBake,
         target: [u32; 2],
         (anim_dt, ease_dt): (f32, f32),
         snap: bool,
@@ -538,14 +576,14 @@ impl Surround {
         if job.streaks() {
             flags |= 4;
         }
-        if job.frame.is_some() {
+        if frame.is_some() {
             flags |= 8;
         } else if job.strip.is_some() {
             flags |= 16;
         }
         if light != Lighting::Off {
             flags |= 32;
-            if job.frame.as_ref().is_some_and(|d| d.gloss) {
+            if frame.is_some_and(|d| d.gloss) {
                 flags |= 64;
             }
             let (lit, lit2) = bezel_light::strengths(light).params();
@@ -563,7 +601,7 @@ impl Surround {
         p[10] = out.spill;
         p[11] = flags as f32;
         let (a, cap) = surround::ease_params(ease_dt);
-        let n = if job.frame.is_some() { job.lamps.len().min(job.spec.lamps.len()).min(MAX_LAMPS) } else { 0 };
+        let n = if frame.is_some() { job.lamps.len().min(job.spec.lamps.len()).min(MAX_LAMPS) } else { 0 };
         p[12] = a;
         p[13] = cap;
         p[14] = snap as u8 as f32;
@@ -581,15 +619,14 @@ impl Surround {
         for i in 0..MAX_LAMPS {
             p[P_LAMP_CLIP + i * 4..P_LAMP_CLIP + 2 + i * 4].copy_from_slice(&[-1.0e9, 1.0e9]);
         }
-        if let Some(d) = job.frame.as_ref() {
+        if let Some(d) = frame {
             // A lamp on a wing lights only the wing's visible columns.
             for (i, c) in d.lamp_clips.iter().enumerate().take(n) {
                 p[P_LAMP_CLIP + i * 4..P_LAMP_CLIP + 2 + i * 4].copy_from_slice(c);
             }
             if let Some(atlas) = d.sources.images.as_ref().filter(|a| images_agree(&job.spec, d, a)) {
                 let n = d.images.len().min(MAX_IMAGES);
-                let rects: Vec<[f32; 4]> = d.images[..n].iter().map(|pl| pl.rect).collect();
-                let (bake, _, _) = image_layout(&rects, job.pic, target, self.max_dim);
+                let bake = &images.lay;
                 p[157] = n as f32;
                 for (i, pl) in d.images[..n].iter().enumerate() {
                     let (s, f) = (atlas.rects[i], pl.full);
@@ -639,6 +676,8 @@ impl Surround {
             return;
         }
         self.last_used = now;
+        let frame = self.usable_frame(job);
+        let images = frame.map(|d| self.image_bake(job, d, [tw, th])).unwrap_or_default();
         // The streaks' clock and the bindings stand still while paused.
         let anim_dt = surround::anim_dt(dt, job.paused);
         self.clock = (self.clock + anim_dt) % 3600.0;
@@ -665,14 +704,14 @@ impl Surround {
         let snap = job.snap || !self.primed;
         self.copy_dt = if wants_copy { self.copy_dt + dt } else { 0.0 };
         let copy_now = copy_due(wants_copy, snap, job.dt.is_some(), self.skipped);
-        let params = self.params(job, [tw, th], (anim_dt, self.copy_dt), snap, light);
+        let params = self.params(job, frame, &images, [tw, th], (anim_dt, self.copy_dt), snap, light);
         let mut bytes = [0u8; PARAMS_F32 * 4];
         for (o, f) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(params.iter()) {
             o.copy_from_slice(&f.to_le_bytes());
         }
         queue.write_buffer(&self.uniforms, 0, &bytes);
         // The strips' art, uploaded when new; the frame's sources, once.
-        let strip_img = job.strip.as_ref().filter(|_| job.frame.is_none()).map(|s| &s.0);
+        let strip_img = job.strip.as_ref().filter(|_| frame.is_none()).map(|s| &s.0);
         let mut changed = false;
         match strip_img {
             None => changed |= self.art.take().is_some(),
@@ -697,7 +736,7 @@ impl Surround {
                 changed = true;
             }
         }
-        match &job.frame {
+        match frame {
             None => changed |= self.frame_tex.take().is_some(),
             Some(d) if self.frame_tex.as_ref().is_some_and(|f| f.id == d.sources.id) => {}
             Some(d) => {
@@ -705,10 +744,10 @@ impl Surround {
                 changed = true;
             }
         }
-        match &job.frame {
+        match frame {
             Some(d) => {
                 queue.write_buffer(&self.frame_buf, 0, &f32_bytes(&d.params[..]));
-                changed |= self.bake_frame(device, enc, d, [tw, th], job.pic);
+                changed |= self.bake_frame(device, enc, d, [tw, th], job.pic, &images);
             }
             None => changed |= self.baked.take().is_some(),
         }
@@ -718,7 +757,7 @@ impl Surround {
         let band = band(job.pic[3]);
         // Art over the picture's middle (worked out when it was loaded) draws the
         // whole window.
-        let full = full_window(job);
+        let full = frame.is_some_and(|d| d.middle);
         // (A target that cannot be copied from leaves the spill black.)
         if copy_now {
             self.encode_small(device, enc, target, job.pic);
@@ -764,6 +803,49 @@ impl Surround {
         }
     }
 
+    /// The player's frame as this pass can draw it: None (and the frame is drawn as
+    /// if there were none, the strips and the rest still are) when one of its pictures
+    /// is larger on a side than the device's textures, said once for each load.
+    fn usable_frame<'a>(&mut self, job: &'a Job) -> Option<&'a Draw> {
+        let d = job.frame.as_ref()?;
+        let (side, what) = largest_source(&d.sources);
+        if side <= self.max_dim {
+            return Some(d);
+        }
+        if self.said.insert((d.sources.id, usize::MAX)) {
+            eprintln!(
+                "bezel: the frame's {what} is {side} pixels on a side and this GPU's textures hold {}: the frame is not drawn",
+                self.max_dim
+            );
+        }
+        None
+    }
+
+    /// What the frame's images bake holds for this window (nothing when the frame has
+    /// none, or its images are of another load). The images left out are said once for
+    /// each load of a frame, not each frame drawn.
+    fn image_bake(&mut self, job: &Job, d: &Draw, target: [u32; 2]) -> ImageBake {
+        let Some(atlas) = d.sources.images.as_ref().filter(|a| images_agree(&job.spec, d, a)) else {
+            return ImageBake::default();
+        };
+        let n = d.images.len().min(MAX_IMAGES);
+        let rects: Vec<[f32; 4]> = d.images[..n].iter().map(|pl| pl.rect).collect();
+        let (lay, size, left_out) = image_layout(&rects, job.pic, target, self.max_dim);
+        for i in left_out {
+            if self.said.insert((d.sources.id, i)) {
+                let file = &d.sources.sidecar;
+                let name = atlas.names.get(i).map_or("", |n| n.as_str());
+                let pre = if file.is_empty() { String::new() } else { format!("{file}: ") };
+                eprintln!(
+                    "bezel: {pre}image {name} left out: its pixels outside the picture do not fit the bake (at most {} texels a side on this GPU, and {} windows' area in all)",
+                    self.max_dim.min(BAKE_MAX_SIDE),
+                    BAKE_AREA_WINDOWS
+                );
+            }
+        }
+        ImageBake { lay, size }
+    }
+
     /// Bake the frame for this window's size and layout, unless it is already
     /// (the cache is made again only when they change). True when the textures
     /// are new (the pass's bindings must be made again).
@@ -774,34 +856,15 @@ impl Surround {
         d: &Draw,
         target: [u32; 2],
         pic: [u32; 4],
+        images: &ImageBake,
     ) -> bool {
+        let isize = images.size;
+        if self.baked.as_ref().is_some_and(|b| key_is(&b.key, d, target, pic)) {
+            return false;
+        }
         let mut key = (d.sources.id, target, d.params.to_vec());
         key.2.extend(pic.map(|v| v as f32));
         key.2.extend(d.images.iter().flat_map(|p| p.rect.into_iter().chain(p.full).chain([p.flip as u8 as f32])));
-        let n = d.images.len().min(MAX_IMAGES);
-        let (_, isize) = match &d.sources.images {
-            Some(atlas) => {
-                let rects: Vec<[f32; 4]> = d.images[..n].iter().map(|pl| pl.rect).collect();
-                let (lay, size, left_out) = image_layout(&rects, pic, target, self.max_dim);
-                for i in left_out {
-                    // Said once for each load of a frame, not each frame drawn.
-                    if self.said.insert((d.sources.id, i)) {
-                        let file = &d.sources.sidecar;
-                        let name = atlas.names.get(i).map_or("", |n| n.as_str());
-                        let pre = if file.is_empty() { String::new() } else { format!("{file}: ") };
-                        eprintln!(
-                            "bezel: {pre}image {name} left out: its pixels outside the picture need more than the {} texels a side this GPU's textures hold",
-                            self.max_dim
-                        );
-                    }
-                }
-                (lay, size)
-            }
-            None => (Vec::new(), [0, 0]),
-        };
-        if self.baked.as_ref().is_some_and(|b| b.key == key) {
-            return false;
-        }
         let want_gloss = d.gloss;
         let remake = self
             .baked
@@ -968,8 +1031,24 @@ fn copy_due(wants_copy: bool, snap: bool, game_time: bool, skipped: u32) -> bool
 
 /// The border pass draws the whole window: the frame's art covers the
 /// picture's middle (found when it was loaded).
+#[cfg(test)]
 fn full_window(job: &Job) -> bool {
     job.frame.as_ref().is_some_and(|d| d.middle)
+}
+
+/// Whether `key` (a bake's) is what `d` at `target` and `pic` would make, compared in
+/// place so a frame already baked costs no allocation.
+fn key_is(key: &(u64, [u32; 2], Vec<f32>), d: &Draw, target: [u32; 2], pic: [u32; 4]) -> bool {
+    if key.0 != d.sources.id || key.1 != target {
+        return false;
+    }
+    let want = d
+        .params
+        .iter()
+        .copied()
+        .chain(pic.map(|v| v as f32))
+        .chain(d.images.iter().flat_map(|p| p.rect.into_iter().chain(p.full).chain([p.flip as u8 as f32])));
+    key.2.len() == d.params.len() + 4 + d.images.len() * 9 && key.2.iter().copied().eq(want)
 }
 
 /// `f` as little-endian bytes.

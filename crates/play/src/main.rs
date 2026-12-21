@@ -1507,7 +1507,30 @@ fn motion_change(
     Some((if dropped { 0 } else { new.run_ahead }, motion(new)))
 }
 
+/// A sidecar's `wide = spill` with Edge glow off needs the surface copy the
+/// spill reads; where the surface cannot be copied the fill is dark.
+fn fill_for_copy(fill: bezel_frame::Fill, mode: surround::Mode, can_copy: bool) -> bezel_frame::Fill {
+    if fill == bezel_frame::Fill::Spill && mode == surround::Mode::Art && !can_copy {
+        bezel_frame::Fill::Dark
+    } else {
+        fill
+    }
+}
+
+/// Whether the frame, the strips and the glow are drawn for a session: not the
+/// launcher's preview and not a same-screen link (a window a machine). A game
+/// played alone and one played over the network both draw them: each machine
+/// reads its own copy of the game's state, and nothing is sent.
+fn draws_surround(preview: bool, same_screen_link: bool) -> bool {
+    !preview && !same_screen_link
+}
+
 impl Session {
+    /// `draws_surround` for this session.
+    fn draws_surround(&self) -> bool {
+        draws_surround(self.preview, self.link.is_some())
+    }
+
     /// `runs_alone` for this session.
     fn alone(&self) -> bool {
         runs_alone(self.link.is_some(), self.net.is_some())
@@ -3496,26 +3519,31 @@ impl Play {
         f.sidecar.wide.or(self.plan_mode().spill().then_some(bezel_frame::Fill::Spill))
     }
 
+    /// The session the frame and the built-in strips are drawn for, when they
+    /// are: Frame not Off (so its art is drawn) and a session that draws the
+    /// surround (`draws_surround`).
+    fn art_session(&self) -> Option<&Session> {
+        if !self.values.bezel || !self.surround_mode().art() {
+            return None;
+        }
+        self.session.as_ref().filter(|s| s.draws_surround())
+    }
+
     /// The player's frame and how it is drawn in a `w` x `h` window, when it
     /// is: a game playing alone, Bezel not Off, the frame not hidden for
     /// this picture shape. The picture is 4:3, or with Aspect "Fit the
     /// window" the window's own shape (between `ASPECTS`).
     fn frame_plan(&self, w: u32, h: u32) -> Option<(&bezel_frame::Frame, bezel_frame::Plan)> {
-        let f = self.frame.as_ref().filter(|_| self.values.bezel && self.surround_mode().art())?;
+        self.art_session()?;
+        let f = self.frame.as_ref()?;
         // Photo mode paints no frame, so its picture is not fitted into one.
         self.photo.is_none().then_some(())?;
-        self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
         let window = w as f32 / h.max(1) as f32;
         let pa = self.values.aspect.picture(window, ASPECTS.0, ASPECTS.1);
         let mut plan = f.plan_fill(self.values.bezel_wide, pa, self.plan_mode(), self.values.bezel_fill)?;
         // A sidecar's `wide = spill` with Edge glow off needs the surface
         // copy the spill reads; without it the fill is dark.
-        if plan.fill == bezel_frame::Fill::Spill
-            && self.plan_mode() == surround::Mode::Art
-            && !self.gpu.as_ref().is_some_and(|g| g.copy_src_offered)
-        {
-            plan.fill = bezel_frame::Fill::Dark;
-        }
+        plan.fill = fill_for_copy(plan.fill, self.plan_mode(), self.gpu.as_ref().is_some_and(|g| g.copy_src_offered));
         Some((f, plan))
     }
 
@@ -3532,13 +3560,25 @@ impl Play {
     /// at `pic` (None: nothing; the egui strips, if any, are the surround).
     /// `snap`: a still, which takes the picture at once.
     fn surround_job(&mut self, w: u32, h: u32, pic: [u32; 4], pad: f32, snap: bool) -> Option<surround_gpu::Job> {
+        // Nothing round the picture, a session that draws none (a launcher
+        // preview, a same-screen link), photo mode (it has its own draw) or a
+        // picture that is nothing: no work.
+        if pic[2] == 0
+            || pic[3] == 0
+            || self.photo.is_some()
+            || self.surround_mode() == surround::Mode::Off
+            || !self.session.as_ref().is_some_and(|s| s.draws_surround())
+        {
+            return None;
+        }
         let mut mode = self.surround_mode();
         // Edge glow On draws the spill (rows unless the sidecar says); Auto
         // draws only the layers the frame declares.
         let mut rows = self.values.edge_glow == surround::Glow::On;
+        let plan = self.frame_plan(w, h).map(|(_, p)| p);
         // Edge glow Auto is for a frame that is drawn: with it hidden (Wide
         // picture: No frame) its layers are not, and the strips are as usual.
-        if self.values.edge_glow == surround::Glow::Auto && self.frame_plan(w, h).is_none() {
+        if self.values.edge_glow == surround::Glow::Auto && plan.is_none() {
             mode = surround::Mode::of(self.values.bezel, false);
         }
         // A frame whose sidecar says `wide = spill` has the spill beside it
@@ -3546,10 +3586,9 @@ impl Play {
         // only for streaks), once the frame leaves room there (taken from
         // 4 px of room, kept down to 1: a resize across it does not flicker).
         if self.plan_mode() == surround::Mode::Art {
-            let room = self
-                .frame_plan(w, h)
-                .filter(|(_, p)| p.fill == bezel_frame::Fill::Spill)
-                .map(|(f, p)| f.side_space(p, w, h));
+            let room = plan
+                .filter(|p| p.fill == bezel_frame::Fill::Spill)
+                .and_then(|p| self.frame.as_ref().map(|f| f.side_space(p, w, h)));
             let up = room.is_some_and(|r| r > if self.spill_up { 1.0 } else { 4.0 });
             // A still must not change the window's hysteresis.
             if !snap {
@@ -3560,17 +3599,9 @@ impl Play {
                 rows = true;
             }
         }
-        let s = self.session.as_ref().filter(|s| !s.preview && s.link.is_none())?;
-        // Photo mode paints no frame and no surround (it has its own draw).
-        if mode == surround::Mode::Off || self.photo.is_some() {
+        if mode == surround::Mode::Off {
             return None;
         }
-        if pic[2] == 0 || pic[3] == 0 {
-            return None;
-        }
-        let game = s.game.id;
-        let signals = Self::surround_signals(&s.machine, s.game);
-        let plan = self.frame_plan(w, h).map(|(_, p)| p);
         let bezel = self.values.bezel;
         let frame = self.frame.as_mut().filter(|_| bezel);
         let spec = frame.as_ref().map(|f| f.sidecar.spec.clone()).unwrap_or_else(|| self.no_spec.clone());
@@ -3597,6 +3628,10 @@ impl Play {
         if !spill && image.is_none() && strip.is_none() {
             return None;
         }
+        // Only now, with something to draw, are the game's signals read.
+        let s = self.session.as_ref()?;
+        let game = s.game.id;
+        let signals = Self::surround_signals(&s.machine, s.game);
         // `--shot-frames`: each draw is one game frame later.
         let dt = self.opts.shot_frames.as_ref().map(|_| 1.0 / FPS as f32);
         // The streaks and bound values stand still while the game is (the menu
@@ -3646,11 +3681,8 @@ impl Play {
     /// Where the built-in strips' art goes when this pass draws it (lit):
     /// `bezel::layout`, with the same conditions as `bezel_at`.
     fn strip_rect(&self, w: u32, pic: [u32; 4], pad: f32, snap: bool) -> Option<[f32; 4]> {
-        let b = self.bezel.as_ref().filter(|_| {
-            self.values.bezel
-                && self.surround_mode().art()
-                && self.session.as_ref().is_some_and(|s| !s.preview && s.link.is_none())
-        })?;
+        self.art_session()?;
+        let b = self.bezel.as_ref()?;
         if self.lighting_for(true, snap, false) == bezel_frame::Lighting::Off {
             return None;
         }
@@ -3678,19 +3710,14 @@ impl Play {
     /// Look the player's frame up again if the game or the Bezel settings
     /// it depends on are not what it was looked up for. True if it changed.
     fn refresh_frame(&mut self) -> bool {
-        let want = self
-            .session
-            .as_ref()
-            .filter(|s| !s.preview && s.link.is_none())
-            .map(|s| s.game.id)
-            .filter(|_| self.values.bezel);
-        let key = want.map(|id| (id.to_string(), true, self.values.bezel_frame.clone()));
-        // Asked to redraw when the lookup (the frame's decoding) is done.
-        let wake: Option<bezel_frame::Wake> = self.gpu.as_ref().map(|g| {
-            let w = g.window.clone();
-            Arc::new(move || w.request_redraw()) as bezel_frame::Wake
-        });
-        if key == self.frame_for {
+        let want = self.art_session().map(|s| s.game.id);
+        // Nothing to look up again (no allocation until something changed).
+        let unchanged = match (want, &self.frame_for) {
+            (None, None) => true,
+            (Some(id), Some((fid, true, pick))) => fid == id && *pick == self.values.bezel_frame,
+            _ => false,
+        };
+        if unchanged {
             // A lookup that has finished: the frame, for the next draw.
             let done = self.frame_load.as_ref().map(|rx| rx.try_recv());
             return match done {
@@ -3707,6 +3734,7 @@ impl Play {
                 _ => false,
             };
         }
+        let key = want.map(|id| (id.to_string(), true, self.values.bezel_frame.clone()));
         let same_game = key.as_ref().zip(self.frame_for.as_ref()).is_some_and(|(a, b)| a.0 == b.0);
         self.frame_for = key.clone();
         self.frame_load = None;
@@ -3724,6 +3752,11 @@ impl Play {
             self.frame = bezel_frame::lookup(&bezel_frame::dir(), game, pick);
             return true;
         }
+        // Asked to redraw when the lookup (the frame's decoding) is done.
+        let wake: Option<bezel_frame::Wake> = self.gpu.as_ref().map(|g| {
+            let w = g.window.clone();
+            Arc::new(move || w.request_redraw()) as bezel_frame::Wake
+        });
         // One thread decodes, the latest request only.
         let asked = self.frame_lookups.ask(game, pick, wake);
         let spawned_ok = asked.is_ok();
@@ -3760,11 +3793,8 @@ impl Play {
         w: u32,
         snap: bool,
     ) -> Option<([f32; 4], (f32, f32))> {
-        let b = self.bezel.as_ref().filter(|_| {
-            self.values.bezel
-                && self.surround_mode().art()
-                && self.session.as_ref().is_some_and(|s| !s.preview && s.link.is_none())
-        })?;
+        self.art_session()?;
+        let b = self.bezel.as_ref()?;
         let pic = (origin.0, origin.1, view.width as u32, view.height as u32);
         let rect = bezel::layout(w, pic, self.strip_pad(view.pad), b.size)?;
         // Lit, the surround pass draws the strips instead.
@@ -9188,6 +9218,33 @@ mod tests {
         assert_eq!(motion_change(true, false, false, &old, &ra), Some((1, false)));
         assert_eq!(motion_change(true, true, false, &old, &taa), None, "previews have no recording");
         assert_eq!(motion_change(true, false, false, &old, &old), None);
+    }
+
+    /// Frames, strips and glow are drawn for a game played alone and for a network
+    /// game (each machine reads its own game, nothing is sent), not for a launcher
+    /// preview or a same-screen link.
+    #[test]
+    fn the_surround_is_drawn_in_network_play_not_in_same_screen_link() {
+        use super::draws_surround;
+        assert!(draws_surround(false, false), "alone, or over the network (it has no same-screen link)");
+        assert!(!draws_surround(false, true), "same-screen link");
+        assert!(!draws_surround(true, false), "launcher preview");
+        // A network game has no same-screen link: `Session::draws_surround` passes `link.is_some()` only.
+        assert!(!runs_alone(false, true) && draws_surround(false, false), "a network game is drawn for");
+    }
+
+    /// With no surface copy the spill beside a frame goes dark (only where the
+    /// spill is not drawn for the glow), and nothing is lit.
+    #[test]
+    fn without_a_surface_copy_the_spill_fill_is_dark_and_nothing_is_lit() {
+        use super::fill_for_copy;
+        use crate::bezel_frame::{Fill, Lighting};
+        use crate::surround::Mode;
+        assert_eq!(fill_for_copy(Fill::Spill, Mode::Art, false), Fill::Dark);
+        assert_eq!(fill_for_copy(Fill::Spill, Mode::Art, true), Fill::Spill);
+        assert_eq!(fill_for_copy(Fill::Spill, Mode::Both, false), Fill::Spill, "the glow's own copy is the pass's");
+        assert_eq!(fill_for_copy(Fill::Wings, Mode::Art, false), Fill::Wings);
+        assert_eq!(crate::bezel_light::effective(Some(Lighting::Showroom), None, false), Lighting::Off);
     }
 
     /// A network or same-screen link game's machine is never changed by a

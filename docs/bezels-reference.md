@@ -43,8 +43,11 @@ All of it is drawn by one wgpu pass over the window, after the game's picture
 and before the menu, and it is only drawn: emulation, the HUD and the light
 guns see the picture rectangle, the area round it still counts as off the
 screen, and state hashes are the same with any of it on or off. None of it
-is drawn in link play or in the launcher's previews, photo mode paints none
-of it, and the web build has none.
+is drawn on the two machines of a same-screen link or in the launcher's previews,
+photo mode paints none of it, and the web build has none. A game played alone
+and one played over the network (`--host`, `--join`) draw it: each machine
+reads its own copy of the game's state and draws for itself, and nothing about
+it is sent.
 
 ## Bezel settings
 
@@ -427,7 +430,7 @@ notice, and nothing is promised to frames made for it.
    by the picture's edge. The rate is the `streaks` target (below); unbound
    it is a slow crawl (0.25). The streaks, and every bound value, stand still
    while the game does (the menu open over it, photo mode). The surround is
-   not drawn in link play.
+   not drawn in a same-screen link.
 3. **The frame's art** (Frame not Off), over the spill and the streaks.
 4. **Lamps** (with the art): each `lamp` is a lit rounded shape at a place
    in the art (art pixels, like `window`, carried through the same slices as
@@ -602,13 +605,14 @@ are the same for every game, so a frame is written once for a kind of game:
 | `out.motor1`, `out.motor2`, `out.fire` | 0 or 1: the gun motors and the fire output |
 | `event.wipeout`, `event.checkpoint`, `event.overtaken`, `event.overtake`, `event.hit.p1`, `.p2`, `event.life_lost.p1`, `.p2`, `event.shot.p1`, `.p2`, `event.lap`, `event.round_win.p1`, `.p2` | moments, 0 or a strength up to 1 for the redraw they happen in ("Events") |
 
-These are the final names, and a bind may name any of them. A game's table
+A bind may name any of these. A game's table
 provides only what was confirmed in it; a signal the game does not have is
 **absent**, and the bind is skipped (the next line for the target, or the
-default). Health, wins, rpm, gear and lap have no table yet (lives and ammo
-are in the two light-gun games', position in Sega Rally's): a bind naming
-them is accepted and does nothing until a game has them. *Not in this
-release:* the `edge` and `tint` targets, and per-game counters.
+default). No table has `game.rpm`, `game.gear`, `game.lap` or
+`game.last_life` yet (so `event.lap` never fires): a bind naming them is
+accepted and does nothing until a game has them. Which games have the rest is
+in "Signals by game", below. The `edge` and `tint` targets, and per-game
+counters, come in 0.22.x.
 
 **Events.** An event is a moment, which a level does not show: the surround
 makes it by comparing this redraw's level with the last one, in
@@ -798,9 +802,11 @@ The signals are read on this machine, at each redraw, through the machine's
 board-neutral signal port (work memory, the output lines and the controls),
 as the game last left them, for display only: nothing reads back into the
 game, so state hashes do not move, and the read is a few words and bytes
-(not measured). The surround runs for a game playing alone, so network play
-has nothing to send. Every address was found in one set and mostly one
-stage or course, with default settings; none is checked in a linked game.
+(not measured). The surround runs for a game played alone or over the
+network, each machine reading its own game, so network play has nothing to
+send; it is not drawn in a same-screen link. Every address was found in one
+set and mostly one stage or course, with default settings; none is checked
+in a linked game.
 `remodel ram show` and `session.read` read the output registers too, as the
 bytes at `0xF0000000 + N` (register N), which is how the lamp bits are found.
 
@@ -958,11 +964,22 @@ the last one) or `--frame-log` does, so the pass can copy the picture out of
 it; a picture that fills the window, a hidden frame and Frame Off with Edge glow Off, and a frame that asks for no layers with Edge glow Auto, never
 ask. Without it the spill is dark, the lighting is off (the strips are drawn
 by egui, unlit) and the rest still draws. The pass runs on the window only
-(not in link play or the launcher's previews) and the web build does not
-have it. The border pass is scissored to the area outside the picture (and
+(not in a same-screen link or the launcher's previews; it is in network
+play) and the web build does not have it. The border pass is scissored to the area outside the picture (and
 the thin band inside its edge), so the picture's middle costs nothing. Its
 GPU time, the frame's drawing included, is in `docs/gpu.md` ("The surround pass"). Images (`image`) cost one texture and
 a read in each image's box ("Images").
+
+The pass's textures are held to what the GPU allows. A frame whose art, gloss,
+wing, marquee or image picture is larger on a side than the GPU's textures (2048
+on some older GPUs; the player scales pictures down to 4096 on loading) is not
+drawn: one `bezel:` line says so, and the picture is drawn as without it, with
+the built-in strips if there are any. The images' bake (only what lies outside
+the picture, at the window's size) is held to twice the window's area and 8192
+pixels on a side; an image that would take it past either is left out whole,
+with a `bezel:` line naming it, and the rest are drawn. With nothing to draw
+(Frame Off with Edge glow Off, a picture that fills the window, a session that
+draws none) the surround reads no game signals and makes no frame lookup.
 
 ## Covers
 
