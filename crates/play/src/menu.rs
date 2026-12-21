@@ -33,7 +33,9 @@ use crate::focus::Focus;
 use crate::hints::{run_ahead_help, run_ahead_max, run_ahead_shown, RUN_AHEAD};
 use crate::launcher::{Nav, DIM};
 use crate::saves::{self, SlotInfo};
-use crate::settings::{Aspect, GameSettings, Preset, KEYS};
+#[cfg(test)]
+use crate::settings::Aspect;
+use crate::settings::{GameSettings, Preset, KEYS};
 
 mod cheats;
 mod controls;

@@ -186,12 +186,8 @@ struct Extras {
     marquee: Option<Tex>,
 }
 
-/// Wings and the marquee are scaled down once to this on a side.
-
-/// The picture shapes (width over height) a wing and a marquee may have: a
-/// side panel is at most as wide as tall, a sign at most 12 times as wide as
-/// tall. Anything else is refused, so a sliver cannot ask for a huge image.
-
+/// A wing or marquee picture from `dir`, refused unless its shape (width over
+/// height) is within `shape`, scaled down once on loading.
 fn load_pic(dir: &Path, name: &str, shape: [f32; 2]) -> Option<Tex> {
     let bytes = std::fs::read(dir.join(name)).map_err(|e| eprintln!("bezel: {name}: {e}")).ok()?;
     let pic = crate::art::decode_file(&bytes).map_err(|e| eprintln!("bezel: {name}: {e}")).ok()?;
