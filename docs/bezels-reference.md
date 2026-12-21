@@ -720,7 +720,8 @@ kinds (each game's page says which):
 - *A mode, state or round word*: the fighting games (Virtua Fighter 2,
   Fighting Vipers, Sonic Championship, Dead or Alive, The Last Bronx,
   Virtual-On), Super GT 24h, Sega Ski Super G, Desert Tank, Dynamite Baseball
-  '97, Zero Gunner and Virtua Striker.
+  '97 and Virtua Striker.
+- *A credit byte with a play byte* (` & `): Zero Gunner (credit byte and mission start).
 - *Derived from a clock above 0* (the game keeps no flag; the clock reads 0
   outside a race): Daytona USA, Over Rev, Sega Water Ski (above 0 and under
   its 5940 default), Sega Rally (a word that is 0 with the speed, clock and gear), the Touring
@@ -734,9 +735,11 @@ byte that is set when play starts (` & `, above).
 
 No shipped gate is derived from a life or health word. Gunblade NY, Pilot
 Kids, Sky Target and Rail Chase 2 had one (the lives, fighters, power or
-health word in a range), and a no-input attract run of 30,000 frames showed
-each open in the demos (Gunblade NY and Pilot Kids: lives at 3 through the
-demo; Sky Target: power 0 or 60); they now use a flag. The reason to avoid such
+health word in a range). A no-input attract run of 30,000 frames showed the
+first three open in the demos (Gunblade NY: lives at 3 through the demos;
+Pilot Kids: the fighters word at 3 in three of its five demo windows; Sky
+Target: power 0 or 60); Rail Chase 2's health bytes read 0 there, but its
+gate shut at death. All four now use a flag. The reason to avoid such
 a gate beyond the demos is the final loss: the gate shuts on the frame the
 last life or the health goes, so no `event.life_lost` or `event.hit` fires for
 it and the bar never reads 0. A gate has to stay open through the final
@@ -744,8 +747,10 @@ loss for that (Virtua Cop 2's credit byte is 1 to 2, the 2 being the continue
 count, for this reason). Three limits remain: Rail Chase 2's player 1 health
 byte leaves its range at death (0xFF, 0xFD in a duo ride) instead of reaching
 0, so the killing blow shows no hit however the gate is made (player 2's does
-reach 0); Zero Gunner's table has no level to lose; and the fighting games'
-gates were not checked for the final loss on this page. Virtua Cop's and The
+reach 0); Zero Gunner's table has no level to lose; and for the fighting
+games only Dead or Alive, Virtua Fighter 2 and Sonic Championship record the
+deciding fall (rounds won rising, and Dead or Alive's health reaching 0)
+inside the gate; the others' pages say what was checked. Virtua Cop's and The
 House of the Dead's byte changes two frames after the last life goes (1 to 2,
 5 to 4: the continue count), so their gates are the ranges 1 to 2 and 4 to 5,
 and the last life's `event.life_lost` and `event.hit` fire (read every 2
@@ -757,16 +762,19 @@ An attract demo moves the same words the game does (Daytona USA's speed reads
 evidenced by a long no-input attract run from power-on, read every 2 to 20
 frames, demo play included, recorded in the table's note and the game's
 "Surround signals" section. The clock gates need it too: "the clock reads 0 in
-attract" is the claim. Every clock-derived gate has been read over a 30,000-frame
-no-input run from power-on, every 10 frames, with the gate staying shut. That
+attract" is the claim. Every clock gate as now shipped has been read over a 30,000-frame
+no-input run from power-on, every 10 frames, and stays shut through it. That
 run found the demo races of Motor Raid and Wave Runner holding the clock
 at 1200, so a clock above 0 was open through them; their gates are now the
 clock and a mode word (Motor Raid `0x517a80` equal to 1, Wave Runner
 `0x511e30` equal to 0), each shut through the whole run and open at every
 sample of a played race. Over Rev's and Sega Water Ski's
 clocks stayed 0 and 5940. Daytona USA's, the Touring Car's, Indy 500's, Manx
-TT's, Top Skater's and Sega Rally's clocks read 0 at every sample, demo races
-included, so their gates need no second word. A gate is still shown only for
+TT's, Top Skater's and Sega Rally's clocks read 0 at every sample, so their
+gates need no second word; Daytona USA, Manx TT and Top Skater record demo
+races moving their other words in that run, and Sega Rally's note covers its
+demo, while the Touring Car's and Indy 500's runs saw no demo race at all
+(their notes say so). A gate is still shown only for
 the courses and stages run; a demo on another course is not covered.
 
 To see what a game offers, read its table in
@@ -783,7 +791,7 @@ and `valid A B` still tests the word itself. A gate line may test up to four
 words joined by ` & ` (Virtua Striker's is `gate|0x5144b0:l|eq 7 & 0x513c80:l eq 3 & 0x513c84:l ne 0`), and holds
 while every one does, for a game where no one word marks play alone (Virtua
 Striker: its main state says a human game, its match state says a match, and
-the demo runs the match state too; Zero Gunner, Virtua Cop 2 and Dynamite Cop also use two words). Separate gate lines still OR. The format's
+the demo runs the match state too; Zero Gunner, Virtua Cop 2, Dynamite Cop, The Last Bronx, Motor Raid and Wave Runner also use two words). Separate gate lines still OR. The format's
 full notes are at the top of `crates/romset/src/games/signals.rs`.
 
 **The play gate.** A game's attract demo moves the same words the game
