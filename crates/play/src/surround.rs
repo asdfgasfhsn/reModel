@@ -56,6 +56,8 @@ pub use bezel::spec::*;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Signals {
     v: [Option<f32>; N_SIGNALS],
+    /// Bit `i`: the game has event `EVENTS[i]`.
+    events: u32,
 }
 
 impl Default for Signals {
@@ -63,7 +65,7 @@ impl Default for Signals {
     fn default() -> Self {
         let mut v = [None; N_SIGNALS];
         v[..5].fill(Some(0.0));
-        Signals { v }
+        Signals { v, events: 0 }
     }
 }
 
@@ -88,8 +90,16 @@ impl Signals {
         s.v[16] = c.sel[1];
         s.v[FIRST_LEVEL..FIRST_PLAYING].copy_from_slice(&g.levels);
         s.v[FIRST_PLAYING..FIRST_OUTPUT].copy_from_slice(&g.playing);
-        s.v[FIRST_OUTPUT..].copy_from_slice(&g.outputs);
+        s.v[FIRST_OUTPUT..FIRST_EVENT].copy_from_slice(&g.outputs);
+        s.events = g.events;
         s
+    }
+
+    /// The game's levels as `romset` reads them (what the events compare).
+    fn levels(&self) -> [Option<f32>; romset::games::signals::LEVELS.len()] {
+        let mut l = [None; romset::games::signals::LEVELS.len()];
+        l.copy_from_slice(&self.v[FIRST_LEVEL..FIRST_PLAYING]);
+        l
     }
 
     /// The signal `signal_names()[i]`.
@@ -106,6 +116,14 @@ impl Signals {
     #[cfg(test)]
     pub fn with(mut self, name: &str, value: Option<f32>) -> Signals {
         self.v[signal_index(name).expect("a signal name")] = value;
+        self
+    }
+
+    /// This signal set with every event the game's levels allow, as a table
+    /// that confirms them all (tests).
+    #[cfg(test)]
+    pub fn all_events(mut self) -> Signals {
+        self.events = u32::MAX;
         self
     }
 }
@@ -182,12 +200,36 @@ pub struct Binder {
     started: bool,
     held: [f32; MAX_BINDS],
     soft: [f32; MAX_BINDS],
+    /// The seconds the bindings have run (the pulse's clock): it stands
+    /// still while the game does, and starts at 0 with a new game or sidecar.
+    clock: f64,
+    /// The last samples of the game's levels, for the events.
+    events: romset::games::signals::EventState,
 }
 
 impl Default for Binder {
     fn default() -> Self {
-        Binder { out: Outputs::default(), started: false, held: [0.0; MAX_BINDS], soft: [0.0; MAX_BINDS] }
+        Binder {
+            out: Outputs::default(),
+            started: false,
+            held: [0.0; MAX_BINDS],
+            soft: [0.0; MAX_BINDS],
+            clock: 0.0,
+            events: Default::default(),
+        }
     }
+}
+
+/// A pulse's wave at `clock` seconds: 0 to 1, 0 at the start, `hz` cycles a second.
+pub fn pulse_wave(clock: f64, hz: f32) -> f32 {
+    let phase = (clock * f64::from(hz)).fract();
+    (0.5 - 0.5 * (phase * std::f64::consts::TAU).cos()) as f32
+}
+
+/// One step of a smoothed value, `rising` or falling: the time constant of
+/// the bind's `attack` or `release`, else its `smooth`.
+fn smooth_ms_of(b: &Bind, rising: bool) -> f32 {
+    b.smooth_for(rising)
 }
 
 /// What a streaks layer runs at with nothing bound to it: a slow crawl.
@@ -225,42 +267,53 @@ impl Binder {
             // Peak-hold: the value falls from its peak over the decay, not at once.
             to.max(self.held[i] - range * dt / (b.decay_ms / 1000.0))
         };
-        Some(if b.decay_ms <= 0.0 { to } else { self.held[i] })
+        let v = if b.decay_ms <= 0.0 { to } else { self.held[i] };
+        // A pulse multiplies the (held) value by a wave: it oscillates while the value is above 0, and the
+        // amplitude is the value. The held peak itself is the value, not the wave.
+        Some(if b.pulse_hz > 0.0 { v * pulse_wave(self.clock, b.pulse_hz) } else { v })
     }
 
-    /// One target's value this step: the first bind (not `add`) whose signal
-    /// the game has, or `default`, plus every `add` bind whose signal it has,
-    /// kept to `range`; and the smoothing of the bind that decided it.
-    fn target(&mut self, spec: &Spec, signals: &Signals, slot: Slot, default: f32, range: f32, st: Tick) -> (f32, f32) {
+    /// One target's value this step: the first bind (not `add` or `sub`) whose
+    /// signal the game has, or `default`, plus every `add` bind whose signal it
+    /// has and less every `sub` bind's, kept to `range`; and the smoothing of
+    /// the bind that decided it (its time constant rising, and falling).
+    fn target(
+        &mut self,
+        spec: &Spec,
+        signals: &Signals,
+        slot: Slot,
+        default: f32,
+        range: f32,
+        st: Tick,
+    ) -> (f32, [f32; 2]) {
         let Tick { first, dt } = st;
-        let mut base: Option<(f32, f32)> = None;
+        let mut base: Option<(f32, [f32; 2])> = None;
         let mut sum = 0.0;
         for i in 0..spec.binds.len() {
             if spec.binds[i].slot != Some(slot) {
                 continue;
             }
-            if spec.binds[i].add {
+            if spec.binds[i].is_modifier() {
                 match self.bound(spec, signals, i, range, st) {
                     Some(v) => {
-                        // An add bind's own smoothing softens only its part (no slew: the target's limit follows).
-                        let a = if spec.binds[i].smooth_ms <= 0.0 {
-                            1.0
-                        } else {
-                            1.0 - (-dt / (spec.binds[i].smooth_ms / 1000.0)).exp()
-                        };
+                        // A modifier's own smoothing softens only its part (no slew: the target's limit follows).
+                        let b = &spec.binds[i];
+                        let ms = smooth_ms_of(b, v > self.soft[i]);
+                        let a = if ms <= 0.0 { 1.0 } else { 1.0 - (-dt / (ms / 1000.0)).exp() };
                         self.soft[i] = if first { v } else { self.soft[i] + (v - self.soft[i]) * a };
-                        sum += self.soft[i];
+                        sum += if b.sub { -self.soft[i] } else { self.soft[i] };
                     }
                     None => self.soft[i] = 0.0,
                 }
             } else if base.is_none() {
-                base = self.bound(spec, signals, i, range, st).map(|v| (v, spec.binds[i].smooth_ms));
+                let b = &spec.binds[i];
+                base = self.bound(spec, signals, i, range, st).map(|v| (v, [b.smooth_for(true), b.smooth_for(false)]));
             } else {
                 // A later candidate that is not in use is at rest.
                 self.held[i] = 0.0;
             }
         }
-        let (to, ms) = base.unwrap_or((default, 0.0));
+        let (to, ms) = base.unwrap_or((default, [0.0; 2]));
         ((to + sum).clamp(0.0, range), ms)
     }
 
@@ -269,8 +322,16 @@ impl Binder {
         let first = !self.started;
         self.started = true;
         let dt = dt.clamp(0.0, 0.25);
+        self.clock = (self.clock + f64::from(dt)) % 3600.0;
+        // The events come from this sample of the levels against the last.
+        let mut signals = *signals;
+        let ev = self.events.step(&signals.levels());
+        for (i, e) in ev.iter().enumerate() {
+            signals.v[FIRST_EVENT + i] = e.filter(|_| signals.events >> i & 1 == 1);
+        }
+        let signals = &signals;
         let go = |this: &mut Binder, slot: Slot, default: f32, range: f32| -> f32 {
-            let (to, ms) = this.target(spec, signals, slot, default, range, Tick { first, dt });
+            let (to, [up, down]) = this.target(spec, signals, slot, default, range, Tick { first, dt });
             let cur = match slot {
                 Slot::Streaks => this.out.rate,
                 Slot::Spill => this.out.spill,
@@ -279,7 +340,7 @@ impl Binder {
             if first {
                 to
             } else {
-                smooth_step(cur, to, dt, ms, range)
+                smooth_step(cur, to, dt, if to > cur { up } else { down }, range)
             }
         };
         self.out.rate = go(self, Slot::Streaks, STREAKS_IDLE, RATE_MAX);
@@ -666,7 +727,7 @@ mod tests {
             ("bind", "go game.speed add add"),
             ("bind", "go game.speed 0 1 decay 5"),
             ("bind", "go game.speed event.hit"),
-            ("bind", "go event.hit.p1"),
+            ("bind", "go event.nothing"),
         ]);
         assert_eq!(bad.len(), 7, "{bad:?}");
         assert!(s.binds.is_empty());
@@ -753,5 +814,240 @@ mod tests {
             }
             prev = Some(v);
         }
+    }
+
+    fn lamp_value(s: &Spec, b: &mut Binder, sig: &Signals, dt: f32) -> f32 {
+        b.step(s, sig, dt).lamps[0]
+    }
+
+    /// `attack` and `release` smooth the way up and the way down by their own constants.
+    #[test]
+    fn attack_and_release_smooth_each_way_alone() {
+        let (s, bad) = spec(&[("lamp", "go 0,0,9,9 #fff"), ("bind", "go game.speed 0 1 0 1 attack 40 release 1500")]);
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(
+            (s.binds[0].attack_ms, s.binds[0].release_ms, s.binds[0].smooth_ms),
+            (Some(40.0), Some(1500.0), 0.0)
+        );
+        let dt = 1.0 / 60.0;
+        let at = |v| Signals::default().with("game.speed", Some(v));
+        let mut b = Binder::default();
+        lamp_value(&s, &mut b, &at(0.0), dt);
+        // Up: the 40 ms constant is faster than the slew cap lets it, so it is the cap that rises.
+        let up = (1..=60).find(|_| lamp_value(&s, &mut b, &at(1.0), dt) >= 0.99).unwrap_or(99);
+        assert!(up <= 30, "rises in {up} frames");
+        // Down: the 1.5 s constant takes more than a second to fall half-way.
+        let mut frames = 0;
+        while lamp_value(&s, &mut b, &at(0.0), dt) > 0.5 {
+            frames += 1;
+            assert!(frames < 300);
+        }
+        assert!(frames > 60, "falls in {frames} frames");
+        // `smooth` is both ways, and `attack` alone overrides only the way up.
+        let (s, _) = spec(&[("lamp", "go 0,0,9,9 #fff"), ("bind", "go game.speed smooth 700 attack 0")]);
+        assert_eq!(s.binds[0].smooth_for(true), 0.0);
+        assert_eq!(s.binds[0].smooth_for(false), 700.0);
+        let mut b = Binder::default();
+        lamp_value(&s, &mut b, &at(0.0), dt);
+        assert!(lamp_value(&s, &mut b, &at(1.0), dt) > 0.04, "an attack of 0 follows at the slew cap");
+        // An add part has them too.
+        let (s, _) =
+            spec(&[("lamp", "go 0,0,9,9 #fff"), ("bind", "go game.speed 0 1 0 0.5 add attack 0 release 2000")]);
+        let mut b = Binder::default();
+        b.step(&s, &at(1.0), dt);
+        let mut v = 0.5;
+        for _ in 0..10 {
+            v = lamp_value(&s, &mut b, &at(0.0), dt);
+        }
+        assert!(v > 0.45, "an add's release is slow: {v}");
+    }
+
+    /// `sub` takes from the level, kept to the range, and its signal missing is at rest.
+    #[test]
+    fn a_sub_bind_dims_and_is_clamped() {
+        let (s, bad) = spec(&[
+            ("lamp", "go 0,0,9,9 #fff"),
+            ("bind", "go game.speed 0 1 0 0.8"),
+            ("bind", "go game.wipeout 0 1 0 0.5 sub"),
+        ]);
+        assert!(bad.is_empty(), "{bad:?}");
+        let base = Signals::default().with("game.speed", Some(1.0));
+        let v = |sig: &Signals| lamp_value(&s, &mut Binder::default(), sig, 0.016);
+        assert!((v(&base) - 0.8).abs() < 1e-6, "no wipe-out signal: the level alone");
+        assert!((v(&base.with("game.wipeout", Some(1.0))) - 0.3).abs() < 1e-6);
+        assert!((v(&base.with("game.wipeout", Some(0.5))) - 0.55).abs() < 1e-6);
+        // More taken than there is: clamped at 0, and on a target with no level at its default (streaks 0.25).
+        let (s2, _) = spec(&[
+            ("lamp", "go 0,0,9,9 #fff"),
+            ("bind", "go game.speed 0 1 0 0.2"),
+            ("bind", "go game.wipeout 0 1 0 5 sub"),
+        ]);
+        assert_eq!(lamp_value(&s2, &mut Binder::default(), &base.with("game.wipeout", Some(1.0)), 0.016), 0.0);
+        let (s3, _) = spec(&[("bind", "streaks game.wipeout 0 1 0 0.2 sub")]);
+        let mut b = Binder::default();
+        let r = b.step(&s3, &base.with("game.wipeout", Some(1.0)), 0.016).rate;
+        assert!((r - (STREAKS_IDLE - 0.2)).abs() < 1e-6, "{r}");
+        // add and sub are one or the other, once.
+        let (s4, bad) = spec(&[
+            ("bind", "streaks game.speed add sub"),
+            ("bind", "streaks game.speed sub add"),
+            ("bind", "streaks game.speed sub sub"),
+        ]);
+        assert_eq!((bad.len(), s4.binds.len()), (3, 0));
+    }
+
+    /// `pulse HZ` follows the clock, with the value as its height.
+    #[test]
+    fn a_pulse_oscillates_with_the_value_and_the_clock() {
+        let (s, bad) = spec(&[("lamp", "go 0,0,9,9 #fff"), ("bind", "go game.time_low 0 1 0 1 pulse 1.5")]);
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(s.binds[0].pulse_hz, 1.5);
+        let dt = 1.0 / 60.0;
+        let run = |level: f32, frames: u32| {
+            let sig = Signals::default().with("game.time_low", Some(level));
+            let mut b = Binder::default();
+            (0..frames).map(|_| lamp_value(&s, &mut b, &sig, dt)).collect::<Vec<f32>>()
+        };
+        let full = run(1.0, 180);
+        let (lo, hi) = full[60..].iter().fold((9.0f32, -9.0f32), |(l, h), v| (l.min(*v), h.max(*v)));
+        assert!(lo < 0.3 && hi > 0.7, "swings {lo}..{hi}");
+        // Deterministic: the same frames, the same values.
+        assert_eq!(full, run(1.0, 180));
+        // Half the value, half the height; no value, no light.
+        let half = run(0.5, 180);
+        let hh = half[60..].iter().fold(0.0f32, |h, v| h.max(*v));
+        assert!(hh < 0.52 && hh > 0.35, "{hh}");
+        assert!(run(0.0, 180).iter().all(|v| *v == 0.0));
+        // The wave is 0 to 1, starts at 0 and has the period asked.
+        assert_eq!(pulse_wave(0.0, 2.0), 0.0);
+        assert!((pulse_wave(0.25, 2.0) - 1.0).abs() < 1e-6);
+        assert!((pulse_wave(0.5, 2.0)).abs() < 1e-6);
+        // It stands still with the game paused, and still obeys the swing limit at its fastest.
+        let (s3, _) = spec(&[("lamp", "go 0,0,9,9 #fff"), ("bind", "go game.time_low pulse 3")]);
+        let sig = Signals::default().with("game.time_low", Some(1.0));
+        let mut b = Binder::default();
+        let mut prev = lamp_value(&s3, &mut b, &sig, dt);
+        for _ in 0..240 {
+            let v = lamp_value(&s3, &mut b, &sig, dt);
+            assert!((v - prev).abs() <= MAX_SLEW * dt + 1e-5);
+            prev = v;
+        }
+        let at = lamp_value(&s3, &mut b, &sig, 0.0);
+        assert_eq!(lamp_value(&s3, &mut b, &sig, 0.0), at);
+        // Bad pulses: none, zero, too fast, twice.
+        let (s4, bad) = spec(&[
+            ("bind", "streaks game.speed pulse"),
+            ("bind", "streaks game.speed pulse 0"),
+            ("bind", "streaks game.speed pulse 3.5"),
+            ("bind", "streaks game.speed pulse 1 pulse 1"),
+            ("bind", "streaks game.speed pulse fast"),
+        ]);
+        assert_eq!((bad.len(), s4.binds.len()), (5, 0), "{bad:?}");
+    }
+
+    /// A list of targets is one bind each, as written; the cap counts them each.
+    #[test]
+    fn a_list_of_targets_is_a_bind_for_each() {
+        let (s, bad) = spec(&[
+            ("lamp", "a 0,0,9,9 #fff"),
+            ("lamp", "b 0,0,9,9 #fff"),
+            ("lamp", "c 0,0,9,9 #fff"),
+            ("bind", "a,b,c game.speed 0 1 0 0.5 smooth 40"),
+            ("bind", "streaks,spill input.gas"),
+        ]);
+        assert!(bad.is_empty(), "{bad:?}");
+        let ts: Vec<&str> = s.binds.iter().map(|b| b.target.as_str()).collect();
+        assert_eq!(ts, ["a", "b", "c", "streaks", "spill"]);
+        assert!(s.binds[..3].iter().all(|b| b.smooth_ms == 40.0 && b.remap == [0.0, 1.0, 0.0, 0.5]));
+        assert!(s.binds.iter().all(|b| b.slot.is_some()));
+        let mut b = Binder::default();
+        let o = b.step(&s, &Signals::default().with("game.speed", Some(1.0)), 0.016).clone();
+        assert_eq!((o.lamps[0], o.lamps[1], o.lamps[2]), (0.5, 0.5, 0.5));
+        let (s2, bad) = spec(&[
+            ("bind", "a,,b game.speed"),
+            ("bind", "a, game.speed"),
+            ("bind", ",a game.speed"),
+            ("bind", "a,a game.speed"),
+            ("bind", "a,b! game.speed"),
+        ]);
+        assert_eq!((bad.len(), s2.binds.len()), (5, 0), "{bad:?}");
+        // A list that does not fit the limit is refused whole.
+        let mut s3 = Spec::default();
+        for _ in 0..MAX_BINDS - 2 {
+            s3.add("bind", "streaks game.speed").unwrap();
+        }
+        assert!(s3.add("bind", "streaks,spill,x game.speed").unwrap_err().contains("at most"));
+        assert_eq!(s3.binds.len(), MAX_BINDS - 2);
+        s3.add("bind", "streaks,spill game.speed").unwrap();
+        assert_eq!(s3.binds.len(), MAX_BINDS);
+    }
+
+    /// The most binds a frame may have cost the pass little: this is a measure, not a limit
+    /// (the cap is `MAX_BINDS`); it fails only if a step takes a thousandth of a frame.
+    #[test]
+    fn a_full_set_of_binds_costs_microseconds() {
+        let mut s = Spec::default();
+        for i in 0..MAX_LAMPS {
+            s.add("lamp", &format!("l{i} 0,0,9,9 #fff")).unwrap();
+        }
+        for i in 0..MAX_BINDS {
+            let t = if i % 9 == 0 { "streaks".to_string() } else { format!("l{}", i % MAX_LAMPS) };
+            let mods = ["", "add", "sub smooth 100", "pulse 2 attack 20 release 800"][i % 4];
+            s.add("bind", &format!("{t} game.speed 0 1 0 1 {mods}")).unwrap();
+        }
+        assert_eq!(s.binds.len(), MAX_BINDS);
+        let sig = Signals::default().with("game.speed", Some(0.6));
+        let mut b = Binder::default();
+        let t = std::time::Instant::now();
+        let n = 2000;
+        for _ in 0..n {
+            b.step(&s, &sig, 1.0 / 60.0);
+        }
+        let per = t.elapsed().as_secs_f64() / n as f64;
+        eprintln!("{} binds: {:.1} us a step", MAX_BINDS, per * 1e6);
+        assert!(per < 1.0 / 60.0 / 1000.0 * 5.0, "{per} s a step");
+    }
+
+    /// An event fires on the sample its rule says and falls over its decay.
+    #[test]
+    fn an_event_is_a_spike_a_decay_shapes() {
+        let (s, bad) = spec(&[
+            ("lamp", "go 0,0,9,9 #fff"),
+            ("bind", "go event.wipeout 0 1 0 1 decay 1000"),
+            ("bind", "streaks event.checkpoint"),
+        ]);
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(s.binds[1].decay_ms, EVENT_DECAY_MS, "an event bind decays by default");
+        let dt = 1.0 / 60.0;
+        let lv =
+            |w: f32| Signals::default().all_events().with("game.wipeout", Some(w)).with("game.time_left", Some(0.5));
+        let mut b = Binder::default();
+        // Riding: nothing; the first sample with a level is never an event, even with the fall already on.
+        assert_eq!(b.step(&s, &lv(1.0), dt).lamps[0], 0.0);
+        assert_eq!(b.step(&s, &lv(0.0), dt).lamps[0], 0.0);
+        let mut peak = 0.0f32;
+        let mut falling = 0;
+        peak = peak.max(b.step(&s, &lv(1.0), dt).lamps[0]);
+        for _ in 0..90 {
+            let v = b.step(&s, &lv(1.0), dt).lamps[0];
+            peak = peak.max(v);
+            falling += (v > 0.0) as u32;
+        }
+        assert!(peak > 0.4, "the event shows: {peak}");
+        assert!(falling > 40, "and lasts: {falling} frames");
+        // A game that lacks the level has no event, and the bind is at rest.
+        let mut b = Binder::default();
+        let none = Signals::default();
+        assert_eq!(b.step(&s, &none, dt).lamps[0], 0.0);
+        assert_eq!(b.step(&s, &none, dt).lamps[0], 0.0);
+        // The gate closing (the level absent) and opening again is not an event.
+        let mut b = Binder::default();
+        b.step(&s, &lv(0.0), dt);
+        b.step(&s, &none, dt);
+        assert_eq!(b.step(&s, &lv(1.0), dt).lamps[0], 0.0);
+        // Events are redraw-rate independent: a long step with the fall in it still fires.
+        let mut b = Binder::default();
+        b.step(&s, &lv(0.0), dt);
+        assert!(b.step(&s, &lv(1.0), 0.1).lamps[0] > 0.0);
     }
 }

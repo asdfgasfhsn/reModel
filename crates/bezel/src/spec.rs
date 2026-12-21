@@ -5,7 +5,11 @@
 /// Limits of a frame's sidecar: layers, lamps and binds.
 pub const MAX_LAYERS: usize = 16;
 pub const MAX_LAMPS: usize = 16;
-pub const MAX_BINDS: usize = 32;
+pub const MAX_BINDS: usize = 128;
+
+/// The fastest a `pulse` may go, hertz: the general limit of three flashes a
+/// second (docs/bezels-reference.md, "Flash limits").
+pub const MAX_PULSE_HZ: f32 = 3.0;
 
 /// Lamp rectangles (art pixels) stay within this, so no sum of them overflows.
 const MAX_COORD: f32 = 65536.0;
@@ -51,7 +55,8 @@ pub enum Slot {
     Lamp(usize),
 }
 
-/// A binding (`bind = TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [decay MS] [add]`).
+/// A binding (`bind = TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS]
+/// [decay MS] [pulse HZ] [add|sub]`; a list of targets is one bind each).
 #[derive(Clone, PartialEq, Debug)]
 pub struct Bind {
     /// `streaks` (its rate), `spill` (its brightness) or a lamp's name.
@@ -63,8 +68,16 @@ pub struct Bind {
     pub sig: usize,
     /// The signal's range and the range it maps to.
     pub remap: [f32; 4],
-    /// The smoothing time constant, milliseconds.
+    /// The smoothing time constant, milliseconds (both ways unless `attack`
+    /// or `release` says otherwise).
     pub smooth_ms: f32,
+    /// The time constant while the value rises, when `attack` says it.
+    pub attack_ms: Option<f32>,
+    /// The time constant while the value falls, when `release` says it.
+    pub release_ms: Option<f32>,
+    /// `pulse HZ`: the value is multiplied by a wave of this rate, 0 (none)
+    /// to `MAX_PULSE_HZ`, so it oscillates while the value is above 0.
+    pub pulse_hz: f32,
     /// How long the bound value takes to fall from its peak back to rest,
     /// milliseconds: it follows the signal upwards at once and falls no
     /// faster than that. A `lamp.*` signal's bind has `LAMP_DECAY_MS` unless
@@ -72,6 +85,20 @@ pub struct Bind {
     pub decay_ms: f32,
     /// The bind is added to the target's value, not a candidate for it.
     pub add: bool,
+    /// The bind is taken from the target's value (`sub`), not a candidate for it.
+    pub sub: bool,
+}
+
+impl Bind {
+    /// The smoothing time constant while the value rises (`rising`) or falls.
+    pub fn smooth_for(&self, rising: bool) -> f32 {
+        if rising { self.attack_ms } else { self.release_ms }.unwrap_or(self.smooth_ms)
+    }
+
+    /// The bind is added or subtracted rather than a candidate for the value.
+    pub fn is_modifier(&self) -> bool {
+        self.add || self.sub
+    }
 }
 
 /// What a sidecar declares for the surround: version 1.
@@ -111,9 +138,9 @@ pub const INPUTS: [&str; 17] = [
 /// controls, then the game's levels, whether a credit is in play, and its
 /// lamps and outputs (`romset::games::signals`).
 pub fn signal_names() -> &'static [&'static str] {
-    use romset::games::signals::{LEVELS, OUTPUTS, PLAYING};
+    use romset::games::signals::{EVENTS, LEVELS, OUTPUTS, PLAYING};
     static NAMES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-    NAMES.get_or_init(|| INPUTS.iter().chain(&LEVELS).chain(&PLAYING).chain(&OUTPUTS).copied().collect())
+    NAMES.get_or_init(|| INPUTS.iter().chain(&LEVELS).chain(&PLAYING).chain(&OUTPUTS).chain(&EVENTS).copied().collect())
 }
 
 /// The index of signal `name` (a bind may write `game.health` for
@@ -127,7 +154,8 @@ pub const FIRST_LEVEL: usize = INPUTS.len();
 pub const FIRST_PLAYING: usize = FIRST_LEVEL + romset::games::signals::LEVELS.len();
 pub const FIRST_OUTPUT: usize = FIRST_PLAYING + romset::games::signals::PLAYING.len();
 /// How many signals there are.
-pub const N_SIGNALS: usize = FIRST_OUTPUT + romset::games::signals::OUTPUTS.len();
+pub const FIRST_EVENT: usize = FIRST_OUTPUT + romset::games::signals::OUTPUTS.len();
+pub const N_SIGNALS: usize = FIRST_EVENT + romset::games::signals::EVENTS.len();
 
 /// A bind fed by a game's lamp output (`lamp.*`) falls from its peak over
 /// this long by default (milliseconds): about two periods of the cabinet's
@@ -137,6 +165,11 @@ pub const N_SIGNALS: usize = FIRST_OUTPUT + romset::games::signals::OUTPUTS.len(
 /// three allows; the fall (1 / 0.55 = 1.8 ranges a second) and the rise stay
 /// under the slew limit.
 pub const LAMP_DECAY_MS: f32 = 550.0;
+
+/// A bind fed by an event (`event.*`) falls from its peak over this long by
+/// default: an event is one sample, and a bind that does not say `decay`
+/// would show it for a frame.
+pub const EVENT_DECAY_MS: f32 = 600.0;
 
 impl Spec {
     /// Resolve every bind's target against the lamps (a lamp may be declared
@@ -201,11 +234,12 @@ impl Spec {
                 self.resolve();
             }
             "bind" => {
-                let b = parse_bind(v)?;
-                if self.binds.len() >= MAX_BINDS {
+                // `a,b,c` as a target is one bind for each (they count against the limit each).
+                let binds = parse_bind(v)?;
+                if self.binds.len() + binds.len() > MAX_BINDS {
                     return Err(format!("bind: at most {MAX_BINDS}"));
                 }
-                self.binds.push(b);
+                self.binds.extend(binds);
                 self.resolve();
             }
             _ => return Err(format!("unknown key {key}")),
@@ -250,17 +284,26 @@ pub fn parse_color(s: &str) -> Option<[f32; 3]> {
     }
 }
 
-const BIND_USAGE: &str = "TARGET SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [decay MS] [add]";
+const BIND_USAGE: &str =
+    "TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ] [add|sub]";
 
-fn parse_bind(v: &str) -> Result<Bind, String> {
+fn parse_bind(v: &str) -> Result<Vec<Bind>, String> {
     let bad = |why: &str| format!("bind: {why} in '{v}' ({BIND_USAGE})");
     let mut p = v.split_whitespace();
     let (Some(target), Some(signal)) = (p.next(), p.next()) else { return Err(bad("target and signal wanted")) };
     let Some(sig) = signal_index(signal) else {
         return Err(format!("bind: unknown signal {signal} (known: {})", signal_names().join(", ")));
     };
+    let targets: Vec<&str> = target.split(',').collect();
+    for (n, t) in targets.iter().enumerate() {
+        let name_ok = !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        if !name_ok || targets[..n].contains(t) {
+            return Err(bad(&format!("'{t}' is not a usable target (names, separated by ',', each once)")));
+        }
+    }
     let mut remap = [0.0, 1.0, 0.0, 1.0];
-    let (mut smooth_ms, mut decay_ms, mut add) = (None, None, false);
+    let (mut smooth_ms, mut attack_ms, mut release_ms, mut decay_ms) = (None, None, None, None);
+    let (mut pulse_hz, mut add, mut sub) = (None, false, false);
     let rest: Vec<&str> = p.collect();
     let mut i = 0;
     let num = |s: &str| s.parse::<f32>().ok().filter(|x| x.is_finite());
@@ -272,7 +315,7 @@ fn parse_bind(v: &str) -> Result<Bind, String> {
         remap = [n[0], n[1], n[2], n[3]];
         i += 4;
     }
-    // `smooth MS`, `decay MS` and `add`, each once, in any order.
+    // `smooth MS`, `attack MS`, `release MS`, `decay MS`, `pulse HZ`, and `add` or `sub`, each once, in any order.
     while let Some(word) = rest.get(i) {
         let ms = |what: &str| {
             rest.get(i + 1)
@@ -285,26 +328,56 @@ fn parse_bind(v: &str) -> Result<Bind, String> {
                 smooth_ms = Some(ms("smooth")?);
                 i += 2;
             }
+            "attack" if attack_ms.is_none() => {
+                attack_ms = Some(ms("attack")?);
+                i += 2;
+            }
+            "release" if release_ms.is_none() => {
+                release_ms = Some(ms("release")?);
+                i += 2;
+            }
+            "pulse" if pulse_hz.is_none() => {
+                let hz = rest.get(i + 1).and_then(|s| num(s)).filter(|h| *h > 0.0 && *h <= MAX_PULSE_HZ);
+                pulse_hz = Some(hz.ok_or_else(|| bad(&format!("pulse wants hertz above 0, at most {MAX_PULSE_HZ}")))?);
+                i += 2;
+            }
             "decay" if decay_ms.is_none() => {
                 decay_ms = Some(ms("decay")?);
                 i += 2;
             }
-            "add" if !add => {
+            "add" if !add && !sub => {
                 add = true;
+                i += 1;
+            }
+            "sub" if !add && !sub => {
+                sub = true;
                 i += 1;
             }
             _ => return Err(bad("something left over")),
         }
     }
-    let decay_ms = decay_ms.unwrap_or(if signal.starts_with("lamp.") { LAMP_DECAY_MS } else { 0.0 });
-    Ok(Bind {
-        target: target.into(),
-        signal: signal_names()[sig].into(),
-        slot: None,
-        sig,
-        remap,
-        smooth_ms: smooth_ms.unwrap_or(0.0),
-        decay_ms,
-        add,
-    })
+    let decay_ms = decay_ms.unwrap_or(if signal.starts_with("lamp.") {
+        LAMP_DECAY_MS
+    } else if signal.starts_with("event.") {
+        EVENT_DECAY_MS
+    } else {
+        0.0
+    });
+    Ok(targets
+        .iter()
+        .map(|t| Bind {
+            target: (*t).into(),
+            signal: signal_names()[sig].into(),
+            slot: None,
+            sig,
+            remap,
+            smooth_ms: smooth_ms.unwrap_or(0.0),
+            attack_ms,
+            release_ms,
+            pulse_hz: pulse_hz.unwrap_or(0.0),
+            decay_ms,
+            add,
+            sub,
+        })
+        .collect())
 }

@@ -421,7 +421,7 @@ fn spec_report(
     if !sp.binds.is_empty() {
         r.info(format!("binds ({} of {}):", sp.binds.len(), spec::MAX_BINDS));
     }
-    // Per target: does any candidate (non-add) bind have its signal in the game?
+    // Per target: does any candidate (not add or sub) bind have its signal in the game?
     let mut works: Vec<(String, bool)> = Vec::new();
     // A skipped candidate bind is a warning only where its target has no other line that works: the next
     // line of a fallback chain (`lamp.view1`, then `input.view1`) is how a frame serves games with and
@@ -437,11 +437,23 @@ fn spec_report(
         if b.smooth_ms > 0.0 {
             line.push_str(&format!(" smooth {}", b.smooth_ms));
         }
+        if let Some(ms) = b.attack_ms {
+            line.push_str(&format!(" attack {ms}"));
+        }
+        if let Some(ms) = b.release_ms {
+            line.push_str(&format!(" release {ms}"));
+        }
         if b.decay_ms > 0.0 {
             line.push_str(&format!(" decay {}", b.decay_ms));
         }
+        if b.pulse_hz > 0.0 {
+            line.push_str(&format!(" pulse {}", b.pulse_hz));
+        }
         if b.add {
             line.push_str(" add");
+        }
+        if b.sub {
+            line.push_str(" sub");
         }
         let extra_input = spec::INPUTS[spec::BASE_INPUTS..].contains(&sig);
         let available = if extra_input && table_game.as_ref().is_some_and(|g| g.is_ok()) {
@@ -501,14 +513,14 @@ fn spec_report(
         if let Some(w) = never {
             r.warn(w);
         }
-        if b.add {
+        if b.is_modifier() {
             for w in later {
                 r.warn(w);
             }
         } else if !later.is_empty() {
             pending.push((b.target.clone(), later));
         }
-        if !b.add {
+        if !b.is_modifier() {
             match works.iter_mut().find(|w| w.0 == b.target) {
                 Some(w) => w.1 |= available,
                 None => works.push((b.target.clone(), available)),
