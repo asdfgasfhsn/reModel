@@ -149,7 +149,7 @@ pub struct Sidecar {
     /// brightness says how glossy each part is (the reflection's mask).
     pub gloss: Option<String>,
     /// Version 1 (experimental): the layers, lamps and bindings
-    /// (`layer`, `lamp`, `bind`; `crate::surround`).
+    /// (`layer`, `lamp`, `image`, `bind`; `crate::surround`).
     pub spec: std::sync::Arc<crate::spec::Spec>,
 }
 
@@ -246,6 +246,18 @@ impl Sidecar {
                     }
                     ok
                 }
+                // An image's file name keeps its case: it is read from `raw`.
+                "image" => match std::sync::Arc::make_mut(&mut s.spec).add("image", raw) {
+                    Ok(()) => true,
+                    Err(e) if crate::spec::is_limit(&e) => {
+                        over += 1;
+                        continue;
+                    }
+                    Err(e) => {
+                        bad.push(e);
+                        continue;
+                    }
+                },
                 "layer" | "lamp" | "bind" => match std::sync::Arc::make_mut(&mut s.spec).add(&k, &v) {
                     Ok(()) => true,
                     Err(e) if crate::spec::is_limit(&e) => {
@@ -267,13 +279,14 @@ impl Sidecar {
             }
         }
         for t in s.spec.unknown_targets() {
-            bad.push(format!("bind: {t} is not streaks, spill or a lamp of this file"));
+            bad.push(format!("bind: {t} is not streaks, spill, a lamp or an image of this file"));
         }
         if over > 0 {
             bad.push(format!(
-                "{over} entries over the limits ({} layers, {} lamps, {} binds, {MAX_KEEP} kept spans a band) were ignored",
+                "{over} entries over the limits ({} layers, {} lamps, {} images, {} binds, {MAX_KEEP} kept spans a band) were ignored",
                 crate::spec::MAX_LAYERS,
                 crate::spec::MAX_LAMPS,
+                crate::spec::MAX_IMAGES,
                 crate::spec::MAX_BINDS
             ));
         }

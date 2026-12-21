@@ -1,10 +1,11 @@
 //! What a frame's sidecar declares for the surround (docs/bezels-reference.md, "Surround
-//! layers"): layers, lamps and binds, and the names of the signals a bind may
+//! layers"): layers, lamps, images and binds, and the names of the signals a bind may
 //! use. No GPU and no player in it: `remodel bezel check` reads them too.
 
 /// Limits of a frame's sidecar: layers, lamps and binds.
 pub const MAX_LAYERS: usize = 16;
 pub const MAX_LAMPS: usize = 16;
+pub const MAX_IMAGES: usize = 16;
 pub const MAX_BINDS: usize = 128;
 
 /// The fastest a `pulse` may go, hertz: the general limit of three flashes a
@@ -45,6 +46,16 @@ pub struct Lamp {
     pub color: [f32; 3],
 }
 
+/// An image (`image = NAME FILE x,y,w,h`): a picture placed at a box in the
+/// frame's art (art pixels, like a lamp's), its opacity the value bound to
+/// its name (1 when unbound). `file` is a plain name beside the frame.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Image {
+    pub name: String,
+    pub file: String,
+    pub rect: [f32; 4],
+}
+
 /// What a bind's target is, resolved when the sidecar is read (not by name
 /// each frame).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -53,13 +64,15 @@ pub enum Slot {
     Spill,
     /// A lamp, by its index in the spec.
     Lamp(usize),
+    /// An image's opacity, by its index in the spec.
+    Image(usize),
 }
 
 /// A binding (`bind = TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS]
 /// [decay MS] [pulse HZ] [add|sub]`; a list of targets is one bind each).
 #[derive(Clone, PartialEq, Debug)]
 pub struct Bind {
-    /// `streaks` (its rate), `spill` (its brightness) or a lamp's name.
+    /// `streaks` (its rate), `spill` (its brightness) a lamp's or an image's name.
     pub target: String,
     pub signal: String,
     /// The target resolved (None: it names nothing, see `unknown_targets`).
@@ -106,6 +119,7 @@ impl Bind {
 pub struct Spec {
     pub layers: Vec<Layer>,
     pub lamps: Vec<Lamp>,
+    pub images: Vec<Image>,
     pub binds: Vec<Bind>,
 }
 
@@ -179,17 +193,23 @@ impl Spec {
             b.slot = match b.target.as_str() {
                 "streaks" => Some(Slot::Streaks),
                 "spill" => Some(Slot::Spill),
-                t => self.lamps.iter().position(|l| l.name == t).map(Slot::Lamp),
+                t => self
+                    .lamps
+                    .iter()
+                    .position(|l| l.name == t)
+                    .map(Slot::Lamp)
+                    .or_else(|| self.images.iter().position(|i| i.name == t).map(Slot::Image)),
             };
         }
     }
 
-    /// Targets of binds that name nothing: not `streaks`, `spill` or a lamp.
+    /// Targets of binds that name nothing: not `streaks`, `spill`, a lamp or an image.
     pub fn unknown_targets(&self) -> Vec<&str> {
         let mut v: Vec<&str> = Vec::new();
         for b in &self.binds {
             let t = b.target.as_str();
-            if !matches!(t, "streaks" | "spill") && !self.lamps.iter().any(|l| l.name == t) && !v.contains(&t) {
+            let known = self.lamps.iter().any(|l| l.name == t) || self.images.iter().any(|i| i.name == t);
+            if !matches!(t, "streaks" | "spill") && !known && !v.contains(&t) {
                 v.push(t);
             }
         }
@@ -206,7 +226,7 @@ impl Spec {
         self.layers.contains(&Layer::Streaks)
     }
 
-    /// Read one `layer`, `lamp` or `bind` line's value into the spec; Err
+    /// Read one `layer`, `lamp`, `image` or `bind` line's value into the spec; Err
     /// says why it was not understood.
     pub fn add(&mut self, key: &str, v: &str) -> Result<(), String> {
         match key {
@@ -227,10 +247,21 @@ impl Spec {
                 if self.lamps.len() >= MAX_LAMPS {
                     return Err(format!("lamp: at most {MAX_LAMPS}"));
                 }
-                if self.lamps.iter().any(|o| o.name == l.name) {
+                if self.lamps.iter().any(|o| o.name == l.name) || self.images.iter().any(|o| o.name == l.name) {
                     return Err(format!("lamp: {} is already there", l.name));
                 }
                 self.lamps.push(l);
+                self.resolve();
+            }
+            "image" => {
+                let i = parse_image(v)?;
+                if self.images.len() >= MAX_IMAGES {
+                    return Err(format!("image: at most {MAX_IMAGES}"));
+                }
+                if self.images.iter().any(|o| o.name == i.name) || self.lamps.iter().any(|o| o.name == i.name) {
+                    return Err(format!("image: {} is already there", i.name));
+                }
+                self.images.push(i);
                 self.resolve();
             }
             "bind" => {
@@ -248,6 +279,40 @@ impl Spec {
     }
 }
 
+/// A lamp's or image's name: letters, digits, `_` and `-`, and not a name
+/// bind targets already have.
+fn usable_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && !matches!(name, "streaks" | "spill")
+}
+
+/// `x,y,w,h` of a box in the art's pixels.
+fn parse_box(s: &str) -> Option<[f32; 4]> {
+    let n: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let sane = n.len() == 4 && n.iter().all(|v| v.is_finite() && v.abs() <= MAX_COORD) && n[2] > 0.0 && n[3] > 0.0;
+    (sane && s.split(',').count() == 4).then(|| [n[0], n[1], n[2], n[3]])
+}
+
+/// `NAME FILE x,y,w,h`; `v` is as written (the file keeps its case, the
+/// name is lower-cased as every target name is).
+fn parse_image(v: &str) -> Result<Image, String> {
+    let bad = || format!("image: cannot read '{v}' (NAME FILE x,y,w,h)");
+    let p: Vec<&str> = v.split_whitespace().collect();
+    if p.len() != 3 {
+        return Err(bad());
+    }
+    let name = p[0].to_ascii_lowercase();
+    if !usable_name(&name) {
+        return Err(format!("image: '{}' is not a usable name", p[0]));
+    }
+    if !crate::sidecar::plain_name(p[1]) {
+        return Err(format!("image: '{}' is not a plain file name beside the frame", p[1]));
+    }
+    let rect = parse_box(p[2]).ok_or_else(bad)?;
+    Ok(Image { name, file: p[1].to_string(), rect })
+}
+
 fn parse_lamp(v: &str) -> Result<Lamp, String> {
     let bad = || format!("lamp: cannot read '{v}' (NAME x,y,w,h #rrggbb)");
     let p: Vec<&str> = v.split_whitespace().collect();
@@ -255,16 +320,12 @@ fn parse_lamp(v: &str) -> Result<Lamp, String> {
         return Err(bad());
     }
     let name = p[0];
-    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') || matches!(name, "streaks" | "spill") {
+    if !usable_name(name) {
         return Err(format!("lamp: '{name}' is not a usable name"));
     }
-    let n: Vec<f32> = p[1].split(',').filter_map(|x| x.trim().parse().ok()).collect();
-    let sane = n.len() == 4 && n.iter().all(|v| v.is_finite() && v.abs() <= MAX_COORD) && n[2] > 0.0 && n[3] > 0.0;
-    if !sane || p[1].split(',').count() != 4 {
-        return Err(bad());
-    }
+    let rect = parse_box(p[1]).ok_or_else(bad)?;
     let color = parse_color(p[2]).ok_or_else(|| format!("lamp: colour '{}' is not #rrggbb", p[2]))?;
-    Ok(Lamp { name: name.into(), rect: [n[0], n[1], n[2], n[3]], color })
+    Ok(Lamp { name: name.into(), rect, color })
 }
 
 /// `#rrggbb` or `#rgb` (the `#` may be left out).

@@ -255,6 +255,7 @@ plain name beside the frame, no folders.
 | `marquee` | `FILE` | a picture above the frame, drawn with wings |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
 | `lamp` | `NAME x,y,w,h COLOUR` | a lamp in the art ("Surround layers"); may repeat |
+| `image` | `NAME FILE x,y,w,h` | a picture placed at a box in the art, drawn over the art and under the lamps, its opacity a bind target ("Images"); may repeat |
 | `bind` | `TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ] [add\|sub]` | a value for a layer or lamp (or several) from a signal ("Surround layers"); may repeat |
 
 Names and values:
@@ -263,14 +264,17 @@ Names and values:
   `spill`, and is not used by another lamp. Its rectangle is finite, with a
   positive width and height, and every coordinate within 65536. Its colour is
   `#rrggbb` or `#rgb`; the `#` may be left out.
+- An `image`'s `NAME` follows the lamp rules and shares their names: it may not
+  clash with a lamp, another image, `streaks` or `spill`. Its box is read as a
+  lamp's is. `FILE` is one plain name beside the frame ("Images").
 - `smooth`, `attack`, `release` and `decay` take 0 to 5000 milliseconds, `pulse` 0 above to 3 hertz, each at most once in a bind,
   and a bind has `add` or `sub`, not both. A bind needs a target that is
-  `streaks`, `spill` or a lamp of the file (`a,b,c` is several, each once: one bind for each), and a signal from the
+  `streaks`, `spill`, a lamp or an image of the file (`a,b,c` is several, each once: one bind for each), and a signal from the
   list in "Surround layers".
 
-Limits: 16 layers, 16 lamps, 128 binds (a list of targets counts each) and 16 `keep` spans for each of the
+Limits: 16 layers, 16 lamps, 16 images, 128 binds (a list of targets counts each) and 16 `keep` spans for each of the
 top and bottom borders; wings and the marquee are scaled down once to 2048
-pixels on a side. Entries past a limit are dropped and reported in one line
+pixels on a side and images to 1024. Entries past a limit are dropped and reported in one line
 (`bezel: FILE.txt: N entries over the limits ... were ignored`), however many
 there are.
 
@@ -445,8 +449,44 @@ notice, and nothing is promised to frames made for it.
    outside it (a lamp wholly inside is put out); its glow can still reach
    into the picture.
 
+### Images
+
+`image = NAME FILE x,y,w,h` puts a picture at a box in the art, in the art's
+pixels as decoded (like `window` and `lamp`). `FILE` is a PNG, WebP or JPEG
+beside the frame, its alpha respected; it is scaled to the box (so give a box
+of the picture's own shape) and scaled down once at load to at most 1024
+pixels on a side. At most 16 per frame; extras are dropped and reported with
+the other limits. Names are shared with lamps (no clash with a lamp, another
+image, `streaks` or `spill`).
+
+- **Placement.** The box is carried through the same slices as a lamp's box
+  (the `keep` spans, the stretch), so an image over a lamp's box coincides
+  with the lamp at every window shape, and an image in a kept span is not
+  stretched. The box is not cut at the game's picture, but the surround pass
+  does not draw the middle of the picture (unless the art covers it), so an
+  image over the window shows only in its border and the glass's edge band:
+  keep images in the frame.
+- **Draw order.** Over the frame's art, in file order (a later image is over
+  an earlier one), under the lamps' glows and under the frame's lighting.
+  Images are drawn only with art (not with a plain generated frame).
+- **Binds.** `NAME` is a bind target: its value is the image's opacity, 0 to
+  1, 1 when no bind of it has a signal the game provides. The same words
+  apply as for any target (remap, `smooth`, `attack`, `release`, `decay`,
+  `pulse`, `add`, `sub`) and the same flash limit: it moves by at most 2.5
+  of its range a second.
+- **Lighting.** Images are part of the frame when it is lit: the glow, room
+  light, reflection and shadow treat them as they treat the art, so a lit
+  lamp picture and the art around it match. The gloss mask is the art's, read
+  at the image's place (an image has no gloss of its own).
+- **Cost.** The pictures are packed into one texture, uploaded once. The
+  pass reads them only in an image's box, and an image with an opacity near 0
+  is skipped.
+- `remodel bezel check` reports a missing or unreadable file, a box leaving
+  the art or overlapping the window, a name clash, a bind to a name that is
+  nothing, and the limit.
+
 *Bindings.* `bind = TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ] [add|sub]`:
-`TARGET` is `streaks` (its rate), `spill` (its brightness) or a lamp's name,
+`TARGET` is `streaks` (its rate), `spill` (its brightness) a lamp's name or an image's name (its opacity),
 or several of them with commas (`fl1,fl2,fl3`: the same line for each, which
 saves writing a flagship frame's twelve lamps out); `SIGNAL` is one of the
 list below. The signal is mapped from `in_lo..in_hi`
@@ -487,9 +527,9 @@ result is held to the target's range (so a `sub` dims a lamp to dark and no
 further, and a dip is `sub` of the wipe-out level). An `add` or `sub` line's
 own `smooth`, `attack`, `release`, `decay` and `pulse` shape only its part.
 A bound value is also held
-to its target's range (streaks 0 to 1, spill 0 to 1.5, a lamp 0 to 1) and
+to its target's range (streaks 0 to 1, spill 0 to 1.5, a lamp 0 to 1, an image's opacity 0 to 1) and
 moves by at most 2.5 of that range a second ("Flash limits"). A bind whose
-target is not `streaks`, `spill` or a lamp of the file is logged and does
+target is not `streaks`, `spill`, a lamp or an image of the file is logged and does
 nothing. A lamp with no usable bind stays off. The limits on layers, lamps
 and binds are in "Sidecar reference". The bindings cost the game's frame
 nothing measurable: a full 128 binds step in under 3 microseconds in a release build (a test
@@ -810,8 +850,8 @@ by egui, unlit) and the rest still draws. The pass runs on the window only
 (not in link play or the launcher's previews) and the web build does not
 have it. The border pass is scissored to the area outside the picture (and
 the thin band inside its edge), so the picture's middle costs nothing. Its
-GPU time, the frame's drawing included, is in `docs/gpu.md` ("The surround pass"). Image lamps (a lamp drawn from a
-picture) and `bind` targets for layer images are not in this release.
+GPU time, the frame's drawing included, is in `docs/gpu.md` ("The surround pass"). Images (`image`) cost one texture and
+a read in each image's box ("Images").
 
 ## Covers
 

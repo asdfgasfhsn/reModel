@@ -9,7 +9,7 @@
 //            inside it, for the glass): the spill (each edge row carried
 //            outwards, or the whole picture as ambient light), speed streaks
 //            (procedural, from the time and one rate), then the frame's art
-//            (surround_frame.wgsl: drawn here from its sources) over it all, then the lamps as light. The host scissors the
+//            (surround_frame.wgsl: drawn here from its sources) over it all, then the sidecar's images over the art (lit with it), then the lamps as light. The host scissors the
 //            draw to those borders (surround_gpu.rs), so the picture's
 //            middle never runs it.
 // Colours are display values (the surface isn't sRGB), blended premultiplied.
@@ -39,8 +39,13 @@ struct Params {
     lit2: vec4f,
     strip: vec4f,
     // x: how far each panel of the strips' art moves out from the 4:3 place
-    // (bezel::shift; 0 for a 4:3 picture).
+    // (bezel::shift; 0 for a 4:3 picture); y: how many images.
     strip2: vec4f,
+    // The sidecar's images (surround_frame.wgsl): each one's rectangle in
+    // pixels, where it is in the atlas (texels), and its opacity.
+    img_rect: array<vec4f, 16>,
+    img_src: array<vec4f, 16>,
+    img_val: array<vec4f, 4>,
 }
 
 @group(0) @binding(0) var<uniform> pr: Params;
@@ -61,6 +66,8 @@ struct Params {
 @group(0) @binding(10) var<storage, read> fp: FrameP;
 @group(0) @binding(11) var t_cache: texture_2d<f32>;
 @group(0) @binding(12) var t_cgloss: texture_2d<f32>;
+// The sidecar's images, packed (surround_frame.wgsl, `images_over`).
+@group(0) @binding(13) var t_img: texture_2d<f32>;
 
 const CELLS: vec2f = vec2f(64.0, 48.0);
 
@@ -234,7 +241,7 @@ fn fs_main(in: MainIn) -> @location(0) vec4f {
     }
     var frame = vec4f(0.0);
     if ((flags & 8u) != 0u) {
-        frame = bezel_at(p);
+        frame = images_over(p, bezel_at(p));
     }
     if ((flags & 16u) != 0u) {
         frame = strip_art(p, inside);

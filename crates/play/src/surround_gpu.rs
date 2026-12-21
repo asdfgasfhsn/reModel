@@ -16,13 +16,13 @@ use std::time::{Duration, Instant};
 
 use crate::bezel_frame::{Draw, Image, Lighting, Tex, TexFormat, FRAME_F32};
 use crate::bezel_light;
-use crate::surround::{self, Binder, Mode, Signals, Spec, SpillStyle, MAX_LAMPS};
+use crate::surround::{self, Binder, Mode, Signals, Spec, SpillStyle, MAX_IMAGES, MAX_LAMPS};
 
 /// The small copy's size.
 pub const CELLS: (u32, u32) = (64, 48);
 
-/// Floats in the shader's `Params` block (640 bytes).
-const PARAMS_F32: usize = 160;
+/// Floats in the shader's `Params` block (1216 bytes).
+const PARAMS_F32: usize = 304;
 
 const SMALL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// The baked frame (premultiplied, like the CPU's image was), and its gloss.
@@ -184,7 +184,7 @@ struct Baked {
 struct FrameTex {
     id: u64,
     _textures: Vec<wgpu::Texture>,
-    views: [Option<wgpu::TextureView>; 5],
+    views: [Option<wgpu::TextureView>; 6],
 }
 
 fn texture(
@@ -273,6 +273,7 @@ impl Surround {
                 },
                 frag_tex_entry(11),
                 frag_tex_entry(12),
+                frag_tex_entry(13),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -463,6 +464,16 @@ impl Surround {
             p[16 + i * 4..20 + i * 4].copy_from_slice(&[r[0], r[1], r[2].max(1.0), r[3].max(1.0)]);
             let c = job.spec.lamps[i].color;
             p[80 + i * 4..84 + i * 4].copy_from_slice(&[c[0], c[1], c[2], out.lamps[i]]);
+        }
+        // The images: where each goes, where it is in the atlas, its opacity.
+        if let Some((d, atlas)) = job.frame.as_ref().and_then(|d| Some((d, d.sources.images.as_ref()?))) {
+            let n = d.images.len().min(job.spec.images.len()).min(atlas.rects.len()).min(MAX_IMAGES);
+            p[157] = n as f32;
+            for i in 0..n {
+                p[160 + i * 4..164 + i * 4].copy_from_slice(&d.images[i]);
+                p[224 + i * 4..228 + i * 4].copy_from_slice(&atlas.rects[i]);
+                p[288 + i] = out.images[i];
+            }
         }
         p
     }
@@ -709,6 +720,7 @@ impl Surround {
                 wgpu::BindGroupEntry { binding: 10, resource: self.frame_buf.as_entire_binding() },
                 tex(11, cache.map_or(&self.none_view, |c| &c.view)),
                 tex(12, cache.and_then(|c| c.gloss.as_ref()).map_or(&self.none_view, |g| &g.1)),
+                tex(13, src(5)),
             ],
         })
     }
@@ -833,13 +845,14 @@ fn upload_tex(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, t: &Tex) 
 /// The frame's sources on the GPU, once for as long as the frame is used.
 fn upload_sources(device: &wgpu::Device, queue: &wgpu::Queue, s: &crate::bezel_frame::Sources) -> FrameTex {
     let mut textures = Vec::new();
-    let mut views: [Option<wgpu::TextureView>; 5] = Default::default();
+    let mut views: [Option<wgpu::TextureView>; 6] = Default::default();
     let all = [
         ("surround frame art", s.art.as_ref()),
         ("surround frame gloss", s.gloss.as_ref()),
         ("surround wing left", s.wings[0].as_ref().map(|w| &w.0)),
         ("surround wing right", s.wings[1].as_ref().map(|w| &w.0)),
         ("surround marquee", s.marquee.as_ref()),
+        ("surround images", s.images.as_ref().map(|a| &a.tex)),
     ];
     for (i, (label, tex)) in all.into_iter().enumerate() {
         if let Some(t) = tex {

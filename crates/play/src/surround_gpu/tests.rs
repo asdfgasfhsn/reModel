@@ -153,6 +153,7 @@ pub(super) fn draw_of(img: &Image, gloss: Option<&Image>) -> Draw {
         gloss: gloss_tex,
         wings: [None, None],
         marquee: None,
+        images: None,
         depth: 0.0,
     };
     let (wf, hf) = (w as f32, h as f32);
@@ -165,7 +166,14 @@ pub(super) fn draw_of(img: &Image, gloss: Option<&Image>) -> Draw {
     // The middle row is the only one: its columns [0, 0, w, w].
     p[64..67].copy_from_slice(&[0.0, 4.0, 0.0]);
     p[140..148].copy_from_slice(&[0.0, 0.0, 0.0, 0.0, wf, wf, wf, wf]);
-    Draw { sources: Arc::new(sources), params: Arc::new(p), middle: false, side: 0.0, gloss: gloss.is_some() }
+    Draw {
+        sources: Arc::new(sources),
+        params: Arc::new(p),
+        middle: false,
+        side: 0.0,
+        gloss: gloss.is_some(),
+        images: Vec::new(),
+    }
 }
 
 fn frame_round(w: usize, h: usize, pic: [u32; 4]) -> Draw {
@@ -280,6 +288,66 @@ fn a_lamp_lights_where_it_is_put() {
     let glow = at(&px, 320, 40, 22);
     assert!(glow[0] > 0 && glow[0] < on[0], "glow {glow:?}");
     assert_eq!(at(&px, 320, 300, 200), [0, 0, 0, 255]);
+}
+
+/// A frame (transparent, the window's size) with two images in the left border:
+/// `a` (red left, blue right, opaque) in a box, and `b` (green) over its right
+/// part, whose opacity is bound to `input.start` (0 to 0.5) when `bound`.
+fn images_job(bound: bool) -> Job {
+    let px = |c: [u8; 4], n: usize| c.repeat(n);
+    let a: Vec<u8> = (0..2).flat_map(|_| [px([255, 0, 0, 255], 2), px([0, 0, 255, 255], 2)].concat()).collect();
+    let pics = [
+        Some(bezel::art::Picture { size: [4, 2], rgba: a }),
+        Some(bezel::art::Picture { size: [2, 2], rgba: px([0, 255, 0, 255], 4) }),
+    ];
+    let mut d = transparent(320, 240);
+    Arc::get_mut(&mut d.sources).expect("sole owner").images = crate::bezel_frame::Atlas::pack(&pics);
+    d.images = vec![[10.0, 20.0, 60.0, 40.0], [40.0, 30.0, 20.0, 20.0]];
+    let mut j = job(Mode::Art);
+    j.frame = Some(d);
+    let spec = Arc::make_mut(&mut j.spec);
+    spec.add("image", "a f.png 0,0,1,1").unwrap();
+    spec.add("image", "b g.png 0,0,1,1").unwrap();
+    if bound {
+        spec.add("bind", "b input.start 0 1 0 0.5").unwrap();
+    }
+    j
+}
+
+/// An image draws at its box, scaled to it, in file order, at the opacity its
+/// bind gives (1 unbound) and not outside the box.
+#[test]
+fn an_image_is_drawn_at_its_box_with_its_opacity() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let draw = |j: &Job| {
+        let mut s = Surround::new(&device, FORMAT);
+        let t = scene(&device, &queue);
+        s.draw(&device, &queue, &t, j);
+        read(&device, &queue, &t)
+    };
+    // Unbound: both opaque, `b` over `a`.
+    let px = draw(&images_job(false));
+    assert_eq!(at(&px, 320, 15, 40)[..3], [255, 0, 0], "a's left half");
+    assert_eq!(at(&px, 320, 66, 25)[..3], [0, 0, 255], "a's right half, above b");
+    assert_eq!(at(&px, 320, 50, 40)[..3], [0, 255, 0], "b over a");
+    // The box is exact: its first and last pixels are in, the ones next to them out.
+    assert_eq!(at(&px, 320, 10, 20)[..3], [255, 0, 0]);
+    assert_eq!(at(&px, 320, 69, 59)[..3], [0, 0, 255]);
+    for (x, y) in [(9, 40), (70, 40), (30, 19), (30, 60)] {
+        assert_eq!(at(&px, 320, x, y), [0, 0, 0, 255], "{x},{y} is outside the box");
+    }
+    // Bound, the input off: b is gone and a shows through its box.
+    let mut off = images_job(true);
+    off.signals = off.signals.with("input.start", Some(0.0));
+    let px = draw(&off);
+    assert_eq!(at(&px, 320, 50, 40)[..3], [0, 0, 255], "b at opacity 0: a under it");
+    // On: half green over a's blue.
+    let mut on = images_job(true);
+    on.signals = on.signals.with("input.start", Some(1.0));
+    let px = draw(&on);
+    let m = at(&px, 320, 50, 40);
+    assert!(m[1].abs_diff(128) <= 2 && m[2].abs_diff(127) <= 2 && m[0] == 0, "half of b over a: {m:?}");
+    assert_eq!(at(&px, 320, 15, 40)[..3], [255, 0, 0], "a is as it was");
 }
 
 /// The small copy eases rather than jumping: with the picture changing

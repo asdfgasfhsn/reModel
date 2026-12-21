@@ -291,6 +291,26 @@ fn bezel_bake(p: vec2f) -> vec4f {
     return o;
 }
 
+// The sidecar's images over the art `f` (premultiplied) at `p`, in file order,
+// each at its opacity: its picture scaled to its rectangle, filtered like the
+// art (the exact area average inside its own texels). Drawn before the
+// lighting, so the frame's lighting and gloss treat them as the art.
+fn images_over(p: vec2f, f: vec4f) -> vec4f {
+    var o = f;
+    let n = min(u32(pr.strip2.y), 16u);
+    for (var i = 0u; i < n; i++) {
+        let r = pr.img_rect[i];
+        if (p.x < r.x || p.y < r.y || p.x >= r.x + r.z || p.y >= r.y + r.w) { continue; }
+        let v = pr.img_val[i / 4u][i % 4u];
+        let s = pr.img_src[i];
+        if (v <= 0.002 || s.z <= 0.0 || r.z <= 0.0 || r.w <= 0.0) { continue; }
+        let g = s.zw / r.zw;
+        let t = tex_box(t_img, s.xy + (p - r.xy) * g, s.xy, s.xy + s.zw, g);
+        o = over4(t * v, o);
+    }
+    return o;
+}
+
 // The window's bezel as it was baked for this size (`fs_bake`): one read a pixel.
 fn bezel_at(p: vec2f) -> vec4f {
     return textureLoad(t_cache, vec2i(floor(p)), 0);

@@ -275,8 +275,54 @@ pub fn check(path: &Path, game: Option<&str>) -> Report {
         }
     }
 
+    images_report(&mut r, path, &sidecar.spec, decoded, art_loaded.as_ref().map(|a| (a.win, k)));
     spec_report(&mut r, &sidecar.spec, decoded, art_loaded.as_ref().map(|a| (a.win, k)), &stem, &kind, game);
     r
+}
+
+/// The sidecar's `image` lines: each file is there and readable, each box is in
+/// the art. (Name clashes and the limit of 16 are reported with the sidecar's
+/// other lines that did not read.)
+fn images_report(
+    r: &mut Report,
+    path: &Path,
+    sp: &spec::Spec,
+    decoded: Option<[usize; 2]>,
+    window: Option<(frame::Window, f32)>,
+) {
+    if sp.images.is_empty() {
+        return;
+    }
+    r.info(format!("images ({} of {}):", sp.images.len(), spec::MAX_IMAGES));
+    let win = window.map(|(w, k)| [w.x0 / k, w.y0 / k, w.x1 / k, w.y1 / k]);
+    for im in &sp.images {
+        let [x, y, w, h] = im.rect;
+        // The rectangle in the sidecar's own pixels (the loader scaled it with the art).
+        let k = window.map_or(1.0, |(_, k)| k);
+        let [x, y, w, h] = [x / k, y / k, w / k, h / k];
+        let mut line = format!("  {:<10} {} {x},{y},{w},{h}", im.name, im.file);
+        match frame::load_image(&path.with_file_name(&im.file)) {
+            Err(e) => r.error(format!("image {}: {}: {e}", im.name, im.file)),
+            Ok(p) => line.push_str(&format!("  ({}x{})", p.size[0], p.size[1])),
+        }
+        if !sp.binds.iter().any(|b| b.target == im.name) {
+            line.push_str("  (no bind: always shown)");
+        }
+        r.info(line);
+        if let Some([iw, ih]) = decoded {
+            if x < 0.0 || y < 0.0 || x + w > iw as f32 + 0.5 || y + h > ih as f32 + 0.5 {
+                r.warn(format!("image {}: its box leaves the art ({iw}x{ih})", im.name));
+            }
+        }
+        if let Some([wx0, wy0, wx1, wy1]) = win {
+            if x < wx1 && x + w > wx0 && y < wy1 && y + h > wy0 {
+                r.warn(format!(
+                    "image {} overlaps the window, where the game is drawn; only its part outside the window shows",
+                    im.name
+                ));
+            }
+        }
+    }
 }
 
 /// Wings and the marquee: the files exist and have a shape the player takes.
@@ -796,6 +842,45 @@ mod tests {
                 assert!(spec::INPUTS[spec::BASE_INPUTS..].contains(&n), "{}: {n}", g.id);
             }
         }
+    }
+
+    #[test]
+    fn images_are_checked_for_files_boxes_names_and_limits() {
+        let d = dir("images");
+        let p = put(&d, "hotd.png", &frame_png(400, 300, [60, 30, 340, 240]));
+        put(&d, "ok.png", &png::encode_rgba(2, 2, &[255u8; 16]));
+        put(&d, "junk.png", b"not a picture");
+        let mut side = String::from(
+            "image = fine ok.png 1,260,20,20\nimage = gone nofile.png 30,260,20,20\n\
+             image = junk junk.png 60,260,20,20\nimage = out ok.png 390,290,40,40\n\
+             image = inwin ok.png 100,100,20,20\nlamp = l 1,260,20,20 #fff\nimage = l ok.png 1,1,2,2\n\
+             image = streaks ok.png 1,1,2,2\nbind = fine input.start\nbind = ghost input.start\n",
+        );
+        for i in 0..20 {
+            side += &format!("image = x{i} ok.png 1,1,2,2\n");
+        }
+        put(&d, "hotd.txt", side.as_bytes());
+        let r = check(&p, None);
+        let text = r.render();
+        assert!(r.mentions("images (16 of 16)"), "{text}");
+        assert!(r.mentions("image gone: nofile.png"), "a missing file is an error: {text}");
+        assert!(r.mentions("image junk: junk.png"), "an unreadable file is an error: {text}");
+        assert!(r.mentions("image out: its box leaves the art (400x300)"), "{text}");
+        assert!(r.mentions("image inwin overlaps the window"), "{text}");
+        assert!(r.mentions("image: l is already there") || r.mentions("image: l"), "a clash with a lamp: {text}");
+        assert!(r.mentions("'streaks' is not a usable name"), "{text}");
+        assert!(r.mentions("ghost is not streaks, spill, a lamp or an image"), "{text}");
+        assert!(r.mentions("entries over the limits"), "{text}");
+        assert!(r.errors() >= 6, "{text}");
+        // A good one: no error, no warning (an unbound image is simply shown).
+        put(
+            &d,
+            "hotd.txt",
+            b"image = fine ok.png 1,260,20,20\nimage = lit ok.png 30,260,20,20\nbind = lit input.start\n",
+        );
+        let r = check(&p, None);
+        assert_eq!((r.errors(), r.warnings()), (0, 0), "{}", r.render());
+        assert!(r.mentions("images (2 of 16)") && r.mentions("(2x2)"), "{}", r.render());
     }
 
     #[test]

@@ -11,6 +11,10 @@ pub const MAX_SIDE: usize = 4096;
 /// Wings and the marquee are scaled down once to this many pixels on a side.
 pub const EXTRA_SIDE: usize = 2048;
 
+/// The longest side an `image` of a sidecar keeps: a bigger one is scaled
+/// down once on loading.
+pub const IMAGE_SIDE: usize = 1024;
+
 /// The shapes (width over height, lowest to highest) a wing and a marquee may have.
 pub const WING_SHAPE: [f32; 2] = [1.0 / 8.0, 1.0];
 pub const MARQUEE_SHAPE: [f32; 2] = [1.0, 12.0];
@@ -197,6 +201,22 @@ fn resample_rows(src: &[u8], sw: usize, r: [usize; 4], to: [usize; 2], mut emit:
     }
 }
 
+/// A sidecar `image` file, decoded (PNG, WebP or JPEG; its alpha kept) and
+/// scaled down once so no side is over `IMAGE_SIDE`.
+pub fn load_image(path: &Path) -> Result<crate::art::Picture, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let pic = crate::art::decode_file(&bytes)?;
+    if pic.size[0] == 0 || pic.size[1] == 0 || pic.size[0] * pic.size[1] * 4 != pic.rgba.len() {
+        return Err("the picture has no pixels".into());
+    }
+    let k = (IMAGE_SIDE as f32 / pic.size[0].max(pic.size[1]) as f32).min(1.0);
+    if k >= 1.0 {
+        return Ok(pic);
+    }
+    let to = [(pic.size[0] as f32 * k).round().max(1.0) as usize, (pic.size[1] as f32 * k).round().max(1.0) as usize];
+    Ok(crate::art::Picture { size: to, rgba: resample(&pic.rgba, pic.size, to) })
+}
+
 /// Why a file in the bezels folder is not used as a frame, or the frame.
 /// The sidecar's notes (lines that did not read) are logged as `bezel:` lines.
 pub fn load_art(path: &Path) -> Result<(Art, Sidecar), String> {
@@ -229,9 +249,11 @@ pub fn load_art_notes(path: &Path) -> Result<(Art, Sidecar, Vec<String>), String
     let mut art = from_pixels(&name, pic.size, pic.rgba, sidecar.window)?;
     let k = art.size[0] as f32 / decoded_w;
     art.keep = sidecar.keep.clone().map(|b| b.into_iter().map(|s| s.map(|v| v * k)).collect());
-    // The lamps are in the art's pixels as decoded, like `window` and `keep`.
+    // The lamps and images are in the art's pixels as decoded, like `window` and `keep`.
     if k != 1.0 {
-        std::sync::Arc::make_mut(&mut sidecar.spec).lamps.iter_mut().for_each(|l| l.rect = l.rect.map(|v| v * k));
+        let spec = std::sync::Arc::make_mut(&mut sidecar.spec);
+        spec.lamps.iter_mut().for_each(|l| l.rect = l.rect.map(|v| v * k));
+        spec.images.iter_mut().for_each(|i| i.rect = i.rect.map(|v| v * k));
     }
     if art.win.aspect() < 0.2 || art.win.aspect() > 8.0 {
         return Err(format!("{name}: the window's shape is not a picture's"));

@@ -240,6 +240,8 @@ pub const MAX_SLEW: f32 = MAX_SWING;
 pub const RATE_MAX: f32 = 1.0;
 pub const SPILL_MAX: f32 = 1.5;
 pub const LAMP_MAX: f32 = 1.0;
+/// An image's opacity range (a target's range: 0 to 1).
+pub const IMAGE_MAX: f32 = 1.0;
 
 /// One step of a smoothed value `from` towards `to` over `dt` seconds with
 /// the time constant `smooth_ms`, slew limited to `MAX_SLEW` times `range`
@@ -259,11 +261,13 @@ pub struct Outputs {
     pub spill: f32,
     /// Each lamp's value, in the spec's order.
     pub lamps: [f32; MAX_LAMPS],
+    /// Each image's opacity, in the spec's order (1 while unbound).
+    pub images: [f32; MAX_IMAGES],
 }
 
 impl Default for Outputs {
     fn default() -> Self {
-        Outputs { rate: 0.0, spill: 1.0, lamps: [0.0; MAX_LAMPS] }
+        Outputs { rate: 0.0, spill: 1.0, lamps: [0.0; MAX_LAMPS], images: [1.0; MAX_IMAGES] }
     }
 }
 
@@ -428,6 +432,7 @@ impl Binder {
                 Slot::Streaks => this.out.rate,
                 Slot::Spill => this.out.spill,
                 Slot::Lamp(i) => this.out.lamps[i],
+                Slot::Image(i) => this.out.images[i],
             };
             if first {
                 to
@@ -439,6 +444,9 @@ impl Binder {
         self.out.spill = go(self, Slot::Spill, 1.0, SPILL_MAX);
         for i in 0..spec.lamps.len().min(MAX_LAMPS) {
             self.out.lamps[i] = go(self, Slot::Lamp(i), 0.0, LAMP_MAX);
+        }
+        for i in 0..spec.images.len().min(MAX_IMAGES) {
+            self.out.images[i] = go(self, Slot::Image(i), 1.0, IMAGE_MAX);
         }
         &self.out
     }
@@ -544,6 +552,36 @@ mod tests {
             b.step(&s, &on, anim_dt(0.016, false));
         }
         assert!(clock > 0.4 && b.step(&s, &on, 0.0).lamps[0] > 0.0);
+    }
+
+    /// An image's opacity is 1 until bound, then follows its bind like any
+    /// target (remap, smoothing, add) and is held to 0..1.
+    #[test]
+    fn an_images_opacity_is_one_until_bound_and_follows_its_bind() {
+        let (s, bad) = spec(&[("image", "lit f.png 1,2,3,4"), ("image", "plain f.png 1,2,3,4")]);
+        assert!(bad.is_empty());
+        let mut b = Binder::default();
+        let o = b.step(&s, &Signals::default(), 0.016).clone();
+        assert_eq!((o.images[0], o.images[1]), (1.0, 1.0), "unbound: opaque");
+        let (s, bad) = spec(&[
+            ("image", "lit f.png 1,2,3,4"),
+            ("image", "plain f.png 1,2,3,4"),
+            ("bind", "lit input.start 0 1 0 3"),
+            ("bind", "plain input.start 0 1 0 0.5 add"),
+        ]);
+        assert!(bad.is_empty());
+        let mut b = Binder::default();
+        let off = b.step(&s, &Signals::default().with("input.start", Some(0.0)), 0.016).clone();
+        assert_eq!((off.images[0], off.images[1]), (0.0, 1.0 - 0.0), "bound: follows it; add on top of the default 1");
+        let on = b.step(&s, &Signals::default().with("input.start", Some(1.0)), 0.016).clone();
+        assert!(on.images.iter().all(|v| (0.0..=IMAGE_MAX).contains(v)), "{:?}", on.images);
+        // It cannot flash faster than the slew limit lets a target move.
+        assert!(on.images[0] <= MAX_SLEW * 0.016 + 1e-6, "{:?}", on.images);
+        let mut v = on.images[0];
+        for _ in 0..100 {
+            v = b.step(&s, &Signals::default().with("input.start", Some(1.0)), 0.016).images[0];
+        }
+        assert_eq!(v, 1.0);
     }
 
     /// Targets and signals are resolved when the lines are read, whatever the order.

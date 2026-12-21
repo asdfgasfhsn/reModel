@@ -125,6 +125,33 @@ anything may change are in
 [Flash limits](bezels-reference.md#flash-limits). The signals are from
 the running game and only draw round it; they never change it.
 
+### Pictures that light up
+
+A lamp is a glow. To light a drawn button instead, give the frame's art the
+button unlit, and put the lit version over it as an `image` whose opacity
+follows the game:
+
+```
+image = view1 view1-lit.png 308,778,140,140
+bind  = view1 lamp.view1 0 1 0 1 smooth 60
+```
+
+`view1-lit.png` is a picture beside the frame (the same size as its box in
+the art, with transparency where the frame should show through). Unbound, an
+image is fully shown; bound, its opacity is the value, so the unlit art
+shows through at 0 and the lit picture at 1. Two images on one box
+(an "off" and an "on" one) crossfade with two binds, one with `sub`:
+
+```
+image = lamp-off off.png 308,778,140,140
+image = lamp-on  on.png  308,778,140,140
+bind  = lamp-on  lamp.view1
+bind  = lamp-off lamp.view1 0 1 1 0
+```
+
+Images follow the frame when it stretches, and the frame's lighting treats
+them as the art. See [Images](bezels-reference.md#images).
+
 ## Bring a RetroArch overlay
 
 If you already have a RetroArch overlay (a bezel for the game, with a

@@ -184,6 +184,54 @@ struct Extras {
     /// Left, right, with the file's edge that meets the frame.
     wings: [Option<(Tex, bool)>; 2],
     marquee: Option<Tex>,
+    images: Option<Atlas>,
+}
+
+/// The sidecar's `image` pictures packed into one texture, so the pass reads
+/// them through one binding: `rects` are where each is in it (x, y, w, h in
+/// texels), in the spec's order; a picture that could not be read has the
+/// rectangle 0,0,0,0 and is not drawn.
+pub struct Atlas {
+    pub tex: Tex,
+    pub rects: Vec<[f32; 4]>,
+}
+
+/// Widest the atlas is made: 16 pictures of 1024 a side fit in 4 x 4 of them.
+const ATLAS_WIDTH: usize = 4096;
+
+impl Atlas {
+    /// Pack `pics` (straight RGBA; None for one that is not there) in rows,
+    /// tallest first. None when there is no picture at all.
+    pub fn pack(pics: &[Option<bezel::art::Picture>]) -> Option<Atlas> {
+        let mut order: Vec<usize> = (0..pics.len()).filter(|&i| pics[i].is_some()).collect();
+        if order.is_empty() {
+            return None;
+        }
+        order.sort_by_key(|&i| std::cmp::Reverse(pics[i].as_ref().map_or(0, |p| p.size[1])));
+        let mut rects = vec![[0.0f32; 4]; pics.len()];
+        let (mut x, mut y, mut row_h, mut width) = (0usize, 0usize, 0usize, 0usize);
+        for &i in &order {
+            let [w, h] = pics[i].as_ref().expect("filtered").size;
+            if x + w > ATLAS_WIDTH {
+                (x, y, row_h) = (0, y + row_h, 0);
+            }
+            rects[i] = [x as f32, y as f32, w as f32, h as f32];
+            x += w;
+            row_h = row_h.max(h);
+            width = width.max(x);
+        }
+        let height = y + row_h;
+        let mut rgba = vec![0u8; width * height * 4];
+        for (i, r) in rects.iter().enumerate() {
+            let Some(p) = &pics[i] else { continue };
+            let (x0, y0, w) = (r[0] as usize, r[1] as usize, p.size[0]);
+            for row in 0..p.size[1] {
+                let at = ((y0 + row) * width + x0) * 4;
+                rgba[at..at + w * 4].copy_from_slice(&p.rgba[row * w * 4..(row + 1) * w * 4]);
+            }
+        }
+        Some(Atlas { tex: Tex::from_rgba([width, height], &rgba), rects })
+    }
 }
 
 /// A wing or marquee picture from `dir`, refused unless its shape (width over
@@ -215,7 +263,28 @@ impl Extras {
     fn load(dir: &Path, side: &Sidecar) -> Extras {
         let wings = [0, 1]
             .map(|i| side.wings[i].as_ref().and_then(|w| Some((load_pic(dir, &w.file, WING_SHAPE)?, w.inner_left))));
-        Extras { wings, marquee: side.marquee.as_deref().and_then(|m| load_pic(dir, m, MARQUEE_SHAPE)) }
+        Extras {
+            wings,
+            marquee: side.marquee.as_deref().and_then(|m| load_pic(dir, m, MARQUEE_SHAPE)),
+            images: Extras::load_images(dir, side),
+        }
+    }
+
+    /// The sidecar's `image` files, each scaled down once to `IMAGE_SIDE`
+    /// (alpha kept) and packed; one that cannot be read is logged and not
+    /// drawn.
+    fn load_images(dir: &Path, side: &Sidecar) -> Option<Atlas> {
+        let pics: Vec<_> = side
+            .spec
+            .images
+            .iter()
+            .map(|im| {
+                bezel::frame::load_image(&dir.join(&im.file))
+                    .map_err(|e| eprintln!("bezel: image {} ({}): {e}", im.name, im.file))
+                    .ok()
+            })
+            .collect();
+        Atlas::pack(&pics)
     }
 }
 
@@ -320,6 +389,8 @@ pub struct Sources {
     /// Left, right, and whether the file's left edge is the one at the frame.
     pub wings: [Option<(Tex, bool)>; 2],
     pub marquee: Option<Tex>,
+    /// The sidecar's `image` pictures.
+    pub images: Option<Atlas>,
     /// How deep inside the window (art pixels from its nearest edge) the art
     /// has anything: the deepest pixel with alpha. The picture's middle is
     /// clear when this is under the glass's band.
@@ -352,6 +423,7 @@ impl Sources {
             gloss,
             wings: extras.wings,
             marquee: extras.marquee,
+            images: extras.images,
             depth: depth as f32,
         }
     }
@@ -372,6 +444,9 @@ pub struct Draw {
     pub side: f32,
     /// The gloss mask is drawn with the frame.
     pub gloss: bool,
+    /// The sidecar's images in this window (x, y, width, height in pixels),
+    /// in the spec's order; empty for a plain generated frame.
+    pub images: Vec<[f32; 4]>,
 }
 
 impl Draw {
@@ -895,7 +970,8 @@ impl Frame {
             .max(pic[3] / (win.y1 - win.y0).max(1.0));
         let middle = !procedural && src.depth * scale >= crate::surround_gpu::band(pic[3] as u32) as f32;
         let side = if matches!(fill, Fill::Dark | Fill::Wings) { l.fr[0].max(0.0) } else { 0.0 };
-        Some(Draw { sources: self.sources.clone(), params: std::sync::Arc::new(p), middle, side, gloss })
+        let images = if procedural { Vec::new() } else { self.image_rects(plan, w, h) };
+        Some(Draw { sources: self.sources.clone(), params: std::sync::Arc::new(p), middle, side, gloss, images })
     }
 
     /// Where the sidecar's lamps are in a `w` x `h` window: x, y, width,
@@ -908,8 +984,26 @@ impl Frame {
         if plan.fit == Fit::Procedural {
             return Vec::new();
         }
-        let l = self.layout(plan, w, h);
         let pic = self.picture(plan, w, h).map(|v| v as f32);
+        let boxes: Vec<[f32; 4]> = self.sidecar.spec.lamps.iter().map(|l| l.rect).collect();
+        self.place(plan, w, h, &boxes).into_iter().map(|r| outside(r, pic)).collect()
+    }
+
+    /// Where the sidecar's images are in a `w` x `h` window, in the spec's
+    /// order: the same mapping as a lamp's box (so an image and a lamp over
+    /// the same art box coincide), not cut at the picture.
+    pub fn image_rects(&self, plan: Plan, w: u32, h: u32) -> Vec<[f32; 4]> {
+        if plan.fit == Fit::Procedural {
+            return Vec::new();
+        }
+        let boxes: Vec<[f32; 4]> = self.sidecar.spec.images.iter().map(|i| i.rect).collect();
+        self.place(plan, w, h, &boxes)
+    }
+
+    /// Boxes in the art's pixels carried to a `w` x `h` window through the
+    /// same slices as the art (`keep` spans, stretch).
+    fn place(&self, plan: Plan, w: u32, h: u32, boxes: &[[f32; 4]]) -> Vec<[f32; 4]> {
+        let l = self.layout(plan, w, h);
         let [aw, ah] = self.art.size.map(|v| v as f32);
         // Art pixel -> window pixel along an axis, through the slices.
         let map = |v: f32, size: f32, at: &[f32], uv: &[f32]| {
@@ -918,14 +1012,11 @@ impl Frame {
             let span = (uv[i + 1] - uv[i]).max(1e-6);
             at[i] + (u - uv[i]) / span * (at[i + 1] - at[i])
         };
-        self.sidecar
-            .spec
-            .lamps
+        boxes
             .iter()
-            .map(|lamp| {
-                let [x, y, lw, lh] = lamp.rect;
-                // The lamp's row: its middle against the window's top and bottom.
-                let mid = (y + lh / 2.0) / ah;
+            .map(|&[x, y, bw, bh]| {
+                // The box's row: its middle against the window's top and bottom.
+                let mid = (y + bh / 2.0) / ah;
                 let (cx, cu) = l.columns(if mid < l.v[1] {
                     0
                 } else if mid > l.v[2] {
@@ -933,9 +1024,9 @@ impl Frame {
                 } else {
                     1
                 });
-                let (x0, x1) = (map(x, aw, &cx, &cu), map(x + lw, aw, &cx, &cu));
-                let (y0, y1) = (map(y, ah, &l.y, &l.v), map(y + lh, ah, &l.y, &l.v));
-                outside([x0, y0, x1 - x0, y1 - y0], pic)
+                let (x0, x1) = (map(x, aw, &cx, &cu), map(x + bw, aw, &cx, &cu));
+                let (y0, y1) = (map(y, ah, &l.y, &l.v), map(y + bh, ah, &l.y, &l.v));
+                [x0, y0, x1 - x0, y1 - y0]
             })
             .collect()
     }
@@ -1053,6 +1144,7 @@ pub(crate) mod testkit {
         let extras = Extras {
             wings: [0, 1].map(|i| sidecar.wings[i].as_ref().map(|w| (pic(60, 360), w.inner_left))),
             marquee: sidecar.marquee.as_ref().map(|_| pic(600, 50)),
+            images: None,
         };
         let gloss = sidecar.gloss.as_ref().map(|_| {
             let mut rgba = Vec::with_capacity(art.rgba.len());
@@ -1257,6 +1349,7 @@ mod tests {
         let extras = Extras {
             wings: [0, 1].map(|i| sidecar.wings[i].as_ref().map(|w| (pic(40, 100), w.inner_left))),
             marquee: sidecar.marquee.as_ref().map(|_| pic(120, 20)),
+            images: None,
         };
         // A frame with a 4:3 window (1200 x 900 inside 1600 x 1100).
         Frame::new("f.png".into(), art(1600, 1100, (200, 100, 1400, 1000)), sidecar, extras, None)
@@ -1337,6 +1430,7 @@ mod tests {
         let extras = Extras {
             wings: [0, 1].map(|i| sc.wings[i].as_ref().map(|w| (pic(40, 100), w.inner_left))),
             marquee: Some(pic(120, 20)),
+            images: None,
         };
         let g = Frame::new("g.png".into(), art(1600, 900, (0, 0, 1600, 900)), sc, extras, None);
         // The art as authored (Made), centred, leaves the rest of a wider window.
@@ -1534,6 +1628,156 @@ mod tests {
     }
 
     #[test]
+    fn images_parse_and_the_limits_hold() {
+        let (s, notes) = Sidecar::parse("image = Board Board.PNG 10,20,30,40\n");
+        assert!(notes.is_empty(), "{notes:?}");
+        // The name is lower-cased as every target is; the file keeps its case.
+        assert_eq!(s.spec.images.len(), 1);
+        let i = &s.spec.images[0];
+        assert_eq!((i.name.as_str(), i.file.as_str(), i.rect), ("board", "Board.PNG", [10.0, 20.0, 30.0, 40.0]));
+        for bad in [
+            "image = a",
+            "image = a f.png",
+            "image = a f.png 1,2,3",
+            "image = a f.png 1,2,0,4",
+            "image = a f.png nan,2,3,4",
+            "image = a f.png 1e30,2,3,4",
+            "image = a ../f.png 1,2,3,4",
+            "image = a dir/f.png 1,2,3,4",
+            "image = a /f.png 1,2,3,4",
+            "image = a f.png 1,2,3,4 extra",
+            "image = bad!name f.png 1,2,3,4",
+            "image = streaks f.png 1,2,3,4",
+            "image = spill f.png 1,2,3,4",
+        ] {
+            let (s, notes) = Sidecar::parse(bad);
+            assert!(s.spec.images.is_empty(), "{bad}");
+            assert_eq!(notes.len(), 1, "{bad}: {notes:?}");
+        }
+        // Past 16: the extras are dropped and said once, with the other limits' summary.
+        let mut text = String::new();
+        for i in 0..30 {
+            text += &format!("image = i{i} f.png 1,1,5,5\n");
+        }
+        let (s, notes) = Sidecar::parse(&text);
+        assert_eq!(s.spec.images.len(), crate::surround::MAX_IMAGES);
+        assert_eq!(crate::surround::MAX_IMAGES, 16);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("over the limits") && notes[0].contains("16 images"), "{notes:?}");
+    }
+
+    #[test]
+    fn image_names_share_the_lamp_namespace() {
+        for text in [
+            "lamp = a 1,1,5,5 #fff\nimage = a f.png 1,1,5,5\n",
+            "image = a f.png 1,1,5,5\nlamp = a 1,1,5,5 #fff\n",
+            "image = a f.png 1,1,5,5\nimage = A g.png 1,1,5,5\n",
+        ] {
+            let (s, notes) = Sidecar::parse(text);
+            assert_eq!(notes.len(), 1, "{text}: {notes:?}");
+            assert!(notes[0].contains("already there"), "{notes:?}");
+            assert_eq!(s.spec.lamps.len() + s.spec.images.len(), 1, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_image_is_a_bind_target_and_a_bind_to_nothing_is_still_said() {
+        // The bind may come before the image, as for a lamp.
+        let (s, notes) =
+            Sidecar::parse("bind = lit input.start\nimage = lit f.png 1,1,5,5\nbind = ghost input.start\n");
+        assert_eq!(s.spec.binds[0].slot, Some(crate::surround::Slot::Image(0)));
+        assert_eq!(s.spec.binds[1].slot, None);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("ghost") && notes[0].contains("an image"), "{notes:?}");
+    }
+
+    /// An image is placed as a lamp over the same box is, whatever the window's
+    /// shape: through the `keep` spans and the stretch, so it is never
+    /// distorted relative to a lamp (and a kept span keeps its proportions).
+    #[test]
+    fn an_image_is_placed_where_a_lamp_with_its_box_is() {
+        let text = "keep = top 100-300\nkeep = bottom 450-750\n\
+            lamp = ta 120,10,160,40 #fff\nimage = ia a.png 120,10,160,40\n\
+            lamp = tb 400,10,100,40 #fff\nimage = ib a.png 400,10,100,40\n\
+            lamp = ba 500,450,200,40 #fff\nimage = ic a.png 500,450,200,40\n";
+        let f = testkit::frame([800, 500], text);
+        for (w, h) in [(1000u32, 500u32), (1600, 500), (2400, 600), (700, 700), (900, 1200)] {
+            let plan = plan_of(&f, w, h);
+            let (lamps, images) = (f.lamp_rects(plan, w, h), f.image_rects(plan, w, h));
+            assert_eq!((lamps.len(), images.len()), (3, 3));
+            // Lamps and images were declared in pairs over one box each.
+            for (l, i) in lamps.iter().zip([images[0], images[1], images[2]]) {
+                for (a, b) in l.iter().zip(i) {
+                    assert!((a - b).abs() < 1e-3, "{w}x{h}: lamp {l:?} image {i:?}");
+                }
+            }
+            let draw = f.draw(plan, w, h, true).unwrap();
+            assert_eq!(draw.images, images);
+        }
+        // Stretched wide, the kept span (a deck) keeps its proportions as the border does, while
+        // the box outside it takes the stretch: the 160 x 40 image stays 4:1.
+        let (w, h) = (2400, 600);
+        let r = f.image_rects(plan_of(&f, w, h), w, h)[0];
+        assert!((r[2] / r[3] - 4.0).abs() < 0.2, "kept: {r:?}");
+        let r = f.image_rects(plan_of(&f, w, h), w, h)[1];
+        assert!(r[2] / r[3] > 2.6, "stretched: {r:?}");
+    }
+
+    #[test]
+    fn images_scale_with_a_frame_that_was_scaled_down_on_load() {
+        let d = dir("imagescale");
+        let (w, h) = (4600usize, 1000usize);
+        let mut px = vec![255u8; w * h * 4];
+        for y in 100..900 {
+            for x in 300..4300 {
+                px[(y * w + x) * 4 + 3] = 0;
+            }
+        }
+        std::fs::write(d.join("f.png"), png::encode_rgba(w, h, &px)).unwrap();
+        std::fs::write(d.join("f.txt"), "image = a a.png 2000,500,100,50\nwindow = 300,100,4000,800\n").unwrap();
+        let (art, side) = load_art(&d.join("f.png")).unwrap();
+        let k = art.size[0] as f32 / w as f32;
+        assert!(k < 1.0);
+        let r = side.spec.images[0].rect;
+        for (got, want) in r.iter().zip([2000.0, 500.0, 100.0, 50.0]) {
+            assert!((got - want * k).abs() < 1e-3, "{r:?}");
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn image_files_load_scaled_down_with_alpha_and_pack_into_one_atlas() {
+        let d = dir("imagepack");
+        let mut big = vec![0u8; 2000 * 500 * 4];
+        big.chunks_mut(4).for_each(|p| p.copy_from_slice(&[200, 100, 50, 128]));
+        std::fs::write(d.join("big.png"), png::encode_rgba(2000, 500, &big)).unwrap();
+        std::fs::write(d.join("small.png"), png::encode_rgba(8, 4, &[255u8; 8 * 4 * 4])).unwrap();
+        std::fs::write(d.join("bad.png"), b"not a picture").unwrap();
+        let (s, _) = Sidecar::parse(
+            "image = a big.png 0,0,10,10\nimage = b missing.png 0,0,10,10\nimage = c small.png 0,0,10,10\nimage = d bad.png 0,0,10,10\n",
+        );
+        let atlas = Extras::load_images(&d, &s).expect("two pictures");
+        // `big` is scaled to 1024 a side at most, its alpha kept; the unreadable ones have no rectangle.
+        assert_eq!(atlas.rects[0][2..], [1024.0, 256.0]);
+        assert_eq!(atlas.rects[1], [0.0; 4]);
+        assert_eq!(atlas.rects[3], [0.0; 4]);
+        assert_eq!(atlas.rects[2][2..], [8.0, 4.0]);
+        let [aw, ah] = atlas.tex.size;
+        let at = |x: usize, y: usize| &atlas.tex.levels[0][(y * aw as usize + x) * 4..][..4];
+        let r = atlas.rects[0];
+        let p = at(r[0] as usize + 10, r[1] as usize + 10);
+        assert!(p[3] >= 126 && p[3] <= 130 && p[0] > 90 && p[0] < 110, "premultiplied by alpha: {p:?}");
+        // The pictures do not overlap and lie inside the atlas.
+        for (i, a) in atlas.rects.iter().enumerate().filter(|(_, a)| a[2] > 0.0) {
+            assert!(a[0] + a[2] <= aw as f32 && a[1] + a[3] <= ah as f32, "{a:?}");
+            for b in atlas.rects.iter().skip(i + 1).filter(|b| b[2] > 0.0) {
+                assert!(a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1]);
+            }
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
     fn a_lamp_over_the_picture_is_cut_to_outside_it() {
         let pic = [100.0, 100.0, 200.0, 100.0];
         // Clear of it: as it was.
@@ -1650,7 +1894,7 @@ mod tests {
         // A panel 8 times as tall as wide on a window with 30 pixels beside the frame draws those
         // 30 columns (its scaled width is far more), and only on the side that has one.
         let wing = Tex::from_rgba([10, 80], &vec![200; 10 * 80 * 4]);
-        let ex = Extras { wings: [None, Some((wing, true))], marquee: None };
+        let ex = Extras { wings: [None, Some((wing, true))], marquee: None, images: None };
         let f = Frame::new("f.png".into(), art(1600, 1100, (200, 100, 1400, 1000)), Sidecar::default(), ex, None);
         // A plain frame 60 pixels narrower than the window: 30 pixels a side.
         let plan = Plan { fit: Fit::Procedural, aspect: 1.0624, fill: Fill::Wings, base: Fill::Dark, capped: true };
