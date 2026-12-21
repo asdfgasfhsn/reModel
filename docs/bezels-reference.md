@@ -589,6 +589,7 @@ so it cannot say more or less than they do.
 | [Top Skater](games/topskatr.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.wipeout`, `game.playing`, `event.wipeout`, `event.checkpoint` |
 | [Sega Ski Super G](games/skisuprg.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.playing` |
 | [Sega Touring Car Championship](games/stcc.md) | `game.speed`, `game.time_low`, `game.playing` |
+| [Sega Water Ski](games/segawski.md) | `game.time_left`, `game.playing` |
 | [Wave Runner](games/waverunr.md) | `game.speed`, `game.playing` |
 | [Over Rev](games/overrev.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.playing` |
 | [The House of the Dead](games/hotd.md) | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
@@ -606,7 +607,7 @@ so it cannot say more or less than they do.
 Where a game has `game.playing`, its table has a play gate: a flag the game
 keeps (Virtua Cop and The House of the Dead, a byte for each player; Virtua
 Fighter 2, its phase byte; Super GT 24h and Sega Ski Super G, a mode word) or one derived from the game's clock being above 0
-(Daytona USA, Over Rev, Sega Rally, the Touring Car, Indy 500, Manx TT, Motor Raid,
+(Daytona USA, Over Rev, Sega Water Ski, Sega Rally, the Touring Car, Indy 500, Manx TT, Motor Raid,
 Wave Runner, Desert Tank, Top Skater). Each game's page says which.
 
 To see what a game offers, read its table in
