@@ -36,7 +36,9 @@ impl Scope {
         match self {
             Scope::Default => "default".to_string(),
             Scope::BoardFamily(f) => format!("board-{}", f.slug()),
-            Scope::BoardRevision(b) => format!("board-{}", b.slug().unwrap_or("model2")),
+            Scope::BoardRevision(b) => {
+                format!("board-{}", b.slug().expect("a board scope needs a confirmed revision (chain skips it)"))
+            }
             Scope::Cabinet(c) => format!("kind-{}", c.slug()),
             Scope::Game(id) => id.to_string(),
         }

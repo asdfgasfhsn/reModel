@@ -4132,7 +4132,8 @@ driver, under the user's cache folder).
   variant with no file of its own reads its parent's, as before.) A scope
   file's player-wide keys (the ROM folder, fullscreen, the chosen versions
   and the like) are ignored, as is any key that is not a game setting, with
-  a warning. What a game page's rows show as "the defaults" (and the
+  a warning. A scope file is read once per run, when a game first needs it
+  (rumble's, at start-up), so an edit takes a restart. What a game page's rows show as "the defaults" (and the
   "equal to the inherited value is not stored" rule) are the values from
   the widest scopes up to the cabinet kind.
 

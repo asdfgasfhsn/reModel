@@ -795,7 +795,10 @@ const NO_BOARD_KEYS: [&str; 2] = ["steer_lock", "gear_lever"];
 /// Keys of `play-settings.txt` that hold one value for the whole player
 /// (not game settings, and no scope's but the default file's): a scope file
 /// that has one has it ignored. (`version.<title>` keys likewise.)
-pub const GLOBAL_KEYS: [&str; 11] = [
+pub const GLOBAL_KEYS: [&str; 14] = [
+    "player_name",
+    "scope",
+    "show_hacks",
     "rom",
     "game",
     "recent",
@@ -1023,6 +1026,11 @@ pub fn describe(set: &str, v: &GameSettings, sources: &[Source; KEYS.len()]) -> 
 /// `<data dir>/scopes/<name>.txt`: a board family's, board revision's or
 /// cabinet kind's settings (`board-model2`, `board-model2a`, `kind-driving`).
 fn scope_path(name: &str) -> PathBuf {
+    // (Tests read no real data folder: a scope file there would change what
+    // every test resolves. A test that wants scopes sets them on `Settings`.)
+    #[cfg(test)]
+    return PathBuf::from("out/scratch/no-scope-files-in-tests").join(format!("{name}.txt"));
+    #[cfg(not(test))]
     data_dir().join("scopes").join(format!("{name}.txt"))
 }
 
@@ -1132,6 +1140,8 @@ fn scope_from_text(file: &Path, text: &str, src: Source) -> Layer {
             (board && key_class(k) == Some(KeyClass::NoBoard)) || GLOBAL_KEYS.contains(&k) || k.starts_with("version.");
         if refused {
             eprintln!("warning: {}: `{k}` can't be set for a scope like this; ignored", file.display());
+        } else if !KEYS.contains(&k) {
+            eprintln!("warning: {}: `{k}` is not a game setting; ignored", file.display());
         } else {
             kept.push((k, v));
         }
@@ -1150,11 +1160,23 @@ impl Settings {
     /// Some layer (all games, a game's own, the command line) turns
     /// controller rumble on: gilrs' force feedback thread is only started
     /// then (it is built when the player starts).
-    pub fn any_rumble(&self) -> bool {
+    pub fn any_rumble(&mut self) -> bool {
         let on = |l: &Layer| {
             l.get("force_feedback").is_some_and(|v| crate::ff::Mode::parse(v) == Some(crate::ff::Mode::Rumble))
         };
-        on(&self.defaults) || on(&self.cli) || self.games.values().any(on)
+        // Every board family, revision and kind scope any game is in.
+        for g in romset::games::ALL {
+            for sc in romset::scopes::chain(g) {
+                let src = match sc {
+                    Scope::BoardFamily(_) => Source::BoardFamily,
+                    Scope::BoardRevision(_) => Source::BoardRevision,
+                    Scope::Cabinet(_) => Source::Cabinet,
+                    Scope::Default | Scope::Game(_) => continue,
+                };
+                self.scope_layer(&sc.name(), src);
+            }
+        }
+        on(&self.defaults) || on(&self.cli) || self.games.values().any(on) || self.scopes.values().any(on)
     }
 
     /// Saved settings, or the defaults.
@@ -1269,8 +1291,14 @@ impl Settings {
     /// The picture style the games without their own settings play with
     /// (the defaults for all games), as `set` would have it: what "other
     /// games keep" in the picture menu says.
-    pub fn all_games_preset(&self, set: &str) -> Preset {
-        Self::stack(&[(&self.defaults, Source::AllGames)], set).0.preset
+    ///
+    /// That is what `set` inherits: the defaults for all games under the
+    /// board family, board revision and cabinet kind scopes it is in.
+    /// (S1: "Use for all games" still writes the default scope; where a
+    /// kind or board scope has the key too, that one keeps winning for the
+    /// game, and the row's origin is what should say so.)
+    pub fn all_games_preset(&mut self, set: &str) -> Preset {
+        self.system_for(set).preset
     }
 
     /// The settings `set` plays with, and where each came from (by
@@ -2612,5 +2640,16 @@ mod tests {
         src[KEYS.iter().position(|k| *k == "wide").unwrap()] = Source::AllGames;
         let line = describe("hotd", &GameSettings::default(), &src);
         assert!(line.contains(" (kind-gun)") && line.contains(" (all games)"), "{line}");
+    }
+    /// Rumble asked for in a scope file counts at start-up, and the picture
+    /// style the other games keep includes what a kind scope gives.
+    #[test]
+    fn scope_layers_count_for_rumble_and_the_inherited_style() {
+        let mut s = without_scope_files(Settings::default());
+        assert!(!s.any_rumble());
+        s.scopes.insert("kind-gun".into(), layer_of(&[("force_feedback", "rumble"), ("preset", "crt")]));
+        assert!(s.any_rumble());
+        assert_eq!(s.all_games_preset("hotd"), Preset::Crt);
+        assert_ne!(s.all_games_preset("daytona"), Preset::Crt);
     }
 }
