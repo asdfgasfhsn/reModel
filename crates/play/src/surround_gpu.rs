@@ -665,6 +665,7 @@ impl Surround {
         target: &wgpu::Texture,
         job: &Job,
     ) {
+        crate::draw::cost_mark(enc, "wait");
         let (tw, th) = (target.width(), target.height());
         let now = Instant::now();
         let dt = job.dt.unwrap_or_else(|| self.last.map_or(0.0, |t| now.duration_since(t).as_secs_f32())).min(0.25);
@@ -753,6 +754,7 @@ impl Surround {
         if changed {
             self.main_binds = [None, None];
         }
+        crate::draw::cost_mark(enc, "bake");
         let band = band(job.pic[3]);
         // Art over the picture's middle (worked out when it was loaded) draws the
         // whole window.
@@ -764,6 +766,8 @@ impl Surround {
             self.copy_dt = 0.0;
         } else {
             self.skipped += 1;
+            crate::draw::cost_mark(enc, "copy");
+            crate::draw::cost_mark(enc, "small");
         }
         let ids = (
             self.art.as_ref().map_or(0, |a| a.0),
@@ -988,6 +992,7 @@ impl Surround {
             copy.as_image_copy(),
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
+        crate::draw::cost_mark(enc, "copy");
         let next = 1 - self.cur;
         if self.down_binds[self.cur].is_none() {
             let copy_view = &self.copy.as_ref().expect("made above").3;
@@ -1016,6 +1021,7 @@ impl Surround {
         pass.set_bind_group(0, bind, &[]);
         pass.draw(0..3, 0..1);
         drop(pass);
+        crate::draw::cost_mark(enc, "small");
         self.cur = next;
         self.primed = true;
     }

@@ -900,6 +900,8 @@ mod cost_dump {
         resolve: wgpu::Buffer,
         read: wgpu::Buffer,
         ready: Option<Arc<AtomicBool>>,
+        /// The sub-step marks written so far (names; timestamp i+1 follows mark i).
+        names: Vec<&'static str>,
     }
     struct State {
         out: std::fs::File,
@@ -922,21 +924,22 @@ mod cost_dump {
                         qs: device.create_query_set(&wgpu::QuerySetDescriptor {
                             label: Some("cost"),
                             ty: wgpu::QueryType::Timestamp,
-                            count: 2,
+                            count: 16,
                         }),
                         resolve: device.create_buffer(&wgpu::BufferDescriptor {
                             label: Some("cost"),
-                            size: 16,
+                            size: 128,
                             usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                             mapped_at_creation: false,
                         }),
                         read: device.create_buffer(&wgpu::BufferDescriptor {
                             label: Some("cost"),
-                            size: 16,
+                            size: 128,
                             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                             mapped_at_creation: false,
                         }),
                         ready: None,
+                        names: Vec::new(),
                     })
                     .collect();
                 Some(Mutex::new(State { out, slots, next: 0, open: None }))
@@ -953,6 +956,7 @@ mod cost_dump {
         }
         st.next = (i + 1) % st.slots.len();
         enc.write_timestamp(&st.slots[i].qs, 0);
+        st.slots[i].names.clear();
         st.open = Some(i);
         Some(i)
     }
@@ -961,9 +965,26 @@ mod cost_dump {
         let (Some(i), Some(Some(m))) = (slot, STATE.get()) else { return };
         let st = m.lock().unwrap();
         let s = &st.slots[i];
-        enc.write_timestamp(&s.qs, 1);
-        enc.resolve_query_set(&s.qs, 0..2, &s.resolve, 0);
-        enc.copy_buffer_to_buffer(&s.resolve, 0, &s.read, 0, 16);
+        let n = s.names.len() as u32 + 1;
+        enc.write_timestamp(&s.qs, n);
+        enc.resolve_query_set(&s.qs, 0..n + 1, &s.resolve, 0);
+        enc.copy_buffer_to_buffer(&s.resolve, 0, &s.read, 0, 8 * (n as u64 + 1));
+    }
+
+    /// A sub-step boundary inside the surround pass: the time since the last
+    /// mark is `name`'s (the last interval, to `end`, is `main`). Outside a
+    /// render pass only.
+    pub fn mark(enc: &mut wgpu::CommandEncoder, name: &'static str) {
+        let Some(Some(m)) = STATE.get() else { return };
+        let mut st = m.lock().unwrap();
+        let Some(i) = st.open else { return };
+        let s = &mut st.slots[i];
+        if s.names.len() >= 12 {
+            return;
+        }
+        let n = s.names.len() as u32 + 1;
+        enc.write_timestamp(&s.qs, n);
+        s.names.push(name);
     }
 
     /// After the submit: ask for the result, read the ones that are in.
@@ -989,28 +1010,39 @@ mod cost_dump {
             }
             let ticks = {
                 let v = s.read.slice(..).get_mapped_range().expect("mapped");
-                let a = u64::from_le_bytes(v[0..8].try_into().unwrap());
-                let b = u64::from_le_bytes(v[8..16].try_into().unwrap());
-                b.saturating_sub(a)
+                let n = s.names.len() + 1;
+                let t = |k: usize| u64::from_le_bytes(v[8 * k..8 * k + 8].try_into().unwrap());
+                let mut parts: Vec<(&'static str, u64)> =
+                    (0..n).map(|k| (s.names.get(k).copied().unwrap_or("main"), t(k + 1).saturating_sub(t(k)))).collect();
+                parts.push(("surround", t(n).saturating_sub(t(0))));
+                parts
             };
             s.read.unmap();
             s.ready = None;
             PENDING.lock().unwrap().push(ticks);
         }
     }
-    static PENDING: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+    static PENDING: Mutex<Vec<Vec<(&'static str, u64)>>> = Mutex::new(Vec::new());
 
     /// The whole frames' results (GPU ms) and the surround ticks that came in.
     pub fn whole(device: &wgpu::Device, gpu: &[f32]) {
         let Some(m) = state(device) else { return };
         let mut st = m.lock().unwrap();
         let period = *PERIOD.get().unwrap_or(&1.0);
-        for t in PENDING.lock().unwrap().drain(..) {
-            let _ = writeln!(st.out, "surround {:.4}", t as f64 * period as f64 / 1e6);
+        for parts in PENDING.lock().unwrap().drain(..) {
+            for (name, t) in parts {
+                let key = if name == "surround" { "surround".to_string() } else { format!("s.{name}") };
+                let _ = writeln!(st.out, "{key} {:.4}", t as f64 * period as f64 / 1e6);
+            }
         }
         for ms in gpu {
             let _ = writeln!(st.out, "frame {ms:.4}");
         }
     }
     pub static PERIOD: OnceLock<f32> = OnceLock::new();
+}
+
+/// A sub-step mark of the surround pass for the cost dump (measurement).
+pub fn cost_mark(enc: &mut wgpu::CommandEncoder, name: &'static str) {
+    cost_dump::mark(enc, name);
 }
