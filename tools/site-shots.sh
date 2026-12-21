@@ -133,11 +133,13 @@ shoot() { # name game frame input size flags
 list() {
 	grep -v '^#' <<'LIST' | grep .
 # name|game|frame|input|size|flags
+# (The bezels folder is the run's own empty data folder's, so seq/bezel shows the built-in
+# strips, never a frame of yours.)
 # The sequence: one frame of Daytona USA, native to ultrawide. Chosen because
 # its HUD (lap, speed, position, map) spreads furthest to the edges at 16:9.
 seq/native-px|daytona|3600|@race|496x384|--aspect 4:3 --bezel off
 seq/enhanced|daytona|3600|@race|1440x1080|--aspect 4:3 --bezel off @enh
-seq/bezel|daytona|3600|@race|2560x1440|--aspect 4:3 --bezel on @enh
+seq/bezel|daytona|3600|@race|2560x1440|--aspect 4:3 --bezel on --edge-glow auto --lighting subtle @enh
 seq/wide|daytona|3600|@race|2560x1440|--aspect fit --hud edges @enh
 seq/ultra|daytona|3600|@race|3440x1440|--aspect fit --hud edges @enh
 # Picture styles, as the player offers them (Settings, Picture).

@@ -1037,7 +1037,7 @@ draw-overlap-check: ## The player with its draw thread and with --no-overlap (op
 	$(call release_build,remodel-play)
 	@mkdir -p $(DRAW_CHECK_OUT)
 	@for m in overlap no-overlap; do \
-		$(CAP) $(PLAY) --game $(GAME) --rom $(ROM) --no-splash --no-sound --smooth off --temporal off --bezel off \
+		$(CAP) $(PLAY) --game $(GAME) --rom $(ROM) --no-splash --no-sound --smooth off --temporal off --bezel off --edge-glow off --lighting off \
 			--input $(BENCH_INPUT) --frames $(DRAW_CHECK_FRAMES) $(DRAW_CHECK_OPTS) \
 			--frame-log $(DRAW_CHECK_OUT)/$$m.log $$([ $$m = no-overlap ] && echo --no-overlap) \
 			| grep '^frames' > $(DRAW_CHECK_OUT)/$$m.txt || exit 1; \
