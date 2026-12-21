@@ -732,7 +732,12 @@ mod tests {
         assert!(s.streaks());
         assert_eq!(
             s.lamps[0],
-            Lamp { name: "start".into(), rect: [1100.0, 780.0, 160.0, 160.0], color: [1.0, 238.0 / 255.0, 0.8] }
+            Lamp {
+                name: "start".into(),
+                rect: [1100.0, 780.0, 160.0, 160.0],
+                color: [1.0, 238.0 / 255.0, 0.8],
+                wing: None
+            }
         );
         assert_eq!(s.lamps[1].color, [1.0, 0.2, 0.2]);
         assert_eq!(s.binds[0].remap, [0.0, 1.0, 0.0, 0.6]);

@@ -254,7 +254,9 @@ fn load_pic(dir: &Path, name: &str, shape: [f32; 2]) -> Option<Tex> {
         return Some(Tex::from_rgba(pic.size, &pic.rgba));
     }
     let to = [(pic.size[0] as f32 * k).round().max(1.0) as usize, (pic.size[1] as f32 * k).round().max(1.0) as usize];
-    Some(Tex::from_rgba(to, &resample(&pic.rgba, pic.size, to)))
+    let mut t = Tex::from_rgba(to, &resample(&pic.rgba, pic.size, to));
+    t.decoded = [pic.size[0] as u32, pic.size[1] as u32];
+    Some(t)
 }
 
 impl Extras {
@@ -353,6 +355,9 @@ pub struct Tex {
     pub size: [u32; 2],
     pub format: TexFormat,
     pub levels: Vec<Vec<u8>>,
+    /// The picture's size in the file, before it was scaled down on loading
+    /// (a sidecar box `on left|right` is in these pixels).
+    pub decoded: [u32; 2],
 }
 
 impl Tex {
@@ -378,7 +383,8 @@ impl Tex {
     }
 
     pub fn chain(size: [usize; 2], format: TexFormat, l0: Vec<u8>) -> Tex {
-        Tex { size: [size[0].max(1) as u32, size[1].max(1) as u32], format, levels: vec![l0] }
+        let size = [size[0].max(1) as u32, size[1].max(1) as u32];
+        Tex { size, format, levels: vec![l0], decoded: size }
     }
 }
 
@@ -446,9 +452,57 @@ pub struct Draw {
     pub side: f32,
     /// The gloss mask is drawn with the frame.
     pub gloss: bool,
-    /// The sidecar's images in this window (x, y, width, height in pixels),
-    /// in the spec's order; empty for a plain generated frame.
-    pub images: Vec<[f32; 4]>,
+    /// The sidecar's images in this window, in the spec's order; empty for a
+    /// plain generated frame.
+    pub images: Vec<Place>,
+    /// Each lamp's window columns it may light (x from, x to): the whole
+    /// window, or the visible part of its wing.
+    pub lamp_clips: Vec<[f32; 2]>,
+}
+
+/// Where a lamp's or image's box is in a window.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Place {
+    /// What is drawn: x, y, width, height in pixels (zero size: nothing, as
+    /// for a box on a wing that is not drawn).
+    pub rect: [f32; 4],
+    /// The whole box in the window (a wing's box is cut to the wing's visible
+    /// part in `rect`): the picture is scaled to this.
+    pub full: [f32; 4],
+    /// The picture is drawn flipped across (a mirrored wing).
+    pub flip: bool,
+    /// 0: the frame's art; 1, 2: the left, right wing (its outer part fades).
+    pub on_wing: u8,
+    /// The columns it may draw in.
+    pub clip: [f32; 2],
+}
+
+impl Place {
+    /// A box in the frame's art, already in window pixels.
+    #[cfg(test)]
+    pub fn on_art(rect: [f32; 4]) -> Place {
+        Place { rect, full: rect, flip: false, on_wing: 0, clip: WHOLE_WINDOW }
+    }
+}
+
+const NOWHERE: [f32; 4] = [0.0; 4];
+const WHOLE_WINDOW: [f32; 2] = [-1.0e9, 1.0e9];
+
+/// One wing as it is drawn in a window of a given size.
+#[derive(Clone, Copy, Debug)]
+struct WingGeo {
+    side: usize,
+    /// The window column where the wing meets the frame.
+    seam: f32,
+    /// How many pixels of it show (its inner part), and its panel's width at the window's height.
+    n: f32,
+    ww: f32,
+    /// Texels a pixel across.
+    kx: f32,
+    /// The picture's loaded size, and its size in the file.
+    tex: [f32; 2],
+    decoded: [f32; 2],
+    inner_left: bool,
 }
 
 impl Draw {
@@ -889,25 +943,13 @@ impl Frame {
         // The wings: for each side, the share of a panel drawn and how it is scaled.
         let mut wing_bits = 0u32;
         let shadow = (wf * 0.025).max(1.0);
-        let (mut need, mut ww_of, mut kx) = ([0.0f32; 2], [1.0f32; 2], [1.0f32; 2]);
-        if fill == Fill::Wings {
-            for (side, wing) in src.wings.iter().enumerate() {
-                let Some((tex, inner_left)) = wing else { continue };
-                let space = if side == 0 { seam[0] } else { (w as usize).saturating_sub(seam[1]) };
-                if space < 2 {
-                    continue;
-                }
-                let (tw, th) = (tex.size[0] as f32, tex.size[1] as f32);
-                let ww = ((tw * hf / th).round() as usize).max(1);
-                let n = ww.min(space);
-                let take = ((n as f32 * tw / ww as f32).ceil() as usize).clamp(1, tex.size[0] as usize);
-                wing_bits |= 1 << side;
-                need[side] = n as f32;
-                ww_of[side] = ww as f32;
-                kx[side] = take as f32 / n as f32;
-                let at = [44, 48][side];
-                p[at..at + 4].copy_from_slice(&[tw, th, kx[side], *inner_left as u8 as f32]);
-            }
+        let (mut need, mut ww_of) = ([0.0f32; 2], [1.0f32; 2]);
+        for g in self.wing_geos(fill, seam, w, h).into_iter().flatten() {
+            wing_bits |= 1 << g.side;
+            need[g.side] = g.n;
+            ww_of[g.side] = g.ww;
+            let at = [44, 48][g.side];
+            p[at..at + 4].copy_from_slice(&[g.tex[0], g.tex[1], g.kx, g.inner_left as u8 as f32]);
         }
         // The marquee above the frame, centred on it.
         let mut marquee = false;
@@ -972,8 +1014,104 @@ impl Frame {
             .max(pic[3] / (win.y1 - win.y0).max(1.0));
         let middle = !procedural && src.depth * scale >= crate::surround_gpu::band(pic[3] as u32) as f32;
         let side = if matches!(fill, Fill::Dark | Fill::Wings) { l.fr[0].max(0.0) } else { 0.0 };
-        let images = if procedural { Vec::new() } else { self.image_rects(plan, w, h) };
-        Some(Draw { sources: self.sources.clone(), params: std::sync::Arc::new(p), middle, side, gloss, images })
+        let (images, lamp_clips) = if procedural {
+            (Vec::new(), Vec::new())
+        } else {
+            let geos = self.wing_geos(fill, seam, w, h);
+            let lamps = self.sidecar.spec.lamps.iter().map(|l| (l.rect, l.wing));
+            (
+                self.place_all(plan, w, h, &geos, self.sidecar.spec.images.iter().map(|i| (i.rect, i.wing))),
+                self.place_all(plan, w, h, &geos, lamps).iter().map(|pl| pl.clip).collect(),
+            )
+        };
+        Some(Draw {
+            sources: self.sources.clone(),
+            params: std::sync::Arc::new(p),
+            middle,
+            side,
+            gloss,
+            images,
+            lamp_clips,
+        })
+    }
+
+    /// The wings drawn in a window, from the frame's seams (`fill` Wings and room
+    /// for at least 2 pixels).
+    fn wing_geos(&self, fill: Fill, seam: [usize; 2], w: u32, h: u32) -> [Option<WingGeo>; 2] {
+        let mut out = [None; 2];
+        if fill != Fill::Wings {
+            return out;
+        }
+        for (side, wing) in self.sources.wings.iter().enumerate() {
+            let Some((tex, inner_left)) = wing else { continue };
+            let space = if side == 0 { seam[0] } else { (w as usize).saturating_sub(seam[1]) };
+            if space < 2 {
+                continue;
+            }
+            let (tw, th) = (tex.size[0] as f32, tex.size[1] as f32);
+            let ww = ((tw * h as f32 / th).round() as usize).max(1);
+            let n = ww.min(space);
+            let take = ((n as f32 * tw / ww as f32).ceil() as usize).clamp(1, tex.size[0] as usize);
+            out[side] = Some(WingGeo {
+                side,
+                seam: seam[side] as f32,
+                n: n as f32,
+                ww: ww as f32,
+                kx: take as f32 / n as f32,
+                tex: [tw, th],
+                decoded: tex.decoded.map(|v| v as f32),
+                inner_left: *inner_left,
+            });
+        }
+        out
+    }
+
+    /// Where boxes (in the art's pixels, or in a wing's with `Some(side)`) are in a
+    /// `w` x `h` window. A wing box is mapped exactly as the wing is drawn: scaled
+    /// to the window's height, its distance from the frame as the wing has it
+    /// (flipped where the wing is), cut to the inner part that shows. One on a
+    /// wing that is not drawn is nowhere.
+    fn place_all(
+        &self,
+        plan: Plan,
+        w: u32,
+        h: u32,
+        geos: &[Option<WingGeo>; 2],
+        boxes: impl Iterator<Item = ([f32; 4], Option<usize>)>,
+    ) -> Vec<Place> {
+        let boxes: Vec<_> = boxes.collect();
+        let art_boxes: Vec<[f32; 4]> = boxes.iter().filter(|b| b.1.is_none()).map(|b| b.0).collect();
+        let mut art = self.place(plan, w, h, &art_boxes).into_iter();
+        let (wf, hf) = (w as f32, h as f32);
+        boxes
+            .iter()
+            .map(|&(b, wing)| match wing {
+                None => {
+                    let r = art.next().expect("one for each");
+                    Place { rect: r, full: r, flip: false, on_wing: 0, clip: WHOLE_WINDOW }
+                }
+                Some(side) => {
+                    let nowhere = Place { rect: NOWHERE, full: NOWHERE, flip: false, on_wing: 0, clip: WHOLE_WINDOW };
+                    let Some(g) = geos[side] else { return nowhere };
+                    let (sx, sy) = (g.tex[0] / g.decoded[0].max(1.0), g.tex[1] / g.decoded[1].max(1.0));
+                    let (tx0, tx1) = (b[0] * sx, (b[0] + b[2]) * sx);
+                    let j = |tx: f32| (if g.inner_left { tx } else { g.tex[0] - tx }) / g.kx;
+                    let x = |tx: f32| if side == 0 { g.seam - j(tx) } else { g.seam + j(tx) };
+                    let (xa, xb) = (x(tx0), x(tx1));
+                    let (y0, y1) = (b[1] * sy * hf / g.tex[1], (b[1] + b[3]) * sy * hf / g.tex[1]);
+                    let full = [xa.min(xb), y0, (xb - xa).abs(), y1 - y0];
+                    let (vx0, vx1) = if side == 0 { (g.seam - g.n, g.seam) } else { (g.seam, g.seam + g.n) };
+                    let (cx0, cx1) = (full[0].max(vx0).max(0.0), (full[0] + full[2]).min(vx1).min(wf));
+                    let (cy0, cy1) = (full[1].max(0.0), (full[1] + full[3]).min(hf));
+                    let rect = if cx1 > cx0 && cy1 > cy0 && full[2] > 0.0 && full[3] > 0.0 {
+                        [cx0, cy0, cx1 - cx0, cy1 - cy0]
+                    } else {
+                        NOWHERE
+                    };
+                    Place { rect, full, flip: xb < xa, on_wing: side as u8 + 1, clip: [vx0, vx1] }
+                }
+            })
+            .collect()
     }
 
     /// Where the sidecar's lamps are in a `w` x `h` window: x, y, width,
@@ -987,19 +1125,45 @@ impl Frame {
             return Vec::new();
         }
         let pic = self.picture(plan, w, h).map(|v| v as f32);
-        let boxes: Vec<[f32; 4]> = self.sidecar.spec.lamps.iter().map(|l| l.rect).collect();
-        self.place(plan, w, h, &boxes).into_iter().map(|r| outside(r, pic)).collect()
+        let geos = self.geos_of(plan, w, h);
+        let lamps = self.sidecar.spec.lamps.iter().map(|l| (l.rect, l.wing));
+        let spec = &self.sidecar.spec.lamps;
+        self.place_all(plan, w, h, &geos, lamps)
+            .into_iter()
+            .zip(spec)
+            .map(|(pl, l)| {
+                if l.wing.is_none() {
+                    outside(pl.rect, pic)
+                } else if pl.rect[2] > 0.0 {
+                    pl.rect
+                } else {
+                    PARKED
+                }
+            })
+            .collect()
     }
 
     /// Where the sidecar's images are in a `w` x `h` window, in the spec's
     /// order: the same mapping as a lamp's box (so an image and a lamp over
     /// the same art box coincide), not cut at the picture.
-    pub fn image_rects(&self, plan: Plan, w: u32, h: u32) -> Vec<[f32; 4]> {
+    pub fn image_places(&self, plan: Plan, w: u32, h: u32) -> Vec<Place> {
         if plan.fit == Fit::Procedural {
             return Vec::new();
         }
-        let boxes: Vec<[f32; 4]> = self.sidecar.spec.images.iter().map(|i| i.rect).collect();
-        self.place(plan, w, h, &boxes)
+        let geos = self.geos_of(plan, w, h);
+        self.place_all(plan, w, h, &geos, self.sidecar.spec.images.iter().map(|i| (i.rect, i.wing)))
+    }
+
+    /// The rectangles of `image_places`.
+    pub fn image_rects(&self, plan: Plan, w: u32, h: u32) -> Vec<[f32; 4]> {
+        self.image_places(plan, w, h).into_iter().map(|p| p.rect).collect()
+    }
+
+    /// The wings drawn in a window (as `draw` lays it out).
+    fn geos_of(&self, plan: Plan, w: u32, h: u32) -> [Option<WingGeo>; 2] {
+        let l = layout_top(&self.art, plan.fit, w as f32, h as f32, plan.aspect, self.top(plan, w, h));
+        let seam = [l.fr[0].round().max(0.0) as usize, (l.fr[0] + l.fr[2]).round().min(w as f32) as usize];
+        self.wing_geos(self.fill_in(plan, w, h), seam, w, h)
     }
 
     /// Boxes in the art's pixels carried to a `w` x `h` window through the
@@ -1714,7 +1878,7 @@ mod tests {
                 }
             }
             let draw = f.draw(plan, w, h, true).unwrap();
-            assert_eq!(draw.images, images);
+            assert_eq!(draw.images.iter().map(|p| p.rect).collect::<Vec<_>>(), images);
         }
         // Stretched wide, the kept span (a deck) keeps its proportions as the border does, while
         // the box outside it takes the stretch: the 160 x 40 image stays 4:1.
@@ -1723,6 +1887,159 @@ mod tests {
         assert!((r[2] / r[3] - 4.0).abs() < 0.2, "kept: {r:?}");
         let r = f.image_rects(plan_of(&f, w, h), w, h)[1];
         assert!(r[2] / r[3] > 2.6, "stretched: {r:?}");
+    }
+
+    #[test]
+    fn on_left_and_on_right_parse_for_lamps_and_images() {
+        let (s, notes) = Sidecar::parse(
+            "image = a f.png 1,2,3,4 on left\nimage = b f.png 1,2,3,4 ON Right\nimage = c f.png 1,2,3,4\n\
+             lamp = l 1,2,3,4 #fff on right\nlamp = m 1,2,3,4 #ff8800\nlamp = n 1,2,3,4 #fff on left\n",
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+        let img: Vec<_> = s.spec.images.iter().map(|i| i.wing).collect();
+        assert_eq!(img, [Some(0), Some(1), None]);
+        let lamp: Vec<_> = s.spec.lamps.iter().map(|l| l.wing).collect();
+        assert_eq!(lamp, [Some(1), None, Some(0)]);
+        assert_eq!(s.spec.lamps[0].color, [1.0, 1.0, 1.0]);
+        for bad in [
+            "image = a f.png 1,2,3,4 on",
+            "image = a f.png 1,2,3,4 on up",
+            "image = a f.png 1,2,3,4 at left",
+            "image = a f.png 1,2,3,4 on left now",
+            "lamp = l 1,2,3,4 #fff on",
+            "lamp = l 1,2,3,4 #fff on top",
+        ] {
+            let (s, notes) = Sidecar::parse(bad);
+            assert!(s.spec.images.is_empty() && s.spec.lamps.is_empty(), "{bad}");
+            assert_eq!(notes.len(), 1, "{bad}: {notes:?}");
+        }
+        // A box on a wing is in the wing's pixels: it does not scale with the art.
+        let d = dir("wingscale");
+        let (w, h) = (4600usize, 1000usize);
+        let mut px = vec![255u8; w * h * 4];
+        for y in 100..900 {
+            for x in 300..4300 {
+                px[(y * w + x) * 4 + 3] = 0;
+            }
+        }
+        std::fs::write(d.join("f.png"), png::encode_rgba(w, h, &px)).unwrap();
+        std::fs::write(
+            d.join("f.txt"),
+            "image = a a.png 2000,500,100,50 on left\nimage = b a.png 2000,500,100,50\nlamp = c 2000,500,100,50 #fff on right\nwindow = 300,100,4000,800\n",
+        )
+        .unwrap();
+        let (_, side) = load_art(&d.join("f.png")).unwrap();
+        assert_eq!(side.spec.images[0].rect, [2000.0, 500.0, 100.0, 50.0]);
+        assert!(side.spec.images[1].rect[0] < 2000.0);
+        assert_eq!(side.spec.lamps[0].rect, [2000.0, 500.0, 100.0, 50.0]);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A box on a wing maps as the wing is drawn: scaled to the window's height,
+    /// its distance from the frame as the wing has it, mirrored with a mirrored
+    /// wing (a `both` wing on the left too), cut to the part that shows.
+    #[test]
+    fn a_box_on_a_wing_follows_the_wing_at_21_9_and_32_9() {
+        let text = "wide = wings\nwing = both W.png\nimage = l f.png 10,20,20,40 on left\nimage = r f.png 10,20,20,40 on right\n\
+                    lamp = ll 10,20,20,40 #fff on left\nlamp = lr 10,20,20,40 #fff on right\n";
+        let f = wide_frame(text);
+        for (aspect, w, h) in [(21.0 / 9.0, 2560u32, 1080u32), (32.0 / 9.0, 3840, 1080)] {
+            let plan = f.plan(Wide::Stretch, aspect, Mode::Art).unwrap();
+            assert_eq!(plan.fill, Fill::Wings);
+            let l = f.layout(plan, w, h);
+            let (s0, s1) = (l.fr[0].round(), (l.fr[0] + l.fr[2]).round());
+            // The wing picture is 40 x 100 texels shown 432 pixels high; across, as many texels a
+            // pixel as the room allows (a narrower side shows only the inner part).
+            let geos = f.geos_of(plan, w, h);
+            let (gl, gr) = (geos[0].expect("left wing"), geos[1].expect("right wing"));
+            assert_eq!(gl.kx, gr.kx);
+            let (ww, kx) = (gl.ww, gl.kx);
+            let (j0, j1) = (10.0 / kx, 30.0 / kx);
+            let places = f.image_places(plan, w, h);
+            let (a, b) = (places[0], places[1]);
+            let near = |x: f32, y: f32| assert!((x - y).abs() < 1.5, "{aspect}: {x} vs {y}");
+            // Left: the file's inner edge is at the frame, so the box is mirrored across the seam.
+            near(a.full[0], s0 - j1);
+            near(a.full[2], j1 - j0);
+            assert!(a.flip && !b.flip, "the left of a `both` wing is mirrored");
+            near(b.full[0], s1 + j0);
+            near(b.full[2], j1 - j0);
+            for pl in [a, b] {
+                near(pl.full[1], 20.0 * h as f32 / 100.0);
+                near(pl.full[3], 40.0 * h as f32 / 100.0);
+                // What shows is the box where the wing is shown (its inner `n` pixels).
+                assert!(pl.rect[0] >= pl.full[0] - 0.01 && pl.rect[2] <= pl.full[2] + 0.01, "{pl:?} ({ww} wide)");
+                if gl.n >= j1 {
+                    assert_eq!(pl.rect, pl.full);
+                }
+            }
+            assert_eq!((a.on_wing, b.on_wing), (1, 2));
+            // The two sides are mirror images about the frame.
+            near(s0 - a.full[0] - a.full[2], b.full[0] - s1);
+            // Lamps are placed the same way (the rectangle they light).
+            let lamps = f.lamp_rects(plan, w, h);
+            assert_eq!(lamps[0], a.rect);
+            assert_eq!(lamps[1], b.rect);
+            let d = f.draw(plan, w, h, true).unwrap();
+            assert_eq!(d.lamp_clips.len(), 2);
+            near(d.lamp_clips[0][1], s0);
+            near(d.lamp_clips[1][0], s1);
+        }
+        // `mirror` on a right wing: the box is the other way round.
+        let g = wide_frame("wide = wings\nwing = right W.png mirror\nimage = r f.png 10,20,20,40 on right\n");
+        let plan = g.plan(Wide::Stretch, 32.0 / 9.0, Mode::Art).unwrap();
+        let (w, h) = (3840u32, 1080u32);
+        let s1 = (g.layout(plan, w, h).fr[0] + g.layout(plan, w, h).fr[2]).round();
+        let kx = 40.0 / (40.0 * h as f32 / 100.0);
+        let pl = g.image_places(plan, w, h)[0];
+        assert!(pl.flip);
+        assert!((pl.full[0] - (s1 + 10.0 / kx)).abs() < 1.5, "{pl:?}");
+    }
+
+    /// Where the side is narrower than the wing only its inner part shows, and a
+    /// box is cut there; one wholly beyond it is not drawn.
+    #[test]
+    fn a_box_on_a_narrow_wing_is_cut_and_one_past_it_is_not_drawn() {
+        let f = wide_frame(
+            "wide = wings\nwing = both W.png\nimage = cut f.png 10,20,30,40 on left\nimage = past f.png 36,20,4,40 on left\n\
+             lamp = lp 36,20,4,40 #fff on left\n",
+        );
+        let (w, h) = (2200u32, 1080u32);
+        let plan = f.plan(Wide::Stretch, 2200.0 / 1080.0, Mode::Art).unwrap();
+        assert_eq!(f.fill_in(plan, w, h), Fill::Wings);
+        let s0 = f.layout(plan, w, h).fr[0].round();
+        let n = f.geos_of(plan, w, h)[0].expect("a wing").n;
+        assert!(n < 432.0 && n >= 2.0, "the side is narrower than the wing: {n}");
+        let places = f.image_places(plan, w, h);
+        let cut = places[0];
+        assert!(cut.full[2] > cut.rect[2] && cut.rect[2] > 0.0, "{cut:?}");
+        assert!(cut.rect[0] >= s0 - n - 0.01 && cut.rect[0] + cut.rect[2] <= s0 + 0.01, "{cut:?} {s0} {n}");
+        assert_eq!(places[1].rect, NOWHERE, "wholly beyond the inner part");
+        assert_eq!(f.lamp_rects(plan, w, h)[0], PARKED, "a lamp there is put out");
+    }
+
+    #[test]
+    fn a_box_on_a_wing_that_is_not_drawn_is_nowhere() {
+        let text = "wing = both W.png\nimage = i f.png 1,2,3,4 on left\nlamp = l 1,2,3,4 #fff on right\n";
+        let check = |f: &Frame, plan: Plan, w: u32, h: u32, why: &str| {
+            assert_eq!(f.image_places(plan, w, h)[0].rect, NOWHERE, "{why}");
+            assert_eq!(f.lamp_rects(plan, w, h)[0], PARKED, "{why}");
+        };
+        // Side fill dark, whatever the room.
+        let f = wide_frame(&format!("wide = dark\n{text}"));
+        let plan = f.plan(Wide::Stretch, 32.0 / 9.0, Mode::Art).unwrap();
+        check(&f, plan, 3840, 1080, "dark fill");
+        // Wings but no room (a 4:3 window).
+        let f = wide_frame(&format!("wide = wings\n{text}"));
+        let plan = f.plan(Wide::Stretch, 4.0 / 3.0, Mode::Art).unwrap();
+        check(&f, plan, 1440, 1080, "no room");
+        // Wings, but none loaded on the left.
+        let f = wide_frame(
+            "wide = wings\nwing = right W.png\nimage = i f.png 1,2,3,4 on left\nlamp = l 1,2,3,4 #fff on right\n",
+        );
+        let plan = f.plan(Wide::Stretch, 32.0 / 9.0, Mode::Art).unwrap();
+        assert_eq!(f.image_places(plan, 3840, 1080)[0].rect, NOWHERE, "no wing on the left");
+        assert_ne!(f.lamp_rects(plan, 3840, 1080)[0], PARKED, "but the right has one");
     }
 
     #[test]

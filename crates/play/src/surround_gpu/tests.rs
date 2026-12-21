@@ -1,5 +1,5 @@
 use super::*;
-use crate::bezel_frame::{TexFormat, FRAME_F32};
+use crate::bezel_frame::{Place, TexFormat, FRAME_F32};
 use crate::surround::{Lamp, Layer};
 use std::sync::Arc;
 
@@ -173,6 +173,7 @@ pub(super) fn draw_of(img: &Image, gloss: Option<&Image>) -> Draw {
         side: 0.0,
         gloss: gloss.is_some(),
         images: Vec::new(),
+        lamp_clips: Vec::new(),
     }
 }
 
@@ -275,7 +276,8 @@ fn a_lamp_lights_where_it_is_put() {
     let mut j = job(Mode::Art);
     j.frame = Some(transparent(320, 240));
     j.lamps = vec![[10.0, 10.0, 24.0, 24.0]];
-    Arc::make_mut(&mut j.spec).lamps = vec![Lamp { name: "go".into(), rect: [0.0; 4], color: [1.0, 0.5, 0.0] }];
+    Arc::make_mut(&mut j.spec).lamps =
+        vec![Lamp { name: "go".into(), rect: [0.0; 4], color: [1.0, 0.5, 0.0], wing: None }];
     Arc::make_mut(&mut j.spec).add("bind", "go input.start").unwrap();
     s.draw(&device, &queue, &t, &j);
     assert_eq!(read(&device, &queue, &t), before, "unlit, the lamp is nothing");
@@ -303,7 +305,7 @@ fn images_job(bound: bool) -> Job {
     let mut d = transparent(320, 240);
     Arc::get_mut(&mut d.sources).expect("sole owner").images =
         crate::bezel_frame::Atlas::pack(vec!["a".into(), "b".into()], &pics);
-    d.images = vec![[10.0, 20.0, 60.0, 40.0], [40.0, 30.0, 20.0, 20.0]];
+    d.images = [[10.0, 20.0, 60.0, 40.0], [40.0, 30.0, 20.0, 20.0]].map(Place::on_art).to_vec();
     let mut j = job(Mode::Art);
     j.frame = Some(d);
     let spec = Arc::make_mut(&mut j.spec);
@@ -363,10 +365,10 @@ fn an_image_over_the_picture_leaves_the_picture_untouched() {
         read(&device, &queue, &t)
     };
     let mut j = images_job(false);
-    j.frame.as_mut().unwrap().images = vec![[60.0, 100.0, 60.0, 40.0], [0.0, 0.0, 0.0, 0.0]];
+    j.frame.as_mut().unwrap().images = [[60.0, 100.0, 60.0, 40.0], [0.0; 4]].map(Place::on_art).to_vec();
     let with = run(&j);
     let mut none = images_job(false);
-    none.frame.as_mut().unwrap().images = vec![[0.0; 4], [0.0; 4]];
+    none.frame.as_mut().unwrap().images = [[0.0; 4]; 2].map(Place::on_art).to_vec();
     let without = run(&none);
     assert_eq!(at(&with, 320, 70, 120)[..3], [255, 0, 0], "outside the picture it draws");
     for y in 100..140 {
@@ -374,6 +376,65 @@ fn an_image_over_the_picture_leaves_the_picture_untouched() {
             assert_eq!(at(&with, 320, x, y), at(&without, 320, x, y), "{x},{y} is in the picture");
         }
     }
+}
+
+/// An image on a wing: drawn flipped where the wing is, faded where the wing
+/// fades into the wall (its outer part), full strength near the frame.
+#[test]
+fn a_wing_image_is_flipped_and_fades_with_the_wing() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut j = images_job(false);
+    let d = j.frame.as_mut().unwrap();
+    // The left wing is 60 pixels, against the picture's edge at 80 (`FrameP`: side.z, wm.y, ww.x).
+    let p = Arc::make_mut(&mut d.params);
+    p[14] = 80.0;
+    p[53] = 60.0;
+    p[56] = 60.0;
+    let wing = Place {
+        rect: [20.0, 20.0, 60.0, 40.0],
+        full: [20.0, 20.0, 60.0, 40.0],
+        flip: true,
+        on_wing: 1,
+        clip: [20.0, 80.0],
+    };
+    d.images = vec![wing, Place::on_art([0.0; 4])];
+    let mut s = Surround::new(&device, FORMAT);
+    let t = scene(&device, &queue);
+    s.draw(&device, &queue, &t, &j);
+    let px = read(&device, &queue, &t);
+    // `a` is red then blue across; flipped, the blue is at the left (the outer part), the red by the frame.
+    assert_eq!(at(&px, 320, 70, 40)[..3], [255, 0, 0], "by the frame: full strength");
+    let outer = at(&px, 320, 25, 40);
+    assert!(outer[0] == 0 && (30..90).contains(&outer[2]), "outer part, flipped and faded: {outer:?}");
+    assert!(at(&px, 320, 21, 40)[2] < 20, "faded out at the very edge");
+    assert_eq!(at(&px, 320, 10, 40), [0, 0, 0, 255], "nothing past the wing");
+}
+
+/// A lamp on a wing lights only the wing's columns, its glow included.
+#[test]
+fn a_wing_lamp_glows_only_over_its_wing() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let glow_at = |clip: Option<[f32; 2]>| {
+        let mut j = job(Mode::Art);
+        let mut d = transparent(320, 240);
+        d.lamp_clips = vec![clip.unwrap_or([-1.0e9, 1.0e9])];
+        j.frame = Some(d);
+        j.lamps = vec![[40.0, 50.0, 26.0, 20.0]];
+        Arc::make_mut(&mut j.spec).lamps =
+            vec![Lamp { name: "go".into(), rect: [0.0; 4], color: [1.0, 0.5, 0.0], wing: Some(0) }];
+        Arc::make_mut(&mut j.spec).add("bind", "go input.start").unwrap();
+        j.signals = j.signals.with("input.start", Some(1.0));
+        let mut s = Surround::new(&device, FORMAT);
+        let t = scene(&device, &queue);
+        s.draw(&device, &queue, &t, &j);
+        let px = read(&device, &queue, &t);
+        (at(&px, 320, 50, 60)[0], at(&px, 320, 70, 60)[0])
+    };
+    let free = glow_at(None);
+    let clipped = glow_at(Some([20.0, 66.0]));
+    assert!(free.0 > 100 && free.1 > 0, "unclipped it lights beyond its box: {free:?}");
+    assert_eq!(clipped.0, free.0, "inside the clip it is as it was");
+    assert_eq!(clipped.1, 0, "its glow stops at the wing's edge");
 }
 
 /// Images, atlas and spec of different loads (other names) are not paired up:
@@ -513,6 +574,7 @@ fn surround_pass_cost() {
                             name: format!("l{i}"),
                             rect: [0.0; 4],
                             color: [1.0, 0.8, 0.3],
+                            wing: None,
                         });
                     }
                     j.signals = j.signals.with("input.start", Some(1.0));
@@ -977,7 +1039,7 @@ fn the_glass_fades_out_with_no_step_at_the_bands_edge() {
                     // A lit lamp on the frame just outside the picture's left edge, level with its middle.
                     j.lamps = vec![[96.0, 220.0, 20.0, 20.0]];
                     Arc::make_mut(&mut j.spec).lamps =
-                        vec![Lamp { name: "go".into(), rect: [0.0; 4], color: [1.0, 1.0, 1.0] }];
+                        vec![Lamp { name: "go".into(), rect: [0.0; 4], color: [1.0, 1.0, 1.0], wing: None }];
                     Arc::make_mut(&mut j.spec).add("bind", "go input.start").unwrap();
                     j.signals = j.signals.with("input.start", Some(1.0));
                 }

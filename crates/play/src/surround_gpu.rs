@@ -21,8 +21,8 @@ use crate::surround::{self, Binder, Mode, Signals, Spec, SpillStyle, MAX_IMAGES,
 /// The small copy's size.
 pub const CELLS: (u32, u32) = (64, 48);
 
-/// Floats in the shader's `Params` block (1472 bytes).
-const PARAMS_F32: usize = 368;
+/// Floats in the shader's `Params` block (2048 bytes).
+const PARAMS_F32: usize = 512;
 
 const SMALL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// The baked frame (premultiplied, like the CPU's image was), and its gloss.
@@ -529,16 +529,32 @@ impl Surround {
         // The images: where each goes, where it is in the atlas and in the bake, its
         // opacity. All three lists come from one sidecar load: if the frame's lists and the
         // spec's do not agree (a spec from another load), none is drawn.
+        for i in 0..MAX_LAMPS {
+            p[448 + i * 4..450 + i * 4].copy_from_slice(&[-1.0e9, 1.0e9]);
+        }
         if let Some(d) = job.frame.as_ref() {
+            // A lamp on a wing lights only the wing's visible columns.
+            for (i, c) in d.lamp_clips.iter().enumerate().take(n) {
+                p[448 + i * 4..450 + i * 4].copy_from_slice(c);
+            }
             if let Some(atlas) = d.sources.images.as_ref().filter(|a| images_agree(&job.spec, d, a)) {
                 let n = d.images.len().min(MAX_IMAGES);
-                let (bake, _) = image_layout(&d.images[..n], target, self.max_dim);
+                let rects: Vec<[f32; 4]> = d.images[..n].iter().map(|pl| pl.rect).collect();
+                let (bake, _) = image_layout(&rects, target, self.max_dim);
                 p[157] = n as f32;
-                for i in 0..n {
-                    p[160 + i * 4..164 + i * 4].copy_from_slice(&d.images[i]);
-                    p[224 + i * 4..228 + i * 4].copy_from_slice(&atlas.rects[i]);
+                for (i, pl) in d.images[..n].iter().enumerate() {
+                    let (s, f) = (atlas.rects[i], pl.full);
+                    // Window pixel -> atlas texel: the picture scaled to the whole box (flipped
+                    // across for a mirrored wing).
+                    let k = s[2] / f[2].max(1e-3);
+                    let (bx, ax) = if pl.flip { (-k, s[0] + s[2] + f[0] * k) } else { (k, s[0] - f[0] * k) };
+                    let by = s[3] / f[3].max(1e-3);
+                    p[160 + i * 4..164 + i * 4].copy_from_slice(&pl.rect);
+                    p[224 + i * 4..228 + i * 4].copy_from_slice(&s);
                     p[288 + i * 4..292 + i * 4].copy_from_slice(&bake[i]);
                     p[352 + i] = out.images[i];
+                    p[368 + i * 4..372 + i * 4].copy_from_slice(&[ax, s[1] - f[1] * by, bx, by]);
+                    p[432 + i] = pl.on_wing as f32;
                 }
             }
         }
@@ -708,10 +724,13 @@ impl Surround {
         target: [u32; 2],
     ) -> bool {
         let mut key = (d.sources.id, target, d.params.to_vec());
-        key.2.extend(d.images.iter().flatten());
+        key.2.extend(d.images.iter().flat_map(|p| p.rect.into_iter().chain(p.full).chain([p.flip as u8 as f32])));
         let n = d.images.len().min(MAX_IMAGES);
         let (_, isize) = match d.sources.images {
-            Some(_) => image_layout(&d.images[..n], target, self.max_dim),
+            Some(_) => {
+                let rects: Vec<[f32; 4]> = d.images[..n].iter().map(|pl| pl.rect).collect();
+                image_layout(&rects, target, self.max_dim)
+            }
             None => (Vec::new(), [0, 0]),
         };
         if self.baked.as_ref().is_some_and(|b| b.key == key) {

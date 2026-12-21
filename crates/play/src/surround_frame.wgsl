@@ -306,9 +306,21 @@ fn images_over(p: vec2f, f: vec4f) -> vec4f {
         let v = pr.img_val[i / 4u][i % 4u];
         if (v <= 0.002) { continue; }
         let at = vec2i(floor(p - max(floor(r.xy), vec2f(0.0)))) + vec2i(b.xy);
-        o = over4(textureLoad(t_ibake, at, 0) * v, o);
+        o = over4(textureLoad(t_ibake, at, 0) * (v * wing_k(i, p)), o);
     }
     return o;
+}
+
+// An image on a wing fades where the wing does (its outer third into the wall).
+fn wing_k(i: u32, p: vec2f) -> f32 {
+    let side = u32(pr.img_side[i / 4u][i % 4u]);
+    if (side == 0u) { return 1.0; }
+    let left = side == 1u;
+    let x = floor(p.x);
+    let j = select(x - fp.side.w, fp.side.z - 1.0 - x, left);
+    let ww = select(fp.ww.y, fp.ww.x, left);
+    let need = select(fp.wm.z, fp.wm.y, left);
+    return select(wing_fade(j / ww), 1.0, need < ww);
 }
 
 // One image at its window size: `fs_bake_images` draws, for each pixel of the
@@ -323,10 +335,10 @@ fn fs_bake_images(@builtin(position) pos: vec4f) -> @location(0) vec4f {
         if (b.z <= 0.0 || pos.x < b.x || pos.y < b.y || pos.x >= b.x + b.z || pos.y >= b.y + b.w) { continue; }
         let r = pr.img_rect[i];
         let s = pr.img_src[i];
+        let m = pr.img_map[i];
         let p = max(floor(r.xy), vec2f(0.0)) + (pos.xy - b.xy);
         if (p.x < r.x || p.y < r.y || p.x >= r.x + r.z || p.y >= r.y + r.w || s.z <= 0.0) { return vec4f(0.0); }
-        let g = s.zw / r.zw;
-        return tex_box(t_img, s.xy + (p - r.xy) * g, s.xy, s.xy + s.zw, g);
+        return tex_box(t_img, vec2f(m.x + p.x * m.z, m.y + p.y * m.w), s.xy, s.xy + s.zw, abs(m.zw));
     }
     return vec4f(0.0);
 }

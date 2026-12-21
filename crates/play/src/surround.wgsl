@@ -47,6 +47,11 @@ struct Params {
     img_src: array<vec4f, 16>,
     img_bake: array<vec4f, 16>,
     img_val: array<vec4f, 4>,
+    // Each image's window pixel -> atlas texel map (x: a + b * pixel; y likewise), which wing
+    // it is on (0 art, 1 left, 2 right: its outer part fades), and each lamp's columns.
+    img_map: array<vec4f, 16>,
+    img_side: array<vec4f, 4>,
+    lamp_clip: array<vec4f, 16>,
 }
 
 @group(0) @binding(0) var<uniform> pr: Params;
@@ -211,7 +216,7 @@ fn lamp_light(p: vec2f) -> vec3f {
     for (var i = 0u; i < n; i++) {
         let r = pr.lamp_rect[i];
         let v = pr.lamp_col[i].w;
-        if (v <= 0.002) { continue; }
+        if (v <= 0.002 || p.x < pr.lamp_clip[i].x || p.x > pr.lamp_clip[i].y) { continue; }
         let hs = r.zw * 0.5;
         let q = abs(p - (r.xy + hs)) - hs + vec2f(min(hs.x, hs.y));
         let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - min(hs.x, hs.y);

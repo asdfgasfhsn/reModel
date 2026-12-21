@@ -153,6 +153,12 @@ bind  = lamp-off lamp.view1 0 1 1 0
 Images follow the frame when it stretches, and the frame's lighting treats
 them as the art. See [Images](bezels-reference.md#images).
 
+A lamp or an image can sit on a side panel too: end its line with `on left`
+or `on right`, and give its box in the wing picture's own pixels, for example
+`image = badge badge.png 40,300,120,120 on right`. It follows the wing (scaled,
+mirrored and cropped as the wing is) and is not drawn where the wing isn't.
+See [On the wings](bezels-reference.md#on-the-wings).
+
 ## Bring a RetroArch overlay
 
 If you already have a RetroArch overlay (a bezel for the game, with a

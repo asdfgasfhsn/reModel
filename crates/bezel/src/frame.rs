@@ -252,8 +252,9 @@ pub fn load_art_notes(path: &Path) -> Result<(Art, Sidecar, Vec<String>), String
     // The lamps and images are in the art's pixels as decoded, like `window` and `keep`.
     if k != 1.0 {
         let spec = std::sync::Arc::make_mut(&mut sidecar.spec);
-        spec.lamps.iter_mut().for_each(|l| l.rect = l.rect.map(|v| v * k));
-        spec.images.iter_mut().for_each(|i| i.rect = i.rect.map(|v| v * k));
+        // (A box `on left|right` is in a wing's pixels: not the art's, not scaled with it.)
+        spec.lamps.iter_mut().filter(|l| l.wing.is_none()).for_each(|l| l.rect = l.rect.map(|v| v * k));
+        spec.images.iter_mut().filter(|i| i.wing.is_none()).for_each(|i| i.rect = i.rect.map(|v| v * k));
     }
     if art.win.aspect() < 0.2 || art.win.aspect() > 8.0 {
         return Err(format!("{name}: the window's shape is not a picture's"));

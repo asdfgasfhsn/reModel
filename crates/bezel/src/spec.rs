@@ -44,6 +44,9 @@ pub struct Lamp {
     pub name: String,
     pub rect: [f32; 4],
     pub color: [f32; 3],
+    /// `on left|right`: the box is in that wing picture's pixels (0 left, 1
+    /// right), not the frame art's.
+    pub wing: Option<usize>,
 }
 
 /// An image (`image = NAME FILE x,y,w,h`): a picture placed at a box in the
@@ -54,6 +57,9 @@ pub struct Image {
     pub name: String,
     pub file: String,
     pub rect: [f32; 4],
+    /// `on left|right`: the box is in that wing picture's pixels (0 left, 1
+    /// right), not the frame art's.
+    pub wing: Option<usize>,
 }
 
 /// What a bind's target is, resolved when the sidecar is read (not by name
@@ -294,12 +300,22 @@ fn parse_box(s: &str) -> Option<[f32; 4]> {
     (sane && s.split(',').count() == 4).then(|| [n[0], n[1], n[2], n[3]])
 }
 
-/// `NAME FILE x,y,w,h`; `v` is as written (the file keeps its case, the
+/// The optional tail of a lamp or image line: `on left` or `on right`.
+fn parse_on(tail: &[&str], what: &str) -> Result<Option<usize>, String> {
+    match tail {
+        [] => Ok(None),
+        ["on", side] if side.eq_ignore_ascii_case("left") => Ok(Some(0)),
+        ["on", side] if side.eq_ignore_ascii_case("right") => Ok(Some(1)),
+        _ => Err(format!("{what}: only `on left` or `on right` may follow the box")),
+    }
+}
+
+/// `NAME FILE x,y,w,h [on left|right]`; `v` is as written (the file keeps its case, the
 /// name is lower-cased as every target name is).
 fn parse_image(v: &str) -> Result<Image, String> {
-    let bad = || format!("image: cannot read '{v}' (NAME FILE x,y,w,h)");
+    let bad = || format!("image: cannot read '{v}' (NAME FILE x,y,w,h [on left|right])");
     let p: Vec<&str> = v.split_whitespace().collect();
-    if p.len() != 3 {
+    if p.len() < 3 {
         return Err(bad());
     }
     let name = p[0].to_ascii_lowercase();
@@ -310,13 +326,14 @@ fn parse_image(v: &str) -> Result<Image, String> {
         return Err(format!("image: '{}' is not a plain file name beside the frame", p[1]));
     }
     let rect = parse_box(p[2]).ok_or_else(bad)?;
-    Ok(Image { name, file: p[1].to_string(), rect })
+    let wing = parse_on(&p[3..], "image")?;
+    Ok(Image { name, file: p[1].to_string(), rect, wing })
 }
 
 fn parse_lamp(v: &str) -> Result<Lamp, String> {
-    let bad = || format!("lamp: cannot read '{v}' (NAME x,y,w,h #rrggbb)");
+    let bad = || format!("lamp: cannot read '{v}' (NAME x,y,w,h #rrggbb [on left|right])");
     let p: Vec<&str> = v.split_whitespace().collect();
-    if p.len() != 3 {
+    if p.len() < 3 {
         return Err(bad());
     }
     let name = p[0];
@@ -325,7 +342,8 @@ fn parse_lamp(v: &str) -> Result<Lamp, String> {
     }
     let rect = parse_box(p[1]).ok_or_else(bad)?;
     let color = parse_color(p[2]).ok_or_else(|| format!("lamp: colour '{}' is not #rrggbb", p[2]))?;
-    Ok(Lamp { name: name.into(), rect, color })
+    let wing = parse_on(&p[3..], "lamp")?;
+    Ok(Lamp { name: name.into(), rect, color, wing })
 }
 
 /// `#rrggbb` or `#rgb` (the `#` may be left out).

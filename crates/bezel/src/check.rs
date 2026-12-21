@@ -275,9 +275,38 @@ pub fn check(path: &Path, game: Option<&str>) -> Report {
         }
     }
 
-    images_report(&mut r, path, &sidecar.spec, decoded, art_loaded.as_ref().map(|a| (a.win, k)));
-    spec_report(&mut r, &sidecar.spec, decoded, art_loaded.as_ref().map(|a| (a.win, k)), &stem, &kind, game);
+    let wings = Wings {
+        has: [0, 1].map(|i| sidecar.wings[i].is_some()),
+        size: [0, 1].map(|i| {
+            let w = sidecar.wings[i].as_ref()?;
+            art::header_size(&std::fs::read(path.with_file_name(&w.file)).ok()?)
+        }),
+    };
+    images_report(&mut r, path, &sidecar.spec, decoded, art_loaded.as_ref().map(|a| (a.win, k)), &wings);
+    spec_report(&mut r, &sidecar.spec, &wings, decoded, art_loaded.as_ref().map(|a| (a.win, k)), &stem, &kind, game);
     r
+}
+
+/// The wings a sidecar names: whether each side has a `wing` line, and the size of its picture.
+struct Wings {
+    has: [bool; 2],
+    size: [Option<[usize; 2]>; 2],
+}
+
+/// A lamp's or image's box `on left|right`: an error when that side has no wing line, a
+/// warning when the box leaves the wing's picture. Returns whether the box is on a wing.
+fn on_wing(r: &mut Report, what: &str, name: &str, wing: Option<usize>, rect: [f32; 4], wings: &Wings) -> bool {
+    let Some(side) = wing else { return false };
+    let words = ["left", "right"][side];
+    if !wings.has[side] {
+        r.error(format!("{what} {name}: on {words}, but the sidecar has no `wing` line for the {words} side"));
+    } else if let Some([ww, wh]) = wings.size[side] {
+        let [x, y, w, h] = rect;
+        if x < 0.0 || y < 0.0 || x + w > ww as f32 + 0.5 || y + h > wh as f32 + 0.5 {
+            r.warn(format!("{what} {name}: its box leaves the {words} wing's picture ({ww}x{wh})"));
+        }
+    }
+    true
 }
 
 /// The sidecar's `image` lines: each file is there and readable, each box is in
@@ -289,6 +318,7 @@ fn images_report(
     sp: &spec::Spec,
     decoded: Option<[usize; 2]>,
     window: Option<(frame::Window, f32)>,
+    wings: &Wings,
 ) {
     if sp.images.is_empty() {
         return;
@@ -306,7 +336,14 @@ fn images_report(
         if !sp.binds.iter().any(|b| b.target == im.name) {
             line.push_str("  (no bind: always shown)");
         }
+        if let Some(side) = im.wing {
+            line.push_str(&format!("  on {}", ["left", "right"][side]));
+        }
         r.info(line);
+        // A box on a wing is in the wing's pixels: not judged against the art or its window.
+        if on_wing(r, "image", &im.name, im.wing, im.rect, wings) {
+            continue;
+        }
         if let Some([iw, ih]) = decoded {
             if x < 0.0 || y < 0.0 || x + w > iw as f32 + 0.5 || y + h > ih as f32 + 0.5 {
                 r.warn(format!("image {}: its box leaves the art ({iw}x{ih})", im.name));
@@ -376,6 +413,7 @@ fn provided_by(game: &romset::Game) -> Vec<&'static str> {
 fn spec_report(
     r: &mut Report,
     sp: &spec::Spec,
+    wings: &Wings,
     decoded: Option<[usize; 2]>,
     window: Option<(frame::Window, f32)>,
     stem: &str,
@@ -411,7 +449,13 @@ fn spec_report(
             r.warn(format!("lamp {} has no bind, so it stays off", l.name));
             line.push_str("  (no bind)");
         }
+        if let Some(side) = l.wing {
+            line.push_str(&format!("  on {}", ["left", "right"][side]));
+        }
         r.info(line);
+        if on_wing(r, "lamp", &l.name, l.wing, l.rect, wings) {
+            continue;
+        }
         if let Some([iw, ih]) = decoded {
             if x < 0.0 || y < 0.0 || x + w > iw as f32 + 0.5 || y + h > ih as f32 + 0.5 {
                 r.warn(format!("lamp {}: its rectangle leaves the image ({iw}x{ih})", l.name));
@@ -902,6 +946,30 @@ mod tests {
         put(&d, "hotd.txt", b"image = out ok.png 4550,950,100,40\n");
         let r = check(&p, None);
         assert!(r.mentions("image out: its box leaves the art (4600x1000)"), "{}", r.render());
+    }
+
+    #[test]
+    fn boxes_on_a_wing_need_that_wing_and_are_judged_in_its_pixels() {
+        let d = dir("onwing");
+        let p = put(&d, "hotd.png", &frame_png(400, 300, [60, 30, 340, 240]));
+        put(&d, "wing.png", &png::encode_rgba(40, 100, &vec![255u8; 40 * 100 * 4]));
+        put(&d, "ok.png", &png::encode_rgba(2, 2, &[255u8; 16]));
+        put(
+            &d,
+            "hotd.txt",
+            b"wide = wings\nwing = left wing.png\nimage = fine ok.png 5,5,20,50 on left\nimage = big ok.png 30,5,20,50 on left\n\
+              image = nowing ok.png 5,5,20,50 on right\nlamp = lamp1 5,5,10,10 #fff on left\nlamp = lamp2 5,5,10,10 #fff on right\n\
+              bind = fine input.start\nbind = lamp1 input.start\n",
+        );
+        let r = check(&p, None);
+        let t = r.render();
+        assert!(r.mentions("image nowing: on right, but the sidecar has no `wing` line for the right side"), "{t}");
+        assert!(r.mentions("lamp lamp2: on right, but the sidecar has no `wing` line for the right side"), "{t}");
+        assert!(r.mentions("image big: its box leaves the left wing's picture (40x100)"), "{t}");
+        assert!(!r.mentions("image fine: its box"), "{t}");
+        assert!(!r.mentions("leaves the art"), "wing boxes are not judged against the art: {t}");
+        assert!(r.mentions("fine       ok.png 5,5,20,50  (2x2)  on left"), "{t}");
+        assert_eq!(r.errors(), 2, "{t}");
     }
 
     #[test]

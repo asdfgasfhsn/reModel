@@ -254,8 +254,8 @@ plain name beside the frame, no folders.
 | `wing` | `left\|right\|both FILE [mirror]` | a side panel picture for `wide = wings`; may repeat |
 | `marquee` | `FILE` | a picture above the frame, drawn with wings |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
-| `lamp` | `NAME x,y,w,h COLOUR` | a lamp in the art ("Surround layers"); may repeat |
-| `image` | `NAME FILE x,y,w,h` | a picture placed at a box in the art, drawn over the art and under the lamps, its opacity a bind target ("Images"); may repeat |
+| `lamp` | `NAME x,y,w,h COLOUR [on left\|right]` | a lamp in the art, or on a wing's picture with `on left` or `on right` ("Surround layers", "On the wings"); may repeat |
+| `image` | `NAME FILE x,y,w,h [on left\|right]` | a picture placed at a box in the art (or on a wing's picture), drawn over the art and under the lamps, its opacity a bind target ("Images", "On the wings"); may repeat |
 | `bind` | `TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ] [add\|sub]` | a value for a layer or lamp (or several) from a signal ("Surround layers"); may repeat |
 
 Names and values:
@@ -492,6 +492,24 @@ image, `streaks` or `spill`).
 - `remodel bezel check` reports a missing or unreadable file, a box leaving
   the art or overlapping the window, a name clash, a bind to a name that is
   nothing, and the limit.
+
+### On the wings
+
+A `lamp` or `image` line may end with `on left` or `on right`. Its box is then
+in that side's wing picture's own pixels (the file as loaded, before the
+player scales it down), not the art's. It is placed exactly as the wing is
+drawn: scaled to the window's height, measured from the frame's outer edge,
+flipped where the wing is flipped (a `both` wing on the left is mirrored, so
+is its box; so is `mirror`), and cut off where the side is narrower than the
+wing and only its inner part shows. An image's part beyond the visible wing is
+not drawn, and neither is a lamp's glow. Where the wing's outer third fades
+into the wall, an image on it fades with it (a lamp does not). When the
+wing is not drawn (too little room at the sides, no `wing` line for that side,
+or Side fill not Wings) its lamps and images are not drawn. Names, binds and
+the limits (16 lamps, 16 images in all) are as for any other. `remodel bezel
+check` makes it an error to say `on left` or `on right` with no `wing` line for
+that side, and warns when a box leaves the wing's picture. Boxes on a wing
+are not judged against the art or its window.
 
 *Bindings.* `bind = TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ] [add|sub]`:
 `TARGET` is `streaks` (its rate), `spill` (its brightness), a lamp's name or an image's name (its opacity),
