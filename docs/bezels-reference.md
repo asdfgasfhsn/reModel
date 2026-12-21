@@ -599,16 +599,16 @@ so it cannot say more or less than they do.
 | [Virtua Fighter 2](games/vf2.md) | `game.playing` |
 | [Daytona USA](games/daytona.md) | `game.speed`, `game.time_left`, `game.playing`, `lamp.view1`, `lamp.view2`, `lamp.view3`, `lamp.view4`, `lamp.leader` |
 | [Virtua Cop](games/vcop.md) | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
-| [Desert Tank](games/desert.md) | `game.playing` |
+| [Desert Tank](games/desert.md) | `game.health.p1`, `game.playing`, `event.hit.p1` |
 | [Manx TT Superbike](games/manxtt.md) | `game.speed`, `game.playing` |
 | [Motor Raid](games/motoraid.md) | `game.speed`, `game.playing` |
 <!-- signals-table:end -->
 
 Where a game has `game.playing`, its table has a play gate: a flag the game
 keeps (Virtua Cop and The House of the Dead, a byte for each player; Virtua
-Fighter 2, its phase byte; Super GT 24h and Sega Ski Super G, a mode word) or one derived from the game's clock being above 0
+Fighter 2, its phase byte; Super GT 24h, Sega Ski Super G and Desert Tank, a mode word) or one derived from the game's clock being above 0
 (Daytona USA, Over Rev, Sega Water Ski, Sega Rally, the Touring Car, Indy 500, Manx TT, Motor Raid,
-Wave Runner, Desert Tank, Top Skater). Each game's page says which.
+Wave Runner, Top Skater). Each game's page says which.
 
 To see what a game offers, read its table in
 `crates/romset/src/games/signals/<set>.txt` (one line a signal, each with the
