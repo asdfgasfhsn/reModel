@@ -709,15 +709,54 @@ so it cannot say more or less than they do.
 | [Cyber Troopers Virtual-On](games/von.md) | `game.health.p1`, `game.health.p2`, `game.playing` |
 <!-- signals-table:end -->
 
-Where a game has `game.playing`, its table has a play gate. Most are a flag
-or mode the game keeps: a byte for each player (Virtua Cop, Virtua Cop 2, The
-House of the Dead), a byte set while a fight runs and clear in attract, the
-demo fights included (the fighters), or a mode word or byte (Super GT 24h, Sega
-Ski Super G, Desert Tank, Dynamite Baseball '97, Zero Gunner). The rest are
-derived from a value the game shows: its clock above 0 (Daytona USA, Over Rev,
-Sega Water Ski, Sega Rally, the Touring Car, Indy 500, Manx TT, Motor Raid,
-Wave Runner, Top Skater) or the player's lives or health (Gunblade NY, Pilot
-Kids, Rail Chase 2, Sky Target). Each game's page says which.
+Where a game has `game.playing`, its table has a play gate, of one of three
+kinds (each game's page says which):
+
+- *A credit or play byte the game keeps*, one for each player: Virtua Cop,
+  Virtua Cop 2, The House of the Dead, Rail Chase 2, and Dynamite Cop (a
+  credit byte and a state byte). Gunblade NY, Pilot Kids and Sky Target have
+  one for player 1 only; those three, and Rail Chase 2's, are bytes found by
+  search, not named flags.
+- *A mode, state or round word*: the fighting games (Virtua Fighter 2,
+  Fighting Vipers, Sonic Championship, Dead or Alive, The Last Bronx,
+  Virtual-On), Super GT 24h, Sega Ski Super G, Desert Tank, Dynamite Baseball
+  '97, Zero Gunner and Virtua Striker.
+- *Derived from a clock above 0* (the game keeps no flag; the clock reads 0
+  outside a race): Daytona USA, Over Rev, Sega Water Ski (above 0 and under
+  its 5940 default), Sega Rally (a word that is 0 with the speed, clock and gear), the Touring
+  Car, Indy 500, Manx TT, Motor Raid, Wave Runner and Top Skater.
+
+A credit byte alone can open too early: it is set at the start press, so
+through a character, course or stage select (Virtua Cop 2's stage select, Zero
+Gunner's fighter, course and briefing screens). Those two tables AND it with a
+byte that is set when play starts (` & `, above).
+
+No shipped gate is derived from a life or health word. Gunblade NY, Pilot
+Kids, Sky Target and Rail Chase 2 had one (the lives, fighters, power or
+health word in a range), and a no-input attract run of 30,000 frames showed
+each open in the demos (Gunblade NY and Pilot Kids: lives at 3 through the
+demo; Sky Target: power 0 or 60); they now use a flag. The reason to avoid such
+a gate beyond the demos is the final loss: the gate shuts on the frame the
+last life or the health goes, so no `event.life_lost` or `event.hit` fires for
+it and the bar never reads 0. A gate has to stay open through the final
+loss for that (Virtua Cop 2's credit byte is 1 to 2, the 2 being the continue
+count, for this reason). Three limits remain: Rail Chase 2's player 1 health
+byte leaves its range at death (0xFF, 0xFD in a duo ride) instead of reaching
+0, so the killing blow shows no hit however the gate is made (player 2's does
+reach 0); Zero Gunner's table has no level to lose; and Virtua Cop, The House
+of the Dead and the fighting games' gates were not checked for the final loss
+on this page.
+
+An attract demo moves the same words the game does (Daytona USA's speed reads
+262 to 320 in its demo; the lives and power words above), so a gate is
+evidenced by a long no-input attract run from power-on, read every 2 to 20
+frames, demo play included, recorded in the table's note and the game's
+"Surround signals" section. The clock gates need it too: "the clock reads 0 in
+attract" is the claim. Top Skater (45 samples of a 14,000-frame demo run), Over
+Rev (its four demo races), Sega Rally (the demo race) and Sega Water Ski (to
+frame 15,800) record such a run. Daytona USA's note records ten frames, and the
+Touring Car, Indy 500, Manx TT, Motor Raid and Wave Runner none, so for those
+the frame may follow a demo for a few seconds at worst.
 
 To see what a game offers, read its table in
 `crates/romset/src/games/signals/<set>.txt` (one line a signal, each with the
@@ -730,10 +769,10 @@ field, or `over ADDR:WIDTH`, the word over a maximum the game keeps in a second
 word, for a gauge whose full value changes with the character or the opponent
 (Virtual-On's armour). An `over` level is absent while that maximum reads 0,
 and `valid A B` still tests the word itself. A gate line may test up to four
-words joined by ` & ` (`gate|0x5144b0:b|eq 7 & 0x513c80:b eq 3`), and holds
+words joined by ` & ` (Virtua Striker's is `gate|0x5144b0:l|eq 7 & 0x513c80:l eq 3 & 0x513c84:l ne 0`), and holds
 while every one does, for a game where no one word marks play alone (Virtua
 Striker: its main state says a human game, its match state says a match, and
-the demo runs the match state too). Separate gate lines still OR. The format's
+the demo runs the match state too; Zero Gunner, Virtua Cop 2 and Dynamite Cop also use two words). Separate gate lines still OR. The format's
 full notes are at the top of `crates/romset/src/games/signals.rs`.
 
 **The play gate.** A game's attract demo moves the same words the game
@@ -742,8 +781,8 @@ carry a gate: a word (or up to four, all true) and what it must be while a credi
 game has a gate and it is closed, every `game.*` signal is absent, so a
 frame falls back to the controls and the lamps in attract instead of
 following the demo; `game.playing` reads 0. A gate is best a flag the game
-keeps; where none was found it is derived (the race clock above 0), which can
-let the frame follow a demo for a few seconds at worst. A table with a gate line for each player also hides that player's own
+keeps; where none was found it is derived (the race clock above 0), with the
+limits above. A table with a gate line for each player also hides that player's own
 `.p1` or `.p2` levels (and their events) while that player is not in. **Lamps are never
 gated**: a cabinet's lamps blink in attract and the frame should too.
 
