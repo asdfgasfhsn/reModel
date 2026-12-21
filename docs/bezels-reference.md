@@ -587,18 +587,19 @@ so it cannot say more or less than they do.
 | Game | Signals its table provides |
 |---|---|
 | [Top Skater](games/topskatr.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.wipeout`, `game.playing`, `event.wipeout`, `event.checkpoint` |
-| [Sega Ski Super G](games/skisuprg.md) | `game.speed` |
+| [Sega Ski Super G](games/skisuprg.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.playing` |
 | [Sega Touring Car Championship](games/stcc.md) | `game.speed`, `game.time_low`, `game.playing` |
+| [Sega Water Ski](games/segawski.md) | `game.time_left`, `game.playing` |
 | [Wave Runner](games/waverunr.md) | `game.speed`, `game.playing` |
-| [Over Rev](games/overrev.md) | `game.speed` |
+| [Over Rev](games/overrev.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.playing` |
 | [The House of the Dead](games/hotd.md) | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
-| [Super GT 24h](games/sgt24h.md) | `game.speed` |
+| [Super GT 24h](games/sgt24h.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.playing` |
 | [Indianapolis 500](games/indy500.md) | `game.time_left`, `game.time_low`, `game.playing` |
 | [Sega Rally Championship](games/srallyc.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.position`, `game.playing`, `event.overtake`, `event.overtaken`, `event.checkpoint` |
 | [Virtua Fighter 2](games/vf2.md) | `game.playing` |
 | [Daytona USA](games/daytona.md) | `game.speed`, `game.time_left`, `game.playing`, `lamp.view1`, `lamp.view2`, `lamp.view3`, `lamp.view4`, `lamp.leader` |
 | [Virtua Cop](games/vcop.md) | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
-| [Desert Tank](games/desert.md) | `game.playing` |
+| [Desert Tank](games/desert.md) | `game.health.p1`, `game.playing`, `event.hit.p1` |
 | [Virtua Cop 2](games/vcop2.md) | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
 | [Sky Target](games/skytargt.md) | `game.health.p1`, `game.playing`, `game.playing.p1`, `event.hit.p1` |
 | [Manx TT Superbike](games/manxtt.md) | `game.speed`, `game.playing` |
@@ -611,9 +612,9 @@ so it cannot say more or less than they do.
 
 Where a game has `game.playing`, its table has a play gate: a flag the game
 keeps (Virtua Cop and The House of the Dead, a byte for each player; Virtua
-Fighter 2, its phase byte) or one derived from the game's clock being above 0
-(Daytona USA, Sega Rally, the Touring Car, Indy 500, Manx TT, Motor Raid,
-Wave Runner, Desert Tank, Top Skater). Each game's page says which.
+Fighter 2, its phase byte; Super GT 24h, Sega Ski Super G and Desert Tank, a mode word) or one derived from the game's clock being above 0
+(Daytona USA, Over Rev, Sega Water Ski, Sega Rally, the Touring Car, Indy 500, Manx TT, Motor Raid,
+Wave Runner, Top Skater). Each game's page says which.
 
 To see what a game offers, read its table in
 `crates/romset/src/games/signals/<set>.txt` (one line a signal, each with the

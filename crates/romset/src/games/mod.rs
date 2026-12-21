@@ -146,6 +146,7 @@ pub fn signals_text(game: &Game) -> &'static str {
         "stcc" => include_str!("signals/stcc.txt"),
         "sgt24h" => include_str!("signals/sgt24h.txt"),
         "overrev" => include_str!("signals/overrev.txt"),
+        "segawski" => include_str!("signals/segawski.txt"),
         "manxtt" => include_str!("signals/manxtt.txt"),
         "motoraid" => include_str!("signals/motoraid.txt"),
         "waverunr" => include_str!("signals/waverunr.txt"),

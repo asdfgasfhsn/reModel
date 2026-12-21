@@ -1,3 +1,6 @@
 # Over Rev's surround signals (docs/games/overrev.md, "Surround signals"): see
 # crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
 game.speed|0x595AB8:l:float|55|Metres a second as an IEEE single: the km/h drawn is floor(v * 3.6), equal at several frames of two cars; 49.2 (177 km/h) was the top seen, so MAX 55 is that rounded up
+game.time_left|0x595CE0:b|0 62|The seconds the TIME digits show, a byte: read equal to the digits at frames 2100 (62), 3000 (51), 4000 (34), 5000 (18), 5500 (9), 5700 (6), 5900 (3), 6000 (1) and 6100 (0) of coin-start, falling about 1.5 a hundred frames. 62 is its start value on the first course read, so MAX 62 is that, not a limit the game states; a course that starts higher reads full until it falls below it. It reads 0 before the race, after time up and in the attract demo's races
+game.time_low|0x595CE0:b|lt 10|The same seconds under 10, where the TIME digits turn from yellow to red. Read off the pictures of coin-start every 20 frames: 10 is yellow at 5440 to 5480, 9 is red from 5500 to the end
+gate|0x595CE0:b|gt 0|Derived, not a flag the game keeps: the seconds byte reads 0 at the credit and course screens, in the attract loop and all four of its demo races (frames 6200 to 15900 of coin-start, where the speed word reads up to 55 m/s), and again once time is up
