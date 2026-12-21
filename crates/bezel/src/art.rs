@@ -105,6 +105,6 @@ fn decode_webp(bytes: &[u8]) -> Option<Picture> {
     let (w, h) = d.dimensions();
     let mut buf = vec![0; d.output_buffer_size()?];
     d.read_image(&mut buf).ok()?;
-    let rgba = if d.has_alpha() { buf } else { buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect() };
+    let rgba = if d.has_alpha() { buf } else { buf.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect() };
     Some(Picture { size: [w as usize, h as usize], rgba })
 }

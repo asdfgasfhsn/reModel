@@ -500,7 +500,7 @@ mod tests {
                 px[(y * w + x) * 4 + 3] = 0;
             }
         }
-        for p in px.chunks_exact_mut(4) {
+        for p in px.as_chunks_mut::<4>().0 {
             if p[3] != 0 {
                 p[3] = 255;
             }
@@ -621,13 +621,12 @@ mod tests {
         let r = check(&put(&d, "default.png", &big), None);
         assert!(r.errors() > 0 && r.mentions("over the 16384 a side"), "{}", r.render());
         // 4100 x 1000 is over 4096: scaled down on load, a warning.
-        let mut wide = frame_png(4100, 1000, [100, 100, 4000, 900]);
+        let wide = frame_png(4100, 1000, [100, 100, 4000, 900]);
         let r = check(&put(&d, "default.png", &wide), None);
         assert_eq!(r.errors(), 0, "{}", r.render());
         assert!(r.mentions("scales it down once"), "{}", r.render());
         // The window is reported in the image's own pixels, not the scaled ones.
         assert!(r.mentions("x 100..4000, y 100.."), "{}", r.render());
-        wide.truncate(0);
         // No window at all, a JPEG, and a file that is no image.
         let r = check(&put(&d, "default.png", &png::encode_rgba(8, 8, &[255; 8 * 8 * 4])), None);
         assert!(r.mentions("no see-through window"), "{}", r.render());
