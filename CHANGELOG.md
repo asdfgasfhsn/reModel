@@ -13,8 +13,13 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.21.3 (2026-12-21): link play through pauses and freezes
 
+Link play fixes from a tester's three-PC sessions (#45). Every machine in a session should run 0.21.3.
+
+- Network link play (#45), from a tester's 0.21.1 logs: **a short pause is now called a pause.** One PC's game paused 70 to 230 ms now and then (its program did not run: nothing slow in emulating or drawing), and the other machines and its own read that as "P2 makes 98% of its frames due ... check its display or pacing". A gap of 60 ms or more (it was 250 ms) between two calls into the link is now a pause, left out of the frames made, and every machine says **"P2 paused for 0.2 s (its program didn't run; often background software)"** ("This machine paused ..." on its own screen); "too slow" stays for a machine that makes too few frames outside its pauses. A machine whose frames each take more than 60 ms is slow, not paused.
+- Network link play (#45): **a machine the others have dropped is told so.** A joiner that has dropped a frozen but still running host no longer answers its pings (which kept the host's session alive for ever: it sat on its last frame for 138 s) and tells it, in a goodbye with a reason, that it was dropped; the host, awake again, ends with **"the other players carried on without this machine (nothing heard from it for 12 s); they dropped it and this game cannot rejoin"**. The packets are the same (a goodbye's reason is free text), so the protocol does not change. The verdict puts "No records" before "too slow", so figures gone stale cannot keep a dropped machine reading "P2 is too slow".
+- Network link play (#45): **the silence timeout is 12 s, not 5 s** (`--timeout` of `link-net` too), so a freeze of the other PC of 5.5 to 6.2 s (seen on a tester's host) is waited out instead of dropping the player. While waiting, the badge shows **"Waiting for P1 · 7 s"** (the seconds from 2 s) for the whole wait, over any verdict, "No records" included. The lobby keeps its own 5 s. Every machine should run the same version: a 0.21.2 machine reads the new notice as the others leaving and races on alone, and a 0.21.2 host brings its 5 s timeout. A machine that has gone for good now costs the others 12 s of waiting before they race on.
 - Network link play: when the master cabinet's player leaves, a second notice (and log line) says what that means for the others where it is known: in Sega Rally the race and its results finish but the next race waits for the master; in Daytona USA the race can't finish without it.
 
 ## 0.21.2 (2026-12-21): photo mode fails safely
