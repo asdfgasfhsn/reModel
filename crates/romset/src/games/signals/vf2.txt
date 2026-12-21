@@ -1,3 +1,9 @@
 # Virtua Fighter 2's surround signals (docs/games/vf2.md, "Surround signals"): see
 # crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
-gate|0x500030:b|eq 9|The game's phase byte reads 9 while a fight runs; 0xd (decided), 0xf (replay), 0x11 (winner), 0x15 (continue) and 0 (attract) are the other phases seen. A level is hidden outside a fight
+gate|0x500030:b|ge 9 le 0xd|The game's phase byte: 9 while a fight runs, then 0xa, 0xc and 0xd (decided) in the frames after a round is won (frames 2338, 2340 and 2342 of the coin-start tour); 0xf (replay), 0x11 (winner), 0x15 (continue) and 0 (attract) are the other phases seen. The gate takes 9 to 0xd so that the rounds won, which rise as the phase reaches 0xd, are still read at the rise; a level is hidden in the replay and outside a fight
+game.health.p1|0x510b2c:b|0 176|Player 1's health, 176 (0xb0) full at the start of each round, falling with each hit, 0 when knocked out. Read against the bar in the pictures of an idle-P1 tour (the CPU hits P1): 140 at frame 3500 with the bar about 80% full, 53 at 4000 with it about 30% full, 0 at 3000 (knocked out)
+game.health.p2|0x512b2c:b|0 176|The same for player 2 (the CPU opponent here), one player slot (0x2000) on: 94 at frame 1800 of the coin-start tour with the bar about half full in the picture, 176 at 1500, 7 at 2300
+game.wins.p1|0x50004f:b|0 2|Player 1's rounds won in this match, 2 to win (the default match). Rises as the round is decided: 0 to 1 at frame 2342 of the coin-start tour (a ring out), 1 to 2 by 3900, back to 0 for the next opponent (4500). The picture at 3000 shows one WIN box lit on P1's side
+game.wins.p2|0x500051:b|0 2|The same for player 2: 0 to 1 by frame 3000 and 2 by 4500 of the idle-P1 tour, where the CPU wins; the picture at 3500 shows one WIN box lit on P2's side and none on P1's
+event.round_win.p1|derived|-|A round won: the rounds-won word above rising (0 to 1 at frame 2342 of the coin-start tour, inside the gate)
+event.round_win.p2|derived|-|The same for player 2 (the idle-P1 tour)
