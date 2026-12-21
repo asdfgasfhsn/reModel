@@ -166,7 +166,7 @@ resolve filters.
 ## The surround pass
 
 The player draws what is round the game's picture (the frame's art, the
-spill of the picture outwards, speed streaks, the sidecar's images (packed in one atlas texture, read in each image's box before the lighting), lamps, the frame's lighting;
+spill of the picture outwards, speed streaks, the sidecar's images (packed in one atlas texture, at most 4096 a side, so a GLES adapter limited to 2048 cannot take a big atlas or art; baked once per window size at their window sizes and read once a pixel in their boxes before the lighting), lamps, the frame's lighting;
 docs/bezels-reference.md, "What is drawn") in one pass over the window, after the picture and
 before the menu (`crates/play/src/surround_gpu.rs`, `surround.wgsl`,
 `surround_light.wgsl`). The pass is scissored to the area outside the picture

@@ -21,8 +21,8 @@ use crate::surround::{self, Binder, Mode, Signals, Spec, SpillStyle, MAX_IMAGES,
 /// The small copy's size.
 pub const CELLS: (u32, u32) = (64, 48);
 
-/// Floats in the shader's `Params` block (1216 bytes).
-const PARAMS_F32: usize = 304;
+/// Floats in the shader's `Params` block (1472 bytes).
+const PARAMS_F32: usize = 368;
 
 const SMALL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// The baked frame (premultiplied, like the CPU's image was), and its gloss.
@@ -114,6 +114,14 @@ impl Job {
     }
 }
 
+/// The frame's images, its atlas and the spec are one load's: the same names in
+/// the same order.
+fn images_agree(spec: &Spec, d: &Draw, atlas: &crate::bezel_frame::Atlas) -> bool {
+    d.images.len() == spec.images.len()
+        && atlas.rects.len() == spec.images.len()
+        && atlas.names.iter().eq(spec.images.iter().map(|i| &i.name))
+}
+
 /// The picture is none, or fills the target.
 fn fills(pic: [u32; 4], target: [u32; 2]) -> bool {
     pic[2] == 0 || pic[3] == 0 || (pic[0] == 0 && pic[1] == 0 && pic[2] >= target[0] && pic[3] >= target[1])
@@ -128,6 +136,9 @@ pub struct Surround {
     /// The frame's bake for a window size, and its gloss mask's.
     bake: wgpu::RenderPipeline,
     bake_gloss: wgpu::RenderPipeline,
+    bake_images: wgpu::RenderPipeline,
+    /// The most a texture may be on a side on this device.
+    max_dim: u32,
     layout: wgpu::BindGroupLayout,
     uniforms: wgpu::Buffer,
     sampler: wgpu::Sampler,
@@ -178,6 +189,52 @@ struct Baked {
     _tex: wgpu::Texture,
     view: wgpu::TextureView,
     gloss: Option<(wgpu::Texture, wgpu::TextureView)>,
+    /// The sidecar's images at their window sizes, packed in one texture
+    /// (`image_layout`), and its size (0 x 0: none).
+    images: Option<(wgpu::Texture, wgpu::TextureView)>,
+    images_size: [u32; 2],
+}
+
+/// Where each image's window-sized pixels go in the images' bake: per image
+/// its rectangle in the bake (x, y, w, h; zero size for one that is not
+/// baked), and the bake's size. An image is baked only where it is in the
+/// window (its rectangle clipped to it, to whole pixels from the first one
+/// its rectangle starts in), shelf-packed at most `limit` wide and high; one
+/// that does not fit is left out.
+fn image_layout(rects: &[[f32; 4]], target: [u32; 2], limit: u32) -> (Vec<[f32; 4]>, [u32; 2]) {
+    let limit = limit.clamp(1, 4096);
+    let mut sizes = Vec::with_capacity(rects.len());
+    for r in rects {
+        let x0 = r[0].floor().max(0.0);
+        let y0 = r[1].floor().max(0.0);
+        let x1 = (r[0] + r[2]).min(target[0] as f32).ceil();
+        let y1 = (r[1] + r[3]).min(target[1] as f32).ceil();
+        let (w, h) = (x1 - x0, y1 - y0);
+        sizes.push(if w >= 1.0 && h >= 1.0 && w <= limit as f32 && h <= limit as f32 {
+            [w as u32, h as u32]
+        } else {
+            [0, 0]
+        });
+    }
+    let mut order: Vec<usize> = (0..sizes.len()).filter(|&i| sizes[i][0] > 0).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(sizes[i][1]));
+    let mut out = vec![[0.0f32; 4]; rects.len()];
+    let (mut x, mut y, mut row, mut width) = (0u32, 0u32, 0u32, 0u32);
+    for i in order {
+        let [w, h] = sizes[i];
+        if x + w > limit {
+            (x, y, row) = (0, y + row, 0);
+        }
+        if y + h > limit {
+            continue;
+        }
+        out[i] = [x as f32, y as f32, w as f32, h as f32];
+        x += w;
+        row = row.max(h);
+        width = width.max(x);
+    }
+    let height = out.iter().map(|r| (r[1] + r[3]) as u32).max().unwrap_or(0);
+    (out, [width, height])
 }
 
 /// A frame's sources on the GPU: the art, gloss mask, wings and marquee.
@@ -274,6 +331,7 @@ impl Surround {
                 frag_tex_entry(11),
                 frag_tex_entry(12),
                 frag_tex_entry(13),
+                frag_tex_entry(14),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -317,6 +375,7 @@ impl Surround {
         let main = pipeline("surround", "vs_main", "fs_main", format, Some(over));
         let bake = pipeline("surround bake", "vs", "fs_bake", BAKE_FORMAT, None);
         let bake_gloss = pipeline("surround bake gloss", "vs", "fs_bake_gloss", BAKE_GLOSS_FORMAT, None);
+        let bake_images = pipeline("surround bake images", "vs", "fs_bake_images", BAKE_FORMAT, None);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -353,6 +412,8 @@ impl Surround {
             main,
             bake,
             bake_gloss,
+            bake_images,
+            max_dim: device.limits().max_texture_dimension_2d,
             layout,
             uniforms,
             sampler,
@@ -465,14 +526,20 @@ impl Surround {
             let c = job.spec.lamps[i].color;
             p[80 + i * 4..84 + i * 4].copy_from_slice(&[c[0], c[1], c[2], out.lamps[i]]);
         }
-        // The images: where each goes, where it is in the atlas, its opacity.
-        if let Some((d, atlas)) = job.frame.as_ref().and_then(|d| Some((d, d.sources.images.as_ref()?))) {
-            let n = d.images.len().min(job.spec.images.len()).min(atlas.rects.len()).min(MAX_IMAGES);
-            p[157] = n as f32;
-            for i in 0..n {
-                p[160 + i * 4..164 + i * 4].copy_from_slice(&d.images[i]);
-                p[224 + i * 4..228 + i * 4].copy_from_slice(&atlas.rects[i]);
-                p[288 + i] = out.images[i];
+        // The images: where each goes, where it is in the atlas and in the bake, its
+        // opacity. All three lists come from one sidecar load: if the frame's lists and the
+        // spec's do not agree (a spec from another load), none is drawn.
+        if let Some(d) = job.frame.as_ref() {
+            if let Some(atlas) = d.sources.images.as_ref().filter(|a| images_agree(&job.spec, d, a)) {
+                let n = d.images.len().min(MAX_IMAGES);
+                let (bake, _) = image_layout(&d.images[..n], target, self.max_dim);
+                p[157] = n as f32;
+                for i in 0..n {
+                    p[160 + i * 4..164 + i * 4].copy_from_slice(&d.images[i]);
+                    p[224 + i * 4..228 + i * 4].copy_from_slice(&atlas.rects[i]);
+                    p[288 + i * 4..292 + i * 4].copy_from_slice(&bake[i]);
+                    p[352 + i] = out.images[i];
+                }
             }
         }
         p
@@ -640,12 +707,21 @@ impl Surround {
         d: &Draw,
         target: [u32; 2],
     ) -> bool {
-        let key = (d.sources.id, target, d.params.to_vec());
+        let mut key = (d.sources.id, target, d.params.to_vec());
+        key.2.extend(d.images.iter().flatten());
+        let n = d.images.len().min(MAX_IMAGES);
+        let (_, isize) = match d.sources.images {
+            Some(_) => image_layout(&d.images[..n], target, self.max_dim),
+            None => (Vec::new(), [0, 0]),
+        };
         if self.baked.as_ref().is_some_and(|b| b.key == key) {
             return false;
         }
         let want_gloss = d.gloss;
-        let remake = self.baked.as_ref().is_none_or(|b| b.key.1 != target || b.gloss.is_some() != want_gloss);
+        let remake = self
+            .baked
+            .as_ref()
+            .is_none_or(|b| b.key.1 != target || b.gloss.is_some() != want_gloss || b.images_size != isize);
         if remake {
             let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
             let tex = texture(device, "surround baked frame", target, BAKE_FORMAT, usage);
@@ -655,8 +731,13 @@ impl Surround {
                 let gv = view(&g);
                 (g, gv)
             });
+            let images = (isize[0] > 0).then(|| {
+                let t = texture(device, "surround baked images", isize, BAKE_FORMAT, usage);
+                let tv = view(&t);
+                (t, tv)
+            });
             self.bakes += 1;
-            self.baked = Some(Baked { id: self.bakes, key, _tex: tex, view: v, gloss });
+            self.baked = Some(Baked { id: self.bakes, key, _tex: tex, view: v, gloss, images, images_size: isize });
         } else if let Some(b) = &mut self.baked {
             b.key = key;
         }
@@ -685,6 +766,9 @@ impl Surround {
         run("surround bake", &self.bake, &b.view);
         if let Some((_, gv)) = &b.gloss {
             run("surround bake gloss", &self.bake_gloss, gv);
+        }
+        if let Some((_, iv)) = &b.images {
+            run("surround bake images", &self.bake_images, iv);
         }
         remake
     }
@@ -721,6 +805,7 @@ impl Surround {
                 tex(11, cache.map_or(&self.none_view, |c| &c.view)),
                 tex(12, cache.and_then(|c| c.gloss.as_ref()).map_or(&self.none_view, |g| &g.1)),
                 tex(13, src(5)),
+                tex(14, cache.and_then(|c| c.images.as_ref()).map_or(&self.none_view, |g| &g.1)),
             ],
         })
     }

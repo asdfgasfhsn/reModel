@@ -462,13 +462,15 @@ image, `streaks` or `spill`).
 - **Placement.** The box is carried through the same slices as a lamp's box
   (the `keep` spans, the stretch), so an image over a lamp's box coincides
   with the lamp at every window shape, and an image in a kept span is not
-  stretched. The box is not cut at the game's picture, but the surround pass
-  does not draw the middle of the picture (unless the art covers it), so an
-  image over the window shows only in its border and the glass's edge band:
-  keep images in the frame.
+  stretched. A box that spans the edge of a kept span maps at its two ends
+  only: the part between stretches with the slice it is in, so keep a box
+  within one span. Images draw only with art, and only outside the game's
+  picture: the part of a box inside the picture's window is never drawn (the
+  picture and the glass's band at its edge are untouched), so keep images in the
+  frame. `remodel bezel check` warns on a box that overlaps the window.
 - **Draw order.** Over the frame's art, in file order (a later image is over
   an earlier one), under the lamps' glows and under the frame's lighting.
-  Images are drawn only with art (not with a plain generated frame).
+  Images are not drawn with a plain generated frame.
 - **Binds.** `NAME` is a bind target: its value is the image's opacity, 0 to
   1, 1 when no bind of it has a signal the game provides. The same words
   apply as for any target (remap, `smooth`, `attack`, `release`, `decay`,
@@ -478,15 +480,21 @@ image, `streaks` or `spill`).
   light, reflection and shadow treat them as they treat the art, so a lit
   lamp picture and the art around it match. The gloss mask is the art's, read
   at the image's place (an image has no gloss of its own).
-- **Cost.** The pictures are packed into one texture, uploaded once. The
-  pass reads them only in an image's box, and an image with an opacity near 0
-  is skipped.
+- **Cost.** The pictures are packed into one atlas texture and uploaded once
+  (at most 4096 a side; 16 images of 1024 fit). When the window's size or the
+  layout changes, each image is filtered to its size in the window, with the
+  art's exact area average, into a second small texture (only the part inside
+  the window, packed; an image over the device's texture size is left out).
+  Each frame then costs one read and a blend for each pixel of an image's box,
+  none elsewhere, and an image with an opacity near 0 is skipped. A device
+  whose largest texture is 2048 (some GLES adapters) cannot hold an atlas or
+  art wider than that.
 - `remodel bezel check` reports a missing or unreadable file, a box leaving
   the art or overlapping the window, a name clash, a bind to a name that is
   nothing, and the limit.
 
 *Bindings.* `bind = TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ] [add|sub]`:
-`TARGET` is `streaks` (its rate), `spill` (its brightness) a lamp's name or an image's name (its opacity),
+`TARGET` is `streaks` (its rate), `spill` (its brightness), a lamp's name or an image's name (its opacity),
 or several of them with commas (`fl1,fl2,fl3`: the same line for each, which
 saves writing a flagship frame's twelve lamps out); `SIGNAL` is one of the
 list below. The signal is mapped from `in_lo..in_hi`

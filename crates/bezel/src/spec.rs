@@ -72,7 +72,7 @@ pub enum Slot {
 /// [decay MS] [pulse HZ] [add|sub]`; a list of targets is one bind each).
 #[derive(Clone, PartialEq, Debug)]
 pub struct Bind {
-    /// `streaks` (its rate), `spill` (its brightness) a lamp's or an image's name.
+    /// `streaks` (its rate), `spill` (its brightness), a lamp's or an image's name.
     pub target: String,
     pub signal: String,
     /// The target resolved (None: it names nothing, see `unknown_targets`).

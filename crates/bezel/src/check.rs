@@ -297,9 +297,7 @@ fn images_report(
     let win = window.map(|(w, k)| [w.x0 / k, w.y0 / k, w.x1 / k, w.y1 / k]);
     for im in &sp.images {
         let [x, y, w, h] = im.rect;
-        // The rectangle in the sidecar's own pixels (the loader scaled it with the art).
-        let k = window.map_or(1.0, |(_, k)| k);
-        let [x, y, w, h] = [x / k, y / k, w / k, h / k];
+        // (The sidecar's boxes are in the art's pixels as decoded, as `Sidecar::parse` reads them.)
         let mut line = format!("  {:<10} {} {x},{y},{w},{h}", im.name, im.file);
         match frame::load_image(&path.with_file_name(&im.file)) {
             Err(e) => r.error(format!("image {}: {}: {e}", im.name, im.file)),
@@ -317,7 +315,7 @@ fn images_report(
         if let Some([wx0, wy0, wx1, wy1]) = win {
             if x < wx1 && x + w > wx0 && y < wy1 && y + h > wy0 {
                 r.warn(format!(
-                    "image {} overlaps the window, where the game is drawn; only its part outside the window shows",
+                    "image {} overlaps the window, where the game is drawn; the part inside the window is never drawn",
                     im.name
                 ));
             }
@@ -866,8 +864,13 @@ mod tests {
         assert!(r.mentions("image gone: nofile.png"), "a missing file is an error: {text}");
         assert!(r.mentions("image junk: junk.png"), "an unreadable file is an error: {text}");
         assert!(r.mentions("image out: its box leaves the art (400x300)"), "{text}");
-        assert!(r.mentions("image inwin overlaps the window"), "{text}");
-        assert!(r.mentions("image: l is already there") || r.mentions("image: l"), "a clash with a lamp: {text}");
+        assert!(
+            r.mentions(
+                "image inwin overlaps the window, where the game is drawn; the part inside the window is never drawn"
+            ),
+            "{text}"
+        );
+        assert!(r.mentions("image: l is already there"), "a clash with a lamp: {text}");
         assert!(r.mentions("'streaks' is not a usable name"), "{text}");
         assert!(r.mentions("ghost is not streaks, spill, a lamp or an image"), "{text}");
         assert!(r.mentions("entries over the limits"), "{text}");
@@ -881,6 +884,24 @@ mod tests {
         let r = check(&p, None);
         assert_eq!((r.errors(), r.warnings()), (0, 0), "{}", r.render());
         assert!(r.mentions("images (2 of 16)") && r.mentions("(2x2)"), "{}", r.render());
+    }
+
+    /// A frame over the size the player scales down on loading (k < 1): the
+    /// boxes are in the pixels of the file, and are reported and judged so.
+    #[test]
+    fn image_boxes_of_a_frame_scaled_down_on_loading_are_in_the_files_pixels() {
+        let d = dir("imagesbig");
+        let p = put(&d, "hotd.png", &frame_png(4600, 1000, [300, 100, 4300, 900]));
+        put(&d, "ok.png", &png::encode_rgba(2, 2, &[255u8; 16]));
+        put(&d, "hotd.txt", b"image = low ok.png 100,950,100,40\nimage = right ok.png 4500,950,100,40\n");
+        let r = check(&p, None);
+        assert!(r.mentions("low        ok.png 100,950,100,40"), "{}", r.render());
+        // The one warning is the frame's own size; none is about the boxes.
+        assert_eq!((r.errors(), r.warnings()), (0, 1), "{}", r.render());
+        assert!(!r.mentions("leaves the art"), "{}", r.render());
+        put(&d, "hotd.txt", b"image = out ok.png 4550,950,100,40\n");
+        let r = check(&p, None);
+        assert!(r.mentions("image out: its box leaves the art (4600x1000)"), "{}", r.render());
     }
 
     #[test]

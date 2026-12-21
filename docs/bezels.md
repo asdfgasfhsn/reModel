@@ -140,7 +140,8 @@ bind  = view1 lamp.view1 0 1 0 1 smooth 60
 the art, with transparency where the frame should show through). Unbound, an
 image is fully shown; bound, its opacity is the value, so the unlit art
 shows through at 0 and the lit picture at 1. Two images on one box
-(an "off" and an "on" one) crossfade with two binds, one with `sub`:
+(an "off" and an "on" one) crossfade with two binds, the second with its
+remap reversed (`0 1 1 0`: 1 at rest, 0 when the lamp is lit):
 
 ```
 image = lamp-off off.png 308,778,140,140

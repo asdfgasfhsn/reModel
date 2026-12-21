@@ -292,23 +292,43 @@ fn bezel_bake(p: vec2f) -> vec4f {
 }
 
 // The sidecar's images over the art `f` (premultiplied) at `p`, in file order,
-// each at its opacity: its picture scaled to its rectangle, filtered like the
-// art (the exact area average inside its own texels). Drawn before the
-// lighting, so the frame's lighting and gloss treat them as the art.
+// each at its opacity: one read of the image as `fs_bake_images` baked it at
+// its window size. Called outside the game's picture only, so an image never
+// draws over it. Drawn before the lighting, so the frame's lighting and gloss
+// treat the images as the art.
 fn images_over(p: vec2f, f: vec4f) -> vec4f {
     var o = f;
     let n = min(u32(pr.strip2.y), 16u);
     for (var i = 0u; i < n; i++) {
         let r = pr.img_rect[i];
-        if (p.x < r.x || p.y < r.y || p.x >= r.x + r.z || p.y >= r.y + r.w) { continue; }
+        let b = pr.img_bake[i];
+        if (b.z <= 0.0 || p.x < r.x || p.y < r.y || p.x >= r.x + r.z || p.y >= r.y + r.w) { continue; }
         let v = pr.img_val[i / 4u][i % 4u];
-        let s = pr.img_src[i];
-        if (v <= 0.002 || s.z <= 0.0 || r.z <= 0.0 || r.w <= 0.0) { continue; }
-        let g = s.zw / r.zw;
-        let t = tex_box(t_img, s.xy + (p - r.xy) * g, s.xy, s.xy + s.zw, g);
-        o = over4(t * v, o);
+        if (v <= 0.002) { continue; }
+        let at = vec2i(floor(p - max(floor(r.xy), vec2f(0.0)))) + vec2i(b.xy);
+        o = over4(textureLoad(t_ibake, at, 0) * v, o);
     }
     return o;
+}
+
+// One image at its window size: `fs_bake_images` draws, for each pixel of the
+// images' bake, the image whose place it is in, filtered from the atlas as
+// the art is (the exact area average inside the image's own texels). Done when
+// the window or the layout changes, not each frame.
+@fragment
+fn fs_bake_images(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let n = min(u32(pr.strip2.y), 16u);
+    for (var i = 0u; i < n; i++) {
+        let b = pr.img_bake[i];
+        if (b.z <= 0.0 || pos.x < b.x || pos.y < b.y || pos.x >= b.x + b.z || pos.y >= b.y + b.w) { continue; }
+        let r = pr.img_rect[i];
+        let s = pr.img_src[i];
+        let p = max(floor(r.xy), vec2f(0.0)) + (pos.xy - b.xy);
+        if (p.x < r.x || p.y < r.y || p.x >= r.x + r.z || p.y >= r.y + r.w || s.z <= 0.0) { return vec4f(0.0); }
+        let g = s.zw / r.zw;
+        return tex_box(t_img, s.xy + (p - r.xy) * g, s.xy, s.xy + s.zw, g);
+    }
+    return vec4f(0.0);
 }
 
 // The window's bezel as it was baked for this size (`fs_bake`): one read a pixel.

@@ -301,7 +301,8 @@ fn images_job(bound: bool) -> Job {
         Some(bezel::art::Picture { size: [2, 2], rgba: px([0, 255, 0, 255], 4) }),
     ];
     let mut d = transparent(320, 240);
-    Arc::get_mut(&mut d.sources).expect("sole owner").images = crate::bezel_frame::Atlas::pack(&pics);
+    Arc::get_mut(&mut d.sources).expect("sole owner").images =
+        crate::bezel_frame::Atlas::pack(vec!["a".into(), "b".into()], &pics);
     d.images = vec![[10.0, 20.0, 60.0, 40.0], [40.0, 30.0, 20.0, 20.0]];
     let mut j = job(Mode::Art);
     j.frame = Some(d);
@@ -348,6 +349,59 @@ fn an_image_is_drawn_at_its_box_with_its_opacity() {
     let m = at(&px, 320, 50, 40);
     assert!(m[1].abs_diff(128) <= 2 && m[2].abs_diff(127) <= 2 && m[0] == 0, "half of b over a: {m:?}");
     assert_eq!(at(&px, 320, 15, 40)[..3], [255, 0, 0], "a is as it was");
+}
+
+/// A box that overlaps the game's picture draws only outside it: the picture
+/// (and the glass's band inside its edge) is as it was.
+#[test]
+fn an_image_over_the_picture_leaves_the_picture_untouched() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let run = |j: &Job| {
+        let mut s = Surround::new(&device, FORMAT);
+        let t = scene(&device, &queue);
+        s.draw(&device, &queue, &t, j);
+        read(&device, &queue, &t)
+    };
+    let mut j = images_job(false);
+    j.frame.as_mut().unwrap().images = vec![[60.0, 100.0, 60.0, 40.0], [0.0, 0.0, 0.0, 0.0]];
+    let with = run(&j);
+    let mut none = images_job(false);
+    none.frame.as_mut().unwrap().images = vec![[0.0; 4], [0.0; 4]];
+    let without = run(&none);
+    assert_eq!(at(&with, 320, 70, 120)[..3], [255, 0, 0], "outside the picture it draws");
+    for y in 100..140 {
+        for x in 80..120 {
+            assert_eq!(at(&with, 320, x, y), at(&without, 320, x, y), "{x},{y} is in the picture");
+        }
+    }
+}
+
+/// Images, atlas and spec of different loads (other names) are not paired up:
+/// nothing is drawn rather than the wrong picture.
+#[test]
+fn images_of_another_load_are_not_drawn() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut j = images_job(false);
+    let spec = Arc::make_mut(&mut j.spec);
+    spec.images[0].name = "other".into();
+    let mut s = Surround::new(&device, FORMAT);
+    let t = scene(&device, &queue);
+    let before = read(&device, &queue, &t);
+    s.draw(&device, &queue, &t, &j);
+    assert_eq!(read(&device, &queue, &t), before);
+}
+
+#[test]
+fn the_image_bake_packs_what_is_in_the_window_and_drops_what_does_not_fit() {
+    // Clipped to the window, whole pixels from the one the box starts in.
+    let (r, size) = image_layout(&[[10.5, 20.25, 30.0, 8.0], [-5.0, -5.0, 20.0, 10.0]], [100, 50], 4096);
+    assert_eq!(r[0][2..], [31.0, 9.0]);
+    assert_eq!(r[1][2..], [15.0, 5.0], "the part inside the window");
+    assert!(r.iter().all(|b| b[0] + b[2] <= size[0] as f32 && b[1] + b[3] <= size[1] as f32));
+    // Too big for the device: dropped; the rest is kept.
+    let (r, size) = image_layout(&[[200.0, 0.0, 10.0, 10.0], [0.0, 0.0, 3000.0, 10.0]], [4000, 50], 2048);
+    assert_eq!((r[0][2], r[1][2]), (10.0, 0.0));
+    assert!(size[0] <= 2048);
 }
 
 /// The small copy eases rather than jumping: with the picture changing

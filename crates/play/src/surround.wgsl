@@ -42,9 +42,10 @@ struct Params {
     // (bezel::shift; 0 for a 4:3 picture); y: how many images.
     strip2: vec4f,
     // The sidecar's images (surround_frame.wgsl): each one's rectangle in
-    // pixels, where it is in the atlas (texels), and its opacity.
+    // pixels, where it is in the atlas (texels), where it is in the bake (pixels) and its opacity.
     img_rect: array<vec4f, 16>,
     img_src: array<vec4f, 16>,
+    img_bake: array<vec4f, 16>,
     img_val: array<vec4f, 4>,
 }
 
@@ -68,6 +69,8 @@ struct Params {
 @group(0) @binding(12) var t_cgloss: texture_2d<f32>;
 // The sidecar's images, packed (surround_frame.wgsl, `images_over`).
 @group(0) @binding(13) var t_img: texture_2d<f32>;
+// The images at their window sizes, baked from t_img (`fs_bake_images`).
+@group(0) @binding(14) var t_ibake: texture_2d<f32>;
 
 const CELLS: vec2f = vec2f(64.0, 48.0);
 
@@ -241,7 +244,10 @@ fn fs_main(in: MainIn) -> @location(0) vec4f {
     }
     var frame = vec4f(0.0);
     if ((flags & 8u) != 0u) {
-        frame = images_over(p, bezel_at(p));
+        frame = bezel_at(p);
+        if (!inside) {
+            frame = images_over(p, frame);
+        }
     }
     if ((flags & 16u) != 0u) {
         frame = strip_art(p, inside);

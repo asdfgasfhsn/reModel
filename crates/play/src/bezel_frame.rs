@@ -192,6 +192,8 @@ struct Extras {
 /// texels), in the spec's order; a picture that could not be read has the
 /// rectangle 0,0,0,0 and is not drawn.
 pub struct Atlas {
+    /// The names of the spec's images it was made for, in its order.
+    pub names: Vec<String>,
     pub tex: Tex,
     pub rects: Vec<[f32; 4]>,
 }
@@ -202,7 +204,7 @@ const ATLAS_WIDTH: usize = 4096;
 impl Atlas {
     /// Pack `pics` (straight RGBA; None for one that is not there) in rows,
     /// tallest first. None when there is no picture at all.
-    pub fn pack(pics: &[Option<bezel::art::Picture>]) -> Option<Atlas> {
+    pub fn pack(names: Vec<String>, pics: &[Option<bezel::art::Picture>]) -> Option<Atlas> {
         let mut order: Vec<usize> = (0..pics.len()).filter(|&i| pics[i].is_some()).collect();
         if order.is_empty() {
             return None;
@@ -230,7 +232,7 @@ impl Atlas {
                 rgba[at..at + w * 4].copy_from_slice(&p.rgba[row * w * 4..(row + 1) * w * 4]);
             }
         }
-        Some(Atlas { tex: Tex::from_rgba([width, height], &rgba), rects })
+        Some(Atlas { names, tex: Tex::from_rgba([width, height], &rgba), rects })
     }
 }
 
@@ -284,7 +286,7 @@ impl Extras {
                     .ok()
             })
             .collect();
-        Atlas::pack(&pics)
+        Atlas::pack(side.spec.images.iter().map(|i| i.name.clone()).collect(), &pics)
     }
 }
 
