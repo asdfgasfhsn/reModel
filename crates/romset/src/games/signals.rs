@@ -8,7 +8,7 @@
 //! NAME|ADDR:WIDTH[:signed|:float]|SCALE|note                   a level
 //! NAME|ADDR:WIDTH[:signed|:float]|SCALE|valid A B|note         a level, absent outside A..B
 //! gate[.p1|.p2]|ADDR:WIDTH|OP N [OP N]|note                    the game is being played
-//! gate[.p1|.p2]|ADDR:WIDTH|OP N [OP N] & ADDR:WIDTH OP N [OP N]|note   ... while every word holds
+//! gate[.p1|.p2]|ADDR:WIDTH|OP N [OP N] & ADDR:WIDTH OP N [OP N]|note   ... while every word holds (up to 4)
 //! lamp.NAME|REG|MASK|note                                      an output bit
 //! out.NAME|REG|MASK|note
 //! event.NAME|derived|-|note                                    an event confirmed for this game
@@ -39,9 +39,9 @@
 //! and `.p2`); any line holding is `game.playing`. Lamps and outputs are
 //! never gated: a cabinet's lamps blink in attract. One gate line may test
 //! up to [`GATE_TERMS`] words, its terms joined by ` & `
-//! (`gate|0x5144b0:b|eq 7 & 0x513c80:b eq 3|note`): the line holds while
-//! every term holds, for a game whose play is one word's state and another's
-//! together. Separate lines still OR. A level named for a player
+//! (Virtua Striker's is `gate|0x5144b0:l|eq 7 & 0x513c80:l eq 3 & 0x513c84:l ne 0|note`,
+//! three terms): the line holds while every term holds, for a game whose play
+//! is one word's state and another's together. Separate lines still OR. A level named for a player
 //! (`.p1`, `.p2`) is also absent while that player's own gate line (if the table has
 //! one) does not hold.
 //!
@@ -818,12 +818,16 @@ mod tests {
         };
         for g in crate::games::ALL {
             let t = parse(crate::games::signals_text(g)).unwrap_or_else(|e| panic!("{}: {e}", g.id));
-            // Every word a table reads is in the two work RAMs a game keeps its variables in.
+            // Every word a table reads (a level's, its `over` maximum or `field` word, a gate's) is in the two work RAMs a game keeps its variables in.
+            let extra = |l: &LevelDef| match l.scale {
+                Scale::Over(w) | Scale::FieldWord(w) => Some(w),
+                _ => None,
+            };
             let words = t
                 .levels
                 .iter()
                 .flatten()
-                .map(|l| l.word)
+                .flat_map(|l| [Some(l.word), extra(l)].into_iter().flatten())
                 .chain(t.gates.iter().flat_map(|g| g.terms.iter().map(|(w, _)| *w)));
             for w in words {
                 assert!(in_work_ram(&w), "{}: {:#x} is not in work RAM", g.id, w.addr);
