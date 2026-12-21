@@ -1,0 +1,6 @@
+# Pilot Kids' surround signals (docs/games/pltkids.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+gate.p1|0x532a74:b|ge 1|Player 1 is playing: the fighters word below is above 0, which it is from the start press to the last fighter's loss and 0 in attract and after the game over (confirmed by running the game: 0 at frames 1000 to 1200, 3 from 1300, 0 from 5200 of the idle tour). A gate from the fighters word, not a flag of its own; player 2's was not found
+game.lives.p1|0x532a74:b|0 3|The fighters left, the one in play and the spares, 3 at the start (the game's FIGHTERS setting, default), one less at each loss, 0 at the game over. Confirmed by running the idle tour (3 at frames 1300 to 3600, 2 at 3800 and 4000, 1 at 4200 to 4800, 0 at 5200) and by the HUD's row of spare planes under 1P, which is one less (two at 1600 to 3600, one at 4000, none at 4500). The word at 0x532c98 is that spare count (2, 2, 1, 0 at 1600, 3600, 4000, 4500)
+event.life_lost.p1|derived|-|A fighter lost: the fighters word above falling (read at each redraw against the last); seen at the 3 to 2 drop between 3600 and 3800 of the idle tour
+event.hit.p1|derived|-|A hit on the player: no health bar, so a fighter lost (strength 1)

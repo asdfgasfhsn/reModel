@@ -140,6 +140,14 @@ Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky se
 4. What the protection device computes, and what `0x5092D4` spoils.
 5. (Built as a variant: `pltkidsa`, `docs/variants.md`. Its stall on the survey's manifest was the MB86234's register-count repeat; it plays stage 1 to game over. The brown banding in some frames is not checked against the 2A board.)
 
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/pltkids.txt`. Found by running the game in reModel's own tools (the `idle` tour in `crates/romset/src/games/tours/pltkids.txt`, `make ram-search`, `remodel ram show`, states at marks drawn with `run --load-state`), in stage 1 at the default settings; *unconfirmed* in the later stages.
+
+- *Confirmed (by running it, 2026-12-22), in the table:* **fighters** (the lives), a byte at work RAM `0x532a74` for player 1: 3 at the start, one less when a fighter is lost, 0 at the game over. The `idle` tour reads 3 at frames 1300 to 3600, 2 at 3800 and 4000, 1 at 4200 to 4800 and 0 at 5200. The HUD under "1P" shows a row of spare planes one fewer than the word (two at 1600 to 3600, one at 4000, none at 4500, drawn from states at marks); the byte `0x532c98` is that spare count. The scale 0 to 3 is the game's FIGHTERS setting at its default; a changed setting would have another maximum (*unconfirmed*). The events `event.life_lost.p1` and `event.hit.p1` (no health bar: a hit is a fighter lost) are derived from it.
+- *Confirmed (by running it), in the table as a derived gate:* `game.playing` and `.p1` are the fighters word above 0: 0 in attract (frames 1000 to 1200), 3 from the start press (1300), 0 again from the game over. The game's own credit flag was not found (about 150 bytes rise at the start and fall at the end and were not told from scene flags).
+- *Not in the table:* **player 2** (a `duo` run with two coins and both starts at the same frame read the same words as one player, so player 2's fighters were not seen and no `.p2` is given), and **ammo** (the shot does not run out; the bombs, the stars under the score, are not the gun's ammo and were not searched for), so there is no `event.shot`.
+
 ## Settings persistence
 
 - *Confirmed (by running it, `remodel run` with scripted stick and button input, issue #19 audit):* the settings are in the **EEPROM only**. GAME SETTING (the test menu's fourth row; LEFT and RIGHT change a value; EXIT asks "Save Setting?" and SHOT on Yes writes) holds the coin and game settings together: FIGHTERS (4), DIFFICULT (Difficult) and COIN-1 (2 coins 1 credit) were changed, saved, and were back after a restart from `eeprom.bin` alone. The SRAM did not change when a setting did (only its boot-time write).
