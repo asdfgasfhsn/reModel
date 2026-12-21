@@ -1,0 +1,9 @@
+# Zero Gunner's tours: LABEL|LENGTH|INPUT (docs/uplift-studio.md, "Tours").
+# Inputs only, from power-on; nothing taken from the ROMs.
+#
+# bench: what `make bench` runs (BENCH_STEPS, coin-start).
+bench|600000000|coin-start
+# Attract, a coin, start, mission 1 with the shot held and a bomb every 400 frames.
+coin-start|6000f|coin-start
+# A coin and start, then no input: the helicopter is shot down and the game ends (for `ram show`).
+idle|7000f|coin1@1100-1104,start@1250-1254

@@ -142,6 +142,13 @@ at the sides (the game sends terrain for the 4:3 frame only; *unconfirmed*:
 whether that is its geometry culling), which is not a tile-map seam
 (plane A's map 0 and map 2 hold only HUD and a fill). Not a `SkySpec` case.
 
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/zerogun.txt`. Found by running the game in reModel's own tools (the `idle` and `duo` runs, `make ram-search`, `remodel ram show`, states at marks drawn with `run --load-state`), in mission 1 at the default settings. **This table is the play gate only**: nothing else was confirmed cleanly.
+
+- *Confirmed (by running it, 2026-12-22), in the table:* the play gate is a byte at work RAM `0x5023c5` (`game.playing`): 0 in attract (frame 1000), 1 from the start press (1300, the fighter select) through the mission, the game over and the continue count (to 5000), 0 again in attract (5300). It is a state byte, not a flag of its own: in a two-player run (two coins, both starts) it reads 1 until the game ends and `0x11` after, which the gate (`eq 1`) reads as not playing. *Unconfirmed:* the same byte in the other missions and its meaning for player 2: with both starts pressed at the same frame only one helicopter was in play (the CONTINUE count shows at 4000), so no per-player gate was found.
+- *Not in the table:* **health, lives and ammo.** The HUD has none of the three: a hit brings the helicopter down at once (the game over shows by frame 3400 of the `idle` run, about 2,100 frames after the start), the stock shown is the bombs (two icons at the bottom left) and the Lock-on Time gauge, and neither is a gun's ammo or a health bar. The bomb count was not searched for, and a bomb is not the gun's ammo, so `game.ammo` stays out; `event.hit` and `event.life_lost` have no source. *Unconfirmed:* whether a player 2 who joins later has a flag that could give `.p2`.
+
 ## Settings persistence
 
 - *Confirmed (by running it, `remodel run` with scripted stick and button input, issue #19 audit):* the settings are in the **EEPROM only**. The CONFIGURING page (the test menu's fifth row: four DOWN presses from the top, SW1 opens it; SW1 or SW2 change a value; SAVE SETTING & EXIT writes) holds the coin and game settings together. DIFFICULTY (EASY), CREDIT MODE (Individual), COIN SLOT 1 (2 coins 1 credit) and DEMO SOUND (OFF) were changed, saved, and were back after a restart from `eeprom.bin` alone. The SRAM did not change when a setting did.
