@@ -44,7 +44,7 @@ impl Wide {
     pub fn parse(s: &str) -> Option<Wide> {
         Some(match s.trim() {
             "stretch" => Wide::Stretch,
-            "frame" | "procedural" => Wide::Frame,
+            "frame" => Wide::Frame,
             "hide" => Wide::Hide,
             _ => return None,
         })
@@ -550,27 +550,10 @@ fn try_order(dir: &Path, game: &'static romset::Game, pick: &str) -> Vec<PathBuf
     order
 }
 
-/// The retired-name lines of `dir` (`bezel::names::retired_notices`) that are
-/// not in `seen`, which then holds them: each is logged once a run.
-fn new_retired(dir: &Path, seen: &mut std::collections::HashSet<String>) -> Vec<String> {
-    bezel::names::retired_notices(dir).into_iter().filter(|l| seen.insert(l.clone())).collect()
-}
-
-/// Say, once a run, that a file in the bezels folder has a name the lookup
-/// no longer reads (`kind-racing.png`), and what to rename it to.
-fn log_retired(dir: &Path) {
-    static SEEN: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    for l in new_retired(dir, seen.get_or_insert_with(Default::default)) {
-        eprintln!("{l}");
-    }
-}
-
 /// The frame for `game`: the player's pick (a file name in `dir`, "" for
 /// none), else the first usable file `files` finds. Files that cannot be
 /// frames are logged and skipped.
 pub fn lookup(dir: &Path, game: &'static romset::Game, pick: &str) -> Option<Frame> {
-    log_retired(dir);
     for p in try_order(dir, game, pick) {
         match load_art(&p) {
             Ok((art, sidecar)) => {
@@ -2325,24 +2308,6 @@ mod tests {
     fn put(d: &Path, name: &str, with_window: bool) {
         let px = if with_window { frame(200, 120, (30, 20, 170, 100)) } else { vec![255u8; 200 * 120 * 4] };
         std::fs::write(d.join(name), png::encode_rgba(200, 120, &px)).unwrap();
-    }
-
-    #[test]
-    fn a_retired_kind_name_is_said_once_with_the_new_name() {
-        let d = dir("retired");
-        put(&d, "kind-racing.png", true);
-        put(&d, "kind-fighting.webp", true);
-        put(&d, "kind-driving.png", true);
-        let mut seen = Default::default();
-        let lines = new_retired(&d, &mut seen);
-        assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(
-            lines[0].contains("kind-fighting.webp") && lines[0].contains("rename it to kind-<cabinet>"),
-            "{lines:?}"
-        );
-        assert!(lines[0].contains("docs/bezels-reference.md"));
-        assert!(lines[1].contains("kind-racing.png") && lines[1].contains("kind-driving.png"), "{lines:?}");
-        assert!(new_retired(&d, &mut seen).is_empty(), "said once");
     }
 
     #[test]

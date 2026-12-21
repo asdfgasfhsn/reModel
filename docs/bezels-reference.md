@@ -66,19 +66,15 @@ this order, so that on a pad the fifth row is always the fifth row:
    and nothing when the frame asks for none or there is no frame of yours
    (the built-in strips ask for none). On draws the glow with any frame, the
    spill as rows unless a `layer` line says otherwise; Off draws none, even
-   what a frame asks for. Key `edge_glow = auto|on|off` (`true` and `false`
-   still read as on and off; a file without the key is auto),
-   `--edge-glow auto|on|off`. Files from before Edge glow had its own row
-   (`surround = art|spill|both|off`) read as explicit `on` or `off`, never
-   Auto. A build before this one ignores a per-game `edge_glow = auto` (it
-   logs the line and uses the value from the layer below).
+   what a frame asks for. Key `edge_glow = auto|on|off` (a file without the
+   key is auto), `--edge-glow auto|on|off`.
 3. **Frame lighting**: Auto, Off, Subtle, Cabinet, Showroom ("Bezel
    lighting", below). It lights whatever Frame draws, the strips included.
    Key `lighting = auto|off|subtle|cabinet|showroom` (`auto`, the default, is
    the frame's own suggestion, else Subtle), `--lighting`.
 4. **Wide picture**: Stretch frame, Plain frame, No frame ("Picture shapes",
    below). Applies to your own frames. Key `bezel_wide =
-   stretch|frame|hide` (`procedural` also reads as `frame`), `--bezel-wide`.
+   stretch|frame|hide`, `--bezel-wide`.
 5. **Side fill**: Auto, Dark, Glow, Wings: what fills the sides of an
    ultra-wide display beside the frame
    ("Picture shapes and ultra-wide displays"). Auto is the frame's own
@@ -144,13 +140,6 @@ steps are for frames and covers; settings scopes have no parent step). The
 rest of the names and their order are the settings scopes (`scopes/` in the
 data folder, "Files" in docs/play.md), so a frame can be kept for exactly the
 games a setting can.
-
-The kind names `kind-racing`, `kind-fighting`, `kind-shooting` and
-`kind-sports` were used in earlier builds and are not looked up any more:
-`kind-racing` is now `kind-driving`, and the others have no single new name,
-so rename such a file to `kind-<cabinet>` for the cabinet its games have. The
-player logs a retired name once a run (`bezel: kind-racing.png is not looked
-up any more ...`), and `remodel bezel check` reports it.
 
 The cabinet kind names, from the game's own data: `kind-driving`,
 `kind-handlebar`, `kind-ride-on`, `kind-gun`, `kind-twin-stick`,

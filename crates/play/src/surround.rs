@@ -9,9 +9,7 @@
 //! emulated state cannot change with the surround on or off.
 
 /// What is drawn round the picture, from the Frame row (`bezel`) and the
-/// Edge glow row (`edge_glow`): the render path's one switch. (Before the
-/// rows were split the Surround setting held it; `settings::migrate_surround`
-/// reads those files.)
+/// Edge glow row (`edge_glow`): the render path's one switch.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
     /// The frame's art (or the built-in strips) alone: Edge glow off.
@@ -39,11 +37,13 @@ pub enum Glow {
 impl Glow {
     pub const ALL: [Glow; 3] = [Glow::Auto, Glow::On, Glow::Off];
 
-    /// `auto`, or the old `on`/`off` words (and `true`/`false`).
+    /// `auto`, `on` or `off`.
     pub fn parse(s: &str) -> Option<Glow> {
         match s.trim() {
             "auto" => Some(Glow::Auto),
-            v => crate::settings::parse_bool(v).map(|on| if on { Glow::On } else { Glow::Off }),
+            "on" => Some(Glow::On),
+            "off" => Some(Glow::Off),
+            _ => None,
         }
     }
 
@@ -690,12 +690,11 @@ mod tests {
         assert_eq!(Glow::default(), Glow::Auto);
         assert!(Glow::Auto.on(true) && !Glow::Auto.on(false));
         assert!(Glow::On.on(false) && !Glow::Off.on(true));
-        for (s, g) in
-            [("auto", Glow::Auto), ("on", Glow::On), ("off", Glow::Off), ("true", Glow::On), ("false", Glow::Off)]
-        {
+        for (s, g) in [("auto", Glow::Auto), ("on", Glow::On), ("off", Glow::Off)] {
             assert_eq!(Glow::parse(s), Some(g), "{s}");
         }
         assert_eq!(Glow::parse("spill"), None);
+        assert_eq!(Glow::parse("true"), None);
         for g in Glow::ALL {
             assert_eq!(Glow::parse(g.name()), Some(g));
         }

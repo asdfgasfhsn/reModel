@@ -226,6 +226,4 @@ the ROM folder is scanned again, so a new cover shows up then
   `bezel: daytona.txt: ...` and skipped.
 - **Let the player's own reader look at it.** `remodel bezel check FRAME` says
   the window found, the lamps and binds, the limits and whether the file name
-  is looked up ([Check it](bezel-art.md#check-it)). The names `kind-racing`,
-  `kind-fighting`, `kind-shooting` and `kind-sports` are not looked up any
-  more; the log says what to rename such a file to.
+  is looked up ([Check it](bezel-art.md#check-it)).

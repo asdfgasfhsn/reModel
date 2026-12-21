@@ -122,9 +122,6 @@ pub fn check(path: &Path, game: Option<&str>) -> Report {
         NameKind::Kind(c) => r.info(format!("name: {stem}: looked up for every {} cabinet", c.slug())),
         NameKind::Board(s) => r.info(format!("name: {stem}: looked up for the {s} board scope")),
         NameKind::Default => r.info("name: default: looked up for every game".to_string()),
-        NameKind::Retired { old, new } => {
-            r.error(format!("name: {}; it is not looked up as {stem}", names::retired_advice(old, *new)))
-        }
         NameKind::BadKind(s) => r.error(format!(
             "name: {stem}: {s} is not a cabinet kind, so it is not looked up (kinds: {})",
             names::cabinet_slugs().join(", ")
@@ -1008,10 +1005,6 @@ mod tests {
     fn names_are_checked_as_the_lookup_reads_them() {
         let d = dir("names");
         let png = frame_png(400, 300, [60, 30, 340, 240]);
-        let old = check(&put(&d, "kind-racing.png", &png), None);
-        assert!(old.errors() > 0 && old.mentions("kind-racing was renamed to kind-driving"), "{}", old.render());
-        let old = check(&put(&d, "kind-fighting.png", &png), None);
-        assert!(old.mentions("rename it to kind-<cabinet>, see docs/bezels-reference.md"), "{}", old.render());
         for (name, ok) in [
             ("kind-driving.png", true),
             ("board-model2c.png", true),

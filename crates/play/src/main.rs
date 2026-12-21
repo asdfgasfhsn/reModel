@@ -945,15 +945,6 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                     None => return Err(format!("--edge-glow wants auto, on or off, not {v}")),
                 };
             }
-            // Branch-era alias (see `settings::surround_parts`); not documented.
-            "--surround" => {
-                let v = value()?;
-                let Some((glow, frame)) = settings::surround_parts(&v) else {
-                    return Err(format!("--surround wants art, spill, both or off, not {v}"));
-                };
-                cli("edge_glow", if glow { "on" } else { "off" });
-                cli("bezel", if frame { "true" } else { "false" });
-            }
             "--lighting" => {
                 let v = value()?;
                 if v != "auto" && bezel_frame::Lighting::parse(&v).is_none() {

@@ -267,10 +267,7 @@ path may be given. The report has:
   `board-model2-original`, `board-model2a`, `board-model2b`,
   `board-model2c`) or `default`. A name that is none of these is a warning
   (it can still be picked in the Frame row). A `kind-` or `board-` name with
-  a wrong slug is an error. The retired kind names `kind-racing`,
-  `kind-fighting`, `kind-shooting` and `kind-sports` are errors: `kind-racing`
-  was renamed `kind-driving`, and the others have no single new name: rename
-  to `kind-<cabinet>`;
+  a wrong slug is an error;
 - **image**: its size and type, and the size limits: over 16384 a side or 64
   million pixels is an error (the player refuses it), over 4096 a side is a
   warning (it is scaled down once on loading); a JPEG is an error;
@@ -320,10 +317,6 @@ replaced by `input.start` (the sidecar tool says so), and the recipe's
 steady streaks are a steady value. The image is what you generate: it
 differs from run to run, so the window and sizes above are those of the one
 this was made from.
-
-The player says the same about a retired name when the Frame is looked up: one
-line a file, once a run, in `play.log` and on the terminal:
-`bezel: kind-racing.png is not looked up any more (racing is a retired kind); rename it to kind-driving.png`.
 
 ## See it in the player
 

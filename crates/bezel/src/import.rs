@@ -568,10 +568,7 @@ pub fn import(src: &Path, o: &Options) -> Result<Outcome, String> {
     let kind = names::classify(&name);
     if o.dry_run {
         match kind {
-            names::NameKind::Unknown
-            | names::NameKind::BadKind(_)
-            | names::NameKind::BadBoard(_)
-            | names::NameKind::Retired { .. } => {
+            names::NameKind::Unknown | names::NameKind::BadKind(_) | names::NameKind::BadBoard(_) => {
                 notes.push(format!("warning: the name {name} is not one the player looks up (a set name, kind-<cabinet>, board-<revision> or default)"));
             }
             _ => {}
