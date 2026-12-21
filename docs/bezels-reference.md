@@ -724,7 +724,8 @@ kinds (each game's page says which):
 - *Derived from a clock above 0* (the game keeps no flag; the clock reads 0
   outside a race): Daytona USA, Over Rev, Sega Water Ski (above 0 and under
   its 5940 default), Sega Rally (a word that is 0 with the speed, clock and gear), the Touring
-  Car, Indy 500, Manx TT, Motor Raid, Wave Runner and Top Skater.
+  Car, Indy 500, Manx TT and Top Skater; Motor Raid and Wave Runner also
+  test a mode word, as their demo races hold the clock above 0.
 
 A credit byte alone can open too early: it is set at the start press, so
 through a character, course or stage select (Virtua Cop 2's stage select, Zero
@@ -743,20 +744,30 @@ loss for that (Virtua Cop 2's credit byte is 1 to 2, the 2 being the continue
 count, for this reason). Three limits remain: Rail Chase 2's player 1 health
 byte leaves its range at death (0xFF, 0xFD in a duo ride) instead of reaching
 0, so the killing blow shows no hit however the gate is made (player 2's does
-reach 0); Zero Gunner's table has no level to lose; and Virtua Cop, The House
-of the Dead and the fighting games' gates were not checked for the final loss
-on this page.
+reach 0); Zero Gunner's table has no level to lose; and the fighting games'
+gates were not checked for the final loss on this page. Virtua Cop's and The
+House of the Dead's byte changes two frames after the last life goes (1 to 2,
+5 to 4: the continue count), so their gates are the ranges 1 to 2 and 4 to 5,
+and the last life's `event.life_lost` and `event.hit` fire (read every 2
+frames of a one- and a two-player tour). Top Skater and Sega Rally have no
+lives or health word, so there is no such case.
 
 An attract demo moves the same words the game does (Daytona USA's speed reads
 262 to 320 in its demo; the lives and power words above), so a gate is
 evidenced by a long no-input attract run from power-on, read every 2 to 20
 frames, demo play included, recorded in the table's note and the game's
 "Surround signals" section. The clock gates need it too: "the clock reads 0 in
-attract" is the claim. Top Skater (45 samples of a 14,000-frame demo run), Over
-Rev (its four demo races), Sega Rally (the demo race) and Sega Water Ski (to
-frame 15,800) record such a run. Daytona USA's note records ten frames, and the
-Touring Car, Indy 500, Manx TT, Motor Raid and Wave Runner none, so for those
-the frame may follow a demo for a few seconds at worst.
+attract" is the claim. Every clock-derived gate has been read over a 30,000-frame
+no-input run from power-on, every 10 frames, with the gate staying shut. That
+run found the demo races of Motor Raid and Wave Runner holding the clock
+at 1200, so a clock above 0 was open through them; their gates are now the
+clock and a mode word (Motor Raid `0x517a80` equal to 1, Wave Runner
+`0x511e30` equal to 0), each shut through the whole run and open at every
+sample of a played race. Over Rev's and Sega Water Ski's
+clocks stayed 0 and 5940. Daytona USA's, the Touring Car's, Indy 500's, Manx
+TT's, Top Skater's and Sega Rally's clocks read 0 at every sample, demo races
+included, so their gates need no second word. A gate is still shown only for
+the courses and stages run; a demo on another course is not covered.
 
 To see what a game offers, read its table in
 `crates/romset/src/games/signals/<set>.txt` (one line a signal, each with the

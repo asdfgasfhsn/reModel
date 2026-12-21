@@ -198,5 +198,5 @@ save states round-trip.
 What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/manxtt.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
 
 - *Confirmed (by running it):* **the speed** is the 16-bit word at work RAM `0x5009d0`, km/h, equal to the SPEED digits at several frames of three runs (Laxey and the TT course), 0 before GO and at rest; 160 was the top seen (the table's maximum, 170, is that rounded up). **The clock** is `0x5330e8`: the seconds shown are floor(v / 56.3) (an empirical fit, floor(v / 60) is wrong), 0xcff before GO, 0 at TIME UP.
-- *Derived, not a flag the game keeps:* the play gate is the clock above 0.
+- *Derived, not a flag the game keeps:* the play gate is the clock above 0. *Attract evidence (2026-12-22):* a 30,000-frame run from power-on with no input, read every 10 frames (3,000 samples), `0x5330e8` read 0 at every sample while the speed word `0x5009d0` moved at 2,605 of them (it is no gauge in attract: it reads up to 65438), so the gate stayed shut.
 - *Unconfirmed:* position, checkpoint and lap (no scripted run reached them); the lamp names (START/VR, LEADER, BRAKE) are on the lamp page but their bits were not read.

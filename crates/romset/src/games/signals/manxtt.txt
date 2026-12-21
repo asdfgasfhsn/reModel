@@ -1,4 +1,4 @@
 # Manx TT Super Bike's surround signals (docs/games/manxtt.md, "Surround signals"): see
 # crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
 game.speed|0x5009d0:w|170|The SPEED digits' km/h: equal at several frames of three runs (Laxey and the TT course), 0 before GO and at rest; the top seen was 160, so MAX 170 is that rounded up
-gate|0x5330e8:w|gt 0|Derived, not a flag the game keeps: the clock word (about 56.3 frames a second, 0xcff before GO) reads 0 at TIME UP and in attract
+gate|0x5330e8:w|gt 0|Derived, not a flag the game keeps: the clock word (about 56.3 frames a second, 0xcff before GO) reads 0 at TIME UP and in attract. Evidence (2026-12-22): a 30000-frame run from power-on with no input, read every 10 frames (3000 samples), 0x5330e8 read 0 at every sample, though the speed word 0x5009d0 read nonzero at 2605 of them (it moves in the attract, to 65438, so is no gauge there), so the gate stays shut through the attract loop
