@@ -1,0 +1,14 @@
+# Virtua Cop 2's surround signals (docs/games/vcop2.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+gate.p1|0x502088:b|eq 1|Player 1 is playing: 1 while that player's credit is in play, not in attract (confirmed by running the game; it reads 2 at the continue count and 0 after)
+gate.p2|0x50208c:b|eq 1|The same for player 2 (0 in a one-player game, 1 in the duo-fire tour)
+game.lives.p1|0x502090:b|0 4|The lives left, 4 at the start (the game's default setting), one less at each hit, 0 when dead. Confirmed by running the stand-still tour (4 at 2100, 3 at 2400, 1 at 2700, 0 at 3000) and by the picture: the heart row shows 4 hearts at 2100 and 1 at 2700
+game.lives.p2|0x502094:b|0 4|The same for player 2. Confirmed by the stand-still tour (player 2 not credited: the word stays at 4 while player 1's falls) and by the duo-fire tour (both credited: 4, 3, 1, 0 at frames 2100 to 3000)
+game.ammo.p1|0x507260:b|0 6|The cylinder, 6 full, one less a shot, 0 empty (the reload prompt). Confirmed by running the fire tour (6 at 1650, 5 at 1690, 4 at 1730, 3 at 1770, down to 0 at 1900) and by the picture: the cylinder is empty at 1900
+game.ammo.p2|0x507264:b|0 6|The same for player 2. Confirmed by running the duo-fire tour (6, 5, 4, 3, 2, 1, 0 at frames 1650 to 1850, a shot every 40 frames, a step after player 1's)
+event.life_lost.p1|derived|-|A life lost: the lives word above falling (read at each redraw against the last); seen at the 4 to 3 drop between 2100 and 2400 of the stand-still tour
+event.life_lost.p2|derived|-|The same for player 2 (the duo-fire tour)
+event.hit.p1|derived|-|A hit on the player: this game has no health bar, so a hit is a life lost (strength 1)
+event.hit.p2|derived|-|The same for player 2
+event.shot.p1|derived|-|A shot fired: the cylinder word falling (confirmed above); a held trigger repeats it every 40 frames in the tours, within the flash limit's ease
+event.shot.p2|derived|-|The same for player 2

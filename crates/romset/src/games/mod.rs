@@ -92,6 +92,7 @@ pub fn tours(game: &Game) -> &'static str {
         "srallyc" => include_str!("tours/srallyc.txt"),
         "hotd" => include_str!("tours/hotd.txt"),
         "vcop" => include_str!("tours/vcop.txt"),
+        "vcop2" => include_str!("tours/vcop2.txt"),
         _ => "",
     }
 }
@@ -147,6 +148,7 @@ pub fn signals_text(game: &Game) -> &'static str {
         "desert" => include_str!("signals/desert.txt"),
         "vcop" => include_str!("signals/vcop.txt"),
         "hotd" => include_str!("signals/hotd.txt"),
+        "vcop2" => include_str!("signals/vcop2.txt"),
         "vf2" => include_str!("signals/vf2.txt"),
         "topskatr" => include_str!("signals/topskatr.txt"),
         _ => "",

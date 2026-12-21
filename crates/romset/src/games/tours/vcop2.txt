@@ -1,0 +1,16 @@
+# Virtua Cop 2's tours: LABEL|LENGTH|INPUT (docs/uplift-studio.md, "Tours").
+# Inputs only, from power-on; nothing taken from the ROMs.
+#
+# bench: what `make bench` runs (BENCH_STEPS, coin-start).
+bench|600000000|coin-start
+# Attract, a coin, start, a stage chosen, then shots and reloads.
+coin-start|6000f|coin-start
+# Stage chosen, then the gun left off the screen and the trigger idle: the
+# enemies shoot player 1 and the lives go down (for `ram show`).
+stand-still|7000f|coin1@1100-1104,start@1300-1304,gun1=85:150@1350-1420,trigger1@1400-1404,gun1=off@1421-7000
+# A shot every 40 frames from 1600 and no reload: the cylinder goes down by one a shot.
+fire|5000f|coin1@1100-1104,start@1300-1304,gun1=85:150@1350-1420,trigger1@1400-1404,gun1=248:170@1450-5000,trigger1@1600-5000/40
+# Two players in, both guns left off the screen: both lives words fall.
+duo-still|7000f|coin1@1100-1104,coin1@1120-1124,start@1300-1304,start2@1310-1314,gun1=85:150@1350-1420,trigger1@1400-1404,gun1=off@1421-7000,gun2=off@1350-7000
+# Two players in, each firing every 40 frames (player 2 20 frames after) and never reloading.
+duo-fire|5000f|coin1@1100-1104,coin1@1120-1124,start@1300-1304,start2@1310-1314,gun1=85:150@1350-1420,trigger1@1400-1404,gun1=248:170@1450-5000,gun2=248:170@1450-5000,trigger1@1600-5000/40,trigger2@1620-5000/40
