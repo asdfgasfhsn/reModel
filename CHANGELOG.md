@@ -27,6 +27,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - `remodel ram show` (and `session.read`) read the output registers too, as the bytes at `0xF0000000 + N`, and `ram search` sees them: the lamp bits can be found from the tools.
 - The frame is looked up and decoded on a worker thread, so a game has no frame for its first moments; `bezel:` lines in the log say what was used and what in a `.txt` did not read.
 - `--shot-frames DIR[:FROM]` (with `--fast` and `--frames`) shoots every game frame to `DIR/NNNNNN.png`, one game frame per draw, for a clip. `--stress-settings` now changes the bezel settings too, and writes no settings file.
+- Tools for making frames (docs/bezel-art.md): `remodel bezel check FRAME [--game SET]` reads a frame and its `.txt` with the player's own code and reports the window, lamps, binds against a game's signals, size limits and whether the file name is looked up; `make bezel-gen` (backends codex, OpenAI-compatible, OpenRouter, ComfyUI, or your own command), `bezel-cut`, `bezel-sidecar` and `bezel-sheet` take a prompt to a checked frame and a contact sheet of it in the player. The frame and sidecar reading moved into the `remodel-bezel` crate that the player and the CLI share; no change in what the player draws. A bezels folder file named `kind-racing`, `kind-fighting`, `kind-shooting` or `kind-sports` (names no build looks up) is now said once in the log with what to rename it to.
 
 ## 0.21.2 (2026-12-21): photo mode fails safely
 

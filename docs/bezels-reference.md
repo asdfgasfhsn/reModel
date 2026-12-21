@@ -133,6 +133,13 @@ rest of the names and their order are the settings scopes (`scopes/` in the
 data folder, "Files" in docs/play.md), so a frame can be kept for exactly the
 games a setting can.
 
+The kind names `kind-racing`, `kind-fighting`, `kind-shooting` and
+`kind-sports` were used in earlier builds and are not looked up any more:
+`kind-racing` is now `kind-driving`, and the others have no single new name,
+so rename such a file to `kind-<cabinet>` for the cabinet its games have. The
+player logs a retired name once a run (`bezel: kind-racing.png is not looked
+up any more ...`), and `remodel bezel check` reports it.
+
 The cabinet kind names, from the game's own data: `kind-driving`,
 `kind-handlebar`, `kind-ride-on`, `kind-gun`, `kind-twin-stick`,
 `kind-stick-and-buttons`, `kind-flight-stick`, `kind-special`. The board

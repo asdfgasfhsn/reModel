@@ -132,7 +132,7 @@ Guides:
 
 - [docs/usage.md](docs/usage.md): the full command catalogue with examples.
 - [docs/play.md](docs/play.md): the native player, its launcher and settings, with common questions (picture too bright, the operator menu, portable mode) first.
-- [docs/bezels.md](docs/bezels.md): bezels: turning them on, making your own frame, lighting it from the game, covers, and why a frame is not showing. [docs/bezels-reference.md](docs/bezels-reference.md) has every rule, key, signal and limit.
+- [docs/bezels.md](docs/bezels.md): bezels: turning them on, making your own frame, lighting it from the game, covers, and why a frame is not showing. [docs/bezels-reference.md](docs/bezels-reference.md) has every rule, key, signal and limit. [docs/bezel-art.md](docs/bezel-art.md) is for making frames: prompts, image generators, cutting, lamps, the sidecar, `remodel bezel check` and a contact sheet.
 - [docs/steam-deck.md](docs/steam-deck.md): the player on a Steam Deck, with a Steam entry for each game (untested on a Deck).
 - [docs/photo-mode.md](docs/photo-mode.md): the player's photo mode (free camera, time scrub, depth of field, captures).
 - [docs/replay.md](docs/replay.md): recording a played session (`make record`) and replaying it exactly without a window (`make replay`), to check that emulation changes leave real play alone.

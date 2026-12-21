@@ -27,6 +27,12 @@ make agent-bin        # build once and keep a read-only remodel in out/bin/COMMI
 make lock-test        # tools/lock's own tests (a private lock folder; part of make check)
 make agent-env-test   # slice A's acceptance test: beside a build and a test run holding their locks, img and studio answer in under 2 s, parseable, with the right exit codes (no ROM)
 remodel img sheet OUT.png IMG.. | diff A.png B.png | stats IMG.png   # contact sheet, pixel difference, image numbers, with --json (no ROM; docs/uplift-studio.md, "Image tools")
+remodel bezel check FRAME [--game SET]   # a bezel frame and its .txt read by the player's own code (no ROM, no GPU): the window, lamps, binds against SET's signal table, layers, size limits, and whether the file name is looked up; exit 1 on errors (docs/bezel-art.md, "Check it"); `remodel bezel signals SET` lists the signals a game's table provides
+make bezel-gen NAME=topskatr-park [BACKEND=codex|openai|openrouter|comfyui]   # a frame's source image from tools/bezel-art/prompts/NAME.prompt into out/bezel-art/gen/ (docs/bezel-art.md; BEZEL_GEN_* variables, keys from the environment only)
+make bezel-cut RECIPE=topskatr-park      # cut it into a frame with a see-through window and glass, as the recipe says (tools/bezel-art/recipes/)
+make bezel-sidecar RECIPE=topskatr-park  # write its sidecar on the game's real signals, then remodel bezel check
+make bezel-sheet RECIPE=topskatr-park    # draw it in the player on a headless sway at 1440x1080, 1920x1080 and 2560x1080, idle and in play, into an HTML sheet in out/scratch/bezel-sheet/ (DIR= for a folder of frames)
+make bezel-art-test   # the frame tools' tests (recipes, sidecars, backends on canned JSON, a cut); part of make check
 remodel games         # the titles, then each variant (the other releases of a title: `--game topskatrj`, `make play GAME=srallycb`; a variant id works wherever a set id does; docs/variants.md)
 make test             # unit tests only; make lint (clippy, warnings are errors); make fmt / make fmt-check
 make pace-sim         # the browser's audio rate control on synthetic frame timings (docs/web.md)

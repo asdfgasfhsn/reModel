@@ -6,7 +6,9 @@ wider than 4:3, and you can replace it with your own, make it light up from
 what the game is doing, and give the launcher your own covers.
 
 This page is the short way through. Every rule, key and limit is in the
-[bezels reference](bezels-reference.md); the links below go there.
+[bezels reference](bezels-reference.md); the links below go there. To make
+artwork with an image generator and the tools that cut, wire and check it, see
+[Bezel art: making frames](bezel-art.md).
 
 ## Turn bezels on
 
@@ -155,3 +157,8 @@ the ROM folder is scanned again, so a new cover shows up then
   scaled down when it loads ([Costs and limits](bezels-reference.md#costs-and-limits)).
 - **Lines in the text file that did not read** are logged one by one as
   `bezel: daytona.txt: ...` and skipped.
+- **Let the player's own reader look at it.** `remodel bezel check FRAME` says
+  the window found, the lamps and binds, the limits and whether the file name
+  is looked up ([Check it](bezel-art.md#check-it)). The names `kind-racing`,
+  `kind-fighting`, `kind-shooting` and `kind-sports` are not looked up any
+  more; the log says what to rename such a file to.
