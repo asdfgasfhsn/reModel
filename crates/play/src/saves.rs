@@ -24,6 +24,12 @@ pub fn slot_file(set: &str, slot: u8) -> PathBuf {
     dir(set).join(if slot == 0 { "quick.save".to_string() } else { format!("slot{slot}.save") })
 }
 
+/// A link session's combined state hash, as the player says it at a save
+/// and a load: `remodel link-run`'s.
+pub fn link_hash_line(hash: u64, frame: u64, what: &str) -> String {
+    format!("link          combined state hash {hash:016x} at frame {frame} ({what})")
+}
+
 /// A thumbnail's size in pixels: the game's 4:3 frame, twice the size the
 /// slots page shows it at.
 pub const THUMB_SIZE: (u32, u32) = (224, 168);
