@@ -1,5 +1,5 @@
 use super::*;
-use crate::bezel_frame::{TexFormat, FRAME_F32};
+use crate::bezel_frame::{Place, TexFormat, FRAME_F32};
 use crate::surround::{Lamp, Layer};
 use std::sync::Arc;
 
@@ -105,6 +105,7 @@ fn scene(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
 pub(super) fn job(mode: Mode) -> Job {
     Job {
         mode,
+        rows: true,
         pic: [80, 0, 160, 240],
         spec: Arc::new(Spec::default()),
         game: "test",
@@ -118,6 +119,21 @@ pub(super) fn job(mode: Mode) -> Job {
         paused: false,
         wall: 0.0,
     }
+}
+
+/// Streaks alone draw no spill (so no backdrop is left to it, and no copy is
+/// asked for the spill); with the rows turned on (Edge glow On, or the
+/// `wide = spill` boost) the spill is rows.
+#[test]
+fn a_streaks_only_job_draws_no_spill() {
+    let mut j = job(Mode::Both);
+    j.spec = Arc::new(Spec { layers: vec![Layer::Streaks], ..Spec::default() });
+    j.rows = false;
+    assert!(j.spill_style().is_none() && j.streaks());
+    j.rows = true;
+    assert_eq!(j.spill_style(), Some(crate::surround::SpillStyle::Rows));
+    let off = job(Mode::Art);
+    assert!(off.spill_style().is_none() && !off.streaks());
 }
 
 /// A frame (`Draw`) that puts `img` (the window's size, premultiplied) on the
@@ -137,6 +153,8 @@ pub(super) fn draw_of(img: &Image, gloss: Option<&Image>) -> Draw {
         gloss: gloss_tex,
         wings: [None, None],
         marquee: None,
+        images: None,
+        sidecar: String::new(),
         depth: 0.0,
     };
     let (wf, hf) = (w as f32, h as f32);
@@ -149,7 +167,15 @@ pub(super) fn draw_of(img: &Image, gloss: Option<&Image>) -> Draw {
     // The middle row is the only one: its columns [0, 0, w, w].
     p[64..67].copy_from_slice(&[0.0, 4.0, 0.0]);
     p[140..148].copy_from_slice(&[0.0, 0.0, 0.0, 0.0, wf, wf, wf, wf]);
-    Draw { sources: Arc::new(sources), params: Arc::new(p), middle: false, side: 0.0, gloss: gloss.is_some() }
+    Draw {
+        sources: Arc::new(sources),
+        params: Arc::new(p),
+        middle: false,
+        side: 0.0,
+        gloss: gloss.is_some(),
+        images: Vec::new(),
+        lamp_clips: Vec::new(),
+    }
 }
 
 fn frame_round(w: usize, h: usize, pic: [u32; 4]) -> Draw {
@@ -251,7 +277,8 @@ fn a_lamp_lights_where_it_is_put() {
     let mut j = job(Mode::Art);
     j.frame = Some(transparent(320, 240));
     j.lamps = vec![[10.0, 10.0, 24.0, 24.0]];
-    Arc::make_mut(&mut j.spec).lamps = vec![Lamp { name: "go".into(), rect: [0.0; 4], color: [1.0, 0.5, 0.0] }];
+    Arc::make_mut(&mut j.spec).lamps =
+        vec![Lamp { name: "go".into(), rect: [0.0; 4], color: [1.0, 0.5, 0.0], wing: None }];
     Arc::make_mut(&mut j.spec).add("bind", "go input.start").unwrap();
     s.draw(&device, &queue, &t, &j);
     assert_eq!(read(&device, &queue, &t), before, "unlit, the lamp is nothing");
@@ -264,6 +291,212 @@ fn a_lamp_lights_where_it_is_put() {
     let glow = at(&px, 320, 40, 22);
     assert!(glow[0] > 0 && glow[0] < on[0], "glow {glow:?}");
     assert_eq!(at(&px, 320, 300, 200), [0, 0, 0, 255]);
+}
+
+/// A frame (transparent, the window's size) with two images in the left border:
+/// `a` (red left, blue right, opaque) in a box, and `b` (green) over its right
+/// part, whose opacity is bound to `input.start` (0 to 0.5) when `bound`.
+fn images_job(bound: bool) -> Job {
+    let px = |c: [u8; 4], n: usize| c.repeat(n);
+    let a: Vec<u8> = (0..2).flat_map(|_| [px([255, 0, 0, 255], 2), px([0, 0, 255, 255], 2)].concat()).collect();
+    let pics = [
+        Some(bezel::art::Picture { size: [4, 2], rgba: a }),
+        Some(bezel::art::Picture { size: [2, 2], rgba: px([0, 255, 0, 255], 4) }),
+    ];
+    let mut d = transparent(320, 240);
+    Arc::get_mut(&mut d.sources).expect("sole owner").images =
+        crate::bezel_frame::Atlas::pack(vec!["a".into(), "b".into()], &pics);
+    d.images = [[10.0, 20.0, 60.0, 40.0], [40.0, 30.0, 20.0, 20.0]].map(Place::on_art).to_vec();
+    let mut j = job(Mode::Art);
+    j.frame = Some(d);
+    let spec = Arc::make_mut(&mut j.spec);
+    spec.add("image", "a f.png 0,0,1,1").unwrap();
+    spec.add("image", "b g.png 0,0,1,1").unwrap();
+    if bound {
+        spec.add("bind", "b input.start 0 1 0 0.5").unwrap();
+    }
+    j
+}
+
+/// An image draws at its box, scaled to it, in file order, at the opacity its
+/// bind gives (1 unbound) and not outside the box.
+#[test]
+fn an_image_is_drawn_at_its_box_with_its_opacity() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let draw = |j: &Job| {
+        let mut s = Surround::new(&device, FORMAT);
+        let t = scene(&device, &queue);
+        s.draw(&device, &queue, &t, j);
+        read(&device, &queue, &t)
+    };
+    // Unbound: both opaque, `b` over `a`.
+    let px = draw(&images_job(false));
+    assert_eq!(at(&px, 320, 15, 40)[..3], [255, 0, 0], "a's left half");
+    assert_eq!(at(&px, 320, 66, 25)[..3], [0, 0, 255], "a's right half, above b");
+    assert_eq!(at(&px, 320, 50, 40)[..3], [0, 255, 0], "b over a");
+    // The box is exact: its first and last pixels are in, the ones next to them out.
+    assert_eq!(at(&px, 320, 10, 20)[..3], [255, 0, 0]);
+    assert_eq!(at(&px, 320, 69, 59)[..3], [0, 0, 255]);
+    for (x, y) in [(9, 40), (70, 40), (30, 19), (30, 60)] {
+        assert_eq!(at(&px, 320, x, y), [0, 0, 0, 255], "{x},{y} is outside the box");
+    }
+    // Bound, the input off: b is gone and a shows through its box.
+    let mut off = images_job(true);
+    off.signals = off.signals.with("input.start", Some(0.0));
+    let px = draw(&off);
+    assert_eq!(at(&px, 320, 50, 40)[..3], [0, 0, 255], "b at opacity 0: a under it");
+    // On: half green over a's blue.
+    let mut on = images_job(true);
+    on.signals = on.signals.with("input.start", Some(1.0));
+    let px = draw(&on);
+    let m = at(&px, 320, 50, 40);
+    assert!(m[1].abs_diff(128) <= 2 && m[2].abs_diff(127) <= 2 && m[0] == 0, "half of b over a: {m:?}");
+    assert_eq!(at(&px, 320, 15, 40)[..3], [255, 0, 0], "a is as it was");
+}
+
+/// A box that overlaps the game's picture draws only outside it: the picture
+/// (and the glass's band inside its edge) is as it was.
+#[test]
+fn an_image_over_the_picture_leaves_the_picture_untouched() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let run = |j: &Job| {
+        let mut s = Surround::new(&device, FORMAT);
+        let t = scene(&device, &queue);
+        s.draw(&device, &queue, &t, j);
+        read(&device, &queue, &t)
+    };
+    let mut j = images_job(false);
+    j.frame.as_mut().unwrap().images = [[60.0, 100.0, 60.0, 40.0], [0.0; 4]].map(Place::on_art).to_vec();
+    let with = run(&j);
+    let mut none = images_job(false);
+    none.frame.as_mut().unwrap().images = [[0.0; 4]; 2].map(Place::on_art).to_vec();
+    let without = run(&none);
+    assert_eq!(at(&with, 320, 70, 120)[..3], [255, 0, 0], "outside the picture it draws");
+    for y in 100..140 {
+        for x in 80..120 {
+            assert_eq!(at(&with, 320, x, y), at(&without, 320, x, y), "{x},{y} is in the picture");
+        }
+    }
+}
+
+/// An image on a wing: drawn flipped where the wing is, faded where the wing
+/// fades into the wall (its outer part), full strength near the frame.
+#[test]
+fn a_wing_image_is_flipped_and_fades_with_the_wing() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut j = images_job(false);
+    let d = j.frame.as_mut().unwrap();
+    // The left wing is 60 pixels, against the picture's edge at 80 (`FrameP`: side.z, wm.y, ww.x).
+    let p = Arc::make_mut(&mut d.params);
+    p[14] = 80.0;
+    p[53] = 60.0;
+    p[56] = 60.0;
+    let wing = Place {
+        rect: [20.0, 20.0, 60.0, 40.0],
+        full: [20.0, 20.0, 60.0, 40.0],
+        flip: true,
+        on_wing: 1,
+        clip: [20.0, 80.0],
+    };
+    d.images = vec![wing, Place::on_art([0.0; 4])];
+    let mut s = Surround::new(&device, FORMAT);
+    let t = scene(&device, &queue);
+    s.draw(&device, &queue, &t, &j);
+    let px = read(&device, &queue, &t);
+    // `a` is red then blue across; flipped, the blue is at the left (the outer part), the red by the frame.
+    assert_eq!(at(&px, 320, 70, 40)[..3], [255, 0, 0], "by the frame: full strength");
+    let outer = at(&px, 320, 25, 40);
+    assert!(outer[0] == 0 && (30..90).contains(&outer[2]), "outer part, flipped and faded: {outer:?}");
+    assert!(at(&px, 320, 21, 40)[2] < 20, "faded out at the very edge");
+    assert_eq!(at(&px, 320, 10, 40), [0, 0, 0, 255], "nothing past the wing");
+}
+
+/// A lamp on a wing lights only the wing's columns, its glow included.
+#[test]
+fn a_wing_lamp_glows_only_over_its_wing() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let glow_at = |clip: Option<[f32; 2]>| {
+        let mut j = job(Mode::Art);
+        let mut d = transparent(320, 240);
+        d.lamp_clips = vec![clip.unwrap_or([-1.0e9, 1.0e9])];
+        j.frame = Some(d);
+        j.lamps = vec![[40.0, 50.0, 26.0, 20.0]];
+        Arc::make_mut(&mut j.spec).lamps =
+            vec![Lamp { name: "go".into(), rect: [0.0; 4], color: [1.0, 0.5, 0.0], wing: Some(0) }];
+        Arc::make_mut(&mut j.spec).add("bind", "go input.start").unwrap();
+        j.signals = j.signals.with("input.start", Some(1.0));
+        let mut s = Surround::new(&device, FORMAT);
+        let t = scene(&device, &queue);
+        s.draw(&device, &queue, &t, &j);
+        let px = read(&device, &queue, &t);
+        (at(&px, 320, 50, 60)[0], at(&px, 320, 70, 60)[0])
+    };
+    let free = glow_at(None);
+    let clipped = glow_at(Some([20.0, 66.0]));
+    assert!(free.0 > 100 && free.1 > 0, "unclipped it lights beyond its box: {free:?}");
+    assert_eq!(clipped.0, free.0, "inside the clip it is as it was");
+    assert_eq!(clipped.1, 0, "its glow stops at the wing's edge");
+}
+
+/// Images, atlas and spec of different loads (other names) are not paired up:
+/// nothing is drawn rather than the wrong picture.
+#[test]
+fn images_of_another_load_are_not_drawn() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let mut j = images_job(false);
+    let spec = Arc::make_mut(&mut j.spec);
+    spec.images[0].name = "other".into();
+    let mut s = Surround::new(&device, FORMAT);
+    let t = scene(&device, &queue);
+    let before = read(&device, &queue, &t);
+    s.draw(&device, &queue, &t, &j);
+    assert_eq!(read(&device, &queue, &t), before);
+}
+
+#[test]
+fn the_image_bake_holds_only_what_is_outside_the_picture() {
+    // A box over the picture's edge: its strips are the parts outside it.
+    let pic = [100, 40, 200, 120];
+    let st = image_strips([50.5, 20.0, 300.0, 200.0], pic, [400, 240]);
+    assert_eq!(st[0], [50.0, 20.0, 301.0, 20.0], "above the picture");
+    assert_eq!(st[1], [50.0, 160.0, 301.0, 60.0], "below it");
+    assert_eq!(st[2], [50.0, 40.0, 50.0, 120.0], "left of it, in its rows");
+    assert_eq!(st[3], [300.0, 40.0, 51.0, 120.0], "right of it");
+    // Wholly inside the picture: nothing.
+    assert!(image_strips([120.0, 60.0, 50.0, 50.0], pic, [400, 240]).iter().all(|s| s[2] == 0.0));
+    // Packed within the limit, none overlapping.
+    let (lay, size, left_out) =
+        image_layout(&[[50.5, 20.0, 300.0, 200.0], [0.0, 0.0, 400.0, 240.0]], pic, [400, 240], 4096);
+    assert!(left_out.is_empty());
+    let all: Vec<_> = lay.iter().flatten().filter(|b| b[2] > 0.0).collect();
+    for (i, a) in all.iter().enumerate() {
+        assert!(a[0] + a[2] <= size[0] as f32 && a[1] + a[3] <= size[1] as f32);
+        for b in &all[i + 1..] {
+            assert!(a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1]);
+        }
+    }
+}
+
+/// Two overlay images over the whole of a 4K window (a lit and an unlit frame swapped by a
+/// bind) both fit: only what is outside the game's picture is baked, up to the device's own
+/// texture size. One that cannot fit even so is reported, not half drawn.
+#[test]
+fn two_full_window_images_fit_the_bake_at_4k() {
+    let full = [0.0, 0.0, 3840.0, 2160.0];
+    let pic = [480, 270, 2880, 1620];
+    let (lay, size, left_out) = image_layout(&[full, full], pic, [3840, 2160], 8192);
+    assert!(left_out.is_empty(), "{left_out:?}");
+    assert!(size[0] <= 8192 && size[1] <= 8192, "{size:?}");
+    // Each has its four strips: above and below the picture, left and right of it.
+    for l in &lay {
+        assert!(l[0][2] == 3840.0 && l[1][2] == 3840.0 && l[2][2] == 480.0 && l[3][3] == 1620.0, "{l:?}");
+    }
+    // (Whole, two of them were 4320 rows, over the old 4096 cap.) On a device whose textures are
+    // 2048 a side a strip 3840 wide cannot fit, and is said to be left out.
+    let (lay, _, left_out) = image_layout(&[full, [10.0, 10.0, 100.0, 100.0]], pic, [3840, 2160], 2048);
+    assert_eq!(left_out, [0]);
+    assert!(lay[0].iter().all(|b| b[2] == 0.0), "an image is left out whole");
+    assert!(lay[1][0][2] > 0.0, "the next one still fits");
 }
 
 /// The small copy eases rather than jumping: with the picture changing
@@ -375,6 +608,7 @@ fn surround_pass_cost() {
                             name: format!("l{i}"),
                             rect: [0.0; 4],
                             color: [1.0, 0.8, 0.3],
+                            wing: None,
                         });
                     }
                     j.signals = j.signals.with("input.start", Some(1.0));
@@ -839,7 +1073,7 @@ fn the_glass_fades_out_with_no_step_at_the_bands_edge() {
                     // A lit lamp on the frame just outside the picture's left edge, level with its middle.
                     j.lamps = vec![[96.0, 220.0, 20.0, 20.0]];
                     Arc::make_mut(&mut j.spec).lamps =
-                        vec![Lamp { name: "go".into(), rect: [0.0; 4], color: [1.0, 1.0, 1.0] }];
+                        vec![Lamp { name: "go".into(), rect: [0.0; 4], color: [1.0, 1.0, 1.0], wing: None }];
                     Arc::make_mut(&mut j.spec).add("bind", "go input.start").unwrap();
                     j.signals = j.signals.with("input.start", Some(1.0));
                 }

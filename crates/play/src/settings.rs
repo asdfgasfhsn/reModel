@@ -239,7 +239,7 @@ pub struct GameSettings {
     /// the streaks a frame's sidecar adds), behind any frame. (`surround`,
     /// which held this with the frame's art, is read by `migrate_surround`
     /// and never written.)
-    pub edge_glow: bool,
+    pub edge_glow: crate::surround::Glow,
     /// How strongly the frame is lit by the picture; None: the frame's own
     /// suggestion (its sidecar), else Subtle (`bezel_light`).
     pub lighting: Option<crate::bezel_frame::Lighting>,
@@ -366,7 +366,7 @@ impl Default for GameSettings {
             bezel_frame: String::new(),
             bezel_wide: Default::default(),
             bezel_fill: None,
-            edge_glow: false,
+            edge_glow: Default::default(),
             lighting: None,
             exact: false,
             smooth: false,
@@ -487,8 +487,17 @@ pub const MAX_RUN_AHEAD: u32 = 3;
 impl GameSettings {
     /// What is drawn round the picture: the frame (Frame not Off) and the
     /// edge glow (`surround::Mode`).
+    /// Edge glow Auto counts as off here: it needs to know the frame
+    /// ([`Self::surround_for`]).
+    #[cfg(test)]
     pub fn surround(&self) -> crate::surround::Mode {
-        crate::surround::Mode::of(self.bezel, self.edge_glow)
+        self.surround_for(false)
+    }
+
+    /// The mode when the frame in use does (`frame_layers`) or does not
+    /// declare surround layers: Edge glow Auto follows it.
+    pub fn surround_for(&self, frame_layers: bool) -> crate::surround::Mode {
+        crate::surround::Mode::of(self.bezel, self.edge_glow.on(frame_layers))
     }
 
     /// Setting `key` as text (as the files keep it).
@@ -503,7 +512,7 @@ impl GameSettings {
             "bezel_frame" => self.bezel_frame.clone(),
             "bezel_wide" => self.bezel_wide.name().to_string(),
             "bezel_fill" => self.bezel_fill.map_or("auto", crate::bezel_frame::Fill::name).to_string(),
-            "edge_glow" => if self.edge_glow { "on" } else { "off" }.to_string(),
+            "edge_glow" => self.edge_glow.name().to_string(),
             "lighting" => self.lighting.map_or("auto", crate::bezel_frame::Lighting::name).to_string(),
             "exact" => self.exact.to_string(),
             "smooth" => self.smooth.to_string(),
@@ -612,7 +621,7 @@ impl GameSettings {
                 }
                 v => crate::bezel_frame::Fill::parse(v).map(|f| self.bezel_fill = Some(f)).is_some(),
             },
-            "edge_glow" => parse_bool(v).map(|x| self.edge_glow = x).is_some(),
+            "edge_glow" => crate::surround::Glow::parse(v).map(|x| self.edge_glow = x).is_some(),
             "lighting" => match v.trim() {
                 "auto" => {
                     self.lighting = None;
@@ -1788,14 +1797,18 @@ mod tests {
         layer(file, lines(text))
     }
 
-    /// `edge_glow = on|off` (off by default) is one of the bezel keys and
-    /// the glow half of what `surround` held: the mode comes from it and Frame.
+    /// `edge_glow = auto|on|off` (auto by default; `true`/`false` still
+    /// read) is one of the bezel keys and the glow half of what `surround`
+    /// held: the mode comes from it and Frame.
     #[test]
     fn the_edge_glow_key_parses() {
         let mut g = GameSettings::default();
-        assert_eq!((g.edge_glow, g.get("edge_glow")), (false, "off".to_string()));
-        assert!(g.set("edge_glow", "on") && g.edge_glow && g.get("edge_glow") == "on");
-        assert!(g.set("edge_glow", "false") && !g.edge_glow);
+        use crate::surround::Glow;
+        assert_eq!((g.edge_glow, g.get("edge_glow")), (Glow::Auto, "auto".to_string()));
+        assert!(g.set("edge_glow", "on") && g.edge_glow == Glow::On && g.get("edge_glow") == "on");
+        assert!(g.set("edge_glow", "false") && g.edge_glow == Glow::Off);
+        assert!(g.set("edge_glow", "auto") && g.edge_glow == Glow::Auto);
+        assert_eq!(Settings::parse("rom = x\n").resolve("daytona").0.edge_glow, Glow::Auto, "no key: auto");
         let before = g.clone();
         assert!(!g.set("edge_glow", "spill") && g == before);
         assert!(!g.set("surround", "both"), "surround is no longer a key");
@@ -1811,7 +1824,7 @@ mod tests {
             let mut s = Settings::parse(text);
             let v = s.resolve("daytona").0;
             let layer = s.defaults.clone();
-            (v.edge_glow, v.bezel, layer)
+            (v.edge_glow == crate::surround::Glow::On, v.bezel, layer)
         };
         let f = Path::new("play-settings.txt");
         let table = [("art", false, true), ("spill", true, false), ("both", true, true), ("off", false, false)];
@@ -1855,12 +1868,12 @@ mod tests {
         let sys = layer_of_file(Path::new("play-settings.txt"), "surround = spill\n");
         let game = layer_of_file(Path::new("daytona/settings.txt"), "bezel = true\n");
         let (v, _) = Settings::stack(&[(&sys, Source::AllGames), (&game, Source::Game)], "daytona");
-        assert!(v.bezel && v.edge_glow);
+        assert!(v.bezel && v.edge_glow == crate::surround::Glow::On);
         assert_eq!(v.surround(), crate::surround::Mode::Both);
         // A game file with its own surround is its own.
         let game = layer_of_file(Path::new("daytona/settings.txt"), "surround = art\n");
         let (v, _) = Settings::stack(&[(&sys, Source::AllGames), (&game, Source::Game)], "daytona");
-        assert_eq!((v.bezel, v.edge_glow), (true, false), "art: the frame, no glow");
+        assert_eq!((v.bezel, v.edge_glow), (true, crate::surround::Glow::Off), "art: the frame, no glow");
         // `--surround` is the same translation.
         for (old, parts) in
             [("art", (false, true)), ("spill", (true, false)), ("both", (true, true)), ("off", (false, false))]
@@ -1884,7 +1897,7 @@ mod tests {
         let v0 = s.resolve("daytona").0;
         let mut v = v0.clone();
         v.bezel = !v.bezel;
-        v.edge_glow = !v.edge_glow;
+        v.edge_glow = crate::surround::Glow::On;
         s.edit("daytona", &v);
         s.edit_system(&v);
         s.fullscreen = !s.fullscreen;
@@ -2961,7 +2974,7 @@ mod tests {
         s.games.insert("daytona".into(), layer_of(&[("bezel", "false")]));
         let mut s = without_scope_files(s);
         let (d, src) = s.resolve("daytona");
-        assert_eq!((d.lighting.map(|l| l.name()), d.edge_glow), (Some("cabinet"), true));
+        assert_eq!((d.lighting.map(|l| l.name()), d.edge_glow), (Some("cabinet"), crate::surround::Glow::On));
         assert_eq!((d.bezel_frame.as_str(), d.bezel), ("b.png", false));
         assert_eq!(src[at("edge_glow")], Source::BoardFamily);
         assert_eq!(src[at("lighting")], Source::BoardRevision);
@@ -2969,7 +2982,11 @@ mod tests {
         assert_eq!(src[at("bezel")], Source::Game);
         // A game on another revision sees the family's values, not the revision's.
         let (v, _) = s.resolve("vf2");
-        assert_eq!((v.lighting.map(|l| l.name()), v.edge_glow), (Some("showroom"), true), "vf2 is on the family");
+        assert_eq!(
+            (v.lighting.map(|l| l.name()), v.edge_glow),
+            (Some("showroom"), crate::surround::Glow::On),
+            "vf2 is on the family"
+        );
         let (g, _) = s.resolve("hotd");
         assert_eq!(g.bezel_frame, "", "a gun game does not take the driving kind's frame");
     }

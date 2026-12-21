@@ -9,7 +9,7 @@
 //            inside it, for the glass): the spill (each edge row carried
 //            outwards, or the whole picture as ambient light), speed streaks
 //            (procedural, from the time and one rate), then the frame's art
-//            (surround_frame.wgsl: drawn here from its sources) over it all, then the lamps as light. The host scissors the
+//            (surround_frame.wgsl: drawn here from its sources) over it all, then the sidecar's images over the art (lit with it), then the lamps as light. The host scissors the
 //            draw to those borders (surround_gpu.rs), so the picture's
 //            middle never runs it.
 // Colours are display values (the surface isn't sRGB), blended premultiplied.
@@ -39,8 +39,20 @@ struct Params {
     lit2: vec4f,
     strip: vec4f,
     // x: how far each panel of the strips' art moves out from the 4:3 place
-    // (bezel::shift; 0 for a 4:3 picture).
+    // (bezel::shift; 0 for a 4:3 picture); y: how many images.
     strip2: vec4f,
+    // The sidecar's images (surround_frame.wgsl): each one's rectangle in
+    // pixels, where it is in the atlas (texels), and its opacity.
+    img_rect: array<vec4f, 16>,
+    img_src: array<vec4f, 16>,
+    img_val: array<vec4f, 4>,
+    // Each image's window pixel -> atlas texel map (x: a + b * pixel; y likewise), which wing
+    // it is on (0 art, 1 left, 2 right: its outer part fades), and each lamp's columns.
+    img_map: array<vec4f, 16>,
+    img_side: array<vec4f, 4>,
+    lamp_clip: array<vec4f, 16>,
+    // Where each image's four strips are in the bake (surround_frame.wgsl, `strip_org`).
+    img_bake: array<vec4f, 64>,
 }
 
 @group(0) @binding(0) var<uniform> pr: Params;
@@ -61,6 +73,10 @@ struct Params {
 @group(0) @binding(10) var<storage, read> fp: FrameP;
 @group(0) @binding(11) var t_cache: texture_2d<f32>;
 @group(0) @binding(12) var t_cgloss: texture_2d<f32>;
+// The sidecar's images, packed (surround_frame.wgsl, `images_over`).
+@group(0) @binding(13) var t_img: texture_2d<f32>;
+// The images at their window sizes, baked from t_img (`fs_bake_images`).
+@group(0) @binding(14) var t_ibake: texture_2d<f32>;
 
 const CELLS: vec2f = vec2f(64.0, 48.0);
 
@@ -195,13 +211,22 @@ fn streaks(p: vec2f, rate: f32, t: f32) -> vec3f {
 
 // ---- lamps ---------------------------------------------------------------
 
+// A lamp on a wing lights only the wing's columns, fading over 4 pixels at each edge so a glow
+// there does not step (a whole-window clip is 1).
+fn lamp_clip_k(i: u32, x: f32) -> f32 {
+    let c = pr.lamp_clip[i];
+    if (c.y - c.x > 1.0e8) { return 1.0; }
+    return smoothstep(c.x, c.x + 4.0, x) * (1.0 - smoothstep(c.y - 4.0, c.y, x));
+}
+
 fn lamp_light(p: vec2f) -> vec3f {
     var add = vec3f(0.0);
     let n = u32(pr.ease.w);
     for (var i = 0u; i < n; i++) {
         let r = pr.lamp_rect[i];
         let v = pr.lamp_col[i].w;
-        if (v <= 0.002) { continue; }
+        let kc = lamp_clip_k(i, p.x);
+        if (v <= 0.002 || kc <= 0.0) { continue; }
         let hs = r.zw * 0.5;
         let q = abs(p - (r.xy + hs)) - hs + vec2f(min(hs.x, hs.y));
         let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - min(hs.x, hs.y);
@@ -209,7 +234,7 @@ fn lamp_light(p: vec2f) -> vec3f {
         // The body lit, and its glow on what is round it.
         let body = (1.0 - smoothstep(-2.0, 1.0, d)) * 0.5;
         let glow = max(exp(-max(d, 0.0) / (0.5 * max(min(r.z, r.w), 1.0))) - 0.05, 0.0) * 0.34;
-        add += col * (body + glow) * v;
+        add += col * (body + glow) * v * kc;
     }
     return add;
 }
@@ -235,6 +260,9 @@ fn fs_main(in: MainIn) -> @location(0) vec4f {
     var frame = vec4f(0.0);
     if ((flags & 8u) != 0u) {
         frame = bezel_at(p);
+        if (!inside) {
+            frame = images_over(p, frame);
+        }
     }
     if ((flags & 16u) != 0u) {
         frame = strip_art(p, inside);

@@ -35,8 +35,55 @@ def is_set(name, remodel):
     return p.returncode == 0
 
 
+def sidecar_pictures(text):
+    """The picture files a sidecar's text names: `image = NAME FILE x,y,w,h`, `wing = left|right|both FILE
+    [mirror]`, `marquee = FILE` and `gloss = FILE` (file names keep their case)."""
+    named = []
+    for line in text.splitlines():
+        # Only a line that starts with `#` is a comment here: a `#` inside a file name is part of it.
+        if line.lstrip().startswith("#"):
+            continue
+        key, eq, val = line.partition("=")
+        if not eq:
+            continue
+        key, parts = key.strip().lower(), val.strip().strip('"').split()
+        if key == "image" and len(parts) >= 2:
+            named.append(parts[1])
+        elif key == "wing" and len(parts) >= 2:
+            named.append(parts[1])
+        elif key in ("marquee", "gloss") and parts:
+            named.append(parts[0])
+    return named
+
+
+def named_pictures(d, sidecar=None):
+    """The picture files named by the sidecars in `d` (or by the one text file `sidecar`)."""
+    named = set()
+    for f in os.listdir(d):
+        if f.lower().endswith(".txt") and sidecar in (None, f):
+            with open(os.path.join(d, f), encoding="utf-8", errors="replace") as h:
+                named.update(sidecar_pictures(h.read()))
+    return named
+
+
 def frames_of_dir(d):
-    return sorted(f for f in os.listdir(d) if f.lower().endswith((".png", ".webp")))
+    """The frames in `d`: its PNG and WebP files, except the pictures a sidecar names (those are not frames)."""
+    named = {n.lower() for n in named_pictures(d)}
+    return sorted(f for f in os.listdir(d) if f.lower().endswith((".png", ".webp")) and f.lower() not in named)
+
+
+def files_to_stage(d, frame):
+    """What goes in the data folder for one frame: the frame, its sidecar, the pictures that sidecar names, and
+    any other file that is not a frame or a sidecar."""
+    stem = os.path.splitext(frame)[0]
+    stems = {os.path.splitext(x)[0] for x in frames_of_dir(d)}
+    own = {n.lower() for n in named_pictures(d, stem + ".txt")}
+    out = []
+    for f in sorted(os.listdir(d)):
+        st = os.path.splitext(f)[0]
+        if st == stem or f.lower() in own or (st not in stems and not f.lower().endswith(".txt")):
+            out.append(f)
+    return out
 
 
 def page(title, rows, sizes, notes):
@@ -134,12 +181,8 @@ def main(argv):
         shutil.rmtree(stage, ignore_errors=True)
         os.makedirs(stage)
         stem = os.path.splitext(fname)[0]
-        stems = {os.path.splitext(x)[0] for x in frames_of_dir(fdir)}
-        for f in os.listdir(fdir):
-            st = os.path.splitext(f)[0]
-            # This frame and its sidecar, and the pictures a sidecar may name (not other frames).
-            if st == stem or (st not in stems and not f.lower().endswith(".txt")):
-                shutil.copy(os.path.join(fdir, f), stage)
+        for f in files_to_stage(fdir, fname):
+            shutil.copy(os.path.join(fdir, f), stage)
         for state, inp, _ in STATES:
             if inp and play_input:
                 inp = play_input

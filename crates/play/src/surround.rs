@@ -25,6 +25,66 @@ pub enum Mode {
     Off,
 }
 
+/// The Edge glow row (`edge_glow`): whether the picture is carried outwards.
+/// Auto (the default) draws what the player's frame itself declares
+/// (`layer = ...` lines in its sidecar) and nothing for a frame without any.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Glow {
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl Glow {
+    pub const ALL: [Glow; 3] = [Glow::Auto, Glow::On, Glow::Off];
+
+    /// `auto`, or the old `on`/`off` words (and `true`/`false`).
+    pub fn parse(s: &str) -> Option<Glow> {
+        match s.trim() {
+            "auto" => Some(Glow::Auto),
+            v => crate::settings::parse_bool(v).map(|on| if on { Glow::On } else { Glow::Off }),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Glow::Auto => "auto",
+            Glow::On => "on",
+            Glow::Off => "off",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Glow::Auto => "Auto",
+            Glow::On => "On",
+            Glow::Off => "Off",
+        }
+    }
+
+    /// Whether the glow layers are drawn, given whether the frame in use
+    /// declares surround layers.
+    pub fn on(self, frame_layers: bool) -> bool {
+        match self {
+            Glow::Auto => frame_layers,
+            Glow::On => true,
+            Glow::Off => false,
+        }
+    }
+}
+
+/// `mode` as far as the spill goes: Both only where a spill is really drawn
+/// (Edge glow On, or Auto and the frame has a `layer = spill` line). A frame
+/// that asks only for streaks draws no spill to fill the sides with: its fill
+/// default, its backdrop and the `wide = spill` boost are those of Art.
+pub fn plan_mode(mode: Mode, glow: Glow, spill_layer: bool) -> Mode {
+    match mode {
+        Mode::Both if glow == Glow::Auto && !spill_layer => Mode::Art,
+        m => m,
+    }
+}
+
 impl Mode {
     /// The mode for a Frame that is drawn (or not) and Edge glow on or off.
     pub fn of(frame: bool, glow: bool) -> Mode {
@@ -180,6 +240,8 @@ pub const MAX_SLEW: f32 = MAX_SWING;
 pub const RATE_MAX: f32 = 1.0;
 pub const SPILL_MAX: f32 = 1.5;
 pub const LAMP_MAX: f32 = 1.0;
+/// An image's opacity range (a target's range: 0 to 1).
+pub const IMAGE_MAX: f32 = 1.0;
 
 /// One step of a smoothed value `from` towards `to` over `dt` seconds with
 /// the time constant `smooth_ms`, slew limited to `MAX_SLEW` times `range`
@@ -199,11 +261,13 @@ pub struct Outputs {
     pub spill: f32,
     /// Each lamp's value, in the spec's order.
     pub lamps: [f32; MAX_LAMPS],
+    /// Each image's opacity, in the spec's order (1 while unbound).
+    pub images: [f32; MAX_IMAGES],
 }
 
 impl Default for Outputs {
     fn default() -> Self {
-        Outputs { rate: 0.0, spill: 1.0, lamps: [0.0; MAX_LAMPS] }
+        Outputs { rate: 0.0, spill: 1.0, lamps: [0.0; MAX_LAMPS], images: [1.0; MAX_IMAGES] }
     }
 }
 
@@ -368,6 +432,7 @@ impl Binder {
                 Slot::Streaks => this.out.rate,
                 Slot::Spill => this.out.spill,
                 Slot::Lamp(i) => this.out.lamps[i],
+                Slot::Image(i) => this.out.images[i],
             };
             if first {
                 to
@@ -379,6 +444,9 @@ impl Binder {
         self.out.spill = go(self, Slot::Spill, 1.0, SPILL_MAX);
         for i in 0..spec.lamps.len().min(MAX_LAMPS) {
             self.out.lamps[i] = go(self, Slot::Lamp(i), 0.0, LAMP_MAX);
+        }
+        for i in 0..spec.images.len().min(MAX_IMAGES) {
+            self.out.images[i] = go(self, Slot::Image(i), 1.0, IMAGE_MAX);
         }
         &self.out
     }
@@ -486,6 +554,36 @@ mod tests {
         assert!(clock > 0.4 && b.step(&s, &on, 0.0).lamps[0] > 0.0);
     }
 
+    /// An image's opacity is 1 until bound, then follows its bind like any
+    /// target (remap, smoothing, add) and is held to 0..1.
+    #[test]
+    fn an_images_opacity_is_one_until_bound_and_follows_its_bind() {
+        let (s, bad) = spec(&[("image", "lit f.png 1,2,3,4"), ("image", "plain f.png 1,2,3,4")]);
+        assert!(bad.is_empty());
+        let mut b = Binder::default();
+        let o = b.step(&s, &Signals::default(), 0.016).clone();
+        assert_eq!((o.images[0], o.images[1]), (1.0, 1.0), "unbound: opaque");
+        let (s, bad) = spec(&[
+            ("image", "lit f.png 1,2,3,4"),
+            ("image", "plain f.png 1,2,3,4"),
+            ("bind", "lit input.start 0 1 0 3"),
+            ("bind", "plain input.start 0 1 0 0.5 add"),
+        ]);
+        assert!(bad.is_empty());
+        let mut b = Binder::default();
+        let off = b.step(&s, &Signals::default().with("input.start", Some(0.0)), 0.016).clone();
+        assert_eq!((off.images[0], off.images[1]), (0.0, 1.0 - 0.0), "bound: follows it; add on top of the default 1");
+        let on = b.step(&s, &Signals::default().with("input.start", Some(1.0)), 0.016).clone();
+        assert!(on.images.iter().all(|v| (0.0..=IMAGE_MAX).contains(v)), "{:?}", on.images);
+        // It cannot flash faster than the slew limit lets a target move.
+        assert!(on.images[0] <= MAX_SLEW * 0.016 + 1e-6, "{:?}", on.images);
+        let mut v = on.images[0];
+        for _ in 0..100 {
+            v = b.step(&s, &Signals::default().with("input.start", Some(1.0)), 0.016).images[0];
+        }
+        assert_eq!(v, 1.0);
+    }
+
     /// Targets and signals are resolved when the lines are read, whatever the order.
     #[test]
     fn binds_are_resolved_at_load() {
@@ -586,6 +684,36 @@ mod tests {
         assert!(!Mode::Off.art() && !Mode::Off.spill() && Mode::Spill.spill() && !Mode::Spill.art());
     }
 
+    /// Edge glow Auto follows the frame's own layers; On and Off do not.
+    #[test]
+    fn glow_auto_follows_the_frames_layers() {
+        assert_eq!(Glow::default(), Glow::Auto);
+        assert!(Glow::Auto.on(true) && !Glow::Auto.on(false));
+        assert!(Glow::On.on(false) && !Glow::Off.on(true));
+        for (s, g) in
+            [("auto", Glow::Auto), ("on", Glow::On), ("off", Glow::Off), ("true", Glow::On), ("false", Glow::Off)]
+        {
+            assert_eq!(Glow::parse(s), Some(g), "{s}");
+        }
+        assert_eq!(Glow::parse("spill"), None);
+        for g in Glow::ALL {
+            assert_eq!(Glow::parse(g.name()), Some(g));
+        }
+    }
+
+    /// Auto with a streaks-only frame keeps the plan's mode Art (no spill to
+    /// fill the sides, so a dark wall, and the `wide = spill` boost stays on);
+    /// a spill layer or On is Both.
+    #[test]
+    fn a_streaks_only_frame_plans_as_art() {
+        let both = Mode::of(true, Glow::Auto.on(true));
+        assert_eq!(plan_mode(both, Glow::Auto, false), Mode::Art);
+        assert_eq!(plan_mode(both, Glow::Auto, true), Mode::Both);
+        assert_eq!(plan_mode(Mode::of(true, true), Glow::On, false), Mode::Both);
+        assert_eq!(plan_mode(Mode::Art, Glow::Off, true), Mode::Art);
+        assert_eq!(plan_mode(Mode::Spill, Glow::On, false), Mode::Spill);
+    }
+
     #[test]
     fn sidecar_v1_lines_parse() {
         let (s, bad) = spec(&[
@@ -604,7 +732,12 @@ mod tests {
         assert!(s.streaks());
         assert_eq!(
             s.lamps[0],
-            Lamp { name: "start".into(), rect: [1100.0, 780.0, 160.0, 160.0], color: [1.0, 238.0 / 255.0, 0.8] }
+            Lamp {
+                name: "start".into(),
+                rect: [1100.0, 780.0, 160.0, 160.0],
+                color: [1.0, 238.0 / 255.0, 0.8],
+                wing: None
+            }
         );
         assert_eq!(s.lamps[1].color, [1.0, 0.2, 0.2]);
         assert_eq!(s.binds[0].remap, [0.0, 1.0, 0.0, 0.6]);

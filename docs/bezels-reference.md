@@ -35,8 +35,9 @@ drawn there, and the **Frame** and **Edge glow** rows of the Picture page
   window the game shows in, drawn at any picture shape, including a window
   4:3 or taller. It replaces the strips. The [guide](bezels.md#make-your-first-frame) says how
   to make one.
-- **The edge glow** (Edge glow On): the game's own picture carried outwards,
-  behind any frame ("Surround layers", below).
+- **The edge glow** (Edge glow On, or Auto with a frame whose sidecar asks
+  for layers): the game's own picture carried outwards, behind any frame
+  ("Surround layers", below).
 
 All of it is drawn by one wgpu pass over the window, after the game's picture
 and before the menu, and it is only drawn: emulation, the HUD and the light
@@ -57,9 +58,20 @@ this order, so that on a pad the fifth row is always the fifth row:
    strips. Keys `bezel = true|false` (`on` and `auto` also read as true, `off`
    as false; `--bezel on|off|auto`) and `bezel_frame = FILE` (a plain file
    name in the bezels folder; empty for Auto; `--bezel FILE` sets both).
-2. **Edge glow**: Off (the default) or On: the game's own picture carried
-   outwards as light (the spill, and the streaks a frame's sidecar adds),
-   behind any frame. Key `edge_glow = on|off`, `--edge-glow on|off`.
+2. **Edge glow**: Auto (the default), On or Off: the game's own picture
+   carried outwards as light (the spill, and the streaks a frame's sidecar
+   adds), behind any frame. Auto draws what the frame in use asks for with
+   `layer = ...` lines (as if Edge glow were On for that frame, but only the
+   layers it names: a frame that asks only for streaks gets no spill rows),
+   and nothing when the frame asks for none or there is no frame of yours
+   (the built-in strips ask for none). On draws the glow with any frame, the
+   spill as rows unless a `layer` line says otherwise; Off draws none, even
+   what a frame asks for. Key `edge_glow = auto|on|off` (`true` and `false`
+   still read as on and off; a file without the key is auto),
+   `--edge-glow auto|on|off`. Files from before Edge glow had its own row
+   (`surround = art|spill|both|off`) read as explicit `on` or `off`, never
+   Auto. A build before this one ignores a per-game `edge_glow = auto` (it
+   logs the line and uses the value from the layer below).
 3. **Frame lighting**: Auto, Off, Subtle, Cabinet, Showroom ("Bezel
    lighting", below). It lights whatever Frame draws, the strips included.
    Key `lighting = auto|off|subtle|cabinet|showroom` (`auto`, the default, is
@@ -68,9 +80,9 @@ this order, so that on a pad the fifth row is always the fifth row:
    below). Applies to your own frames. Key `bezel_wide =
    stretch|frame|hide` (`procedural` also reads as `frame`), `--bezel-wide`.
 5. **Side fill**: Auto, Dark, Glow, Wings: what fills the sides of an
-   ultra-wide display once the picture is held at the frame's stretch limit
+   ultra-wide display beside the frame
    ("Picture shapes and ultra-wide displays"). Auto is the frame's own
-   `wide`, else Glow with Edge glow on, else Dark (the row says which, as
+   `wide`, else Glow where a spill is drawn for the frame, else Dark (the row says which, as
    "Auto (Glow)"). Wings is offered only when the frame has a wing loaded (in
    System settings always); chosen with none loaded it acts as Auto. It does
    not depend on the window's shape, so it is there before going fullscreen.
@@ -238,11 +250,12 @@ plain name beside the frame, no folders.
 | `lighting` | `off`, `subtle`, `cabinet`, `showroom` | the level this frame suggests ("Bezel lighting"); the player's own pick in the menu wins |
 | `gloss` | a file beside the frame | an image as large as the art whose brightness says how glossy each part is ("Bezel lighting"); PNG, WebP or JPEG |
 | `keep` | `top` or `bottom`, then `X0-X1` spans (commas between) | parts of the top or bottom border, in the art's pixels across, that keep their size when the frame stretches (a deck, a row of buttons); the parts between them take the stretch. A span is finite, from 0 up, with X1 above X0. More than one line adds spans. If the gaps would have to shrink below a fifth of their size, the border stretches evenly instead |
-| `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can stretch to ("Picture shapes"); default `spill` with Edge glow on, else `dark` |
+| `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can stretch to ("Picture shapes"); default `spill` where a spill is drawn for the frame (Edge glow On, or Auto and a `layer = spill` line), else `dark` |
 | `wing` | `left\|right\|both FILE [mirror]` | a side panel picture for `wide = wings`; may repeat |
 | `marquee` | `FILE` | a picture above the frame, drawn with wings |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
-| `lamp` | `NAME x,y,w,h COLOUR` | a lamp in the art ("Surround layers"); may repeat |
+| `lamp` | `NAME x,y,w,h COLOUR [on left\|right]` | a lamp in the art, or on a wing's picture with `on left` or `on right` ("Surround layers", "On the wings"); may repeat |
+| `image` | `NAME FILE x,y,w,h [on left\|right]` | a picture placed at a box in the art (or on a wing's picture), drawn over the art and under the lamps, its opacity a bind target ("Images", "On the wings"); may repeat |
 | `bind` | `TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ] [add\|sub]` | a value for a layer or lamp (or several) from a signal ("Surround layers"); may repeat |
 
 Names and values:
@@ -251,14 +264,17 @@ Names and values:
   `spill`, and is not used by another lamp. Its rectangle is finite, with a
   positive width and height, and every coordinate within 65536. Its colour is
   `#rrggbb` or `#rgb`; the `#` may be left out.
+- An `image`'s `NAME` follows the lamp rules and shares their names: it may not
+  clash with a lamp, another image, `streaks` or `spill`. Its box is read as a
+  lamp's is. `FILE` is one plain name beside the frame ("Images").
 - `smooth`, `attack`, `release` and `decay` take 0 to 5000 milliseconds, `pulse` 0 above to 3 hertz, each at most once in a bind,
   and a bind has `add` or `sub`, not both. A bind needs a target that is
-  `streaks`, `spill` or a lamp of the file (`a,b,c` is several, each once: one bind for each), and a signal from the
+  `streaks`, `spill`, a lamp or an image of the file (`a,b,c` is several, each once: one bind for each), and a signal from the
   list in "Surround layers".
 
-Limits: 16 layers, 16 lamps, 128 binds (a list of targets counts each) and 16 `keep` spans for each of the
+Limits: 16 layers, 16 lamps, 16 images, 128 binds (a list of targets counts each) and 16 `keep` spans for each of the
 top and bottom borders; wings and the marquee are scaled down once to 2048
-pixels on a side. Entries past a limit are dropped and reported in one line
+pixels on a side and images to 1024. Entries past a limit are dropped and reported in one line
 (`bezel: FILE.txt: N entries over the limits ... were ignored`), however many
 there are.
 
@@ -303,7 +319,7 @@ the end of this section), which beats the sidecar:
   beside the frame; the frame's top and bottom edges still feather into it).
   With lighting, the wall is lit ("Bezel lighting").
 - `spill`: the surround's spill, feathered into the frame's edge. With
-  Edge glow off, a sidecar saying `wide = spill` turns the spill on
+  Edge glow not drawing, a sidecar saying `wide = spill` turns the spill on
   beside the frame, when the display's surface can be copied (otherwise
   the fill is dark).
 - `wings`: side panel pictures. `wing = both FILE` draws FILE as it is on
@@ -321,10 +337,16 @@ the end of this section), which beats the sidecar:
 Wings and the marquee are read from any sidecar that has `wing` and
 `marquee` lines (each is scaled down once to a small size when the frame is
 loaded); `wide = wings` only makes Wings the Auto fill, and the Side fill row
-can pick Wings on any frame that ships wing art. They are drawn only once the picture has been held to the cap, or when the
-frame leaves a fifth of the window's width on each side; below that the
-frame is drawn as without them (the fill is Glow with Edge glow on,
-else Dark), and nothing is reserved for the marquee. Files are PNG,
+can pick Wings on any frame that ships wing art. **Wings** are drawn when the picture is held at the cap, or when the frame
+leaves at least 5% of the window's width on each side (a side narrower than
+the wing shows the wing's inner part). The **marquee** keeps the stricter
+rule: the picture held at the cap, or a fifth of the width each side, so it
+never shrinks the picture on a 16:9 display. (A frame on a 21:9 display
+leaves from a few percent to about 12% each side, by frame, and gets its
+wings where that is 5% or more, or where the picture is held at the cap.) The room is judged from the window's size alone, so a given size
+always draws the same and a resize cannot flicker between two. With less
+room than that the frame is drawn as without them (the fill is Glow where a
+spill is drawn for it, else Dark), and nothing is reserved for the marquee. Files are PNG,
 WebP or JPEG. A wing must be at most as wide as tall and at most 8 times as
 tall as wide, a marquee between 1 and 12 times as wide as tall; one that
 fails this or cannot be read is logged (`bezel: FILE: ...`) and left out.
@@ -339,7 +361,7 @@ The **Side fill** row on the Picture page (Auto, Dark, Glow, Wings;
 `bezel_fill = auto|dark|spill|wings`, where `spill` is the Glow choice; `--bezel-fill`) picks the fill
 over the sidecar's `wide`; Auto leaves it to the sidecar. Glow keeps the
 rules above (it needs the surface copy with Edge glow off, else the fill is
-dark, and with Edge glow off the spill is turned on beside the frame). Wings needs a
+dark, and with Edge glow not drawing the spill is turned on beside the frame). Wings needs a
 wing loaded (a `wing` line in the sidecar, whatever its `wide` says), so a
 frame without wing art offers no Wings; chosen anyway it acts as Auto.
 A sidecar's `wide = mirror` is not a fill: it is logged as `bezel:` and ignored (the default fill is used). Changing the row draws the frame again at once. See "Bezel settings".
@@ -366,7 +388,7 @@ instead.
 | **Screen shadow**: the frame's lip darkens the picture's edge, deeper at the top | 0.28 | 0.38 | 0.50 |
 | **Reflection**: a blurred, mirrored picture on the frame's glossy parts | none | 0.20 | 0.38 |
 | **Glare**: a soft, static highlight along the glass's rim | none | 0.10 | 0.18 |
-| **Wall glow**: on a dark fill beside the frame (a display wider than the frame's stretch limit, `wide = dark` or the default with Edge glow off), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
+| **Wall glow**: on a dark fill beside the frame (a display wider than the frame can stretch to, `wide = dark` or the default where no spill is drawn), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
 
 The strengths are in `crates/play/src/bezel_light.rs`; the effects are
 `surround_light.wgsl`, drawn by the surround pass.
@@ -404,14 +426,14 @@ notice, and nothing is promised to frames made for it.
 
 *What it draws,* back to front, outside the picture rectangle:
 
-1. **Spill** (Edge glow On). A copy of the picture is cut into 64 x 48
+1. **Spill** (Edge glow On, or a `layer = spill ...` line with Auto). A copy of the picture is cut into 64 x 48
    cells and eased towards the picture, limited in how fast it can change
    ("Flash limits"). `spill rows` (the default) carries each edge row or
    column of the picture outwards, blurred more and dimmer with distance:
    sky stays sky and the road stays road. `spill ambient` is the whole
    picture, heavily blurred, as light. With several `layer = spill ...` lines
    the last wins.
-2. **Streaks** (`layer = streaks`, with Edge glow On): lines leaving the
+2. **Streaks** (`layer = streaks`, with Edge glow Auto or On): lines leaving the
    picture's middle, drawn in the shader from the time and one rate, tinted
    by the picture's edge. The rate is the `streaks` target (below); unbound
    it is a slow crawl (0.25). The streaks, and every bound value, stand still
@@ -427,8 +449,77 @@ notice, and nothing is promised to frames made for it.
    outside it (a lamp wholly inside is put out); its glow can still reach
    into the picture.
 
+### Images
+
+`image = NAME FILE x,y,w,h` puts a picture at a box in the art, in the art's
+pixels as decoded (like `window` and `lamp`). `FILE` is a PNG, WebP or JPEG
+beside the frame, its alpha respected; it is scaled to the box (so give a box
+of the picture's own shape) and scaled down once at load to at most 1024
+pixels on a side. At most 16 per frame; extras are dropped and reported with
+the other limits. Names are shared with lamps (no clash with a lamp, another
+image, `streaks` or `spill`).
+
+- **Placement.** The box is carried through the same slices as a lamp's box
+  (the `keep` spans, the stretch), so an image over a lamp's box coincides
+  with the lamp at every window shape, and an image in a kept span is not
+  stretched. A box that spans the edge of a kept span maps at its two ends
+  only: the part between stretches with the slice it is in, so keep a box
+  within one span. Images draw only with art, and only outside the game's
+  picture: the part of a box inside the picture's window is never drawn (the
+  picture and the glass's band at its edge are untouched), so keep images in the
+  frame. `remodel bezel check` warns on a box that overlaps the window.
+- **Draw order.** Over the frame's art, in file order (a later image is over
+  an earlier one), under the lamps' glows and under the frame's lighting.
+  Images are not drawn with a plain generated frame.
+- **Binds.** `NAME` is a bind target: its value is the image's opacity, 0 to
+  1, 1 when no bind of it has a signal the game provides. The same words
+  apply as for any target (remap, `smooth`, `attack`, `release`, `decay`,
+  `pulse`, `add`, `sub`) and the same flash limit: it moves by at most 2.5
+  of its range a second.
+- **Lighting.** Images are part of the frame when it is lit: the glow, room
+  light, reflection and shadow treat them as they treat the art, so a lit
+  lamp picture and the art around it match. The gloss mask is the art's, read
+  at the image's place (an image has no gloss of its own).
+- **Cost.** The pictures are packed into one atlas texture and uploaded once
+  (at most 4096 a side; 16 images of 1024 fit). When the window's size or the
+  layout changes, each image is filtered to its size in the window, with the
+  art's exact area average, into a second texture: only the part outside the
+  game's picture (never shown inside it), as up to four strips, packed up to the
+  device's largest texture size. An image whose strips do not all fit is left out
+  whole and logged once (`bezel: FILE.txt: image NAME left out: ...`).
+  Each frame then costs one read and a blend for each pixel of an image's box,
+  none elsewhere, and an image with an opacity near 0 is skipped. A device
+  whose largest texture is 2048 (some GLES adapters) cannot hold an atlas or
+  art wider than that.
+- `remodel bezel check` reports a missing or unreadable file, a box leaving
+  the art or overlapping the window, a name clash, a bind to a name that is
+  nothing, and the limit.
+
+### On the wings
+
+A `lamp` or `image` line may end with `on left` or `on right`. Its box is then
+in that side's wing picture's own pixels (the file as loaded, before the
+player scales it down), not the art's. It is placed exactly as the wing is
+drawn: scaled to the window's height, measured from the frame's outer edge,
+flipped where the wing is flipped (a `both` wing on the left is mirrored, so
+is its box; so is `mirror`), and cut off where the side is narrower than the
+wing and only its inner part shows. An image's part beyond the visible wing is
+not drawn, and neither is a lamp's glow. Where the wing's outer third fades
+into the wall, an image on it fades with it (a lamp does not). When the
+wing is not drawn (too little room at the sides, no `wing` line for that side,
+or Side fill not Wings) its lamps and images are not drawn; `bezel check` warns when
+the sidecar has no `wide = wings`, since then only the player's Side fill shows them.
+A lamp keeps its whole shape and is clipped by columns to the visible wing, with a
+few pixels' fade at each edge. An image on a wing is drawn over the wing's shadow
+next to the frame and over the marquee, not under them: the shadow and the marquee
+are part of the baked frame, and an image's opacity changes each frame. Names, binds and
+the limits (16 lamps, 16 images in all) are as for any other. `remodel bezel
+check` makes it an error to say `on left` or `on right` with no `wing` line for
+that side, and warns when a box leaves the wing's picture. Boxes on a wing
+are not judged against the art or its window.
+
 *Bindings.* `bind = TARGET[,TARGET...] SIGNAL [in_lo in_hi out_lo out_hi] [smooth MS] [attack MS] [release MS] [decay MS] [pulse HZ] [add|sub]`:
-`TARGET` is `streaks` (its rate), `spill` (its brightness) or a lamp's name,
+`TARGET` is `streaks` (its rate), `spill` (its brightness), a lamp's name or an image's name (its opacity),
 or several of them with commas (`fl1,fl2,fl3`: the same line for each, which
 saves writing a flagship frame's twelve lamps out); `SIGNAL` is one of the
 list below. The signal is mapped from `in_lo..in_hi`
@@ -469,9 +560,9 @@ result is held to the target's range (so a `sub` dims a lamp to dark and no
 further, and a dip is `sub` of the wipe-out level). An `add` or `sub` line's
 own `smooth`, `attack`, `release`, `decay` and `pulse` shape only its part.
 A bound value is also held
-to its target's range (streaks 0 to 1, spill 0 to 1.5, a lamp 0 to 1) and
+to its target's range (streaks 0 to 1, spill 0 to 1.5, a lamp 0 to 1, an image's opacity 0 to 1) and
 moves by at most 2.5 of that range a second ("Flash limits"). A bind whose
-target is not `streaks`, `spill` or a lamp of the file is logged and does
+target is not `streaks`, `spill`, a lamp or an image of the file is logged and does
 nothing. A lamp with no usable bind stays off. The limits on layers, lamps
 and binds are in "Sidecar reference". The bindings cost the game's frame
 nothing measurable: a full 128 binds step in under 3 microseconds in a release build (a test
@@ -811,14 +902,14 @@ No RetroArch source or overlay pack was consulted.
 The surface is asked for `COPY_SRC` (where the GPU offers it) only while a
 pass reads the picture back (the spill, the lighting, kept a little after
 the last one) or `--frame-log` does, so the pass can copy the picture out of
-it; a picture that fills the window, a hidden frame and Frame Off with Edge glow Off never
+it; a picture that fills the window, a hidden frame and Frame Off with Edge glow Off, and a frame that asks for no layers with Edge glow Auto, never
 ask. Without it the spill is dark, the lighting is off (the strips are drawn
 by egui, unlit) and the rest still draws. The pass runs on the window only
 (not in link play or the launcher's previews) and the web build does not
 have it. The border pass is scissored to the area outside the picture (and
 the thin band inside its edge), so the picture's middle costs nothing. Its
-GPU time, the frame's drawing included, is in `docs/gpu.md` ("The surround pass"). Image lamps (a lamp drawn from a
-picture) and `bind` targets for layer images are not in this release.
+GPU time, the frame's drawing included, is in `docs/gpu.md` ("The surround pass"). Images (`image`) cost one texture and
+a read in each image's box ("Images").
 
 ## Covers
 

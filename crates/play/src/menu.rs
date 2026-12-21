@@ -3073,10 +3073,10 @@ mod tests {
         assert_eq!(dims(&s, true, true), [None, None, None, None, Some("No frame when wide")]);
         // Frame off: the three that belong to it; the stored values are kept.
         s.bezel = false;
-        s.edge_glow = true;
+        s.edge_glow = crate::surround::Glow::On;
         let off = Some("Frame is off");
         assert_eq!(dims(&s, true, true), [None, None, off, off, off]);
-        assert_eq!((s.bezel_wide, s.edge_glow), (Wide::Hide, true));
+        assert_eq!((s.bezel_wide, s.edge_glow), (Wide::Hide, crate::surround::Glow::On));
         // System settings has no game to ask: only Frame decides.
         let sv = SystemView { rom: "rom".into(), games: 3, ..Default::default() };
         let v = View { system: Some(&sv), ..r.view_for_test() };
@@ -3087,25 +3087,32 @@ mod tests {
         assert_eq!(picture::bezel_dims(&s, &v), [None, None, off, off, off]);
     }
 
-    /// The Edge glow row: off by default, a switch, the key `edge_glow`;
-    /// the Side fill row's Auto follows it, and Spill is called Glow.
+    /// The Edge glow row: Auto by default, then On and Off, the key
+    /// `edge_glow`; the Side fill row's Auto follows it, and Spill is
+    /// called Glow.
     #[test]
     fn the_edge_glow_row_and_side_fill_auto() {
         use crate::bezel_frame::Fill;
         let mut r = Rig::new("daytona");
         r.bezel_files = vec!["kind-driving.png".into()];
         r.has_frame = true;
-        assert!(!r.s.edge_glow);
+        use crate::surround::Glow;
+        assert_eq!(r.s.edge_glow, Glow::Auto);
+        assert_eq!(r.s.surround(), crate::surround::Mode::Art, "auto with no frame layers: art alone");
+        assert_eq!(r.s.surround_for(true), crate::surround::Mode::Both, "auto with a frame that asks for layers");
         r.open_picture().press(10, Nav::Down).press(1, Nav::Right);
-        assert!(r.s.edge_glow);
+        assert_eq!(r.s.edge_glow, Glow::On);
         assert_eq!(r.s.get("edge_glow"), "on");
         assert_eq!(r.s.surround(), crate::surround::Mode::Both, "the frame over the glow");
         r.run(&[&[]]);
         assert!(r.shows("Auto (Glow)"), "{:?}", r.texts);
         r.press(1, Nav::Left);
-        assert!(!r.s.edge_glow && r.s.surround() == crate::surround::Mode::Art);
+        assert!(r.s.edge_glow == Glow::Auto && r.s.surround() == crate::surround::Mode::Art);
         r.run(&[&[]]);
         assert!(r.shows("Auto (Dark)"), "{:?}", r.texts);
+        r.press(2, Nav::Right);
+        assert_eq!(r.s.edge_glow, Glow::Off);
+        assert_eq!(r.s.surround_for(true), crate::surround::Mode::Art, "off ignores the frame's layers");
         // The sidecar's own fill is what Auto names.
         let mut r = Rig::new("daytona");
         r.bezel_files = vec!["kind-driving.png".into()];
@@ -3115,9 +3122,9 @@ mod tests {
         assert!(r.shows("Auto (Glow)"), "{:?}", r.texts);
         assert!(crate::settings::BEZEL_KEYS.contains(&"edge_glow"));
         // Frame Off and glow on is the glow alone; neither is nothing.
-        let mut s = GameSettings { bezel: false, edge_glow: true, ..GameSettings::default() };
+        let mut s = GameSettings { bezel: false, edge_glow: Glow::On, ..GameSettings::default() };
         assert_eq!(s.surround(), crate::surround::Mode::Spill);
-        s.edge_glow = false;
+        s.edge_glow = Glow::Off;
         assert_eq!(s.surround(), crate::surround::Mode::Off);
     }
 
@@ -3186,14 +3193,14 @@ mod tests {
         let mut r = Rig::new("daytona");
         r.has_bezel = true;
         r.s.bezel = false;
-        r.s.edge_glow = true;
+        r.s.edge_glow = crate::surround::Glow::On;
         r.open_picture().press(11, Nav::Down).press(1, Nav::Right);
         assert_eq!(r.s.lighting, None);
         assert!(r.shows("Frame is off"), "{:?}", r.texts);
         // Strips with Edge glow on: the strips are drawn, lit.
         let mut r = Rig::new("daytona");
         r.has_bezel = true;
-        r.s.edge_glow = true;
+        r.s.edge_glow = crate::surround::Glow::On;
         r.open_picture().press(11, Nav::Down).press(1, Nav::Right);
         assert_eq!(r.s.lighting, Some(Lighting::Off));
     }

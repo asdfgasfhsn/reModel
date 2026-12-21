@@ -496,6 +496,32 @@ class Sheets(unittest.TestCase):
         self.assertIn("in play", t)
         self.assertIn("daytona", t)
 
+    def test_pictures_a_sidecar_names_are_not_frames_and_go_with_their_frame(self):
+        import tempfile
+        scratch = os.path.join(os.path.dirname(HERE), "..", "..", "out", "scratch")
+        os.makedirs(scratch, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as d:
+            for f in ("topskatr.webp", "board.png", "Lamp-Lit.PNG", "wing.webp", "top.png", "mask.png", "other.png"):
+                open(os.path.join(d, f), "wb").close()
+            with open(os.path.join(d, "topskatr.txt"), "w") as f:
+                f.write("image = board board.png 1,2,3,4  # a comment\nimage = lit Lamp-Lit.PNG 1,2,3,4\n"
+                        "wing = both wing.webp mirror\nmarquee = top.png\ngloss = mask.png\nlamp = a 1,2,3,4 #fff\n")
+            self.assertEqual(H.frames_of_dir(d), ["other.png", "topskatr.webp"])
+            self.assertEqual(sorted(H.files_to_stage(d, "topskatr.webp")),
+                             ["Lamp-Lit.PNG", "board.png", "mask.png", "top.png", "topskatr.txt", "topskatr.webp", "wing.webp"])
+            # Another frame in the folder does not take its neighbour's frame or sidecar along.
+            self.assertIn("other.png", H.files_to_stage(d, "other.png"))
+        # A `#` inside a file name is not a comment; a leading one is; names match in any case.
+        self.assertEqual(H.sidecar_pictures("image = a Tom#1.png 1,2,3,4\n# image = b hidden.png 1,2,3,4\n"), ["Tom#1.png"])
+        with tempfile.TemporaryDirectory(dir=scratch) as d:
+            for f in ("f.webp", "BOARD.PNG"):
+                open(os.path.join(d, f), "wb").close()
+            with open(os.path.join(d, "f.txt"), "w") as f:
+                f.write("image = b board.png 1,2,3,4\n")
+            self.assertEqual(H.frames_of_dir(d), ["f.webp"])
+            self.assertIn("BOARD.PNG", H.files_to_stage(d, "f.webp"))
+            self.assertNotIn("topskatr.webp", H.files_to_stage(d, "other.png"))
+
 
 if __name__ == "__main__":
     unittest.main()

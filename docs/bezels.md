@@ -19,7 +19,9 @@ a Bezel section with five rows, always in this order:
    frame for the game if you have one, else the built-in artwork for it; its
    value says which ("Auto (daytona.png)", "Auto (strips)").
 2. **Edge glow**: the game's own picture carried outwards as light behind
-   the frame. Off until you turn it on.
+   the frame. Auto (the default) draws what your frame's own text file asks
+   for (speed streaks, a spill) and nothing for a frame that asks for none;
+   On always draws the glow; Off never does.
 3. **Frame lighting**: how much the picture lights the frame (Off, Subtle,
    Cabinet, Showroom). Auto takes the frame's own suggestion.
 4. **Wide picture**: what to do when the picture's shape is not the shape the
@@ -86,7 +88,7 @@ A frame made for 4:3 also works in a window of another shape: see
 ## Light it up from the game
 
 The same text file can make the frame react. Streaks that follow Daytona's
-speed (Edge glow has to be on to see them), and a lamp on a button that
+speed (Edge glow Auto, the default, shows them; Off hides them), and a lamp on a button that
 lights with the game's own view lamp, or with the button if the game has no
 lamp for it:
 
@@ -122,6 +124,40 @@ anything may change are in
 [Surround layers](bezels-reference.md#surround-layers) and
 [Flash limits](bezels-reference.md#flash-limits). The signals are from
 the running game and only draw round it; they never change it.
+
+### Pictures that light up
+
+A lamp is a glow. To light a drawn button instead, give the frame's art the
+button unlit, and put the lit version over it as an `image` whose opacity
+follows the game:
+
+```
+image = view1 view1-lit.png 308,778,140,140
+bind  = view1 lamp.view1 0 1 0 1 smooth 60
+```
+
+`view1-lit.png` is a picture beside the frame (the same size as its box in
+the art, with transparency where the frame should show through). Unbound, an
+image is fully shown; bound, its opacity is the value, so the unlit art
+shows through at 0 and the lit picture at 1. Two images on one box
+(an "off" and an "on" one) crossfade with two binds, the second with its
+remap reversed (`0 1 1 0`: 1 at rest, 0 when the lamp is lit):
+
+```
+image = lamp-off off.png 308,778,140,140
+image = lamp-on  on.png  308,778,140,140
+bind  = lamp-on  lamp.view1
+bind  = lamp-off lamp.view1 0 1 1 0
+```
+
+Images follow the frame when it stretches, and the frame's lighting treats
+them as the art. See [Images](bezels-reference.md#images).
+
+A lamp or an image can sit on a side panel too: end its line with `on left`
+or `on right`, and give its box in the wing picture's own pixels, for example
+`image = badge badge.png 40,300,120,120 on right`. It follows the wing (scaled,
+mirrored and cropped as the wing is) and is not drawn where the wing isn't.
+See [On the wings](bezels-reference.md#on-the-wings).
 
 ## Bring a RetroArch overlay
 

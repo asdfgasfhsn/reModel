@@ -629,14 +629,16 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
 
     // Edge glow: today's spill and streaks, behind any frame.
     let d = adv.differs(st, &["edge_glow"]);
-    adv.toggle(
+    let glows: Vec<(crate::surround::Glow, &str)> =
+        crate::surround::Glow::ALL.iter().map(|g| (*g, g.label())).collect();
+    adv.choose(
         ui,
         "Edge glow",
         d,
         &mut st.edge_glow,
-        ("Off", "On"),
-        "The game's picture carried outwards as light behind any frame. The strips cover a 4:3 picture's sides: \
-         glow shows only above and below, or in taller windows.",
+        &glows,
+        "The game's picture carried outwards as light behind any frame. Auto: what the frame itself asks for \
+         (speed lines, a spill). The strips hide it beside a 4:3 picture.",
         "",
     );
 
@@ -673,13 +675,17 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
     // shapes and ultra-wide displays"). Not judged by the window's shape: the
     // player may be about to go fullscreen.
     let d = adv.differs(st, &["bezel_fill"]);
-    let help = "What fills the sides beside a frame at its stretch limit. Auto: the frame's choice, else Glow with \
-                Edge glow on, else Dark. Wings: its side art.";
+    let help = "What fills a wide display's sides. Auto: the frame's choice, else Glow where a spill \
+                is drawn, else Dark (also with no frame). Wings: its side art.";
     if let Some(why) = dims[4] {
         adv.dim_row(ui, "Side fill", why, help);
     } else {
-        let auto =
-            format!("Auto ({})", view.fill_hint.unwrap_or(if st.edge_glow { Fill::Spill } else { Fill::Dark }).label());
+        let auto = format!(
+            "Auto ({})",
+            view.fill_hint
+                .unwrap_or(if st.edge_glow == crate::surround::Glow::On { Fill::Spill } else { Fill::Dark })
+                .label()
+        );
         let mut fills: Vec<(Option<Fill>, &str)> = vec![(None, auto.as_str())];
         let wings = view.has_wings || view.system.is_some();
         fills.extend(
