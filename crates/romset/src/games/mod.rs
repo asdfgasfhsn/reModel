@@ -151,6 +151,7 @@ pub fn signals_text(game: &Game) -> &'static str {
         "doa" => include_str!("signals/doa.txt"),
         "lastbrnx" => include_str!("signals/lastbrnx.txt"),
         "fvipers" => include_str!("signals/fvipers.txt"),
+        "schamp" => include_str!("signals/schamp.txt"),
         "topskatr" => include_str!("signals/topskatr.txt"),
         _ => "",
     }
