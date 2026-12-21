@@ -2,4 +2,4 @@
 # crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
 game.speed|0x204634:w|280|The speedometer's km/h, a 16-bit word. Read equal to the digits at several frames of two runs (qualifying and race), 0 at rest and in attract; the top seen was 269, so MAX 280 is that rounded up, not a limit the game states
 game.time_low|0x2022EC:w|le 320|The race clock's word (seconds times 64) at or under 5 s, where the game turns its digits red or flashes them. Read equal to the digits over a run; the 5 s mark is read off the screen, not found in the program
-gate|0x2022EC:w|gt 0|Derived, not a flag the game keeps: the clock reads 0 in attract and before the race. Good enough for a frame that may follow the attract demo for a few seconds at worst
+gate|0x2022EC:w|gt 0|Derived, not a flag the game keeps: the clock reads 0 in attract and before the race. Evidence (2026-12-22): a 30000-frame run from power-on with no input, read every 10 frames (3000 samples), 0x2022EC read 0 at every sample (and the speed word 0x204634 too: no race was seen in that attract loop)
