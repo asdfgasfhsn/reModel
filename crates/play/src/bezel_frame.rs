@@ -661,9 +661,7 @@ pub fn stems(game: &'static romset::Game) -> Vec<String> {
 pub fn files(dir: &Path, game: &'static romset::Game) -> Vec<PathBuf> {
     stems(game)
         .iter()
-        .flat_map(|stem| {
-            ["png", "webp", "jpg", "jpeg"].into_iter().map(move |e| dir.join(format!("{stem}.{e}")))
-        })
+        .flat_map(|stem| ["png", "webp", "jpg", "jpeg"].into_iter().map(move |e| dir.join(format!("{stem}.{e}"))))
         .filter(|p| p.is_file())
         .collect()
 }

@@ -97,7 +97,10 @@ pub fn decode_file(bytes: &[u8]) -> Result<Picture, String> {
         return Err(format!("{w}x{h} pixels is over the {MAX_FILE_SIDE} a side the player decodes"));
     }
     if w.saturating_mul(h) > MAX_FILE_PIXELS {
-        return Err(format!("{w}x{h} pixels is over the {} million pixels the player decodes", MAX_FILE_PIXELS / 1_000_000));
+        return Err(format!(
+            "{w}x{h} pixels is over the {} million pixels the player decodes",
+            MAX_FILE_PIXELS / 1_000_000
+        ));
     }
     if bytes.starts_with(b"\x89PNG") {
         let i = png::decode(bytes)?;
@@ -244,7 +247,15 @@ mod tests {
         fits[20..24].copy_from_slice(&8000u32.to_be_bytes());
         assert!(!super::decode_file(&fits).err().is_some_and(|e| e.contains("million") || e.contains("a side")));
         // No readable size: nothing is decoded, and nothing panics.
-        for bad in [&b""[..], b"\x89PNG", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR", b"RIFF\0\0\0\0WEBPVP8X", b"\xFF\xD8\xFF", b"GIF89a....", b"hello"] {
+        for bad in [
+            &b""[..],
+            b"\x89PNG",
+            b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+            b"RIFF\0\0\0\0WEBPVP8X",
+            b"\xFF\xD8\xFF",
+            b"GIF89a....",
+            b"hello",
+        ] {
             let e = super::decode_file(bad).err().expect("refused");
             assert!(e.contains("size cannot be read"), "{e}");
         }

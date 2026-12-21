@@ -668,12 +668,8 @@ mod tests {
         let mut out = String::from("| Game | Signals its table provides |\n|---|---|\n");
         for g in crate::games::ALL {
             let t = parse(crate::games::signals_text(g)).unwrap();
-            let mut names: Vec<String> = LEVELS
-                .iter()
-                .zip(&t.levels)
-                .filter(|(_, d)| d.is_some())
-                .map(|(n, _)| format!("`{n}`"))
-                .collect();
+            let mut names: Vec<String> =
+                LEVELS.iter().zip(&t.levels).filter(|(_, d)| d.is_some()).map(|(n, _)| format!("`{n}`")).collect();
             if !t.gates.is_empty() {
                 names.push("`game.playing`".to_string());
                 for (who, n) in PLAYING.iter().enumerate().skip(1) {
