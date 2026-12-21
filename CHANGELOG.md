@@ -13,10 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.21.2 (2026-12-21): photo mode fails safely
 
-- Photo mode failures now show a message and return to the game instead of
-  closing the player; very large scripted photos are refused with a message.
+One fix since 0.21.1.
+
+- Photo mode (#52): a failure while opening photo mode, drawing its preview, or taking or saving a photo now shows a message and returns to the game instead of closing the player, and the game's picture (HUD, bloom, near plane) is put back; the log notes when a fault was recovered. A photo too large for the graphics card's largest texture or buffer is refused with a message before it is drawn (scripted `--photo res=` values could exceed them), and a photo whose copy-out runs out of graphics memory says so instead of retrying at lower quality. New graphics tests take a photo without a ROM in both window pixel formats, with motion blur, depth of field and the HUD.
 
 ## 0.21.1 (2026-12-21): photo mode on Windows, faster start with large ROM folders
 
