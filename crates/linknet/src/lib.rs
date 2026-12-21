@@ -42,7 +42,7 @@ pub use mdns::{blocker, merge, Advert, Browser, Lobby, Mine, Txt};
 pub use names::{default_name, display_names, name_or_default, sanitize_name, MAX_NAME};
 pub use net::{lan_address, Net, Transport};
 pub use pacer::{NetPacer, Pass, Runner};
-pub use session::{End, Event, PeerView, Session, Stats};
+pub use session::{End, Event, PeerView, Session, Stats, SILENCE_TIMEOUT};
 pub use setup::{delay_for, Config, Discovery, Found, Host, HostStatus, Join, JoinStatus, DEFAULT_PORT};
 pub use wire::{fnv, Params, FNV_START};
 

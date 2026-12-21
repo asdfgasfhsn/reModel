@@ -826,6 +826,17 @@ fn strip(p: &Painter, em: f32, r: Rect, holds: &[u16]) {
     }
 }
 
+/// What the badge says is the matter: a wait in progress ("Waiting for P1 · 7 s", yellow) over
+/// everything, "No records for N s" included (it would show for a quarter second and then hide
+/// the named machine and the seconds waited), else the verdict's cause when something is wrong.
+fn badge_cause(verdict: &crate::netverdict::Verdict, waiting: Option<&str>) -> Option<(String, Color32)> {
+    match waiting {
+        Some(w) => Some((w.to_string(), theme::YELLOW)),
+        None if verdict.wrong() => Some((verdict.cause.clone(), theme::RED)),
+        None => None,
+    }
+}
+
 /// A network game's badge (docs/play.md, "The network badge and panel"). With the overlay off
 /// it is the whole link line, centred at the top, with "F7 for detail" when something is wrong.
 /// With the overlay up it is only the cause: with Full in the top corner the overlay is not in,
@@ -835,8 +846,7 @@ pub fn paint_badge(ctx: &egui::Context, overlay: Setting, n: &crate::netverdict:
     let em = 12.8 * theme::scale(ctx);
     let screen = ctx.content_rect();
     let wrong = n.verdict.wrong();
-    let cause: Option<(String, Color32)> =
-        if wrong { Some((n.verdict.cause.clone(), theme::RED)) } else { n.waiting.clone().map(|w| (w, theme::YELLOW)) };
+    let cause = badge_cause(&n.verdict, n.waiting.as_deref());
     let font = mono(1.15 * em);
     let bold = FontId::new(1.15 * em, theme::bold());
     let mut parts: Vec<(String, FontId, Color32)> = Vec::new();
@@ -1022,6 +1032,51 @@ mod tests {
         }
         assert_eq!(r.iter().copied().collect::<Vec<_>>(), [2, 3, 4]);
         assert_eq!(r.len(), 3);
+    }
+
+    #[test]
+    fn the_badge_shows_the_wait_for_the_whole_wait() {
+        use crate::netverdict::{decide, waiting_text, Input, Kind, Machine};
+        let peer = Machine {
+            host: 1,
+            name: "P1".into(),
+            held_pct: 0.0,
+            made_pct: Some(100.0),
+            lead_ms: None,
+            stopped_s: None,
+        };
+        let peers = [peer];
+        let base = Input {
+            speed: Some(100.0),
+            emulate_ms: None,
+            redraws: None,
+            host: 0,
+            held_pct: 0.0,
+            made_pct: Some(100.0),
+            lead_ms: None,
+            stopped_s: None,
+            waiting_s: None,
+            delay: 2,
+            need: None,
+            spike: None,
+            peers: &peers,
+            frame_ms: 17.4,
+            slip_ms: 0.0,
+        };
+        // At 0.3 s, 2.5 s and 9 s of waiting the verdict is "No records" (a wrong one), and the
+        // badge still reads "Waiting for P1" with the seconds from 2 s on.
+        for (secs, text) in [(0.3, "Waiting for P1"), (2.5, "Waiting for P1 · 2 s"), (9.0, "Waiting for P1 · 9 s")] {
+            let v = decide(&Input { waiting_s: Some(secs), ..base.clone() });
+            assert_eq!(v.kind, Kind::Network, "setup: no records at {secs} s");
+            let w = waiting_text(&["P1"], secs);
+            let (shown, col) = badge_cause(&v, Some(&w)).unwrap();
+            assert_eq!((shown.as_str(), col), (text, theme::YELLOW));
+        }
+        // Not waiting: the verdict's cause when wrong, nothing when fine.
+        let fine = decide(&base);
+        assert_eq!(badge_cause(&fine, None), None);
+        let wrong = decide(&Input { stopped_s: Some(0.2), ..base.clone() });
+        assert_eq!(badge_cause(&wrong, None), Some(("This machine paused for 0.2 s".to_string(), theme::RED)));
     }
 
     #[test]

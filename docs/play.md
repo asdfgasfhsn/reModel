@@ -2572,8 +2572,8 @@ neither has a setting or a flag.
   one column per boundary, taller for a longer hold (0 to 4 ms; red past a frame);
   **Round trip** with the 95th percentile; and a last row that names the
   machine the verdict is about: **Slow** (this machine with its speed and
-  emulation time, or a peer with the speed and its frames made), **Stopped** (the
-  machine whose game stopped a moment, and for how long), **Ahead** (held
+  emulation time, or a peer with the speed and its frames made), **Paused** (the
+  machine whose program did not run for a moment, and for how long), **Ahead** (held
   share and lead in frames), **Network** (what the records showed), or
   **Others** (level, or lining up, with the largest held share) while the link
   is fine.
@@ -2598,7 +2598,9 @@ machine, so two machines say the same thing (docs/hw/link-board.md 12.10):
   from which each machine's lead over the one furthest behind;
 - the **wait in progress**.
 
-In this order: **Slow** when the session runs under 98.5% of the arcade clock and a
+In this order: **Network** ("No records") when a wait has gone on for a quarter second or
+more, whoever's frames are made (first, so that figures gone stale, as on a machine the
+others have dropped, never read as a slow machine). Then **Slow** when the session runs under 98.5% of the arcade clock and a
 machine makes under 98.5% of its frames due: the one making fewest, named on every
 machine (a peer slow by under a millisecond a frame holds the others on few
 boundaries, and is still the one named): each machine's figure is compared as the
@@ -2606,14 +2608,13 @@ peers have it, in whole percent, and a tie goes to the lowest host. This machine
 time; when that is under half a frame period it says its emulation is fast and to
 look at its display or pacing (the main thread kept from its frames), with its
 redraws a second; the other machine's line says the slow one's own screen says why.
-**Network** ("No records") when a wait has gone on for a quarter second or more,
-whoever's frames are made. Then **Stopped** when a machine's game ran nothing for a
-quarter second or more in the last 5 s (a PC that stalled; every machine waited for it,
-as lockstep requires): "P3 stopped for 1.1 s: its game ran nothing, and every machine
-waited for it. Not counted as slowness", the longest stop named, on every machine, for
+Then **Paused** when a machine's program did not run for 60 ms or more
+in the last 5 s (a PC that stalled; every machine waited for it, as lockstep requires):
+"P3 paused for 1.1 s (its program didn't run; often background software): every machine
+waited for it. Not counted as slowness", the longest pause named, on every machine, for
 about 5 s; the stop is left out of that machine's frames made, so a one-off stop never
 reads as too slow and does not move D, while a machine slow all the time is still Slow;
-`net.txt` counts this machine's stops (issue #54). Then, with the session slow or a machine held on over
+`net.txt` counts this machine's stops (issues #54 and #45). Then, with the session slow or a machine held on over
 10%: **Network** when the worst pair's half-sum needs more D than is set (a fixed D,
 or Automatic at its profile's ceiling); else **Network spikes** when records of any
 pair of the last 5 s came later than D covered (with the latest and D, and with three
@@ -2759,7 +2760,7 @@ controls let go while it is open, so nobody else's race is held up.
 
 **When a player leaves.** The game goes on for the players left. A player
 who quits (the Esc menu, closing the window), whose machine crashes or whose
-connection goes silent for 5 seconds is "gone" (a machine not heard from at all since the game began gets 30 seconds, so a slow
+connection goes silent for 12 seconds is "gone" (the others show "Waiting for Sam · 7 s" meanwhile, the whole time; 12 s rides out a freeze of the other PC of 6 s, issue #45; a lobby keeps its own 5 s) (a machine not heard from at all since the game began gets 30 seconds, so a slow
 start-up, with the game still loading when the others are running, is not a leave): a notice says so for a
 few seconds ("Sam left - racing on", or "Sam's connection was lost - racing
 on"; "racing on alone" when no one else is left), and the badge counts
@@ -2779,7 +2780,17 @@ leaving costs nothing of that kind. When the master's machine leaves, a second n
 `LinkPlay::master_leaves`): Sega Rally's next race waits for it, and Daytona's race
 can't finish without it (its lap count stops); other games say nothing more yet.
 
-**When it ends.** Only for a real error: if the machines' state checks
+A machine that is dropped but still running (its game froze past the timeout and woke up)
+is told, and ends: **"the other players carried on without this machine (nothing heard from
+it for 12 s); they dropped it and this game cannot rejoin"** (when it was another player
+that lost the connection: "(another player lost its connection to it)"; it ends once every
+player it still has has said so; a machine with none left that has not was dropped by its own
+timeout and races on alone). The others do not answer its pings meanwhile, so it cannot take
+its own wait for a live session. Every machine should run the same version: a 0.21.2 machine
+reads the notice as the others leaving ("racing on alone", it does not end), a 0.21.2 host
+brings its own 5 s timeout to the session, and a 0.21.2 joiner does not send the notice.
+
+**When it ends.** For a real error, or for a machine the others have dropped (above): if the machines' state checks
 disagree (every 60 frames each host hashes the records it feeds its link,
 the leavers' agreed last frames included; a damaged or misdelivered record
 shows) the session stops on every machine with the frame and both hashes.

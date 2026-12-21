@@ -200,12 +200,30 @@ fn frames(i: &Input, ms: f64) -> f64 {
     ms / i.frame_ms
 }
 
+/// The status while this machine waits `secs` for records: "Waiting for P1" (the one other
+/// machine, or "the other players"), with the seconds from 2 s on, so a long wait (the silence
+/// timeout is 12 s) says it is going on and for how long.
+pub fn waiting_text(others: &[&str], secs: f64) -> String {
+    let who = match others {
+        [p] => (*p).to_string(),
+        _ => "the other players".to_string(),
+    };
+    if secs >= 2.0 {
+        format!("Waiting for {who} · {secs:.0} s")
+    } else {
+        format!("Waiting for {who}")
+    }
+}
+
 /// The verdict for `i`, in this order:
 ///
-/// 1. Slow: the session is under [`SLOW_BELOW`] percent speed and a machine makes under
+/// 1. Network, no records: a wait in progress of [`SILENT_S`] or more. First, so that figures
+///    gone stale (a machine the others have dropped, which sits on its last frame) never read
+///    as a machine that is slow.
+/// 2. Slow: the session is under [`SLOW_BELOW`] percent speed and a machine makes under
 ///    [`SLOW_BELOW`] percent of its frames due: the one making fewest is named, on every machine.
-/// 2. Network, no records: a wait in progress of [`SILENT_S`] or more.
-/// 3. Stopped: a machine's game ran nothing for `linknet::driver::STOP_MIN` or more in the last
+///    A stop is left out of the frames made (see 3), so a pause is never slowness.
+/// 3. Paused (`Kind::Stopped`): a machine's game ran nothing for `linknet::driver::STOP_MIN` or more in the last
 ///    few seconds (a stalled PC; every machine waited for it, as lockstep requires): the one
 ///    stopped longest is named with the stop's length, on every machine. The stop is left out of
 ///    its frames made against due (as a wait is), so it never reads as slow (issue #54); a
@@ -226,20 +244,6 @@ pub fn decide(i: &Input) -> Verdict {
     if i.peers.is_empty() {
         return fine(Case::Alone, "alone".into(), "Racing on alone.".into());
     }
-    let slow = i.speed.filter(|s| *s < SLOW_BELOW);
-    if let Some(speed) = slow {
-        // Every machine's figure as the peers have it (whole percent, `wire::Data::made_pct`),
-        // this one's too, and a tie to the lowest host: every machine names the same one.
-        let mut made = vec![(i.host, Who::Me, i.made_pct.map(|m| f64::from(linknet::wire::made_byte(m))))];
-        made.extend(i.peers.iter().map(|m| (m.host, Who::Peer(m.host), m.made_pct)));
-        let fewest = made
-            .into_iter()
-            .filter_map(|(h, w, m)| Some((h, w, m.filter(|m| *m < SLOW_BELOW)?)))
-            .min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
-        if let Some((_, who, made)) = fewest {
-            return slow_verdict(i, who, speed, made);
-        }
-    }
     if let Some(w) = i.waiting_s.filter(|w| *w >= SILENT_S) {
         let whose = match i.peers {
             [p] => format!("{}'s", p.name),
@@ -253,6 +257,20 @@ pub fn decide(i: &Input) -> Verdict {
                 "No records: this machine has waited {w:.1} s for {whose}. The network, or a machine that has stopped."
             ),
         );
+    }
+    let slow = i.speed.filter(|s| *s < SLOW_BELOW);
+    if let Some(speed) = slow {
+        // Every machine's figure as the peers have it (whole percent, `wire::Data::made_pct`),
+        // this one's too, and a tie to the lowest host: every machine names the same one.
+        let mut made = vec![(i.host, Who::Me, i.made_pct.map(|m| f64::from(linknet::wire::made_byte(m))))];
+        made.extend(i.peers.iter().map(|m| (m.host, Who::Peer(m.host), m.made_pct)));
+        let fewest = made
+            .into_iter()
+            .filter_map(|(h, w, m)| Some((h, w, m.filter(|m| *m < SLOW_BELOW)?)))
+            .min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
+        if let Some((_, who, made)) = fewest {
+            return slow_verdict(i, who, speed, made);
+        }
     }
     if let Some(v) = stopped(i) {
         return v;
@@ -360,19 +378,19 @@ fn stopped(i: &Input) -> Option<Verdict> {
     let cap = who_name(i, who, true);
     let line = match who {
         Who::Me => format!(
-            "{cap} stopped for {secs:.1} s: its game ran nothing, and the others waited for it. Not counted as slowness; if it happens often, look at what else this machine runs."
+            "{cap} paused for {secs:.1} s (its program didn't run; often background software): the others waited for it. Not counted as slowness; if it happens often, look at what else this machine runs."
         ),
         Who::Peer(_) => format!(
-            "{cap} stopped for {secs:.1} s: its game ran nothing, and every machine waited for it. Not counted as slowness; its own screen says the same."
+            "{cap} paused for {secs:.1} s (its program didn't run; often background software): every machine waited for it. Not counted as slowness; its own screen says the same."
         ),
     };
     Some(Verdict {
         kind: Kind::Stopped,
         case: Case::Stopped,
         who: Some(who),
-        label: "Stopped",
-        row: format!("{name} · stopped {secs:.1} s"),
-        cause: format!("{cap} stopped for {secs:.1} s"),
+        label: "Paused",
+        row: format!("{name} · paused {secs:.1} s"),
+        cause: format!("{cap} paused for {secs:.1} s"),
         line,
     })
 }
@@ -931,15 +949,75 @@ mod tests {
         ];
         let v = decide(&Input { speed: Some(80.0), ..input(&peers) });
         assert_eq!((v.kind, v.case, v.who), (Kind::Stopped, Case::Stopped, Some(Who::Peer(2))));
-        assert_eq!(v.cause, "Sam stopped for 1.1 s");
-        assert_eq!(v.row, "Sam · stopped 1.1 s");
-        assert!(v.line.starts_with("Sam stopped for 1.1 s: its game ran nothing") && v.wrong(), "{}", v.line);
+        assert_eq!(v.cause, "Sam paused for 1.1 s");
+        assert_eq!(v.row, "Sam · paused 1.1 s");
+        assert!(
+            v.line.starts_with("Sam paused for 1.1 s (its program didn't run; often background software)") && v.wrong(),
+            "{}",
+            v.line
+        );
         let v = decide(&Input { stopped_s: Some(1.1), ..input(&peers) });
         assert_eq!(v.who, Some(Who::Me), "a tie goes to the lowest host");
-        assert!(v.line.starts_with("This machine stopped for 1.1 s"), "{}", v.line);
+        assert!(v.line.starts_with("This machine paused for 1.1 s (its program didn't run"), "{}", v.line);
         // A machine that makes too few frames is slow, a stop or not.
         let slow = [Machine { stopped_s: Some(1.1), ..peer_at(2, "Sam", 0.0, 90.0, 0.0) }];
         assert_eq!(decide(&Input { speed: Some(90.0), ..input(&slow) }).case, Case::Slow);
+    }
+
+    #[test]
+    fn a_short_pause_reads_as_a_pause_not_as_slowness() {
+        // Issue #45: P2's main thread paused 0.2 s; the session's speed over 5 s fell to 97%, but
+        // the frames made leave the pause out (it is a stop), so P2 makes all it is due.
+        let peers = [Machine { stopped_s: Some(0.2), ..peer_at(1, "P2", 0.0, 100.0, 0.0) }];
+        let v = decide(&Input { speed: Some(97.0), ..input(&peers) });
+        assert_eq!((v.kind, v.case, v.who), (Kind::Stopped, Case::Stopped, Some(Who::Peer(1))));
+        assert_eq!(v.cause, "P2 paused for 0.2 s");
+        assert!(
+            v.line.starts_with("P2 paused for 0.2 s (its program didn't run; often background software)"),
+            "{}",
+            v.line
+        );
+        assert!(!v.line.contains("too slow") && !v.line.contains("display or pacing"), "{}", v.line);
+        // The same on its own screen.
+        let p2 = [peer_at(1, "P2", 0.0, 100.0, 0.0)];
+        let v = decide(&Input { speed: Some(97.0), stopped_s: Some(0.2), ..input(&p2) });
+        assert_eq!(v.case, Case::Stopped);
+        assert!(v
+            .line
+            .starts_with("This machine paused for 0.2 s (its program didn't run; often background software)"));
+        // Several pauses of different lengths: the longest is named.
+        let peers = [Machine { stopped_s: Some(0.23), ..peer_at(1, "P2", 0.0, 100.0, 0.0) }];
+        assert_eq!(decide(&Input { stopped_s: Some(0.07), ..input(&peers) }).cause, "P2 paused for 0.2 s");
+        // A genuinely slow machine (it makes 92% of its frames with no stop, or with one) stays
+        // "too slow": sustained shortfall is not a pause.
+        let slow = [peer_at(1, "P2", 0.0, 92.0, 0.0)];
+        let v = decide(&Input { speed: Some(92.0), ..input(&slow) });
+        assert_eq!((v.case, v.who), (Case::Slow, Some(Who::Peer(1))));
+        assert!(v.line.contains("is too slow"), "{}", v.line);
+        let slow = [Machine { stopped_s: Some(0.2), ..peer_at(1, "P2", 0.0, 96.0, 0.0) }];
+        assert_eq!(decide(&Input { speed: Some(96.0), ..input(&slow) }).case, Case::Slow);
+        // A fast machine with fast emulation that is slow stays slow too (the display hint is
+        // for a sustained shortfall only).
+        let sam = [peer("Sam", 0.0, 100.0, 0.0)];
+        let me = Input { speed: Some(95.0), made_pct: Some(95.0), emulate_ms: Some(1.4), ..input(&sam) };
+        assert!(decide(&me).line.contains("check its display or pacing"));
+    }
+
+    #[test]
+    fn a_wait_for_records_outranks_a_stale_slow_figure() {
+        // Issue #45: the others dropped this machine; it sits on its frame, the figures it holds
+        // (P2 at 98%, 0% speed) are stale. "No records" must win over "too slow".
+        let peers = [peer_at(1, "P2", 0.0, 98.0, 0.0)];
+        let stale = Input { speed: Some(0.0), waiting_s: Some(138.0), ..input(&peers) };
+        let v = decide(&stale);
+        assert_eq!((v.kind, v.case), (Kind::Network, Case::Silent), "{}", v.line);
+        assert!(v.line.starts_with("No records: this machine has waited 138.0 s for P2's"), "{}", v.line);
+        // And over a stop still in the news.
+        let stopped = [Machine { stopped_s: Some(0.2), ..peer_at(1, "P2", 0.0, 98.0, 0.0) }];
+        assert_eq!(decide(&Input { waiting_s: Some(3.0), ..input(&stopped) }).case, Case::Silent);
+        // Not waiting any more: slow again, as before.
+        let p2 = [peer_at(1, "P2", 0.0, 90.0, 0.0)];
+        assert_eq!(decide(&Input { speed: Some(90.0), ..input(&p2) }).case, Case::Slow);
     }
 
     #[test]

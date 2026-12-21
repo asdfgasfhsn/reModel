@@ -420,9 +420,13 @@ fn issue_54_a_machine_that_stops_a_moment_is_named_as_stopped_not_slow() {
         let on = s.iter().find(|v| v.1 == Case::Stopped).unwrap().0;
         let off = s.iter().find(|v| v.0 > on && v.1 == Case::Fine).unwrap().0;
         assert!(on < 45.0 && off - on >= 2.0 && off < 52.0, "machine {i}: shown {on:.1} to {off:.1} s");
-        let line = w.m[i].end.logged.iter().find(|l| l.contains("stopped")).cloned().unwrap_or_default();
+        let line = w.m[i].end.logged.iter().find(|l| l.contains("paused")).cloned().unwrap_or_default();
         let name = if i == 2 { "This machine" } else { "p3" };
-        assert!(line.starts_with(&format!("{name} stopped for 1.1 s")), "machine {i}: {:?}", w.m[i].end.logged);
+        assert!(
+            line.starts_with(&format!("{name} paused for 1.1 s (its program didn't run; often background software)")),
+            "machine {i}: {:?}",
+            w.m[i].end.logged
+        );
         assert_eq!(w.m[i].trace.d_path.len(), 1, "machine {i}: D moved: {}", w.m[i].trace.d_text());
     }
 }
@@ -440,4 +444,53 @@ fn issue_54_a_machine_slow_all_the_time_is_still_too_slow() {
         assert_eq!(cases_from(&w, i, 60.0), [(Case::Slow, Some(who))], "machine {i}: {:?}", seq(&w, i));
         assert!(seq(&w, i).iter().all(|v| v.1 != Case::Stopped), "machine {i}: {:?}", seq(&w, i));
     }
+}
+
+#[test]
+fn issue_45_pauses_of_70_to_230_ms_read_as_pauses_never_as_slow() {
+    // P2's main thread paused 70 to 230 ms (several in a few seconds, then one now and then):
+    // on every machine P2 is named as paused (the longest of the last 5 s), never too slow, and
+    // never anything but fine afterwards; D stays.
+    let mut plans: Vec<Plan> = (0..3).map(|i| Plan::at(0.003 * i as f64)).collect();
+    plans[1].stops = vec![(40.0, 0.146), (40.4, 0.136), (41.2, 0.068), (41.9, 0.09), (42.5, 0.077), (80.0, 0.23)];
+    let mut w = world(3, &Lobby::default(), plans, |n| n.set_all(lo()));
+    w.run_until(110.0);
+    report("pauses", &w);
+    for i in 0..3 {
+        let who = if i == 1 { Who::Me } else { Who::Peer(1) };
+        let s = seq(&w, i);
+        assert!(s.iter().all(|v| v.1 != Case::Slow), "machine {i}: {s:?}");
+        assert!(s.iter().any(|v| v.1 == Case::Stopped && v.2 == Some(who)), "machine {i}: {s:?}");
+        assert_eq!(s.last().map(|v| v.1), Some(Case::Fine), "machine {i}: {s:?}");
+        let line = w.m[i].end.logged.iter().find(|l| l.contains("paused for")).cloned().unwrap_or_default();
+        let name = if i == 1 { "This machine" } else { "p2" };
+        assert!(
+            line.starts_with(&format!("{name} paused for 0."))
+                && line.contains("(its program didn't run; often background software)"),
+            "machine {i}: {:?}",
+            w.m[i].end.logged
+        );
+        assert_eq!(w.m[i].trace.d_path.len(), 1, "machine {i}: D moved: {}", w.m[i].trace.d_text());
+    }
+}
+
+#[test]
+fn issue_45_a_long_wait_is_no_records_never_a_stale_too_slow() {
+    // P2 makes 97% of its frames from 10 s (the host may name it slow). At 20 s nothing from
+    // either joiner reaches the host any more: it waits on its frame (the 12 s timeout), and its
+    // verdict must read "no records" from a few seconds in, not stay at "P2 too slow".
+    let mut plans: Vec<Plan> = (0..3).map(|i| Plan::at(0.003 * i as f64)).collect();
+    plans[1] = plans[1].clone().slow_from(10.0, 0.97);
+    let mut w = world(3, &Lobby::default(), plans, |n| n.set_all(lo()));
+    w.run_until(20.0);
+    w.net.set_link(1, 0, Faults { loss_pct: 100.0, ..Faults::default() });
+    w.net.set_link(2, 0, Faults { loss_pct: 100.0, ..Faults::default() });
+    w.run_until(31.0);
+    report("long wait", &w);
+    let s = seq(&w, 0);
+    let silent = s.iter().find(|v| v.0 > 20.0 && v.1 == Case::Silent).map(|v| v.0);
+    let silent = silent.unwrap_or_else(|| panic!("the host never read no records: {s:?}"));
+    assert!(silent < 26.0, "no records shown at {silent:.1} s: {s:?}");
+    assert!(s.iter().all(|v| !(v.0 > silent && v.1 == Case::Slow)), "{s:?}");
+    assert_eq!(s.last().map(|v| v.1), Some(Case::Silent), "{s:?}");
 }
