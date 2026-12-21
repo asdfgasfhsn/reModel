@@ -594,9 +594,7 @@ HUD's speed is a dial), so the speed is confirmed as motion only.
 - *Left out:* the airborne flag (`0x509E65`, a byte: 1 at most samples of a
   run that jumps every 60 frames, not shown to be the air), the trick points
   (`0x5DCD70`: matched a pop-up once and read 0 under another) and the score
-  (`0x582FC0`, a counter; no bind wants it). *Not found:* a low-time state
-  (the clock number's yellow ring appears by 1 s; where it starts is not
-  known, so the table has no `game.time_low`), and the START and SELECT lamp
+  (`0x582FC0`, a counter; no bind wants it). *Not found:* the START and SELECT lamp
   bits (the test menu's OUTPUT TEST lists START, SELECT LEFT, SELECT RIGHT
   and six more lamps; the register bits are not read yet, so a frame lights its
   deck lamps from the controls, `input.start`, `input.sel1` and `input.sel2`).
