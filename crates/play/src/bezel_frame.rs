@@ -655,13 +655,16 @@ pub fn stems(game: &'static romset::Game) -> Vec<String> {
 }
 
 /// The frame files in `dir` that apply to `game`, in lookup order: for
-/// each name in `stems`, the first of `.png`, `.webp`, `.jpg`, `.jpeg`.
+/// each name in `stems`, each of `.png`, `.webp`, `.jpg`, `.jpeg` that
+/// exists, in that order (so a name whose first file cannot be used falls to
+/// its next before the lookup goes on to the next name).
 pub fn files(dir: &Path, game: &'static romset::Game) -> Vec<PathBuf> {
     stems(game)
         .iter()
-        .filter_map(|stem| {
-            ["png", "webp", "jpg", "jpeg"].iter().map(|e| dir.join(format!("{stem}.{e}"))).find(|p| p.is_file())
+        .flat_map(|stem| {
+            ["png", "webp", "jpg", "jpeg"].into_iter().map(move |e| dir.join(format!("{stem}.{e}")))
         })
+        .filter(|p| p.is_file())
         .collect()
 }
 
@@ -2310,6 +2313,25 @@ mod tests {
         assert!(plain_name("kind-driving.png"));
         assert_eq!(lookup(&d, game, "missing.png").unwrap().name, "daytona.png");
         assert_eq!(listed(&d, game).first().map(String::as_str), Some("daytona.png"));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A name whose first file cannot be used falls to its other extensions
+    /// before the lookup goes on to the next name.
+    #[test]
+    fn a_name_tries_its_other_extensions_before_the_next_name() {
+        let game = romset::games::find("daytona").unwrap();
+        let d = dir("extensions");
+        put(&d, "default.png", true);
+        // daytona.png is not an image; daytona.webp is the same frame as a PNG's bytes
+        // under another name is not decodable either, so use a real second file: a PNG
+        // saved with the .webp extension is read by what it starts with.
+        std::fs::write(d.join("daytona.png"), b"not an image").unwrap();
+        let px = frame(200, 120, (30, 20, 170, 100));
+        std::fs::write(d.join("daytona.webp"), png::encode_rgba(200, 120, &px)).unwrap();
+        assert_eq!(lookup(&d, game, "").unwrap().name, "daytona.webp");
+        std::fs::remove_file(d.join("daytona.webp")).unwrap();
+        assert_eq!(lookup(&d, game, "").unwrap().name, "default.png");
         std::fs::remove_dir_all(&d).ok();
     }
 

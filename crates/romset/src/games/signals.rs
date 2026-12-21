@@ -263,7 +263,7 @@ fn word(a: &str, bad: &dyn Fn(&str) -> String) -> Result<Word, String> {
         _ => (None, None),
     };
     let (Some(addr), Some(width)) = (addr, width) else { return Err(bad("want ADDR:b|w|l[:signed|:float]")) };
-    if addr.fract() != 0.0 || addr < 0.0 {
+    if addr.fract() != 0.0 || addr < 0.0 || addr > f64::from(u32::MAX) {
         return Err(bad("ADDR is an address"));
     }
     let kind = match parts.get(2).copied() {
@@ -494,6 +494,9 @@ mod tests {
         assert_eq!(t.gates.len(), 1);
         for bad in [
             "game.speed|0x10:q|1|n",
+            "game.speed|4294967296:w|1|n",
+            "game.speed|99999999999999:w|1|n",
+            "game.speed|0x1FFFFFFFF:w|1|n",
             "game.speed|0x10:w:float|1|n",
             "game.speed|0x10:w:signed:x|1|n",
             "game.speed|0x10:w|0|n",

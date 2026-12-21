@@ -32,6 +32,9 @@ pub struct Picture {
 /// before anything is decoded (16384 square is already a gigabyte).
 pub const MAX_FILE_SIDE: usize = 16384;
 
+/// The most pixels a picture file may have in all (64 million: 256 MB of RGBA).
+pub const MAX_FILE_PIXELS: usize = 64_000_000;
+
 /// The smallest side a cover may have: under it there is nothing to crop.
 pub const MIN_COVER_SIDE: usize = 16;
 
@@ -87,10 +90,14 @@ fn be16(b: &[u8], o: usize) -> Option<usize> {
 
 /// Decode a PNG, WebP or JPEG file by what it starts with.
 pub fn decode_file(bytes: &[u8]) -> Result<Picture, String> {
-    if let Some([w, h]) = header_size(bytes) {
-        if w.max(h) > MAX_FILE_SIDE {
-            return Err(format!("{w}x{h} pixels is over the {MAX_FILE_SIDE} a side the player decodes"));
-        }
+    let Some([w, h]) = header_size(bytes) else {
+        return Err("not a PNG, WebP or JPEG image, or its size cannot be read from its header".into());
+    };
+    if w.max(h) > MAX_FILE_SIDE {
+        return Err(format!("{w}x{h} pixels is over the {MAX_FILE_SIDE} a side the player decodes"));
+    }
+    if w.saturating_mul(h) > MAX_FILE_PIXELS {
+        return Err(format!("{w}x{h} pixels is over the {} million pixels the player decodes", MAX_FILE_PIXELS / 1_000_000));
     }
     if bytes.starts_with(b"\x89PNG") {
         let i = png::decode(bytes)?;
@@ -222,6 +229,25 @@ mod tests {
         assert_eq!(super::header_size(&webp), Some([20000, 10]));
         let jpg = [0xFF, 0xD8, 0xFF, 0xC0, 0, 17, 8, 0x4E, 0x20, 0x00, 0x0A, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1];
         assert_eq!(super::header_size(&jpg), Some([10, 20000]));
+    }
+
+    #[test]
+    fn a_picture_with_too_many_pixels_or_no_readable_header_is_refused() {
+        // 10000 x 10000: each side is allowed, the area (100 million) is not.
+        let mut area = png::encode_rgba(32, 48, &vec![255; 32 * 48 * 4]);
+        area[16..20].copy_from_slice(&10000u32.to_be_bytes());
+        area[20..24].copy_from_slice(&10000u32.to_be_bytes());
+        assert!(super::decode_file(&area).err().is_some_and(|e| e.contains("million pixels")));
+        // Just under the cap on both is not refused for its size (the data is short, so it fails later).
+        let mut fits = area.clone();
+        fits[16..20].copy_from_slice(&8000u32.to_be_bytes());
+        fits[20..24].copy_from_slice(&8000u32.to_be_bytes());
+        assert!(!super::decode_file(&fits).err().is_some_and(|e| e.contains("million") || e.contains("a side")));
+        // No readable size: nothing is decoded, and nothing panics.
+        for bad in [&b""[..], b"\x89PNG", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR", b"RIFF\0\0\0\0WEBPVP8X", b"\xFF\xD8\xFF", b"GIF89a....", b"hello"] {
+            let e = super::decode_file(bad).err().expect("refused");
+            assert!(e.contains("size cannot be read"), "{e}");
+        }
     }
 
     #[test]

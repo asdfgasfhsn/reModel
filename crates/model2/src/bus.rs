@@ -2562,6 +2562,78 @@ mod tests {
         b
     }
 
+    /// `peek` shows the output registers as bytes at `OUTPUT_WINDOW + N`: the
+    /// original board's 64, the later boards' 16, and nothing past the end.
+    #[test]
+    fn the_output_registers_peek_at_their_window() {
+        use romset::signal_port::SignalPort;
+        let mut b = bus("daytona");
+        assert_eq!(b.output_regs().len(), M2_IO_REGS);
+        b.m2_io.as_mut().unwrap()[5] = 0x20;
+        b.m2_io.as_mut().unwrap()[M2_IO_REGS - 1] = 0x81;
+        assert_eq!(b.peek(OUTPUT_WINDOW + 5, 1), Some(0x20));
+        assert_eq!(b.peek(OUTPUT_WINDOW, 1), Some(0));
+        let last = M2_IO_REGS as u32 - 1;
+        assert_eq!(b.peek(OUTPUT_WINDOW + last, 1), Some(0x81));
+        // Wider reads are little-endian over successive registers; one that runs off the end is None.
+        b.m2_io.as_mut().unwrap()[6] = 0x01;
+        assert_eq!(b.peek(OUTPUT_WINDOW + 5, 2), Some(0x0120));
+        assert_eq!(b.peek(OUTPUT_WINDOW + last - 3, 4), Some(0x8100_0000));
+        assert_eq!(b.peek(OUTPUT_WINDOW + last - 2, 4), None);
+        assert_eq!(b.peek(OUTPUT_WINDOW + M2_IO_REGS as u32, 1), None);
+        assert_eq!(b.peek(OUTPUT_WINDOW + 0x1000, 1), None);
+        assert_eq!(b.signal_outputs()[5], 0x20);
+
+        // The later boards have the 315-5649's 16 ports.
+        let mut h = bus("hotd");
+        assert_eq!(h.output_regs().len(), 16);
+        h.io_latch[5] = 0x04;
+        h.io_latch[15] = 0xC0;
+        assert_eq!(h.peek(OUTPUT_WINDOW + 5, 1), Some(0x04));
+        assert_eq!(h.peek(OUTPUT_WINDOW + 15, 1), Some(0xC0));
+        assert_eq!(h.peek(OUTPUT_WINDOW + 16, 1), None);
+        assert_eq!(h.peek(OUTPUT_WINDOW + 12, 4), Some(0xC000_0000));
+        assert_eq!(h.peek(OUTPUT_WINDOW + 13, 4), None);
+        // Memory below the window is as before.
+        assert!(h.peek(0x500000, 4).is_some());
+    }
+
+    /// The surround's view of a board: only work RAM, read inside its bounds,
+    /// and a game with one `view` button has it as view 1.
+    #[test]
+    fn the_signal_port_reads_work_ram_inside_its_bounds_and_the_controls() {
+        use romset::signal_port::SignalPort;
+        let mut b = bus("srallyc");
+        let ram0 = b.work_ram()[0].1.len();
+        let ram1 = b.work_ram()[1].1.len();
+        assert_eq!((ram0, ram1), (0x40000, 0x100000));
+        assert_eq!(b.signal_ram(0x20_0000, 4).map(<[u8]>::len), Some(4));
+        assert!(b.signal_ram(0x20_0000 + ram0 as u32 - 4, 4).is_some());
+        assert!(b.signal_ram(0x20_0000 + ram0 as u32 - 3, 4).is_none(), "off the end of the first RAM");
+        assert!(b.signal_ram(0x50_0000 + ram1 as u32 - 2, 2).is_some());
+        assert!(b.signal_ram(0x50_0000 + ram1 as u32 - 1, 2).is_none());
+        assert!(b.signal_ram(0x1F_FFFC, 8).is_none(), "below the RAM, even where it would reach into it");
+        assert!(b.signal_ram(0x24_0000, 1).is_none(), "between the two");
+        assert!(b.signal_ram(0x0, 1).is_none());
+        assert!(b.signal_ram(u32::MAX, 4).is_none());
+        // The bytes are the RAM's own.
+        let mut ram = vec![0u8; 0];
+        ram.extend_from_slice(b.work_ram()[1].1);
+        assert_eq!(b.signal_ram(0x50_0010, 2), Some(&ram[0x10..0x12]));
+
+        // Sega Rally has one `view` button: it is view 1. A button is down when its port bit is 0.
+        let c = b.controls;
+        let view = c.button("view").expect("one view button");
+        assert!(c.button("view1").is_none());
+        let idle = b.signal_controls();
+        assert_eq!(idle.view, [0.0; 4]);
+        b.inputs[view.port as usize] &= !view.bit;
+        let held = b.signal_controls();
+        assert_eq!(held.view, [1.0, 0.0, 0.0, 0.0]);
+        b.inputs[view.port as usize] |= view.bit;
+        assert_eq!(b.signal_controls().view, [0.0; 4]);
+    }
+
     /// The link board's heartbeat (bit 7 of 0x1A14002) changes once a frame,
     /// `LINK_BEAT_PHASE` cycles after the vblank: after the vblank handler's
     /// read (a few cycles in) and well before a frame's end, so the game's
