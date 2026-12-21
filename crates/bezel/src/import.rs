@@ -316,8 +316,7 @@ fn alpha_window(w: usize, h: usize, rgba: &[u8], notes: &mut Vec<String>) -> Opt
             }
             // Stack of (start, height) for the largest rectangle under this row's histogram.
             let mut stack: Vec<(usize, usize)> = Vec::new();
-            for i in 0..=bw {
-                let cur = if i < bw { height[i] } else { 0 };
+            for (i, cur) in height.iter().copied().chain(std::iter::once(0)).enumerate() {
                 let mut start = i;
                 while let Some(&(s, hh)) = stack.last() {
                     if hh <= cur {
