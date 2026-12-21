@@ -87,6 +87,9 @@ so a file named `.png` that is really an SVG never reaches it.
 | `openrouter` | OpenRouter's images endpoint: `POST https://openrouter.ai/api/v1/images` | `OPENROUTER_API_KEY`; `BEZEL_GEN_MODEL` (required); optional `BEZEL_GEN_ASPECT` (default `16:9`), `BEZEL_GEN_SIZE`, `BEZEL_GEN_QUALITY` | `BEZEL_GEN_MODEL=vendor/image-model make bezel-gen NAME=vf2-arena BACKEND=openrouter` |
 | `comfyui` | a ComfyUI server: queue a workflow, wait, fetch the image | `BEZEL_GEN_COMFYUI_WORKFLOW` (an API-format workflow whose prompt text is `__PROMPT__`); `BEZEL_GEN_COMFYUI_URL` (default `http://127.0.0.1:8188`); optional `BEZEL_GEN_TIMEOUT` seconds (900) | `BEZEL_GEN_COMFYUI_WORKFLOW=flow.json make bezel-gen NAME=vf2-arena BACKEND=comfyui` |
 
+If `codex` is a shim that cannot run (a version manager's "shim fallback recursion" error), put the real binary
+first on `PATH`, or give the whole command as `BEZEL_GEN_CMD_CODEX` (below).
+
 Notes on the three API backends:
 
 - The `openai` backend covers any server that speaks that API, local or
@@ -191,6 +194,7 @@ lamps. The last word is:
 | What | Meaning |
 |---|---|
 | `steady N` | a constant brightness N (0 to 1) |
+| `none` | no generated bind: the recipe's own `bind =` lines drive the lamp (a lamp with no WHAT is `steady 0.5`) |
 | `start [LO HI]` | the cabinet's start lamp: the game's `lamp.start` where its table has it, else the start button, from LO to HI (default 0.3 to 1) |
 | `view1` to `view4`, `start2`, `leader`, `danger`, `brake`, `winner1`, `winner2` | the game's own lamp of that name where its table has it. `view1` to `view4` fall back to the button of that name; the others have no control to fall back to and become steady 0.3 |
 | `playing [LO HI]` | lit while a credit is in play (`game.playing`), else the start button |
@@ -229,8 +233,9 @@ the signals the game's table provides and uses them where they exist:
   no constant, so a `steady` value is a bind whose two outputs are equal
   (`bind = fl1 input.start 0 1 0.75 0.75`).
 
-For Top Skater, which has no signal table, every bind is a control or a
-constant, and the tool says so:
+For Top Skater, whose table has the speed, the clock, the play gate and the
+wipe-out but no lamp outputs, a lamp that asks for `start` falls to the
+control, and the tool says so:
 
 ```
 note: start: lamp.start is not in the game's table: the control input.start stands in
@@ -310,9 +315,9 @@ out/bezel-art/frames/topskatr-park/topskatr.webp
 0 errors, 0 warnings
 ```
 
-Top Skater has no signal table, so every bind there is one of the controls
-(`input.*`) or a steady value, and the recipe's `lamp.start` is replaced by
-`input.start` (the sidecar tool says so). The image is what you generate: it
+Top Skater's table has no lamp outputs, so the recipe's `lamp.start` is
+replaced by `input.start` (the sidecar tool says so), and the recipe's
+steady streaks are a steady value. The image is what you generate: it
 differs from run to run, so the window and sizes above are those of the one
 this was made from.
 
@@ -338,7 +343,9 @@ and a picture for each shape and state. It needs the game's ROM set and
 `DIR=` draws every PNG and WebP in a folder; one not named for a set needs
 `GAME=SET`. `SHEET_OPTS` takes `--frames N` (in play; 3000, or the recipe's
 `frames = N`), `--idle-frames N` (300, or `idle_frames`) and
-`--sizes 1920x1080,2560x1080`. A shape that failed says so in its cell, with
+`--sizes 1920x1080,2560x1080` (a size may end in `/16:9`, as `2560x1080/16:9`, to draw the Aspect 16:9 picture there) and
+`--play-input SCRIPT` (what the in-play shots do, a script such as `coin-start,gas=0xff@2300-99999` or a file holding one,
+instead of `coin-start`: the racers want the accelerator held). A shape that failed says so in its cell, with
 the log beside the page.
 
 When a frame is right, put its image and `.txt` in the `bezels` folder of the

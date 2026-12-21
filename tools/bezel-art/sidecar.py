@@ -53,6 +53,9 @@ def lamp_binds(name, what, provided):
     word = w[0] if w else "steady"
     nums = w[1:]
     notes = []
+    if word == "none":
+        # The recipe's own `bind =` lines drive this lamp: nothing is generated for it.
+        return [], notes
     try:
         vals = [float(v) for v in nums]
     except ValueError:
@@ -84,7 +87,7 @@ def lamp_binds(name, what, provided):
         if not (provided and "game.playing" in provided):
             notes.append(f"{name}: game.playing is not in the game's table: the start button stands in")
         return out, notes
-    raise R.RecipeError(f"lamp {name}: unknown WHAT '{word}' (steady N, playing, or one of {', '.join(OUTPUT_LAMPS)})")
+    raise R.RecipeError(f"lamp {name}: unknown WHAT '{word}' (steady N, none, playing, or one of {', '.join(OUTPUT_LAMPS)})")
 
 
 def leading_comments(text):

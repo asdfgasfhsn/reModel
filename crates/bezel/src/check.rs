@@ -421,6 +421,10 @@ fn spec_report(
     }
     // Per target: does any candidate (non-add) bind have its signal in the game?
     let mut works: Vec<(String, bool)> = Vec::new();
+    // A skipped candidate bind is a warning only where its target has no other line that works: the next
+    // line of a fallback chain (`lamp.view1`, then `input.view1`) is how a frame serves games with and
+    // without the signal, so it is said once in the bind's own line, not as a warning for each.
+    let mut pending: Vec<(String, Vec<String>)> = Vec::new();
     for b in &sp.binds {
         let sig = b.signal.as_str();
         let [il, ih, ol, oh] = b.remap;
@@ -479,13 +483,24 @@ fn spec_report(
             line.push_str("  (a steady value: out_lo = out_hi)");
         }
         r.info(line);
-        for w in later {
-            r.warn(w);
+        if b.add {
+            for w in later {
+                r.warn(w);
+            }
+        } else if !later.is_empty() {
+            pending.push((b.target.clone(), later));
         }
         if !b.add {
             match works.iter_mut().find(|w| w.0 == b.target) {
                 Some(w) => w.1 |= available,
                 None => works.push((b.target.clone(), available)),
+            }
+        }
+    }
+    for (t, ws) in pending {
+        if !works.iter().any(|w| w.0 == t && w.1) {
+            for w in ws {
+                r.warn(w);
             }
         }
     }
@@ -600,12 +615,32 @@ mod tests {
         let r = check(&p, None);
         assert!(r.errors() >= 1 && r.mentions("unknown signal game.speeed"), "{}", r.render());
         assert!(!r.mentions("known: "), "the list of signals is not repeated");
-        assert!(r.mentions("daytona's table does not provide game.rpm"), "{}", r.render());
+        assert!(r.mentions("[not in daytona's table: skipped]"), "{}", r.render());
+        assert!(
+            !r.mentions("daytona's table does not provide game.rpm"),
+            "input.gas serves the target: {}",
+            r.render()
+        );
         // --game checks the same file against another game's table.
         let r = check(&p, Some("hotd"));
-        assert!(r.mentions("hotd's table does not provide game.rpm"));
+        assert!(r.mentions("[not in hotd's table: skipped]"));
         let r = check(&p, Some("nosuchgame"));
         assert!(r.mentions("not a game set"));
+    }
+
+    #[test]
+    fn a_fallback_chain_that_the_game_can_serve_is_not_a_warning() {
+        let d = dir("chain");
+        let p = put(&d, "daytona.png", &frame_png(400, 300, [60, 30, 340, 240]));
+        put(&d, "daytona.txt", b"lamp = a 1,260,20,20 #fff\nbind = a lamp.view1\nbind = a input.view1 0 1 0.12 1\n");
+        assert!(!check(&p, None).mentions("does not provide"), "daytona has lamp.view1");
+        let r = check(&p, Some("srallyc"));
+        assert!(r.mentions("[not in srallyc's table: skipped]") && !r.mentions("does not provide"), "{}", r.render());
+        // With no line that works, each skipped bind is a warning and the target is too.
+        put(&d, "daytona.txt", b"lamp = a 1,260,20,20 #fff\nbind = a lamp.view1\nbind = a lamp.leader\n");
+        let r = check(&p, Some("srallyc"));
+        assert!(r.mentions("a <- lamp.view1: srallyc's table does not provide lamp.view1"), "{}", r.render());
+        assert!(r.mentions("target a: none of its binds has a signal"));
     }
 
     #[test]

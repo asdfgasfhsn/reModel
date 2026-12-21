@@ -10,7 +10,10 @@ sway (tools/headless-sway: no window, its own data folder), then put in an
 HTML page in out/scratch/bezel-sheet/. Needs PLAY (the remodel-play binary)
 and ROM (the game's ROM set); `make bezel-sheet` sets them.
 Options: --game SET (for frames not named for a set), --frames N (in play),
---idle-frames N, --sizes WxH,WxH.
+--idle-frames N, --sizes WxH,WxH (a size may end in /ASPECT: 2560x1080/16:9 draws
+the Aspect 16:9 picture there, the others the 4:3 one), --play-input SCRIPT
+(the input of the in-play shots, a script such as `coin-start,gas=0xff@2300-99999`
+or a file holding one; default coin-start).
 Standard library only.
 """
 import html
@@ -72,6 +75,10 @@ def main(argv):
     game = opt("--game")
     frames = opt("--frames")
     idle = opt("--idle-frames")
+    play_input = opt("--play-input")
+    if play_input and os.path.isfile(play_input):
+        with open(play_input) as f:
+            play_input = f.read().strip()
     sizes = (opt("--sizes") or ",".join(SIZES)).split(",")
     d = opt("--dir")
     play, rom, remodel = os.environ.get("PLAY"), os.environ.get("ROM", "rom"), os.environ.get("REMODEL")
@@ -134,15 +141,19 @@ def main(argv):
             if st == stem or (st not in stems and not f.lower().endswith(".txt")):
                 shutil.copy(os.path.join(fdir, f), stage)
         for state, inp, _ in STATES:
+            if inp and play_input:
+                inp = play_input
             for s in sizes:
-                shot = f"{os.path.splitext(fname)[0]}-{state.replace(' ', '')}-{s}.png"
-                cmd = [os.path.join(R.ROOT, "tools", "headless-sway"), "-r", f"{s}@60Hz", "-t", "900", "--",
-                       os.path.join(R.HERE, "shot.sh"), stage, play, rom, g, s, os.path.join(out, shot), str(counts[state])]
+                px, _, aspect = s.partition("/")
+                shot = f"{os.path.splitext(fname)[0]}-{state.replace(' ', '')}-{s.replace('/', '-').replace(':', '_')}.png"
+                cmd = [os.path.join(R.ROOT, "tools", "headless-sway"), "-r", f"{px}@60Hz", "-t", "900", "--",
+                       os.path.join(R.HERE, "shot.sh"), stage, play, rom, g, px, os.path.join(out, shot), str(counts[state])]
                 if inp:
                     cmd.append(inp)
                 log = os.path.join(out, shot[:-4] + ".log")
                 with open(log, "w") as lf:
-                    rc = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT).returncode
+                    rc = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT,
+                                        env=dict(os.environ, SHOT_ASPECT=aspect or "4:3")).returncode
                 if rc == 0 and os.path.isfile(os.path.join(out, shot)):
                     cells[(state, s)] = shot
                     print(f"{label} {state} {s}: {shot}")

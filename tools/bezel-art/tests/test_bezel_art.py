@@ -156,6 +156,14 @@ class Sidecars(unittest.TestCase):
         self.assertTrue(any("no control stands for it" in n for n in notes), notes)
         self.assertIn("bind = l input.start 0 1 0.3 0.3", text)
 
+    def test_a_lamp_with_none_has_only_the_recipes_own_binds(self):
+        r = R.parse("source = a\nwindow = 1,2,3,4\nlamp = n 1,2,3,4 #fff none\nlamp = d 9,9,3,4 #fff\n"
+                    "bind = n game.wipeout 0 1 0.4 0\n")
+        text, notes = S.generate(r, {"game.wipeout"})
+        b = self.binds(text)
+        self.assertEqual(b, ["bind = d input.start 0 1 0.5 0.5", "bind = n game.wipeout 0 1 0.4 0"])
+        self.assertEqual(notes, [])
+
     def test_unknown_what_is_refused(self):
         r = R.parse("source = a\nwindow = 1,2,3,4\nlamp = l 1,2,3,4 #fff glow\n")
         with self.assertRaises(R.RecipeError):
