@@ -3,7 +3,7 @@
 //! program's test menu writes it, and the bytes its own test menu changed (found by running it).
 //! The parents' data and the other variants' are in `link.rs`.
 
-use crate::{FreePlayByte, LinkPlay, LinkSettings, RecordCrc, SettingsStore};
+use crate::{FreePlayByte, LinkPlay, LinkSettings, MasterLeaves, RecordCrc, SettingsStore};
 
 /// The start value of the "S32A" records' checksum (`docs/hw/eeprom-records.md`).
 const S32A_SEED: u32 = 0xdebd_ec00;
@@ -43,6 +43,7 @@ pub static DAYTONAS: LinkPlay = LinkPlay {
     ghost_sum: Some(0x3c),
     free_play: Some(DAYTONA_FREE_PLAY),
     node_bytes: None,
+    master_leaves: MasterLeaves::Unknown,
 };
 
 /// `daytonase` (Special Edition), version 3: the I/O board's 128-byte record as the parent's (link ID at byte `0x0B`,
@@ -80,6 +81,7 @@ pub static DAYTONASE: LinkPlay = LinkPlay {
     ghost_sum: Some(0x3c),
     free_play: Some(DAYTONA_FREE_PLAY),
     node_bytes: None,
+    master_leaves: MasterLeaves::Unknown,
 };
 
 /// COIN ASSIGNMENT, COIN/CREDIT SETTING #27 "FREE PLAY" in `daytonas` and `daytonase` (docs/games/daytona.md),
@@ -124,6 +126,7 @@ pub static INDY500D: LinkPlay = LinkPlay {
     ghost_sum: None,
     free_play: Some(INDY500D_FREE_PLAY),
     node_bytes: None,
+    master_leaves: MasterLeaves::Unknown,
 };
 
 /// `indy500to` (Twin, older): the "S32A" record in the EEPROM, 36 bytes at `0x08` and its copy at `0x2C`
@@ -158,6 +161,7 @@ pub static INDY500TO: LinkPlay = LinkPlay {
     ghost_sum: None,
     free_play: Some(INDY500TO_FREE_PLAY),
     node_bytes: None,
+    master_leaves: MasterLeaves::Unknown,
 };
 
 /// COIN ASSIGNMENTS, COIN/CREDIT SETTING #27 "FREE PLAY" in `indy500d` (default #17, 3 coins 1 credit):

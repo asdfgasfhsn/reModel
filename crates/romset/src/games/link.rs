@@ -3,7 +3,7 @@
 //! (`docs/hw/link-board.md`). Used by `model2::link::LinkHub` and `remodel
 //! link-run`; games without an entry have no linked play.
 
-use crate::{FreePlayByte, LinkPlay, LinkSettings, RecordCrc, SettingsStore, EEPROM_BYTES};
+use crate::{FreePlayByte, LinkPlay, LinkSettings, MasterLeaves, RecordCrc, SettingsStore, EEPROM_BYTES};
 
 /// The linked-play data of game `id`, if it has been looked at.
 pub fn link_play(id: &str) -> Option<&'static LinkPlay> {
@@ -62,6 +62,8 @@ static SRALLYC: LinkPlay = LinkPlay {
     ghost_sum: None,
     free_play: Some(SRALLYC_FREE_PLAY),
     node_bytes: None,
+    // docs/play.md, "When a player leaves": the race and its results finish; car select waits.
+    master_leaves: MasterLeaves::NextGameWaits,
 };
 
 /// `srallyc` COIN ASSIGNMENTS, COIN/CREDIT SETTING #26 "FREE PLAY"
@@ -109,6 +111,8 @@ static DAYTONA: LinkPlay = LinkPlay {
     ghost_sum: Some(0x3c),
     free_play: Some(DAYTONA_FREE_PLAY),
     node_bytes: None,
+    // docs/play.md, "When a player leaves": the slave's lap count stops and its clock runs on.
+    master_leaves: MasterLeaves::RaceStalls,
 };
 
 /// `daytona` COIN ASSIGNMENT, COIN/CREDIT SETTING #27 "FREE PLAY"
@@ -157,6 +161,7 @@ static MANXTT: LinkPlay = LinkPlay {
     ghost_sum: None,
     free_play: Some(MANXTT_FREE_PLAY),
     node_bytes: None,
+    master_leaves: MasterLeaves::Unknown,
 };
 
 /// `manxtt` COIN ASSIGNMENTS, COIN/CREDIT SETTING #27 "FREE PLAY"
@@ -205,6 +210,7 @@ static INDY500: LinkPlay = LinkPlay {
     ghost_sum: None,
     free_play: Some(INDY500_FREE_PLAY),
     node_bytes: None,
+    master_leaves: MasterLeaves::Unknown,
 };
 
 /// `indy500` COIN ASSIGNMENTS, COIN/CREDIT SETTING #27 "FREE PLAY"
@@ -251,6 +257,7 @@ static MOTORAID: LinkPlay = LinkPlay {
     ghost_sum: None,
     free_play: Some(MOTORAID_FREE_PLAY),
     node_bytes: None,
+    master_leaves: MasterLeaves::Unknown,
 };
 
 /// `waverunr` (docs/games/waverunr.md, docs/hw/eeprom-records.md, link-board.md section 14): the
@@ -286,6 +293,7 @@ static WAVERUNR: LinkPlay = LinkPlay {
     ghost_sum: None,
     free_play: Some(WAVERUNR_FREE_PLAY),
     node_bytes: None,
+    master_leaves: MasterLeaves::Unknown,
 };
 
 /// `motoraid` COIN ASSIGNMENTS, COIN/CREDIT SETTING #27 "FREE PLAY" (docs/games/motoraid.md): what the
@@ -397,6 +405,7 @@ static SGT24H: LinkPlay = LinkPlay {
     ghost_sum: None,
     free_play: Some(SGT24H_FREE_PLAY),
     node_bytes: Some(|_, nodes| vec![(0x19, nodes as u8), (0x1a, 0)]),
+    master_leaves: MasterLeaves::Unknown,
 };
 
 /// `overrev` and its clone `overrevb` (docs/games/overrev.md, link-board.md section 14): the
@@ -432,6 +441,7 @@ static OVERREV: LinkPlay = LinkPlay {
     ghost_sum: None,
     free_play: Some(OVERREV_FREE_PLAY),
     node_bytes: Some(|_, nodes| vec![(0x36, nodes as u8 - 1)]),
+    master_leaves: MasterLeaves::Unknown,
 };
 
 /// `overrev` COIN ASSIGNMENTS, COIN/CREDIT SETTING # "FREEPLAY" (docs/games/overrev.md): the setting's
@@ -509,6 +519,7 @@ static VON: LinkPlay = LinkPlay {
     ghost_sum: None,
     free_play: Some(VON_FREE_PLAY),
     node_bytes: None,
+    master_leaves: MasterLeaves::Unknown,
 };
 
 /// `von` COIN ASSIGNMENTS, COIN/CREDIT SETTING #27 "FREE PLAY" (docs/games/von.md): what the
@@ -553,6 +564,7 @@ static STCC: LinkPlay = LinkPlay {
     ghost_sum: None,
     free_play: Some(STCC_FREE_PLAY),
     node_bytes: None,
+    master_leaves: MasterLeaves::Unknown,
 };
 
 /// `stcc` COIN ASSIGNMENTS, COIN/CREDIT SETTING #27 "FREE PLAY" (docs/games/stcc.md): what the
@@ -630,6 +642,7 @@ static SKISUPRG: LinkPlay = LinkPlay {
     ghost_sum: None,
     free_play: Some(SKISUPRG_FREE_PLAY),
     node_bytes: None,
+    master_leaves: MasterLeaves::Unknown,
 };
 
 /// `skisuprg` COIN ASSIGNMENTS, COIN/CREDIT SETTING #27 "FREE PLAY" (docs/games/skisuprg.md): what

@@ -1193,8 +1193,8 @@ site-deploy: site ## Publish the website: assemble it, then force-push SITE_OUT 
 ##@ Housekeeping
 
 CLEAN_DAYS ?= 2
-clean-stale: ## Delete build output newer builds replaced: in target/, crate builds and incremental caches unused for CLEAN_DAYS days (default 2), always keeping each crate's newest build, so current builds aren't redone (DRY_RUN=1: report the total only)
-	python3 -I tools/clean-stale.py target --days $(CLEAN_DAYS) $(if $(DRY_RUN),--dry-run)
+clean-stale: ## Delete build output newer builds replaced: in target/, crate builds and incremental caches unused for CLEAN_DAYS days (default 2), always keeping each crate's newest build, so current builds aren't redone; waits for running builds (DRY_RUN=1: report the total only)
+	$(if $(DRY_RUN),,$(LOCK_BUILD)) python3 -I tools/clean-stale.py target --days $(CLEAN_DAYS) $(if $(DRY_RUN),--dry-run)
 
 clean: ## Remove build output and generated listings
 	$(CARGO) clean

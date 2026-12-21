@@ -31,6 +31,9 @@ pub struct NetPlay {
     pub names: Vec<String>,
     /// Why the session ended, once it has.
     pub ended: Option<String>,
+    /// The host whose machine is the master (node 0), and what its game's others do when it
+    /// leaves (`LinkPlay::master_leaves`), said when it does.
+    master: (usize, Option<&'static str>),
     /// The longest hold that ended since `take_longest_hold` last said: holds that clear
     /// between two redraws are never seen by `held_for`. (The hold timer is the link's.)
     longest_ended: Duration,
@@ -111,7 +114,9 @@ impl NetPlay {
         let sess_names = sess.names().to_vec();
         let hub = LinkHub::for_game(params.nodes(), params.delay as usize, play);
         let began = sess.now();
+        let master_host = params.hosts.iter().position(|h| h.nodes.contains(&0)).unwrap_or(0);
         NetPlay {
+            master: (master_host, play.master_leaves.told()),
             link: NetLink::new(hub, sess),
             node,
             nodes: params.nodes(),
@@ -216,6 +221,10 @@ impl NetPlay {
                     };
                     println!("net link play: {}", self.anon(&what));
                     self.toasts.push(what);
+                    if let (true, Some(told)) = (host == self.master.0, self.master.1) {
+                        println!("net link play: {told}");
+                        self.toasts.push(told.to_string());
+                    }
                 }
                 Notice::DelayChange { from, old, d, announced_at } => {
                     let why = self.delay_reason(old, d);
@@ -522,11 +531,12 @@ impl NetPlay {
             }
         }
         let verdict = self.shown.clone().unwrap_or_else(netverdict::Verdict::starting);
-        let waiting =
-            self.link.held_for().filter(|w| w.as_secs_f64() >= netverdict::SILENT_S).map(|_| match peers.as_slice() {
-                [p] => format!("Waiting for {}", p.name),
-                _ => "Waiting for the other players".to_string(),
-            });
+        let waiting = self.link.held_for().filter(|w| w.as_secs_f64() >= netverdict::SILENT_S).map(|w| {
+            netverdict::waiting_text(
+                peers.as_slice().iter().map(|p| p.name.as_str()).collect::<Vec<_>>().as_slice(),
+                w.as_secs_f64(),
+            )
+        });
         let auto = sess.adaptive.is_some();
         // The Held row and its strip are one measure: the boundaries of the last ten seconds.
         let strip: Vec<u16> = self.holds.strip.iter().copied().collect();
@@ -651,7 +661,7 @@ pub fn config<B: crate::link::Board>(
         max_hosts: play.max_nodes,
         fps: B::FPS,
         faults: faults_from_env(),
-        timeout: Duration::from_secs(5),
+        timeout: linknet::SILENCE_TIMEOUT,
         check_every: 60,
     }
 }
