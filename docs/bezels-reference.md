@@ -593,6 +593,7 @@ so it cannot say more or less than they do.
 | [Over Rev](games/overrev.md) | `game.speed` |
 | [The House of the Dead](games/hotd.md) | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
 | [Super GT 24h](games/sgt24h.md) | `game.speed` |
+| [Dynamite Baseball '97](games/dynabb97.md) | `game.playing` |
 | [Dead or Alive](games/doa.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
 | [Indianapolis 500](games/indy500.md) | `game.time_left`, `game.time_low`, `game.playing` |
 | [Fighting Vipers](games/fvipers.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
