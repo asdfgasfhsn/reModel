@@ -24,6 +24,9 @@
 //! - `OP N` (or two of them): 1 where every comparison holds, else 0
 //!   (`le 300` for a clock under 5 seconds). `OP` is `eq`, `ne`, `gt`, `ge`,
 //!   `lt`, `le`.
+//! - `over ADDR:WIDTH`: `v / max`, clamped to 0..1, where `max` is a second
+//!   word the game keeps (a health whose full value differs by character or
+//!   opponent); absent while `max` is 0. `valid` still tests `v`.
 //! - `raw`: the number itself (a gear, a lap).
 //! - `field N` or `field ADDR:WIDTH` (`game.position` only): the word is a
 //!   place from 1 in a field of that many; 1 reads 1.0 and last 0.0.
@@ -381,6 +384,8 @@ pub enum Scale {
     Field(f64),
     /// `field ADDR:WIDTH`: the place, and the size of the field in a word.
     FieldWord(Word),
+    /// `over ADDR:WIDTH`: the word over a maximum the game keeps in another.
+    Over(Word),
 }
 
 /// A level: its word, its scale, and the raw values it is valid for.
@@ -553,6 +558,8 @@ pub fn parse(text: &str) -> Result<Table, String> {
             let scale = match w.as_slice() {
                 [] => return Err(bad("a scale is wanted")),
                 ["raw"] => Scale::Raw,
+                ["over", m] => Scale::Over(self::word(m, &bad)?),
+                ["over", ..] => return Err(bad("want over ADDR:WIDTH")),
                 ["field", f] => {
                     if canon != "game.position" {
                         return Err(bad("field is for game.position"));
@@ -577,7 +584,10 @@ pub fn parse(text: &str) -> Result<Table, String> {
                     }
                     Scale::Range(lo, hi)
                 }
-                ops => Scale::Test(Cond::parse(ops).ok_or_else(|| bad("the scale is LO HI, MAX, OP N, raw or field"))?),
+                ops => Scale::Test(
+                    Cond::parse(ops)
+                        .ok_or_else(|| bad("the scale is LO HI, MAX, OP N, over ADDR:WIDTH, raw or field"))?,
+                ),
             };
             if canon == "game.position" && !matches!(scale, Scale::Field(_) | Scale::FieldWord(_) | Scale::Raw) {
                 return Err(bad("game.position wants field N, field ADDR:WIDTH or raw"));
@@ -615,9 +625,15 @@ impl LevelDef {
             Scale::Raw => v,
             Scale::Field(n) => field(v, *n)?,
             Scale::FieldWord(w) => field(v, w.read(port)?)?,
+            Scale::Over(w) => over(v, w.read(port)?)?,
         };
         Some((x as f32, v as f32))
     }
+}
+
+/// `v` over a maximum the game keeps, clamped to 0..1; none while the maximum is 0.
+fn over(v: f64, max: f64) -> Option<f64> {
+    (max != 0.0).then(|| (v / max).clamp(0.0, 1.0))
 }
 
 /// A place `pos` (from 1) in a field of `n`: 1 for first, 0 for last.
@@ -877,6 +893,45 @@ mod tests {
         f.ram[4] = 2;
         f.ram[8] = 3;
         assert_eq!(level(&w, &f, "game.position"), Some(0.5));
+    }
+
+    /// `over ADDR:WIDTH`: the word over a maximum in another word, clamped,
+    /// absent while the maximum is 0; `valid` still tests the word itself.
+    #[test]
+    fn a_level_over_a_maximum_word_divides_clamps_and_is_absent_at_zero() {
+        let t = parse(
+            "game.health.p1|0x500000:w|over 0x500002:w|n\n             game.health.p2|0x500010:w|over 0x500012:w|valid 0 2000|n\n",
+        )
+        .unwrap();
+        assert_eq!(
+            t.levels[LEVELS.iter().position(|n| *n == "game.health.p1").unwrap()].as_ref().unwrap().scale,
+            Scale::Over(Word { addr: 0x500002, width: 2, kind: Kind::Unsigned })
+        );
+        let mut f = fake();
+        set16(&mut f, 0, 524);
+        set16(&mut f, 2, 1000);
+        assert_eq!(level(&t, &f, "game.health.p1"), Some(0.524));
+        set16(&mut f, 2, 830);
+        set16(&mut f, 0, 830);
+        assert_eq!(level(&t, &f, "game.health.p1"), Some(1.0));
+        set16(&mut f, 0, 900);
+        assert_eq!(level(&t, &f, "game.health.p1"), Some(1.0), "clamped at full");
+        set16(&mut f, 2, 0);
+        assert_eq!(level(&t, &f, "game.health.p1"), None, "no maximum, no level");
+        set16(&mut f, 0x10, 366);
+        set16(&mut f, 0x12, 520);
+        assert_eq!(level(&t, &f, "game.health.p2"), Some((366.0f64 / 520.0) as f32));
+        set16(&mut f, 0x10, 0xFFFF);
+        assert_eq!(level(&t, &f, "game.health.p2"), None, "valid tests the word, not the ratio");
+        for bad in [
+            "game.health.p1|0x500000:w|over|n",
+            "game.health.p1|0x500000:w|over 0x500002:w 7|n",
+            "game.health.p1|0x500000:w|over 0x500002:q|n",
+            "game.health.p1|0x500000:w|over nothing|n",
+            "game.position|0x500000:b|over 0x500002:b|n",
+        ] {
+            assert!(parse(bad).is_err(), "{bad} should be refused");
+        }
     }
 
     #[test]

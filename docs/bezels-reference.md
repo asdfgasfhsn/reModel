@@ -594,9 +594,14 @@ so it cannot say more or less than they do.
 | [Over Rev](games/overrev.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.playing` |
 | [The House of the Dead](games/hotd.md) | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
 | [Super GT 24h](games/sgt24h.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.playing` |
+| [Dynamite Baseball '97](games/dynabb97.md) | `game.playing` |
+| [Dead or Alive](games/doa.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
 | [Indianapolis 500](games/indy500.md) | `game.time_left`, `game.time_low`, `game.playing` |
+| [Fighting Vipers](games/fvipers.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
+| [Sonic Championship](games/schamp.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
+| [Last Bronx](games/lastbrnx.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
 | [Sega Rally Championship](games/srallyc.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.position`, `game.playing`, `event.overtake`, `event.overtaken`, `event.checkpoint` |
-| [Virtua Fighter 2](games/vf2.md) | `game.playing` |
+| [Virtua Fighter 2](games/vf2.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
 | [Daytona USA](games/daytona.md) | `game.speed`, `game.time_left`, `game.playing`, `lamp.view1`, `lamp.view2`, `lamp.view3`, `lamp.view4`, `lamp.leader` |
 | [Virtua Cop](games/vcop.md) | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
 | [Desert Tank](games/desert.md) | `game.health.p1`, `game.playing`, `event.hit.p1` |
@@ -608,18 +613,31 @@ so it cannot say more or less than they do.
 | [Zero Gunner](games/zerogun.md) | `game.playing` |
 | [Pilot Kids](games/pltkids.md) | `game.lives.p1`, `game.playing`, `game.playing.p1`, `event.life_lost.p1`, `event.hit.p1` |
 | [Rail Chase 2](games/rchase2.md) | `game.health.p1`, `game.health.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.hit.p1`, `event.hit.p2` |
+| [Cyber Troopers Virtual-On](games/von.md) | `game.health.p1`, `game.health.p2`, `game.playing` |
 <!-- signals-table:end -->
 
-Where a game has `game.playing`, its table has a play gate: a flag the game
-keeps (Virtua Cop and The House of the Dead, a byte for each player; Virtua
-Fighter 2, its phase byte; Super GT 24h, Sega Ski Super G and Desert Tank, a mode word) or one derived from the game's clock being above 0
-(Daytona USA, Over Rev, Sega Water Ski, Sega Rally, the Touring Car, Indy 500, Manx TT, Motor Raid,
-Wave Runner, Top Skater). Each game's page says which.
+Where a game has `game.playing`, its table has a play gate. Most are a flag
+or mode the game keeps: a byte for each player (Virtua Cop, Virtua Cop 2, The
+House of the Dead), a byte set while a fight runs and clear in attract, the
+demo fights included (the fighters), or a mode word or byte (Super GT 24h, Sega
+Ski Super G, Desert Tank, Dynamite Baseball '97, Zero Gunner). The rest are
+derived from a value the game shows: its clock above 0 (Daytona USA, Over Rev,
+Sega Water Ski, Sega Rally, the Touring Car, Indy 500, Manx TT, Motor Raid,
+Wave Runner, Top Skater) or the player's lives or health (Gunblade NY, Pilot
+Kids, Rail Chase 2, Sky Target). Each game's page says which.
 
 To see what a game offers, read its table in
 `crates/romset/src/games/signals/<set>.txt` (one line a signal, each with the
 note of how it was found), or its "Surround signals" section. A signal not
 in the table is not there, and a `bind` to it is skipped.
+
+A table line turns the game's word into its 0 to 1 with a scale: `LO HI` (or
+`HI LO`, downwards), `MAX`, a test (`le 300`), `raw`, `field` for a place in a
+field, or `over ADDR:WIDTH`, the word over a maximum the game keeps in a second
+word, for a gauge whose full value changes with the character or the opponent
+(Virtual-On's armour). An `over` level is absent while that maximum reads 0,
+and `valid A B` still tests the word itself. The format's full notes are at
+the top of `crates/romset/src/games/signals.rs`.
 
 **The play gate.** A game's attract demo moves the same words the game
 does (Daytona USA's speed reads 262 to 320 in its demo), so a table can
