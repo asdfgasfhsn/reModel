@@ -483,8 +483,10 @@ image, `streaks` or `spill`).
 - **Cost.** The pictures are packed into one atlas texture and uploaded once
   (at most 4096 a side; 16 images of 1024 fit). When the window's size or the
   layout changes, each image is filtered to its size in the window, with the
-  art's exact area average, into a second small texture (only the part inside
-  the window, packed; an image over the device's texture size is left out).
+  art's exact area average, into a second texture: only the part outside the
+  game's picture (never shown inside it), as up to four strips, packed up to the
+  device's largest texture size. An image whose strips do not all fit is left out
+  whole and logged once (`bezel: FILE.txt: image NAME left out: ...`).
   Each frame then costs one read and a blend for each pixel of an image's box,
   none elsewhere, and an image with an opacity near 0 is skipped. A device
   whose largest texture is 2048 (some GLES adapters) cannot hold an atlas or
@@ -505,7 +507,12 @@ wing and only its inner part shows. An image's part beyond the visible wing is
 not drawn, and neither is a lamp's glow. Where the wing's outer third fades
 into the wall, an image on it fades with it (a lamp does not). When the
 wing is not drawn (too little room at the sides, no `wing` line for that side,
-or Side fill not Wings) its lamps and images are not drawn. Names, binds and
+or Side fill not Wings) its lamps and images are not drawn; `bezel check` warns when
+the sidecar has no `wide = wings`, since then only the player's Side fill shows them.
+A lamp keeps its whole shape and is clipped by columns to the visible wing, with a
+few pixels' fade at each edge. An image on a wing is drawn over the wing's shadow
+next to the frame and over the marquee, not under them: the shadow and the marquee
+are part of the baked frame, and an image's opacity changes each frame. Names, binds and
 the limits (16 lamps, 16 images in all) are as for any other. `remodel bezel
 check` makes it an error to say `on left` or `on right` with no `wing` line for
 that side, and warns when a box leaves the wing's picture. Boxes on a wing

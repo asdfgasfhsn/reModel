@@ -399,6 +399,8 @@ pub struct Sources {
     pub marquee: Option<Tex>,
     /// The sidecar's `image` pictures.
     pub images: Option<Atlas>,
+    /// The sidecar's file name (for what is logged about it); empty when unknown.
+    pub sidecar: String,
     /// How deep inside the window (art pixels from its nearest edge) the art
     /// has anything: the deepest pixel with alpha. The picture's middle is
     /// clear when this is under the glass's band.
@@ -432,6 +434,7 @@ impl Sources {
             wings: extras.wings,
             marquee: extras.marquee,
             images: extras.images,
+            sidecar: String::new(),
             depth: depth as f32,
         }
     }
@@ -587,7 +590,9 @@ impl Frame {
     /// A frame from its art, sidecar and the pictures beside it; the art's pixels
     /// are made into the textures the GPU reads and not kept.
     fn new(name: String, mut art: Art, sidecar: Sidecar, extras: Extras, gloss: Option<Tex>) -> Frame {
-        let sources = Sources::new(&art, extras, gloss).into();
+        let mut sources = Sources::new(&art, extras, gloss);
+        sources.sidecar = std::path::Path::new(&name).with_extension("txt").to_string_lossy().into_owned();
+        let sources = sources.into();
         art.rgba = Vec::new();
         Frame { name, art: art.into(), sidecar, sources }
     }
@@ -1135,7 +1140,8 @@ impl Frame {
                 if l.wing.is_none() {
                     outside(pl.rect, pic)
                 } else if pl.rect[2] > 0.0 {
-                    pl.rect
+                    // The whole lamp, kept in shape: the part beyond the wing is clipped by columns.
+                    pl.full
                 } else {
                     PARKED
                 }
@@ -1980,8 +1986,8 @@ mod tests {
             near(s0 - a.full[0] - a.full[2], b.full[0] - s1);
             // Lamps are placed the same way (the rectangle they light).
             let lamps = f.lamp_rects(plan, w, h);
-            assert_eq!(lamps[0], a.rect);
-            assert_eq!(lamps[1], b.rect);
+            assert_eq!(lamps[0], a.full);
+            assert_eq!(lamps[1], b.full);
             let d = f.draw(plan, w, h, true).unwrap();
             assert_eq!(d.lamp_clips.len(), 2);
             near(d.lamp_clips[0][1], s0);

@@ -154,6 +154,7 @@ pub(super) fn draw_of(img: &Image, gloss: Option<&Image>) -> Draw {
         wings: [None, None],
         marquee: None,
         images: None,
+        sidecar: String::new(),
         depth: 0.0,
     };
     let (wf, hf) = (w as f32, h as f32);
@@ -453,16 +454,49 @@ fn images_of_another_load_are_not_drawn() {
 }
 
 #[test]
-fn the_image_bake_packs_what_is_in_the_window_and_drops_what_does_not_fit() {
-    // Clipped to the window, whole pixels from the one the box starts in.
-    let (r, size) = image_layout(&[[10.5, 20.25, 30.0, 8.0], [-5.0, -5.0, 20.0, 10.0]], [100, 50], 4096);
-    assert_eq!(r[0][2..], [31.0, 9.0]);
-    assert_eq!(r[1][2..], [15.0, 5.0], "the part inside the window");
-    assert!(r.iter().all(|b| b[0] + b[2] <= size[0] as f32 && b[1] + b[3] <= size[1] as f32));
-    // Too big for the device: dropped; the rest is kept.
-    let (r, size) = image_layout(&[[200.0, 0.0, 10.0, 10.0], [0.0, 0.0, 3000.0, 10.0]], [4000, 50], 2048);
-    assert_eq!((r[0][2], r[1][2]), (10.0, 0.0));
-    assert!(size[0] <= 2048);
+fn the_image_bake_holds_only_what_is_outside_the_picture() {
+    // A box over the picture's edge: its strips are the parts outside it.
+    let pic = [100, 40, 200, 120];
+    let st = image_strips([50.5, 20.0, 300.0, 200.0], pic, [400, 240]);
+    assert_eq!(st[0], [50.0, 20.0, 301.0, 20.0], "above the picture");
+    assert_eq!(st[1], [50.0, 160.0, 301.0, 60.0], "below it");
+    assert_eq!(st[2], [50.0, 40.0, 50.0, 120.0], "left of it, in its rows");
+    assert_eq!(st[3], [300.0, 40.0, 51.0, 120.0], "right of it");
+    // Wholly inside the picture: nothing.
+    assert!(image_strips([120.0, 60.0, 50.0, 50.0], pic, [400, 240]).iter().all(|s| s[2] == 0.0));
+    // Packed within the limit, none overlapping.
+    let (lay, size, left_out) =
+        image_layout(&[[50.5, 20.0, 300.0, 200.0], [0.0, 0.0, 400.0, 240.0]], pic, [400, 240], 4096);
+    assert!(left_out.is_empty());
+    let all: Vec<_> = lay.iter().flatten().filter(|b| b[2] > 0.0).collect();
+    for (i, a) in all.iter().enumerate() {
+        assert!(a[0] + a[2] <= size[0] as f32 && a[1] + a[3] <= size[1] as f32);
+        for b in &all[i + 1..] {
+            assert!(a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1]);
+        }
+    }
+}
+
+/// Two overlay images over the whole of a 4K window (a lit and an unlit frame swapped by a
+/// bind) both fit: only what is outside the game's picture is baked, up to the device's own
+/// texture size. One that cannot fit even so is reported, not half drawn.
+#[test]
+fn two_full_window_images_fit_the_bake_at_4k() {
+    let full = [0.0, 0.0, 3840.0, 2160.0];
+    let pic = [480, 270, 2880, 1620];
+    let (lay, size, left_out) = image_layout(&[full, full], pic, [3840, 2160], 8192);
+    assert!(left_out.is_empty(), "{left_out:?}");
+    assert!(size[0] <= 8192 && size[1] <= 8192, "{size:?}");
+    // Each has its four strips: above and below the picture, left and right of it.
+    for l in &lay {
+        assert!(l[0][2] == 3840.0 && l[1][2] == 3840.0 && l[2][2] == 480.0 && l[3][3] == 1620.0, "{l:?}");
+    }
+    // (Whole, two of them were 4320 rows, over the old 4096 cap.) On a device whose textures are
+    // 2048 a side a strip 3840 wide cannot fit, and is said to be left out.
+    let (lay, _, left_out) = image_layout(&[full, [10.0, 10.0, 100.0, 100.0]], pic, [3840, 2160], 2048);
+    assert_eq!(left_out, [0]);
+    assert!(lay[0].iter().all(|b| b[2] == 0.0), "an image is left out whole");
+    assert!(lay[1][0][2] > 0.0, "the next one still fits");
 }
 
 /// The small copy eases rather than jumping: with the picture changing

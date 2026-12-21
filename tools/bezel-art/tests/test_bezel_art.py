@@ -511,6 +511,15 @@ class Sheets(unittest.TestCase):
                              ["Lamp-Lit.PNG", "board.png", "mask.png", "top.png", "topskatr.txt", "topskatr.webp", "wing.webp"])
             # Another frame in the folder does not take its neighbour's frame or sidecar along.
             self.assertIn("other.png", H.files_to_stage(d, "other.png"))
+        # A `#` inside a file name is not a comment; a leading one is; names match in any case.
+        self.assertEqual(H.sidecar_pictures("image = a Tom#1.png 1,2,3,4\n# image = b hidden.png 1,2,3,4\n"), ["Tom#1.png"])
+        with tempfile.TemporaryDirectory(dir=scratch) as d:
+            for f in ("f.webp", "BOARD.PNG"):
+                open(os.path.join(d, f), "wb").close()
+            with open(os.path.join(d, "f.txt"), "w") as f:
+                f.write("image = b board.png 1,2,3,4\n")
+            self.assertEqual(H.frames_of_dir(d), ["f.webp"])
+            self.assertIn("BOARD.PNG", H.files_to_stage(d, "f.webp"))
             self.assertNotIn("topskatr.webp", H.files_to_stage(d, "other.png"))
 
 

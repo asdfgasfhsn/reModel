@@ -277,6 +277,7 @@ pub fn check(path: &Path, game: Option<&str>) -> Report {
 
     let wings = Wings {
         has: [0, 1].map(|i| sidecar.wings[i].is_some()),
+        wide_wings: sidecar.wide == Some(crate::sidecar::Fill::Wings),
         size: [0, 1].map(|i| {
             let w = sidecar.wings[i].as_ref()?;
             art::header_size(&std::fs::read(path.with_file_name(&w.file)).ok()?)
@@ -290,6 +291,8 @@ pub fn check(path: &Path, game: Option<&str>) -> Report {
 /// The wings a sidecar names: whether each side has a `wing` line, and the size of its picture.
 struct Wings {
     has: [bool; 2],
+    /// The sidecar says `wide = wings` (else only the player's Side fill can ask for them).
+    wide_wings: bool,
     size: [Option<[usize; 2]>; 2],
 }
 
@@ -300,10 +303,17 @@ fn on_wing(r: &mut Report, what: &str, name: &str, wing: Option<usize>, rect: [f
     let words = ["left", "right"][side];
     if !wings.has[side] {
         r.error(format!("{what} {name}: on {words}, but the sidecar has no `wing` line for the {words} side"));
-    } else if let Some([ww, wh]) = wings.size[side] {
-        let [x, y, w, h] = rect;
-        if x < 0.0 || y < 0.0 || x + w > ww as f32 + 0.5 || y + h > wh as f32 + 0.5 {
-            r.warn(format!("{what} {name}: its box leaves the {words} wing's picture ({ww}x{wh})"));
+    } else {
+        if !wings.wide_wings {
+            r.warn(format!(
+                "{what} {name}: on {words}, which is only drawn when Side fill is Wings (the sidecar has no `wide = wings`)"
+            ));
+        }
+        if let Some([ww, wh]) = wings.size[side] {
+            let [x, y, w, h] = rect;
+            if x < 0.0 || y < 0.0 || x + w > ww as f32 + 0.5 || y + h > wh as f32 + 0.5 {
+                r.warn(format!("{what} {name}: its box leaves the {words} wing's picture ({ww}x{wh})"));
+            }
         }
     }
     true
@@ -971,6 +981,12 @@ mod tests {
         assert!(!r.mentions("leaves the art"), "wing boxes are not judged against the art: {t}");
         assert!(r.mentions("fine       ok.png 5,5,20,50  (2x2)  on left"), "{t}");
         assert_eq!(r.errors(), 2, "{t}");
+        assert!(!r.mentions("only drawn when Side fill is Wings"), "{t}");
+        // With no `wide = wings` only the player's Side fill can show them.
+        put(&d, "hotd.txt", b"wing = left wing.png\nimage = fine ok.png 5,5,20,50 on left\nbind = fine input.start\n");
+        let r = check(&p, None);
+        assert!(r.mentions("image fine: on left, which is only drawn when Side fill is Wings"), "{}", r.render());
+        assert_eq!((r.errors(), r.warnings()), (0, 1), "{}", r.render());
     }
 
     #[test]

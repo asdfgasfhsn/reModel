@@ -42,16 +42,17 @@ struct Params {
     // (bezel::shift; 0 for a 4:3 picture); y: how many images.
     strip2: vec4f,
     // The sidecar's images (surround_frame.wgsl): each one's rectangle in
-    // pixels, where it is in the atlas (texels), where it is in the bake (pixels) and its opacity.
+    // pixels, where it is in the atlas (texels), and its opacity.
     img_rect: array<vec4f, 16>,
     img_src: array<vec4f, 16>,
-    img_bake: array<vec4f, 16>,
     img_val: array<vec4f, 4>,
     // Each image's window pixel -> atlas texel map (x: a + b * pixel; y likewise), which wing
     // it is on (0 art, 1 left, 2 right: its outer part fades), and each lamp's columns.
     img_map: array<vec4f, 16>,
     img_side: array<vec4f, 4>,
     lamp_clip: array<vec4f, 16>,
+    // Where each image's four strips are in the bake (surround_frame.wgsl, `strip_org`).
+    img_bake: array<vec4f, 64>,
 }
 
 @group(0) @binding(0) var<uniform> pr: Params;
@@ -210,13 +211,22 @@ fn streaks(p: vec2f, rate: f32, t: f32) -> vec3f {
 
 // ---- lamps ---------------------------------------------------------------
 
+// A lamp on a wing lights only the wing's columns, fading over 4 pixels at each edge so a glow
+// there does not step (a whole-window clip is 1).
+fn lamp_clip_k(i: u32, x: f32) -> f32 {
+    let c = pr.lamp_clip[i];
+    if (c.y - c.x > 1.0e8) { return 1.0; }
+    return smoothstep(c.x, c.x + 4.0, x) * (1.0 - smoothstep(c.y - 4.0, c.y, x));
+}
+
 fn lamp_light(p: vec2f) -> vec3f {
     var add = vec3f(0.0);
     let n = u32(pr.ease.w);
     for (var i = 0u; i < n; i++) {
         let r = pr.lamp_rect[i];
         let v = pr.lamp_col[i].w;
-        if (v <= 0.002 || p.x < pr.lamp_clip[i].x || p.x > pr.lamp_clip[i].y) { continue; }
+        let kc = lamp_clip_k(i, p.x);
+        if (v <= 0.002 || kc <= 0.0) { continue; }
         let hs = r.zw * 0.5;
         let q = abs(p - (r.xy + hs)) - hs + vec2f(min(hs.x, hs.y));
         let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - min(hs.x, hs.y);
@@ -224,7 +234,7 @@ fn lamp_light(p: vec2f) -> vec3f {
         // The body lit, and its glow on what is round it.
         let body = (1.0 - smoothstep(-2.0, 1.0, d)) * 0.5;
         let glow = max(exp(-max(d, 0.0) / (0.5 * max(min(r.z, r.w), 1.0))) - 0.05, 0.0) * 0.34;
-        add += col * (body + glow) * v;
+        add += col * (body + glow) * v * kc;
     }
     return add;
 }

@@ -299,16 +299,42 @@ fn bezel_bake(p: vec2f) -> vec4f {
 fn images_over(p: vec2f, f: vec4f) -> vec4f {
     var o = f;
     let n = min(u32(pr.strip2.y), 16u);
+    // Which strip of an image outside the picture `p` is in.
+    var k = 3u;
+    if (p.y < pr.pic.y) { k = 0u; } else if (p.y >= pr.pic.y + pr.pic.w) { k = 1u; } else if (p.x < pr.pic.x) { k = 2u; }
     for (var i = 0u; i < n; i++) {
         let r = pr.img_rect[i];
-        let b = pr.img_bake[i];
+        let b = pr.img_bake[i * 4u + k];
         if (b.z <= 0.0 || p.x < r.x || p.y < r.y || p.x >= r.x + r.z || p.y >= r.y + r.w) { continue; }
         let v = pr.img_val[i / 4u][i % 4u];
         if (v <= 0.002) { continue; }
-        let at = vec2i(floor(p - max(floor(r.xy), vec2f(0.0)))) + vec2i(b.xy);
+        let at = vec2i(floor(p - strip_org(r, k).xy)) + vec2i(b.xy);
         o = over4(textureLoad(t_ibake, at, 0) * (v * wing_k(i, p)), o);
     }
     return o;
+}
+
+// An image's part in strip `k` (above the picture, below it, left, right of it in its rows)
+// as whole pixels: x, y, width, height (width 0: none). The same as `image_strips` in
+// surround_gpu.rs.
+fn strip_org(r: vec4f, k: u32) -> vec4f {
+    let pic = pr.pic;
+    var x0 = max(r.x, 0.0);
+    var x1 = min(r.x + r.z, pr.size.x);
+    var y0 = max(r.y, 0.0);
+    var y1 = min(r.y + r.w, pr.size.y);
+    if (k == 0u) {
+        y1 = min(y1, pic.y);
+    } else if (k == 1u) {
+        y0 = max(y0, pic.y + pic.w);
+    } else {
+        y0 = max(y0, pic.y);
+        y1 = min(y1, pic.y + pic.w);
+        if (k == 2u) { x1 = min(x1, pic.x); } else { x0 = max(x0, pic.x + pic.z); }
+    }
+    if (x1 <= x0 || y1 <= y0) { return vec4f(0.0); }
+    let o = vec2f(floor(x0), floor(y0));
+    return vec4f(o, ceil(x1) - o.x, ceil(y1) - o.y);
 }
 
 // An image on a wing fades where the wing does (its outer third into the wall).
@@ -324,21 +350,23 @@ fn wing_k(i: u32, p: vec2f) -> f32 {
 }
 
 // One image at its window size: `fs_bake_images` draws, for each pixel of the
-// images' bake, the image whose place it is in, filtered from the atlas as
+// images' bake, the strip of the image whose place it is in (outside the picture only), filtered from the atlas as
 // the art is (the exact area average inside the image's own texels). Done when
 // the window or the layout changes, not each frame.
 @fragment
 fn fs_bake_images(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let n = min(u32(pr.strip2.y), 16u);
     for (var i = 0u; i < n; i++) {
-        let b = pr.img_bake[i];
-        if (b.z <= 0.0 || pos.x < b.x || pos.y < b.y || pos.x >= b.x + b.z || pos.y >= b.y + b.w) { continue; }
-        let r = pr.img_rect[i];
-        let s = pr.img_src[i];
-        let m = pr.img_map[i];
-        let p = max(floor(r.xy), vec2f(0.0)) + (pos.xy - b.xy);
-        if (p.x < r.x || p.y < r.y || p.x >= r.x + r.z || p.y >= r.y + r.w || s.z <= 0.0) { return vec4f(0.0); }
-        return tex_box(t_img, vec2f(m.x + p.x * m.z, m.y + p.y * m.w), s.xy, s.xy + s.zw, abs(m.zw));
+        for (var k = 0u; k < 4u; k++) {
+            let b = pr.img_bake[i * 4u + k];
+            if (b.z <= 0.0 || pos.x < b.x || pos.y < b.y || pos.x >= b.x + b.z || pos.y >= b.y + b.w) { continue; }
+            let r = pr.img_rect[i];
+            let s = pr.img_src[i];
+            let m = pr.img_map[i];
+            let p = strip_org(r, k).xy + (pos.xy - b.xy);
+            if (p.x < r.x || p.y < r.y || p.x >= r.x + r.z || p.y >= r.y + r.w || s.z <= 0.0) { return vec4f(0.0); }
+            return tex_box(t_img, vec2f(m.x + p.x * m.z, m.y + p.y * m.w), s.xy, s.xy + s.zw, abs(m.zw));
+        }
     }
     return vec4f(0.0);
 }

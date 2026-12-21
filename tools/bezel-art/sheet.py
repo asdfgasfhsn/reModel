@@ -40,7 +40,9 @@ def sidecar_pictures(text):
     [mirror]`, `marquee = FILE` and `gloss = FILE` (file names keep their case)."""
     named = []
     for line in text.splitlines():
-        line = line.split("#", 1)[0]
+        # Only a line that starts with `#` is a comment here: a `#` inside a file name is part of it.
+        if line.lstrip().startswith("#"):
+            continue
         key, eq, val = line.partition("=")
         if not eq:
             continue
@@ -66,8 +68,8 @@ def named_pictures(d, sidecar=None):
 
 def frames_of_dir(d):
     """The frames in `d`: its PNG and WebP files, except the pictures a sidecar names (those are not frames)."""
-    named = named_pictures(d)
-    return sorted(f for f in os.listdir(d) if f.lower().endswith((".png", ".webp")) and f not in named)
+    named = {n.lower() for n in named_pictures(d)}
+    return sorted(f for f in os.listdir(d) if f.lower().endswith((".png", ".webp")) and f.lower() not in named)
 
 
 def files_to_stage(d, frame):
@@ -75,11 +77,11 @@ def files_to_stage(d, frame):
     any other file that is not a frame or a sidecar."""
     stem = os.path.splitext(frame)[0]
     stems = {os.path.splitext(x)[0] for x in frames_of_dir(d)}
-    own = named_pictures(d, stem + ".txt")
+    own = {n.lower() for n in named_pictures(d, stem + ".txt")}
     out = []
     for f in sorted(os.listdir(d)):
         st = os.path.splitext(f)[0]
-        if st == stem or f in own or (st not in stems and not f.lower().endswith(".txt")):
+        if st == stem or f.lower() in own or (st not in stems and not f.lower().endswith(".txt")):
             out.append(f)
     return out
 
