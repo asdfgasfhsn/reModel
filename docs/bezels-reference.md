@@ -620,6 +620,14 @@ To see what a game offers, read its table in
 note of how it was found), or its "Surround signals" section. A signal not
 in the table is not there, and a `bind` to it is skipped.
 
+A table line turns the game's word into its 0 to 1 with a scale: `LO HI` (or
+`HI LO`, downwards), `MAX`, a test (`le 300`), `raw`, `field` for a place in a
+field, or `over ADDR:WIDTH`, the word over a maximum the game keeps in a second
+word, for a gauge whose full value changes with the character or the opponent
+(Virtual-On's armour). An `over` level is absent while that maximum reads 0,
+and `valid A B` still tests the word itself. The format's full notes are at
+the top of `crates/romset/src/games/signals.rs`.
+
 **The play gate.** A game's attract demo moves the same words the game
 does (Daytona USA's speed reads 262 to 320 in its demo), so a table can
 carry a gate: a word and what it must be while a credit is in play. While a
