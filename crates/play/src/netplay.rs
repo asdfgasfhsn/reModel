@@ -31,6 +31,9 @@ pub struct NetPlay {
     pub names: Vec<String>,
     /// Why the session ended, once it has.
     pub ended: Option<String>,
+    /// The host whose machine is the master (node 0), and what its game's others do when it
+    /// leaves (`LinkPlay::master_leaves`), said when it does.
+    master: (usize, Option<&'static str>),
     /// The longest hold that ended since `take_longest_hold` last said: holds that clear
     /// between two redraws are never seen by `held_for`. (The hold timer is the link's.)
     longest_ended: Duration,
@@ -111,7 +114,9 @@ impl NetPlay {
         let sess_names = sess.names().to_vec();
         let hub = LinkHub::for_game(params.nodes(), params.delay as usize, play);
         let began = sess.now();
+        let master_host = params.hosts.iter().position(|h| h.nodes.contains(&0)).unwrap_or(0);
         NetPlay {
+            master: (master_host, play.master_leaves.told()),
             link: NetLink::new(hub, sess),
             node,
             nodes: params.nodes(),
@@ -206,6 +211,10 @@ impl NetPlay {
                     };
                     println!("net link play: {}", self.anon(&what));
                     self.toasts.push(what);
+                    if let (true, Some(told)) = (host == self.master.0, self.master.1) {
+                        println!("net link play: {told}");
+                        self.toasts.push(told.to_string());
+                    }
                 }
                 Notice::DelayChange { from, old, d, announced_at } => {
                     let why = self.delay_reason(old, d);

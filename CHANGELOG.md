@@ -13,6 +13,10 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Network link play: when the master cabinet's player leaves, a second notice (and log line) says what that means for the others where it is known: in Sega Rally the race and its results finish but the next race waits for the master; in Daytona USA the race can't finish without it.
+
 ## 0.21.2 (2026-12-21): photo mode fails safely
 
 One fix since 0.21.1.
