@@ -2774,7 +2774,10 @@ games, the session is a mesh of equal hosts after the start), with one limit
 seen in Sega Rally (Daytona did not end its race in the same test): when the *master* cabinet (the host) leaves, the others
 finish the race and its results, but the next game's car select waits for
 the master, so that is the end of the evening's racing; any other player
-leaving costs nothing of that kind.
+leaving costs nothing of that kind. When the master's machine leaves, a second notice
+(and log line) says what that means for the game, where it is known (each game's
+`LinkPlay::master_leaves`): Sega Rally's next race waits for it, and Daytona's race
+can't finish without it (its lap count stops); other games say nothing more yet.
 
 **When it ends.** Only for a real error: if the machines' state checks
 disagree (every 60 frames each host hashes the records it feeds its link,

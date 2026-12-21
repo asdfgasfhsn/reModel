@@ -131,6 +131,37 @@ pub struct LinkPlay {
     /// session, beyond the role and `car_off` (`sgt24h`'s LINK MAX must equal the number of
     /// machines): `(node, nodes)` gives (offset, value) pairs.
     pub node_bytes: Option<NodeBytes>,
+    /// What the others' game does when the master's cabinet leaves a running session, as far as
+    /// it is known (docs/play.md, "When a player leaves"): what the session tells the players.
+    pub master_leaves: MasterLeaves,
+}
+
+/// What a linked game's other cabinets do when the master's leaves mid-session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MasterLeaves {
+    /// Not seen.
+    Unknown,
+    /// Nothing changes: the others race on and play the next game.
+    RaceOn,
+    /// The race and its results finish, but the next game waits for the master (`srallyc`).
+    NextGameWaits,
+    /// The race itself never ends: its lap count and finish are the master's (`daytona`).
+    RaceStalls,
+}
+
+impl MasterLeaves {
+    /// What a player is told when the master's cabinet has left, if anything beyond the leave.
+    pub fn told(self) -> Option<&'static str> {
+        match self {
+            MasterLeaves::Unknown | MasterLeaves::RaceOn => None,
+            MasterLeaves::NextGameWaits => {
+                Some("that was the master cabinet: this race finishes, but the next one waits for it")
+            }
+            MasterLeaves::RaceStalls => {
+                Some("that was the master cabinet: the race can't finish without it (leave and host a new game)")
+            }
+        }
+    }
 }
 
 /// A function of a node and the session's node count that gives bytes (offset, value) of the node's
