@@ -1146,6 +1146,7 @@ impl Frame {
     /// Where the sidecar's images are in a `w` x `h` window, in the spec's
     /// order: the same mapping as a lamp's box (so an image and a lamp over
     /// the same art box coincide), not cut at the picture.
+    #[cfg(test)]
     pub fn image_places(&self, plan: Plan, w: u32, h: u32) -> Vec<Place> {
         if plan.fit == Fit::Procedural {
             return Vec::new();
@@ -1155,6 +1156,7 @@ impl Frame {
     }
 
     /// The rectangles of `image_places`.
+    #[cfg(test)]
     pub fn image_rects(&self, plan: Plan, w: u32, h: u32) -> Vec<[f32; 4]> {
         self.image_places(plan, w, h).into_iter().map(|p| p.rect).collect()
     }
@@ -2009,7 +2011,7 @@ mod tests {
         assert_eq!(f.fill_in(plan, w, h), Fill::Wings);
         let s0 = f.layout(plan, w, h).fr[0].round();
         let n = f.geos_of(plan, w, h)[0].expect("a wing").n;
-        assert!(n < 432.0 && n >= 2.0, "the side is narrower than the wing: {n}");
+        assert!((2.0..432.0).contains(&n), "the side is narrower than the wing: {n}");
         let places = f.image_places(plan, w, h);
         let cut = places[0];
         assert!(cut.full[2] > cut.rect[2] && cut.rect[2] > 0.0, "{cut:?}");
