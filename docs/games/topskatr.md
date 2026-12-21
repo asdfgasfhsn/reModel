@@ -581,7 +581,7 @@ HUD's speed is a dial), so the speed is confirmed as motion only.
   reads above 0 at every sample from the start of a run (frame 3000) to time up.
   At the start of a run the clock is above 0 a moment before the rider moves
   (3059 at frames 3040 and 3120 of the Expert tour, speed 0), so the gate opens a little before the speed
-  does. *Unconfirmed:* the continue screen.
+  does. *Attract evidence (2026-12-22):* a 30,000-frame run from power-on with no input, read every 10 frames (3,000 samples), reads the clock 0 at every sample while the speed word reads above 0 at 2,837 of them (the demos), so the gate stays shut through the whole attract loop. The table has no lives or health, so there is no final-loss case: the events (`event.wipeout`, `event.checkpoint`) come from levels that are read with the gate open. *Unconfirmed:* the continue screen.
 - *Confirmed (against pictures, three tours):* **the wipe-out** is the 32-bit
   word at `0x582FE0`: 0 riding, 1 for the stumble (the "Trick Miss" banner;
   1 at every sample from 3990 to 4090 of the Novice tour, taken every 20 frames, 0 at 3970 and 4110; banner seen at 4025), 10 for a
