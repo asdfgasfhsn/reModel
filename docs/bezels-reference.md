@@ -611,6 +611,7 @@ so it cannot say more or less than they do.
 | [Manx TT Superbike](games/manxtt.md) | `game.speed`, `game.playing` |
 | [Motor Raid](games/motoraid.md) | `game.speed`, `game.playing` |
 | [Gunblade NY](games/gunblade.md) | `game.lives.p1`, `game.playing`, `game.playing.p1`, `event.life_lost.p1`, `event.hit.p1` |
+| [Dynamite Cop](games/dynamcop.md) | `game.health.p1`, `game.health.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.hit.p1`, `event.hit.p2` |
 | [Zero Gunner](games/zerogun.md) | `game.playing` |
 | [Pilot Kids](games/pltkids.md) | `game.lives.p1`, `game.playing`, `game.playing.p1`, `event.life_lost.p1`, `event.hit.p1` |
 | [Rail Chase 2](games/rchase2.md) | `game.health.p1`, `game.health.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.hit.p1`, `event.hit.p2` |
@@ -646,7 +647,7 @@ full notes are at the top of `crates/romset/src/games/signals.rs`.
 
 **The play gate.** A game's attract demo moves the same words the game
 does (Daytona USA's speed reads 262 to 320 in its demo), so a table can
-carry a gate: a word and what it must be while a credit is in play. While a
+carry a gate: a word (or up to four, all true) and what it must be while a credit is in play. While a
 game has a gate and it is closed, every `game.*` signal is absent, so a
 frame falls back to the controls and the lamps in attract instead of
 following the demo; `game.playing` reads 0. A gate is best a flag the game
