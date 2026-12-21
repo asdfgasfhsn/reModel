@@ -690,6 +690,7 @@ so it cannot say more or less than they do.
 | [Indianapolis 500](games/indy500.md) | `game.time_left`, `game.time_low`, `game.playing` |
 | [Fighting Vipers](games/fvipers.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
 | [Sonic Championship](games/schamp.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
+| [Virtua Striker](games/vstriker.md) | `game.time_left`, `game.playing` |
 | [Last Bronx](games/lastbrnx.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
 | [Sega Rally Championship](games/srallyc.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.position`, `game.playing`, `event.overtake`, `event.overtaken`, `event.checkpoint` |
 | [Virtua Fighter 2](games/vf2.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
@@ -701,6 +702,7 @@ so it cannot say more or less than they do.
 | [Manx TT Superbike](games/manxtt.md) | `game.speed`, `game.playing` |
 | [Motor Raid](games/motoraid.md) | `game.speed`, `game.playing` |
 | [Gunblade NY](games/gunblade.md) | `game.lives.p1`, `game.playing`, `game.playing.p1`, `event.life_lost.p1`, `event.hit.p1` |
+| [Dynamite Cop](games/dynamcop.md) | `game.health.p1`, `game.health.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.hit.p1`, `event.hit.p2` |
 | [Zero Gunner](games/zerogun.md) | `game.playing` |
 | [Pilot Kids](games/pltkids.md) | `game.lives.p1`, `game.playing`, `game.playing.p1`, `event.life_lost.p1`, `event.hit.p1` |
 | [Rail Chase 2](games/rchase2.md) | `game.health.p1`, `game.health.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.hit.p1`, `event.hit.p2` |
@@ -727,12 +729,16 @@ A table line turns the game's word into its 0 to 1 with a scale: `LO HI` (or
 field, or `over ADDR:WIDTH`, the word over a maximum the game keeps in a second
 word, for a gauge whose full value changes with the character or the opponent
 (Virtual-On's armour). An `over` level is absent while that maximum reads 0,
-and `valid A B` still tests the word itself. The format's full notes are at
-the top of `crates/romset/src/games/signals.rs`.
+and `valid A B` still tests the word itself. A gate line may test up to four
+words joined by ` & ` (`gate|0x5144b0:b|eq 7 & 0x513c80:b eq 3`), and holds
+while every one does, for a game where no one word marks play alone (Virtua
+Striker: its main state says a human game, its match state says a match, and
+the demo runs the match state too). Separate gate lines still OR. The format's
+full notes are at the top of `crates/romset/src/games/signals.rs`.
 
 **The play gate.** A game's attract demo moves the same words the game
 does (Daytona USA's speed reads 262 to 320 in its demo), so a table can
-carry a gate: a word and what it must be while a credit is in play. While a
+carry a gate: a word (or up to four, all true) and what it must be while a credit is in play. While a
 game has a gate and it is closed, every `game.*` signal is absent, so a
 frame falls back to the controls and the lamps in attract instead of
 following the demo; `game.playing` reads 0. A gate is best a flag the game

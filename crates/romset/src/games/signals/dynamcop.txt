@@ -1,0 +1,8 @@
+# Dynamite Cop's surround signals (docs/games/dynamcop.md, "Surround signals"): see
+# crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
+gate.p1|0x513a80:b|eq 0 & 0x51102e:b eq 0xc|Player 1 fighting: P1's credit byte 0x513a80 is 0 while P1's credit is in play (1 in attract) and P1's state byte 0x51102e is 12 in play (13 in select; 12 too in the attract demo's fights, where the credit byte is 1). Opens with health already 104: frame 1694 of coin-start, 10994 of a late coin, 6702 after a continue; holds through the mission's second area; shuts with health 0 at CONTINUE? (6442). Never open at any second frame of a 30,000-frame attract run from power-on, nor for an absent player
+gate.p2|0x513a84:b|eq 0 & 0x51229a:b eq 0xc|The same for player 2: opens at 3008 of a P2-only start and 3028 of a two-player start, with health 104; shuts with health 0 (6022, 6104)
+game.health.p1|0x510f74:w|0 104|Player 1's health, 104 full at a new game and after a continue for Bruno, Eddie and Jean alike, 0 when the bar is empty (straight to CONTINUE?, no lives). Against the top-left bar on coin-start: 104 full at frame 2000, 88 at 3000 with the bar about 85% full, 56 at 4000 with about half, 34 at 5000 with about a third; never above 104 or rising while the gate is open
+game.health.p2|0x5121e0:w|0 104|The same for player 2, one player record (0x126c) on: 104 falling to 0 by 5910 of a P2-only run
+event.hit.p1|derived|-|A fall of P1's health: 104 to 0 in steps while the gate is open on coin-start (frames 2100 to 6320)
+event.hit.p2|derived|-|A fall of P2's health while P2's gate is open (P2-only and two-player runs)
