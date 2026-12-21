@@ -29,7 +29,7 @@ const USAGE_NET: &str = "usage: remodel --game G link-net (--host [PORT] | --joi
   --delay-plan F:D[,..]   host, a test: announce D becoming D at the host's frame F (the change takes effect a few frames later, on every host)
   --frames F      end after this many frames (every host should give the same)
   --input S       scripted inputs as `run`'s --input, for this host's machine
-  --timeout S     silence that ends the session (default 5)
+  --timeout S     silence that ends the session (default 12)
   --check-every F frames between state checks (default 60, 0 off)
   --free-play     host: set the game's own FREE PLAY coin setting in the settings every node starts from
   --eeprom FILE   host: the settings file all nodes start from, the game's own store (EEPROM, I/O board record, backup SRAM; default: the game's defaults)
@@ -91,7 +91,7 @@ fn parse(o: &Opts) -> Result<Args, String> {
         plan: vec![],
         name: String::new(),
         bind: "0.0.0.0".into(),
-        timeout: 5.0,
+        timeout: linknet::SILENCE_TIMEOUT.as_secs_f32(),
         check_every: 60,
         lobby_wait: 120.0,
         eeprom: None,

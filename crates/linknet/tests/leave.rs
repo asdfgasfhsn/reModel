@@ -80,6 +80,8 @@ enum Exit {
     Quit,
     /// Go with no word.
     Vanish,
+    /// Stop dead for this long (nothing pumped: a frozen game whose process lives), then go on.
+    Freeze(Duration),
 }
 
 #[derive(Debug, Default)]
@@ -121,6 +123,7 @@ fn run_loading(
         .enumerate()
         .map(|(h, mut s)| {
             let exit = exits[h];
+            let exits_freeze = exits.iter().any(|e| matches!(e, Some((_, Exit::Freeze(_)))));
             let load = loads[h];
             std::thread::spawn(move || {
                 std::thread::sleep(load);
@@ -136,6 +139,7 @@ fn run_loading(
                             return o;
                         }
                         Some((at, Exit::Vanish)) if at == f => return o,
+                        Some((at, Exit::Freeze(d))) if at == f => std::thread::sleep(d),
                         _ => {}
                     }
                     s.publish(me, f, rec(me, f));
@@ -177,7 +181,12 @@ fn run_loading(
                     std::thread::sleep(Duration::from_micros(500));
                 }
                 let t = Instant::now();
-                while s.acked_by_all() < frames && s.end.is_none() && t.elapsed() < Duration::from_secs(3) {
+                // (A survivor of a freeze stays up for the frozen host to wake and be told.)
+                let linger = if exits_freeze { Duration::from_secs(4) } else { Duration::ZERO };
+                while (s.acked_by_all() < frames || t.elapsed() < linger)
+                    && s.end.is_none()
+                    && t.elapsed() < Duration::from_secs(5)
+                {
                     s.pump();
                     std::thread::sleep(Duration::from_micros(300));
                 }
@@ -320,5 +329,39 @@ fn a_game_that_takes_longer_to_load_than_the_timeout_is_no_leaver() {
         assert_eq!(o.end, None, "host {h} ended");
         assert_eq!(o.ran, 200, "host {h} stopped early");
         assert!(o.left.is_empty() && o.dropped.is_empty(), "host {h} lost someone: {:?} {:?}", o.left, o.dropped);
+    }
+}
+
+#[test]
+fn a_host_frozen_past_the_timeout_is_dropped_and_told_so_when_it_wakes() {
+    // Issue #45: the host's game froze 5.5 s (its process lived) against a 5 s timeout, and the
+    // joiners carried on without it. Scaled here: 1.6 s against 0.7 s. The joiners drop the host
+    // and run to the end; the host, awake again, is told it was dropped and ends with that,
+    // where it used to sit on its frame with every packet answered and never time anyone out.
+    for n in [2usize, 3] {
+        let s = connect(vec![Faults::default(); n], 3);
+        let mut exits = vec![None; n];
+        exits[0] = Some((60, Exit::Freeze(Duration::from_millis(1600))));
+        let outs = run(s, 400, 3, exits);
+        let survivors: Vec<usize> = (1..n).collect();
+        survivors_agree(&outs, &survivors, &[0], 400, 3);
+        match &outs[0].end {
+            Some(End::Dropped(why)) => assert!(why.contains("nothing heard"), "{why}"),
+            e => panic!("{n} hosts: the frozen host ended with {e:?}, not as dropped"),
+        }
+        let msg = outs[0].end.as_ref().unwrap().to_string();
+        assert!(msg.starts_with("the other players carried on without this machine"), "{msg}");
+    }
+}
+
+#[test]
+fn a_freeze_under_the_timeout_costs_nobody_the_session() {
+    // 0.4 s against 0.7 s: held, then all run to the end together.
+    let s = connect(vec![Faults::default(); 3], 3);
+    let outs = run(s, 300, 3, vec![Some((60, Exit::Freeze(Duration::from_millis(400)))), None, None]);
+    for (h, o) in outs.iter().enumerate() {
+        assert_eq!(o.end, None, "host {h} ended");
+        assert_eq!(o.ran, 300, "host {h} stopped early");
+        assert!(o.left.is_empty() && o.dropped.is_empty(), "host {h}: {:?} {:?}", o.left, o.dropped);
     }
 }

@@ -520,11 +520,12 @@ impl NetPlay {
             }
         }
         let verdict = self.shown.clone().unwrap_or_else(netverdict::Verdict::starting);
-        let waiting =
-            self.link.held_for().filter(|w| w.as_secs_f64() >= netverdict::SILENT_S).map(|_| match peers.as_slice() {
-                [p] => format!("Waiting for {}", p.name),
-                _ => "Waiting for the other players".to_string(),
-            });
+        let waiting = self.link.held_for().filter(|w| w.as_secs_f64() >= netverdict::SILENT_S).map(|w| {
+            netverdict::waiting_text(
+                peers.as_slice().iter().map(|p| p.name.as_str()).collect::<Vec<_>>().as_slice(),
+                w.as_secs_f64(),
+            )
+        });
         let auto = sess.adaptive.is_some();
         // The Held row and its strip are one measure: the boundaries of the last ten seconds.
         let strip: Vec<u16> = self.holds.strip.iter().copied().collect();
@@ -642,7 +643,7 @@ pub fn config(game: &romset::Game, roms: &romset::RomSet, play: &romset::LinkPla
         block: play.block as u16,
         max_hosts: play.max_nodes,
         faults: faults_from_env(),
-        timeout: Duration::from_secs(5),
+        timeout: linknet::SILENCE_TIMEOUT,
         check_every: 60,
     }
 }
