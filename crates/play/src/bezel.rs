@@ -36,6 +36,20 @@ pub fn layout(window_w: u32, pic: (u32, u32, u32, u32), pad: f32, art: [usize; 2
     Some([x as f32 + w as f32 / 2.0 - bw / 2.0, y as f32, bw, h as f32])
 }
 
+/// How far each side panel of the art moves out from where a 4:3 picture would
+/// leave it, for a picture `w` x `h` pixels: half of what the picture is wider
+/// than 4:3. The art's middle is a plain 4:3 opening, so Aspect 16:9 (a picture
+/// wider than that) puts each panel against the picture's own edge and the art
+/// reaches further out, its proportions kept. Zero for a 4:3 picture.
+pub fn shift(w: f32, h: f32) -> f32 {
+    let s = (w - h * 4.0 / 3.0) / 2.0;
+    if s < 1.0 {
+        0.0
+    } else {
+        s
+    }
+}
+
 /// Paint the bezel at `rect` (window pixels, from `layout`) beside the
 /// picture `pic` (left and right edges, pixels), behind everything else
 /// egui draws; `scale` is pixels per point.
@@ -49,13 +63,14 @@ pub fn paint(
 ) {
     let painter = ctx.layer_painter(egui::LayerId::background());
     let [bx, by, bw, bh] = rect;
-    // The parts left and right of the picture, cut to the window.
-    for (x0, x1) in [(bx.max(0.0), pic.0), (pic.1, (bx + bw).min(window_w))] {
+    let s = shift(pic.1 - pic.0, bh);
+    // The parts left and right of the picture, cut to the window: each panel moved out by `s`.
+    for (x0, x1, at) in [((bx - s).max(0.0), pic.0, s), (pic.1, (bx + bw + s).min(window_w), -s)] {
         if x1 <= x0 {
             continue;
         }
         let r = egui::Rect::from_min_max(egui::pos2(x0 / scale, by / scale), egui::pos2(x1 / scale, (by + bh) / scale));
-        let uv = egui::Rect::from_min_max(egui::pos2((x0 - bx) / bw, 0.0), egui::pos2((x1 - bx) / bw, 1.0));
+        let uv = egui::Rect::from_min_max(egui::pos2((x0 + at - bx) / bw, 0.0), egui::pos2((x1 + at - bx) / bw, 1.0));
         painter.image(tex.id(), r, uv, egui::Color32::WHITE);
     }
 }
@@ -74,6 +89,16 @@ mod tests {
         assert_eq!(layout(1920, (0, 0, 1920, 1080), 80.0, [1920, 1080]), None);
         assert_eq!(layout(1024, (0, 0, 1024, 768), 0.0, [1920, 1080]), None);
         assert_eq!(layout(1000, (0, 50, 1000, 750), 0.0, [1920, 1080]), None);
+    }
+
+    #[test]
+    fn a_16_9_picture_has_each_panel_against_its_edge() {
+        // 1080 tall: a 4:3 picture is 1440 wide and moves nothing; 16:9 is 1920, so each panel moves out 240.
+        assert_eq!(super::shift(1440.0, 1080.0), 0.0);
+        assert_eq!(super::shift(1441.0, 1080.0), 0.0, "a rounding pixel is not a shift");
+        assert_eq!(super::shift(1920.0, 1080.0), 240.0);
+        // 1440 tall at 16:9: 2560 wide, 1920 is 4:3: 320 each.
+        assert_eq!(super::shift(2560.0, 1440.0), 320.0);
     }
 
     #[test]

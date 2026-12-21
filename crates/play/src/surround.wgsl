@@ -38,6 +38,9 @@ struct Params {
     lit: vec4f,
     lit2: vec4f,
     strip: vec4f,
+    // x: how far each panel of the strips' art moves out from the 4:3 place
+    // (bezel::shift; 0 for a 4:3 picture).
+    strip2: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> pr: Params;

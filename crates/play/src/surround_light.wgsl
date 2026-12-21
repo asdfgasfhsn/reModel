@@ -39,9 +39,17 @@ fn picture_mean() -> vec3f {
     return sum / 16.0;
 }
 
+// A point beside the picture in the window, as the art has it: each panel is moved
+// out by pr.strip2.x, so a picture wider than 4:3 has the panels at its edges.
+fn strip_at(p: vec2f) -> vec2f {
+    let s = pr.strip2.x;
+    return vec2f(select(p.x - s, p.x + s, p.x < pr.pic.x + 0.5 * pr.pic.z), p.y);
+}
+
 // The built-in strips' art at `p` (beside the picture only; premultiplied, as egui draws it): the art
 // is as tall as the picture and centred on it (bezel.rs).
-fn strip_art(p: vec2f, inside: bool) -> vec4f {
+fn strip_art(w: vec2f, inside: bool) -> vec4f {
+    let p = strip_at(w);
     let r = pr.strip;
     if (inside || p.x < r.x || p.x >= r.x + r.z || p.y < r.y || p.y >= r.y + r.w) {
         return vec4f(0.0);
@@ -134,6 +142,7 @@ fn frame_beside(q: vec2f, flags: u32) -> f32 {
     }
     if ((flags & 16u) != 0u) {
         let r = pr.strip;
+        let q = strip_at(q);
         let inside_rect = q.x >= r.x && q.x < r.x + r.z && q.y >= r.y && q.y < r.y + r.w;
         return select(0.0, 1.0, inside_rect);
     }

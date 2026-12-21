@@ -21,8 +21,8 @@ use crate::surround::{self, Binder, Mode, Signals, Spec, SpillStyle, MAX_LAMPS};
 /// The small copy's size.
 pub const CELLS: (u32, u32) = (64, 48);
 
-/// Floats in the shader's `Params` block (624 bytes).
-const PARAMS_F32: usize = 156;
+/// Floats in the shader's `Params` block (640 bytes).
+const PARAMS_F32: usize = 160;
 
 const SMALL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// The baked frame (premultiplied, like the CPU's image was), and its gloss.
@@ -427,6 +427,8 @@ impl Surround {
         }
         if let Some((_, r)) = &job.strip {
             p[152..156].copy_from_slice(r);
+            // How far each panel of the art moves out (Aspect 16:9; bezel::shift).
+            p[156] = crate::bezel::shift(job.pic[2] as f32, job.pic[3] as f32);
         }
         p[8] = self.clock;
         p[9] = out.rate;
