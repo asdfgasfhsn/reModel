@@ -835,8 +835,14 @@ pub fn paint_badge(ctx: &egui::Context, overlay: Setting, n: &crate::netverdict:
     let em = 12.8 * theme::scale(ctx);
     let screen = ctx.content_rect();
     let wrong = n.verdict.wrong();
-    let cause: Option<(String, Color32)> =
-        if wrong { Some((n.verdict.cause.clone(), theme::RED)) } else { n.waiting.clone().map(|w| (w, theme::YELLOW)) };
+    // A wait in progress is what the player needs to read (a stale verdict about a machine does
+    // not say the game is stuck), unless the verdict is the wait's own ("No records").
+    let silent = n.verdict.case == crate::netverdict::Case::Silent;
+    let cause: Option<(String, Color32)> = match &n.waiting {
+        Some(w) if !silent => Some((w.clone(), theme::YELLOW)),
+        _ if wrong => Some((n.verdict.cause.clone(), theme::RED)),
+        w => w.clone().map(|w| (w, theme::YELLOW)),
+    };
     let font = mono(1.15 * em);
     let bold = FontId::new(1.15 * em, theme::bold());
     let mut parts: Vec<(String, FontId, Color32)> = Vec::new();

@@ -45,6 +45,12 @@ static NOT_STARTED: NodeRec = NodeRec { started: false, master: false, start_fra
 /// How long a peer that has not been heard from at all since the game started may stay silent
 /// before it counts as gone (its game may be loading), where a peer heard from has the timeout.
 pub const START_GRACE: Duration = Duration::from_secs(30);
+/// The silence after which a peer is dropped, in the player and by default in the tools: 12 s.
+/// A tester's host (issue #45) froze 5.5 to 6.2 s with the process alive and was dropped by a 5 s
+/// timeout it just missed; earlier rounds' pauses were 0.15 to 2.2 s. Twice the longest freeze
+/// seen rides out a hitch of that kind; a machine that has really gone costs the others a
+/// 12 s wait (they show "Waiting for it" with the seconds meanwhile), once.
+pub const SILENCE_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// A host that has left, and how the survivors are agreeing its drop frame.
 #[derive(Clone, Debug)]
@@ -56,7 +62,18 @@ struct Dep {
     /// The agreed drop frame, and when it was agreed.
     decided: Option<u64>,
     decided_at: Option<Instant>,
+    /// It went silent (or another host said so), it did not say goodbye: it may still be running
+    /// (a frozen game that wakes up), and is told it was dropped ([`DROPPED`]).
+    lost: bool,
 }
+
+/// What a BYE's reason starts with when a host is telling another that the session carried on
+/// without it: the others lost it (it was silent for the timeout) and dropped it. It stays a
+/// BYE of the protocol (a reason is free text), so no version of the protocol changes; a
+/// host that is told this and has no one left ends with [`End::Dropped`].
+pub const DROPPED: &str = "dropped: ";
+/// The most often a dropped host that keeps sending is told it was dropped.
+const DROPPED_EVERY: Duration = Duration::from_millis(500);
 
 /// What happened that the driver must act on.
 #[derive(Debug)]
@@ -79,6 +96,9 @@ pub enum End {
     Desync { frame: u64, ours: u64, theirs: u64, host: usize, name: String },
     /// The host aborted the setup.
     Aborted(String),
+    /// The others carried on without this machine: it went silent for their timeout (a frozen
+    /// game, a link that was down) and they dropped it, then it was told so by the last of them.
+    Dropped(String),
 }
 
 impl std::fmt::Display for End {
@@ -90,6 +110,10 @@ impl std::fmt::Display for End {
                 write!(f, "out of sync with {name} at frame {frame}: our state hash {ours:016x}, theirs {theirs:016x}")
             }
             End::Aborted(s) => write!(f, "session aborted: {s}"),
+            End::Dropped(why) => write!(
+                f,
+                "the other players carried on without this machine ({why}); they dropped it and this game cannot rejoin"
+            ),
         }
     }
 }
@@ -232,6 +256,10 @@ pub struct Session {
     bye_sent: bool,
     /// Per host, whether it has left and the agreement of its drop frame.
     dep: Vec<Option<Dep>>,
+    /// Per host dropped as lost, when it was last told so.
+    told: Vec<Option<Instant>>,
+    /// Per host, what it said when it told this one that the session carried on without it.
+    told_by: Vec<Option<String>>,
     /// Events raised outside `pump`'s receive loop, returned by the next `pump`.
     queued: Vec<Event>,
     /// Checkpoint frames waiting for a drop frame to be agreed.
@@ -319,6 +347,8 @@ impl Session {
             stats: Stats::default(),
             bye_sent: false,
             dep: vec![None; n_hosts],
+            told: vec![None; n_hosts],
+            told_by: vec![None; n_hosts],
             queued: Vec::new(),
             pending_cp: Default::default(),
         }
@@ -710,7 +740,7 @@ impl Session {
         let mine = self.held_of(h);
         let mut reports = vec![None; self.dep.len()];
         reports[self.me] = Some(mine);
-        self.dep[h] = Some(Dep { reports, mine, decided: None, decided_at: None });
+        self.dep[h] = Some(Dep { reports, mine, decided: None, decided_at: None, lost });
         self.lateness.forget(h);
         // What the leaver sent that was not compared is not compared now.
         if let Some(p) = self.peers[h].as_mut() {
@@ -718,7 +748,40 @@ impl Session {
         }
         let name = self.name_of(h);
         self.queued.push(Event::Left { host: h, name, lost });
+        self.tell_dropped(h);
         self.settle();
+        self.check_dropped();
+    }
+
+    /// Every host still in the session has said it dropped this machine (and some has): the others
+    /// carried on without it, and it ends so, with what they said.
+    fn check_dropped(&mut self) {
+        let live: Vec<usize> =
+            (0..self.peers.len()).filter(|&h| self.peers[h].is_some() && self.dep[h].is_none()).collect();
+        if live.iter().all(|&h| self.told_by[h].is_some()) {
+            if let Some(why) = self.told_by.iter().flatten().next().cloned() {
+                self.finish(End::Dropped(why));
+            }
+        }
+    }
+
+    /// Tell host `h`, which this host has dropped as lost, that it was (a BYE, not more often than
+    /// [`DROPPED_EVERY`]): if its game was only frozen and wakes up, it says so instead of
+    /// waiting for records that will never come.
+    fn tell_dropped(&mut self, h: usize) {
+        if !self.dep[h].as_ref().is_some_and(|d| d.lost) {
+            return;
+        }
+        let now = self.now();
+        if self.told[h].is_some_and(|t| now.saturating_duration_since(t) < DROPPED_EVERY) {
+            return;
+        }
+        self.told[h] = Some(now);
+        let Some(p) = &self.peers[h] else { return };
+        let secs = (self.params.timeout_ms as f64 / 1000.0).round();
+        let mut w = Writer::new(kind::BYE);
+        w.u32(self.params.session).u8(self.me as u8).str(&format!("{DROPPED}nothing heard from it for {secs:.0} s"));
+        self.net.send_unshaped(p.addr, &w.0);
     }
 
     /// The host that agrees drop frames: the lowest-numbered one still in the session as this host
@@ -977,6 +1040,12 @@ impl Session {
         if s != self.params.session || self.host_of(from) != Some(h) {
             return None;
         }
+        if self.dep[h].is_some() {
+            // A host this one has dropped is not answered (its game may still run, and would
+            // take the answers for a live session for ever): it is told it was dropped instead.
+            self.tell_dropped(h);
+            return Some(());
+        }
         if k == kind::PING {
             let mut w = Writer::new(kind::PONG);
             w.u32(self.params.session).u8(self.me as u8).u32(t);
@@ -1004,7 +1073,13 @@ impl Session {
         if self.end.is_some() || self.dep[h].is_some() {
             return Some(());
         }
-        if reason.starts_with("out of sync") {
+        if let Some(why) = reason.strip_prefix(DROPPED) {
+            // This host dropped us: it sends us nothing more. It is not dropped in turn here (a
+            // drop that spreads by the leave reports would turn one lost link into the loss of a
+            // machine); the session ends for us when no host is left that has not said so.
+            self.told_by[h] = Some(why.to_string());
+            self.check_dropped();
+        } else if reason.starts_with("out of sync") {
             // A real error ends the session for everyone.
             let name = self.name_of(h);
             self.end = Some(End::Left { host: h, name, reason });
@@ -1032,6 +1107,7 @@ impl Session {
         }
         if self.dep[h].is_some() {
             // Whatever a host that has left still sends is not taken.
+            self.tell_dropped(h);
             return Some(());
         }
         // Each stamp is sent once, so a packet given up on from here on (no peer slot for its

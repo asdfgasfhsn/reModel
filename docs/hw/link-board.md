@@ -1046,7 +1046,7 @@ from loopback runs of two real processes (`make link-net-test`).
   display only ("Sam", "Sam (2)"); names are not in any state or hash. A
   `Hello` of another protocol version is refused with the two versions in the
   message, and a joiner that hears any packet of another version from its host
-  says so instead of waiting for its 5 second timeout. Discovery has a second
+  says so instead of waiting for its silence timeout. Discovery has a second
   way beside the broadcast: DNS-SD over multicast DNS (`crates/linknet/src/mdns.rs`,
   the `mdns-sd` crate): service `_remodel._udp.local.` on the host's real
   port, instance `NAME GAME PORT`, TXT keys `proto`, `game`, `ver`, `rom` (the
@@ -1141,7 +1141,7 @@ two-machine acceptance list).
 
 * **A player leaves: the others go on** (protocol 3). A host *leaves* when
   it says `Bye` (a quit, `finished`), when it is silent for T seconds
-  (default 5, `--timeout`), or when another host says it has left (the
+  (default 12, the player's too, `--timeout`; 5 before #45), or when another host says it has left (the
   reports below ride in every data packet, so a lost `Bye` does not leave
   one host waiting for the timeout). The survivors then agree on the leaver
   P's **drop frame F** and carry on with P's records from F + 1 made by the
@@ -1169,6 +1169,21 @@ two-machine acceptance list).
      was the largest and only it held P's records up to it, counting it set an F
      that no survivor could get by relay, and the session ended "records lost"
      (the simulator's "proto-4 late").
+     *Dropped but running* (issue #45). A host that is dropped for silence may
+     still be running (its game froze 5.5 s against a 5 s timeout, its process
+     alive). A survivor that has dropped it neither answers its pings (a ping
+     or a pong refreshes the sender's liveness, so the dropped machine saw a
+     live session for ever and waited on its last frame) nor takes its data;
+     it sends it a `Bye` whose reason starts `dropped: ` (at once, and again,
+     at most every 0.5 s, when more of the dropped machine's packets arrive).
+     A reason is free text in the existing `Bye`, so the protocol does not
+     change. A host that has been told so by every host still in the session
+     ends with "the other players carried on without this machine (nothing
+     heard from it for 12 s); they dropped it and this game cannot rejoin"
+     (`End::Dropped`); told by only some, it drops nobody for it (a drop that
+     spread through the leave reports would turn one lost link into a lost
+     machine) and times the rest out. Simulator: `a_host_frozen_*`,
+     `a_dropped_host_is_told_again_*`; loopback `leave`: `a_host_frozen_past_*`.
      *Limits.* A network split longer than the timeout makes two agreers, and
      then the drop events in the state check end the session. So can a
      handover: if the agreer settles F and leaves before its `(P, F)` has
@@ -1586,7 +1601,7 @@ machine shows over a session (`crates/play/src/netsim.rs`, `verdicts_*`):
 | a 4 s outage both ways at 30 s | fine, "No records" at 32 s, Network spikes at 36 s (the records the outage made late), fine at 41 s, in that order |
 | three machines, 20 ms plus up to 70 ms each way between the second and third only, 40 to 70 s | fine, Network spikes on all three at 44 s, fine at 52 to 53 s, Network spikes at 60 s, fine at 67 to 68 s (before every pair counted: the first machine fine throughout, or ahead) |
 | three machines, the third at 90% from 20 s, leaves at 40 s | Slow about the third on the other two, Settling, fine; each change logged, and `net.txt` credits no holds to the one left |
-| three machines, the third's game stops 1.1 s at 40 s and 0.4 s again 350 ms after (issue #54) | fine, "p3 stopped for 1.1 s" on all three at 43.9 s (on the third, "This machine stopped"), fine at 48.9 s; never Slow, D 2 throughout (sharp; in the bare link both profiles keep D 2 and the target 2) |
+| three machines, the third's game stops 1.1 s at 40 s and 0.4 s again 350 ms after (issue #54) | fine, "p3 paused for 1.1 s" on all three at 43.9 s (on the third, "This machine stopped"), fine at 48.9 s; never Slow, D 2 throughout (sharp; in the bare link both profiles keep D 2 and the target 2) |
 | three machines, the third at 90% from 40 s | fine, then Slow about the third on all three (43 s) |
 
 In real players (`make link-boot-matrix`, Sega Rally, Over Rev and Indy 500, scenarios a c d
@@ -1798,15 +1813,19 @@ names the slow machine on every screen whoever is held. The pings no longer feed
 **A machine that stops** (issue #54). A tester's PC stalled now and then for 0.2 to 2.2 s:
 its game ran nothing, every machine waited for it (as lockstep requires), and the panels
 then said it was too slow for the next seconds, though its speed was fine before and after:
-the stop counted as frames due it never made. A gap of `driver::STOP_MIN` (250 ms) or more
+the stop counted as frames due it never made. A gap of `driver::STOP_MIN` (60 ms since #45; it was 250 ms and
+pauses of 70 to 230 ms read as 96 to 98% of the frames made) or more
 between two calls of a machine's main thread into the link (a boundary tried, a pump, a
 keepalive) is a stop: a running machine calls every 2 ms or so (the pacer's pump), a slow
 one every frame, a paused one keeps the session alive. The stop is left out of that
 machine's frames made against due, as a wait for the others is, and out of a wait it
 interrupts (it is no hold); the longest of the last 5 s (`driver::STOP_NEWS`) goes in every
 data packet (12.2). The verdict names it, after "No records" and before everything else
-but Slow: "P3 stopped for 1.1 s: its game ran nothing, and every machine waited for it.
-Not counted as slowness". A machine slow all the time still makes too few frames outside
+but Slow: "P3 paused for 1.1 s (its program didn't run; often background software): every
+machine waited for it. Not counted as slowness". (A machine whose frames each take 60 ms or
+more would be all stops: a gap under 250 ms that follows another long gap with no call
+between is a slow frame, not a stop.) "No records" comes before Slow since #45: a wait
+in progress outranks figures that have gone stale. A machine slow all the time still makes too few frames outside
 any stop, and is still Slow. The delay rule does not move for a stop: the records the
 stopped machine sends after it come late by the stop, and its lateness of the others'
 records is early by as much, so the pair's half-sum (12.10, above) does not change; in the

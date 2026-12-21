@@ -156,14 +156,14 @@ pub struct Lobby {
 }
 
 impl Default for Lobby {
-    /// The player's: D from the pings and Automatic, a 5 s timeout, a check every 60 frames.
+    /// The player's: D from the pings and Automatic, the player's silence timeout (12 s), a check every 60 frames.
     fn default() -> Lobby {
         Lobby {
             delay: None,
             auto: Some((crate::AUTO_MIN, crate::AUTO_MAX)),
             profile: crate::late::Profile::default(),
             block: 64,
-            timeout: Duration::from_secs(5),
+            timeout: crate::session::SILENCE_TIMEOUT,
             check_every: 60,
         }
     }

@@ -699,8 +699,14 @@ impl Room {
     }
 }
 
+/// The lobby with the 5 s silence timeout the leave scenarios were written for (the player's is
+/// 12 s since issue #45): they time their leaves in seconds from it.
+fn short_timeout() -> Lobby {
+    Lobby { timeout: std::time::Duration::from_secs(5), ..Lobby::default() }
+}
+
 fn cfg(name: &str) -> Config {
-    config(name, &Lobby::default())
+    config(name, &short_timeout())
 }
 
 #[test]
@@ -764,7 +770,7 @@ fn proto_4_two_close_leaves_settle_one_drop_frame_everywhere() {
             Plan { leave: Some((t, Exit::Vanish)), ..Plan::at(0.008) },
             Plan { leave: Some((t + 6.0, Exit::Vanish)), ..Plan::at(0.012) },
         ];
-        let mut w = World::link(4, &Lobby::default(), plans, |n| {
+        let mut w = World::link(4, &short_timeout(), plans, |n| {
             n.set_all(lo());
             n.set_both(0, 1, Faults { latency_ms: 20.0, ..Faults::default() });
         });
@@ -804,7 +810,7 @@ fn proto_4_the_report_of_a_host_that_left_since_does_not_set_the_drop_frame() {
         Plan { leave: Some((t, Exit::Vanish)), ..Plan::at(0.008) },
         Plan::at(0.012),
     ];
-    let mut w = World::link(4, &Lobby::default(), plans, |n| n.set_all(lo()));
+    let mut w = World::link(4, &short_timeout(), plans, |n| n.set_all(lo()));
     w.run_until(t - 0.1);
     w.net.set_link(2, 0, dead());
     w.net.set_link(2, 1, dead());
@@ -1193,4 +1199,80 @@ fn dead_3_the_worst_round_trip_is_of_the_hosts_still_in() {
     w.run_until(30.0);
     report("dead-3", &w);
     assert!(worst(&w) < 5.0, "after it left: {} ms", worst(&w));
+}
+
+// Issue #45: a host frozen 5.5 s (its process alive) with the joiners carrying on.
+
+#[test]
+fn a_host_frozen_5_5_s_is_dropped_by_a_5_s_timeout_and_told_it_was() {
+    // Three machines on the old 5 s timeout; the host's main thread stops 5.5 s at 30 s. The
+    // joiners drop it and race on; the host, awake, is told it was dropped, ends with that at
+    // once, and answers nothing more. (Before: the joiners still answered its pings, so it
+    // never timed them out, and sat on its frame with no message.)
+    let lobby = short_timeout();
+    let host = Plan { stops: vec![(30.0, 5.5)], ..Plan::default() };
+    let mut w = World::link(3, &lobby, vec![host, Plan::at(0.004), Plan::at(0.008)], |n| n.set_all(lo()));
+    w.run_until(60.0);
+    report("frozen 5.5", &w);
+    for i in 1..3 {
+        let tr = &w.m[i].trace;
+        assert!(tr.ended.is_none() && tr.passed > 55 * 57, "joiner {i} ended {:?}, {} boundaries", tr.ended, tr.passed);
+        assert_eq!(w.m[i].end.link.sess.live_peers(), 1, "joiner {i} dropped only the host");
+    }
+    let (at, end) = w.m[0].trace.ended.clone().expect("the host was told");
+    assert!(matches!(end, linknet::End::Dropped(_)), "{end}");
+    // Within a moment of waking (35.5 s): the joiners' notice was waiting, or the next packet.
+    assert!((35.5..37.0).contains(&at), "told at {at:.2} s");
+    assert!(end.to_string().starts_with("the other players carried on without this machine"), "{end}");
+}
+
+#[test]
+fn a_dropped_host_is_told_again_when_the_first_notice_is_lost() {
+    // As above, but the joiners' links to the host are dead from 34.9 to 35.3 s: the notice sent
+    // when they dropped the host (at about 35 s) is lost. The host wakes at 35.5 s, sends its
+    // data (and pings), and every packet of it is answered with the notice again: it ends at
+    // once, not after another timeout of waiting, and the joiners answer it no pong and no ack.
+    let lobby = short_timeout();
+    let host = Plan { stops: vec![(30.0, 5.5)], ..Plan::default() };
+    let mut w = World::link(3, &lobby, vec![host, Plan::at(0.004), Plan::at(0.008)], |n| n.set_all(lo()));
+    w.run_until(34.9);
+    w.net.set_link(1, 0, dead());
+    w.net.set_link(2, 0, dead());
+    w.run_until(35.3);
+    w.net.set_link(1, 0, lo());
+    w.net.set_link(2, 0, lo());
+    w.run_until(36.5);
+    report("told twice", &w);
+    let (at, end) = w.m[0].trace.ended.clone().expect("the host was told again");
+    assert!(matches!(end, linknet::End::Dropped(_)), "{end}");
+    assert!((35.5..36.3).contains(&at), "told at {at:.2} s");
+    for i in 1..3 {
+        assert!(w.m[i].trace.ended.is_none() && w.m[i].end.link.sess.live_peers() == 1, "joiner {i}");
+    }
+}
+
+#[test]
+fn a_12_s_timeout_rides_out_a_6_s_freeze_of_the_host() {
+    // The player's timeout: the host stops 6.2 s (what a tester's PC did, at most) at 30 s; the
+    // joiners wait (a 6.2 s hold), nobody is dropped, and everyone races on together.
+    let host = Plan { stops: vec![(30.0, 6.2)], ..Plan::default() };
+    let mut w = World::link(3, &Lobby::default(), vec![host, Plan::at(0.004), Plan::at(0.008)], |n| n.set_all(lo()));
+    w.run_until(36.0);
+    for i in 1..3 {
+        let held = w.m[i].end.link.held_for();
+        assert!(held.is_some_and(|h| h.as_secs_f64() > 5.0), "joiner {i} is waiting for the host: {held:?}");
+    }
+    w.run_until(60.0);
+    report("frozen 6.2", &w);
+    for (i, m) in w.m.iter().enumerate() {
+        assert!(m.trace.ended.is_none(), "machine {i} ended: {:?}", m.trace.ended);
+        assert_eq!(m.end.link.sess.live_peers(), 2, "machine {i} lost someone");
+        assert!(m.trace.passed > 50 * 57, "machine {i}: {} boundaries", m.trace.passed);
+    }
+    // And a freeze past 12 s is a drop all the same.
+    let host = Plan { stops: vec![(30.0, 13.0)], ..Plan::default() };
+    let mut w = World::link(3, &Lobby::default(), vec![host, Plan::at(0.004), Plan::at(0.008)], |n| n.set_all(lo()));
+    w.run_until(60.0);
+    assert!(matches!(w.m[0].trace.ended, Some((_, linknet::End::Dropped(_)))), "{:?}", w.m[0].trace.ended);
+    assert!(w.m[1].trace.ended.is_none() && w.m[2].trace.ended.is_none());
 }

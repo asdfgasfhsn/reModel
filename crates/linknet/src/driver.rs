@@ -206,7 +206,15 @@ impl MadeShare {
 /// stopped machine, as lockstep requires; the stop is left out of its frames due, as a wait is
 /// ([`MadeShare`]), so a one-off stop is not slowness, and the others are told of it
 /// (`wire::Data::stopped`) for [`STOP_NEWS`].
-pub const STOP_MIN: Duration = Duration::from_millis(250);
+///
+/// 60 ms is a bit over three frames: the pauses seen on a tester's PC (70 to 230 ms, issue #45)
+/// are stops, where at 250 ms they read as a machine making 96 to 98% of its frames. A machine
+/// too slow to give 60 ms between two calls (under 17 frames a second) would be all stops, so a
+/// gap under [`STOP_SURE`] that follows another gap of [`STOP_MIN`] or more, with no call
+/// between them, is a slow frame, not a stop.
+pub const STOP_MIN: Duration = Duration::from_millis(60);
+/// A gap this long is a stop even right after another gap.
+pub const STOP_SURE: Duration = Duration::from_millis(250);
 /// How long after a stop it is told to the others (and the verdict names it).
 pub const STOP_NEWS: Duration = Duration::from_secs(5);
 
@@ -214,6 +222,8 @@ pub const STOP_NEWS: Duration = Duration::from_secs(5);
 #[derive(Clone, Debug, Default)]
 pub struct Stops {
     last_call: Option<Instant>,
+    /// The last gap was one of [`STOP_MIN`] or more.
+    after_gap: bool,
     /// (when it ended, how long), those of the last [`STOP_NEWS`].
     recent: VecDeque<(Instant, Duration)>,
     /// Stops in all, and their time.
@@ -230,7 +240,9 @@ impl Stops {
             self.recent.pop_front();
         }
         let gap = now.saturating_duration_since(last);
-        if gap < STOP_MIN {
+        let long = gap >= STOP_MIN;
+        let after_gap = std::mem::replace(&mut self.after_gap, long);
+        if !long || (after_gap && gap < STOP_SURE) {
             return None;
         }
         self.recent.push_back((now, gap));
@@ -674,5 +686,34 @@ mod tests {
         // And a long wait once the session is warm.
         let mut warm = StallStats { boundaries: 300, ..Default::default() };
         assert!(!warm.take_start_wait(Duration::from_secs(12)));
+    }
+    #[test]
+    fn a_pause_of_70_to_230_ms_is_a_stop_and_a_slow_frame_is_not() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        // A running machine calls every 2 ms: no stops. A pause of 70 ms and one of 230 ms (what
+        // a tester's PC did, issue #45) are stops, 50 ms is not.
+        let mut s = Stops::default();
+        let mut now = t0;
+        let mut seen = Vec::new();
+        for gap in [2, 2, 70, 2, 230, 2, 50, 2, 59, 2, 60] {
+            now += ms(gap);
+            seen.push(s.call(now).map(|d| d.as_millis()));
+        }
+        assert_eq!(seen, [None, None, Some(70), None, Some(230), None, None, None, None, None, Some(60)]);
+        assert_eq!(s.count, 3);
+        assert_eq!(s.longest(now), Some(ms(230)));
+        // A machine whose frames take 90 ms each (11 a second) is slow, not stopped: only a
+        // gap of STOP_SURE or more counts when it follows another long one.
+        let mut s = Stops::default();
+        let mut now = t0;
+        let mut n = 0;
+        for _ in 0..40 {
+            now += ms(90);
+            n += usize::from(s.call(now).is_some());
+        }
+        assert_eq!(n, 1, "only the first of the long gaps counts");
+        now += ms(400);
+        assert_eq!(s.call(now), Some(ms(400)), "a real stop among slow frames");
     }
 }
