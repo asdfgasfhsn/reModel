@@ -123,6 +123,37 @@ anything may change are in
 [Flash limits](bezels-reference.md#flash-limits). The signals are from
 the running game and only draw round it; they never change it.
 
+## Bring a RetroArch overlay
+
+If you already have a RetroArch overlay (a bezel for the game, with a
+see-through hole where the picture goes), `remodel bezel import` turns it
+into a frame. These are your own files: reModel does not ship, fetch or
+list any overlay pack, and the command reads only the files you point it at.
+Many packs carry logos or artwork you may not be free to share; the frame
+stays in your data folder.
+
+```
+remodel bezel import ~/overlays/daytona.cfg --game daytona
+```
+
+`PATH` can be an overlay `.cfg` (the one with `overlay0_overlay = ...`), a
+game's own RetroArch config that names an overlay with `input_overlay` (and
+may carry a custom viewport), or just the overlay's PNG. It finds where the
+game's picture goes (the custom viewport if there is one, else the largest
+see-through area), writes `NAME.png` and `NAME.txt` (a `window =` line and
+`lighting = off`, because an overlay has no lamps) into the bezels folder,
+and runs `remodel bezel check` on the result. `--game SET` names the frame
+after a game; `--name NAME` after anything else (`kind-driving`, `default`);
+otherwise the cfg's own file name is used, and you are warned if the player
+would not look that name up. Try `--dry-run` first: it writes nothing.
+
+An existing frame of that name is never overwritten without `--force`. If
+the window is not 4:3 it is kept and said; `--fit-4x3` snaps it to the
+largest 4:3 inside it. Overlays that only paint a shader-based bezel
+(`.slangp`/`.glslp` presets) are not supported; neither are
+overlays with no image of their own. The full list is in
+[Importing a RetroArch overlay](bezels-reference.md#importing-a-retroarch-overlay).
+
 ## Covers
 
 A cover is a picture for a game's tile in the launcher: put

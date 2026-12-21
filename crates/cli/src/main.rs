@@ -686,6 +686,14 @@ commands:
                        layers, size limits, and whether the file name is one
                        the player looks up. Exits 1 on errors, 2 if misused
                        (docs/bezel-art.md, \"Check it\")
+  bezel import PATH [--game SET | --name NAME] [--out DIR] [--force] [--dry-run]
+                       [--fit-4x3] [--screen WxH] [--viewport X,Y,W,H]
+                       turn a RetroArch overlay you have (an overlay .cfg, a
+                       game .cfg naming one, or a PNG) into a bezel frame
+                       and sidecar in the bezels folder (or DIR), then
+                       check it. Never overwrites without --force; reads
+                       only your files (docs/bezels.md, \"Bring a
+                       RetroArch overlay\")
   bezel signals SET    list the signals SET's table provides, one a line
                        (the controls' input.* are in every game); what the
                        frame tools (make bezel-sidecar) follow
@@ -797,7 +805,8 @@ fn parse_opts() -> Result<Opts, ExitCode> {
         FRESH_EEPROM.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     // `moves learn --out FILE` names its table, not the output folder.
-    let moves = args.iter().any(|a| a == "moves");
+    // `bezel import ... --out DIR` likewise names the bezels folder to write.
+    let moves = args.iter().any(|a| a == "moves") || args.first().is_some_and(|a| a == "bezel");
     let mut opt = |flag: &str| -> Result<Option<String>, ()> {
         let Some(i) = args.iter().position(|a| a == flag) else { return Ok(None) };
         if i + 1 >= args.len() {
