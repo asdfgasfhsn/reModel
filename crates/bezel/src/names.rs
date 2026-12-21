@@ -126,7 +126,7 @@ mod tests {
         assert!(matches!(classify("kind-driving"), NameKind::Kind(_)));
         assert_eq!(classify("board-model2a"), NameKind::Board("model2a".into()));
         assert_eq!(classify("board-model2"), NameKind::Board("model2".into()));
-        assert_eq!(classify("board-model3"), NameKind::BadBoard("model3".into()));
+        assert_eq!(classify("board-nosuch"), NameKind::BadBoard("nosuch".into()));
         assert_eq!(classify("kind-boat"), NameKind::BadKind("boat".into()));
         assert_eq!(classify("kind-racing"), NameKind::Retired { old: "racing".into(), new: Some("driving") });
         assert_eq!(classify("kind-fighting"), NameKind::Retired { old: "fighting".into(), new: None });
@@ -149,6 +149,7 @@ mod tests {
             "{v:?}"
         );
         assert!(retired_notices(&d.join("missing")).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

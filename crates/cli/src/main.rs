@@ -684,8 +684,11 @@ commands:
                        it with the player's own reader (no ROM, no GPU): the
                        window, lamps, binds (against SET's signal table),
                        layers, size limits, and whether the file name is one
-                       the player looks up. Exits non-zero on errors
+                       the player looks up. Exits 1 on errors, 2 if misused
                        (docs/bezel-art.md, \"Check it\")
+  bezel signals SET    list the signals SET's table provides, one a line
+                       (the controls' input.* are in every game); what the
+                       frame tools (make bezel-sidecar) follow
   mpeg-dump ADDR [SECONDS]
                        decode MPEG ROM frames from ADDR directly to
                        out/GAME/mpeg-ADDR.{wav,f32,mp2} (default 10 s)

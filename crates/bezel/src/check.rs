@@ -116,7 +116,9 @@ pub fn check(path: &Path, game: Option<&str>) -> Report {
     // The name.
     let kind = names::classify(&stem);
     match &kind {
-        NameKind::Set(id) => r.info(format!("name: {stem} is a set name; looked up for {id} and its versions")),
+        NameKind::Set(id) => r.info(format!(
+            "name: {stem} is a set name; looked up for {id} and, after a file of their own, for the clones and versions that have {id} as their parent or title"
+        )),
         NameKind::Kind(c) => r.info(format!("name: {stem}: looked up for every {} cabinet", c.slug())),
         NameKind::Board(s) => r.info(format!("name: {stem}: looked up for the {s} board scope")),
         NameKind::Default => r.info("name: default: looked up for every game".to_string()),
@@ -418,6 +420,7 @@ fn spec_report(
     for b in &sp.binds {
         let sig = b.signal.as_str();
         let [il, ih, ol, oh] = b.remap;
+        let mut later: Vec<String> = Vec::new();
         let mut line = format!("  {} <- {sig}  {il}..{ih} -> {ol}..{oh}", b.target);
         if b.smooth_ms > 0.0 {
             line.push_str(&format!(" smooth {}", b.smooth_ms));
@@ -435,7 +438,7 @@ fn spec_report(
             let has = p.contains(&sig);
             if !has {
                 line.push_str(&format!("  [not in {who}'s table: skipped]"));
-                r.warn(format!(
+                later.push(format!(
                     "{} <- {sig}: {who}'s table does not provide {sig}, so the bind is skipped there",
                     b.target
                 ));
@@ -447,7 +450,7 @@ fn spec_report(
             let n = scope_tables.iter().filter(|t| t.contains(&sig)).count();
             line.push_str(&format!("  [{n} of {} games]", scope.len()));
             if n == 0 {
-                r.warn(format!(
+                later.push(format!(
                     "{} <- {sig}: none of the {} games of {stem} provides {sig}, so the bind never does anything",
                     b.target,
                     scope.len()
@@ -461,6 +464,9 @@ fn spec_report(
             line.push_str("  (a steady value: out_lo = out_hi)");
         }
         r.info(line);
+        for w in later {
+            r.warn(w);
+        }
         if !b.add {
             match works.iter_mut().find(|w| w.0 == b.target) {
                 Some(w) => w.1 |= available,
@@ -485,11 +491,27 @@ mod tests {
     use super::*;
 
     /// A scratch directory in out/scratch, not /tmp (which is RAM here).
-    fn dir(name: &str) -> std::path::PathBuf {
+    /// A scratch directory that is removed again when the test is done.
+    struct Dir(std::path::PathBuf);
+
+    impl std::ops::Deref for Dir {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn dir(name: &str) -> Dir {
         let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch/test-bezel-check").join(name);
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        d
+        Dir(d)
     }
 
     /// An opaque frame with a see-through hole, as a PNG.
@@ -599,7 +621,7 @@ mod tests {
             ("board-model2c.png", true),
             ("default.png", true),
             ("kind-boat.png", false),
-            ("board-model3.png", false),
+            ("board-nosuch.png", false),
         ] {
             let r = check(&put(&d, name, &png), None);
             assert_eq!(r.errors() == 0, ok, "{name}: {}", r.render());
@@ -652,6 +674,23 @@ mod tests {
         assert!(r.mentions("checking the image beside it"), "{}", r.render());
         let r = check(&d.join("nothing.txt"), None);
         assert!(r.mentions("no png, webp, jpg or jpeg"), "{}", r.render());
+    }
+
+    /// The Rust half of the art tool's round trip: `tools/bezel-art/sidecar.py` wrote
+    /// `tests/fixtures/round-trip.txt` from a recipe (its test keeps it current), and the
+    /// player's own reader and checker take it with daytona's real signal table.
+    #[test]
+    fn a_sidecar_the_art_tool_wrote_checks_clean() {
+        let d = dir("round-trip");
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/round-trip.txt");
+        std::fs::copy(&fixture, d.join("daytona.txt")).unwrap();
+        std::fs::write(d.join("daytona.png"), frame_png(400, 300, [60, 30, 340, 240])).unwrap();
+        let r = check(&d.join("daytona.png"), Some("daytona"));
+        let text = r.render();
+        assert_eq!((r.errors(), r.warnings()), (0, 0), "{text}");
+        for want in ["game.speed", "lamp.view1", "input.start"] {
+            assert!(text.contains(want), "{want} in {text}");
+        }
     }
 
     #[test]

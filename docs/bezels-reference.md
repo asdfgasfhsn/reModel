@@ -276,14 +276,19 @@ window's height), **Plain frame** draws a plain frame in the art's colour,
 *Aspect 16:9 on an ultra-wide display.* The game draws its wide view at 16:9,
 centred, and the window's sides (21:9, 32:9) are treated as beside a 4:3
 picture: the built-in strips, the Edge glow spill and speed lines when a
-frame's layers ask for them, and lighting. Nothing is drawn into the sides
+frame's layers ask for them, and lighting. The art of the built-in strips has
+a plain 4:3 opening between two side panels, so each panel is placed against
+the 16:9 picture's own edge (moved out by half of what the picture is wider
+than 4:3, at the art's proportions): the panels are the same size as beside a
+4:3 picture, and what is left of the side is the glow, or dark. Nothing is drawn into the sides
 by the game, so the HUD, the light guns and the mouse see the 16:9 view as
 they do under Fit (the sides count as off the screen). With a frame of your
 own, 16:9 is the picture shape that goes into the stretch below, and the
 1.34 cap is unchanged. In a window narrower than 16:9 it behaves as Fit.
 The setting is the `wide` key (`wide = 16:9`; `true` is Fit and `false`
-4:3, as before) and `--aspect 16:9`; a build from before 16:9 logs the line
-and keeps Fit.
+4:3, as before) and `--aspect 16:9`; a 0.21.x build does not know
+`16:9`, logs the line and ignores it, so it uses the value from the layer below
+(a scope, the all-games settings or the default, Fit).
 
 *Ultra-wide displays.* A stretched picture is capped in shape: it is at
 most 1.34 times wider than the art's window is (so 16:9 in a frame made for

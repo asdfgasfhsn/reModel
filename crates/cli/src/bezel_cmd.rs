@@ -1,9 +1,15 @@
 //! `remodel bezel check PATH [--game SET]`: a bezel frame and its sidecar
 //! read by the player's own code (`crates/bezel`), and what is wrong with
-//! them said (docs/bezel-art.md, "Check it"). No ROM, no GPU.
+//! them said (docs/bezel-art.md, "Check it"). No ROM, no GPU. Exit 0: no
+//! errors; 1: a frame has errors; 2: the command was misused.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+
+/// Exit 2: the command was used wrongly (exit 1 stays for a frame with errors).
+fn misuse() -> ExitCode {
+    ExitCode::from(2)
+}
 
 const USAGE: &str = "usage: remodel bezel check PATH [--game SET]\n       remodel bezel signals SET";
 
@@ -13,7 +19,7 @@ pub fn main(global_game: Option<&str>, args: &[String]) -> ExitCode {
         Some("signals") => signals(global_game, &args[1..]),
         _ => {
             eprintln!("{USAGE}");
-            ExitCode::FAILURE
+            misuse()
         }
     }
 }
@@ -28,19 +34,19 @@ fn check(global_game: Option<&str>, args: &[String]) -> ExitCode {
                 Some(g) => game = Some(g.clone()),
                 None => {
                     eprintln!("error: --game wants a set name\n{USAGE}");
-                    return ExitCode::FAILURE;
+                    return misuse();
                 }
             },
             p if !p.starts_with("--") => paths.push(PathBuf::from(p)),
             _ => {
                 eprintln!("error: unexpected `{a}`\n{USAGE}");
-                return ExitCode::FAILURE;
+                return misuse();
             }
         }
     }
     if paths.is_empty() {
         eprintln!("{USAGE}");
-        return ExitCode::FAILURE;
+        return misuse();
     }
     let mut failed = false;
     for p in &paths {
@@ -61,13 +67,13 @@ fn check(global_game: Option<&str>, args: &[String]) -> ExitCode {
 fn signals(global_game: Option<&str>, args: &[String]) -> ExitCode {
     let Some(set) = args.first().map(String::as_str).or(global_game) else {
         eprintln!("{USAGE}");
-        return ExitCode::FAILURE;
+        return misuse();
     };
     let game = match romset::games::find(set) {
         Ok(g) => g,
         Err(e) => {
             eprintln!("error: {e}");
-            return ExitCode::FAILURE;
+            return misuse();
         }
     };
     let table = romset::games::signals::parse(romset::games::signals_text(game)).unwrap_or_default();

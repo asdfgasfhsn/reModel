@@ -1,5 +1,5 @@
 //! The games' art built into the player: posters (`assets/posters`, 2:3
-//! WebP, one per set) for the launcher's cards, decoded with `image-webp`
+//! WebP, one per set) for the launcher's cards, decoded by `bezel::art`
 //! off the main thread (`Posters`), and the WebP decoding the bezels use
 //! too.
 
@@ -9,16 +9,8 @@ include!(concat!(env!("OUT_DIR"), "/posters.rs"));
 
 /// A WebP image, decoded.
 pub fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
-    let mut d = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
-    let (w, h) = d.dimensions();
-    let mut buf = vec![0; d.output_buffer_size()?];
-    d.read_image(&mut buf).ok()?;
-    let size = [w as usize, h as usize];
-    Some(if d.has_alpha() {
-        egui::ColorImage::from_rgba_unmultiplied(size, &buf)
-    } else {
-        egui::ColorImage::from_rgb(size, &buf)
-    })
+    let p = bezel::art::decode_webp(bytes)?;
+    Some(egui::ColorImage::from_rgba_unmultiplied(p.size, &p.rgba))
 }
 
 #[cfg(test)]

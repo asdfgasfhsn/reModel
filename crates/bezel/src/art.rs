@@ -99,8 +99,9 @@ pub fn decode_file(bytes: &[u8]) -> Result<Picture, String> {
     decode_webp(bytes).ok_or_else(|| "not a PNG, WebP or JPEG image".to_string())
 }
 
-/// A WebP image, decoded to straight RGBA.
-fn decode_webp(bytes: &[u8]) -> Option<Picture> {
+/// A WebP image, decoded to straight RGBA (the one WebP decoder: the player's
+/// posters and built-in bezels use it too).
+pub fn decode_webp(bytes: &[u8]) -> Option<Picture> {
     let mut d = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
     let (w, h) = d.dimensions();
     let mut buf = vec![0; d.output_buffer_size()?];

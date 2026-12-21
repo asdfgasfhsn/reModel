@@ -3605,7 +3605,7 @@ events only, not yet with a real pad.
     `--aspect 16:9`, which stops the picture at 16:9 and leaves the sides of a
     wider window to the bezel and the glow; the setting is `wide`, with
     `16:9` as a third value beside `true` and `false`), where
-    the HUD goes on wide windows (shown for fit the window), fullscreen (as F11), and the
+    the HUD goes on wide windows (shown for fit the window and for 16:9), fullscreen (as F11), and the
     performance overlay (Off, Compact, Full) with its corner ("Performance
     overlay", above; player-wide, as fullscreen is), and variable refresh
     ("Variable refresh", below; player-wide).

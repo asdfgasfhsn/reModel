@@ -130,8 +130,9 @@ pub const PRESET_KEYS: [&str; 18] = [
 /// The Aspect row: the shape the game's picture is drawn at in a window
 /// (docs/bezels-reference.md, "Picture shapes and ultra-wide displays"). Kept
 /// in the `wide` key: `true` is Fit, `false` is 4:3 (as in every earlier
-/// build) and `16:9` is the newer choice. A build that does not know `16:9`
-/// logs the line and keeps its default, which is Fit.
+/// build) and `16:9` is the newer choice. A 0.21.x build does not know `16:9`,
+/// logs the line and ignores it, so it uses the value from the layer below (a
+/// scope, the all-games settings or the default, which is Fit).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Aspect {
     /// The window's own shape, from 4:3 to 32:9: the game drawn wider than its frame.
