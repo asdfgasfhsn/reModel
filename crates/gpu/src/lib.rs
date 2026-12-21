@@ -1062,6 +1062,9 @@ pub fn limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
         max_storage_buffer_binding_size: a.max_storage_buffer_binding_size,
         max_texture_dimension_1d: a.max_texture_dimension_1d,
         max_texture_dimension_2d: a.max_texture_dimension_2d,
+        // A big photo's readback buffer (8K at 16:9 is 130 MB; a taller one
+        // more) is over the portable 256 MiB.
+        max_buffer_size: a.max_buffer_size,
         ..wgpu::Limits::downlevel_defaults()
     }
 }
@@ -3016,18 +3019,39 @@ impl Renderer {
     }
 
     /// `read_back` of a texture of `bpp` bytes a pixel.
-    fn read_back_bpp(
+    fn read_back_bpp(&self, enc: wgpu::CommandEncoder, texture: &wgpu::Texture, w: u32, h: u32, bpp: u32) -> Vec<u8> {
+        self.try_read_back_bpp(enc, texture, w, h, bpp).expect("readback buffer is mapped")
+    }
+
+    /// The bytes a readback of `w`x`h` at `bpp` bytes a pixel needs for its
+    /// buffer (rows padded to 256).
+    pub fn readback_bytes(w: u32, h: u32, bpp: u32) -> u64 {
+        ((w as u64 * bpp as u64).div_ceil(256) * 256) * h as u64
+    }
+
+    /// `read_back_bpp` that says what went wrong instead of panicking: a
+    /// buffer over the device's limit, or one that would not map.
+    fn try_read_back_bpp(
         &self,
         mut enc: wgpu::CommandEncoder,
         texture: &wgpu::Texture,
         w: u32,
         h: u32,
         bpp: u32,
-    ) -> Vec<u8> {
-        let row = (w * bpp).div_ceil(256) * 256;
+    ) -> Result<Vec<u8>, String> {
+        let size = Self::readback_bytes(w, h, bpp);
+        let limit = self.device.limits().max_buffer_size;
+        if size > limit {
+            return Err(format!(
+                "the readback of {w}x{h} needs a {} MB buffer; this GPU allows {} MB",
+                size >> 20,
+                limit >> 20
+            ));
+        }
+        let row = ((w * bpp).div_ceil(256) * 256) as usize;
         let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback"),
-            size: (row * h) as u64,
+            size,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -3040,17 +3064,34 @@ impl Renderer {
             },
             wgpu::TexelCopyBufferInfo {
                 buffer: &readback,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row as u32),
+                    rows_per_image: None,
+                },
             },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
         self.queue.submit([enc.finish()]);
         let slice = readback.slice(..);
-        slice.map_async(wgpu::MapMode::Read, |_| {});
+        let mapped = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let m = mapped.clone();
+        slice.map_async(wgpu::MapMode::Read, move |r| *m.lock().unwrap() = Some(r.map_err(|e| e.to_string())));
         let _ = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
-        let data = slice.get_mapped_range().expect("readback buffer is mapped");
+        match mapped.lock().unwrap().take() {
+            Some(Ok(())) => {}
+            Some(Err(e)) => return Err(format!("the readback buffer did not map: {e}")),
+            None => return Err("the readback buffer did not map".into()),
+        }
+        let data = slice.get_mapped_range().map_err(|e| format!("the readback buffer is not mapped: {e}"))?;
         let n = (w * bpp) as usize;
-        (0..h as usize).flat_map(|y| data[y * row as usize..y * row as usize + n].to_vec()).collect()
+        Ok((0..h as usize).flat_map(|y| data[y * row..y * row + n].to_vec()).collect())
+    }
+
+    /// [`Self::read_texture`] that returns what went wrong, for a caller
+    /// that holds big textures (inside [`catch`]).
+    pub fn try_read_texture(&self, texture: &wgpu::Texture, w: u32, h: u32) -> Result<Vec<u8>, String> {
+        self.try_read_back_bpp(self.device.create_command_encoder(&Default::default()), texture, w, h, 4)
     }
 
     /// Read back a `w`x`h` texture with `COPY_SRC` usage (4 bytes a pixel,
@@ -4034,3 +4075,7 @@ mod reload_tests;
 #[cfg(test)]
 #[path = "variant_tests.rs"]
 mod variant_tests;
+
+#[cfg(test)]
+#[path = "photo_tests.rs"]
+mod photo_tests;

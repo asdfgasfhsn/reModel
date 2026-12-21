@@ -18,6 +18,12 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 - Network link play: the protocol is now 8, which allows larger link blocks (up to 4,096 bytes) and datagrams (read up to 16,384 bytes); no packet's layout changed and today's games send the same packets, but this build cannot link with 0.21.x (protocol 7), which is refused at the start with a message to use the same version. A received datagram is read into a buffer the socket keeps, not a new one each read.
 - Link play, code: same-screen and network link play reach each machine, and the link hub each link board, through a common interface; the frame period the network session counts in comes from the machine. No change in behaviour: the same frame period (57.524 Hz), delays, state hashes and save layout.
 
+## 0.21.2 (2026-12-21): photo mode fails safely
+
+One fix since 0.21.1.
+
+- Photo mode (#52): a failure while opening photo mode, drawing its preview, or taking or saving a photo now shows a message and returns to the game instead of closing the player, and the game's picture (HUD, bloom, near plane) is put back; the log notes when a fault was recovered. A photo too large for the graphics card's largest texture or buffer is refused with a message before it is drawn (scripted `--photo res=` values could exceed them), and a photo whose copy-out runs out of graphics memory says so instead of retrying at lower quality. New graphics tests take a photo without a ROM in both window pixel formats, with motion blur, depth of field and the HUD.
+
 ## 0.21.1 (2026-12-21): photo mode on Windows, faster start with large ROM folders
 
 Two fixes since 0.21.0.
