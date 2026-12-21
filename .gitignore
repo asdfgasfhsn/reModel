@@ -2,6 +2,7 @@
 /target-agents/
 # Game data is user-supplied and never committed.
 /rom/
+/rom
 /out/
 # User soundtracks (docs/mods.md): their audio is not ours to commit.
 /soundtracks/
