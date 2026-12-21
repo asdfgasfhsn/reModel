@@ -65,6 +65,9 @@ struct Dep {
     /// It went silent (or another host said so), it did not say goodbye: it may still be running
     /// (a frozen game that wakes up), and is told it was dropped ([`DROPPED`]).
     lost: bool,
+    /// This host's own liveness check timed it out, after this long a silence: what it tells the
+    /// dropped host. None: another host said so (the reason then says no more than that).
+    silent: Option<Duration>,
 }
 
 /// What a BYE's reason starts with when a host is telling another that the session carried on
@@ -254,6 +257,10 @@ pub struct Session {
     bye_sent: bool,
     /// Per host, whether it has left and the agreement of its drop frame.
     dep: Vec<Option<Dep>>,
+    /// Test switch: behave as 0.21.2 does (send no dropped notices, take none, answer the pings of
+    /// hosts dropped), to run mixed-version sessions in the simulator.
+    #[doc(hidden)]
+    pub old: bool,
     /// Per host dropped as lost, when it was last told so.
     told: Vec<Option<Instant>>,
     /// Per host, what it said when it told this one that the session carried on without it.
@@ -344,6 +351,7 @@ impl Session {
             stats: Stats::default(),
             bye_sent: false,
             dep: vec![None; n_hosts],
+            old: false,
             told: vec![None; n_hosts],
             told_by: vec![None; n_hosts],
             queued: Vec::new(),
@@ -722,7 +730,7 @@ impl Session {
             if let Some(p) = &self.peers[h] {
                 let limit = if p.heard { timeout } else { timeout.max(self.grace) };
                 if now - p.last_heard > limit {
-                    self.depart(h, true);
+                    self.depart_for(h, true, Some(limit));
                 }
             }
         }
@@ -731,13 +739,20 @@ impl Session {
     /// Host `h` has left (said goodbye, or `lost`: went silent, or another host says so): note what
     /// this host holds of its records, take no more of them, and start agreeing the drop frame.
     fn depart(&mut self, h: usize, lost: bool) {
+        self.depart_for(h, lost, None);
+    }
+
+    /// [`Session::depart`], `silent`: this host's own timeout (the silence it waited) that did it.
+    fn depart_for(&mut self, h: usize, lost: bool, silent: Option<Duration>) {
         if h == self.me || h >= self.dep.len() || self.dep[h].is_some() || self.peers[h].is_none() {
             return;
         }
         let mine = self.held_of(h);
         let mut reports = vec![None; self.dep.len()];
         reports[self.me] = Some(mine);
-        self.dep[h] = Some(Dep { reports, mine, decided: None, decided_at: None, lost });
+        self.dep[h] = Some(Dep { reports, mine, decided: None, decided_at: None, lost, silent });
+        // What the leaver told this host (that it was dropped) is no longer news.
+        self.told_by[h] = None;
         self.lateness.forget(h);
         // What the leaver sent that was not compared is not compared now.
         if let Some(p) = self.peers[h].as_mut() {
@@ -750,15 +765,16 @@ impl Session {
         self.check_dropped();
     }
 
-    /// Every host still in the session has said it dropped this machine (and some has): the others
-    /// carried on without it, and it ends so, with what they said.
+    /// Every host still in the session (there is one) has said it dropped this machine: the
+    /// others carried on without it, and it ends so, with what they said.
     fn check_dropped(&mut self) {
         let live: Vec<usize> =
             (0..self.peers.len()).filter(|&h| self.peers[h].is_some() && self.dep[h].is_none()).collect();
-        if live.iter().all(|&h| self.told_by[h].is_some()) {
-            if let Some(why) = self.told_by.iter().flatten().next().cloned() {
-                self.finish(End::Dropped(why));
-            }
+        if live.is_empty() || !live.iter().all(|&h| self.told_by[h].is_some()) {
+            return;
+        }
+        if let Some(why) = live.iter().find_map(|&h| self.told_by[h].clone()) {
+            self.finish(End::Dropped(why));
         }
     }
 
@@ -766,6 +782,9 @@ impl Session {
     /// [`DROPPED_EVERY`]): if its game was only frozen and wakes up, it says so instead of
     /// waiting for records that will never come.
     fn tell_dropped(&mut self, h: usize) {
+        if self.old {
+            return;
+        }
         if !self.dep[h].as_ref().is_some_and(|d| d.lost) {
             return;
         }
@@ -775,9 +794,14 @@ impl Session {
         }
         self.told[h] = Some(now);
         let Some(p) = &self.peers[h] else { return };
-        let secs = (self.params.timeout_ms as f64 / 1000.0).round();
+        // What is true: this host's own timeout (the silence it waited, the 30 s a machine not
+        // heard from at all gets included), or only that another player lost its connection.
+        let why = match self.dep[h].as_ref().and_then(|d| d.silent) {
+            Some(d) => format!("nothing heard from it for {:.0} s", d.as_secs_f64().round()),
+            None => "another player lost its connection to it".to_string(),
+        };
         let mut w = Writer::new(kind::BYE);
-        w.u32(self.params.session).u8(self.me as u8).str(&format!("{DROPPED}nothing heard from it for {secs:.0} s"));
+        w.u32(self.params.session).u8(self.me as u8).str(&format!("{DROPPED}{why}"));
         self.net.send_unshaped(p.addr, &w.0);
     }
 
@@ -1037,7 +1061,7 @@ impl Session {
         if s != self.params.session || self.host_of(from) != Some(h) {
             return None;
         }
-        if self.dep[h].is_some() {
+        if self.dep[h].is_some() && !self.old {
             // A host this one has dropped is not answered (its game may still run, and would
             // take the answers for a live session for ever): it is told it was dropped instead.
             self.tell_dropped(h);
@@ -1070,7 +1094,7 @@ impl Session {
         if self.end.is_some() || self.dep[h].is_some() {
             return Some(());
         }
-        if let Some(why) = reason.strip_prefix(DROPPED) {
+        if let Some(why) = reason.strip_prefix(DROPPED).filter(|_| !self.old) {
             // This host dropped us: it sends us nothing more. It is not dropped in turn here (a
             // drop that spreads by the leave reports would turn one lost link into the loss of a
             // machine); the session ends for us when no host is left that has not said so.

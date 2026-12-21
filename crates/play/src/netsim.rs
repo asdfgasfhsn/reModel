@@ -475,29 +475,22 @@ fn issue_45_pauses_of_70_to_230_ms_read_as_pauses_never_as_slow() {
 }
 
 #[test]
-fn issue_45_a_dropped_host_does_not_keep_a_slow_verdict() {
-    // The host (machine 0) is frozen 5.5 s at 30 s after P2 made 98% of its frames and was named
-    // slow; the joiners drop it on a 5 s timeout. The host, told it was dropped, ended: its
-    // verdict never stays at "too slow". With the link in dead too (it is not told), its wait
-    // reads as no records, not as slow.
-    let lobby = Lobby { timeout: std::time::Duration::from_secs(5), ..Lobby::default() };
+fn issue_45_a_long_wait_is_no_records_never_a_stale_too_slow() {
+    // P2 makes 97% of its frames from 10 s (the host may name it slow). At 20 s nothing from
+    // either joiner reaches the host any more: it waits on its frame (the 12 s timeout), and its
+    // verdict must read "no records" from a few seconds in, not stay at "P2 too slow".
     let mut plans: Vec<Plan> = (0..3).map(|i| Plan::at(0.003 * i as f64)).collect();
-    plans[0].stops = vec![(30.0, 5.5)];
     plans[1] = plans[1].clone().slow_from(10.0, 0.97);
-    let mut w = world(3, &lobby, plans, |n| n.set_all(lo()));
-    w.run_until(31.0);
-    w.run_until(35.4);
+    let mut w = world(3, &Lobby::default(), plans, |n| n.set_all(lo()));
+    w.run_until(20.0);
     w.net.set_link(1, 0, Faults { loss_pct: 100.0, ..Faults::default() });
     w.net.set_link(2, 0, Faults { loss_pct: 100.0, ..Faults::default() });
-    w.run_until(80.0);
-    report("dropped", &w);
+    w.run_until(31.0);
+    report("long wait", &w);
     let s = seq(&w, 0);
-    let last_slow = s.iter().rev().find(|v| v.1 == Case::Slow).map(|v| v.0);
-    let silent = s.iter().find(|v| v.0 > 35.0 && v.1 == Case::Silent).map(|v| v.0);
-    // (Whether the host reads the 97% machine as slow before the freeze is the old rule's: the
-    // point is that nothing is "too slow" once the wait is on.)
-    if let (Some(l), Some(sil)) = (last_slow, silent) {
-        assert!(l < sil + 2.0, "slow shown at {l:.1} s after silent at {sil:.1} s: {s:?}");
-    }
-    assert!(s.iter().all(|v| !(v.0 > 40.0 && v.1 == Case::Slow)), "{s:?}");
+    let silent = s.iter().find(|v| v.0 > 20.0 && v.1 == Case::Silent).map(|v| v.0);
+    let silent = silent.unwrap_or_else(|| panic!("the host never read no records: {s:?}"));
+    assert!(silent < 26.0, "no records shown at {silent:.1} s: {s:?}");
+    assert!(s.iter().all(|v| !(v.0 > silent && v.1 == Case::Slow)), "{s:?}");
+    assert_eq!(s.last().map(|v| v.1), Some(Case::Silent), "{s:?}");
 }
