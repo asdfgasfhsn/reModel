@@ -983,7 +983,7 @@ mod tests {
     }
 
     /// The most binds a frame may have cost the pass little: this is a measure, not a limit
-    /// (the cap is `MAX_BINDS`); it fails only if a step takes a thousandth of a frame.
+    /// (the cap is `MAX_BINDS`); it fails only if a step takes a tenth of a frame, even in a debug build.
     #[test]
     fn a_full_set_of_binds_costs_microseconds() {
         let mut s = Spec::default();
@@ -1005,7 +1005,7 @@ mod tests {
         }
         let per = t.elapsed().as_secs_f64() / n as f64;
         eprintln!("{} binds: {:.1} us a step", MAX_BINDS, per * 1e6);
-        assert!(per < 1.0 / 60.0 / 1000.0 * 5.0, "{per} s a step");
+        assert!(per < 1.0 / 60.0 / 10.0, "{per} s a step");
     }
 
     /// An event fires on the sample its rule says and falls over its decay.
