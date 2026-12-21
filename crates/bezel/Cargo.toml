@@ -1,0 +1,16 @@
+[package]
+name = "remodel-bezel"
+description = "Bezel frame files and their sidecars: reading, checking and the lookup order, shared by the player and the CLI"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+name = "bezel"
+
+[dependencies]
+remodel-romset.workspace = true
+remodel-png.workspace = true
+image-webp = "0.2"
+zune-jpeg = "0.5"
+zune-core = "0.5"

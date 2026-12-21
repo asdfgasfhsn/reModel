@@ -1,0 +1,56 @@
+//! `remodel bezel check PATH [--game SET]`: a bezel frame and its sidecar
+//! read by the player's own code (`crates/bezel`), and what is wrong with
+//! them said (docs/bezel-art.md, "Check it"). No ROM, no GPU.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: remodel bezel check PATH [--game SET]";
+
+pub fn main(global_game: Option<&str>, args: &[String]) -> ExitCode {
+    match args.first().map(String::as_str) {
+        Some("check") => check(global_game, &args[1..]),
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn check(global_game: Option<&str>, args: &[String]) -> ExitCode {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut game = global_game.map(str::to_string);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--game" => match it.next() {
+                Some(g) => game = Some(g.clone()),
+                None => {
+                    eprintln!("error: --game wants a set name\n{USAGE}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            p if !p.starts_with("--") => paths.push(PathBuf::from(p)),
+            _ => {
+                eprintln!("error: unexpected `{a}`\n{USAGE}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    if paths.is_empty() {
+        eprintln!("{USAGE}");
+        return ExitCode::FAILURE;
+    }
+    let mut failed = false;
+    for p in &paths {
+        let r = bezel::check::check(p, game.as_deref());
+        println!("{}", p.display());
+        print!("{}", r.render());
+        failed |= r.errors() > 0;
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}

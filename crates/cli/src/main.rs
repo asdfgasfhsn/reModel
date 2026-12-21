@@ -1,5 +1,6 @@
 mod answer;
 mod artwork;
+mod bezel_cmd;
 mod camera_scan;
 mod catalogue;
 mod catalogue_viewer;
@@ -678,6 +679,13 @@ commands:
                        memory against the budgets; with --dump, files whose
                        key the dump never drew. Exits non-zero on errors
                        (docs/texture-packs.md, Pack format)
+  bezel check PATH [--game SET]
+                       check a bezel frame (PNG or WebP) and its .txt beside
+                       it with the player's own reader (no ROM, no GPU): the
+                       window, lamps, binds (against SET's signal table),
+                       layers, size limits, and whether the file name is one
+                       the player looks up. Exits non-zero on errors
+                       (docs/bezel-art.md, \"Check it\")
   mpeg-dump ADDR [SECONDS]
                        decode MPEG ROM frames from ADDR directly to
                        out/GAME/mpeg-ADDR.{wav,f32,mp2} (default 10 s)
@@ -742,6 +750,8 @@ mod parse_tests {
 /// are process-wide settings are also stored in the statics above.
 struct Opts {
     game_id: String,
+    /// `--game` was on the command line (`game_id` is topskatr otherwise).
+    game_given: bool,
     rom_dir: PathBuf,
     input: Option<String>,
     geo_frame: Option<String>,
@@ -1007,6 +1017,7 @@ fn parse_opts() -> Result<Opts, ExitCode> {
         eprintln!("error: {e}");
         return Err(ExitCode::FAILURE);
     }
+    let game_given = game_id.is_some();
     let game_id = game_id.unwrap_or_else(|| "topskatr".into());
     let rom_dir = PathBuf::from(rom_dir.unwrap_or_else(|| "rom".into()));
     let Ok(audio) = opt("--audio") else {
@@ -1220,7 +1231,7 @@ fn parse_opts() -> Result<Opts, ExitCode> {
         eprint!("{USAGE}");
         return Err(ExitCode::FAILURE);
     }
-    Ok(Opts { game_id, rom_dir, input, geo_frame, pack_dir, soundtrack, interp, single_thread, args })
+    Ok(Opts { game_id, game_given, rom_dir, input, geo_frame, pack_dir, soundtrack, interp, single_thread, args })
 }
 
 /// The commands that need no ROMs; `None` if the command is not one of them.
@@ -1230,6 +1241,7 @@ fn dispatch_no_roms(o: &Opts) -> Option<ExitCode> {
         "texpack-upscale" => cmd_texpack_upscale(o),
         "texpack-materials" => cmd_texpack_materials(o),
         "pack-lint" => cmd_pack_lint(o),
+        "bezel" => bezel_cmd::main(o.game_given.then_some(o.game_id.as_str()), &o.args[1..]),
         "pack-flicker" => cmd_pack_flicker(o),
         "studio" => cmd_studio(o),
         "recording" => recording_cmd::main(o),

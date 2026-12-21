@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/i960", "crates/romset", "crates/analyze", "crates/model2", "crates/mb86235", "crates/mb86234", "crates/adsp2106x","crates/m68k", "crates/sound", "crates/mpeg", "crates/dsb", "crates/png", "crates/gpu", "crates/web", "crates/play", "crates/state", "crates/version", "crates/z80", "crates/recomp", "crates/jit", "crates/linknet", "crates/cli"]
+members = ["crates/i960", "crates/romset", "crates/analyze", "crates/model2", "crates/mb86235", "crates/mb86234", "crates/adsp2106x","crates/m68k", "crates/sound", "crates/mpeg", "crates/dsb", "crates/png", "crates/bezel", "crates/gpu", "crates/web", "crates/play", "crates/state", "crates/version", "crates/z80", "crates/recomp", "crates/jit", "crates/linknet", "crates/cli"]
 
 [workspace.package]
 edition = "2021"
@@ -20,6 +20,7 @@ remodel-sound = { path = "crates/sound" }
 remodel-mpeg = { path = "crates/mpeg" }
 remodel-dsb = { path = "crates/dsb" }
 remodel-png = { path = "crates/png" }
+remodel-bezel = { path = "crates/bezel" }
 # Photo mode history: packs save states (pure Rust, builds for the browser too).
 lz4_flex = { version = "0.11", default-features = false, features = ["safe-encode", "safe-decode"] }
 remodel-gpu = { path = "crates/gpu" }

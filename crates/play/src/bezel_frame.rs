@@ -15,15 +15,9 @@
 
 use std::path::{Path, PathBuf};
 
-/// Frames larger than this on a side are scaled down once, on load.
-pub const MAX_SIDE: usize = 4096;
-
-/// A window with a side under this is given no frame (the slices of a tiny
-/// window are degenerate).
-pub const MIN_SIDE: u32 = 32;
-
-/// Spans a sidecar's `keep` may name for each band.
-pub const MAX_KEEP: usize = 16;
+pub use bezel::frame::{files, find_window, from_pixels, load_art, resample, stems, Art};
+pub use bezel::frame::{EXTRA_SIDE, MARQUEE_SHAPE, MAX_SIDE, MIN_SIDE, WING_SHAPE};
+pub use bezel::sidecar::{plain_name, Fill, Lighting, Sidecar, MAX_KEEP};
 
 /// How the frame meets a picture whose shape differs from its window's
 /// (the "Wide picture" row; `bezel_wide` in the settings files).
@@ -73,80 +67,6 @@ impl Wide {
 /// 4/3, so a 16:9 picture in a 4:3 window's frame is not held back.
 pub const STRETCH_LIMIT: f32 = 4.0 / 3.0 + 0.01;
 
-/// What fills the space beside a frame that has reached its stretch limit
-/// (a display wider than the frame can be stretched to; sidecar `wide`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Fill {
-    /// The plain backdrop.
-    Dark,
-    /// The surround's spill, feathered into the frame's edge.
-    Spill,
-    /// Side panel pictures from the sidecar (`wing`), a marquee above.
-    Wings,
-}
-
-impl Fill {
-    /// The fills the "Side fill" row offers besides Auto, in its order.
-    pub const ALL: [Fill; 3] = [Fill::Dark, Fill::Spill, Fill::Wings];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Fill::Dark => "dark",
-            Fill::Spill => "spill",
-            Fill::Wings => "wings",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Fill::Dark => "Dark",
-            Fill::Spill => "Glow",
-            Fill::Wings => "Wings",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Fill> {
-        Some(match s.trim() {
-            "dark" => Fill::Dark,
-            "spill" => Fill::Spill,
-            "wings" => Fill::Wings,
-            _ => return None,
-        })
-    }
-}
-
-/// A `wing` line's picture: a plain file name beside the frame, and which of
-/// its edges is against the frame.
-#[derive(Clone, Debug, PartialEq)]
-pub struct WingSpec {
-    pub file: String,
-    /// The file's left edge is the one next to the frame.
-    pub inner_left: bool,
-}
-
-/// `left|right|both FILE [mirror]`. The file is drawn as it is on the right
-/// of the frame (its left edge against it) and flipped on the left, so
-/// `both` is symmetric; `mirror` flips what is drawn, for a file made the
-/// other way round. Result: left, right.
-fn parse_wing(raw: &str) -> Option<[Option<WingSpec>; 2]> {
-    let (side, rest) = raw.split_once(char::is_whitespace)?;
-    let rest = rest.trim();
-    let (file, flip) = match rest.rsplit_once(char::is_whitespace) {
-        Some((f, m)) if m.eq_ignore_ascii_case("mirror") => (f.trim(), true),
-        _ => (rest, false),
-    };
-    if !plain_name(file) {
-        return None;
-    }
-    let spec = |inner_left: bool| Some(WingSpec { file: file.to_string(), inner_left: inner_left != flip });
-    match side.to_ascii_lowercase().as_str() {
-        "left" => Some([spec(false), None]),
-        "right" => Some([None, spec(true)]),
-        "both" => Some([spec(true), spec(true)]),
-        _ => None,
-    }
-}
-
 /// What a frame is drawn as for one picture shape.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fit {
@@ -156,514 +76,6 @@ pub enum Fit {
     Stretch,
     /// A plain generated frame.
     Procedural,
-}
-
-/// How strongly the frame is lit by the game's picture (docs/bezels-reference.md,
-/// "Bezel lighting"; `crate::bezel_light`). A sidecar may suggest one.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Lighting {
-    Off,
-    #[default]
-    Subtle,
-    Cabinet,
-    Showroom,
-}
-
-impl Lighting {
-    pub const ALL: [Lighting; 4] = [Lighting::Off, Lighting::Subtle, Lighting::Cabinet, Lighting::Showroom];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Lighting::Off => "off",
-            Lighting::Subtle => "subtle",
-            Lighting::Cabinet => "cabinet",
-            Lighting::Showroom => "showroom",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Lighting::Off => "Off",
-            Lighting::Subtle => "Subtle",
-            Lighting::Cabinet => "Cabinet",
-            Lighting::Showroom => "Showroom",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Lighting> {
-        Some(match s {
-            "off" => Lighting::Off,
-            "subtle" => Lighting::Subtle,
-            "cabinet" => Lighting::Cabinet,
-            "showroom" => Lighting::Showroom,
-            _ => return None,
-        })
-    }
-}
-
-/// A frame's optional notes file, `<frame name>.txt` beside it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Sidecar {
-    /// `stretch = no`: draw the generated frame, not stretched art, when
-    /// the picture's shape differs from the window's.
-    pub stretch: bool,
-    /// `window = x,y,w,h` in the art's pixels, for when the alpha does not
-    /// say where the window is.
-    pub window: Option<[f32; 4]>,
-    pub lighting: Option<Lighting>,
-    /// `keep = top|bottom X0-X1, ...`: spans of the top and bottom borders,
-    /// in art pixels across, that keep their size when the frame stretches
-    /// (a deck, a row of buttons); the parts between them take the stretch.
-    pub keep: [Vec<[f32; 2]>; 2],
-    /// `wide = dark|spill|wings`: what fills the space beside a frame
-    /// past its stretch limit. None: spill with the surround's Spill or
-    /// Both, else dark.
-    pub wide: Option<Fill>,
-    /// `wing` lines: left and right side panels.
-    pub wings: [Option<WingSpec>; 2],
-    /// `marquee = FILE`: a picture above the frame, with wings.
-    pub marquee: Option<String>,
-    /// `gloss = NAME`: an image beside the frame, as large as the art, whose
-    /// brightness says how glossy each part is (the reflection's mask).
-    pub gloss: Option<String>,
-    /// Version 1 (experimental): the layers, lamps and bindings
-    /// (`layer`, `lamp`, `bind`; `crate::surround`).
-    pub spec: std::sync::Arc<crate::surround::Spec>,
-}
-
-impl Default for Sidecar {
-    fn default() -> Self {
-        Sidecar {
-            stretch: true,
-            window: None,
-            lighting: None,
-            keep: Default::default(),
-            wide: None,
-            wings: [None, None],
-            marquee: None,
-            gloss: None,
-            spec: Default::default(),
-        }
-    }
-}
-
-/// `line` without its comment: from the first `#`, except the colour of a
-/// `lamp` line (its third field: `lamp = name x,y,w,h #ff8800`). A hex-like
-/// word elsewhere (`# cafe`, `#bad`) is a comment.
-fn strip_comment(line: &str) -> &str {
-    let colour_at = line.split_once('=').filter(|(k, _)| k.trim().eq_ignore_ascii_case("lamp")).and_then(|(_, v)| {
-        let base = line.len() - v.len();
-        let mut fields = v.split_whitespace();
-        let (_, _, c) = (fields.next()?, fields.next()?, fields.next()?);
-        let off = c.as_ptr() as usize - line.as_ptr() as usize;
-        let hex = c.strip_prefix('#')?;
-        (off >= base && matches!(hex.len(), 3 | 6) && hex.chars().all(|c| c.is_ascii_hexdigit())).then_some(off)
-    });
-    match line.char_indices().find(|&(i, c)| c == '#' && Some(i) != colour_at) {
-        Some((i, _)) => &line[..i],
-        None => line,
-    }
-}
-
-impl Sidecar {
-    /// Parse `key = value` lines (`#` starts a comment). Unknown keys and
-    /// values that do not parse are returned as messages and ignored.
-    pub fn parse(text: &str) -> (Sidecar, Vec<String>) {
-        let mut s = Sidecar::default();
-        let mut bad = Vec::new();
-        // Entries dropped for the limits (lamps, binds, layers, kept spans):
-        // said once, not once each.
-        let mut over = 0usize;
-        for line in text.lines() {
-            let line = strip_comment(line).trim();
-            let Some((k, v)) = line.split_once('=') else {
-                if !line.is_empty() {
-                    bad.push(format!("not key = value: {line}"));
-                }
-                continue;
-            };
-            let raw = v.trim().trim_matches('"');
-            let (k, v) = (k.trim().to_ascii_lowercase(), raw.to_ascii_lowercase());
-            let ok = match k.as_str() {
-                "stretch" => yes_no(&v).map(|b| s.stretch = b).is_some(),
-                "window" => {
-                    let n: Vec<f32> = v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
-                    let good = n.len() == 4 && v.split(',').count() == 4 && n[2] > 0.0 && n[3] > 0.0;
-                    if good {
-                        s.window = Some([n[0], n[1], n[2], n[3]]);
-                    }
-                    good
-                }
-                "lighting" => Lighting::parse(&v).map(|l| s.lighting = Some(l)).is_some(),
-                "keep" => parse_keep(&v)
-                    .map(|(band, spans)| {
-                        let room = MAX_KEEP.saturating_sub(s.keep[band].len());
-                        over += spans.len().saturating_sub(room);
-                        s.keep[band].extend(spans.into_iter().take(room));
-                    })
-                    .is_some(),
-                // The mirror fill was removed: said, and the default fill used.
-                "wide" if v == "mirror" => {
-                    bad.push("wide = mirror was removed; using the default fill".to_string());
-                    true
-                }
-                "wide" => Fill::parse(&v).map(|f| s.wide = Some(f)).is_some(),
-                "wing" => parse_wing(raw)
-                    .map(|w| {
-                        for (slot, new) in s.wings.iter_mut().zip(w) {
-                            *slot = new.or(slot.take());
-                        }
-                    })
-                    .is_some(),
-                "marquee" => plain_name(raw).then(|| s.marquee = Some(raw.to_string())).is_some(),
-                "gloss" => {
-                    // (A file name keeps its case.)
-                    let ok = plain_name(raw);
-                    if ok {
-                        s.gloss = Some(raw.to_string());
-                    }
-                    ok
-                }
-                "layer" | "lamp" | "bind" => match std::sync::Arc::make_mut(&mut s.spec).add(&k, &v) {
-                    Ok(()) => true,
-                    Err(e) if crate::surround::is_limit(&e) => {
-                        over += 1;
-                        continue;
-                    }
-                    Err(e) => {
-                        bad.push(e);
-                        continue;
-                    }
-                },
-                _ => {
-                    bad.push(format!("unknown key {k}"));
-                    continue;
-                }
-            };
-            if !ok {
-                bad.push(format!("{k}: cannot read '{v}'"));
-            }
-        }
-        for t in s.spec.unknown_targets() {
-            bad.push(format!("bind: {t} is not streaks, spill or a lamp of this file"));
-        }
-        if over > 0 {
-            bad.push(format!(
-                "{over} entries over the limits ({} layers, {} lamps, {} binds, {MAX_KEEP} kept spans a band) were ignored",
-                crate::surround::MAX_LAYERS,
-                crate::surround::MAX_LAMPS,
-                crate::surround::MAX_BINDS
-            ));
-        }
-        (s, bad)
-    }
-}
-
-/// `top 470-1100, 1150-1230`: the band (0 top, 1 bottom) and its spans.
-fn parse_keep(v: &str) -> Option<(usize, Vec<[f32; 2]>)> {
-    let (band, rest) = v.split_once(char::is_whitespace)?;
-    let band = match band {
-        "top" => 0,
-        "bottom" => 1,
-        _ => return None,
-    };
-    let spans = rest
-        .split(',')
-        .map(|r| {
-            let (a, b) = r.trim().split_once('-')?;
-            let (a, b): (f32, f32) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
-            (a.is_finite() && b.is_finite() && a >= 0.0 && b > a).then_some([a, b])
-        })
-        .collect::<Option<Vec<_>>>()?;
-    (!spans.is_empty()).then_some((band, spans))
-}
-
-fn yes_no(v: &str) -> Option<bool> {
-    match v {
-        "yes" | "true" | "on" => Some(true),
-        "no" | "false" | "off" => Some(false),
-        _ => None,
-    }
-}
-
-/// The see-through window of a frame, in art pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Window {
-    pub x0: f32,
-    pub y0: f32,
-    pub x1: f32,
-    pub y1: f32,
-    /// Corner radius.
-    pub r: f32,
-}
-
-impl Window {
-    fn aspect(&self) -> f32 {
-        (self.x1 - self.x0) / (self.y1 - self.y0).max(1.0)
-    }
-}
-
-pub struct Art {
-    pub size: [usize; 2],
-    /// Straight RGBA.
-    pub rgba: Vec<u8>,
-    pub win: Window,
-    /// Average colour of the opaque pixels.
-    pub avg: [f32; 3],
-    /// The sidecar's `keep` spans (top, bottom), in these pixels.
-    pub keep: [Vec<[f32; 2]>; 2],
-}
-
-/// The largest see-through rectangle: the bounding box of the biggest
-/// connected area with alpha under 50%, searched at half size.
-pub fn find_window(w: usize, h: usize, rgba: &[u8]) -> Option<Window> {
-    let (sw, sh) = (w / 2, h / 2);
-    let clear = |x: usize, y: usize| rgba[((y * 2) * w + x * 2) * 4 + 3] < 128;
-    let mut seen = vec![false; sw * sh];
-    let mut best: Option<((bool, bool, usize), [usize; 4])> = None;
-    let mut stack = Vec::new();
-    for sy in 0..sh {
-        for sx in 0..sw {
-            if seen[sy * sw + sx] || !clear(sx, sy) {
-                continue;
-            }
-            let (mut n, mut bb, mut centre) = (0, [sx, sy, sx, sy], false);
-            seen[sy * sw + sx] = true;
-            stack.push((sx, sy));
-            while let Some((x, y)) = stack.pop() {
-                n += 1;
-                centre |= x == sw / 2 && y == sh / 2;
-                bb = [bb[0].min(x), bb[1].min(y), bb[2].max(x), bb[3].max(y)];
-                for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
-                    if nx < sw && ny < sh && !seen[ny * sw + nx] && clear(nx, ny) {
-                        seen[ny * sw + nx] = true;
-                        stack.push((nx, ny));
-                    }
-                }
-            }
-            // The area holding the image's centre first, then one clear of
-            // the image border (transparent padding outside a frame is not
-            // its window), then the largest.
-            let inside = bb[0] > 0 && bb[1] > 0 && bb[2] + 1 < sw && bb[3] + 1 < sh;
-            let rank = (
-                centre || (bb[0] <= sw / 2 && sw / 2 <= bb[2] && bb[1] <= sh / 2 && sh / 2 <= bb[3] && inside),
-                inside,
-                n,
-            );
-            if best.is_none_or(|b| rank > b.0) {
-                best = Some((rank, bb));
-            }
-        }
-    }
-    let (_, [x0, y0, x1, y1]) = best?;
-    // The corner radius: how far along the top row the window is closed.
-    let mut r = 0;
-    while y0 < y1 && y0 + 1 < sh && x0 + r < x1 && !clear(x0 + r, y0 + 1) {
-        r += 1;
-    }
-    // A corner cannot be rounder than half the window's shorter side.
-    r = r.min((x1 - x0 + 1).min(y1 - y0 + 1) / 2);
-    Some(Window {
-        x0: (x0 * 2) as f32,
-        y0: (y0 * 2) as f32,
-        x1: ((x1 + 1) * 2) as f32,
-        y1: ((y1 + 1) * 2) as f32,
-        r: ((r + 1) * 2) as f32,
-    })
-}
-
-/// `src` (straight RGBA, `from` pixels) scaled to `to` pixels with a filter:
-/// an area average going down, bilinear going up. Row by row, so a big
-/// source does not need a big float buffer.
-pub fn resample(src: &[u8], from: [usize; 2], to: [usize; 2]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(to[0] * to[1] * 4);
-    resample_rows(src, from[0], [0, 0, from[0], from[1]], to, |row| {
-        out.extend(row.as_chunks::<4>().0.iter().flat_map(|p| {
-            let a = p[3];
-            let un = |c: f32| if a > 0.0 { (c / a * 255.0).round().clamp(0.0, 255.0) as u8 } else { 0 };
-            [un(p[0]), un(p[1]), un(p[2]), (a * 255.0).round().clamp(0.0, 255.0) as u8]
-        }));
-    });
-    out
-}
-
-/// For each of `n` output samples over source range `lo..hi`: the first
-/// source index and the weights from there.
-fn taps(lo: usize, hi: usize, n: usize) -> Vec<(usize, Vec<f32>)> {
-    let r = (hi - lo) as f32 / n as f32;
-    (0..n)
-        .map(|i| {
-            if r <= 1.0 {
-                // Going up: bilinear at the sample's centre.
-                let c = lo as f32 + (i as f32 + 0.5) * r - 0.5;
-                let i0 = c.floor();
-                let t = c - i0;
-                let a = (i0 as isize).clamp(lo as isize, hi as isize - 1) as usize;
-                let b = (i0 as isize + 1).clamp(lo as isize, hi as isize - 1) as usize;
-                if a == b {
-                    (a, vec![1.0])
-                } else {
-                    (a, vec![1.0 - t, t])
-                }
-            } else {
-                let (a, b) = (lo as f32 + i as f32 * r, lo as f32 + (i + 1) as f32 * r);
-                let (k0, k1) = (a.floor() as usize, (b.ceil() as usize).min(hi));
-                let w: Vec<f32> = (k0..k1).map(|k| ((k + 1) as f32).min(b) - (k as f32).max(a)).collect();
-                let sum: f32 = w.iter().sum();
-                (k0, w.into_iter().map(|x| x / sum).collect())
-            }
-        })
-        .collect()
-}
-
-/// The source rectangle `r` (x0, y0, x1, y1) of `src` (`sw` wide) scaled to
-/// `to` pixels, handing each output row (premultiplied floats) to `emit`
-/// top to bottom: only the few source rows an output row needs are held,
-/// each scaled across once.
-fn resample_rows(src: &[u8], sw: usize, r: [usize; 4], to: [usize; 2], mut emit: impl FnMut(&[f32])) {
-    let (dw, dh) = (to[0], to[1]);
-    let rh = r[3] - r[1];
-    let xt = taps(r[0], r[2], dw);
-    let yt = taps(0, rh, dh);
-    let across = |y: usize| -> Vec<f32> {
-        let row = &src[((r[1] + y) * sw) * 4..((r[1] + y + 1) * sw) * 4];
-        let mut mid = vec![0.0f32; dw * 4];
-        for (x, (k0, w)) in xt.iter().enumerate() {
-            let mut acc = [0.0f32; 4];
-            for (j, wt) in w.iter().enumerate() {
-                let p = &row[(k0 + j) * 4..(k0 + j) * 4 + 4];
-                let a = p[3] as f32 / 255.0;
-                acc[0] += wt * p[0] as f32 / 255.0 * a;
-                acc[1] += wt * p[1] as f32 / 255.0 * a;
-                acc[2] += wt * p[2] as f32 / 255.0 * a;
-                acc[3] += wt * a;
-            }
-            mid[x * 4..x * 4 + 4].copy_from_slice(&acc);
-        }
-        mid
-    };
-    // Source rows already scaled across: (index, row), oldest first.
-    let mut held: std::collections::VecDeque<(usize, Vec<f32>)> = std::collections::VecDeque::new();
-    let mut line = vec![0.0f32; dw * 4];
-    for (k0, w) in &yt {
-        while held.front().is_some_and(|h| h.0 < *k0) {
-            held.pop_front();
-        }
-        line.fill(0.0);
-        for (j, wt) in w.iter().enumerate() {
-            let k = k0 + j;
-            if !held.iter().any(|h| h.0 == k) {
-                held.push_back((k, across(k)));
-            }
-            let m = &held.iter().find(|h| h.0 == k).expect("held").1;
-            for (o, v) in line.iter_mut().zip(m) {
-                *o += wt * v;
-            }
-        }
-        emit(&line);
-    }
-}
-
-/// Why a file in the bezels folder is not used as a frame, or the frame.
-pub fn load_art(path: &Path) -> Result<(Art, Sidecar), String> {
-    let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-    let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
-    if bytes.starts_with(&[0xFF, 0xD8]) {
-        return Err(format!(
-            "{name}: a JPEG has no transparency, so it has no window to show the game in (use PNG or WebP for a frame)"
-        ));
-    }
-    let pic = crate::art::decode_file(&bytes).map_err(|e| format!("{name}: {e}"))?;
-    let side = path.with_extension("txt");
-    let (mut sidecar, notes) = match std::fs::read_to_string(&side) {
-        Ok(t) => Sidecar::parse(&t),
-        Err(_) => (Sidecar::default(), Vec::new()),
-    };
-    for n in notes {
-        eprintln!("bezel: {}: {n}", side.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned()));
-    }
-    let decoded_w = pic.size[0].max(1) as f32;
-    let mut art = from_pixels(&name, pic.size, pic.rgba, sidecar.window)?;
-    let k = art.size[0] as f32 / decoded_w;
-    art.keep = sidecar.keep.clone().map(|b| b.into_iter().map(|s| s.map(|v| v * k)).collect());
-    // The lamps are in the art's pixels as decoded, like `window` and `keep`.
-    if k != 1.0 {
-        std::sync::Arc::make_mut(&mut sidecar.spec).lamps.iter_mut().for_each(|l| l.rect = l.rect.map(|v| v * k));
-    }
-    if art.win.aspect() < 0.2 || art.win.aspect() > 8.0 {
-        return Err(format!("{name}: the window's shape is not a picture's"));
-    }
-    art.avg = art.avg.map(|c| c.clamp(0.0, 255.0));
-    Ok((art, sidecar))
-}
-
-/// An `Art` from decoded pixels: scaled down once if a side is over
-/// `MAX_SIDE`, its window from the alpha or `window` (x, y, w, h in the
-/// pixels as decoded, then cut out of the art).
-pub fn from_pixels(name: &str, size: [usize; 2], mut rgba: Vec<u8>, window: Option<[f32; 4]>) -> Result<Art, String> {
-    let k = (MAX_SIDE as f32 / size[0].max(size[1]) as f32).min(1.0);
-    let mut size = size;
-    let mut window = window;
-    if k < 1.0 {
-        let to = [(size[0] as f32 * k).round() as usize, (size[1] as f32 * k).round() as usize];
-        rgba = resample(&rgba, size, to);
-        size = to;
-        window = window.map(|w| w.map(|v| v * k));
-    }
-    let win = match window {
-        Some([x, y, w, h]) => {
-            let (x0, y0) = (x.max(0.0).round(), y.max(0.0).round());
-            let (x1, y1) = ((x + w).min(size[0] as f32).round(), (y + h).min(size[1] as f32).round());
-            if x1 - x0 < 2.0 || y1 - y0 < 2.0 {
-                return Err(format!("{name}: the window in its .txt is outside the picture"));
-            }
-            // The alpha may not be see-through there: cut the window out.
-            for py in y0 as usize..y1 as usize {
-                for px in x0 as usize..x1 as usize {
-                    rgba[(py * size[0] + px) * 4 + 3] = 0;
-                }
-            }
-            Window { x0, y0, x1, y1, r: 0.0 }
-        }
-        None => find_window(size[0], size[1], &rgba).ok_or_else(|| {
-            format!("{name}: no see-through window (alpha under 50%) found; add a window = x,y,w,h in a .txt beside it")
-        })?,
-    };
-    let (mut sum, mut n) = ([0.0f64; 3], 0.0f64);
-    for p in rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 200) {
-        (0..3).for_each(|i| sum[i] += p[i] as f64);
-        n += 1.0;
-    }
-    let avg = [0, 1, 2].map(|i| (sum[i] / n.max(1.0)) as f32);
-    Ok(Art { size, rgba, win, avg, keep: Default::default() })
-}
-
-/// The names a game's frame may have, best first, without extension: the
-/// game's scope chain (`romset::scopes`: its set, `kind-<cabinet>`, its
-/// board revision, its board family, `default`), with the game's parent set
-/// (and a variant's title) tried straight after the game itself.
-pub fn stems(game: &'static romset::Game) -> Vec<String> {
-    let mut v = romset::scopes::chain_names(game);
-    let mut at = 1;
-    for p in [game.parent, Some(romset::variants::title_of(game.id))].into_iter().flatten() {
-        if !v.iter().any(|s| s == p) {
-            v.insert(at, p.to_string());
-            at += 1;
-        }
-    }
-    v
-}
-
-/// The frame files in `dir` that apply to `game`, in lookup order: for
-/// each name in `stems`, each of `.png`, `.webp`, `.jpg`, `.jpeg` that
-/// exists, in that order (so a name whose first file cannot be used falls to
-/// its next before the lookup goes on to the next name).
-pub fn files(dir: &Path, game: &'static romset::Game) -> Vec<PathBuf> {
-    stems(game)
-        .iter()
-        .flat_map(|stem| ["png", "webp", "jpg", "jpeg"].into_iter().map(move |e| dir.join(format!("{stem}.{e}"))))
-        .filter(|p| p.is_file())
-        .collect()
 }
 
 /// Wakes the window's event loop (a redraw), from the thread that finished
@@ -769,13 +181,10 @@ struct Extras {
 }
 
 /// Wings and the marquee are scaled down once to this on a side.
-const EXTRA_SIDE: usize = 2048;
 
 /// The picture shapes (width over height) a wing and a marquee may have: a
 /// side panel is at most as wide as tall, a sign at most 12 times as wide as
 /// tall. Anything else is refused, so a sliver cannot ask for a huge image.
-const WING_SHAPE: [f32; 2] = [1.0 / 8.0, 1.0];
-const MARQUEE_SHAPE: [f32; 2] = [1.0, 12.0];
 
 fn load_pic(dir: &Path, name: &str, shape: [f32; 2]) -> Option<Tex> {
     let bytes = std::fs::read(dir.join(name)).map_err(|e| eprintln!("bezel: {name}: {e}")).ok()?;
@@ -997,10 +406,27 @@ fn try_order(dir: &Path, game: &'static romset::Game, pick: &str) -> Vec<PathBuf
     order
 }
 
+/// The retired-name lines of `dir` (`bezel::names::retired_notices`) that are
+/// not in `seen`, which then holds them: each is logged once a run.
+fn new_retired(dir: &Path, seen: &mut std::collections::HashSet<String>) -> Vec<String> {
+    bezel::names::retired_notices(dir).into_iter().filter(|l| seen.insert(l.clone())).collect()
+}
+
+/// Say, once a run, that a file in the bezels folder has a name the lookup
+/// no longer reads (`kind-racing.png`), and what to rename it to.
+fn log_retired(dir: &Path) {
+    static SEEN: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    for l in new_retired(dir, seen.get_or_insert_with(Default::default)) {
+        eprintln!("{l}");
+    }
+}
+
 /// The frame for `game`: the player's pick (a file name in `dir`, "" for
 /// none), else the first usable file `files` finds. Files that cannot be
 /// frames are logged and skipped.
 pub fn lookup(dir: &Path, game: &'static romset::Game, pick: &str) -> Option<Frame> {
+    log_retired(dir);
     for p in try_order(dir, game, pick) {
         match load_art(&p) {
             Ok((art, sidecar)) => {
@@ -1048,14 +474,6 @@ fn load_gloss(frame: &Path, side: &Sidecar, art: &Art) -> Option<Tex> {
         out.extend_from_slice(&[l, l, l, a[3]]);
     }
     Some(Tex::from_gloss(art.size, &out))
-}
-
-/// Whether `name` is one plain file name: a single normal path component,
-/// no separators, drive prefix, `..` or root.
-pub fn plain_name(name: &str) -> bool {
-    let mut c = Path::new(name).components();
-    matches!((c.next(), c.next()), (Some(std::path::Component::Normal(n)), None) if n == name)
-        && !name.contains(['/', '\\', ':'])
 }
 
 /// Where the player's bezels live.
@@ -2280,6 +1698,24 @@ mod tests {
     fn put(d: &Path, name: &str, with_window: bool) {
         let px = if with_window { frame(200, 120, (30, 20, 170, 100)) } else { vec![255u8; 200 * 120 * 4] };
         std::fs::write(d.join(name), png::encode_rgba(200, 120, &px)).unwrap();
+    }
+
+    #[test]
+    fn a_retired_kind_name_is_said_once_with_the_new_name() {
+        let d = dir("retired");
+        put(&d, "kind-racing.png", true);
+        put(&d, "kind-fighting.webp", true);
+        put(&d, "kind-driving.png", true);
+        let mut seen = Default::default();
+        let lines = new_retired(&d, &mut seen);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].contains("kind-fighting.webp") && lines[0].contains("rename it to kind-<cabinet>"),
+            "{lines:?}"
+        );
+        assert!(lines[0].contains("docs/bezels-reference.md"));
+        assert!(lines[1].contains("kind-racing.png") && lines[1].contains("kind-driving.png"), "{lines:?}");
+        assert!(new_retired(&d, &mut seen).is_empty(), "said once");
     }
 
     #[test]

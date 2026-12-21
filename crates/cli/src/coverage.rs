@@ -510,6 +510,7 @@ mod tests {
         }
         let o = crate::Opts {
             game_id: "topskatr".into(),
+            game_given: false,
             rom_dir: dir.clone(),
             input: None,
             geo_frame: None,

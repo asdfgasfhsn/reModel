@@ -17,6 +17,7 @@ remodel-state.workspace = true
 remodel-linknet.workspace = true
 remodel-version.workspace = true
 remodel-png.workspace = true
+remodel-bezel.workspace = true
 i960.workspace = true
 remodel-recomp.workspace = true
 wgpu = "30.0.1"

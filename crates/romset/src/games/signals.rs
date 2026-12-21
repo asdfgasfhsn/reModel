@@ -417,6 +417,24 @@ fn field(pos: f64, n: f64) -> Option<f64> {
 }
 
 impl Table {
+    /// The names of the signals this table provides (the controls' `input.*`
+    /// are not in a table): its levels, `game.playing` and the players' own
+    /// when a gate line is there, and its lamps and outputs.
+    pub fn provided(&self) -> Vec<&'static str> {
+        let mut names: Vec<&'static str> =
+            LEVELS.iter().zip(&self.levels).filter(|(_, d)| d.is_some()).map(|(n, _)| *n).collect();
+        if !self.gates.is_empty() {
+            names.push(PLAYING[0]);
+            for (who, n) in PLAYING.iter().enumerate().skip(1) {
+                if self.gates.iter().any(|g| g.who == who) {
+                    names.push(n);
+                }
+            }
+        }
+        names.extend(self.lamps.iter().map(|l| OUTPUTS[l.which]));
+        names
+    }
+
     /// Every signal the game has now, read through `port`. With a gate in
     /// the table that does not hold, no level is present.
     pub fn read(&self, port: &dyn SignalPort) -> Values {
@@ -668,17 +686,7 @@ mod tests {
         let mut out = String::from("| Game | Signals its table provides |\n|---|---|\n");
         for g in crate::games::ALL {
             let t = parse(crate::games::signals_text(g)).unwrap();
-            let mut names: Vec<String> =
-                LEVELS.iter().zip(&t.levels).filter(|(_, d)| d.is_some()).map(|(n, _)| format!("`{n}`")).collect();
-            if !t.gates.is_empty() {
-                names.push("`game.playing`".to_string());
-                for (who, n) in PLAYING.iter().enumerate().skip(1) {
-                    if t.gates.iter().any(|g| g.who == who) {
-                        names.push(format!("`{n}`"));
-                    }
-                }
-            }
-            names.extend(t.lamps.iter().map(|l| format!("`{}`", OUTPUTS[l.which])));
+            let names: Vec<String> = t.provided().into_iter().map(|n| format!("`{n}`")).collect();
             if !names.is_empty() {
                 out.push_str(&format!("| [{}](games/{}.md) | {} |\n", g.title, g.id, names.join(", ")));
             }

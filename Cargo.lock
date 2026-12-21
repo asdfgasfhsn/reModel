@@ -2729,6 +2729,7 @@ dependencies = [
  "mb86234",
  "mb86235",
  "remodel-analyze",
+ "remodel-bezel",
  "remodel-dsb",
  "remodel-gpu",
  "remodel-linknet",
@@ -2748,6 +2749,17 @@ name = "remodel-analyze"
 version = "0.21.1"
 dependencies = [
  "i960",
+]
+
+[[package]]
+name = "remodel-bezel"
+version = "0.21.1"
+dependencies = [
+ "image-webp",
+ "remodel-png",
+ "remodel-romset",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2836,6 +2848,7 @@ dependencies = [
  "image-webp",
  "libc",
  "pollster",
+ "remodel-bezel",
  "remodel-gpu",
  "remodel-linknet",
  "remodel-model2",
