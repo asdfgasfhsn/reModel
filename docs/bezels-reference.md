@@ -602,6 +602,7 @@ so it cannot say more or less than they do.
 | [Virtua Cop 2](games/vcop2.md) | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
 | [Manx TT Superbike](games/manxtt.md) | `game.speed`, `game.playing` |
 | [Motor Raid](games/motoraid.md) | `game.speed`, `game.playing` |
+| [Gunblade NY](games/gunblade.md) | `game.lives.p1`, `game.playing`, `game.playing.p1`, `event.life_lost.p1`, `event.hit.p1` |
 <!-- signals-table:end -->
 
 Where a game has `game.playing`, its table has a play gate: a flag the game

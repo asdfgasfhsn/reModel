@@ -110,6 +110,14 @@ players; on the 2B board model it needed nothing new.
   HUD (map 0, a few rows) and a short band, with no scroll. The data ROM holds no
   `daytona`-style panorama. Nothing to do.
 
+## Surround signals
+
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/gunblade.txt`. All found by running the game in reModel's own tools (the tours in `crates/romset/src/games/tours/gunblade.txt`, `make ram-search`, `remodel ram show`, a state at a mark drawn with `run --load-state`), in area 1 at the default settings; *unconfirmed* in the other areas and in a linked game.
+
+- *Confirmed (by running it, 2026-12-22), in the table:* **player 1's lives** at work RAM `0x540114`, 0 to 3. The `still` tour (the gun left off the screen) reads 3 at frames 1500 to 2400, 2 at 2600, 1 at 2800 and 0 at 3000; the pictures show three hearts at 2000 to 2400, one at 2800 and the continue screen at 3000. The events `event.life_lost.p1` and `event.hit.p1` (no health bar: a hit is a life lost) are derived from it. A word at `0x53f9e8` is a copy set when the area starts (3, 1, 0 at 2000, 2800, 3000); it is not used.
+- *Confirmed (by running it), in the table as a derived gate:* `game.playing.p1` is the lives word above 0: 0 in attract (frames 100 to 1200), 3 from the start press at about 1250 and 0 again at the continue screen and after. The game's own credit flag was not found (several bytes that rise in play and fall at game over were tried; none could be told from scene flags), so a game over with the continue count running reads as not playing.
+- *Gate-only for player 2 and not found: ammo, health.* Player 2's hearts are the right-hand row (a picture of the `duo` tour shows 3 and 3 at 2200, then 2 and 3 at 2450), and its lives word is `0x540154` (the `duo` tour reads 3 at frames 1500 to 3000, then 2, 1, 0 at 3300, 3600 and 4000, with player 1's at 3, 3, 2, 2, 1, 1, 0 at 1500, 2200, 2450, 2800, 3000, 3300, 3600), but with player 2 not credited it also reads 3 from the start press (the `still` tour), and no flag that is 1 only with player 2 credited was found, so it would show three hearts for a player who is not there: *left out, unconfirmed.* The game has no ammo counter on its HUD (a mounted gun; missiles were not followed) and no health bar, so `game.ammo` and `event.shot` have no source here.
+
 ## Settings persistence
 
 - *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* the operator settings are in the **EEPROM only**. GAME ASSIGNMENTS (sixth row from EXIT; ADVERTISE SOUND and GAME DIFFICULTY changed) and COIN ASSIGNMENTS (seventh; CREDIT TO START changed) both came back after a restart from `eeprom.bin` alone.

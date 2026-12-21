@@ -1,0 +1,11 @@
+# Gunblade NY's tours: LABEL|LENGTH|INPUT (docs/uplift-studio.md, "Tours").
+# Inputs only, from power-on; nothing taken from the ROMs.
+#
+# bench: what `make bench` runs (BENCH_STEPS, coin-start).
+bench|600000000|coin-start
+# Attract, a coin, start, area 1 with the gun shooting.
+coin-start|6000f|coin-start
+# Area 1 with the gun left off the screen: the enemies shoot the player and the hearts go down (for `ram show`).
+still|6000f|coin1@1100-1104,start@1250-1254,gun1=140:180@1260-1500,trigger1@1300-1400/20,gun1=248:190@1500-1600,gun1=off@1601-6000
+# Two players in, both guns left off the screen (player 2's hearts are the right-hand row).
+duo|6000f|coin1@1100-1104,coin1@1120-1124,start@1250-1254,start2@1250-1254,gun1=140:180@1270-1500,trigger1@1300-1400/20,gun1=248:190@1500-1600,gun1=off@1601-6000,gun2=off@1270-6000
