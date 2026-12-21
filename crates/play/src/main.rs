@@ -3794,6 +3794,8 @@ impl Play {
             let fill_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.wide);
             let has_wings = self.frame.as_ref().is_some_and(|f| f.has_wings());
             let bezel_files = self.bezel_files();
+            let frame_name = self.frame.as_ref().filter(|_| self.values.bezel).map(|f| f.name.clone());
+            let frame_loading = self.frame_load.is_some();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let inherit = self.session.as_ref().map(|s| s.game.id).map(|id| self.inherit_for(id));
             // A network game's badge (the F7 overlay is not in a `--shot`).
@@ -3854,6 +3856,8 @@ impl Play {
                 keeps,
                 has_bezel,
                 bezel_files: &bezel_files,
+                frame_name: frame_name.as_deref(),
+                frame_loading,
                 light_hint,
                 has_frame,
                 fill_hint,
@@ -6428,6 +6432,8 @@ impl Play {
             let fill_hint = self.frame.as_ref().filter(|_| self.values.bezel).and_then(|f| f.sidecar.wide);
             let has_wings = self.frame.as_ref().is_some_and(|f| f.has_wings());
             let bezel_files = self.bezel_files();
+            let frame_name = self.frame.as_ref().filter(|_| self.values.bezel).map(|f| f.name.clone());
+            let frame_loading = self.frame_load.is_some();
             let room = self.session.as_ref().and_then(|s| self.run_ahead_room(s.game.id));
             let keeps = match self.session.as_ref().map(|s| s.game.id) {
                 Some(id) => menu::Keeps { all_games: self.settings.all_games_preset(id) },
@@ -6449,6 +6455,8 @@ impl Play {
                 keeps,
                 has_bezel,
                 bezel_files: &bezel_files,
+                frame_name: frame_name.as_deref(),
+                frame_loading,
                 light_hint,
                 has_frame,
                 fill_hint,
@@ -7179,6 +7187,8 @@ impl Play {
             temporal_supported: self.temporal_supported,
             has_bezel: game.is_some_and(|g| bezel::art_set(g).is_some()),
             bezel_files: &[],
+            frame_name: None,
+            frame_loading: false,
             light_hint: None,
             has_frame: false,
             fill_hint: None,

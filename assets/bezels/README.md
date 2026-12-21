@@ -82,4 +82,4 @@ Themes:
 
 These are the built-in side strips. A player's own frames and covers
 (`<data>/bezels/`, `<data>/covers/`) are separate and take precedence;
-see docs/bezels-reference.md, "Bezels".
+see docs/bezels.md and docs/bezels-reference.md ("What is drawn").

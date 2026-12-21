@@ -281,6 +281,12 @@ pub struct View<'a> {
     /// The player's frames that apply to the game (file names in the bezels
     /// folder, in lookup order): the Frame row's choices.
     pub bezel_files: &'a [String],
+    /// The name of the frame of the player's that is loaded and drawn (None:
+    /// none is in use), for the Frame row's Auto label.
+    pub frame_name: Option<&'a str>,
+    /// The lookup of the player's frame is still running, so "none in use"
+    /// is not yet known.
+    pub frame_loading: bool,
     /// The level the frame in use suggests (its sidecar), for the Frame lighting row.
     pub light_hint: Option<crate::bezel_frame::Lighting>,
     /// A frame of the player's is in use (Frame is not Off and one was found).
@@ -2114,6 +2120,9 @@ mod tests {
         /// The Picture page's Bezel rows: built-in art, the player's frames.
         has_bezel: bool,
         bezel_files: Vec<String>,
+        /// The frame drawn, and whether its lookup is still running.
+        frame_name: Option<String>,
+        frame_loading: bool,
         /// A frame is in use (the Side fill row), and its sidecar's fill and wings.
         has_frame: bool,
         fill_hint: Option<crate::bezel_frame::Fill>,
@@ -2131,6 +2140,8 @@ mod tests {
                 temporal_supported: true,
                 has_bezel: false,
                 bezel_files: &[],
+                frame_name: None,
+                frame_loading: false,
                 light_hint: None,
                 has_frame: false,
                 fill_hint: None,
@@ -2181,6 +2192,8 @@ mod tests {
                 look: None,
                 has_bezel: false,
                 bezel_files: Vec::new(),
+                frame_name: None,
+                frame_loading: false,
                 has_frame: false,
                 fill_hint: None,
                 has_wings: false,
@@ -2220,6 +2233,8 @@ mod tests {
                 temporal_supported: true,
                 has_bezel: self.has_bezel,
                 bezel_files: &self.bezel_files,
+                frame_name: self.frame_name.as_deref(),
+                frame_loading: self.frame_loading,
                 light_hint: None,
                 has_frame: self.has_frame,
                 fill_hint: self.fill_hint,
@@ -2550,6 +2565,8 @@ mod tests {
                 temporal_supported: true,
                 has_bezel: false,
                 bezel_files: &[],
+                frame_name: None,
+                frame_loading: false,
                 light_hint: None,
                 has_frame: false,
                 fill_hint: None,
@@ -2934,6 +2951,35 @@ mod tests {
     /// The Picture page's Bezel rows: five, always there, in the same order
     /// (Frame, Edge glow, Frame lighting, Wide picture, Side fill) whatever
     /// the game has; the first at ten stops down from the first style.
+    /// Auto names the frame that is drawn, not the first file of the list (which may be
+    /// one that cannot be a frame): the list's first only while the lookup runs.
+    #[test]
+    fn auto_names_the_frame_in_use() {
+        let label = |files: &[&str], name: Option<&str>, loading: bool, art: bool| {
+            let mut r = Rig::new("daytona");
+            r.bezel_files = files.iter().map(|f| f.to_string()).collect();
+            r.frame_name = name.map(str::to_string);
+            r.frame_loading = loading;
+            r.has_bezel = art;
+            r.has_frame = name.is_some();
+            r.open_picture().press(9, Nav::Down);
+            r.run(&[&[]]);
+            r.texts.clone()
+        };
+        let has = |t: &[String], s: &str| t.iter().any(|x| x.contains(s));
+        // The first file failed to load; the second is drawn.
+        let t = label(&["daytona.png", "daytona.webp"], Some("daytona.webp"), false, true);
+        assert!(has(&t, "Auto (daytona.webp)") && !has(&t, "Auto (daytona.png)"), "{t:?}");
+        // While the lookup runs, the first is the best guess.
+        let t = label(&["daytona.png", "daytona.webp"], None, true, true);
+        assert!(has(&t, "Auto (daytona.png)"), "{t:?}");
+        // Done, with none usable: nothing of the player's is in use.
+        let t = label(&["daytona.png"], None, false, true);
+        assert!(has(&t, "Auto (strips)") && !has(&t, "Auto (daytona.png)"), "{t:?}");
+        let t = label(&["daytona.png"], None, false, false);
+        assert!(!has(&t, "daytona.png"), "{t:?}");
+    }
+
     #[test]
     fn the_picture_page_has_five_bezel_rows() {
         // A game with no art and no frames: all five, and Frame says why.
@@ -2961,6 +3007,7 @@ mod tests {
         let mut r = Rig::new("daytona");
         r.bezel_files = vec!["kind-driving.png".into(), "default.png".into()];
         r.has_frame = true;
+        r.frame_name = Some("kind-driving.png".into());
         r.open_picture().press(9, Nav::Down);
         assert!(r.shows("Auto (kind-driving.png)"), "{:?}", r.texts);
         r.press(1, Nav::Right);
@@ -3731,6 +3778,8 @@ mod tests {
                 temporal_supported: true,
                 has_bezel: false,
                 bezel_files: &[],
+                frame_name: None,
+                frame_loading: false,
                 light_hint: None,
                 has_frame: false,
                 fill_hint: None,
@@ -3822,6 +3871,8 @@ mod tests {
                 temporal_supported: true,
                 has_bezel: false,
                 bezel_files: &[],
+                frame_name: None,
+                frame_loading: false,
                 light_hint: None,
                 has_frame: false,
                 fill_hint: None,
@@ -4109,6 +4160,8 @@ mod tests {
             temporal_supported: true,
             has_bezel: false,
             bezel_files: &[],
+            frame_name: None,
+            frame_loading: false,
             light_hint: None,
             has_frame: false,
             fill_hint: None,

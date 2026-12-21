@@ -33,7 +33,7 @@ artwork shows only beside a 4:3 picture in a wider window. Details:
 A frame is one PNG (or WebP) the size of your window, with a see-through
 hole where the game shows. This makes one for Daytona USA at 1920x1080, with a
 4:3 hole of 1200x900 pixels whose top left is at 360,90, using ImageMagick;
-any image editor does the same.
+any image editor does the same. (ImageMagick 6 has `convert` in place of `magick`.)
 
 1. Make the picture. Anything opaque round the hole will do for a first try:
 
@@ -49,20 +49,24 @@ any image editor does the same.
    The data folder is `out/` when you run from the source tree, else
    `~/.local/share/remodel` on Linux, `~/Library/Application Support/remodel`
    on macOS and `%APPDATA%\remodel` on Windows ([Files](play.md#files) has the
-   rest, including portable mode). The name is the game's set name; a name
+   rest, including portable mode). The name is the game's set name: the name of its ROM zip without `.zip`
+   (`daytona` for `daytona.zip`). A name
    such as `kind-driving.png` or `default.png` is used by every game it
    covers ([Which frame is used](bezels-reference.md#which-frame-is-used)).
 3. Start the game. With Frame on Auto it now says "Auto (daytona.png)". Make
    the art at the size you will see it: 1920x1080 for a 1080p display,
    3840x2160 for 4K ([Frame files](bezels-reference.md#frame-files)).
-4. To check a frame without watching a window, save a picture of it:
+4. To save a picture of the frame with the game in it, run the game for a
+   fixed time and shoot the last frame:
 
    ```
-   remodel-play --game daytona --aspect 4:3 --no-sound --no-splash --input coin-start --seconds 20 --shot frame.png
+   make play GAME=daytona PLAY_ARGS="--aspect 4:3 --no-sound --no-splash --input coin-start --seconds 20 --shot frame.png"
    ```
 
-   (`--shot-size 3440x1440` shows another window size. From the source tree,
-   run it through `make` or `tools/capped`.)
+   This opens a window for the 20 seconds; the picture is drawn at its own
+   size (1920x1080 unless `--shot-size 3440x1440` or another size says
+   otherwise), whatever the window's. With an installed player, the same
+   flags go to `remodel-play`.
 
 A text file with the same name, `bezels/daytona.txt`, is optional. This one
 suggests a lighting level and keeps a row of buttons in the bottom border at
@@ -93,16 +97,24 @@ bind  = view1 lamp.view1
 bind  = view1 input.view1 0 1 0.12 1 smooth 60
 ```
 
-Each `bind` line maps a signal to a target. For each target the first line
+The first `bind` maps the game's speed from 0.1 to 0.9 of its maximum onto a
+streak rate of 0.1 to 1 (below 0.1 it stays at 0.1, above 0.9 at 1), and
+`smooth 250` eases changes over about a quarter of a second. Each `bind` line maps a signal to a target. For each target the first line
 whose signal the game has is used, so the `input.gas` line takes over in a
 game that has no speed. A line ending in `add` is added on top instead of
 competing, and `decay` makes a value fall slowly from its peak:
 
 ```
-bind = spill game.time_low 0 1 0 0.3 smooth 400 add
+bind = spill game.speed 0.5 1 0 0.2 add
+bind = view1 lamp.view1 decay 800
 ```
 
-adds up to 0.3 to the spill's brightness while the game's clock is low.
+The first adds up to 0.2 to the glow's brightness as the speed goes from half
+to full; the second holds the view lamp's peak and lets it fall over 0.8
+seconds. A game's clock is `game.time_low` (1 once the clock is low, as in
+`bind = spill game.time_low 0 1 0 0.3 add`) in Sega Rally, Sega Touring Car
+and Indy 500; Daytona USA has no such signal, and a `bind` to a signal the
+game lacks is skipped.
 Which games have which signals, the exact syntax and the limits on how fast
 anything may change are in
 [Surround layers](bezels-reference.md#surround-layers) and
@@ -114,16 +126,18 @@ the running game and only draw round it; they never change it.
 A cover is a picture for a game's tile in the launcher: put
 `covers/daytona.png` (or `.webp`, `.jpg`, `.jpeg`) in the data folder. It is
 cut to the tile's 2:3 from the middle. It is read when the launcher builds
-its list, so start the launcher again to see a new one
+its list: at start, when you return to the launcher from a game, and when
+the ROM folder is scanned again, so a new cover shows up then
 ([Covers](bezels-reference.md#covers)).
 
 ## My frame is not showing
 
 - **Check the Frame row.** "Auto (strips)" means no frame of yours applies to
-  this game; "No art found" means there is none at all. A frame you picked
+  this game is in use (there is none, or the one found could not be used:
+  see the log); "No art found" means there is none at all. A frame you picked
   by name that is not in the folder is replaced by the automatic choice.
 - **Check the name.** The file is looked for by the game's set name
-  (`daytona`), then `kind-driving`, a board name, and `default`, each as
+  (the ROM zip's name without `.zip`: `daytona`), then `kind-driving`, a board name, and `default`, each as
   `.png`, `.webp`, `.jpg` or `.jpeg`. The whole order, and the names for
   other games, are in [Which frame is used](bezels-reference.md#which-frame-is-used).
 - **Read the log.** The player logs every frame it uses or skips, in

@@ -87,7 +87,7 @@ the row applies again. The reasons, first match wins:
 | Frame lighting | No art found | as above |
 | Frame lighting | Frame is off | Frame is Off |
 | Wide picture | Frame is off | Frame is Off |
-| Wide picture | No frame file | none of your frames applies to the game (so only the strips can be drawn) |
+| Wide picture | No frame file | no frame of yours is in use: none applies to the game, the one found could not be used, or the lookup is still running (so only the strips can be drawn) |
 | Side fill | Frame is off, No frame file | as Wide picture |
 | Side fill | No frame when wide | Wide picture is No frame |
 
@@ -105,7 +105,8 @@ the player looks for the first of these that exists, each as `.png`, `.webp`,
 settings files (see "Files" in docs/play.md):
 
 1. `<set>`: one game (`daytona.png`); then its parent set, then its title (a
-   version of a game uses the game's)
+   version of a game uses the game's; this step is for frames and covers, not
+   settings)
 2. `kind-<cabinet>`: the game's cabinet (`kind-driving`, `kind-handlebar`,
    `kind-ride-on`, `kind-gun`, `kind-twin-stick`, `kind-stick-and-buttons`,
    `kind-flight-stick`, `kind-special`)
@@ -126,10 +127,11 @@ built-in strips are used.
 cannot (a JPEG, a PNG with no see-through window, a file that is not an
 image) is skipped with the reason logged, and the next extension, then the
 next name, is tried. A version of a game (a clone) tries its own name, then
-its parent set, then its title, before the rest of the chain. The same names
-and order are the settings scopes (`scopes/` in the data folder, "Files" in
-docs/play.md), so a frame can be kept for exactly the games a setting
-can.
+its parent set, then its title, before the rest of the chain (those two
+steps are for frames and covers; settings scopes have no parent step). The
+rest of the names and their order are the settings scopes (`scopes/` in the
+data folder, "Files" in docs/play.md), so a frame can be kept for exactly the
+games a setting can.
 
 The cabinet kind names, from the game's own data: `kind-driving`,
 `kind-handlebar`, `kind-ride-on`, `kind-gun`, `kind-twin-stick`,
@@ -154,15 +156,15 @@ are `board-model2-original`, `board-model2a`, `board-model2b`,
 - Frames over 4096 pixels on a side are scaled down once when loaded (the
   sidecar's coordinates are scaled with them). The frame is scaled to the
   window with a filter (an area average going down, bilinear going up), so
-  it does not shimmer. A window under 32 pixels on a side gets no frame.
+  it does not shimmer. A display window under 32 pixels on a side gets no frame.
 - A text file with the frame's name and `.txt` beside it (`kind-driving.txt`)
   is its sidecar ("Sidecar reference", below).
 
 **When changes take effect.** The frame is looked up, decoded and its
-sidecar read when a game starts and when the game's Bezel or frame setting
+sidecar read when a game starts and when the game's Frame setting
 changes, not when a file changes. Editing a PNG, a `.txt` or a file it names
 (a wing, a marquee, a gloss mask) takes effect after the game is restarted,
-or after Bezel is set to Off and back. The Bezel row's list of frames is read
+or after Frame is set to Off and back. The Frame row's list of frames is read
 again each time the menu opens (so a frame you have just saved is there to
 pick). A window being resized has its frame drawn at the new size on the
 very next frame, with no wait.
@@ -387,11 +389,9 @@ notice, and nothing is promised to frames made for it.
    picture's middle, drawn in the shader from the time and one rate, tinted
    by the picture's edge. The rate is the `streaks` target (below); unbound
    it is a slow crawl (0.25). The streaks, and every bound value, stand still
-   while the game does (the menu open over it, photo mode; a network game runs
-   on under its menu).
-3. **The frame's art** (Art and Both), over the spill and the streaks, as
-   before: the same pixels as the CPU image gave when it was drawn by the
-   menu's layer.
+   while the game does (the menu open over it, photo mode). The surround is
+   not drawn in link play.
+3. **The frame's art** (Frame not Off), over the spill and the streaks.
 4. **Lamps** (with the art): each `lamp` is a lit rounded shape at a place
    in the art (art pixels, like `window`, carried through the same slices as
    the art, so they stay on their buttons when the frame stretches), its
@@ -444,7 +444,7 @@ are the same for every game, so a frame is written once for a kind of game:
 | `game.playing`, `game.playing.p1`, `.p2` | 1 while a credit is in play (the player's own for `.p1`/`.p2`), 0 in attract; absent where the game has no gate in its table |
 | `game.speed` | 0 to 1 of the table's maximum (the top speed seen, rounded up) |
 | `game.time_left` | 0 to 1 of the clock's starting value |
-| `game.time_low` | 1 once the clock is at or under the point where the game itself turns its digits red |
+| `game.time_low` | 1 once the clock is at or under the point where the game itself turns its digits red or flashes them |
 | `game.rpm`, `game.gear`, `game.lap` | the tachometer 0 to 1; the gear number; laps completed |
 | `game.position` | 1 first, 0 last |
 | `game.health.p1`, `.p2` | 1 full, 0 empty (`game.health` is `.p1`) |
@@ -595,7 +595,7 @@ by egui, unlit) and the rest still draws. The pass runs on the window only
 have it. The border pass is scissored to the area outside the picture (and
 the thin band inside its edge), so the picture's middle costs nothing. Its
 GPU time, the frame's drawing included, is in `docs/gpu.md` ("The surround pass"). Image lamps (a lamp drawn from a
-picture) and `bind` targets for layer images are not in this slice.
+picture) and `bind` targets for layer images are not in this release.
 
 ## Covers
 

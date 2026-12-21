@@ -1,5 +1,4 @@
-//! The surround (docs/bezels-reference.md, "Bezels", "Surround layers (version 1,
-//! experimental)"): what is drawn round the game's picture, in a wgpu pass
+//! The surround (docs/bezels-reference.md, "What is drawn", "Surround layers"): what is drawn round the game's picture, in a wgpu pass
 //! after the picture is composed (`surround_gpu`). This file is the part with
 //! no GPU in it: the frame and glow switch (`Mode`), the layers, lamps and
 //! bindings a frame's sidecar declares, the bound signals and their remap and

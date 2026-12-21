@@ -542,7 +542,7 @@ pub(super) fn has_art(view: &View) -> bool {
     view.has_bezel || !view.bezel_files.is_empty() || view.system.is_some()
 }
 
-/// Why each Bezel row cannot do anything now (docs/bezels-reference.md, "Bezels"), in
+/// Why each Bezel row cannot do anything now (docs/bezels-reference.md, "Bezel settings"), in
 /// the page's order: Frame, Edge glow, Frame lighting, Wide picture, Side
 /// fill. A row that cannot stays in place, dimmed, with the reason for its
 /// value and its stored setting kept; None: the row applies. Frame alone
@@ -570,7 +570,7 @@ pub(super) fn bezel_dims(st: &GameSettings, view: &View) -> [Option<&'static str
     ]
 }
 
-/// The Bezel section under the Screen rows (docs/bezels-reference.md, "Bezels"): five
+/// The Bezel section under the Screen rows (docs/bezels-reference.md, "Bezel settings"): five
 /// rows, always there, always in this order. Frame (Off, Auto or one of the
 /// player's frames that apply to the game, `view.bezel_files`), Edge glow,
 /// Frame lighting, Wide picture and Side fill; one that cannot apply is
@@ -596,10 +596,14 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
     if !st.bezel_frame.is_empty() && !files.contains(&st.bezel_frame) {
         files.push(st.bezel_frame.clone());
     }
-    let auto = match view.bezel_files.first() {
-        Some(f) => format!("Auto ({f})"),
-        None if view.has_bezel => "Auto (strips)".to_string(),
-        None => "Auto".to_string(),
+    // What Auto is using: the frame loaded and drawn. The first of the list is only a
+    // guess (it may be a file that cannot be a frame), so it is named while the lookup
+    // still runs or the Frame row is Off, and otherwise nothing of the player's is in use.
+    let auto = match (view.frame_name, view.bezel_files.first()) {
+        (Some(f), _) => format!("Auto ({f})"),
+        (None, Some(f)) if view.frame_loading || !st.bezel => format!("Auto ({f})"),
+        (None, _) if view.has_bezel => "Auto (strips)".to_string(),
+        (None, _) => "Auto".to_string(),
     };
     let names: Vec<String> = ["Off".to_string(), auto].into_iter().chain(files.iter().cloned()).collect();
     let mut at = match (st.bezel, files.iter().position(|f| *f == st.bezel_frame)) {
@@ -611,7 +615,7 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
     let d = adv.differs(st, &["bezel", "bezel_frame"]);
     let help = if view.bezel_files.is_empty() {
         "Auto draws the cabinet's own strips beside a 4:3 picture in a wider window. Your frames go in the bezels \
-         folder (docs/play.md)."
+         folder (docs/bezels.md)."
     } else {
         "Auto uses the first frame found for the game, else the strips. Or pick a file from the bezels folder. Off \
          draws no art."
@@ -665,7 +669,7 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
         adv.choose(ui, "Wide picture", d, &mut st.bezel_wide, &wides, help, "");
     }
 
-    // What fills the sides of an ultra-wide display (docs/play.md, "Picture
+    // What fills the sides of an ultra-wide display (docs/bezels-reference.md, "Picture
     // shapes and ultra-wide displays"). Not judged by the window's shape: the
     // player may be about to go fullscreen.
     let d = adv.differs(st, &["bezel_fill"]);

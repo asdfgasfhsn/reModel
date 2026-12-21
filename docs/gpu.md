@@ -167,7 +167,7 @@ resolve filters.
 
 The player draws what is round the game's picture (the frame's art, the
 spill of the picture outwards, speed streaks, lamps, the frame's lighting;
-docs/bezels-reference.md, "Bezels") in one pass over the window, after the picture and
+docs/bezels-reference.md, "What is drawn") in one pass over the window, after the picture and
 before the menu (`crates/play/src/surround_gpu.rs`, `surround.wgsl`,
 `surround_light.wgsl`). The pass is scissored to the area outside the picture
 and a thin band inside its edge (3.5% of the picture's height and 2 pixels),

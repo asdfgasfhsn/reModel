@@ -1,4 +1,4 @@
-//! The surround pass on the GPU (`surround.wgsl`; docs/bezels-reference.md, "Bezels"):
+//! The surround pass on the GPU (`surround.wgsl`; docs/bezels-reference.md, "What is drawn"):
 //! after the game's picture is composed into the target and before the menu,
 //! a copy of the picture is reduced to a small eased, change-capped one, and
 //! the border pass draws round the picture (scissored to the area outside it

@@ -2,6 +2,6 @@
 # crates/romset/src/games/signals.rs. Found by running the game in reModel's own tools; see the docs page for the runs.
 game.speed|0x20B0B4:l:float|1.05|Metres a frame as an IEEE single: km/h = v * 216, equal to the speedometer over a run; about 1.04 (225 km/h) was the top seen, so MAX 1.05 is that rounded up
 game.time_left|0x20B0B0:l|0 3600|The stage clock in frames, 3600 at the start line (60 s). Read equal to the digits over a run
-game.time_low|0x20B0B0:l|le 300|The same clock at or under 5 s, where the game turns its digits red. Read off the screen
+game.time_low|0x20B0B0:l|le 300|The same clock at or under 5 s, where the game turns its digits red or flashes them. Read off the screen
 gate|0x20B0B0:l|gt 0|Derived, not a flag the game keeps: speed, clock and gear read 0 in attract (the demo race included) and before GO, and the clock is 0 again after time up. No cleaner play flag was found
 # lamp.view1|5|0x20|UNCONFIRMED. Output port 5 (the 315-5649's port F) bit 5 blinks (32 frames on, 32 off) from the start of the race (frame 2640 of coin-start) and does not change when the view button is pressed (frames 3000 and 3400). By analogy with Daytona, where the blinking bit is the lit view lamp, it is taken to be the view lamp. Bit 0 of the same port is a pulse of about 6 frames at each coin (a coin counter) and is not used here. Left out until a lamp test confirms it: a table line would override the input fallback

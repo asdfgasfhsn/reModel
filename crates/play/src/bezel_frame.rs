@@ -1,4 +1,4 @@
-//! The player's own bezel artwork (docs/bezels-reference.md, "Bezels"): a PNG or WebP
+//! The player's own bezel artwork (docs/bezels-reference.md, "Which frame is used" and "Frame files"): a PNG or WebP
 //! frame with a see-through window, found in `<data>/bezels/` by set, kind,
 //! board or as the default, and drawn round the game picture at any picture
 //! shape. The window is found from the art's alpha (or a sidecar's `window`).
@@ -580,7 +580,7 @@ pub fn load_art(path: &Path) -> Result<(Art, Sidecar), String> {
         Err(_) => (Sidecar::default(), Vec::new()),
     };
     for n in notes {
-        eprintln!("bezel: {}: {n}", side.display());
+        eprintln!("bezel: {}: {n}", side.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned()));
     }
     let decoded_w = pic.size[0].max(1) as f32;
     let mut art = from_pixels(&name, pic.size, pic.rgba, sidecar.window)?;
@@ -980,10 +980,9 @@ const P_TOP: usize = 68;
 const P_MID: usize = P_TOP + MAX_EDGES * 2;
 const P_BOT: usize = P_MID + 8;
 
-/// The frame for `game`: the player's pick (a file name in `dir`, "" for
-/// none), else the first usable file `files` finds. Files that cannot be
-/// frames are logged and skipped.
-pub fn lookup(dir: &Path, game: &'static romset::Game, pick: &str) -> Option<Frame> {
+/// The files `lookup` tries, in order: the pick, then the chain's, with a file
+/// that is both only once (so a skipped one is logged once).
+fn try_order(dir: &Path, game: &'static romset::Game, pick: &str) -> Vec<PathBuf> {
     let mut order: Vec<PathBuf> = Vec::new();
     if !pick.is_empty() && plain_name(pick) {
         let p = dir.join(pick);
@@ -993,8 +992,16 @@ pub fn lookup(dir: &Path, game: &'static romset::Game, pick: &str) -> Option<Fra
             eprintln!("bezel: {pick} is not in {}; using the automatic choice", dir.display());
         }
     }
-    order.extend(files(dir, game));
-    for p in order {
+    let rest: Vec<_> = files(dir, game).into_iter().filter(|p| !order.contains(p)).collect();
+    order.extend(rest);
+    order
+}
+
+/// The frame for `game`: the player's pick (a file name in `dir`, "" for
+/// none), else the first usable file `files` finds. Files that cannot be
+/// frames are logged and skipped.
+pub fn lookup(dir: &Path, game: &'static romset::Game, pick: &str) -> Option<Frame> {
+    for p in try_order(dir, game, pick) {
         match load_art(&p) {
             Ok((art, sidecar)) => {
                 let name = p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
@@ -2316,6 +2323,19 @@ mod tests {
 
     /// A name whose first file cannot be used falls to its other extensions
     /// before the lookup goes on to the next name.
+    /// A picked file that is also in the chain is tried once.
+    #[test]
+    fn a_picked_file_in_the_chain_is_tried_once() {
+        let game = romset::games::find("daytona").unwrap();
+        let d = dir("pick-once");
+        put(&d, "default.png", true);
+        std::fs::write(d.join("daytona.png"), b"not an image").unwrap();
+        let order = try_order(&d, game, "daytona.png");
+        assert_eq!(order, [d.join("daytona.png"), d.join("default.png")]);
+        assert_eq!(lookup(&d, game, "daytona.png").unwrap().name, "default.png");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
     #[test]
     fn a_name_tries_its_other_extensions_before_the_next_name() {
         let game = romset::games::find("daytona").unwrap();

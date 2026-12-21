@@ -1787,7 +1787,7 @@ mod tests {
     /// Each file is translated alone: a system file's `surround = spill`
     /// (glow, no frame) and a game file that sets only `bezel = true` give
     /// the game its frame over the glow (the one corner the translation
-    /// accepts, docs/bezels-reference.md, "Bezels").
+    /// accepts).
     #[test]
     fn the_surround_migration_is_per_file() {
         let sys = layer_of_file(Path::new("play-settings.txt"), "surround = spill\n");
