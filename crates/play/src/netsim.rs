@@ -62,10 +62,15 @@ impl Endpoint for PlayEnd {
 
 /// `n` players of Sega Rally (its link geometry) through a lobby, following `plans`.
 fn world(n: usize, lobby_cfg: &Lobby, plans: Vec<Plan>, setup: impl FnOnce(&Network)) -> World<PlayEnd> {
+    world_of("srallyc", n, lobby_cfg, plans, setup)
+}
+
+/// The same with game `id`'s link data (its `LinkPlay`), on the same made-up records.
+fn world_of(id: &str, n: usize, lobby_cfg: &Lobby, plans: Vec<Plan>, setup: impl FnOnce(&Network)) -> World<PlayEnd> {
     let clock = SimClock::new();
     let net = Network::new(clock.clone(), n);
     setup(&net);
-    let play = romset::games::link_play("srallyc").unwrap();
+    let play = romset::games::link_play(id).unwrap();
     let ends = lobby(&clock, &net, n, lobby_cfg)
         .into_iter()
         .map(|s| {
@@ -113,6 +118,27 @@ fn a_clean_pair_reads_fine_on_both_machines_with_no_slip() {
         assert_eq!(m.end.np.slipped_total(), std::time::Duration::ZERO, "machine {i} slipped");
         assert!(m.trace.speed(10, 120) > 0.99);
     }
+}
+
+#[test]
+fn the_master_cabinet_leaving_is_said_as_its_game_has_it() {
+    // Two machines; one quits at 20 s. The other's toasts after 40 s: the leave, and when the
+    // leaver held node 0 (the master) the game's `MasterLeaves` line, if it has one.
+    let toasts = |id: &str, leaver: usize| {
+        let mut plans = vec![Plan::default(), Plan::at(0.007)];
+        plans[leaver].leave = Some((20.0, linknet::sim::Exit::Quit));
+        let mut w = world_of(id, 2, &Lobby { delay: Some(2), ..Lobby::default() }, plans, |n| n.set_all(lo()));
+        assert_eq!(w.m[0].end.np.link.sess.nodes_of_host(0), [0], "the host holds node 0");
+        w.run_until(40.0);
+        w.m[1 - leaver].end.np.take_toasts()
+    };
+    let srallyc = romset::MasterLeaves::NextGameWaits.told().unwrap();
+    let daytona = romset::MasterLeaves::RaceStalls.told().unwrap();
+    assert_eq!(toasts("srallyc", 0), ["p1 left - racing on alone", srallyc]);
+    assert_eq!(toasts("daytona", 0), ["p1 left - racing on alone", daytona]);
+    // A slave leaving is only the leave; so is the master of a game not looked at.
+    assert_eq!(toasts("srallyc", 1), ["p2 left - racing on alone"]);
+    assert_eq!(toasts("manxtt", 0), ["p1 left - racing on alone"]);
 }
 
 #[test]
