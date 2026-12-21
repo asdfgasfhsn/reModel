@@ -686,6 +686,14 @@ commands:
                        layers, size limits, and whether the file name is one
                        the player looks up. Exits 1 on errors, 2 if misused
                        (docs/bezel-art.md, \"Check it\")
+  bezel import PATH [--game SET | --name NAME] [--out DIR] [--force] [--dry-run]
+                       [--fit-4x3] [--screen WxH] [--viewport X,Y,W,H]
+                       turn a RetroArch overlay you have (an overlay .cfg, a
+                       game .cfg naming one, or a PNG) into a bezel frame
+                       and sidecar in the bezels folder (or DIR), then
+                       check it. Never overwrites without --force; reads
+                       only your files (docs/bezels.md, \"Bring a
+                       RetroArch overlay\")
   bezel signals SET    list the signals SET's table provides, one a line
                        (the controls' input.* are in every game); what the
                        frame tools (make bezel-sidecar) follow
@@ -747,6 +755,19 @@ mod parse_tests {
         assert_eq!(parse_num("0xFFFFFFFF"), Some(u32::MAX));
         assert_eq!(parse_num("4294967296"), None);
     }
+
+    #[test]
+    fn the_bezel_command_is_found_after_global_flags() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(bezel_command_at(&v(&["bezel", "import", "x.png", "--out", "d"])), Some(0));
+        assert_eq!(bezel_command_at(&v(&["--out", "d", "bezel", "import", "x.png"])), Some(2));
+        assert_eq!(bezel_command_at(&v(&["--game", "daytona", "bezel", "check", "x.png"])), Some(2));
+        assert_eq!(bezel_command_at(&v(&["--fast", "bezel", "check"])), Some(1));
+        // `bezel` as a value, or after another command, is not the command.
+        assert_eq!(bezel_command_at(&v(&["run", "bezel"])), None);
+        assert_eq!(bezel_command_at(&v(&["moves", "learn", "--out", "bezel"])), None);
+        assert_eq!(bezel_command_at(&v(&["run"])), None);
+    }
 }
 
 /// What the command line says, parsed once by `parse_opts`; the options that
@@ -776,6 +797,26 @@ static FRESH_EEPROM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// magenta (docs/uplift/renderer-controls.md), in snapshots and on the GPU.
 pub static OVERLAY_MISS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Where the command `bezel` is in `args`: the first word that is not a
+/// flag, or a value of a flag before it (`--game SET bezel ...`, `--out DIR
+/// bezel ...`). Words before it are flags and their values only.
+fn bezel_command_at(args: &[String]) -> Option<usize> {
+    let at = args.iter().position(|a| a == "bezel")?;
+    // Everything before `bezel` must be a flag or the value of one.
+    let mut i = 0;
+    while i < at {
+        if !args[i].starts_with("--") {
+            return None;
+        }
+        // A flag's value is the next word, when it is not a flag itself.
+        if i + 1 < at && !args[i + 1].starts_with("--") {
+            i += 1;
+        }
+        i += 1;
+    }
+    Some(at)
+}
+
 fn parse_opts() -> Result<Opts, ExitCode> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // `call VERB --help` and `spine --help` have help of their own.
@@ -797,7 +838,15 @@ fn parse_opts() -> Result<Opts, ExitCode> {
         FRESH_EEPROM.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     // `moves learn --out FILE` names its table, not the output folder.
-    let moves = args.iter().any(|a| a == "moves");
+    // `bezel import ... --out DIR` likewise names the bezels folder to write.
+    let bezel_at = bezel_command_at(&args);
+    if let Some(at) = bezel_at {
+        if args[..at].iter().any(|a| a == "--out") {
+            eprintln!("error: --out goes after `bezel import` (remodel bezel import PATH --out DIR); before the command it would name the output folder of another command, so nothing is written");
+            return Err(ExitCode::from(2));
+        }
+    }
+    let moves = args.iter().any(|a| a == "moves") || bezel_at.is_some();
     let mut opt = |flag: &str| -> Result<Option<String>, ()> {
         let Some(i) = args.iter().position(|a| a == flag) else { return Ok(None) };
         if i + 1 >= args.len() {
