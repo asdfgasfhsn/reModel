@@ -592,7 +592,7 @@ so it cannot say more or less than they do.
 | [Wave Runner](games/waverunr.md) | `game.speed`, `game.playing` |
 | [Over Rev](games/overrev.md) | `game.speed` |
 | [The House of the Dead](games/hotd.md) | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
-| [Super GT 24h](games/sgt24h.md) | `game.speed` |
+| [Super GT 24h](games/sgt24h.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.playing` |
 | [Indianapolis 500](games/indy500.md) | `game.time_left`, `game.time_low`, `game.playing` |
 | [Sega Rally Championship](games/srallyc.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.position`, `game.playing`, `event.overtake`, `event.overtaken`, `event.checkpoint` |
 | [Virtua Fighter 2](games/vf2.md) | `game.playing` |
@@ -605,7 +605,7 @@ so it cannot say more or less than they do.
 
 Where a game has `game.playing`, its table has a play gate: a flag the game
 keeps (Virtua Cop and The House of the Dead, a byte for each player; Virtua
-Fighter 2, its phase byte) or one derived from the game's clock being above 0
+Fighter 2, its phase byte; Super GT 24h, its mode word) or one derived from the game's clock being above 0
 (Daytona USA, Sega Rally, the Touring Car, Indy 500, Manx TT, Motor Raid,
 Wave Runner, Desert Tank, Top Skater). Each game's page says which.
 
