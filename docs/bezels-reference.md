@@ -339,7 +339,7 @@ the wing shows the wing's inner part). The **marquee** keeps the stricter
 rule: the picture held at the cap, or a fifth of the width each side, so it
 never shrinks the picture on a 16:9 display. (A frame on a 21:9 display
 leaves from a few percent to about 12% each side, by frame, and gets its
-wings.) The room is judged from the window's size alone, so a given size
+wings where that is 5% or more, or where the picture is held at the cap.) The room is judged from the window's size alone, so a given size
 always draws the same and a resize cannot flicker between two. With less
 room than that the frame is drawn as without them (the fill is Glow where a
 spill is drawn for it, else Dark), and nothing is reserved for the marquee. Files are PNG,
@@ -384,7 +384,7 @@ instead.
 | **Screen shadow**: the frame's lip darkens the picture's edge, deeper at the top | 0.28 | 0.38 | 0.50 |
 | **Reflection**: a blurred, mirrored picture on the frame's glossy parts | none | 0.20 | 0.38 |
 | **Glare**: a soft, static highlight along the glass's rim | none | 0.10 | 0.18 |
-| **Wall glow**: on a dark fill beside the frame (a display wider than the frame can stretch to, `wide = dark` or the default where Edge glow is not drawing), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
+| **Wall glow**: on a dark fill beside the frame (a display wider than the frame can stretch to, `wide = dark` or the default where no spill is drawn), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
 
 The strengths are in `crates/play/src/bezel_light.rs`; the effects are
 `surround_light.wgsl`, drawn by the surround pass.
