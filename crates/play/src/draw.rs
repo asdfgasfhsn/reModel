@@ -519,7 +519,9 @@ pub fn paint_overlay_after(
     let (device, queue) = (core.renderer.device(), core.renderer.queue());
     let mut enc = device.create_command_encoder(&Default::default());
     if let Some((job, texture)) = surround {
+        let slot = cost_dump::begin(device, queue, &mut enc);
         core.surround.encode(device, queue, &mut enc, texture, job);
+        cost_dump::end(&mut enc, slot);
     }
     let extra = core.egui.update_buffers(device, queue, &mut enc, &o.jobs, &o.screen);
     {
@@ -539,6 +541,7 @@ pub fn paint_overlay_after(
         core.egui.render(&mut pass, &o.jobs, &o.screen);
     }
     queue.submit(extra.into_iter().chain([enc.finish()]));
+    cost_dump::after_submit(device);
     for id in &o.textures.free {
         core.egui.free_texture(id);
     }
@@ -654,6 +657,7 @@ pub fn run(core: &mut Core, job: Job, started: &dyn Fn()) -> Report {
         Some(t) => t.collect_idle(),
         None => Vec::new(),
     };
+    cost_dump::whole(core.renderer.device(), &gpu);
     core.log_perf(draw, &gpu);
     let hash = job.hash.then(|| {
         let (w, h) = (frame.texture.width(), frame.texture.height());
@@ -878,4 +882,135 @@ mod perf_tests {
         let tiny = MemoryKey::of(&report(20, &[]));
         assert!(!MemoryKey::of(&report(23, &[])).differs(&tiny));
     }
+}
+
+/// `REMODEL_COST_DUMP=FILE` (with `--perf-log`, for the GPU timestamps; a
+/// measurement, docs/play.md "Surround cost"): every frame's GPU time of the
+/// surround pass alone (`surround MS`) and of the whole frame (`frame MS`),
+/// appended to FILE as the results come in, for percentiles that the
+/// status line's mean and maximum do not give. Nothing happens without the
+/// variable.
+mod cost_dump {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    struct Slot {
+        qs: wgpu::QuerySet,
+        resolve: wgpu::Buffer,
+        read: wgpu::Buffer,
+        ready: Option<Arc<AtomicBool>>,
+    }
+    struct State {
+        out: std::fs::File,
+        slots: Vec<Slot>,
+        next: usize,
+        open: Option<usize>,
+    }
+    static STATE: OnceLock<Option<Mutex<State>>> = OnceLock::new();
+
+    fn state(device: &wgpu::Device) -> Option<&'static Mutex<State>> {
+        STATE
+            .get_or_init(|| {
+                let path = std::env::var("REMODEL_COST_DUMP").ok()?;
+                if !device.features().contains(crate::gputime::features()) {
+                    return None;
+                }
+                let out = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
+                let slots = (0..8)
+                    .map(|_| Slot {
+                        qs: device.create_query_set(&wgpu::QuerySetDescriptor {
+                            label: Some("cost"),
+                            ty: wgpu::QueryType::Timestamp,
+                            count: 2,
+                        }),
+                        resolve: device.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some("cost"),
+                            size: 16,
+                            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                            mapped_at_creation: false,
+                        }),
+                        read: device.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some("cost"),
+                            size: 16,
+                            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                            mapped_at_creation: false,
+                        }),
+                        ready: None,
+                    })
+                    .collect();
+                Some(Mutex::new(State { out, slots, next: 0, open: None }))
+            })
+            .as_ref()
+    }
+
+    pub fn begin(device: &wgpu::Device, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder) -> Option<usize> {
+        let mut st = state(device)?.lock().unwrap();
+        PERIOD.get_or_init(|| queue.get_timestamp_period());
+        let i = st.next;
+        if st.slots[i].ready.is_some() {
+            return None;
+        }
+        st.next = (i + 1) % st.slots.len();
+        enc.write_timestamp(&st.slots[i].qs, 0);
+        st.open = Some(i);
+        Some(i)
+    }
+
+    pub fn end(enc: &mut wgpu::CommandEncoder, slot: Option<usize>) {
+        let (Some(i), Some(Some(m))) = (slot, STATE.get()) else { return };
+        let st = m.lock().unwrap();
+        let s = &st.slots[i];
+        enc.write_timestamp(&s.qs, 1);
+        enc.resolve_query_set(&s.qs, 0..2, &s.resolve, 0);
+        enc.copy_buffer_to_buffer(&s.resolve, 0, &s.read, 0, 16);
+    }
+
+    /// After the submit: ask for the result, read the ones that are in.
+    pub fn after_submit(device: &wgpu::Device) {
+        let Some(Some(m)) = STATE.get() else { return };
+        let mut st = m.lock().unwrap();
+        if let Some(i) = st.open.take() {
+            let flag = Arc::new(AtomicBool::new(false));
+            let f = flag.clone();
+            st.slots[i].read.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                if r.is_ok() {
+                    f.store(true, Ordering::Release);
+                }
+            });
+            st.slots[i].ready = Some(flag);
+        }
+        let _ = device.poll(wgpu::PollType::Poll);
+        let st = &mut *st;
+        for s in &mut st.slots {
+            let Some(flag) = &s.ready else { continue };
+            if !flag.load(Ordering::Acquire) {
+                continue;
+            }
+            let ticks = {
+                let v = s.read.slice(..).get_mapped_range().expect("mapped");
+                let a = u64::from_le_bytes(v[0..8].try_into().unwrap());
+                let b = u64::from_le_bytes(v[8..16].try_into().unwrap());
+                b.saturating_sub(a)
+            };
+            s.read.unmap();
+            s.ready = None;
+            PENDING.lock().unwrap().push(ticks);
+        }
+    }
+    static PENDING: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+    /// The whole frames' results (GPU ms) and the surround ticks that came in.
+    pub fn whole(device: &wgpu::Device, gpu: &[f32]) {
+        let Some(m) = state(device) else { return };
+        let mut st = m.lock().unwrap();
+        let period = *PERIOD.get().unwrap_or(&1.0);
+        for t in PENDING.lock().unwrap().drain(..) {
+            let _ = writeln!(st.out, "surround {:.4}", t as f64 * period as f64 / 1e6);
+        }
+        for ms in gpu {
+            let _ = writeln!(st.out, "frame {ms:.4}");
+        }
+    }
+    pub static PERIOD: OnceLock<f32> = OnceLock::new();
 }
