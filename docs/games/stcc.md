@@ -184,7 +184,7 @@ at most on one screen) and `link-net` over a network. Everything below is *confi
 
 ## Surround signals
 
-What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/stcc.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/stcc.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
 
 - *Confirmed (by running it):* **the speed** is the 16-bit word at work RAM `0x204634`, the speedometer's km/h: equal to the digits at several frames of a qualifying run and a race, 0 at rest and in attract; 269 was the top seen (the table's maximum, 280, is that rounded up). **The clock** is the word at `0x2022EC`, seconds times 64; its digits turn red at 5 s, which the table uses for `game.time_low`.
 - *Derived, not a flag the game keeps:* the play gate is the clock above 0 (it reads 0 in attract and before the race).

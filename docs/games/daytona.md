@@ -341,7 +341,7 @@ same board.
 
 ## Surround signals
 
-What the bezel surround reads while the game runs (`docs/play.md`, "Surround
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround
 layers"); the data is `crates/romset/src/games/signals/daytona.txt`.
 
 - *Confirmed (by running it):* **the speed** is the 16-bit word at work RAM

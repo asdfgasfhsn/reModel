@@ -221,7 +221,7 @@ code kept). Compare `docs/games/daytona.md`, "Wide views: the sky seam".
 
 ## Surround signals
 
-What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/waverunr.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/waverunr.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
 
 - *Confirmed (by running it):* **the speed** is the float at work RAM `0x51df64`, units a frame: km/h is about v * 153.6 (within 1 of the digits at several frames of two runs); 0.66 (101 km/h) was the top seen (the table's maximum, 0.7, is that rounded up). **The clock** is the word `0x511fc0`, frames, HUD seconds = floor(v / 60), 0 at time up and outside a race.
 - *Derived, not a flag the game keeps:* the play gate is the clock above 0.

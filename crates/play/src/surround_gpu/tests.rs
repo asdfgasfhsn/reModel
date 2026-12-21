@@ -413,7 +413,7 @@ fn surround_pass_cost() {
     }
 }
 
-/// The lighting (docs/play.md, "Bezel lighting"): Off draws nothing more; the
+/// The lighting (docs/bezels-reference.md, "Bezel lighting"): Off draws nothing more; the
 /// frame takes the picture's edge colour and brightness; the glass is shaded
 /// at its edge and, from Cabinet, has a glare; the gloss mask decides where
 /// the reflection shows; the strips the pass draws are lit too.
@@ -519,7 +519,7 @@ fn the_strips_are_drawn_and_lit_by_the_pass() {
     assert!(near[2] > near[0] + 15, "lit by the sky beside them: {near:?}");
 }
 
-/// The flash limit (docs/play.md, "Bezel lighting") holds on the lit frame: a
+/// The flash limit (docs/bezels-reference.md, "Bezel lighting") holds on the lit frame: a
 /// picture flashing white and black every frame moves a mid-grey frame's pixel
 /// by at most `MAX_SWING * dt` of a range, at the strongest level (the glow's
 /// and room light's gains together would be well over 1 without the pass

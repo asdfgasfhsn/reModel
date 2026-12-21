@@ -181,7 +181,7 @@ Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (i
 
 ## Surround signals
 
-What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/sgt24h.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/sgt24h.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
 
 - *Confirmed (by running it):* **the speed** is the 16-bit word at work RAM `0x51119C`, km/h, equal to the digits at several frames of two runs and 0 at rest; 235 was the top seen (the table's maximum, 260, is that rounded up). The clock is the word at `0x51124C` (frames; digits red from 8 s), the damage bar `0x5111B8`; neither is in the table.
 - *Unconfirmed:* the position word (read 14 at every frame, the player never passed or was passed) and the lamps (no output test in the test menu).

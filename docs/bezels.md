@@ -1,0 +1,143 @@
+# Bezels: guide
+
+A bezel is artwork round the game's picture, like the plastic and the panels
+round a cabinet's screen. reModel draws one for every game when the window is
+wider than 4:3, and you can replace it with your own, make it light up from
+what the game is doing, and give the launcher your own covers.
+
+This page is the short way through. Every rule, key and limit is in the
+[bezels reference](bezels-reference.md); the links below go there.
+
+## Turn bezels on
+
+The Picture page of the Esc menu (and of System settings, for every game) has
+a Bezel section with five rows, always in this order:
+
+1. **Frame**: Off, Auto, or one of your frame files. Auto uses your own
+   frame for the game if you have one, else the built-in artwork for it; its
+   value says which ("Auto (daytona.png)", "Auto (strips)").
+2. **Edge glow**: the game's own picture carried outwards as light behind
+   the frame. Off until you turn it on.
+3. **Frame lighting**: how much the picture lights the frame (Off, Subtle,
+   Cabinet, Showroom). Auto takes the frame's own suggestion.
+4. **Wide picture**: what to do when the picture's shape is not the shape the
+   frame was made for (stretch it, draw a plain frame, or draw none).
+5. **Side fill**: what fills the sides on a very wide display.
+
+A row that cannot do anything now is dimmed and says why. The built-in
+artwork shows only beside a 4:3 picture in a wider window. Details:
+[Bezel settings](bezels-reference.md#bezel-settings).
+
+## Make your first frame
+
+A frame is one PNG (or WebP) the size of your window, with a see-through
+hole where the game shows. This makes one for Daytona USA at 1920x1080, with a
+4:3 hole of 1200x900 pixels whose top left is at 360,90, using ImageMagick;
+any image editor does the same.
+
+1. Make the picture. Anything opaque round the hole will do for a first try:
+
+   ```
+   magick -size 1920x1080 xc:'#20242c' -alpha set \
+     \( -size 1920x1080 xc:none -fill white -draw "rectangle 360,90 1559,989" \) \
+     -compose DstOut -composite png32:daytona.png
+   ```
+
+   The hole is where the alpha is 0 (anything under 50% counts). The player
+   finds it from the alpha: no other file is needed.
+2. Put it in the `bezels` folder of the data folder: `bezels/daytona.png`.
+   The data folder is `out/` when you run from the source tree, else
+   `~/.local/share/remodel` on Linux, `~/Library/Application Support/remodel`
+   on macOS and `%APPDATA%\remodel` on Windows ([Files](play.md#files) has the
+   rest, including portable mode). The name is the game's set name; a name
+   such as `kind-driving.png` or `default.png` is used by every game it
+   covers ([Which frame is used](bezels-reference.md#which-frame-is-used)).
+3. Start the game. With Frame on Auto it now says "Auto (daytona.png)". Make
+   the art at the size you will see it: 1920x1080 for a 1080p display,
+   3840x2160 for 4K ([Frame files](bezels-reference.md#frame-files)).
+4. To check a frame without watching a window, save a picture of it:
+
+   ```
+   remodel-play --game daytona --aspect 4:3 --no-sound --no-splash --input coin-start --seconds 20 --shot frame.png
+   ```
+
+   (`--shot-size 3440x1440` shows another window size. From the source tree,
+   run it through `make` or `tools/capped`.)
+
+A text file with the same name, `bezels/daytona.txt`, is optional. This one
+suggests a lighting level and keeps a row of buttons in the bottom border at
+its size when the frame is stretched:
+
+```
+lighting = cabinet
+keep     = bottom 700-1220
+```
+
+The keys are in the [sidecar reference](bezels-reference.md#sidecar-reference).
+A frame made for 4:3 also works in a window of another shape: see
+[Picture shapes and ultra-wide displays](bezels-reference.md#picture-shapes-and-ultra-wide-displays).
+
+## Light it up from the game
+
+The same text file can make the frame react. Streaks that follow Daytona's
+speed (Edge glow has to be on to see them), and a lamp on a button that
+lights with the game's own view lamp, or with the button if the game has no
+lamp for it:
+
+```
+layer = streaks
+lamp  = view1 300,1000,60,60 #ff4a4a
+bind  = streaks game.speed 0.1 0.9 0.1 1 smooth 250
+bind  = streaks input.gas 0 1 0.1 1 smooth 350
+bind  = view1 lamp.view1
+bind  = view1 input.view1 0 1 0.12 1 smooth 60
+```
+
+Each `bind` line maps a signal to a target. For each target the first line
+whose signal the game has is used, so the `input.gas` line takes over in a
+game that has no speed. A line ending in `add` is added on top instead of
+competing, and `decay` makes a value fall slowly from its peak:
+
+```
+bind = spill game.time_low 0 1 0 0.3 smooth 400 add
+```
+
+adds up to 0.3 to the spill's brightness while the game's clock is low.
+Which games have which signals, the exact syntax and the limits on how fast
+anything may change are in
+[Surround layers](bezels-reference.md#surround-layers) and
+[Flash limits](bezels-reference.md#flash-limits). The signals are from
+the running game and only draw round it; they never change it.
+
+## Covers
+
+A cover is a picture for a game's tile in the launcher: put
+`covers/daytona.png` (or `.webp`, `.jpg`, `.jpeg`) in the data folder. It is
+cut to the tile's 2:3 from the middle. It is read when the launcher builds
+its list, so start the launcher again to see a new one
+([Covers](bezels-reference.md#covers)).
+
+## My frame is not showing
+
+- **Check the Frame row.** "Auto (strips)" means no frame of yours applies to
+  this game; "No art found" means there is none at all. A frame you picked
+  by name that is not in the folder is replaced by the automatic choice.
+- **Check the name.** The file is looked for by the game's set name
+  (`daytona`), then `kind-driving`, a board name, and `default`, each as
+  `.png`, `.webp`, `.jpg` or `.jpeg`. The whole order, and the names for
+  other games, are in [Which frame is used](bezels-reference.md#which-frame-is-used).
+- **Read the log.** The player logs every frame it uses or skips, in
+  `play.log` in the data folder and on the terminal. `bezel: daytona uses
+  daytona.png` says it worked; `bezel: skipped daytona.png: ...` says why it
+  did not (a JPEG has no alpha; a PNG with no see-through hole needs a
+  `window = x,y,w,h` line in its text file; a hole narrower than 1 to 5 or
+  wider than 8 to 1 is refused).
+- **Restart the game after editing a file.** Files are read when a game
+  starts or when the Frame setting changes, not when they change.
+- **No frame in link play, the launcher's previews, photo mode or the web
+  build.** Frames are drawn only for a game you are playing alone.
+- **Very large files.** A picture over 16384 pixels on a side or 64 million
+  pixels in all is refused with a message, and one over 4096 a side is
+  scaled down when it loads ([Costs and limits](bezels-reference.md#costs-and-limits)).
+- **Lines in the text file that did not read** are logged one by one as
+  `bezel: daytona.txt: ...` and skipped.

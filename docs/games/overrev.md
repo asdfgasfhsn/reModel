@@ -169,7 +169,7 @@ motion; run-ahead 0 (input lag 0).
 
 ## Surround signals
 
-What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/overrev.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/overrev.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
 
 - *Confirmed (by running it):* **the speed** is the float at work RAM `0x595AB8`, metres a second: the km/h drawn is floor(v * 3.6), equal at several frames of two cars; 49.2 (177 km/h) was the top seen (the table's maximum, 55, is that rounded up). The gear is the byte at `0x595A5C`, the seconds drawn the byte at `0x595CE0` (red from about 6 s); neither is in the table.
 - *Unconfirmed:* the position (the digit draws as a garbled glyph here, a possible renderer fault; candidates `0x59634A`, `0x59634E`).

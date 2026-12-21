@@ -1,4 +1,4 @@
-// The surround's lighting (docs/play.md, "Bezel lighting"): the cabinet's
+// The surround's lighting (docs/bezels-reference.md, "Bezel lighting"): the cabinet's
 // frame lit by the game's picture. Concatenated after surround.wgsl (which
 // has the Params block, `small` and `blur`), used by its fs_main.
 //

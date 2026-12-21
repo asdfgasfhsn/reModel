@@ -146,7 +146,7 @@ Found by running the game (`make ram-search GAME=hotd TOUR=idle`/`fire`, tours i
 
 ## Surround signals
 
-What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/hotd.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/hotd.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
 
 - *Confirmed (by running it):* the play gate is a byte per player at work RAM `0x51ec04` (player 1) and `0x51ecd0` (player 2), 5 while that player's credit is in play. The table gives `game.playing.p1` and `.p2` from them.
 - *Confirmed, not in the table yet:* lives (`0x51ec10`, `0x51ecdc`), the hit timer (`0x51ef60`, `0x51ef64`, 89 falling), ammo (`0x51ec41`, `0x51ed0d`) and the start lamps (output port 5: start `0x04`, start 2 `0x08`).

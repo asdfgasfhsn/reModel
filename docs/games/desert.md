@@ -162,7 +162,7 @@ bezel). The third game on the original Model 2 board
 
 ## Surround signals
 
-What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/desert.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/desert.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
 
 - *Derived, not a flag the game keeps:* the play gate is the mission clock at work RAM `0x521040` above 0 (32 to the second; it reads 0 outside a mission and jumps up at TIME EXTENSION).
 - *Confirmed (by running it), not in the table yet:* the health word `0x500494` (full 400; the bar turns yellow near 37% and red near 20%) and the view lamps (output register 15: view1 `0x08`, view2 `0x10`, view3 `0x20`, steady for the current view).

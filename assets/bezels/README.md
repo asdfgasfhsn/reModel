@@ -1,7 +1,7 @@
 # Bezels
 
 Cabinet-style artwork drawn beside a game's 4:3 picture when the window is
-wider than it, in the native player (`docs/play.md`) and the browser
+wider than it, in the native player (`docs/bezels.md`) and the browser
 (`docs/web.md`), one per ROM set. Each suits its game's theme, like its
 poster (`assets/posters/README.md`), in the same series look.
 
@@ -82,4 +82,4 @@ Themes:
 
 These are the built-in side strips. A player's own frames and covers
 (`<data>/bezels/`, `<data>/covers/`) are separate and take precedence;
-see docs/play.md, "Bezels".
+see docs/bezels-reference.md, "Bezels".

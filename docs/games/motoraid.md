@@ -139,7 +139,7 @@ frame 2,900 of a race) and the brake; the punch shows 1 frame. As for
 
 ## Surround signals
 
-What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/motoraid.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/motoraid.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
 
 - *Confirmed (by running it):* **the speed** is the float at work RAM `0x57b930`, units a frame: km/h = floor(v * 216), equal at several frames of two runs; 2.01 (435 km/h) was the top seen (the table's maximum, 2.1, is that rounded up). **The clock** is the word `0x517bc0`, frames, HUD seconds = floor(v / 60), 0 outside a race; it rises by 1620 (27 s) at the checkpoint.
 - *Derived, not a flag the game keeps:* the play gate is the clock above 0 (the speed reads 0.1 in attract).

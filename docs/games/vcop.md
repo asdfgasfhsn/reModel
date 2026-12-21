@@ -219,7 +219,7 @@ show only in other stages. No fix is asked for on this evidence.
 
 ## Surround signals
 
-What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/vcop.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/vcop.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
 
 - *Confirmed (by running it):* the play gate is a byte per player at work RAM `0x50ee30` (player 1) and `0x50ee34` (player 2), 1 while that player's credit is in play. The table gives `game.playing.p1` and `.p2` from them.
 - *Confirmed, not in the table yet:* lives (`0x50ee70`, `0x50ee74`), the hit timer (`0x50ee80`, `0x50ee84`, 60 falling), ammo (`0x50ee38`, `0x50ee3c`, 6) and the start lamps (output register 15: start `0x04`, start 2 `0x08`).

@@ -195,7 +195,7 @@ save states round-trip.
 
 ## Surround signals
 
-What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/manxtt.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/manxtt.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
 
 - *Confirmed (by running it):* **the speed** is the 16-bit word at work RAM `0x5009d0`, km/h, equal to the SPEED digits at several frames of three runs (Laxey and the TT course), 0 before GO and at rest; 160 was the top seen (the table's maximum, 170, is that rounded up). **The clock** is `0x5330e8`: the seconds shown are floor(v / 56.3) (an empirical fit, floor(v / 60) is wrong), 0xcff before GO, 0 at TIME UP.
 - *Derived, not a flag the game keeps:* the play gate is the clock above 0.

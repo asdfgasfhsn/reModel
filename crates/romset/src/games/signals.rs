@@ -1,4 +1,4 @@
-//! A game's surround signals (docs/play.md, "Surround signals"): which
+//! A game's surround signals (docs/bezels-reference.md, "Surround layers"): which
 //! words of the game's memory are its speed, clock and the like, when it is
 //! being played, and which output bits drive its lamps, read while the game
 //! runs to light a bezel. Per-game text in `crates/romset/src/games/signals/`,
@@ -660,5 +660,47 @@ mod tests {
         f.regs.truncate(1);
         assert_eq!(t.read(&f).outputs[0], None, "too few registers");
         assert_eq!(t.read(&f).outputs[2], None, "no such lamp");
+    }
+
+    /// The signals-by-game table of docs/bezels-reference.md, from the shipped
+    /// tables: one row a game that has a table, its signals by name.
+    fn signals_table() -> String {
+        let mut out = String::from("| Game | Signals its table provides |\n|---|---|\n");
+        for g in crate::games::ALL {
+            let t = parse(crate::games::signals_text(g)).unwrap();
+            let mut names: Vec<String> = LEVELS
+                .iter()
+                .zip(&t.levels)
+                .filter(|(_, d)| d.is_some())
+                .map(|(n, _)| format!("`{n}`"))
+                .collect();
+            if !t.gates.is_empty() {
+                names.push("`game.playing`".to_string());
+                for (who, n) in PLAYING.iter().enumerate().skip(1) {
+                    if t.gates.iter().any(|g| g.who == who) {
+                        names.push(format!("`{n}`"));
+                    }
+                }
+            }
+            names.extend(t.lamps.iter().map(|l| format!("`{}`", OUTPUTS[l.which])));
+            if !names.is_empty() {
+                out.push_str(&format!("| [{}](games/{}.md) | {} |\n", g.title, g.id, names.join(", ")));
+            }
+        }
+        out
+    }
+
+    /// The doc's table is the shipped tables', so the page cannot say a game
+    /// has a signal it does not (or leave one out). To regenerate it, copy
+    /// the table this test prints between the markers.
+    #[test]
+    fn the_signals_by_game_table_in_the_docs_is_the_shipped_tables() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/bezels-reference.md");
+        let doc = std::fs::read_to_string(&path).expect("docs/bezels-reference.md");
+        let (a, b) = ("<!-- signals-table:start -->\n", "<!-- signals-table:end -->");
+        let start = doc.find(a).expect("start marker") + a.len();
+        let end = doc.find(b).expect("end marker");
+        let want = signals_table();
+        assert_eq!(doc[start..end].trim(), want.trim(), "regenerate the table:\n{want}");
     }
 }

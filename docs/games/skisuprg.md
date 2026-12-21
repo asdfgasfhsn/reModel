@@ -158,7 +158,7 @@ No variants of `skisuprg` exist in the set list.
 
 ## Surround signals
 
-What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/skisuprg.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/skisuprg.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
 
 - *Confirmed (by running it):* **the speed** is the float at work RAM `0x58afc8`, units a frame: km/h = floor(v * 108), equal at several frames of two runs, 0 after the finish; 1.41 (152 km/h) was the top seen (the table's maximum, 1.5, is that rounded up). The clock `0x519d98` (frames, 65535 after the finish) is confirmed but not in the table; it has no gate here.
 - *Unconfirmed:* the gates-passed counter `0x58b438` (its end value equals the result screen, its live meaning is unconfirmed).

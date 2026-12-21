@@ -167,7 +167,7 @@ resolve filters.
 
 The player draws what is round the game's picture (the frame's art, the
 spill of the picture outwards, speed streaks, lamps, the frame's lighting;
-docs/play.md, "Bezels") in one pass over the window, after the picture and
+docs/bezels-reference.md, "Bezels") in one pass over the window, after the picture and
 before the menu (`crates/play/src/surround_gpu.rs`, `surround.wgsl`,
 `surround_light.wgsl`). The pass is scissored to the area outside the picture
 and a thin band inside its edge (3.5% of the picture's height and 2 pixels),
@@ -176,7 +176,7 @@ also copies the picture's rectangle out of the surface (`COPY_SRC`) and
 reduces it to a 64 x 48 eased copy in a second, tiny pass; the copy and the
 small copy are made every second draw (the ease is 0.12 s and sums the time;
 `--shot-frames` makes them every draw).
-The lighting (docs/play.md, "Bezel lighting") is the same pass: the frame's
+The lighting (docs/bezels-reference.md, "Bezel lighting") is the same pass: the frame's
 pixels read the small copy, with a 4 x 4 mean, the glow's blur (12 taps) and,
 from Cabinet, the reflection's blur (12 more); the glass's shadow and glare
 are arithmetic. Cabinet and Showroom differ in strengths only.

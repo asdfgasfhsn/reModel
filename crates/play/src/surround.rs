@@ -1,4 +1,4 @@
-//! The surround (docs/play.md, "Bezels", "Surround layers (version 1,
+//! The surround (docs/bezels-reference.md, "Bezels", "Surround layers (version 1,
 //! experimental)"): what is drawn round the game's picture, in a wgpu pass
 //! after the picture is composed (`surround_gpu`). This file is the part with
 //! no GPU in it: the frame and glow switch (`Mode`), the layers, lamps and
@@ -128,7 +128,7 @@ pub struct Spec {
     pub binds: Vec<Bind>,
 }
 
-/// The tier 0 signals, from the player's controls (docs/play.md).
+/// The tier 0 signals, from the player's controls (docs/bezels-reference.md).
 pub const INPUTS: [&str; 6] = ["input.start", "input.view1", "input.view2", "input.view3", "input.view4", "input.gas"];
 
 /// Every signal a bind may name, in the order `Signals` holds them: the

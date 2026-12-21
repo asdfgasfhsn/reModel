@@ -1,4 +1,4 @@
-//! Bezel lighting (docs/play.md, "Bezel lighting"): the strengths each level
+//! Bezel lighting (docs/bezels-reference.md, "Bezel lighting"): the strengths each level
 //! gives the surround pass's lighting effects (`surround_light.wgsl`), and
 //! which level is in force. No GPU in this file.
 //!

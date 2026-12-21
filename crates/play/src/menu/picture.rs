@@ -542,7 +542,7 @@ pub(super) fn has_art(view: &View) -> bool {
     view.has_bezel || !view.bezel_files.is_empty() || view.system.is_some()
 }
 
-/// Why each Bezel row cannot do anything now (docs/play.md, "Bezels"), in
+/// Why each Bezel row cannot do anything now (docs/bezels-reference.md, "Bezels"), in
 /// the page's order: Frame, Edge glow, Frame lighting, Wide picture, Side
 /// fill. A row that cannot stays in place, dimmed, with the reason for its
 /// value and its stored setting kept; None: the row applies. Frame alone
@@ -570,7 +570,7 @@ pub(super) fn bezel_dims(st: &GameSettings, view: &View) -> [Option<&'static str
     ]
 }
 
-/// The Bezel section under the Screen rows (docs/play.md, "Bezels"): five
+/// The Bezel section under the Screen rows (docs/bezels-reference.md, "Bezels"): five
 /// rows, always there, always in this order. Frame (Off, Auto or one of the
 /// player's frames that apply to the game, `view.bezel_files`), Edge glow,
 /// Frame lighting, Wide picture and Side fill; one that cannot apply is
@@ -636,7 +636,7 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
         "",
     );
 
-    // The frame lit by the picture (docs/play.md, "Bezel lighting"): Auto (the
+    // The frame lit by the picture (docs/bezels-reference.md, "Bezel lighting"): Auto (the
     // frame's suggestion, else Subtle), or a level. Lights whatever Frame
     // draws, the strips included.
     let d = adv.differs(st, &["lighting"]);

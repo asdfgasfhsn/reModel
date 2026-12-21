@@ -200,7 +200,7 @@ Observed with `remodel run` and a scripted test-menu pass from a blank EEPROM (i
 
 ## Surround signals
 
-What the bezel surround reads while the game runs (`docs/play.md`, "Surround layers"); the data is `crates/romset/src/games/signals/indy500.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
+What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/indy500.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
 
 - *Confirmed (by running it):* **the clock** is the word at work RAM `0x5EE634`, frames, 3900 at the rolling start of the Indy 500 course (65 s shown) and equal to the digits at several frames; the digits flash from 5 s, which the table uses (`game.time_low`, under 6 s). The start value on the other course was read from a seconds copy only.
 - *Derived, not a flag the game keeps:* the play gate is the clock above 0.

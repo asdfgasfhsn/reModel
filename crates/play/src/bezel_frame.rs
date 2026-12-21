@@ -1,4 +1,4 @@
-//! The player's own bezel artwork (docs/play.md, "Bezels"): a PNG or WebP
+//! The player's own bezel artwork (docs/bezels-reference.md, "Bezels"): a PNG or WebP
 //! frame with a see-through window, found in `<data>/bezels/` by set, kind,
 //! board or as the default, and drawn round the game picture at any picture
 //! shape. The window is found from the art's alpha (or a sidecar's `window`).
@@ -158,7 +158,7 @@ pub enum Fit {
     Procedural,
 }
 
-/// How strongly the frame is lit by the game's picture (docs/play.md,
+/// How strongly the frame is lit by the game's picture (docs/bezels-reference.md,
 /// "Bezel lighting"; `crate::bezel_light`). A sidecar may suggest one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Lighting {
