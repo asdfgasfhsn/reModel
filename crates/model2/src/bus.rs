@@ -415,15 +415,14 @@ impl romset::signal_port::SignalPort for Model2Bus {
             ((self.analog[a.channel as usize] as f32 - a.centre as f32) / a.span.max(1) as f32).clamp(0.0, 1.0)
         });
         let opt = |name: &str| c.button(name).map(|b| (self.inputs[b.port as usize] & b.bit == 0) as u8 as f32);
-        let first = |names: &[&str; 2]| names.iter().find_map(|n| opt(n));
-        let fire = [first(&romset::signal_port::FIRE_CONTROLS[0]), first(&romset::signal_port::FIRE_CONTROLS[1])];
-        let btn = romset::signal_port::BTN_CONTROLS.map(|row| row.map(&opt));
+        let ex = romset::signal_port::extra_controls(c);
+        let by_name = |n: Option<&str>| n.and_then(opt);
         romset::signal_port::ControlSignals {
             start: down("start"),
-            start2: opt("start2"),
-            fire,
-            btn,
-            sel: romset::signal_port::SEL_CONTROLS.map(opt),
+            start2: by_name(ex.start2),
+            fire: ex.fire.map(by_name),
+            btn: ex.btn.map(|row| row.map(by_name)),
+            sel: ex.sel.map(by_name),
             // (Sega Rally and others have one `view` button: it is View 1.)
             view: [down("view1").max(down("view")), down("view2"), down("view3"), down("view4")],
             gas,
@@ -2640,6 +2639,39 @@ mod tests {
         assert_eq!(held.view, [1.0, 0.0, 0.0, 0.0]);
         b.inputs[view.port as usize] |= view.bit;
         assert_eq!(b.signal_controls().view, [0.0; 4]);
+    }
+
+    /// The extra control signals come from each game's own declaration: player
+    /// buttons from its roles, triggers from its guns. A button is down when
+    /// its port bit is 0.
+    #[test]
+    fn control_signals_follow_each_games_declared_controls() {
+        use romset::signal_port::SignalPort;
+        let press = |b: &mut Model2Bus, name: &str| {
+            let x = b.controls.button(name).unwrap_or_else(|| panic!("no button {name}"));
+            b.inputs[x.port as usize] &= !x.bit;
+        };
+        // A fighter: the punch, kick and guard of both players, no trigger.
+        let mut b = bus("vf2");
+        let idle = b.signal_controls();
+        assert_eq!(idle.btn, [[Some(0.0); 3]; 2]);
+        assert_eq!(idle.fire, [None, None]);
+        press(&mut b, "kick2");
+        assert_eq!(b.signal_controls().btn[1], [Some(0.0), Some(1.0), Some(0.0)]);
+        assert_eq!(b.signal_controls().btn[0], [Some(0.0); 3]);
+        // A light-gun game: both triggers, no player buttons.
+        let mut b = bus("hotd");
+        assert_eq!(b.signal_controls().fire, [Some(0.0), Some(0.0)]);
+        assert_eq!(b.signal_controls().btn, [[None; 3]; 2]);
+        press(&mut b, "trigger1");
+        assert_eq!(b.signal_controls().fire, [Some(1.0), Some(0.0)]);
+        // A driving game has neither.
+        let c = bus("daytona").signal_controls();
+        assert_eq!((c.fire, c.btn), ([None, None], [[None; 3]; 2]));
+        // Dead or Alive lists hold, punch and kick in physical order.
+        let mut b = bus("doa");
+        press(&mut b, "hold");
+        assert_eq!(b.signal_controls().btn[0], [Some(1.0), Some(0.0), Some(0.0)]);
     }
 
     /// The link board's heartbeat (bit 7 of 0x1A14002) changes once a frame,

@@ -404,6 +404,8 @@ fn spec_report(
     };
     let scope = scope_games(kind);
     let scope_tables: Vec<Vec<&'static str>> = scope.iter().map(|g| provided_by(g)).collect();
+    let scope_controls: Vec<Vec<&'static str>> =
+        scope.iter().map(|g| romset::signal_port::control_signals_of(&g.controls)).collect();
     if provided.is_some() {
         let how = if game.is_some() { "named by --game" } else { "from the file name" };
         r.info(format!("signals checked against {who}'s table ({how})"));
@@ -429,6 +431,8 @@ fn spec_report(
         let sig = b.signal.as_str();
         let [il, ih, ol, oh] = b.remap;
         let mut later: Vec<String> = Vec::new();
+        // A bind no game in scope can serve is a warning at once, whatever else the target has.
+        let mut never: Option<String> = None;
         let mut line = format!("  {} <- {sig}  {il}..{ih} -> {ol}..{oh}", b.target);
         if b.smooth_ms > 0.0 {
             line.push_str(&format!(" smooth {}", b.smooth_ms));
@@ -439,7 +443,7 @@ fn spec_report(
         if b.add {
             line.push_str(" add");
         }
-        let extra_input = spec::INPUTS[6..].contains(&sig);
+        let extra_input = spec::INPUTS[spec::BASE_INPUTS..].contains(&sig);
         let available = if extra_input && table_game.as_ref().is_some_and(|g| g.is_ok()) {
             // The player-specific controls exist only in games that have those buttons.
             let has = control_inputs.as_ref().is_some_and(|c| c.contains(&sig));
@@ -450,6 +454,17 @@ fn spec_report(
                 later.push(format!("{} <- {sig}: {who} has no such control, so the bind is skipped there", b.target));
             }
             has
+        } else if extra_input && provided.is_none() && !scope.is_empty() {
+            let n = scope_controls.iter().filter(|c| c.contains(&sig)).count();
+            line.push_str(&format!("  [{n} of {} games]", scope.len()));
+            if n == 0 {
+                never = Some(format!(
+                    "{} <- {sig}: none of the {} games of {stem} has that control, so the bind never does anything",
+                    b.target,
+                    scope.len()
+                ));
+            }
+            n > 0
         } else if sig.starts_with("input.") {
             line.push_str("  [controls]");
             true
@@ -469,7 +484,7 @@ fn spec_report(
             let n = scope_tables.iter().filter(|t| t.contains(&sig)).count();
             line.push_str(&format!("  [{n} of {} games]", scope.len()));
             if n == 0 {
-                later.push(format!(
+                never = Some(format!(
                     "{} <- {sig}: none of the {} games of {stem} provides {sig}, so the bind never does anything",
                     b.target,
                     scope.len()
@@ -483,6 +498,9 @@ fn spec_report(
             line.push_str("  (a steady value: out_lo = out_hi)");
         }
         r.info(line);
+        if let Some(w) = never {
+            r.warn(w);
+        }
         if b.add {
             for w in later {
                 r.warn(w);
@@ -664,6 +682,50 @@ mod tests {
         assert!(r.mentions("a <- input.fire1: daytona has no such control"), "{}", r.render());
         let r = check(&p, Some("vf2"));
         assert!(!r.mentions("b <- input.p1.btn1: vf2 has no such control"), "{}", r.render());
+    }
+
+    #[test]
+    fn a_bind_no_game_in_scope_can_serve_is_a_warning_even_with_a_working_line() {
+        let d = dir("scope-never");
+        let png = frame_png(400, 300, [60, 30, 340, 240]);
+        put(
+            &d,
+            "kind-gun.txt",
+            b"lamp = a 1,260,20,20 #fff\nlamp = b 30,260,20,20 #fff\nbind = a input.p1.btn3\nbind = a input.start\n\
+              bind = b game.rpm\nbind = b input.start\nbind = b input.fire1 add\n",
+        );
+        let r = check(&put(&d, "kind-gun.png", &png), None);
+        // The player buttons are a count over the scope, like the table's signals, not a blanket "controls".
+        assert!(r.mentions("a <- input.p1.btn3") && r.mentions("[0 of "), "{}", r.render());
+        assert!(r.mentions("a <- input.p1.btn3: none of the "), "said at once: {}", r.render());
+        assert!(r.mentions("b <- game.rpm: none of the "), "said at once: {}", r.render());
+        assert!(!r.mentions("b <- input.fire1: none of"), "guns have triggers: {}", r.render());
+    }
+
+    #[test]
+    fn the_player_buttons_of_a_scope_are_counted_over_its_games() {
+        let d = dir("scope-count");
+        let png = frame_png(400, 300, [60, 30, 340, 240]);
+        put(&d, "kind-stick-and-buttons.txt", b"lamp = a 1,260,20,20 #fff\nbind = a input.p1.btn3\n");
+        let r = check(&put(&d, "kind-stick-and-buttons.png", &png), None);
+        let n = romset::games::ALL.iter().filter(|g| g.cabinet == romset::Cabinet::StickAndButtons).count();
+        let have = romset::games::ALL
+            .iter()
+            .filter(|g| g.cabinet == romset::Cabinet::StickAndButtons)
+            .filter(|g| romset::signal_port::control_signals_of(&g.controls).contains(&"input.p1.btn3"))
+            .count();
+        assert!(have > 0 && have < n, "fighters have it, shoot-'em-ups with two buttons not: {have} of {n}");
+        assert!(r.mentions(&format!("[{have} of {n} games]")), "{}", r.render());
+        assert_eq!(r.warnings(), 0, "{}", r.render());
+    }
+
+    #[test]
+    fn every_extra_control_signal_a_game_returns_is_a_known_input() {
+        for g in romset::games::ALL {
+            for n in romset::signal_port::control_signals_of(&g.controls) {
+                assert!(spec::INPUTS[spec::BASE_INPUTS..].contains(&n), "{}: {n}", g.id);
+            }
+        }
     }
 
     #[test]

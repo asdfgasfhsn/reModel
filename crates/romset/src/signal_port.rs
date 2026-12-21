@@ -15,47 +15,83 @@ pub struct ControlSignals {
     pub gas: Option<f32>,
     /// The second player's start button; None where the game has none.
     pub start2: Option<f32>,
-    /// Each player's trigger (`trigger1`, `shot`; `trigger2`, `shot2`);
-    /// None where the game has none.
+    /// Each player's gun trigger; None where the game has no gun.
     pub fire: [Option<f32>; 2],
-    /// Each player's three buttons of a fighting game (punch, kick, guard
-    /// and `punch2`, `kick2`, `guard2`); None where the game has none.
+    /// Each player's panel buttons 1 to 3 (see [`ExtraControls`]); None where
+    /// the game has none.
     pub btn: [[Option<f32>; 3]; 2],
     /// The two select buttons (`selleft`, `selright`); None where the game has none.
     pub sel: [Option<f32>; 2],
 }
 
-/// The control names each trigger signal reads, the first the game has.
-pub const FIRE_CONTROLS: [[&str; 2]; 2] = [["trigger1", "shot"], ["trigger2", "shot2"]];
 /// The control names `sel1` and `sel2` read.
 pub const SEL_CONTROLS: [&str; 2] = ["selleft", "selright"];
-/// The control names each player's `btn1` to `btn3` read.
-pub const BTN_CONTROLS: [[&str; 3]; 2] = [["punch", "kick", "guard"], ["punch2", "kick2", "guard2"]];
 
-/// The extra control signals (`input.start2`, `input.fire1`, `input.p1.btn1`
-/// and so on) that a game's controls have, by name.
-pub fn control_signals_of(c: &crate::Controls) -> Vec<&'static str> {
-    const FIRE: [&str; 2] = ["input.fire1", "input.fire2"];
-    const BTN: [[&str; 3]; 2] =
-        [["input.p1.btn1", "input.p1.btn2", "input.p1.btn3"], ["input.p2.btn1", "input.p2.btn2", "input.p2.btn3"]];
-    let mut v = Vec::new();
-    if c.button("start2").is_some() {
-        v.push("input.start2");
-    }
-    for (i, names) in FIRE_CONTROLS.iter().enumerate() {
-        if names.iter().any(|n| c.button(n).is_some()) {
-            v.push(FIRE[i]);
-        }
+/// Which of a game's buttons the extra control signals read, by button name.
+/// The mapping is the game's own declaration, not a name list here:
+/// - `start2`: the button named `start2`.
+/// - `fireN`: the trigger of player N's gun (`Gun::trigger`), so only a game
+///   with light guns has it. A shoot-'em-up's shot button is not a trigger
+///   and has no `fire`; it is `pN.btnK` (below).
+/// - `pN.btnK` (K 1 to 3): the button the game's roles list as player N's
+///   `RoleKind::Button(K)`, the panel buttons in their physical order
+///   (punch, kick, guard in most fighters; hold, punch, kick in one). Games
+///   with such roles (fighters, shoot-'em-ups, sports) all have them.
+/// - `selN`: the `selleft` / `selright` buttons.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ExtraControls {
+    pub start2: Option<&'static str>,
+    pub fire: [Option<&'static str>; 2],
+    pub btn: [[Option<&'static str>; 3]; 2],
+    pub sel: [Option<&'static str>; 2],
+}
+
+/// The buttons behind the extra control signals of a game's controls.
+pub fn extra_controls(c: &crate::Controls) -> ExtraControls {
+    use crate::controls::RoleKind;
+    let mut e = ExtraControls { start2: c.button("start2").map(|b| b.name), ..Default::default() };
+    for (i, g) in c.guns.iter().take(2).enumerate() {
+        e.fire[i] = c.button(g.trigger).map(|b| b.name);
     }
     for (i, n) in SEL_CONTROLS.iter().enumerate() {
-        if c.button(n).is_some() {
-            v.push(["input.sel1", "input.sel2"][i]);
+        e.sel[i] = c.button(n).map(|b| b.name);
+    }
+    for (name, r) in c.roles {
+        if let RoleKind::Button(k @ 1..=3) = r.kind {
+            if (1..=2).contains(&r.player) {
+                if let Some(b) = c.button(name) {
+                    e.btn[r.player as usize - 1][k as usize - 1] = Some(b.name);
+                }
+            }
         }
     }
-    for (p, names) in BTN_CONTROLS.iter().enumerate() {
-        for (i, n) in names.iter().enumerate() {
-            if c.button(n).is_some() {
-                v.push(BTN[p][i]);
+    e
+}
+
+/// The extra control signals (`input.start2`, `input.fire1`,
+/// `input.p1.btn1` and so on) that a game's controls have, by name.
+pub fn control_signals_of(c: &crate::Controls) -> Vec<&'static str> {
+    let e = extra_controls(c);
+    let mut v = Vec::new();
+    if e.start2.is_some() {
+        v.push("input.start2");
+    }
+    for (i, n) in ["input.fire1", "input.fire2"].into_iter().enumerate() {
+        if e.fire[i].is_some() {
+            v.push(n);
+        }
+    }
+    for (i, n) in ["input.sel1", "input.sel2"].into_iter().enumerate() {
+        if e.sel[i].is_some() {
+            v.push(n);
+        }
+    }
+    const BTN: [[&str; 3]; 2] =
+        [["input.p1.btn1", "input.p1.btn2", "input.p1.btn3"], ["input.p2.btn1", "input.p2.btn2", "input.p2.btn3"]];
+    for (row, names) in e.btn.iter().zip(BTN) {
+        for (b, n) in row.iter().zip(names) {
+            if b.is_some() {
+                v.push(n);
             }
         }
     }

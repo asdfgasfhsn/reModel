@@ -456,13 +456,19 @@ game's own controls name, as the game's ports hold them, so a pad, keys or
 an `--input` script count alike; a game with one `view` button, as Sega
 Rally, has it as `input.view1`), and `input.gas` (the accelerator 0 to 1;
 absent in games without one). The buttons of the games that have them, absent
-in the rest: `input.start2` (the second player's start), `input.fire1` and
-`input.fire2` (each player's trigger: a light-gun game's `trigger1` and
-`trigger2`, Rail Chase 2's `shot` and `shot2`) and `input.p1.btn1` to
-`input.p1.btn3` and `input.p2.btn1` to `input.p2.btn3` (a fighting game's
-punch, kick and guard for each player), and `input.sel1` and `input.sel2` (the
-two select buttons of Top Skater and Sega Ski Super G, its `selleft` and
-`selright`). `remodel bezel check --game SET`
+in the rest, each from the game's own declaration of its controls
+(`crates/romset/src/games/`, `signal_port::extra_controls`): `input.start2`
+(the second player's start button), `input.fire1` and `input.fire2` (the
+trigger of each player's light gun: a gun's `trigger`, so The House of the
+Dead's `trigger1` and `trigger2` and Rail Chase 2's `shot` and `shot2`; a
+shoot-'em-up's shot button is not a gun's trigger and has no `fire`),
+`input.p1.btn1` to `input.p1.btn3` and `input.p2.btn1` to `input.p2.btn3`
+(the player's first three panel buttons in their physical order, as the game's
+roles list them as `Button(1)` to `Button(3)`: punch, kick and guard in most
+fighters, hold, punch and kick in Dead or Alive; the shoot-'em-ups and sports
+games that list panel buttons have them too), and `input.sel1` and
+`input.sel2` (the two select buttons of Top Skater and Sega Ski Super G, its
+`selleft` and `selright`). `remodel bezel check --game SET`
 says whether the game has each. The picture-derived light is not a signal a
 bind can name yet: it is what the spill and streaks are made from.
 
@@ -527,7 +533,7 @@ Where a game has `game.playing`, its table has a play gate: a flag the game
 keeps (Virtua Cop and The House of the Dead, a byte for each player; Virtua
 Fighter 2, its phase byte) or one derived from the game's clock being above 0
 (Daytona USA, Sega Rally, the Touring Car, Indy 500, Manx TT, Motor Raid,
-Wave Runner, Desert Tank). Each game's page says which.
+Wave Runner, Desert Tank, Top Skater). Each game's page says which.
 
 To see what a game offers, read its table in
 `crates/romset/src/games/signals/<set>.txt` (one line a signal, each with the

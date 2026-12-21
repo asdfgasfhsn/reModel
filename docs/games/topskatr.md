@@ -568,7 +568,7 @@ HUD's speed is a dial), so the speed is confirmed as motion only.
   6130). It read 3659 at the start of the Novice run and 3059 on the Expert
   course, falls by 1 a frame, rose by 180 (3 s) at checkpoints (2303 to 2183
   over 300 frames, so 3 s given) and reads 0 at time up and outside a run.
-  `game.time_left` is the word over 3660, so it reads under 1 from the start of
+  `game.time_left` is the word over 3659, so it reads under 1 from the start of
   the Expert course and reads 1 until a longer start has run down.
 - *Confirmed (by running it):* **the play gate** is derived from that clock
   (`ge 1`), not a flag the game keeps. The attract demo plays the game: over
@@ -583,10 +583,10 @@ HUD's speed is a dial), so the speed is confirmed as motion only.
   does. *Unconfirmed:* the continue screen.
 - *Confirmed (against pictures, three tours):* **the wipe-out** is the 32-bit
   word at `0x582FE0`: 0 riding, 1 for the stumble (the "Trick Miss" banner;
-  1 at frames 3990 to 4075 of the Novice tour, banner at 4025), 10 for a
+  1 at every sample from 3990 to 4090 of the Novice tour, taken every 20 frames, 0 at 3970 and 4110; banner seen at 4025), 10 for a
   wipe-out with the board off and the rider down (10 at 4560 to 4600 of the
   Expert tour: board off at 4560, rider down at 4580 and 4600, riding again
-  from 4620; also 5790 to 5825 and 7550 to 7625 of the Novice tour). The table
+  from 4620; also 5790 to 5810 of the Novice tour, 0 at 5770 and 5830, and 7650 to 7725 of the Expert tour sampled every 15 frames, 0 at 7635 and 7740). The table
   scales it `0 10` as the level `game.wipeout`, so a stumble reads 0.1 and
   **a wipe-out reads 1.0**; a bind that wants "down" reads 1 and one that wants
   riding reads 0. A wipe-out lasts about 60 to 80 frames. It is 0 outside a run.

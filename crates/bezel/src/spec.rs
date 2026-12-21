@@ -82,6 +82,10 @@ pub struct Spec {
     pub binds: Vec<Bind>,
 }
 
+/// How many of [`INPUTS`] every game has (start, the four views, gas); the
+/// rest only games with those controls have, and are checked per game.
+pub const BASE_INPUTS: usize = 6;
+
 /// The tier 0 signals, from the player's controls (docs/bezels-reference.md).
 pub const INPUTS: [&str; 17] = [
     "input.start",
