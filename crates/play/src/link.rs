@@ -41,6 +41,9 @@ pub unsafe trait Board {
 
     /// Frames run so far.
     fn frames(&self) -> u64;
+    /// How many times a saved state has been loaded into the machine (the
+    /// bezel surround starts its events afresh at a load).
+    fn loads(&self) -> u64;
     /// Run until the frame count moves on.
     fn run_frame(&mut self) -> Result<(), Self::Stop>;
     /// The link board, as the hub reaches it.
@@ -83,6 +86,10 @@ unsafe impl Board for Machine {
 
     fn frames(&self) -> u64 {
         self.frames
+    }
+
+    fn loads(&self) -> u64 {
+        Machine::loads(self)
     }
 
     fn run_frame(&mut self) -> Result<(), Self::Stop> {

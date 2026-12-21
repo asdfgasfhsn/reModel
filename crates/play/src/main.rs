@@ -3504,6 +3504,7 @@ impl Play {
     /// the machine's board-neutral signal port.
     fn surround_signals(machine: &impl link::Board, game: &romset::Game) -> surround::Signals {
         surround::Signals::read(machine.signal_port(), &surround::game_table(game))
+            .at_epoch(machine.loads(), machine.frames())
     }
 
     /// What the surround pass draws for a `w` x `h` window with the picture

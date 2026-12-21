@@ -58,6 +58,11 @@ pub struct Signals {
     v: [Option<f32>; N_SIGNALS],
     /// Bit `i`: the game has event `EVENTS[i]`.
     events: u32,
+    /// The words the levels were scaled from (what the events compare).
+    raw: [Option<f32>; romset::games::signals::LEVELS.len()],
+    /// How many states have been loaded into the machine, and the frames it
+    /// has run: a load or a jump in the frames is not a moment of the game.
+    epoch: (u64, u64),
 }
 
 impl Default for Signals {
@@ -65,7 +70,7 @@ impl Default for Signals {
     fn default() -> Self {
         let mut v = [None; N_SIGNALS];
         v[..5].fill(Some(0.0));
-        Signals { v, events: 0 }
+        Signals { v, events: 0, raw: [None; romset::games::signals::LEVELS.len()], epoch: (0, 0) }
     }
 }
 
@@ -92,7 +97,16 @@ impl Signals {
         s.v[FIRST_PLAYING..FIRST_OUTPUT].copy_from_slice(&g.playing);
         s.v[FIRST_OUTPUT..FIRST_EVENT].copy_from_slice(&g.outputs);
         s.events = g.events;
+        s.raw = g.raw;
         s
+    }
+
+    /// These signals as read from a machine that has had `loads` states
+    /// loaded and run `frames` frames (the binder's events and holds start
+    /// afresh when either jumps).
+    pub fn at_epoch(mut self, loads: u64, frames: u64) -> Signals {
+        self.epoch = (loads, frames);
+        self
     }
 
     /// The game's levels as `romset` reads them (what the events compare).
@@ -200,9 +214,11 @@ pub struct Binder {
     started: bool,
     held: [f32; MAX_BINDS],
     soft: [f32; MAX_BINDS],
-    /// The seconds the bindings have run (the pulse's clock): it stands
-    /// still while the game does, and starts at 0 with a new game or sidecar.
-    clock: f64,
+    /// Each pulse bind's phase, 0 to 1 and wrapped: it stands still while
+    /// the game does, and starts at 0 with a new game or sidecar.
+    phase: [f64; MAX_BINDS],
+    /// The machine's loads and frames at the last step (None: no step yet).
+    epoch: Option<(u64, u64)>,
     /// The last samples of the game's levels, for the events.
     events: romset::games::signals::EventState,
 }
@@ -214,23 +230,22 @@ impl Default for Binder {
             started: false,
             held: [0.0; MAX_BINDS],
             soft: [0.0; MAX_BINDS],
-            clock: 0.0,
+            phase: [0.0; MAX_BINDS],
+            epoch: None,
             events: Default::default(),
         }
     }
 }
 
-/// A pulse's wave at `clock` seconds: 0 to 1, 0 at the start, `hz` cycles a second.
-pub fn pulse_wave(clock: f64, hz: f32) -> f32 {
-    let phase = (clock * f64::from(hz)).fract();
-    (0.5 - 0.5 * (phase * std::f64::consts::TAU).cos()) as f32
+/// A pulse's wave at `phase` (0 to 1, a cycle): 0 to 1, 0 at the start.
+pub fn pulse_wave(phase: f64) -> f32 {
+    (0.5 - 0.5 * (phase.fract() * std::f64::consts::TAU).cos()) as f32
 }
 
-/// One step of a smoothed value, `rising` or falling: the time constant of
-/// the bind's `attack` or `release`, else its `smooth`.
-fn smooth_ms_of(b: &Bind, rising: bool) -> f32 {
-    b.smooth_for(rising)
-}
+/// The most frames the game may run between two steps before they are not
+/// one run of the game (a hitch of a fifth of a second is): past it the
+/// events start afresh, as after a load.
+pub const MAX_FRAME_GAP: u64 = 12;
 
 /// What a streaks layer runs at with nothing bound to it: a slow crawl.
 pub const STREAKS_IDLE: f32 = 0.25;
@@ -270,7 +285,7 @@ impl Binder {
         let v = if b.decay_ms <= 0.0 { to } else { self.held[i] };
         // A pulse multiplies the (held) value by a wave: it oscillates while the value is above 0, and the
         // amplitude is the value. The held peak itself is the value, not the wave.
-        Some(if b.pulse_hz > 0.0 { v * pulse_wave(self.clock, b.pulse_hz) } else { v })
+        Some(if b.pulse_hz > 0.0 { v * pulse_wave(self.phase[i]) } else { v })
     }
 
     /// One target's value this step: the first bind (not `add` or `sub`) whose
@@ -298,7 +313,7 @@ impl Binder {
                     Some(v) => {
                         // A modifier's own smoothing softens only its part (no slew: the target's limit follows).
                         let b = &spec.binds[i];
-                        let ms = smooth_ms_of(b, v > self.soft[i]);
+                        let ms = b.smooth_for(v > self.soft[i]);
                         let a = if ms <= 0.0 { 1.0 } else { 1.0 - (-dt / (ms / 1000.0)).exp() };
                         self.soft[i] = if first { v } else { self.soft[i] + (v - self.soft[i]) * a };
                         sum += if b.sub { -self.soft[i] } else { self.soft[i] };
@@ -322,10 +337,27 @@ impl Binder {
         let first = !self.started;
         self.started = true;
         let dt = dt.clamp(0.0, 0.25);
-        self.clock = (self.clock + f64::from(dt)) % 3600.0;
+        // Each pulse's phase moves on (wrapped, so it never jumps), all of them whether or not
+        // their bind is in use now.
+        for (i, b) in spec.binds.iter().enumerate() {
+            if b.pulse_hz > 0.0 {
+                self.phase[i] = (self.phase[i] + f64::from(dt) * f64::from(b.pulse_hz)).fract();
+            }
+        }
+        // A state loaded, or frames that were not seen (the surround off for a while, a long hitch,
+        // the frame count going back): what was sampled does not lead up to this, so no event comes
+        // of the difference, and no peak held from before stays.
+        let (loads, frames) = signals.epoch;
+        if let Some((l0, f0)) = self.epoch {
+            if loads != l0 || frames < f0 || frames - f0 > MAX_FRAME_GAP {
+                self.events.reset();
+                self.held = [0.0; MAX_BINDS];
+            }
+        }
+        self.epoch = Some((loads, frames));
         // The events come from this sample of the levels against the last.
         let mut signals = *signals;
-        let ev = self.events.step(&signals.levels());
+        let ev = self.events.step(&signals.levels(), &signals.raw);
         for (i, e) in ev.iter().enumerate() {
             signals.v[FIRST_EVENT + i] = e.filter(|_| signals.events >> i & 1 == 1);
         }
@@ -919,9 +951,9 @@ mod tests {
         assert!(hh < 0.52 && hh > 0.35, "{hh}");
         assert!(run(0.0, 180).iter().all(|v| *v == 0.0));
         // The wave is 0 to 1, starts at 0 and has the period asked.
-        assert_eq!(pulse_wave(0.0, 2.0), 0.0);
-        assert!((pulse_wave(0.25, 2.0) - 1.0).abs() < 1e-6);
-        assert!((pulse_wave(0.5, 2.0)).abs() < 1e-6);
+        assert_eq!(pulse_wave(0.0), 0.0);
+        assert!((pulse_wave(0.5) - 1.0).abs() < 1e-6);
+        assert!((pulse_wave(1.0)).abs() < 1e-6);
         // It stands still with the game paused, and still obeys the swing limit at its fastest.
         let (s3, _) = spec(&[("lamp", "go 0,0,9,9 #fff"), ("bind", "go game.time_low pulse 3")]);
         let sig = Signals::default().with("game.time_low", Some(1.0));
@@ -1069,5 +1101,63 @@ mod tests {
         b.step(&s, &sig(0.0).all_events(), dt);
         let peak = (0..30).map(|_| b.step(&s, &sig(1.0).all_events(), dt).lamps[0]).fold(0.0f32, f32::max);
         assert!(peak > 0.3, "{peak}");
+    }
+
+    /// A state loaded, frames the surround did not see (it was off, or a long hitch) and the frame
+    /// count going back are not moments of the game: they fire no event, and hold no peak.
+    #[test]
+    fn a_load_or_a_jump_in_the_frames_fires_no_event() {
+        let (s, bad) = spec(&[("lamp", "go 0,0,9,9 #fff"), ("bind", "go event.wipeout 0 1 0 1 decay 1000")]);
+        assert!(bad.is_empty(), "{bad:?}");
+        let dt = 1.0 / 60.0;
+        let at = |w: f32, loads: u64, frames: u64| {
+            Signals::default().all_events().with("game.wipeout", Some(w)).at_epoch(loads, frames)
+        };
+        let peak =
+            |b: &mut Binder, sigs: &[Signals]| sigs.iter().map(|g| b.step(&s, g, dt).lamps[0]).fold(0.0f32, f32::max);
+        let run = |from: u64, n: u64, w: f32, loads: u64| (from..from + n).map(|f| at(w, loads, f)).collect::<Vec<_>>();
+        // The plain case: riding, then down on the next frame, fires.
+        let mut b = Binder::default();
+        peak(&mut b, &run(100, 5, 0.0, 0));
+        assert!(peak(&mut b, &run(105, 12, 1.0, 0)) > 0.3);
+        // A state loaded where the rider is down: the count of loads changes, no event.
+        let mut b = Binder::default();
+        peak(&mut b, &run(100, 5, 0.0, 0));
+        assert_eq!(peak(&mut b, &run(105, 30, 1.0, 1)), 0.0, "a load");
+        // A load back to a frame before: no event either (and the frames going back alone is the same).
+        let mut b = Binder::default();
+        peak(&mut b, &run(500, 5, 0.0, 0));
+        assert_eq!(peak(&mut b, &run(100, 30, 1.0, 0)), 0.0, "frames going back");
+        // The surround off for a while (the frames jump) and on again with the rider down.
+        let mut b = Binder::default();
+        peak(&mut b, &run(100, 5, 0.0, 0));
+        assert_eq!(peak(&mut b, &run(100 + 5 + MAX_FRAME_GAP + 1, 30, 1.0, 0)), 0.0, "a jump in the frames");
+        // A small gap (a slow redraw or two) is still one run: the fall counts.
+        let mut b = Binder::default();
+        peak(&mut b, &run(100, 5, 0.0, 0));
+        assert!(peak(&mut b, &run(104 + MAX_FRAME_GAP, 12, 1.0, 0)) > 0.3);
+        // A peak held before a load does not carry past it.
+        let mut b = Binder::default();
+        peak(&mut b, &run(100, 5, 0.0, 0));
+        peak(&mut b, &run(105, 10, 1.0, 0));
+        assert!(b.step(&s, &at(1.0, 0, 115), dt).lamps[0] > 0.1);
+        let held = b.step(&s, &at(1.0, 1, 116), dt).lamps[0];
+        let later = (0..60).map(|k| b.step(&s, &at(1.0, 1, 117 + k), dt).lamps[0]).fold(1.0f32, f32::min);
+        assert!(later < held && later < 0.05, "{held} then {later}");
+    }
+
+    /// A pulse's phase is wrapped on its own: a long run does not make it jump.
+    #[test]
+    fn a_pulse_phase_does_not_jump_over_a_long_run() {
+        let (s, _) = spec(&[("lamp", "go 0,0,9,9 #fff"), ("bind", "go input.start pulse 0.7")]);
+        let dt = 1.0 / 60.0;
+        let on = Signals::default().with("input.start", Some(1.0));
+        let mut b = Binder::default();
+        let mut prev = b.step(&s, &on, dt).lamps[0];
+        for f in 0..(60 * 60 * 3) {
+            let v = b.step(&s, &on, dt).lamps[0];
+            assert!((v - prev).abs() <= MAX_SLEW * dt + 1e-4, "frame {f}: {prev} to {v}");
+            prev = v;
+        }
     }
 }

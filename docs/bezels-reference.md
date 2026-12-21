@@ -450,10 +450,10 @@ The words after the numbers may come in any order, each once:
   value, after the decay, by a wave of that rate that runs from 0 to 1 and
   back: the target oscillates while the value is above 0, and the value is
   how high it goes (a value of 0.5 pulses to half). With no signal, or the
-  value at 0, it is dark. The wave is a raised cosine on the bindings' clock,
-  which counts the seconds the surround has run (it stops while the game does,
-  and starts at 0 with the game and the sidecar), so the same run gives the
-  same flashes. The swing limit holds it too: at 3 Hz a full-range pulse
+  value at 0, it is dark. The wave is a raised cosine on the bind's own phase,
+  which counts cycles from 0 (wrapped at each, so it never jumps; it stops
+  while the game does, and starts at 0 with the game and the sidecar), so the
+  same run gives the same flashes. The swing limit holds it too: at 3 Hz a full-range pulse
   cannot reach its full height. There is no `blink`: a pulse is as fast as
   a blink can be.
 - `add` / `sub`: the bind is not a candidate for the value but is added to
@@ -474,7 +474,7 @@ moves by at most 2.5 of that range a second ("Flash limits"). A bind whose
 target is not `streaks`, `spill` or a lamp of the file is logged and does
 nothing. A lamp with no usable bind stays off. The limits on layers, lamps
 and binds are in "Sidecar reference". The bindings cost the game's frame
-nothing measurable: a full 128 binds step in under 3 microseconds (a test
+nothing measurable: a full 128 binds step in under 3 microseconds in a release build (a test
 measures it), so the limit is for the author's sake.
 
 *Signals, tier 0 (from the controls).*
@@ -551,15 +551,28 @@ turns that into a shape (600 ms unless it says, and `smooth`, `attack` and
 | `event.round_win.pN` | `game.wins.pN` rises |
 
 Nothing fires on the first redraw a level is present (a round or a credit
-starting is not an event) or after the play gate closes and opens again, and
-a rise of health or lives is never a hit. A game has an event only when its
+starting is not an event), after the play gate closes and opens again, or
+for a player whose own gate (`gate.p1`, `gate.p2`) is closed: a player's
+levels and events wait for that player's own gate where the table has one.
+A rise of health or lives is never a hit. Lives, ammo, laps and wins are
+compared as the words the game keeps, not as the table's 0-to-1 level, so a
+game set to more lives than the table's range still gives its first hits.
+**The events start afresh whenever what they were compared against is not the
+game just before**: a saved state loaded (from the menu, paused or not), the
+frame count going back, or more than 12 frames between two redraws (the
+surround switched off and on, a long hitch). A change that is still there at
+the next redraw after such a break is not an event, and a peak held before it
+is dropped. A game has an event only when its
 table has an `event.NAME|derived|-|note` line, put there once the event was
 seen to fire in a run of the game; a level alone (Daytona USA's clock, say)
 gives none, so a bind to an event a game lacks is skipped like any absent
-signal. Because the rise of a bound value is held to 2.5 of its range a
-second, an event on a lamp is a swell (the peak a little under 1 for a one-
-redraw event) rather than a flash; `decay 1000` or more and a remap such as
-`0 1 0.3 1`, with a lamp that is lit dimly otherwise, read as a flash.
+signal. `event.checkpoint` needs the clock to rise by at least 0.4% of its
+range, and the level stops at 1: a clock that is within 0.4% of its top
+(or already above the table's maximum, which reads 1) gives no checkpoint
+when it is extended. Because the rise of a bound value is held to 2.5 of its
+range a second, an event on a lamp is a swell (the peak a little under 1 for
+a one-redraw event) rather than a flash; `decay 1000` or more and a remap
+such as `0 1 0.3 1`, with a lamp that is lit dimly otherwise, read as a flash.
 Events are the same to the picture's flash limit as any signal, and shots
 repeat no faster than a trigger does.
 
@@ -608,7 +621,8 @@ game has a gate and it is closed, every `game.*` signal is absent, so a
 frame falls back to the controls and the lamps in attract instead of
 following the demo; `game.playing` reads 0. A gate is best a flag the game
 keeps; where none was found it is derived (the race clock above 0), which can
-let the frame follow a demo for a few seconds at worst. **Lamps are never
+let the frame follow a demo for a few seconds at worst. A table with a gate line for each player also hides that player's own
+`.p1` or `.p2` levels (and their events) while that player is not in. **Lamps are never
 gated**: a cabinet's lamps blink in attract and the frame should too.
 
 The signals are read on this machine, at each redraw, through the machine's

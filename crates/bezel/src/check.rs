@@ -443,6 +443,13 @@ fn spec_report(
         if let Some(ms) = b.release_ms {
             line.push_str(&format!(" release {ms}"));
         }
+        if b.smooth_ms > 0.0 && (b.attack_ms.is_some() || b.release_ms.is_some()) {
+            line.push_str(match (b.attack_ms.is_some(), b.release_ms.is_some()) {
+                (true, true) => " (smooth is overridden both ways)",
+                (true, false) => " (smooth applies only to the way down)",
+                _ => " (smooth applies only to the way up)",
+            });
+        }
         if b.decay_ms > 0.0 {
             line.push_str(&format!(" decay {}", b.decay_ms));
         }
@@ -646,6 +653,15 @@ mod tests {
         ] {
             assert!(r.mentions(want), "{want}: {}", r.render());
         }
+        // `smooth` with only one of them says which way it still smooths, and with both that it does nothing.
+        put(
+            &d,
+            "topskatr.txt",
+            b"lamp = a 1,260,20,20 #fff\nbind = a game.speed smooth 100 attack 10\nbind = a game.speed smooth 100 attack 10 release 20\n",
+        );
+        let r2 = check(&p, None);
+        assert!(r2.mentions("smooth applies only to the way down"), "{}", r2.render());
+        assert!(r2.mentions("smooth is overridden both ways"), "{}", r2.render());
         // An event the game has no line for is skipped there, as any other signal.
         put(&d, "topskatr.txt", b"lamp = a 1,260,20,20 #fff\nbind = a event.overtake\n");
         let r = check(&p, None);

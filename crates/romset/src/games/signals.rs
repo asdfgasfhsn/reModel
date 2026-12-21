@@ -33,7 +33,9 @@
 //! frame falls back to the controls and the lamps), and `game.playing` is 0.
 //! Lines `gate.p1` and `gate.p2` are the two players' own (`game.playing.p1`
 //! and `.p2`); any line holding is `game.playing`. Lamps and outputs are
-//! never gated: a cabinet's lamps blink in attract.
+//! never gated: a cabinet's lamps blink in attract. A level named for a player
+//! (`.p1`, `.p2`) is also absent while that player's own gate line (if the table has
+//! one) does not hold.
 //!
 //! An `event.NAME` line (one of [`EVENTS`]) says the game was run and the event
 //! seen to fire where its rule says; the event needs its source level in the
@@ -95,8 +97,8 @@ pub const OUTPUTS: [&str; 14] = [
 /// The events the surround derives from two samples of a level
 /// (docs/bezels-reference.md, "Events"): 0 most of the time, a strength from
 /// 0 to 1 for the sample where it fires, which a bind's `decay` makes a
-/// shape. An event exists wherever the level it comes from does, so a game's
-/// table provides it without a line of its own.
+/// shape. An event is derived from a level, and a game has it only when its
+/// table says so (an `event.NAME` line, once it was seen to fire in a run).
 pub const EVENTS: [&str; 13] = [
     "event.wipeout",
     "event.checkpoint",
@@ -154,44 +156,82 @@ const HIT_FLOOR: f32 = 0.3;
 /// The last sample of each level, for the events' rules. Display only, like
 /// everything here: the events are derived on the render side from the levels
 /// the table reads.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EventState {
     prev: [Option<f32>; LEVELS.len()],
+    prev_raw: [Option<f32>; LEVELS.len()],
+    /// Each event's source level and, for a hit, the player's lives level (an index of `LEVELS`), found once.
+    src: [usize; EVENTS.len()],
+    lives: [usize; EVENTS.len()],
 }
 
+impl Default for EventState {
+    fn default() -> Self {
+        let at = |n: &str| LEVELS.iter().position(|l| *l == n).unwrap_or(0);
+        let mut src = [0; EVENTS.len()];
+        let mut lives = [0; EVENTS.len()];
+        for i in 0..EVENTS.len() {
+            src[i] = event_source(i);
+            lives[i] = at(if EVENTS[i].ends_with("p1") { "game.lives.p1" } else { "game.lives.p2" });
+        }
+        EventState { prev: [None; LEVELS.len()], prev_raw: [None; LEVELS.len()], src, lives }
+    }
+}
+
+/// Whether an event compares the level's word as it is (lives, ammo, laps, wins: whole numbers a
+/// table's range could clamp, so that a game set to more lives than the range misses no hit) or as
+/// scaled to 0 to 1.
+fn event_uses_raw(name: &str) -> bool {
+    name.starts_with("event.life_lost")
+        || name.starts_with("event.shot")
+        || name == "event.lap"
+        || name.starts_with("event.round_win")
+}
+
+/// A word must move at least this to be an event (they are whole numbers or floats).
+const RAW_EPS: f32 = 0.01;
+
 impl EventState {
-    /// Forget the last samples (a new game): the next sample fires nothing.
+    /// Forget the last samples (a new game, a state loaded, frames that were
+    /// not seen): the next sample fires nothing.
     pub fn reset(&mut self) {
-        *self = EventState::default();
+        self.prev = [None; LEVELS.len()];
+        self.prev_raw = [None; LEVELS.len()];
     }
 
-    /// The events these `levels` fire against the last ones, and remember them.
-    /// An event is None where its level is, and 0 on the first sample the
-    /// level has (a round starting is not an event). `levels` are absent while
-    /// the play gate is closed, so a gate opening is not an event either.
-    pub fn step(&mut self, levels: &[Option<f32>; LEVELS.len()]) -> [Option<f32>; EVENTS.len()] {
+    /// The events these levels fire against the last ones, and remember them.
+    /// `levels` are as scaled to 0 to 1, `raw` the words they came from. An
+    /// event is None where its level is, and 0 on the first sample the level
+    /// has (a round starting is not an event). Levels are absent while the
+    /// play gate (or the player's own) is closed, so a gate opening is not an
+    /// event either.
+    pub fn step(
+        &mut self,
+        levels: &[Option<f32>; LEVELS.len()],
+        raw: &[Option<f32>; LEVELS.len()],
+    ) -> [Option<f32>; EVENTS.len()] {
         let mut out = [None; EVENTS.len()];
         for (i, slot) in out.iter_mut().enumerate() {
-            let src = event_source(i);
             let hit = EVENTS[i].starts_with("event.hit.");
-            let lives_ix = |own: &str| LEVELS.iter().position(|l| *l == own).unwrap_or(0);
-            let lives = lives_ix(if EVENTS[i].ends_with("p1") { "game.lives.p1" } else { "game.lives.p2" });
+            let (src, lives) = (self.src[i], self.lives[i]);
             // A hit with no health level reads the lives (a game with no health bar); else the health.
-            let (src, now) = match levels[src] {
-                Some(n) => (src, n),
-                None if hit && levels[lives].is_some() => (lives, levels[lives].unwrap_or(0.0)),
-                None => continue,
+            let src = match (levels[src], hit && levels[lives].is_some()) {
+                (Some(_), _) => src,
+                (None, true) => lives,
+                (None, false) => continue,
             };
-            let strength = match self.prev[src] {
-                None => 0.0,
-                Some(was) => match EVENTS[i] {
+            let use_raw = event_uses_raw(EVENTS[i]);
+            let (now_s, was_s) = (levels[src], self.prev[src]);
+            let (now_r, was_r) = (raw[src], self.prev_raw[src]);
+            let strength = match (was_s, now_s) {
+                (Some(was), Some(now)) => match EVENTS[i] {
                     "event.wipeout" => (was < 0.5 && now >= 0.5) as u8 as f32,
                     "event.checkpoint" => (was > 0.0 && now - was >= CHECKPOINT_MIN) as u8 as f32,
                     "event.overtaken" => (was - now > EVENT_EPS) as u8 as f32,
                     "event.overtake" => (now - was > EVENT_EPS) as u8 as f32,
                     "event.hit.p1" | "event.hit.p2" => {
-                        // A fall of health, by the share of the bar it was (at least the floor); a fall of lives is 1.
-                        let life = matches!((self.prev[lives], levels[lives]), (Some(a), Some(b)) if a - b > EVENT_EPS);
+                        // A fall of lives is a hit of 1; a fall of health by the share of the bar it was (at least the floor).
+                        let life = matches!((self.prev_raw[lives], raw[lives]), (Some(a), Some(b)) if a - b > RAW_EPS);
                         if life {
                             1.0
                         } else if src != lives && was - now > EVENT_EPS {
@@ -200,17 +240,26 @@ impl EventState {
                             0.0
                         }
                     }
-                    "event.life_lost.p1" | "event.life_lost.p2" | "event.shot.p1" | "event.shot.p2" => {
-                        (was - now > EVENT_EPS) as u8 as f32
+                    _ => {
+                        let (was, now) = match (use_raw, was_r, now_r) {
+                            (true, Some(w), Some(n)) => (w, n),
+                            _ => (was, now),
+                        };
+                        let eps = if use_raw { RAW_EPS } else { EVENT_EPS };
+                        let fell = was - now > eps;
+                        let rose = now - was > eps;
+                        (match EVENTS[i] {
+                            "event.life_lost.p1" | "event.life_lost.p2" | "event.shot.p1" | "event.shot.p2" => fell,
+                            _ => rose,
+                        }) as u8 as f32
                     }
-                    // A lap is a whole number (`raw`); wins are shares.
-                    "event.lap" => (now > was) as u8 as f32,
-                    _ => (now - was > EVENT_EPS) as u8 as f32,
                 },
+                _ => 0.0,
             };
             *slot = Some(strength);
         }
         self.prev = *levels;
+        self.prev_raw = *raw;
         out
     }
 }
@@ -375,6 +424,8 @@ pub struct Table {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Values {
     pub levels: [Option<f32>; LEVELS.len()],
+    /// The words the levels were scaled from (the events compare these where a range could clamp them).
+    pub raw: [Option<f32>; LEVELS.len()],
     pub playing: [Option<f32>; PLAYING.len()],
     pub outputs: [Option<f32>; OUTPUTS.len()],
     /// Bit `i`: the game has event `EVENTS[i]` (the table says so).
@@ -550,7 +601,8 @@ pub fn parse(text: &str) -> Result<Table, String> {
 }
 
 impl LevelDef {
-    fn value(&self, port: &dyn SignalPort) -> Option<f32> {
+    /// The level, and the word it was made from.
+    fn value(&self, port: &dyn SignalPort) -> Option<(f32, f32)> {
         let v = self.word.read(port)?;
         if let Some((lo, hi)) = self.valid {
             if v < lo || v > hi {
@@ -564,7 +616,7 @@ impl LevelDef {
             Scale::Field(n) => field(v, *n)?,
             Scale::FieldWord(w) => field(v, w.read(port)?)?,
         };
-        Some(x as f32)
+        Some((x as f32, v as f32))
     }
 }
 
@@ -611,8 +663,21 @@ impl Table {
             out.playing[0] == Some(1.0)
         };
         if open {
-            for (slot, def) in out.levels.iter_mut().zip(&self.levels) {
-                *slot = def.as_ref().and_then(|d| d.value(port));
+            for (i, def) in self.levels.iter().enumerate() {
+                let v = def.as_ref().and_then(|d| d.value(port));
+                // A player's own level is there only while that player's own gate (if the table has one) holds.
+                let who = if LEVELS[i].ends_with(".p1") {
+                    1
+                } else if LEVELS[i].ends_with(".p2") {
+                    2
+                } else {
+                    0
+                };
+                let own_closed = who > 0 && out.playing[who] == Some(0.0);
+                (out.levels[i], out.raw[i]) = match v {
+                    Some((s, r)) if !own_closed => (Some(s), Some(r)),
+                    _ => (None, None),
+                };
             }
         }
         out.events = self.events.iter().fold(0, |m, i| m | 1 << i);
@@ -851,6 +916,11 @@ mod tests {
         l
     }
 
+    /// A step whose words are the levels (no range to clamp them).
+    fn stp(st: &mut EventState, l: [Option<f32>; LEVELS.len()]) -> [Option<f32>; EVENTS.len()] {
+        st.step(&l, &l)
+    }
+
     fn event(e: &[Option<f32>; EVENTS.len()], name: &str) -> Option<f32> {
         e[EVENTS.iter().position(|x| *x == name).unwrap()]
     }
@@ -859,59 +929,124 @@ mod tests {
     fn events_fire_on_the_sample_their_rule_says() {
         let mut st = EventState::default();
         // First sample: events exist where their level does, and none fires.
-        let e = st.step(&lv(&[("game.wipeout", 1.0), ("game.time_left", 0.5), ("game.position", 0.5)]));
+        let e = stp(&mut st, lv(&[("game.wipeout", 1.0), ("game.time_left", 0.5), ("game.position", 0.5)]));
         assert_eq!(event(&e, "event.wipeout"), Some(0.0), "a state already on is not a fall");
         assert_eq!(event(&e, "event.checkpoint"), Some(0.0));
         assert_eq!(event(&e, "event.hit.p1"), None, "no health level: no hit event");
         // The wipe-out: 0 -> 0.1 (a stumble) is not one, 0.1 -> 1 is, staying down is not again.
-        let e = st.step(&lv(&[("game.wipeout", 0.0), ("game.time_left", 0.49), ("game.position", 0.5)]));
+        let e = stp(&mut st, lv(&[("game.wipeout", 0.0), ("game.time_left", 0.49), ("game.position", 0.5)]));
         assert_eq!(event(&e, "event.wipeout"), Some(0.0));
-        let e = st.step(&lv(&[("game.wipeout", 0.1), ("game.time_left", 0.489), ("game.position", 0.5)]));
+        let e = stp(&mut st, lv(&[("game.wipeout", 0.1), ("game.time_left", 0.489), ("game.position", 0.5)]));
         assert_eq!(event(&e, "event.wipeout"), Some(0.0), "a stumble");
-        let e = st.step(&lv(&[("game.wipeout", 1.0), ("game.time_left", 0.488), ("game.position", 0.5)]));
+        let e = stp(&mut st, lv(&[("game.wipeout", 1.0), ("game.time_left", 0.488), ("game.position", 0.5)]));
         assert_eq!(event(&e, "event.wipeout"), Some(1.0));
-        let e = st.step(&lv(&[("game.wipeout", 1.0), ("game.time_left", 0.487), ("game.position", 0.5)]));
+        let e = stp(&mut st, lv(&[("game.wipeout", 1.0), ("game.time_left", 0.487), ("game.position", 0.5)]));
         assert_eq!(event(&e, "event.wipeout"), Some(0.0));
         // The clock: falling is nothing, a rise of a few seconds is a checkpoint, a rise from 0 is not.
-        let e = st.step(&lv(&[("game.wipeout", 0.0), ("game.time_left", 0.54), ("game.position", 0.5)]));
+        let e = stp(&mut st, lv(&[("game.wipeout", 0.0), ("game.time_left", 0.54), ("game.position", 0.5)]));
         assert_eq!(event(&e, "event.checkpoint"), Some(1.0));
-        st.step(&lv(&[("game.time_left", 0.0)]));
-        let e = st.step(&lv(&[("game.time_left", 0.9)]));
+        stp(&mut st, lv(&[("game.time_left", 0.0)]));
+        let e = stp(&mut st, lv(&[("game.time_left", 0.9)]));
         assert_eq!(event(&e, "event.checkpoint"), Some(0.0), "from 0 is a new clock");
         // Position: lower is worse (overtaken), higher is better (overtake).
-        st.step(&lv(&[("game.position", 0.5)]));
-        let e = st.step(&lv(&[("game.position", 0.4)]));
+        stp(&mut st, lv(&[("game.position", 0.5)]));
+        let e = stp(&mut st, lv(&[("game.position", 0.4)]));
         assert_eq!((event(&e, "event.overtaken"), event(&e, "event.overtake")), (Some(1.0), Some(0.0)));
-        let e = st.step(&lv(&[("game.position", 0.5)]));
+        let e = stp(&mut st, lv(&[("game.position", 0.5)]));
         assert_eq!((event(&e, "event.overtaken"), event(&e, "event.overtake")), (Some(0.0), Some(1.0)));
-        let e = st.step(&lv(&[("game.position", 0.5)]));
+        let e = stp(&mut st, lv(&[("game.position", 0.5)]));
         assert_eq!((event(&e, "event.overtaken"), event(&e, "event.overtake")), (Some(0.0), Some(0.0)));
         // Hits: a fall of health by its share (at least 0.3), of lives 1; a rise is nothing.
-        st.step(&lv(&[("game.health.p1", 1.0), ("game.lives.p1", 0.5), ("game.health.p2", 1.0)]));
-        let e = st.step(&lv(&[("game.health.p1", 0.9), ("game.lives.p1", 0.5), ("game.health.p2", 1.0)]));
+        stp(&mut st, lv(&[("game.health.p1", 1.0), ("game.lives.p1", 0.5), ("game.health.p2", 1.0)]));
+        let e = stp(&mut st, lv(&[("game.health.p1", 0.9), ("game.lives.p1", 0.5), ("game.health.p2", 1.0)]));
         assert!((event(&e, "event.hit.p1").unwrap() - 0.3).abs() < 1e-6);
         assert_eq!(event(&e, "event.hit.p2"), Some(0.0));
-        let e = st.step(&lv(&[("game.health.p1", 0.4), ("game.lives.p1", 0.5), ("game.health.p2", 1.0)]));
+        let e = stp(&mut st, lv(&[("game.health.p1", 0.4), ("game.lives.p1", 0.5), ("game.health.p2", 1.0)]));
         assert!((event(&e, "event.hit.p1").unwrap() - 0.5).abs() < 1e-6);
-        let e = st.step(&lv(&[("game.health.p1", 1.0), ("game.lives.p1", 0.5), ("game.health.p2", 1.0)]));
+        let e = stp(&mut st, lv(&[("game.health.p1", 1.0), ("game.lives.p1", 0.5), ("game.health.p2", 1.0)]));
         assert_eq!(event(&e, "event.hit.p1"), Some(0.0), "health back to full");
-        let e = st.step(&lv(&[("game.health.p1", 1.0), ("game.lives.p1", 0.25), ("game.health.p2", 1.0)]));
+        let e = stp(&mut st, lv(&[("game.health.p1", 1.0), ("game.lives.p1", 0.25), ("game.health.p2", 1.0)]));
         assert_eq!((event(&e, "event.hit.p1"), event(&e, "event.life_lost.p1")), (Some(1.0), Some(1.0)));
         assert_eq!(event(&e, "event.life_lost.p2"), None);
         // Shots, laps, round wins.
-        st.step(&lv(&[("game.ammo.p1", 1.0), ("game.lap", 1.0), ("game.wins.p2", 0.0)]));
-        let e = st.step(&lv(&[("game.ammo.p1", 0.8), ("game.lap", 2.0), ("game.wins.p2", 0.5)]));
+        stp(&mut st, lv(&[("game.ammo.p1", 1.0), ("game.lap", 1.0), ("game.wins.p2", 0.0)]));
+        let e = stp(&mut st, lv(&[("game.ammo.p1", 0.8), ("game.lap", 2.0), ("game.wins.p2", 0.5)]));
         assert_eq!(event(&e, "event.shot.p1"), Some(1.0));
         assert_eq!(event(&e, "event.lap"), Some(1.0));
         assert_eq!(event(&e, "event.round_win.p2"), Some(1.0));
         assert_eq!(event(&e, "event.round_win.p1"), None);
         // Levels gone (the gate closed): no events, and the next sample is a first.
-        let e = st.step(&lv(&[]));
+        let e = stp(&mut st, lv(&[]));
         assert!(e.iter().all(Option::is_none));
-        let e = st.step(&lv(&[("game.ammo.p1", 0.1)]));
+        let e = stp(&mut st, lv(&[("game.ammo.p1", 0.1)]));
         assert_eq!(event(&e, "event.shot.p1"), Some(0.0));
         st.reset();
         assert_eq!(st, EventState::default());
+    }
+
+    /// A table range that clamps the lives (a LIFE setting above it) does not hide the first hits:
+    /// the events compare the words.
+    #[test]
+    fn lives_events_compare_the_words_not_the_clamped_levels() {
+        let t = parse(
+            "game.lives.p1|0x500000:b|0 3|n\nevent.life_lost.p1|derived|-|n\nevent.hit.p1|derived|-|n\n\
+             game.ammo.p1|0x500001:b|0 6|n\nevent.shot.p1|derived|-|n\n",
+        )
+        .unwrap();
+        let mut f = fake();
+        let mut st = EventState::default();
+        let run = |f: &Fake, st: &mut EventState| {
+            let v = t.read(f);
+            st.step(&v.levels, &v.raw)
+        };
+        f.ram[0] = 5; // five lives, a range of 3: the level reads 1 either way
+        f.ram[1] = 9;
+        run(&f, &mut st);
+        for (lives, ammo, lost, shot) in
+            [(5u8, 9u8, 0.0, 0.0), (4, 9, 1.0, 0.0), (4, 8, 0.0, 1.0), (3, 8, 1.0, 0.0), (2, 8, 1.0, 0.0)]
+        {
+            f.ram[0] = lives;
+            f.ram[1] = ammo;
+            let e = run(&f, &mut st);
+            assert_eq!(event(&e, "event.life_lost.p1"), Some(lost), "{lives}");
+            assert_eq!(event(&e, "event.hit.p1"), Some(lost), "{lives}");
+            assert_eq!(event(&e, "event.shot.p1"), Some(shot), "{ammo}");
+        }
+    }
+
+    /// A player's levels (and so events) wait for that player's own gate where the table has one.
+    #[test]
+    fn a_players_levels_follow_that_players_gate() {
+        let t = parse(
+            "game.lives.p1|0x500002:b|0 6|n\ngame.lives.p2|0x500003:b|0 6|n\ngate.p1|0x500000:b|eq 1|n\ngate.p2|0x500001:b|eq 1|n\n\
+             event.life_lost.p1|derived|-|n\nevent.life_lost.p2|derived|-|n\n",
+        )
+        .unwrap();
+        let mut f = fake();
+        let mut st = EventState::default();
+        let run = |f: &Fake, st: &mut EventState| {
+            let v = t.read(f);
+            (v, st.step(&v.levels, &v.raw))
+        };
+        f.ram[0] = 1; // player 1 in, player 2 out, whose word still moves
+        f.ram[2] = 6;
+        f.ram[3] = 6;
+        let (v, _) = run(&f, &mut st);
+        assert_eq!(v.levels[LEVELS.iter().position(|l| *l == "game.lives.p1").unwrap()], Some(1.0));
+        assert_eq!(v.levels[LEVELS.iter().position(|l| *l == "game.lives.p2").unwrap()], None, "player 2 is not in");
+        f.ram[3] = 5;
+        let (_, e) = run(&f, &mut st);
+        assert_eq!(event(&e, "event.life_lost.p2"), None);
+        // Player 2 joins: the first sample of its level fires nothing, the next fall does.
+        f.ram[1] = 1;
+        let (_, e) = run(&f, &mut st);
+        assert_eq!((event(&e, "event.life_lost.p1"), event(&e, "event.life_lost.p2")), (Some(0.0), Some(0.0)));
+        f.ram[3] = 4;
+        let (_, e) = run(&f, &mut st);
+        assert_eq!(event(&e, "event.life_lost.p2"), Some(1.0));
+        // Without a gate line of its own a player's levels are there as before.
+        let t2 = parse("game.lives.p2|0x500003:b|0 6|n\ngate.p1|0x500000:b|eq 1|n\n").unwrap();
+        assert!(t2.read(&f).levels[LEVELS.iter().position(|l| *l == "game.lives.p2").unwrap()].is_some());
     }
 
     #[test]
