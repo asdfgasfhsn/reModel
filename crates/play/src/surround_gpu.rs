@@ -554,8 +554,7 @@ impl Surround {
     fn params(
         &mut self,
         job: &Job,
-        frame: Option<&Draw>,
-        images: &ImageBake,
+        (frame, images): (Option<&Draw>, &ImageBake),
         target: [u32; 2],
         (anim_dt, ease_dt): (f32, f32),
         snap: bool,
@@ -704,7 +703,7 @@ impl Surround {
         let snap = job.snap || !self.primed;
         self.copy_dt = if wants_copy { self.copy_dt + dt } else { 0.0 };
         let copy_now = copy_due(wants_copy, snap, job.dt.is_some(), self.skipped);
-        let params = self.params(job, frame, &images, [tw, th], (anim_dt, self.copy_dt), snap, light);
+        let params = self.params(job, (frame, &images), [tw, th], (anim_dt, self.copy_dt), snap, light);
         let mut bytes = [0u8; PARAMS_F32 * 4];
         for (o, f) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(params.iter()) {
             o.copy_from_slice(&f.to_le_bytes());

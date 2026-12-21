@@ -975,6 +975,13 @@ the thin band inside its edge), so the picture's middle costs nothing. Its
 GPU time, the frame's drawing included, is in `docs/gpu.md` ("The surround pass"). Images (`image`) cost one texture and
 a read in each image's box ("Images").
 
+On a slow GPU, set Edge glow Off and Lighting Off (or Frame Off). Measured on an
+RTX 2080 Super at full clock, the surround pass alone is 0.15 to 0.7 ms from
+1080p to 4K and 1.14 ms with wings at 7680x2160; image layers add nothing
+measurable. Lighting Off alone saves only about 10 to 15%, since the frame's
+own spill and streak layers keep drawing; Edge glow Off with Lighting Off costs
+about 0.02 ms, and Frame Off nothing.
+
 The pass's textures are held to what the GPU allows. A frame whose art, gloss,
 wing, marquee or image picture is larger on a side than the GPU's textures (2048
 on some older GPUs; the player scales pictures down to 4096 on loading) is not

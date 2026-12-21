@@ -259,6 +259,9 @@ see-through image (nothing written); an opaque frame adds the write of the
 window. Frame Off with Edge glow Off, or no frame and no lit strips (Lighting Off
 leaves the strips to egui), runs no pass at all; with lit strips the pass
 runs and draws them (one filtered read each pixel beside the picture).
+On a slow GPU, set Edge glow Off and Lighting Off (or Frame Off): Lighting Off
+alone saves only about 10 to 15%, because the frame's own spill and streak
+layers keep drawing.
 The surface being asked for `COPY_SRC` is the one change to what every player
 pays: it is asked for only while a job reads the picture back (the spill, the
 lighting; kept a little after the last job) or `--frame-log` does, and only

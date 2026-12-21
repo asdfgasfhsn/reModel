@@ -215,6 +215,8 @@ the ROM folder is scanned again, so a new cover shows up then
   did not (a JPEG has no alpha; a PNG with no see-through hole needs a
   `window = x,y,w,h` line in its text file; a hole narrower than 1 to 5 or
   wider than 8 to 1 is refused).
+- **On a slow GPU,** set Edge glow Off and Lighting Off (or Frame Off); Lighting
+  Off alone saves little ([Costs and limits](bezels-reference.md#costs-and-limits)).
 - **Restart the game after editing a file.** Files are read when a game
   starts or when the Frame setting changes, not when they change.
 - **No frame in a same-screen link, the launcher's previews, photo mode or
