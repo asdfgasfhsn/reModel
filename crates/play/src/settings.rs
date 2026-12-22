@@ -1350,6 +1350,7 @@ fn scope_from_text(file: &Path, text: &str, src: Source) -> Layer {
     layer(file, kept.into_iter())
 }
 
+#[cfg(test)]
 fn write(path: &Path, text: &str) {
     if let Some(d) = path.parent() {
         let _ = std::fs::create_dir_all(d);
