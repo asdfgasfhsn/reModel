@@ -68,5 +68,5 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
     });
     let r = Rect::from_min_max(pos2(panel.left(), foot), screen.max);
     // Under the names.
-    bar::hint_bar(cx, ui, r, edge, hint.hints, &hint.note);
+    bar::hint_bar(cx, ui, r, (edge, r.right() - 8.0 * s), hint.hints, &hint.note);
 }

@@ -24,11 +24,11 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, steps: &Steps, hint: hints::Bar, sc
     let s = cx.s;
     ui.painter().rect_filled(screen, 0.0, pen::BG);
     let narrow = cx.narrow;
-    let side = if narrow { grid::STEPS_PAD_NARROW } else { grid::STEPS_PAD };
+    let (left, right) = grid::frame(screen, s);
     let top = Rect::from_min_size(screen.min, vec2(screen.width(), grid::BAR_H * s));
     let foot = screen.bottom() - grid::HINT_H * s;
     {
-        let x = top.left() + side * s;
+        let x = left;
         let mut pen = Pen::new(ui, s, cx.log);
         pen.hline(top.x_range(), top.bottom() - 0.5);
         let base = pen.centre_baseline(top.center().y, 24.0);
@@ -38,15 +38,15 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, steps: &Steps, hint: hints::Bar, sc
         if !narrow {
             let mut pen = Pen::new(ui, s, cx.log);
             let base = pen.centre_baseline(top.center().y, grid::TEXT);
-            let right = top.right() - side * s;
             let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
             pen.text(&steps.who, dim, At::Right, right, base, Some(right - end), Role::Other, top);
         }
     }
-    let width = (screen.width() - 2.0 * side * s).min((grid::STEPS_W - 2.0 * grid::STEPS_PAD) * s);
-    let left = screen.center().x - width / 2.0;
-    let area =
-        Rect::from_min_max(pos2(left - LIST_PAD * s, top.bottom()), pos2(left + width + LIST_PAD * s, foot - 4.0 * s));
+    // The rows of the columns, as a page's: the frame and their pads.
+    let (from, to) = (left - grid::NAME_PAD * s, right + grid::VALUE_PAD * s);
+    let width = to - from;
+    let pad = (LIST_PAD * s).round();
+    let area = Rect::from_min_max(pos2(from - pad, top.bottom()), pos2(to + pad, foot - 4.0 * s));
     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
         ui.set_clip_rect(area);
         cx.st.focus.scroll_area("kit-steps").tight().on(pen::BG).show(ui, |ui| {
@@ -55,7 +55,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, steps: &Steps, hint: hints::Bar, sc
         });
     });
     let r = Rect::from_min_max(pos2(screen.left(), foot), screen.max);
-    bar::hint_bar(cx, ui, r, r.left() + super::page::inset(cx) * s, hint.hints, &hint.note);
+    bar::hint_bar(cx, ui, r, (left, right), hint.hints, &hint.note);
 }
 
 /// Prompt, lead, columns, buttons and note.

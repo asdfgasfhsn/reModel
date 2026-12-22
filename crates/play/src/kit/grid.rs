@@ -19,7 +19,7 @@ pub const NAME_PAD: f32 = 18.0;
 /// The side panel's (its game name, heading and version share it).
 pub const SIDE_NAME_PAD: f32 = 16.0;
 /// From a value's right end to the row's right edge.
-pub const VALUE_PAD: f32 = 14.0;
+pub const VALUE_PAD: f32 = NAME_PAD;
 pub const SIDE_VALUE_PAD: f32 = 12.0;
 /// Between the name, mark and value slots.
 pub const GAP: f32 = 12.0;
@@ -30,12 +30,27 @@ pub const VALUE_W_SIDE: f32 = 156.0;
 /// The changed mark's square.
 pub const SQUARE: f32 = 8.0;
 
-/// Page margins: the page's inset, which the bar's heading and the hint
-/// bar share (and at 4:3), and step by step's content (and at 4:3).
-pub const PAGE_INSET: f32 = 28.0;
-pub const PAGE_INSET_NARROW: f32 = 14.0;
-pub const STEPS_PAD: f32 = 32.0;
-pub const STEPS_PAD_NARROW: f32 = 20.0;
+/// The frame of a page and of a step: one left and one right text edge,
+/// shared by the bar's heading, the sub-tabs, group headings, row names, the
+/// 4:3 help and the first hint (left) and by the game's name, the detail
+/// panel and, at 4:3, the values (right). Rows, cards and focus rings reach
+/// [`NAME_PAD`] outside it on each side. The frame is as wide as the window
+/// less a margin, and centred where that would be more than [`FRAME_W`].
+pub const FRAME_MARGIN_NARROW: f32 = 32.0;
+pub const FRAME_MARGIN_MIN: f32 = 28.0;
+pub const FRAME_MARGIN: f32 = 64.0;
+pub const FRAME_W: f32 = 1440.0;
+
+/// The frame's left and right text edges across `screen`, screen points.
+pub fn frame(screen: Rect, s: f32) -> (f32, f32) {
+    let w = screen.width() / s;
+    // (16:10's margin grows to 16:9's as the window widens.)
+    let margin =
+        if w < NARROW { FRAME_MARGIN_NARROW } else { ((w - 1152.0) / 2.0).clamp(FRAME_MARGIN_MIN, FRAME_MARGIN) };
+    let half = (w - 2.0 * margin).min(FRAME_W) * s / 2.0;
+    (screen.center().x - half, screen.center().x + half)
+}
+
 /// The side panel's rows from its edge, its version line's and rows' room.
 pub const SIDE_INSET: f32 = 10.0;
 /// A toast's distance from the window's edge, and its width at most.
@@ -70,16 +85,13 @@ pub const LIST_W: f32 = 760.0;
 pub const LIST_W_STAGE: f32 = 600.0;
 /// The stage's columns at 21:9.
 pub const LIST_W_STAGE_WIDE: f32 = 680.0;
-pub const DETAIL_W_STAGE_WIDE: f32 = 760.0;
 pub const DETAIL_W: f32 = 380.0;
-pub const DETAIL_W_WIDE: f32 = 520.0;
 /// The detail panel narrows to this before the rows give way.
 pub const DETAIL_W_MIN: f32 = 340.0;
 pub const COLUMN_GAP: f32 = 36.0;
 pub const COLUMN_GAP_WIDE: f32 = 56.0;
-/// The least between the columns and beside them.
+/// The least between the columns.
 pub const COLUMN_GAP_MIN: f32 = 20.0;
-pub const PAGE_PAD_MIN: f32 = 16.0;
 /// A sub-page's line above the rows.
 pub const SUB_H: f32 = 42.0;
 
@@ -89,8 +101,6 @@ pub const STEP_TITLE_BASE: f32 = 28.0;
 
 /// The side panel's width.
 pub const SIDE_W: f32 = 340.0;
-/// Step by step's content, at most.
-pub const STEPS_W: f32 = 1240.0;
 /// The dock.
 pub const DOCK_W: f32 = 1180.0;
 pub const CELL_H: f32 = 58.0;

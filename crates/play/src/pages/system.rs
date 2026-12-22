@@ -1,7 +1,8 @@
-//! System: folders, help and leaving.
+//! System: folders, help and leaving; the rows for testing where there is no
+//! Game.
 
 use super::{Cx, Did, Out};
-use crate::kit::spec::{Entry, Row};
+use crate::kit::spec::{Entry, Group, Row};
 use crate::kit::Value;
 use crate::menu::{expand, Action, Folder, Page};
 
@@ -74,17 +75,30 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         out.group("Folders", rows);
     }
     let row = Row::link("report", "Report a problem", "").help("Writes a report you can send with a bug.");
-    let rows = vec![out.goto(cx, row, Page::Report)];
-    out.group("Help", rows);
+    let mut rows = vec![out.goto(cx, row, Page::Report)];
     let version = Row::info("version", "Version", remodel_version::VERSION).help("The version of reModel running.");
-    let mut rows = vec![out.row(cx, version, &[], |_, _| {})];
+    rows.push(out.row(cx, version, &[], |_, _| {}));
+    out.group("Help", rows);
+    if !super::game::has_own_rows(view) {
+        let from = out.page.groups.len();
+        super::game::testing(cx, out);
+        if let Some(v) = view.system {
+            let note = v.keepers_note(4);
+            for entry in out.page.groups[from..].iter_mut().flat_map(|g| &mut g.entries) {
+                if let Entry::Row(row) = entry {
+                    row.scope_line = Some(note.clone());
+                }
+            }
+        }
+    }
     if view.playing.is_none() {
         let row = Row::action(QUIT, "Quit reModel", "", false).help("Closes reModel.");
-        rows.push(out.row(cx, row, &[], |t, did| {
+        let quit = out.row(cx, row, &[], |t, did| {
             if matches!(did, Did::Activate) {
                 t.actions.push(Action::Quit);
             }
-        }));
+        });
+        // Leaving stands apart, last, under no heading.
+        out.page.groups.push(Group { title: None, entries: vec![quit] });
     }
-    out.group("About", rows);
 }

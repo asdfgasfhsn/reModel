@@ -83,6 +83,7 @@ impl Pen<'_> {
         };
         if let Some((letter, fill)) = face {
             self.p.circle_filled(r.center(), h / 2.0, fill);
+            self.painted(r);
             let l = look(grid::CAP_SIZE, Face::Bold, pen::INK);
             self.text(letter, l, At::Centre, r.center().x, base, None, Role::Cap, within);
             return w;
@@ -219,9 +220,9 @@ pub struct Hint {
 /// The most entries the hint bar shows.
 pub const HINTS: usize = 6;
 
-/// The hint bar across `r`, its entries from `left`; `note` at the right if
-/// there is room. Every entry is a click target.
-pub(super) fn hint_bar(cx: &mut Cx, ui: &mut Ui, r: Rect, left: f32, mut hints: Vec<Hint>, note: &str) {
+/// The hint bar across `r`, its entries from `left` to `right`; `note` at the
+/// right if there is room. Every entry is a click target.
+pub(super) fn hint_bar(cx: &mut Cx, ui: &mut Ui, r: Rect, (left, right): (f32, f32), mut hints: Vec<Hint>, note: &str) {
     let s = cx.s;
     let narrow = cx.narrow;
     let live = cx.takes(false) || cx.takes(true);
@@ -238,7 +239,7 @@ pub(super) fn hint_bar(cx: &mut Cx, ui: &mut Ui, r: Rect, left: f32, mut hints: 
     let total = |pen: &Pen, hints: &[Hint]| {
         hints.iter().map(|h| width(pen, h)).sum::<f32>() + gap * hints.len().saturating_sub(1) as f32
     };
-    let room = r.right() - left - 8.0 * s;
+    let room = right - left;
     // Drop the lowest rank, last of them first, until it all fits; at 4:3
     // the section, tab and dock entries go first in any case.
     while hints.len() > 1
@@ -270,7 +271,7 @@ pub(super) fn hint_bar(cx: &mut Cx, ui: &mut Ui, r: Rect, left: f32, mut hints: 
     if !note.is_empty() && !narrow {
         let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
         let w = pen.width(note, l);
-        let at = r.right() - 24.0 * s - w;
+        let at = right - w;
         if at >= x {
             pen.text(note, l, At::Left, at, base, None, Role::Other, r);
         }

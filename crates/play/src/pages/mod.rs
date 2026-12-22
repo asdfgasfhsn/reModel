@@ -58,6 +58,18 @@ impl Section {
         Section::System,
     ];
 
+    /// The sections that have something to do here: no System over a game
+    /// (the Esc menu has its rows), and Game only over a game or for one that
+    /// plays linked.
+    fn shown(view: &View) -> Vec<Section> {
+        let show = |s: &Section| match s {
+            Section::Game => game::has_own_rows(view),
+            Section::System => view.playing.is_none(),
+            _ => true,
+        };
+        Section::ALL.into_iter().filter(show).collect()
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Section::Picture => "Picture",
@@ -504,6 +516,10 @@ impl Pages {
     ) -> Option<Leave> {
         let now = Instant::now();
         let mut leave = None;
+        let sections = Section::shown(view);
+        if !sections.contains(&self.section) {
+            self.section = Section::Picture;
+        }
         if let Some(l) = self.live {
             self.kit.set_picture_part(LIVE, l.texture, l.uv, l.aspect);
         }
@@ -635,7 +651,7 @@ impl Pages {
                     continue;
                 }
                 Event::Section(i) => {
-                    self.section = Section::ALL[i.min(Section::ALL.len() - 1)];
+                    self.section = sections[i.min(sections.len() - 1)];
                     self.stale = true;
                     self.fine = None;
                     continue;
@@ -697,8 +713,9 @@ impl Pages {
 fn dress(section: Section, page: &mut Page, view: &View, waiting: Option<u32>) {
     page.heading = "Settings".into();
     let tab = |s: &Section| Tab { label: s.label().into(), attention: waiting.filter(|_| *s == Section::Controls) };
-    page.sections = Section::ALL.iter().map(tab).collect();
-    page.section = Section::ALL.iter().position(|x| *x == section).unwrap_or(0);
+    let shown = Section::shown(view);
+    page.sections = shown.iter().map(tab).collect();
+    page.section = shown.iter().position(|x| *x == section).unwrap_or(0);
     page.who = title(view).unwrap_or("Every game").into();
 }
 

@@ -23,6 +23,9 @@ fn frame_name(file: &str) -> String {
     }
 }
 
+/// [`bezel_dims`]'s reason that no setting changes.
+const NO_ART: &str = "No art found";
+
 pub(super) fn build(cx: &Cx, out: &mut Out) {
     shape(cx, out);
     frame(cx, out);
@@ -38,13 +41,6 @@ fn shape(cx: &Cx, out: &mut Out) {
         row.scope_line = Some(note.text());
     }
     let mut rows = vec![row];
-    let (id, help) = (("hud_edges", "HUD position"), "Where the score and speed go on a wide screen.");
-    rows.push(if s.aspect.wide() {
-        let list = vec![(true, "At the edges".to_string()), (false, "Centred".to_string())];
-        out.pick(cx, id, &["hud_edges"], list, &s.hud_edges, help, |t, v| t.s.hud_edges = v)
-    } else {
-        out.unavailable(cx, id, &["hud_edges"], "The picture is 4:3", help)
-    });
     let help = "Fills the screen. F11 does the same at any time.";
     let mut full =
         out.switch(cx, ("fullscreen", "Fullscreen"), &[], cx.fullscreen, help, |t, v| *t.prefs.fullscreen = v);
@@ -52,15 +48,18 @@ fn shape(cx: &Cx, out: &mut Out) {
         *row = row.clone().every_game();
     }
     rows.push(full);
-    if cx.can_link() {
+    let (id, help) = (("hud_edges", "HUD position"), "Where the score and speed go on a wide screen.");
+    rows.push(if s.aspect.wide() {
+        let list = vec![(true, "At the edges".to_string()), (false, "Centred".to_string())];
+        out.pick(cx, id, &["hud_edges"], list, &s.hud_edges, help, |t, v| t.s.hud_edges = v)
+    } else {
+        out.unavailable(cx, id, &["hud_edges"], "The picture is 4:3", help)
+    });
+    // Two machines share a window: over a game, only when two are linked.
+    if cx.can_link() && (view.playing.is_none() || view.link == Some(2)) {
         let (id, help) = (("link_layout", "Link play layout"), "How two players share the window.");
-        rows.push(if view.playing.is_some() && view.link != Some(2) {
-            let why = if view.link.is_some() { "Two players only" } else { "Not in a link game" };
-            out.unavailable(cx, id, &["link_layout"], why, help)
-        } else {
-            let list = crate::link::Layout::ALL.iter().map(|l| (*l, l.label().to_string())).collect();
-            out.pick(cx, id, &["link_layout"], list, &s.link_layout, help, |t, v| t.s.link_layout = v)
-        });
+        let list = crate::link::Layout::ALL.iter().map(|l| (*l, l.label().to_string())).collect();
+        rows.push(out.pick(cx, id, &["link_layout"], list, &s.link_layout, help, |t, v| t.s.link_layout = v));
     }
     out.group("Shape", rows);
 }
@@ -87,31 +86,31 @@ fn frame(cx: &Cx, out: &mut Out) {
         (true, None) => 1,
     };
     let help = "Art around the picture. Auto takes the first found for the game; yours go in the bezels folder.";
-    let mut rows = vec![match dims[0] {
-        Some(why) => out.unavailable(cx, ("frame", "Frame"), &["bezel", "bezel_frame"], why, help),
-        None => {
-            let row = Row::new("frame", "Frame", Control::List { choices: names, at }).help(help);
-            out.row(cx, row, &["bezel", "bezel_frame"], move |t, did| {
-                if let Did::Set(Value::Index(i)) = did {
-                    t.s.bezel = *i != 0;
-                    t.s.bezel_frame = i.checked_sub(2).and_then(|i| files.get(i)).cloned().unwrap_or_default();
-                }
-            })
-        }
-    }];
+    // (With no art at all, or a display that can't light it, there is no row:
+    // nothing on this screen would change that.)
+    let mut rows = Vec::new();
+    if dims[0].is_none() {
+        let row = Row::new("frame", "Frame", Control::List { choices: names, at }).help(help);
+        rows.push(out.row(cx, row, &["bezel", "bezel_frame"], move |t, did| {
+            if let Did::Set(Value::Index(i)) = did {
+                t.s.bezel = *i != 0;
+                t.s.bezel_frame = i.checked_sub(2).and_then(|i| files.get(i)).cloned().unwrap_or_default();
+            }
+        }));
+    }
     let (id, help) = (("lighting", "Frame lighting"), "Lights the frame from the picture.");
-    rows.push(match dims[2] {
-        Some(why) => {
-            let why = if why == LIGHT_UNAVAILABLE { "Not on this display" } else { why };
-            out.unavailable(cx, id, &["lighting"], why, help)
+    match dims[2] {
+        Some(why) if why != LIGHT_UNAVAILABLE && why != NO_ART => {
+            rows.push(out.unavailable(cx, id, &["lighting"], why, help));
         }
+        Some(_) => {}
         None => {
             let auto = format!("Auto: {}", view.light_hint.unwrap_or_default().label());
             let mut list = vec![(None, auto)];
             list.extend(Lighting::ALL.iter().map(|l| (Some(*l), l.label().to_string())));
-            out.pick(cx, id, &["lighting"], list, &s.lighting, help, |t, v| t.s.lighting = v)
+            rows.push(out.pick(cx, id, &["lighting"], list, &s.lighting, help, |t, v| t.s.lighting = v));
         }
-    });
+    }
     let glows = crate::surround::Glow::ALL.iter().map(|g| (*g, g.label().to_string())).collect();
     let help = "The picture carried outwards as light, behind any frame.";
     rows.push(

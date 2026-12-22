@@ -23,14 +23,10 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         vec![effects, music]
     };
     out.group("Volume", rows);
-    if cx.can_link() {
+    if cx.can_link() && !cx.playing_alone() {
         let (id, help) = (("link_audio", "Link play sound"), "Which of the linked machines you hear.");
-        let row = if cx.playing_alone() {
-            out.unavailable(cx, id, &["link_audio"], "Not in a link game", help)
-        } else {
-            let list = crate::link::Audio::ALL.iter().map(|a| (*a, a.label().to_string())).collect();
-            out.pick(cx, id, &["link_audio"], list, &s.link_audio, help, |t, v| t.s.link_audio = v)
-        };
+        let list = crate::link::Audio::ALL.iter().map(|a| (*a, a.label().to_string())).collect();
+        let row = out.pick(cx, id, &["link_audio"], list, &s.link_audio, help, |t, v| t.s.link_audio = v);
         out.group("Link play", vec![row]);
     }
 }

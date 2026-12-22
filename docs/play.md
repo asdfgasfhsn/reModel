@@ -3614,7 +3614,7 @@ events only, not yet with a real pad.
 <a id="the-settings-screen"></a>
 ### The settings screen
 
-One full screen with seven sections along the top, opened by **Settings** in
+One full screen with up to seven sections along the top, opened by **Settings** in
 the Esc menu and in the launcher (LB and RB, Q and E, or a click change
 section). The focused row's description is in the panel beside the list.
 Left and right change a row, and a list opens with A. For one game, each row
@@ -3623,11 +3623,13 @@ system's; **Del** on the keyboard, or **X** on a pad, on an own row gives it
 back to the system. B or Esc goes back one level.
 
 - **Picture**: the picture style's cards; brightness, gamma and black level;
-  **Fine tuning** (tabs Rendering, Texture pack, Comic lines, Comic shading).
-- **Screen**: screen shape, HUD position, fullscreen, link play layout; the
+  **Fine tuning** (tabs Rendering, Texture pack and the comic look; the comic
+  look's values only with a game running). Over a game, the panel beside the
+  list shows the game as it is now.
+- **Screen**: screen shape, fullscreen, HUD position, link play layout; the
   frame (bezel), its lighting, the edge glow, frame fit and side fill.
-- **Controls**: the game's Controls page; from the home screen, **Steering and
-  rumble** and **Players**.
+- **Controls**: the devices, what each input is set to, the tuning, and setting
+  up a wheel step by step.
 - **Sound**: effects and music levels in dB (the default 8:-8 was set by ear,
   `docs/hw/sound.md`). Only a game with a separate music board has two
   levels: Top Skater (DSB2) and Sega Touring Car Championship (DSB1), with
@@ -3636,15 +3638,16 @@ back to the system. B or Esc goes back one level.
   The menu reads this from the game's manifest (`Game::has_music_board`), and
   the web settings panel does the same. `music_db` is ignored by the other
   games (issue #6). Link play's audio choice is here too.
-- **Speed and input lag**: exact arcade speed (57.524 frames per second)
-  against one game frame per display refresh at 60 or 120 Hz, which is 4.3%
-  fast; in-between frames (not with the chip geometrizer); run-ahead (only up
-  to the game's useful maximum, and no row for a game with no lag to hide);
-  variable refresh; the performance overlay and its corner.
-- **Game**: free play, the input delay when hosting, the Operator menu,
-  **Factory settings** (not in a network game; only with a game running) and,
-  for testing, the geometrizer and the catalogue.
-- **System** (from the home screen): the ROM folder (`--rom`, remembered), the
+- **Speed and input lag**: run-ahead (only up to the game's useful maximum,
+  and no row for a game with no lag to hide or in link play); exact arcade
+  speed (57.524 frames per second) against one game frame per display refresh
+  at 60 or 120 Hz, which is 4.3% fast; in-between frames (not with the chip
+  geometrizer); variable refresh; the performance overlay and its corner.
+- **Game** (over a game, or from the page of a game that plays linked): the
+  Operator menu, free play, the input delay when hosting, **Factory settings**
+  (not in a network game; only with a game running) and, for testing, the
+  geometrizer and the catalogue.
+- **System** (from the launcher, not over a game): the ROM folder (`--rom`, remembered), the
   texture packs folder and the photos folder. A opens a text field with the
   path (`~/` is your home folder): Enter saves it, B or Esc cancels; an empty
   packs or photos folder is the default again. With a packs folder set, a
@@ -3653,7 +3656,8 @@ back to the system. B or Esc goes back one level.
   (`--texture-pack` and `--photo-dir` still win for a run). They are saved as
   `packs_root` and `photos_root` in `play-settings.txt` and are never a game's
   setting. Changing a folder doesn't move what is in it. Then **Report a
-  problem**, the version and **Quit reModel**.
+  problem**, the version, the rows for testing where there is no Game section,
+  and **Quit reModel**.
 
   **Picture styles.** The Picture page (the menu's Picture row) lists
   six cards, each a name, a small tag and one plain sentence: *Arcade

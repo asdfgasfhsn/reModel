@@ -167,6 +167,29 @@ next `Screen` says so.
 - `Kit::focus(id)` focuses a row, device card or slot when its page is next
   shown, across a change of page.
 
+## The page frame
+
+A page and a step page stand in one frame with one left and one right text
+edge (`grid::frame`). The bar's heading (at 4:3 its first tab), the sub-tabs,
+group headings, row names, the 4:3 help and the first hint share the left
+edge. The game's name and the detail panel share the right edge, and at 4:3
+values end on it, so the list fills the frame. Rows, cards and focus rings
+reach `grid::NAME_PAD` outside the text edges. On an ultrawide window the
+whole frame is centred, the bar's and hint bar's text included; only their
+backgrounds and lines run the full width. `kit/tests.rs` checks the edges at
+all six sizes from what was painted.
+
+## What goes on a page
+
+- **A section only where it has a job.** Over a game there is no System (the
+  Esc menu has Report a problem and the version). From the launcher there is
+  no Game unless the game plays linked; the rows for testing then stand at
+  the foot of System.
+- **Hide what can't apply here** (link play rows outside a link game, frame
+  rows with no art). Grey out only what the player can make available from the
+  settings, and say how ("Needs Shimmer reduction").
+- **Order rows by use**, the most used first.
+
 ## The settings screen's sections
 
 The settings screen (`crates/play/src/pages/`) is one Page with a tab per

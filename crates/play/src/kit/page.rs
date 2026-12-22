@@ -9,40 +9,35 @@ use super::{bar, detail, hints, parts, Cx, Event};
 use crate::focus::LIST_PAD;
 use egui::{pos2, vec2, Id, Rect, Sense, Ui, UiBuilder};
 
-/// Where the list and the detail panel go across `screen`.
+/// Where the list and the detail panel go across `screen`: the list's column
+/// (its rows stand [`LIST_PAD`] inside it) and the panel, both in the frame.
 pub fn columns(screen: Rect, s: f32, stage: bool) -> (Rect, Option<Rect>) {
     let w = screen.width() / s;
-    let band = |x: f32, width: f32| Rect::from_x_y_ranges(x..=x + width * s, screen.y_range());
+    let (left, right) = grid::frame(screen, s);
+    // (As the scroll area rounds it.)
+    let pad = (LIST_PAD * s).round();
+    let rows = left - grid::NAME_PAD * s;
+    let band = |to: f32| Rect::from_x_y_ranges(rows - pad..=to + pad, screen.y_range());
     if w < grid::NARROW {
-        let list = (w - 40.0).min(grid::LIST_W);
-        return (band(screen.center().x - list * s / 2.0, list), None);
+        return (band(right + grid::VALUE_PAD * s), None);
     }
     let wide = w >= grid::WIDE;
-    let gap = if wide { grid::COLUMN_GAP_WIDE } else { grid::COLUMN_GAP };
-    let (list, detail) = match (stage, wide) {
-        (false, false) => (grid::LIST_W, grid::DETAIL_W),
-        (false, true) => (grid::LIST_W, grid::DETAIL_W_WIDE),
-        (true, false) => (grid::LIST_W_STAGE, w - 64.0 - gap - grid::LIST_W_STAGE),
-        (true, true) => (grid::LIST_W_STAGE_WIDE, grid::DETAIL_W_STAGE_WIDE),
+    // Rows and panel, design points.
+    let room = (right - rows) / s;
+    let (list, gap) = match (stage, wide) {
+        (false, true) => (grid::LIST_W, grid::COLUMN_GAP_WIDE),
+        (true, true) => (grid::LIST_W_STAGE_WIDE, grid::COLUMN_GAP_WIDE),
+        (true, false) => (grid::LIST_W_STAGE, grid::COLUMN_GAP),
+        // Where the two don't fit (16:10), the space between goes first,
+        // then the panel narrows, then the rows.
+        (false, false) => {
+            let gap = (room - grid::LIST_W - grid::DETAIL_W).clamp(grid::COLUMN_GAP_MIN, grid::COLUMN_GAP);
+            let panel = (room - grid::LIST_W - gap).clamp(grid::DETAIL_W_MIN, grid::DETAIL_W);
+            (room - panel - gap, gap)
+        }
     };
-    // Where the two don't fit (16:10), the space between and beside them
-    // goes first, then the detail panel narrows, then the rows.
-    let gap = (w - 64.0 - list - detail).clamp(grid::COLUMN_GAP_MIN, gap);
-    let room = w - 2.0 * grid::PAGE_PAD_MIN - gap;
-    let detail = detail.min(room - list).max(detail.min(grid::DETAIL_W_MIN));
-    let list = list.min(room - detail);
-    // Centred as seen: the rows stand LIST_PAD inside their column.
-    let x = screen.center().x - (list + gap + detail + LIST_PAD) * s / 2.0;
-    (band(x, list), Some(band(x + (list + gap) * s, detail)))
-}
-
-/// The page's inset: the bar's and the hint bar's.
-pub(super) fn inset(cx: &Cx) -> f32 {
-    if cx.narrow {
-        grid::PAGE_INSET_NARROW
-    } else {
-        grid::PAGE_INSET
-    }
+    let panel = Rect::from_x_y_ranges(rows + (list + gap) * s..=right, screen.y_range());
+    (band(rows + list * s), Some(panel))
 }
 
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hint: hints::Bar, screen: Rect) {
@@ -78,14 +73,14 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
         });
     }
     let r = Rect::from_min_max(pos2(screen.left(), foot), screen.max);
-    bar::hint_bar(cx, ui, r, r.left() + inset(cx) * s, hint.hints, &hint.note);
+    bar::hint_bar(cx, ui, r, grid::frame(screen, s), hint.hints, &hint.note);
 }
 
 /// The bar: the heading (not at 4:3), the section tabs, whom it applies to.
 fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
     let s = cx.s;
-    let pad = inset(cx);
-    let mut x = r.left() + pad * s;
+    let (left, right) = grid::frame(r, s);
+    let mut x = left;
     {
         let mut pen = Pen::new(ui, s, cx.log);
         pen.hline(r.x_range(), r.bottom() - 0.5);
@@ -100,7 +95,6 @@ fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
         cx.out.push(Event::Section(i));
     }
     let mut pen = Pen::new(ui, s, cx.log);
-    let right = r.right() - pad * s;
     let room = right - end - 14.0 * s;
     if room > 40.0 * s {
         let l = look(grid::TEXT, Face::Regular, pen::TEXT_2);
@@ -112,8 +106,10 @@ fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
 /// A sub-page's line: where Back goes, and the sub-tabs.
 fn sub_line(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
     let s = cx.s;
-    // On the rows' name edge.
-    let mut x = r.left() + (LIST_PAD + grid::NAME_PAD) * s;
+    // The rows' column, and on their names' edge.
+    let pad = (LIST_PAD * s).round();
+    let r = r.shrink2(vec2(pad, 0.0));
+    let mut x = r.left() + grid::NAME_PAD * s;
     {
         let pen = Pen::new(ui, s, cx.log);
         pen.hline(r.x_range(), r.bottom() - 0.5);

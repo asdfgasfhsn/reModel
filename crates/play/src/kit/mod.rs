@@ -512,13 +512,17 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         }
         // The hint bar stays above the dimmer.
         let r = match layout {
-            Layout::Page(_) | Layout::Steps(_) => Some((full, page::inset(cx))),
-            Layout::Side(_) => Some((side::panel_rect(full, cx.s), grid::SIDE_INSET + grid::SIDE_NAME_PAD)),
+            Layout::Page(_) | Layout::Steps(_) => Some((full, grid::frame(full, cx.s))),
+            Layout::Side(_) => {
+                let r = side::panel_rect(full, cx.s);
+                let left = r.left() + (grid::SIDE_INSET + grid::SIDE_NAME_PAD) * cx.s;
+                Some((r, (left, r.right() - 8.0 * cx.s)))
+            }
             Layout::Dock(_) => None,
         };
-        if let Some((r, pad)) = r {
+        if let Some((r, edges)) = r {
             let foot = Rect::from_min_max(egui::pos2(r.left(), r.bottom() - grid::HINT_H * cx.s), r.max);
-            bar::hint_bar(cx, ui, foot, foot.left() + pad * cx.s, bar.hints, &bar.note);
+            bar::hint_bar(cx, ui, foot, edges, bar.hints, &bar.note);
         }
     }
     let time = cx.time;

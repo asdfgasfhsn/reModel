@@ -49,7 +49,7 @@ pub(super) fn meters(cx: &mut Cx, ui: &mut Ui, m: &Meters, at: egui::Pos2, width
         let cy = y + (i / columns) as f32 * 26.0 * s + 10.0 * s;
         let base = pen.centre_baseline(cy, grid::TEXT);
         pen.text(&meter.label, label, At::Left, x, base, Some(lw), Role::Other, r);
-        let right = left + col - 16.0 * s;
+        let right = left + col - grid::NAME_PAD * s;
         pen.text(&meter.reading, reading, At::Right, right, base, Some(rw), Role::Other, r);
         let bar = Rect::from_min_max(pos2(x + lw + 12.0 * s, cy - 6.0 * s), pos2(right - rw - 12.0 * s, cy + 6.0 * s));
         pen.fill(bar, 3.0, pen::white(20));

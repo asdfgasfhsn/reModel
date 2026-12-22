@@ -23,8 +23,15 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         None => top(cx, out),
         Some(tab) => {
             out.page.sub_page = Some("Fine tuning".into());
-            out.page.sub_tabs = ["Rendering", "Texture pack", "Comic lines", "Comic shading"].map(Tab::new).to_vec();
-            out.page.sub_tab = tab.min(3);
+            // The comic look's values are a running game's.
+            let values = cx.view.playing.is_some() || cx.view.look.is_some();
+            let names: &[&str] = if values {
+                &["Rendering", "Texture pack", "Comic lines", "Comic shading"]
+            } else {
+                &["Rendering", "Texture pack", "Comic look"]
+            };
+            out.page.sub_tabs = names.iter().map(|n| Tab::new(n)).collect();
+            out.page.sub_tab = tab.min(names.len() - 1);
             match tab {
                 0 => rendering(cx, out),
                 1 => pack(cx, out),
@@ -128,6 +135,13 @@ fn rendering(cx: &Cx, out: &mut Out) {
             }
         }
     })];
+    let (id, help) = (("aa", "Edge smoothing"), "Softens jagged edges on polygons. Costs GPU memory.");
+    rows.push(if temporal {
+        out.unavailable(cx, id, &["aa"], "Shimmer reduction is on", help)
+    } else {
+        let list = vec![(0, "Off".to_string()), (4, "4×".to_string()), (8, "8×".to_string())];
+        out.pick(cx, id, &["aa"], list, &s.aa, help, |t, v| t.s.aa = v)
+    });
     if view.temporal_supported {
         let (id, help) = (
             ("temporal", "Shimmer reduction"),
@@ -145,13 +159,6 @@ fn rendering(cx: &Cx, out: &mut Out) {
             })
         });
     }
-    let (id, help) = (("aa", "Edge smoothing"), "Softens jagged edges on polygons. Costs GPU memory.");
-    rows.push(if temporal {
-        out.unavailable(cx, id, &["aa"], "Shimmer reduction is on", help)
-    } else {
-        let list = vec![(0, "Off".to_string()), (4, "4×".to_string()), (8, "8×".to_string())];
-        out.pick(cx, id, &["aa"], list, &s.aa, help, |t, v| t.s.aa = v)
-    });
     let list = [(gpu::Shading::Flat, "Flat"), (gpu::Shading::Vertex, "Blended"), (gpu::Shading::Pixel, "Per pixel")];
     let list = list.iter().map(|(v, n)| (*v, n.to_string())).collect();
     let help = "Flat is the board's own. Blended smooths light across polygons; per pixel does each dot.";
@@ -162,12 +169,12 @@ fn rendering(cx: &Cx, out: &mut Out) {
     }
     rows.push(light);
     let strengths = |list: &[(u8, &str)], now: u8| with_current(list, now);
+    let list = strengths(&CRT, s.crt);
+    rows.push(out.pick(cx, ("crt", "CRT"), &["crt"], list, &s.crt, CRT_HELP, |t, v| t.s.crt = v));
     if view.temporal_supported {
         let list = strengths(&BLOOM, s.bloom);
         rows.push(out.pick(cx, ("bloom", "Glow"), &["bloom"], list, &s.bloom, BLOOM_HELP, |t, v| t.s.bloom = v));
     }
-    let list = strengths(&CRT, s.crt);
-    rows.push(out.pick(cx, ("crt", "CRT"), &["crt"], list, &s.crt, CRT_HELP, |t, v| t.s.crt = v));
     out.group("Rendering", rows);
 
     let help = "Polygons that cross sort right. Off draws them in the game's order.";
@@ -226,14 +233,12 @@ fn pack(cx: &Cx, out: &mut Out) {
     }
     let mut rows = vec![row];
     let off = "Texture pack is off";
-    if cx.can_link() {
+    if cx.can_link() && !cx.playing_alone() {
         let (id, help) = (
             ("link_pack", "Pack in link play"),
             "Which of the split screen's views draw the pack. The game is the same either way.",
         );
-        rows.push(if cx.playing_alone() {
-            out.unavailable(cx, id, &["link_pack"], "Not in a link game", help)
-        } else if !s.pack {
+        rows.push(if !s.pack {
             out.unavailable(cx, id, &["link_pack"], off, help)
         } else {
             let mut list = crate::link::PackViews::choices(view.link.unwrap_or(4));
@@ -305,9 +310,6 @@ fn look_value(cx: &Cx, out: &mut Out, name: &str) -> Entry {
         Some(look) => look.params.num(p.name),
         None => Params::default().values[i],
     };
-    if cx.view.look.is_none() {
-        return out.unavailable(cx, id, keys, "Set them in a game", &help);
-    }
     let name: &'static str = p.name;
     let tune = move |t: &mut super::Target, value: String| {
         t.s.look_tuning.insert(name.to_string(), value);
@@ -347,6 +349,9 @@ fn comic_lines(cx: &Cx, out: &mut Out) {
     let help = "Ink outlines, flat bands of light and halftone dots.";
     let on = out.switch(cx, ("look", "Comic look"), &["look"], cx.s.look, help, |t, v| t.s.look = v);
     out.group("Comic look", vec![on]);
+    if cx.view.playing.is_none() && cx.view.look.is_none() {
+        return;
+    }
     let lines = ["outline", "outline_weight", "outline_opacity", "outline_depth", "outline_ids", "outline_silhouette"];
     look_group(cx, out, "Lines", &lines);
     look_group(cx, out, "Distance and rim", &["outline_fade_near", "outline_fade_far", "rim"]);

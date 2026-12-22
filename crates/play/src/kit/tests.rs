@@ -113,6 +113,90 @@ fn group_headings_and_card_titles_stand_on_the_name_edge() {
     });
 }
 
+/// Every page and step page stands in one frame, at every size: what is
+/// painted on its left starts on one line, what is on its right ends on one.
+#[test]
+fn a_pages_text_shares_one_left_and_one_right_edge() {
+    let mut pages = 0;
+    every(|at, scene, log, _, s| {
+        let (head, narrow_values) = match &scene.screen.layout {
+            Layout::Page(p) if scene.screen.over.is_none() && scene.open.is_none() && scene.toasts.is_empty() => {
+                (&p.who, true)
+            }
+            Layout::Steps(p) if scene.screen.over.is_none() && scene.open.is_none() && scene.toasts.is_empty() => {
+                (&p.who, false)
+            }
+            _ => return,
+        };
+        pages += 1;
+        let size = SIZES.into_iter().find(|z| at.ends_with(&format!("{}x{}", z.0, z.1))).expect("a size in the name");
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(size.0 as f32, size.1 as f32));
+        let (left, right) = grid::frame(screen, s);
+        let narrow = screen.width() / s < grid::NARROW;
+        // A glyph's ink stands a little inside its advance.
+        let ink = |a: f32, b: f32| (a - b).abs() < 2.5 * s;
+        // Nothing of the frame's starts left of it but rows, cards and rings.
+        for t in &log.texts {
+            assert!(t.ink.left() > left - 1.0, "{at}: {:?} starts left of the frame", t.text);
+            assert!(t.ink.right() < right + 1.0, "{at}: {:?} ends right of the frame", t.text);
+        }
+        for r in &log.painted {
+            let out = (grid::NAME_PAD + 6.0) * s;
+            let full = r.width() >= screen.width() - 1.0;
+            assert!(full || (r.left() > left - out && r.right() < right + out), "{at}: {r:?} is outside the frame");
+        }
+        let first = |xs: &mut dyn Iterator<Item = f32>| xs.fold(f32::MAX, f32::min);
+        let rows = first(&mut log.rows.iter().map(|r| r.name_left));
+        let headings = first(&mut log.headings.iter().copied());
+        match &scene.screen.layout {
+            Layout::Steps(p) => {
+                // Rows and headings may be the second column's: the prompt
+                // stands on the frame's edge.
+                let prompt = log.texts.iter().find(|t| p.prompt.starts_with(t.text.as_str()) && !t.text.is_empty());
+                assert!(prompt.is_none_or(|t| ink(t.ink.left(), left)), "{at}: the prompt is not at {left}");
+                assert!(rows > left - 1.0 && headings > left - 1.0, "{at}: {rows} {headings} left of {left}");
+            }
+            _ => {
+                assert!(log.rows.is_empty() || close(rows, left), "{at}: names at {rows}, the frame at {left}");
+                assert!(log.headings.is_empty() || close(headings, left), "{at}: a heading at {headings}, not {left}");
+            }
+        }
+        // The heading (or at 4:3 the first tab's cap) and the first hint.
+        let bar = |top: bool| {
+            let band = |r: &&Rect| {
+                let y = r.center().y;
+                if top {
+                    y < grid::BAR_H * s && r.width() < screen.width() / 2.0
+                } else {
+                    y > screen.bottom() - grid::HINT_H * s && r.width() < screen.width() / 2.0
+                }
+            };
+            first(&mut log.painted.iter().filter(band).map(|r| r.left()))
+        };
+        for (what, x) in [("the bar", bar(true)), ("the hints", bar(false))] {
+            assert!(x == f32::MAX || ink(x, left), "{at}: {what} starts at {x}, not {left}");
+        }
+        if let Some(t) = log.texts.iter().find(|t| !head.is_empty() && &t.text == head && t.ink.top() < grid::BAR_H * s)
+        {
+            assert!(ink(t.ink.right(), right), "{at}: {head:?} ends at {}, not {right}", t.ink.right());
+        }
+        if narrow && narrow_values && !log.rows.is_empty() {
+            let end = log.rows.iter().map(|r| r.value_end).fold(0.0, f32::max);
+            assert!(close(end, right), "{at}: values end at {end}, not {right}");
+        }
+        if let (Layout::Page(p), false) = (&scene.screen.layout, narrow) {
+            let panel = page::columns(screen, s, p.stage).1.expect("a detail panel");
+            assert!(close(panel.right(), right), "{at}: the panel");
+            if p.preview.is_some() || p.meters.is_some() {
+                let edge =
+                    log.painted.iter().filter(|r| panel.contains(r.center())).map(|r| r.right()).fold(0.0, f32::max);
+                assert!((edge - right).abs() < 1.5 * s, "{at}: the panel's boxes end at {edge}, not {right}");
+            }
+        }
+    });
+    assert!(pages >= 6 * SIZES.len(), "{pages}");
+}
+
 #[test]
 fn every_value_width_ends_on_the_same_line() {
     // One page, one row of each kind: their value ends are one number.
@@ -196,8 +280,9 @@ fn the_detail_panel_gives_way_first() {
             if let Some(d) = detail {
                 assert!(list.right() < d.left(), "{size:?}");
             }
-            if !stage && !narrow {
-                assert!(close(list.width(), grid::LIST_W * s), "{size:?}");
+            // The rows' column is the list's less its own room.
+            if !stage && !narrow && screen.width() / s >= 1280.0 {
+                assert!(close(list.width(), (grid::LIST_W + 2.0 * crate::focus::LIST_PAD) * s), "{size:?}");
             }
         }
     }

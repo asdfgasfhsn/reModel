@@ -114,7 +114,31 @@ fn build(pages: &mut Pages, scene: &Scene, place: (Section, Option<usize>)) -> (
     (pages.section, pages.fine) = place;
     let (mut fullscreen, mut vrr, mut overlay) = (false, false, crate::overlay::Setting::default());
     let prefs = Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay), vrr: Some(&mut vrr) };
-    with_view(scene, |view| pages.build(&scene.s, &prefs, view))
+    with_view(scene, |view| {
+        // (A section not shown here has no page: nor has a tab past the last.)
+        if !Section::shown(view).contains(&place.0) {
+            let layout = Layout::Page(Page::default());
+            return (Screen { layout, over: None }, Vec::new());
+        }
+        pages.build(&scene.s, &prefs, view)
+    })
+}
+
+#[test]
+fn a_section_shows_only_where_it_has_a_job() {
+    use Section::*;
+    let tried = |from, id: &str| {
+        let game = romset::games::playable(id).unwrap();
+        with_view(&Scene { from, game, s: GameSettings::default() }, Section::shown)
+    };
+    let but = |gone: Section| Section::ALL.into_iter().filter(|s| *s != gone).collect::<Vec<_>>();
+    for from in [From::Game, From::Link(2), From::Network] {
+        assert_eq!(tried(from, "daytona"), but(System), "{from:?}");
+    }
+    assert_eq!(tried(From::Launcher, "daytona"), but(Game));
+    // A game's page in the launcher: Game for what a link game starts with.
+    assert_eq!(tried(From::GamePage, "daytona"), Section::ALL);
+    assert_eq!(tried(From::GamePage, "hotd"), but(Game));
 }
 
 #[test]
@@ -211,7 +235,11 @@ fn every_setting_has_exactly_one_home() {
                 for key in keys {
                     let comic = matches!(place.1, Some(2 | 3));
                     let tab = if comic { Some(2) } else { place.1 };
-                    homes.entry(key).or_default().insert(format!("{:?} {tab:?} {}", place.0, w.id));
+                    // (The rows for testing stand at the foot of Game, or of
+                    // System where there is no Game: one home.)
+                    let testing = ["geo", "catalogue"].contains(&w.id.as_str());
+                    let section = if testing { Section::Game } else { place.0 };
+                    homes.entry(key).or_default().insert(format!("{section:?} {tab:?} {}", w.id));
                 }
             }
         }
@@ -239,11 +267,24 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         for place in places() {
             let tab = place.1.map_or(String::new(), |t| format!("-fine{t}"));
             let name = format!("real-{name}-{:?}{tab}", place.0).to_lowercase();
-            out.push((name, build(&mut pages, &scene, place).0));
+            let mut screen = build(&mut pages, &scene, place).0;
+            // (The heading and the tabs, as `Pages::show` adds them.)
+            if let Layout::Page(p) = &mut screen.layout {
+                if !p.groups.is_empty() {
+                    with_view(&scene, |view| dress(place.0, p, view, None));
+                }
+            }
+            if !matches!(&screen.layout, Layout::Page(p) if p.groups.is_empty()) {
+                out.push((name, screen));
+            }
         }
     }
     pages.asking = true;
     let scene = Scene { from: From::Game, game, s: GameSettings::default() };
-    out.push(("real-game-factory".into(), build(&mut pages, &scene, (Section::Game, None)).0));
+    let mut screen = build(&mut pages, &scene, (Section::Game, None)).0;
+    if let Layout::Page(p) = &mut screen.layout {
+        with_view(&scene, |view| dress(Section::Game, p, view, None));
+    }
+    out.push(("real-game-factory".into(), screen));
     out
 }
