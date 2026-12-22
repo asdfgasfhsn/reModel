@@ -1334,13 +1334,16 @@ no test runs, the rumble effects are stopped and dropped but the thread keeps
 sending zero rumble at 20 Hz to each pad. A player that never uses rumble
 never builds it, so nothing is sent to a pad.
 
-Games decoded: `stcc` and `indy500` (a level and a side each frame), `srallyc`
-(same idea, other numbers) and `daytona` (short pulses, about 100 ms). Others
+Hits and jolts rumble; the steady steering force does not, as it would only
+buzz. `daytona` rumbles on walls, other cars and rough ground, `srallyc` on
+crashes and hard jolts, `indy500` for as long as the car touches a wall, and
+`stcc`, `overrev` and `sgt24h`, which send only a steering force, when that
+force is thrown there and back (`sgt24h` seldom). The rule and the numbers are in
+docs/force-feedback.md, section 6. Other games
 with the setting on print an `ff` line saying their commands are not decoded.
-What each byte means on the real board is not confirmed, so which side a
-force is on and how it should feel are guesses: tune with `--ff-log FILE`, a
-line per game frame with a command (`frame raw=61 decoded=[0.14@-1] now=...
-motors=strong/weak sink=pad|none|off`; it works with no pad, and with the
+How it feels is not tested: tune with `--ff-log FILE`, a
+line per game frame with a command (`frame raw=df decoded=[kick:-1.00] now=1.00
+motors=strong/weak sink=pad|none|off`, the sign being the push, - left; it works with no pad, and with the
 setting off `sink=off`). Rumble stops in the Esc menu, photo mode and the
 launcher, when the game ends, on quitting and when the pad is disconnected.
 A pad with no force feedback gets one `ff` line and no rumble. Not tried with

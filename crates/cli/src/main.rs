@@ -7,6 +7,7 @@ mod catalogue_viewer;
 mod coverage;
 mod crawl;
 mod depth_check;
+mod ff_trace;
 mod flicker_check;
 mod gates;
 mod geo_check;
@@ -533,6 +534,12 @@ commands:
                       host time per shown frame with run-ahead AHEAD (0: off):
                       the real frame, copy, frames ahead, memory copied,
                       how often the inputs change (docs/run-ahead.md)
+  ff-trace FRAMES [from=F] [csv=FILE] [shots=F,F..] [writes=ADDR] [NAME=ADDR:TYPE]..
+                      the bytes a game sends its drive board in a scripted run
+                      (--input), a CSV line a frame beside the inputs and the
+                      RAM values named (u8 i8 u16 i16 u32 i32 f32); writes=ADDR:
+                      which code writes that word; source=1: which RAM
+                      bytes hold the command (docs/force-feedback.md)
   frame-cost FRAMES [from=F] [block=N] [draws=N] [csv=FILE] [aa=4|8]
              [temporal=50..100] [render=50|1x..] [depth=on] [bloom=N] [crt=N]
              [shading=vertex|pixel] [look=comic] [tex=mip|2..16]
@@ -1435,6 +1442,7 @@ fn main() -> ExitCode {
         "run-ahead-check" => cmd_run_ahead_check(&o, roms),
         "camera-scan" => cmd_camera_scan(&o, roms),
         "run-ahead-profile" => cmd_run_ahead_profile(&o, roms),
+        "ff-trace" => ff_trace::run(&o, roms),
         "frame-cost" => cmd_frame_cost(&o, roms),
         "latency" => cmd_latency(&o, roms),
         "run" => cmd_run(&o, roms),

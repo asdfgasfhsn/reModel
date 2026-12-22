@@ -22,6 +22,7 @@ make windows-close    # close the player windows on hidden (special) workspaces;
 make hidden-play SECS=30 GAME=vf2   # agents: run the player unseen for a fixed time and wait for it to end
 make perf-check       # unattended performance check of this machine, 7 to 8 minutes, one file to send back ("Performance check" below); AGAINST=PLAYER compares two builds
 make frame-cost GAME=daytona   # what each frame of a scripted run costs with no window, and the worst of them (docs/play.md, "What a frame costs")
+make ff-trace GAME=srallyc FF_OPTS="from=2400 source=1"   # what a game sends its drive board, a CSV line a frame beside the inputs and named RAM values (docs/force-feedback.md, section 7)
 make agent-setup      # a new worktree: link rom/, copy the EEPROMs, make out/scratch/agent-NAME, write out/agent.env (ART=1: pinned binary); prints what is available as JSON
 make agent-bin        # build once and keep a read-only remodel in out/bin/COMMIT/ for agents that never build
 make lock-test        # tools/lock's own tests (a private lock folder; part of make check)

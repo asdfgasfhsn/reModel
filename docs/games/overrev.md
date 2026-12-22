@@ -33,8 +33,9 @@ driver. A sit-down driving cabinet; no extra boards are needed.
   check." forever. *Unconfirmed:* that an empty slot reads as all ones on
   the real board (pull-ups); it's the reading the game's code expects.
 - *Confirmed (by running it):* no drive board: `0x1C00006` is never read.
-  The game writes `0x1C00008` every frame. *Unconfirmed:* what (lamps,
-  presumably).
+  The game writes the byte at `0x1C0000A` every frame: a steering force in bits 4-7 (level) and 1
+  (side), the lamps in the rest (*confirmed from the code, then by running it*, 2026-12-23;
+  docs/force-feedback.md, section 7.5).
 - *Confirmed (from the input test, then by scripted runs):* port
   `0x1C00002` bit 0 coin (one coin a credit by default), 2 test, 3
   service, 6 start; port `0x1C00004` bit 0 view (cycles chase, cockpit and

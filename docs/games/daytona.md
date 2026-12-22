@@ -518,7 +518,8 @@ carries the grid and the roster.
    FM chip's clock), envelopes, the level of attract against the race.
 4. `vcop` and `desert` on the same board model (`vcop`'s chips have
    daytona's layout, sound board included).
-5. The drive board (register 17's queue); then a player view of linked
+5. The drive board (register 17's queue; its commands are worked out in
+   docs/force-feedback.md, section 7.2); then a player view of linked
    cabinets.
 
 ## Clones that are variants

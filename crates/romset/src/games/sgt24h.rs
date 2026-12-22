@@ -31,7 +31,7 @@ pub static SGT24H: Game = Game {
     sky: None,
     controls: CONTROLS,
     drive_board: None,
-    force_feedback: None,
+    force_feedback: Some(crate::FfProtocol::LampByte),
     link_board: None,
     parent: None,
     // The I/O TYPE setting (game assignments, A to E), a 16-bit word at
