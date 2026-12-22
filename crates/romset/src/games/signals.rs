@@ -31,6 +31,8 @@
 //! - `raw`: the number itself (a gear, a lap).
 //! - `field N` or `field ADDR:WIDTH` (`game.position` only): the word is a
 //!   place from 1 in a field of that many; 1 reads 1.0 and last 0.0.
+//!   `field N from0`: the word counts from 0 (the cars ahead: 0 is first,
+//!   N-1 last), for a game that keeps it so.
 //!
 //! `gate` says the game is being played, not attracting or finished: while
 //! the gate lines are present and none holds, no `game.*` level exists (a
@@ -387,6 +389,8 @@ pub enum Scale {
     Raw,
     /// `field N`: a place from 1.
     Field(f64),
+    /// `field N from0`: a place counted from 0.
+    Field0(f64),
     /// `field ADDR:WIDTH`: the place, and the size of the field in a word.
     FieldWord(Word),
     /// `over ADDR:WIDTH`: the word over a maximum the game keeps in another.
@@ -586,6 +590,15 @@ pub fn parse(text: &str) -> Result<Table, String> {
                 ["raw"] => Scale::Raw,
                 ["over", m] => Scale::Over(self::word(m, &bad)?),
                 ["over", ..] => return Err(bad("want over ADDR:WIDTH")),
+                ["field", f, "from0"] => {
+                    if canon != "game.position" {
+                        return Err(bad("field is for game.position"));
+                    }
+                    match number(f) {
+                        Some(n) if n >= 2.0 => Scale::Field0(n),
+                        _ => return Err(bad("field N from0 wants a number of at least 2")),
+                    }
+                }
                 ["field", f] => {
                     if canon != "game.position" {
                         return Err(bad("field is for game.position"));
@@ -615,10 +628,10 @@ pub fn parse(text: &str) -> Result<Table, String> {
                         .ok_or_else(|| bad("the scale is LO HI, MAX, OP N, over ADDR:WIDTH, raw or field"))?,
                 ),
             };
-            if canon == "game.position" && !matches!(scale, Scale::Field(_) | Scale::FieldWord(_) | Scale::Raw) {
+            if canon == "game.position" && !matches!(scale, Scale::Field(_) | Scale::Field0(_) | Scale::FieldWord(_) | Scale::Raw) {
                 return Err(bad("game.position wants field N, field ADDR:WIDTH or raw"));
             }
-            if matches!(scale, Scale::Field(_) | Scale::FieldWord(_)) && canon != "game.position" {
+            if matches!(scale, Scale::Field(_) | Scale::Field0(_) | Scale::FieldWord(_)) && canon != "game.position" {
                 return Err(bad("field is for game.position"));
             }
             t.levels[i] = Some(LevelDef { word, scale, valid });
@@ -650,6 +663,7 @@ impl LevelDef {
             Scale::Test(c) => c.holds(v) as u8 as f64,
             Scale::Raw => v,
             Scale::Field(n) => field(v, *n)?,
+            Scale::Field0(n) => field(v + 1.0, *n)?,
             Scale::FieldWord(w) => field(v, w.read(port)?)?,
             Scale::Over(w) => over(v, w.read(port)?)?,
         };
@@ -924,6 +938,14 @@ mod tests {
         assert_eq!(level(&t, &f, "game.lap"), Some(3.0 / 7.0));
         set16(&mut f, 6, 0xFFFF);
         assert_eq!(level(&t, &f, "game.lap"), None);
+        // A field counted from 0 (cars ahead): 0 is first, N-1 last.
+        let z = parse("game.position|0x500004:b|field 15 from0|n\n").unwrap();
+        f.ram[4] = 0;
+        assert_eq!(level(&z, &f, "game.position"), Some(1.0));
+        f.ram[4] = 14;
+        assert_eq!(level(&z, &f, "game.position"), Some(0.0));
+        f.ram[4] = 15;
+        assert_eq!(level(&z, &f, "game.position"), None);
         // A field read from the game.
         let w = parse("game.position|0x500004:b|field 0x500008:b|n\n").unwrap();
         f.ram[4] = 2;
@@ -1257,5 +1279,55 @@ mod tests {
         let end = doc.find(b).expect("end marker");
         let want = signals_table();
         assert_eq!(doc[start..end].trim(), want.trim(), "regenerate the table:\n{want}");
+    }
+
+    /// Daytona USA's table, on its real words: the place word (cars ahead,
+    /// 39 last of 40) gives the place and the pass events; the speed's top
+    /// (320) stays under the 0.9 end of the frames' streaks bind.
+    #[test]
+    fn daytona_reads_its_place_and_fires_the_pass_events() {
+        struct Ram(Vec<u8>);
+        impl SignalPort for Ram {
+            fn signal_ram(&self, addr: u32, len: usize) -> Option<&[u8]> {
+                let o = addr.checked_sub(0x500000)? as usize;
+                self.0.get(o..o + len)
+            }
+            fn signal_outputs(&self) -> &[u8] {
+                &[]
+            }
+            fn signal_controls(&self) -> crate::signal_port::ControlSignals {
+                Default::default()
+            }
+        }
+        let t = parse(crate::games::signals_text(&crate::scopes::GameKey::of(crate::games::ALL.iter().find(|g| g.id == "daytona").unwrap()))).unwrap();
+        let put = |ram: &mut Ram, addr: usize, v: u16| ram.0[addr - 0x500000..addr - 0x500000 + 2].copy_from_slice(&v.to_le_bytes());
+        let mut ram = Ram(vec![0; 0x8000]);
+        let mut st = EventState::default();
+        let mut step = |ram: &Ram| {
+            let v = t.read(ram);
+            (v.levels, st.step(&v.levels, &v.raw))
+        };
+        let at = |n: &str| LEVELS.iter().position(|l| *l == n).unwrap();
+        // Attract: the clock 0, the gate shut, no level.
+        assert_eq!(step(&ram).0[at("game.position")], None);
+        // The race: the clock running, last of 40 (39 cars ahead): no event on the first sample.
+        put(&mut ram, 0x5010D0, 0xC80);
+        put(&mut ram, 0x5051EC, 39);
+        let (l, e) = step(&ram);
+        assert_eq!(l[at("game.position")], Some(0.0));
+        assert_eq!((event(&e, "event.overtake"), event(&e, "event.overtaken")), (Some(0.0), Some(0.0)));
+        // Passing a car (39 to 38, the digits 40/40 to 39/40).
+        put(&mut ram, 0x5051EC, 38);
+        let (l, e) = step(&ram);
+        assert!((l[at("game.position")].unwrap() - 1.0 / 39.0).abs() < 1e-6);
+        assert_eq!((event(&e, "event.overtake"), event(&e, "event.overtaken")), (Some(1.0), Some(0.0)));
+        // Passed back.
+        put(&mut ram, 0x5051EC, 39);
+        let (_, e) = step(&ram);
+        assert_eq!((event(&e, "event.overtake"), event(&e, "event.overtaken")), (Some(0.0), Some(1.0)));
+        // The top speed seen, 320 km/h, is under the end of the streaks bind (0.9 of the range).
+        put(&mut ram, 0x505198, 320);
+        let sp = step(&ram).0[at("game.speed")].unwrap();
+        assert!(sp < 0.9 && sp > 0.85, "{sp}");
     }
 }
