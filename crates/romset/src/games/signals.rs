@@ -628,7 +628,9 @@ pub fn parse(text: &str) -> Result<Table, String> {
                         .ok_or_else(|| bad("the scale is LO HI, MAX, OP N, over ADDR:WIDTH, raw or field"))?,
                 ),
             };
-            if canon == "game.position" && !matches!(scale, Scale::Field(_) | Scale::Field0(_) | Scale::FieldWord(_) | Scale::Raw) {
+            if canon == "game.position"
+                && !matches!(scale, Scale::Field(_) | Scale::Field0(_) | Scale::FieldWord(_) | Scale::Raw)
+            {
                 return Err(bad("game.position wants field N, field ADDR:WIDTH or raw"));
             }
             if matches!(scale, Scale::Field(_) | Scale::Field0(_) | Scale::FieldWord(_)) && canon != "game.position" {
@@ -1299,8 +1301,13 @@ mod tests {
                 Default::default()
             }
         }
-        let t = parse(crate::games::signals_text(&crate::scopes::GameKey::of(crate::games::ALL.iter().find(|g| g.id == "daytona").unwrap()))).unwrap();
-        let put = |ram: &mut Ram, addr: usize, v: u16| ram.0[addr - 0x500000..addr - 0x500000 + 2].copy_from_slice(&v.to_le_bytes());
+        let t = parse(crate::games::signals_text(&crate::scopes::GameKey::of(
+            crate::games::ALL.iter().find(|g| g.id == "daytona").unwrap(),
+        )))
+        .unwrap();
+        let put = |ram: &mut Ram, addr: usize, v: u16| {
+            ram.0[addr - 0x500000..addr - 0x500000 + 2].copy_from_slice(&v.to_le_bytes())
+        };
         let mut ram = Ram(vec![0; 0x8000]);
         let mut st = EventState::default();
         let mut step = |ram: &Ram| {
