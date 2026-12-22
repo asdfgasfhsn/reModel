@@ -165,15 +165,32 @@ fn zigzag(a: f32, b: f32, mut e: f32, out: &mut Vec<Piece>) {
     let q = p - h;
     out.push(Piece { u: [a, p], len: p - a });
     out.push(Piece { u: [p, q], len: h });
-    // An odd pixel (`band_pieces` only gives one to a span of 100+ columns) is spread over
-    // the last piece: one pixel in a hundred or more.
+    // An odd pixel (`band_pieces` only gives one to a span of 200+ columns) goes on the last
+    // piece, which is about half the span or more: one pixel in a hundred or fewer.
     out.push(Piece { u: [q, b], len: b - q + (e - 2.0 * h) });
+}
+
+/// Each tile span's part of the part period `rem` (indexed like `spans`, 0 for folds): whole
+/// pixels by largest remainder, so they total `rem` exactly and none is wider than its tile.
+fn tile_parts(spans: &[Span], rem: f32) -> Vec<f32> {
+    let per: f32 = spans.iter().filter(|s| s.tile).map(|s| s.b - s.a).sum();
+    let ideal: Vec<f32> = spans.iter().map(|s| if s.tile { rem * (s.b - s.a) / per } else { 0.0 }).collect();
+    let mut parts: Vec<f32> = ideal.iter().map(|x| x.floor()).collect();
+    let mut left = rem - parts.iter().sum::<f32>();
+    let mut order: Vec<usize> = (0..spans.len()).filter(|&i| spans[i].tile).collect();
+    order.sort_by(|&i, &j| (ideal[j] - parts[j]).total_cmp(&(ideal[i] - parts[i])));
+    while left >= 1.0 {
+        let Some(&i) = order.iter().find(|&&i| parts[i] < spans[i].b - spans[i].a) else { break };
+        parts[i] += 1.0;
+        left -= 1.0;
+    }
+    parts
 }
 
 /// Each fold span's share of `rem` pixels, whole and never negative, totalling `rem`: in pairs
 /// of pixels by largest remainder, so no span is stretched by an odd pixel. An odd pixel goes
-/// to the widest fold span if it has 100 or more columns (one in a hundred); with none that
-/// wide the band cannot take an odd `rem` (None, the caller tries one pixel less).
+/// to the widest fold span if it has 200 or more columns (`zigzag` lands it on a piece about
+/// half the span: one pixel in a hundred); with none that wide the band cannot take an odd `rem` (None, the caller tries one pixel less).
 fn fold_shares(spans: &[Span], rem: f32) -> Option<Vec<f32>> {
     let folds: Vec<f32> = spans.iter().filter(|s| !s.tile).map(|s| s.b - s.a).collect();
     if folds.is_empty() {
@@ -183,7 +200,7 @@ fn fold_shares(spans: &[Span], rem: f32) -> Option<Vec<f32>> {
     let pairs = (rem / 2.0).floor();
     let odd = rem - pairs * 2.0;
     let widest = folds.iter().cloned().fold(0.0f32, f32::max);
-    if odd > 0.0 && widest < 100.0 {
+    if odd > 0.0 && widest < 200.0 {
         return None;
     }
     let ideal: Vec<f32> = folds.iter().map(|w| pairs * w / total).collect();
@@ -219,8 +236,7 @@ pub fn band_pieces(spans: &[Span], aw: f32, e: f32, limit: bool) -> Option<Vec<P
     }
     let mut pieces: Vec<Piece> = Vec::new();
     let mut x = 0.0f32;
-    let last_tile = spans.iter().rposition(|s| s.tile);
-    let mut tile_left = rem;
+    let parts = if fold > 0.0 || per <= 0.0 { vec![0.0; spans.len()] } else { tile_parts(spans, rem) };
     let shares = fold_shares(spans, rem)?;
     let mut fi = 0;
     for (i, s) in spans.iter().enumerate() {
@@ -230,16 +246,7 @@ pub fn band_pieces(spans: &[Span], aw: f32, e: f32, limit: bool) -> Option<Vec<P
         }
         if s.tile {
             // A band with no fold span takes the part period at the ends of each run.
-            // The last tile takes what the others leave, so the parts total `rem` exactly.
-            let part = if fold > 0.0 || per <= 0.0 {
-                0.0
-            } else if Some(i) == last_tile {
-                tile_left
-            } else {
-                let p = (rem * w / per).floor();
-                tile_left -= p;
-                p
-            };
+            let part = parts[i];
             let first = (part / 2.0).floor();
             if first > 0.0 {
                 pieces.push(Piece { u: [s.b - first, s.b], len: first });
@@ -352,12 +359,10 @@ pub fn max_extension(art: &Art, want: f32) -> f32 {
         }
         e = next;
     }
-    let mut tries = 0;
-    while e > 0.0 && rows_for(art, &segs, e).is_none() && tries < 4000 {
-        // One pixel at a time first (an odd width may not fit), then in coarser steps.
-        let step = if tries < 8 { 1.0 } else { (want / 200.0).max(1.0).floor() };
-        e = (e - step).max(0.0);
-        tries += 1;
+    // The widest width the bands take: down one pixel at a time (an odd width may be refused
+    // where the next one down is not).
+    while e > 0.0 && rows_for(art, &segs, e).is_none() {
+        e -= 1.0;
     }
     e
 }
@@ -501,8 +506,8 @@ pub fn lint(art: &Art, boxes: &[(String, [f32; 4])]) -> Vec<Issue> {
     let why = segments_why(art);
     if let Ok(segs) = why {
         let wh = (f.y1 - f.y0).max(1.0);
-        let e = max_extension(art, wh).max(1.0);
-        if let Some(rows) = rows_for(art, &segs, e) {
+        let e = max_extension(art, wh);
+        if let Some(rows) = rows_for(art, &segs, e).filter(|_| e >= 1.0) {
             let rows: Vec<(f32, f32, crate::layout::Row)> = segs
                 .iter()
                 .zip(&rows)
@@ -867,9 +872,9 @@ mod tests {
             assert!(sh.iter().all(|s| *s >= 0.0 && s % 2.0 == 0.0), "{rem}: {sh:?}");
             assert_eq!(sh.iter().sum::<f32>(), rem);
         }
-        // Narrow spans cannot take an odd pixel without a stretch; a 100+ column span can.
+        // Narrow spans cannot take an odd pixel without a stretch; a 200+ column span can.
         assert!(fold_shares(&sp, 3.0).is_none());
-        let wide = [Span { a: 100.0, b: 230.0, tile: false }, Span { a: 300.0, b: 326.0, tile: false }];
+        let wide = [Span { a: 100.0, b: 330.0, tile: false }, Span { a: 400.0, b: 426.0, tile: false }];
         let sh = fold_shares(&wide, 7.0).unwrap();
         assert_eq!(sh.iter().sum::<f32>(), 7.0);
         assert!(sh[1] % 2.0 == 0.0 && sh[0] % 2.0 == 1.0, "{sh:?}");
@@ -878,6 +883,30 @@ mod tests {
         let e = max_extension(&a, 101.0);
         assert!(e > 0.0 && e % 2.0 == 0.0, "{e}");
         assert!(rows_for(&a, &segments(&a).unwrap(), e).is_some());
+    }
+
+    #[test]
+    fn the_widest_valid_width_is_found_whatever_the_parity() {
+        // A narrow fold and a 10 px tile under extend_max: odd widths are refused, even ones taken.
+        let a = art("extend = top 492-552\nextend = bottom 600-610 tile\nextend_max = 4:1\n");
+        for want in [1201.0, 1200.0, 1001.0, 1000.0, 301.0, 300.0] {
+            assert_eq!(max_extension(&a, want), 300.0, "{want}");
+        }
+        // Below the tile's edge limit the answer is still the widest the rows take.
+        let segs = segments(&a).unwrap();
+        let e = max_extension(&a, 299.0);
+        assert!(e > 0.0 && rows_for(&a, &segs, e).is_some());
+        assert!((e as i32 + 1..=299).all(|w| rows_for(&a, &segs, w as f32).is_none()));
+    }
+
+    #[test]
+    fn a_tiny_tile_is_never_given_a_part_wider_than_itself() {
+        let sp = [Span { a: 10.0, b: 11.0, tile: true }, Span { a: 100.0, b: 400.0, tile: true }];
+        for rem in 0..300 {
+            let t = tile_parts(&sp, rem as f32);
+            assert_eq!(t.iter().sum::<f32>(), rem as f32);
+            assert!(t[0] <= 1.0 && t[1] <= 300.0, "{rem}: {t:?}");
+        }
     }
 
     #[test]
