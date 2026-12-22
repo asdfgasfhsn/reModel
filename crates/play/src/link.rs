@@ -846,6 +846,12 @@ mod tests {
         fn frames(&self) -> u64 {
             0
         }
+        fn loads(&self) -> u64 {
+            0
+        }
+        fn signal_port(&self) -> &dyn romset::signal_port::SignalPort {
+            unreachable!("no bezel surround reads this machine")
+        }
         fn run_frame(&mut self) -> Result<(), ()> {
             Ok(())
         }
