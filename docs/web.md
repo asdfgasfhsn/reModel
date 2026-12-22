@@ -469,7 +469,8 @@ frame's side channel as words (`GeoEngine::light`,
 bytes a polygon), and with smooth motion `betweenLight`, one per
 in-between (`GeoEngine::between` replays each with the side channel,
 `smooth::Frame::render_lit`; `GeoEngine::between_light`).
-`set_geo_frame(stream, points, between, light, between_light)` takes them
+`set_geo_frame(stream, points, between, light, between_light, z_low,
+between_z_low)` takes them
 as optional trailing arguments and hands the one that goes with the
 stream drawn to the renderer (`Renderer::set_light_frame`), so the
 in-betweens are shaded at the level of the frames around them. With
@@ -533,6 +534,13 @@ The 2D layers stay on the game's frames. It adds one game frame (about
   k / n of the way) and sends them with it, and the page draws the one
   nearest each refresh. That costs the worker n geometrizer passes a
   frame whether or not each is shown.
+
+**2A games' polygon order.** The renderer sorts a 2A game's polygons by the bits of z
+the raster stream drops (docs/hw/geometrizer.md section 4.7). The worker sends them with
+each `frame` reply, `zLow` for the stream and `betweenZLow` for each in-between
+(`GeoEngine::z_low`, `GeoEngine::between_z_low`: a byte per stream word, 25-36 KB a
+frame in three 2A games, transferred), and the page hands the one that goes with the stream drawn to the
+renderer. Other boards' games send them empty.
 
 *Unconfirmed:* the module type-checks for WebAssembly, but the browser
 build hasn't been run with it, so its cost there (a pass natively is

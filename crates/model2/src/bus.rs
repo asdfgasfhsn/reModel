@@ -2584,6 +2584,17 @@ mod tests {
         b
     }
 
+    /// Only Model 2A keeps the bits of z its raster stream drops.
+    #[test]
+    fn only_2a_keeps_the_low_bits_of_z() {
+        for (game, keeps) in
+            [("srallyc", true), ("vf2", true), ("daytona", false), ("indy500", false), ("topskatr", false)]
+        {
+            let b = bus(game);
+            assert_eq!((b.board == Board::Model2A, b.geo.engine().keeps_z_low()), (keeps, keeps), "{game}");
+        }
+    }
+
     /// `peek` shows the output registers as bytes at `OUTPUT_WINDOW + N`: the
     /// original board's 64, the later boards' 16, and nothing past the end.
     #[test]

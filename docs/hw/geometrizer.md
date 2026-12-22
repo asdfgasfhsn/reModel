@@ -388,6 +388,20 @@ the low 8 bits. The rule (`raster::group_keys`), in each window:
   of the seven 2A games and `manxttc`: 4,427 of
   201,590 groups of different keys (2.2%) are such chains, most in `vf2`; the longest runs over 3,469 steps
   at z 0.72, 0.03% of its depth. See them: `FLICKER_OPTS=--chains`.
+- **So any polygon that passes can join two for a frame, and the farther of them then shows if it
+  is later in the list**, the symptom of issue #56 again. *Confirmed (by running it)* to be rare: over
+  the same 15 stretches a polygon covered one nearer than it by both limits in 23 frames of some 5,900, 145 pixels
+  in all, 32 at most in a frame (`vf2` 19 frames, `vcop2` 2, `dynamcop` 2, the others none); in three more stretches (frames
+  5000-5399 of `vf2`, `dynamcop`, `skytargt`) 15 frames, all `vf2`, 82 pixels. See them:
+  `FLICKER_OPTS=--misdrawn`. Joining only polygons that overlap on the screen was tried: it left 1 pixel in all 18.
+  Not adopted, as the effect is so small; it is what to do should a game show it.
+- **Nearer than about z 4 the 0.0001 is coarser than a step of the stream's 24 bits**, so layers
+  that the old sort told apart go by the list there. Compared with it (`--against f24-new`) over frames 3000-3399,
+  4000-4399 and 5000-5399 of `vf2`, `dynamcop` and `skytargt`: nearer than 4, 51 pairs of polygons change, 665 pixels in all,
+  none in `skytargt`, 58 pixels at most for a pair in a frame. Every one was looked at: they are where a character's own parts meet
+  (elbow, neck, hair, fist), and none is plainly wrong. The two that show most: `vf2`'s neck covers the edge of the
+  collar behind it in frame 4091 alone (26 and 13 pixels), and a pale sliver at an elbow of `dynamcop` is larger in 4286 (15).
+  Which is the board's picture is *unconfirmed*. None of them is in the HUD.
 - *Confirmed (by running it):* why the second limit. The red lettering of `srallyc`'s
   "SEGA SATURN" boards (`80fc38/80f062`, drawn from RAM) is 0.000034 to 0.000038 **behind** its
   board (`09ce76/09d806`) and comes later in the list, at any distance: 9 steps at 42 units,
@@ -421,8 +435,12 @@ the low 8 bits. The rule (`raster::group_keys`), in each window:
 **Where the bits go.** Beside the stream, never in it: `Engine::z_low`, one byte per stream
 word. The stream, the state hashes and save states are the same as without (streams compared word
 for word over those stretches). A loaded state has none until its next frame, which until then is
-sorted by the stream's z. So is the web player's picture when its geometrizer runs in a worker
-(the bits aren't sent), and a scene saved before this.
+sorted by the stream's z. So is a scene saved before this. The web player's geometry worker sends
+the bits with each stream (docs/web.md).
+
+**No 2A frame goes without.** 2A's geometrizer is a fixed function with no program to run, so its
+frames always go through the native one, which keeps the bits: the chip paths (`Engine::process`,
+`process_check_tgp`), which don't, are never used for it (`Engine::set_mode` does nothing there).
 
 **Which boards.** Only 2A. The original Model 2 has a fixed-function geometrizer as well, and
 could; 2B's and 2C's program drops the bits itself, so there the chip and

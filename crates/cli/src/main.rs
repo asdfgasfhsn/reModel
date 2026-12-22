@@ -342,8 +342,15 @@ commands:
                        (the polygons there). --moving: order flips while the
                        camera moves too; --pops: models that come and go
                        inside the picture; --rule NAME: another sort rule
-                       (f24-new, the renderer's; f24-old, f32-new, f32-old,
-                       mN-new, mN-old, gapN); --decals (any capture): windows
+                       (gap32-100, the renderer's on Model 2A; f24-new, its on
+                       the other boards; f24-old, f32-new, f32-old, mN-new,
+                       mN-old, gapN, gapN-D: keys closer than N steps, or
+                       D millionths in depth, are equal); --against NAME:
+                       what shows by --rule's rule and not by this one, with
+                       crops; --chains: how far the groups of close keys
+                       reach (2A); --misdrawn: where a polygon covers one
+                       that is nearer by the rule's own limits (2A);
+                       --decals (any capture): windows
                        and signs on their walls, and which rules hide them
                        (docs/hw/geometrizer.md 4.6)
   depth-check [DIR] [OUT]
@@ -2645,7 +2652,7 @@ fn cmd_flicker_check(o: &Opts, roms: &RomSet) -> ExitCode {
         shots: Vec::new(),
         probes: Vec::new(),
     };
-    let (mut decals, mut pops, mut chains) = (false, false, false);
+    let (mut decals, mut pops, mut chains, mut misdrawn) = (false, false, false, false);
     let mut i = 1;
     while i < args.len() {
         let (flag, value) = (args[i].clone(), args.get(i + 1).cloned().unwrap_or_default());
@@ -2658,6 +2665,10 @@ fn cmd_flicker_check(o: &Opts, roms: &RomSet) -> ExitCode {
             }
             ("--decals", _) => {
                 decals = true;
+                1
+            }
+            ("--misdrawn", _) => {
+                misdrawn = true;
                 1
             }
             ("--chains", _) => {
@@ -2729,6 +2740,8 @@ fn cmd_flicker_check(o: &Opts, roms: &RomSet) -> ExitCode {
         flicker_check::decals(&root, roms.game.id, &opts)
     } else if let Some(other) = opts.against {
         flicker_check::against(&root, windows, &out, other, &opts)
+    } else if misdrawn {
+        flicker_check::misdrawn_all(&root, windows, roms.game.id, &opts)
     } else if chains {
         flicker_check::chains(&root, roms.game.id, &opts)
     } else if pops {

@@ -379,9 +379,6 @@ enum Phase {
     Frame { start: u64, last_activity: u64 },
 }
 
-/// One frame of a native geometrizer (`run` is its `run_frame`) over `list`
-/// and polygon memory `poly`: the raster words it makes (no NOPs) and
-/// whether it wrote polygon RAM.
 /// Drop the no-ops from a frame's stream, and their entries from `z_low`
 /// (when kept: empty, or as long as the stream).
 pub(crate) fn drop_nops(out: &mut Vec<u32>, z_low: &mut Vec<u8>) {
@@ -393,6 +390,9 @@ pub(crate) fn drop_nops(out: &mut Vec<u32>, z_low: &mut Vec<u8>) {
     out.retain(|&w| w != RASTER_NOP);
 }
 
+/// One frame of a native geometrizer (`run` is its `run_frame`) over `list`
+/// and polygon memory `poly`: the raster words it makes (no NOPs) and
+/// whether it wrote polygon RAM.
 fn native_frame<'a>(
     run: impl FnOnce(&mut crate::geo_native::Io),
     list: &'a mut ListDma<'_>,
@@ -903,7 +903,7 @@ impl Geometrizer {
     /// Keep the bits of z the raster stream drops ([`Engine::z_low`]; the
     /// local engine): for 2A, where the renderer sorts by them.
     pub fn set_z_low(&mut self, on: bool) {
-        self.engine_mut().keep_z_low = on;
+        self.engine_mut().set_z_low(on);
     }
 
     /// The smooth motion data of [`Geometrizer::last_frame`]'s frame
@@ -1501,6 +1501,18 @@ impl Engine {
             #[cfg(not(target_arch = "wasm32"))]
             self.sharc_jit.copied();
         }
+    }
+
+    /// Keep the bits of z the stream drops ([`Engine::z_low`]), from the next
+    /// frame: for 2A, where the renderer sorts by them
+    /// (docs/hw/geometrizer.md section 4.7).
+    pub fn set_z_low(&mut self, on: bool) {
+        self.keep_z_low = on;
+    }
+
+    /// Whether it keeps them.
+    pub fn keeps_z_low(&self) -> bool {
+        self.keep_z_low
     }
 
     /// Smooth motion (docs/hw/geometrizer.md, "Smooth motion"): from the
@@ -2294,6 +2306,87 @@ mod tests {
         let mut nothing = object.to_vec();
         carry_window(&mut nothing, &mut Vec::new(), None);
         assert_eq!(nothing, object);
+    }
+
+    /// Which words of a raster stream are view-space z.
+    fn z_words(s: &[u32]) -> Vec<bool> {
+        let mut z = vec![false; s.len()];
+        let mut i = 0;
+        while i < s.len() {
+            let w = s[i];
+            i += 1;
+            match (w >> 24, w & 0xf) {
+                (0xff, 0x3) => i += 6,
+                (0xff, 0x8) => i += 1,
+                (0xff, 0x4) => i += 2 + s[i + 1] as usize,
+                (0xff, 0x1) => {
+                    (z[i + 4], z[i + 7]) = (true, true);
+                    i += 8;
+                    while i < s.len() && s[i] >> 24 != 0xff && s[i] & 3 != 0 {
+                        let quad = s[i] & 1 != 0;
+                        z[i + 5] = true;
+                        if quad {
+                            z[i + 8] = true;
+                        }
+                        i += if quad { 9 } else { 6 };
+                    }
+                }
+                _ => {}
+            }
+        }
+        z
+    }
+
+    /// The bits of z a 2A engine keeps, from the list to the drawing: they
+    /// stay beside the stream and change nothing else (not the stream, not a
+    /// save state), an in-between has its own, and a loaded state none.
+    #[test]
+    fn a_2a_engine_keeps_the_low_bits_of_z_beside_its_stream() {
+        use crate::light::test_scene;
+        // Objects and direct data, with a no-op before them.
+        let list = |z: f32| {
+            let mut l = vec![0];
+            l.extend(test_scene::list(0));
+            // The matrix's last word: how far off the objects are.
+            let at = l.iter().position(|&w| w == test_scene::f(10.0)).unwrap();
+            l[at] = test_scene::f(z);
+            l.iter().flat_map(|w| w.to_le_bytes()).chain(std::iter::repeat(0)).take(0x2_0000).collect::<Vec<u8>>()
+        };
+        let run = |keep: bool| {
+            let mut e = Engine::new(test_scene::rom(20), Core::Fixed);
+            e.set_z_low(keep);
+            e.set_smooth(true);
+            for z in [10.1, 10.3] {
+                e.run_job(Job::Frame { buffer: list(z), booted: true, read_ptr: 0, jumps: Vec::new() });
+            }
+            e
+        };
+        let (on, off) = (run(true), run(false));
+        assert!(on.stream.len() > 100 && !on.stream.contains(&RASTER_NOP));
+        assert_eq!(on.stream, off.stream);
+        assert_eq!((on.z_low.len(), off.z_low.len()), (on.stream.len(), 0));
+        let z = z_words(&on.stream);
+        assert!(on.z_low.iter().zip(&z).all(|(&l, &z)| z || l == 0), "only beside z words");
+        assert!(on.z_low.iter().filter(|&&l| l != 0).count() > z.iter().filter(|&&z| z).count() / 2);
+        // The direct data's corner, 12 units away, has none to drop; the
+        // objects' first corner is the matrix's z, to the bit.
+        let first = z.iter().position(|&z| z).unwrap();
+        assert_eq!(on.stream[first] << 8 | on.z_low[first] as u32, test_scene::f(10.3));
+        assert_eq!(on.z_low[z.iter().rposition(|&z| z).unwrap()], 0);
+        // In-betweens: at the frame's own transforms, the engine's drawing.
+        let f = on.smooth_frame().unwrap();
+        let same = f.render_values(f.plan.values(1.0));
+        assert_eq!((&same.stream, &same.z_low), (&on.stream, &on.z_low));
+        let half = f.render(0.5).unwrap();
+        assert_eq!(half.z_low.len(), half.stream.len());
+        assert_ne!(half.z_low, on.z_low);
+        assert!(off.smooth_frame().unwrap().render(0.5).unwrap().z_low.is_empty());
+        // Save states neither hold them nor differ by them.
+        let state = state::to_bytes(&on);
+        assert!(state == state::to_bytes(&off));
+        let mut back = run(true);
+        state::State::load(&mut back, &mut state::Reader::new(&state)).unwrap();
+        assert!(back.z_low.is_empty() && back.stream == on.stream);
     }
 
     /// The bits of z beside the stream stay at their z words' places when

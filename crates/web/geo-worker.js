@@ -13,11 +13,13 @@
 //                                       one frame's job, at vblank; steps:
 //                                       in-betweens wanted (smooth motion)
 // and gets back {type: "frame", stream, points, between, light,
-// betweenLight} per frame job (between: with smooth motion and steps over
+// betweenLight, zLow, betweenZLow} per frame job (between: with smooth motion and steps over
 // 1, the frame's in-betweens at k / steps of the way from the frame
 // before, GeoEngine::between; light: with the side channel on, the frame's
 // lighting side channel as words, GeoEngine::light, and betweenLight each
-// in-between's, GeoEngine::between_light; all transferred), without
+// in-between's, GeoEngine::between_light; zLow and betweenZLow: on 2A games
+// the bits of z the streams drop, which the page sorts by, GeoEngine::z_low
+// and between_z_low; all transferred), without
 // stream and points for a frame overtaken by later ones it already holds
 // (the page counts the replies: it lets the game run at most a couple of
 // frames ahead of this worker, docs/web.md). Jobs that arrive
@@ -53,12 +55,15 @@ function run(m) {
   if (!pending.some((p) => p.type === "frame")) {
     const t1 = performance.now();
     const between = m.steps > 1 ? engine.between(m.steps) : undefined;
+    const zLow = engine.z_low();
+    const betweenZLow = between && zLow.length ? engine.between_z_low() : undefined;
     const lit = light ? engine.light() : undefined;
     const betweenLight = light && between ? engine.between_light() : undefined;
     spent += performance.now() - t1;
-    const buffers = [stream.buffer, points.buffer, ...[...(between ?? []), ...(betweenLight ?? [])].map((b) => b.buffer)];
+    const lists = [between, betweenLight, betweenZLow].flatMap((l) => [...(l ?? [])]);
+    const buffers = [stream, points, zLow, ...lists].map((b) => b.buffer);
     if (lit) buffers.push(lit.buffer);
-    postMessage({ type: "frame", stream, points, between, light: lit, betweenLight }, buffers);
+    postMessage({ type: "frame", stream, points, between, light: lit, betweenLight, zLow, betweenZLow }, buffers);
   } else postMessage({ type: "frame" });
   if (++frames % 60 === 0) {
     postMessage({ type: "stats", msPerFrame: spent / 60 });

@@ -43,7 +43,9 @@
 //! polygons of which one shows where the other did, with the frame where most
 //! pixels changed and its crops (the other rule's picture, then this one's).
 //!
-//! `--chains` reports how far the renderer's groups of close keys reach.
+//! `--chains` reports how far the renderer's groups of close keys reach, and
+//! `--misdrawn` what that costs: the pixels where a polygon shows over one that
+//! is nearer by both of the rule's limits.
 
 use model2::capture::{self, Frame};
 use model2::raster::{self, Placed, Poly};
@@ -100,7 +102,7 @@ pub struct Rule {
 }
 
 /// The rules by name; the first is the renderer's for the stream's keys alone.
-pub const RULES: [(&str, Rule); 7] = [
+pub const RULES: [(&str, Rule); 8] = [
     ("f24-new", Rule { precision: Precision::F24, old: false }),
     ("f24-old", Rule { precision: Precision::F24, old: true }),
     ("f32-new", Rule { precision: Precision::F32, old: false }),
@@ -108,7 +110,11 @@ pub const RULES: [(&str, Rule); 7] = [
     ("m12-new", Rule { precision: Precision::Bits(12), old: false }),
     ("gap32", Rule { precision: Precision::Gap(32), old: false }),
     ("m12-old", Rule { precision: Precision::Bits(12), old: true }),
+    ("gap32-100", Rule { precision: SHIPPED, old: false }),
 ];
+
+/// The renderer's rule where the capture has the low bits.
+const SHIPPED: Precision = Precision::Near(raster::KEY_GAP, (raster::KEY_NEAR * 1e6 + 0.5) as u32);
 
 impl Rule {
     pub fn parse(s: &str) -> Option<Rule> {
@@ -308,6 +314,12 @@ impl Drawn {
     fn id(&self, pixel: usize) -> Option<Id> {
         let k = *self.owner.get(pixel)? as usize;
         Some(self.ids.get(&self.polys[self.placed.get(k)?.poly].at)?.id)
+    }
+
+    /// The full depth key of the polygon a pixel shows (0: none).
+    fn depth(&self, pixel: usize) -> f32 {
+        let k = self.owner.get(pixel).map_or(usize::MAX, |&k| k as usize);
+        self.placed.get(k).and_then(|p| self.ids.get(&self.polys[p.poly].at)).map_or(0.0, |s| s.key32)
     }
 
     fn poly(&self, id: &Id) -> Option<&Poly> {
@@ -775,6 +787,8 @@ struct Swap {
     /// The frame with the most pixels changed: their number, the frame, their
     /// box, and that box and its surroundings by either rule.
     most: (usize, u64, [usize; 4], Vec<u8>, (usize, usize)),
+    /// The two polygons' full depth keys there.
+    keys: [f32; 2],
 }
 
 /// `--against`: what shows by one rule and not by the other, over all frames.
@@ -815,17 +829,18 @@ pub fn against(
         });
         for (a, b) in drawn {
             frames += 1;
-            let mut here: BTreeMap<Pair, (usize, [usize; 4])> = BTreeMap::new();
+            let mut here: BTreeMap<Pair, (usize, [usize; 4], [f32; 2])> = BTreeMap::new();
             for i in (0..view.width * view.height).filter(|&i| far(a.colour(i), b.colour(i)) > SAME) {
                 let (x, y) = (i % view.width, i / view.width);
-                let (n, q) = here.entry((a.id(i), b.id(i))).or_insert((0, [x, y, x, y]));
+                let (n, q, _) =
+                    here.entry((a.id(i), b.id(i))).or_insert_with(|| (0, [x, y, x, y], [a.depth(i), b.depth(i)]));
                 *n += 1;
                 *q = [q[0].min(x), q[1].min(y), q[2].max(x), q[3].max(y)];
             }
             changed += !here.is_empty() as usize;
             // The copy's number isn't kept: it changes as models come and go.
             let plain = |id: Option<Id>| id.map(|id| Id { copy: 0, ..id });
-            for ((p, q), (n, bbox)) in here {
+            for ((p, q), (n, bbox, keys)) in here {
                 pixels += n;
                 let s = swaps.entry((plain(p), plain(q))).or_default();
                 if s.frames == 0 {
@@ -848,6 +863,7 @@ pub fn against(
                         crop.extend(row(&b));
                     }
                     s.most = (n, a.frame, bbox, crop, (2 * w + 2, h));
+                    s.keys = keys;
                 }
             }
         }
@@ -859,7 +875,7 @@ pub fn against(
     for (k, ((a, b), s)) in rows.iter().enumerate().take(o.top) {
         let (n, f, q, crop, (w, h)) = &s.most;
         println!(
-            "{k:>3} {:<22} -> {:<22} {:>7} px in {:>3} frames {}-{}; most {n} at {f}, box {},{}-{},{}",
+            "{k:>3} {:<22} -> {:<22} {:>7} px in {:>3} frames {}-{}; most {n} at {f}, box {},{}-{},{}, z {:.5} and {:.5}",
             name(a),
             name(b),
             s.pixels,
@@ -869,10 +885,93 @@ pub fn against(
             q[0],
             q[1],
             q[2],
-            q[3]
+            q[3],
+            s.keys[0],
+            s.keys[1]
         );
         let file = out_dir.join(format!("swap-{k:02}.png"));
         std::fs::write(&file, png::encode_rgb(*w, *h, crop)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Pairs of a frame drawn against their own depths: the second is farther
+/// by both limits and still shows over the first, in so many pixels.
+fn misdrawn(d: &Drawn, f: &Frame, rom: &[u16], view: &View) -> Vec<(Sent, Sent, usize)> {
+    let src = f.sources(rom);
+    let sent: Vec<Option<Sent>> = d.placed.iter().map(|p| d.ids.get(&d.polys[p.poly].at).copied()).collect();
+    let poly = |k: usize| &d.polys[d.placed[k].poly];
+    let mut out = Vec::new();
+    for b in 0..sent.len() {
+        let Some(far) = sent[b] else { continue };
+        for a in (0..b).rev() {
+            if poly(a).window != poly(b).window {
+                break;
+            }
+            let Some(nigh) = sent[a] else { continue };
+            if far.key32 - nigh.key32 < raster::KEY_NEAR
+                || far.key32.to_bits().abs_diff(nigh.key32.to_bits()) < raster::KEY_GAP
+                || !raster::overlap(&poly(a).points, &poly(b).points)
+            {
+                continue;
+            }
+            let pair = [d.placed[b].clone(), d.placed[a].clone()];
+            let shown = raster::visible(&d.polys, &pair, &src, view).owner;
+            let n = shown.iter().zip(&d.owner).filter(|&(&s, &o)| s == 1 && o == b as u32).count();
+            if n > 0 {
+                out.push((nigh, far, n));
+            }
+        }
+    }
+    out
+}
+
+/// `--misdrawn`: [`misdrawn`] over all frames, by the rule.
+pub fn misdrawn_all(root: &Path, windows: (&[usize], &[usize]), game: &str, o: &Options) -> Result<(), String> {
+    let rom = capture::load_texture_rom(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let view = o.view.unwrap_or_else(|| View::new(384, 4.0 / 3.0, Hud::Center)).with_hud_windows(windows.0, windows.1);
+    let (mut frames, mut hit, mut pixels) = (0, 0, 0);
+    type Key = ((u32, u32), u32, (u32, u32), u32);
+    let mut rows: BTreeMap<Key, (usize, usize, usize, u64, f32, f32)> = BTreeMap::new();
+    let mut all = capture::frames(root).map_err(|e| e.to_string())?;
+    loop {
+        let batch: Vec<Frame> = all.by_ref().filter_map(|f| f.ok().map(|f| f.1)).take(6).collect();
+        if batch.is_empty() {
+            break;
+        }
+        let done: Vec<_> = std::thread::scope(|s| {
+            let (rom, view) = (&rom, &view);
+            let t: Vec<_> = batch
+                .iter()
+                .map(|f| s.spawn(move || misdrawn(&draw(f, rom, view, (o.rule, false), None), f, rom, view)))
+                .collect();
+            t.into_iter().map(|t| t.join().expect("draw")).collect()
+        });
+        for (f, m) in batch.iter().zip(done) {
+            frames += 1;
+            hit += !m.is_empty() as usize;
+            for (a, b, n) in m {
+                pixels += n;
+                let r = rows.entry((a.id.model, a.id.offset, b.id.model, b.id.offset)).or_default();
+                r.0 += 1;
+                r.1 += n;
+                if n > r.2 {
+                    (r.2, r.3, r.4, r.5) = (n, f.frame, a.key32, b.key32);
+                }
+            }
+        }
+    }
+    println!(
+        "{game:<9} misdrawn {frames} frames: {hit} with a nearer polygon covered, {pixels} pixels, {} pairs",
+        rows.len()
+    );
+    let mut rows: Vec<_> = rows.into_iter().collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.1 .1));
+    for ((a, ao, b, bo), (n, px, most, at, za, zb)) in rows.into_iter().take(o.top) {
+        println!(
+            "    {:06x}/{:06x}+{ao} (z {za:.5}) under {:06x}/{:06x}+{bo} (z {zb:.5}): {px} px in {n} frames, most {most} at {at}",
+            a.0, a.1, b.0, b.1
+        );
     }
     Ok(())
 }
