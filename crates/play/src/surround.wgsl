@@ -21,7 +21,7 @@ struct Params {
     size: vec2f,
     // The picture's rectangle: x, y, width, height in pixels.
     pic: vec4f,
-    // Time in seconds, streaks' rate, the spill's brightness, flags (bit 0
+    // The streaks' phase (seconds, each at its draw's rate), streaks' rate, the spill's brightness, flags (bit 0
     // rows, bit 1 ambient, bit 2 streaks, bit 3 a frame, bit 4 the
     // built-in strips' art (instead, in tex_b), bit 5 lighting on, bit 6 a
     // gloss mask).
@@ -197,7 +197,7 @@ fn streaks(p: vec2f, rate: f32, t: f32) -> vec3f {
         let h2 = hash(id * 2.11 + 3.0 + f32(k));
         let h3 = hash(id * 0.73 + 9.0);
         // Where along the ray this streak's head is, and how long it trails.
-        let s = fract(h + t * (0.25 + 0.75 * h2) * (0.1 + 1.4 * rate));
+        let s = fract(h + t * (0.25 + 0.75 * h2));
         let head = 0.9 + 3.6 * pow(s, 1.7);
         let len = (0.12 + 0.9 * rate) * (0.4 + 0.35 * head);
         let along = head - rho;

@@ -352,6 +352,23 @@ layers"); the data is `crates/romset/src/games/signals/daytona.txt`.
   (Beginner, automatic); *unconfirmed* on the other courses, with a manual
   gearbox, or in a linked race. The surround's maximum, 320, is the top
   speed seen rounded up, not a game limit.
+- *Confirmed (by running it, 2026-12-22):* the speed word kept matching the
+  speedometer to the top: it read 304 at frame 2500 and 320 (0x140) from about
+  frame 2730 to 2760 of a coin-start run with the accelerator held, the digits
+  the same. The surround's maximum is 360 (320 is 0.89 of it) because the
+  frames' streaks bind maps 0.1 to 0.9 of the range: with a maximum of 320
+  the streaks reached their top rate at 288 km/h and did not speed up above.
+- *Confirmed (by running it, 2026-12-22):* **the place** is the 16-bit word at
+  work RAM `0x5051EC`, the number of cars ahead (0 first, 39 last of 40; the
+  POSITION digits show it plus one). It read 39 at frames 2285, 2700 and 2760
+  (digits 40/40), 38 from 2770 to 2910 (39/40: a car passed on the grass) and
+  39 again from 2920 (40/40), and 39 at five later frames of the same run. It
+  is 0 in attract and before the race, switching to 39 together with the race
+  clock (between frames 2050 and 2100), which the play gate covers. The table
+  reads it as `field 40 from0` and gets `event.overtake` (the word falling) and
+  `event.overtaken` (rising) from it; a unit test fires both on these words.
+  *Unconfirmed:* the field of 40 on the other courses and modes, and places
+  above 39th.
 - *Confirmed (by running it):* **the race clock** is the 16-bit word at work
   RAM `0x5010D0`: the digits show floor(v / 64), it falls by 1 a frame, and
   it read 0xC80 (50 s) at the start of the race on the course run. It is 0 in

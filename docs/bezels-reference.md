@@ -704,7 +704,7 @@ so it cannot say more or less than they do.
 | [Last Bronx](games/lastbrnx.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
 | [Sega Rally Championship](games/srallyc.md) | `game.speed`, `game.time_left`, `game.time_low`, `game.position`, `game.playing`, `event.overtake`, `event.overtaken`, `event.checkpoint` |
 | [Virtua Fighter 2](games/vf2.md) | `game.health.p1`, `game.health.p2`, `game.wins.p1`, `game.wins.p2`, `game.playing`, `event.round_win.p1`, `event.round_win.p2` |
-| [Daytona USA](games/daytona.md) | `game.speed`, `game.time_left`, `game.playing`, `lamp.view1`, `lamp.view2`, `lamp.view3`, `lamp.view4`, `lamp.leader` |
+| [Daytona USA](games/daytona.md) | `game.speed`, `game.time_left`, `game.position`, `game.playing`, `lamp.view1`, `lamp.view2`, `lamp.view3`, `lamp.view4`, `lamp.leader`, `event.overtake`, `event.overtaken` |
 | [Virtua Cop](games/vcop.md) | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |
 | [Desert Tank](games/desert.md) | `game.health.p1`, `game.playing`, `event.hit.p1` |
 | [Virtua Cop 2](games/vcop2.md) | `game.lives.p1`, `game.lives.p2`, `game.ammo.p1`, `game.ammo.p2`, `game.playing`, `game.playing.p1`, `game.playing.p2`, `event.life_lost.p1`, `event.life_lost.p2`, `event.hit.p1`, `event.hit.p2`, `event.shot.p1`, `event.shot.p2` |

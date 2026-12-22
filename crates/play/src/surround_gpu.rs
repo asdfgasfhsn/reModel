@@ -171,7 +171,7 @@ pub struct Surround {
     /// What the state below was made for.
     seen: Option<(&'static str, Arc<Spec>)>,
     binder: Binder,
-    /// Seconds drawn so far (the streaks' clock).
+    /// The streaks' phase: the seconds drawn so far, each counted at the streak rate of its draw.
     clock: f32,
     last: Option<Instant>,
     /// The small copy has been made at least once.
@@ -565,6 +565,9 @@ impl Surround {
         p[1] = target[1] as f32;
         p[4..8].copy_from_slice(&job.pic.map(|v| v as f32));
         let out = self.binder.step(&job.spec, &job.signals, anim_dt);
+        // The streaks' phase moves by the rate of each draw (a sum, so a rate that
+        // changes does not move every streak by the time so far times the change).
+        self.clock = (self.clock + anim_dt * (0.1 + 1.4 * out.rate)) % 3600.0;
         let mut flags = 0u32;
         if let Some(style) = job.spill_style() {
             flags |= match style {
@@ -679,7 +682,6 @@ impl Surround {
         let images = frame.map(|d| self.image_bake(job, d, [tw, th])).unwrap_or_default();
         // The streaks' clock and the bindings stand still while paused.
         let anim_dt = surround::anim_dt(dt, job.paused);
-        self.clock = (self.clock + anim_dt) % 3600.0;
         // A new game or sidecar starts from its own picture, not the last one's
         // (a mode change, as the surround's Art taking the spill beside a wide
         // frame, does not).
