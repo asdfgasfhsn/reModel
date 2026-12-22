@@ -1,16 +1,17 @@
 //! `remodel ff-trace`: what a game sends its cabinet's drive board, frame by
 //! frame, beside what is happening in the game (docs/force-feedback.md,
-//! section 7). No window, and nothing is written to the machine.
+//! section 7). No window, and nothing but a `hold` is written to the machine.
 //!
 //! `ff-trace FRAMES [from=F] [csv=FILE] [shots=F,F..] [writes=ADDR]
-//! [NAME=ADDR:TYPE]..` runs `--input` from power-on and writes a CSV line a
+//! [hold=ADDR:TYPE:VALUE].. [NAME=ADDR:TYPE]..` runs `--input` from power-on and writes a CSV line a
 //! frame: the command bytes written during it (I/O register 4, or 17 on the
 //! original board), the lamp latch beside it as the frame ended, the drive
 //! board's reply, the analog inputs it ran with, and each named RAM value
 //! as the frame ended (types `u8 i8 u16 i16 u32 i32 f32`). `writes=ADDR`
 //! lists the instructions that wrote the word at `ADDR`, with counts and
 //! values: the way back from a command byte to the code that makes it.
-//! `source=1` lists the RAM bytes that held each command as the frame before
+//! `hold` keeps work RAM at a value from frame `from` on (another operator
+//! setting: type `u8`, `u16` or `u32`). `source=1` lists the RAM bytes that held each command as the frame before
 //! it was sent ended: where the game keeps it.
 
 use romset::RomSet;
@@ -43,6 +44,8 @@ struct Opts {
     writes: Option<u32>,
     source: bool,
     values: Vec<Named>,
+    /// Work RAM kept at a value from frame `from` on (address, value, bytes).
+    holds: Vec<(u32, u32, usize)>,
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
@@ -56,6 +59,19 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "shots" => o.shots = v.split(',').map(|s| num(s).map(u64::from)).collect::<Result<_, _>>()?,
             "source" => o.source = num(v)? != 0,
             "writes" => o.writes = Some(num(v)?),
+            "hold" => {
+                let mut p = v.split(':');
+                let (Some(addr), Some(ty), Some(value), None) = (p.next(), p.next(), p.next(), p.next()) else {
+                    return Err(format!("{a:?}: want hold=ADDR:TYPE:VALUE"));
+                };
+                let width = match ty {
+                    "u8" => 1,
+                    "u16" => 2,
+                    "u32" => 4,
+                    _ => return Err(format!("{a:?}: a hold's type is u8, u16 or u32")),
+                };
+                o.holds.push((num(addr)?, num(value)?, width));
+            }
             _ => {
                 let (addr, ty) = v.split_once(':').ok_or(format!("{a:?}: want NAME=ADDR:TYPE"))?;
                 let ty = match ty {
@@ -134,6 +150,13 @@ fn trace(cli: &crate::Opts, roms: &RomSet) -> Result<(), String> {
         if last >= o.from && m.bus.watch.is_none() {
             if let Some(a) = o.writes {
                 m.bus.watch = Some(Box::new(model2::bus::Watch::word(a)));
+            }
+        }
+        if last >= o.from {
+            for &(addr, value, width) in &o.holds {
+                if !m.bus.poke(addr, value, width) {
+                    return Err(format!("hold: {addr:#x} is not work RAM"));
+                }
             }
         }
         m.run_slice(u64::MAX / 2).map_err(|e| format!("the machine stopped at frame {}: {e:?}", m.frames))?;
@@ -216,7 +239,16 @@ mod tests {
         assert_eq!(read(&ram, &v(0x50_0002, Type::U(1))), "254");
         assert_eq!(read(&ram, &v(0x50_0004, Type::F)), "1.00000");
         assert_eq!(read(&ram, &v(0x50_0006, Type::U(4))), "-");
-        for bad in ["", "10 speed", "10 speed=0x500000", "10 speed=0x500000:u64"] {
+        let o = parse(&args("9 hold=0x20201f:u8:8 hold=0x510e4c:u32:1")).unwrap();
+        assert_eq!(o.holds, [(0x20_201f, 8, 1), (0x51_0e4c, 1, 4)]);
+        for bad in [
+            "",
+            "10 hold=0x500000:8",
+            "10 hold=0x500000:f32:1",
+            "10 speed",
+            "10 speed=0x500000",
+            "10 speed=0x500000:u64",
+        ] {
             assert!(parse(&args(bad)).is_err(), "{bad:?}");
         }
     }

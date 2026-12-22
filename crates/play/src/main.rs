@@ -3181,6 +3181,7 @@ impl Play {
             return self.menu.error("Save states are off in a network game".to_string());
         }
         self.steer_filters.clear();
+        self.ff_stop();
         let Some(s) = &mut self.session else { return };
         let data = match std::fs::read(path) {
             Ok(d) => d,
@@ -4865,12 +4866,13 @@ impl Play {
         let pad = self.ff_pad().and_then(|id| self.ff_host_id(id));
         let Some(run) = &mut self.ff else { return };
         let Some(s) = self.session.as_mut() else { return };
-        let mut cmds = s.machine.bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
-        if run.in_lamp_byte() {
-            cmds = vec![s.machine.bus.lamp_latch()];
-        }
+        let bus = &mut s.machine.bus;
+        let tapped = bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
+        let cmds = run.protocol().commands(tapped, bus.lamp_latch(), |at| bus.peek(at, 1));
+        let wheel = s.game.controls.analogs.iter().find(|a| a.steering);
+        let wheel = wheel.map_or(0.0, |a| (bus.analog[a.channel as usize] as f32 - a.centre as f32) / 127.5);
         let host = if self.ff_own.is_some() { self.ff_own.as_mut() } else { self.gilrs.as_mut() };
-        let (step, sink) = run.frame(host, pad, &cmds);
+        let (step, sink) = run.frame(host, pad, &cmds, wheel);
         if let (Some(log), false) = (&mut self.ff_log, cmds.is_empty()) {
             use std::io::Write;
             let _ = writeln!(log, "{}", ff::log_line(s.machine.frames, &step, sink));
@@ -7733,6 +7735,18 @@ impl ApplicationHandler<Wake> for Play {
                 if sooner {
                     el.set_control_flow(ControlFlow::WaitUntil(at));
                 }
+            }
+        }
+        // Rumble with no game frame to end it (a network game that waits, a hidden window)
+        // stops on this timer.
+        if let Some(at) = self.ff.as_mut().and_then(|f| f.watch(Instant::now())) {
+            let sooner = match el.control_flow() {
+                ControlFlow::WaitUntil(t) => at < t,
+                ControlFlow::Wait => true,
+                ControlFlow::Poll => false,
+            };
+            if sooner {
+                el.set_control_flow(ControlFlow::WaitUntil(at));
             }
         }
     }

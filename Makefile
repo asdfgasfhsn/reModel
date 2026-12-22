@@ -292,7 +292,7 @@ frame-cost: release ## What each frame of GAME='s scripted run costs with no win
 
 FF_FRAMES ?= 4000
 FF_OPTS   ?=
-ff-trace: release ## What GAME sends its drive board (force feedback, motion) in a scripted run INPUT (default coin-start), a CSV line a frame beside the analog inputs and any RAM values: FF_FRAMES=N, FF_OPTS="from=F csv=FILE shots=F,F.. writes=ADDR NAME=ADDR:u8|i16|f32.." (docs/force-feedback.md, section 7)
+ff-trace: release ## What GAME sends its drive board (force feedback, motion) in a scripted run INPUT (default coin-start), a CSV line a frame beside the analog inputs and any RAM values: FF_FRAMES=N, FF_OPTS="from=F csv=FILE shots=F,F.. writes=ADDR hold=ADDR:u8:VALUE NAME=ADDR:u8|i16|f32.." (docs/force-feedback.md, section 7)
 	$(RUN) --jit --no-diagnostics --fresh-eeprom --input $(or $(INPUT),coin-start) ff-trace $(FF_FRAMES) $(FF_OPTS)
 
 windows: ## List reModel player windows on Hyprland: workspace, hidden or shown, age and GPU memory (each holds about 300 MiB; forgotten hidden ones fill the card)

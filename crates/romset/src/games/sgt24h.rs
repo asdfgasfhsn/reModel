@@ -31,7 +31,8 @@ pub static SGT24H: Game = Game {
     sky: None,
     controls: CONTROLS,
     drive_board: None,
-    force_feedback: Some(crate::FfProtocol::LampByte),
+    // I/O type A; B and D use register 4, C and E another layout.
+    force_feedback: Some(crate::FfProtocol::LampByte { kind_at: 0x51_0e4c, kinds: 1 }),
     link_board: None,
     parent: None,
     // The I/O TYPE setting (game assignments, A to E), a 16-bit word at

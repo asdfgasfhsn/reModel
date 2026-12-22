@@ -515,11 +515,13 @@ commands:
                       host time per shown frame with run-ahead AHEAD (0: off):
                       the real frame, copy, frames ahead, memory copied,
                       how often the inputs change (docs/run-ahead.md)
-  ff-trace FRAMES [from=F] [csv=FILE] [shots=F,F..] [writes=ADDR] [NAME=ADDR:TYPE]..
+  ff-trace FRAMES [from=F] [csv=FILE] [shots=F,F..] [writes=ADDR]
+           [hold=ADDR:TYPE:VALUE].. [NAME=ADDR:TYPE]..
                       the bytes a game sends its drive board in a scripted run
                       (--input), a CSV line a frame beside the inputs and the
                       RAM values named (u8 i8 u16 i16 u32 i32 f32); writes=ADDR:
-                      which code writes that word; source=1: which RAM
+                      which code writes that word; hold: that RAM is kept at
+                      VALUE (u8 u16 u32) from frame F on; source=1: which RAM
                       bytes hold the command (docs/force-feedback.md)
   frame-cost FRAMES [from=F] [block=N] [draws=N] [csv=FILE] [aa=4|8]
              [temporal=50..100] [render=50|1x..] [depth=on] [bloom=N] [crt=N]

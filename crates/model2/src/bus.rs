@@ -1250,7 +1250,8 @@ impl Model2Bus {
     /// `lanes` is the byte-enable mask of the access within its word.
     fn io_write32(&mut self, addr: u32, v: u32, lanes: u32) -> bool {
         if let Some(w) = &mut self.watch {
-            w.note(self.now, self.frames, self.cur_ip, addr, v, 4);
+            // The access itself, not the word it is in.
+            w.note(self.now, self.frames, self.cur_ip, addr, v >> ((addr & 3) * 8), lanes.count_ones() as usize);
         }
         if let (Some(t), 0x0080_0000..=0x0080_7fff) = (self.geo_trace.as_mut(), addr) {
             t.push((addr, v));
@@ -1386,7 +1387,9 @@ impl Model2Bus {
 
     /// The output byte beside the drive board's command, as last written:
     /// I/O register 5 (`0x1C0000A`), or 15 on the original board, taken for
-    /// the lamps (unconfirmed). For reports (`remodel ff-trace`).
+    /// the lamps (unconfirmed). `overrev` and `sgt24h` send their steering
+    /// force in it too (`romset::FfProtocol::LampByte`). For the player's
+    /// rumble and for reports (`remodel ff-trace`).
     pub fn lamp_latch(&self) -> u8 {
         self.m2_io.as_ref().map_or(self.io_latch[5], |r| r[15])
     }
@@ -2851,5 +2854,18 @@ mod tests {
         other.write32(0x1200_0004, 0x1133);
         assert_eq!(other.read32(0x1200_0004), 0, "unmapped there");
         assert!(other.tgp2a.is_none());
+    }
+
+    #[test]
+    fn a_watch_on_an_io_word_sees_the_bytes_written_to_it_alone() {
+        let mut b = bus("overrev");
+        b.watch = Some(Box::new(Watch::word(0x01c0_000c)));
+        b.write8(0x01c0_000a, 0x12);
+        b.write16(0x01c0_000a, 0x3456);
+        assert!(b.watch.as_ref().unwrap().hits.is_empty(), "the word before");
+        b.write8(0x01c0_000e, 0x78);
+        b.write32(0x01c0_000c, 0x9a);
+        let hits: Vec<_> = b.watch.take().unwrap().hits.iter().map(|h| (h.2, h.3, h.4)).collect();
+        assert_eq!(hits, [(0x01c0_000e, 0x78, 1), (0x01c0_000c, 0x9a, 4)]);
     }
 }
