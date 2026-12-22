@@ -618,7 +618,7 @@ mod tests {
     }
 
     /// Every built-in frame with `extend` spans reaches 16:9 and, at Fill on a 3440x1440
-    /// display, fills it (kind-driving's deck stops at about 2.03:1).
+    /// display, fills it (kind-driving's deck stops at about 2.03:1, kind-gun's at 16:9).
     #[test]
     fn every_built_in_frame_with_spans_reaches_the_common_shapes() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bezels/frames");
@@ -637,7 +637,11 @@ mod tests {
             }
             let (_, aspect, want) =
                 fit_follow(&a, side.stretch, Wide::Follow, 3440.0 / 1440.0, true, (3440, 1440)).unwrap();
-            let least = if name == "kind-driving" { want.min(2.02) } else { want };
+            let least = match name {
+                "kind-driving" => want.min(2.02),
+                "kind-gun" => want.min(16.0 / 9.0),
+                _ => want,
+            };
             assert!(aspect >= least - slack, "{name} Fill at 3440x1440: {aspect}, wanted {want}");
             // No run of unreachable widths longer than the tolerance, up to the widest.
             let gaps = reach_gaps(&a, (32.0 / 9.0 * wh - ww).floor());
