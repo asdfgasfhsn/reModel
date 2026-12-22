@@ -13,6 +13,11 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## 0.21.4 (2026-12-22): a quick load in same-screen link play
+
+- Link play on one screen: **a quick load (or a slot or the resume state) keeps the game's link set-up.** The saved link board state leaves out where the game keeps its link blocks, and a load fell back to Sega Rally's, so a linked Super GT 24h, Over Rev, Virtual-On, Super Touring Car Championship or Ski Super G went on wrongly after a load. It now goes on exactly as an unbroken run does.
+- Player: `--quick-save-at F`, `--quick-load-at F` and `--reset-at F` press F5, F9 or choose Reset game at game frame F (for tests); in link play the log gives the combined state hash at each save and load.
+
 ## 0.21.3 (2026-12-21): link play through pauses and freezes
 
 Link play fixes from a tester's three-PC sessions (#45). Every machine in a session should run 0.21.3.
