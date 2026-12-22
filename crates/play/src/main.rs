@@ -4982,7 +4982,7 @@ impl Play {
         }
         match b.capture(slot, at, c, romset::bindings::RESERVED_KEYS) {
             Ok(()) => {
-                settings::save_bindings(game, b);
+                self.joy.save_game(game, b);
                 self.menu.capture = None;
                 // Two actions on one key or button: say so.
                 if let Some(text) = menu::conflict_text(b, slot) {
@@ -6654,7 +6654,7 @@ impl Play {
                 }
                 menu::Action::Bindings => {
                     if let Some(s) = &self.session {
-                        settings::save_bindings(s.game, &s.bindings);
+                        self.joy.save_game(s.game, &s.bindings);
                     }
                 }
                 menu::Action::Players => self.open_players_in_game(),
@@ -7278,7 +7278,7 @@ impl Play {
         }
         if changed {
             if let (Some(game), Some(b)) = (selected, &self.launcher_bindings) {
-                settings::save_bindings(game, b);
+                self.joy.save_game(game, b);
             }
         }
         if factory {
@@ -8779,6 +8779,8 @@ fn main() {
     let overlay_set =
         overlay::Setting { mode: opts.overlay.unwrap_or(settings.overlay.mode), corner: settings.overlay.corner };
     let joy_replay = opts.joy_replay.take();
+    // (Nor are a replay's devices.)
+    joy.no_write = stress.is_some() || joy_replay.is_some();
     let mut play = Play {
         opts,
         settings,

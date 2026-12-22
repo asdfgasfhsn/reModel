@@ -9,7 +9,7 @@
 //! round would drive the car by itself. Nothing is stored here: a capture that is dropped leaves no trace,
 //! and the calibration it guesses ([`Got::cal`]) is its owner's to keep.
 
-use super::cal::{AxisCal, Range};
+use super::cal::{doubtful, AxisCal, Range};
 use romset::bindings::joy::{DeviceKey, Element, ElementKind, JoyToken, Part};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -43,6 +43,8 @@ pub enum State {
         moving: Option<(DeviceKey, Element, f32)>,
         /// It has moved enough: the player should let go of it now.
         let_go: bool,
+        /// It may have been held at the start: press it and let go once more.
+        again: bool,
     },
     Got(Got),
     /// The device being used went away: its name.
@@ -156,15 +158,22 @@ pub struct Capture {
     held: Vec<(DeviceKey, Element)>,
     /// When an axis first moved enough.
     enough: Option<Instant>,
+    /// What each axis sent first since it was plugged in, and whether the
+    /// player was asked to press once more because of it.
+    firsts: BTreeMap<(DeviceKey, Element), f32>,
+    again: bool,
+    /// Axes not looked at.
+    leave: Vec<(DeviceKey, Element)>,
     state: State,
 }
 
 impl Capture {
     /// Start, with every named device's values as they are now.
     pub fn new(want: Want, now: Instant, values: impl IntoIterator<Item = (DeviceKey, Element, f32)>) -> Capture {
-        let (mut axes, mut held) = (BTreeMap::new(), Vec::new());
+        let (mut axes, mut held, mut firsts) = (BTreeMap::new(), Vec::new(), BTreeMap::new());
         for (d, e, v) in values {
             if e.kind == ElementKind::Axis {
+                firsts.insert((d, e), v);
                 axes.insert((d, e), Track::new(v, true, now));
             } else if v.abs() > 0.5 {
                 held.push((d, e));
@@ -177,8 +186,19 @@ impl Capture {
             axes,
             held,
             enough: None,
-            state: State::Waiting { moving: None, let_go: false },
+            firsts,
+            again: false,
+            leave: Vec::new(),
+            state: State::Waiting { moving: None, let_go: false, again: false },
         }
+    }
+
+    /// With what the axes sent first ([`doubtful`]), and without the axes in `leave`.
+    pub fn knowing(mut self, firsts: BTreeMap<(DeviceKey, Element), f32>, leave: Vec<(DeviceKey, Element)>) -> Capture {
+        self.axes.retain(|k, _| !leave.contains(k));
+        self.firsts.extend(firsts);
+        self.leave = leave;
+        self
     }
 
     fn waiting(&self) -> bool {
@@ -186,10 +206,11 @@ impl Capture {
     }
 
     pub fn event(&mut self, d: DeviceKey, e: Element, v: f32, now: Instant) {
-        if !self.waiting() {
+        if !self.waiting() || self.leave.contains(&(d, e)) {
             return;
         }
         if e.kind == ElementKind::Axis {
+            self.firsts.entry((d, e)).or_insert(v);
             let t = self.axes.entry((d, e)).or_insert_with(|| Track::new(v, false, now));
             if t.go(v, now) && t.moved() >= ENOUGH / 2.0 {
                 self.active = now;
@@ -235,16 +256,34 @@ impl Capture {
         axes.max_by(|a, b| a.1.moved().total_cmp(&b.1.moved())).map(|(k, t)| (k.0, k.1, t))
     }
 
+    /// The pedal pressed furthest that is at rest, and where that is.
+    fn rested(&self, now: Instant) -> Option<(DeviceKey, Element, &Track, f32)> {
+        self.furthest(|t| t.peak.is_some()).and_then(|(d, e, t)| Some((d, e, t, t.rest(now)?)))
+    }
+
+    /// Start over, once, if the pedal that would be taken may have been held.
+    fn doubt(&mut self, now: Instant) {
+        if self.want == Want::Steer || self.again {
+            return;
+        }
+        let Some((d, e, _, rest)) = self.rested(now) else { return };
+        if self.firsts.get(&(d, e)).is_some_and(|f| doubtful(*f, rest)) {
+            self.axes.values_mut().for_each(|t| *t = Track::new(t.place, true, now));
+            (self.again, self.enough, self.active) = (true, None, now);
+        }
+    }
+
     /// The time passing; the state now.
     pub fn poll(&mut self, now: Instant) -> State {
         if self.waiting() {
+            self.doubt(now);
             let since = |t: Instant| now.saturating_duration_since(t);
             let decided = self.enough.is_some_and(|at| since(at) >= DECIDE);
             // A wheel is taken where it is; a pedal once it is back at rest.
             let first = self.furthest(|_| true);
             let done = match self.want {
                 Want::Steer => first.map(|(d, e, t)| (d, e, t, t.start)),
-                _ => self.furthest(|t| t.peak.is_some()).and_then(|(d, e, t)| Some((d, e, t, t.rest(now)?))),
+                _ => self.rested(now),
             };
             self.state = match done.filter(|_| decided) {
                 Some((d, e, t, rest)) => {
@@ -258,6 +297,7 @@ impl Capture {
                 None => State::Waiting {
                     moving: first.filter(|f| f.2.moved() > 0.05).map(|(d, e, t)| (d, e, t.moved() / 2.0)),
                     let_go: self.want != Want::Steer && self.enough.is_some(),
+                    again: self.again,
                 },
             };
         }
@@ -416,6 +456,10 @@ mod tests {
             // Held a while: longer than it takes to settle, not longer than it lay let go.
             r.waits(1500);
             r.go(PEDALS, 1, 1.0, -1.0);
+            // At first it was at the other end: once more, to be sure.
+            assert!(matches!(r.wait(900), State::Waiting { let_go: false, again: true, .. }));
+            r.go(PEDALS, 1, -1.0, 1.0);
+            r.go(PEDALS, 1, 1.0, -1.0);
             let g = r.let_go();
             let c = g.cal.unwrap();
             assert_eq!((c.read(Part::Whole, -1.0), c.read(Part::Whole, 1.0)), (0.0, 1.0));
@@ -425,6 +469,24 @@ mod tests {
         r.go(PEDALS, 1, 1.0, -1.0);
         r.waits(9_000);
         assert_eq!(r.wait(1_100), State::TimedOut);
+    }
+
+    /// Held at the start, let go for a moment, held again for longer: it looks
+    /// just like a pedal that rests where it was held, but it was elsewhere
+    /// when it was plugged in.
+    #[test]
+    fn a_pedal_held_twice_is_asked_for_once_more() {
+        let mut r = Rig::new(Want::Pedal, &[(PEDALS, A(1), 1.0)]);
+        r.c = r.c.knowing([((PEDALS, A(1)), -1.0)].into(), Vec::new());
+        r.go(PEDALS, 1, 1.0, -1.0);
+        r.go(PEDALS, 1, -1.0, 1.0);
+        assert!(matches!(r.wait(1_500), State::Waiting { again: true, .. }));
+        r.go(PEDALS, 1, 1.0, -1.0);
+        r.waits(500);
+        r.go(PEDALS, 1, -1.0, 1.0);
+        r.go(PEDALS, 1, 1.0, -1.0);
+        let c = r.let_go().cal.unwrap();
+        assert_eq!((c.read(Part::Whole, -1.0), c.read(Part::Whole, 1.0)), (0.0, 1.0));
     }
 
     #[test]

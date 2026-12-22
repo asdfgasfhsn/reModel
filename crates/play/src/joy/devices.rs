@@ -58,7 +58,7 @@ impl DeviceFile {
         let mut others: Vec<(String, String)> = Vec::new();
         for line in text.trim_start_matches('\u{feff}').lines() {
             if let Some(o) = file_os(line) {
-                os = o.to_string();
+                os = o.to_ascii_lowercase();
                 continue;
             }
             if os == here {
@@ -187,6 +187,8 @@ mod tests {
         assert_eq!(f.text("linux"), text);
         assert_eq!(file_os(text), Some("linux"));
         assert_eq!(file_os("[346e:0004]\n"), None);
+        let f = DeviceFile::parse("os = Windows\n[346e:0004]\nname = R5\n", "windows");
+        assert_eq!((f.models.len(), f.others.len()), (1, 0), "written by hand, with a capital");
         let odd = text.replace(
             "rotation = 540",
             "rotation = 5\nb3 = pedal rest=0 full=1\nfoo = bar\n[zz]\na1 = pedal rest=0 full=1\n[346e:0004]",

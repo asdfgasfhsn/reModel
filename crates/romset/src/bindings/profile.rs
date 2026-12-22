@@ -153,7 +153,7 @@ impl Profile {
             let Some((name, value)) = line.split_once('=').filter(|_| !line.starts_with('#')) else { continue };
             let (name, value) = (name.trim(), value.trim());
             if name == "os" {
-                os = value.to_string();
+                os = value.to_ascii_lowercase();
                 continue;
             }
             let slot = RoleSlot::parse(name);

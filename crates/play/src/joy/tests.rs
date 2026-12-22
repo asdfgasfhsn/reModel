@@ -144,7 +144,7 @@ fn the_reported_r5_is_a_named_device_whose_resting_pedals_do_nothing() {
     // Two pedals at an end are not two presses.
     r.start_capture(all(BRAKE));
     r.wait(2000);
-    assert_eq!(r.poll(), CaptureState::Waiting { moving: None, let_go: false });
+    assert_eq!(r.poll(), CaptureState::Waiting { moving: None, let_go: false, again: false });
     r.set(D, A(5), 0.9);
     r.wait(400);
     assert!(matches!(r.poll(), CaptureState::Waiting { let_go: true, .. }), "not while it is held");
@@ -262,7 +262,7 @@ fn pedals_beside_a_standard_pad_leave_it_alone() {
     r.start_capture(all(GAS));
     r.set(0, A(0), 1.0);
     r.wait(400);
-    assert_eq!(r.poll(), CaptureState::Waiting { moving: None, let_go: false });
+    assert_eq!(r.poll(), CaptureState::Waiting { moving: None, let_go: false, again: false });
     r.set(1, A(0), 0.8);
     r.wait(400);
     r.poll();
@@ -344,8 +344,8 @@ fn a_pedal_without_a_calibration_gives_nothing() {
         let mut r = Rig::new();
         let key = r.plug(0, 1, "Pedals", Class::Named, &[(A(1), held)]);
         let t = |part| JoyToken { device: key, element: A(1), part };
-        r.j.bind(&all(GAS), Token::Joy(t(Part::Whole)), How::default(), &mut r.b).unwrap();
         r.j.bind(&all(UP), Token::Joy(t(Part::Upper)), How::default(), &mut r.b).unwrap();
+        r.j.bind(&all(GAS), Token::Joy(t(Part::Whole)), How::default(), &mut r.b).unwrap();
         for v in [held, 0.0, -1.0, 1.0] {
             r.set(0, A(1), v);
             assert_eq!((r.read("gas.axis"), r.held("shiftup")), (0.0, false), "held at {held}, now {v}");
@@ -391,13 +391,103 @@ fn a_value_that_is_no_number_is_no_value() {
         r.set(0, A(2), v);
     }
     r.wait(400);
-    assert_eq!(r.poll(), CaptureState::Waiting { moving: None, let_go: false });
+    assert_eq!(r.poll(), CaptureState::Waiting { moving: None, let_go: false, again: false });
     r.j.capture_cancel();
     assert_eq!(r.read("gas.axis"), 0.0);
     assert_eq!(r.j.live(key).len(), 1);
 }
 
 /// A page that closed without a word does not leave the wheel dead.
+#[test]
+fn a_button_leaves_the_wheel_and_its_measurement_alone() {
+    let mut r = Rig::new();
+    let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(0), 0.0)]);
+    let measured = AxisCal::parse("steer min=-0.900 max=0.900 centre=0.010 noise=0.0040").unwrap();
+    r.j.known(key).axes.insert(A(0), measured);
+    let whole = Token::Joy(JoyToken { device: key, element: A(0), part: Part::Whole });
+    r.j.bind(&all(STEER), whole.clone(), How::default(), &mut r.b).unwrap();
+    // Turned and let centre while the paddle is asked for.
+    r.start_capture(all(UP));
+    for v in [0.8, 0.0, -0.8, 0.0] {
+        r.set(0, A(0), v);
+        r.wait(800);
+        assert_eq!(r.poll(), CaptureState::Waiting { moving: None, let_go: false, again: false });
+    }
+    r.set(0, B(4), 1.0);
+    assert_eq!(bound(r.poll()).element, B(4));
+    let no = r.j.bind(&game(UP), whole, How { take: true, add: true }, &mut r.b);
+    assert_eq!(no, Err(Refused::No(JoyError("Axis 1 is Steering".into()))));
+    // Moved to a pedal on purpose, the measurement stands, and a pedal it is not.
+    r.start_capture(all(GAS));
+    r.set(0, A(0), 0.9);
+    r.set(0, A(0), -0.9);
+    r.j.capture_cancel();
+    r.j.clear(&all(STEER), ClassSel::Named, &mut r.b);
+    let as_gas = Token::Joy(JoyToken { device: key, element: A(0), part: Part::Whole });
+    r.j.bind(&all(GAS), as_gas, How::default(), &mut r.b).unwrap();
+    r.set(0, A(0), 0.9);
+    assert_eq!(r.read("gas.axis"), 0.0);
+    assert_eq!(r.j.devices(Some(&r.b))[0].setup, Setup::Partly(vec!["Gas".into()]));
+    r.set(0, A(0), 0.0);
+    r.j.clear(&all(GAS), ClassSel::Named, &mut r.b);
+    bound(r.capture(all(GAS), 0, A(0), 0.0, 0.9));
+    assert_eq!(r.j.cal(key, A(0)), Some(&measured));
+}
+
+#[test]
+fn what_a_game_binds_is_what_it_binds_now() {
+    let mut r = Rig::new();
+    let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(1), -1.0)]);
+    let t = |n| Token::Joy(JoyToken { device: key, element: B(n), part: Part::Whole });
+    // From the launcher, with no game chosen.
+    let of = |r: &Rig| r.j.devices(None)[0].setup.clone();
+    let none = Target { role: RoleRef::Input("no such input"), scope: Scope::Game };
+    assert!(r.j.bind(&none, t(1), How::default(), &mut r.b).is_err());
+    assert_eq!(of(&r), Setup::NotSetUp, "refused");
+    for by in [Joy::clear as fn(&mut Joy, &Target, ClassSel, &mut Bindings), Joy::inherit] {
+        r.j.bind(&game(UP), t(1), How::default(), &mut r.b).unwrap();
+        r.j.bind(&game(UP), t(2), How::default(), &mut r.b).unwrap();
+        assert_eq!(of(&r), Setup::Ready);
+        by(&mut r.j, &game(UP), ClassSel::Named, &mut r.b);
+        assert_eq!(of(&r), Setup::NotSetUp);
+    }
+}
+
+#[test]
+fn a_run_that_keeps_nothing_writes_nothing() {
+    let d = folder("no-write");
+    for no_write in [true, false] {
+        let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
+        r.j.no_write = no_write;
+        let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(0), 0.0)]);
+        r.set(0, A(0), 0.3);
+        assert!(r.j.notice(None).is_some(), "an eighth of its range is a use");
+        r.j.set_rotation(key, Some(900)).unwrap();
+        r.j.save().unwrap();
+        assert_eq!(d.join("devices.txt").exists(), !no_write);
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn a_question_waits_and_a_new_measurement_forgets_the_old_ends() {
+    let mut r = Rig::new();
+    let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(1), -1.0)]);
+    bound(r.capture(all(GAS), 0, A(1), -1.0, 1.0));
+    r.j.set_rest(key, A(1), &r.b).unwrap();
+    assert!(matches!(r.capture(all(BRAKE), 0, A(1), -1.0, 1.0), CaptureState::Conflict { .. }));
+    for _ in 0..1000 {
+        r.wait(16);
+        r.j.tick(r.now);
+    }
+    assert!(matches!(r.poll(), CaptureState::Conflict { .. }), "16 s later");
+    bound(r.j.capture_answer(true, &mut r.b));
+    // The rest set before is not taken for half of a measurement.
+    r.set(0, A(1), 1.0);
+    r.j.set_full(key, A(1), &r.b).unwrap();
+    assert!(r.j.cal(key, A(1)).unwrap().provisional);
+}
+
 #[test]
 fn a_capture_nobody_polls_ends() {
     let mut r = Rig::new();
@@ -497,7 +587,7 @@ fn an_ignored_device_is_left_alone() {
     assert!(r.j.is_named(0), "still no pad: no seat, no menus");
     assert!(r.j.calibrate_start(key, &[], r.now).is_err());
     let s = r.capture(all(BRAKE), 0, A(1), -1.0, 1.0);
-    assert_eq!(s, CaptureState::Waiting { moving: None, let_go: false });
+    assert_eq!(s, CaptureState::Waiting { moving: None, let_go: false, again: false });
     r.j.capture_cancel();
     r.set(0, A(1), 1.0);
     r.j.set_ignored(key, false).unwrap();

@@ -349,7 +349,7 @@ impl Bindings {
             }
             let Some((name, value)) = line.split_once('=') else { continue };
             if name.trim() == "os" {
-                os = value.trim().to_string();
+                os = value.trim().to_ascii_lowercase();
                 continue;
             }
             if let Some(tokens) = joy::parse_list(value) {
@@ -789,7 +789,7 @@ mod tests {
     #[test]
     fn remapping_the_pad_does_not_erase_the_wheel() {
         let c = &games::DAYTONA.controls;
-        let mut b = Bindings::with_overrides_on(c, "os = linux\ngas.axis = joy:346e:0004/a2\n", RESERVED_KEYS, "linux");
+        let mut b = Bindings::with_overrides_on(c, "os = Linux\ngas.axis = joy:346e:0004/a2\n", RESERVED_KEYS, "linux");
         let up = slot(&b, "shiftup");
         b.assign(up, Some(0), Input::Key("KeyJ".into()), RESERVED_KEYS).unwrap();
         assert!(b.overrides_on("linux").ends_with("os = linux\ngas.axis = joy:346e:0004/a2\n"));

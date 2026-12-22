@@ -181,6 +181,9 @@ pub enum CaptureState {
         /// It has moved enough: ask the player to let go of it. A pedal is
         /// bound only once it is back at rest.
         let_go: bool,
+        /// It may have been held down at the start: the player should press
+        /// it and let go once more.
+        again: bool,
     },
     /// Bound (in memory: [`Joy::save`], or the game's own save, keeps it).
     Bound {
@@ -267,7 +270,7 @@ struct Dev {
     auto: Class,
     raw: BTreeMap<Element, f32>,
     /// The first value each axis sent, and whether the player has used the
-    /// device since: a press, or an axis moved a quarter of its range.
+    /// device since: a press, or an axis moved an eighth of its range.
     first: BTreeMap<Element, f32>,
     used: bool,
 }
@@ -300,8 +303,10 @@ pub struct Joy {
     dirty: [bool; 2],
     /// Each file's text as last read or written, to tell someone else's change.
     seen: [Option<String>; 2],
-    /// What some game's own file binds (`<set>/controls.txt`).
-    in_games: HashSet<JoyToken>,
+    /// Nothing is written: the devices are a replay's, or the changes a test's.
+    pub no_write: bool,
+    /// What each game's own file binds (`<set>/controls.txt`), by its controls.
+    in_games: BTreeMap<usize, Vec<JoyToken>>,
     /// Models the player was first told of in this run.
     told: HashSet<Model>,
     ends: BTreeMap<(Model, Element), Ends>,
@@ -315,6 +320,13 @@ pub struct Joy {
     /// (a little less than half way lets go, so noise there does not flutter).
     taps: HashSet<(DeviceKey, Element)>,
     down: RefCell<HashSet<JoyToken>>,
+}
+
+/// Whether an axis measured as `c` can be bound as `t` to an analog that
+/// steers or does not. (A wheel's whole axis is no pedal: that one would be
+/// half pressed with the wheel straight; one side of it is.)
+fn fits(t: &JoyToken, steers: bool, c: &AxisCal) -> bool {
+    c.steers() == steers || !steers && matches!(t.part, Part::Upper | Part::Lower)
 }
 
 /// A page that has not polled for this long is gone.
@@ -341,10 +353,11 @@ impl Joy {
                 Err(e) => j.states[i] = FileState::Unreadable(e.to_string()),
             }
         }
-        for game in romset::games::ALL {
-            let text = std::fs::read_to_string(dir.join(game.id).join("controls.txt")).unwrap_or_default();
-            let b = Bindings::with_overrides(&game.controls, &text, romset::bindings::RESERVED_KEYS);
-            j.in_games.extend(b.slots().iter().flat_map(|s| b.joy(s.0).unwrap_or(&[])).copied());
+        let ids = romset::games::ALL.iter().map(|g| g.id).chain(romset::variants::all().iter().map(|v| v.id));
+        for id in ids {
+            let Ok(text) = std::fs::read_to_string(dir.join(id).join("controls.txt")) else { continue };
+            let Ok(game) = romset::games::find(id) else { continue };
+            j.game_changed(&Bindings::with_overrides(&game.controls, &text, romset::bindings::RESERVED_KEYS));
         }
         j.dir = Some(dir);
         j
@@ -361,7 +374,8 @@ impl Joy {
             states: [FileState::Ok, FileState::Ok],
             dirty: [false; 2],
             seen: [None, None],
-            in_games: HashSet::new(),
+            no_write: false,
+            in_games: BTreeMap::new(),
             told: HashSet::new(),
             ends: BTreeMap::new(),
             polled: None,
@@ -406,7 +420,7 @@ impl Joy {
     }
 
     fn save_file(&mut self, i: usize) -> Result<(), JoyError> {
-        let Some(dir) = self.dir.clone() else { return Ok(()) };
+        let Some(dir) = self.dir.clone().filter(|_| !self.no_write) else { return Ok(()) };
         if !self.dirty[i] {
             return Ok(());
         }
@@ -437,6 +451,20 @@ impl Joy {
         self.dirty[i] = false;
         self.states[i] = self.state(i);
         Ok(())
+    }
+
+    /// A game's own bindings are now `b`'s.
+    pub fn game_changed(&mut self, b: &Bindings) {
+        let own = b.slots().iter().flat_map(|s| b.joy(s.0).unwrap_or(&[])).copied().collect();
+        self.in_games.insert(std::ptr::from_ref(b.controls()) as usize, own);
+    }
+
+    /// Keep a game's bindings, in its own file.
+    pub fn save_game(&mut self, game: &romset::Game, b: &Bindings) {
+        self.game_changed(b);
+        if !self.no_write {
+            crate::settings::save_bindings(game, b);
+        }
     }
 
     /// The driving profile, for a driving game's bindings.
@@ -513,7 +541,7 @@ impl Joy {
                 let Some(d) = self.devs.iter_mut().find(|d| d.id == id) else { return };
                 let key = d.key;
                 let first = *d.first.entry(e).or_insert(v);
-                d.used |= (v - first).abs() >= 0.5 || (e.kind != ElementKind::Axis && v.abs() > 0.5);
+                d.used |= (v - first).abs() >= 0.25 || (e.kind != ElementKind::Axis && v.abs() > 0.5);
                 let was = d.raw.insert(e, v);
                 if !self.devs.iter().any(|d| d.id == id && self.active(d)) {
                     return;
@@ -686,24 +714,32 @@ impl Joy {
         if self.ignored(m) {
             return Setup::Ignored;
         }
-        let mut bound: Vec<(JoyToken, Option<String>)> = Vec::new();
+        // Each token, what it is bound to, and for an analog whether it steers.
+        let mut bound: Vec<(JoyToken, Option<String>, Option<bool>)> = Vec::new();
         for (s, e) in self.profile.slots() {
-            bound.extend(e.joy.iter().flatten().map(|t| (*t, profile::role_label(s.role))));
+            let steers = (s.side == Side::Axis).then_some(s.role == RoleKind::Steer);
+            bound.extend(e.joy.iter().flatten().map(|t| (*t, profile::role_label(s.role), steers)));
         }
         for &(s, _) in b.iter().flat_map(|b| b.slots()) {
             let label = b.map(|b| Joy::role_label(b, Joy::role_of(b, s)));
-            bound.extend(b.iter().flat_map(|b| b.joy_for(s)).map(|t| (*t, label.clone())));
+            let steers =
+                b.and_then(|b| if let Slot::Axis(i) = s { Some(b.controls().analogs[i].steering) } else { None });
+            bound.extend(b.iter().flat_map(|b| b.joy_for(s)).map(|t| (*t, label.clone(), steers)));
         }
-        bound.extend(self.in_games.iter().map(|t| (*t, None)));
+        let here = b.map(|b| std::ptr::from_ref(b.controls()) as usize);
+        let others = self.in_games.iter().filter(|g| Some(*g.0) != here);
+        bound.extend(others.flat_map(|g| g.1).map(|t| (*t, None, None)));
         bound.retain(|t| t.0.device.model == m);
         if bound.is_empty() {
             return Setup::NotSetUp;
         }
         let mut parts: Vec<String> = Vec::new();
         let mut said: HashSet<Element> = HashSet::new();
-        for (t, label) in bound {
-            let guess =
-                t.element.kind == ElementKind::Axis && self.cal(t.device, t.element).is_none_or(|c| c.provisional);
+        for (t, label, steers) in bound {
+            let guess = t.element.kind == ElementKind::Axis
+                && self
+                    .cal(t.device, t.element)
+                    .is_none_or(|c| c.provisional || !steers.is_none_or(|s| fits(&t, s, c)));
             // (Bound in another game only: by its number.)
             if guess && (label.is_some() || !said.contains(&t.element)) {
                 let label = label.unwrap_or_else(|| self.label(t.device, t.element));
@@ -773,7 +809,8 @@ impl Joy {
     /// Time passing, once a frame. A capture or calibration nobody polls any
     /// more ends by itself: while one runs the game reads no device.
     pub fn tick(&mut self, now: Instant) {
-        if !self.busy() {
+        // (One that asked something waits for the answer.)
+        if !self.busy() || self.capture.as_ref().is_some_and(|r| r.asked.is_some()) {
             return;
         }
         self.unpolled += 1;
@@ -921,7 +958,7 @@ impl Joy {
     fn cal_of(&self, t: &JoyToken, steering: bool) -> Option<AxisCal> {
         let wheel = Range::Steer { min: -1.0, max: 1.0, centre: 0.0 };
         match self.cal(t.device, t.element) {
-            Some(c) if !steering || c.steers() => Some(*c),
+            Some(c) if !steering || fits(t, true, c) => Some(*c),
             _ if steering => Some(AxisCal { range: wheel, noise: 0.01, provisional: true }),
             _ => None,
         }
@@ -947,7 +984,8 @@ impl Joy {
         if t.element.kind != ElementKind::Axis {
             return if self.button(t) { 1.0 } else { 0.0 };
         }
-        let v = self.cal_of(t, steering).map_or(0.0, |c| c.read(t.part, raw));
+        let cal = self.cal_of(t, steering).filter(|c| fits(t, steering, c));
+        let v = cal.map_or(0.0, |c| c.read(t.part, raw));
         if !steering {
             return tuning.pedal.apply(v);
         }
@@ -1032,6 +1070,14 @@ impl Joy {
         }
     }
 
+    /// The analog roles named devices drive, for every driving game and in `b`.
+    fn analogs(&self, b: &Bindings) -> Vec<(JoyToken, RoleRef)> {
+        let everywhere = self.profile.slots().iter().filter(|(s, _)| s.side == Side::Axis);
+        let everywhere = everywhere.flat_map(|(s, e)| e.joy.iter().flatten().map(|t| (*t, RoleRef::Role(s.role))));
+        let here = b.slots().iter().map(|s| s.0).filter(|s| matches!(s, Slot::Axis(_)));
+        everywhere.chain(here.flat_map(|s| b.joy_for(s).iter().map(move |t| (*t, Joy::role_of(b, s))))).collect()
+    }
+
     /// The other analog role `t` drives already.
     fn holder(&self, target: &Target, t: &JoyToken, b: &Bindings) -> Option<RoleRef> {
         if !Joy::analog(b, target.role) {
@@ -1100,11 +1146,13 @@ impl Joy {
         let analog = Joy::analog(b, at.role);
         match token {
             Token::Joy(t) => {
-                if at.scope == Scope::Game {
-                    self.in_games.insert(t);
-                }
                 if at.scope == Scope::Game && !slot.is_some_and(|s| b.takes_joy(s)) {
                     return no("This takes gamepad buttons only");
+                }
+                // A wheel or pedal is no button besides.
+                let drives = |o: &&(JoyToken, RoleRef)| o.0.device == t.device && o.0.element == t.element;
+                if let Some((_, r)) = self.analogs(b).iter().find(drives).filter(|_| !analog) {
+                    return no(&format!("{} is {}", self.token_label(&t), Joy::role_label(b, *r)));
                 }
                 while let Some(held_by) = self.holder(at, &t, b) {
                     if !how.take {
@@ -1188,6 +1236,8 @@ impl Joy {
     }
 
     fn changed(&mut self, scope: Scope, b: &mut Bindings) {
+        // (Taking an axis for every game can change this one's lines too.)
+        self.game_changed(b);
         if scope == Scope::Driving {
             self.dirty[PROFILE] = true;
         }
@@ -1369,7 +1419,13 @@ impl Joy {
         };
         let named = self.devs.iter().filter(|d| self.active(d));
         let values = named.flat_map(|d| d.raw.iter().map(|(e, v)| (d.key, *e, *v)));
-        let capture = Capture::new(want, now, values.collect::<Vec<_>>());
+        let values: Vec<_> = values.collect();
+        let named = self.devs.iter().filter(|d| self.active(d));
+        let firsts = named.flat_map(|d| d.first.iter().map(|(e, v)| ((d.key, *e), *v))).collect();
+        // Turning the wheel does not answer what shifts up.
+        let drive = self.analogs(b).into_iter().filter(|_| want == Want::Button);
+        let leave = drive.map(|(t, _)| (t.device, t.element)).filter(|l| l.1.kind == ElementKind::Axis).collect();
+        let capture = Capture::new(want, now, values).knowing(firsts, leave);
         self.cal = None;
         self.polled(now);
         self.capture = Some(Running { target, capture, asked: None });
@@ -1385,7 +1441,7 @@ impl Joy {
         }
         let target = run.target;
         match run.capture.poll(now) {
-            capture::State::Waiting { moving, let_go } => CaptureState::Waiting { moving, let_go },
+            capture::State::Waiting { moving, let_go, again } => CaptureState::Waiting { moving, let_go, again },
             capture::State::Got(got) => self.captured(target, got, false, b),
             capture::State::Lost(name) => {
                 self.capture = None;
@@ -1402,12 +1458,11 @@ impl Joy {
         let (token, moves_with) = (got.token, got.moves_with.clone());
         match self.bind(&target, Token::Joy(token), How { take, add: false }, b) {
             Ok(()) => {
-                // A guess never replaces a measurement (of the same use).
-                let steers = got.cal.is_some_and(|c| c.steers());
-                let measured = |c: &AxisCal| !c.provisional && c.steers() == steers;
-                let have = self.file.models.get(&token.device.model).and_then(|k| k.axes.get(&token.element));
-                if let Some(c) = got.cal.filter(|_| !have.is_some_and(measured)) {
+                // A guess never replaces a measurement.
+                let measured = self.cal(token.device, token.element).is_some_and(|c| !c.provisional);
+                if let Some(c) = got.cal.filter(|_| !measured) {
                     self.known(token.device).axes.insert(token.element, c);
+                    self.ends.remove(&(token.device.model, token.element));
                 }
                 self.capture = None;
                 CaptureState::Bound { token, moves_with }
@@ -1454,7 +1509,7 @@ impl Joy {
         if self.ignored(key.model) {
             return Err(JoyError(format!("{} is ignored", d.name)));
         }
-        let cal = Calibration::new(&d.name, now, d.raw.iter().map(|(e, v)| (*e, *v)), parts);
+        let cal = Calibration::new(&d.name, now, d.raw.iter().map(|(e, v)| (*e, *v)), parts).firsts(d.first.clone());
         self.capture = None;
         self.polled(now);
         self.cal = Some((key, cal));
@@ -1473,6 +1528,7 @@ impl Joy {
             cal::Step::Done(s) => {
                 self.cal = None;
                 self.known(key).axes.extend(s.axes.iter().copied());
+                self.ends.retain(|k, _| k.0 != key.model || !s.axes.iter().any(|a| a.0 == k.1));
             }
             cal::Step::Failed(_) => self.cal = None,
             _ => {}

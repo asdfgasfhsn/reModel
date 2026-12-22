@@ -177,6 +177,16 @@ pub enum Found {
     Lever,
 }
 
+impl Found {
+    /// The step that asks for it (a pedal's or the lever's).
+    fn part(self) -> CalPart {
+        match self {
+            Found::Role(r) => CalPart::Pedal(r),
+            Found::Lever => CalPart::Lever,
+        }
+    }
+}
+
 /// A part of a device a calibration asks about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalPart {
@@ -243,6 +253,13 @@ const MOVED: f32 = 0.25;
 /// Movement during "hands off" that means hands are on.
 const STILL: f32 = 0.1;
 
+/// Whether an axis that is said to rest at `rest` may have been held when that
+/// was found out: `first`, what it sent first since it was plugged in, is near
+/// an end, and not that one. It then takes one more press to believe it.
+pub fn doubtful(first: f32, rest: f32) -> bool {
+    first.abs() >= 0.75 && (first - rest).abs() >= 0.5
+}
+
 /// One axis as a calibration follows it.
 #[derive(Clone, Copy, Debug)]
 struct Track {
@@ -295,6 +312,11 @@ pub struct Calibration {
     ahead: Vec<CalPart>,
     part: Option<CalPart>,
     skipped: Vec<CalPart>,
+    /// Everything was asked for: "hands off" once more, to see the pedals at rest.
+    closing: bool,
+    /// What the axes sent first, and those asked for again because of it.
+    firsts: BTreeMap<Element, f32>,
+    again: Vec<Element>,
 }
 
 impl Calibration {
@@ -327,7 +349,16 @@ impl Calibration {
             ahead,
             part: None,
             skipped: Vec::new(),
+            closing: false,
+            firsts: BTreeMap::new(),
+            again: Vec::new(),
         }
+    }
+
+    /// What the device's axes sent first since it was plugged in ([`doubtful`]).
+    pub fn firsts(mut self, firsts: BTreeMap<Element, f32>) -> Calibration {
+        self.firsts = firsts;
+        self
     }
 
     pub fn finished(&self) -> bool {
@@ -368,7 +399,7 @@ impl Calibration {
             Step::Gear(_) => {
                 self.skipped.extend(self.part);
                 self.skipped.append(&mut self.ahead);
-                return self.finish();
+                return self.close(now);
             }
             _ => {}
         }
@@ -386,11 +417,38 @@ impl Calibration {
 
     fn advance(&mut self, now: Instant) {
         if self.ahead.is_empty() {
-            return self.finish();
+            return self.close(now);
         }
         let part = self.ahead.remove(0);
         self.part = Some(part);
         self.enter(part.step(), now);
+    }
+
+    /// Nothing is left to ask for. Pedals are looked at once more with the
+    /// feet off them.
+    fn close(&mut self, now: Instant) {
+        if self.travels.is_empty() {
+            return self.finish();
+        }
+        (self.closing, self.begun, self.part) = (true, now, None);
+        self.enter(Step::HandsOff, now);
+    }
+
+    /// The feet are off: done, or a pedal in doubt is asked for once more.
+    fn closed(&mut self, now: Instant) {
+        let doubt = |t: &(Found, Element, bool)| {
+            let first = self.firsts.get(&t.1);
+            !self.again.contains(&t.1) && first.is_some_and(|f| doubtful(*f, self.axes[&t.1].rest))
+        };
+        let (redo, kept): (Vec<_>, Vec<_>) = self.travels.iter().partition(|t| doubt(t));
+        if redo.is_empty() {
+            return self.finish();
+        }
+        self.travels = kept;
+        self.again.extend(redo.iter().map(|t| t.1));
+        self.ahead = redo.iter().map(|t| t.0.part()).collect();
+        self.closing = false;
+        self.advance(now);
     }
 
     /// The axis that went furthest in this step, of those that can answer it.
@@ -414,6 +472,8 @@ impl Calibration {
                     && now.saturating_duration_since(self.begun) < HANDS_OFF_MOST
                 {
                     self.enter(Step::HandsOff, now);
+                } else if held >= HANDS_OFF && self.closing {
+                    self.closed(now);
                 } else if held >= HANDS_OFF {
                     for t in self.axes.values_mut() {
                         let spread = t.step_hi - t.step_lo;
@@ -491,7 +551,7 @@ impl Calibration {
     }
 
     fn finish(&mut self) {
-        // A pedal that is not at its rest now was held when "hands off" was
+        // A pedal that is not at its rest now, feet off, was held when "hands off" was
         // taken: which end is its rest is not known, so it is left out.
         // (One still easing back is nearer to its rest than to its end.)
         let astray =
@@ -499,10 +559,7 @@ impl Calibration {
         let (held, kept) = self.travels.iter().partition(|t| astray(&self.axes[&t.1], t.2));
         self.travels = kept;
         let held: Vec<(Found, Element, bool)> = held;
-        self.skipped.extend(held.iter().map(|t| match t.0 {
-            Found::Role(r) => CalPart::Pedal(r),
-            Found::Lever => CalPart::Lever,
-        }));
+        self.skipped.extend(held.iter().map(|t| t.0.part()));
         let mut s = Summary { skipped: std::mem::take(&mut self.skipped), ..Summary::default() };
         if let Some((e, left_up)) = self.wheel.filter(|_| self.wheel_done) {
             let t = self.axes[&e];
@@ -588,6 +645,7 @@ mod tests {
             self.c.poll(self.now).step
         }
         fn done(&mut self) -> Summary {
+            self.wait(1_100);
             match self.step() {
                 Step::Done(s) => s,
                 s => panic!("{s:?}"),
@@ -736,6 +794,42 @@ mod tests {
         let s = r.done();
         assert!(s.skipped.contains(&CalPart::Pedal(RoleKind::Gas)), "{s:?}");
         assert!(!s.axes.iter().any(|a| a.0 == A(1)));
+    }
+
+    /// The last part asked for ends the calibration, so its foot has to come
+    /// off once more: held from the start, the brake would be stored reversed.
+    #[test]
+    fn a_last_pedal_held_from_the_start_is_left_out() {
+        for let_go in [true, false] {
+            let now = Instant::now();
+            let c = Calibration::new("Pedals", now, [(A(1), -1.0), (A(2), 1.0)], &[CalPart::Pedal(RoleKind::Brake)]);
+            let mut r = Rig { c: c.firsts([(A(1), -1.0), (A(2), -1.0)].into()), now };
+            r.wait(1000);
+            r.go(1, -1.0, 1.0);
+            r.go(1, 1.0, -1.0);
+            assert_eq!(r.step(), Step::Pedal(RoleKind::Brake));
+            r.go(2, 1.0, -1.0);
+            r.go(2, -1.0, 1.0);
+            assert_eq!(r.step(), Step::HandsOff, "not done yet");
+            if !let_go {
+                // Still held: it was at the other end when plugged in, so it is asked for again.
+                r.wait(1_100);
+                assert_eq!(r.step(), Step::Pedal(RoleKind::Brake));
+                r.go(2, 1.0, -1.0);
+                r.go(2, -1.0, 1.0);
+                assert_eq!(r.step(), Step::HandsOff);
+            }
+            r.go(2, 1.0, -1.0);
+            r.wait(1_100);
+            if r.step() == Step::Pedal(RoleKind::Brake) {
+                r.go(2, -1.0, 1.0);
+                r.go(2, 1.0, -1.0);
+                r.wait(15_100);
+            }
+            let s = r.done();
+            assert_eq!(s.skipped, [CalPart::Pedal(RoleKind::Brake)]);
+            assert_eq!(s.axes.iter().map(|a| a.0).collect::<Vec<_>>(), [A(1)]);
+        }
     }
 
     /// Asked again for the brake alone: both pedals, and nothing else.

@@ -153,7 +153,8 @@ GAME=ID`) starts the player with the dump's devices as if they were
 connected, sending what they sent, from the player's start. A dump from
 before 0.23 has no `os = ` line: add `os = windows` (or `linux`, `macos`)
 above its device lines. Two devices of one name can't be told apart in a
-dump: the first gets the events of both.
+dump: the first gets the events of both. Nothing about controllers is saved in
+such a run.
 Move and press everything on the device, steering to both ends, each pedal
 fully, every button, and attach the output to an issue.
 
@@ -4108,6 +4109,11 @@ a wheel and a stick, the one turned further steers.
 - A pedal that has no line in `devices.txt` gives nothing, since nothing
   says at which end it rests. Binding one asks for it to be pressed and let
   go; it rests where it then lies. Take your feet off the pedals first.
+  If the pedal was at its other end when the device was plugged in, it is
+  asked for once more. Calibrating ends with feet off the pedals too, and
+  leaves out a pedal that was held.
+- A wheel or pedal axis that steers, accelerates or brakes can't be a button
+  as well, and binding never replaces what a calibration measured.
 - A wheel base that shows up as two devices with the same USB id looks like
   two of one model (`#2`), and the two share one section of `devices.txt`.
   No such device has been seen here; `--joy-dump` notes devices that share
