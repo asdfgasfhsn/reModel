@@ -98,7 +98,7 @@ fn rows_in_a_column_share_name_mark_value_edges_and_one_baseline() {
 }
 
 #[test]
-fn group_headings_card_titles_and_sub_tabs_stand_on_the_name_edge() {
+fn group_headings_and_card_titles_stand_on_the_name_edge() {
     every(|at, _, log, _, s| {
         // Step columns and overlays have their own left edges; a heading must
         // stand on the names below it.
