@@ -259,7 +259,14 @@ remodel bezel check frames/daytona.png --game daytona
 `remodel bezel check PATH [--game SET]` reads a frame and the `.txt` beside it
 with the player's own code (it needs no ROM and no GPU), and says what the
 player will make of them. `PATH` may be the image or its `.txt`; more than one
-path may be given. The report has:
+path may be given. `--placement WxH` (one image) prints no report: it prints
+JSON, the frame's outer rectangle, the game picture, and every lamp and image
+box as the player draws them in a window of that size (`--aspect` is the
+Aspect row, default `fit`; `--wide` the Wide picture row, default `made`).
+It uses the player's own layout code, so a tool that draws on the frame (the
+release video's lamp markers) need not repeat the stretch rules. Boxes on a
+wing and the marquee are not laid out; `wings` says when the player would draw
+them. The report has:
 
 - **name**: whether the file name is looked up: a set name,
   `kind-<cabinet>` with a cabinet slug (`kind-driving`, `kind-handlebar`,

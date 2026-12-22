@@ -22,75 +22,11 @@ pub use bezel::frame::{files, load_art, resample, Art};
 pub use bezel::frame::{find_window, from_pixels, stems};
 pub use bezel::frame::{EXTRA_SIDE, MARQUEE_SHAPE, MIN_SIDE, WING_SHAPE};
 #[cfg(test)]
+pub use bezel::layout::STRETCH_LIMIT;
+pub use bezel::layout::{keep_shape, layout, layout_top, outside, picture_top, Fit, Layout, Wide, PARKED};
+#[cfg(test)]
 pub use bezel::sidecar::MAX_KEEP;
 pub use bezel::sidecar::{plain_name, Fill, Lighting, Sidecar};
-
-/// How the frame meets a picture whose shape differs from its window's
-/// (the "Wide picture" row; `bezel_wide` in the settings files).
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Wide {
-    /// The art at its own shape, scaled to fit the window and centred; the
-    /// picture is held to the art's window and Side fill takes the rest.
-    /// The default: nothing is stretched.
-    #[default]
-    AsMade,
-    /// Nine slices: corners kept, edges stretched to the picture's shape
-    /// (the border art only: lamps and images keep their shape).
-    Stretch,
-    /// A plain generated frame in the art's colour (not the art).
-    Frame,
-    /// No frame for that picture (the built-in side strips, if any).
-    Hide,
-}
-
-impl Wide {
-    pub const ALL: [Wide; 4] = [Wide::AsMade, Wide::Stretch, Wide::Frame, Wide::Hide];
-
-    pub fn parse(s: &str) -> Option<Wide> {
-        Some(match s.trim() {
-            "made" => Wide::AsMade,
-            "stretch" => Wide::Stretch,
-            "frame" => Wide::Frame,
-            "hide" => Wide::Hide,
-            _ => return None,
-        })
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Wide::AsMade => "made",
-            Wide::Stretch => "stretch",
-            Wide::Frame => "frame",
-            Wide::Hide => "hide",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Wide::AsMade => "As made",
-            Wide::Stretch => "Stretch frame",
-            Wide::Frame => "Plain frame",
-            Wide::Hide => "No frame",
-        }
-    }
-}
-
-/// The frame's stretch limit: its middle slices stretch at most this much
-/// (the picture is at most this much wider than the art's window); past it
-/// the frame keeps its proportions and `Fill` takes the space beyond.
-/// 4/3, so a 16:9 picture in a 4:3 window's frame is not held back.
-pub const STRETCH_LIMIT: f32 = 4.0 / 3.0 + 0.01;
-
-/// What a frame is drawn as for one picture shape.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Fit {
-    /// The art as authored, round a picture contained in its window.
-    Made,
-    /// Nine slices: corners at their size, edges stretched to the picture.
-    Stretch,
-    /// A plain generated frame.
-    Procedural,
-}
 
 /// Wakes the window's event loop (a redraw), from the thread that finished
 /// a lookup.
@@ -628,167 +564,6 @@ pub fn listed(dir: &Path, game: &romset::scopes::GameKey) -> Vec<String> {
         .collect()
 }
 
-/// Where things go in a window of `w` x `h` pixels.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Layout {
-    /// The game picture: x, y, width, height.
-    pub pic: [f32; 4],
-    /// The frame's outer rectangle: x, y, width, height.
-    pub fr: [f32; 4],
-    /// Slice edges (art mode): x and y in the window, u and v in the art.
-    pub x: [f32; 4],
-    pub y: [f32; 4],
-    pub u: [f32; 4],
-    pub v: [f32; 4],
-    /// Corner radius of the picture opening, in window pixels.
-    pub rad: f32,
-    /// The top and bottom bands' middle column split at the `keep` spans:
-    /// inner edges (x in the window, u in the art) between x[1] and x[2].
-    /// Empty: the column stretches evenly.
-    pub bands: [Vec<[f32; 2]>; 2],
-}
-
-impl Layout {
-    /// Row `j`'s column edges: x in the window and u in the art.
-    pub fn columns(&self, j: usize) -> (Vec<f32>, Vec<f32>) {
-        let inner: &[[f32; 2]] = match j {
-            0 => &self.bands[0],
-            2 => &self.bands[1],
-            _ => &[],
-        };
-        let mut x = vec![self.x[0], self.x[1]];
-        let mut u = vec![self.u[0], self.u[1]];
-        for e in inner {
-            x.push(e[0]);
-            u.push(e[1]);
-        }
-        x.extend([self.x[2], self.x[3]]);
-        u.extend([self.u[2], self.u[3]]);
-        (x, u)
-    }
-}
-
-/// The inner edges of a band's middle column that keep `spans` (art pixels)
-/// at scale `s` and stretch the rest: the column runs from art `a` to `b`
-/// and from window `x1` to `x2`. Empty when nothing to keep, or when the
-/// gaps would be squeezed below a fifth of their size.
-fn keep_edges(spans: &[[f32; 2]], a: f32, b: f32, x1: f32, x2: f32, s: f32, aw: f32) -> Vec<[f32; 2]> {
-    let mut sp: Vec<[f32; 2]> = spans.iter().map(|p| [p[0].max(a), p[1].min(b)]).filter(|p| p[1] > p[0]).collect();
-    sp.sort_by(|p, q| p[0].total_cmp(&q[0]));
-    let mut merged: Vec<[f32; 2]> = Vec::new();
-    for p in sp {
-        match merged.last_mut() {
-            Some(m) if p[0] <= m[1] => m[1] = m[1].max(p[1]),
-            _ => merged.push(p),
-        }
-    }
-    let kept: f32 = merged.iter().map(|p| p[1] - p[0]).sum();
-    let gaps = (b - a) - kept;
-    if merged.is_empty() || gaps < 1.0 {
-        return Vec::new();
-    }
-    let g = (x2 - x1 - kept * s) / gaps;
-    if g < 0.2 * s {
-        return Vec::new();
-    }
-    let (mut x, mut at) = (x1, a);
-    let mut out = Vec::new();
-    for p in merged {
-        x += (p[0] - at) * g;
-        out.push([x, p[0] / aw]);
-        x += (p[1] - p[0]) * s;
-        out.push([x, p[1] / aw]);
-        at = p[1];
-    }
-    out
-}
-
-fn contain(a: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> [f32; 4] {
-    let (w, h) = (x1 - x0, y1 - y0);
-    let ph = h.min(w / a);
-    let pw = ph * a;
-    [x0 + (w - pw) / 2.0, y0 + (h - ph) / 2.0, pw, ph]
-}
-
-/// The layout for `fit` and a picture of aspect `pa`.
-pub fn layout(art: &Art, fit: Fit, w: f32, h: f32, pa: f32) -> Layout {
-    let flat = [0.0, 0.0, 1.0, 1.0];
-    if fit == Fit::Procedural {
-        let m = (h * 0.055).max(8.0);
-        let pic = contain(pa, m, m, w - m, h - m);
-        let fr = [pic[0] - m, pic[1] - m, pic[2] + 2.0 * m, pic[3] + 2.0 * m];
-        return Layout {
-            pic,
-            fr,
-            x: [0.0; 4],
-            y: [0.0; 4],
-            u: flat,
-            v: flat,
-            rad: h * 0.016,
-            bands: Default::default(),
-        };
-    }
-    let (aw, ah) = (art.size[0] as f32, art.size[1] as f32);
-    let f = art.win;
-    let mut s0 = (w / aw).min(h / ah);
-    if fit == Fit::Stretch {
-        // Borders may shrink, to half at most, to keep the picture 72% of the height.
-        let h_of = |s: f32| (h - (ah - f.y1 + f.y0) * s).min((w - (aw - f.x1 + f.x0) * s) / pa);
-        let mut k = 1.0;
-        while k > 0.5 && h_of(s0 * k) < 0.72 * h {
-            k -= 0.02;
-        }
-        s0 *= k;
-    }
-    // The corner stays within half the window's shorter side, so the slices
-    // keep their order.
-    let fr_r = f.r.min((f.x1 - f.x0).min(f.y1 - f.y0) / 2.0);
-    let r = fr_r * s0;
-    let (l, rt, t, b) = (f.x0 * s0, (aw - f.x1) * s0, f.y0 * s0, (ah - f.y1) * s0);
-    let u = [0.0, (f.x0 + fr_r) / aw, (f.x1 - fr_r) / aw, 1.0];
-    let v = [0.0, (f.y0 + fr_r) / ah, (f.y1 - fr_r) / ah, 1.0];
-    let (fr, win, pic);
-    if fit == Fit::Stretch {
-        let ph = (h - t - b).min((w - l - rt) / pa);
-        let pw = ph * pa;
-        let (ow, oh) = (pw + l + rt, ph + t + b);
-        let (fx, fy) = ((w - ow) / 2.0, (h - oh) / 2.0);
-        fr = [fx, fy, ow, oh];
-        win = [fx + l, fy + t, fx + l + pw, fy + t + ph];
-        pic = [win[0], win[1], pw, ph];
-    } else {
-        let (fw, fh) = (aw * s0, ah * s0);
-        let (fx, fy) = ((w - fw) / 2.0, (h - fh) / 2.0);
-        fr = [fx, fy, fw, fh];
-        win = [fx + l, fy + t, fx + fw - rt, fy + fh - b];
-        pic = contain(pa, win[0], win[1], win[2], win[3]);
-    }
-    let x = [fr[0], win[0] + r, win[2] - r, fr[0] + fr[2]];
-    let y = [fr[1], win[1] + r, win[3] - r, fr[1] + fr[3]];
-    let (a, b) = (u[1] * aw, u[2] * aw);
-    let bands = art.keep.clone().map(|k| keep_edges(&k, a, b, x[1], x[2], s0, aw));
-    Layout { pic, fr, x, y, u, v, rad: r, bands }
-}
-
-/// `layout` in the window below its top `top` pixels (a marquee's).
-fn layout_top(art: &Art, fit: Fit, w: f32, h: f32, pa: f32, top: f32) -> Layout {
-    let mut l = layout(art, fit, w, h - top, pa);
-    l.pic[1] += top;
-    l.fr[1] += top;
-    l.y = l.y.map(|v| v + top);
-    l
-}
-
-/// The picture rectangle in whole pixels (x, y, width, height).
-fn picture_top(art: &Art, fit: Fit, w: u32, h: u32, pa: f32, top: f32) -> [u32; 4] {
-    let l = layout_top(art, fit, w as f32, h as f32, pa, top);
-    let ph = l.pic[3].round().max(1.0) as u32;
-    let pw = (ph as f32 * pa).round() as u32;
-    let cx = l.pic[0] + l.pic[2] / 2.0;
-    let x = (cx - pw as f32 / 2.0).round().max(0.0) as u32;
-    [x, l.pic[1].round() as u32, pw, ph]
-}
-
 impl Frame {
     /// How the frame is drawn for a picture of aspect `pa`: as authored
     /// where the picture has the window's shape, else by `wide` (and the
@@ -809,23 +584,7 @@ impl Frame {
         surround: crate::surround::Mode,
         choice: Option<Fill>,
     ) -> Option<Plan> {
-        let matches = (pa / self.art.win.aspect() - 1.0).abs() < 0.04;
-        let fit = if matches {
-            Fit::Made
-        } else {
-            match wide {
-                Wide::AsMade => Fit::Made,
-                Wide::Stretch if self.sidecar.stretch => Fit::Stretch,
-                Wide::Stretch | Wide::Frame => Fit::Procedural,
-                Wide::Hide => return None,
-            }
-        };
-        let aspect = match fit {
-            Fit::Stretch => pa.min(self.art.win.aspect() * STRETCH_LIMIT),
-            // As made: the picture has the art window's shape, whatever the display's.
-            Fit::Made if !matches => self.art.win.aspect(),
-            _ => pa,
-        };
+        let (fit, aspect) = bezel::layout::fit_for(&self.art.win, self.sidecar.stretch, wide, pa)?;
         let base = if surround.spill() { Fill::Spill } else { Fill::Dark };
         Some(Plan { fit, aspect, fill: self.fill_for(surround, choice), base, capped: aspect < pa - 1e-3 })
     }
@@ -1175,71 +934,8 @@ impl Frame {
     /// Boxes in the art's pixels carried to a `w` x `h` window through the
     /// same slices as the art (`keep` spans, stretch).
     fn place(&self, plan: Plan, w: u32, h: u32, boxes: &[[f32; 4]]) -> Vec<[f32; 4]> {
-        let l = self.layout(plan, w, h);
-        let [aw, ah] = self.art.size.map(|v| v as f32);
-        // Art pixel -> window pixel along an axis, through the slices.
-        let map = |v: f32, size: f32, at: &[f32], uv: &[f32]| {
-            let u = (v / size).clamp(0.0, 1.0);
-            let i = (0..at.len() - 1).rev().find(|&i| u >= uv[i]).unwrap_or(0);
-            let span = (uv[i + 1] - uv[i]).max(1e-6);
-            at[i] + (u - uv[i]) / span * (at[i + 1] - at[i])
-        };
-        boxes
-            .iter()
-            .map(|&[x, y, bw, bh]| {
-                // The box's row: its middle against the window's top and bottom.
-                let mid = (y + bh / 2.0) / ah;
-                let (cx, cu) = l.columns(if mid < l.v[1] {
-                    0
-                } else if mid > l.v[2] {
-                    2
-                } else {
-                    1
-                });
-                let (x0, x1) = (map(x, aw, &cx, &cu), map(x + bw, aw, &cx, &cu));
-                let (y0, y1) = (map(y, ah, &l.y, &l.v), map(y + bh, ah, &l.y, &l.v));
-                keep_shape([bw, bh], [x0, y0, x1 - x0, y1 - y0])
-            })
-            .collect()
+        self.layout(plan, w, h).place(self.art.size, boxes)
     }
-}
-
-/// A lamp's or image's box as the frame's slices carried it (`mapped`: x, y,
-/// width, height), redrawn at the art box's own shape (`art`: width, height):
-/// scaled by the smaller of the two axis factors and centred on where the
-/// mapped box's centre is. A stretched frame so never makes a round lamp or
-/// an image oval; where both factors agree nothing changes.
-fn keep_shape(art: [f32; 2], mapped: [f32; 4]) -> [f32; 4] {
-    if art[0] <= 0.0 || art[1] <= 0.0 {
-        return mapped;
-    }
-    let s = (mapped[2].abs() / art[0]).min(mapped[3].abs() / art[1]);
-    let (w, h) = (art[0] * s, art[1] * s);
-    [mapped[0] + (mapped[2] - w) / 2.0, mapped[1] + (mapped[3] - h) / 2.0, w, h]
-}
-
-/// Where a lamp is put when none of it is outside the picture.
-const PARKED: [f32; 4] = [-1.0e6, -1.0e6, 1.0, 1.0];
-
-/// `r` (x, y, w, h) cut to its largest rectangle outside `pic`: `r` itself
-/// when they do not overlap, `PARKED` when `r` is inside `pic`.
-fn outside(r: [f32; 4], pic: [f32; 4]) -> [f32; 4] {
-    let (x1, y1, px1, py1) = (r[0] + r[2], r[1] + r[3], pic[0] + pic[2], pic[1] + pic[3]);
-    if x1 <= pic[0] || r[0] >= px1 || y1 <= pic[1] || r[1] >= py1 {
-        return r;
-    }
-    // The parts left, right, above and below the picture.
-    let parts = [
-        [r[0], r[1], pic[0] - r[0], r[3]],
-        [px1, r[1], x1 - px1, r[3]],
-        [r[0], r[1], r[2], pic[1] - r[1]],
-        [r[0], py1, r[2], y1 - py1],
-    ];
-    parts
-        .into_iter()
-        .filter(|p| p[2] > 0.5 && p[3] > 0.5)
-        .max_by(|a, b| (a[2] * a[3]).total_cmp(&(b[2] * b[3])))
-        .unwrap_or(PARKED)
 }
 
 /// Synthetic frames for the GPU's tests (`surround_gpu/frame_tests.rs`): art

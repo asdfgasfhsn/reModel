@@ -9,6 +9,7 @@ pub mod art;
 pub mod check;
 pub mod frame;
 pub mod import;
+pub mod layout;
 pub mod names;
 pub mod sidecar;
 pub mod spec;

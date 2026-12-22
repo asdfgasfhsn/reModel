@@ -15,7 +15,7 @@ use crate::settings::GameSettings;
 use crate::{bezel, bezel_frame, bezel_light, link, surround, surround_gpu};
 
 /// Narrowest and widest views; windows beyond are letterboxed.
-pub const ASPECTS: (f32, f32) = (4.0 / 3.0, 32.0 / 9.0);
+pub const ASPECTS: (f32, f32) = ::bezel::layout::PICTURE_ASPECTS;
 
 /// The built-in strips' art, when the game has any.
 #[derive(Clone, Copy)]
