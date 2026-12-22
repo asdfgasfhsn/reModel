@@ -765,10 +765,12 @@ impl Frame {
         // The art over the picture's middle: its deepest alpha against the glass's band.
         let [aw, ah] = art.size.map(|v| v.max(1) as f32);
         let win = art.win;
-        // (A widened frame is as wide as the picture's shape asks, not as the art is scaled.)
-        let scale = (if plan.fit == Fit::Follow { 0.0 } else { l.fr[2] / aw })
+        // (A widened frame is as wide as the picture's shape asks, not as the art is scaled: its
+        // scale is the uniform one, the height's, and its picture's width is not the art's.)
+        let follow = plan.fit == Fit::Follow;
+        let scale = (if follow { 0.0 } else { l.fr[2] / aw })
             .max(l.fr[3] / ah)
-            .max(pic[2] / (win.x1 - win.x0).max(1.0))
+            .max(if follow { 0.0 } else { pic[2] / (win.x1 - win.x0).max(1.0) })
             .max(pic[3] / (win.y1 - win.y0).max(1.0));
         let middle = !procedural && src.depth * scale >= crate::surround_gpu::band(pic[3] as u32) as f32;
         let side = if matches!(fill, Fill::Dark | Fill::Wings) { l.fr[0].max(0.0) } else { 0.0 };
@@ -778,8 +780,8 @@ impl Frame {
             let geos = self.wing_geos(fill, seam, w, h);
             let lamps = self.sidecar.spec.lamps.iter().map(|l| (l.rect, l.wing));
             (
-                self.place_all(plan, w, h, &geos, self.sidecar.spec.images.iter().map(|i| (i.rect, i.wing))),
-                self.place_all(plan, w, h, &geos, lamps).iter().map(|pl| pl.clip).collect(),
+                self.place_all(plan, w, h, &geos, self.sidecar.spec.images.iter().map(|i| (i.rect, i.wing)), true),
+                self.place_all(plan, w, h, &geos, lamps, false).iter().map(|pl| pl.clip).collect(),
             )
         };
         Some(Draw {
@@ -836,10 +838,11 @@ impl Frame {
         h: u32,
         geos: &[Option<WingGeo>; 2],
         boxes: impl Iterator<Item = ([f32; 4], Option<usize>)>,
+        images: bool,
     ) -> Vec<Place> {
         let boxes: Vec<_> = boxes.collect();
         let art_boxes: Vec<[f32; 4]> = boxes.iter().filter(|b| b.1.is_none()).map(|b| b.0).collect();
-        let mut art = self.place(plan, w, h, &art_boxes).into_iter();
+        let mut art = self.place(plan, w, h, &art_boxes, images).into_iter();
         let (wf, hf) = (w as f32, h as f32);
         boxes
             .iter()
@@ -886,7 +889,7 @@ impl Frame {
         let geos = self.geos_of(plan, w, h);
         let lamps = self.sidecar.spec.lamps.iter().map(|l| (l.rect, l.wing));
         let spec = &self.sidecar.spec.lamps;
-        self.place_all(plan, w, h, &geos, lamps)
+        self.place_all(plan, w, h, &geos, lamps, false)
             .into_iter()
             .zip(spec)
             .map(|(pl, l)| {
@@ -911,7 +914,7 @@ impl Frame {
             return Vec::new();
         }
         let geos = self.geos_of(plan, w, h);
-        self.place_all(plan, w, h, &geos, self.sidecar.spec.images.iter().map(|i| (i.rect, i.wing)))
+        self.place_all(plan, w, h, &geos, self.sidecar.spec.images.iter().map(|i| (i.rect, i.wing)), true)
     }
 
     /// The rectangles of `image_places`.
@@ -929,8 +932,13 @@ impl Frame {
 
     /// Boxes in the art's pixels carried to a `w` x `h` window through the
     /// same slices as the art (`keep` spans, stretch).
-    fn place(&self, plan: Plan, w: u32, h: u32, boxes: &[[f32; 4]]) -> Vec<[f32; 4]> {
-        self.layout(plan, w, h).place(self.art.size, boxes)
+    fn place(&self, plan: Plan, w: u32, h: u32, boxes: &[[f32; 4]], images: bool) -> Vec<[f32; 4]> {
+        let l = self.layout(plan, w, h);
+        if images {
+            l.place_images(self.art.size, boxes)
+        } else {
+            l.place(self.art.size, boxes)
+        }
     }
 }
 
