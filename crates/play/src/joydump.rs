@@ -69,6 +69,9 @@ pub fn run(secs: u64) -> i32 {
         let now = Instant::now();
         let p = g.gamepad(ev.id);
         let t = now.saturating_duration_since(start).as_secs_f64();
+        if ev.event == gilrs::EventType::Connected {
+            device_lines(&[PadSnap::of(&p)]).iter().for_each(|l| println!("  {l}"));
+        }
         if let Some(l) = inputcheck::event_line(t, p.name(), &ev.event) {
             println!("{l}");
         }

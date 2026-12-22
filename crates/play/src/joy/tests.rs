@@ -8,6 +8,8 @@ use std::time::Duration;
 const R5: &str = include_str!("fixtures/moza-r5-rest.txt");
 const WINDOWS: &str = include_str!("fixtures/synthetic-windows.txt");
 const LINUX: &str = include_str!("fixtures/synthetic-linux.txt");
+/// A replay's first device.
+const D: Id = super::source::REPLAY_ID;
 const A: fn(u16) -> Element = Element::axis;
 const B: fn(u16) -> Element = Element::button;
 const GAS: RoleRef = RoleRef::Role(RoleKind::Gas);
@@ -139,12 +141,12 @@ fn the_reported_r5_is_a_named_device_whose_resting_pedals_do_nothing() {
     r.start_capture(all(BRAKE));
     r.wait(2000);
     assert_eq!(r.poll(), CaptureState::Waiting { moving: None });
-    r.set(0, A(5), 0.9);
+    r.set(D, A(5), 0.9);
     r.wait(400);
     assert_eq!(bound(r.poll()).to_string(), "joy:346e:0004/a5");
     // The brake lets go again, all the way.
     assert!(r.read("brake.axis") > 0.9);
-    r.set(0, A(5), -0.999);
+    r.set(D, A(5), -0.999);
     assert_eq!(r.read("brake.axis"), 0.0);
     assert_eq!(r.read("gas.axis"), 0.0);
 }
@@ -179,9 +181,9 @@ fn a_wheel_with_its_pedals_on_the_base_calibrates_and_drives() {
     r.until(12.0);
     assert!(near(r.read("wheel.axis"), 0.0));
     assert_eq!((r.read("gas.axis"), r.read("brake.axis")), (0.0, 0.0));
-    r.set(0, A(0), -0.98);
-    r.set(0, A(2), 0.97);
-    r.set(0, A(5), 0.02);
+    r.set(D, A(0), -0.98);
+    r.set(D, A(2), 0.97);
+    r.set(D, A(5), 0.02);
     assert!(near(r.read("wheel.axis"), -1.0) && near(r.read("gas.axis"), 1.0) && near(r.read("brake.axis"), 0.5));
 }
 
@@ -228,7 +230,7 @@ fn four_devices_each_drive_their_own_part() {
     r.until(11.0);
     let was = r.b.clone();
     r.start_capture(game(GAS));
-    r.set(1, A(2), 0.2);
+    r.set(D + 1, A(2), 0.2);
     r.until(12.1);
     assert_eq!(r.poll(), CaptureState::Lost("Synthetic Pedals".into()));
     assert_eq!(r.poll(), CaptureState::Idle);
@@ -409,6 +411,65 @@ fn keys_and_pads_bind_in_their_own_class() {
     assert_eq!(r.b.slots(), Bindings::defaults(&romset::games::DAYTONA.controls).slots());
     let rows = r.j.bindings(&r.b);
     assert!(rows.iter().any(|x| x.role == STEER && x.in_game && x.analog && !x.pad.text.is_empty()));
+}
+
+/// A pad that is really here, beside a replayed wheel: each its own.
+#[test]
+fn a_replay_does_not_touch_the_devices_that_are_here() {
+    let mut r = Rig { replay: Some(Replay::parse(WINDOWS).unwrap()), ..Rig::new() };
+    r.plug(0, 9, "Pad", Class::Pad, &[]);
+    r.until(0.2);
+    r.set(0, A(0), 0.7);
+    assert_eq!(r.j.devices().len(), 2);
+    assert!(!r.j.is_named(0) && r.j.is_named(D));
+    let wheel = r.j.devices()[1].key;
+    assert_eq!(r.j.live(wheel).iter().find(|l| l.element == A(0)).unwrap().raw, Some(0.0));
+}
+
+/// One pedal bound for every game, when this game's own line has it.
+#[test]
+fn a_games_own_line_is_a_conflict_too() {
+    let mut r = Rig::new();
+    let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(2), -1.0)]);
+    let t = Token::Joy(JoyToken { device: key, element: A(2), part: Part::Whole });
+    r.j.bind(&game(BRAKE), t.clone(), How::default(), &mut r.b).unwrap();
+    let refused = r.j.bind(&all(GAS), t.clone(), How::default(), &mut r.b);
+    assert!(matches!(refused, Err(Refused::Conflict { held_by: BRAKE, .. })));
+    r.j.bind(&all(GAS), t, How { take: true, add: false }, &mut r.b).unwrap();
+    assert!(r.b.joy_for(r.slot("brake.axis")).is_empty() && r.b.joy_for(r.slot("gas.axis")).len() == 1);
+}
+
+/// From the device to the values a game reads, by the player's own reader.
+#[test]
+fn a_wheel_reaches_what_the_game_reads() {
+    use crate::controls::Devices;
+    use model2::input::PlayerInput;
+    let mut r = Rig::new();
+    r.plug(0, 1, "Wheel", Class::Named, &[(A(0), 0.0), (B(2), 0.0)]);
+    bound(r.capture(all(STEER), 0, A(0), 0.0, 1.0));
+    bound(r.capture(all(UP), 0, B(2), 0.0, 1.0));
+    r.j.end_read();
+    r.set(0, A(0), -1.0);
+    r.set(0, B(2), 1.0);
+    let (keys, taps, gate) = (Default::default(), Default::default(), crate::pad::Gate::default());
+    for on in [true, false] {
+        let d = Devices {
+            keys: &keys,
+            pad: None,
+            taps: &taps,
+            pads: None,
+            gate: &gate,
+            tuning: Tuning::default(),
+            dirs: Default::default(),
+            steer: [0.0; 8],
+            // None: the menu is open.
+            joy: on.then_some(&r.j),
+            wheel: WheelTuning::default(),
+        };
+        let (steer, up) = (r.b.joy_for(r.slot("wheel.axis"))[0], r.b.joy_for(r.slot("shiftup"))[0]);
+        assert_eq!(d.joy_axis(&steer, true), if on { -1.0 } else { 0.0 });
+        assert_eq!(d.joy_button(&up), on);
+    }
 }
 
 fn folder(name: &str) -> PathBuf {

@@ -769,8 +769,13 @@ impl Joy {
             let axes = b.slots().iter().map(|s| s.0).filter(|s| matches!(s, Slot::Axis(_)));
             axes.filter(|&s| hit(b.joy_for(s))).map(|s| Joy::role_of(b, s)).find(|r| *r != target.role)
         };
+        // This game's own lines, which the profile does not change.
+        let own = || {
+            let axes = b.slots().iter().map(|s| s.0).filter(|s| matches!(s, Slot::Axis(_)));
+            axes.filter(|&s| b.joy(s).is_some_and(hit)).map(|s| Joy::role_of(b, s)).find(|r| *r != target.role)
+        };
         if target.scope == Scope::Driving {
-            profile()
+            profile().or_else(own)
         } else {
             game()
         }
@@ -784,6 +789,11 @@ impl Joy {
                 if let Some(s) = Joy::profile_slot(held_by) {
                     let v = self.profile.get(s).and_then(|e| e.joy.as_deref()).map(rest).filter(|v| !v.is_empty());
                     self.profile.set_joy(s, v);
+                }
+                if let Some(s) = Joy::slot(b, held_by) {
+                    if let Some(v) = b.joy(s).map(rest) {
+                        b.set_joy(s, Some(v));
+                    }
                 }
             }
             Scope::Game => {
@@ -799,6 +809,7 @@ impl Joy {
     /// [`save`](Self::save)) or for `b`'s game (kept with its bindings). One
     /// element of a device drives one analog role: if it drives another,
     /// this says which and changes nothing, unless `how` says to take it.
+    /// (Taking can change this game's own lines too: keep both.)
     pub fn bind(&mut self, at: &Target, token: Token, how: How, b: &mut Bindings) -> Result<(), Refused> {
         let no = |s: &str| Err(Refused::No(JoyError(s.into())));
         let slot = Joy::slot(b, at.role);
@@ -812,7 +823,7 @@ impl Joy {
                 if at.scope == Scope::Game && !slot.is_some_and(|s| b.takes_joy(s)) {
                     return no("This takes gamepad buttons only");
                 }
-                if let Some(held_by) = self.holder(at, &t, b) {
+                while let Some(held_by) = self.holder(at, &t, b) {
                     if !how.take {
                         let text = format!("{} is {}", self.token_label(&t), Joy::role_label(b, held_by));
                         return Err(Refused::Conflict { held_by, text });

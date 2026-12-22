@@ -5,8 +5,8 @@
 //! ```text
 //! os = windows
 //!
-//! [346e:0004]
-//! name = MOZA R5
+//! [1209:0001]
+//! name = Example Wheel
 //! rotation = 540
 //! a0 = steer min=-1.000 max=1.000 centre=0.000 noise=0.0040
 //! ```

@@ -4439,8 +4439,8 @@ impl Play {
             });
             // A device that is not (or no more) a pad holds no seat and is not the pad in use.
             for (id, _) in g.gamepads().filter(|(id, _)| self.joy.is_named(usize::from(*id))) {
+                self.hub.forget(id);
                 if self.pad == Some(id) || self.seats.seat_of(seats::Who::Pad(id)).is_some() {
-                    self.hub.forget(id);
                     self.pad = self.pad.filter(|p| *p != id);
                     self.seats.unplug(id);
                 }
@@ -4573,6 +4573,11 @@ impl Play {
             r.at = secs;
             let evs = joy::source::JoySource::events(r);
             evs.into_iter().for_each(|e| self.joy.event(e, now));
+        }
+        // A press in the launcher, the menu or photo mode is not the game's.
+        let playing = self.session.as_ref().is_some_and(|s| !s.preview);
+        if !playing || self.launcher.open || self.menu.open || self.photo.is_some() {
+            self.joy.end_read();
         }
         while self.opts.nav.front().is_some_and(|n| n.0 <= secs) {
             events.push((self.opts.nav.pop_front().unwrap().1, true, Src::Player));

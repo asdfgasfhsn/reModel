@@ -165,6 +165,12 @@ pub fn pump(g: &mut Gilrs, named: impl Fn(&Gamepad) -> bool, raw: &mut Vec<SrcEv
     }
 }
 
+/// The first of a replay's device numbers.
+pub const REPLAY_ID: Id = 1 << 16;
+
+/// How the table that ends a dump begins (`InputLog::raw_text`).
+const TABLE: &str = "Raw elements";
+
 /// A dump's "  1.234  NAME  connected" or "disconnected" line.
 fn plugged(line: &str) -> Option<(f64, &str, bool)> {
     let (head, what) = line.trim().rsplit_once("  ")?;
@@ -196,22 +202,39 @@ impl Replay {
     /// without one they can't be told, so it is refused.
     pub fn parse(text: &str) -> Result<Replay, String> {
         let mut r = Replay::default();
+        if let Some(os) = super::devices::file_os(text) {
+            if !["windows", "linux", "macos"].contains(&os) {
+                return Err("the system in `os = ` is windows, linux or macos".into());
+            }
+            r.os = os.to_string();
+        }
+        // Who there is: the list at the top, then any only named later (plugged
+        // in while the dump ran, or in the table at the end).
+        let mut top = true;
+        for line in text.lines() {
+            top &= !(line.contains(" code ") || line.starts_with(TABLE) || plugged(line).is_some());
+            let Some((name, rest)) = line.split_once(": usb ") else { continue };
+            let name = name.trim();
+            if !top && r.devices.iter().any(|d| d.name == name) {
+                continue;
+            }
+            let usb = rest.split(',').next().and_then(|u| u.split_once(':'));
+            let hex = |s: &str| u16::from_str_radix(s, 16).ok();
+            let usb = usb.and_then(|(v, p)| Some((hex(v)?, hex(p)?)));
+            let zero = rest.split_once("uuid ").is_some_and(|u| u.1.starts_with(&"0".repeat(32)));
+            let auto = auto_class(rest.contains("mapping SDL mapping"), r.os == "windows", zero);
+            // (Clear of the numbers gilrs gives the devices that are here.)
+            let id = REPLAY_ID + r.devices.len();
+            r.devices.push(Seen { id, name: name.to_string(), usb, auto, values: Vec::new() });
+        }
         for (n, line) in text.lines().enumerate() {
             let line = line.trim_end();
             let bad = |why: &str| format!("line {}: {why}", n + 1);
-            if let Some(os) = line.trim().strip_prefix("os = ") {
-                if !["windows", "linux", "macos"].contains(&os) {
-                    return Err(bad("the system is windows, linux or macos"));
-                }
-                r.os = os.to_string();
-            } else if let Some((name, rest)) = line.split_once(": usb ") {
-                let usb = rest.split(',').next().and_then(|u| u.split_once(':'));
-                let hex = |s: &str| u16::from_str_radix(s, 16).ok();
-                let usb = usb.and_then(|(v, p)| Some((hex(v)?, hex(p)?)));
-                let zero = rest.split_once("uuid ").is_some_and(|u| u.1.starts_with(&"0".repeat(32)));
-                let auto = auto_class(rest.contains("mapping SDL mapping"), r.os == "windows", zero);
-                let id = r.devices.len();
-                r.devices.push(Seen { id, name: name.trim().to_string(), usb, auto, values: Vec::new() });
+            if line.starts_with(TABLE) {
+                break;
+            }
+            if line.contains(": usb ") {
+                continue;
             } else if let Some((t, name, on)) = plugged(line) {
                 let d = r.devices.iter().find(|d| d.name == name).ok_or_else(|| bad("a device not listed"))?;
                 let ev = if on { SrcEvent::Connected(d.clone()) } else { SrcEvent::Disconnected(d.id) };
@@ -229,7 +252,7 @@ impl Replay {
                 let head = head.trim_end_matches("axis").trim_end_matches("button").trim();
                 let (time, name) = head.split_once(' ').ok_or_else(|| bad("no device"))?;
                 let name = name.trim();
-                let id = r.devices.iter().position(|d| d.name == name).ok_or_else(|| bad("a device not listed"))?;
+                let i = r.devices.iter().position(|d| d.name == name).ok_or_else(|| bad("a device not listed"))?;
                 // A press or release: its value has a line of its own.
                 if what != "value" {
                     continue;
@@ -239,11 +262,11 @@ impl Replay {
                 let given = if axis { Given::axis_named(label) } else { Given::Button };
                 let v = raw_value(e, given, v);
                 if time == "now" {
-                    r.devices[id].values.push((e, v));
+                    r.devices[i].values.push((e, v));
                     continue;
                 }
                 let t = time.parse::<f64>().map_err(|_| bad("no time"))?;
-                r.events.push_back((t, SrcEvent::Value(id, e, v)));
+                r.events.push_back((t, SrcEvent::Value(REPLAY_ID + i, e, v)));
             }
         }
         if r.devices.is_empty() {
@@ -332,12 +355,39 @@ mod tests {
         let [SrcEvent::Connected(d)] = &r.events()[..] else { panic!() };
         assert_eq!((d.name.as_str(), d.usb, d.auto), ("Test Wheel 2", Some((0x346e, 4)), Class::Named));
         r.at = 0.2;
-        assert_eq!(r.events(), [SrcEvent::Value(0, Element::button(22), 1.0)]);
+        assert_eq!(r.events(), [SrcEvent::Value(REPLAY_ID, Element::button(22), 1.0)]);
         r.at = 1.0;
-        assert_eq!(r.events(), [SrcEvent::Value(0, Element::axis(5), -0.999)]);
+        assert_eq!(r.events(), [SrcEvent::Value(REPLAY_ID, Element::axis(5), -0.999)]);
         assert!(r.done());
         assert!(Replay::parse(&text.replace("os = windows\n", "")).unwrap_err().contains("os = "));
         assert!(Replay::parse("").is_err());
+    }
+
+    /// What `--joy-dump` prints, by its own code, with the table at its end.
+    #[test]
+    fn a_dump_as_it_is_printed_is_read() {
+        use crate::inputcheck::{InputLog, PadSnap};
+        let snap = |name: &str, usb: &str| PadSnap {
+            name: name.into(),
+            id: "03ab".into(),
+            usb: usb.into(),
+            mapping: "driver default (no SDL mapping)".into(),
+            elems: vec![(0x10000, true, 0.25), (3, false, 0.0)],
+        };
+        let (wheel, late) = (snap("Wheel", "346e:0004"), snap("Pedals", "1209:0002"));
+        let mut log = InputLog::counting();
+        log.set_pads(vec![wheel.clone(), late.clone()]);
+        let head = crate::joydump::device_lines(&[wheel]).join("\n  ");
+        let event = "   0.100  Pedals  axis   code 65538 (0x10002) RightStickX    value -1.0000";
+        let text = format!("os = windows\n  {head}\n   0.050  Pedals  connected\n{event}\n\n{}", log.raw_text());
+        assert!(text.contains(TABLE) && text.matches(": usb ").count() == 3);
+        let mut r = Replay::parse(&text).unwrap();
+        r.at = 1.0;
+        let evs = r.events();
+        let first: Vec<_> =
+            evs.iter().filter_map(|e| if let SrcEvent::Connected(s) = e { Some(s.usb) } else { None }).collect();
+        assert_eq!(first, [Some((0x346e, 4)), Some((0x1209, 2)), Some((0x1209, 2))], "each once, then its own line");
+        assert_eq!(evs.last(), Some(&SrcEvent::Value(REPLAY_ID + 1, Element::axis(2), -1.0)));
     }
 
     /// With a pad connected: gilrs' own filters and ours give the same

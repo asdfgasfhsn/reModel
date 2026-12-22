@@ -4,9 +4,9 @@
 //!
 //! ```text
 //! os = windows
-//! steer.axis = joy:346e:0004/a0
-//! gas.axis = joy:346e:0004/a2
-//! shiftup = joy:346e:0004/b5
+//! steer.axis = joy:1209:0001/a0
+//! gas.axis = joy:1209:0001/a2
+//! shiftup = joy:1209:0001/b5
 //! shiftup = KeyA
 //! ```
 //!

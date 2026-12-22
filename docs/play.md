@@ -4103,13 +4103,14 @@ a wheel and a stick, the one turned further steers.
 - A wheel that worked as a "gamepad" before 0.23, without a layout of its
   own, is now a named device and has to be bound.
 
-**`<data>/devices.txt`** holds what is known of each model, for every game:
+**`<data>/devices.txt`** holds what is known of each model, for every game
+(this device and its numbers are made up; `--joy-dump` shows yours):
 
 ```text
 os = windows
 
-[346e:0004]
-name = MOZA R5
+[1209:0001]
+name = Example Wheel
 rotation = 540
 a0 = steer min=-1.000 max=1.000 centre=0.000 noise=0.0040
 a2 = pedal rest=-1.000 full=0.960 noise=0.0060
@@ -4127,10 +4128,10 @@ wheel set up once drives every driving game:
 
 ```text
 os = windows
-steer.axis = joy:346e:0004/a0
-gas.axis = joy:346e:0004/a2
-shiftup = joy:346e:0004/b5
-gear1 = joy:346e:0004/b12
+steer.axis = joy:1209:0001/a0
+gas.axis = joy:1209:0001/a2
+shiftup = joy:1209:0001/b5
+gear1 = joy:1209:0001/b12
 ```
 
 The names are `steer`, `gas`, `brake` (`.axis`, or `-` and `+` for what holds
