@@ -1126,3 +1126,154 @@ fn a_named_pads_axes_are_tuned_as_a_pads() {
     assert_eq!(read(&back, AxisUse::Steering), t.steer.apply(0.5));
     assert_eq!((read(&steer, AxisUse::OneWay), read(&gas, AxisUse::OneWay)), (0.0, 0.75), "a pedal never goes below");
 }
+
+/// Virtual-On with a stick bound to each lever, at the next start: which of
+/// the two is which is not known.
+fn next_start() -> Pads {
+    let mut p = Pads::new("von", 2);
+    p.name(0, RoleKind::LeftButton(1), Pressed::Button(PadButton::South));
+    p.name(1, RoleKind::RightButton(1), Pressed::Button(PadButton::South));
+    assert_eq!(p.r.j.who(&p.r.b), None, "bound just now: known");
+    p.r.j.which = Default::default();
+    p
+}
+
+impl Pads {
+    /// `App`'s poll: the claims, and the question if `ask`.
+    fn poll(&mut self, ask: bool) {
+        let ids = self.r.j.playing(Some(&self.r.b), ask);
+        self.hub.claim(ids);
+    }
+
+    /// A button of pad `id` as gilrs tells it: the raw element and the pad's event, in either order.
+    fn button(&mut self, id: Id, on: bool, raw_first: bool) {
+        for raw in [raw_first, !raw_first] {
+            if raw {
+                self.r.set(id, B(0), on as u8 as f32);
+            } else if !on || !self.r.j.is_kept(id) {
+                if on {
+                    self.press(id, PadButton::South);
+                } else {
+                    self.release(id, PadButton::South);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn which_of_two_is_which_is_asked_before_they_play() {
+    for raw_first in [true, false] {
+        for answer in [0, 1] {
+            let mut p = next_start();
+            p.poll(true);
+            let w = p.r.j.who(&p.r.b).unwrap();
+            assert_eq!((w.unit, w.does.as_str()), (1, "Left stick"));
+            assert!(p.r.j.who_said(p.r.now).unwrap().contains("Left stick"));
+            assert_eq!(p.r.j.who_said(p.r.now), None, "said once, then again in a while");
+            assert_eq!(p.hub.claimed(), [0, 1]);
+            // The press answers, and is not the game's however long it is held.
+            p.button(answer, true, raw_first);
+            assert!(p.frame().is_empty());
+            p.poll(true);
+            assert_eq!(p.r.j.who(&p.r.b), None, "the other one is the other");
+            assert!(p.frame().is_empty(), "still held");
+            p.button(answer, false, raw_first);
+            p.poll(true);
+            assert!(p.frame().is_empty());
+            // Now each plays its own.
+            for (id, role) in [(answer, RoleKind::LeftButton(1)), (1 - answer, RoleKind::RightButton(1))] {
+                p.button(id, true, raw_first);
+                assert_eq!(p.frame(), [button_of(&p.r.b, role)], "answered by {answer}, pressed {id}");
+                p.button(id, false, raw_first);
+                assert!(p.frame().is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn until_it_is_answered_they_give_nothing_and_the_menu_has_them() {
+    let mut p = next_start();
+    // The menu is open: no press answers, and none is kept from it.
+    p.poll(false);
+    p.playing = false;
+    p.button(1, true, true);
+    p.button(1, false, true);
+    assert_eq!(p.pad, Some(1));
+    assert!(p.r.j.who(&p.r.b).is_some() && !p.r.j.is_kept(1));
+    assert!(!p.r.j.button(&JoyToken::parse("joy:1209:028e#2/South").unwrap()));
+    // Cancelled: the order they came in, and swapped.
+    p.playing = true;
+    let model = p.r.j.devs[0].key.model;
+    p.r.j.who_cancel(model);
+    p.poll(true);
+    let left = button_of(&p.r.b, RoleKind::LeftButton(1));
+    let right = button_of(&p.r.b, RoleKind::RightButton(1));
+    p.button(0, true, true);
+    assert_eq!(p.frame(), [left]);
+    p.r.j.swap(model).unwrap();
+    p.poll(true);
+    assert_eq!(p.frame(), [right], "held, and the other's now");
+    p.button(0, false, true);
+    // One unplugged, and back: asked again.
+    p.r.j.event(SrcEvent::Disconnected(0), p.r.now);
+    p.poll(true);
+    assert_eq!(p.r.j.who(&p.r.b), None, "there is one");
+    assert!(p.r.j.swap(model).is_err());
+    p.r.plug(0, 0x28e, "Example Arcade Stick", Class::Pad, &[]);
+    p.poll(true);
+    assert!(p.r.j.who(&p.r.b).is_some());
+    assert!(p.frame().is_empty());
+}
+
+#[test]
+fn only_a_game_that_tells_them_apart_asks() {
+    let mut p = next_start();
+    let of = |id: &str| Bindings::defaults(&romset::games::find(id).unwrap().controls);
+    assert!(p.r.j.who(&of("daytona")).is_none());
+    // One is bound and the other not: the wrong one could be the one that plays.
+    let mut one = of("vf2");
+    let t = p.r.j.pad_token(0, &Pressed::Button(PadButton::South), false).unwrap();
+    p.r.j.bind(&game(RoleRef::P2(RoleKind::Button(1))), Token::Joy(t), How::default(), &mut one).unwrap();
+    assert_eq!(p.r.j.who(&one).unwrap().does, "Player 2");
+    assert_eq!(p.r.j.playing(Some(&one), true), [0, 1], "neither has its ordinary layout");
+    // Both for the same: nothing to tell apart.
+    let both = JoyToken { device: DeviceKey { unit: 2, ..t.device }, ..t };
+    let how = How { add: true, take: false };
+    p.r.j.bind(&game(RoleRef::P2(RoleKind::Button(1))), Token::Joy(both), how, &mut one).unwrap();
+    assert_eq!(p.r.j.who(&one), None);
+}
+
+/// Three, and devices with no buttons: one question for each but the last.
+#[test]
+fn pedals_answer_by_being_pressed_and_three_take_two_questions() {
+    let mut r = Rig::new();
+    for id in 0..3 {
+        r.plug(id, 9, "Pedal", Class::Named, &[(A(1), -1.0)]);
+    }
+    let pedal = AxisCal { range: Range::Pedal { rest: -1.0, full: 1.0 }, noise: 0.01, provisional: false };
+    r.j.known(r.j.devs[0].key).axes.insert(A(1), pedal);
+    for (unit, role) in [(1, "gas.axis"), (2, "brake.axis"), (3, "view1")] {
+        let t = JoyToken { device: DeviceKey { unit, ..r.j.devs[0].key }, element: A(1), part: Part::Whole };
+        assert!(r.b.set_joy(r.slot(role), Some(vec![t])));
+    }
+    let asked = |r: &Rig| r.j.who(&r.b).map(|w| w.unit);
+    r.j.playing(Some(&r.b), true);
+    assert_eq!(asked(&r), Some(1));
+    r.set(2, A(1), -0.4);
+    assert_eq!(asked(&r), Some(1), "a foot on it is no answer");
+    r.set(2, A(1), 1.0);
+    r.j.playing(Some(&r.b), true);
+    assert_eq!((asked(&r), r.read("gas.axis")), (Some(2), 0.0));
+    r.set(2, A(1), -1.0);
+    r.set(0, A(1), 1.0);
+    r.j.playing(Some(&r.b), true);
+    assert_eq!((asked(&r), r.read("brake.axis")), (None, 0.0), "held since it answered");
+    r.set(0, A(1), -1.0);
+    for (id, role) in [(2, "gas.axis"), (0, "brake.axis")] {
+        r.set(id, A(1), 1.0);
+        assert_eq!(r.read(role), 1.0);
+        r.set(id, A(1), -1.0);
+    }
+}

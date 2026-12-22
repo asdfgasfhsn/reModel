@@ -24,6 +24,7 @@ pub mod cal;
 pub mod capture;
 pub mod devices;
 pub mod source;
+pub mod which;
 
 use crate::controls::{Curve, Response, Tuning};
 use cal::{AxisCal, CalPart, CalStep, Calibration, Range};
@@ -382,6 +383,8 @@ pub struct Joy {
     /// (a little less than half way lets go, so noise there does not flutter).
     taps: HashSet<(DeviceKey, Element)>,
     down: RefCell<HashSet<JoyToken>>,
+    /// Which of several units of a model is which.
+    which: which::Which,
 }
 
 /// Whether an axis measured as `c` can be bound as `t` to an analog that
@@ -457,6 +460,7 @@ impl Joy {
             cal: None,
             taps: HashSet::new(),
             down: RefCell::default(),
+            which: Default::default(),
         }
     }
 
@@ -626,6 +630,9 @@ impl Joy {
                 let first = *d.first.entry(e).or_insert(v);
                 d.used |= (v - first).abs() >= 0.25 || (e.kind != ElementKind::Axis && v.abs() > 0.5);
                 let was = d.raw.insert(e, v);
+                if self.who_event(id, e, v, was) {
+                    return;
+                }
                 if !self.devs.iter().any(|d| d.id == id && self.active(d)) {
                     return;
                 }
@@ -647,6 +654,7 @@ impl Joy {
         let Some(i) = self.devs.iter().position(|d| d.id == id) else { return };
         let named = self.is_named(id);
         let d = self.devs.remove(i);
+        self.who_left(id, d.key.model);
         self.taps.retain(|t| t.0 != d.key);
         self.down.borrow_mut().retain(|t| t.device != d.key);
         if named {
@@ -1077,7 +1085,7 @@ impl Joy {
     /// or for a pad's element a standard pad.
     fn readable(&self, t: &JoyToken) -> Option<&Dev> {
         let is = |d: &&Dev| if t.element.is_pad() { self.class(d) == Class::Pad } else { self.active(d) };
-        self.dev(t.device).filter(|d| !self.busy() && is(d))
+        self.dev(t.device).filter(|d| !self.busy() && is(d) && self.settled(d))
     }
 
     /// The connected standard pads that a binding in force in `b` names. In
@@ -1321,6 +1329,7 @@ impl Joy {
         let analog = Joy::analog(b, at.role);
         match token {
             Token::Joy(t) => {
+                self.first_bound(t.device.model, b);
                 if at.scope == Scope::Game && !slot.is_some_and(|s| b.takes_joy(s)) {
                     return no("This takes gamepad buttons only");
                 }

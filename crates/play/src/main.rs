@@ -4507,7 +4507,10 @@ impl Play {
                 }
                 // A pad the game's bindings name: no seat, and its ordinary layout is off.
                 if self.hub.is_claimed(ev.id) {
-                    if let Some(e) = pad::Event::from_gilrs(&ev.event) {
+                    // (Its press answers which of two it is: neither the game's nor the menu's.)
+                    let kept = self.joy.is_kept(ev.id.into());
+                    let up = matches!(ev.event, gilrs::EventType::ButtonReleased(..));
+                    if let Some(e) = pad::Event::from_gilrs(&ev.event).filter(|_| up || !kept) {
                         let r = self.hub.claimed_event(ev.id, e, self.pad, playing);
                         if r.took_over {
                             self.pad = Some(ev.id);
@@ -4601,6 +4604,9 @@ impl Play {
         let bindings = self.launcher_bindings.as_ref().or(self.session.as_ref().map(|s| &s.bindings));
         if let Some(n) = self.joy.notice(bindings) {
             self.menu.notify(n.text());
+        }
+        if let Some(text) = self.joy.who_said(now) {
+            self.menu.warn(text);
         }
         while self.opts.nav.front().is_some_and(|n| n.0 <= secs) {
             events.push((self.opts.nav.pop_front().unwrap().1, true, Src::Player));
@@ -5034,7 +5040,8 @@ impl Play {
     /// The pads the running game's bindings name are theirs alone in it (`Joy::claims`).
     fn claim_pads(&mut self) {
         let running = self.session.as_ref().filter(|s| !s.preview && !self.launcher.open);
-        let ids = running.map(|s| self.joy.claims(&s.bindings)).unwrap_or_default();
+        let ask = !self.menu.open && self.photo.is_none();
+        let ids = self.joy.playing(running.map(|s| &s.bindings), ask);
         let pads = self.gilrs.iter().flat_map(|g| g.gamepads()).map(|(id, _)| id);
         self.hub.claim(pads.filter(|id| ids.contains(&usize::from(*id))).collect());
     }
