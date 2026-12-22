@@ -1,8 +1,8 @@
 # What `make check` runs, on every push to main and every pull request:
 # formatting, clippy with warnings as errors, the unit tests (no ROMs; the
 # GPU tests skip on a runner without one) and the browser build's type
-# check. On macOS, when run by hand: clippy, the unit tests and the tests of
-# the tools that differ there. docs/usage.md, "Continuous integration".
+# check. On macOS, beside it: clippy, the unit tests and the tests of the
+# tools that differ there. docs/usage.md, "Continuous integration".
 name: check
 
 on:
@@ -57,8 +57,7 @@ jobs:
       - run: make web-check WASM_RUSTUP=$(command -v rustup)
 
   macos:
-    # By hand only (Actions, check, Run workflow) until its time is known.
-    if: github.event_name == 'workflow_dispatch'
+    # About 11 minutes with an empty cache.
     runs-on: macos-15
     timeout-minutes: 40
     steps:
