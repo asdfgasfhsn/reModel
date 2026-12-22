@@ -247,9 +247,15 @@ pub fn band_pieces(spans: &[Span], aw: f32, e: f32, limit: bool) -> Option<Vec<P
             pieces.push(Piece { u: [x, s.a], len: s.a - x });
         }
         if s.tile {
-            // A band with no fold span takes the part period at the ends of each run.
+            // A band with no fold span takes the part period at the ends of each run. With more
+            // than one tile span the first has it all on its left and the last on its right, so
+            // the cut tiles are at the band's two ends and whole ones meet everywhere between.
             let part = parts[i];
-            let first = (part / 2.0).floor();
+            let first = match (i == 0, i + 1 == spans.len()) {
+                (true, false) => part,
+                (false, true) => 0.0,
+                _ => (part / 2.0).floor(),
+            };
             if first > 0.0 {
                 pieces.push(Piece { u: [s.b - first, s.b], len: first });
             }
@@ -605,7 +611,7 @@ mod tests {
     const TS: &str =
         "extend = top 492-552, 1110-1158\nextend = top 556-680, 932-1056 tile\nextend = bottom 405-525, 1115-1225\n";
     /// The driving frame's: its own band for the checker strip.
-    const DR: &str = "extend = top 520-650, 1022-1152\nextend = top 753-920 tile\nextend = 725-772 725-876 tile\nextend = bottom 622-738, 934-974\n";
+    const DR: &str = "extend = top 520-650, 1022-1152\nextend = top 753-920 tile\nextend = 725-736 520-650, 1022-1152\nextend = 736-772 390-541, 1131-1282 tile\nextend = bottom 622-738, 934-974\n";
 
     fn total(p: &[Piece]) -> f32 {
         p.iter().map(|p| p.len).sum()
@@ -696,6 +702,25 @@ mod tests {
         assert!(ed.windows(2).all(|w| w[1][0] > w[0][0]), "no jump: {ed:?}");
         assert!(ed.iter().any(|e| e[1] == 200.0) && p.iter().any(|p| p.u[0] > p.u[1]), "{p:?}");
         assert!((total(&p) - 650.0).abs() < 1e-3);
+    }
+
+    /// A checker strip between two posts: at every width a cut tile is only at the band's two
+    /// ends, and every join between them goes from a tile's end to its start.
+    #[test]
+    fn a_band_of_tiles_is_cut_only_at_its_ends() {
+        let sp = [Span { a: 390.0, b: 541.0, tile: true }, Span { a: 1131.0, b: 1282.0, tile: true }];
+        for e in 0..700 {
+            let p = band_pieces(&sp, 1672.0, e as f32, true).unwrap();
+            assert_eq!(total(&p), 1672.0 + e as f32);
+            let joins: Vec<[f32; 2]> =
+                p.windows(2).map(|w| [w[0].u[1], w[1].u[0]]).filter(|j| (j[0] - j[1]).abs() > 1e-3).collect();
+            for (i, j) in joins.iter().enumerate() {
+                let whole = sp.iter().any(|s| *j == [s.b, s.a]);
+                let left_end = i == 0 && j[0] == 390.0;
+                let right_end = i + 1 == joins.len() && j[1] == 1282.0;
+                assert!(whole || left_end || right_end, "{e}: a cut tile inside the band at {j:?}: {joins:?}");
+            }
+        }
     }
 
     #[test]
@@ -869,7 +894,7 @@ mod tests {
         // The driving frame's own band: the checker strip repeats whole periods.
         let a = art_h(DR, 678.0);
         let segs = segments(&a).unwrap();
-        assert!(segs.iter().any(|s| s.y == [725.0, 772.0]), "{segs:?}");
+        assert!(segs.iter().any(|s| s.y == [736.0, 772.0]), "{segs:?}");
     }
 
     /// The source column each window pixel of a row is drawn from, as the shader's piecewise map

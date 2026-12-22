@@ -263,7 +263,9 @@ span inside the window's columns:
 
 Give the top and the bottom each at least one span; a frame missing either stays as made. Use
 fold for plain metal, concrete, wood; tile for a pattern that repeats exactly (checker squares,
-a speaker and the beam to the next). Keep lamps and images wholly inside or outside a span,
+a speaker and the beam to the next). For a pattern that runs from post to post (a checker strip)
+give its rows a band of their own and two tile spans, one starting at the left post and one ending
+at the right, each whole periods: what does not make a whole period is then cut at the posts. Keep lamps and images wholly inside or outside a span,
 and on the same side of every span in the rows they cover. Leave a plain stretch of the top
 beam and of the deck either side of the centre feature, and draw floors without perspective
 lines, so the folds do not show. `extend_max = 21:9` caps the shape. `remodel bezel check FRAME
