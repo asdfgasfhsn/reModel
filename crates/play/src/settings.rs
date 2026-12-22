@@ -28,6 +28,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 mod keep;
+pub mod scoped;
 
 /// The picture presets, shown to players as picture styles (`Preset::label`):
 /// a choice of the rows that change how the game looks (and, with Enhanced,
@@ -1816,7 +1817,7 @@ pub fn save_bindings(game: &romset::Game, b: &romset::Bindings) {
 mod tests {
     use super::*;
 
-    fn folder(name: &str) -> PathBuf {
+    pub(super) fn folder(name: &str) -> PathBuf {
         let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch").join(name);
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -1824,7 +1825,7 @@ mod tests {
     }
 
     /// Settings kept in `d`, read from its files.
-    fn kept_in(d: &Path) -> Settings {
+    pub(super) fn kept_in(d: &Path) -> Settings {
         let text = std::fs::read_to_string(d.join("play-settings.txt")).unwrap_or_default();
         let s = Settings { root: Some(d.to_path_buf()), ..Settings::parse(&text) };
         s.kept.read(&d.join("play-settings.txt"), s.held(&text));

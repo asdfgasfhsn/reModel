@@ -4271,8 +4271,7 @@ driver, under the user's cache folder).
   cabinet (`kind-driving`, `-handlebar`, `-ride-on`, `-gun`, `-twin-stick`,
   `-stick-and-buttons`, `-flight-stick`, `-special`). They are the same
   `key = value` lines as a game's file, with only the keys set there. The
-  player does not write them and has no page for them yet: they are for
-  writing by hand. A data folder without a `scopes` folder (every folder
+  player has no page for them yet: they are for writing by hand. A data folder without a `scopes` folder (every folder
   made so far) plays as before, and a player of an earlier version ignores
   the folder.
 
@@ -4287,6 +4286,13 @@ driver, under the user's cache folder).
   (rumble's, at start-up), so an edit takes a restart. What a game page's rows show as "the defaults" (and the
   "equal to the inherited value is not stored" rule) are the values from
   the widest scopes up to the cabinet kind.
+
+  The player changes only the lines of what changed since it read a file,
+  so comments, keys it does not know and other lines written by hand stay
+  as they are (an older version writes `play-settings.txt` and a game's file
+  anew). A value changed by hand while the player runs is kept, and used
+  from the next start, unless the player changes the same setting. A file
+  that can't be read (not UTF-8, say) is not written over.
 
   A game setting whose value doesn't parse, in any of these files, is
   ignored with a warning on the terminal (the setting falls back to the
