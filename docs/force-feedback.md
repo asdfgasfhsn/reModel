@@ -173,49 +173,69 @@ Off by default; `force_feedback = rumble` and `ff_gain` in the settings
 `--ff-log FILE` on the command line; how to use it is in docs/play.md,
 "Rumble". The pieces:
 
-- `crates/romset/src/feedback.rs`: `Feedback { strength 0..1, side -1..1 or
-  none, pulse }` and `FfProtocol::{Wheel, Rally, Daytona}` with each game's
-  byte decoding (the per-game data: `Game::force_feedback` in
-  `crates/romset/src/games/`). A byte not decoded makes no rumble.
+- `crates/romset/src/feedback.rs`: what the game asks for. `Feedback { kind,
+  strength 0..1, push -1..1 or none }` and `FfProtocol::{Stcc, Indy500, Rally,
+  Daytona, LampByte}` with each game's byte decoding (the per-game data:
+  `Game::force_feedback` in `crates/romset/src/games/`). It knows nothing of
+  pads, so a wheel can use it as it is. A byte not decoded makes no rumble.
 - `Bus::ff_tap` (`crates/model2/src/bus.rs`): when a player switches it on,
   the command bytes written to the drive register (4, or 17 on the original
   board) are pushed to it, for games with a drive board model and those
   without. Not machine state: never saved or hashed, `None` outside the
   player's rumble, so emulation and the state hashes do not change.
-- `crates/play/src/ff.rs`: `motors` (Feedback to two motor magnitudes: gain,
-  side, clamping), `Driver` (per-frame state: levels held, pulses of 6
-  frames, pause), `Output` (two long-lived infinite gilrs effects, strong
+- `crates/play/src/ff.rs`: which of it a pad plays. `Driver` (the rule below,
+  per-frame state, pause), `motors` (strength to motor magnitude: gain,
+  clamping), `Output` (two long-lived infinite gilrs effects, strong
   and weak, driven by `set_gain` when the value changed) and `Run`.
   `FAMILY_GAINS` is the table of per-controller-family multipliers (one row
-  per family by vendor/product id or name part; all 1.0 now).
+  per family by vendor/product id or name part; all 1.0 now). `overrev` and
+  `sgt24h` have no command register: `Bus::lamp_latch` is read once a frame.
 - The player (`ff_start`, `ff_frame`, `ff_stop` in `crates/play/src/main.rs`):
   once per game frame after the frame ran; stopped in the paused branch (Esc
   menu, photo mode, launcher), in `leave_game` (which quitting calls) and on a
   pad disconnect event. The pad is seat 1's, else the last one used.
 
-Decoding, all **[unconfirmed]** readings of the section 1 data:
+**The rule (2026-12-23): events rumble, levels do not.** A steady force holds a
+wheel; on a pad it would only buzz. So:
 
-| Protocol | Decoded | Not decoded (no rumble) |
-|---|---|---|
-| `Wheel` (`stcc`, `indy500`) | `0x5N`/`0x6N`, N = 1-7 (bit 3 clear): level N/7, side +1 for 5 and -1 for 6 (GUESS which is which; only seen that `0x6N` came with the wheel held left); `0x00`, `0x30`, `0x34`, `0x38`: none | everything else, e.g. `0xA0`, `0x35`, `0xB0`, `0x40`, `0x98` and the `indy500` `0x01`/`0x03` |
-| `Rally` (`srallyc`) | `0xC0`-`0xCF`: right, level low nibble/15; `0x80`-`0x91`: left, level (cmd & 0x1F)/17 (GUESS that the low bits are the level; the `0x9x` scale is a guess); `0x00`, `0x7E`: none | `0xD0`-`0xDF` (seen, `0xDF` often), others |
-| `Daytona` (`daytona`) | `0x20`-`0x27`: a pulse, strength (low 3 bits + 1)/8, no side (GUESS: a pulse); `0x01`, `0x03`: none | `0x38`-`0x3C`, `0x42`, `0x52`, `0x53`, `0x10`, `0x07` ... |
+- A *kick* (and `daytona`'s UNCENTERING) is an event: played at the level the game
+  gives, for as long as the game sends it, 6 frames (about 100 ms, GUESS; gilrs
+  updates every 50 ms) at least. `daytona` sends each once, so there it is 6 frames.
+- *Centring, spring, clutch* are states of a wheel: nothing.
+- A *steering force* is a level: nothing, however strong. Only a **jolt** in it plays: the
+  signed force (full left to full right is 2) moves by 0.4 or more one way and then as much
+  back within 10 frames; its strength is the smaller of the two moves. Steering moves the
+  force one way at a time; a bump throws it there and back. A plain "it changed a lot" test
+  was tried first and rejected: on `sgt24h` nearly all it found was the driver steering.
+  The numbers were chosen on the runs below, not felt on a pad.
 
-Motor mapping (a guess at what feels right): strength times gain, a
-non-zero request raised to 25% (`MIN_LEVEL`, GUESS: small drive may not
-start a motor and gilrs zeroes under 5%), both motors get it; a side turns
-the motor of the other side down by half (left is the strong motor, right the
-weak one). Pulses last 6 frames (about 100 ms, GUESS; gilrs updates every 50
-ms). Gain: `ff_gain` (auto: 70 percent times the controller family's
-multiplier; a judgement call, not from a source).
+| Protocol | Events | Levels (silent, but for a jolt in a force) | Not decoded |
+|---|---|---|---|
+| `Daytona` | Kick `0x5n` (pushes left), `0x6n` (right), `0x4n`: n/7. So walls 1.0 or 0.43, cars 0.29 | `0x1n`, `0x2n` (the slow-speed level), `0x3n` | the rest |
+| `Rally` (`srallyc`) | Kick `0x9F` (right), `0xDF` (left): 1.0. The full level came only from crashes in the runs; whether another STEERING FORCE setting changes that is [unconfirmed] | Force `0x80`-`0x9E` (right), `0xC0`-`0xDE` (left): 1/32 to 31/32; `0x00`, `0x7E`: 0 | `0x15`, `0x10` (rubbing: which ground is not known) |
+| `Indy500` | Kick `0x5n`, `0x6n`: n/7, so 0.57 fading, or held during contact | `0x3n` | `0xAn`, `0xBn`, `0x40` |
+| `Stcc` | none (the game has no crash command) | Force `0x5n` (left), `0x6n` (right): n/7; `0x38`, `0x34`, `0x30`, `0x00`: 0 | the rest |
+| `LampByte` (`overrev`, `sgt24h`) | none known | Force: bits 4-7 /15, bit 1 pushes right | default cabinet type only |
 
-Scripted runs (no pad here, so `sink=none` or `off`; real rumble was not felt):
-`--input coin-start,gas=0xff@2300-9000,...` and `--ff-log`, `--gpu-backend
-vulkan` on a headless sway. In the `stcc` run, 6,472 command frames: `0x30`
-2,839, `0x38` 2,056, `0x34` 734, `0x00` 610, `0x61` 183 ...; `daytona` sent a
-single `0x27` pulse in a 9,500-frame run with the wheel held right from frame
-4,500 (the staircase of section 1 did not repeat in the other runs: its
-readings are the thinnest). Not tried with a real pad on Linux or Windows.
+The push is the direction of the force; the obstacle is on the other side. A pad does not use it: both
+motors get the same strength (before 2026-12-23 the "other side" was turned down by half, with the sides of
+`srallyc` the wrong way round). Strength times gain, a non-zero request raised to 25%
+(`MIN_LEVEL`, GUESS: small drive may not start a motor and gilrs zeroes under 5%). Gain: `ff_gain` (auto: 70 percent
+times the controller family's multiplier; a judgement call, not from a source).
+
+Before and after, on the same recorded commands (frames 2300-8000 of two runs each, full gas and
+a wheel turned at random but smoothly, so a clumsy driver who hits a lot):
+
+| Game | Before: rumbles, share of the time | After | What sets it off now |
+|---|---|---|---|
+| `daytona` | 17 / 16, 2% (the car's speed) | 54 / 40, 5-6% | Walls, cars, and rough ground (`0x42`, about every 40 frames while on it: 38 of the commands in the two runs) |
+| `srallyc` | 153 / 151, 38-40% (cornering) | 41 / 32, 6% | 39 of 47 crashes (the 8 missed are small), and jolts outside a crash: 33, causes not looked at |
+| `indy500` | 54 / 49, 26-29% | the same | Wall contact; long because the car was held against walls |
+| `stcc` | 251 / 301, 27-29% (cornering) | 71 / 86, 11-12% | Jolts of the front tyres |
+| `overrev` | none | 43 / 53, 5-6% | Jolts of the force |
+| `sgt24h` | none | 5 / 4, under 1% | Jolts of the force; its force is smooth, so rumble is rare. Whether wall hits go unfelt was not checked |
+
+**No pad was used: how any of this feels is untested.**
 
 Built since: the menu rows (Rumble, Rumble strength, Test rumble on System
 settings > Steering and rumble, docs/play.md "Rumble"). Not built: wheels (constant
@@ -290,7 +310,7 @@ there is not known, and it needs a Mac tester with a pad.
 
 ## 7. What the commands do (2026-12-23)
 
-Research for wheel output; nothing here is built. It replaces section 1's readings where they
+Research for wheel output, which is not built. It replaces section 1's readings where they
 differ. Method: `make ff-trace` (`crates/cli/src/ff_trace.rs`) writes each frame's command bytes
 beside the inputs and named RAM values, finds the RAM byte a game keeps its command in
 (`source=1`) and the code that writes it (`writes=ADDR`); that code was then read, its inputs
@@ -435,16 +455,11 @@ the byte elsewhere (`sgt24h` types B and D: `0x1C00008` whole; `overrev` types 2
   `overrev` and `sgt24h`: taken from "back to the centre", which a stable wheel needs.
 - What a real board answers, and whether `srallyc`, given one, behaves differently.
 
-### 7.7 What this means for the rumble there is
+### 7.7 What this meant for the rumble
 
-Not changed here (`crates/romset/src/feedback.rs`):
-
-- `daytona`: `0x20`-`0x27` are played as jolts, the strongest at a standstill; they are the slow-speed level. The jolts
-  are `0x5n`, `0x6n` and `0x42`, which play nothing.
-- `srallyc`: `0x92`-`0x9F` and `0xD0`-`0xDF`, the crashes among them, play nothing.
-  `0xC0` and `0x80` in turn are "nothing". The sides are the wrong way round for a force.
-- `stcc`, `indy500`: right as far as they go; the sides are of the obstacle, not of the push.
-- `overrev`, `sgt24h`: have a signal, and no rumble; the command tap doesn't see `0x1C0000A`.
+Corrected on 2026-12-23 (section 6): `daytona` played the slow-speed level as jolts and ignored the real
+ones, `srallyc` ignored crashes and had the sides swapped, `stcc` buzzed through every corner, and
+`overrev` and `sgt24h` had none.
 
 ### 7.8 Reproducing it
 

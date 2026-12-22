@@ -31,7 +31,7 @@ pub static OVERREV: Game = Game {
     sky: None,
     controls: CONTROLS,
     drive_board: None,
-    force_feedback: None,
+    force_feedback: Some(crate::FfProtocol::LampByte),
     link_board: None,
     parent: None,
     backup_ram: &[],

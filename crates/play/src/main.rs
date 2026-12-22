@@ -4865,7 +4865,10 @@ impl Play {
         let pad = self.ff_pad().and_then(|id| self.ff_host_id(id));
         let Some(run) = &mut self.ff else { return };
         let Some(s) = self.session.as_mut() else { return };
-        let cmds = s.machine.bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
+        let mut cmds = s.machine.bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
+        if run.in_lamp_byte() {
+            cmds = vec![s.machine.bus.lamp_latch()];
+        }
         let host = if self.ff_own.is_some() { self.ff_own.as_mut() } else { self.gilrs.as_mut() };
         let (step, sink) = run.frame(host, pad, &cmds);
         if let (Some(log), false) = (&mut self.ff_log, cmds.is_empty()) {

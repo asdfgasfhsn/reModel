@@ -1,92 +1,154 @@
 //! What a game's drive-board commands ask of a force feedback device, as a
-//! generic value per command (`Feedback`), and the per-game decoding of
-//! the command bytes (`FfProtocol`). Nothing here touches emulation: a
-//! player reads the bytes the game wrote and turns the decoded value into
-//! rumble (docs/force-feedback.md).
+//! generic value per command (`Feedback`: which kind of command, how
+//! strong, which way it pushes), and the per-game decoding of the command
+//! bytes (`FfProtocol`). Nothing here touches emulation, and nothing here
+//! knows about pads: which commands a pad's motors play is the player's
+//! rule (`crates/play/src/ff.rs`), and a wheel would use the same decoding.
 //!
-//! Every reading of a byte here comes from scripted runs (the note's
-//! section 1), not from a cabinet: what the real board does with a byte is
-//! unconfirmed, and the guesses are marked where they are made. A byte not
-//! listed decodes to `None` and makes no rumble.
+//! The readings come from the games' own code and test menus and from
+//! scripted runs (docs/force-feedback.md, section 7). What a real board
+//! does with a byte is unconfirmed. A byte not listed decodes to `None`.
+
+/// What sort of thing a command asks for. The names follow `daytona`'s
+/// drive board test where it has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// The steering force of the moment, restated every frame: a level, not
+    /// an event.
+    Force,
+    /// A blow (a wall, another car): an event. ROLL LEFT and ROLL RIGHT in
+    /// `daytona`'s test.
+    Kick,
+    /// SPRING: a state of the wheel.
+    Spring,
+    /// CLUTCH: a state of the wheel (`daytona` at low speed).
+    Clutch,
+    /// CENTERING: a state of the wheel.
+    Center,
+    /// UNCENTERING: `daytona` sends it after a car contact and over and over
+    /// on rough ground, taking it back each time: an event.
+    Uncenter,
+}
 
 /// One command's request, independent of the game and of the device.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Feedback {
-    /// How hard, 0 (nothing) to 1.
+    pub kind: Kind,
+    /// How strong, 0 (nothing) to 1.
     pub strength: f32,
-    /// Which side, -1 (left) to 1 (right), if the game says; `None` for a
-    /// command with no side.
-    pub side: Option<f32>,
-    /// A one-off event (kept for a short time by the player) rather than a
-    /// level the game restates each frame.
-    pub pulse: bool,
+    /// Which way it pushes the wheel, -1 (left) to 1 (right); `None` for a
+    /// command with no direction. The obstacle is on the other side: a wall
+    /// on the right pushes left.
+    pub push: Option<f32>,
 }
 
 impl Feedback {
-    /// "No force": a command that is known to ask for nothing.
-    pub const NONE: Feedback = Feedback { strength: 0.0, side: None, pulse: false };
+    fn new(kind: Kind, strength: f32) -> Feedback {
+        Feedback { kind, strength, push: None }
+    }
 
-    fn level(strength: f32, side: f32) -> Feedback {
-        Feedback { strength: strength.clamp(0.0, 1.0), side: Some(side), pulse: false }
+    fn pushing(kind: Kind, strength: f32, push: f32) -> Feedback {
+        Feedback { kind, strength, push: Some(push) }
+    }
+
+    /// Strength and direction in one number, -1 (full left) to 1.
+    pub fn signed(&self) -> f32 {
+        self.strength * self.push.unwrap_or(0.0)
     }
 }
 
 /// The command protocol a game speaks to its drive board's force output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FfProtocol {
-    /// Sega Touring Car Championship and Indy 500: one byte a frame on I/O
-    /// register 4. Guess: `0x5N` and `0x6N` (bit 3 clear) are a level N
-    /// (1-7) to one side each; `0x30`, `0x34`, `0x38` and `0x00` are
-    /// modes with no force. Which of 5 and 6 is left is a guess too: `0x6N`
-    /// was seen with the wheel held left, but a force may push the other
-    /// way (docs/force-feedback.md section 1).
-    Wheel,
-    /// Sega Rally Championship: one byte a frame on register 4. Seen: right
-    /// `0xC0`-`0xCF` (`0xC0` idle), left `0x80`-`0x91`, `0x00` and `0x7E`
-    /// in boot and menus. Guess: the low bits are the level.
+    /// Sega Touring Car Championship: one byte a frame on I/O register 4, a
+    /// signed steering force of 7 levels worked out from the front tyres.
+    /// It has no command for a crash.
+    Stcc,
+    /// Indy 500: one byte a frame on register 4. `0x5N`/`0x6N` are the kick
+    /// off a wall. The two other layers it sends in turn (`0xAN`, `0xBN`)
+    /// and its `0x4N` have no confirmed meaning and are not decoded.
+    Indy500,
+    /// Sega Rally Championship: one byte a frame on register 4, a signed
+    /// force of 32 levels. The full level came only from a crash in every
+    /// run, so it is read as a kick.
     Rally,
     /// Daytona USA: sparse bytes on register 17 (the original Model 2
-    /// board). Guess: `0x20`-`0x27`, a staircase seen while the wheel was
-    /// held over, are short events whose size is the low three bits.
-    /// `0x38`-`0x3C`, `0x42`, `0x52` and `0x53` around the race start are
-    /// not decoded.
+    /// board), each sent once, repeats left out.
     Daytona,
+    /// OverRev and Super GT 24h: no command register; the force is in the
+    /// byte with the lamps (register 5), in bits 4-7 (level) and 1 (side).
+    /// For the default cabinet type; the others put it elsewhere.
+    LampByte,
 }
 
 impl FfProtocol {
     /// The request command `cmd` makes, or `None` if it is not one this
-    /// protocol decodes (no rumble).
+    /// protocol decodes.
     pub fn decode(self, cmd: u8) -> Option<Feedback> {
+        let level = (cmd & 7) as f32 / 7.0;
+        // `0x5N` pushes left, `0x6N` right: named in `daytona`'s test, taken
+        // over for the other two (their obstacles are on the same sides).
+        let roll = if cmd >> 4 == 6 { 1.0 } else { -1.0 };
         match self {
-            FfProtocol::Wheel => match cmd {
-                0x00 | 0x30 | 0x34 | 0x38 => Some(Feedback::NONE),
-                c if matches!(c >> 4, 5 | 6) && c & 8 == 0 => {
-                    let n = c & 7;
-                    let side = if c >> 4 == 6 { -1.0 } else { 1.0 };
-                    Some(Feedback::level(n as f32 / 7.0, side))
-                }
+            FfProtocol::Stcc => match cmd {
+                // "No force" in play, and the bytes of menus and replays.
+                0x00 | 0x30 | 0x34 | 0x38 => Some(Feedback::new(Kind::Force, 0.0)),
+                0x50..=0x57 | 0x60..=0x67 => Some(Feedback::pushing(Kind::Force, level, roll)),
+                _ => None,
+            },
+            FfProtocol::Indy500 => match cmd {
+                0x30..=0x3f => Some(Feedback::new(Kind::Center, level)),
+                0x50..=0x57 | 0x60..=0x67 => Some(Feedback::pushing(Kind::Kick, level, roll)),
                 _ => None,
             },
             FfProtocol::Rally => match cmd {
-                0x00 | 0x7e => Some(Feedback::NONE),
-                0xc0..=0xcf => Some(Feedback::level((cmd & 0x0f) as f32 / 15.0, 1.0)),
-                0x80..=0x91 => Some(Feedback::level((cmd & 0x1f) as f32 / 17.0, -1.0)),
+                // The wheel left free (boot, attract); level 0 in a race.
+                0x00 | 0x7e => Some(Feedback::new(Kind::Force, 0.0)),
+                0x80..=0x9f | 0xc0..=0xdf => {
+                    let n = (cmd & 0x1f) + 1;
+                    let kind = if n == 32 { Kind::Kick } else { Kind::Force };
+                    let push = if cmd < 0xc0 { 1.0 } else { -1.0 };
+                    Some(Feedback::pushing(kind, n as f32 / 32.0, push))
+                }
                 _ => None,
             },
             FfProtocol::Daytona => match cmd {
-                0x01 | 0x03 => Some(Feedback::NONE),
-                0x20..=0x27 => Some(Feedback { strength: ((cmd & 7) + 1) as f32 / 8.0, side: None, pulse: true }),
+                0x10..=0x17 => Some(Feedback::new(Kind::Spring, level)),
+                0x20..=0x27 => Some(Feedback::new(Kind::Clutch, level)),
+                0x30..=0x3f => Some(Feedback::new(Kind::Center, level)),
+                0x40..=0x47 => Some(Feedback::new(Kind::Uncenter, level)),
+                0x50..=0x57 | 0x60..=0x67 => Some(Feedback::pushing(Kind::Kick, level, roll)),
                 _ => None,
             },
+            // Bit 1 is set with the wheel left of the centre, so it pushes
+            // right (taken from "back to the centre").
+            FfProtocol::LampByte => {
+                let push = if cmd & 2 != 0 { 1.0 } else { -1.0 };
+                Some(Feedback::pushing(Kind::Force, (cmd >> 4) as f32 / 15.0, push))
+            }
         }
+    }
+
+    /// The force is in the lamp byte (`Bus::lamp_latch`), to be read once a
+    /// frame, rather than in the bytes the command tap collects.
+    pub fn in_lamp_byte(self) -> bool {
+        self == FfProtocol::LampByte
+    }
+
+    /// The game restates its command every frame, so a command lasts as long
+    /// as it is sent (`daytona` sends each once).
+    pub fn restated(self) -> bool {
+        self != FfProtocol::Daytona
     }
 
     /// Short name, for logs.
     pub fn name(self) -> &'static str {
         match self {
-            FfProtocol::Wheel => "wheel",
+            FfProtocol::Stcc => "stcc",
+            FfProtocol::Indy500 => "indy500",
             FfProtocol::Rally => "rally",
             FfProtocol::Daytona => "daytona",
+            FfProtocol::LampByte => "lamp-byte",
         }
     }
 }
@@ -95,50 +157,73 @@ impl FfProtocol {
 mod tests {
     use super::*;
 
+    fn get(p: FfProtocol, c: u8) -> (Kind, f32, Option<f32>) {
+        let f = p.decode(c).unwrap_or_else(|| panic!("{c:#x}"));
+        (f.kind, f.strength, f.push)
+    }
+
     #[test]
-    fn wheel_levels_and_sides() {
-        let w = FfProtocol::Wheel;
-        assert_eq!(w.decode(0x38), Some(Feedback::NONE));
-        assert_eq!(w.decode(0x34), Some(Feedback::NONE));
-        let f = w.decode(0x67).unwrap();
-        assert_eq!((f.strength, f.side, f.pulse), (1.0, Some(-1.0), false));
-        let f = w.decode(0x51).unwrap();
-        assert_eq!((f.side, f.pulse), (Some(1.0), false));
-        assert!((f.strength - 1.0 / 7.0).abs() < 1e-6);
-        assert_eq!(w.decode(0x60).unwrap().strength, 0.0);
-        // Every documented racing byte decodes; modes and unknowns do not rumble.
-        for c in (0x51..=0x57).chain(0x61..=0x67).chain(0x50..=0x54).chain(0x60..=0x64) {
-            assert!(w.decode(c).is_some(), "{c:#x}");
+    fn stcc_is_a_signed_force() {
+        let p = FfProtocol::Stcc;
+        assert_eq!(get(p, 0x57), (Kind::Force, 1.0, Some(-1.0)));
+        assert_eq!(get(p, 0x67), (Kind::Force, 1.0, Some(1.0)));
+        assert_eq!(p.decode(0x57).unwrap().signed(), -1.0);
+        for c in [0x00, 0x30, 0x34, 0x38] {
+            assert_eq!(p.decode(c).unwrap().signed(), 0.0, "{c:#x}");
         }
-        for c in [0xa0, 0x35, 0xb0, 0x40, 0x58, 0x98, 0xff] {
-            assert_eq!(w.decode(c), None, "{c:#x}");
+        for c in [0x58, 0x6f, 0xa0, 0xb0, 0xff] {
+            assert_eq!(p.decode(c), None, "{c:#x}");
         }
     }
 
     #[test]
-    fn rally_sides() {
-        let r = FfProtocol::Rally;
-        assert_eq!(r.decode(0xc0), Some(Feedback::level(0.0, 1.0)));
-        assert_eq!(r.decode(0xcf).unwrap().side, Some(1.0));
-        assert_eq!(r.decode(0xcf).unwrap().strength, 1.0);
-        assert_eq!(r.decode(0x91).unwrap().side, Some(-1.0));
-        assert_eq!(r.decode(0x91).unwrap().strength, 1.0);
-        assert_eq!(r.decode(0x84).unwrap().side, Some(-1.0));
-        assert_eq!(r.decode(0x7e), Some(Feedback::NONE));
-        assert_eq!(r.decode(0x92), None);
-        assert_eq!(r.decode(0x42), None);
+    fn indy500_kicks_off_walls() {
+        let p = FfProtocol::Indy500;
+        assert_eq!(get(p, 0x54), (Kind::Kick, 4.0 / 7.0, Some(-1.0)));
+        assert_eq!(get(p, 0x64), (Kind::Kick, 4.0 / 7.0, Some(1.0)));
+        assert_eq!(get(p, 0x35).0, Kind::Center);
+        for c in [0xa0, 0xa3, 0xb0, 0xb7, 0x40, 0x73, 0x01] {
+            assert_eq!(p.decode(c), None, "{c:#x}");
+        }
     }
 
     #[test]
-    fn daytona_pulses() {
-        let d = FfProtocol::Daytona;
-        let f = d.decode(0x23).unwrap();
-        assert!(f.pulse && f.side.is_none());
-        assert_eq!(f.strength, 0.5);
-        assert_eq!(d.decode(0x27).unwrap().strength, 1.0);
-        assert_eq!(d.decode(0x01), Some(Feedback::NONE));
-        for c in [0x38, 0x3c, 0x42, 0x52, 0x53, 0x39, 0x3a, 0x28, 0x1f] {
-            assert_eq!(d.decode(c), None, "{c:#x}");
+    fn rally_sides_levels_and_crashes() {
+        let p = FfProtocol::Rally;
+        assert_eq!(get(p, 0x8f), (Kind::Force, 0.5, Some(1.0)));
+        assert_eq!(get(p, 0xcf), (Kind::Force, 0.5, Some(-1.0)));
+        assert_eq!(get(p, 0x9e).0, Kind::Force);
+        assert_eq!(get(p, 0x9f), (Kind::Kick, 1.0, Some(1.0)));
+        assert_eq!(get(p, 0xdf), (Kind::Kick, 1.0, Some(-1.0)));
+        assert_eq!(p.decode(0x00).unwrap().signed(), 0.0);
+        assert_eq!(p.decode(0x7e).unwrap().signed(), 0.0);
+        for c in [0x07, 0x10, 0x15, 0x42, 0xa0, 0xe0] {
+            assert_eq!(p.decode(c), None, "{c:#x}");
         }
+    }
+
+    #[test]
+    fn daytona_families() {
+        let p = FfProtocol::Daytona;
+        assert_eq!(get(p, 0x10).0, Kind::Spring);
+        assert_eq!(get(p, 0x27), (Kind::Clutch, 1.0, None));
+        assert_eq!(get(p, 0x3c).0, Kind::Center);
+        assert_eq!(get(p, 0x42), (Kind::Uncenter, 2.0 / 7.0, None));
+        assert_eq!(get(p, 0x57), (Kind::Kick, 1.0, Some(-1.0)));
+        assert_eq!(get(p, 0x63), (Kind::Kick, 3.0 / 7.0, Some(1.0)));
+        for c in [0x01, 0x03, 0x07, 0x28, 0x58, 0x70, 0x82] {
+            assert_eq!(p.decode(c), None, "{c:#x}");
+        }
+    }
+
+    #[test]
+    fn the_lamp_byte_carries_side_and_level() {
+        let p = FfProtocol::LampByte;
+        assert!(p.in_lamp_byte());
+        assert_eq!(get(p, 0xf2), (Kind::Force, 1.0, Some(1.0)));
+        assert_eq!(get(p, 0xf0), (Kind::Force, 1.0, Some(-1.0)));
+        // The lamps in the other bits change nothing.
+        assert_eq!(p.decode(0x3d), p.decode(0x30));
+        assert_eq!(p.decode(0x0d).unwrap().signed(), 0.0);
     }
 }
