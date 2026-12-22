@@ -868,7 +868,12 @@ fn parse_opts() -> Result<Opts, ExitCode> {
         eprint!("{USAGE}");
         return Err(ExitCode::FAILURE);
     };
-    let (Ok(height), Ok(aspect), Ok(hud)) = (opt("--height"), opt("--aspect"), opt("--hud")) else {
+    let (Ok(height), Ok(aspect), Ok(hud)) = (
+        opt("--height"),
+        // `bezel check --placement WxH --aspect RULE` names the Aspect row's rule, not the render view's.
+        if bezel_at.is_some() { Ok(None) } else { opt("--aspect") },
+        opt("--hud"),
+    ) else {
         eprint!("{USAGE}");
         return Err(ExitCode::FAILURE);
     };
