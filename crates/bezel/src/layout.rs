@@ -74,10 +74,14 @@ pub fn marquee_top(
 /// (the "Wide picture" row; `bezel_wide` in the settings files).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Wide {
+    /// The window follows the picture's shape: the art keeps its own shape at one scale,
+    /// its side pieces move apart and the plain spans the sidecar marks (`extend`) supply
+    /// the width. A frame with none is drawn as As made. The default.
+    #[default]
+    Follow,
     /// The art at its own shape, scaled to fit the window and centred; the
     /// picture is held to the art's window and Side fill takes the rest.
-    /// The default: nothing is stretched.
-    #[default]
+    /// Nothing is stretched.
     AsMade,
     /// Nine slices: corners kept, edges stretched to the picture's shape
     /// (the border art only: lamps and images keep their shape).
@@ -89,10 +93,11 @@ pub enum Wide {
 }
 
 impl Wide {
-    pub const ALL: [Wide; 4] = [Wide::AsMade, Wide::Stretch, Wide::Frame, Wide::Hide];
+    pub const ALL: [Wide; 5] = [Wide::Follow, Wide::AsMade, Wide::Stretch, Wide::Frame, Wide::Hide];
 
     pub fn parse(s: &str) -> Option<Wide> {
         Some(match s.trim() {
+            "follow" => Wide::Follow,
             "made" => Wide::AsMade,
             "stretch" => Wide::Stretch,
             "frame" => Wide::Frame,
@@ -103,6 +108,7 @@ impl Wide {
 
     pub fn name(self) -> &'static str {
         match self {
+            Wide::Follow => "follow",
             Wide::AsMade => "made",
             Wide::Stretch => "stretch",
             Wide::Frame => "frame",
@@ -112,6 +118,7 @@ impl Wide {
 
     pub fn label(self) -> &'static str {
         match self {
+            Wide::Follow => "Follow picture",
             Wide::AsMade => "As made",
             Wide::Stretch => "Stretch frame",
             Wide::Frame => "Plain frame",
@@ -135,6 +142,9 @@ pub enum Fit {
     Stretch,
     /// A plain generated frame.
     Procedural,
+    /// The art at one scale with its window widened to the picture: side pieces apart,
+    /// the sidecar's `extend` spans folded or tiled between them (`follow`).
+    Follow,
 }
 
 /// Where things go in a window of `w` x `h` pixels.
@@ -155,9 +165,59 @@ pub struct Layout {
     /// inner edges (x in the window, u in the art) between x[1] and x[2].
     /// Empty: the column stretches evenly.
     pub bands: [Vec<[f32; 2]>; 2],
+    /// Follow picture: the art's rows as drawn (the nine-slice fields above still say the
+    /// frame, the window and the corners). Empty for the other fits.
+    pub follow: Vec<Row>,
+}
+
+/// A row of the art as drawn: window rows `y` from art rows `v` (0 to 1), its column edges
+/// `x` (window) and `u` (art, 0 to 1), which may run backwards (a folded span).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub y: [f32; 2],
+    pub v: [f32; 2],
+    pub x: Vec<f32>,
+    pub u: Vec<f32>,
+}
+
+impl Row {
+    /// Where art column `t` (0 to 1) is drawn in this row: a left edge of a box (`end` false)
+    /// takes the piece that starts at it, a right edge the piece that ends there, and a column
+    /// inside a folded or tiled span the first copy. Pieces drawn forwards are preferred.
+    pub fn map(&self, t: f32, end: bool) -> f32 {
+        let eps = 1e-5;
+        let seg = |forward: bool| {
+            (0..self.x.len().saturating_sub(1)).find(|&i| {
+                let (a, b) = (self.u[i], self.u[i + 1]);
+                let (lo, hi) = (a.min(b), a.max(b));
+                let inside = if end { t > lo + eps && t <= hi + eps } else { t >= lo - eps && t < hi - eps };
+                inside && self.x[i + 1] > self.x[i] + 1e-4 && (!forward || b > a)
+            })
+        };
+        let Some(i) = seg(true).or_else(|| seg(false)) else {
+            // Outside every piece: the nearest end.
+            return if t <= self.u[0] { self.x[0] } else { *self.x.last().unwrap_or(&0.0) };
+        };
+        let (a, b) = (self.u[i], self.u[i + 1]);
+        let k = if (b - a).abs() < 1e-9 { 0.0 } else { (t - a) / (b - a) };
+        self.x[i] + k.clamp(0.0, 1.0) * (self.x[i + 1] - self.x[i])
+    }
 }
 
 impl Layout {
+    /// The art's rows as drawn: the nine slices' three rows, or Follow picture's.
+    pub fn rows(&self) -> Vec<Row> {
+        if !self.follow.is_empty() {
+            return self.follow.clone();
+        }
+        (0..3)
+            .map(|j| {
+                let (x, u) = self.columns(j);
+                Row { y: [self.y[j], self.y[j + 1]], v: [self.v[j], self.v[j + 1]], x, u }
+            })
+            .collect()
+    }
+
     /// Row `j`'s column edges: x in the window and u in the art.
     pub fn columns(&self, j: usize) -> (Vec<f32>, Vec<f32>) {
         let inner: &[[f32; 2]] = match j {
@@ -235,10 +295,16 @@ pub fn layout(art: &Art, fit: Fit, w: f32, h: f32, pa: f32) -> Layout {
             v: flat,
             rad: h * 0.016,
             bands: Default::default(),
+            follow: Vec::new(),
         };
     }
     let (aw, ah) = (art.size[0] as f32, art.size[1] as f32);
     let f = art.win;
+    if fit == Fit::Follow {
+        if let Some(l) = follow_layout(art, w, h, pa) {
+            return l;
+        }
+    }
     let mut s0 = (w / aw).min(h / ah);
     if fit == Fit::Stretch {
         // Borders may shrink, to half at most, to keep the picture 72% of the height.
@@ -276,7 +342,45 @@ pub fn layout(art: &Art, fit: Fit, w: f32, h: f32, pa: f32) -> Layout {
     let y = [fr[1], win[1] + r, win[3] - r, fr[1] + fr[3]];
     let (a, b) = (u[1] * aw, u[2] * aw);
     let bands = art.keep.clone().map(|k| keep_edges(&k, a, b, x[1], x[2], s0, aw));
-    Layout { pic, fr, x, y, u, v, rad: r, bands }
+    Layout { pic, fr, x, y, u, v, rad: r, bands, follow: Vec::new() }
+}
+
+/// Follow picture's layout: the art at one scale, its window widened to shape `pa` by whole
+/// art pixels the spans supply; None when the frame cannot follow (it is then drawn as made).
+fn follow_layout(art: &Art, w: f32, h: f32, pa: f32) -> Option<Layout> {
+    use crate::follow::{edges, max_extension, rows_for, segments};
+    let segs = segments(art)?;
+    let (aw, ah) = (art.size[0] as f32, art.size[1] as f32);
+    let f = art.win;
+    let (ww, wh) = (f.x1 - f.x0, (f.y1 - f.y0).max(1.0));
+    let e = max_extension(art, (pa * wh - ww).round());
+    let pieces = rows_for(art, &segs, e)?;
+    let s = (w / (aw + e)).min(h / ah);
+    let (fw, fh) = ((aw + e) * s, ah * s);
+    let (fx, fy) = ((w - fw) / 2.0, (h - fh) / 2.0);
+    let fr = [fx, fy, fw, fh];
+    let win = [fx + f.x0 * s, fy + f.y0 * s, fx + (f.x1 + e) * s, fy + f.y1 * s];
+    let pic = [win[0], win[1], win[2] - win[0], win[3] - win[1]];
+    let fr_r = f.r.min((f.x1 - f.x0).min(f.y1 - f.y0) / 2.0);
+    let r = fr_r * s;
+    let u = [0.0, (f.x0 + fr_r) / aw, (f.x1 - fr_r) / aw, 1.0];
+    let v = [0.0, (f.y0 + fr_r) / ah, (f.y1 - fr_r) / ah, 1.0];
+    let x = [fr[0], win[0] + r, win[2] - r, fr[0] + fr[2]];
+    let y = [fr[1], win[1] + r, win[3] - r, fr[1] + fr[3]];
+    let follow = segs
+        .iter()
+        .zip(&pieces)
+        .map(|(seg, p)| {
+            let ed = edges(p).unwrap_or_default();
+            Row {
+                y: [fy + seg.y[0] * s, fy + seg.y[1] * s],
+                v: [seg.y[0] / ah, seg.y[1] / ah],
+                x: ed.iter().map(|e| fx + e[0] * s).collect(),
+                u: ed.iter().map(|e| e[1] / aw).collect(),
+            }
+        })
+        .collect();
+    Some(Layout { pic, fr, x, y, u, v, rad: r, bands: Default::default(), follow })
 }
 
 /// `layout` in the window below its top `top` pixels (a marquee's).
@@ -285,6 +389,7 @@ pub fn layout_top(art: &Art, fit: Fit, w: f32, h: f32, pa: f32, top: f32) -> Lay
     l.pic[1] += top;
     l.fr[1] += top;
     l.y = l.y.map(|v| v + top);
+    l.follow.iter_mut().for_each(|r| r.y = r.y.map(|v| v + top));
     l
 }
 
@@ -332,7 +437,7 @@ pub fn fit_for(win: &Window, stretch_ok: bool, wide: Wide, pa: f32) -> Option<(F
         Fit::Made
     } else {
         match wide {
-            Wide::AsMade => Fit::Made,
+            Wide::Follow | Wide::AsMade => Fit::Made,
             Wide::Stretch if stretch_ok => Fit::Stretch,
             Wide::Stretch | Wide::Frame => Fit::Procedural,
             Wide::Hide => return None,
@@ -345,6 +450,28 @@ pub fn fit_for(win: &Window, stretch_ok: bool, wide: Wide, pa: f32) -> Option<(F
         _ => pa,
     };
     Some((fit, aspect))
+}
+
+/// Follow picture's fit: with the frame's art and the Aspect row (`asked`, and `solve` for
+/// Fit) on a `w` x `h` window, `Fit::Follow` with the picture's shape and the shape wanted
+/// where the frame can widen; else what `fit_for` says (As made for a frame with no spans).
+pub fn fit_follow(
+    art: &Art,
+    stretch_ok: bool,
+    wide: Wide,
+    asked: f32,
+    solve: bool,
+    (w, h): (u32, u32),
+) -> Option<(Fit, f32, f32)> {
+    if wide == Wide::Follow {
+        if let Some((aspect, want)) =
+            crate::follow::follow_aspect(art, asked, solve, w as f32, h as f32, PICTURE_ASPECTS)
+        {
+            return Some((Fit::Follow, aspect, want));
+        }
+    }
+    let (fit, aspect) = fit_for(&art.win, stretch_ok, wide, asked)?;
+    Some((fit, aspect, asked))
 }
 
 /// A lamp's or image's box as the frame's slices carried it (`mapped`: x, y,
@@ -378,6 +505,13 @@ impl Layout {
             .map(|&[x, y, bw, bh]| {
                 // The box's row: its middle against the window's top and bottom.
                 let mid = (y + bh / 2.0) / ah;
+                if let Some(row) = self.follow.iter().find(|r| mid >= r.v[0] && mid < r.v[1]).or(self.follow.last()) {
+                    // Follow picture: a box in a rigid piece moves with it, one holding spans
+                    // grows; no part of it is redrawn at another shape.
+                    let (x0, x1) = (row.map(x / aw, false), row.map((x + bw) / aw, true));
+                    let (y0, y1) = (map(y, ah, &self.y, &self.v), map(y + bh, ah, &self.y, &self.v));
+                    return [x0, y0, x1 - x0, y1 - y0];
+                }
                 let (cx, cu) = self.columns(if mid < self.v[1] {
                     0
                 } else if mid > self.v[2] {

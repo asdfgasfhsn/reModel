@@ -7,6 +7,7 @@
 
 pub mod art;
 pub mod check;
+pub mod follow;
 pub mod frame;
 pub mod import;
 pub mod layout;
