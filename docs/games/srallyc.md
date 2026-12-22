@@ -249,7 +249,8 @@ loose in `rom/srallyc/`): attract, car and course select, and races.
   with `--geo native` (before the fix, `56b5c12673c631b3` on the run that
   creates the EEPROM); the save state round trip (`make state-check GAME=srallyc`)
   and run-ahead (`make run-ahead-check GAME=srallyc`) keep it.
-- *Not done:* the force feedback (drive board); the meaning of the
+- *Not done:* the force feedback (drive board; its commands are worked out in
+  docs/force-feedback.md, section 7.4); the meaning of the
   course polygons' attribute words and last four words; the later
   stages and championship; a browser build tried with the chips loose
   (`remodel web-index` lists it).

@@ -65,9 +65,10 @@ below (the register cache and the I/O type).
   The game calibrates the pedals and wheel from the extremes it sees
   (and has a calibration screen, "MAX MIN CENTER"). A gas press confirms
   the course, car and gearbox (AT or MT, chosen with the wheel).
-- *Confirmed (by running it):* no drive board. There is a STEERING FORCE
-  setting, but with type A the game writes no drive command; the outputs
-  it writes each frame go to `0x1C0000A` (*unconfirmed*: lamps).
+- *Confirmed (from the code, then by running it, 2026-12-23):* the game reads no drive board, but
+  sends a steering force: with type A in bits 4-7 (level) and 1 (side) of the byte it writes to
+  `0x1C0000A` each frame, the lamps in the other bits (docs/force-feedback.md, section 7.5; an
+  earlier note here took the whole byte for lamps).
 - *Unconfirmed (ROM):* `epr-18643a.7`, on another board, is a Z80
   program (it starts with a jump, uses IN/OUT ports `0x00`-`0x70` and RAM
   at `0x8000` up; 1.8 KB of 128 KB used) whose header reads "Copyright

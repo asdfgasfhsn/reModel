@@ -38,7 +38,7 @@ before `vstriker`.
   transmission screens.
 - *Confirmed (from the code, then by running it):* the game writes a
   drive board command to I/O register 4 every frame (`0x01` at rest,
-  `0x5x` in a race), and stores what it reads from registers 3 and 4
+  `0x5x` in a race; what they mean: docs/force-feedback.md, section 7.3), and stores what it reads from registers 3 and 4
   without ever using it; the manifest gives it the wheel drive board
   model, which takes the commands. The link board registers at
   `0x1A14000` are written twice at boot and never read; the test menu's

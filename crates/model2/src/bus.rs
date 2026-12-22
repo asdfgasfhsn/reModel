@@ -1249,6 +1249,9 @@ impl Model2Bus {
 
     /// `lanes` is the byte-enable mask of the access within its word.
     fn io_write32(&mut self, addr: u32, v: u32, lanes: u32) -> bool {
+        if let Some(w) = &mut self.watch {
+            w.note(self.now, self.frames, self.cur_ip, addr, v, 4);
+        }
         if let (Some(t), 0x0080_0000..=0x0080_7fff) = (self.geo_trace.as_mut(), addr) {
             t.push((addr, v));
         }
@@ -1379,6 +1382,13 @@ impl Model2Bus {
     /// tours look at the machine with it.
     pub fn peek(&self, addr: u32, n: usize) -> Option<u32> {
         self.mem_read(addr, n)
+    }
+
+    /// The output byte beside the drive board's command, as last written:
+    /// I/O register 5 (`0x1C0000A`), or 15 on the original board, taken for
+    /// the lamps (unconfirmed). For reports (`remodel ff-trace`).
+    pub fn lamp_latch(&self) -> u8 {
+        self.m2_io.as_ref().map_or(self.io_latch[5], |r| r[15])
     }
 
     /// The two work RAMs as (address, bytes): 0x200000 (256 KB) and
@@ -2053,8 +2063,8 @@ pub struct LinkHit {
 pub type WatchHit = (u64, u32, u32, u32, usize, u64);
 
 /// A write watch: the address ranges to watch (`[start, end)`), and the
-/// (cycle, ip, address, value, size, frame) of every memory write that
-/// touches one, up to `cap` of them (`dropped` counts the rest). The frame
+/// (cycle, ip, address, value, size, frame) of every write (memory or I/O,
+/// where the value is the whole word on the bus) that touches one, up to `cap` of them (`dropped` counts the rest). The frame
 /// is the one being run: the machine's frame counter when the write
 /// happened. `ip` is the i960 instruction that wrote (the block's start on
 /// recompiled code that does not report it).

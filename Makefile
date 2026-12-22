@@ -290,6 +290,11 @@ COST_OPTS   ?= from=2400
 frame-cost: release ## What each frame of GAME='s scripted run costs with no window: emulation, the geometrizer, the draw on the CPU and the GPU's time, by blocks of frames, the worst frames, the pipelines built, and how often the game draws a new picture (COST_FRAMES, COST_OPTS="from=2400 block=600 aa=4 temporal=100 render=50 hash=20 draws=2 csv=FILE"; docs/play.md, "What a frame costs"; needs a GPU)
 	$(LOCK_RENDER) $(RUN) $(VIEW) --jit --no-diagnostics --input $(BENCH_INPUT) frame-cost $(COST_FRAMES) $(COST_OPTS)
 
+FF_FRAMES ?= 4000
+FF_OPTS   ?=
+ff-trace: release ## What GAME sends its drive board (force feedback, motion) in a scripted run INPUT (default coin-start), a CSV line a frame beside the analog inputs and any RAM values: FF_FRAMES=N, FF_OPTS="from=F csv=FILE shots=F,F.. writes=ADDR NAME=ADDR:u8|i16|f32.." (docs/force-feedback.md, section 7)
+	$(RUN) --jit --no-diagnostics --fresh-eeprom --input $(or $(INPUT),coin-start) ff-trace $(FF_FRAMES) $(FF_OPTS)
+
 windows: ## List reModel player windows on Hyprland: workspace, hidden or shown, age and GPU memory (each holds about 300 MiB; forgotten hidden ones fill the card)
 	@python3 tools/windows.py
 
