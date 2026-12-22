@@ -25,9 +25,8 @@ Esc, then the **Picture** page: its **Screen** rows adjust the finished
 picture for the screen you play on. **Black level** (Game's, Deeper,
 Deepest) is for screens that show the game's black as grey; **Gamma**
 above 1.00 darkens the mid-tones; **Brightness** scales the whole
-picture. A strip of grey steps under the rows shows the effect.
-Set in System settings, they apply to every game; from a game's menu, to
-that game alone. For one run: `--brightness N`, `--gamma X`,
+picture. They are in Settings, Picture. Set from the launcher at "Every
+game", they apply to every game; set for one game, to that game alone. For one run: `--brightness N`, `--gamma X`,
 `--black-level 0|32|64`. Bloom, if it was turned on, also brightens the
 picture. Details: ["Screen"](#screen), below.
 
@@ -43,8 +42,7 @@ sessions. Details, the games that differ, and what not to change:
 
 ### Back to factory settings
 
-**Factory settings**, the last row of the menu's More page (press it
-twice), puts the game's own settings and records back to how it left the
+**Factory settings** (Esc menu > Settings > Game; it asks first) puts the game's own settings and records back to how it left the
 factory and restarts it. Save slots, controls and reModel's settings are
 kept. Details: ["Factory settings"](#factory-settings).
 
@@ -58,8 +56,8 @@ the operator menu. Select tapped alone is still the coin. The full table:
 <a id="reporting-a-problem"></a>
 ### Reporting a problem (a hang, a crash)
 
-**Esc menu > Help > Report a problem** (in the launcher: System settings >
-Report a problem, the last group) gathers what a report needs into one zip
+**Esc menu > Help > Report a problem** (in the launcher: Settings >
+System > Report a problem) gathers what a report needs into one zip
 and opens a pre-filled bug report. Three steps:
 
 1. **What went wrong**: Crash or freeze, Slow or stuttering, Picture,
@@ -393,8 +391,7 @@ There is no fog setting: the games send no fog to smooth (same place,
 <a id="screen"></a>
 **Screen** (settings `brightness`, `gamma` and `black_level`; `--brightness N`,
 `--gamma X` and `--black-level 0|32|64` for one run; all off by default). The
-Screen section of the menu's Picture page (and of System settings' Picture
-page, for the defaults) adjusts the finished picture, 3D, 2D layers and HUD,
+Light rows of Settings, Picture adjust the finished picture, 3D, 2D layers and HUD,
 for the screen you play on (issue #3, "too bright"). Brightness, -5 to 5,
 multiplies the light by 1 + 0.06 b. Gamma, 0.80 to 1.40 in steps of 0.05, is
 out = in^gamma on 0 to 1: above 1 darkens the mid-tones, and black and
@@ -1331,7 +1328,7 @@ gamepad that drives the cabinet (seat 1's pad, else the one last used), on
 Linux and Windows through gilrs; macOS has no rumble there and the setting is
 ignored (the `ff` startup line says so). It is set on the **Rumble** tab of
 the Steering and rumble page ("Steering and rumble", below): in the launcher's
-System settings > Steering and rumble for every game, or in a game with the
+Settings > Controls > Steering and rumble for every game, or in a game with the
 **Steering and rumble ›** button on its Controls page (Esc menu > Controls,
 beside Controller check, or the **Change ›** button of the summary card under
 the picture) for that game only (its title heads the page, and B goes back to
@@ -1846,11 +1843,8 @@ genre, its name in the display face, and its facts (board, year, "Links 2 to
 - **Saves**: the game's states (where you left off, the quick save, slots 1 to
   4, each with its thumbnail when it has one); choosing one starts the game
   from it. The main menu's row says how many there are.
-- **Game settings**: Picture, Controls, Display, Sound, Speed and latency and
-  Free play (for the games that have it). They open the Esc menu's own pages
-  over the game page (the code and settings are the menu's, "The menu"); B or
-  Esc there return to the game page. What a page shows is this game's own
-  settings against the system's ("Game settings and the system's", below).
+- **Game settings**: opens the settings screen ("The settings screen", below)
+  for this game; B or Esc there return to the game page.
 - **About this version** (only if there is something to say): what kind of
   release the version is (the variant's `kind`, and whether it is confirmed),
   whether link play works for it, and whether a texture pack made for the
@@ -1961,58 +1955,25 @@ says why. The preview never takes input, never saves its EEPROM, and is
 emulated like the game would be (it costs what the game costs).
 
 **Settings** (the menu button, Tab, on the home screen, or the hint bar's
-**System settings**) open **System settings**, in the same side panel as the
-Esc menu (below, "The menu"): an index of **Folders**, **Picture**,
-**Display**, **Motion**, **Sound**, **More**, **Steering and rumble** and
-**Players**, and **Quit reModel**. Esc (B on a pad, or the hint bar's **Quit**) on the
-home screen opens it with Quit reModel chosen: Enter quits, Esc again backs
-out. They belong to no
-game: Picture, Display, Motion, Sound and More are the same pages a game has
-(the picture styles, and the rows that apply as set), but what they change is
-the defaults every game starts from (the all-games layer, `play-settings.txt`).
-The footer of each says which games keep their own values for it ("Every game
-uses these." or "Top Skater keeps its own values for this page."), so a
-default that doesn't seem to apply has an explanation.
-
-- **Folders**: the ROM folder (`--rom`, remembered; the only place to change
-  it once games are found), the **texture packs** folder and the **photos**
-  folder. A, or a click, opens a text field with the path (`~/` is your home
-  folder): Enter saves it, B or Esc cancels; an empty packs or photos folder
-  is the default again. With a packs folder set, a game's pack is
-  `<folder>/<set>/texpack/` (and a clone's falls back to its parent's, as
-  before); with a photos folder, photo mode saves to `<folder>/<set>/`
-  (`--texture-pack` and `--photo-dir` still win for a run). Without them
-  nothing has moved: `<data dir>/<set>/texpack/` and the pictures folder's
-  `reModel/<set>/`. A folder is saved as `packs_root` and `photos_root` in
-  `play-settings.txt`. Changing a folder doesn't move what is in it. Folders
-  are system-only; they are never a game's setting.
-- **Steering and rumble**: the pad-wide tuning in four tabs (LB and RB, or a
-  click, switch): **Steering** (Feel first, then its rows), **Pedals**,
-  **Sticks** and **Rumble** ("Steering and rumble", below, and "Rumble"). From
-  here the page sets the defaults for every game (its footer names the games
-  that keep their own); the same page from a game's Controls page sets that game's
-  alone. They are the same keys (`steer_feel`, `steer_dead`, `stick_sens`,
-  `force_feedback`, ...), so a game that has tuned its own keeps them; button
-  layouts are each game's own.
-- **Players**: where who plays is chosen (a placeholder row, "Seats: P1
-  keyboard, pads join by pressing a button", until seats exist).
-
-B, Start or Esc close it. The game page's Game settings rows open a game's
-pages directly (going back from one returns to the page rather than showing
-this menu). The preview doesn't show the picture settings (it draws flat,
-without anti-aliasing and the rest); they show in the game.
+**System settings**) open the settings screen ("The settings screen", below)
+for every game: what it changes are the defaults every game starts from (the
+all-games layer, `play-settings.txt`), and a note says which games keep their
+own values. Esc (B on a pad, or the hint bar's **Quit**) on the home screen
+opens it at System with **Quit reModel** chosen: Enter quits, Esc again backs
+out. The preview doesn't show the picture settings (it draws flat, without
+anti-aliasing and the rest); they show in the game.
 
 Settings come in layers, lowest first, as in the
 browser build: the built-in defaults, the defaults for all games, the
 game's own, then the command line (`--mix`, `--hud`, `--aspect`, `--bezel`,
 `--bezel-wide`, `--bezel-fill`, `--edge-glow`, `--lighting`, `--exact`, `--smooth`, `--run-ahead`, `--aa`, `--render`, `--temporal`, `--stipple`, `--depth`, `--shading`, `--crease`, `--shading-fine`, `--shading-balance`, `--pack`, `--texture-pack`, `--tex-filter`, `--materials`, `--materials-relief`, `--bloom`, `--brightness`, `--gamma`, `--black-level`, `--geo`), which applies to that run only and is
 never saved, unless a setting it gave is changed in the launcher or menu
-(that change is then kept as any other). A layer keeps only what it sets. **System settings write the all-games layer,
-and a game's settings pages (its page's Game settings, the Esc menu in play)
-write that game's own layer, only where its value differs from the system's.**
+(that change is then kept as any other). A layer keeps only what it sets. **The settings screen opened from the home screen writes the all-games layer;
+opened for a game (its page's Game settings, the Esc menu in play) it writes
+that game's own layer, only where its value differs from the system's.**
 There is no scope switch anywhere: anything changed during play applies to
-that game alone, and to change a default, open System settings from the
-launcher. Files from before (a `scope = game` line, a game file holding a
+that game alone, and to change a default, open Settings from the home
+screen. Files from before (a `scope = game` line, a game file holding a
 value equal to the system's) still load; the first is ignored, the second
 shows as the system's value (a value equal to the system's is not "its own").
 
@@ -2124,7 +2085,7 @@ its own renderer on the one GPU device (`gpu::Renderer::from_device`), each
 view 4:3 and letterboxed in its cell, so the picture styles (anti-aliasing,
 depth, shading, bloom, the CRT and ink looks) apply to each view as they do
 to a single game. Two players are side by side or stacked, as the
-`link_layout` setting (the menu's Display tab, `--link-layout auto|side|stacked`)
+`link_layout` setting (Settings, Screen; `--link-layout auto|side|stacked`)
 says: Auto picks whichever gives each picture more room, which is side by side
 in a 16:9 window (two pictures of about 957x717 in 1920x1080, against 717x537 stacked)
 and stacked in a tall one. Three and four players are quadrants (957x537 cells
@@ -2175,7 +2136,7 @@ neutral controls. Scripted runs: `--input` is every player's script unless
 `--input2`, `--input3` or `--input4` say another for that player.
 
 **Sound.** Each machine's sound board runs on its own thread and its own audio
-stream, mixed by the system. The `link_audio` setting (the menu's Sound tab,
+stream, mixed by the system. The `link_audio` setting (Settings, Sound;
 `--link-audio`): **Player 1 loudest** (the default: P1 full, the others
 at 30%, so a pass is heard and engines are not a wall of sound), **All equal**,
 **Spread** (left to right in player order) and **Player 1 only** (the
@@ -2211,7 +2172,7 @@ uses it, so a start press begins a game with no coins (srallyc asks for two per
 credit otherwise, and a linked race needs one credit a machine). The attract
 screens say FREE PLAY, as on the cabinet.
 
-The `free_play` setting (the menu's More tab and the launcher's game
+The `free_play` setting (Settings, Game; the launcher's game
 settings, shown only for games that have the choice), `--free-play` and
 `--no-free-play`: **Link play only** (the default: on in split-screen and
 network link play, off in a single game), **Always** or **Never**. It
@@ -2357,7 +2318,7 @@ many machines as were chosen); from the Esc menu it is **Done**. The hint bar:
 LB RB (Q E) move my seat, Y (Delete) leave seat, A (Enter) play, B (Esc) back.
 Left and right choose a seat, down the button. It is opened from the game page
 (**Players** for a cabinet; each count under **Play together**) and from the Esc menu while
-a game runs (a **Players** row, to swap who is P1 without leaving), and from System settings → Players → Seats (for the game selected on the launcher).
+a game runs (a **Players** row, to swap who is P1 without leaving), and from the home screen's Settings → Controls → Players → Seats (for the game selected on the launcher).
 
 *Not checked by hand:* pads of several makes at once (the seat model and the
 routing are tested with stand-ins, the screen headless; the lamps, joins and
@@ -2438,8 +2399,7 @@ delay, from the measured round trip (one frame per 17.4 ms, the arcade's frame,
 of one-way delay, rounded up, plus one): on a wired LAN 1 or 2, over Wi-Fi 3 to 5;
 on Automatic within its range (2 at least, sharp's 5 at most). That is where it
 starts, not where it stays: with the host's **Input delay** setting on
-**Automatic** (the default; the game's settings, More tab, "Input delay
-(hosting)", or the launcher's game settings), the host sets D from how late the
+**Automatic** (the default; Settings, Game, "Input delay when hosting"), the host sets D from how late the
 records arrive (below, "Lateness"): each pair of machines needs 1 + the
 half-sum of their lateness of each other's records + a quarter frame, rounded
 up, and D follows the largest need. It rises as soon as the need is above D,
@@ -3095,8 +3055,8 @@ ATTRIBUTE and the cabinet type; the bar says so as its second line.
 #### Factory settings
 
 What the test menu changed is kept, so putting it back by hand means finding
-each setting. **Factory settings** (the menu's More page, in a game and in the
-launcher's game settings, last row; not in a network game) does it in one go.
+each setting. **Factory settings** (Settings, Game, with the game running; not in a
+network game) does it in one go.
 Its help says: "Puts this game's own settings (its test menu: difficulty,
 coins, calibration, records) back to as it left the factory and restarts it.
 Save slots, controls and reModel's settings are kept; Continue for this game
@@ -3586,31 +3546,25 @@ load** (F9), **Save slots** (how many are used), **Photo mode** (F8:
 the game starts again from power-on, keeping its EEPROM), **Operator menu**
 (select it twice within four seconds: the pad walks the game's test menu, ending
 the game in progress; "Operator (test) menu" above; greyed out in a network game and in link play) and **Back to
-games** (above it, **Quit reModel** for a game started with `--game`). Under a small "SETTINGS" label come the settings, one level in,
-each showing its value: **Picture** (the style; opens the Picture page, which
-has the Shape and frame rows), **Display** (the screen shape,
-"4:3", "16:9" or "Fill the screen"; opens the settings page on its Display tab, with
-the HUD, fullscreen and performance overlay rows), **Controls** and **Sound and speed**
-(the music level and run-ahead, exact speed or smooth; opens the settings
-page on its Sound tab, with Speed and latency one tab along). The launcher's Settings aren't this page: they are System settings
-(above). The version is at the foot of the list. The rows are 36 points high
+games** (above it, **Quit reModel** for a game started with `--game`). Under a small "SETTINGS" label come three rows: **Picture** (the
+style; the picture tuned over the paused game, "Picture styles" below),
+**Controls** and **Settings** (the settings screen, below). The version is at the foot of the list. The rows are 36 points high
 and the page is built to fit 720 points with every optional row showing
 (Photo mode, Cheats, Players, Quit reModel), so nothing scrolls at rest; a
 unit test holds it to that.
 
 Every list that can scroll keeps a little room round its rows, so the focus
 ring is not cut at the edges, fades its top or bottom edge only where more of
-it lies beyond, and scrolls the focused row fully into view. A settings page's
+it lies beyond, and scrolls the focused row fully into view. On the Picture and Steering and
+rumble pages of the side panel the
 help line has up to four lines; its region is as tall as that page's longest
 help, so it does not jump as the focus moves (a unit test holds every help line
-to four lines at the panel's width, so detail belongs in this file). On a
-game's pages the line about the system's settings has **Reset all to system**
-beside it. The Advanced page's value column is as wide as its widest value.
+to four lines at the panel's width, so detail belongs in this file). The Advanced page's value column is as wide as its widest value.
 
 From a gamepad: the d-pad or left stick moves between the buttons and rows
 as they're laid out (repeating while held, as in the launcher), A presses
 the one that glows cyan, left and right change a settings row, LB and RB
-switch settings tabs, B or Select goes back one screen (from the pause menu
+switch tabs, B or Select goes back one screen (from the pause menu
 it resumes) and Start resumes from anywhere. The menu opens on Resume. The
 keyboard does the same: the arrow keys, Enter or Space for A, Q and E
 (or Tab and Shift+Tab) for the tabs, Backspace for B; Esc closes the whole
@@ -3656,58 +3610,50 @@ events only, not yet with a real pad.
   row is hidden: its machines share one window; left out for now).
   A variant of a title (another ROM version) has no cheats: the addresses
   are the title's own program ROM's.
-- **Settings**, in tabs under the page's heading (the Motion tab's is
-  "Speed and latency"; Picture, Display, Controls and Sound and speed are the
-  pause page's own rows, and More is one tab away). Each row reads
-  label over value, "◂ ▸" at its right: left and right
-  change it (A or a click on the name steps on, round to the first), and a
-  help line at the foot says what the row in focus, or under the
-  pointer, does. A row that does nothing as things are set is left out, not
-  greyed (anti-aliasing while temporal is on, temporal with the chip
-  geometrizer or on a GPU that can't, the shading options with flat
-  shading). For a game, every row says where its value comes from: the
-  system's is dim with a **System** tag, the game's own is bright with its
-  name beside it, a cyan dot at the row's left and "System: <value>" on the
-  label's line. Changing a row makes it the game's own (and back to the
-  system's value drops it again). **X** on the pad, or **Delete**, on an own
-  row gives it back to the system ("Reset" in the foot's hints); the foot says
-  "3 of Top Skater's settings differ from the system" (a picture style and
-  what it sets count as one), with **Reset all to system** beside it on the
-  same line, which drops them all.
-  Under System settings the same rows are the defaults, and the foot says
-  which games keep their own.
-  - **Display**: Screen shape (Fill the screen, the default, drawing the game
-    wider than its own 4:3 from 4:3 to 32:9; 4:3, `--aspect 4:3`; or 16:9,
-    `--aspect 16:9`, which stops the picture at 16:9 and leaves the sides of a
-    wider window to the bezel and the glow; the setting is `wide`, with
-    `16:9` as a third value beside `true` and `false`), where
-    the HUD goes on wide windows (shown for Fill the screen and for 16:9), fullscreen (as F11), and the
-    performance overlay (Off, Compact, Full) with its corner ("Performance
-    overlay", above; player-wide, as fullscreen is), and variable refresh
-    ("Variable refresh", below; player-wide).
-  - **Picture** is a page of its own, not a tab (below, "Picture styles").
-  - **Motion**: exact arcade speed (57.524 frames per second) against the
-    default of one game frame per display refresh at 60 or 120 Hz, which is
-    4.3% fast but smooth; smooth motion (not with the chip); run-ahead
-    (above; only up to the game's useful maximum, and not at all for a game
-    with no lag to hide).
-  - **Sound**: the effects (sound board) and music (DSB2 or DSB1) levels in
-    dB; the default 8:-8 was set by ear (`docs/hw/sound.md`). Only a game
-    with a separate music board has two levels: Top Skater (DSB2) and Sega
-    Touring Car Championship (DSB1), with their clones. Every other game
-    plays its music on the SCSP sound board along with its effects, where
-    there is no separate music stream to scale, so its page has one
-    **Volume** row (the effects level) and no Music row. The menu reads
-    this from the game's manifest (`Game::has_music_board`: a music board
-    CPU ROM), and the web settings panel does the same. The settings file
-    and `--mix SFX:MUSIC` are unchanged; `music_db` is ignored by those games
-    (issue #6).
-  - **More**: the geometrizer (native or the game's chip, on the next
-    start), texture filtering (of the texture pack's images, with the
-    pack on) and, last, **Factory settings** (select it twice: the game's
-    test-menu settings, records and Continue go back to how it left the
-    factory; "Factory settings" above; not in a network game; the launcher's
-    game settings have it too).
+
+<a id="the-settings-screen"></a>
+### The settings screen
+
+One full screen with seven sections along the top, opened by **Settings** in
+the Esc menu and in the launcher (LB and RB, Q and E, or a click change
+section). The focused row's description is in the panel beside the list.
+Left and right change a row, and a list opens with A. For one game, each row
+says whether the game has its own value ("This game") or follows the
+system's; **Del** on the keyboard, or **X** on a pad, on an own row gives it
+back to the system. B or Esc goes back one level.
+
+- **Picture**: the picture style's cards; brightness, gamma and black level;
+  **Fine tuning** (tabs Rendering, Texture pack, Comic lines, Comic shading).
+- **Screen**: screen shape, HUD position, fullscreen, link play layout; the
+  frame (bezel), its lighting, the edge glow, frame fit and side fill.
+- **Controls**: the game's Controls page; from the home screen, **Steering and
+  rumble** and **Players**.
+- **Sound**: effects and music levels in dB (the default 8:-8 was set by ear,
+  `docs/hw/sound.md`). Only a game with a separate music board has two
+  levels: Top Skater (DSB2) and Sega Touring Car Championship (DSB1), with
+  their clones. Every other game plays its music on the SCSP sound board
+  along with its effects, so it has one **Volume** row (the effects level).
+  The menu reads this from the game's manifest (`Game::has_music_board`), and
+  the web settings panel does the same. `music_db` is ignored by the other
+  games (issue #6). Link play's audio choice is here too.
+- **Speed and input lag**: exact arcade speed (57.524 frames per second)
+  against one game frame per display refresh at 60 or 120 Hz, which is 4.3%
+  fast; in-between frames (not with the chip geometrizer); run-ahead (only up
+  to the game's useful maximum, and no row for a game with no lag to hide);
+  variable refresh; the performance overlay and its corner.
+- **Game**: cheats, free play, the input delay when hosting, the Operator menu,
+  **Factory settings** (not in a network game; only with a game running) and,
+  for testing, the geometrizer and the catalogue.
+- **System** (from the home screen): the ROM folder (`--rom`, remembered), the
+  texture packs folder and the photos folder. A opens a text field with the
+  path (`~/` is your home folder): Enter saves it, B or Esc cancels; an empty
+  packs or photos folder is the default again. With a packs folder set, a
+  game's pack is `<folder>/<set>/texpack/` (a clone's falls back to its
+  parent's); with a photos folder, photo mode saves to `<folder>/<set>/`
+  (`--texture-pack` and `--photo-dir` still win for a run). They are saved as
+  `packs_root` and `photos_root` in `play-settings.txt` and are never a game's
+  setting. Changing a folder doesn't move what is in it. Then **Report a
+  problem**, the version and **Quit reModel**.
 
   **Picture styles.** The Picture page (the menu's Picture row) lists
   six cards, each a name, a small tag and one plain sentence: *Arcade
@@ -3867,7 +3813,7 @@ fonts. Both are SIL OFL 1.1, and `make dist` copies the licences into
 
 ### Catalogue
 
-`--catalogue` (or the **Catalogue** setting: Esc menu, More page; off by
+`--catalogue` (or the **Catalogue** setting: Settings, Game; off by
 default, applies when a game starts; `--catalogue off` overrides a saved
 `on`) observes the game into its catalogue as you play: every distinct 3D
 texture, 2D tile pattern, tile layout (logos, labels, number fields) and
@@ -3966,7 +3912,7 @@ this game (B comes back to Controls). Its four tabs, LB and RB between them:
 
 A game without that kind of input says so on its tab ("Daytona USA has no
 sticks to tune") and the rows keep their values. The page edits the game's
-settings; from System settings (no game) it edits the defaults every game
+settings; from the home screen's Settings (no game) it edits the defaults every game
 starts from, and its live bars read the left stick and the two triggers.
 
 What steers is marked in the manifest, not guessed: `AnalogInput::steering`
@@ -3989,8 +3935,8 @@ past the dead zone: half way along the travel it gives 0.31, where
 Linear gives 0.5 and Gentle (`u^2`) 0.25. A stick used as d-pad directions
 (`StickDirs`) still takes the dead zone as a threshold. Tuning follows the
 per-game keys, as the Picture page's settings are (for the game on its
-Controls page's Change button; for every game in System settings, Steering and
-rumble), and is kept with the settings as `steer_dead`, `steer_sens`, `steer_curve`,
+Controls page's Change button; for every game in the home screen's Settings,
+Controls, Steering and rumble), and is kept with the settings as `steer_dead`, `steer_sens`, `steer_curve`,
 `steer_smooth`, `stick_dead`, `stick_sens`, `stick_curve` and `pedal_dead`, `pedal_sens`,
 `pedal_curve`; a settings file without the `steer_` keys gets the steering
 defaults. **Steering smoothing.** A pad stick wanders by a percent or two when held
@@ -4427,7 +4373,7 @@ driver, under the user's cache folder).
 
 - `play-settings.txt`: the settings, as `key = value` lines: the ROM
   folder, the texture packs and photos folders (`packs_root`, `photos_root`,
-  when chosen in System settings), the games played (most recent first),
+  when chosen in Settings, System), the games played (most recent first),
   fullscreen, the version chosen of each title
   (`version.<title> = <set>`), `show_hacks`, and the system's game settings
   (the defaults for all games). An old `scope` line is ignored.
@@ -4541,7 +4487,7 @@ driver, under the user's cache folder).
   wing, marquee and gloss pictures a sidecar names ([bezels reference](bezels-reference.md)).
 - `covers/`: your own launcher covers, `<set>.png|webp|jpg|jpeg` ([covers](bezels-reference.md#covers)).
 - `<set>/eeprom.bin`: the game's EEPROM (settings, records), written on quit or on switching games.
-- `<set>/io-settings.bin` (`daytona`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (every game: the 16 KB backup SRAM, with the high scores and best times of the games that keep them there, and for `vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h` their settings): what those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults, or use **Factory settings** on the menu's More page, which does so and restarts the game.
+- `<set>/io-settings.bin` (`daytona`, `desert`: the 128-byte settings record on the I/O board) and `<set>/sram.bin` (every game: the 16 KB backup SRAM, with the high scores and best times of the games that keep them there, and for `vcop`, `vcop2`, `vf2`, `fvipers`, `schamp`, `vstriker`, `von`, `sgt24h` their settings): what those games keep outside the EEPROM, written at the same times and only if the game changed them, read at power-on (above, "Operator (test) menu"). Delete them with `eeprom.bin` to start from the defaults, or use **Factory settings** (Settings, Game), which does so and restarts the game.
 - `<set>/saves/quick.save`, `slot1.save` ...: save states, zlib-compressed,
   about 1.2 MB each. They only load into the same program ROMs, and carry
   a format number and the reModel version that wrote them (docs/usage.md,
