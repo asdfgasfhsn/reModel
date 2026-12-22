@@ -243,7 +243,8 @@ impl Controls {
             ));
         }
         let mut again = Vec::new();
-        for c in done.iter().filter(|_| setup::Task::of(v.b.kind()).is_some()) {
+        let task = setup::Task::of(v.b.kind());
+        for c in done.iter().filter(|c| task.is_some_and(|t| setup::drives(c.key, t, v))) {
             let value = if done.len() > 1 { c.info.name.as_str() } else { "Calibrated" };
             again.push(
                 Row::link(&format!("calibrate-{}", id(c.key)), "Calibrate", value)

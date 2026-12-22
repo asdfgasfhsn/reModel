@@ -9623,6 +9623,8 @@ mod menu_close_tests {
         }
 
         fn events(&mut self, events: Vec<egui::Event>) {
+            // (As the player does before each frame.)
+            self.play.menu.pages.refresh(&mut self.play.settings, self.game.map(|g| g.id));
             let system = self.play.system_view();
             let view = menu::View {
                 playing: None,
@@ -9912,6 +9914,51 @@ mod menu_close_tests {
         r.play.menu.pages.dropped = vec![(driving, "wheel_dead")];
         r.play.keep_system_values(before.clone(), &before);
         assert_eq!(dead(&mut r, "srallyc"), 0);
+    }
+
+    /// The Del key on the row, all the way to the settings: with a game and
+    /// with none.
+    #[test]
+    fn del_on_a_tuning_row_takes_it_back_from_the_kind() {
+        use romset::scopes::Scope;
+        let driving = Scope::Cabinet(romset::Cabinet::Driving);
+        for game in [Some(&romset::games::DAYTONA), None] {
+            let mut r = Rig::new();
+            let mut v = GameSettings::default();
+            v.wheel.dead = 5;
+            r.play.settings.save_at(Some("daytona"), driving, &["wheel_dead"], &v, false).unwrap();
+            r.game = game;
+            r.play.set_menu(true);
+            r.play.menu.system = game.is_none();
+            let before = match game {
+                Some(_) => {
+                    r.play.use_values("daytona");
+                    r.play.values.clone()
+                }
+                None => r.play.settings.system_for(""),
+            };
+            r.values = before.clone();
+            r.play.menu.open_pages();
+            r.play.menu.pages.open(pages::Section::Controls, false);
+            r.play.menu.pages.controls_tab(0);
+            plug(&mut r);
+            r.frame(None);
+            r.play.menu.pages.focus("tuning");
+            r.frame(None);
+            r.frame(Some(egui::Key::Enter));
+            r.frame(None);
+            r.play.menu.pages.focus("wheel_dead");
+            r.frame(None);
+            r.frame(Some(egui::Key::Delete));
+            let v = r.values.clone();
+            match game {
+                Some(_) => r.play.keep_values("daytona", v),
+                None => r.play.keep_system_values(v, &before),
+            }
+            let left = r.play.settings.winner(Some("daytona"), pages::controls::STAND_IN, "wheel_dead");
+            assert!(left.is_none(), "with a game: {}", game.is_some());
+            assert_eq!(r.play.settings.resolve("srallyc").0.wheel.dead, 0);
+        }
     }
 
     /// A slider being dragged is the caller's once it is let go: no file and

@@ -1326,13 +1326,9 @@ Off by default. The games with a force feedback wheel send it commands; with
 `force_feedback = rumble` the player turns those into the rumble motors of the
 gamepad that drives the cabinet (seat 1's pad, else the one last used), on
 Linux and Windows through gilrs; macOS has no rumble there and the setting is
-ignored (the `ff` startup line says so). It is set on the **Rumble** tab of
-the Steering and rumble page ("Steering and rumble", below): in the launcher's
-Settings > Controls > Steering and rumble for every game, or in a game with the
-**Steering and rumble ›** button on its Controls page (Esc menu > Controls,
-beside Controller check, or the **Change ›** button of the summary card under
-the picture) for that game only (its title heads the page, and B goes back to
-Controls); or with the keys in the
+ignored (the `ff` startup line says so). It is set in
+Settings > Controls > Pad > **Rumble** (the row is not there on macOS), for
+every game of the same kind; or with the keys in the
 settings file (`play-settings.txt` in the data folder, or a game's own file)
 or on the command line:
 
@@ -3935,9 +3931,9 @@ Linear; Pedals none, 100%, Linear. Fine is `0.5u + 0.5u^3` on the travel
 past the dead zone: half way along the travel it gives 0.31, where
 Linear gives 0.5 and Gentle (`u^2`) 0.25. A stick used as d-pad directions
 (`StickDirs`) still takes the dead zone as a threshold. Tuning follows the
-per-game keys, as the Picture page's settings are (for the game on its
-Controls page's Change button; for every game in the home screen's Settings,
-Controls, Steering and rumble), and is kept with the settings as `steer_dead`, `steer_sens`, `steer_curve`,
+per-game keys, as the Picture page's settings are, but is set for every game of
+the same kind (Settings > Controls > Pad, **Steering feel** and **Triggers and
+sticks**), and is kept with the settings as `steer_dead`, `steer_sens`, `steer_curve`,
 `steer_smooth`, `stick_dead`, `stick_sens`, `stick_curve` and `pedal_dead`, `pedal_sens`,
 `pedal_curve`; a settings file without the `steer_` keys gets the steering
 defaults. **Steering smoothing.** A pad stick wanders by a percent or two when held
@@ -3973,8 +3969,8 @@ price of letting more noise through when the stick moves. These are numbers
 for a made-up signal: `--stick-log` below measures a real pad, and the
 levels can be retuned from it.
 
-**Steering feel.** The Steering tab of the Steering and rumble page has a **Feel**
-row at the top (the Controls page's summary card names the choice): **Direct**, **Smooth**, **Arcade** or
+**Steering feel.** Settings > Controls > Pad > **Steering feel** has the
+choice at the top (the row on the Pad tab names the choice): **Direct**, **Smooth**, **Arcade** or
 **Custom** (`steer_feel`, per game with the system's as its default, like the
 rest; Smooth when the key is missing: the default from 0.20.0, chosen in a
 playtest, so a settings file that never set it now reads as Smooth).

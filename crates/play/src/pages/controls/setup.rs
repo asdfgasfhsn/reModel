@@ -82,6 +82,22 @@ fn role_of(p: CalPart) -> Option<K> {
     }
 }
 
+fn has_gears(v: &View) -> bool {
+    v.joy.bindings(v.b).iter().any(|r| r.in_game && matches!(r.role, RoleRef::Role(K::Gear(_))))
+}
+
+/// The device does something its set-up measures.
+pub fn drives(key: DeviceKey, task: Task, v: &View) -> bool {
+    let rows = v.joy.bindings(v.b);
+    let measured = |r: &&crate::joy::RoleRow| match task {
+        Task::Wheel => CalPart::ALL.iter().any(|p| role_of(*p).is_some_and(|k| r.role == RoleRef::Role(k))),
+        Task::Stick => true,
+    };
+    let tokens = rows.iter().filter(|r| r.in_game).filter(measured).flat_map(|r| &r.named.tokens);
+    let mut mine = tokens.filter_map(|t| romset::bindings::joy::JoyToken::parse(t)).filter(|t| t.device == key);
+    mine.any(|t| task == Task::Wheel || t.element.kind == romset::bindings::joy::ElementKind::Axis)
+}
+
 /// The parts of `b`'s game to ask a device for. `again`: those it does
 /// already, to be measured once more, and those nothing does yet.
 fn wanted(key: DeviceKey, again: bool, v: &View) -> Vec<CalPart> {
@@ -107,7 +123,10 @@ fn wanted(key: DeviceKey, again: bool, v: &View) -> Vec<CalPart> {
         tokens.filter_map(|t| romset::bindings::joy::JoyToken::parse(t)).any(|t| t.device == key)
     };
     let open: Vec<CalPart> = if again {
-        let missing: Vec<K> = devices::missing(v.joy, v.b).into_iter().map(|m| m.0).collect();
+        // (A shifter has no use for the wheel that is missing.)
+        let axis = all.clone().any(|p| !matches!(p, CalPart::Gear(_)) && part(&p).is_some_and(mine));
+        let missing = devices::missing(v.joy, v.b).into_iter().filter(|_| axis);
+        let missing: Vec<K> = missing.map(|m| m.0).collect();
         // (A lever's gears go together: a gear left out may be there now.)
         let gears = all.clone().any(|p| matches!(p, CalPart::Gear(_)) && part(&p).is_some_and(mine));
         let asks = |p: &CalPart| part(p).is_some_and(|k| mine(k) || missing.contains(&k));
@@ -115,8 +134,8 @@ fn wanted(key: DeviceKey, again: bool, v: &View) -> Vec<CalPart> {
     } else {
         all.clone().filter(|p| part(p).is_some_and(|k| !done(k))).collect()
     };
-    if open.is_empty() {
-        return all.collect();
+    if open.is_empty() && !again {
+        return if drives(key, Task::Wheel, v) { wanted(key, true, v) } else { all.collect() };
     }
     // One pedal is asked for with the other: they may share an axis.
     let pedal = |p: &CalPart| matches!(p, CalPart::Pedal(_));
@@ -140,28 +159,30 @@ impl Controls {
         let Some(d) = v.joy.devices(Some(v.b)).into_iter().find(|d| d.key == key) else { return Vec::new() };
         if again {
             let parts = if task == Task::Stick { vec![CalPart::Wheel] } else { wanted(key, true, v) };
+            if parts.is_empty() {
+                return self.by_rows(false, v);
+            }
             return self.begin(key, task, parts, true, v);
         }
-        // With no axis there is nothing to measure: a shifter, or a box of
-        // buttons.
-        if d.axes == 0 && d.buttons > 0 {
-            return self.by_rows(true, v);
-        }
-        if task == Task::Stick {
+        if task == Task::Stick && d.axes > 0 {
             return self.begin(key, task, vec![CalPart::Wheel], false, v);
         }
         // Anything less than a wheel with its pedals could be one of several
-        // things. (One that does something already is known.)
-        let rows = v.joy.bindings(v.b);
-        let tokens = rows.iter().filter(|r| r.in_game).flat_map(|r| &r.named.tokens);
-        let used = tokens.filter_map(|t| romset::bindings::joy::JoyToken::parse(t)).any(|t| t.device == key);
-        if used || d.axes >= 3 && d.buttons > 0 {
+        // things: one that shows only buttons too, since an axis may not be
+        // known before it moves. (One that does something already is known.)
+        if task == Task::Wheel && (drives(key, task, v) || d.axes >= 3 && d.buttons > 0) {
             let parts = wanted(key, false, v);
             return self.begin(key, task, parts, false, v);
         }
         self.sub = Some(Sub::What);
         self.asked = Some(key);
-        vec![Outcome::Focus(IS[0].into())]
+        // Buttons only is most likely a shifter, or a box of buttons.
+        let is = match task {
+            _ if d.axes > 0 => 0,
+            Task::Wheel if has_gears(v) => 2,
+            _ => 4,
+        };
+        vec![Outcome::Focus(IS[is].into())]
     }
 
     /// Set it row by row: the first row that has nothing yet has focus
@@ -180,7 +201,9 @@ impl Controls {
     /// "What is it?": a device that could be several things.
     pub(super) fn what_page(&self, v: &View, p: &mut Page) {
         let bike = v.b.kind() == Some(Cabinet::Handlebar);
+        let stick = Task::of(v.b.kind()) == Some(Task::Stick);
         let name = |i: usize| match i {
+            0 if stick => ("Stick", "It is measured both ways."),
             0 if bike => ("Handlebar", "It steers. Its throttle and brake are asked for too."),
             0 => ("Wheel", "It steers. Pedals and gears that are plugged into it are asked for too."),
             1 if bike => ("Throttle or brake", "On their own plug."),
@@ -189,8 +212,8 @@ impl Controls {
             3 => ("Handbrake", "No game has one of its own: you choose a row for it."),
             _ => ("Something else", "You select a row, then press or move what should do it."),
         };
-        let gears = v.joy.bindings(v.b).iter().any(|r| r.in_game && matches!(r.role, RoleRef::Role(K::Gear(_))));
-        let rows = IS.iter().enumerate().filter(|(i, _)| *i != 2 || gears);
+        let gears = has_gears(v);
+        let rows = IS.iter().enumerate().filter(|(i, _)| if stick { matches!(i, 0 | 4) } else { *i != 2 || gears });
         let row = |(i, id): (usize, &&str)| {
             let (name, help) = name(i);
             Entry::Row(Row::link(id, name, "").help(help))
@@ -208,6 +231,14 @@ impl Controls {
         let i = IS.iter().position(|x| *x == id)?;
         let Some(key) = self.asked.take() else { return Some(Vec::new()) };
         self.sub = None;
+        let axes = v.joy.devices(Some(v.b)).into_iter().find(|d| d.key == key).map_or(0, |d| d.axes);
+        if i == 2 && axes == 0 {
+            // Gears on buttons: nothing to measure.
+            return Some(self.by_rows(true, v));
+        }
+        if i == 0 && Task::of(v.b.kind()) == Some(Task::Stick) {
+            return Some(self.begin(key, Task::Stick, vec![CalPart::Wheel], false, v));
+        }
         let open = wanted(key, false, v);
         let has = |p: &CalPart| {
             v.joy.bindings(v.b).iter().any(|r| r.in_game && role_of(*p).is_some_and(|k| r.role == RoleRef::Role(k)))

@@ -870,7 +870,10 @@ fn a_handbrake_and_a_shifter_are_not_asked_to_turn() {
     // Buttons only: a shifter goes to the gears.
     let lever = d.rig.plug(41, 51, "Sample shifter", Class::Named, &[(B(0), 0.0), (B(1), 0.0)]);
     let out = d.act(Event::Device(devices::id(lever), 0));
+    assert_eq!(focus(&out).as_deref(), Some("is-shifter"), "an axis may only show once it moves");
+    let out = d.act(Event::Activate("is-shifter".into()));
     assert_eq!(focus(&out).as_deref(), Some("device.gear1"));
+    assert!(!d.rig.j.busy());
     // A lever with an axis as well says what it is, and is asked for gears.
     let lever = d.rig.plug(42, 52, "Sample lever", Class::Named, &[(A(0), 0.0), (B(0), 0.0)]);
     d.card(lever, 0);
@@ -1035,4 +1038,39 @@ fn a_handlebar_game_is_worded_for_one() {
         assert!(said.contains("handlebar") && !said.contains("wheel") && !said.contains("pedal"), "{}: {said}", g.id);
         assert!(said.contains("throttle") && !said.contains("gas"), "{}: {said}", g.id);
     }
+}
+
+/// Measured again, a device is asked only for what it can do.
+#[test]
+fn calibrate_never_asks_a_handbrake_or_a_shifter_to_steer() {
+    let again = |d: &mut Desk, key| {
+        let id = format!("calibrate-{}", devices::id(key));
+        let rows = page(d).groups.into_iter().flat_map(|g| g.entries);
+        let there = rows.into_iter().any(|e| matches!(e, Entry::Row(r) if r.id == id));
+        (id, there)
+    };
+    // A button on a view row: nothing to measure, whatever else is missing.
+    let mut d = Desk::new("daytona");
+    let brake = d.rig.plug(40, 50, "Sample handbrake", Class::Named, &[(B(0), 0.0)]);
+    let bind = |d: &mut Desk, id: &str, device, n: u16| {
+        d.act(Event::Listen(id.into()));
+        d.rig.set(device, B(n), 1.0);
+        d.run(400);
+        d.rig.set(device, B(n), 0.0);
+        d.run(400);
+    };
+    bind(&mut d, "device.view1", 40, 0);
+    assert!(input(&mut d, "device.view1").contains("handbrake"));
+    let (id, there) = again(&mut d, brake);
+    assert!(!there);
+    d.act(Event::Activate(id));
+    assert!(!d.rig.j.busy());
+    // A shifter with no wheel set up: the gears, and not the missing wheel.
+    let mut d = Desk::new("daytona");
+    let lever = d.rig.plug(41, 51, "Sample shifter", Class::Named, &[(B(0), 0.0), (B(1), 0.0)]);
+    bind(&mut d, "device.gear1", 41, 0);
+    assert!(input(&mut d, "device.gear1").contains("shifter"));
+    let (id, _) = again(&mut d, lever);
+    d.act(Event::Activate(id));
+    assert_eq!(steps(&mut d).steps, ["Hands off", "Gears", "Hands off"]);
 }
