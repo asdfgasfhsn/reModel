@@ -67,7 +67,8 @@ impl Rig {
     }
 
     pub(crate) fn plug(&mut self, id: Id, pid: u16, name: &str, auto: Class, values: &[(Element, f32)]) -> DeviceKey {
-        let s = Seen { id, name: name.into(), usb: Some((0x1209, pid)), auto, values: values.to_vec() };
+        let s =
+            Seen { id, name: name.into(), usb: Some((0x1209, pid)), auto, values: values.to_vec(), has: Vec::new() };
         self.j.event(SrcEvent::Connected(s), self.now);
         self.j.devs.last().unwrap().key
     }

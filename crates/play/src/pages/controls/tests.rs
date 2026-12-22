@@ -132,6 +132,17 @@ fn ids_are_unique_and_every_input_of_the_game_has_a_row() {
                     use romset::bindings::Slot;
                     let id = format!("pad.{}", d.rig.b.slot_name(slot));
                     let keys = matches!(slot, Slot::Neg(_) | Slot::Pos(_));
+                    // (A gun's own fire and reload, with nothing on the pad:
+                    // `a_gun_games_pad_page_says_what_fires`.)
+                    let c = d.rig.b.controls();
+                    let none = d
+                        .rig
+                        .b
+                        .get(slot)
+                        .is_some_and(|v| !v.inputs().iter().any(|i| matches!(i, romset::bindings::Input::Pad(_))));
+                    let keys = keys || !c.guns.is_empty() && none;
+                    let crosshair = matches!(slot, Slot::PadFire | Slot::PadReload);
+                    let keys = keys || crosshair && c.gun_has_stick(0);
                     assert!(keys || ids.contains(&id.as_str()), "{}: {id}", g.id);
                 }
             }
@@ -578,4 +589,132 @@ fn a_reset_is_for_the_whole_kind() {
     d.rig.b.set_profile(d.rig.j.profile(Cabinet::Driving), romset::bindings::RESERVED_KEYS);
     d.act(Event::Activate("reset-bindings-key".into()));
     assert_eq!(kind(&d), 0);
+}
+
+/// Every value the page changes is lent, and nothing else.
+#[test]
+fn lending_the_tuning_lends_all_of_it() {
+    use crate::settings::KEYS as ALL;
+    let mut from = GameSettings::default();
+    let other = [
+        ("steer_lock", "540"),
+        ("wheel_dead", "7"),
+        ("wheel_curve", "quick"),
+        ("gear_lever", "gate"),
+        ("steer_feel", "custom"),
+        ("steer_dead", "9"),
+        ("steer_sens", "120"),
+        ("steer_curve", "quick"),
+        ("steer_smooth", "strong"),
+        ("steer_turn", "11"),
+        ("steer_back", "13"),
+        ("pedal_dead", "6"),
+        ("pedal_sens", "130"),
+        ("pedal_curve", "quick"),
+        ("stick_dead", "8"),
+        ("stick_sens", "110"),
+        ("stick_curve", "quick"),
+        ("force_feedback", "rumble"),
+        ("ff_gain", "40"),
+    ];
+    assert_eq!(other.map(|o| o.0), tune::KEYS);
+    for (k, v) in other {
+        assert!(from.set(k, v), "{k} {v}");
+    }
+    let plain = GameSettings::default();
+    let mut to = plain.clone();
+    from.set("sfx_db", "4");
+    lend(&from, &mut to);
+    for k in ALL {
+        let want = if tune::KEYS.contains(&k) { from.get(k) } else { plain.get(k) };
+        assert_eq!(to.get(k), want, "{k}");
+    }
+}
+
+/// A keyboard's side interface that the system lists as a joystick: no axis,
+/// a few buttons, a keyboard's name.
+#[test]
+fn a_keyboards_side_interface_is_no_controller() {
+    use crate::joy::source::could_be_controller as could;
+    let keyboard = "Keychron Keychron K8 Pro System Control";
+    let mut d = Desk::new("daytona");
+    let keys = [(B(0x74), 0.0), (B(0x8e), 0.0), (B(0x8f), 0.0)];
+    let key = d.rig.plug(30, 40, keyboard, Class::Named, &keys);
+    assert!(cards(&mut d).is_empty());
+    assert_eq!(Controls::attention(&d.rig.j, &d.rig.b), None);
+    // Its power key was pressed: still a keyboard, and nobody is told.
+    d.rig.set(30, B(0x74), 1.0);
+    d.rig.set(30, B(0x74), 0.0);
+    assert!(cards(&mut d).is_empty() && d.rig.j.notice(Some(&d.rig.b)).is_none());
+    // The controller check still has it.
+    assert!(d.rig.j.devices(None).iter().any(|i| i.key == key));
+    // A real one beside it counts.
+    d.wheel();
+    assert_eq!(Controls::attention(&d.rig.j, &d.rig.b), Some(1));
+
+    // On Linux, by the kernel's codes.
+    let linux = |name: &str, has: &[Element], used: bool| could(name, has.iter().copied(), used, "linux");
+    assert!(!linux(keyboard, &[B(0x74), B(0x8e)], true));
+    assert!(!linux("Some Keyboard Consumer Control", &[A(0x20), A(0x28), B(0x73)], true), "a volume wheel");
+    assert!(!linux("Sample box", &[B(0x74)], false), "nobody touched it");
+    assert!(linux("Sample box", &[B(0x74)], true));
+    for has in [A(0), B(0x120), B(0x130), B(0x2c0)] {
+        assert!(linux("Sample box", &[has], false), "{has:?}");
+    }
+}
+
+/// The pad fires with its own two inputs, whichever player's gun it aims: a
+/// trigger that is "Not set" beside that would be read as "does not fire".
+#[test]
+fn a_gun_games_pad_page_says_what_fires() {
+    let guns: Vec<_> = romset::games::ALL.iter().filter(|g| !g.controls.guns.is_empty()).collect();
+    assert!(guns.len() >= 4);
+    for g in guns {
+        let mut d = Desk::new(g.id);
+        d.act(Event::SubTab(PAD));
+        let c = d.rig.b.controls();
+        let ids: Vec<String> = {
+            let rows = binds::rows(&d.view(), ClassSel::Pad);
+            rows.into_iter().map(|r| r.id).collect()
+        };
+        if c.gun_has_stick(0) {
+            // (Aimed as a stick: its trigger is a button like any other.)
+            assert!(!ids.contains(&"pad.pad.fire".to_string()), "{}", g.id);
+            assert!(!input(&mut d, &format!("pad.{}", c.guns[0].trigger)).contains("Not set"), "{}", g.id);
+            continue;
+        }
+        assert_eq!(&ids[..2], ["pad.pad.fire", "pad.pad.reload"], "{}", g.id);
+        assert_eq!(input(&mut d, "pad.pad.fire"), "RT, A", "{}", g.id);
+        assert_eq!(input(&mut d, "pad.pad.reload"), "LT, B", "{}", g.id);
+        assert!(find(&mut d, "pad.pad.fire").name.starts_with("Trigger"), "{}", g.id);
+        for gun in c.guns {
+            assert!(!ids.contains(&format!("pad.{}", gun.trigger)), "{}: {} not set", g.id, gun.trigger);
+        }
+        // One that has a pad button besides is shown with it.
+        let slot = d.rig.b.slot_named(c.guns[0].trigger).unwrap();
+        let north = romset::bindings::Input::Pad(PadButton::North);
+        d.rig.b.set(slot, romset::bindings::Value::Inputs(vec![north]));
+        assert_eq!(input(&mut d, &format!("pad.{}", c.guns[0].trigger)), "Y", "{}", g.id);
+    }
+}
+
+/// With no game there is no Players page to go to.
+#[test]
+fn every_link_of_the_page_with_no_game_leads_somewhere() {
+    let mut d = Desk::new("daytona");
+    d.game = None;
+    for tab in [DEVICES, PAD, KEYS] {
+        d.act(Event::SubTab(tab));
+        let entries: Vec<Entry> = page(&mut d).groups.into_iter().flat_map(|g| g.entries).collect();
+        for e in entries {
+            let Entry::Row(r) = e else { continue };
+            let link = matches!(&r.control, Control::Link { .. }) && r.unavailable.is_none();
+            if !link || r.id.starts_with("reset-") {
+                continue;
+            }
+            let out = d.act(Event::Activate(r.id.clone()));
+            assert!(d.page.sub.is_some() || out == [Outcome::Check], "{}: {out:?}", r.id);
+            d.act(Event::SubTab(tab));
+        }
+    }
 }

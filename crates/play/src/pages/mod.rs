@@ -343,6 +343,16 @@ impl Pages {
         self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
     }
 
+    #[cfg(test)]
+    pub fn controls_tab(&mut self, tab: usize) {
+        self.controls.open_tab(tab);
+    }
+
+    #[cfg(test)]
+    pub fn on_controls_tab(&self) -> usize {
+        self.controls.open_on()
+    }
+
     /// Open on System with Quit reModel chosen (Esc on the launcher).
     pub fn ask_quit(&mut self, pad: bool) {
         self.open(Section::System, pad);
@@ -517,6 +527,7 @@ impl Pages {
                 if std::mem::take(&mut self.look) && self.controls.has_noticed() {
                     outcomes.extend(self.controls.open_noticed(v.joy));
                 }
+                self.controls.choose_tab(&v);
                 outcomes.extend(self.controls.poll(&mut v));
                 screen = Some(self.controls.screen(&v));
             }
@@ -576,7 +587,6 @@ impl Pages {
                 Outcome::KeepBindings => actions.push(Action::Bindings),
                 Outcome::TestRumble => actions.push(Action::TestRumble(settings.ff_gain)),
                 Outcome::Check => leave = Some(Leave::Check),
-                Outcome::Players => leave = Some(Leave::To(menu::Page::Players)),
                 Outcome::Leave => leave = Some(Leave::Back),
                 Outcome::Pass(e) => events.push(e),
             }

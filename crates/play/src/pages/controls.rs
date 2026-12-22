@@ -17,13 +17,15 @@ mod setup;
 #[cfg(test)]
 mod tests;
 mod tune;
+pub use tune::lend;
 
 use crate::controls::PadLive;
 use crate::joy::source::Id;
 use crate::joy::which::WhoAsk;
-use crate::joy::{CaptureState, ClassSel, How, Joy, Notice, Refused, Target, Token};
+use crate::joy::{CaptureState, Class, ClassSel, How, Joy, Notice, Refused, Setup as State, Target, Token};
 use crate::kit::spec::*;
 use crate::kit::{Event, Screen, Toast};
+use crate::settings::scoped::Place;
 use crate::settings::GameSettings;
 use crate::steer::SteerFilter;
 use binds::{Bind, Opt};
@@ -70,19 +72,20 @@ pub enum Outcome {
     TestRumble,
     /// Open the controller check.
     Check,
-    /// Open the Players page.
-    Players,
     /// Back, from the page's top.
     Leave,
     /// Not the page's own.
     Pass(Event),
 }
 
+/// The kind of game the page is about when it is about no game.
+pub const STAND_IN: Cabinet = Cabinet::Driving;
+
 /// The bindings the page shows with no game: a driving game's, as set up for
 /// all of them.
 pub fn stand_in(joy: &Joy) -> Bindings {
     let mut b = Bindings::defaults(&romset::games::DAYTONA.controls);
-    b.set_profile(joy.profile(Cabinet::Driving), romset::bindings::RESERVED_KEYS);
+    b.set_profile(joy.profile(STAND_IN), romset::bindings::RESERVED_KEYS);
     b
 }
 
@@ -136,7 +139,9 @@ pub struct Controls {
     ask: Option<Ask>,
     setup: Option<Setup>,
     /// Where each setting is changed, if it is ([`Controls::refresh`]).
-    places: BTreeMap<&'static str, String>,
+    places: BTreeMap<&'static str, Place>,
+    /// The screen was opened: which tab is not chosen yet.
+    choose: bool,
     /// The device a notice was about.
     noticed: Option<DeviceKey>,
     filter: SteerFilter,
@@ -170,11 +175,8 @@ impl Controls {
     pub fn refresh(&mut self, settings: &mut crate::settings::Settings, set: Option<&str>) {
         self.places.clear();
         for key in tune::KEYS {
-            let Some(chain) = settings.chain(set, key) else { continue };
-            // What is set for every game is no change to one.
-            let own = |s: &&crate::settings::scoped::Step| s.wins && s.place.scope != romset::scopes::Scope::Default;
-            if let Some(s) = chain.steps.iter().find(own) {
-                self.places.insert(chain.key, s.place.label.clone());
+            if let Some(place) = settings.winner(set, STAND_IN, key) {
+                self.places.insert(key, place);
             }
         }
     }
@@ -194,7 +196,7 @@ impl Controls {
     /// Open the page on the device last noticed.
     pub fn open_noticed(&mut self, joy: &mut Joy) -> Vec<Outcome> {
         self.close(joy);
-        (self.tab, self.sub) = (DEVICES, None);
+        (self.tab, self.sub, self.choose) = (DEVICES, None, false);
         self.noticed.take().map(|k| Outcome::Focus(devices::id(k))).into_iter().collect()
     }
 
@@ -233,12 +235,40 @@ impl Controls {
     /// The settings screen was opened: start at the top. A device noticed is
     /// still to be shown.
     pub fn fresh(&mut self) {
-        *self = Controls { noticed: self.noticed.take(), ..Controls::default() };
+        *self = Controls { noticed: self.noticed.take(), choose: true, ..Controls::default() };
     }
 
     /// A device was noticed and not looked at yet.
     pub fn has_noticed(&self) -> bool {
         self.noticed.is_some()
+    }
+
+    /// Shown for the first time since the screen was opened: start on what the
+    /// player has. A press on a pad on the devices' tab would bind it by its
+    /// name.
+    pub fn choose_tab(&mut self, v: &View) {
+        if !std::mem::take(&mut self.choose) {
+            return;
+        }
+        let on: Vec<_> = v.joy.devices(Some(v.b)).into_iter().filter(|d| d.connected).collect();
+        let named = |d: &&crate::joy::DeviceInfo| d.class == Class::Named && d.likely && d.setup != State::Ignored;
+        self.tab = if self.noticed.is_some() || on.iter().any(|d| named(&d)) {
+            DEVICES
+        } else if v.pad.connected || on.iter().any(|d| d.class == Class::Pad) {
+            PAD
+        } else {
+            KEYS
+        };
+    }
+
+    #[cfg(test)]
+    pub fn open_tab(&mut self, tab: usize) {
+        (self.tab, self.sub, self.choose) = (tab, None, false);
+    }
+
+    #[cfg(test)]
+    pub fn open_on(&self) -> usize {
+        self.tab
     }
 
     /// Time passing, once a frame, before the page is drawn.
@@ -503,7 +533,6 @@ impl Controls {
             "response" => self.sub = Some(Sub::Response),
             "rumble" => self.sub = Some(Sub::Rumble),
             "check" => return vec![Outcome::Check],
-            "players" => return vec![Outcome::Players],
             "rumble-test" => return vec![Outcome::TestRumble],
             "swap" => {
                 let Some((model, name)) = v.joy.swappable(v.b) else { return Vec::new() };

@@ -239,6 +239,25 @@ impl Settings {
         p
     }
 
+    /// What the games of `kind` play with that have nothing of their own, by
+    /// its settings and the defaults for all games. (Not by a board's: the
+    /// kind's games are on several.)
+    pub fn kind_values(&mut self, kind: romset::Cabinet) -> GameSettings {
+        let own = self.layer_at(Scope::Cabinet(kind));
+        Self::stack(&[(&self.defaults, Source::AllGames), (&own, Source::Cabinet)], "").0
+    }
+
+    /// Where the value of `key` is set that `set` plays with, or with no game
+    /// the games of `kind`; None if that is for every game, or nowhere.
+    pub fn winner(&mut self, set: Option<&str>, kind: romset::Cabinet, key: &str) -> Option<Place> {
+        if set.is_none() {
+            let at = Scope::Cabinet(kind);
+            return says(&self.layer_at(at), key, None).map(|_| place(at));
+        }
+        let steps = self.chain(set, key)?.steps;
+        steps.into_iter().find(|s| s.wins && s.place.scope != Scope::Default).map(|s| s.place)
+    }
+
     /// Keep `from`'s values of `keys` at `scope`, whether or not they are
     /// what is inherited there. A picture style takes the place of the rows
     /// kept beside the old one: with it only the rows that differ from it are

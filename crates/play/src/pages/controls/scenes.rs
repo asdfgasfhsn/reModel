@@ -81,6 +81,10 @@ impl Desk {
         self.page.screen(&v)
     }
 
+    pub fn view(&mut self) -> View<'_> {
+        view!(self)
+    }
+
     pub fn act(&mut self, e: Event) -> Vec<Outcome> {
         let mut v = view!(self);
         let out = self.page.apply(e, &mut v);
@@ -285,7 +289,7 @@ pub fn scenes() -> Vec<PageScene> {
     // From the launcher.
     let mut d = Desk::new("daytona");
     d.game = None;
-    out.push(d.scene("no-game", row("players")));
+    out.push(d.scene("no-game", row("check")));
 
     let mut d = Desk::new("daytona");
     d.act(Event::SubTab(SHORTCUTS));

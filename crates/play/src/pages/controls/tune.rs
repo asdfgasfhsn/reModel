@@ -8,6 +8,7 @@ use crate::ff;
 use crate::joy::{Class, ClassSel, WheelTuning};
 use crate::kit::spec::{Control, Entry, Group, Meter, Meters, Page, Row, Slider};
 use crate::kit::Value;
+use crate::settings::GameSettings;
 use crate::steer::{Feel, Smoothing, MAX_RATE};
 use romset::controls::RoleKind as K;
 use romset::PadAxis;
@@ -35,6 +36,12 @@ pub const KEYS: [&str; 19] = [
     "force_feedback",
     "ff_gain",
 ];
+
+/// Give `to` all of `from`'s [`KEYS`].
+pub fn lend(from: &GameSettings, to: &mut GameSettings) {
+    (to.wheel, to.gear_gate, to.tuning) = (from.wheel, from.gear_gate, from.tuning);
+    (to.force_feedback, to.ff_gain) = (from.force_feedback, from.ff_gain);
+}
 
 /// The wheel's own turn: not told, one step under the least (`Joy::set_rotation`).
 const NO_TURN: f32 = 60.0;
@@ -117,7 +124,7 @@ impl Controls {
     /// A row marked as set for this game, or its kind, and one that can be.
     fn kept(&self, r: Row) -> Row {
         match self.places.get(r.id.as_str()) {
-            Some(place) => r.changed(place),
+            Some(place) => r.changed(&place.label),
             None => r.saved_per_game(),
         }
     }

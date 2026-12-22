@@ -26,6 +26,9 @@ pub struct Seen {
     pub auto: Class,
     /// The values known already.
     pub values: Vec<(Element, f32)>,
+    /// What else it is known to have (gilrs tells only what it has a pad's
+    /// name for).
+    pub has: Vec<Element>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -141,13 +144,74 @@ pub fn class_of(p: &Gamepad) -> Class {
     auto_class(sdl, romset::bindings::joy::this_os(), p.uuid() == [0; 16], |c| codes.contains(&c))
 }
 
+/// The elements gilrs can name before any was used. (Not the east button:
+/// it claims that of every device.)
+fn has(p: &Gamepad) -> Vec<Element> {
+    use gilrs::Button as B;
+    let axes = [
+        Axis::LeftStickX,
+        Axis::LeftStickY,
+        Axis::LeftZ,
+        Axis::RightStickX,
+        Axis::RightStickY,
+        Axis::RightZ,
+        Axis::DPadX,
+        Axis::DPadY,
+    ];
+    let buttons = [
+        B::South,
+        B::North,
+        B::West,
+        B::C,
+        B::Z,
+        B::LeftTrigger,
+        B::LeftTrigger2,
+        B::RightTrigger,
+        B::RightTrigger2,
+        B::Select,
+        B::Start,
+        B::Mode,
+        B::LeftThumb,
+        B::RightThumb,
+    ];
+    let codes = axes.iter().filter_map(|a| p.axis_code(*a)).chain(buttons.iter().filter_map(|b| p.button_code(*b)));
+    codes.filter_map(|c| element(c.into_u32(), romset::bindings::joy::this_os())).collect()
+}
+
+/// Whether a device that is no pad could be a controller at all. Keyboards
+/// and mice come with interfaces the system lists as joysticks ("K8 Pro
+/// System Control"): those have no axis (but for a volume wheel) and no
+/// button of a joystick's or gamepad's. `used`: the player has pressed or
+/// moved something on it, which is enough for one of another name.
+pub fn could_be_controller(name: &str, has: impl IntoIterator<Item = Element>, used: bool, os: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let side = ["keyboard", "mouse", "system control", "consumer control", "touchpad"].iter().any(|w| name.contains(w));
+    let real = |e: Element| match (e.kind, os) {
+        // (ABS_VOLUME and ABS_MISC are above the axes.)
+        (ElementKind::Axis, "linux") => e.n < 0x20,
+        (ElementKind::Axis, _) => true,
+        // BTN_JOYSTICK to the last gamepad button, and BTN_TRIGGER_HAPPY.
+        (ElementKind::Button, "linux") => (0x120..0x140).contains(&e.n) || (0x2c0..0x2e8).contains(&e.n),
+        (ElementKind::Button, _) => e.page == 0 && !side,
+        _ => !side,
+    };
+    has.into_iter().any(real) || used && !side
+}
+
 pub fn usb_of(p: &Gamepad) -> Option<(u16, u16)> {
     Some((p.vendor_id()?, p.product_id()?))
 }
 
 /// A connected gamepad as a source describes it.
 pub fn seen(id: gilrs::GamepadId, p: &Gamepad) -> Seen {
-    Seen { id: id.into(), name: p.os_name().to_string(), usb: usb_of(p), auto: class_of(p), values: Vec::new() }
+    Seen {
+        id: id.into(),
+        name: p.os_name().to_string(),
+        usb: usb_of(p),
+        auto: class_of(p),
+        values: Vec::new(),
+        has: has(p),
+    }
 }
 
 /// What an event says of a device's raw elements.
@@ -310,7 +374,7 @@ impl Replay {
             let auto = auto_class(rest.contains("mapping SDL mapping"), &r.os, zero, |_| false);
             // (Clear of the numbers gilrs gives the devices that are here.)
             let id = REPLAY_ID + r.devices.len();
-            r.devices.push(Seen { id, name: name.to_string(), usb, auto, values: Vec::new() });
+            r.devices.push(Seen { id, name: name.to_string(), usb, auto, values: Vec::new(), has: Vec::new() });
         }
         for (n, line) in text.lines().enumerate() {
             let line = line.trim_end();

@@ -2536,8 +2536,28 @@ impl Play {
         self.apply_values();
     }
 
-    /// Keep what the launcher or menu changed in `set`'s settings, and
-    /// apply it.
+    /// Keep what the launcher's Settings changed from `before`, the defaults
+    /// for all games. What Controls changed is for the kind its page is
+    /// about ([`pages::controls::STAND_IN`]), and its other values, which are
+    /// that kind's too, are no change to the defaults.
+    fn keep_system_values(&mut self, mut values: GameSettings, before: &GameSettings) {
+        let keys = std::mem::take(&mut self.menu.pages.kept);
+        if !keys.is_empty() {
+            let kind = romset::scopes::Scope::Cabinet(pages::controls::STAND_IN);
+            match self.settings.save_at(None, kind, &keys, &values, false) {
+                Ok(saved) => {
+                    println!("settings      {}: {} (saved for the kind)", kind.name(), saved.written.join(", "))
+                }
+                Err(e) => self.menu.error(format!("Settings not saved: {e}")),
+            }
+        }
+        pages::controls::lend(before, &mut values);
+        if values != *before {
+            println!("settings      system: changed (saved for all games)");
+            self.settings.edit_system(&values);
+        }
+    }
+
     /// [`Play::edit_values`], but what Controls changed is for every game of
     /// the kind, as its bindings are; a game that has its own line for it
     /// keeps its own.
@@ -2564,6 +2584,8 @@ impl Play {
         self.edit_values(set, v);
     }
 
+    /// Keep what the launcher or menu changed in `set`'s settings, and
+    /// apply it.
     fn edit_values(&mut self, set: &str, v: GameSettings) {
         if v != self.values {
             // For the log: what the launcher or menu changed.
@@ -7362,8 +7384,12 @@ impl Play {
         let vrr_now = self.vrr_on();
         let pad = std::mem::take(&mut self.navs);
         // System settings edit the system's values, a game's page the game's.
-        let mut values = if system_mode { self.settings.system_for("") } else { self.values.clone() };
-        let before = values.clone();
+        let before = if system_mode { self.settings.system_for("") } else { self.values.clone() };
+        let mut values = before.clone();
+        if system_mode {
+            // Controls is about a kind of game there, as its bindings are.
+            pages::controls::lend(&self.settings.kind_values(pages::controls::STAND_IN), &mut values);
+        }
         let mut fullscreen = self.settings.fullscreen;
         let (launcher, menu, splash) = (&mut self.launcher, &mut self.menu, &mut self.splash);
         let joy = &mut self.joy;
@@ -7427,11 +7453,7 @@ impl Play {
             self.set_folder(folder, path);
         }
         if system_mode {
-            self.menu.pages.kept.clear();
-            if values != before {
-                println!("settings      system: changed (saved for all games)");
-                self.settings.edit_system(&values);
-            }
+            self.keep_system_values(values, &before);
         } else if let Some(set) = selected.map(|g| g.id) {
             for keys in reset_keys {
                 self.settings.reset_keys(set, &keys);
@@ -9652,7 +9674,7 @@ mod menu_close_tests {
         use romset::bindings::joy::Element;
         let values = vec![(Element::axis(0), 0.0), (Element::axis(1), -1.0), (Element::button(0), 0.0)];
         let auto = joy::Class::Named;
-        let seen = Seen { id: 90, name: "Sample wheel".into(), usb: Some((0x1209, 77)), auto, values };
+        let seen = Seen { id: 90, name: "Sample wheel".into(), usb: Some((0x1209, 77)), auto, values, has: Vec::new() };
         r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
         r.play.joy.event(SrcEvent::Value(90, Element::button(0), 1.0), Instant::now());
         r.play.joy.event(SrcEvent::Value(90, Element::button(0), 0.0), Instant::now());
@@ -9693,6 +9715,90 @@ mod menu_close_tests {
         assert!(!r.play.joy.busy());
     }
 
+    /// Controls opens on what the player has, however it is come to: a press
+    /// on the devices' tab would bind a pad by its name.
+    #[test]
+    fn controls_opens_on_what_the_player_has() {
+        use joy::source::{Seen, SrcEvent};
+        use romset::bindings::joy::Element;
+        let connect = |r: &mut Rig, id: usize, name: &str, auto| {
+            let values = vec![(Element::button(0), 0.0), (Element::axis(0), 0.0)];
+            let seen = Seen { id, name: name.into(), usb: Some((0x1209, id as u16)), auto, values, has: Vec::new() };
+            r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
+        };
+        for direct in [true, false] {
+            for (pad, wheel, tab) in [(false, false, 2), (true, false, 1), (true, true, 0), (false, true, 0)] {
+                let mut r = Rig::new();
+                if pad {
+                    connect(&mut r, 80, "Sample pad", joy::Class::Pad);
+                }
+                if wheel {
+                    connect(&mut r, 81, "Sample wheel", joy::Class::Named);
+                }
+                r.play.set_menu(true);
+                r.play.menu.system = true;
+                r.play.menu.open_pages();
+                if direct {
+                    r.play.menu.pages.open(pages::Section::Controls, true);
+                }
+                r.frame(None);
+                if !direct {
+                    r.pad(Button::RightTrigger);
+                    r.pad(Button::RightTrigger);
+                }
+                assert_eq!(r.play.menu.pages.on_controls_tab(), tab, "pad {pad}, wheel {wheel}, direct {direct}");
+                // It is chosen once: the player's own choice stays.
+                r.play.menu.pages.controls_tab(3);
+                r.frame(None);
+                assert_eq!(r.play.menu.pages.on_controls_tab(), 3);
+            }
+        }
+    }
+
+    /// With no game Controls is about driving games: that is what it shows
+    /// and what a change is saved for. The defaults for all games stay.
+    #[test]
+    fn a_tuning_changed_with_no_game_is_for_driving_games() {
+        let mut r = Rig::new();
+        let dead = |r: &mut Rig, set: &str| r.play.settings.resolve(set).0.wheel.dead;
+        let driving = romset::scopes::Scope::Cabinet(romset::Cabinet::Driving);
+        let mut v = GameSettings::default();
+        v.wheel.dead = 5;
+        r.play.settings.save_at(None, driving, &["wheel_dead"], &v, false).unwrap();
+        // A game's own value is none of the page's.
+        v.wheel.dead = 9;
+        r.play
+            .settings
+            .save_at(Some("daytona"), romset::scopes::Scope::Game("daytona"), &["wheel_dead"], &v, false)
+            .unwrap();
+        let shown = |r: &mut Rig| {
+            let before = r.play.settings.system_for("");
+            let mut v = before.clone();
+            pages::controls::lend(&r.play.settings.kind_values(pages::controls::STAND_IN), &mut v);
+            (before, v)
+        };
+        let (before, mut v) = shown(&mut r);
+        assert_eq!((before.wheel.dead, v.wheel.dead), (0, 5), "what the kind plays with");
+        // Another section's change takes none of it along.
+        v.sfx_db += 1.0;
+        let db = v.sfx_db;
+        r.play.keep_system_values(v, &before);
+        assert_eq!((dead(&mut r, "vf2"), dead(&mut r, "srallyc")), (0, 5));
+        assert_eq!(r.play.settings.resolve("vf2").0.sfx_db, db);
+        // Its own does something, for the kind alone.
+        let (before, mut v) = shown(&mut r);
+        v.wheel.dead = 7;
+        r.play.menu.pages.kept = vec!["wheel_dead"];
+        r.play.keep_system_values(v, &before);
+        assert_eq!(shown(&mut r).1.wheel.dead, 7);
+        assert_eq!((dead(&mut r, "srallyc"), dead(&mut r, "vf2"), dead(&mut r, "daytona")), (7, 0, 9));
+        assert_eq!(r.play.settings.system_for("").wheel.dead, 0);
+        // And the row says where it is set.
+        let at = r.play.settings.winner(None, pages::controls::STAND_IN, "wheel_dead").unwrap();
+        assert_eq!(at.scope, driving);
+        assert!(r.play.settings.winner(None, pages::controls::STAND_IN, "steer_lock").is_none());
+    }
+
     /// The wheel's tuning is for every driving game; one with its own keeps it.
     #[test]
     fn a_tuning_changed_in_one_game_is_for_its_kind() {
@@ -9703,6 +9809,7 @@ mod menu_close_tests {
         r.play.set_menu(true);
         r.play.menu.open_pages();
         r.play.menu.pages.open(pages::Section::Controls, false);
+        r.play.menu.pages.controls_tab(0);
         r.frame(None);
         use egui::Key::{ArrowDown, ArrowRight, Enter};
         let step = |r: &mut Rig| {
@@ -9737,6 +9844,7 @@ mod menu_close_tests {
         r.play.menu.system = true;
         r.play.menu.open_pages();
         r.play.menu.pages.open(pages::Section::Controls, true);
+        r.play.menu.pages.controls_tab(0);
         r.frame(None);
         for _ in 0..sub {
             r.pad(Button::RightTrigger2);

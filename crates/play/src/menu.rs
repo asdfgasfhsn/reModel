@@ -40,7 +40,6 @@ mod controls;
 pub use controls::conflict_text;
 mod figure;
 mod picture;
-mod players;
 mod report;
 mod steering;
 mod system;
@@ -107,8 +106,6 @@ pub enum Page {
     /// Steering and rumble: the tuning every controller has (steering feel,
     /// pedals, sticks) and rumble; a game's own from its Controls page.
     Steering,
-    /// System settings: who plays (`players`).
-    Players,
     /// The game's cheats (`cheats`).
     Cheats,
     /// Help > Report a problem (`report`).
@@ -841,7 +838,6 @@ impl Menu {
             Page::Picture => self.picture_page(ctx, settings, view, navs, &mut actions),
             Page::Advanced => self.advanced_page(ctx, settings, view, navs),
             Page::Steering => self.steering_page(ctx, settings, view, bindings.as_deref(), navs, &mut actions),
-            Page::Players => self.players_page(ctx, view, navs, &mut actions),
             Page::Cheats => self.cheats_page(ctx, view, navs, &mut actions),
             Page::Report => self.report_page(ctx, settings, view, navs, &mut actions),
             Page::Controls | Page::Pages => {}

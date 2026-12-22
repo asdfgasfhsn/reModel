@@ -125,6 +125,8 @@ pub struct DeviceInfo {
     /// order they connected.
     pub twins: bool,
     pub rotation: Option<u16>,
+    /// It could be a controller: not a keyboard's or mouse's side interface.
+    pub likely: bool,
 }
 
 /// One element of a device now.
@@ -333,6 +335,8 @@ struct Dev {
     /// device since: a press, or an axis moved an eighth of its range.
     first: BTreeMap<Element, f32>,
     used: bool,
+    /// What it is known to have besides (`Seen::has`).
+    has: Vec<Element>,
     /// What a standard pad holds, for the bindings that name it.
     pad: PadState,
 }
@@ -631,6 +635,7 @@ impl Joy {
                     first: raw.clone(),
                     raw,
                     used: false,
+                    has: s.has,
                     pad: PadState::default(),
                 });
             }
@@ -711,6 +716,7 @@ impl Joy {
                 new: self.is_new(d.key.model),
                 twins: self.devs.iter().any(|o| o.key.model == d.key.model && o.key != d.key),
                 rotation: known(&d.key.model).and_then(|k| k.rotation),
+                likely: self.likely(d),
             })
             .collect();
         for (&model, k) in self.file.models.iter().filter(|m| !self.devs.iter().any(|d| d.key.model == *m.0)) {
@@ -726,9 +732,18 @@ impl Joy {
                 new: self.is_new(model),
                 twins: false,
                 rotation: k.rotation,
+                likely: true,
             });
         }
         v
+    }
+
+    /// Whether a device could be a controller, by what is known of it.
+    fn likely(&self, d: &Dev) -> bool {
+        let known = self.file.models.get(&d.key.model).into_iter().flat_map(|k| k.axes.keys());
+        let has = d.raw.keys().chain(&d.has).chain(known).copied();
+        self.class(d) == Class::Pad
+            || source::could_be_controller(&d.name, has, d.used, romset::bindings::joy::this_os())
     }
 
     /// A device's elements: those that have sent a value or have a
@@ -920,7 +935,11 @@ impl Joy {
         }
         let waits = |d: &&Dev| {
             let m = d.key.model;
-            d.used && self.is_new(m) && !self.told.contains(&m) && self.setup(m, self.class(d), b) == Setup::NotSetUp
+            d.used
+                && self.likely(d)
+                && self.is_new(m)
+                && !self.told.contains(&m)
+                && self.setup(m, self.class(d), b) == Setup::NotSetUp
         };
         let (key, name) = self.devs.iter().find(waits).map(|d| (d.key, d.name.clone()))?;
         self.known(key).told = if PAGE { Told::Yes } else { Told::Early };

@@ -65,7 +65,7 @@ fn parts(live: &[Live]) -> String {
 pub fn cards(joy: &Joy, b: &Bindings) -> Vec<Card> {
     let (all, uses) = (joy.devices(Some(b)), uses(joy, b));
     let named: Vec<_> = all.into_iter().filter(|d| d.class == Class::Named).collect();
-    let fresh = named.iter().any(|d| d.connected && d.setup == Setup::NotSetUp);
+    let fresh = named.iter().any(|d| d.connected && d.likely && d.setup == Setup::NotSetUp);
     let missing: Vec<String> = missing(joy, b).into_iter().map(|m| m.1).collect();
     let mut out = Vec::new();
     for d in named {
@@ -77,6 +77,8 @@ pub fn cards(joy: &Joy, b: &Bindings) -> Vec<Card> {
             Setup::Ignored => DeviceState::Ignored,
             // (One that never did anything and is gone is nobody's concern.)
             Setup::NotSetUp if !d.connected => continue,
+            // (A keyboard's side interface; the controller check has it.)
+            Setup::NotSetUp if !d.likely => continue,
             _ if !d.connected => DeviceState::NotConnected,
             Setup::NotSetUp => DeviceState::NotSetUp,
             _ if mine.is_empty() => DeviceState::OtherGame(String::new()),
@@ -217,10 +219,6 @@ impl Controls {
         }
         rows.truncate(crate::kit::limits::GROUP_ROWS - 2);
         rows.push(Row::link("check", "Controller check", "").help("Every button and axis of a controller, live."));
-        // (With a game, the Esc menu and the game's page lead there.)
-        if v.game.is_none() {
-            rows.push(Row::link("players", "Players", "").help("Which controller is which player."));
-        }
         let title = if done.len() + list.len() == 1 { "This device" } else { "Devices" };
         if !list.is_empty() {
             p.groups.push(Group::new("", list.into_iter().map(card).collect()));

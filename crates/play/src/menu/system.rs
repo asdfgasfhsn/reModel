@@ -226,7 +226,6 @@ pub fn keepers_text(titles: &[String]) -> String {
 /// What System settings keeps between frames.
 #[derive(Default)]
 pub(super) struct State {
-    pub(super) players: Focus,
     /// The Steering and rumble page's focus and tab.
     pub(super) steering: Focus,
     pub(super) steer_tab: super::steering::SteerTab,
@@ -241,7 +240,6 @@ impl State {
     pub(super) fn fresh(&mut self) {
         self.steering = Focus::default();
         self.steer_tab = Default::default();
-        self.players = Focus::default();
     }
 }
 

@@ -41,6 +41,9 @@ fn games(kind: Option<Cabinet>) -> &'static str {
     }
 }
 
+/// The group of what fires and reloads the gun a pad aims.
+const PAD_GUN: &str = "The gun the pad aims";
+
 /// The id of a tab's Reset row.
 const RESET: &str = "reset-bindings";
 
@@ -240,10 +243,26 @@ pub fn rows(v: &View, class: ClassSel) -> Vec<Bind> {
             out.push(bind(r.role, Side::Button, r.analog, name, cell));
         }
     }
+    // The pad aims a gun with its sticks, whichever player's it is, and fires
+    // and reloads it with its own two inputs. A player's trigger with no pad
+    // button besides would read as if the pad did not fire.
+    let guns = b.controls().guns;
+    let aims = class == ClassSel::Pad && !guns.is_empty() && !b.controls().gun_has_stick(0);
+    let fires = |s: Slot| match s {
+        Slot::Reload(_) => true,
+        Slot::Button(i) => {
+            let n = b.controls().buttons[i].name;
+            guns.iter().any(|g| g.trigger == n || g.reload == romset::Reload::Button(n))
+        }
+        _ => false,
+    };
+    if aims && v.game.is_some() {
+        out.retain(|r| !r.cell.tokens.is_empty() || !r.slot(b).is_some_and(fires));
+    }
     // A gun's reload and the pad's crosshair.
     for (slot, value) in b.slots().iter().filter(|_| class != ClassSel::Named && v.game.is_some()) {
-        let gun = matches!(slot, Slot::Reload(_)) || class == ClassSel::Pad && b.accepts(*slot) == Accepts::Pad;
-        if !gun {
+        let own = b.accepts(*slot) == Accepts::Pad;
+        if !(own && aims || matches!(slot, Slot::Reload(_))) {
             continue;
         }
         let key = class == ClassSel::Keyboard;
@@ -257,19 +276,29 @@ pub fn rows(v: &View, class: ClassSel) -> Vec<Bind> {
         if !key {
             cell.text = pad_text(&cell, v.pad.style);
         }
+        if aims && !own && cell.tokens.is_empty() {
+            continue;
+        }
+        let name = match slot {
+            Slot::PadFire => b.controls().button(guns[0].trigger).map_or("Trigger".into(), |t| t.label()),
+            Slot::PadReload => guns[0].reload_label(b.controls()),
+            s => b.label(*s),
+        };
         out.push(Bind {
             id: format!("{}{}", prefix(class), b.slot_name(*slot)),
-            name: b.label(*slot),
+            name,
             class,
             analog: false,
             two_way: false,
             at: At::Slot(*slot),
-            group: "Aim and reload".into(),
+            group: if own { PAD_GUN } else { "Reload" }.into(),
             shared: false,
             cell,
             also: None,
         });
     }
+    // (What the pad does comes first.)
+    out.sort_by_key(|r| r.group != PAD_GUN);
     // Two rows of a group never read the same.
     for i in 0..out.len() {
         let same = |o: &Bind| o.group == out[i].group && o.name == out[i].name;
