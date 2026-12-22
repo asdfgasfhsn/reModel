@@ -43,13 +43,13 @@ mod tests;
 
 pub use event::{Event, Input, Press, Value};
 pub use spec::{Layout, Over, Screen, Toast};
-pub use state::Source;
+pub use state::{Source, HOLD_BACK};
 
 use crate::theme;
 use egui::{Context, Id, Rect, Response, Sense, TextureId, Ui};
 use hints::{Focused, Waiting};
 use spec::{Control, Entry, ListItem, Row, StepBack, StepBlock};
-use state::{Open, State, HOLD_BACK, WAIT};
+use state::{Open, State, WAIT};
 use std::borrow::Cow;
 
 /// The kit's own state between frames. One per screen stack.

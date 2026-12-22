@@ -136,29 +136,9 @@ enum RowAct {
     Invert,
 }
 
-/// How a pad button reads on a pad of this style.
-pub(super) fn pad_text(b: PadButton, style: PadStyle) -> &'static str {
-    if style == PadStyle::Offset {
-        return b.label();
-    }
-    match b {
-        PadButton::South => "Cross",
-        PadButton::East => "Circle",
-        PadButton::West => "Square",
-        PadButton::North => "Triangle",
-        PadButton::LeftShoulder => "L1",
-        PadButton::RightShoulder => "R1",
-        PadButton::LeftTrigger => "L2",
-        PadButton::RightTrigger => "R2",
-        PadButton::Select => "Share",
-        PadButton::Start => "Options",
-        other => other.label(),
-    }
-}
-
 fn input_text(i: &Input, style: PadStyle) -> String {
     match i {
-        Input::Pad(b) => pad_text(*b, style).to_string(),
+        Input::Pad(b) => style.name(*b).to_string(),
         key => key.text(),
     }
 }
@@ -1423,12 +1403,7 @@ pub(super) fn tune_feel(t: &mut crate::controls::Tuning, tw: Tweak) {
         Tweak::By(n) => (at + n).clamp(0, last),
         Tweak::Cycle => (at + 1) % (last + 1),
     };
-    let to = Feel::ALL[to as usize];
-    if to == Feel::Custom && matches!(t.feel, Feel::Smooth | Feel::Arcade) {
-        let p = t.shaping();
-        (t.turn, t.back) = (p.turn, p.back);
-    }
-    t.feel = to;
+    t.set_feel(Feel::ALL[to as usize]);
 }
 
 /// Apply a change to a rate row (frames across the travel, 0 for no limit).

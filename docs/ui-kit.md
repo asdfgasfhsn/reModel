@@ -189,6 +189,12 @@ an event no row carries (`Listen`, `Option`, `Button`), an overlay or state of
 its own gets it in `Pages`: keep the state in a field there, and handle the
 event beside `Set` and `Activate`.
 
+Controls is the one with state of its own (`pages/controls.rs`): it makes its
+whole screen, the set-up steps included, and `Pages::show` lends it the
+devices, the bindings and the settings, passes it every event, and carries
+out what it answers (`Outcome`). While a binding listens, the player hands
+keys and pad inputs to `Pages::caught` instead of the menu.
+
 ## Who has the keys
 
 - While a kit screen is up, Esc and Start are the kit's. Close your menu on

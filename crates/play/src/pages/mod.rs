@@ -10,7 +10,7 @@
 //! the game until the live dock takes over, and go away with it (stage K5).
 //! A setting's one home is its row here.
 
-mod controls;
+pub(crate) mod controls;
 mod game;
 mod picture;
 mod screen;
@@ -22,11 +22,17 @@ mod tests;
 #[cfg(test)]
 pub use tests::gallery_screens;
 
+use crate::joy::source::Id;
+use crate::joy::{Joy, Notice};
 use crate::kit::spec::{Card, Control, Entry, Group, Layout, Over, Page, Question, Row, Screen, Slider, Tab, Toast};
 use crate::kit::{Event, Input, Kit, Source, Value};
 use crate::launcher::Nav;
 use crate::menu::{self, Action, PictureState, Prefs, View};
-use crate::settings::{GameSettings, Preset};
+use crate::settings::{GameSettings, Preset, Settings};
+use controls::{Controls, Outcome, Rumble};
+use romset::bindings::Capture;
+use romset::Bindings;
+use std::time::Instant;
 
 /// The sections, in their order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -277,6 +283,15 @@ pub enum Leave {
     Back,
     /// One of the menu's own pages, to come back from.
     To(menu::Page),
+    /// The controller check, to come back from.
+    Check,
+}
+
+/// What the Controls section works on, besides the settings.
+pub struct Devices<'a> {
+    pub joy: &'a mut Joy,
+    /// The game's bindings (None: the page is about every game).
+    pub bindings: Option<&'a mut Bindings>,
 }
 
 /// The settings screen and where the player is in it.
@@ -290,6 +305,24 @@ pub struct Pages {
     asking: bool,
     /// The pad's presses for the next frame, each with whether it repeats.
     pad: Vec<(Nav, bool)>,
+    controls: Controls,
+    /// The bindings Controls shows with no game.
+    stand_in: Option<Bindings>,
+    /// What was pressed while Controls waits for an input, for the next frame.
+    caught: Vec<(Option<Id>, Capture)>,
+    /// Since when B is held in such a wait: let go soon, it is the input
+    /// itself; held, it cancels (the kit's).
+    back: Option<Instant>,
+    /// A setting was changed: Controls looks up again where each is set.
+    stale: bool,
+    /// Just opened: show the device noticed, if there is one.
+    look: bool,
+    toasts: Vec<Toast>,
+    /// The settings changed that are kept for the game's kind of cabinet
+    /// (the others are the game's own): the caller takes them.
+    pub kept: Vec<&'static str>,
+    /// The row with focus in the last frame.
+    focused: Option<String>,
 }
 
 impl Pages {
@@ -304,6 +337,9 @@ impl Pages {
         self.section = section;
         self.fine = None;
         self.asking = false;
+        self.controls.fresh();
+        (self.stand_in, self.stale) = (None, true);
+        self.look = section == Section::Controls;
         self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
     }
 
@@ -319,6 +355,63 @@ impl Pages {
         self.kit.hide();
         self.pad.clear();
         self.asking = false;
+        self.caught.clear();
+        self.back = None;
+    }
+
+    /// Nothing is listened for or measured any more (with [`Pages::hide`]).
+    pub fn close_devices(&mut self, joy: &mut Joy) {
+        self.controls.close(joy);
+    }
+
+    /// Controls waits for an input: keys and presses go to [`Pages::caught`].
+    pub fn listens(&self) -> bool {
+        self.section == Section::Controls && self.controls.listens()
+    }
+
+    /// The input waited for may be a pad's.
+    pub fn listens_to_pads(&self) -> bool {
+        self.listens() && !self.controls.listens_to_keys()
+    }
+
+    /// A key, or an input of the pad `id`, while [`Pages::listens`].
+    pub fn caught(&mut self, id: Option<Id>, c: Capture) {
+        self.caught.push((id, c));
+    }
+
+    /// The pad's B went down, or came up, while [`Pages::listens`]: true if
+    /// it was let go soon enough to be the input wanted.
+    pub fn back_button(&mut self, down: bool, now: Instant) -> bool {
+        if down {
+            self.back = Some(now);
+            return false;
+        }
+        self.back.take().is_some_and(|t| now.saturating_duration_since(t).as_secs_f32() < crate::kit::HOLD_BACK)
+    }
+
+    /// A device that does nothing yet was used: a toast here, or if the
+    /// screen is not up (`shown`) what to say instead. The screen then opens
+    /// on the device.
+    pub fn notice(&mut self, n: &Notice, shown: bool) -> Option<String> {
+        let toast = self.controls.notice(n);
+        if shown {
+            self.toasts.push(toast);
+            return None;
+        }
+        Some(n.text())
+    }
+
+    /// Whether a device noticed waits to be looked at.
+    pub fn has_noticed(&self) -> bool {
+        self.controls.has_noticed()
+    }
+
+    /// Look up where the settings of Controls are set, if one changed.
+    /// `set`: the game the settings are for.
+    pub fn refresh(&mut self, settings: &mut Settings, set: Option<&str>) {
+        if self.section == Section::Controls && std::mem::take(&mut self.stale) {
+            self.controls.refresh(settings, set);
+        }
     }
 
     /// Every key is the screen's: the caller acts on none.
@@ -339,7 +432,8 @@ impl Pages {
         match self.section {
             Section::Picture => picture::build(&cx, &mut out),
             Section::Screen => screen::build(&cx, &mut out),
-            Section::Controls => controls::build(&cx, &mut out),
+            // (Its page is its own: `Pages::show`.)
+            Section::Controls => {}
             Section::Sound => sound::build(&cx, &mut out),
             Section::Speed => speed::build(&cx, &mut out),
             Section::Game => game::build(&cx, &mut out),
@@ -360,11 +454,7 @@ impl Pages {
                 out.note(&note);
             }
         }
-        let Out { mut page, wired } = out;
-        page.heading = "Settings".into();
-        page.sections = Section::ALL.iter().map(|s| Tab::new(s.label())).collect();
-        page.section = Section::ALL.iter().position(|x| *x == self.section).unwrap_or(0);
-        page.who = view.playing.or(view.game.map(|g| g.title)).unwrap_or("Every game").into();
+        let Out { page, wired } = out;
         let over = self.asking.then(|| {
             Over::Question(Question {
                 title: "Factory settings".into(),
@@ -378,30 +468,119 @@ impl Pages {
 
     /// One frame: draw the page, apply what the player did to `settings` and
     /// `prefs`, ask for the rest in `actions`, and say whether to leave.
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ctx: &egui::Context,
         settings: &mut GameSettings,
         prefs: &mut Prefs,
         view: &View,
+        devices: Option<Devices>,
         actions: &mut Vec<Action>,
         picture: &mut PictureState,
     ) -> Option<Leave> {
-        let (screen, wired) = self.build(settings, prefs, view);
+        let now = Instant::now();
+        let mut leave = None;
+        let (built, wired) = self.build(settings, prefs, view);
+        // Lend the Controls section what it works on.
+        let (mut joy, mut bindings) = devices.map_or((None, None), |d| (Some(d.joy), d.bindings));
+        if let (Some(joy), None) = (&joy, &bindings) {
+            bindings = Some(self.stand_in.get_or_insert_with(|| controls::stand_in(joy)));
+        }
+        let focused = self.focused.take();
+        macro_rules! lent {
+            ($settings:expr) => {
+                match (joy.as_deref_mut(), bindings.as_deref_mut()) {
+                    (Some(joy), Some(b)) => Some(controls::View {
+                        joy,
+                        b,
+                        settings: $settings,
+                        game: title(view),
+                        pad: view.pad,
+                        rumble: Rumble {
+                            pad: view.rumble.pad.as_ref().map(|p| p.name.clone()),
+                            testing: view.rumble.testing,
+                        },
+                        focused: focused.as_deref(),
+                        now,
+                    }),
+                    _ => None,
+                }
+            };
+        }
+        let mut outcomes = Vec::new();
+        let on_controls = self.section == Section::Controls;
+        let mut screen = None;
+        let mut waiting = None;
+        if let Some(mut v) = lent!(settings) {
+            if on_controls {
+                if std::mem::take(&mut self.look) && self.controls.has_noticed() {
+                    outcomes.extend(self.controls.open_noticed(v.joy));
+                }
+                outcomes.extend(self.controls.poll(&mut v));
+                screen = Some(self.controls.screen(&v));
+            }
+            waiting = Controls::attention(v.joy, v.b);
+        }
+        let mut screen = screen.unwrap_or(built);
+        if let Layout::Page(p) = &mut screen.layout {
+            dress(self.section, p, view, waiting);
+        }
+        for t in self.toasts.drain(..) {
+            self.kit.toast(ctx, t);
+        }
         let pad = std::mem::take(&mut self.pad);
+        let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         // The pad's X drops the game's own value (the keyboard's Del does).
         let drop_own = (pad.iter().any(|p| p.0 == Nav::Saves) && !self.kit.holds_keys())
             .then(|| self.kit.focused_row(&screen).map(str::to_string))
             .flatten();
-        let mut events = self.kit.show(ctx, &screen, &Input { pad: &pad, ..Input::default() }).events;
-        if let Some(id) = drop_own {
-            let Layout::Page(page) = &screen.layout else { unreachable!("the screen is a page") };
+        let mut shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held });
+        if let (Some(id), Layout::Page(page)) = (drop_own, &screen.layout) {
             let rows = page.groups.iter().flat_map(|g| &g.entries);
             if rows.into_iter().any(|e| matches!(e, Entry::Row(r) if r.id == id && r.changed.is_some())) {
-                events.push(Event::Remove(id));
+                shown.events.push(Event::Remove(id));
             }
         }
-        let mut leave = None;
+        self.focused = self.kit.focused_row(&screen).map(String::from);
+
+        // What Controls makes of it; the rest is for the rows below.
+        let mut events = Vec::new();
+        for event in shown.events {
+            match lent!(settings) {
+                Some(v) if event == Event::ToastButton(controls::NOTICE.into()) => {
+                    self.section = Section::Controls;
+                    outcomes.extend(self.controls.open_noticed(v.joy));
+                }
+                Some(mut v) if on_controls => outcomes.extend(self.controls.apply(event, &mut v)),
+                _ => events.push(event),
+            }
+        }
+        // (After the kit has had the frame: it knows the wait from its rows.)
+        for (id, c) in std::mem::take(&mut self.caught) {
+            if let Some(mut v) = lent!(settings) {
+                outcomes.extend(self.controls.pressed(id, &c, &mut v));
+            }
+        }
+        if !self.controls.listens() {
+            self.back = None;
+        }
+        for o in outcomes {
+            match o {
+                Outcome::Focus(id) => self.kit.focus(&id),
+                Outcome::Toast(t) => self.kit.toast(ctx, t),
+                Outcome::Keep(keys) => {
+                    self.kept.extend(keys);
+                    self.stale = true;
+                }
+                Outcome::KeepBindings => actions.push(Action::Bindings),
+                Outcome::TestRumble => actions.push(Action::TestRumble(settings.ff_gain)),
+                Outcome::Check => leave = Some(Leave::Check),
+                Outcome::Players => leave = Some(Leave::To(menu::Page::Players)),
+                Outcome::Leave => leave = Some(Leave::Back),
+                Outcome::Pass(e) => events.push(e),
+            }
+        }
         let was = settings.preset;
         let game = view.game;
         let mut target =
@@ -431,6 +610,7 @@ impl Pages {
                 }
                 Event::Section(i) => {
                     self.section = Section::ALL[i.min(Section::ALL.len() - 1)];
+                    self.stale = true;
                     self.fine = None;
                     continue;
                 }
@@ -479,6 +659,24 @@ impl Pages {
         self.asking |= target.ask_factory;
         // The next frame shows what changed.
         ctx.request_repaint();
-        target.goto.map(Leave::To).or(leave)
+        let leave = target.goto.map(Leave::To).or(leave);
+        if let (Some(_), Some(joy)) = (leave, joy) {
+            self.controls.close(joy);
+        }
+        leave
     }
+}
+
+/// The heading, the sections and who the settings are for.
+fn dress(section: Section, page: &mut Page, view: &View, waiting: Option<u32>) {
+    page.heading = "Settings".into();
+    let tab = |s: &Section| Tab { label: s.label().into(), attention: waiting.filter(|_| *s == Section::Controls) };
+    page.sections = Section::ALL.iter().map(tab).collect();
+    page.section = Section::ALL.iter().position(|x| *x == section).unwrap_or(0);
+    page.who = title(view).unwrap_or("Every game").into();
+}
+
+/// The game the settings are for.
+fn title<'a>(view: &View<'a>) -> Option<&'a str> {
+    view.playing.or(view.game.map(|g| g.title))
 }
