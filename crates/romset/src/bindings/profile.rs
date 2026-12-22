@@ -1,6 +1,7 @@
 //! A control profile: bindings by what an input is for ("gas", "gear 2")
 //! instead of a game's own name for it, so one wheel set up once serves
-//! every driving game. `<data>/controls/kind-driving.txt`:
+//! every driving game, and two levers every game of two levers. One for each
+//! kind of cabinet, `<data>/controls/kind-driving.txt` and so on:
 //!
 //! ```text
 //! os = windows
@@ -11,13 +12,17 @@
 //! ```
 //!
 //! The slots are named as in a game's `controls.txt` with the role in place
-//! of the input's name. Between the manifest and the game's own lines, each
-//! class of device on its own: a line of keys leaves the pad's bindings as
-//! the manifest has them. `key:none` and `pad:none` clear a class.
+//! of the input's name, and `p2.` before a second player's. A kind's profile
+//! has only the roles that mean the same in every game of the kind that has
+//! them ([`roles`]): the others are bound game by game. Between the manifest
+//! and the game's own lines, each class of device on its own: a line of keys
+//! leaves the pad's bindings as the manifest has them. `key:none` and
+//! `pad:none` clear a class.
 
 use super::joy::{self, JoyToken};
 use super::{Accepts, Axis, Bindings, Input, Slot, Value};
-use crate::controls::RoleKind;
+use crate::controls::{Dir, RoleKind};
+use crate::Cabinet;
 
 /// Which of a role's slots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -33,78 +38,162 @@ pub enum Side {
 /// A role's slot: what a profile binds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RoleSlot {
+    /// 1 (the cabinet's own switches too) or 2.
+    pub player: u8,
     pub role: RoleKind,
     pub side: Side,
 }
 
-/// The roles a driving profile has, in the order players see them.
-pub const DRIVING: &[RoleKind] = &[
-    RoleKind::Steer,
-    RoleKind::Gas,
-    RoleKind::Brake,
-    RoleKind::ShiftUp,
-    RoleKind::ShiftDown,
-    RoleKind::Gear(1),
-    RoleKind::Gear(2),
-    RoleKind::Gear(3),
-    RoleKind::Gear(4),
-    RoleKind::Neutral,
-    RoleKind::View(1),
-    RoleKind::View(2),
-    RoleKind::View(3),
-    RoleKind::View(4),
-    RoleKind::Coin,
-    RoleKind::Start,
-    RoleKind::Service,
-    RoleKind::Test,
+use RoleKind as K;
+
+const DRIVING: &[(u8, K)] = &[
+    (1, K::Steer),
+    (1, K::Gas),
+    (1, K::Brake),
+    (1, K::ShiftUp),
+    (1, K::ShiftDown),
+    (1, K::Gear(1)),
+    (1, K::Gear(2)),
+    (1, K::Gear(3)),
+    (1, K::Gear(4)),
+    (1, K::Neutral),
+    (1, K::View(1)),
+    (1, K::View(2)),
+    (1, K::View(3)),
+    (1, K::View(4)),
 ];
+const HANDLEBAR: &[(u8, K)] =
+    &[(1, K::Steer), (1, K::Gas), (1, K::Brake), (1, K::ShiftUp), (1, K::ShiftDown), (1, K::View(1))];
+const STICK: &[(u8, K)] = &[
+    (1, K::Lever(Dir::Up)),
+    (1, K::Lever(Dir::Down)),
+    (1, K::Lever(Dir::Left)),
+    (1, K::Lever(Dir::Right)),
+    (1, K::Button(1)),
+    (1, K::Button(2)),
+    (1, K::Button(3)),
+    (2, K::Lever(Dir::Up)),
+    (2, K::Lever(Dir::Down)),
+    (2, K::Lever(Dir::Left)),
+    (2, K::Lever(Dir::Right)),
+    (2, K::Button(1)),
+    (2, K::Button(2)),
+    (2, K::Button(3)),
+];
+const TWIN_STICK: &[(u8, K)] = &[
+    (1, K::LeftLever(Dir::Up)),
+    (1, K::LeftLever(Dir::Down)),
+    (1, K::LeftLever(Dir::Left)),
+    (1, K::LeftLever(Dir::Right)),
+    (1, K::LeftButton(1)),
+    (1, K::LeftButton(2)),
+    (1, K::RightLever(Dir::Up)),
+    (1, K::RightLever(Dir::Down)),
+    (1, K::RightLever(Dir::Left)),
+    (1, K::RightLever(Dir::Right)),
+    (1, K::RightButton(1)),
+    (1, K::RightButton(2)),
+];
+const FLIGHT_STICK: &[(u8, K)] =
+    &[(1, K::StickX), (1, K::StickY), (1, K::Action(1)), (1, K::Action(2)), (1, K::View(1))];
+const GUN: &[(u8, K)] = &[(1, K::Trigger), (2, K::Trigger)];
+/// Every cabinet's.
+const COMMON: &[(u8, K)] = &[(1, K::Coin), (1, K::Start), (2, K::Coin), (2, K::Start), (1, K::Service), (1, K::Test)];
 
-/// A driving role's name in a profile.
+/// The roles a kind's profile has, with whose they are, in the order players
+/// see them. None for a kind that is one game's own.
+pub fn roles(kind: Cabinet) -> impl Iterator<Item = (u8, RoleKind)> {
+    let own = match kind {
+        Cabinet::Driving => DRIVING,
+        Cabinet::Handlebar => HANDLEBAR,
+        Cabinet::StickAndButtons => STICK,
+        Cabinet::TwinStick => TWIN_STICK,
+        Cabinet::FlightStick => FLIGHT_STICK,
+        Cabinet::Gun => GUN,
+        // Each of these rides its own way: nothing else is shared.
+        Cabinet::RideOn | Cabinet::Special => &[],
+    };
+    let two = matches!(kind, Cabinet::StickAndButtons | Cabinet::Gun);
+    let common = COMMON.iter().filter(move |r| kind != Cabinet::Special && (two || r.0 == 1));
+    own.iter().chain(common).copied()
+}
+
+/// A role's name in a profile. (The aim of a gun and what only some game has
+/// are in none.)
 pub fn role_name(r: RoleKind) -> Option<String> {
+    let dir = |d: Dir| format!("{d:?}").to_lowercase();
     Some(match r {
-        RoleKind::Steer => "steer".into(),
-        RoleKind::Gas => "gas".into(),
-        RoleKind::Brake => "brake".into(),
-        RoleKind::ShiftUp => "shiftup".into(),
-        RoleKind::ShiftDown => "shiftdown".into(),
-        RoleKind::Gear(n) => format!("gear{n}"),
-        RoleKind::Neutral => "neutral".into(),
-        RoleKind::View(n) => format!("view{n}"),
-        RoleKind::Coin => "coin".into(),
-        RoleKind::Start => "start".into(),
-        RoleKind::Service => "service".into(),
-        RoleKind::Test => "test".into(),
-        _ => return None,
+        K::Steer => "steer".into(),
+        K::Gas => "gas".into(),
+        K::Brake => "brake".into(),
+        K::ShiftUp => "shiftup".into(),
+        K::ShiftDown => "shiftdown".into(),
+        K::Gear(n) => format!("gear{n}"),
+        K::Neutral => "neutral".into(),
+        K::View(n) => format!("view{n}"),
+        K::Lever(d) => dir(d),
+        K::Button(n) => format!("button{n}"),
+        K::LeftLever(d) => format!("left.{}", dir(d)),
+        K::RightLever(d) => format!("right.{}", dir(d)),
+        K::LeftButton(n) => format!("left.button{n}"),
+        K::RightButton(n) => format!("right.button{n}"),
+        K::Trigger => "trigger".into(),
+        K::StickX => "stickx".into(),
+        K::StickY => "sticky".into(),
+        K::Action(n) => format!("action{n}"),
+        K::Coin => "coin".into(),
+        K::Start => "start".into(),
+        K::Service => "service".into(),
+        K::Test => "test".into(),
+        K::Aim | K::Axis(_) | K::Roll | K::Pitch => return None,
     })
 }
 
-/// What players see a driving role called.
+/// What players see a role called. (What it does in a game is the game's to
+/// say: button 1 is a punch in one and a hold in another.)
 pub fn role_label(r: RoleKind) -> Option<String> {
+    let dir = |d: Dir| format!("{d:?}").to_lowercase();
     Some(match r {
-        RoleKind::Steer => "Steering".into(),
-        RoleKind::Gas => "Gas".into(),
-        RoleKind::Brake => "Brake".into(),
-        RoleKind::ShiftUp => "Shift up".into(),
-        RoleKind::ShiftDown => "Shift down".into(),
-        RoleKind::Gear(n) => format!("Gear {n}"),
-        RoleKind::Neutral => "Neutral".into(),
-        RoleKind::View(n) => format!("View {n}"),
-        RoleKind::Coin => "Coin".into(),
-        RoleKind::Start => "Start".into(),
-        RoleKind::Service => "Service".into(),
-        RoleKind::Test => "Test".into(),
-        _ => return None,
+        K::Steer => "Steering".into(),
+        K::Gas => "Gas".into(),
+        K::Brake => "Brake".into(),
+        K::ShiftUp => "Shift up".into(),
+        K::ShiftDown => "Shift down".into(),
+        K::Gear(n) => format!("Gear {n}"),
+        K::Neutral => "Neutral".into(),
+        K::View(n) => format!("View {n}"),
+        K::Lever(d) => format!("Stick {}", dir(d)),
+        K::Button(n) => format!("Button {n}"),
+        K::LeftLever(d) => format!("Left stick {}", dir(d)),
+        K::RightLever(d) => format!("Right stick {}", dir(d)),
+        K::LeftButton(n) => format!("Left stick button {n}"),
+        K::RightButton(n) => format!("Right stick button {n}"),
+        K::Trigger => "Trigger".into(),
+        K::StickX => "Stick left and right".into(),
+        K::StickY => "Stick up and down".into(),
+        K::Action(n) => format!("Stick button {n}"),
+        K::Coin => "Coin".into(),
+        K::Start => "Start".into(),
+        K::Service => "Service".into(),
+        K::Test => "Test".into(),
+        K::Aim | K::Axis(_) | K::Roll | K::Pitch => return None,
     })
 }
 
-/// Whether a driving role is an analog input.
+/// Whether a role is an analog input.
 pub fn role_analog(r: RoleKind) -> bool {
-    matches!(r, RoleKind::Steer | RoleKind::Gas | RoleKind::Brake)
+    matches!(r, K::Steer | K::Gas | K::Brake | K::StickX | K::StickY)
+}
+
+/// Whether an analog role moves both ways from its middle.
+pub fn role_two_way(r: RoleKind) -> bool {
+    matches!(r, K::Steer | K::StickX | K::StickY)
 }
 
 impl RoleSlot {
     pub fn name(&self) -> String {
         let r = role_name(self.role).unwrap_or_default();
+        let r = if self.player > 1 { format!("p{}.{r}", self.player) } else { r };
         match self.side {
             Side::Button => r,
             Side::Axis => format!("{r}.axis"),
@@ -113,10 +202,11 @@ impl RoleSlot {
         }
     }
 
+    /// The slot called `s` in any kind's profile.
     pub fn parse(s: &str) -> Option<RoleSlot> {
-        DRIVING.iter().find_map(|&role| {
+        Cabinet::ALL.into_iter().flat_map(roles).find_map(|(player, role)| {
             let sides: &[Side] = if role_analog(role) { &[Side::Axis, Side::Neg, Side::Pos] } else { &[Side::Button] };
-            sides.iter().map(|&side| RoleSlot { role, side }).find(|x| x.name() == s)
+            sides.iter().map(|&side| RoleSlot { player, role, side }).find(|x| x.name() == s)
         })
     }
 }
@@ -279,9 +369,14 @@ pub enum Source {
 }
 
 impl Bindings {
-    /// The role slot game slot `s` is (player 1's and the cabinet's own).
+    /// The kind of cabinet the game is; None for controls of no game.
+    pub fn kind(&self) -> Option<Cabinet> {
+        self.kind
+    }
+
+    /// The slot of the profile of the game's kind that game slot `s` is.
     pub fn role_slot(&self, s: Slot) -> Option<RoleSlot> {
-        let c = self.controls;
+        let (c, kind) = (self.controls, self.kind?);
         let (name, side) = match s {
             Slot::Button(i) => (c.buttons[i].name, Side::Button),
             Slot::Axis(i) => (c.analogs[i].name, Side::Axis),
@@ -289,8 +384,9 @@ impl Bindings {
             Slot::Pos(i) => (c.analogs[i].name, Side::Pos),
             _ => return None,
         };
-        let r = c.role_of(name).filter(|r| r.player <= 1 && role_name(r.kind).is_some())?;
-        Some(RoleSlot { role: r.kind, side })
+        let r = c.role_of(name)?;
+        let player = r.player.max(1);
+        roles(kind).any(|x| x == (player, r.kind)).then_some(RoleSlot { player, role: r.kind, side })
     }
 
     /// The manifest's bindings, then `profile`, then the game's own lines.
@@ -396,10 +492,10 @@ mod tests {
         let again = Profile::parse_on(&p.text_on("linux"), RESERVED_KEYS, "linux");
         assert_eq!(p, again);
         assert_eq!(Profile::parse_on("", RESERVED_KEYS, "linux").text_on("linux"), "");
-        for &r in DRIVING {
-            assert!(role_label(r).is_some());
-            let side = if role_analog(r) { Side::Axis } else { Side::Button };
-            let s = RoleSlot { role: r, side };
+        for (player, role) in Cabinet::ALL.into_iter().flat_map(roles) {
+            assert!(role_label(role).is_some());
+            let side = if role_analog(role) { Side::Axis } else { Side::Button };
+            let s = RoleSlot { player, role, side };
             assert_eq!(RoleSlot::parse(&s.name()), Some(s));
         }
     }
@@ -416,10 +512,74 @@ mod tests {
             assert_eq!(b.joy_for(gas), [t("joy:346e:0004/a2")]);
             assert_eq!(b.joy_source(gas), Source::Profile);
             assert_eq!(b.joy_for(b.slot_named("brake.axis").unwrap()), []);
+            assert_eq!(b.kind(), Some(crate::Cabinet::Driving));
             let up = b.slot_named("shiftup").unwrap();
             assert_eq!(b.joy_for(up), [t("joy:346e:0004/b5")]);
             assert_eq!(b.overrides(), "", "{}: nothing of the game's own", g.id);
         }
+    }
+
+    /// Each kind's profile against every manifest of the kind: a role is one
+    /// input of the game's, of the sort the profile takes it for, and what is
+    /// left out is only what the games of the kind do not share.
+    #[test]
+    fn every_games_roles_are_its_kinds() {
+        use Cabinet as C;
+        for id in games::ALL.iter().map(|g| g.id).chain(crate::variants::all().iter().map(|v| v.id)) {
+            let g = games::find(id).unwrap();
+            let b = Bindings::defaults(&g.controls);
+            assert_eq!(b.kind(), Some(g.cabinet), "{id}");
+            let mut seen = Vec::new();
+            let mut left = Vec::new();
+            for &(s, _) in b.slots() {
+                let Some(r) = b.role_slot(s) else {
+                    if matches!(s, Slot::Button(_) | Slot::Axis(_)) {
+                        left.push(b.slot_name(s));
+                    }
+                    continue;
+                };
+                assert!(!seen.contains(&r), "{id}: two inputs are {}", r.name());
+                seen.push(r);
+                assert_eq!(role_analog(r.role), r.side != Side::Button, "{id}: {}", r.name());
+                if let Slot::Axis(i) = s {
+                    assert_eq!(role_two_way(r.role), g.controls.axis_use(i).two_way(), "{id}: {}", r.name());
+                }
+            }
+            let own: &[&str] = match g.parent.unwrap_or(id) {
+                "motoraid" => &["punch", "kick"],
+                "waverunr" => &["roll.axis", "pitch.axis"],
+                "dynabb97" => &["bat.axis", "bat2.axis"],
+                "bel" => &["missile1", "missile2"],
+                "rchase2" => &["stickx.axis", "sticky.axis", "stick2x.axis", "stick2y.axis"],
+                _ => &[],
+            };
+            left.retain(|n| n != "coin2" && n != "start2");
+            if !matches!(g.cabinet, C::RideOn | C::Special) {
+                assert_eq!(left, own, "{id}: bound in the game only");
+            }
+            // Every kind but the one of its own has at least its coin and start.
+            assert_eq!(seen.iter().any(|r| r.role == K::Start), g.cabinet != C::Special, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_kinds_profile_reaches_both_players_and_both_levers() {
+        let text =
+            "os = linux\nbutton1 = joy:1209:0001/b1\np2.button1 = joy:1209:0001#2/b1\np2.up = joy:1209:0001#2/h0u\n";
+        for g in games::ALL.iter().filter(|g| g.cabinet == Cabinet::StickAndButtons) {
+            let b = game(g.id, text, "");
+            let of = |player: u8, kind: K| {
+                let is = |x: &crate::controls::ButtonInput| {
+                    g.controls.role_of(x.name) == Some(crate::controls::InputRole { player, kind })
+                };
+                b.joy_for(Slot::Button(g.controls.buttons.iter().position(is).unwrap())).to_vec()
+            };
+            assert_eq!(of(1, K::Button(1)), [t("joy:1209:0001/b1")], "{}", g.id);
+            assert_eq!(of(2, K::Button(1)), [t("joy:1209:0001#2/b1")], "{}", g.id);
+            assert_eq!(of(2, K::Lever(Dir::Up)), [t("joy:1209:0001#2/h0u")], "{}", g.id);
+        }
+        let b = game("von", "os = linux\nleft.up = joy:1209:0001/h0u\nright.up = joy:1209:0001#2/h0u\n", "");
+        assert_eq!(b.slots().iter().filter(|s| !b.joy_for(s.0).is_empty()).count(), 2);
     }
 
     #[test]

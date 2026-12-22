@@ -1720,7 +1720,7 @@ fn bindings_read_path(game: &romset::Game) -> PathBuf {
     read_path_in(&data_dir(), game.id, game.parent, "controls.txt")
 }
 
-/// The game's bindings: its manifest's, a driving game's with `profile`
+/// The game's bindings: its manifest's, with its kind of cabinet's `profile`
 /// (the one [`crate::joy::Joy`] holds) over them, and the player's changes.
 pub fn load_bindings(game: &'static romset::Game, profile: &Profile) -> romset::Bindings {
     let text = std::fs::read_to_string(bindings_read_path(game)).unwrap_or_default();
@@ -1728,7 +1728,7 @@ pub fn load_bindings(game: &'static romset::Game, profile: &Profile) -> romset::
     if game.cabinet != romset::Cabinet::Driving {
         return romset::Bindings::with_overrides(&game.controls, &text, reserved);
     }
-    // The wheel (and more) set up for every driving game, under the game's own.
+    // The wheel (and more) set up for every game of the kind, under the game's own.
     romset::Bindings::with_profile(&game.controls, profile, &text, reserved)
 }
 

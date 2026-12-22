@@ -18,7 +18,7 @@ const STEER: RoleRef = RoleRef::Role(RoleKind::Steer);
 const UP: RoleRef = RoleRef::Role(RoleKind::ShiftUp);
 
 fn all(role: RoleRef) -> Target {
-    Target { role, scope: Scope::Driving }
+    Target { role, scope: Scope::Kind }
 }
 
 fn game(role: RoleRef) -> Target {
@@ -106,7 +106,14 @@ impl Rig {
     fn read(&self, name: &str) -> f32 {
         let slot = self.slot(name);
         let steer = name.starts_with("wheel");
-        let of = |t: &JoyToken| self.j.axis(t, steer, WheelTuning::default(), Tuning::default());
+        let of = |t: &JoyToken| {
+            self.j.axis(
+                t,
+                if steer { AxisUse::Steering } else { AxisUse::OneWay },
+                WheelTuning::default(),
+                Tuning::default(),
+            )
+        };
         self.b.joy_for(slot).iter().map(of).fold(0.0, |a, v| if v.abs() > f32::abs(a) { v } else { a })
     }
 
@@ -271,7 +278,11 @@ fn pedals_beside_a_standard_pad_leave_it_alone() {
     assert_eq!(bound(r.poll()).to_string(), "joy:1209:0002/a0");
     assert_eq!(r.b.slots(), before, "sticks, triggers and keys as they were");
     let t = JoyToken { device: pad, element: A(0), part: Part::Whole };
-    assert_eq!(r.j.axis(&t, true, WheelTuning::default(), Tuning::default()), 0.0, "a pad is not read here");
+    assert_eq!(
+        r.j.axis(&t, AxisUse::Steering, WheelTuning::default(), Tuning::default()),
+        0.0,
+        "a pad is not read here"
+    );
 }
 
 #[test]
@@ -293,7 +304,11 @@ fn an_element_drives_one_analog_role_unless_moved() {
     assert!(matches!(refused, Err(Refused::Conflict { held_by: BRAKE, .. })));
     r.j.bind(&game(GAS), t, How { take: true, add: false }, &mut r.b).unwrap();
     assert_eq!(r.b.joy(r.slot("brake.axis")), Some(&[][..]));
-    assert_eq!(r.j.profile().slots().iter().filter(|s| s.1.joy.is_some()).count(), 1, "the profile is as it was");
+    assert_eq!(
+        r.j.profile(Cabinet::Driving).slots().iter().filter(|s| s.1.joy.is_some()).count(),
+        1,
+        "the profile is as it was"
+    );
     r.j.inherit(&game(BRAKE), ClassSel::Named, &mut r.b);
     r.j.inherit(&game(GAS), ClassSel::Named, &mut r.b);
     assert_eq!(r.b.joy_source(r.slot("brake.axis")), Source::Profile);
@@ -314,7 +329,7 @@ fn a_cancelled_or_unplugged_step_keeps_nothing() {
     r.j.event(SrcEvent::Disconnected(0), r.now);
     assert!(matches!(r.j.calibrate_poll(r.now).unwrap().step, Step::Failed(_)));
     assert_eq!((r.j.calibrate_poll(r.now), r.j.busy()), (None, false));
-    assert_eq!((r.j.file.clone(), r.j.dirty), (DeviceFile::default(), [false; 2]));
+    assert_eq!((r.j.file.clone(), r.j.dirty), (DeviceFile::default(), [false; FILES]));
     assert!(r.j.calibrate_start(key, &[], r.now).is_err(), "not connected");
     // Polls with nothing running do nothing.
     assert_eq!(r.j.capture_answer(true, &mut r.b), CaptureState::Idle);
@@ -736,7 +751,7 @@ fn a_wheel_reaches_what_the_game_reads() {
             wheel: WheelTuning::default(),
         };
         let (steer, up) = (r.b.joy_for(r.slot("wheel.axis"))[0], r.b.joy_for(r.slot("shiftup"))[0]);
-        assert_eq!(d.joy_axis(&steer, true), if on { -1.0 } else { 0.0 });
+        assert_eq!(d.joy_axis(&steer, AxisUse::Steering), if on { -1.0 } else { 0.0 });
         assert_eq!(d.joy_button(&up), on);
     }
 }
@@ -759,7 +774,7 @@ fn what_is_saved_is_read_again() {
     r.j.set_rotation(key, Some(900)).unwrap();
     r.j.save().unwrap();
     let again = Joy::load(d.clone());
-    assert_eq!((&again.file, &again.profile), (&r.j.file, &r.j.profile));
+    assert_eq!((&again.file, &again.profiles), (&r.j.file, &r.j.profiles));
     assert!(again.files().iter().all(|f| f.1 == FileState::Ok));
     assert_eq!(again.devices(None)[0].name, "Wheel");
     assert!(!again.devices(None)[0].connected);
@@ -775,9 +790,10 @@ fn another_systems_files_are_said_and_kept() {
     let devices = format!("os = {other}\n\n[1209:0001]\nname = Wheel\nclass = pad\n");
     std::fs::write(d.join(DEVICES_FILE), &devices).unwrap();
     std::fs::create_dir_all(d.join("controls")).unwrap();
-    std::fs::write(d.join(PROFILE_FILE), format!("os = {other}\ngas.axis = joy:1209:0001/a1\n")).unwrap();
+    std::fs::write(d.join("controls/kind-driving.txt"), format!("os = {other}\ngas.axis = joy:1209:0001/a1\n"))
+        .unwrap();
     let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
-    assert!(r.j.files().iter().all(|f| f.1 == FileState::OtherSystem(other.into())));
+    assert!(r.j.files().iter().take(2).all(|f| f.1 == FileState::OtherSystem(other.into())));
     r.plug(0, 1, "Wheel", Class::Named, &[(A(1), -1.0)]);
     assert!(r.j.is_named(0), "its class line is not used");
     bound(r.capture(all(BRAKE), 0, A(1), -1.0, 1.0));
@@ -785,8 +801,8 @@ fn another_systems_files_are_said_and_kept() {
     assert!(r.j.files().iter().all(|f| f.1 == FileState::Ok));
     let read = |f: &str| std::fs::read_to_string(d.join(f)).unwrap();
     assert!(read(DEVICES_FILE).contains(devices.trim()), "{}", read(DEVICES_FILE));
-    assert!(read(PROFILE_FILE).ends_with(&format!("os = {other}\ngas.axis = joy:1209:0001/a1\n")));
-    assert!(read(PROFILE_FILE).contains("brake.axis"));
+    assert!(read("controls/kind-driving.txt").ends_with(&format!("os = {other}\ngas.axis = joy:1209:0001/a1\n")));
+    assert!(read("controls/kind-driving.txt").contains("brake.axis"));
     std::fs::remove_dir_all(d).unwrap();
 }
 
@@ -804,20 +820,68 @@ fn someone_elses_change_is_not_undone() {
         assert!(t.contains(from), "{t}");
         std::fs::write(d.join(f), t.replace(from, to)).unwrap();
     };
-    edit(PROFILE_FILE, &format!("os = {os}\n"), &format!("shiftup = KeyP\nos = {os}\nsteer.axis = joy:1209:0001/a0\n"));
+    edit(
+        "controls/kind-driving.txt",
+        &format!("os = {os}\n"),
+        &format!("shiftup = KeyP\nos = {os}\nsteer.axis = joy:1209:0001/a0\n"),
+    );
     edit(DEVICES_FILE, "name = Wheel\n", "name = Wheel\nrotation = 540\n");
     // Not saved yet, and already in the next game's bindings: one copy.
     bound(r.capture(all(BRAKE), 0, A(2), -1.0, 1.0));
-    let next = Bindings::with_profile(r.b.controls(), r.j.profile(), "", &[]);
+    let next = Bindings::with_profile(r.b.controls(), r.j.profile(Cabinet::Driving), "", &[]);
     assert_eq!(next.joy_for(r.slot("brake.axis")).len(), 1);
     r.j.save().unwrap();
     let again = Joy::load(d.clone());
-    let b = Bindings::with_profile(r.b.controls(), again.profile(), "", &[]);
+    let b = Bindings::with_profile(r.b.controls(), again.profile(Cabinet::Driving), "", &[]);
     for role in ["wheel.axis", "gas.axis", "brake.axis"] {
         assert_eq!(b.joy_for(r.slot(role)).len(), 1, "{role}");
     }
     assert_eq!(b.source(r.slot("shiftup")), Source::Profile);
     let k = &again.file.models[&key.model];
     assert_eq!((k.rotation, k.axes.len()), (Some(540), 2));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// Each kind of cabinet has its own profile, in a file of its own.
+#[test]
+fn a_kind_of_cabinet_keeps_its_own_profile() {
+    let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch/joy-kinds");
+    let _ = std::fs::remove_dir_all(&d);
+    let mut r = Rig::new();
+    r.j.dir = Some(d.clone());
+    let of = |id: &str| Bindings::defaults(&romset::games::find(id).unwrap().controls);
+    let stick = r.plug(1, 0x10, "Example Stick", Class::Named, &[(A(0), 0.0), (A(1), 0.0)]);
+    let joy = |element, part| Token::Joy(JoyToken { device: stick, element, part });
+    let mut doa = of("doa");
+    let hold = r.j.bindings(&doa).into_iter().find(|x| x.role == RoleRef::Role(RoleKind::Button(1))).unwrap();
+    assert_eq!((hold.label.as_str(), hold.game_label.as_deref()), ("Button 1", Some("Hold")));
+    r.j.bind(&all(RoleRef::P2(RoleKind::Button(1))), joy(B(1), Part::Whole), How::default(), &mut doa).unwrap();
+    // The other games of the kind have it, player 2's; no other kind does.
+    let mut vf2 = of("vf2");
+    vf2.set_profile(r.j.profile(Cabinet::StickAndButtons), &[]);
+    let at = |b: &Bindings, n: &str| b.joy_for(b.slot_named(n).unwrap()).len();
+    assert_eq!((at(&vf2, "punch2"), at(&vf2, "punch"), at(&doa, "hold2")), (1, 0, 1));
+    assert!(r.j.profile(Cabinet::Driving).slots().is_empty());
+    // A flight stick goes both ways from its middle, set up or not.
+    let mut sky = of("skytargt");
+    r.j.bind(&all(RoleRef::Role(RoleKind::StickX)), joy(A(0), Part::Whole), How::default(), &mut sky).unwrap();
+    let token = sky.joy_for(sky.slot_named("stickx.axis").unwrap())[0];
+    for v in [-1.0, 0.0, 0.5] {
+        r.set(1, A(0), v);
+        let got = r.j.axis(&token, AxisUse::TwoWay, WheelTuning::default(), Tuning::default());
+        assert!((got - v).abs() < 0.02, "{v}: {got}");
+        assert_eq!(r.j.axis(&token, AxisUse::OneWay, WheelTuning::default(), Tuning::default()), 0.0, "no pedal");
+    }
+    // What the kind does not share is the game's own.
+    let mut seg = of("segawski");
+    let slide = Target { role: RoleRef::Role(RoleKind::Axis(1)), scope: Scope::Kind };
+    assert!(matches!(r.j.bind(&slide, joy(A(1), Part::Whole), How::default(), &mut seg), Err(Refused::No(_))));
+    r.j.bind(&game(RoleRef::Input("slide")), joy(A(1), Part::Whole), How::default(), &mut seg).unwrap();
+    r.j.save().unwrap();
+    let mut files: Vec<_> =
+        std::fs::read_dir(d.join("controls")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    files.sort();
+    assert_eq!(files, ["kind-flight-stick.txt", "kind-stick-and-buttons.txt"]);
+    assert_eq!(Joy::load(d.clone()).profiles, r.j.profiles);
     std::fs::remove_dir_all(d).unwrap();
 }

@@ -2963,7 +2963,7 @@ impl Play {
                 backup,
                 free_play: free_play && net_play.is_none() && linked.is_none(),
                 eeprom_factory,
-                ..Session::new(game, machine, sound, values.geo_chip, self.joy.profile())
+                ..Session::new(game, machine, sound, values.geo_chip, self.joy.profile(game.cabinet))
             };
             if recording {
                 let name = self.opts.record.clone().flatten();
@@ -3229,7 +3229,7 @@ impl Play {
         self.epoch = Instant::now() - Duration::from_secs_f64(machine.frames as f64 / clock_fps());
         self.session = Some(Session {
             preview: true,
-            ..Session::new(game, machine, sound, self.values.geo_chip, self.joy.profile())
+            ..Session::new(game, machine, sound, self.values.geo_chip, self.joy.profile(game.cabinet))
         });
         self.preview.shown = None;
         self.preview.leaving = None;
@@ -6969,7 +6969,7 @@ impl Play {
         let n = link.unwrap_or_else(|| seats::cabinet_players(&game.controls).max(2));
         let bindings = match &self.session {
             Some(s) if s.game.id == game.id => s.bindings.clone(),
-            _ => settings::load_bindings(game, self.joy.profile()),
+            _ => settings::load_bindings(game, self.joy.profile(game.cabinet)),
         };
         self.players_keys = seats::keys_summary(&bindings);
         let pad_used = self.launcher.pad_used || self.menu.pad_used;
@@ -7166,7 +7166,7 @@ impl Play {
         // selected game (its Controls page edits that game's bindings).
         let wants_bindings = self.menu.open && (self.menu.on_controls() || self.menu.on_game_steering());
         if wants_bindings && self.launcher_bindings.is_none() {
-            self.launcher_bindings = selected.map(|g| settings::load_bindings(g, self.joy.profile()));
+            self.launcher_bindings = selected.map(|g| settings::load_bindings(g, self.joy.profile(g.cabinet)));
         }
         if !wants_bindings {
             self.launcher_bindings = None;
