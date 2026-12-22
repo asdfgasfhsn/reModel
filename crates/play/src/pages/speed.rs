@@ -2,7 +2,7 @@
 //! that shows both.
 
 use super::{Cx, Out};
-use crate::hints::{run_ahead_max, run_ahead_note, run_ahead_shown, RUN_AHEAD};
+use crate::hints::{run_ahead_help, run_ahead_max, run_ahead_note, run_ahead_shown, RUN_AHEAD};
 use crate::kit::spec::{Entry, Row};
 use crate::overlay::{Corner, Mode};
 
@@ -34,7 +34,8 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
     let mut rows = Vec::new();
     if run_ahead_shown(view.game) {
         let max = run_ahead_max(view.game);
-        let (id, help) = (("run_ahead", "Run-ahead"), "Hides frames of input lag, at the cost of CPU time.");
+        let (id, help) = (("run_ahead", "Run-ahead"), run_ahead_help(view.game));
+        let help = help.as_str();
         rows.push(if fixed {
             out.unavailable(cx, id, &["run_ahead"], FIXED, help)
         } else {

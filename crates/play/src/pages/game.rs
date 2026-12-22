@@ -3,7 +3,7 @@
 
 use super::{Cx, Did, Out};
 use crate::kit::spec::Row;
-use crate::menu::{Action, Page, Tab};
+use crate::menu::{Action, Page};
 
 const NETWORK: &str = "Not in a network game";
 
@@ -17,7 +17,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         let row = if view.running {
             out.unavailable(cx, id, &[], NETWORK, help)
         } else {
-            out.goto(cx, Row::link(id.0, id.1, &value).help(help), Page::Cheats, Tab::Display)
+            out.goto(cx, Row::link(id.0, id.1, &value).help(help), Page::Cheats)
         };
         out.group("Play", vec![row]);
     }

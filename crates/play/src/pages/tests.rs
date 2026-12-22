@@ -38,7 +38,6 @@ fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
     let inherit = Inherit {
         system: GameSettings::default(),
         own: [true; KEYS.len()],
-        differ: 3,
         origins: [crate::settings::Source::Default; KEYS.len()],
     };
     let files = ["mine.png".to_string()];
@@ -225,4 +224,26 @@ fn every_setting_has_exactly_one_home() {
     for key in KEYS {
         assert!(homes.contains_key(key) != elsewhere.contains(key), "{key}: on a page or on the list, not both");
     }
+}
+
+/// The real pages for `make kit-gallery`, by name: the launcher's, and a
+/// driving game's with everything on.
+pub fn gallery_screens() -> Vec<(String, Screen)> {
+    let game = romset::games::playable("daytona").unwrap();
+    let [plain, all, _] = settings();
+    let scenes = [("launcher", From::Launcher, plain.clone()), ("game", From::Game, plain), ("all", From::Game, all)];
+    let mut out = Vec::new();
+    let mut pages = Pages::default();
+    for (name, from, s) in scenes {
+        let scene = Scene { from, game, s };
+        for place in places() {
+            let tab = place.1.map_or(String::new(), |t| format!("-fine{t}"));
+            let name = format!("real-{name}-{:?}{tab}", place.0).to_lowercase();
+            out.push((name, build(&mut pages, &scene, place).0));
+        }
+    }
+    pages.asking = true;
+    let scene = Scene { from: From::Game, game, s: GameSettings::default() };
+    out.push(("real-game-factory".into(), build(&mut pages, &scene, (Section::Game, None)).0));
+    out
 }

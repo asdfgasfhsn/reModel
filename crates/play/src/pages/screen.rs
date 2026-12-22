@@ -106,7 +106,7 @@ fn frame(cx: &Cx, out: &mut Out) {
             out.unavailable(cx, id, &["lighting"], why, help)
         }
         None => {
-            let auto = format!("Auto ({})", view.light_hint.unwrap_or_default().label());
+            let auto = format!("Auto: {}", view.light_hint.unwrap_or_default().label());
             let mut list = vec![(None, auto)];
             list.extend(Lighting::ALL.iter().map(|l| (Some(*l), l.label().to_string())));
             out.pick(cx, id, &["lighting"], list, &s.lighting, help, |t, v| t.s.lighting = v)
@@ -140,7 +140,7 @@ fn frame(cx: &Cx, out: &mut Out) {
                 Fill::Dark
             });
             let wings = view.has_wings || view.system.is_some();
-            let mut list = vec![(None, format!("Auto ({})", hint.label()))];
+            let mut list = vec![(None, format!("Auto: {}", hint.label()))];
             list.extend(
                 Fill::ALL
                     .iter()

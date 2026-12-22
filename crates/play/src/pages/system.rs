@@ -3,7 +3,7 @@
 use super::{Cx, Did, Out};
 use crate::kit::spec::{Entry, Row};
 use crate::kit::Value;
-use crate::menu::{expand, Action, Folder, Page, Tab};
+use crate::menu::{expand, Action, Folder, Page};
 
 /// The row Esc on the launcher lands on.
 pub(super) const QUIT: &str = "quit";
@@ -74,7 +74,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         out.group("Folders", rows);
     }
     let row = Row::link("report", "Report a problem", "").help("Writes a report you can send with a bug.");
-    let rows = vec![out.goto(cx, row, Page::Report, Tab::Display)];
+    let rows = vec![out.goto(cx, row, Page::Report)];
     out.group("Help", rows);
     let version = Row::info("version", "Version", remodel_version::VERSION).help("The version of reModel running.");
     let mut rows = vec![out.row(cx, version, &[], |_, _| {})];

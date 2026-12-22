@@ -196,7 +196,7 @@ impl Menu {
 
     /// The controller check from the Controls page: Done comes back to it.
     pub(super) fn open_check(&mut self) {
-        self.go_to(Page::Report, Tab::Display);
+        self.go_to(Page::Report);
         self.report.from_controls = true;
         self.start_check();
     }

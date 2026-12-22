@@ -19,6 +19,8 @@ mod speed;
 mod system;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub use tests::gallery_screens;
 
 use crate::kit::spec::{Card, Control, Entry, Group, Layout, Over, Page, Question, Row, Screen, Slider, Tab, Toast};
 use crate::kit::{Event, Input, Kit, Source, Value};
@@ -108,7 +110,7 @@ struct Target<'a, 'p> {
     picture: &'a mut PictureState,
     game: Option<&'static romset::Game>,
     /// Leave for one of the menu's own pages; Back there returns here.
-    goto: Option<(menu::Page, menu::Tab)>,
+    goto: Option<menu::Page>,
     /// Open Picture's Fine tuning.
     fine: bool,
     /// Ask before erasing the game's records.
@@ -143,6 +145,10 @@ impl Out {
     fn row(&mut self, cx: &Cx, mut row: Row, keys: Keys, act: impl Fn(&mut Target, &Did) + 'static) -> Entry {
         if cx.own(keys) && row.unavailable.is_none() {
             row.changed = Some("This game".into());
+        }
+        if cx.view.inherit.is_some() && !keys.is_empty() && row.scope_line.is_none() {
+            let line = if cx.own(keys) { "This game has its own." } else { "Not changed for this game." };
+            row.scope_line = Some(line.into());
         }
         self.wired.push(Wired { id: row.id.clone(), keys, act: Box::new(act) });
         Entry::Row(row)
@@ -217,10 +223,10 @@ impl Out {
     }
 
     /// A row that opens one of the menu's own pages.
-    fn goto(&mut self, cx: &Cx, row: Row, page: menu::Page, tab: menu::Tab) -> Entry {
+    fn goto(&mut self, cx: &Cx, row: Row, page: menu::Page) -> Entry {
         self.row(cx, row, &[], move |t, did| {
             if matches!(did, Did::Activate) {
-                t.goto = Some((page, tab));
+                t.goto = Some(page);
             }
         })
     }
@@ -270,7 +276,7 @@ fn style_cards() -> Vec<Card> {
 pub enum Leave {
     Back,
     /// One of the menu's own pages, to come back from.
-    To(menu::Page, menu::Tab),
+    To(menu::Page),
 }
 
 /// The settings screen and where the player is in it.
@@ -344,10 +350,10 @@ impl Pages {
         if let Some(sv) = view.system {
             let note = match self.section {
                 Section::Picture => Some(sv.picture_note()),
-                Section::Screen => Some(sv.keepers_note(menu::Tab::Display)),
-                Section::Speed => Some(sv.keepers_note(menu::Tab::Motion)),
-                Section::Sound => Some(sv.keepers_note(menu::Tab::Sound)),
-                Section::Game => Some(sv.keepers_note(menu::Tab::More)),
+                Section::Screen => Some(sv.keepers_note(1)),
+                Section::Speed => Some(sv.keepers_note(2)),
+                Section::Sound => Some(sv.keepers_note(3)),
+                Section::Game => Some(sv.keepers_note(4)),
                 Section::Controls | Section::System => None,
             };
             if let Some(note) = note.filter(|n| !n.is_empty()) {
@@ -473,6 +479,6 @@ impl Pages {
         self.asking |= target.ask_factory;
         // The next frame shows what changed.
         ctx.request_repaint();
-        target.goto.map(|(page, tab)| Leave::To(page, tab)).or(leave)
+        target.goto.map(Leave::To).or(leave)
     }
 }
