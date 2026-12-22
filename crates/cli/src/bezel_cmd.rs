@@ -253,10 +253,16 @@ fn placement_json(frame: &std::path::Path, o: &Placement) -> Result<String, Stri
     j.insert("frame".into(), rect(l.fr));
     j.insert("picture".into(), rect(pic));
     let mut wing_boxes = Vec::new();
-    let mut put = |boxes: &[(String, [f32; 4], Option<usize>)], cut: bool| {
+    let mut put = |boxes: &[(String, [f32; 4], Option<usize>)], cut: bool, images: bool| {
         let mut out = Map::new();
         let art_boxes: Vec<[f32; 4]> = boxes.iter().filter(|b| b.2.is_none()).map(|b| b.1).collect();
-        let placed = if fit == Fit::Procedural { Vec::new() } else { l.place(art.size, &art_boxes) };
+        let placed = if fit == Fit::Procedural {
+            Vec::new()
+        } else if images {
+            l.place_images(art.size, &art_boxes)
+        } else {
+            l.place(art.size, &art_boxes)
+        };
         let mut it = placed.into_iter();
         for (name, _, wing) in boxes {
             if wing.is_some() {
@@ -272,7 +278,7 @@ fn placement_json(frame: &std::path::Path, o: &Placement) -> Result<String, Stri
     };
     let lamps: Vec<_> = side.spec.lamps.iter().map(|l| (l.name.clone(), l.rect, l.wing)).collect();
     let images: Vec<_> = side.spec.images.iter().map(|i| (i.name.clone(), i.rect, i.wing)).collect();
-    let (lamps, images) = (put(&lamps, true), put(&images, false));
+    let (lamps, images) = (put(&lamps, true, false), put(&images, false, true));
     j.insert("lamps".into(), lamps);
     j.insert("images".into(), images);
     j.insert("wing_boxes".into(), json!(wing_boxes));

@@ -679,7 +679,7 @@ commands:
                        memory against the budgets; with --dump, files whose
                        key the dump never drew. Exits non-zero on errors
                        (docs/texture-packs.md, Pack format)
-  bezel check PATH [--game SET] [--placement WxH [--aspect fit|4:3|16:9|N] [--wide made|stretch|frame|hide] [--fill auto|dark|spill|wings]]
+  bezel check PATH [--game SET] [--placement WxH [--aspect fit|4:3|16:9|N] [--wide follow|made|frame|hide] [--fill auto|dark|spill|wings]]
                        check a bezel frame (PNG or WebP) and its .txt beside
                        it with the player's own reader (no ROM, no GPU): the
                        window, lamps, binds (against SET's signal table),

@@ -1596,8 +1596,9 @@ mod tests {
     }
 
     /// An image is placed as a lamp over the same box is, whatever the window's
-    /// shape: through the `keep` spans and the stretch, so it is never
-    /// distorted relative to a lamp (and a kept span keeps its proportions).
+    /// shape (stretch, made, keep spans; not Follow picture, where a lamp over a span
+    /// grows and an image keeps its shape): through the `keep` spans and the stretch,
+    /// so it is never distorted relative to a lamp (and a kept span keeps its proportions).
     #[test]
     fn an_image_is_placed_where_a_lamp_with_its_box_is() {
         let text = "keep = top 100-300\nkeep = bottom 450-750\n\
