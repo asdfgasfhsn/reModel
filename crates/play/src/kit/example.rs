@@ -36,7 +36,7 @@ fn screen(s: &Sound) -> Screen {
 }
 
 /// One frame; false: leave the page.
-fn frame(kit: &mut Kit, ctx: &egui::Context, s: &mut Sound, pad: &[crate::launcher::Nav]) -> bool {
+fn frame(kit: &mut Kit, ctx: &egui::Context, s: &mut Sound, pad: &[(crate::launcher::Nav, bool)]) -> bool {
     let shown = screen(s);
     let input = Input { pad, ..Input::default() };
     for event in kit.show(ctx, &shown, &input).events {

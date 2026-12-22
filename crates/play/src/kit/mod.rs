@@ -48,7 +48,7 @@ pub use state::Source;
 use crate::theme;
 use egui::{Context, Id, Rect, Response, Sense, TextureId, Ui};
 use hints::{Focused, Waiting};
-use spec::{Control, Entry, ListItem, Row, StepBlock};
+use spec::{Control, Entry, ListItem, Row, StepBack, StepBlock};
 use state::{Open, State, HOLD_BACK, WAIT};
 use std::borrow::Cow;
 
@@ -373,9 +373,11 @@ impl Kit {
         }
         self.st.over.wrap = true;
         // What the caller asked to focus, now that its page is up.
+        // It waits for a target that is not there yet, until the player moves.
         if shown.is_none() {
-            if let Some(id) = self.st.seek.take().and_then(|t| target_id(layout, &t)) {
+            if let Some(id) = self.st.seek.as_deref().and_then(|t| target_id(layout, t)) {
                 self.st.focus.want(id);
+                self.st.seek = None;
             }
         }
 
@@ -414,6 +416,10 @@ impl Kit {
             draw(&mut cx, ui, layout, over, full);
         });
         let Cx { mut out, figure, typed, .. } = cx;
+        // A drag ends with the button, whether or not its slider is still there.
+        if !ctx.input(|i| i.pointer.primary_down()) {
+            self.st.drag = None;
+        }
         // After the field has had this frame's keys.
         if let Some(keep) = typed {
             if let Some((id, value)) = self.st.typing.take() {
@@ -490,7 +496,7 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
         }
         // The hint bar stays above the dimmer.
         let r = match layout {
-            Layout::Page(_) | Layout::Steps(_) => Some((full, grid::HINT_PAD)),
+            Layout::Page(_) | Layout::Steps(_) => Some((full, page::inset(cx))),
             Layout::Side(_) => Some((side::panel_rect(full, cx.s), grid::SIDE_INSET + grid::SIDE_NAME_PAD)),
             Layout::Dock(_) => None,
         };
@@ -523,7 +529,7 @@ fn gather(cx: &mut Cx, ctx: &Context, input: &Input, typing: bool) -> (Vec<(Pres
     let mut presses: Vec<(Press, bool)> = std::mem::take(&mut cx.st.queued).into_iter().map(|p| (p, false)).collect();
     if !input.pad.is_empty() {
         cx.st.source = Source::Pad;
-        presses.extend(input.pad.iter().map(|&n| (Press::from_nav(n), input.pad_repeat)));
+        presses.extend(input.pad.iter().map(|&(n, repeat)| (Press::from_nav(n), repeat)));
     }
     let (mut heard, mut keys) = (false, false);
     ctx.input(|i| {
@@ -639,6 +645,9 @@ fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, inp
     }
 
     let typed_keys = cx.st.source == Source::Keys;
+    if !presses.is_empty() {
+        cx.st.seek = None;
+    }
     for (p, repeat) in presses {
         if over.is_some() {
             match p {
@@ -683,6 +692,7 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
     let turn = |at: usize, d: i32, n: usize| rows::step(at, d, n, false);
     let d = if matches!(p, Press::SectionPrev | Press::SubPrev) { -1 } else { 1 };
     match (p, layout) {
+        (Press::Back, Layout::Steps(s)) if s.back == StepBack::PreviousStep => cx.out.push(Event::PreviousStep),
         (Press::Back, _) => cx.out.push(Event::Back),
         (Press::SectionPrev | Press::SectionNext, Layout::Page(page)) if page.sections.len() > 1 => {
             cx.out.push(Event::Section(turn(page.section, d, page.sections.len())))

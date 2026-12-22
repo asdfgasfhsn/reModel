@@ -102,7 +102,7 @@ fn screen(s: &Sound) -> Screen {
 }
 
 /// One frame; false: leave the page.
-fn frame(kit: &mut Kit, ctx: &egui::Context, s: &mut Sound, pad: &[crate::launcher::Nav]) -> bool {
+fn frame(kit: &mut Kit, ctx: &egui::Context, s: &mut Sound, pad: &[(crate::launcher::Nav, bool)]) -> bool {
     let shown = screen(s);
     let input = Input { pad, ..Input::default() };
     for event in kit.show(ctx, &shown, &input).events {
@@ -138,6 +138,7 @@ next `Screen` says so.
 | `Listen(id)`, `CancelListen(id)` | a Binding wants an input; the wait was cancelled or ran out |
 | `Option(id, i)` | a Binding's option |
 | `Back` | one level back; on the top page, close |
+| `PreviousStep` | Back on a step whose `back` says so |
 | `Section(i)`, `SubTab(i)` | a tab (in the dock, `SubTab` is its tab) |
 | `SaveFor(id)`, `Remove(id)`, `Tune(id)` | X or S, Del, Y or T on that row |
 | `Undo`, `Find` | View or Ctrl+Z; "/" |
@@ -164,6 +165,28 @@ next `Screen` says so.
 - `Kit::focus(id)` focuses a row, device card or slot when its page is next
   shown, across a change of page.
 
+## The settings screen's sections
+
+The settings screen (`crates/play/src/pages/`) is one Page with a tab per
+section, and each section is a file: `picture.rs`, `screen.rs`,
+`controls.rs`, `sound.rs`, `speed.rs`, `game.rs`, `system.rs`. A section has
+one function, `build(cx, out)`:
+
+- `cx.s` is the settings being edited and `cx.view` what the menu knows about
+  the game and the machine.
+- `out.row(row, act)` makes an entry of a kit row and says what it does:
+  `act` gets the settings to change (or an `Action` to ask of the player)
+  when the player changes or follows the row.
+- `out.group(title, entries)` adds the group; `out.page` is the kit's `Page`
+  for the rest (sub-tabs, devices, meters, the preview).
+
+`pages/mod.rs` fills in the heading, the sections and who the settings are
+for, shows the page, passes the events to the rows and closes on
+`Event::Back`. To replace a section, replace its file. A section that needs
+an event no row carries (`Listen`, `Option`, `Button`), an overlay or state of
+its own gets it in `Pages`: keep the state in a field there, and handle the
+event beside `Set` and `Activate`.
+
 ## Who has the keys
 
 - While a kit screen is up, Esc and Start are the kit's. Close your menu on
@@ -175,10 +198,12 @@ next `Screen` says so.
   that it was not shown from egui's frame count; if you run no egui frames
   while it is away, call `Kit::hide()`.
 - Pass the pad's presses as they come, not through `Nav::view_as_back`, or
-  View cannot undo. Set `Input::pad_repeat` for a held direction's repeats,
-  so lists and steppers stop at their ends.
+  View cannot undo. Each press in `Input::pad` says whether it is a held
+  direction repeating, so lists and steppers stop at their ends.
 - While a Binding listens, the input wanted is yours to read from the device
-  (B too, where `hold_back`); keep it from egui or let its release through.
+  (B too, where `hold_back`). Pass the key's press on to egui as well (the
+  kit ignores it while listening), so that a held key's repeats do not count
+  as new presses and start the wait again.
 
 A page module calls no painter, takes no screen space, builds no frame, adds
 no widget of its own and names no colour or font size: `make kit-check` (part

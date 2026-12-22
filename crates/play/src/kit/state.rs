@@ -96,6 +96,7 @@ impl State {
         let clicked = (r.clicked() && self.listening.is_none()).then(|| r.interact_pointer_pos()).flatten();
         if clicked.is_some() {
             focus.focus_to(r.id);
+            self.seek = None;
         }
         Hit { focused: focus.focused() == Some(r.id), steps, held: focus.held, accepted, clicked }
     }

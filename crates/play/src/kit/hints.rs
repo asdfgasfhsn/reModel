@@ -2,7 +2,7 @@
 //! it.
 
 use super::bar::{cap, Cap, Hint, Rank};
-use super::spec::{BackTo, Control, Layout, ListItem, Over, Row, Scope};
+use super::spec::{BackTo, Control, Layout, ListItem, Over, Row, Scope, StepBack};
 use super::{Press, Source};
 
 /// The hint bar's entries and the note at its right.
@@ -150,7 +150,10 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
     match layout {
         Layout::Dock(_) => h.push(back("Back")),
         Layout::Side(s) => h.push(back(if s.back == BackTo::Resume { "Resume" } else { "Back" })),
-        Layout::Steps(s) => h.push(back(if s.at == 0 { "Leave" } else { "Previous step" })),
+        Layout::Steps(s) => h.push(back(match s.back {
+            StepBack::Leave => "Leave",
+            StepBack::PreviousStep => "Previous step",
+        })),
         Layout::Page(_) => h.push(back("Back")),
     }
     out

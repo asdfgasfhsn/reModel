@@ -23,7 +23,7 @@ pub fn columns(screen: Rect, s: f32, stage: bool) -> (Rect, Option<Rect>) {
         (false, false) => (grid::LIST_W, grid::DETAIL_W),
         (false, true) => (grid::LIST_W, grid::DETAIL_W_WIDE),
         (true, false) => (grid::LIST_W_STAGE, w - 64.0 - gap - grid::LIST_W_STAGE),
-        (true, true) => (680.0, 760.0),
+        (true, true) => (grid::LIST_W_STAGE_WIDE, grid::DETAIL_W_STAGE_WIDE),
     };
     // Where the two don't fit (16:10), the space between and beside them
     // goes first, then the detail panel narrows, then the rows.
@@ -34,6 +34,15 @@ pub fn columns(screen: Rect, s: f32, stage: bool) -> (Rect, Option<Rect>) {
     // Centred as seen: the rows stand LIST_PAD inside their column.
     let x = screen.center().x - (list + gap + detail + LIST_PAD) * s / 2.0;
     (band(x, list), Some(band(x + (list + gap) * s, detail)))
+}
+
+/// The page's inset: the bar's and the hint bar's.
+pub(super) fn inset(cx: &Cx) -> f32 {
+    if cx.narrow {
+        grid::PAGE_INSET_NARROW
+    } else {
+        grid::PAGE_INSET
+    }
 }
 
 pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hint: hints::Bar, screen: Rect) {
@@ -69,13 +78,13 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
         });
     }
     let r = Rect::from_min_max(pos2(screen.left(), foot), screen.max);
-    bar::hint_bar(cx, ui, r, r.left() + grid::HINT_PAD * s, hint.hints, &hint.note);
+    bar::hint_bar(cx, ui, r, r.left() + inset(cx) * s, hint.hints, &hint.note);
 }
 
 /// The bar: the heading (not at 4:3), the section tabs, whom it applies to.
 fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
     let s = cx.s;
-    let pad = if cx.narrow { grid::BAR_PAD_NARROW } else { grid::BAR_PAD };
+    let pad = inset(cx);
     let mut x = r.left() + pad * s;
     {
         let mut pen = Pen::new(ui, s, cx.log);

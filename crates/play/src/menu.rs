@@ -32,6 +32,7 @@
 use crate::focus::Focus;
 use crate::hints::{run_ahead_help, run_ahead_max, run_ahead_shown, RUN_AHEAD};
 use crate::launcher::{Nav, DIM};
+use crate::pages::Leave;
 use crate::saves::{self, SlotInfo};
 #[cfg(test)]
 use crate::settings::Aspect;
@@ -51,6 +52,7 @@ use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Shape, 
 use romset::bindings::{Bindings, Slot};
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime};
+pub(crate) use system::expand;
 pub use system::{page_keys, Folder, RumblePad, RumbleView, SystemView};
 
 /// Save slots shown in the menu; slot 0 is the quick slot (F5 / F9).
@@ -116,6 +118,8 @@ pub enum Page {
     Cheats,
     /// Help > Report a problem (`report`).
     Report,
+    /// The settings screen ([`crate::pages`]).
+    Pages,
 }
 
 /// The settings tabs.
@@ -214,6 +218,10 @@ pub struct Menu {
     /// the pause menu.
     direct: bool,
     close_asked: bool,
+    /// The settings screen, on the kit.
+    pub pages: crate::pages::Pages,
+    /// The page shown was opened from the settings screen: Back returns there.
+    from_pages: bool,
 }
 
 /// A slot's thumbnail on the GPU: of the save made at `saved`, read from
@@ -871,9 +879,25 @@ impl Menu {
             self.direct = false;
             self.close_asked = false;
             self.own_focused = false;
+            self.from_pages = false;
+            self.pages.hide();
             return actions;
         }
         self.picture.wipe_rect = None;
+        // The settings screen reads its own keys and presses (`Pages::feed`).
+        if self.page == Page::Pages {
+            let mut prefs = prefs;
+            match self.pages.show(ctx, settings, &mut prefs, view, &mut actions) {
+                Some(Leave::Back) if self.direct || self.system => actions.push(Action::Resume),
+                Some(Leave::Back) => self.back_to_pause(),
+                Some(Leave::To(page, tab)) => {
+                    self.go_to(page, tab);
+                    self.from_pages = true;
+                }
+                None => {}
+            }
+            return actions;
+        }
         if view.playing.is_some() && !view.running && !self.picture.comparing(self.page) && self.page != Page::Controls
         {
             paused_pill(ctx);
@@ -915,7 +939,7 @@ impl Menu {
             Page::Players => self.players_page(ctx, view, navs, &mut actions),
             Page::Cheats => self.cheats_page(ctx, view, navs, &mut actions),
             Page::Report => self.report_page(ctx, settings, view, navs, &mut actions),
-            Page::Controls => {}
+            Page::Controls | Page::Pages => {}
         }
         if std::mem::take(&mut self.close_asked) {
             actions.push(Action::Resume);
@@ -926,8 +950,26 @@ impl Menu {
     /// System settings opened to quit (Esc on the launcher): Quit reModel is
     /// chosen, with its focus showing.
     pub fn ask_quit(&mut self) {
-        self.sys.to_quit = true;
-        self.keys_used = !self.pad_used;
+        self.page = Page::Pages;
+        self.direct = true;
+        self.pages.ask_quit(self.pad_used);
+    }
+
+    /// Open the menu (already `open`) on the settings screen: Back closes it.
+    pub fn open_pages(&mut self) {
+        self.page = Page::Pages;
+        self.direct = true;
+        self.pages.open(Default::default(), self.pad_used);
+    }
+
+    /// The settings screen is up: keys and presses are its own.
+    pub fn on_pages(&self) -> bool {
+        self.open && self.page == Page::Pages
+    }
+
+    /// The settings screen has every key (a field, a list, an armed action).
+    pub fn holds_keys(&self) -> bool {
+        self.on_pages() && self.pages.holds_keys()
     }
 
     /// Open the menu (already `open`) straight onto `page` (and `tab`, for
@@ -941,6 +983,10 @@ impl Menu {
     /// Back from a page: to the pause menu, or out of the menu when it was
     /// opened straight onto the page.
     fn back_to_pause(&mut self) {
+        if std::mem::take(&mut self.from_pages) {
+            self.page = Page::Pages;
+            return;
+        }
         self.page = Page::Pause;
         self.factory_armed = None;
         self.pause_focus = Focus::default();
@@ -979,7 +1025,7 @@ impl Menu {
         let operator_armed = self.operator_armed.is_some();
         let mut arm_operator = false;
         let used = view.saves.iter().flatten().count();
-        let (picture, sound, speed) = summary(settings, view.game);
+        let (picture, _, _) = summary(settings, view.game);
         let mut go: Option<(Page, Tab)> = None;
         let mut arm = false;
         let s = theme::scale(ctx);
@@ -1083,25 +1129,12 @@ impl Menu {
                     if focus.menu_row(ui, "Picture", &format!("{picture} ›")) {
                         go = Some((Page::Picture, Tab::Display));
                     }
-                    let aspect = settings.aspect.label();
-                    if focus.menu_row(ui, "Display", &format!("{aspect} ›")) {
-                        go = Some((Page::Settings, Tab::Display));
-                    }
                     // (From the launcher the game is the one selected.)
                     if (playing || view.game.is_some()) && focus.menu_row(ui, "Controls", "›") {
                         go = Some((Page::Controls, Tab::Display));
                     }
-                    // Opens on the Sound tab; Speed and latency is the tab beside it.
-                    // The value stays short (the row draws it unclipped beside the
-                    // label): run-ahead alone, or the level and Smooth or Exact.
-                    let level = sound.split_once(' ').map_or(sound.as_str(), |(_, level)| level);
-                    let value = if speed.starts_with("Run-ahead") {
-                        format!("{speed} ›")
-                    } else {
-                        format!("{level} · {} ›", if speed == "Exact speed" { "Exact" } else { speed.as_str() })
-                    };
-                    if focus.menu_row(ui, "Sound and speed", &value) {
-                        go = Some((Page::Settings, Tab::Sound));
+                    if focus.menu_row(ui, "Settings", "›") {
+                        go = Some((Page::Pages, Tab::Display));
                     }
                     ui.add_space(6.0 * s);
                     ui.horizontal(|ui| {
@@ -1160,7 +1193,11 @@ impl Menu {
         self.reset_armed = None;
         self.operator_armed = None;
         self.factory_armed = None;
+        self.from_pages = false;
         self.page = page;
+        if page == Page::Pages {
+            self.pages.open(Default::default(), self.pad_used);
+        }
         if page == Page::Settings {
             self.tab = tab;
         }
@@ -2374,9 +2411,10 @@ mod tests {
             self
         }
 
-        /// Into the Settings screen (by the Display row), onto its first row.
+        /// Into the old Settings pages, onto their first row.
         fn open_settings(&mut self) -> &mut Rig {
-            self.press(9, Nav::Down).run(&[&[Nav::Accept], &[]]);
+            self.menu.go_to(Page::Settings, Tab::Display);
+            self.run(&[&[], &[]]);
             assert_eq!(self.menu.tab, Tab::Display);
             self
         }
@@ -2569,8 +2607,8 @@ mod tests {
     #[test]
     fn the_pause_menu_lists_what_to_do_then_the_settings() {
         // Resume, Quick save, Quick load, Save slots, Photo mode, Reset
-        // game, Operator menu, Back to games; then Picture, Display,
-        // Controls, Sound and speed.
+        // game, Operator menu, Back to games; then Picture, Controls,
+        // Settings.
         let at = |downs: usize| {
             let mut r = Rig::new("topskatr");
             r.press(downs, Nav::Down).run(&[&[Nav::Accept], &[]]);
@@ -2582,15 +2620,10 @@ mod tests {
         assert_eq!(at(4).names(), ["photo"]);
         assert_eq!(at(7).names(), ["games"]);
         assert_eq!(at(8).menu.page, Page::Picture);
-        let r = at(9);
-        assert_eq!((r.menu.page, r.menu.tab), (Page::Settings, Tab::Display));
-        assert!(at(10).menu.on_controls());
-        // Sound and speed opens on the Sound tab; Speed and latency is the next tab over.
-        let r = at(11);
-        assert_eq!((r.menu.page, r.menu.tab), (Page::Settings, Tab::Sound));
-        assert!(Tab::Sound.step(-1) == Tab::Motion);
+        assert!(at(9).menu.on_controls());
+        assert_eq!(at(10).menu.page, Page::Pages);
         // Report a problem, under HELP, is the last row.
-        for downs in [12, 30] {
+        for downs in [11, 30] {
             assert_eq!(at(downs).menu.page, Page::Report, "{downs}");
         }
     }
@@ -2602,7 +2635,7 @@ mod tests {
         // The last row, in a HELP group under SETTINGS.
         r.run(&[&[]]);
         assert!(r.shows("HELP") && r.shows("Report a problem"));
-        r.press(12, Nav::Down).run(&[&[Nav::Accept], &[]]);
+        r.press(11, Nav::Down).run(&[&[Nav::Accept], &[]]);
         assert_eq!(r.menu.page, Page::Report);
         assert!(r.shows("WHAT WENT WRONG"));
         for kind in ["Crash or freeze", "Slow or stuttering", "Picture", "Sound", "Controls or input", "Something else"]
@@ -2743,7 +2776,7 @@ mod tests {
         r.size = egui::vec2(1280.0, 720.0);
         r.quit_row = true;
         r.run(&[&[], &[]]);
-        for row in ["Cheats", "Players", "Operator menu", "Quit reModel", "Sound and speed"] {
+        for row in ["Cheats", "Players", "Operator menu", "Quit reModel", "Settings"] {
             assert!(r.shows(row), "{row}: {:?}", r.texts);
         }
         let (content, view) = crate::focus::list_extent(&r.ctx, "pause").expect("the list was drawn");
@@ -4138,14 +4171,15 @@ mod tests {
         menu.ask_quit();
         run(&mut menu, &[]);
         run(&mut menu, &[]);
-        let (acts, _) = run(&mut menu, &[Nav::Accept]);
+        menu.pages.feed(&[(Nav::Accept, false)]);
+        let (acts, _) = run(&mut menu, &[]);
         assert_eq!(acts, ["quit"]);
     }
 
     impl Rig {
         /// Into the Controls page, onto its first action.
         fn open_controls(&mut self) -> &mut Rig {
-            self.press(10, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
+            self.press(9, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
             assert_eq!(self.menu.page, Page::Controls);
             self
         }

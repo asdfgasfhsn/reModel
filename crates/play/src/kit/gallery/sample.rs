@@ -487,6 +487,7 @@ fn calibrate() -> Layout {
             vec![StepBlock::Rows(found)],
         ],
         buttons: ["Next", "Skip pedals", "Start again"].map(String::from).to_vec(),
+        back: StepBack::PreviousStep,
         note: "This step moves on by itself when both pedals are found. Leaving now keeps the wheel and the gas."
             .into(),
     })
@@ -518,6 +519,7 @@ fn report() -> Layout {
             })],
         ],
         buttons: ["Next", "Cancel"].map(String::from).to_vec(),
+        back: StepBack::PreviousStep,
         note: "Folders under your home are written as ~.".into(),
     })
 }

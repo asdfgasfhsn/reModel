@@ -292,7 +292,8 @@ impl Rig {
         let Rig { ctx, kit, screen, held, repeat, .. } = self;
         let mut got = Vec::new();
         let mut out = ctx.run_ui(input, |ui| {
-            let input = Input { pad, pad_repeat: *repeat, back_held: *held };
+            let pad: Vec<(Nav, bool)> = pad.iter().map(|&n| (n, *repeat)).collect();
+            let input = Input { pad: &pad, back_held: *held };
             got = kit.show(ui.ctx(), screen, &input).events;
         });
         out.textures_delta.clear();
@@ -581,6 +582,7 @@ fn a_step_that_moved_on_ignores_next_for_half_a_second() {
             steps: vec!["a".into(), "b".into()],
             at,
             buttons: vec!["Next".into(), "Stop".into()],
+            back: Default::default(),
             ..Steps::default()
         }),
         over: None,
@@ -771,6 +773,54 @@ fn the_caller_can_focus_a_row_across_a_change_of_page() {
     r.kit.focus("link");
     r.idle().idle();
     assert_eq!(r.on(), "link");
+}
+
+#[test]
+fn a_focus_target_that_comes_a_frame_late_is_still_focused_unless_the_player_moved() {
+    let rows = |ids: &[&str]| ids.iter().map(|id| Row::info(id, id, "")).collect::<Vec<_>>();
+    for moved in [false, true] {
+        let mut r = Rig::page(rows(&["a", "b"]));
+        r.kit.focus("late");
+        // The first frame after the screen was away, and it is not there yet.
+        r.kit.hide();
+        r.idle().idle();
+        if moved {
+            r.pad(Nav::Down);
+        }
+        r.screen = Rig::page(rows(&["a", "b", "late"])).screen;
+        r.idle().idle();
+        assert_eq!(r.on(), if moved { "b" } else { "late" });
+    }
+}
+
+#[test]
+fn back_on_a_step_is_the_step_before_or_out_as_the_page_says() {
+    for (back, event, words) in
+        [(StepBack::Leave, Event::Back, "Leave"), (StepBack::PreviousStep, Event::PreviousStep, "Previous step")]
+    {
+        let steps = Steps { steps: vec!["a".into(), "b".into()], at: 1, back, ..Steps::default() };
+        let mut r = Rig::new(Screen { layout: Layout::Steps(steps), over: None });
+        assert!(r.kit.log.texts.iter().any(|t| t.text == words), "{words}");
+        assert_eq!(r.pad(Nav::Back), vec![event.clone()]);
+        assert_eq!(r.press(egui::Key::Escape), vec![event]);
+    }
+}
+
+#[test]
+fn game_inputs_are_beyond_the_row_limit_and_a_setting_twice_on_a_page_is_not_allowed() {
+    let binding = |i: usize| {
+        let control = Control::Binding { input: "A".into(), gone: false, listening: None, options: Vec::new() };
+        Entry::Row(Row::new(&format!("b{i}"), "Input", control).help("Help."))
+    };
+    let setting = |id: &str| Entry::Row(Row::switch(id, "Setting", ["Off", "On"], 0).help("Help."));
+    let page = |groups: Vec<Group>| Screen { layout: Layout::Page(Page { groups, ..Page::default() }), over: None };
+    let mut groups: Vec<Group> =
+        (0..5).map(|g| Group::new("G", (0..6).map(|i| binding(g * 6 + i)).collect())).collect();
+    groups.push(Group::new("Settings", vec![setting("s"), Entry::Row(Row::link("l", "Link", "").help("Help."))]));
+    assert_eq!(super::limits::problems(&[page(groups)], &[]), Vec::<String>::new());
+    let twice = page(vec![Group::new("G", vec![setting("s"), setting("s")])]);
+    let got = super::limits::problems(&[twice], &[]).join("\n");
+    assert!(got.contains("already on"), "{got}");
 }
 
 #[test]

@@ -3,7 +3,7 @@
 //! [`problems`] reads any pages' data, so each is checked as it is written.
 
 use super::spec::{Control, Entry, Group, Layout, Row, Screen, StepBlock};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Rows and groups on a settings page, rows in a group.
 pub const PAGE_ROWS: usize = 12;
@@ -96,6 +96,7 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
     // Where each setting was first seen.
     let mut homes: HashMap<&str, String> = HashMap::new();
     for screen in screens {
+        let mut here: HashSet<&str> = HashSet::new();
         let mut rows: Vec<&Row> = Vec::new();
         let at = match &screen.layout {
             Layout::Page(p) => {
@@ -107,13 +108,16 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
                     group(&mut out, &at, g);
                 }
                 rows.extend(p.groups.iter().flat_map(|g| &g.entries).filter_map(super::row_of));
-                // A tab of game inputs is one row per input, however many.
-                let inputs = !rows.is_empty() && rows.iter().all(|r| matches!(r.control, Control::Binding { .. }));
-                if !inputs {
-                    let n = rows.iter().filter(|r| !matches!(r.control, Control::Presets { .. })).count();
-                    many(&mut out, &at, "rows", n, PAGE_ROWS);
-                    many(&mut out, &at, "groups", p.groups.len(), PAGE_GROUPS);
-                }
+                // Game inputs are one row each, however many: the limits are
+                // for the rows and groups beside them.
+                let binding = |r: &&Row| matches!(r.control, Control::Binding { .. });
+                let other = |r: &&Row| !binding(r) && !matches!(r.control, Control::Presets { .. });
+                many(&mut out, &at, "rows", rows.iter().filter(|r| other(r)).count(), PAGE_ROWS);
+                let groups = p.groups.iter().filter(|g| {
+                    let mut rows = g.entries.iter().filter_map(super::row_of).peekable();
+                    rows.peek().is_none() || !rows.all(|r| binding(&r))
+                });
+                many(&mut out, &at, "groups", groups.count(), PAGE_GROUPS);
                 for r in &rows {
                     if r.help.is_empty() {
                         out.push(format!("{at}, row {}: no help", r.id));
@@ -154,8 +158,9 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
             row(&mut out, &at, r);
             // The dock and the side panel repeat a page's rows by design.
             if matches!(screen.layout, Layout::Page(_)) && setting(r) && !repeats.contains(&r.id.as_str()) {
+                let twice = !here.insert(&r.id);
                 match homes.get(r.id.as_str()) {
-                    Some(first) if *first != at => {
+                    Some(first) if *first != at || twice => {
                         out.push(format!("{at}, row {}: that setting is already on {first}", r.id))
                     }
                     _ => {

@@ -437,6 +437,17 @@ pub struct Steps {
     /// Up to 3.
     pub buttons: Vec<String>,
     pub note: String,
+    pub back: StepBack,
+}
+
+/// What Back does on a step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StepBack {
+    /// To the step before: [`Event::PreviousStep`](super::Event::PreviousStep).
+    PreviousStep,
+    /// Out of the steps: [`Event::Back`](super::Event::Back).
+    #[default]
+    Leave,
 }
 
 #[derive(Clone, Debug)]

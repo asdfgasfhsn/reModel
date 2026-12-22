@@ -336,7 +336,7 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
             Control::Text { value } => {
                 let d = if typing {
                     // A box of the row's free width; the field goes in it.
-                    let left = at.free_left.max(slots.value_left);
+                    let left = at.free_left;
                     let h = pen.px(32.0);
                     let r = Rect::from_min_max(
                         pos2(left, rect.center().y - h / 2.0),
