@@ -13,26 +13,28 @@ artwork with an image generator and the tools that cut, wire and check it, see
 ## Turn bezels on
 
 The Picture page of the Esc menu (and of System settings, for every game) has
-a Bezel section with five rows, always in this order:
+a Shape and frame group with four rows, in this order:
 
-1. **Frame**: Off, Auto, or one of your frame files. Auto uses your own
-   frame for the game if you have one, else a built-in frame if there is one for
-   the game (Top Skater, Rail Chase 2, Virtua Fighter 2, and driving and
-   light-gun cabinets: the list shows them as `built-in: NAME`), else the
-   built-in strips; its value says which ("Auto (daytona.png)", "Auto
+1. **Screen shape** (also first on Settings, Display): 4:3, 16:9 or Fill the
+   screen. A frame with `extend` spans widens to follow it; a line under the
+   row says when what is drawn differs.
+2. **Frame**: Off, Auto, one of your frame files or a built-in frame. Auto
+   uses your own frame for the game if you have one, else a built-in frame if
+   there is one for the game (Top Skater, Rail Chase 2, Virtua Fighter 2, and
+   driving and light-gun cabinets: the list shows them as `built-in: NAME`),
+   else the built-in strips; its value says which ("Auto (daytona.png)", "Auto
    (built-in: kind-driving)", "Auto (strips)").
-2. **Edge glow**: the game's own picture carried outwards as light behind
+3. **Edge glow**: the game's own picture carried outwards as light behind
    the frame. Auto (the default) draws what your frame's own text file asks
    for (speed streaks, a spill) and nothing for a frame that asks for none;
    On always draws the glow; Off never does.
-3. **Frame lighting**: how much the picture lights the frame (Off, Subtle,
+4. **Frame lighting**: how much the picture lights the frame (Off, Subtle,
    Cabinet, Showroom). Auto takes the frame's own suggestion.
-4. **Screen shape** (first, also on Settings, Display): 4:3, 16:9 or Fill the screen. The frame follows
-   it where the frame has extend spans; a dim line says when it cannot.
 
-Two more rows are on the Advanced page, in the Frame group: **Frame fit** (Follow picture, the default; As made;
-Plain frame; No frame when wide) and **Side fill** (what fills the sides on a very wide display). Frames
-are never stretched.
+Two more rows are on the Advanced page, in the Frame group: **Frame fit**
+(Follow picture, the default; As made; Plain frame; No frame when wide) and
+**Side fill** (what fills the sides on a very wide display). Frames are never
+stretched.
 
 A row that cannot do anything now is dimmed and says why. The built-in
 artwork shows only beside a 4:3 picture in a wider window. Details:
@@ -79,12 +81,13 @@ any image editor does the same. (ImageMagick 6 has `convert` in place of `magick
    flags go to `remodel-play`.
 
 A text file with the same name, `bezels/daytona.txt`, is optional. This one
-suggests a lighting level and keeps a row of buttons in the bottom border at
-its size when the frame is stretched:
+suggests a lighting level and marks a plain span in the top and in the bottom
+border that may be repeated to widen the frame for a wider picture:
 
 ```
 lighting = cabinet
-keep     = bottom 700-1220
+extend   = top 500-700
+extend   = bottom 500-700
 ```
 
 The keys are in the [sidecar reference](bezels-reference.md#sidecar-reference).
@@ -156,7 +159,7 @@ bind  = lamp-on  lamp.view1
 bind  = lamp-off lamp.view1 0 1 1 0
 ```
 
-Images follow the frame when it stretches (Follow picture), keeping their own shape, and the frame's lighting treats
+Images follow the frame when it widens (Follow picture), keeping their own shape, and the frame's lighting treats
 them as the art. See [Images](bezels-reference.md#images).
 
 A lamp or an image can sit on a side panel too: end its line with `on left`

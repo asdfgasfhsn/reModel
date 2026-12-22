@@ -3614,12 +3614,12 @@ events only, not yet with a real pad.
   same line, which drops them all.
   Under System settings the same rows are the defaults, and the foot says
   which games keep their own.
-  - **Display**: the aspect (fit the window, the default, drawing the game
-    wider than its frame from 4:3 to 32:9; 4:3, `--aspect 4:3`; or 16:9,
+  - **Display**: Screen shape (Fill the screen, the default, drawing the game
+    wider than its own 4:3 from 4:3 to 32:9; 4:3, `--aspect 4:3`; or 16:9,
     `--aspect 16:9`, which stops the picture at 16:9 and leaves the sides of a
     wider window to the bezel and the glow; the setting is `wide`, with
     `16:9` as a third value beside `true` and `false`), where
-    the HUD goes on wide windows (shown for fit the window and for 16:9), fullscreen (as F11), and the
+    the HUD goes on wide windows (shown for Fill the screen and for 16:9), fullscreen (as F11), and the
     performance overlay (Off, Compact, Full) with its corner ("Performance
     overlay", above; player-wide, as fullscreen is), and variable refresh
     ("Variable refresh", below; player-wide).
@@ -4069,10 +4069,13 @@ a 4:3 picture, a frame of your own (a PNG or WebP with a see-through window,
 drawn at any picture shape), the game's own picture carried outwards as
 light (Edge glow), lighting from the picture, and lamps and streaks that
 follow the game's speed and cabinet lamps. The Picture page's Shape and frame
-section has four rows (Screen shape, Frame, Frame lighting, Edge glow); Frame fit and Side fill are in the Advanced page's Frame group.
+section has four rows (Screen shape, Frame, Edge glow, Frame lighting); Frame fit and Side fill are in the Advanced page's Frame group.
 Screen shape is the one row that sets a shape (the same key as Settings, Display's first row) and the frame
-follows it; a dim line under it says when what is drawn differs (a frame with no extend spans stays 4:3,
-a frame drawn smaller on a 16:9 display, a stored As made, a frame at its widening limit).
+follows it. On the Picture page a dim line under it says when what is drawn differs (a frame with no extend spans stays 4:3,
+a frame drawn smaller on a 16:9 display, a stored As made, a frame at its widening limit); Settings, Display adds
+that sentence to the row's help. Frames for Top Skater, Rail Chase 2, Virtua Fighter 2, driving cabinets and
+light-gun games are built in and drawn by default, with a smaller picture inside them; Frame Off gives the
+full-window picture.
 Launcher covers are separate artwork. It is all drawn by one pass over the
 window and never reaches the emulated machine: state hashes are the same
 with it on or off.

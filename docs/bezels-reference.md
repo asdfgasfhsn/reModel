@@ -51,44 +51,54 @@ it is sent.
 
 ## Bezel settings
 
-The Picture page of the Esc menu (and of System settings) has a Bezel
-section under the Screen rows. It has five rows, always there and always in
-this order, so that on a pad each row is always where it was:
+The Picture page of the Esc menu (and of System settings) has a Shape and frame
+group with four rows, **Screen shape**, **Frame**, **Edge glow** and **Frame
+lighting**, and the Advanced page has a Frame group with **Frame fit** and
+**Side fill**. The rows are always there and always in this order, so that on a
+pad each row is always where it was.
 
-1. **Frame**: Off, Auto (the lookup in "Which frame is used"), or one of the
-   frames found that apply to this game, by file name. Auto's value says what
-   it found: "Auto (daytona.png)", or "Auto (strips)" for the built-in
-   strips, also when a frame was found but Frame fit is No frame when wide and the
-   picture's shape hides it, so the strips are what is drawn. Keys `bezel = true|false` (`on` and `auto` also read as true, `off`
-   as false; `--bezel on|off|auto`) and `bezel_frame = FILE` (a plain file
-   name in the bezels folder; empty for Auto; `--bezel FILE` sets both).
-2. **Edge glow**: Auto (the default), On or Off: the game's own picture
-   carried outwards as light (the spill, and the streaks a frame's sidecar
-   adds), behind any frame. Auto draws what the frame in use asks for with
-   `layer = ...` lines (as if Edge glow were On for that frame, but only the
-   layers it names: a frame that asks only for streaks gets no spill rows),
-   and nothing when the frame asks for none or there is no frame of yours
-   (the built-in strips ask for none). On draws the glow with any frame, the
-   spill as rows unless a `layer` line says otherwise; Off draws none, even
-   what a frame asks for. Key `edge_glow = auto|on|off` (a file without the
-   key is auto), `--edge-glow auto|on|off`.
-3. **Frame lighting**: Auto, Off, Subtle, Cabinet, Showroom ("Bezel
-   lighting", below). It lights whatever Frame draws, the strips included.
-   Key `lighting = auto|off|subtle|cabinet|showroom` (`auto`, the default, is
-   the frame's own suggestion, else Subtle; the row says which, as "Auto
-   (Subtle)"), `--lighting`.
-4. **Frame fit** (Advanced page, Frame group; was Wide picture): Follow picture (the default), As made,
-   Plain frame, No frame when wide ("Picture shapes", below). Applies to your own frames. Key `bezel_wide =
-   follow|made|frame|hide` (default `follow`), `--bezel-wide`. The retired `stretch` is still read, as `follow`.
-5. **Side fill** (Advanced page, Frame group): Auto, Dark, Glow, Wings: what fills the sides of an
-   ultra-wide display beside the frame
-   ("Picture shapes and ultra-wide displays"). Auto is the frame's own
-   `wide`, else Glow where a spill is drawn for the frame, else Dark (the row says which, as
-   "Auto (Glow)"). Wings is offered only when the frame has a wing loaded (in
-   System settings always); chosen with none loaded it acts as Auto. It does
-   not depend on the window's shape, so it is there before going fullscreen.
-   Key `bezel_fill = auto|dark|spill|wings` (`spill` is the Glow choice),
-   `--bezel-fill`.
+- **Screen shape** (also first on Settings, Display): 4:3, 16:9 or Fill the
+  screen, the shape of the game's picture and so of the frame ("Picture
+  shapes", below). Key `wide` (`false`, `16:9`, `true`), `--aspect
+  4:3|16:9|fit`. On the Picture page a line under the row says when what is drawn
+  differs; Settings, Display adds that sentence to the row's help.
+- **Frame**: Off, Auto (the lookup in "Which frame is used"), one of the
+  files found that apply to this game, or one of the built-in frames that do
+  (`built-in: NAME`). Auto's value says what it found: "Auto (daytona.png)",
+  "Auto (built-in: kind-driving)", or "Auto (strips)" for the built-in strips,
+  also when a frame was found but Frame fit is No frame when wide and the
+  picture's shape hides it, so the strips are what is drawn. Keys `bezel =
+  true|false` (`on` and `auto` also read as true, `off` as false; `--bezel
+  on|off|auto`) and `bezel_frame = NAME` (a plain file name in the bezels
+  folder, or `built-in: NAME`; empty for Auto; `--bezel NAME` sets both).
+- **Edge glow**: Auto (the default), On or Off: the game's own picture
+  carried outwards as light (the spill, and the streaks a frame's sidecar
+  adds), behind any frame. Auto draws what the frame in use asks for with
+  `layer = ...` lines (as if Edge glow were On for that frame, but only the
+  layers it names: a frame that asks only for streaks gets no spill rows),
+  and nothing when the frame asks for none or there is no frame (the built-in
+  strips ask for none). On draws the glow with any frame, the spill as rows
+  unless a `layer` line says otherwise; Off draws none, even what a frame
+  asks for. Key `edge_glow = auto|on|off` (a file without the key is auto),
+  `--edge-glow auto|on|off`.
+- **Frame lighting**: Auto, Off, Subtle, Cabinet, Showroom ("Bezel
+  lighting", below). It lights whatever Frame draws, the strips included.
+  Key `lighting = auto|off|subtle|cabinet|showroom` (`auto`, the default, is
+  the frame's own suggestion, else Subtle; the row says which, as "Auto
+  (Subtle)"), `--lighting`.
+- **Frame fit** (Advanced; was Wide picture): Follow picture (the default), As
+  made, Plain frame, No frame when wide ("Picture shapes", below). Applies to
+  frames, yours and built-in. Key `bezel_wide = follow|made|frame|hide`
+  (default `follow`), `--bezel-wide`. The retired `stretch` is still read, as
+  `follow`.
+- **Side fill** (Advanced): Auto, Dark, Glow, Wings: what fills the sides of an
+  ultra-wide display beside the frame ("Picture shapes and ultra-wide
+  displays"). Auto is the frame's own `wide`, else Glow where a spill is drawn
+  for the frame, else Dark (the row says which, as "Auto (Glow)"). Wings is
+  offered only when the frame has a wing loaded (in System settings always);
+  chosen with none loaded it acts as Auto. It does not depend on the window's
+  shape, so it is there before going fullscreen. Key `bezel_fill =
+  auto|dark|spill|wings` (`spill` is the Glow choice), `--bezel-fill`.
 
 A row that cannot do anything right now stays in its place, dimmed, with no
 arrows, and its value says why; what it holds is kept and comes back when
@@ -221,17 +231,11 @@ on the CPU or waited for, and a resized window, a new picture shape and `--shot`
   anyway, and a bigger frame takes longer to load.
 - A frame fits the window as a whole, centred. The opening may sit anywhere
   in it: a deck under the picture and thin borders above are fine. When
-  stretched, the picture is the opening, taking the picture's shape; when the
   picture has the window's shape (within 4%) the art is drawn as made, and the
   picture is the largest of its shape that fits the opening.
-- When the picture's shape is not the window's, the borders' middles
-  stretch and the corners stay at size (the corner is the window's corner
-  radius, read from the art, past the window's edge). Put detail in the
-  corners and in `keep` spans; keep the stretching middles plain or
-  repeating.
-- The borders may shrink, to half at most, to keep the picture 72% of the
-  window's height; past that it stays small. Make the window most of the
-  art's height.
+- When the picture is wider, a frame with `extend` lines widens its window to
+  match, without stretching the art ("Picture shapes", below); one without is
+  drawn as made. Make the window most of the art's height.
 
 **Log messages.** What the frame code says goes to stderr, so to the
 terminal and to `<data>/play.log` (and to a problem report). The lines start
@@ -262,14 +266,14 @@ plain name beside the frame, no folders.
 
 | Key | Values | Meaning |
 |---|---|---|
-| `stretch` | `yes`, `true`, `on` (default); `no`, `false`, `off` | `no`: when the picture's shape is not the window's, draw the plain generated frame instead of stretching the art |
+| `stretch` | `yes`, `true`, `on` (default); `no`, `false`, `off` | read and ignored: it belonged to the retired Stretch frame |
 | `window` | `x,y,w,h` | the window in the art's pixels (as decoded), when the alpha does not show it; width and height above 0. That area is cut out of the art, and its corners are square (no radius is read from the art) |
 | `lighting` | `off`, `subtle`, `cabinet`, `showroom` | the level this frame suggests ("Bezel lighting"); the player's own pick in the menu wins |
 | `gloss` | a file beside the frame | an image as large as the art whose brightness says how glossy each part is ("Bezel lighting"); PNG, WebP or JPEG |
-| `keep` | `top` or `bottom`, then `X0-X1` spans (commas between) | parts of the top or bottom border, in the art's pixels across, that keep their size when the frame stretches (a deck, a row of buttons); the parts between them take the stretch. A span is finite, from 0 up, with X1 above X0. More than one line adds spans. If the gaps would have to shrink below a fifth of their size, the border stretches evenly instead |
+| `keep` | `top` or `bottom`, then `X0-X1` spans (commas between) | read and checked, but not applied: it held parts of a border at their size in the retired Stretch frame. A span is finite, from 0 up, with X1 above X0 |
 | `extend` | `top`, `bottom` or `Y0-Y1`, then `X0-X1` spans (commas or spaces between), then optionally `tile` | plain spans of a border (art pixels across, inside the window's columns) that supply the extra width when Follow picture widens the window; `top` is the rows above the window, `bottom` those below, `Y0-Y1` a band of its own rows (it takes those rows out of `top` or `bottom`). Without `tile` each span is folded (drawn forwards, back over itself, forwards, so the joins are mirrored); with it each span is one whole period, repeated whole. May repeat; 16 spans a band. See "Picture shapes" |
 | `extend_max` | a shape, `21:9` or `2.35` | the widest picture shape Follow picture widens this frame to; it replaces the default fold limit |
-| `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can stretch to ("Picture shapes"); default `spill` where a spill is drawn for the frame (Edge glow On, or Auto and a `layer = spill` line), else `dark` |
+| `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can widen to ("Picture shapes"); default `spill` where a spill is drawn for the frame (Edge glow On, or Auto and a `layer = spill` line), else `dark` |
 | `wing` | `left\|right\|both FILE [mirror] [seamless]` | a side panel picture for `wide = wings`; may repeat |
 | `marquee` | `FILE` | a picture above the frame, drawn with wings |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
@@ -312,7 +316,11 @@ against the picture's edges, and the extra width comes only from the plain spans
 sidecar marks with `extend` lines, folded or tiled. In each band the extra width is
 shared by its fold spans by their widths; tile spans take whole periods first and the
 rest goes to the folds (a band with only tiles gets part periods at the ends of the
-run). A lamp or image box wholly in a rigid piece moves with it at its size; one that
+run). A fold span under 200 px takes pixels only in pairs, so that none is stretched by
+an odd one: where a band's folds cannot split what the tiles leave, it repeats one
+period fewer and gives the folds the difference, and failing that the window is an art
+pixel narrower than asked. `remodel bezel check` warns of any run of widths more than
+two art pixels long that the frame cannot reach. A lamp or image box wholly in a rigid piece moves with it at its size; one that
 holds whole spans grows by what they add. The scale fits the art's height to the window
 unless the widened frame is wider than the window, then its width (bars above and
 below). Screen shape 4:3 keeps the window as made; 16:9 widens it to 16:9; Fill the screen solves the
@@ -327,17 +335,10 @@ overlapping spans, a lamp or image box with an edge inside a span (or crossing r
 spans move it differently). A per-shape art file (`variant =`) is not read yet.
 **As made** draws the art at its own shape, scaled to fit the window and
 centred, and holds the picture to the art window's shape; Side fill takes what is
-left at the sides (or above and below), with the wing and marquee rules as at
-the stretch cap below, and nothing is stretched (`keep` spans do not apply);
+left at the sides (or above and below), with the wing and marquee rules below,
+and nothing is stretched;
 **Plain frame** draws a generated frame in the art's colour, not the art;
-The retired **Stretch frame** (`bezel_wide = stretch` now reads as Follow picture; the layout code stays for tests and `bezel check` internals) kept the corners at
-their size and stretches the edges (nine slices; the borders may shrink to half
-to keep the picture most of the window's height), the border art only: a
-lamp's or an image's box is drawn at its art shape (scaled by the smaller of
-the two stretch factors, centred where the stretched box's centre falls), so
-lamps stay round and images are never distorted, wherever they sit (on a wing
-too); **No frame** draws none (the built-in strips, if any, beside a 4:3 picture). A
-`stretch = no` frame draws a plain frame where Stretch would stretch.
+**No frame when wide** draws none (the built-in strips, if any, beside a 4:3 picture).
 
 *Screen shape 16:9 on an ultra-wide display.* The game draws its wide view at 16:9,
 centred, and the window's sides (21:9, 32:9) are treated as beside a 4:3
@@ -348,18 +349,17 @@ the 16:9 picture's own edge (moved out by half of what the picture is wider
 than 4:3, at the art's proportions): the panels are the same size as beside a
 4:3 picture, and what is left of the side is the glow, or dark. Nothing is drawn into the sides
 by the game, so the HUD, the light guns and the mouse see the 16:9 view as
-they do under Fit (the sides count as off the screen). With a frame of your
-own, 16:9 is the picture shape that goes into the stretch below, and the
-1.34 cap is unchanged. In a window narrower than 16:9 it behaves as Fit.
+they do under Fit (the sides count as off the screen). With a frame in use,
+the frame follows 16:9 as above. In a window narrower than 16:9 it behaves as Fit.
 Screen shape is the Aspect row of earlier versions under a new name (Fit the window is now Fill the screen, even in a window). The setting is the `wide` key (`wide = 16:9`; `true` is Fit and `false`
 4:3, as before) and `--aspect 16:9`.
 
-*Ultra-wide displays.* With the retired Stretch layout (and, at its own limit, As made) the picture is capped in shape: it is at
-most 1.34 times wider than the art's window is (so 16:9 in a frame made for
-4:3 is not held back). On a wider display (21:9, 32:9) the picture, and with
-it the game's view, stops at that shape, the frame keeps its proportions,
-stays centred, and a fill takes the space on each side. It is the
-sidecar's **`wide`**, or the player's **Side fill** row (`bezel_fill`, see
+*Ultra-wide displays.* Where the picture is held short of the shape asked for
+(Frame fit As made; a frame with no `extend` lines; a frame at its widening
+limit), or the frame is narrower than the display, the frame keeps its
+proportions and stays centred, and a fill takes the space on each side. "Held"
+below means short by more than two art pixels of the window's height. The fill is
+the sidecar's **`wide`**, or the player's **Side fill** row (`bezel_fill`, see
 the end of this section), which beats the sidecar:
 
 - `dark`: the plain backdrop (with the spill on, the spill is covered
@@ -382,11 +382,13 @@ the end of this section), which beats the sidecar:
   `seamless` says the picture continues the frame's art (made by
   outpainting it): it is then scaled to the frame's height and its rows
   start at the frame's top (below a marquee), so the art's rows meet
-  across the join, and the join shadow is left out. Without it the picture is a
+  across the join, and the join shadow is left out; above and below the frame's
+  rows (under a marquee) it draws nothing. Without it the picture is a
   panel of its own, scaled to the window's height, with the shadow. The
-  picture's outer third still fades into the wall. With the glow drawn (a `layer = spill`
-  or `streaks` frame, Edge glow on) there is no dark wall: the spill and the speed lines
-  run under the wing and show through its see-through parts, as through the art's. A side narrower than the
+  picture's outer third still fades into the wall. With a spill drawn (Edge glow On, or
+  Auto with a `layer = spill` line) there is no dark wall: the spill and the speed lines
+  run under the wing and show through its see-through parts, as through the art's. A
+  streaks-only frame with Edge glow Auto keeps the dark backdrop. A side narrower than the
   picture shows its inner part. With
   `marquee = FILE`, a sign (at most 12% of the height) is drawn above the
   frame, centred, and the frame is laid out below it.
@@ -394,13 +396,13 @@ the end of this section), which beats the sidecar:
 Wings and the marquee are read from any sidecar that has `wing` and
 `marquee` lines (each is scaled down once to a small size when the frame is
 loaded); `wide = wings` only makes Wings the Auto fill, and the Side fill row
-can pick Wings on any frame that ships wing art. **Wings** are drawn when the picture is held at the cap, or when the frame
+can pick Wings on any frame that ships wing art. **Wings** are drawn when the picture is held, or when the frame
 leaves at least 5% of the window's width on each side (a side narrower than
 the wing shows the wing's inner part). The **marquee** keeps the stricter
-rule: the picture held at the cap, or a fifth of the width each side, so it
+rule: the picture held, or a fifth of the width each side, so it
 never shrinks the picture on a 16:9 display. (A frame on a 21:9 display
 leaves from a few percent to about 12% each side, by frame, and gets its
-wings where that is 5% or more, or where the picture is held at the cap.) The room is judged from the window's size alone, so a given size
+wings where that is 5% or more, or where the picture is held.) The room is judged from the window's size alone, so a given size
 always draws the same and a resize cannot flicker between two. With less
 room than that the frame is drawn as without them (the fill is Glow where a
 spill is drawn for it, else Dark), and nothing is reserved for the marquee. Files are PNG,
@@ -409,10 +411,6 @@ tall as wide, a marquee between 1 and 12 times as wide as tall; one that
 fails this or cannot be read is logged (`bezel: FILE: ...`) and left out.
 With no wing loaded `wide = wings` falls back to the default fill; with one,
 the other side has the default fill; with no marquee loaded none is drawn.
-
-Nothing changes up to the cap (4:3, 16:9, and 21:9 on frames whose window
-is wide enough). A game in its wide view on a very wide display is the
-capped case: a picture about 16:9 in the frame with the fill beside it.
 
 The **Side fill** row on the Advanced page (Auto, Dark, Glow, Wings;
 `bezel_fill = auto|dark|spill|wings`, where `spill` is the Glow choice; `--bezel-fill`) picks the fill
@@ -499,7 +497,7 @@ notice, and nothing is promised to frames made for it.
 3. **The frame's art** (Frame not Off), over the spill and the streaks.
 4. **Lamps** (with the art): each `lamp` is a lit rounded shape at a place
    in the art (art pixels, like `window`, carried through the same slices as
-   the art, so they stay on their buttons when the frame stretches; the box keeps its own shape, so a round lamp is never oval), its
+   the art, so they stay on their buttons when the frame widens; the box keeps its own shape, so a round lamp is never oval), its
    brightness the value bound to its name, drawn as light added over the
    frame with a glow round it. A plain generated frame has none. A lamp
    whose rectangle overlaps the game's picture is cut to its largest part
@@ -516,17 +514,14 @@ pixels on a side. At most 16 per frame; extras are dropped and reported with
 the other limits. Names are shared with lamps (no clash with a lamp, another
 image, `streaks` or `spill`).
 
-- **Placement.** The box is carried through the same slices as a lamp's box
-  (the `keep` spans, the stretch), so an image over a lamp's box coincides
-  with the lamp at every window shape, and an image in a kept span is not
-  stretched. Under the retired Stretch layout the box is drawn at its own shape (the smaller of
-  the two stretch factors, centred where the stretched box's centre falls), so an
-  image is never distorted. A box that spans the edge of a kept span maps at its two ends
-  only: the part between stretches with the slice it is in, so keep a box
-  within one span. Images draw only with art, and only outside the game's
-  picture: the part of a box inside the picture's window is never drawn (the
-  picture and the glass's band at its edge are untouched), so keep images in the
-  frame. `remodel bezel check` warns on a box that overlaps the window.
+- **Placement.** The box is carried through the frame's pieces as a lamp's box
+  is, so an image and a lamp with the same box are centred on each other at
+  every window shape. Where Follow picture widens a span the box holds, a lamp
+  grows with it and an image keeps its own shape, centred. Images draw only
+  with art, and only outside the game's picture: the part of a box inside the
+  picture's window is never drawn (the picture and the glass's band at its edge
+  are untouched), so keep images in the frame. `remodel bezel check` warns on a
+  box that overlaps the window.
 - **Draw order.** Over the frame's art, in file order (a later image is over
   an earlier one), under the lamps' glows and under the frame's lighting.
   Images are not drawn with a plain generated frame.

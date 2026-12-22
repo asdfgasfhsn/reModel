@@ -207,7 +207,7 @@ Other recipe lines set the frame's layers and signals:
 | `streaks = speed` | streaks that follow the game's speed (`game.speed`), else the accelerator (`input.gas`) |
 | `streaks = gas`, `streaks = steady N` | the accelerator only; a constant rate |
 | `spill = time_low`, `spill = playing`, `spill = steady N` | brighten the glow when the clock is low; with a credit in play; a constant |
-| `layer`, `keep`, `wing`, `lighting`, `wide`, `stretch`, `marquee`, `gloss` | written to the sidecar as they are ([Sidecar reference](bezels-reference.md#sidecar-reference)); `streaks` adds `layer = streaks`. A wing made by outpainting the frame's art takes `seamless` (`wing = left FILE seamless`): it is drawn at the frame's scale and rows with no join shadow, so the art continues across the join |
+| `layer`, `keep`, `extend`, `extend_max`, `wing`, `lighting`, `wide`, `stretch`, `marquee`, `gloss` | written to the sidecar as they are ([Sidecar reference](bezels-reference.md#sidecar-reference)); `streaks` adds `layer = streaks`. A wing made by outpainting the frame's art takes `seamless` (`wing = left FILE seamless`): it is drawn at the frame's scale and rows with no join shadow, so the art continues across the join |
 | `bind = ...` | written as it is, after the generated ones |
 
 `game = SET` names the game the signals are asked of; `GAME=SET` on the make
@@ -268,6 +268,8 @@ and on the same side of every span in the rows they cover. Leave a plain stretch
 beam and of the deck either side of the centre feature, and draw floors without perspective
 lines, so the folds do not show. `extend_max = 21:9` caps the shape. `remodel bezel check FRAME
 --placement 3440x1440 --wide follow --aspect fit` prints the widened geometry (`extension`).
+`remodel bezel check` also warns of widths the spans cannot reach (more than two art pixels
+in a row): usually a tile period longer than the folds can cover.
 
 ## Check it
 
@@ -342,7 +344,7 @@ this was made from.
 
 ### Placement
 
-`remodel bezel check PATH --placement WxH [--aspect fit|4:3|16:9|N] [--wide made|stretch|frame|hide] [--fill auto|dark|spill|wings]`
+`remodel bezel check PATH --placement WxH [--aspect fit|4:3|16:9|N] [--wide follow|made|frame|hide] [--fill auto|dark|spill|wings]`
 prints no report: it prints one line of JSON, where the player draws the
 frame in a window of that size (one frame; `PATH` may be the image or its
 `.txt`; `--game` is refused). It uses the player's own layout code, including
@@ -350,9 +352,9 @@ the marquee's offset, and reads the wing and marquee pictures with the
 player's shape checks, so a tool that draws on the frame (the release video's
 lamp markers) need not repeat the rules. Options are checked before the frame
 is read (exit 2 for misuse); a frame that cannot be read exits 1. The options
-are the player's rows: `--aspect` the Aspect row (default `fit`; a number is
+are the player's rows: `--aspect` the Screen shape row (`fit` is Fill the screen, the default; a number is
 a picture shape and is not held to the player's 4:3 to 32:9 range),
-`--wide` the Frame fit row (default `made`), `--fill` the Side fill row
+`--wide` the Frame fit row (default `follow`; `stretch` is read as `follow`), `--fill` the Side fill row
 (`bezel_fill`, default `auto`; `glow` is accepted for `spill`).
 
 The keys are a stable contract. Rectangles are `{x, y, w, h}` in window pixels.
@@ -360,10 +362,11 @@ The keys are a stable contract. Rectangles are `{x, y, w, h}` in window pixels.
 | Key | Meaning |
 |---|---|
 | `screen` | `{w, h}`, the window |
-| `picture_aspect` | the picture's shape asked for by Aspect |
-| `wide` | the Frame fit choice: `made`, `stretch`, `frame` or `hide` |
-| `fit` | `made`, `stretch` or `plain` (`plain` is `--wide frame`: the generated frame). `null` with `--wide hide` when the picture's shape is not the frame's: no frame is drawn, and only `screen`, `picture_aspect`, `wide` and `fit` are given (so no `picture` either) |
-| `capped` | the picture was held to the stretch limit (the window is wider) |
+| `picture_aspect` | the picture's shape asked for by Screen shape, before the frame has its say |
+| `wide` | the Frame fit choice: `follow`, `made`, `frame` or `hide` |
+| `fit` | `follow` (the window was widened), `made` or `plain` (`plain` is `--wide frame`: the generated frame). `null` with `--wide hide` when the picture's shape is not the frame's: no frame is drawn, and only `screen`, `picture_aspect`, `wide` and `fit` are given (so no `picture` either) |
+| `capped` | the picture was held short of the shape asked for (by more than two art pixels of the window's height): As made, no spans, or past the widening limit |
+| `extension` | only with `fit` `follow`: `art_px` (art pixels added to the window's width), `scale` (window pixels an art pixel), `window_shape` (the widened window, width over height) and `rows`, each `{y: [top, bottom], art_y: [top, bottom], edges: [[x, art x], ...]}`: the pieces a row of art is drawn in, left to right (art x running backwards is a folded span; two edges at one x are a jump) |
 | `wings` | the wings are drawn: the fill is Wings (Side fill, else the sidecar's `wide = wings`), a wing loaded and its shape accepted, and the picture capped or at least 5% of the width free each side |
 | `marquee` | the marquee is drawn (wings, and capped or 20% free each side) |
 | `top` | pixels reserved above the frame for the marquee (0 without one); `frame` and `picture` are laid out below it |
