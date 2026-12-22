@@ -45,6 +45,14 @@
   run is killed on its own instead of the machine's other work. Run the
   binaries through `make`, or prefix a direct run with `tools/capped`;
   raise `MEMCAP` for a run that genuinely needs more, never drop the cap.
+- Cap the run, never the compile: build first, uncapped, then run the
+  same command capped, so cargo has nothing left to rebuild inside the
+  cap. For tests: `cargo test --no-run ARGS`, then
+  `MEMCAP=4G tools/capped timeout N cargo test ARGS` (the order
+  `tools/mutants.py` uses). Compiling the dependencies, which test builds
+  optimise, takes well over 4G across rustc's jobs; started under the cap,
+  rustc is killed by the cap and the run fails for a reason that has
+  nothing to do with the tests.
 - Agents render with the CLI (`make look-render`, `make studio-compare`,
   `run` snapshots, `--shot`), not long-lived visible player windows: each
   window also costs the desktop compositor GPU memory, which has crowded

@@ -636,7 +636,11 @@ impl<B: Board> LinkSet<B> {
             }
         }
         let hub = take(rest, &mut at).ok_or_else(short)?;
-        self.hub = LinkHub::load(hub, &mut ports(m0, &mut self.machines))?;
+        // (The save holds the hub's state; its geometry and the board's slot
+        // order are the session's own, as `remodel link-run --load` sets them.)
+        let mut loaded = LinkHub::load(hub, &mut ports(m0, &mut self.machines))?;
+        loaded.set_up_as(&self.hub);
+        self.hub = loaded;
         Ok(sound0)
     }
 
@@ -810,6 +814,80 @@ mod tests {
         }
         for x in Layout::ALL {
             assert_eq!(Layout::parse(x.name()), Some(x));
+        }
+    }
+
+    /// A machine with a link board and nothing else (its state is empty).
+    #[derive(Default)]
+    struct Bare {
+        flags: (bool, bool, u64),
+    }
+
+    impl LinkPort for Bare {
+        fn link_flags(&self) -> (bool, bool, u64) {
+            self.flags
+        }
+        fn set_link_flags(&mut self, started: bool, master: bool, start_frame: u64) {
+            self.flags = (started, master, start_frame);
+        }
+        fn link_ram(&self) -> Option<&[u8]> {
+            None
+        }
+        fn link_set_ready(&mut self, _: bool, _: u8, _: u8) {}
+        fn link_rx_write_at(&mut self, _: usize, _: usize, _: usize, _: &[u8]) {}
+    }
+
+    // SAFETY: never handed to another thread (the test steps nothing).
+    unsafe impl Board for Bare {
+        const FPS: f64 = 60.0;
+        type Stop = ();
+        type Sound = ();
+        type Script = ();
+        fn frames(&self) -> u64 {
+            0
+        }
+        fn run_frame(&mut self) -> Result<(), ()> {
+            Ok(())
+        }
+        fn link_port(&mut self) -> &mut dyn LinkPort {
+            self
+        }
+        fn join_link(&mut self, _: romset::SettingsStore, _: &[u8]) {}
+        fn save_state(&mut self) -> Vec<u8> {
+            Vec::new()
+        }
+        fn load_state(&mut self, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn state_hash(&mut self) -> u64 {
+            0
+        }
+        fn send_sound(&mut self, _: Option<&mut ()>) {}
+        fn save_sound(_: &()) -> Vec<u8> {
+            Vec::new()
+        }
+        fn load_sound(&self, _: &mut (), _: Vec<u8>) -> Result<(), String> {
+            Ok(())
+        }
+        fn set_gain(_: &(), _: f32, _: f32) {}
+    }
+
+    /// A load keeps the session's hub set-up, which the saved hub state
+    /// leaves out: before, every game went on with `srallyc`'s link RAM
+    /// geometry after a quick load (wrong for these, whose blocks are
+    /// elsewhere or whose leaver's ghost differs).
+    #[test]
+    fn a_load_keeps_the_games_link_setup() {
+        for id in ["sgt24h", "overrev", "von", "stcc", "skisuprg"] {
+            let play = play_for(id).unwrap_or_else(|| panic!("{id} links"));
+            let want = LinkHub::for_game(2, 1, play);
+            let mut l = LinkSet::new(vec![Bare::default()], LinkHub::for_game(2, 1, play), vec![None], PathBuf::new());
+            let mut m0 = Bare::default();
+            let saved = l.save(&mut m0, None);
+            l.load(&mut m0, &saved).unwrap();
+            let h = &l.hub;
+            assert_eq!((h.tx, h.rx, h.id_base, h.layout), (want.tx, want.rx, want.id_base, want.layout), "{id}");
+            assert_eq!((h.ghost, &h.ghost_keep, h.ghost_sum), (want.ghost, &want.ghost_keep, want.ghost_sum), "{id}");
         }
     }
 }

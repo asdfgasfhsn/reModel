@@ -38,6 +38,11 @@ Bezels are artwork round the game's picture, lit by it and driven by the game. G
 - Going back to 0.21.x: it ignores `wide = 16:9` and the new bezel keys, and drops them from a game's settings file the next time it saves that file.
 - Network link play: the protocol is now 8, which allows larger link blocks (up to 4,096 bytes) and datagrams (read up to 16,384 bytes); no packet's layout changed and today's games send the same packets, but this build cannot link with 0.21.x (protocol 7), which is refused at the start with a message to use the same version. Same-screen and network link play reach each machine, and the link hub each link board, through a common interface, with the same frame period (57.524 Hz), delays, state hashes and save layout.
 
+## 0.21.4 (2026-12-22): a quick load in same-screen link play
+
+- Link play on one screen: **a quick load (or a slot or the resume state) keeps the game's link set-up.** The saved link board state leaves out where the game keeps its link blocks, and a load fell back to Sega Rally's, so a linked Super GT 24h, Over Rev, Virtual-On, Super Touring Car Championship or Ski Super G went on wrongly after a load. It now goes on exactly as an unbroken run does.
+- Player: `--quick-save-at F`, `--quick-load-at F` and `--reset-at F` press F5, F9 or choose Reset game at game frame F (for tests); in link play the log gives the combined state hash at each save and load.
+
 ## 0.21.3 (2026-12-21): link play through pauses and freezes
 
 Link play fixes from a tester's three-PC sessions (#45). Every machine in a session should run 0.21.3.
