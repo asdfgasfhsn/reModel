@@ -48,6 +48,7 @@ mod hints;
 mod inputcheck;
 mod joy;
 mod joydump;
+mod kit;
 mod launcher;
 mod library;
 mod link;
@@ -8674,6 +8675,8 @@ fn main() {
     {
         let a: Vec<String> = std::env::args().skip(1).collect();
         match a.first().map(String::as_str) {
+            // Hidden: the settings kit's pictures (`make kit-gallery`).
+            Some("--kit-gallery") => std::process::exit(kit::gallery::run(&a[1..])),
             Some("--perf-check") => std::process::exit(perfcheck::run(&a[1..])),
             Some("--perf-sweep") if a.len() == 3 => std::process::exit(perfcheck::sweep(&a[1], &a[2])),
             _ => {}

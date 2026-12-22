@@ -1,0 +1,222 @@
+//! The detail panel and, at 4:3, the lines above the hint bar that stand in
+//! for it. Nothing here takes focus.
+
+use super::grid;
+use super::log::Role;
+use super::pen::{self, look, At, Face, Pen};
+use super::spec::{DeviceInfo, Meters, Page, Row};
+use super::Cx;
+use egui::{pos2, vec2, Color32, Rect, Ui};
+
+/// The meters' box: height for `n` meters, design points.
+pub fn meters_h(n: usize) -> f32 {
+    12.0 + grid::TEXT * grid::LINE + 10.0 + n as f32 * 26.0 + 8.0
+}
+
+/// Live meters in a box across `width` from `at`; returns the box.
+pub(super) fn meters(cx: &mut Cx, ui: &mut Ui, m: &Meters, at: egui::Pos2, width: f32) -> Rect {
+    let s = cx.s;
+    let mut pen = Pen::new(ui, s, cx.log);
+    let r = Rect::from_min_size(at, vec2(width, meters_h(m.meters.len()) * s));
+    pen.outline(r, grid::RADIUS, 1.0, pen::line());
+    let x = r.left() + 16.0 * s;
+    let mut y = r.top() + 12.0 * s;
+    let head = look(grid::TEXT, Face::Semi, pen::TEXT_DIM);
+    pen.text(&m.title.to_uppercase(), head, At::Left, x, y + 16.0 * s, Some(width - 32.0 * s), Role::Heading, r);
+    y += (grid::TEXT * grid::LINE + 10.0) * s;
+    let label = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+    let reading = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+    let longest =
+        |pen: &Pen, texts: &mut dyn Iterator<Item = &str>, l| texts.fold(0.0f32, |w, t| w.max(pen.width(t, l)));
+    let lw = longest(&pen, &mut m.meters.iter().map(|m| m.label.as_str()), label).min(width * 0.45);
+    let rw = longest(&pen, &mut m.meters.iter().map(|m| m.reading.as_str()), reading).min(width * 0.35);
+    for meter in &m.meters {
+        let cy = y + 10.0 * s;
+        let base = pen.centre_baseline(cy, grid::TEXT);
+        pen.text(&meter.label, label, At::Left, x, base, Some(lw), Role::Other, r);
+        let right = r.right() - 16.0 * s;
+        pen.text(&meter.reading, reading, At::Right, right, base, Some(rw), Role::Other, r);
+        let bar = Rect::from_min_max(pos2(x + lw + 12.0 * s, cy - 6.0 * s), pos2(right - rw - 12.0 * s, cy + 6.0 * s));
+        pen.fill(bar, 3.0, pen::white(20));
+        let ink = if meter.watched { pen::YELLOW } else { pen::CYAN };
+        let v = meter.value.clamp(-1.0, 1.0);
+        let (from, to) = if meter.centred {
+            let mid = bar.center().x;
+            let end = mid + v * bar.width() / 2.0;
+            (mid.min(end), mid.max(end))
+        } else {
+            (bar.left(), bar.left() + v.max(0.0) * bar.width())
+        };
+        pen.fill(Rect::from_x_y_ranges(from..=to.max(from + 2.0 * s), bar.y_range()), 0.0, ink);
+        if meter.centred {
+            pen.p.vline(bar.center().x, bar.y_range(), egui::Stroke::new(1.0, pen::white(128)));
+        }
+        y += 26.0 * s;
+    }
+    r
+}
+
+/// Sixteen greys, black to white.
+pub(super) fn grey_strip(pen: &Pen, r: Rect) {
+    for i in 0..16 {
+        let w = r.width() / 16.0;
+        let cell = Rect::from_min_size(pos2(r.left() + i as f32 * w, r.top()), vec2(w + 0.5, r.height()));
+        pen.p.rect_filled(cell, 0.0, Color32::from_gray((i * 17) as u8));
+    }
+}
+
+/// `text` wrapped from `at`; returns the bottom.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paragraph(
+    pen: &mut Pen,
+    text: &str,
+    l: pen::Look,
+    at: egui::Pos2,
+    width: f32,
+    rows: usize,
+    within: Rect,
+    role: Role,
+) -> f32 {
+    let job = pen.job(text, l);
+    let g = pen.wrapped(job, width, rows);
+    let h = g.size().y;
+    pen.put(g, at, role, l.size, within);
+    at.y + h
+}
+
+fn device(pen: &mut Pen, d: &DeviceInfo, r: Rect) {
+    let s = pen.s;
+    pen.outline(r, grid::RADIUS, 1.0, pen::line());
+    let x = r.left() + 16.0 * s;
+    let room = r.width() - 32.0 * s;
+    let grey = d.state.greyed();
+    let ink = |c| if grey { pen::OFF } else { c };
+    let mut y = r.top() + 10.0 * s;
+    let within = r;
+    let name = look(17.0, Face::Semi, ink(pen::TEXT));
+    y = paragraph(pen, &d.name, name, pos2(x, y), room, 2, within, Role::Other);
+    let dim = look(grid::TEXT, Face::Regular, ink(pen::TEXT_DIM));
+    for text in [&d.kind, &d.used_for].into_iter().filter(|t| !t.is_empty()) {
+        y = paragraph(pen, text, dim, pos2(x, y), room, 2, within, Role::Other);
+    }
+    let mut at = x;
+    if d.state.waits() {
+        at += pen.attention(x, y + 12.0 * s, 0, within) + 8.0 * s;
+    }
+    let state = look(grid::TEXT, Face::Regular, ink(pen::TEXT_2));
+    paragraph(pen, &d.state.line(), state, pos2(at, y + 1.0 * s), r.right() - 16.0 * s - at, 2, within, Role::Other);
+}
+
+/// How tall a detail panel's device box is, design points.
+const DEVICE_H: f32 = 132.0;
+
+/// The detail panel in `r`.
+pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r: Rect) {
+    let s = cx.s;
+    let mut y = r.top() + 4.0 * s;
+    let w = r.width();
+    let picture = page.preview.as_ref().and_then(|p| p.picture).and_then(|p| cx.st.pictures.get(&p).copied());
+    // The stage variant leads with what the devices are doing.
+    if page.stage {
+        y = devices_and_meters(cx, ui, page, r, y);
+    }
+    if let Some(preview) = &page.preview {
+        let mut pen = Pen::new(ui, s, cx.log);
+        let pic = Rect::from_min_size(pos2(r.left(), y), vec2(w, w * 9.0 / 16.0));
+        pen.p.rect_filled(pic, 0.0, Color32::BLACK);
+        if let Some(t) = picture {
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            pen.p.image(t, pic, uv, Color32::WHITE);
+        }
+        pen.outline(pic, 0.0, 1.0, pen::line());
+        y = pic.bottom() + 6.0 * s;
+        let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+        y = paragraph(&mut pen, &preview.caption, dim, pos2(r.left(), y), w, 2, r, Role::Other) + 16.0 * s;
+    }
+    if let Some(row) = row {
+        let mut pen = Pen::new(ui, s, cx.log);
+        if !row.help.is_empty() {
+            let title = look(19.0, Face::Bold, pen::TEXT);
+            y = paragraph(&mut pen, &row.name, title, pos2(r.left(), y), w, 2, r, Role::Other) + 6.0 * s;
+            let text = look(grid::TEXT, Face::Regular, pen::TEXT_2);
+            y = paragraph(&mut pen, &row.help, text, pos2(r.left(), y), w, 4, r, Role::Help) + 12.0 * s;
+        }
+        if let Some(caption) = &row.pattern {
+            let strip = Rect::from_min_size(pos2(r.left(), y), vec2(w, 24.0 * s));
+            grey_strip(&pen, strip);
+            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            y = paragraph(&mut pen, caption, dim, pos2(r.left(), strip.bottom() + 6.0 * s), w, 2, r, Role::Other)
+                + 16.0 * s;
+        }
+        if let Some(line) = &row.scope_line {
+            let mut x = r.left();
+            if row.changed.is_some() {
+                x = pen.square(x + grid::SQUARE * s, y + 10.0 * s).right() + 8.0 * s;
+            }
+            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            y = paragraph(&mut pen, line, dim, pos2(x, y), r.right() - x, 3, r, Role::Other) + 16.0 * s;
+        }
+    }
+    if !page.stage {
+        y = devices_and_meters(cx, ui, page, r, y);
+    }
+    if let Some(h) = page.figure {
+        cx.figure = Some(Rect::from_min_size(pos2(r.left(), y), vec2(w, h * s)).intersect(r));
+    }
+}
+
+/// Meters then device cards, or the other way round on the stage.
+fn devices_and_meters(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect, mut y: f32) -> f32 {
+    let s = cx.s;
+    if !page.stage {
+        if let Some(m) = &page.meters {
+            y = meters(cx, ui, m, pos2(r.left(), y), r.width()).bottom() + 16.0 * s;
+        }
+    }
+    if !page.devices.is_empty() {
+        let mut pen = Pen::new(ui, s, cx.log);
+        let gap = 12.0 * s;
+        let cols = if r.width() < 500.0 * s { 1 } else { 2 };
+        let w = (r.width() - gap * (cols - 1) as f32) / cols as f32;
+        for (i, d) in page.devices.iter().enumerate() {
+            let at = pos2(r.left() + (i % cols) as f32 * (w + gap), y + (i / cols) as f32 * (DEVICE_H * s + gap));
+            device(&mut pen, d, Rect::from_min_size(at, vec2(w, DEVICE_H * s)));
+        }
+        y += page.devices.len().div_ceil(cols) as f32 * (DEVICE_H * s + gap) + 4.0 * s;
+    }
+    if page.stage {
+        if let Some(m) = &page.meters {
+            y = meters(cx, ui, m, pos2(r.left(), y), r.width()).bottom() + 16.0 * s;
+        }
+    }
+    y
+}
+
+/// At 4:3: the meters, then two lines of help, above `bottom`. Returns
+/// where it starts.
+pub(super) fn narrow_foot(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, screen: Rect, bottom: f32) -> f32 {
+    let s = cx.s;
+    let help = row.filter(|r| !r.help.is_empty());
+    let meters_h = page.meters.as_ref().map_or(0.0, |m| (meters_h(m.meters.len()) + 8.0) * s);
+    // Always two lines, whatever has focus: the list above must not move
+    // as the focus does.
+    let help_h = 2.0 * grid::TEXT * grid::LINE * s;
+    let top = bottom - meters_h - help_h - 20.0 * s;
+    let inner = Rect::from_min_max(pos2(screen.left() + 24.0 * s, top), pos2(screen.right() - 24.0 * s, bottom));
+    {
+        let pen = Pen::new(ui, s, cx.log);
+        pen.hline(screen.x_range(), top);
+    }
+    let mut y = top + 10.0 * s;
+    if let Some(m) = &page.meters {
+        y = meters(cx, ui, m, pos2(inner.left(), y), inner.width()).bottom() + 8.0 * s;
+    }
+    if let Some(row) = help {
+        let mut pen = Pen::new(ui, s, cx.log);
+        let mut job = pen.job(&format!("{}. ", row.name), look(grid::TEXT, Face::Bold, pen::TEXT));
+        job.append(&row.help, 0.0, pen.format(look(grid::TEXT, Face::Regular, pen::TEXT_2)));
+        let g = pen.wrapped(job, inner.width(), 2);
+        pen.put(g, pos2(inner.left(), y), Role::Help, grid::TEXT, inner);
+    }
+    top
+}

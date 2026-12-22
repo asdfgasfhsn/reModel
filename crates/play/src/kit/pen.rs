@@ -1,0 +1,258 @@
+//! The kit's drawing: colours, text on a baseline, and the few shapes every
+//! part is made of. Everything that sets text goes through [`Pen::text`], so
+//! it is logged for the text rules.
+
+use super::grid;
+use super::log::{Log, Role, Text};
+use crate::theme;
+use egui::{pos2, vec2, Color32, FontFamily, FontId, Galley, Painter, Rect, Shape, Stroke, StrokeKind};
+use std::sync::Arc;
+
+pub use crate::theme::{BG, CYAN, INK, TEXT, TEXT_2, TEXT_DIM, YELLOW};
+/// An unavailable row's reason, a disconnected device.
+pub const OFF: Color32 = Color32::from_rgb(110, 118, 135);
+pub const PANEL: Color32 = theme::PANEL_FILL;
+pub const EDGE: Color32 = theme::PANEL_EDGE;
+
+pub fn white(a: u8) -> Color32 {
+    Color32::from_white_alpha(a)
+}
+
+/// A hairline.
+pub fn line() -> Color32 {
+    white(26)
+}
+
+/// The focus fill: cyan at 10%.
+pub fn focus_fill() -> Color32 {
+    Color32::from_rgba_unmultiplied(34, 229, 255, 26)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    Regular,
+    Semi,
+    Bold,
+    Display,
+}
+
+impl Face {
+    fn family(self) -> FontFamily {
+        match self {
+            Face::Regular => FontFamily::Proportional,
+            Face::Semi => theme::semibold(),
+            Face::Bold => theme::bold(),
+            Face::Display => theme::display(),
+        }
+    }
+}
+
+/// Where `x` is on a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum At {
+    Left,
+    Centre,
+    Right,
+}
+
+/// A text's look: size in design points, face, colour.
+#[derive(Clone, Copy, Debug)]
+pub struct Look {
+    pub size: f32,
+    pub face: Face,
+    pub colour: Color32,
+}
+
+pub fn look(size: f32, face: Face, colour: Color32) -> Look {
+    Look { size, face, colour }
+}
+
+/// The baseline of a galley's first line, from its top.
+pub fn first_baseline(g: &Galley) -> f32 {
+    g.rows.first().map_or(0.0, |r| r.pos.y + r.row.glyphs.first().map_or(0.0, |x| x.pos.y))
+}
+
+/// A painter at a UI scale, and the frame's log.
+pub struct Pen<'a> {
+    pub p: Painter,
+    pub s: f32,
+    pub log: &'a mut Log,
+}
+
+impl<'a> Pen<'a> {
+    /// A pen on `ui`'s painter (and clip).
+    pub fn new(ui: &egui::Ui, s: f32, log: &'a mut Log) -> Pen<'a> {
+        Pen { p: ui.painter().clone(), s, log }
+    }
+
+    pub fn px(&self, v: f32) -> f32 {
+        v * self.s
+    }
+
+    /// `text` on one line, cut with an ellipsis at `width` screen points if given.
+    pub fn galley(&self, text: &str, l: Look, width: Option<f32>) -> Arc<Galley> {
+        let mut job = self.job(text, l);
+        job.wrap = match width {
+            Some(w) => egui::text::TextWrapping::truncate_at_width(w.max(1.0)),
+            None => egui::text::TextWrapping::no_max_width(),
+        };
+        self.p.layout_job(job)
+    }
+
+    /// `text` wrapped at `width`, at most `rows` lines.
+    pub fn wrapped(&self, job: egui::text::LayoutJob, width: f32, rows: usize) -> Arc<Galley> {
+        let mut job = job;
+        job.wrap.max_width = width;
+        job.wrap.max_rows = rows;
+        self.p.layout_job(job)
+    }
+
+    pub fn job(&self, text: &str, l: Look) -> egui::text::LayoutJob {
+        let mut job = egui::text::LayoutJob::default();
+        job.append(text, 0.0, self.format(l));
+        job
+    }
+
+    pub fn format(&self, l: Look) -> egui::TextFormat {
+        let size = l.size * self.s;
+        egui::TextFormat {
+            font_id: FontId::new(size, l.face.family()),
+            color: l.colour,
+            line_height: Some(size * grid::LINE),
+            ..Default::default()
+        }
+    }
+
+    /// How wide `text` sets, screen points.
+    pub fn width(&self, text: &str, l: Look) -> f32 {
+        self.galley(text, l, None).size().x
+    }
+
+    /// Paint a galley with its top left at `pos`, and log it.
+    pub fn put(&mut self, g: Arc<Galley>, pos: egui::Pos2, role: Role, size: f32, within: Rect) {
+        if g.job.text.is_empty() {
+            return;
+        }
+        self.log.texts.push(Text {
+            text: g.job.text.clone(),
+            role,
+            size,
+            ink: g.mesh_bounds.translate(pos.to_vec2()),
+            within,
+            baseline: pos.y + first_baseline(&g),
+            elided: g.elided,
+        });
+        let colour = g.job.sections.first().map_or(TEXT, |s| s.format.color);
+        self.p.galley(pos, g, colour);
+    }
+
+    /// Set `text` with `x` at its left, middle or right, on `baseline`; cut at
+    /// `width` if given. Returns its left and right edges.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text(
+        &mut self,
+        text: &str,
+        l: Look,
+        at: At,
+        x: f32,
+        baseline: f32,
+        width: Option<f32>,
+        role: Role,
+        within: Rect,
+    ) -> (f32, f32) {
+        let g = self.galley(text, l, width);
+        let w = g.size().x;
+        let left = match at {
+            At::Left => x,
+            At::Centre => x - w / 2.0,
+            At::Right => x - w,
+        };
+        let top = baseline - first_baseline(&g);
+        self.put(g, pos2(left, top), role, l.size, within);
+        (left, left + w)
+    }
+
+    /// The baseline that centres a line of `size` design points on `y`.
+    pub fn centre_baseline(&self, y: f32, size: f32) -> f32 {
+        y + size / 18.0 * grid::BASELINE * self.s
+    }
+
+    pub fn fill(&self, r: Rect, radius: f32, fill: Color32) {
+        self.p.rect_filled(r, radius * self.s, fill);
+    }
+
+    pub fn outline(&self, r: Rect, radius: f32, width: f32, colour: Color32) {
+        self.p.rect_stroke(r, radius * self.s, Stroke::new(width * self.s, colour), StrokeKind::Inside);
+    }
+
+    pub fn hline(&self, x: egui::Rangef, y: f32) {
+        self.p.hline(x, y, Stroke::new(1.0, line()));
+    }
+
+    /// The focus drawing: 10% cyan fill and a 3 point ring outside `r`.
+    pub fn focus(&mut self, r: Rect, radius: f32, fill: bool) {
+        self.log.focused.push((r, self.p.clip_rect()));
+        if fill {
+            self.fill(r, radius, focus_fill());
+        }
+        self.p.rect_stroke(
+            r.expand(self.px(1.0)),
+            (radius + 1.0) * self.s,
+            Stroke::new(3.0 * self.s, CYAN),
+            StrokeKind::Outside,
+        );
+    }
+
+    /// The bar at a focused row's left.
+    pub fn focus_bar(&self, r: Rect) {
+        let bar = Rect::from_min_size(r.min, vec2(self.px(4.0), r.height())).shrink2(vec2(0.0, self.px(8.0)));
+        self.fill(bar, 2.0, CYAN);
+    }
+
+    /// The changed mark's square, its right edge at `x`, centred on `y`.
+    pub fn square(&self, x: f32, y: f32) -> Rect {
+        let d = self.px(grid::SQUARE);
+        let r = Rect::from_min_size(pos2(x - d, y - d / 2.0), vec2(d, d));
+        self.p.rect_filled(r, 0.0, CYAN);
+        r
+    }
+
+    /// A stepper's arrow: 10 by 12, its left edge at `x`, pointing `dir`.
+    pub fn arrow(&self, x: f32, y: f32, dir: f32, colour: Color32) {
+        let (w, h) = (self.px(10.0), self.px(6.0));
+        let (tip, back) = if dir < 0.0 { (x, x + w) } else { (x + w, x) };
+        self.p.add(Shape::convex_polygon(
+            vec![pos2(tip, y), pos2(back, y - h), pos2(back, y + h)],
+            colour,
+            Stroke::NONE,
+        ));
+    }
+
+    /// A link's chevron, its right end at `x`; returns its left edge.
+    pub fn chevron(&self, x: f32, y: f32, colour: Color32) -> f32 {
+        let (w, h) = (self.px(6.0), self.px(5.5));
+        let stroke = Stroke::new(self.px(2.0), colour);
+        let tip = x - self.px(1.0);
+        self.p.add(Shape::line(vec![pos2(tip - w, y - h), pos2(tip, y), pos2(tip - w, y + h)], stroke));
+        tip - w - self.px(1.0)
+    }
+
+    /// The attention mark: a yellow ring with a count (0: "!"), its left
+    /// edge at `x`; returns its width.
+    pub fn attention(&mut self, x: f32, y: f32, count: u32, within: Rect) -> f32 {
+        let text = if count == 0 { "!".to_string() } else { count.to_string() };
+        let l = look(grid::TEXT, Face::Bold, YELLOW);
+        let w = self.attention_width(count);
+        let r = Rect::from_min_size(pos2(x, y - self.px(12.0)), vec2(w, self.px(24.0)));
+        self.outline(r, 12.0, 2.0, YELLOW);
+        // On the row's baseline, like all of its text.
+        let base = y + grid::BASELINE * self.s;
+        self.text(&text, l, At::Centre, r.center().x, base, None, Role::Value, within);
+        w
+    }
+
+    pub fn attention_width(&self, count: u32) -> f32 {
+        let text = if count == 0 { "!".to_string() } else { count.to_string() };
+        (self.width(&text, look(grid::TEXT, Face::Bold, YELLOW)) + self.px(12.0)).max(self.px(24.0))
+    }
+}

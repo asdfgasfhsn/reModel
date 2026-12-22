@@ -1,0 +1,99 @@
+//! The gallery: every layout, row and part in every state, on made-up
+//! sample data, drawn to PNGs with no window and no ROM
+//! (`make kit-gallery`). The same scenes are what the grid and text tests
+//! lay out.
+
+mod sample;
+mod shot;
+
+pub use sample::scenes;
+pub use shot::run;
+
+use super::spec::Screen;
+use super::{Kit, Source, Toast};
+use crate::theme;
+use egui::{Context, Id, Pos2, Rect, Vec2};
+
+/// The sizes every scene is drawn at.
+pub const SIZES: [(u32, u32); 5] = [(1024, 768), (1280, 720), (1920, 1080), (2560, 1080), (3440, 1440)];
+
+/// The picture handle the sample screens use for the game's picture.
+pub const PICTURE: u64 = 1;
+
+/// One screen in one state.
+pub struct Scene {
+    pub name: String,
+    pub screen: Screen,
+    /// The item focused; None: the first.
+    pub focus: Option<Id>,
+    pub source: Source,
+    /// A row armed to confirm.
+    pub armed: Option<String>,
+    /// A Text row being typed into.
+    pub typing: Option<(String, String)>,
+    /// A List or Binding row with its overlay open.
+    pub open: Option<(String, bool)>,
+    pub toasts: Vec<Toast>,
+}
+
+/// A context set up as the player's, for a window of `size`.
+pub fn context(size: Vec2) -> Context {
+    let ctx = Context::default();
+    theme::install(&ctx);
+    theme::sync(&ctx, size.y);
+    ctx.all_styles_mut(|st| st.scroll_animation = egui::style::ScrollAnimation::none());
+    ctx
+}
+
+/// A kit set to `scene`'s state.
+pub fn kit(scene: &Scene) -> Kit {
+    let mut kit = Kit::default();
+    kit.st.source = scene.source;
+    if let Some(on) = scene.focus {
+        kit.st.remember.insert(super::key(&scene.screen), on);
+    }
+    kit
+}
+
+/// The frames a scene takes to settle: layout, focus, scrolling.
+pub const FRAMES: usize = 6;
+
+/// The input of frame `i` at `size`.
+pub fn input(size: Vec2, i: usize) -> egui::RawInput {
+    egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+        time: Some(1.0 + i as f64 * 0.1),
+        ..Default::default()
+    }
+}
+
+/// Run one frame of `scene`; `under` draws what is behind the kit.
+pub fn frame(
+    ctx: &Context,
+    kit: &mut Kit,
+    scene: &Scene,
+    size: Vec2,
+    i: usize,
+    under: impl Fn(&mut egui::Ui),
+) -> egui::FullOutput {
+    ctx.run_ui(input(size, i), |ui| {
+        // What a scene holds that the kit would forget on a new screen.
+        if i == 1 {
+            let now = ui.input(|i| i.time);
+            kit.st.armed = scene.armed.clone().map(|id| (id, now));
+            kit.st.typing = scene.typing.clone();
+            kit.st.open = scene.open.clone().map(|(row, options)| super::Open { row, options });
+            for t in &scene.toasts {
+                kit.toast(ui.ctx(), t.clone());
+            }
+        }
+        under(ui);
+        // An overlay comes up over a page that already has its focus.
+        if i < 2 && scene.screen.over.is_some() {
+            let page = Screen { layout: scene.screen.layout.clone(), over: None };
+            kit.show(ui.ctx(), &page, &Default::default());
+        } else {
+            kit.show(ui.ctx(), &scene.screen, &Default::default());
+        }
+    })
+}

@@ -1,0 +1,641 @@
+//! Made-up sample screens. None of it is a real game, device or setting.
+
+use super::super::spec::*;
+use super::super::{parts, rows, steps, Press, Source};
+use super::{Scene, PICTURE};
+use egui::Id;
+
+const GAME: &str = "Sample Racer";
+
+fn scene(name: &str, layout: Layout) -> Scene {
+    Scene {
+        name: name.into(),
+        screen: Screen { layout, over: None },
+        focus: None,
+        source: Source::Pad,
+        armed: None,
+        typing: None,
+        open: None,
+        toasts: Vec::new(),
+    }
+}
+
+impl Scene {
+    fn on(mut self, row: &str) -> Scene {
+        self.focus = Some(rows::row_id(row, false));
+        self
+    }
+
+    fn at(mut self, id: Id) -> Scene {
+        self.focus = Some(id);
+        self
+    }
+
+    fn keys(mut self) -> Scene {
+        self.source = Source::Keys;
+        self
+    }
+
+    fn over(mut self, over: Over) -> Scene {
+        self.screen.over = Some(over);
+        self
+    }
+}
+
+fn entries(rows: Vec<Row>) -> Vec<Entry> {
+    rows.into_iter().map(Entry::Row).collect()
+}
+
+fn group(title: &str, rows: Vec<Row>) -> Group {
+    Group::new(title, entries(rows))
+}
+
+const SECTIONS: [&str; 7] = ["Picture", "Screen", "Controls", "Sound", "Speed and input lag", "Game", "System"];
+
+fn sections(attention: Option<u32>) -> Vec<Tab> {
+    let mut tabs: Vec<Tab> = SECTIONS.iter().map(|s| Tab::new(s)).collect();
+    tabs[2].attention = attention;
+    tabs
+}
+
+fn page(section: usize, groups: Vec<Group>) -> Page {
+    Page {
+        heading: "Settings".into(),
+        sections: sections(None),
+        section,
+        who: GAME.into(),
+        groups,
+        preview: Some(Preview { picture: Some(PICTURE), caption: "The game as it is now.".into() }),
+        ..Page::default()
+    }
+}
+
+fn slider(value: f32, min: f32, max: f32, step: f32, decimals: usize, unit: &str) -> Slider {
+    Slider { min, max, step, value, decimals, unit: unit.into(), named_stop: None }
+}
+
+fn brightness(id: &str, name: &str, value: f32) -> Row {
+    Row::new(id, name, Control::Slider(slider(value, -50.0, 50.0, 5.0, 0, "")))
+        .saved_per_game()
+        .dock()
+        .help("How light the whole picture is. Leave it at 0 unless your screen is very dark or very bright.")
+}
+
+fn presets() -> Row {
+    let cards = vec![
+        Card::new("Arcade original", "as the cabinet"),
+        Card::new("Sharp", ""),
+        Card::new("Smooth modern", "recommended"),
+        Card::new("CRT", ""),
+        Card::new("Comic", ""),
+        Card::new("Custom", "your fine tuning"),
+    ];
+    Row::new("style", "Picture style", Control::Presets { cards, at: 2 })
+        .saved_per_game()
+        .dock()
+        .help("A starting point for the whole picture. Each one sets several rows of Fine tuning at once.")
+}
+
+fn black_level() -> Row {
+    let mut row = Row::stepper("black", "Black level", &["As the game", "Deeper", "Deepest"], 1)
+        .changed("This game")
+        .dock()
+        .help(
+            "How dark black is. As the game leaves it alone. Deeper and Deepest make the darkest greys darker. \
+             Use them if black looks grey on your screen.",
+        );
+    row.pattern = Some("Turn down until the two darkest steps just merge.".into());
+    row.scope_line = Some("Changed for this game. Other games use As the game.".into());
+    row
+}
+
+fn picture_page() -> Page {
+    page(
+        0,
+        vec![
+            group(
+                "Style",
+                vec![
+                    presets(),
+                    Row::switch("compare", "Compare", ["Off", "On"], 0)
+                        .help("Split the picture between the style and the original."),
+                ],
+            ),
+            group(
+                "Light",
+                vec![brightness("bright", "Brightness", 0.0), brightness("gamma", "Gamma", -10.0), black_level()],
+            ),
+            group(
+                "Detail",
+                vec![Row::link("fine", "Fine tuning", "Rendering, texture pack, comic look")
+                    .help("Every part of the picture on its own.")],
+            ),
+        ],
+    )
+}
+
+/// The eight rows.
+fn samples() -> Vec<(&'static str, Row)> {
+    let binding = Control::Binding {
+        input: "Axis 2 · Sample pedals".into(),
+        gone: false,
+        listening: None,
+        options: vec!["Flip the direction".into(), "Add another".into(), "Clear".into(), "Reset to default".into()],
+    };
+    let volume = slider(-6.0, -30.0, 12.0, 3.0, 0, "dB");
+    vec![
+        ("stepper", Row::stepper("r", "Edge smoothing", &["Off", "4x", "8x"], 1).help("Smooths jagged edges.")),
+        (
+            "switch",
+            Row::switch("r", "Depth cueing", ["Native", "Game's chip"], 0)
+                .help("Who works out the fading with distance."),
+        ),
+        ("slider", Row::new("r", "Music volume", Control::Slider(volume)).help("How loud the music is.")),
+        (
+            "list",
+            Row::list(
+                "r",
+                "Cabinet frame",
+                &["Built-in: driving", "Built-in: plain", "Night", "Workshop", "Wood", "Steel", "None", "Auto"],
+                0,
+            )
+            .help("The art round the picture."),
+        ),
+        ("link", Row::link("r", "Steering and rumble", "Full lock 270°").help("How the wheel and the motors behave.")),
+        ("binding", Row::new("r", "Accelerate", binding).help("The pedal or button that drives the car forward.")),
+        (
+            "text",
+            Row::text("r", "Screenshots folder", "/home/player/Pictures/sample").help("Where photos are written."),
+        ),
+        ("info", Row::info("r", "Graphics card", "Sample GPU (Vulkan)").help("The card the picture is drawn on.")),
+    ]
+}
+
+/// One row type in each of its states, the second focused.
+fn states(kind: &str, sample: &Row) -> Vec<Group> {
+    let as_row = |id: &str, name: &str| {
+        let mut r = sample.clone();
+        r.id = id.into();
+        r.name = name.into();
+        r
+    };
+    let slot = as_row("same", "Fullscreen overlay");
+    let mut out = vec![group(
+        kind,
+        vec![
+            as_row("normal", &sample.name).saved_per_game(),
+            as_row("focused", &sample.name).saved_per_game(),
+            as_row("changed", &sample.name).changed("This game"),
+            slot.every_game(),
+            as_row("off", &sample.name).unavailable("Only with a second screen"),
+        ],
+    )];
+    if kind == "slider" {
+        let mut s = slider(0.0, 0.0, 100.0, 10.0, 0, "%");
+        s.named_stop = Some("Auto".into());
+        out.push(group("Named stop", vec![Row::new("stop", "Glow strength", Control::Slider(s))]));
+    }
+    if kind == "link" {
+        out.push(group(
+            "More",
+            vec![
+                Row::action("act", "Reset game", "", true).help("Starts the game again from power on."),
+                Row::new(
+                    "attention",
+                    "Devices",
+                    Control::Link {
+                        value: "device to set up".into(),
+                        chevron: true,
+                        confirm: false,
+                        attention: Some(1),
+                    },
+                ),
+                Row::action("keyed", "Quick save", "F5", false),
+            ],
+        ));
+    }
+    if kind == "binding" {
+        let gone =
+            Control::Binding {
+                input: "Button 4 · Old stick".into(), gone: true, listening: None, options: Vec::new()
+            };
+        let unset = Control::Binding { input: String::new(), gone: false, listening: None, options: Vec::new() };
+        out.push(group("Not there", vec![Row::new("gone", "Change view", gone), Row::new("unset", "Coin", unset)]));
+    }
+    out
+}
+
+fn waiting() -> Vec<Scene> {
+    let listening = |hold_back| Control::Binding {
+        input: "Axis 3 · Sample pedals".into(),
+        gone: false,
+        listening: Some(Listening {
+            prompt: "Press the pedal fully…".into(),
+            ends_with: "Any pedal or button".into(),
+            hold_back,
+        }),
+        options: Vec::new(),
+    };
+    let rows = vec![
+        Row::new("brake", "Brake", listening(true)).help("Press the brake all the way down, then let go."),
+        Row::action("reset", "Reset game", "", true).help("Starts the game again from power on."),
+        Row::text("folder", "Screenshots folder", "/home/player/Pictures"),
+    ];
+    let calm: Vec<Row> = rows
+        .iter()
+        .cloned()
+        .map(|mut r| {
+            if let Control::Binding { listening, .. } = &mut r.control {
+                *listening = None;
+            }
+            r
+        })
+        .collect();
+    let listen = scene("wait-listening", Layout::Page(page(2, vec![group("Driving", rows)]))).on("brake");
+    let mut armed = scene("wait-armed", Layout::Page(page(5, vec![group("Game", calm.clone())]))).on("reset");
+    armed.armed = Some("reset".into());
+    let mut typing = scene("wait-typing", Layout::Page(page(6, vec![group("Folders", calm)]))).on("folder").keys();
+    typing.typing = Some(("folder".into(), "/home/player/Pictures/sample".into()));
+    vec![listen, armed, typing]
+}
+
+fn meters() -> Meters {
+    let m = |label: &str, value, centred, reading: &str, watched| Meter {
+        label: label.into(),
+        value,
+        centred,
+        reading: reading.into(),
+        watched,
+    };
+    Meters {
+        title: "What the devices send now".into(),
+        meters: vec![
+            m("Wheel", 0.24, true, "+24%", false),
+            m("Game gets", 0.8, true, "+80%", false),
+            m("Gas", 0.35, false, "35%", false),
+            m("Brake", 0.6, false, "moving", true),
+        ],
+    }
+}
+
+fn info(name: &str, kind: &str, used: &str, state: DeviceState) -> DeviceInfo {
+    DeviceInfo { name: name.into(), kind: kind.into(), used_for: used.into(), state }
+}
+
+fn devices() -> Vec<(&'static str, DeviceInfo)> {
+    vec![
+        ("new", info("Sample wheel", "Wheel · 1 axis, 24 buttons", "", DeviceState::NotSetUp)),
+        ("part", info("Sample pedals", "Pedals · 3 axes", "Gas", DeviceState::Partly("Brake: not found yet".into()))),
+        (
+            "ready",
+            info(
+                "Sample wheel",
+                "Wheel · 1 axis, 24 buttons",
+                "Steering, gears, start",
+                DeviceState::Ready("Ready · 900°".into()),
+            ),
+        ),
+        ("away", info("Sample shifter", "Shifter · 7 buttons", "Gears", DeviceState::NotConnected)),
+        ("ignored", info("Sample button box", "Buttons · 16", "", DeviceState::Ignored)),
+        (
+            "other",
+            info(
+                "Sample wheel",
+                "Wheel · 1 axis, 24 buttons",
+                "",
+                DeviceState::OtherGame("Set up for driving games.".into()),
+            ),
+        ),
+        ("unknown", info("Unknown controller · 3 axes, 12 buttons", "USB device", "", DeviceState::Unknown)),
+    ]
+}
+
+fn binding(id: &str, name: &str, input: &str) -> Row {
+    let control = Control::Binding {
+        input: input.into(),
+        gone: false,
+        listening: None,
+        options: vec!["Flip the direction".into(), "Add another".into(), "Clear".into()],
+    };
+    Row::new(id, name, control).help("What drives this input of the game.")
+}
+
+fn controls_page(cards: &[&str]) -> Page {
+    let mut entries_: Vec<Entry> = devices()
+        .into_iter()
+        .filter(|(id, _)| cards.contains(id))
+        .map(|(id, info)| Entry::Device(Device { id: id.into(), info }))
+        .collect();
+    let mut groups = vec![Group { title: None, entries: std::mem::take(&mut entries_) }];
+    groups.push(group(
+        "This device",
+        vec![
+            Row::link("tuning", "Wheel tuning", "Full lock 270°").help("How far the wheel turns the car."),
+            Row::link("calibrate", "Calibrate", "Calibrated").help("Measure the wheel and pedals again."),
+            Row::link("check", "Controller check", ""),
+        ],
+    ));
+    groups.push(group(
+        "Driving",
+        vec![binding("steer", "Steering", "Axis 1 · Sample wheel"), binding("gas", "Gas", "Axis 1 · Sample pedals")],
+    ));
+    let mut p = page(2, groups);
+    p.sections = sections(Some(1));
+    p.stage = true;
+    p.preview = None;
+    p.meters = Some(meters());
+    // The detail side shows the devices whose cards are not in the list.
+    p.devices = devices()
+        .into_iter()
+        .filter(|d| matches!(d.0, "ready" | "away") && !cards.contains(&d.0))
+        .map(|d| d.1)
+        .collect();
+    p.sub_tabs = ["Wheel and pedals", "Pad", "Keyboard", "Shortcuts"].iter().map(|s| Tab::new(s)).collect();
+    p.sub_tabs[0].attention = Some(1);
+    p
+}
+
+fn side(heading: &str, blocks: Vec<Vec<Entry>>) -> Layout {
+    Layout::Side(SidePanel { game: GAME.into(), heading: heading.into(), blocks, version: "reModel 0.0.0".into() })
+}
+
+fn esc() -> Layout {
+    let act = |id: &str, name: &str, value: &str| Row::action(id, name, value, false);
+    let volume = slider(0.0, -30.0, 12.0, 3.0, 0, "dB");
+    side(
+        "Paused",
+        vec![
+            entries(vec![
+                act("resume", "Resume", "Esc"),
+                act("qsave", "Quick save", "F5"),
+                act("qload", "Quick load", "F9"),
+                Row::link("slots", "Save slots", "3 used"),
+                act("photo", "Photo mode", "F8"),
+                Row::link("cheats", "Cheats", "1 on"),
+            ]),
+            entries(vec![
+                Row::stepper("style", "Picture style", &["Sharp", "Smooth modern", "CRT"], 1),
+                Row::new("volume", "Volume", Control::Slider(volume)),
+                Row::link("settings", "Settings", ""),
+            ]),
+            entries(vec![Row::action("reset", "Reset game", "", true), act("games", "Back to games", "")]),
+        ],
+    )
+}
+
+fn save_slots() -> Layout {
+    let slot = |n: usize, saved: Option<[&str; 2]>| {
+        Entry::Slot(Slot {
+            id: format!("slot{n}"),
+            name: format!("Slot {n}"),
+            saved: saved.map(|s| s.map(String::from)),
+            picture: saved.map(|_| PICTURE),
+        })
+    };
+    side(
+        "Save slots",
+        vec![vec![
+            slot(1, Some(["Today, 14:32", "reModel 0.0.0"])),
+            slot(2, Some(["Yesterday, 09:05", "reModel 0.0.0"])),
+            slot(3, None),
+            slot(4, None),
+        ]],
+    )
+}
+
+fn cheats() -> Layout {
+    let cheat = |id: &str, name: &str, on| Row::switch(id, name, ["Off", "On"], on);
+    side(
+        "Cheats",
+        vec![entries(vec![
+            cheat("time", "Freeze timer", 1),
+            cheat("car", "Extra car", 0),
+            cheat("lap", "All laps", 0),
+        ])],
+    )
+}
+
+fn dock_cells() -> Vec<Row> {
+    vec![brightness("bright", "Brightness", 0.0), brightness("gamma", "Gamma", -10.0), black_level()]
+}
+
+fn dock(cells: Vec<Row>, pattern: bool, tab: usize, hidden: bool) -> Layout {
+    let tabs = ["Style", "Light", "Rendering", "Shape", "Frame"];
+    Layout::Dock(Dock {
+        section: format!("Picture · {}", tabs[tab]),
+        game: GAME.into(),
+        tabs: tabs.iter().map(|s| s.to_string()).collect(),
+        tab,
+        cells,
+        pattern: pattern.then(|| "Turn down until the two darkest steps just merge.".into()),
+        actions: vec![("Compare".into(), None), ("Save for…".into(), Some(Press::SaveFor))],
+        hidden,
+    })
+}
+
+fn rendering_cells() -> Vec<Row> {
+    let s = |id: &str, name: &str, choices: &[&str], at| Row::stepper(id, name, choices, at).dock();
+    vec![
+        s("res", "Render resolution", &["Screen", "75%"], 0),
+        s("shimmer", "Shimmer reduction", &["Off", "On"], 1),
+        s("edges", "Edge smoothing", &["Off", "4x", "8x"], 1).changed("This game"),
+        s("lighting", "Lighting", &["Flat", "Smooth"], 1),
+        s("glow", "Glow", &["Off", "Light"], 0).unavailable("Needs Sharp"),
+        s("crt", "CRT", &["Off", "Light", "Strong"], 0),
+    ]
+}
+
+fn step_names() -> Vec<String> {
+    ["Hands off", "Wheel", "Pedals", "Buttons", "Hands off"].map(String::from).to_vec()
+}
+
+fn calibrate() -> Layout {
+    let m = |label: &str, value, centred, reading: &str, watched| Meter {
+        label: label.into(),
+        value,
+        centred,
+        reading: reading.into(),
+        watched,
+    };
+    let found = Group::new(
+        "Found so far",
+        entries(vec![
+            Row::info("s1", "Hands off", "4 axes at rest"),
+            Row::info("s2", "Wheel", "full left to full right"),
+            Row::info("s3", "Gas", "found, full travel"),
+            Row::info("s4", "Brake", "waiting"),
+        ]),
+    );
+    Layout::Steps(Steps {
+        heading: "Set up".into(),
+        steps: step_names(),
+        at: 2,
+        who: "Sample wheel · Sample pedals".into(),
+        prompt: "Press the gas to the floor, then let go".into(),
+        lead: "Then do the same with the brake. Each pedal is found by which one moves.".into(),
+        columns: vec![
+            vec![StepBlock::Meters(Meters {
+                title: "What the devices send now".into(),
+                meters: vec![
+                    m("Wheel · Axis 1", 0.01, true, "centre +0.01", false),
+                    m("Pedals · Axis 1", 0.7, false, "moving: the gas", true),
+                    m("Pedals · Axis 2", 0.0, false, "at rest", false),
+                ],
+            })],
+            vec![StepBlock::Rows(found)],
+        ],
+        buttons: ["Next", "Skip pedals", "Start again"].map(String::from).to_vec(),
+        note: "This step moves on by itself when both pedals are found. Leaving now keeps the wheel and the gas."
+            .into(),
+    })
+}
+
+fn report() -> Layout {
+    let attach = Group::new(
+        "Attach",
+        entries(vec![
+            Row::switch("log", "Session log", ["Off", "On"], 1),
+            Row::switch("shot", "Screenshot", ["Off", "On"], 0),
+            Row::link("check", "Controller check", ""),
+        ]),
+    );
+    let lines: Vec<String> = (1..=20).map(|n| format!("Line {n:02}: sample entry from the made-up report.")).collect();
+    Layout::Steps(Steps {
+        heading: "Report a problem".into(),
+        steps: ["What happened", "What to attach", "Send"].map(String::from).to_vec(),
+        at: 1,
+        who: GAME.into(),
+        prompt: "What should the report hold?".into(),
+        lead: "Nothing is sent from here. You see all of it before you copy it.".into(),
+        columns: vec![
+            vec![StepBlock::Rows(attach), StepBlock::Busy("Gathering the logs… 12 files".into())],
+            vec![StepBlock::Text(TextBlock { id: "report".into(), title: "What the report holds".into(), lines })],
+        ],
+        buttons: ["Next", "Cancel"].map(String::from).to_vec(),
+        note: "Folders under your home are written as ~.".into(),
+    })
+}
+
+fn save_for() -> Over {
+    Over::List(List {
+        title: "Save Black level: Deeper".into(),
+        lead: "Where should it apply?".into(),
+        items: vec![
+            ListItem::Row(Row::switch("all", "All 6 changed rows on this page", ["Off", "On"], 0)),
+            ListItem::Rule,
+            ListItem::choice("This game", "Deeper now", false),
+            ListItem::choice("Driving games (6)", "As the game now", false),
+            ListItem::choice("Every game (31)", "As the game now", false),
+            ListItem::Rule,
+            ListItem::choice("Remove this game's own setting", "back to As the game", false),
+        ],
+        note: "Saving wider clears this game's own copy, so the change shows at once. 3 games keep their own setting."
+            .into(),
+        query: None,
+    })
+}
+
+fn search() -> Over {
+    Over::List(List {
+        title: "Find a setting".into(),
+        query: Some("smo".into()),
+        items: vec![
+            ListItem::choice("Edge smoothing", "Picture, Fine tuning", false),
+            ListItem::choice("Picture style", "Picture", false),
+            ListItem::choice("In-between frames", "Speed and input lag", false),
+        ],
+        ..List::default()
+    })
+}
+
+fn question() -> Over {
+    Over::Question(Question {
+        title: "Factory settings?".into(),
+        sentence: "The game's own settings go back to the factory's, and high scores and records are erased.".into(),
+        buttons: ["Keep them".into(), "Erase and reset".into()],
+        safe: 0,
+    })
+}
+
+fn toast(word: &str, text: &str, button: Option<&str>) -> Toast {
+    Toast { word: word.into(), text: text.into(), button: button.map(String::from) }
+}
+
+/// Every scene.
+pub fn scenes() -> Vec<Scene> {
+    let mut out = vec![
+        scene("page-picture", Layout::Page(picture_page())).on("black"),
+        scene("page-presets", Layout::Page(picture_page())).on("style"),
+        scene("page-keys", Layout::Page(picture_page())).on("black").keys(),
+        scene("page-foot", Layout::Page(picture_page())).on("fine"),
+    ];
+    for (kind, sample) in samples() {
+        let p = page(0, states(kind, &sample));
+        out.push(scene(&format!("row-{kind}"), Layout::Page(p)).on("focused"));
+    }
+    let long = page(
+        1,
+        vec![group(
+            "Longest names",
+            vec![
+                Row::switch("a", "Reduce flashing in bright scenes", ["Off", "On"], 0)
+                    .unavailable("Only when the game is run at the arcade's own speed"),
+                Row::switch("b", "Variable refresh rate (VRR)", ["Off", "On"], 1).every_game(),
+                Row::list("c", "Cabinet frame for wide screens", &["A frame with a very long name from the folder"], 0)
+                    .changed("This game"),
+                Row::link(
+                    "d",
+                    "Network and linked cabinets",
+                    "Sample value long enough to be cut short with an ellipsis",
+                ),
+                Row::info("e", "Display", "Sample 34 inch ultrawide, 3440x1440 at 144 Hz").every_game(),
+                Row::stepper("f", "HUD position on wide screens", &["Twenty characters ok", "Edges"], 0)
+                    .changed("This game"),
+            ],
+        )],
+    );
+    out.push(scene("page-long", Layout::Page(long)).on("a"));
+    let mut sub = picture_page();
+    sub.sub_page = Some("Fine tuning".into());
+    sub.groups = vec![group("Rendering", rendering_cells())];
+    out.push(scene("page-sub", Layout::Page(sub)).on("edges"));
+    out.extend(waiting());
+    let p = controls_page(&["new"]);
+    out.push(scene("controls", Layout::Page(p.clone())).at(parts::device_button_id("new", 0)));
+    out.push(scene("controls-binding", Layout::Page(controls_page(&[]))).on("gas"));
+    out.push(
+        scene("devices-1", Layout::Page(controls_page(&["new", "part", "ready", "away"])))
+            .at(parts::device_button_id("part", 0)),
+    );
+    out.push(
+        scene("devices-2", Layout::Page(controls_page(&["ignored", "other", "unknown"])))
+            .at(parts::device_button_id("unknown", 1)),
+    );
+    out.push(scene("side-esc", esc()).on("style"));
+    out.push(scene("side-slots", save_slots()).at(parts::slot_id("slot1")));
+    out.push(scene("side-cheats", cheats()).on("time"));
+    out.push(scene("dock-light", dock(dock_cells(), true, 1, false)).on("black"));
+    out.push(scene("dock-rendering", dock(rendering_cells(), false, 2, false)).on("edges"));
+    out.push(scene("dock-bar", dock(dock_cells(), true, 1, false)).at(super::super::dock::button_id("Compare")));
+    out.push(scene("dock-hidden", dock(Vec::new(), false, 1, true)).at(super::super::dock::button_id("Show")));
+    out.push(scene("steps-calibrate", calibrate()).at(steps::button_id(0)));
+    out.push(scene("steps-report", report()).on("log"));
+    out.push(scene("steps-text", report()).at(steps::text_id("report")));
+    out.push(scene("over-save-for", Layout::Page(picture_page())).on("black").over(save_for()));
+    let mut list = scene("over-list", Layout::Page(page(0, states("list", &samples()[3].1)))).on("focused");
+    list.open = Some(("focused".into(), false));
+    out.push(list);
+    let mut options = scene("over-options", Layout::Page(controls_page(&[]))).on("gas");
+    options.open = Some(("gas".into(), true));
+    out.push(options);
+    out.push(scene("over-search", Layout::Page(picture_page())).on("black").keys().over(search()));
+    out.push(scene("over-question", Layout::Page(picture_page())).on("black").over(question()));
+    let mut toasts = scene("toasts", Layout::Page(picture_page())).on("black");
+    toasts.toasts = vec![
+        toast("Saved", "for Driving games (6). 3 games keep their own.", Some("Undo")),
+        toast("New controller:", "Sample wheel needs setting up. Open Settings, then Controls.", None),
+        toast("Failed:", "the folder could not be written.", None),
+    ];
+    out.push(toasts);
+    out
+}

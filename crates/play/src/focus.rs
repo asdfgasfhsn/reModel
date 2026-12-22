@@ -43,6 +43,11 @@ pub struct Focus {
     pub show: bool,
     /// The height of `menu_row`s (design points) if not the theme's.
     pub row_h: Option<f32>,
+    /// Up from the first line goes to the last, and down the other way
+    /// (the kit's lists wrap; the menu pages of old stop at the ends).
+    pub wrap: bool,
+    /// A widget to focus as soon as it is drawn ([`Focus::want`]).
+    want: Option<Id>,
 }
 
 /// Whether this frame's input hands the page back to the mouse: the
@@ -77,7 +82,8 @@ impl Focus {
     /// where more of it lies beyond.
     pub fn scroll_area(&self, salt: &str) -> List {
         let area = egui::ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]);
-        List(if self.on.is_none() { area.vertical_scroll_offset(0.0) } else { area }, salt.to_string(), false)
+        let area = if self.on.is_none() { area.vertical_scroll_offset(0.0) } else { area };
+        List(area, salt.to_string(), false, crate::theme::PANEL_FILL)
     }
 
     /// The focused widget.
@@ -165,15 +171,26 @@ impl Focus {
     /// most in line with it.
     fn vertical(&self, at: usize, d: f32) -> Option<usize> {
         let c = self.last[at].rect;
-        let cands: Vec<usize> = (0..self.last.len())
-            .filter(|&i| i != at && self.last[i].enabled)
-            .filter(|&i| {
-                let r = self.last[i].rect;
-                !same_row(r, c) && (r.center().y - c.center().y) * d > 0.0
-            })
-            .collect();
+        let lines = |towards: f32| -> Vec<usize> {
+            (0..self.last.len())
+                .filter(|&i| i != at && self.last[i].enabled)
+                .filter(|&i| {
+                    let r = self.last[i].rect;
+                    !same_row(r, c) && (r.center().y - c.center().y) * towards > 0.0
+                })
+                .collect()
+        };
+        let mut cands = lines(d);
+        let mut wrapped = false;
+        if cands.is_empty() && self.wrap {
+            // Past the end: the farthest line the other way.
+            cands = lines(-d);
+            wrapped = true;
+        }
         let dy = |i: usize| (self.last[i].rect.center().y - c.center().y).abs();
-        let nearest = *cands.iter().min_by(|&&a, &&b| dy(a).total_cmp(&dy(b)))?;
+        let far = |a: &usize, b: &usize| dy(*a).total_cmp(&dy(*b));
+        let nearest =
+            if wrapped { *cands.iter().max_by(|a, b| far(a, b))? } else { *cands.iter().min_by(|a, b| far(a, b))? };
         let row: Vec<usize> =
             cands.into_iter().filter(|&i| same_row(self.last[i].rect, self.last[nearest].rect)).collect();
         let key = |i: usize| {
@@ -196,6 +213,12 @@ impl Focus {
         }
     }
 
+    /// Focus `id` when it is next drawn (a page reopening where it was
+    /// left), scrolling it into view.
+    pub fn want(&mut self, id: Id) {
+        self.want = Some(id);
+    }
+
     /// Whether the pad or keyboard's focus is on `id` (and shows).
     pub fn is_on(&self, id: Id) -> bool {
         self.show && self.focused() == Some(id)
@@ -205,6 +228,15 @@ impl Focus {
     /// clicked, or activated from the pad.
     pub fn register(&mut self, ui: &egui::Ui, r: &Response) -> bool {
         self.item_with(ui, r, Kind::Button, false) || r.clicked()
+    }
+
+    /// A widget that paints its own focus and reads its own clicks: the
+    /// left and right presses it takes (`steps`: it changes with them,
+    /// else they move across), and whether A was pressed on it.
+    pub fn custom(&mut self, ui: &egui::Ui, r: &Response, steps: bool) -> (i32, bool) {
+        let kind = if steps { Kind::Stepper } else { Kind::Button };
+        let accepted = self.item_with(ui, r, kind, false);
+        (self.step.iter().filter(|s| s.0 == r.id).map(|s| s.1).sum(), accepted)
     }
 
     /// A menu row (`theme::menu_row`): clicked, or activated from the pad.
@@ -247,6 +279,11 @@ impl Focus {
         // A window's first frame sizes it, its widgets disabled.
         let enabled = r.enabled() || ui.is_sizing_pass();
         self.items.push(Item { id: r.id, rect: r.rect, kind, enabled });
+        if self.want == Some(r.id) {
+            self.want = None;
+            self.on = Some((r.id, self.items.len() - 1));
+            self.moved = true;
+        }
         if self.focused() == Some(r.id) {
             if self.moved {
                 // The whole ring in view, not just the row.
@@ -270,6 +307,7 @@ impl Focus {
     /// opened), or the one in the same place if the focused one has gone.
     pub fn end(&mut self) {
         self.last = std::mem::take(&mut self.items);
+        self.want = None;
         let gone = self.on.is_none_or(|(id, _)| !self.last.iter().any(|i| i.id == id));
         if gone && !self.last.is_empty() {
             let from = self.on.map_or(0, |o| o.1.min(self.last.len() - 1));
@@ -288,9 +326,16 @@ pub const LIST_PAD: f32 = 6.0;
 const FADE_H: f32 = 22.0;
 
 /// A scrolling list (`Focus::scroll_area`).
-pub struct List(egui::ScrollArea, String, bool);
+pub struct List(egui::ScrollArea, String, bool, egui::Color32);
 
 impl List {
+    /// What lies behind the list, for its faded edges, where that is not a
+    /// panel.
+    pub fn on(mut self, behind: egui::Color32) -> List {
+        self.3 = behind;
+        self
+    }
+
     /// No room under the last row (a list that wants every point it can get).
     pub fn tight(mut self) -> List {
         self.2 = true;
@@ -300,7 +345,7 @@ impl List {
     pub fn show<R>(self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         let s = crate::theme::scale(ui.ctx());
         let pad = (LIST_PAD * s).round() as i8;
-        let (area, salt, tight) = (self.0, self.1, self.2);
+        let (area, salt, tight, behind) = (self.0, self.1, self.2, self.3);
         let bottom_pad = if tight { 0 } else { pad };
         let out = area.show(ui, |ui| {
             egui::Frame::NONE
@@ -315,11 +360,16 @@ impl List {
         let clip = out.inner_rect;
         let p = ui.painter().with_clip_rect(clip);
         if top {
-            fade(&p, Rect::from_min_size(clip.min, egui::vec2(clip.width(), FADE_H * s)), true);
+            fade(&p, Rect::from_min_size(clip.min, egui::vec2(clip.width(), FADE_H * s)), true, behind);
         }
         if bottom {
             let h = FADE_H * s;
-            fade(&p, Rect::from_min_max(egui::pos2(clip.left(), clip.bottom() - h), clip.right_bottom()), false);
+            fade(
+                &p,
+                Rect::from_min_max(egui::pos2(clip.left(), clip.bottom() - h), clip.right_bottom()),
+                false,
+                behind,
+            );
         }
         out.inner
     }
@@ -332,8 +382,8 @@ pub fn edges_hidden(offset: f32, content: f32, view: f32) -> (bool, bool) {
 }
 
 /// The panel's colour fading out across `r`, solid at the edge it sits on.
-fn fade(p: &egui::Painter, r: Rect, top: bool) {
-    let solid = crate::theme::PANEL_FILL.gamma_multiply(0.9);
+fn fade(p: &egui::Painter, r: Rect, top: bool, behind: egui::Color32) {
+    let solid = behind.gamma_multiply(0.9);
     let clear = egui::Color32::TRANSPARENT;
     let (a, b) = if top { (solid, clear) } else { (clear, solid) };
     let mut mesh = egui::Mesh::default();
