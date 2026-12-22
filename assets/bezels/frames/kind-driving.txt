@@ -54,7 +54,7 @@ bind = v3 lamp.view3
 bind = v3 input.view3 0 1 0.12 1 smooth 60
 bind = v4 lamp.view4
 bind = v4 input.view4 0 1 0.12 1 smooth 60
-# Passed or passing (Sega Rally has the place): both beacons flash three times, fading, when a car passes you; swell once when you pass one.
+# Passed or passing (where the game's table has the place, as Daytona USA's and Sega Rally's do): both beacons flash three times, fading, when a car passes you; swell once when you pass one.
 bind = bl,br event.overtaken 0 1 0 1 pulse 2.5 decay 1400 add
 bind = bl,br event.overtake 0 1 0 0.8 decay 900 add
 # A checkpoint's extension lights the start lamp.

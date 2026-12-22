@@ -114,6 +114,13 @@ class Sidecars(unittest.TestCase):
     def binds(self, text):
         return [l for l in text.splitlines() if l.startswith("bind")]
 
+    def test_the_follow_spans_and_a_seamless_wing_are_written_as_they_are(self):
+        lines = ["extend = top 492-552, 1110-1158", "extend = 725-772 725-876 tile", "extend_max = 21:9",
+                 "wing = left a.png seamless"]
+        text, _ = S.generate(R.parse("source = a\nwindow = 1,2,30,40\n" + "\n".join(lines) + "\n"), set())
+        for line in lines:
+            self.assertIn(line, text.splitlines())
+
     def test_real_signals_come_first_and_the_controls_follow(self):
         text, notes = S.generate(self.r, {"game.speed", "lamp.view1", "lamp.start"})
         b = self.binds(text)

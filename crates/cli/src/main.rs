@@ -763,6 +763,17 @@ mod parse_tests {
     }
 
     #[test]
+    fn a_flag_of_bezel_check_before_the_command_is_refused_by_name() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for flag in ["--out", "--aspect"] {
+            let a = v(&[flag, "16:9", "bezel", "check", "x.png"]);
+            assert!(bezel_misplaced(&a, 2).is_some_and(|m| m.contains(flag)), "{flag}");
+            assert_eq!(bezel_misplaced(&v(&["bezel", "check", "x.png", flag, "16:9"]), 0), None);
+        }
+        assert_eq!(bezel_misplaced(&v(&["--game", "daytona", "bezel", "check", "x.png"]), 2), None);
+    }
+
+    #[test]
     fn the_bezel_command_is_found_after_global_flags() {
         let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(bezel_command_at(&v(&["bezel", "import", "x.png", "--out", "d"])), Some(0));
@@ -823,6 +834,19 @@ fn bezel_command_at(args: &[String]) -> Option<usize> {
     Some(at)
 }
 
+/// Why a flag of a `bezel` command is wrong where it is, before the command at `at`: there
+/// it would be read as another command's.
+fn bezel_misplaced(args: &[String], at: usize) -> Option<&'static str> {
+    let before = |f: &str| args[..at].iter().any(|a| a == f);
+    if before("--out") {
+        return Some("--out goes after `bezel import` (remodel bezel import PATH --out DIR); before the command it would name the output folder of another command, so nothing is written");
+    }
+    if before("--aspect") {
+        return Some("--aspect goes after `bezel check` (remodel bezel check PATH --placement WxH --aspect RULE); before the command it is the render view's, which `bezel` has no use for");
+    }
+    None
+}
+
 fn parse_opts() -> Result<Opts, ExitCode> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // `call VERB --help` and `spine --help` have help of their own.
@@ -847,8 +871,8 @@ fn parse_opts() -> Result<Opts, ExitCode> {
     // `bezel import ... --out DIR` likewise names the bezels folder to write.
     let bezel_at = bezel_command_at(&args);
     if let Some(at) = bezel_at {
-        if args[..at].iter().any(|a| a == "--out") {
-            eprintln!("error: --out goes after `bezel import` (remodel bezel import PATH --out DIR); before the command it would name the output folder of another command, so nothing is written");
+        if let Some(why) = bezel_misplaced(&args, at) {
+            eprintln!("error: {why}");
             return Err(ExitCode::from(2));
         }
     }

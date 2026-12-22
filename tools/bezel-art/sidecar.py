@@ -125,6 +125,9 @@ def generate(r, provided, comments=(), source_name="the recipe"):
     L += [f"layer = {v}" for v in layers]
     L += [f"keep = {v}" for v in r["keep"]]
     L += [f"wing = {v}" for v in r["wing"]]
+    L += [f"extend = {v}" for v in r["extend"]]
+    if r.get("extend_max"):
+        L.append(f"extend_max = {r['extend_max']}")
     if r["lamp"]:
         L.append("# Lamps: x,y,w,h in the art's pixels.")
     for v in r["lamp"]:

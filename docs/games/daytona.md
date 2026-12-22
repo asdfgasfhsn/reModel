@@ -350,8 +350,8 @@ layers"); the data is `crates/romset/src/games/signals/daytona.txt`.
   held from frame 2100 (frame 2300 287, 2400 293, 2500 304, 2600 311, 2700 318,
   2800 270; the gauge's "%" is the km/h glyph). A fixed address in that run
   (Beginner, automatic); *unconfirmed* on the other courses, with a manual
-  gearbox, or in a linked race. The surround's maximum, 320, is the top
-  speed seen rounded up, not a game limit.
+  gearbox, or in a linked race. The surround's maximum is not a game
+  limit: it is chosen from the top speed seen (next item).
 - *Confirmed (by running it, 2026-12-22):* the speed word kept matching the
   speedometer to the top: it read 304 at frame 2500 and 320 (0x140) from about
   frame 2730 to 2760 of a coin-start run with the accelerator held, the digits
