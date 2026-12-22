@@ -54,3 +54,8 @@ bind = hurt1,hurt1p event.hit.p1 0 1 0 1 pulse 2.5 decay 1500
 bind = hurt2,hurt2p event.hit.p2 0 1 0 1 pulse 2.5 decay 1500
 bind = spill event.hit.p1 0 1 0 0.25 decay 700 add
 bind = spill event.hit.p2 0 1 0 0.25 decay 700 add
+# Follow picture: the plain spans of the borders (art pixels across), folded: the beam between the bulbs, the deck clear of the
+# gun cases and the buttons and their shadows. Past 16:9 the short deck spans repeat visibly, so the window stops there.
+extend = top 756-916
+extend = bottom 712-740, 924-966
+extend_max = 16:9

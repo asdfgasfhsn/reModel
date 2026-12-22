@@ -320,8 +320,9 @@ pieces, lamps and images in them included) moves apart as rigid pieces and stays
 against the picture's edges, and the extra width comes only from the plain spans the
 sidecar marks with `extend` lines, folded or tiled. In each band the extra width is
 shared by its fold spans by their widths; tile spans take whole periods first and the
-rest goes to the folds (a band with only tiles gets part periods at the ends of the
-run). A fold span under 200 px takes pixels only in pairs, so that none is stretched by
+rest goes to the folds (a band with only tiles gets part periods: with one span at
+both ends of its run, with more at the band's two ends only, left of the first span and
+right of the last). A fold span under 200 px takes pixels only in pairs, so that none is stretched by
 an odd one: where a band's folds cannot split what the tiles leave, it repeats one
 period fewer and gives the folds the difference, and failing that the window is an art
 pixel narrower than asked. `remodel bezel check` warns of any run of widths more than
@@ -404,9 +405,11 @@ loaded); `wide = wings` only makes Wings the Auto fill, and the Side fill row
 can pick Wings on any frame that ships wing art. **Wings** are drawn when the picture is held, or when the frame
 leaves at least 5% of the window's width on each side (a side narrower than
 the wing shows the wing's inner part). The **marquee** keeps the stricter
-rule: the picture held, or a fifth of the width each side. Held
-includes Fill the screen on a 16:9 display, where a frame's picture is
-narrower than the window: a marquee there takes its height from the picture. (A frame on a 21:9 display
+rule: the picture held, or a fifth of the width each side. Where the
+picture is asked to fill the window (Fill the screen, or a shape that is the
+window's own) a marquee takes nothing from it: it is drawn only if the
+frame leaves room for it above and below. With 4:3 or 16:9 on a wider
+display it takes its height from the picture. (A frame on a 21:9 display
 leaves from a few percent to about 12% each side, by frame, and gets its
 wings where that is 5% or more, or where the picture is held.) The room is judged from the window's size alone, so a given size
 always draws the same and a resize cannot flicker between two. With less

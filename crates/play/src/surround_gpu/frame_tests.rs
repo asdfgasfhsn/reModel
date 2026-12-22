@@ -4,7 +4,8 @@
 
 use super::tests::{gpu, job, read, target};
 use super::*;
-use crate::bezel_frame::{testkit, Fill, Frame, Lighting, Plan, Wide};
+use crate::bezel_frame::{testkit, Draw, Fill, Frame, Layout, Lighting, Plan, Wide};
+use bezel::layout::Row;
 
 /// One window the frame is drawn in.
 #[derive(Clone, Copy)]
@@ -25,10 +26,10 @@ const KEEP: &str = "keep = top 60-130, 300-420\nkeep = bottom 150-250, 400-470\n
 const GLOSS: &str = "gloss = mask.png\n";
 
 fn case(name: &'static str, size: [u32; 2]) -> Case {
-    Case { name, art: [640, 480], sidecar: "", size, wide: Wide::Stretch, aspect: None, mode: Mode::Both, fill: None }
+    Case { name, art: [640, 480], sidecar: "", size, wide: Wide::AsMade, aspect: None, mode: Mode::Both, fill: None }
 }
 
-/// The matrix: stretch, as made, the plain frame, keep spans, each fill at
+/// The matrix: nine slices (`sliced`), as made, the plain frame, kept spans, each fill at
 /// 16:9, 21:9 and 32:9, a marquee, a gloss mask and art scaled down on load.
 fn cases() -> Vec<Case> {
     let mut v = vec![
@@ -66,6 +67,107 @@ fn built(c: &Case) -> (Frame, Plan, [u32; 2], bool) {
     (f, plan, c.size, !c.mode.spill())
 }
 
+/// The layout the reference pictures were composed with: nine slices, the edges stretched to
+/// the picture, `keep` spans at their size, and the picture held to 4/3 (and a hair) of the
+/// art's window. The player has no such layout any more; the pictures are still the only ones
+/// of the fills, wings, marquee and gloss not made by the shader itself. With it, the picture
+/// and the marquee's height. None where the frame is as made or plain.
+fn sliced(c: &Case, f: &Frame, plan: &mut Plan) -> Option<(Layout, [u32; 4], f32)> {
+    let art = f.art_for_test();
+    let win = art.win;
+    let [w, h] = c.size.map(|v| v as f32);
+    let asked = c.aspect.unwrap_or(w / h);
+    if c.wide != Wide::AsMade || (asked / win.aspect() - 1.0).abs() < 0.04 {
+        return None;
+    }
+    let pa = asked.min(win.aspect() * (4.0 / 3.0 + 0.01));
+    (plan.aspect, plan.capped) = (pa, pa < asked - 1e-3);
+    let [aw, ah] = art.size.map(|v| v as f32);
+    let k = aw / c.art[0] as f32;
+    let keep = f.sidecar_for_test().keep.clone().map(|b| b.into_iter().map(|s| s.map(|v| v * k)).collect::<Vec<_>>());
+    let lay = |h: f32| {
+        let (bw, bh) = (aw - win.x1 + win.x0, ah - win.y1 + win.y0);
+        let mut s = (w / aw).min(h / ah);
+        let (full, mut shrink) = (s, 1.0);
+        while shrink > 0.5 && (h - bh * full * shrink).min((w - bw * full * shrink) / pa) < 0.72 * h {
+            shrink -= 0.02;
+        }
+        s *= shrink;
+        let art_r = win.r.min((win.x1 - win.x0).min(win.y1 - win.y0) / 2.0);
+        let r = art_r * s;
+        let ph = (h - bh * s).min((w - bw * s) / pa);
+        let pw = ph * pa;
+        let fr = [(w - pw - bw * s) / 2.0, (h - ph - bh * s) / 2.0, pw + bw * s, ph + bh * s];
+        let pic = [fr[0] + win.x0 * s, fr[1] + win.y0 * s, pw, ph];
+        let x = [fr[0], pic[0] + r, pic[0] + pw - r, fr[0] + fr[2]];
+        let y = [fr[1], pic[1] + r, pic[1] + ph - r, fr[1] + fr[3]];
+        let u = [0.0, (win.x0 + art_r) / aw, (win.x1 - art_r) / aw, 1.0];
+        let v = [0.0, (win.y0 + art_r) / ah, (win.y1 - art_r) / ah, 1.0];
+        let row = |j: usize| {
+            let spans: &[[f32; 2]] = [&keep[0][..], &[], &keep[1][..]][j];
+            let inner = keep_edges(spans, u[1] * aw, u[2] * aw, x[1], x[2], s, aw);
+            let edges = |a: [f32; 4], i: usize| {
+                [a[0], a[1]].into_iter().chain(inner.iter().map(|e| e[i])).chain([a[2], a[3]]).collect::<Vec<_>>()
+            };
+            Row { y: [y[j], y[j + 1]], v: [v[j], v[j + 1]], x: edges(x, 0), u: edges(u, 1) }
+        };
+        Layout { pic, fr, x, y, u, v, rad: r, follow: (0..3).map(row).collect() }
+    };
+    // The marquee's band: with wings on a held picture, 12% of the height at most.
+    let whole = lay(h);
+    let mut top = 0.0;
+    if c.sidecar.contains("marquee") && plan.fill == Fill::Wings && (plan.capped || whole.fr[0] >= w * 0.2) {
+        top = (h * 0.12).min(whole.fr[2] * 0.6 / (600.0 / 50.0)).floor();
+    }
+    let mut l = lay(h - top);
+    l.pic[1] += top;
+    l.fr[1] += top;
+    l.y.iter_mut().for_each(|y| *y += top);
+    l.follow.iter_mut().for_each(|r| r.y.iter_mut().for_each(|y| *y += top));
+    // Wings need room beside the frame, or a held picture.
+    if plan.fill == Fill::Wings && !plan.capped && whole.fr[0] < w * 0.05 {
+        plan.fill = plan.base;
+    }
+    let ph = l.pic[3].round().max(1.0);
+    let pw = (ph * pa).round();
+    let left = (l.pic[0] + l.pic[2] / 2.0 - pw / 2.0).round().max(0.0);
+    let pic = [left, l.pic[1].round(), pw, ph].map(|v| v as u32);
+    Some((l, pic, top))
+}
+
+/// The inner edges of a band's middle column that keep `spans` (art pixels) at scale `s` and
+/// stretch the rest (`sliced`).
+fn keep_edges(spans: &[[f32; 2]], a: f32, b: f32, x1: f32, x2: f32, s: f32, aw: f32) -> Vec<[f32; 2]> {
+    let mut sp: Vec<[f32; 2]> = spans.iter().map(|p| [p[0].max(a), p[1].min(b)]).filter(|p| p[1] > p[0]).collect();
+    sp.sort_by(|p, q| p[0].total_cmp(&q[0]));
+    let mut merged: Vec<[f32; 2]> = Vec::new();
+    for p in sp {
+        match merged.last_mut() {
+            Some(m) if p[0] <= m[1] => m[1] = m[1].max(p[1]),
+            _ => merged.push(p),
+        }
+    }
+    let kept: f32 = merged.iter().map(|p| p[1] - p[0]).sum();
+    let gaps = (b - a) - kept;
+    if merged.is_empty() || gaps < 1.0 {
+        return Vec::new();
+    }
+    let g = (x2 - x1 - kept * s) / gaps;
+    if g < 0.2 * s {
+        return Vec::new();
+    }
+    let (mut x, mut at) = (x1, a);
+    let mut out = Vec::new();
+    for p in merged {
+        x += (p[0] - at) * g;
+        out.push([x, p[0] / aw]);
+        x += (p[1] - p[0]) * s;
+        out.push([x, p[1] / aw]);
+        at = p[1];
+    }
+    out
+}
+
 /// The shader's picture of `draw`: premultiplied RGBA, and the gloss mask's
 /// two channels (RGBA with red and green only) when there is one.
 fn render(
@@ -76,12 +178,16 @@ fn render(
     size: [u32; 2],
     backdrop: bool,
 ) -> Rendered {
+    let draw = f.draw(plan, size[0], size[1], backdrop).expect("a frame for this size");
+    render_draw(device, queue, draw, f.picture(plan, size[0], size[1]), size)
+}
+
+fn render_draw(device: &wgpu::Device, queue: &wgpu::Queue, mut draw: Draw, pic: [u32; 4], size: [u32; 2]) -> Rendered {
     let [w, h] = size;
     let mut s = Surround::new(device, wgpu::TextureFormat::Rgba8Unorm);
     let t = target(device, queue, w, h, |_, _| [0; 4]);
     let mut j = job(Mode::Art);
-    j.pic = f.picture(plan, w, h);
-    let mut draw = f.draw(plan, w, h, backdrop).expect("a frame for this size");
+    j.pic = pic;
     // The whole window is drawn, not just the borders.
     draw.middle = true;
     let seams = draw.seams();
@@ -258,8 +364,14 @@ fn slug(name: &str) -> String {
 /// The shader's picture of a case against `want`: the frame, and its gloss
 /// mask where it has one.
 fn check(device: &wgpu::Device, queue: &wgpu::Queue, c: &Case, want: &Want, worst: &mut Diff) {
-    let (f, plan, size, backdrop) = built(c);
-    let got = render(device, queue, &f, plan, size, backdrop);
+    let (f, mut plan, size, backdrop) = built(c);
+    let got = match sliced(c, &f, &mut plan) {
+        Some((l, pic, top)) => {
+            let draw = f.draw_laid(plan, size[0], size[1], backdrop, (l, pic, top)).expect("a frame for this size");
+            render_draw(device, queue, draw, pic, size)
+        }
+        None => render(device, queue, &f, plan, size, backdrop),
+    };
     let d = compare(&got.rgba, &want.frame, size[0], &got.seams, TOL);
     report(c.name, "frame", &d);
     dump(c.name, size[0], size[1], &got.rgba, &want.frame);
@@ -451,6 +563,47 @@ fn a_wing_takes_the_frames_room_light() {
     let (wing_lit, frame_lit) = run(Lighting::Cabinet);
     assert!(frame_lit < frame_off, "a dark picture dims the frame: {frame_lit} < {frame_off}");
     assert!(wing_lit < wing_off, "and the wing beside it: {wing_lit} < {wing_off}");
+}
+
+/// Above a seamless wing (under a marquee's band) is the bare wall, lit as the wall beyond the
+/// wing is, going over to the frame's light: no step at the wing's outer edge or the frame's.
+#[test]
+fn the_wall_above_a_seamless_wing_is_lit_as_the_wall_beside_it() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let c = Case {
+        sidecar: "wing = both Wing.png seamless\nmarquee = Sign.png\n",
+        fill: Some(Fill::Wings),
+        mode: Mode::Art,
+        ..case("wing", [3840, 1080])
+    };
+    let (f, plan, size, backdrop) = built(&c);
+    let [w, h] = size;
+    let draw = f.draw(plan, w, h, backdrop).expect("a frame");
+    let (left, right) = (draw.params[8].round() as u32, (draw.params[8] + draw.params[10]).round() as u32);
+    let top = draw.params[9].round() as u32;
+    assert!(top > 8, "{top}");
+    let mut s = Surround::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let t = target(&device, &queue, w, h, |_, _| [230, 230, 230, 255]);
+    let mut j = job(Mode::Art);
+    j.pic = f.picture(plan, w, h);
+    j.wall = draw.side;
+    j.frame = Some(draw);
+    j.light = Lighting::Showroom;
+    s.draw(&device, &queue, &t, &j);
+    let rgba = read(&device, &queue, &t);
+    let lum = |x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        rgba[i..i + 3].iter().map(|&v| v as i32).sum::<i32>()
+    };
+    let y = top / 2;
+    let (mut most, mut at) = (0, 0);
+    for x in (2..left + 12).chain(right - 12..w - 2) {
+        let d = (lum(x, y) - lum(x - 1, y)).abs();
+        if d > most {
+            (most, at) = (d, x);
+        }
+    }
+    assert!(most <= 6, "a step of {most} at x {at}, y {y}");
 }
 
 /// A fill that is dark paints the side columns and a spill leaves them to

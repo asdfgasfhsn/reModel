@@ -172,7 +172,7 @@ impl Placement {
 /// player would draw them, and a lamp or image on a wing is listed in `wing_boxes`, not placed.
 fn placement_json(frame: &std::path::Path, o: &Placement) -> Result<String, String> {
     use bezel::layout::{
-        fit_follow, held_short, layout_top, marquee_top, outside, picture_top, wings_drawn, Fit, PARKED,
+        asks_to_fill, fit_follow, held_short, layout_top, marquee_top, outside, picture_top, wings_drawn, Fit, PARKED,
     };
     use bezel::sidecar::Fill;
     use serde_json::{json, Map, Value};
@@ -200,13 +200,12 @@ fn placement_json(frame: &std::path::Path, o: &Placement) -> Result<String, Stri
     j.insert("picture_aspect".into(), json!(round2(pa)));
     j.insert("wide".into(), json!(o.wide.name()));
     let solve = matches!(o.aspect, Ok(bezel::layout::AspectRule::Fit));
-    let Some((fit, aspect, asked)) = fit_follow(&art, side.stretch, o.wide, pa, solve, (o.size[0], o.size[1])) else {
+    let Some((fit, aspect, asked)) = fit_follow(&art, o.wide, pa, solve, (o.size[0], o.size[1])) else {
         j.insert("fit".into(), Value::Null);
         return Ok(Value::Object(j).to_string());
     };
     let fit_name = match fit {
         Fit::Made => "made",
-        Fit::Stretch => "stretch",
         Fit::Procedural => "plain",
         Fit::Follow => "follow",
     };
@@ -224,7 +223,8 @@ fn placement_json(frame: &std::path::Path, o: &Placement) -> Result<String, Stri
         .map(|(p, _)| p.size);
     let fill_wings = Fill::resolve(o.fill, side.wide, wing_loaded, false) == Fill::Wings;
     let wings = fill_wings && wings_drawn(&art, fit, o.size[0], o.size[1], aspect, capped);
-    let top = marquee_top(&art, fit, (o.size[0], o.size[1]), aspect, capped, fill_wings, marquee);
+    let fills = asks_to_fill(pa, solve, (o.size[0], o.size[1]));
+    let top = marquee_top(&art, fit, (o.size[0], o.size[1]), aspect, capped, fills, fill_wings, marquee);
     j.insert("wings".into(), json!(wings));
     j.insert("marquee".into(), json!(top >= 1.0));
     j.insert("top".into(), json!(top));
@@ -504,16 +504,15 @@ mod tests {
     fn the_marquee_offset_is_the_players() {
         let txt = format!("{TXT}wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
         let (_d, p) = frame("marquee", &txt);
-        let j = json(&p, [3840, 1080], None, Some("made"));
+        let j = json(&p, [3840, 1080], Some("16:9"), Some("made"));
         assert_eq!(
             (j["capped"].as_bool(), j["wings"].as_bool(), j["marquee"].as_bool()),
             (Some(true), Some(true), Some(true))
         );
         // The player's rule: the lesser of 12% of the height and 0.6 of the frame's width over
         // the sign's shape (10:1), whole pixels, with the frame laid out in what is left below.
-        let (art, side, _) = bezel::frame::load_art_notes(&p).unwrap();
-        let (fit, aspect) =
-            bezel::layout::fit_for(&art.win, side.stretch, bezel::layout::Wide::AsMade, 32.0 / 9.0).unwrap();
+        let (art, _, _) = bezel::frame::load_art_notes(&p).unwrap();
+        let (fit, aspect) = bezel::layout::fit_for(&art.win, bezel::layout::Wide::AsMade, 16.0 / 9.0).unwrap();
         let fr_w = bezel::layout::layout(&art, fit, 3840.0, 1080.0, aspect).fr[2];
         let want = (1080.0f32 * 0.12).min(fr_w * 0.6 / 10.0).floor();
         assert!(want >= 1.0);
@@ -522,26 +521,47 @@ mod tests {
         assert_eq!(j["frame"]["h"].as_f64(), Some(1080.0 - want as f64));
     }
 
+    /// Where the picture is asked to fill the window a marquee takes nothing from it: the
+    /// frame and the picture are where they are without one.
+    #[test]
+    fn a_marquee_never_shrinks_a_picture_asked_to_fill_the_window() {
+        let txt = format!("{TXT}wide = wings\nwing = both Wing.png\n");
+        let (_d, plain) = frame("fill-plain", &txt);
+        let (_e, sign) = frame("fill-sign", &format!("{txt}marquee = Sign.png\n"));
+        for (size, aspect) in [([1920, 1080], None), ([3840, 1080], None), ([1920, 1080], Some("16:9"))] {
+            for wide in ["follow", "made"] {
+                let (a, b) = (json(&plain, size, aspect, Some(wide)), json(&sign, size, aspect, Some(wide)));
+                assert_eq!(b["capped"].as_bool(), Some(true), "{size:?} {wide}");
+                assert_eq!((&a["frame"], &a["picture"]), (&b["frame"], &b["picture"]), "{size:?} {wide}");
+                assert_eq!(b["marquee"].as_bool(), Some(false), "{size:?} {wide}");
+            }
+        }
+        // A window taller than the frame has the room already: drawn, and nothing gets smaller.
+        let (a, b) = (json(&plain, [1000, 1080], None, None), json(&sign, [1000, 1080], None, None));
+        assert_eq!((&a["picture"]["w"], &a["picture"]["h"]), (&b["picture"]["w"], &b["picture"]["h"]));
+    }
+
     #[test]
     fn the_wings_flag_follows_the_players_rule() {
-        let wings = |txt: &str, size: [u32; 2], wide: &str, fill: Option<&str>| {
+        let wings = |txt: &str, size: [u32; 2], shape: &str, fill: Option<&str>| {
             let (_d, p) = frame("wings", txt);
             // 4:3 in a wider window: not held to a cap, so only the room at the sides counts.
-            let aspect = (wide == "4:3").then_some("4:3");
-            let j = json_fill(&p, size, aspect, Some("stretch"), fill);
+            let j = json_fill(&p, size, Some(shape), None, fill);
             (j["wings"].as_bool().unwrap(), j["marquee"].as_bool().unwrap())
         };
         let base = format!("{TXT}wing = both Wing.png\nmarquee = Sign.png\n");
         // Declared, but the sidecar's `wide` is dark: not wings. The player's choice beats it.
         let dark = format!("{base}wide = dark\n");
-        assert_eq!(wings(&dark, [3840, 1080], "stretch", None), (false, false));
-        assert_eq!(wings(&dark, [3840, 1080], "stretch", Some("wings")), (true, true));
+        assert_eq!(wings(&dark, [3840, 1080], "16:9", None), (false, false));
+        assert_eq!(wings(&dark, [3840, 1080], "16:9", Some("wings")), (true, true));
+        // Filling the window: the wings, but no marquee, which would shrink the picture.
+        assert_eq!(wings(&dark, [3840, 1080], "fit", Some("wings")), (true, false));
         // A marquee without wings: nothing is drawn.
         let none = format!("{TXT}marquee = Sign.png\nwide = wings\n");
-        assert_eq!(wings(&none, [3840, 1080], "stretch", None), (false, false));
+        assert_eq!(wings(&none, [3840, 1080], "16:9", None), (false, false));
         // A wing that fails the shape check does not count either.
         let bad = format!("{TXT}wing = both Sign.png\nwide = wings\n");
-        assert_eq!(wings(&bad, [3840, 1080], "stretch", None), (false, false));
+        assert_eq!(wings(&bad, [3840, 1080], "16:9", None), (false, false));
         // Not capped: wings need 5% of the width free each side (12.5% here, short of the
         // marquee's 20%); a window with 2% each side has none.
         let w = format!("{base}wide = wings\n");

@@ -67,5 +67,7 @@ bind = spill game.time_low 0 1 0 0.3 smooth 400 add
 # Follow picture: the plain spans of the borders (art pixels across). Fold: mirrored back and forth. Tile: whole periods.
 extend = top 520-650, 1022-1152
 extend = top 753-920 tile
-extend = 725-772 725-876 tile
+# (The ledge over the checker strip, then the strip: whole pairs of checks from its two ends, so a cut check is at a post.)
+extend = 725-736 520-650, 1022-1152
+extend = 736-772 390-541, 1131-1282 tile
 extend = bottom 622-738, 934-974

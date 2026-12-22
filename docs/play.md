@@ -4385,6 +4385,21 @@ briefly (and fullscreen on and off): it is not for a machine in use.
 `GAMES=launcher` runs the game list instead, moved along by `--nav`, so
 the previews draw with each change; `SOUND=1` keeps the sound on.
 
+*Memory over a long run (2026-12-23, Linux, NVIDIA, 1920x1080 off screen):* no leak
+found. Three 45-minute runs of vcop2, sampled every 5 s: private memory rises for
+the first 8 to 15 minutes, as each setting is first used, then stays level.
+
+| Run | Changes | at 8 min | at 25 min | at 43 min |
+|---|---|---|---|---|
+| 250 ms apart | 10,190 | 582 MiB | 586 MiB | 586 MiB |
+| 60 ms apart | 38,212 | 590 MiB | 596 MiB | 595 MiB |
+| 60 ms apart, `MALLOC_ARENA_MAX=1` | 38,216 | 531 MiB | 535 MiB | 534 MiB |
+
+Nearly four times the changes end 9 MiB higher, so the growth does not follow the
+changes. GPU memory, threads and open files go up and down without a trend. A run of a
+few minutes sees only the rise. daytona was run for 15 minutes only, where its
+growth was still slowing; other games and drivers were not measured.
+
 *Result (2026-12-06, an RTX 2080 SUPER on NVIDIA's Vulkan driver, Hyprland on
 Wayland, the JIT on):* no hang, crash or panic. 40 runs and about 16,000
 changes: 250 ms apart, 60 s each, three seeds of srallyc, daytona, topskatr,

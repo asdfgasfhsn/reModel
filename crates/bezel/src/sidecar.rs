@@ -29,8 +29,8 @@ pub struct ExtendLine {
     pub tile: bool,
 }
 
-/// What fills the space beside a frame that has reached its stretch limit
-/// (a display wider than the frame can be stretched to; sidecar `wide`).
+/// What fills the space beside a frame that is as wide as it goes (a
+/// display wider than the frame can follow; sidecar `wide`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fill {
     /// The plain backdrop.
@@ -172,18 +172,15 @@ impl Lighting {
 }
 
 /// A frame's optional notes file, `<frame name>.txt` beside it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sidecar {
-    /// `stretch = no`: draw the generated frame, not stretched art, when
-    /// the picture's shape differs from the window's.
-    pub stretch: bool,
     /// `window = x,y,w,h` in the art's pixels, for when the alpha does not
     /// say where the window is.
     pub window: Option<[f32; 4]>,
     pub lighting: Option<Lighting>,
     /// `keep = top|bottom X0-X1, ...`: spans of the top and bottom borders,
-    /// in art pixels across, that keep their size when the frame stretches
-    /// (a deck, a row of buttons); the parts between them take the stretch.
+    /// in art pixels across. Read and checked, not applied: they were the
+    /// retired Stretch frame's.
     pub keep: [Vec<[f32; 2]>; 2],
     /// `extend = top|bottom|Y0-Y1 SPANS [tile]` (repeatable): plain spans of the borders
     /// that supply the extra width when the window follows a wider picture.
@@ -192,7 +189,7 @@ pub struct Sidecar {
     /// None: the fold limit of each band.
     pub extend_max: Option<f32>,
     /// `wide = dark|spill|wings`: what fills the space beside a frame
-    /// past its stretch limit. None: spill with the surround's Spill or
+    /// as wide as it goes. None: spill with the surround's Spill or
     /// Both, else dark.
     pub wide: Option<Fill>,
     /// `wing` lines: left and right side panels.
@@ -205,24 +202,6 @@ pub struct Sidecar {
     /// Version 1 (experimental): the layers, lamps and bindings
     /// (`layer`, `lamp`, `image`, `bind`; `crate::surround`).
     pub spec: std::sync::Arc<crate::spec::Spec>,
-}
-
-impl Default for Sidecar {
-    fn default() -> Self {
-        Sidecar {
-            stretch: true,
-            window: None,
-            lighting: None,
-            keep: Default::default(),
-            extend: Vec::new(),
-            extend_max: None,
-            wide: None,
-            wings: [None, None],
-            marquee: None,
-            gloss: None,
-            spec: Default::default(),
-        }
-    }
 }
 
 /// `line` without its comment: from the first `#`, except the colour of a
@@ -263,7 +242,8 @@ impl Sidecar {
             let raw = v.trim().trim_matches('"');
             let (k, v) = (k.trim().to_ascii_lowercase(), raw.to_ascii_lowercase());
             let ok = match k.as_str() {
-                "stretch" => yes_no(&v).map(|b| s.stretch = b).is_some(),
+                // (Read and ignored: the retired Stretch frame's.)
+                "stretch" => yes_no(&v).is_some(),
                 "window" => {
                     let n: Vec<f32> = v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
                     let good = n.len() == 4 && v.split(',').count() == 4 && n[2] > 0.0 && n[3] > 0.0;
