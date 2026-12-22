@@ -1,11 +1,154 @@
-//! Screen: for now, the way to the menu's own page.
+//! Screen: the picture's shape in the window, and the frame around it.
 
-use super::{Cx, Out};
-use crate::kit::spec::Row;
-use crate::menu::{Page, Tab};
+use super::{Cx, Did, Out};
+use crate::bezel_frame::{Fill, Lighting, Wide};
+use crate::kit::spec::{Control, Entry, Row};
+use crate::kit::Value;
+use crate::menu::{bezel_dims, LIGHT_UNAVAILABLE};
+use crate::settings::Aspect;
 
-pub(super) fn build(_: &Cx, out: &mut Out) {
-    let row = Row::link("screen", "Screen", "").help("Screen shape, fullscreen and the frame around the picture.");
-    let rows = vec![out.goto(row, Page::Settings, Tab::Display)];
-    out.group("", rows);
+/// A frame's file as the row names it: the built-in ones without their code
+/// names.
+fn frame_name(file: &str) -> String {
+    match file.strip_prefix(crate::bezel_frame::BUILT_IN) {
+        None => file.to_string(),
+        Some(name) => {
+            let name = match name {
+                "kind-driving" => "Driving cabinet",
+                "kind-gun" => "Gun cabinet",
+                name => name,
+            };
+            format!("{name} (built-in)")
+        }
+    }
+}
+
+pub(super) fn build(cx: &Cx, out: &mut Out) {
+    shape(cx, out);
+    frame(cx, out);
+}
+
+fn shape(cx: &Cx, out: &mut Out) {
+    let (s, view) = (cx.s, cx.view);
+    let shapes = [(Aspect::Four3, "4:3"), (Aspect::Wide169, "16:9"), (Aspect::Fit, "Fill the screen")];
+    let shapes = shapes.iter().map(|(v, n)| (*v, n.to_string())).collect();
+    let help = "The shape of the game's picture; the frame widens to fit it.";
+    let mut row = out.pick(cx, ("wide", "Screen shape"), &["wide"], shapes, &s.aspect, help, |t, v| t.s.aspect = v);
+    if let (Entry::Row(row), Some(note)) = (&mut row, view.shape.note) {
+        row.scope_line = Some(note.text());
+    }
+    let mut rows = vec![row];
+    let (id, help) = (("hud_edges", "HUD position"), "Where the score and speed go on a wide screen.");
+    rows.push(if s.aspect.wide() {
+        let list = vec![(true, "At the edges".to_string()), (false, "Centred".to_string())];
+        out.pick(cx, id, &["hud_edges"], list, &s.hud_edges, help, |t, v| t.s.hud_edges = v)
+    } else {
+        out.unavailable(cx, id, &["hud_edges"], "The picture is 4:3", help)
+    });
+    let help = "Fills the screen. F11 does the same at any time.";
+    let mut full =
+        out.switch(cx, ("fullscreen", "Fullscreen"), &[], cx.fullscreen, help, |t, v| *t.prefs.fullscreen = v);
+    if let Entry::Row(row) = &mut full {
+        *row = row.clone().every_game();
+    }
+    rows.push(full);
+    if cx.can_link() {
+        let (id, help) = (("link_layout", "Link play layout"), "How two players share the window.");
+        rows.push(if view.playing.is_some() && view.link != Some(2) {
+            let why = if view.link.is_some() { "Two players only" } else { "Not in a link game" };
+            out.unavailable(cx, id, &["link_layout"], why, help)
+        } else {
+            let list = crate::link::Layout::ALL.iter().map(|l| (*l, l.label().to_string())).collect();
+            out.pick(cx, id, &["link_layout"], list, &s.link_layout, help, |t, v| t.s.link_layout = v)
+        });
+    }
+    out.group("Shape", rows);
+}
+
+fn frame(cx: &Cx, out: &mut Out) {
+    let (s, view) = (cx.s, cx.view);
+    let dims = bezel_dims(s, view);
+    // A file named by --bezel or a settings file shows as itself even when
+    // the list does not have it.
+    let mut files = view.bezel_files.to_vec();
+    if !s.bezel_frame.is_empty() && !files.contains(&s.bezel_frame) {
+        files.push(s.bezel_frame.clone());
+    }
+    let auto = match (view.frame_name, view.bezel_files.first()) {
+        (Some(f), _) => format!("Auto: {}", frame_name(f)),
+        (None, Some(f)) if view.frame_loading || !s.bezel => format!("Auto: {}", frame_name(f)),
+        (None, _) if view.has_bezel => "Auto: strips".to_string(),
+        (None, _) => "Auto".to_string(),
+    };
+    let names: Vec<String> = ["Off".to_string(), auto].into_iter().chain(files.iter().map(|f| frame_name(f))).collect();
+    let at = match (s.bezel, files.iter().position(|f| *f == s.bezel_frame)) {
+        (false, _) => 0,
+        (true, Some(i)) => i + 2,
+        (true, None) => 1,
+    };
+    let help = "Art around the picture. Auto takes the first found for the game; yours go in the bezels folder.";
+    let mut rows = vec![match dims[0] {
+        Some(why) => out.unavailable(cx, ("frame", "Frame"), &["bezel", "bezel_frame"], why, help),
+        None => {
+            let row = Row::new("frame", "Frame", Control::List { choices: names, at }).help(help);
+            out.row(cx, row, &["bezel", "bezel_frame"], move |t, did| {
+                if let Did::Set(Value::Index(i)) = did {
+                    t.s.bezel = *i != 0;
+                    t.s.bezel_frame = i.checked_sub(2).and_then(|i| files.get(i)).cloned().unwrap_or_default();
+                }
+            })
+        }
+    }];
+    let (id, help) = (("lighting", "Frame lighting"), "Lights the frame from the picture.");
+    rows.push(match dims[2] {
+        Some(why) => {
+            let why = if why == LIGHT_UNAVAILABLE { "Not on this display" } else { why };
+            out.unavailable(cx, id, &["lighting"], why, help)
+        }
+        None => {
+            let auto = format!("Auto ({})", view.light_hint.unwrap_or_default().label());
+            let mut list = vec![(None, auto)];
+            list.extend(Lighting::ALL.iter().map(|l| (Some(*l), l.label().to_string())));
+            out.pick(cx, id, &["lighting"], list, &s.lighting, help, |t, v| t.s.lighting = v)
+        }
+    });
+    let glows = crate::surround::Glow::ALL.iter().map(|g| (*g, g.label().to_string())).collect();
+    let help = "The picture carried outwards as light, behind any frame.";
+    rows.push(
+        out.pick(cx, ("edge_glow", "Edge glow"), &["edge_glow"], glows, &s.edge_glow, help, |t, v| t.s.edge_glow = v),
+    );
+    let (id, help) =
+        (("bezel_wide", "Frame fit"), "For a wider picture: widen the frame, keep its window, or draw a plain one.");
+    rows.push(match dims[3] {
+        Some(why) => out.unavailable(cx, id, &["bezel_wide"], why, help),
+        None => {
+            let list = Wide::ALL.iter().map(|w| (*w, w.label().to_string())).collect();
+            let mut row = out.pick(cx, id, &["bezel_wide"], list, &s.bezel_wide, help, |t, v| t.s.bezel_wide = v);
+            if let (Entry::Row(row), true) = (&mut row, s.bezel_wide == Wide::Follow && view.shape.no_spans) {
+                row.scope_line = Some("This frame is made for 4:3. Plain frame gives a wider picture.".into());
+            }
+            row
+        }
+    });
+    let (id, help) = (("bezel_fill", "Side fill"), "What fills the sides of a very wide display.");
+    rows.push(match dims[4] {
+        Some(why) => out.unavailable(cx, id, &["bezel_fill"], why, help),
+        None => {
+            let hint = view.fill_hint.unwrap_or(if s.edge_glow == crate::surround::Glow::On {
+                Fill::Spill
+            } else {
+                Fill::Dark
+            });
+            let wings = view.has_wings || view.system.is_some();
+            let mut list = vec![(None, format!("Auto ({})", hint.label()))];
+            list.extend(
+                Fill::ALL
+                    .iter()
+                    .filter(|f| **f != Fill::Wings || wings || s.bezel_fill == Some(**f))
+                    .map(|f| (Some(*f), f.label().to_string())),
+            );
+            out.pick(cx, id, &["bezel_fill"], list, &s.bezel_fill, help, |t, v| t.s.bezel_fill = v)
+        }
+    });
+    out.group("Frame", rows);
 }

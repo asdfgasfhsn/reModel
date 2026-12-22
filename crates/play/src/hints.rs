@@ -5,6 +5,16 @@
 
 use crate::settings::{GameSettings, Preset, MAX_RUN_AHEAD};
 
+/// A strength row's choices, with the one set by flag or file that isn't
+/// among them.
+pub fn with_current(list: &[(u8, &str)], now: u8) -> Vec<(u8, String)> {
+    let mut out: Vec<(u8, String)> = list.iter().map(|(n, t)| (*n, t.to_string())).collect();
+    if !out.iter().any(|o| o.0 == now) {
+        out.push((now, format!("{now}%")));
+    }
+    out
+}
+
 /// The CRT row's choices (strength in percent, label).
 pub const CRT: [(u8, &str); 4] = [(0, "Off"), (30, "Light"), (60, "Medium"), (100, "Strong")];
 

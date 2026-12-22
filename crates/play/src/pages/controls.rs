@@ -9,13 +9,13 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
     if cx.view.game.is_some() {
         let row = Row::link("controls", "Controls", "")
             .help("This game's buttons and axes, steering and rumble, and the controller check.");
-        rows.push(out.goto(row, Page::Controls, Tab::Display));
+        rows.push(out.goto(cx, row, Page::Controls, Tab::Display));
     } else {
         let row = Row::link("steering", "Steering and rumble", "")
             .help("Steering feel, pedals, sticks and rumble, for every game.");
-        rows.push(out.goto(row, Page::Steering, Tab::Display));
+        rows.push(out.goto(cx, row, Page::Steering, Tab::Display));
         let row = Row::link("players", "Players", "").help("Which controller is which player.");
-        rows.push(out.goto(row, Page::Players, Tab::Display));
+        rows.push(out.goto(cx, row, Page::Players, Tab::Display));
     }
     out.group("", rows);
 }

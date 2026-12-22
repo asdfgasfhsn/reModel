@@ -49,6 +49,9 @@ mod steering;
 mod system;
 use crate::theme::{self, Chip, Level, Toasts};
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Shape, Stroke};
+pub(crate) use picture::{
+    bezel_dims, lighting_note, render_choices, render_help, render_label, State as PictureState, LIGHT_UNAVAILABLE,
+};
 use romset::bindings::{Bindings, Slot};
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime};
@@ -393,14 +396,14 @@ pub struct Keeps {
 }
 
 /// Smooth shading's crease angles besides the game's own, in degrees.
-const CREASES: [u8; 4] = [20, 30, 40, 60];
+pub(crate) const CREASES: [u8; 4] = [20, 30, 40, 60];
 
 /// Material maps' rules: relief strengths and the faithful rule (`off`).
 pub const RELIEF: [(&str, &str); 5] = [("1", "1"), ("2", "2"), ("4", "4"), ("8", "8"), ("faithful", "off")];
 
 /// The label of one more relief choice when `r` is none of [`RELIEF`]'s
 /// ("custom (1.5)"), so the menu shows the strength in effect.
-fn custom_relief(r: gpu::Relief) -> Option<String> {
+pub(crate) fn custom_relief(r: gpu::Relief) -> Option<String> {
     (!RELIEF.iter().any(|(_, v)| gpu::Relief::parse(v) == Some(r))).then(|| format!("custom ({})", r.name()))
 }
 
@@ -887,7 +890,7 @@ impl Menu {
         // The settings screen reads its own keys and presses (`Pages::feed`).
         if self.page == Page::Pages {
             let mut prefs = prefs;
-            match self.pages.show(ctx, settings, &mut prefs, view, &mut actions) {
+            match self.pages.show(ctx, settings, &mut prefs, view, &mut actions, &mut self.picture) {
                 Some(Leave::Back) if self.direct || self.system => actions.push(Action::Resume),
                 Some(Leave::Back) => self.back_to_pause(),
                 Some(Leave::To(page, tab)) => {

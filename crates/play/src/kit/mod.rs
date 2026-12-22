@@ -246,6 +246,15 @@ impl Kit {
         self.st.pictures.insert(id, texture);
     }
 
+    /// The texts the last frame cut short: names, values, reasons, help and
+    /// headings, for the tests of the pages.
+    #[cfg(test)]
+    pub fn cut_short(&self) -> Vec<String> {
+        use log::Role::{Heading, Help, Name, Reason, Value};
+        let cut = |t: &&log::Text| t.elided && matches!(t.role, Name | Value | Reason | Help | Heading);
+        self.log.texts.iter().filter(cut).map(|t| format!("{:?} {:?}", t.role, t.text)).collect()
+    }
+
     /// The input used last: which caps the screen shows.
     pub fn source(&self) -> Source {
         self.st.source
