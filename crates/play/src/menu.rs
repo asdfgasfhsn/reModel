@@ -4153,14 +4153,17 @@ mod tests {
         r
     }
 
-    /// A rig on the Rumble tab.
+    /// A rig on the Rumble tab (macOS has none).
+    #[cfg(not(target_os = "macos"))]
     fn controllers_rig(id: &str) -> Rig {
         steering_rig(id, steering::SteerTab::Rumble)
     }
 
     /// The rows before Rumble on its tab: none.
+    #[cfg(not(target_os = "macos"))]
     const ROWS_BEFORE_RUMBLE: usize = 0;
 
+    #[cfg(not(target_os = "macos"))]
     fn a_pad() -> RumbleView {
         RumbleView {
             pad: Some(RumblePad { name: "Test Pad".into(), player: Some(1) }),

@@ -2807,6 +2807,7 @@ dependencies = [
  "mdns-sd",
  "remodel-model2",
  "remodel-romset",
+ "socket2",
 ]
 
 [[package]]
