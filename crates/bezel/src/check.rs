@@ -720,7 +720,7 @@ mod tests {
         assert!(r.mentions("daytona is a set name"));
         assert!(r.mentions("streaks <- game.speed"));
         assert!(r.mentions("[in the table]"));
-        assert!(r.mentions("lamps (1 of 16)"));
+        assert!(r.mentions("lamps (1 of 32)"));
     }
 
     /// The new bind words are read, shown in the report, and checked against the game's table

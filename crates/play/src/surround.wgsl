@@ -14,7 +14,7 @@
 //            middle never runs it.
 // Colours are display values (the surface isn't sRGB), blended premultiplied.
 
-const MAX_LAMPS: u32 = 16u;
+const MAX_LAMPS: u32 = 32u;
 
 struct Params {
     // Target size in pixels.
@@ -29,8 +29,8 @@ struct Params {
     // Easing, per-channel cap, snap (1: take the picture at once), lamps.
     ease: vec4f,
     // Each lamp's rectangle in pixels, and its colour with its value.
-    lamp_rect: array<vec4f, 16>,
-    lamp_col: array<vec4f, 16>,
+    lamp_rect: array<vec4f, 32>,
+    lamp_col: array<vec4f, 32>,
     // Lighting (surround_light.wgsl): glow, reflection, glare and room light
     // strengths; the screen shadow's, the width of the dark fill on each
     // side of the frame (0: none) and the wall glow's strength; the built-in
@@ -50,7 +50,7 @@ struct Params {
     // it is on (0 art, 1 left, 2 right: its outer part fades), and each lamp's columns.
     img_map: array<vec4f, 16>,
     img_side: array<vec4f, 4>,
-    lamp_clip: array<vec4f, 16>,
+    lamp_clip: array<vec4f, 32>,
     // Where each image's four strips are in the bake (surround_frame.wgsl, `strip_org`).
     img_bake: array<vec4f, 64>,
 }

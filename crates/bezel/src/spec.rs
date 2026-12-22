@@ -4,7 +4,7 @@
 
 /// Limits of a frame's sidecar: layers, lamps and binds.
 pub const MAX_LAYERS: usize = 16;
-pub const MAX_LAMPS: usize = 16;
+pub const MAX_LAMPS: usize = 32;
 pub const MAX_IMAGES: usize = 16;
 pub const MAX_BINDS: usize = 128;
 

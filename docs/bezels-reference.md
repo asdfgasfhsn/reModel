@@ -271,7 +271,7 @@ Names and values:
   `streaks`, `spill`, a lamp or an image of the file (`a,b,c` is several, each once: one bind for each), and a signal from the
   list in "Surround layers".
 
-Limits: 16 layers, 16 lamps, 16 images, 128 binds (a list of targets counts each) and 16 `keep` spans for each of the
+Limits: 16 layers, 32 lamps, 16 images, 128 binds (a list of targets counts each) and 16 `keep` spans for each of the
 top and bottom borders; wings and the marquee are scaled down once to 2048
 pixels on a side and images to 1024. Entries past a limit are dropped and reported in one line
 (`bezel: FILE.txt: N entries over the limits ... were ignored`), however many
@@ -524,7 +524,7 @@ A lamp keeps its whole shape and is clipped by columns to the visible wing, with
 few pixels' fade at each edge. An image on a wing is drawn over the wing's shadow
 next to the frame and over the marquee, not under them: the shadow and the marquee
 are part of the baked frame, and an image's opacity changes each frame. Names, binds and
-the limits (16 lamps, 16 images in all) are as for any other. `remodel bezel
+the limits (32 lamps, 16 images in all) are as for any other. `remodel bezel
 check` makes it an error to say `on left` or `on right` with no `wing` line for
 that side, and warns when a box leaves the wing's picture. Boxes on a wing
 are not judged against the art or its window.

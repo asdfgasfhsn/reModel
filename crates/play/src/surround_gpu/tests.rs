@@ -1213,3 +1213,42 @@ fn a_target_without_copy_src_draws_without_the_copy() {
     s.draw(&device, &queue, &t, &j);
     assert!(s.primed);
 }
+
+/// The Rust offsets of the `Params` block and the WGSL struct agree: the struct's fields, laid out
+/// as WGSL does (a vec2f, then vec4f and arrays of them, which align to 4 floats), start where
+/// the constants say and end at `PARAMS_F32`. No GPU needed.
+#[test]
+fn params_layout_matches_wgsl() {
+    let src = include_str!("../surround.wgsl");
+    let body = src.split("struct Params {").nth(1).unwrap().split("\n}").next().unwrap();
+    let mut at = std::collections::HashMap::new();
+    let mut off = 0usize;
+    for line in body.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")) {
+        let (name, ty) = line.trim_end_matches(',').split_once(':').unwrap();
+        let (name, ty) = (name.trim(), ty.trim());
+        if ty != "vec2f" {
+            off = off.next_multiple_of(4);
+        }
+        at.insert(name.to_string(), off);
+        off += if ty == "vec2f" {
+            2
+        } else if ty == "vec4f" {
+            4
+        } else {
+            let n: usize = ty.strip_prefix("array<vec4f, ").unwrap().trim_end_matches('>').parse().unwrap();
+            n * 4
+        };
+    }
+    assert_eq!(off, PARAMS_F32, "the struct's size in floats");
+    assert_eq!(off % 4, 0);
+    // `pic` follows `size` at 4 (a vec4f aligns to 16 bytes); misc and ease are written by index.
+    assert_eq!((at["pic"], at["misc"], at["ease"], at["lamp_rect"]), (4, 8, 12, P_LAMP_RECT));
+    assert_eq!(at["lamp_col"], P_LAMP_COL);
+    assert_eq!((at["lit"], at["lit2"], at["strip"], at["strip2"]), (P_LIT, P_LIT2, P_STRIP, P_STRIP2));
+    assert_eq!((at["img_rect"], at["img_src"], at["img_val"]), (P_IMG_RECT, P_IMG_SRC, P_IMG_VAL));
+    assert_eq!((at["img_map"], at["img_side"], at["lamp_clip"], at["img_bake"]), (P_IMG_MAP, P_IMG_SIDE, P_LAMP_CLIP, P_IMG_BAKE));
+    assert!(src.contains(&format!("MAX_LAMPS: u32 = {}u", MAX_LAMPS)));
+    assert!(src.contains(&format!("lamp_rect: array<vec4f, {MAX_LAMPS}>")));
+    assert!(src.contains(&format!("img_rect: array<vec4f, {MAX_IMAGES}>")));
+    assert_eq!(at["img_bake"] + MAX_IMAGES * 16, PARAMS_F32);
+}

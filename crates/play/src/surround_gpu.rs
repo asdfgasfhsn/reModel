@@ -21,11 +21,27 @@ use crate::surround::{self, Binder, Mode, Signals, Spec, SpillStyle, MAX_IMAGES,
 /// The small copy's size.
 pub const CELLS: (u32, u32) = (64, 48);
 
-/// Floats in the shader's `Params` block (2816 bytes).
-const PARAMS_F32: usize = 704;
-/// Where the lamps' column clips and the images' bake rectangles are in the block.
-const P_LAMP_CLIP: usize = 384;
-const P_IMG_BAKE: usize = 448;
+/// The shader's `Params` block (surround.wgsl), as float offsets: each is where a field starts, in
+/// the struct's order. `params_layout_matches_wgsl` checks them against the WGSL source.
+const P_LAMP_RECT: usize = 16;
+const P_LAMP_COL: usize = P_LAMP_RECT + MAX_LAMPS * 4;
+/// Lighting: lit, lit2 (wall strength in `.y`), the strips' rectangle, then strip2 (shift, image count).
+const P_LIT: usize = P_LAMP_COL + MAX_LAMPS * 4;
+const P_LIT2: usize = P_LIT + 4;
+const P_STRIP: usize = P_LIT + 8;
+const P_STRIP2: usize = P_LIT + 12;
+const P_IMG_RECT: usize = P_STRIP2 + 4;
+const P_IMG_SRC: usize = P_IMG_RECT + MAX_IMAGES * 4;
+/// One float per image, packed four to a vec4.
+const P_IMG_VAL: usize = P_IMG_SRC + MAX_IMAGES * 4;
+const P_IMG_MAP: usize = P_IMG_VAL + MAX_IMAGES;
+const P_IMG_SIDE: usize = P_IMG_MAP + MAX_IMAGES * 4;
+/// Each lamp's column clip (two floats used of four).
+const P_LAMP_CLIP: usize = P_IMG_SIDE + MAX_IMAGES;
+/// Four rectangles for each image.
+const P_IMG_BAKE: usize = P_LAMP_CLIP + MAX_LAMPS * 4;
+/// Floats in the block (3584 bytes).
+const PARAMS_F32: usize = P_IMG_BAKE + MAX_IMAGES * 16;
 
 const SMALL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// The baked frame (premultiplied, like the CPU's image was), and its gloss.
@@ -589,14 +605,14 @@ impl Surround {
                 flags |= 64;
             }
             let (lit, lit2) = bezel_light::strengths(light).params();
-            p[144..148].copy_from_slice(&lit);
-            p[148..152].copy_from_slice(&lit2);
-            p[149] = job.wall;
+            p[P_LIT..P_LIT + 4].copy_from_slice(&lit);
+            p[P_LIT2..P_LIT2 + 4].copy_from_slice(&lit2);
+            p[P_LIT2 + 1] = job.wall;
         }
         if let Some((_, r)) = &job.strip {
-            p[152..156].copy_from_slice(r);
+            p[P_STRIP..P_STRIP + 4].copy_from_slice(r);
             // How far each panel of the art moves out (Aspect 16:9; bezel::shift).
-            p[156] = crate::bezel::shift(job.pic[2] as f32, job.pic[3] as f32);
+            p[P_STRIP2] = crate::bezel::shift(job.pic[2] as f32, job.pic[3] as f32);
         }
         p[8] = self.clock;
         p[9] = out.rate;
@@ -611,9 +627,9 @@ impl Surround {
         for i in 0..n {
             // A lamp of no size is a pixel (the shader divides by its size).
             let r = job.lamps[i];
-            p[16 + i * 4..20 + i * 4].copy_from_slice(&[r[0], r[1], r[2].max(1.0), r[3].max(1.0)]);
+            p[P_LAMP_RECT + i * 4..P_LAMP_RECT + 4 + i * 4].copy_from_slice(&[r[0], r[1], r[2].max(1.0), r[3].max(1.0)]);
             let c = job.spec.lamps[i].color;
-            p[80 + i * 4..84 + i * 4].copy_from_slice(&[c[0], c[1], c[2], out.lamps[i]]);
+            p[P_LAMP_COL + i * 4..P_LAMP_COL + 4 + i * 4].copy_from_slice(&[c[0], c[1], c[2], out.lamps[i]]);
         }
         // The images: where each goes, where it is in the atlas and in the bake, its
         // opacity. All three lists come from one sidecar load: if the frame's lists and the
@@ -629,7 +645,7 @@ impl Surround {
             if let Some(atlas) = d.sources.images.as_ref().filter(|a| images_agree(&job.spec, d, a)) {
                 let n = d.images.len().min(MAX_IMAGES);
                 let bake = &images.lay;
-                p[157] = n as f32;
+                p[P_STRIP2 + 1] = n as f32;
                 for (i, pl) in d.images[..n].iter().enumerate() {
                     let (s, f) = (atlas.rects[i], pl.full);
                     // Window pixel -> atlas texel: the picture scaled to the whole box (flipped
@@ -637,11 +653,11 @@ impl Surround {
                     let k = s[2] / f[2].max(1e-3);
                     let (bx, ax) = if pl.flip { (-k, s[0] + s[2] + f[0] * k) } else { (k, s[0] - f[0] * k) };
                     let by = s[3] / f[3].max(1e-3);
-                    p[160 + i * 4..164 + i * 4].copy_from_slice(&pl.rect);
-                    p[224 + i * 4..228 + i * 4].copy_from_slice(&s);
-                    p[288 + i] = out.images[i];
-                    p[304 + i * 4..308 + i * 4].copy_from_slice(&[ax, s[1] - f[1] * by, bx, by]);
-                    p[368 + i] = pl.on_wing as f32;
+                    p[P_IMG_RECT + i * 4..P_IMG_RECT + 4 + i * 4].copy_from_slice(&pl.rect);
+                    p[P_IMG_SRC + i * 4..P_IMG_SRC + 4 + i * 4].copy_from_slice(&s);
+                    p[P_IMG_VAL + i] = out.images[i];
+                    p[P_IMG_MAP + i * 4..P_IMG_MAP + 4 + i * 4].copy_from_slice(&[ax, s[1] - f[1] * by, bx, by]);
+                    p[P_IMG_SIDE + i] = pl.on_wing as f32;
                     for (q, b) in bake[i].iter().enumerate() {
                         p[P_IMG_BAKE + (i * 4 + q) * 4..P_IMG_BAKE + (i * 4 + q) * 4 + 4].copy_from_slice(b);
                     }

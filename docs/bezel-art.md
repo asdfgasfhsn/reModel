@@ -189,7 +189,7 @@ lamp = view1 300,1000,60,60 #ff4a4a view1
 
 The rectangle is in the frame's pixels (after `squeeze`), over what the
 artwork drew switched off. A lamp whose rectangle is over the game's picture
-is cut to the part outside it; a lamp wholly inside is put out. Up to 16
+is cut to the part outside it; a lamp wholly inside is put out. Up to 32
 lamps. The last word is:
 
 | What | Meaning |
