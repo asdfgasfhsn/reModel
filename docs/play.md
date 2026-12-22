@@ -3526,8 +3526,8 @@ the game starts again from power-on, keeping its EEPROM), **Operator menu**
 the game in progress; "Operator (test) menu" above; greyed out in a network game and in link play) and **Back to
 games** (above it, **Quit reModel** for a game started with `--game`). Under a small "SETTINGS" label come the settings, one level in,
 each showing its value: **Picture** (the style; opens the Picture page, which
-has the Bezel rows), **Display** (the aspect,
-"Fit the window" or "4:3"; opens the settings page on its Display tab, with
+has the Shape and frame rows), **Display** (the screen shape,
+"4:3", "16:9" or "Fill the screen"; opens the settings page on its Display tab, with
 the HUD, fullscreen and performance overlay rows), **Controls** and **Sound and speed**
 (the music level and run-ahead, exact speed or smooth; opens the settings
 page on its Sound tab, with Speed and latency one tab along). The launcher's Settings aren't this page: they are System settings
@@ -4068,8 +4068,11 @@ A bezel is artwork round the game's picture: the built-in side panels beside
 a 4:3 picture, a frame of your own (a PNG or WebP with a see-through window,
 drawn at any picture shape), the game's own picture carried outwards as
 light (Edge glow), lighting from the picture, and lamps and streaks that
-follow the game's speed and cabinet lamps. The Picture page's Bezel section
-has five rows (Frame, Edge glow, Frame lighting, Wide picture, Side fill).
+follow the game's speed and cabinet lamps. The Picture page's Shape and frame
+section has four rows (Screen shape, Frame, Frame lighting, Edge glow); Frame fit and Side fill are in the Advanced page's Frame group.
+Screen shape is the one row that sets a shape (the same key as Settings, Display's first row) and the frame
+follows it; a dim line under it says when what is drawn differs (a frame with no extend spans stays 4:3,
+a frame drawn smaller on a 16:9 display, a stored As made, a frame at its widening limit).
 Launcher covers are separate artwork. It is all drawn by one pass over the
 window and never reaches the emulated machine: state hashes are the same
 with it on or off.
@@ -4307,7 +4310,7 @@ A user reported that the player "can lock up when changing settings"
 `make settings-stress` are the hunt for it: every MS milliseconds (default
 250), from 4 s into a run, the player makes one change the way the menu
 would, from SEED so a run that hung can be repeated: one to three picture
-and pacing settings at once (wide, bezel, the frame pick, Wide picture, Side fill, Edge glow, lighting, HUD placement, exact, smooth
+and pacing settings at once (wide, bezel, the frame pick, Frame fit, Side fill, Edge glow, lighting, HUD placement, exact, smooth
 motion, run-ahead 0 to 3, anti-aliasing, render resolution, temporal, stipple, depth buffer,
 shading, crease, finer levels, brightness balance, texture pack and
 filtering, materials, bloom, CRT, look, the mix), a whole picture style,

@@ -327,7 +327,7 @@ impl Menu {
         let differs = settings.preset == Preset::Custom || PRESET_KEYS.iter().any(|k| settings.get(k) != base.get(k));
         let focus = &mut self.picture.adv_focus;
         let value_w = if self.picture.adv_value_w > 0.0 { self.picture.adv_value_w * s } else { 96.0 * s };
-        let mut adv = Adv { focus, nav_mode, base: &base, value_w, widest: 0.0, dim: false };
+        let mut adv = Adv { focus, nav_mode, base: &base, value_w, widest: 0.0, dim: false, note: None };
         let hints = [(Chip::LeftRight, "Change"), (Chip::B, "Back"), (Chip::Key("Esc"), "Resume")];
         let spec = PanelSpec { game: who, heading: "Advanced", back: true, extra_h: ADV_FOOT_H };
         let mut reset = false;
@@ -465,6 +465,7 @@ fn screen_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut
         value_w: 96.0 * theme::scale(ui.ctx()),
         widest: 0.0,
         dim: false,
+        note: None,
     };
     let d = adv.differs(st, &["brightness"]);
     let bright: Vec<(i8, String)> =
@@ -546,8 +547,8 @@ pub(super) fn has_art(view: &View) -> bool {
 const LIGHT_UNAVAILABLE: &str = "Unavailable";
 
 /// Why each Bezel row cannot do anything now (docs/bezels-reference.md, "Bezel settings"), in
-/// the page's order: Frame, Edge glow, Frame lighting, Wide picture, Side
-/// fill. A row that cannot stays in place, dimmed, with the reason for its
+/// the page's order: Frame, Edge glow, Frame lighting, Frame fit, Side
+/// fill (the last two are on the Advanced page). A row that cannot stays in place, dimmed, with the reason for its
 /// value and its stored setting kept; None: the row applies. Frame alone
 /// decides whether art is drawn, so the rows that belong to the frame look
 /// at it first.
@@ -579,14 +580,14 @@ pub(super) fn bezel_dims(st: &GameSettings, view: &View) -> [Option<&'static str
     ]
 }
 
-/// The Bezel section under the Screen rows (docs/bezels-reference.md, "Bezel settings"): five
-/// rows, always there, always in this order. Frame (Off, Auto or one of the
-/// player's frames that apply to the game, `view.bezel_files`), Edge glow,
-/// Frame lighting, Wide picture and Side fill; one that cannot apply is
-/// dimmed with its reason (`bezel_dims`).
+/// The Shape and frame section under the Screen rows (docs/bezels-reference.md, "Bezel
+/// settings"): four rows, always there, always in this order. Screen shape, Frame (Off, Auto or
+/// one of the player's frames that apply to the game, `view.bezel_files`), Edge glow and Frame
+/// lighting; one that cannot apply is dimmed with its reason (`bezel_dims`). Frame fit and Side
+/// fill are on the Advanced page (`frame_group`).
 fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut GameSettings, view: &View) {
-    use crate::bezel_frame::{Fill, Lighting, Wide};
-    group(ui, "BEZEL");
+    use crate::bezel_frame::Lighting;
+    group(ui, "SHAPE AND FRAME");
     let base = GameSettings::default();
     let mut adv = Adv {
         focus: &mut *focus,
@@ -595,8 +596,11 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
         value_w: 120.0 * theme::scale(ui.ctx()),
         widest: 0.0,
         dim: false,
+        note: None,
     };
     let dims = bezel_dims(st, view);
+
+    screen_shape_row(ui, &mut adv, st, view);
 
     // Frame: Off, Auto, then each frame; the value as an index into that
     // list. A file named by --bezel or a settings file that the list does
@@ -674,16 +678,40 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
         levels.extend(Lighting::ALL.iter().map(|l| (Some(*l), l.label())));
         adv.choose(ui, "Frame lighting", d, &mut st.lighting, &levels, help, "");
     }
+}
 
+/// The Screen shape row: the shape of the game's picture, and so of its frame. The same row
+/// (`wide`) is first on Settings, Display. A dim line says why what is drawn differs.
+pub(super) fn screen_shape_row(ui: &mut egui::Ui, adv: &mut Adv, st: &mut GameSettings, view: &View) {
+    use crate::settings::Aspect;
+    let d = adv.differs(st, &["wide"]);
+    adv.note = view.shape.note.map(|n| n.text());
+    let shapes = [(Aspect::Four3, "4:3"), (Aspect::Wide169, "16:9"), (Aspect::Fit, "Fill the screen")];
+    adv.choose(ui, "Screen shape", d, &mut st.aspect, &shapes, SHAPE_HELP, "");
+}
+
+/// The Screen shape row's help (also on Settings, Display).
+pub(super) const SHAPE_HELP: &str = "The shape of the game's picture. The frame widens to fit it. Fill the screen \
+    picks the shape at which picture and frame together fill this display.";
+
+/// The Advanced page's Frame group: what a frame does for a picture shaped unlike its window,
+/// and what fills a wide display's sides.
+fn frame_group(ui: &mut egui::Ui, adv: &mut Adv, st: &mut GameSettings, view: &View) {
+    use crate::bezel_frame::{Fill, Wide};
+    group(ui, "FRAME");
+    let dims = bezel_dims(st, view);
     // What a frame does for a picture shaped unlike its window.
     let d = adv.differs(st, &["bezel_wide"]);
-    let help = "For a picture shaped unlike the frame: Follow widens marked spans, As made keeps the art, \
-                Stretch stretches the border, Plain is generated, No frame draws none.";
+    let help = "For a wider picture: Follow picture widens the frame, As made keeps its window, Plain \
+                frame is generated.";
     if let Some(why) = dims[3] {
-        adv.dim_row(ui, "Wide picture", why, help);
+        adv.dim_row(ui, "Frame fit", why, help);
     } else {
+        if st.bezel_wide == Wide::Follow && view.shape.no_spans {
+            adv.note = Some("This frame is made for 4:3. Plain frame gives a wider picture.".to_string());
+        }
         let wides: Vec<(Wide, &str)> = Wide::ALL.iter().map(|w| (*w, w.label())).collect();
-        adv.choose(ui, "Wide picture", d, &mut st.bezel_wide, &wides, help, "");
+        adv.choose(ui, "Frame fit", d, &mut st.bezel_wide, &wides, help, "");
     }
 
     // What fills the sides of an ultra-wide display (docs/bezels-reference.md, "Picture
@@ -770,7 +798,7 @@ fn text_width(p: &egui::Painter, text: &str, s: f32) -> f32 {
 
 /// The Advanced page's rows as they are drawn: the focus, and the style's
 /// values (a dot marks a row that differs).
-struct Adv<'a> {
+pub(super) struct Adv<'a> {
     focus: &'a mut Focus,
     nav_mode: bool,
     base: &'a GameSettings,
@@ -782,6 +810,9 @@ struct Adv<'a> {
     /// The next row is dimmed: its value is the reason it does nothing, and
     /// it has no arrows (`dim_row`).
     dim: bool,
+    /// A dim line under the next row's head, shown whether or not it is focused: what is
+    /// drawn is not what the row says (`Adv::noted`).
+    note: Option<String>,
 }
 
 impl Adv<'_> {
@@ -801,6 +832,7 @@ impl Adv<'_> {
     ) -> Step {
         let s = theme::scale(ui.ctx());
         let dim = std::mem::take(&mut self.dim);
+        let note = self.note.take();
         let id = ui.make_persistent_id(("adv-row", label));
         let open = self.focus.focused() == Some(id);
         let width = ui.available_width();
@@ -827,8 +859,12 @@ impl Adv<'_> {
             }
             painter.layout_job(job)
         });
+        let note = note.map(|n| {
+            painter.layout(n, FontId::new(13.0 * s, FontFamily::Proportional), theme::TEXT_DIM, width - 28.0 * s)
+        });
         let head = 46.0 * s;
-        let h = head + galley.as_ref().map_or(0.0, |g| g.size().y + 10.0 * s);
+        let note_h = note.as_ref().map_or(0.0, |g| g.size().y + 6.0 * s);
+        let h = head + note_h + galley.as_ref().map_or(0.0, |g| g.size().y + 10.0 * s);
         let (rect, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
         let r = ui.interact(rect, id, Sense::click());
         let (pad, accepted) = self.focus.stepper(ui, &r);
@@ -876,8 +912,11 @@ impl Adv<'_> {
         if changed {
             painter.circle_filled(pos2(left.left() - 12.0 * s, mid), 4.0 * s, theme::YELLOW);
         }
+        if let Some(g) = note {
+            painter.galley(pos2(rect.left() + 14.0 * s, rect.top() + head - 4.0 * s), g, theme::TEXT_DIM);
+        }
         if let Some(g) = galley {
-            painter.galley(pos2(rect.left() + 14.0 * s, rect.top() + head), g, theme::TEXT_2);
+            painter.galley(pos2(rect.left() + 14.0 * s, rect.top() + head + note_h), g, theme::TEXT_2);
         }
         if ring {
             theme::focus_ring(&painter, rect, s, theme::ROW_RADIUS);
@@ -1299,6 +1338,7 @@ fn advanced_rows(ui: &mut egui::Ui, adv: &mut Adv, s: &mut GameSettings, view: &
             "",
         );
     }
+    frame_group(ui, adv, s, view);
 }
 
 /// The look's rows: each parameter as steps over its range; a change goes

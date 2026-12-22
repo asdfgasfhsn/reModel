@@ -156,6 +156,39 @@ impl Surround {
         Some((f, plan))
     }
 
+    /// What the frame in use does to the picture's shape in a `w` x `h` window, for the note
+    /// under the Screen shape row: set only where what is drawn differs from the row's value.
+    pub fn shape_facts(&self, scene: &Scene, w: u32, h: u32) -> crate::menu::ShapeFacts {
+        use crate::menu::{ShapeFacts, ShapeNote};
+        let Some((f, plan)) = self.frame_plan(scene, w, h) else { return ShapeFacts::default() };
+        let spans = ::bezel::follow::can_follow(&f.art);
+        let mut facts = ShapeFacts { no_spans: !spans, note: None };
+        let values = scene.values;
+        if values.aspect == crate::settings::Aspect::Four3 {
+            return facts;
+        }
+        let window = w as f32 / h.max(1) as f32;
+        let asked = values.aspect.picture(window, ASPECTS.0, ASPECTS.1);
+        let solve = values.aspect == crate::settings::Aspect::Fit;
+        let short = plan.aspect < asked * 0.96;
+        use bezel_frame::{Fit, Wide};
+        facts.note = match (values.bezel_wide, plan.fit) {
+            (Wide::AsMade, Fit::Made) if short => Some(ShapeNote::AsMade),
+            (Wide::Follow, Fit::Follow) if plan.capped => Some(ShapeNote::Limit(plan.aspect)),
+            (Wide::Follow, Fit::Follow) if values.aspect == crate::settings::Aspect::Wide169 => {
+                // The frame (the art with the picture's width added to its window) against the display.
+                let win = f.art.win;
+                let wh = (win.y1 - win.y0).max(1.0);
+                let total = (f.art.size[0] as f32 + plan.aspect * wh - (win.x1 - win.x0)) / f.art.size[1] as f32;
+                (window < total * 0.99).then_some(ShapeNote::Smaller)
+            }
+            (Wide::Follow, Fit::Made) if short && !spans => Some(ShapeNote::NoSpans),
+            (Wide::Follow, Fit::Made) if short && solve => Some(ShapeNote::FillIsFourThree),
+            _ => None,
+        };
+        facts
+    }
+
     /// The signals a frame's bindings can use (`surround::signal_names`):
     /// the player's controls and what the game's table reads of the machine
     /// (here, on this machine, so network play needs nothing sent), through

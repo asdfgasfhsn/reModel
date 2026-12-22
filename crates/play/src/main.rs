@@ -929,7 +929,9 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             "--bezel-wide" => {
                 let v = value()?;
                 if bezel_frame::Wide::parse(&v).is_none() {
-                    return Err(format!("--bezel-wide wants follow, made, stretch, frame or hide, not {v}"));
+                    return Err(format!(
+                        "--bezel-wide wants follow, made, frame or hide (stretch reads as follow), not {v}"
+                    ));
                 }
                 cli("bezel_wide", &v);
             }
@@ -3635,6 +3637,7 @@ impl Play {
             let has_frame = self.surround.frame.is_some() && self.values.bezel;
             let fill_hint = self.fill_hint();
             let has_wings = self.surround.frame.as_ref().is_some_and(|f| f.has_wings());
+            let shape = self.surround.shape_facts(&scene!(self), w, h);
             let bezel_files = self.bezel_files();
             // (Named only while it is drawn: hidden for this picture shape, the strips are.)
             let frame_name = self
@@ -3711,6 +3714,7 @@ impl Play {
                 has_frame,
                 fill_hint,
                 has_wings,
+                shape,
                 inherit: inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: s.run_ahead_dropped,
@@ -6220,6 +6224,11 @@ impl Play {
         self.sync_surface_copy();
         let frame_plan =
             self.gpu.as_ref().and_then(|g| self.frame_plan(g.config.width, g.config.height)).map(|(_, p)| p);
+        let shape = self
+            .gpu
+            .as_ref()
+            .map(|g| self.surround.shape_facts(&scene!(self), g.config.width, g.config.height))
+            .unwrap_or_default();
         let bezel_at = self
             .gpu
             .as_ref()
@@ -6319,6 +6328,7 @@ impl Play {
                 has_frame,
                 fill_hint,
                 has_wings,
+                shape,
                 inherit: inherit.as_ref(),
                 system: None,
                 run_ahead_dropped: self.session.as_ref().is_some_and(|s| s.run_ahead_dropped),
@@ -7052,6 +7062,7 @@ impl Play {
             has_frame: false,
             fill_hint: None,
             has_wings: false,
+            shape: Default::default(),
             inherit: inherit.as_ref(),
             system: system_view.as_ref(),
             run_ahead_dropped: game

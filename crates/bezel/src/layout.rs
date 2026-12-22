@@ -71,7 +71,7 @@ pub fn marquee_top(
 }
 
 /// How the frame meets a picture whose shape differs from its window's
-/// (the "Wide picture" row; `bezel_wide` in the settings files).
+/// (the "Frame fit" row on the Advanced page; `bezel_wide` in the settings files).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Wide {
     /// The window follows the picture's shape: the art keeps its own shape at one scale,
@@ -84,7 +84,8 @@ pub enum Wide {
     /// Nothing is stretched.
     AsMade,
     /// Nine slices: corners kept, edges stretched to the picture's shape
-    /// (the border art only: lamps and images keep their shape).
+    /// (the border art only: lamps and images keep their shape). No longer a
+    /// choice: the row does not offer it and `parse` reads `stretch` as Follow.
     Stretch,
     /// A plain generated frame in the art's colour (not the art).
     Frame,
@@ -93,13 +94,14 @@ pub enum Wide {
 }
 
 impl Wide {
-    pub const ALL: [Wide; 5] = [Wide::Follow, Wide::AsMade, Wide::Stretch, Wide::Frame, Wide::Hide];
+    /// The row's choices. Stretch frame is not one (docs/bezels-reference.md).
+    pub const ALL: [Wide; 4] = [Wide::Follow, Wide::AsMade, Wide::Frame, Wide::Hide];
 
+    /// A value of `bezel_wide` / `--bezel-wide`. The retired `stretch` is read as `follow`.
     pub fn parse(s: &str) -> Option<Wide> {
         Some(match s.trim() {
-            "follow" => Wide::Follow,
             "made" => Wide::AsMade,
-            "stretch" => Wide::Stretch,
+            "follow" | "stretch" => Wide::Follow,
             "frame" => Wide::Frame,
             "hide" => Wide::Hide,
             _ => return None,
@@ -122,7 +124,7 @@ impl Wide {
             Wide::AsMade => "As made",
             Wide::Stretch => "Stretch frame",
             Wide::Frame => "Plain frame",
-            Wide::Hide => "No frame",
+            Wide::Hide => "No frame when wide",
         }
     }
 }

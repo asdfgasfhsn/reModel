@@ -24,11 +24,12 @@ a Bezel section with five rows, always in this order:
    On always draws the glow; Off never does.
 3. **Frame lighting**: how much the picture lights the frame (Off, Subtle,
    Cabinet, Showroom). Auto takes the frame's own suggestion.
-4. **Wide picture**: what to do when the picture's shape is not the shape the
-   frame was made for (keep the art at its own shape and fill the sides, the default; stretch
-   the frame's border art; draw a generated plain frame; or draw none). Frames
-   are never stretched unless you ask.
-5. **Side fill**: what fills the sides on a very wide display.
+4. **Screen shape** (first, also on Settings, Display): 4:3, 16:9 or Fill the screen. The frame follows
+   it where the frame has extend spans; a dim line says when it cannot.
+
+Two more rows are on the Advanced page, in the Frame group: **Frame fit** (Follow picture, the default; As made;
+Plain frame; No frame when wide) and **Side fill** (what fills the sides on a very wide display). Frames
+are never stretched.
 
 A row that cannot do anything now is dimmed and says why. The built-in
 artwork shows only beside a 4:3 picture in a wider window. Details:
@@ -152,7 +153,7 @@ bind  = lamp-on  lamp.view1
 bind  = lamp-off lamp.view1 0 1 1 0
 ```
 
-Images follow the frame when it stretches (Wide picture, Stretch frame), keeping their own shape, and the frame's lighting treats
+Images follow the frame when it stretches (Follow picture), keeping their own shape, and the frame's lighting treats
 them as the art. See [Images](bezels-reference.md#images).
 
 A lamp or an image can sit on a side panel too: end its line with `on left`
