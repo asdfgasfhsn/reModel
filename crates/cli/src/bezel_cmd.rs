@@ -81,7 +81,8 @@ fn signals(global_game: Option<&str>, args: &[String]) -> ExitCode {
             return misuse();
         }
     };
-    let table = romset::games::signals::parse(romset::games::signals_text(game)).unwrap_or_default();
+    let table = romset::games::signals::parse(romset::games::signals_text(&romset::scopes::GameKey::of(game)))
+        .unwrap_or_default();
     for n in table.provided() {
         println!("{n}");
     }

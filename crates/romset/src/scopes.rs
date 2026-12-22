@@ -60,7 +60,55 @@ pub fn chain(game: &'static Game) -> Vec<Scope> {
 /// [`chain`] as names, most specific first
 /// (`["daytona", "kind-driving", "board-model2-original", "board-model2", "default"]`).
 pub fn chain_names(game: &'static Game) -> Vec<String> {
-    chain(game).into_iter().map(Scope::name).collect()
+    GameKey::of(game).chain_names()
+}
+
+/// What the artwork and signal lookups need to know of a game: a small plain
+/// value (no board or cabinet types), so code that looks things up takes it
+/// and stays board-neutral.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameKey {
+    /// The set id (`daytona`).
+    pub id: &'static str,
+    /// The parent set, for a clone.
+    pub parent: Option<&'static str>,
+    /// The cabinet kind's slug (`driving`): the `kind-<cabinet>` scope.
+    pub cabinet: &'static str,
+    /// The board family's slug: the `board-<family>` scope.
+    pub board_family: &'static str,
+    /// The board revision's slug: the `board-<revision>` scope; None while
+    /// it is unconfirmed (no such scope).
+    pub board_revision: Option<&'static str>,
+}
+
+impl GameKey {
+    /// The key of `game`.
+    pub fn of(game: &Game) -> GameKey {
+        GameKey {
+            id: game.id,
+            parent: game.parent,
+            cabinet: game.cabinet.slug(),
+            board_family: game.board.family().slug(),
+            board_revision: game.board.slug(),
+        }
+    }
+
+    /// The scope names, most specific first (the same order as [`chain_names`]).
+    pub fn chain_names(&self) -> Vec<String> {
+        let mut out = vec![self.id.to_string(), format!("kind-{}", self.cabinet)];
+        if let Some(r) = self.board_revision {
+            out.push(format!("board-{r}"));
+        }
+        out.push(format!("board-{}", self.board_family));
+        out.push("default".to_string());
+        out
+    }
+}
+
+impl From<&Game> for GameKey {
+    fn from(game: &Game) -> GameKey {
+        GameKey::of(game)
+    }
 }
 
 #[cfg(test)]
@@ -82,6 +130,14 @@ mod tests {
         let n = chain_names(v);
         assert_eq!(n[0], "overrevb");
         assert_eq!(n[1], "kind-driving");
+    }
+
+    #[test]
+    fn a_key_names_the_same_chain_as_the_game() {
+        for g in games::ALL {
+            let by_chain: Vec<String> = chain(g).into_iter().map(Scope::name).collect();
+            assert_eq!(GameKey::of(g).chain_names(), by_chain, "{}", g.id);
+        }
     }
 
     #[test]

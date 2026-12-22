@@ -308,8 +308,8 @@ pub fn from_pixels(name: &str, size: [usize; 2], mut rgba: Vec<u8>, window: Opti
 /// game's scope chain (`romset::scopes`: its set, `kind-<cabinet>`, its
 /// board revision, its board family, `default`), with the game's parent set
 /// (and a variant's title) tried straight after the game itself.
-pub fn stems(game: &'static romset::Game) -> Vec<String> {
-    let mut v = romset::scopes::chain_names(game);
+pub fn stems(game: &romset::scopes::GameKey) -> Vec<String> {
+    let mut v = game.chain_names();
     let mut at = 1;
     for p in [game.parent, Some(romset::variants::title_of(game.id))].into_iter().flatten() {
         if !v.iter().any(|s| s == p) {
@@ -324,7 +324,7 @@ pub fn stems(game: &'static romset::Game) -> Vec<String> {
 /// each name in `stems`, each of `.png`, `.webp`, `.jpg`, `.jpeg` that
 /// exists, in that order (so a name whose first file cannot be used falls to
 /// its next before the lookup goes on to the next name).
-pub fn files(dir: &Path, game: &'static romset::Game) -> Vec<PathBuf> {
+pub fn files(dir: &Path, game: &romset::scopes::GameKey) -> Vec<PathBuf> {
     stems(game)
         .iter()
         .flat_map(|stem| ["png", "webp", "jpg", "jpeg"].into_iter().map(move |e| dir.join(format!("{stem}.{e}"))))

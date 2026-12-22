@@ -109,6 +109,8 @@ impl Mode {
 
 pub use bezel::spec::*;
 
+pub mod session;
+
 /// The signals this redraw, one slot per name of [`signal_names`]: the
 /// player's controls as the game sees them (a script's or a pad's presses
 /// count the same), then what the game's own table reads of it. None is a
@@ -204,7 +206,7 @@ impl Signals {
 
 /// The game's signal table (speed word, lamp bits), parsed once and kept for
 /// the game last asked about. A table that does not parse is an empty one.
-pub fn game_table(game: &romset::Game) -> std::sync::Arc<romset::games::signals::Table> {
+pub fn game_table(game: &romset::scopes::GameKey) -> std::sync::Arc<romset::games::signals::Table> {
     use std::sync::{Arc, Mutex};
     static LAST: Mutex<Option<(&'static str, Arc<romset::games::signals::Table>)>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());

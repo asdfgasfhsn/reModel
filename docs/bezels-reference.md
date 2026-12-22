@@ -413,7 +413,7 @@ How fast any of this may change is in "Flash limits", below.
 
 ## Surround layers
 
-The surround pass (`crates/play/src/surround.rs`, `surround_gpu.rs`,
+The surround pass (`crates/play/src/surround/mod.rs`, `surround_gpu.rs`,
 `surround.wgsl`) is one wgpu pass over the window after the picture is
 composed. It is render only: nothing it does reaches the emulated machine,
 so state hashes are the same with the surround on, off or any style (the
@@ -844,7 +844,7 @@ bind  = view1 input.view1 0 1 0.12 1 smooth 60
 ## Flash limits
 
 Nothing the surround draws can strobe, whatever the game draws or the
-player presses. The limits, all in `crates/play/src/surround.rs` and
+player presses. The limits, all in `crates/play/src/surround/mod.rs` and
 `surround_light.wgsl`, all held by tests:
 
 - **The small copy** of the picture that the spill and the lighting are made

@@ -817,7 +817,8 @@ mod tests {
                 || (0x50_0000..=0x60_0000).contains(&(w.addr as usize)) && end <= 0x60_0000
         };
         for g in crate::games::ALL {
-            let t = parse(crate::games::signals_text(g)).unwrap_or_else(|e| panic!("{}: {e}", g.id));
+            let t = parse(crate::games::signals_text(&crate::scopes::GameKey::of(g)))
+                .unwrap_or_else(|e| panic!("{}: {e}", g.id));
             // Every word a table reads (a level's, its `over` maximum or `field` word, a gate's) is in the two work RAMs a game keeps its variables in.
             let extra = |l: &LevelDef| match l.scale {
                 Scale::Over(w) | Scale::FieldWord(w) => Some(w),
@@ -834,7 +835,7 @@ mod tests {
             }
         }
         let d = crate::games::find("daytona").unwrap();
-        let t = parse(crate::games::signals_text(d)).unwrap();
+        let t = parse(crate::games::signals_text(&crate::scopes::GameKey::of(d))).unwrap();
         assert_eq!(t.lamps.len(), 5);
         assert_eq!(t.gates.len(), 1);
         let speed = t.levels[0].clone().unwrap();
@@ -884,7 +885,7 @@ mod tests {
         }
         // The shipped table has it, with the clock's gate.
         let g = crate::games::find("topskatr").unwrap();
-        let t = parse(crate::games::signals_text(g)).unwrap();
+        let t = parse(crate::games::signals_text(&crate::scopes::GameKey::of(g))).unwrap();
         let names = t.provided();
         for n in ["game.speed", "game.time_left", "game.wipeout", "game.playing"] {
             assert!(names.contains(&n), "{n}");
@@ -1235,7 +1236,7 @@ mod tests {
     fn signals_table() -> String {
         let mut out = String::from("| Game | Signals its table provides |\n|---|---|\n");
         for g in crate::games::ALL {
-            let t = parse(crate::games::signals_text(g)).unwrap();
+            let t = parse(crate::games::signals_text(&crate::scopes::GameKey::of(g))).unwrap();
             let names: Vec<String> = t.provided().into_iter().map(|n| format!("`{n}`")).collect();
             if !names.is_empty() {
                 out.push_str(&format!("| [{}](games/{}.md) | {} |\n", g.title, g.id, names.join(", ")));

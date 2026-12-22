@@ -115,7 +115,7 @@ struct LookupSlot {
 }
 
 struct LookupRequest {
-    game: &'static romset::Game,
+    game: romset::scopes::GameKey,
     pick: String,
     tx: std::sync::mpsc::Sender<Option<Frame>>,
     wake: Option<Wake>,
@@ -127,7 +127,7 @@ impl Lookups {
     /// Err: the thread could not be started.
     pub fn ask(
         &mut self,
-        game: &'static romset::Game,
+        game: &romset::scopes::GameKey,
         pick: &str,
         wake: Option<Wake>,
     ) -> Result<std::sync::mpsc::Receiver<Option<Frame>>, ()> {
@@ -141,7 +141,8 @@ impl Lookups {
             self.started = true;
         }
         let (lock, cv) = &*self.shared;
-        lock.lock().unwrap_or_else(|e| e.into_inner()).next = Some(LookupRequest { game, pick: pick.into(), tx, wake });
+        lock.lock().unwrap_or_else(|e| e.into_inner()).next =
+            Some(LookupRequest { game: *game, pick: pick.into(), tx, wake });
         cv.notify_one();
         Ok(rx)
     }
@@ -161,7 +162,7 @@ impl Lookups {
                     slot = cv.wait(slot).unwrap_or_else(|e| e.into_inner());
                 }
             };
-            let _ = req.tx.send(lookup(&dir(), req.game, &req.pick));
+            let _ = req.tx.send(lookup(&dir(), &req.game, &req.pick));
             if let Some(wake) = req.wake {
                 wake();
             }
@@ -534,7 +535,7 @@ const P_BOT: usize = P_MID + 8;
 
 /// The files `lookup` tries, in order: the pick, then the chain's, with a file
 /// that is both only once (so a skipped one is logged once).
-fn try_order(dir: &Path, game: &'static romset::Game, pick: &str) -> Vec<PathBuf> {
+fn try_order(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Vec<PathBuf> {
     let mut order: Vec<PathBuf> = Vec::new();
     if !pick.is_empty() && plain_name(pick) {
         let p = dir.join(pick);
@@ -552,7 +553,7 @@ fn try_order(dir: &Path, game: &'static romset::Game, pick: &str) -> Vec<PathBuf
 /// The frame for `game`: the player's pick (a file name in `dir`, "" for
 /// none), else the first usable file `files` finds. Files that cannot be
 /// frames are logged and skipped.
-pub fn lookup(dir: &Path, game: &'static romset::Game, pick: &str) -> Option<Frame> {
+pub fn lookup(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Option<Frame> {
     for p in try_order(dir, game, pick) {
         match load_art(&p) {
             Ok((art, sidecar)) => {
@@ -611,7 +612,7 @@ pub fn dir() -> PathBuf {
 
 /// The files the menu lists for `game`: those that apply and can be frames
 /// by their type (a JPEG cannot).
-pub fn listed(dir: &Path, game: &'static romset::Game) -> Vec<String> {
+pub fn listed(dir: &Path, game: &romset::scopes::GameKey) -> Vec<String> {
     files(dir, game)
         .iter()
         .filter(|p| !matches!(p.extension().and_then(|e| e.to_str()), Some("jpg" | "jpeg")))
@@ -2311,7 +2312,7 @@ mod tests {
 
     #[test]
     fn lookup_goes_set_parent_kind_board_default() {
-        let game = romset::games::find("daytona").unwrap();
+        let game = &romset::scopes::GameKey::of(romset::games::find("daytona").unwrap());
         let stems = stems(game);
         assert_eq!(stems, ["daytona", "kind-driving", "board-model2-original", "board-model2", "default"]);
 
@@ -2322,7 +2323,7 @@ mod tests {
         put(&d, "board-model2.png", true);
         assert_eq!(lookup(&d, game, "").unwrap().name, "board-model2.png");
         // The family's file serves a game on any revision; a revision's file only its own.
-        let hotd = romset::games::find("hotd").unwrap();
+        let hotd = &romset::scopes::GameKey::of(romset::games::find("hotd").unwrap());
         assert_eq!(lookup(&d, hotd, "").unwrap().name, "board-model2.png");
         put(&d, "board-model2c.png", true);
         assert_eq!(lookup(&d, hotd, "").unwrap().name, "board-model2c.png");
@@ -2332,7 +2333,7 @@ mod tests {
         put(&d, "kind-driving.png", true);
         assert_eq!(lookup(&d, game, "").unwrap().name, "kind-driving.png");
         // A fighting game does not take the driving frame, but takes the default.
-        let vf = romset::games::find("fvipers").unwrap();
+        let vf = &romset::scopes::GameKey::of(romset::games::find("fvipers").unwrap());
         assert_ne!(lookup(&d, vf, "").unwrap().name, "kind-driving.png");
         put(&d, "daytona.png", true);
         assert_eq!(lookup(&d, game, "").unwrap().name, "daytona.png");
@@ -2353,7 +2354,7 @@ mod tests {
     /// A picked file that is also in the chain is tried once.
     #[test]
     fn a_picked_file_in_the_chain_is_tried_once() {
-        let game = romset::games::find("daytona").unwrap();
+        let game = &romset::scopes::GameKey::of(romset::games::find("daytona").unwrap());
         let d = dir("pick-once");
         put(&d, "default.png", true);
         std::fs::write(d.join("daytona.png"), b"not an image").unwrap();
@@ -2365,7 +2366,7 @@ mod tests {
 
     #[test]
     fn a_name_tries_its_other_extensions_before_the_next_name() {
-        let game = romset::games::find("daytona").unwrap();
+        let game = &romset::scopes::GameKey::of(romset::games::find("daytona").unwrap());
         let d = dir("extensions");
         put(&d, "default.png", true);
         // daytona.png is not an image; daytona.webp is the same frame as a PNG's bytes
@@ -2383,13 +2384,13 @@ mod tests {
     #[test]
     fn a_clone_takes_its_parents_frame_and_jpegs_are_skipped() {
         let v = romset::variants::all().first().expect("a variant");
-        let clone = romset::variants::resolve(v).expect("resolves");
+        let clone = &romset::scopes::GameKey::of(romset::variants::resolve(v).expect("resolves"));
         let d = dir("parent");
         put(&d, &format!("{}.png", v.parent), true);
         assert_eq!(lookup(&d, clone, "").unwrap().name, format!("{}.png", v.parent));
         // A JPEG named for the set has no alpha: skipped (and not listed), the next one used.
         let d = dir("jpeg");
-        let game = romset::games::find("srallyc").unwrap();
+        let game = &romset::scopes::GameKey::of(romset::games::find("srallyc").unwrap());
         let jpg = [0xFFu8, 0xD8, 0xFF, 0xE0, 0, 0];
         std::fs::write(d.join("srallyc.jpg"), jpg).unwrap();
         put(&d, "kind-driving.png", true);
@@ -2412,7 +2413,7 @@ mod tests {
     /// The lookup thread answers the latest request, and keeps answering.
     #[test]
     fn the_lookup_thread_answers_the_latest_request() {
-        let game = romset::games::find("daytona").unwrap();
+        let game = &romset::scopes::GameKey::of(romset::games::find("daytona").unwrap());
         let mut l = Lookups::default();
         let _first = l.ask(game, "", None).unwrap();
         let last = l.ask(game, "", None).unwrap();

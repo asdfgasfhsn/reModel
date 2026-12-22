@@ -413,7 +413,9 @@ fn scope_games(kind: &NameKind) -> Vec<&'static romset::Game> {
 }
 
 fn provided_by(game: &romset::Game) -> Vec<&'static str> {
-    romset::games::signals::parse(romset::games::signals_text(game)).unwrap_or_default().provided()
+    romset::games::signals::parse(romset::games::signals_text(&romset::scopes::GameKey::of(game)))
+        .unwrap_or_default()
+        .provided()
 }
 
 /// Layers, lamps and binds.
