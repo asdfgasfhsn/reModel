@@ -229,7 +229,9 @@ usage: remodel-play [options]
                      shots with each light gun and prints what every
                      pointing device sends (and keys typed in it), for
                      SECS seconds at most (default 180). It must be the
-                     only argument (docs/play.md, \"Controller check\")
+                     only argument, but for `--shot FILE` after it: save
+                     its first frame with a mark as a PNG (docs/play.md,
+                     \"Controller check\")
   --joy-replay FILE  play a --joy-dump's output as if its controllers were
                      connected here, from the start of the player: to try
                      a wheel nobody has at hand. A dump from another
@@ -8676,11 +8678,10 @@ fn main() {
     {
         let mut a = std::env::args().skip(1);
         if a.next().as_deref() == Some("--gun-dump") {
-            let secs = a.next().map_or(Ok(gundump::DEFAULT_SECS), |v| joydump::parse_secs(&v));
-            std::process::exit(match secs {
-                Ok(s) => gundump::run(s),
-                Err(_) => {
-                    eprintln!("error: --gun-dump takes a number of seconds, 1 to 3600");
+            std::process::exit(match gundump::args(&a.collect::<Vec<_>>()) {
+                Ok((secs, shot)) => gundump::run(secs, shot),
+                Err(e) => {
+                    eprintln!("error: {e}");
                     2
                 }
             });

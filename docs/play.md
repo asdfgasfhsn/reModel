@@ -166,7 +166,9 @@ screen, then every other button. It prints each device's name (on Windows
 its device path, with the USB id), its movements, buttons and keys, where
 the cursor was at each shot, and at the end what each device sent and
 whether it looks like movements or positions. It ends with Esc or after SECS
-seconds (default 180), saves nothing, and takes no other arguments. Keys
+seconds (default 180) and saves nothing. (`--gun-dump SECS --shot FILE`
+saves its first picture with a mark as a PNG, drawn apart from the window, to
+check the drawing without a look at the screen.) Keys
 typed while its window is in front are in the output: don't type anything
 private. Windows and X11 tell one device from another; Wayland and macOS
 give all pointers as one. A gun that works as a gamepad is for

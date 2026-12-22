@@ -11,6 +11,7 @@
 //! ([`Pointer::kind`] judges by the values).
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -126,11 +127,11 @@ impl Log {
         let line = match ev {
             DeviceEvent::MouseMotion { delta: (x, y) } => {
                 let v = [*x, *y];
-                for a in 0..2 {
-                    let first = p.moves == 0;
-                    p.lo[a] = if first { v[a] } else { p.lo[a].min(v[a]) };
-                    p.hi[a] = if first { v[a] } else { p.hi[a].max(v[a]) };
-                    p.sum[a] += v[a];
+                let first = p.moves == 0;
+                for (a, v) in v.into_iter().enumerate() {
+                    p.lo[a] = if first { v } else { p.lo[a].min(v) };
+                    p.hi[a] = if first { v } else { p.hi[a].max(v) };
+                    p.sum[a] += v;
                 }
                 (p.last, p.moves) = (v, p.moves + 1);
                 if p.printed.is_some_and(|t| now.saturating_duration_since(t) < EVERY) {
@@ -271,6 +272,44 @@ struct App {
     screen: Option<Screen>,
     /// The cursor, in fractions of the window.
     cursor: Option<[f64; 2]>,
+    /// Where the first frame with a mark goes as a PNG, until it is saved.
+    shot: Option<PathBuf>,
+    /// The step now has been drawn; if not, why the last try failed.
+    drawn: bool,
+    missed: Option<String>,
+}
+
+/// The pixels of `texture`, which `enc` draws, as RGB.
+fn pixels(s: &Screen, mut enc: wgpu::CommandEncoder, texture: &wgpu::Texture) -> Result<Vec<u8>, String> {
+    let (w, h) = (s.config.width, s.config.height);
+    let row = (w * 4).div_ceil(256) * 256;
+    let buffer = s.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("gun dump shot"),
+        size: row as u64 * h as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    enc.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
+        },
+        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+    s.queue.submit([enc.finish()]);
+    let slice = buffer.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
+    let _ = s.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: None });
+    let data = slice.get_mapped_range().map_err(|e| e.to_string())?;
+    Ok(rgb(&data, w as usize, row as usize, s.config.format))
+}
+
+/// Rows of `row` bytes, 4 to a pixel, as packed RGB of width `w`.
+fn rgb(data: &[u8], w: usize, row: usize, format: wgpu::TextureFormat) -> Vec<u8> {
+    let bgr = matches!(format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
+    let of = |p: &[u8]| if bgr { [p[2], p[1], p[0]] } else { [p[0], p[1], p[2]] };
+    data.chunks(row).flat_map(|r| r[..w * 4].chunks(4).flat_map(of)).collect()
 }
 
 impl App {
@@ -279,26 +318,55 @@ impl App {
     }
 
     fn draw(&mut self) {
-        let text = self.script.text();
+        let (text, step) = (self.script.text(), self.script.step);
         let Some(s) = &mut self.screen else { return };
+        if let Some(path) = self.shot.take_if(|_| matches!(step, Step::Aim(..))) {
+            match s.save(&path, step, &text) {
+                Ok(()) => println!("shot          {}", path.display()),
+                Err(e) => println!("shot          not saved: {e}"),
+            }
+        }
         let frame = match s.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
-            _ => return s.surface.configure(&s.device, &s.config),
+            // (Hidden, or the surface is out of date: `about_to_wait` asks again.)
+            other => {
+                let why = format!("{other:?}");
+                let why = why.split(['(', ' ']).next().unwrap_or_default().to_string();
+                s.surface.configure(&s.device, &s.config);
+                if self.missed.as_ref() != Some(&why) {
+                    self.log.say(Instant::now(), format!("window: no picture ({why}), trying again"));
+                    self.missed = Some(why);
+                }
+                return;
+            }
         };
-        let size = [s.config.width, s.config.height];
-        let ppp = s.window.scale_factor() as f32;
+        self.drawn = true;
+        if self.missed.take().is_some() {
+            self.log.say(Instant::now(), "window: has its picture".into());
+        }
+        let enc = s.paint(&frame.texture, step, &text);
+        s.queue.submit([enc.finish()]);
+        s.window.pre_present_notify();
+        s.queue.present(frame);
+    }
+}
+
+impl Screen {
+    /// Draw a step on `to`, of the window's size and format; to be submitted.
+    fn paint(&mut self, to: &wgpu::Texture, step: Step, text: &str) -> wgpu::CommandEncoder {
+        let size = [self.config.width, self.config.height];
+        let ppp = self.window.scale_factor() as f32;
         let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32) / ppp);
         let mut raw = egui::RawInput { screen_rect: Some(area), ..Default::default() };
         raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
-        let step = self.script.step;
-        let out = s.ctx.run_ui(raw, |ui| {
+        let mut out = self.ctx.run_ui(raw, |ui| {
             let p = ui.ctx().layer_painter(egui::LayerId::background());
             let (white, dim) = (egui::Color32::WHITE, egui::Color32::GRAY);
             let write = |y: f32, size: f32, text: &str, c| {
                 let at = egui::pos2(area.center().x, area.height() * y);
                 p.text(at, egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(size), c);
             };
-            write(0.68, 28.0, &text, white);
+            write(0.68, 28.0, text, white);
             write(0.75, 16.0, "Everything these devices send is recorded, keys typed here too. Esc ends it.", dim);
             if let Step::Aim(x, y) = step {
                 let c = egui::pos2(area.width() * x, area.height() * y);
@@ -308,29 +376,48 @@ impl App {
                 p.line_segment([c - egui::vec2(0.0, 36.0), c + egui::vec2(0.0, 36.0)], line);
             }
         });
-        let jobs = s.ctx.tessellate(out.shapes, out.pixels_per_point);
+        let jobs = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: size, pixels_per_point: out.pixels_per_point };
         for (id, all) in &out.textures_delta.set {
-            all.iter().for_each(|d| s.egui.update_texture(&s.device, &s.queue, *id, d));
+            all.iter().for_each(|d| self.egui.update_texture(&self.device, &self.queue, *id, d));
         }
-        let mut enc = s.device.create_command_encoder(&Default::default());
-        let extra = s.egui.update_buffers(&s.device, &s.queue, &mut enc, &jobs, &screen);
-        let view = frame.texture.create_view(&Default::default());
-        {
-            let ops = wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store };
-            let to = wgpu::RenderPassColorAttachment { view: &view, depth_slice: None, resolve_target: None, ops };
-            let mut pass = enc
-                .begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("gun dump"),
-                    color_attachments: &[Some(to)],
-                    ..Default::default()
-                })
-                .forget_lifetime();
-            s.egui.render(&mut pass, &jobs, &screen);
-        }
-        s.queue.submit(extra.into_iter().chain([enc.finish()]));
-        s.window.pre_present_notify();
-        s.queue.present(frame);
+        // (Nothing is freed: one font atlas for the whole run.)
+        out.textures_delta.clear();
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let extra = self.egui.update_buffers(&self.device, &self.queue, &mut enc, &jobs, &screen);
+        self.queue.submit(extra);
+        let view = to.create_view(&Default::default());
+        let ops = wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store };
+        let to = wgpu::RenderPassColorAttachment { view: &view, depth_slice: None, resolve_target: None, ops };
+        let mut pass = enc
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("gun dump"),
+                color_attachments: &[Some(to)],
+                ..Default::default()
+            })
+            .forget_lifetime();
+        self.egui.render(&mut pass, &jobs, &screen);
+        drop(pass);
+        enc
+    }
+
+    /// Save a step as the window draws it to a PNG, whether or not the
+    /// system shows the window.
+    fn save(&mut self, path: &Path, step: Step, text: &str) -> Result<(), String> {
+        let (w, h) = (self.config.width, self.config.height);
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("gun dump shot"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let enc = self.paint(&texture, step, text);
+        let p = pixels(self, enc, &texture)?;
+        std::fs::write(path, png::encode_rgb(w as usize, h as usize, &p)).map_err(|e| e.to_string())
     }
 }
 
@@ -427,9 +514,10 @@ impl ApplicationHandler for App {
             let at = if let Step::Aim(x, y) = step { format!(" ({x}, {y} of the window)") } else { String::new() };
             self.log.step(&format!("{text}{at}"), now);
             self.flush();
-            if let Some(s) = &self.screen {
-                s.window.request_redraw();
-            }
+            self.drawn = false;
+        }
+        if let Some(s) = self.screen.as_ref().filter(|_| !self.drawn) {
+            s.window.request_redraw();
         }
         el.set_control_flow(ControlFlow::WaitUntil(self.end.min(now + Duration::from_millis(50))));
     }
@@ -448,8 +536,20 @@ fn system_note() -> &'static str {
     }
 }
 
+/// What follows `--gun-dump`: the seconds, and `--shot FILE`.
+pub fn args(rest: &[String]) -> Result<(u64, Option<PathBuf>), &'static str> {
+    let secs = |v: &str| crate::joydump::parse_secs(v).map_err(|_| "--gun-dump takes a number of seconds, 1 to 3600");
+    match rest {
+        [] => Ok((DEFAULT_SECS, None)),
+        [s] if s != "--shot" => Ok((secs(s)?, None)),
+        [o, f] if o == "--shot" => Ok((DEFAULT_SECS, Some(f.into()))),
+        [s, o, f] if o == "--shot" => Ok((secs(s)?, Some(f.into()))),
+        _ => Err("--gun-dump takes a number of seconds and --shot FILE, nothing else"),
+    }
+}
+
 /// Run the dump; the process exit code.
-pub fn run(secs: u64) -> i32 {
+pub fn run(secs: u64, shot: Option<PathBuf>) -> i32 {
     println!("gun-dump: every pointing device's events for {secs} s at most; Esc ends it sooner");
     println!("Keys typed while its window is in front are recorded too: some guns send them.");
     println!("os = {} ({})", romset::bindings::joy::this_os(), system_note());
@@ -462,12 +562,24 @@ pub fn run(secs: u64) -> i32 {
     };
     let now = Instant::now();
     let end = now + Duration::from_secs(secs);
-    let mut app = App { log: Log::new(now), script: Script::new(now), end, screen: None, cursor: None };
+    let mut app = App {
+        log: Log::new(now),
+        script: Script::new(now),
+        end,
+        screen: None,
+        cursor: None,
+        shot,
+        drawn: false,
+        missed: None,
+    };
     if let Err(e) = el.run_app(&mut app) {
         eprintln!("gun-dump: {e}");
         return 1;
     }
     app.flush();
+    if app.shot.is_some() {
+        println!("shot          not saved: no mark was drawn");
+    }
     println!();
     app.log.summary().iter().for_each(|l| println!("{l}"));
     0
@@ -476,6 +588,21 @@ pub fn run(secs: u64) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn its_arguments_and_the_saved_pictures_pixels() {
+        let args = |s: &str| args(&s.split_whitespace().map(String::from).collect::<Vec<_>>());
+        assert_eq!(args(""), Ok((DEFAULT_SECS, None)));
+        assert_eq!(args("9"), Ok((9, None)));
+        assert_eq!(args("9 --shot a.png"), Ok((9, Some("a.png".into()))));
+        assert_eq!(args("--shot a.png"), Ok((DEFAULT_SECS, Some("a.png".into()))));
+        for bad in ["x", "0", "--shot", "9 --shot", "9 a.png", "9 --shot a b"] {
+            assert!(args(bad).is_err(), "{bad}");
+        }
+        let two_rows = [1, 2, 3, 9, 0, 0, 4, 5, 6, 9, 0, 0];
+        assert_eq!(rgb(&two_rows, 1, 6, wgpu::TextureFormat::Bgra8UnormSrgb), [3, 2, 1, 6, 5, 4]);
+        assert_eq!(rgb(&two_rows, 1, 6, wgpu::TextureFormat::Rgba8Unorm), [1, 2, 3, 4, 5, 6]);
+    }
 
     #[test]
     fn the_steps_go_round_once_for_each_gun() {
