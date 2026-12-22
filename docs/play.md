@@ -4299,7 +4299,8 @@ gives that game anything, and the press that answers is not the game's.
 - Nothing is asked while the menu is open, right after you bind them (it is
   known then), or where each has buttons and axes of its own, as one wheel
   that shows as two devices.
-- The pause menu's **Swap the two controllers** exchanges them at any time.
+- The pause menu's last row, **Swap the two controllers**, exchanges them at
+  any time.
   The row is there while the game has different uses for two of one model.
 
 **Tuning** (settings keys, for all games, all driving games or one):

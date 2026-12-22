@@ -1742,7 +1742,7 @@ impl Joy {
             return Err(JoyError(format!("{} is ignored", d.name)));
         }
         let cal = Calibration::new(&d.name, now, d.raw.iter().map(|(e, v)| (*e, *v)), parts).firsts(d.first.clone());
-        self.capture = None;
+        self.capture_cancel();
         self.polled(now);
         self.cal = Some((key, cal));
         Ok(())

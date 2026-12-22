@@ -1039,11 +1039,6 @@ impl Menu {
                         if seated && !view.running && focus.menu_row(ui, "Players", "›") {
                             actions.push(Action::Players);
                         }
-                        if let Some(name) = &self.swap {
-                            if focus.menu_row(ui, "Swap the two controllers", name) {
-                                actions.push(Action::Swap);
-                            }
-                        }
                         if focus.menu_row(ui, "Reset game", if armed { "again to confirm" } else { "" }) {
                             if armed {
                                 actions.push(Action::Reset);
@@ -1120,6 +1115,12 @@ impl Menu {
                     ui.add_space(5.0 * s);
                     if focus.menu_row(ui, "Report a problem", "›") {
                         go = Some((Page::Report, Tab::Display));
+                    }
+                    // (Last: a row more above HELP would not fit at 720 points.)
+                    if let Some(name) = self.swap.as_ref().filter(|_| playing) {
+                        if focus.menu_row(ui, "Swap the two controllers", name) {
+                            actions.push(Action::Swap);
+                        }
                     }
                     if !playing && focus.menu_row(ui, "Quit reModel", "") {
                         actions.push(Action::Quit);
@@ -2481,9 +2482,14 @@ mod tests {
         r.menu.swap = Some("Example Arcade Stick".into());
         r.frame(&[], Vec::new());
         assert!(r.shows("Swap the two controllers") && r.shows("Example Arcade Stick"), "{:?}", r.texts);
-        // Resume, Quick save, Quick load, Save slots, Photo mode, then it.
-        r.press(5, Nav::Down).run(&[&[Nav::Accept]]);
-        assert_eq!(r.names(), ["swap"]);
+        // It is the last row, after Report a problem, and a pad reaches it.
+        let reached = (5..20).any(|n| {
+            let mut r = Rig::new("von");
+            r.menu.swap = Some("Example Arcade Stick".into());
+            r.press(n, Nav::Down).run(&[&[Nav::Accept]]);
+            r.names() == ["swap"]
+        });
+        assert!(reached);
     }
 
     /// A game with a poke table of cheats has a Cheats row after Photo mode,

@@ -1456,3 +1456,15 @@ fn which_is_which_comes_before_a_capture() {
     p.r.j.capture_cancel();
     assert!(!p.r.j.busy() && !p.r.j.is_kept(0));
 }
+
+/// A calibration started while a capture waits for an answer ends the question.
+#[test]
+fn a_calibration_ends_a_waiting_question() {
+    let mut p = next_start();
+    let pedals = p.r.plug(7, 9, "Pedals", Class::Named, &[(A(0), -1.0)]);
+    let b = Bindings::defaults(&romset::games::DAYTONA.controls);
+    p.r.j.capture_start(all(UP), &b, p.r.now);
+    assert!(p.r.j.is_kept(0));
+    p.r.j.calibrate_start(pedals, &[], p.r.now).unwrap();
+    assert!(p.r.j.which.waiting.is_none() && !p.r.j.is_kept(0));
+}
