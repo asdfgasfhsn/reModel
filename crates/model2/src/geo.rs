@@ -2350,6 +2350,10 @@ mod tests {
             // The matrix's last word: how far off the objects are.
             let at = l.iter().position(|&w| w == test_scene::f(10.0)).unwrap();
             l[at] = test_scene::f(z);
+            // The direct data's corners, 12 units away: a z with low bits.
+            for w in l.iter_mut().filter(|w| **w == test_scene::f(12.0)) {
+                *w = test_scene::f(12.1);
+            }
             l.iter().flat_map(|w| w.to_le_bytes()).chain(std::iter::repeat(0)).take(0x2_0000).collect::<Vec<u8>>()
         };
         let run = |keep: bool| {
@@ -2368,11 +2372,12 @@ mod tests {
         let z = z_words(&on.stream);
         assert!(on.z_low.iter().zip(&z).all(|(&l, &z)| z || l == 0), "only beside z words");
         assert!(on.z_low.iter().filter(|&&l| l != 0).count() > z.iter().filter(|&&z| z).count() / 2);
-        // The direct data's corner, 12 units away, has none to drop; the
-        // objects' first corner is the matrix's z, to the bit.
+        // The objects' first corner is the matrix's z, to the bit, and the
+        // direct data's last its own.
         let first = z.iter().position(|&z| z).unwrap();
         assert_eq!(on.stream[first] << 8 | on.z_low[first] as u32, test_scene::f(10.3));
-        assert_eq!(on.z_low[z.iter().rposition(|&z| z).unwrap()], 0);
+        let last = z.iter().rposition(|&z| z).unwrap();
+        assert_eq!(on.stream[last] << 8 | on.z_low[last] as u32, test_scene::f(12.1));
         // In-betweens: at the frame's own transforms, the engine's drawing.
         let f = on.smooth_frame().unwrap();
         let same = f.render_values(f.plan.values(1.0));

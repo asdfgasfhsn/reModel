@@ -55,7 +55,8 @@ function run(m) {
   if (!pending.some((p) => p.type === "frame")) {
     const t1 = performance.now();
     const between = m.steps > 1 ? engine.between(m.steps) : undefined;
-    const zLow = engine.z_low();
+    // (A browser may hold an older package beside this script: no bits then.)
+    const zLow = engine.z_low?.() ?? new Uint8Array(0);
     const betweenZLow = between && zLow.length ? engine.between_z_low() : undefined;
     const lit = light ? engine.light() : undefined;
     const betweenLight = light && between ? engine.between_light() : undefined;
@@ -91,7 +92,13 @@ onmessage = async (e) => {
       postMessage({ type: "error", message: String(err.message ?? err) });
     }
   } else if (engine && pending.length === 0) {
-    run(m);
+    // The page waits for a reply to every job: tell it of a failure, and it
+    // runs the geometrizer itself.
+    try {
+      run(m);
+    } catch (err) {
+      postMessage({ type: "error", message: String(err?.message ?? err) });
+    }
   } else {
     pending.push(m);
   }
