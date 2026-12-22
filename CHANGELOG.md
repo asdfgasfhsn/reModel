@@ -16,7 +16,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
 ## Unreleased
 
 - Model 2A games: polygons at almost the same depth are drawn in one steady order, so the windows of the stone building at Sega Rally's Desert start no longer flicker (#56), nor does a railing in Virtua Cop 2. The rule fits what the games show; the board's own is not confirmed. Other boards are unchanged.
-- Rumble corrected (#25), not yet felt on a pad: `daytona` rumbles on walls, cars and rough ground, not on its low-speed level; `srallyc` on crashes; `stcc` and `srallyc` no longer buzz through corners (a steady steering force is silent, a jolt in it is not); `overrev` and `sgt24h` now have rumble. Both motors get the same strength.
+- Rumble corrected (#25), not yet felt on a pad: `daytona` rumbles on walls, cars and rough ground, not on its low-speed level; `srallyc` on crashes; `stcc` and `srallyc` no longer buzz through corners (a steady steering force is silent, a jolt in it is not); `overrev` and `sgt24h` now have rumble. Both motors get the same strength. A jolt during quick steering is ignored, since the steering itself makes the same one. The motors stop when no game frame has run for 150 ms (a network game that waits, a hidden window) and when a state is loaded.
 
 ## 0.22.0 (2026-12-23): bezels
 
