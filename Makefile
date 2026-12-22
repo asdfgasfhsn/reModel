@@ -490,6 +490,12 @@ joy-dump: ## Print every raw event of the connected controllers (wheels, pedals,
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) --joy-dump $(JOY_SECS)
 
+# `make gun-dump`: how long at most (seconds).
+GUN_SECS ?= 180
+gun-dump: ## Open a full-screen window that asks for a few shots with each light gun and print what every pointing device sends, for GUN_SECS= seconds at most (default 180; Esc ends it), no game: for a bug report (docs/play.md, "Controller check")
+	$(call release_build,remodel-play)
+	$(CAP) $(PLAY) --gun-dump $(GUN_SECS)
+
 joy-replay: ## Play GAME= (default daytona) with the controllers of a `make joy-dump` output, DUMP=FILE, as if they were connected: to try a wheel nobody has at hand (default: the made-up Windows wheel the tests use; PLAY_ARGS; docs/play.md, "Wheels, pedals and other devices")
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) --game $(if $(filter command line environment,$(origin GAME)),$(GAME),daytona) --rom $(ROM) $(if $(filter 0,$(JIT)),--no-jit) --joy-replay $(or $(DUMP),crates/play/src/joy/fixtures/synthetic-windows.txt) $(PLAY_ARGS)

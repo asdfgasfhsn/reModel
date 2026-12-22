@@ -158,6 +158,20 @@ such a run.
 Move and press everything on the device, steering to both ends, each pedal
 fully, every button, and attach the output to an issue.
 
+**`--gun-dump [SECS]`** (`make gun-dump GUN_SECS=N`) is for light guns that
+work as a mouse. Playing with several guns is not possible yet; this shows
+what real ones send. It opens a full-screen window and asks for a few shots
+with each gun: at a mark in the middle and near each corner, one beside the
+screen, then every other button. It prints each device's name (on Windows
+its device path, with the USB id), its movements, buttons and keys, where
+the cursor was at each shot, and at the end what each device sent and
+whether it looks like movements or positions. It ends with Esc or after SECS
+seconds (default 180), saves nothing, and takes no other arguments. Keys
+typed while its window is in front are in the output: don't type anything
+private. Windows and X11 tell one device from another; Wayland and macOS
+give all pointers as one. A gun that works as a gamepad is for
+`--joy-dump`.
+
 By hand, attach `play.log` and `play.prev.log` (the session before), from the
 player's data folder: `%APPDATA%\remodel` on Windows (paste it into the
 Explorer address bar), `~/Library/Application Support/remodel` on macOS,
