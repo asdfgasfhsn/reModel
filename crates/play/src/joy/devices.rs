@@ -15,6 +15,8 @@ use super::cal::AxisCal;
 use super::Class;
 use romset::bindings::joy::{Element, ElementKind, Model};
 use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions, Permissions};
+use std::io::{Error, ErrorKind, Result, Seek, Write};
 use std::path::Path;
 
 /// Whether the player has been told of a model.
@@ -187,21 +189,169 @@ impl DeviceFile {
 }
 
 /// Replace `path` whole: a stop part way leaves the old file. (Two players
-/// at once each write a part file of their own.)
-pub fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+/// at once each write a part file of their own.) A link stays a link: the
+/// file it names is the one replaced, with the permissions it had. One that
+/// may not be written is an error, though its folder would allow replacing it.
+pub fn write_whole(path: &Path, text: &str) -> Result<()> {
+    write_by(path, text, |from, to| std::fs::rename(from, to))
+}
+
+/// Remove a file the player keeps; a link's file, and one that can't go
+/// because it is a mount point, is left empty.
+pub fn remove_whole(path: &Path) -> Result<()> {
+    if std::fs::symlink_metadata(path)?.is_symlink() {
+        return write_whole(path, "");
+    }
+    writable(path)?;
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() == ErrorKind::ResourceBusy => write_whole(path, ""),
+        r => r,
+    }
+}
+
+/// The permissions of a file that may be written; None: there is none.
+fn writable(path: &Path) -> Result<Option<Permissions>> {
+    let was = match std::fs::metadata(path) {
+        Ok(m) => m.permissions(),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(named(path, e)),
+    };
+    if was.readonly() {
+        return Err(named(path, Error::new(ErrorKind::PermissionDenied, "it is read-only")));
+    }
+    OpenOptions::new().write(true).open(path).map_err(|e| named(path, e))?;
+    Ok(Some(was))
+}
+
+fn named(path: &Path, e: Error) -> Error {
+    Error::new(e.kind(), format!("{}: {e}", path.display()))
+}
+
+fn write_by(path: &Path, text: &str, rename: impl Fn(&Path, &Path) -> Result<()>) -> Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let part = path.with_extension(format!("{}.part", std::process::id()));
-    std::fs::write(&part, text)?;
-    std::fs::rename(&part, path).inspect_err(|_| {
+    let mut to = path.to_path_buf();
+    // (As many links as Linux follows.)
+    for _ in 0..40 {
+        match std::fs::read_link(&to) {
+            Ok(next) => to = to.parent().unwrap_or(Path::new("")).join(next),
+            Err(_) => break,
+        }
+    }
+    let was = writable(&to)?;
+    let part = to.with_extension(format!("{}.part", std::process::id()));
+    let made = File::create(&part).and_then(|mut f| {
+        if let Some(p) = &was {
+            std::fs::set_permissions(&part, p.clone())?;
+        }
+        f.write_all(text.as_bytes())
+    });
+    let done = made.and_then(|_| rename(&part, &to));
+    let Err(e) = done else { return Ok(()) };
+    // A file mounted by itself can't be replaced, nor one whose folder may not
+    // be written: only there is it written in place.
+    use ErrorKind::{CrossesDevices, PermissionDenied, ReadOnlyFilesystem, ResourceBusy};
+    let stuck = matches!(e.kind(), CrossesDevices | PermissionDenied | ReadOnlyFilesystem | ResourceBusy);
+    let (r, whole) =
+        if was.is_none() || !stuck { (Err(e), true) } else { write_over(&to, text.as_bytes(), |f, b| f.write_all(b)) };
+    // (Kept if the file could not be put back: it is then the only whole one.)
+    if whole {
         let _ = std::fs::remove_file(&part);
-    })
+    }
+    r.map_err(|e| named(&to, e))
+}
+
+/// Write over a file that is there, never emptying it first; if that fails
+/// (a full disk) put back what it held. Also whether the file is whole now,
+/// the new or the old.
+fn write_over(to: &Path, new: &[u8], write: impl Fn(&mut File, &[u8]) -> Result<()>) -> (Result<()>, bool) {
+    let open = || Ok((std::fs::read(to)?, OpenOptions::new().write(true).open(to)?));
+    let (old, mut f) = match open() {
+        Ok(x) => x,
+        Err(e) => return (Err(e), true),
+    };
+    let Err(e) = write(&mut f, new).and_then(|_| f.set_len(new.len() as u64)) else { return (Ok(()), true) };
+    let back = f.rewind().and_then(|_| f.write_all(&old)).and_then(|_| f.set_len(old.len() as u64));
+    (Err(e), back.is_ok())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch").join(name);
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_read_only_file_is_refused_and_a_mounted_one_written_in_place() {
+        let d = folder("write-whole");
+        let f = d.join("a.txt");
+        write_whole(&f, "one").unwrap();
+        let read = || std::fs::read_to_string(&f).unwrap();
+        for kind in [ErrorKind::ResourceBusy, ErrorKind::CrossesDevices] {
+            write_by(&f, "two\n", |_, _| Err(kind.into())).unwrap();
+            assert_eq!(read(), "two\n");
+        }
+        // The disk is full part way: what was there is there again.
+        let full = |f: &mut File, b: &[u8]| {
+            f.write_all(&b[..b.len() / 2])?;
+            Err(ErrorKind::StorageFull.into())
+        };
+        let (r, whole) = write_over(&f, b"much longer than it was", full);
+        assert!(r.is_err() && whole);
+        assert_eq!(read(), "two\n");
+        assert!(write_by(&f, "three", |_, _| Err(ErrorKind::StorageFull.into())).is_err());
+        assert!(write_by(&d.join("new.txt"), "x", |_, _| Err(ErrorKind::ResourceBusy.into())).is_err());
+        let open = std::fs::metadata(&f).unwrap().permissions();
+        let mut shut = open.clone();
+        shut.set_readonly(true);
+        std::fs::set_permissions(&f, shut).unwrap();
+        assert_eq!(write_whole(&f, "three").unwrap_err().kind(), ErrorKind::PermissionDenied);
+        assert!(remove_whole(&f).is_err());
+        assert_eq!(read(), "two\n");
+        std::fs::set_permissions(&f, open).unwrap();
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "no part file is left");
+        remove_whole(&f).unwrap();
+        assert!(!f.exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_stays_a_link_and_the_permissions_stay() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let d = folder("write-whole-links");
+        let mode = |p: &Path, m: u32| std::fs::set_permissions(p, Permissions::from_mode(m)).unwrap();
+        std::fs::create_dir_all(d.join("dots")).unwrap();
+        std::fs::write(d.join("dots/real.txt"), "old").unwrap();
+        mode(&d.join("dots/real.txt"), 0o600);
+        symlink("dots/real.txt", d.join("mid.txt")).unwrap();
+        symlink("mid.txt", d.join("a.txt")).unwrap();
+        symlink("dots/none.txt", d.join("new.txt")).unwrap();
+        for (link, real) in [("a.txt", "dots/real.txt"), ("new.txt", "dots/none.txt")] {
+            write_whole(&d.join(link), "now").unwrap();
+            assert!(d.join(link).is_symlink() && !d.join(real).is_symlink());
+            assert_eq!(std::fs::read_to_string(d.join(real)).unwrap(), "now");
+        }
+        assert_eq!(std::fs::metadata(d.join("dots/real.txt")).unwrap().permissions().mode() & 0o777, 0o600);
+        // A folder that may not be written, with a file that may.
+        mode(&d.join("dots"), 0o555);
+        let r = write_whole(&d.join("a.txt"), "in place");
+        mode(&d.join("dots"), 0o755);
+        r.unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("dots/real.txt")).unwrap(), "in place");
+        remove_whole(&d.join("a.txt")).unwrap();
+        assert!(d.join("a.txt").is_symlink());
+        assert_eq!(std::fs::read_to_string(d.join("dots/real.txt")).unwrap(), "");
+        symlink("loop.txt", d.join("loop.txt")).unwrap();
+        assert!(write_whole(&d.join("loop.txt"), "x").is_err());
+        std::fs::remove_dir_all(d).unwrap();
+    }
 
     #[test]
     fn the_file_round_trips_and_skips_what_it_cannot_read() {
