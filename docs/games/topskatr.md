@@ -558,9 +558,23 @@ HUD's speed is a dial), so the speed is confirmed as motion only.
 - *Confirmed (by running it, 2026-12-21):* **`game.time_low`** is the play clock under 600 frames: the LIMIT digits turn from green to red when the shown second goes under 10 (clock 703 reads 11 green, 603 reads 10 green, 583 reads 9 red, and red to the end), in the Expert tour with the pictures of the same run. **`event.wipeout`** (the wipe-out word reaching 10 at frames 7680 to 7720) and **`event.checkpoint`** (the clock rising from 43 to 1803, about 30 s, at frame 6200, with the LIMIT sign reading 30 after) are derived from the clock and the fall word (`docs/bezels-reference.md`, "Events").
 - *Confirmed (as motion, not against a readout):* **the speed** is the IEEE
   single at work RAM `0x582F90`, in units a frame: 0 standing and while the
-  rider is down, 2 to 3 on a Novice run, 5.56 the highest seen in a run
-  (Expert tour, frame 3000 to 8400, 15 frames apart). The surround's
-  maximum, 6, is that rounded up, not a limit the game states. `0x5828A0`
+  rider is down. *Distribution (2026-12-22, read every 2 frames over 3745
+  frames with the clock running, from the clock's opening, in each of the
+  Novice and Expert tours):* Novice median 4.63, p10 3.35, p90 6.22, p99
+  6.96, max 7.75; Expert median 3.65, p10 2.51, p90 5.29, max 9.30; both
+  together (moving samples) p10 2.72, median 4.28, p90 5.89, p99 6.86. The
+  first notes (2 to 3, up to 5.56) came from sparse samples and were low. A
+  run holds 0 for about 4 s after the clock opens (the start countdown), then
+  climbs to the course's cruise in about 3 s (4.2 on the first Novice
+  section, 3.2 on the Expert one) and wanders with the course; the highest
+  stretches are 6 to 7.75 (Novice frames 5330 to 5900). The 9.30 is a ramp
+  jump: 3.1 to 9.3 over 40 frames, then 5.0 and decaying to 0.5 within 50
+  frames. The table's maximum is 8 (a plain-riding peak, rounded up; the ramp
+  peak clamps) and `valid 0 12` rejects the 20.0 of the character screens.
+  A bind that reaches full at 4.2 (the old 0.7 of MAX 6) is flat for 62 % of
+  the moving samples, 80 % in the Novice tour, and reads the cruise of the
+  first seconds as top speed: the cause of "the speed lines go fast at the
+  start and do not follow the speed". `0x5828A0`
   holds about 21 times the value (81 at 3.90, 31 at 1.67) and may be the dial;
   unchecked.
 - *Confirmed (against the HUD, by running it):* **the clock** is the 16-bit
@@ -581,7 +595,7 @@ HUD's speed is a dial), so the speed is confirmed as motion only.
   reads above 0 at every sample from the start of a run (frame 3000) to time up.
   At the start of a run the clock is above 0 a moment before the rider moves
   (3059 at frames 3040 and 3120 of the Expert tour, speed 0), so the gate opens a little before the speed
-  does. *Attract evidence (2026-12-22):* a 30,000-frame run from power-on with no input, read every 10 frames (3,000 samples), reads the clock 0 at every sample while the speed word reads above 0 at 2,837 of them (the demos), so the gate stays shut through the whole attract loop. The table has no lives or health, so there is no final-loss case: the events (`event.wipeout`, `event.checkpoint`) come from levels that are read with the gate open. *Unconfirmed:* the continue screen.
+  does. *No fast-at-start window (2026-12-22, every frame):* at the start of the Novice run the speed word reads 20.0 to frame 1887 and 0 from 1888, and the clock reads 0 to 1888 and 3659 from 1889, so the gate never opens with the speed word at 20.0 (the Expert start: 20.0 to 2808, 0 at 2809, the clock 3059 from 2810). *Attract evidence (2026-12-22):* a 30,000-frame run from power-on with no input, read every 10 frames (3,000 samples), reads the clock 0 at every sample while the speed word reads above 0 at 2,837 of them (the demos), so the gate stays shut through the whole attract loop. The table has no lives or health, so there is no final-loss case: the events (`event.wipeout`, `event.checkpoint`) come from levels that are read with the gate open. *Unconfirmed:* the continue screen.
 - *Confirmed (against pictures, three tours):* **the wipe-out** is the 32-bit
   word at `0x582FE0`: 0 riding, 1 for the stumble (the "Trick Miss" banner;
   1 at every sample from 3990 to 4090 of the Novice tour, taken every 20 frames, 0 at 3970 and 4110; banner seen at 4025), 10 for a
