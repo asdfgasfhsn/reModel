@@ -315,6 +315,11 @@ COST_OPTS   ?= from=2400
 frame-cost: release ## What each frame of GAME='s scripted run costs with no window: emulation, the geometrizer, the draw on the CPU and the GPU's time, by blocks of frames, the worst frames, the pipelines built, and how often the game draws a new picture (COST_FRAMES, COST_OPTS="from=2400 block=600 aa=4 temporal=100 render=50 hash=20 draws=2 csv=FILE"; docs/play.md, "What a frame costs"; needs a GPU)
 	$(LOCK_RENDER) $(RUN) $(VIEW) --jit --no-diagnostics --input $(BENCH_INPUT) frame-cost $(COST_FRAMES) $(COST_OPTS)
 
+FF_FRAMES ?= 4000
+FF_OPTS   ?=
+ff-trace: release ## What GAME sends its drive board (force feedback, motion) in a scripted run INPUT (default coin-start), a CSV line a frame beside the analog inputs and any RAM values: FF_FRAMES=N, FF_OPTS="from=F csv=FILE shots=F,F.. writes=ADDR hold=ADDR:u8:VALUE NAME=ADDR:u8|i16|f32.." (docs/force-feedback.md, section 7)
+	$(RUN) --jit --no-diagnostics --fresh-eeprom --input $(or $(INPUT),coin-start) ff-trace $(FF_FRAMES) $(FF_OPTS)
+
 windows: ## List reModel player windows on Hyprland: workspace, hidden or shown, age and GPU memory (each holds about 300 MiB; forgotten hidden ones fill the card)
 	@python3 tools/windows.py
 
@@ -499,6 +504,12 @@ joy-dump: ## Print every raw event of the connected controllers (wheels, pedals,
 joy-replay: ## Play GAME= (default daytona) with the controllers of a `make joy-dump` output, DUMP=FILE, as if they were connected: to try a wheel nobody has at hand (default: the made-up Windows wheel the tests use; PLAY_ARGS; docs/play.md, "Wheels, pedals and other devices")
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) --game $(if $(filter command line environment,$(origin GAME)),$(GAME),daytona) --rom $(ROM) $(if $(filter 0,$(JIT)),--no-jit) --joy-replay $(or $(DUMP),crates/play/src/joy/fixtures/synthetic-windows.txt) $(PLAY_ARGS)
+
+# `make gun-dump`: how long at most (seconds).
+GUN_SECS ?= 180
+gun-dump: ## Open a full-screen window that asks for a few shots with each light gun and write what every mouse-like device sends to gun-dump.txt (it says where), for GUN_SECS= seconds at most (default 180; Esc ends it), no game: for a bug report (docs/play.md, "Controller check")
+	$(call release_build,remodel-play)
+	$(CAP) $(PLAY) --gun-dump $(GUN_SECS)
 
 stick-log: ## Play with a log of the gamepad's sticks, to measure how noisy a pad is: hold the stick still for 5 s, then steer; a CSV line a frame to STICK_LOG (default out/stick-log.csv) and, on quitting, each stick's mean, spread and largest offset at rest (GAME= to pick the game, default daytona; docs/play.md, "Measuring a pad")
 	$(call release_build,remodel-play)
@@ -883,6 +894,15 @@ materials-identity: release ## Check that texture pack PACK with all its normal 
 # depth-on frames with an earlier run's pictures (docs/enhancements.md).
 depth-check: release ## Draw the captured frames on the GPU with the depth buffer off and on, report and picture the differences into OUT/depth-check (GPU_OPTS: --aa N, --height, --aspect; PROBE=X,Y@FRAME, AGAINST=DIR; needs a GPU)
 	$(LOCK_RENDER) $(RUN) $(GPU_OPTS) depth-check $(OUT)/capture $(OUT)/depth-check $(foreach p,$(PROBE),--probe $(p)) $(if $(AGAINST),--against $(AGAINST))
+
+# flicker-check: FLICKER_OPTS for the command ("--moving", "--pops",
+# "--decals", "--rule f32-new", "--gpu"); SEQ_FROM, SEQ_FRAMES and INPUT pick
+# the frames, as for temporal-capture.
+FLICKER_OPTS ?=
+FLICKER_SEQ  ?= out/scratch/flicker/$(GAME)
+flicker-check: release ## Capture SEQ_FRAMES consecutive frames from SEQ_FROM (INPUT, default coin-start) and report what flickers and why, polygon by polygon, into FLICKER_SEQ/flicker (FLICKER_OPTS: --moving, --pops, --decals, --chains, --misdrawn, --rule NAME, --against NAME, --gpu, --range A,B; docs/hw/geometrizer.md 4.6-4.8)
+	$(RUN) --fresh-eeprom --geo native --capture-seq $(FLICKER_SEQ) --seq $(SEQ_FROM),$(SEQ_FRAMES) --input $(or $(INPUT),$(BENCH_INPUT)) run 4000000000 0 >/dev/null
+	$(RUN) flicker-check $(FLICKER_SEQ) $(FLICKER_OPTS)
 
 # lighting-check: LIGHT_OPTS for the command, e.g. "--every 5" (pictures of
 # every 5th frame), "--probe X,Y@FRAME" (repeatable), "--bench [N]";

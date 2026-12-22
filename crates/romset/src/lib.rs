@@ -43,7 +43,7 @@ pub use controls::{
     AnalogInput, ButtonInput, Controls, Dir, Gun, GunSource, InputRole, KeyRamp, PadAxis, PadButton, Reload, RoleKind,
     Shifter, StickDirs,
 };
-pub use feedback::{Feedback, FfProtocol};
+pub use feedback::{Feedback, FfProtocol, Kind as FfKind};
 pub use kept::Kept;
 pub use sha1::sha1_hex;
 pub use variants::{ChipSwap, Variant, VariantKind};

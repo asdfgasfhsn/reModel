@@ -272,7 +272,7 @@ impl Ctx {
     fn emit(&self, io: &mut Io, v: [u32; 3]) {
         io.emit(mul(v[0], self.fx) >> 8);
         io.emit(mul(v[1], self.fy) >> 8);
-        io.emit(mul(v[2], ONE) >> 8);
+        io.emit_z(mul(v[2], ONE));
     }
 }
 
@@ -761,9 +761,13 @@ impl Native {
         let tha = io.rd();
         io.emit(tpa & 0xff_ffff);
         io.emit(tha & 0xff_ffff);
-        for _ in 0..6 {
+        for k in 0..6 {
             let v = io.rd();
-            io.emit(v >> 8);
+            if k % 3 == 2 {
+                io.emit_z(v);
+            } else {
+                io.emit(v >> 8);
+            }
         }
         loop {
             let attr = io.rd();
@@ -771,9 +775,14 @@ impl Native {
                 return;
             }
             io.emit(attr & 0xff_ffff);
-            for _ in 0..if attr & 1 != 0 { 8 } else { 5 } {
+            // Luma, distance, then the corners.
+            for k in 0..if attr & 1 != 0 { 8 } else { 5 } {
                 let v = io.rd();
-                io.emit(v >> 8);
+                if k == 4 || k == 7 {
+                    io.emit_z(v);
+                } else {
+                    io.emit(v >> 8);
+                }
             }
         }
     }
@@ -1185,6 +1194,7 @@ mod tests {
             out: &mut out,
             tap: None,
             light: None,
+            z_low: None,
         };
         n.run_frame(&mut io);
         out
@@ -1205,6 +1215,7 @@ mod tests {
             out: &mut out,
             tap: None,
             light: Some(&mut tap),
+            z_low: None,
         };
         n.run_frame(&mut io);
         (out, tap.finish(1))

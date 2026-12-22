@@ -13,6 +13,12 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
+## Unreleased
+
+- Model 2A games: polygons at almost the same depth are drawn in one steady order, so the windows of the stone building at Sega Rally's Desert start no longer flicker (#56), nor does a railing in Virtua Cop 2. The rule fits what the games show; the board's own is not confirmed. Other boards are unchanged.
+- Rumble corrected (#25), not yet felt on a pad: `daytona` rumbles on walls, cars and rough ground, not on its low-speed level; `srallyc` on crashes; `stcc` and `srallyc` no longer buzz through corners (a steady steering force is silent, a jolt in it is not); `overrev` and `sgt24h` now have rumble. Both motors get the same strength. A jolt during quick steering is ignored, since the steering itself makes the same one. The motors stop when no game frame has run for 150 ms (a network game that waits, a hidden window) and when a state is loaded.
+- `remodel-play --gun-dump` records what light guns and mice send (#22) and writes it to `gun-dump.txt` in the data folder, for a report. Device paths, addresses and your user name are left out. Steps, also for Windows: docs/play.md. Guns themselves work as before.
+
 ## 0.22.0 (2026-12-23): bezels
 
 **Games with a built-in frame now draw a smaller picture inside it by default.** Top Skater, Rail Chase 2, Virtua Fighter 2, the driving cabinets and the light-gun games are the ones that have one. At 1920x1080, 0.21.4 filled the window with the picture; 0.22.0 draws it at about 1038x778 inside the frame (1001x751 for light-gun games). Set **Frame** to Off to have the full-window picture back.

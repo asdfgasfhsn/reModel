@@ -2,15 +2,25 @@
 //! docs/force-feedback.md, issue #25). Off by default.
 //!
 //! The split: `romset::feedback` decodes a game's drive-board bytes into a
-//! generic `Feedback` (strength, side, pulse); this module turns that into
-//! two motor magnitudes (`motors`), keeps the per-frame state (`Driver`:
-//! levels held, pulses decaying, pause) and drives the pad through gilrs'
-//! rumble effects (`Output`). Nothing here touches emulation: the bytes are
-//! read from a diagnostics tap on the bus (`Bus::ff_tap`).
+//! generic `Feedback` (kind, strength, push); this module decides which of
+//! those a pad plays (`Driver`), turns that into two motor magnitudes
+//! (`motors`) and drives the pad through gilrs' rumble effects (`Output`).
+//!
+//! The rule (docs/force-feedback.md, section 6): **events rumble, levels do
+//! not.** A kick, or `daytona`'s UNCENTERING, plays at its own strength for
+//! as long as the game sends it. Centring, spring and clutch are states of
+//! a wheel and play nothing. A steering force plays nothing however strong
+//! it is; only a jolt in it, there and back within a few frames, does, and
+//! only while the wheel is held still: a quick turn of the wheel makes the
+//! same jolt. Nothing here touches emulation: the bytes are read from a
+//! diagnostics tap on the bus (`Bus::ff_tap`) or, for a game that sends the
+//! force beside its lamps, from the lamp byte (`Bus::lamp_latch`).
 
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat};
 use gilrs::{GamepadId, Gilrs};
-use romset::{Feedback, FfProtocol};
+use romset::{Feedback, FfKind, FfProtocol};
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 /// `force_feedback`: what the games' commands do to the controller.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -154,7 +164,7 @@ pub const TEST_MS: u64 = 500;
 
 /// The motors Test rumble drives: full strength, both, at the gain.
 pub fn test_motors(gain: u8) -> Motors {
-    motors(&Feedback { strength: 1.0, side: None, pulse: false }, gain)
+    motors(1.0, gain)
 }
 
 /// The two rumble motors' magnitudes, as gilrs takes them.
@@ -170,24 +180,60 @@ impl Motors {
     pub const OFF: Motors = Motors { strong: 0, weak: 0 };
 }
 
-/// What a request makes the motors do at `gain` percent (clamped to 100).
-/// Both motors get the strength; where the game gives a side, the motor
-/// on the other side is turned down by up to half (left is the strong
-/// motor's side, right the weak one's, as on most pads). A guess at what
-/// feels right, not measured.
-pub fn motors(f: &Feedback, gain: u8) -> Motors {
-    let m = (f.strength.clamp(0.0, 1.0) * gain.min(100) as f32 / 100.0).clamp(0.0, 1.0);
+/// What a rumble of `strength` makes the motors do at `gain` percent
+/// (clamped to 100): the same on both. The direction a game pushes the
+/// wheel in is not used: a pad's motors differ in feel, not in side.
+pub fn motors(strength: f32, gain: u8) -> Motors {
+    let m = (strength.clamp(0.0, 1.0) * gain.min(100) as f32 / 100.0).clamp(0.0, 1.0);
     let m = if m > 0.0 { m.max(MIN_LEVEL) } else { 0.0 };
-    let side = f.side.unwrap_or(0.0).clamp(-1.0, 1.0);
-    let strong = m * (1.0 - 0.5 * side.max(0.0));
-    let weak = m * (1.0 - 0.5 * (-side).max(0.0));
-    let u = |x: f32| (x * u16::MAX as f32).round().clamp(0.0, u16::MAX as f32) as u16;
-    Motors { strong: u(strong), weak: u(weak) }
+    let u = (m * u16::MAX as f32).round().clamp(0.0, u16::MAX as f32) as u16;
+    Motors { strong: u, weak: u }
 }
 
-/// How long a pulse (a one-off command) is felt, in frames: 6 is 100 ms.
-/// gilrs updates every 50 ms, so shorter pulses are lost. GUESS, to tune.
+/// How long an event is felt at least, in frames: 6 is 100 ms. gilrs
+/// updates every 50 ms, so shorter ones are lost. GUESS, to tune.
 pub const PULSE_FRAMES: u32 = 6;
+
+/// A jolt in a steering force: it moves by at least `JOLT_SWING` (full left
+/// to full right is 2) one way and then at least as much back, all within
+/// `JOLT_FRAMES`. Steering moves the force one way at a time, a bump
+/// throws it there and back; chosen on scripted runs, not felt on a pad.
+pub const JOLT_FRAMES: usize = 10;
+pub const JOLT_SWING: f32 = 0.4;
+
+/// A quick turn of the wheel throws the force there and back as a bump
+/// does. So when the wheel has moved by `TURN` (of centre to full lock)
+/// within `TURN_FRAMES`, jolts are ignored for `TURN_MUTE` frames, about
+/// as long as the force swings after a tap. Chosen on scripted taps, none
+/// of which is felt with it (docs/force-feedback.md, section 6).
+pub const TURN: f32 = 0.1;
+pub const TURN_FRAMES: usize = 5;
+pub const TURN_MUTE: u32 = 20;
+
+/// With no game frame for this long the motors stop: a network game that
+/// waits for another machine, or a window that is not redrawn.
+pub const SILENCE: Duration = Duration::from_millis(150);
+
+/// The jolt in the last forces (oldest first): the smaller of its two
+/// swings, 0 if there is none.
+fn jolt(forces: &VecDeque<f32>) -> f32 {
+    let mut best = 0.0f32;
+    for k in 1..forces.len().saturating_sub(1) {
+        let peak = forces[k];
+        let (mut out, mut back) = ((0.0f32, 0.0f32), (0.0f32, 0.0f32));
+        for (i, &f) in forces.iter().enumerate() {
+            let side = if i < k { &mut out } else { &mut back };
+            side.0 = side.0.max(peak - f);
+            side.1 = side.1.max(f - peak);
+        }
+        best = best.max(out.0.min(back.0)).max(out.1.min(back.1));
+    }
+    if best >= JOLT_SWING {
+        best.min(1.0)
+    } else {
+        0.0
+    }
+}
 
 /// One frame's outcome, for the log.
 #[derive(Clone, Debug, PartialEq)]
@@ -196,9 +242,9 @@ pub struct Step {
     pub raw: Vec<u8>,
     /// What each decoded to (`None`: not decoded, no rumble).
     pub decoded: Vec<Option<Feedback>>,
-    /// The request in force after the frame.
-    pub now: Feedback,
-    /// The motors that request makes.
+    /// The rumble in force after the frame, 0 to 1.
+    pub now: f32,
+    /// The motors that makes.
     pub motors: Motors,
 }
 
@@ -206,52 +252,90 @@ pub struct Step {
 #[derive(Clone, Debug)]
 pub struct Driver {
     protocol: FfProtocol,
-    /// The level the game last stated (continuous protocols).
-    level: Feedback,
-    /// A pulse and the frames it has left.
-    pulse: Option<(Feedback, u32)>,
+    /// The steering force of the last frames, signed, oldest first.
+    forces: VecDeque<f32>,
+    /// The event playing and the frames it has left.
+    event: (f32, u32),
+    /// The wheel's last positions, -1 to 1, oldest first.
+    wheel: VecDeque<f32>,
+    /// Frames for which a jolt is still the driver's turning.
+    turning: u32,
 }
 
 impl Driver {
     pub fn new(protocol: FfProtocol) -> Driver {
-        Driver { protocol, level: Feedback::NONE, pulse: None }
+        Driver { protocol, forces: VecDeque::new(), event: (0.0, 0), wheel: VecDeque::new(), turning: 0 }
     }
 
-    /// The request in force now: the pulse if one is running and stronger
-    /// than the level, else the level.
-    fn current(&self) -> Feedback {
-        match self.pulse {
-            Some((p, left)) if left > 0 && p.strength >= self.level.strength => p,
-            _ => self.level,
+    /// An event the game sent. One that is restated follows the game's
+    /// level and ends with it, but is felt for `PULSE_FRAMES` at least.
+    /// One sent once is not cut short by a weaker one after it (`daytona`
+    /// sends a wall's `0x57` and a car's `0x53` a frame apart).
+    /// `playing`: the last event was still felt in the frame before.
+    fn event(&mut self, strength: f32, playing: bool) {
+        let (now, left) = self.event;
+        if !self.protocol.restated() && left > 0 && strength < now {
+            return;
         }
+        let goes_on = self.protocol.restated() && playing && strength <= now;
+        self.event = (strength, if goes_on { left.max(1) } else { PULSE_FRAMES });
     }
 
-    /// One game frame: the commands it wrote, and what the motors do for
-    /// the next one at `gain` percent. A frame with no command holds the
-    /// level; a command not decoded makes the level nothing (and leaves a
-    /// running pulse alone).
-    pub fn frame(&mut self, cmds: &[u8], gain: u8) -> Step {
+    /// Whether the wheel, now at `wheel`, is or was just being turned fast.
+    fn turned(&mut self, wheel: f32) -> bool {
+        if self.wheel.len() > TURN_FRAMES {
+            self.wheel.pop_front();
+        }
+        self.wheel.push_back(wheel);
+        self.turning = self.turning.saturating_sub(1);
+        if self.wheel.iter().any(|w| (wheel - w).abs() >= TURN) {
+            self.turning = TURN_MUTE + 1;
+        }
+        self.turning > 0
+    }
+
+    /// One game frame: the commands it wrote, the wheel it ran with (-1 to
+    /// 1), and what the motors do for the next one at `gain` percent. A
+    /// frame with no command leaves the force as it was.
+    pub fn frame(&mut self, cmds: &[u8], wheel: f32, gain: u8) -> Step {
+        let turned = self.turned(wheel);
+        let playing = self.event.1 > 0;
+        self.event.1 = self.event.1.saturating_sub(1);
+        let mut force = self.forces.back().copied().unwrap_or(0.0);
         let mut decoded = Vec::with_capacity(cmds.len());
-        if let Some((_, left)) = &mut self.pulse {
-            *left = left.saturating_sub(1);
-        }
         for &c in cmds {
             let d = self.protocol.decode(c);
             decoded.push(d);
-            match d {
-                Some(f) if f.pulse => self.pulse = Some((f, PULSE_FRAMES)),
-                Some(f) => self.level = f,
-                None => self.level = Feedback::NONE,
+            let Some(f) = d else { continue };
+            match f.kind {
+                FfKind::Force => force = f.signed(),
+                FfKind::Kick | FfKind::Uncenter if f.strength > 0.0 => self.event(f.strength, playing),
+                _ => {}
             }
         }
-        let now = self.current();
-        Step { raw: cmds.to_vec(), decoded, now, motors: motors(&now, gain) }
+        if self.forces.len() > JOLT_FRAMES {
+            self.forces.pop_front();
+        }
+        self.forces.push_back(force);
+        let j = jolt(&self.forces);
+        if j > 0.0 {
+            // Counted once: the next one starts from here.
+            self.forces.clear();
+            self.forces.push_back(force);
+            if !turned && (self.event.1 == 0 || j >= self.event.0) {
+                self.event = (j, PULSE_FRAMES);
+            }
+        }
+        let now = if self.event.1 > 0 { self.event.0 } else { 0.0 };
+        Step { raw: cmds.to_vec(), decoded, now, motors: motors(now, gain) }
     }
 
     /// Paused, left or quitting: everything stops and nothing is held.
     pub fn pause(&mut self) -> Motors {
-        self.level = Feedback::NONE;
-        self.pulse = None;
+        self.forces.clear();
+        self.wheel.clear();
+        self.turning = 0;
+        self.event = (0.0, 0);
         Motors::OFF
     }
 }
@@ -322,6 +406,8 @@ pub struct Run {
     /// The pad an output was last tried for (so a pad without force
     /// feedback is reported once, not each frame).
     tried: Option<GamepadId>,
+    /// While the motors run: when to stop them if no game frame comes.
+    until: Option<Instant>,
 }
 
 impl Run {
@@ -333,6 +419,7 @@ impl Run {
             gain: gain.unwrap_or(GAIN_DEFAULT),
             output: None,
             tried: None,
+            until: None,
         }
     }
 
@@ -347,11 +434,30 @@ impl Run {
         )
     }
 
-    /// One game frame with the commands the game wrote in it; `pad` is
-    /// the pad that drives the cabinet. Returns the step and where the
+    pub fn protocol(&self) -> FfProtocol {
+        self.driver.protocol
+    }
+
+    /// The event loop's turn: with the motors on and no game frame since
+    /// `SILENCE`, they stop. When to ask again, if they still run.
+    pub fn watch(&mut self, now: Instant) -> Option<Instant> {
+        if self.until? <= now {
+            self.stop();
+        }
+        self.until
+    }
+
+    /// One game frame with the commands the game wrote in it and the wheel
+    /// it ran with (-1 to 1); `pad` is the pad that drives the cabinet. Returns the step and where the
     /// motors went (`off`: the setting is off, `none`: no usable pad,
     /// `pad`).
-    pub fn frame(&mut self, gilrs: Option<&mut Gilrs>, pad: Option<GamepadId>, cmds: &[u8]) -> (Step, &'static str) {
+    pub fn frame(
+        &mut self,
+        gilrs: Option<&mut Gilrs>,
+        pad: Option<GamepadId>,
+        cmds: &[u8],
+        wheel: f32,
+    ) -> (Step, &'static str) {
         let want = if self.mode == Mode::Rumble { pad } else { None };
         if want != self.tried {
             self.output = None;
@@ -365,7 +471,8 @@ impl Run {
                 self.output = None;
             }
         }
-        let step = self.driver.frame(cmds, self.gain);
+        let step = self.driver.frame(cmds, wheel, self.gain);
+        self.until = (step.motors != Motors::OFF).then(|| Instant::now() + SILENCE);
         if let Some(o) = &mut self.output {
             o.set(step.motors);
         }
@@ -402,6 +509,7 @@ impl Run {
     /// quitting).
     pub fn stop(&mut self) {
         let m = self.driver.pause();
+        self.until = None;
         if let Some(o) = &mut self.output {
             o.set(m);
         }
@@ -428,98 +536,194 @@ pub fn log_line(frame: u64, step: &Step, sink: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     format!(
-        "{frame} raw={raw} decoded=[{dec}] now={} motors={}/{} sink={sink}",
-        feedback_text(&step.now),
-        step.motors.strong,
-        step.motors.weak
+        "{frame} raw={raw} decoded=[{dec}] now={:.2} motors={}/{} sink={sink}",
+        step.now, step.motors.strong, step.motors.weak
     )
 }
 
 fn feedback_text(f: &Feedback) -> String {
-    let side = f.side.map_or("none".to_string(), |s| format!("{s:+.0}"));
-    format!("{:.2}@{side}{}", f.strength, if f.pulse { "p" } else { "" })
+    let kind = format!("{:?}", f.kind).to_lowercase();
+    format!("{kind}:{:.2}", if f.push.is_some() { f.signed() } else { f.strength })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn fb(strength: f32, side: Option<f32>) -> Feedback {
-        Feedback { strength, side, pulse: false }
+    const LAMP: FfProtocol = FfProtocol::LampByte { kind_at: 0, kinds: 1 };
+
+    /// The strength after each frame of one command byte (`None`: none),
+    /// the wheel held still.
+    fn play(d: &mut Driver, cmds: &[Option<u8>]) -> Vec<f32> {
+        cmds.iter().map(|c| d.frame(c.as_ref().map_or(&[][..], std::slice::from_ref), 0.0, 100).now).collect()
     }
 
     #[test]
     fn motors_follow_strength_and_gain() {
-        assert_eq!(motors(&fb(1.0, None), 100), Motors { strong: 65535, weak: 65535 });
-        assert_eq!(motors(&fb(0.0, None), 100), Motors::OFF);
-        assert_eq!(motors(&fb(1.0, None), 0), Motors::OFF);
-        let half = motors(&fb(1.0, None), 50);
-        assert_eq!((half.strong, half.weak), (32768, 32768));
-        let quarter = motors(&fb(0.5, None), 50);
-        assert_eq!(quarter.strong, 16384);
+        assert_eq!(motors(1.0, 100), Motors { strong: 65535, weak: 65535 });
+        assert_eq!(motors(0.0, 100), Motors::OFF);
+        assert_eq!(motors(1.0, 0), Motors::OFF);
+        assert_eq!(motors(1.0, 50), Motors { strong: 32768, weak: 32768 });
+        assert_eq!(motors(0.5, 50).strong, 16384);
     }
 
     #[test]
     fn motors_clamp() {
-        assert_eq!(motors(&fb(3.0, None), 250), Motors { strong: 65535, weak: 65535 });
-        assert_eq!(motors(&fb(-1.0, Some(-5.0)), 100), Motors::OFF);
-        assert_eq!(motors(&fb(f32::NAN, None), 100).strong, 0);
+        assert_eq!(motors(3.0, 250), Motors { strong: 65535, weak: 65535 });
+        assert_eq!(motors(-1.0, 100), Motors::OFF);
+        assert_eq!(motors(f32::NAN, 100).strong, 0);
     }
 
     #[test]
-    fn side_biases_the_motors() {
-        let left = motors(&fb(1.0, Some(-1.0)), 100);
-        assert_eq!((left.strong, left.weak), (65535, 32768));
-        let right = motors(&fb(1.0, Some(1.0)), 100);
-        assert_eq!((right.strong, right.weak), (32768, 65535));
-        let mid = motors(&fb(1.0, Some(0.0)), 100);
-        assert_eq!((mid.strong, mid.weak), (65535, 65535));
+    fn a_steady_or_steered_force_is_silent() {
+        let mut d = Driver::new(FfProtocol::Stcc);
+        // Full force held, then steered over to the other side and back
+        // with some frames held between.
+        let mut cmds = vec![Some(0x57); 60];
+        cmds.extend([0x55, 0x53, 0x51, 0x38, 0x62, 0x64, 0x67].map(Some));
+        cmds.extend([Some(0x67); 20]);
+        cmds.extend([0x64, 0x61, 0x52, 0x57].map(Some));
+        assert!(play(&mut d, &cmds).iter().all(|&s| s == 0.0));
     }
 
     #[test]
-    fn wheel_levels_hold_and_stop() {
-        let mut d = Driver::new(FfProtocol::Wheel);
-        let s = d.frame(&[0x67], 100);
-        assert_eq!(s.motors.strong, 65535);
-        assert_eq!(s.decoded.len(), 1);
-        // A frame without a command holds the level.
-        assert_eq!(d.frame(&[], 100).motors, s.motors);
-        // A mode byte or one not decoded ends it.
-        assert_eq!(d.frame(&[0x38], 100).motors, Motors::OFF);
-        d.frame(&[0x67], 100);
-        let s = d.frame(&[0xa0], 100);
-        assert_eq!((s.decoded[0], s.motors), (None, Motors::OFF));
-    }
-
-    #[test]
-    fn daytona_pulses_last_a_few_frames() {
-        let mut d = Driver::new(FfProtocol::Daytona);
-        assert!(d.frame(&[0x27], 100).motors.strong > 0);
-        for _ in 0..PULSE_FRAMES - 1 {
-            assert!(d.frame(&[], 100).motors.strong > 0);
+    fn a_jolt_in_the_force_is_felt_once() {
+        for (p, rest, hit) in [(FfProtocol::Stcc, 0x51, 0x57), (LAMP, 0x20, 0xc0)] {
+            let mut d = Driver::new(p);
+            assert!(play(&mut d, &[Some(rest); 20]).iter().all(|&s| s == 0.0));
+            assert_eq!(play(&mut d, &[Some(hit); 2]), [0.0, 0.0]);
+            let s = play(&mut d, &[Some(rest); 20]);
+            assert!(s[0] >= JOLT_SWING);
+            assert_eq!(s.iter().filter(|&&x| x > 0.0).count(), PULSE_FRAMES as usize);
         }
-        assert_eq!(d.frame(&[], 100).motors, Motors::OFF);
-        // An unknown command does not cut a pulse short.
-        d.frame(&[0x23], 100);
-        assert!(d.frame(&[0x3c], 100).motors.strong > 0);
+    }
+
+    #[test]
+    fn small_wobbles_and_lamps_are_silent() {
+        let mut d = Driver::new(LAMP);
+        let cmds: Vec<_> = (0..60).map(|i| Some(if i % 2 == 0 { 0x80 } else { 0xac })).collect();
+        assert!(play(&mut d, &cmds).iter().all(|&s| s == 0.0));
+        let lamps: Vec<_> = (0..60).map(|i| Some((i % 4) << 2)).collect();
+        assert!(play(&mut d, &lamps).iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn rally_crashes_last_as_long_as_they_are_sent() {
+        let mut d = Driver::new(FfProtocol::Rally);
+        assert!(play(&mut d, &[Some(0x9e); 20]).iter().all(|&s| s == 0.0));
+        let s = play(&mut d, &[Some(0x9f); 32]);
+        assert!(s.iter().all(|&x| x == 1.0));
+        assert!(play(&mut d, &[Some(0x9e); 20]).iter().all(|&s| s == 0.0));
+        // A short one is still felt.
+        play(&mut d, &[Some(0xdf)]);
+        let s = play(&mut d, &[Some(0xde); 20]);
+        assert_eq!(s.iter().filter(|&&x| x > 0.0).count(), PULSE_FRAMES as usize - 1);
+    }
+
+    #[test]
+    fn indy500_kicks_fade_with_the_game() {
+        let mut d = Driver::new(FfProtocol::Indy500);
+        let s = play(&mut d, &[0x54, 0x53, 0x53, 0x52, 0x52, 0x51, 0x51, 0x50, 0xb0, 0xa0, 0x35].map(Some));
+        assert!(s[0] > s[1] && s[1] > s[3] && s[3] > s[5] && s[6] > 0.0);
+        assert_eq!(s[7..], [0.0; 4]);
+        // Its layers alone, grass or road, play nothing.
+        let s = play(&mut d, &[0xb7, 0xa3, 0x40, 0x40, 0xb0, 0xa0, 0x35, 0x35].map(Some));
+        assert!(s.iter().all(|&x| x == 0.0));
+    }
+
+    #[test]
+    fn daytona_plays_hits_and_not_the_speed() {
+        let mut d = Driver::new(FfProtocol::Daytona);
+        let s = play(&mut d, &[0x27, 0x24, 0x20, 0x38, 0x3c, 0x10, 0x32].map(Some));
+        assert!(s.iter().all(|&x| x == 0.0));
+        let mut hit = vec![Some(0x57), Some(0x38)];
+        hit.extend([None; 10]);
+        let s = play(&mut d, &hit);
+        assert_eq!(s[..PULSE_FRAMES as usize], [1.0; PULSE_FRAMES as usize]);
+        assert_eq!(s[PULSE_FRAMES as usize], 0.0);
+        // A car: both of its commands.
+        assert!(play(&mut d, &[Some(0x52), Some(0x42)]).iter().all(|&x| x > 0.0));
+        // The ground command with level 0 is nothing.
+        assert_eq!(play(&mut Driver::new(FfProtocol::Daytona), &[Some(0x60)]), [0.0]);
     }
 
     #[test]
     fn pause_stops_everything() {
-        let mut d = Driver::new(FfProtocol::Wheel);
-        d.frame(&[0x65], 100);
+        let mut d = Driver::new(FfProtocol::Rally);
+        d.frame(&[0x9f], 0.0, 100);
         assert_eq!(d.pause(), Motors::OFF);
-        assert_eq!(d.frame(&[], 100).motors, Motors::OFF);
-        let mut d = Driver::new(FfProtocol::Daytona);
-        d.frame(&[0x27], 100);
-        d.pause();
-        assert_eq!(d.frame(&[], 100).motors, Motors::OFF);
+        assert_eq!(d.frame(&[], 0.0, 100).motors, Motors::OFF);
+    }
+
+    #[test]
+    fn a_weaker_hit_does_not_cut_a_stronger_one_short() {
+        for weak in [0x53, 0x42] {
+            let mut d = Driver::new(FfProtocol::Daytona);
+            let mut cmds = vec![Some(0x57), Some(weak)];
+            cmds.extend([None; 8]);
+            let s = play(&mut d, &cmds);
+            assert_eq!(s[..PULSE_FRAMES as usize], [1.0; PULSE_FRAMES as usize], "{weak:#x}");
+            assert_eq!(s[PULSE_FRAMES as usize..], [0.0; 4]);
+            // Once it is over the weak one plays, and a stronger one takes over at once.
+            let s = play(&mut d, &[Some(weak), Some(0x57)]);
+            assert!(s[0] > 0.0 && s[0] < 0.5 && s[1] == 1.0);
+        }
+    }
+
+    #[test]
+    fn a_jolt_from_a_tap_of_the_wheel_is_silent() {
+        // The force follows the wheel there and back, then swings on.
+        let force = [0x20, 0x20, 0xc0, 0xc0, 0x20, 0xc0, 0x20, 0x20];
+        let run = |wheel: [f32; 8]| {
+            let mut d = Driver::new(LAMP);
+            force.iter().zip(wheel).any(|(&f, w)| d.frame(&[f], w, 100).now > 0.0)
+        };
+        assert!(!run([0.0, 0.3, 0.3, 0.3, 0.0, 0.0, 0.0, 0.0]));
+        // The same force with the wheel still, held to a side or turned slowly is a bump.
+        assert!(run([0.0; 8]));
+        assert!(run([0.6; 8]));
+        assert!(run([0.0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07]));
+        // A hit the game names is felt whatever the wheel does.
+        let mut d = Driver::new(FfProtocol::Rally);
+        d.frame(&[0x80], 0.0, 100);
+        assert_eq!(d.frame(&[0x9f], 1.0, 100).now, 1.0);
+    }
+
+    #[test]
+    fn motors_stop_when_no_game_frame_comes() {
+        let mut r = Run::new(FfProtocol::Daytona, Mode::Rumble, None);
+        let t0 = Instant::now();
+        assert_eq!(r.watch(t0), None);
+        r.frame(None, None, &[0x57], 0.0);
+        let at = r.watch(t0).expect("the motors run");
+        assert!(at >= t0 + SILENCE);
+        assert_eq!(r.watch(at), None);
+        // Stopped, not held back: the next frame has none of the hit left.
+        assert_eq!(r.frame(None, None, &[], 0.0).0.motors, Motors::OFF);
+        // Frames that keep coming put it off; the hit's end needs no watch.
+        for _ in 0..PULSE_FRAMES {
+            r.frame(None, None, &[0x57], 0.0);
+        }
+        assert!(r.watch(Instant::now()).is_some());
+        for _ in 0..PULSE_FRAMES {
+            r.frame(None, None, &[], 0.0);
+        }
+        assert_eq!(r.watch(Instant::now()), None);
+    }
+
+    #[test]
+    fn a_state_loaded_in_mid_kick_starts_silent() {
+        let mut r = Run::new(FfProtocol::Daytona, Mode::Rumble, None);
+        assert_ne!(r.frame(None, None, &[0x57], 0.0).0.motors, Motors::OFF);
+        // (`App::load_file`.)
+        r.stop();
+        assert_eq!(r.frame(None, None, &[], 0.0).0.motors, Motors::OFF);
     }
 
     #[test]
     fn unknown_commands_make_no_rumble() {
         let mut d = Driver::new(FfProtocol::Rally);
-        assert_eq!(d.frame(&[0x42], 100).motors, Motors::OFF);
+        assert_eq!(d.frame(&[0x42], 0.0, 100).motors, Motors::OFF);
     }
 
     #[test]
@@ -531,9 +735,9 @@ mod tests {
 
     #[test]
     fn small_requests_are_raised_to_the_minimum_level() {
-        let m = motors(&fb(0.1, None), 100);
+        let m = motors(0.1, 100);
         assert_eq!(m.strong, (MIN_LEVEL * 65535.0).round() as u16);
-        assert_eq!(motors(&fb(0.1, None), 0), Motors::OFF);
+        assert_eq!(motors(0.1, 0), Motors::OFF);
     }
 
     #[test]
@@ -581,10 +785,9 @@ mod tests {
 
     #[test]
     fn log_lines_show_raw_and_motors() {
-        let mut d = Driver::new(FfProtocol::Wheel);
-        let s = d.frame(&[0x61], 100);
+        let mut d = Driver::new(FfProtocol::Rally);
+        let s = d.frame(&[0xdf], 0.0, 100);
         let l = log_line(12, &s, "none");
-        assert!(l.starts_with("12 raw=61 decoded=[0.14@-1] "), "{l}");
-        assert!(l.ends_with("sink=none"), "{l}");
+        assert_eq!(l, "12 raw=df decoded=[kick:-1.00] now=1.00 motors=65535/65535 sink=none");
     }
 }

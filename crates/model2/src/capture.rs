@@ -19,6 +19,8 @@ pub struct Frame {
     pub frame: u64,
     /// The geometrizer's raster stream.
     pub stream: Vec<u32>,
+    /// The bits of z the stream drops ([`Sources::z_low`]), if kept.
+    pub z_low: Vec<u8>,
     pub texture_point_ram: Vec<u16>,
     pub render_ram: Vec<u8>,
     pub palette: Vec<u8>,
@@ -49,6 +51,7 @@ impl Frame {
         Frame {
             frame: bus.frames,
             stream: geo.stream.clone(),
+            z_low: geo.z_low.clone(),
             texture_point_ram: geo.texture_point_ram.clone(),
             render_ram: bus.render_ram().to_vec(),
             palette: bus.palette_ram().to_vec(),
@@ -76,12 +79,25 @@ impl Frame {
     /// The renderer's view of this frame.
     pub fn sources<'a>(&'a self, texture_rom: &'a [u16]) -> Sources<'a> {
         Sources {
+            z_low: &self.z_low,
             texture_rom,
             texture_point_ram: &self.texture_point_ram,
             render_ram: &self.render_ram,
             palette: &self.palette,
             xoff: self.xoff,
             yoff: self.yoff,
+        }
+    }
+
+    /// `zlow.bin`, or none (an earlier frame's in the folder goes).
+    fn write_z_low(&self, dir: &Path) -> std::io::Result<()> {
+        let file = dir.join("zlow.bin");
+        if !self.z_low.is_empty() {
+            return std::fs::write(file, &self.z_low);
+        }
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
         }
     }
 
@@ -96,6 +112,7 @@ impl Frame {
         std::fs::create_dir_all(&dir)?;
         let stream: Vec<u8> = self.stream.iter().flat_map(|w| w.to_le_bytes()).collect();
         std::fs::write(dir.join("stream.bin"), stream)?;
+        self.write_z_low(&dir)?;
         std::fs::write(dir.join("points.bin"), bytes16(&self.texture_point_ram))?;
         std::fs::write(dir.join("render.bin"), &self.render_ram)?;
         std::fs::write(dir.join("palette.bin"), &self.palette)?;
@@ -118,6 +135,7 @@ impl Frame {
         Ok(Frame {
             frame: field("frame ") as u64,
             stream: read("stream.bin")?.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect(),
+            z_low: read("zlow.bin").unwrap_or_default(),
             texture_point_ram: words16(&read("points.bin")?),
             render_ram: read("render.bin")?,
             palette: read("palette.bin")?,
@@ -192,7 +210,8 @@ fn undelta(prev: &mut Vec<u8>, d: &[u8]) -> std::io::Result<()> {
 /// --capture-seq`, `remodel temporal-check`).
 ///
 /// `root/seq.txt` names the game, `root/texture-rom.bin` is shared, and
-/// each frame's `root/NNNNNN/` holds `stream.bin`, `meta.txt` (frame,
+/// each frame's `root/NNNNNN/` holds `stream.bin`, on 2A `zlow.bin` (the bits
+/// of z the stream drops, [`Frame::z_low`]), `meta.txt` (frame,
 /// sync offsets, and `motion none|cut|yes` with the smooth frame's number),
 /// with motion `s0.bin` (the list posed with the frame before's
 /// transforms) and `valid.bin` (a byte per object block)
@@ -237,6 +256,7 @@ impl SeqWriter {
         let dir = self.root.join(format!("{:06}", f.frame));
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join("stream.bin"), bytes32(&f.stream))?;
+        f.write_z_low(&dir)?;
         if let Some(l) = &f.light {
             std::fs::write(dir.join("light.bin"), bytes32(l))?;
         }
@@ -326,6 +346,7 @@ impl Seq {
         let frame = Frame {
             frame: num("frame ") as u64,
             stream: words32(&read("stream.bin")?),
+            z_low: read("zlow.bin").unwrap_or_default(),
             texture_point_ram: words16(&self.rams[3]),
             render_ram: self.rams[0].clone(),
             palette: self.rams[1].clone(),
@@ -373,6 +394,7 @@ mod tests {
         let f = Frame {
             frame: 42,
             stream: vec![0xff00_0003, 7],
+            z_low: vec![0, 9],
             texture_point_ram: vec![1, 2],
             render_ram: vec![3; 8],
             palette: vec![4; 4],
@@ -396,6 +418,10 @@ mod tests {
         f.save(&root, &[9, 10]).unwrap();
         let g = Frame::load(&root.join("000043")).unwrap();
         assert_eq!(g.light_frame(), Some(side));
+        assert_eq!(g.z_low, [0, 9]);
+        // Saved again without the bits: the old ones go.
+        Frame { z_low: Vec::new(), ..g }.save(&root, &[9, 10]).unwrap();
+        assert!(Frame::load(&root.join("000043")).unwrap().z_low.is_empty());
         assert_eq!(load_texture_rom(&root).unwrap(), [9, 10]);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -427,6 +453,7 @@ mod tests {
         let mut f = Frame {
             frame: 7,
             stream: vec![0xff00_0003, 1, 2],
+            z_low: Vec::new(),
             texture_point_ram: vec![1, 2, 3],
             render_ram: vec![3; 600],
             palette: vec![4; 4],

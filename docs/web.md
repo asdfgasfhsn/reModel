@@ -469,7 +469,8 @@ frame's side channel as words (`GeoEngine::light`,
 bytes a polygon), and with smooth motion `betweenLight`, one per
 in-between (`GeoEngine::between` replays each with the side channel,
 `smooth::Frame::render_lit`; `GeoEngine::between_light`).
-`set_geo_frame(stream, points, between, light, between_light)` takes them
+`set_geo_frame(stream, points, between, light, between_light, z_low,
+between_z_low)` takes them
 as optional trailing arguments and hands the one that goes with the
 stream drawn to the renderer (`Renderer::set_light_frame`), so the
 in-betweens are shaded at the level of the frames around them. With
@@ -539,6 +540,14 @@ build hasn't been run with it, so its cost there (a pass natively is
 0.2-0.4 ms for 2C games, 1.4-1.8 ms for 2B ones) and how it looks on a
 real 120 or 144 Hz display are untested. `Headless::set_geo_smooth` and
 `Headless::between_len` let Node time an in-between.
+
+**2A games' polygon order.** The renderer sorts a 2A game's polygons by the bits of z
+the raster stream drops (docs/hw/geometrizer.md section 4.7). The worker sends them with
+each `frame` reply, `zLow` for the stream and `betweenZLow` for each in-between
+(`GeoEngine::z_low`, `GeoEngine::between_z_low`: a byte per stream word, 25-36 KB a
+frame in three 2A games, transferred), and the page hands the one that goes with the stream drawn to the
+renderer. Other boards' games send them empty. *Unconfirmed:* the worker's replies were
+checked in Node with `srallyc`; how the page draws them hasn't been seen in a browser.
 
 **Texture packs.** With `pack` on, the page fetches `/texpack/<set>/index.txt`
 (`../../texpack/<set>/` from the game page), and for a clone whose folder has

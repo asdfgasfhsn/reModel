@@ -140,6 +140,10 @@ struct App {
     /// stream alone.
     geo_light: Option<Arc<model2::light::Frame>>,
     geo_between_light: Vec<Option<Arc<model2::light::Frame>>>,
+    /// The bits of z `geo_frame`'s stream and each of `geo_between`'s drop
+    /// (2A games; empty otherwise).
+    geo_z_low: Vec<u8>,
+    geo_between_z_low: Vec<Vec<u8>>,
     smooth_at: f64,
     smooth_drawn: (u32, f64),
     status: web_sys::Element,
@@ -342,12 +346,16 @@ impl App {
                 own = if engine.light_on()
                     && (self.renderer.light_options().is_some() || self.renderer.quality().materials)
                 {
-                    f.render_lit(t as f32).map(|(s, side)| {
+                    f.render_lit(t as f32).map(|(d, side)| {
                         self.renderer.set_light_frame(Some(Arc::new(side)));
-                        (s, f)
+                        self.renderer.set_z_low(d.z_low);
+                        (d.stream, f)
                     })
                 } else {
-                    f.render(t as f32).map(|s| (s, f))
+                    f.render(t as f32).map(|d| {
+                        self.renderer.set_z_low(d.z_low);
+                        (d.stream, f)
+                    })
                 };
                 if own.is_some() {
                     self.smooth_drawn.0 += 1;
@@ -359,15 +367,17 @@ impl App {
         let geo = match &self.geo_frame {
             // The worker's newest frame (nothing to draw before the first),
             // or the in-between it sent nearest this refresh.
-            // The matching side channel goes with either.
+            // The matching side channel and bits of z go with either.
             Some(Some((s, p))) => match self.geo_between.get(between).filter(|b| !b.is_empty()) {
                 Some(b) => {
                     self.smooth_drawn.0 += 1;
                     self.renderer.set_light_frame(self.geo_between_light.get(between).cloned().flatten());
+                    self.renderer.set_z_low(self.geo_between_z_low.get(between).cloned().unwrap_or_default());
                     Some((&b[..], &p[..]))
                 }
                 None => {
                     self.renderer.set_light_frame(self.geo_light.clone());
+                    self.renderer.set_z_low(self.geo_z_low.clone());
                     Some((&s[..], &p[..]))
                 }
             },
@@ -1334,7 +1344,8 @@ fn json_str(s: &str) -> String {
 /// `light`, `between_light`: with smooth shading's side channel on in the
 /// worker, the frame's and each in-between's (`model2::light::Frame`
 /// words, [`GeoEngine::light`], [`GeoEngine::between_light`]; empty or
-/// left out: none).
+/// left out: none). `z_low`, `between_z_low`: likewise the bits of z their
+/// streams drop ([`GeoEngine::z_low`], [`GeoEngine::between_z_low`]).
 #[wasm_bindgen]
 pub fn set_geo_frame(
     stream: Option<Vec<u32>>,
@@ -1342,6 +1353,8 @@ pub fn set_geo_frame(
     between: Option<js_sys::Array>,
     light: Option<Vec<u32>>,
     between_light: Option<js_sys::Array>,
+    z_low: Option<Vec<u8>>,
+    between_z_low: Option<js_sys::Array>,
 ) {
     APP.with(|a| {
         if let Some(app) = a.borrow().as_ref() {
@@ -1356,6 +1369,9 @@ pub fn set_geo_frame(
                 app.geo_light = light.as_deref().and_then(side);
                 app.geo_between_light = between_light
                     .map_or(Vec::new(), |b| b.iter().map(|w| side(&js_sys::Uint32Array::new(&w).to_vec())).collect());
+                app.geo_z_low = z_low.unwrap_or_default();
+                app.geo_between_z_low = between_z_low
+                    .map_or(Vec::new(), |b| b.iter().map(|w| js_sys::Uint8Array::new(&w).to_vec()).collect());
                 app.smooth_at = now();
             }
         }
@@ -1369,6 +1385,8 @@ pub struct GeoEngine {
     engine: model2::geo::Engine,
     /// The side channels of the in-betweens the last `between` drew.
     between_light: Vec<Vec<u32>>,
+    /// Their bits of z ([`GeoEngine::z_low`]).
+    between_z_low: Vec<Vec<u8>>,
 }
 
 #[wasm_bindgen]
@@ -1384,10 +1402,10 @@ impl GeoEngine {
         let chips = chips.iter().map(|c| js_sys::Uint8Array::new(&c).to_vec()).collect();
         let roms = romset::RomSet::from_chips(game, chips, false).map_err(|e| JsValue::from_str(&e.to_string()))?;
         let core = model2::geo::Core::of(game.board);
-        Ok(GeoEngine {
-            engine: model2::geo::Engine::new(model2::bus::polygon_rom(&roms), core),
-            between_light: Vec::new(),
-        })
+        let mut engine = model2::geo::Engine::new(model2::bus::polygon_rom(&roms), core);
+        // As the machine's own (docs/hw/geometrizer.md section 4.7).
+        engine.set_z_low(game.board == romset::Board::Model2A);
+        Ok(GeoEngine { engine, between_light: Vec::new(), between_z_low: Vec::new() })
     }
 
     /// Run frames on the native geometrizer when it implements the
@@ -1416,25 +1434,35 @@ impl GeoEngine {
         self.engine.light_frame().map_or(Vec::new(), |f| f.to_words())
     }
 
+    /// The bits of z the last stream drops, a byte per word, for the page to
+    /// sort by (`model2::raster::Sources::z_low`); empty on boards other
+    /// than 2A.
+    pub fn z_low(&self) -> Vec<u8> {
+        self.engine.z_low.clone()
+    }
+
     /// The last frame's in-betweens at t = k / `steps` for k from 0 to
     /// `steps` - 1, from the frame before towards it: Uint32Arrays, empty
     /// where the frame's own stream shows (a cut, nothing to blend). Empty
     /// without smooth motion, or for a frame the native geometrizer didn't
     /// run. With the side channel on, each one's is kept for
-    /// [`GeoEngine::between_light`].
+    /// [`GeoEngine::between_light`]; its bits of z for
+    /// [`GeoEngine::between_z_low`].
     pub fn between(&mut self, steps: u32) -> js_sys::Array {
         let out = js_sys::Array::new();
         self.between_light.clear();
+        self.between_z_low.clear();
         let lit = self.engine.light_on();
         if let Some(f) = self.engine.smooth_frame() {
             for k in 0..steps {
                 let t = k as f32 / steps as f32;
-                let (s, l) = if lit {
-                    f.render_lit(t).map_or((Vec::new(), Vec::new()), |(s, side)| (s, side.to_words()))
+                let (d, l) = if lit {
+                    f.render_lit(t).map_or_else(Default::default, |(d, side)| (d, side.to_words()))
                 } else {
                     (f.render(t).unwrap_or_default(), Vec::new())
                 };
-                out.push(&js_sys::Uint32Array::from(&s[..]));
+                out.push(&js_sys::Uint32Array::from(&d.stream[..]));
+                self.between_z_low.push(d.z_low);
                 self.between_light.push(l);
             }
         }
@@ -1446,6 +1474,12 @@ impl GeoEngine {
     /// empty where there is none.
     pub fn between_light(&self) -> js_sys::Array {
         self.between_light.iter().map(|w| js_sys::Uint32Array::from(&w[..])).collect()
+    }
+
+    /// The bits of z ([`GeoEngine::z_low`]) of the in-betweens the last
+    /// [`GeoEngine::between`] drew, in order: Uint8Arrays.
+    pub fn between_z_low(&self) -> js_sys::Array {
+        self.between_z_low.iter().map(|b| js_sys::Uint8Array::from(&b[..])).collect()
     }
 
     /// Boot the uploaded program: 64-bit words as (low, high) u32 pairs.
@@ -1553,7 +1587,7 @@ impl Headless {
     /// Draw the last geometrizer frame's in-between at `t` (to time it):
     /// its words, 0 where the frame's own stream shows.
     pub fn between_len(&self, t: f32) -> u32 {
-        self.geo.smooth_frame().and_then(|f| f.render(t)).map_or(0, |s| s.len() as u32)
+        self.geo.smooth_frame().and_then(|f| f.render(t)).map_or(0, |d| d.stream.len() as u32)
     }
 
     /// Run the geometrizer jobs the frames so far posted.
@@ -1973,6 +2007,8 @@ pub async fn start(
         geo_between: Vec::new(),
         geo_light: None,
         geo_between_light: Vec::new(),
+        geo_z_low: Vec::new(),
+        geo_between_z_low: Vec::new(),
         smooth_at: 0.0,
         smooth_drawn: (0, 0.0),
         _gpu: (instance, adapter),

@@ -2758,6 +2758,7 @@ mod tests {
         let frame = Frame {
             frame: 300,
             stream: vec![],
+            z_low: Vec::new(),
             texture_point_ram: vec![0; 4],
             render_ram: vec![0; 8],
             palette,

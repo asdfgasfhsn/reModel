@@ -42,8 +42,9 @@ Third 2C game: the first with a DSB1 music board, a wheel and a gearbox.
   and never reads it back: no handshake, no fault check, and it runs the
   same with nothing attached. Commands seen: `0x00` through boot, `0x98`,
   `0x30` (attract, menus), `0x34` (select screens), `0x38` (racing), and
-  `0x5x`/`0x6x` while racing with steering and collisions. *Unconfirmed:*
-  what each does; presumably force effects. The model (`Drive::Wheel`)
+  `0x5x`/`0x6x` while racing with steering and collisions. What they
+  mean (a signed force from the front tyres; `0x3n` is centring): docs/force-feedback.md,
+  section 7.3. The model (`Drive::Wheel`)
   replies `0xFF` and keeps the last commands.
 - *Confirmed (from the code):* the link is decided by the settings: the
   network check runs only if the "LINK TYPE" setting isn't stand-alone

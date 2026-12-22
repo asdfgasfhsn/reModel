@@ -277,6 +277,7 @@ mod tests {
         let render = vec![0u8; 0x48_0000];
         let palette = vec![0u8; 0x2_0000];
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &render,
@@ -547,6 +548,7 @@ mod tests {
         let gpu = std::cell::RefCell::new(gpu);
         let (render, palette) = ram(false);
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &render,

@@ -44,6 +44,7 @@ mod ff;
 mod focus;
 mod gpustart;
 mod gputime;
+mod gundump;
 mod hints;
 mod inputcheck;
 mod joy;
@@ -229,6 +230,13 @@ usage: remodel-play [options]
                      connected here, from the start of the player: to try
                      a wheel nobody has at hand. A dump from another
                      system works; its bindings are this one's to make
+  --gun-dump [SECS]  open no game: a full-screen window that asks for a few
+                     shots with each light gun and writes what every
+                     mouse-like device sends to gun-dump.txt in the data
+                     folder, for SECS seconds at most (default 180). It
+                     must be the only argument, but for `--shot FILE`
+                     after it: save its first frame with a mark as a PNG
+                     (docs/play.md, \"Controller check\")
   --perf-log [FILE]  print a line for each redraw that took longer to
                      emulate than its frames' share of real time, with
                      what the JITs did in it, and for each that came over
@@ -3380,6 +3388,7 @@ impl Play {
             return self.menu.error("Save states are off in a network game".to_string());
         }
         self.steer_filters.clear();
+        self.ff_stop();
         let Some(s) = &mut self.session else { return };
         let data = match std::fs::read(path) {
             Ok(d) => d,
@@ -5286,9 +5295,13 @@ impl Play {
         let pad = self.ff_pad().and_then(|id| self.ff_host_id(id));
         let Some(run) = &mut self.ff else { return };
         let Some(s) = self.session.as_mut() else { return };
-        let cmds = s.machine.bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
+        let bus = &mut s.machine.bus;
+        let tapped = bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
+        let cmds = run.protocol().commands(tapped, bus.lamp_latch(), |at| bus.peek(at, 1));
+        let wheel = s.game.controls.analogs.iter().find(|a| a.steering);
+        let wheel = wheel.map_or(0.0, |a| (bus.analog[a.channel as usize] as f32 - a.centre as f32) / 127.5);
         let host = if self.ff_own.is_some() { self.ff_own.as_mut() } else { self.gilrs.as_mut() };
-        let (step, sink) = run.frame(host, pad, &cmds);
+        let (step, sink) = run.frame(host, pad, &cmds, wheel);
         if let (Some(log), false) = (&mut self.ff_log, cmds.is_empty()) {
             use std::io::Write;
             let _ = writeln!(log, "{}", ff::log_line(s.machine.frames, &step, sink));
@@ -8074,6 +8087,11 @@ struct Opened {
 /// crash is for `gpustart`'s probe and its next-start fallback. Stops the
 /// player with every attempt listed when none works.
 fn open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool, overlay: bool) -> Opened {
+    try_open_gpu(el, window, perf_log, overlay).unwrap_or_else(|msg| panic!("{msg}"))
+}
+
+/// [`open_gpu`], with every attempt listed as the error.
+fn try_open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool, overlay: bool) -> Result<Opened, String> {
     // None: `--gpu-backend` or `WGPU_BACKEND` names the API, which is then
     // the only one.
     let list: Vec<Option<gpustart::Backend>> = match gpustart::candidates() {
@@ -8159,13 +8177,12 @@ fn open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool, overlay:
         match device {
             Ok((device, queue)) => {
                 gpustart::worked(&adapter.get_info());
-                return Opened { surface, adapter, device, queue, name, timing };
+                return Ok(Opened { surface, adapter, device, queue, name, timing });
             }
             Err(e) => fail(format!("{name}: the device was refused ({e})")),
         }
     }
-    let msg = gpustart::exhausted();
-    panic!("{msg}");
+    Err(gpustart::exhausted())
 }
 
 impl ApplicationHandler<Wake> for Play {
@@ -8287,6 +8304,18 @@ impl ApplicationHandler<Wake> for Play {
                 if sooner {
                     el.set_control_flow(ControlFlow::WaitUntil(at));
                 }
+            }
+        }
+        // Rumble with no game frame to end it (a network game that waits, a hidden window)
+        // stops on this timer.
+        if let Some(at) = self.ff.as_mut().and_then(|f| f.watch(Instant::now())) {
+            let sooner = match el.control_flow() {
+                ControlFlow::WaitUntil(t) => at < t,
+                ControlFlow::Wait => true,
+                ControlFlow::Poll => false,
+            };
+            if sooner {
+                el.set_control_flow(ControlFlow::WaitUntil(at));
             }
         }
     }
@@ -8726,6 +8755,19 @@ fn main() {
                 }),
             };
             std::process::exit(joydump::run(secs));
+        }
+    }
+    // `--gun-dump [SECS]`: a window of its own; no game, no settings.
+    {
+        let mut a = std::env::args().skip(1);
+        if a.next().as_deref() == Some("--gun-dump") {
+            std::process::exit(match gundump::args(&a.collect::<Vec<_>>()) {
+                Ok((secs, shot)) => gundump::run(secs, shot),
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    2
+                }
+            });
         }
     }
     // `--perf-check`: the player runs itself (`perfcheck`); `--perf-sweep`

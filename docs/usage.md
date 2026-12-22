@@ -24,6 +24,7 @@ make windows-close    # close the player windows on hidden (special) workspaces;
 make hidden-play SECS=30 GAME=vf2   # agents: run the player unseen for a fixed time and wait for it to end
 make perf-check       # unattended performance check of this machine, 7 to 8 minutes, one file to send back ("Performance check" below); AGAINST=PLAYER compares two builds
 make frame-cost GAME=daytona   # what each frame of a scripted run costs with no window, and the worst of them (docs/play.md, "What a frame costs")
+make ff-trace GAME=srallyc FF_OPTS="from=2400 source=1"   # what a game sends its drive board, a CSV line a frame beside the inputs and named RAM values (docs/force-feedback.md, section 7)
 make agent-setup      # a new worktree: link rom/, copy the EEPROMs, make out/scratch/agent-NAME, write out/agent.env (ART=1: pinned binary); prints what is available as JSON
 make agent-bin        # build once and keep a read-only remodel in out/bin/COMMIT/ for agents that never build
 make lock-test        # tools/lock's own tests (a private lock folder; part of make check)
@@ -132,6 +133,7 @@ make play GAME=srallyc PLAYERS=3 PLAY_ARGS="--input coin-start --input2 coin-sta
 make play GAME=srallyc PLAY_ARGS="--host"   # network link play: host (the lobby shows this machine's address; --net-players N starts by itself; --net-delay sharp|smooth, how the Automatic delay follows the network: sharp, the default, recovers in seconds and stays at 5 or under, smooth covers more and comes down after 30 s); PLAY_ARGS="--join HOST:PORT" on the other machines, or the launcher's Link play, Host or Join a network game (docs/play.md, "Network link play")
 make joy-dump              # print every raw event of the connected controllers (wheels and pedals included) with native code and value for JOY_SECS= seconds (default 20), no game and no window (docs/play.md, "Controller check")
 make joy-replay DUMP=FILE GAME=daytona  # play with a joy-dump's controllers as if they were connected (docs/play.md, "Wheels, pedals and other devices")
+make gun-dump              # a full-screen window that asks for a few shots with each light gun and writes what every mouse-like device sends to gun-dump.txt (GUN_SECS=, default 180; docs/play.md, "Controller check")
 make stick-log             # play Daytona with a log of the gamepad's sticks (out/stick-log.csv), and a summary of how noisy each is at rest on quitting (docs/play.md, "Measuring a pad")
 make steer-feel            # the steering feel table: synthetic stick traces through Direct, Smooth and Arcade on Daytona's wheel (docs/play.md, "Steering feel")
 make play PLAY_ARGS=--smooth   # with in-between frames on a display over 60 Hz (a frame more latency)
@@ -229,6 +231,7 @@ make pack-identity PACK=out/topskatr/texdump   # a pack of the dump itself must 
                           # known open item: it exits non-zero on topskatr and sgt24h, where single frames go over the 1% per-frame limit though the means are within it
 make depth-check          # draw them on the GPU with the depth buffer off and on, picture the differences -> out/topskatr/depth-check
 make depth-check PROBE="672,666@3600" AGAINST=DIR   # follow a pixel through the depth buffer; compare depth-on with an earlier run's (docs/enhancements.md)
+make flicker-check GAME=srallyc SEQ_FROM=2850 SEQ_FRAMES=490   # what flickers in consecutive frames, polygon by polygon, and why (FLICKER_OPTS="--moving", "--pops", "--decals", "--rule f24-new", "--against f24-new"; docs/hw/geometrizer.md 4.6-4.8)
 make lighting-check       # smooth shading (vertex; GPU_OPTS="--shading pixel": per pixel; add "--shading-fine on" for finer levels, K; "--shading-balance off" without the brightness balance, -nobal, C report-only) on the captured frames: invariants, flat | vertex or pixel | differences and layer pictures -> out/scratch/lighting/topskatr (LIGHT_OPTS="--crease 30 --probe X,Y@F --bench"; GPU_OPTS="--shading vertex" turns it on in gpu-check, depth-check, pack-check; LIGHT_IN=DIR: a lighting-capture, checked with its side channel)
 make lighting-capture     # every 300th frame of a native coin-start run with smooth shading's side channel (light.bin, scan.bin) -> out/scratch/lighting/topskatr/capture, and the side channel's self-check over every frame (LIGHT_CAPTURE=DIR)
 make spec-stats           # how much specular highlight the game casts, on a lighting-capture (no GPU): textured polygons with a specular term, pixels it brightens by 1 and 4 levels or more, frame | flat term | smooth term pictures -> out/scratch/lighting/topskatr/spec (LIGHT_IN=DIR, LIGHT_OPTS="--every N")

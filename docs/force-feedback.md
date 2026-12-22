@@ -1,12 +1,17 @@
 # Force feedback: design note (issue #25)
 
 Status: sections 1 to 5 are research and design (2026-12-10); stage 1, pad
-rumble, is built (section 6). Each claim carries a confidence marker: **[observed]** from our
+rumble, is built (section 6). What the commands do was worked out from the games' code and
+test menus on 2026-12-23: **section 7 replaces section 1's readings and corrects the guesses in 2
+and 6**. Each claim carries a confidence marker: **[observed]** from our
 own scripted runs, **[code]** read in our own code or docs, **[src]** read in
 a dependency's source at the version in `Cargo.lock`, **[doc]** from an
 official host-API page, **[unconfirmed]** a hypothesis or not checked.
 
 ## 1. What the games send
+
+(First survey, 2026-12-10. Its counts stand; for what the bytes mean, and for `overrev` and
+`sgt24h`, which do send a force, read section 7.)
 
 The CPU talks to the cabinet's drive board through the I/O chip: a command
 byte is written to I/O register 4 (`0x1C00008`) on 2A/2B/2C boards, or
@@ -36,7 +41,7 @@ board is **[unconfirmed]** throughout: nothing here was measured on a cabinet.
 | `daytona` | reg 17, no board modelled | sparse: 62 writes in 8,986 frames, 113 in a second run [observed] | `0x01` idle, `0x03` at boot, `0x38`-`0x3C`, `0x52`/`0x53`/`0x42` around race start, then slow staircases `0x20`-`0x27` in steps of one every 8-20 frames while the wheel was held over, and `0x39`/`0x3A`/`0x53` toggles. Not per-frame, so a different kind of protocol (a queue: `docs/games/daytona.md`) |
 | `manxtt` | motion slider platform, reg 4 | 1 per frame (10,297 writes) [observed] | `0x3D` start-up check, then 1,500 changes over a run drawn from ~12 high-nibble values (`0xAB`, `0xC9`, `0xD7`, `0xDF`, `0xE?`...). This moves the cabin (lean), not a wheel. |
 | `skisuprg` | ski platform | per frame | platform commands (`docs/games/skisuprg.md`), not force feedback [code] |
-| `sgt24h`, `overrev` | none: no drive board; writes go to `0x1C0000A`/`0x1C00008` (lamps, **[unconfirmed]**) | | `sgt24h` has a STEERING FORCE setting that writes no command with type A [code: `docs/games/sgt24h.md`] |
+| `sgt24h`, `overrev` | none: no drive board; writes go to `0x1C0000A`/`0x1C00008` (lamps, **[unconfirmed]**, and a steering force: section 7.5) | | `sgt24h` has a STEERING FORCE setting that writes no command with type A [code: `docs/games/sgt24h.md`] |
 | `motoraid`, `waverunr` | writes `0x1C00008`; target unknown | | [code] docs: lamps or valves, **[unconfirmed]** |
 
 ### The wheel protocol (`stcc`, `indy500`)
@@ -168,49 +173,91 @@ Off by default; `force_feedback = rumble` and `ff_gain` in the settings
 `--ff-log FILE` on the command line; how to use it is in docs/play.md,
 "Rumble". The pieces:
 
-- `crates/romset/src/feedback.rs`: `Feedback { strength 0..1, side -1..1 or
-  none, pulse }` and `FfProtocol::{Wheel, Rally, Daytona}` with each game's
-  byte decoding (the per-game data: `Game::force_feedback` in
-  `crates/romset/src/games/`). A byte not decoded makes no rumble.
+- `crates/romset/src/feedback.rs`: what the game asks for. `Feedback { kind,
+  strength 0..1, push -1..1 or none }` and `FfProtocol::{Stcc, Indy500, Rally,
+  Daytona, LampByte}` with each game's byte decoding (the per-game data:
+  `Game::force_feedback` in `crates/romset/src/games/`). It knows nothing of
+  pads, so a wheel can use it as it is. A byte not decoded makes no rumble.
 - `Bus::ff_tap` (`crates/model2/src/bus.rs`): when a player switches it on,
   the command bytes written to the drive register (4, or 17 on the original
   board) are pushed to it, for games with a drive board model and those
   without. Not machine state: never saved or hashed, `None` outside the
   player's rumble, so emulation and the state hashes do not change.
-- `crates/play/src/ff.rs`: `motors` (Feedback to two motor magnitudes: gain,
-  side, clamping), `Driver` (per-frame state: levels held, pulses of 6
-  frames, pause), `Output` (two long-lived infinite gilrs effects, strong
+- `crates/play/src/ff.rs`: which of it a pad plays. `Driver` (the rule below,
+  per-frame state, pause), `motors` (strength to motor magnitude: gain,
+  clamping), `Output` (two long-lived infinite gilrs effects, strong
   and weak, driven by `set_gain` when the value changed) and `Run`.
   `FAMILY_GAINS` is the table of per-controller-family multipliers (one row
-  per family by vendor/product id or name part; all 1.0 now).
+  per family by vendor/product id or name part; all 1.0 now). `overrev` and
+  `sgt24h` have no command register: `Bus::lamp_latch` is read once a frame, if the
+  cabinet type in the game's RAM is one that sends the force there.
 - The player (`ff_start`, `ff_frame`, `ff_stop` in `crates/play/src/main.rs`):
   once per game frame after the frame ran; stopped in the paused branch (Esc
-  menu, photo mode, launcher), in `leave_game` (which quitting calls) and on a
-  pad disconnect event. The pad is seat 1's, else the last one used.
+  menu, photo mode, launcher), when a state is loaded, in `leave_game` (which quitting
+  calls) and on a pad disconnect event. The event loop's timer stops the motors when no game
+  frame has come for 150 ms (`Run::watch`: a network game that waits, a hidden window). The pad is seat 1's, else the last one used.
 
-Decoding, all **[unconfirmed]** readings of the section 1 data:
+**The rule (2026-12-23): events rumble, levels do not.** A steady force holds a
+wheel; on a pad it would only buzz. So:
 
-| Protocol | Decoded | Not decoded (no rumble) |
-|---|---|---|
-| `Wheel` (`stcc`, `indy500`) | `0x5N`/`0x6N`, N = 1-7 (bit 3 clear): level N/7, side +1 for 5 and -1 for 6 (GUESS which is which; only seen that `0x6N` came with the wheel held left); `0x00`, `0x30`, `0x34`, `0x38`: none | everything else, e.g. `0xA0`, `0x35`, `0xB0`, `0x40`, `0x98` and the `indy500` `0x01`/`0x03` |
-| `Rally` (`srallyc`) | `0xC0`-`0xCF`: right, level low nibble/15; `0x80`-`0x91`: left, level (cmd & 0x1F)/17 (GUESS that the low bits are the level; the `0x9x` scale is a guess); `0x00`, `0x7E`: none | `0xD0`-`0xDF` (seen, `0xDF` often), others |
-| `Daytona` (`daytona`) | `0x20`-`0x27`: a pulse, strength (low 3 bits + 1)/8, no side (GUESS: a pulse); `0x01`, `0x03`: none | `0x38`-`0x3C`, `0x42`, `0x52`, `0x53`, `0x10`, `0x07` ... |
+- A *kick* (and `daytona`'s UNCENTERING) is an event: played at the level the game
+  gives, for as long as the game sends it, 6 frames (about 100 ms, GUESS; gilrs
+  updates every 50 ms) at least. `daytona` sends each once, so there it is 6 frames, and
+  a weaker one that follows (`0x57`, then `0x53`) does not cut it short.
+- *Centring, spring, clutch* are states of a wheel: nothing.
+- A *steering force* is a level: nothing, however strong. Only a **jolt** in it plays: the
+  signed force (full left to full right is 2) moves by 0.4 or more one way and then as much
+  back within 10 frames; its strength is the smaller of the two moves. Steering moves the
+  force one way at a time; a bump throws it there and back. A plain "it changed a lot" test
+  was tried first and rejected: on `sgt24h` nearly all it found was the driver steering.
+  The numbers were chosen on the runs below, not felt on a pad.
+- *Not while the wheel is turned fast.* A tap of the wheel throws the force there and back
+  just as a bump does, so a jolt is ignored when the wheel moved by a tenth of its way (centre
+  to lock) or more within 5 frames, until 20 frames after. An event is played whatever the
+  wheel does. See the taps below.
 
-Motor mapping (a guess at what feels right): strength times gain, a
-non-zero request raised to 25% (`MIN_LEVEL`, GUESS: small drive may not
-start a motor and gilrs zeroes under 5%), both motors get it; a side turns
-the motor of the other side down by half (left is the strong motor, right the
-weak one). Pulses last 6 frames (about 100 ms, GUESS; gilrs updates every 50
-ms). Gain: `ff_gain` (auto: 70 percent times the controller family's
-multiplier; a judgement call, not from a source).
+| Protocol | Events | Levels (silent, but for a jolt in a force) | Not decoded |
+|---|---|---|---|
+| `Daytona` | Kick `0x5n` (pushes left), `0x6n` (right), `0x4n`: n/7. So walls 1.0 or 0.43, cars 0.29 | `0x1n`, `0x2n` (the slow-speed level), `0x3n` | the rest |
+| `Rally` (`srallyc`) | Kick `0x9F` (right), `0xDF` (left): 1.0. The full level comes only from crashes, at every operator setting; how many reach it depends on the setting (section 7.4) | Force `0x80`-`0x9E` (right), `0xC0`-`0xDE` (left): 1/32 to 31/32; `0x00`, `0x7E`: 0 | `0x15`, `0x10` (rubbing: which ground is not known) |
+| `Indy500` | Kick `0x5n`, `0x6n`: n/7, so 0.57 fading, or held during contact | `0x3n` | `0xAn`, `0xBn`, `0x40` |
+| `Stcc` | none (the game has no crash command) | Force `0x5n` (left), `0x6n` (right): n/7; `0x38`, `0x34`, `0x30`, `0x00`: 0 | the rest |
+| `LampByte` (`overrev`, `sgt24h`) | none known | Force: bits 4-7 /15, bit 1 pushes right | the other cabinet types (section 7.5): silent |
 
-Scripted runs (no pad here, so `sink=none` or `off`; real rumble was not felt):
-`--input coin-start,gas=0xff@2300-9000,...` and `--ff-log`, `--gpu-backend
-vulkan` on a headless sway. In the `stcc` run, 6,472 command frames: `0x30`
-2,839, `0x38` 2,056, `0x34` 734, `0x00` 610, `0x61` 183 ...; `daytona` sent a
-single `0x27` pulse in a 9,500-frame run with the wheel held right from frame
-4,500 (the staircase of section 1 did not repeat in the other runs: its
-readings are the thinnest). Not tried with a real pad on Linux or Windows.
+The push is the direction of the force; the obstacle is on the other side. A pad does not use it: both
+motors get the same strength (before 2026-12-23 the "other side" was turned down by half, with the sides of
+`srallyc` the wrong way round). Strength times gain, a non-zero request raised to 25%
+(`MIN_LEVEL`, GUESS: small drive may not start a motor and gilrs zeroes under 5%). Gain: `ff_gain` (auto: 70 percent
+times the controller family's multiplier; a judgement call, not from a source).
+
+Before and after, on the same recorded commands (frames 2300-8000 of two runs each, full gas and
+a wheel turned at random but smoothly, so a clumsy driver who hits a lot):
+
+| Game | Before: rumbles, share of the time | After | What sets it off now |
+|---|---|---|---|
+| `daytona` | 17 / 16, 2% (the car's speed) | 54 / 40, 5-6% | Walls, cars, and rough ground (`0x42`, about every 40 frames while on it: 38 of the commands in the two runs) |
+| `srallyc` | 153 / 151, 38-40% (cornering) | 28 / 25, 5% | 36 of 47 crashes (39 without the rule for a turned wheel), and jolts outside a crash, causes not looked at |
+| `indy500` | 54 / 49, 26-29% | the same | Wall contact; long because the car was held against walls |
+| `stcc` | 251 / 301, 27-29% (cornering) | 46 / 67, 8-9% | Jolts of the front tyres |
+| `overrev` | none | 29 / 36, 3-4% | Jolts of the force |
+| `sgt24h` | none | 6 / 3, under 1% | Jolts of the force; its force is smooth, so rumble is rare. Whether wall hits go unfelt was not checked |
+
+Taps of the wheel: 3 to 5 frames to one side and the other, one every 30 frames, on the first
+straight at full gas. Jolts found without the rule for a turned wheel, by how far the tap goes
+(of centre to lock); with it, none in any of these runs:
+
+| Game | Taps | No taps | 0.1 | 0.2 | 0.3 | 0.4 | 0.75 | 1 |
+|---|---|---|---|---|---|---|---|---|
+| `overrev` | 18 | 3 | 25 | 37 | 42 | 33 | 27 | 25 |
+| `sgt24h` | 18 | 0 | 18 | 18 | 18 | 18 | 18 | 18 |
+| `srallyc` | 18 | 0 | 44 | 54 | 57 | 48 | 66 | 66 |
+| `srallyc`, car select | 30 | - | - | - | - | - | - | 160 |
+| `stcc` | 19 | 1 | - | - | - | 22 | 21 | 21 |
+
+(The jolts of "No taps" stay with the rule.) Its cost: bumps while the wheel is turned fast are not
+felt either. In the runs above, whose wheel is turned over 14 frames, about a third of the jolts go.
+
+**No pad was used: how any of this feels is untested.**
 
 Built since: the menu rows (Rumble, Rumble strength, Test rumble on System
 settings > Steering and rumble, docs/play.md "Rumble"). Not built: wheels (constant
@@ -282,6 +329,181 @@ property, played through Core Haptics engines), driven from a macOS-only
 module next to `ff::Output` with the same two-motor mapping. UNVERIFIED: not
 read beyond the framework's public documentation, which pads expose haptics
 there is not known, and it needs a Mac tester with a pad.
+
+## 7. What the commands do (2026-12-23)
+
+Research for wheel output, which is not built. It replaces section 1's readings where they
+differ. Method: `make ff-trace` (`crates/cli/src/ff_trace.rs`) writes each frame's command bytes
+beside the inputs and named RAM values, finds the RAM byte a game keeps its command in
+(`source=1`) and the code that writes it (`writes=ADDR`; `hold=ADDR:TYPE:VALUE` keeps a setting in RAM at a value); that code was then read, its inputs
+logged, and its commands predicted from them. The games' own test menus name some commands.
+
+Confidence: **[named]** the game's test menu names it, and sending it from there was recorded;
+**[code]** read in the game's code and matched by a run; **[seen]** runs only; **[unconfirmed]**
+a reading. No line says what a real board or motor *does* with a byte: that is section 7.6.
+
+### 7.1 The command families
+
+`daytona`'s test menu has a DRIVE BD TEST page. Each item sends its family's byte plus the level
+picked, 0 upwards (table at `0x3CD60`; all six recorded):
+
+| Byte | Name in the test | Also |
+|---|---|---|
+| `0x1n` | SPRING [named] | |
+| `0x2n` | CLUTCH [named] | |
+| `0x3n` | CENTERING [named] | `stcc`'s output test: CENTERING LEVEL 1-8 sends `0x30`-`0x37`; `indy500`'s: levels 1-7 send `0x38`-`0x3E` [named] |
+| `0x4n` | UNCENTERING [named] | |
+| `0x5n` | ROLL LEFT [named] | |
+| `0x6n` | ROLL RIGHT [named] | |
+
+`daytona`, `stcc` and `indy500` share these families: in all three `0x5n` comes with something on
+the car's right and `0x6n` with something on its left. For `stcc` and `indy500` the
+names of `0x5n` and `0x6n` are carried over from `daytona` [unconfirmed], though all three agree.
+
+**The direction is a push away from the obstacle, or back to the centre**: the right-hand wall
+sends ROLL LEFT. A force that follows the side the wheel is held to (section 1) is therefore
+pushing *against* the hand.
+
+### 7.2 Daytona USA (register 17; a queue, one byte a frame at most, repeats left out)
+
+The sender (`0x1BD5C`, once a frame in play) takes the first line that applies. Predicted from the car's record
+(pointer at `0x501220`), every speed command in four runs matched [code]:
+
+| When | Sends | Confidence |
+|---|---|---|
+| Contact with another car (byte `+0x281` is 0 or more) | `0x52` (car on the right) or `0x62` (left), then `0x42` | [code]; sides [seen] in pictures of two contacts |
+| `+0xD2` set (up to 80) | `0x10` | [code]; what it counts is [unconfirmed] |
+| `+0xD8` is -112 or 400 | `0x27` | [code], never seen |
+| Hard hit on a wall (`+0xF0` is 32 or 10) | `0x57` (wall on the right), `0x67` (left) | [code]; pictures |
+| Scrape along a wall (`+0x9D` is 16 or 10) | `0x53` (right), `0x63` (left) | [code]; pictures |
+| Bit 8 of the left wheels' ground word (`+0x1BE`), of the right's (`+0x1C0`) | `0x60`, `0x50`, at most every 32 frames | [code]; which ground is [unconfirmed] |
+| Bits 2-3 of either (rough ground) | `0x42`, 20 frames later `0x32`, over and over; standing still `0x10` | [code] |
+| Otherwise, speed `v` (`+0x18`, km/h) under 64 | `0x20 + (63 - v) / 8`: CLUTCH 7 standing, 0 at 56-63 | [code], all matched |
+| Otherwise | `0x38 + (v - 63) / 64`: CENTERING 8 and up with speed | [code], all matched |
+
+So section 1's "staircase" `0x20`-`0x27` is the car slowing down or pulling away, not an effect of holding the wheel.
+Other bytes: `0x01`, `0x03`, `0x07`, `0x08`, `0x09` once each at a change of game mode; `0x07`, `0x70 + a + b`
+(from two settings), `0x10` together before a race [code; meaning unconfirmed]; `0x82` and
+`0x83` in the test, which then read back the board's switches and the "HANDLE VOL" [code].
+
+### 7.3 Sega Touring Car Championship and Indy 500 (register 4, every frame)
+
+**`stcc`** works out one signed force (`0x5DE00`; sent by `0x5F770`) [code]:
+
+| Force | Sends |
+|---|---|
+| under 1 either way | `0x38` |
+| to one side, n = 1-7 (7 from 7 up) | `0x50 + n` with the wheel held right, `0x60 + n` left |
+| not driving (`0x20A8B0` is not 0) | `0x34`; `0x30` in menus and attract |
+
+The force is 1.5 x the front tyres' sideways force x an angle that is zero with the tyres
+running straight (their slip angle, as read), x (1 - how far they are past their grip). So it is steering weight:
+it grows with cornering, falls away when the front slides, and turns up with the wheel centred
+while the car slides. There is no command for a crash or for the ground: those only show through the tyre forces. In a run at speed, `0x60`
+(a quarter of the way over) already gave level 7.
+
+**`indy500`** shares its frames out between layers (`0xE730`; a two-frame queue). Predicting them gave
+10,731 of 11,011 race frames; nearly all of the rest are the first frame of a new kick [code]:
+
+| When | Sends |
+|---|---|
+| Touching a wall (`0x544150`: 1 right, 0 left; pictures) | `0x5n` (right wall), `0x6n` (left), n = 4, 3, 3, 2, 2, 1, 1, 0 over 8 frames, held at 4 while the contact lasts |
+| Otherwise frame 0 of each 4 | `0xB0`, or `0xB7` with a front wheel on the grass |
+| frame 1 | `0xA0`, or `0xA3` on the grass |
+| frames 2 and 3 | `0x35` on the road, `0x40` on the grass, `0x30` standing still |
+
+The cycle `0xA0`, `0x35`, `0xB0` that section 1 took for a menu's self-test is normal driving.
+There is no cornering force: only the centring and the kicks. The sides of the kicks also swap with the sign of `0x53C708`
+(always positive in these runs) [code; unconfirmed what it is]. `0xAn` and `0xBn`
+have no name anywhere; that they are a second and third layer (friction, vibration?) set beside the centring
+is [unconfirmed]. `0x73` appears for 39 frames before the race.
+
+### 7.4 Sega Rally Championship (register 4, every frame)
+
+A signed level of 1-32 steps, its own family [code]: `0x80 + (n - 1)` pushes **right**,
+`0xC0 + (n - 1)` pushes **left** (`0x80`-`0x9F`, `0xC0`-`0xDF`). The direction is the game's own: on the car
+select screen it runs the wheel as a servo towards the centre, and a wheel held left gets a steady `0x94`, one held
+right a steady `0xD4`. The decoder has the sides this way since 2026-12-23.
+
+| When | Sends |
+|---|---|
+| Nearly standing still (`0x20B0B4` under 0.023) and on the selection screens | The servo (`0x5D8750`): towards a target angle, against the wheel's speed |
+| Racing | (`0x5D8C40`) the front tyres' force and slip, less a part of the wheel's change when it moves fast; through a 64-step curve |
+| Level 0 | Never silent: the smallest push, three frames left (`0xC0`), one right (`0x80`; `0x7E` in a race, where the sum comes out one lower, which looks like a slip in the game's code) |
+| A crash (`0x2142C8` = 1) | Full level (`0x9F` or `0xDF` in most) to one side for as many frames as the blow is hard (its size / 8: 1 to 49 seen) |
+| Rubbing along something, and one kind of ground under the wheels (= 2) | `0x15` once; `0x10` when it ends (= 3). Which ground is [unconfirmed] |
+| Boot, attract | `0x00`: the wheel is free, whatever it is turned to |
+
+All levels are scaled by a setting (`0x20201F` / 8; 4 by default) [code], taken to be the game's STEERING FORCE [unconfirmed].
+Held at other values in two scripted runs (47 crashes) the full level still came from nothing but a crash
+[seen], and from this many of them: none at 0 (the highest level is 31), 7 at 1, 14 at 2, 23 at 4, 28 at 6, 30 at 8.
+So below 4 the pad misses more crashes; the rumble does not allow for it. The DRIVE BD TEST page sends `0x07`
+and waits for a reply: with no board modelled it stays empty, so what it names is not known.
+
+### 7.5 The others
+
+**`overrev`, `sgt24h`** do send a force (section 1 and their pages said not): in the byte at
+`0x1C0000A`, shared with the lamps [code]. Bit 1 is the side (set with the wheel left), bits 4-7 the level
+0-15. The rest are lamps. Both every frame, only while racing. Average level at speed, wheel left / right of the centre by:
+
+| | 6 | 16 | 32 | 64 | 112 (of 128) |
+|---|---|---|---|---|---|
+| `overrev` | 5.0 / 0.1 | 6.4 / 5.4 | 8.2 / 8.0 | 13.4 / 13.1 | 13.4 / 10.7 |
+| `sgt24h` | 1.0 / 1.0 | 7.9 / 7.8 | 8.7 / 8.8 | 10.5 / 10.7 | 11.5 / 11.8 |
+
+`sgt24h` looks it up by wheel angle and speed (`0x58BB0`), lets it change by 4 levels a frame at most, and shakes it by a
+16-frame table for some grounds (`0x5922C` on). `overrev` adds up a car force, a table for the ground and a setting
+(`0xDD2A4`), and is noisier. Both have a STEERING FORCE setting or test. That depends on the cabinet
+type (`sgt24h`: the word at `0x510E4C`, I/O types A to E = 0 to 4; `overrev` and `overrevb`: the byte at
+`0x590D07`). Held at each value in a scripted run [seen]: `overrev` 0 and 1 send the force here, 2 to 4 only lamps here and
+bytes on register 4 (`0xA0`, `0xB0`); `sgt24h` A as described, B and D nothing here and bytes on register 4 (`0x33`, `0xC0`),
+C and E a byte here with another layout (it stays under `0xB0`, not decoded). The rumble plays only the types described.
+
+**Ride cabinets** (a moving seat, not a wheel). `manxtt` and `waverunr` send every byte inverted (`0xFF - n`); n below:
+
+| Set | Seen | Confidence |
+|---|---|---|
+| `manxtt` | `0x10`-`0x19` most of a race: 1-3 riding straight, 4-8 leaning, the same both ways | [seen]; what else sets it is [unconfirmed] |
+| | `0x50` on a gear up, `0x51` down | [code]; up [seen] while accelerating |
+| | `0x20`, `0x27`/`0x28` around 109 km/h, `0x36`, `0x54`, `0x60`/`0x6C`, `0xC0`-`0xC2` | sent through a chooser that keeps the frame's highest priority (`0x5F940`) [code]; causes [unconfirmed] |
+| | The output test's MOTOR TEST (CLUTCH, CENTERING: FREE, BRAKE, MOTOR) sends `0xA3`-`0xA6` | [named], which is which not separated |
+| `waverunr` | `0x20`-`0x2C`, `0x40`, `0x47`-`0x4F`, `0x57` in turn from a 16-byte queue (`0xD7A0`); the `0x2n` level goes up with the handlebar's angle, both ways | [seen]. Its test is of valves: PITCH, ROLL |
+| `skisuprg` | Three layers in turn (`0x4F9E0`): `0x1n`, `0x40`/`0x7n`, `0xD1`; `0x71`-`0x77` with the skis swung one way, `0x78`-`0x7F` the other | [code] for the layers, [seen] for the sides |
+| `motoraid` | `0xFE`, always | [seen]: no signal here |
+| `topskatr` | A light chase, bit by bit | [code]: lamps |
+
+### 7.6 What only a wheel or a cabinet can settle
+
+- What each family feels like, above all SPRING beside CENTERING, whether CLUTCH is friction, and what UNCENTERING does.
+- Whether a family stays on until the next byte of the *same* family (layers, as `indy500`'s turns
+  suggest) or any byte replaces the last.
+- How long a kick lasts when `daytona` sends it once; how strong a level is; whether levels 8-15 of CENTERING are a
+  second range (`daytona` uses them for speed, `stcc` 8 for "no force").
+- That `0x5n`/`0x6n` turn the wheel left/right on `stcc` and `indy500` too, and the sides of
+  `overrev` and `sgt24h`: taken from "back to the centre", which a stable wheel needs.
+- What a real board answers, and whether `srallyc`, given one, behaves differently.
+
+### 7.7 What this meant for the rumble
+
+Corrected on 2026-12-23 (section 6): `daytona` played the slow-speed level as jolts and ignored the real
+ones, `srallyc` ignored crashes and had the sides swapped, `stcc` buzzed through every corner, and
+`overrev` and `sgt24h` had none.
+
+### 7.8 Reproducing it
+
+`make ff-trace GAME=... FF_FRAMES=... INPUT=... FF_OPTS="..."` writes `OUT/ff-trace.csv`. With
+`G=gas=0xff@2300-9000`:
+
+| For | GAME, INPUT, FF_FRAMES, FF_OPTS |
+|---|---|
+| Daytona, driving into walls and cars | `daytona`, `coin-start,$G,wheel=0x20@3600-3900,wheel=0xe0@4200-4500`, 9000, `v=0x505198:i32 wall=0x50521d:i8 hit=0x505270:i8 car=0x505401:i8 left=0x50533e:u16 right=0x505340:u16` |
+| Daytona's test, ROLL RIGHT 1-3 | `daytona`, `test@1300-1330`, `view4@` at 1400, 1420, 1440, 1460, 1480 (3 frames each), `start@1520-1523,view4@1600-1612,view3@1900-1912,view3@1940-1952,view3@1980-1992`, 2300; one more `view4` of 13 frames, 40 apart, per item up |
+| Sega Rally's servo | `srallyc`, `coin-start,wheel=0x20@1500-1700,wheel=0xe0@1800-2000`, 3000 |
+| Sega Rally's crashes | `srallyc`, `coin-start,$G`, 9000, `fx=0x2142c8:u32 frames=0x2142cc:i32 size=0x2142d0:i32` |
+| STCC, a slalom | `stcc`, `coin-start,$G,wheel=0x60@3940-4000,wheel=0xa0@4060-4120`, 5000, `slide=0x20ac74:f32` |
+| Indy 500's layers | `indy500`, `coin-start,$G,wheel=0x20@3600-3900`, 9000, `turn=0x53c2b0:u32 ground=0x53c600:u32 wall=0x544150:u8 kick=0x521b90:i32` |
+| OverRev, Super GT 24h | `overrev` or `sgt24h`, `coin-start,wheel=0x40@3720-3780,wheel=0xc0@3840-3900`, 4300; the `lamps` column |
+| Manx TT, leaning | `manxtt`, `coin-start,throttle=0xff@2300-9000,bank=0x30@3300-3450,bank=0xd0@3600-3750`, 5500 |
 
 ## Sources
 

@@ -468,6 +468,12 @@ fn depth_scaled(iz: f32, rank: u32, factor: f32) -> f32 {
 
 /// Inputs the rasteriser reads besides the stream.
 pub struct Sources<'a> {
+    /// The low 8 bits of the view-space z words, which the stream's 24-bit
+    /// floats drop: one entry per stream word (0 for the others). With
+    /// them polygons are sorted by [`group_keys`]' rule; empty (or not the
+    /// stream's length), by the stream's z alone. Only 2A machines keep
+    /// them (docs/hw/geometrizer.md section 4.7).
+    pub z_low: &'a [u8],
     /// "textures" ROM (texture headers and point lists) as u16 words.
     pub texture_rom: &'a [u16],
     /// Texture point RAM (u16), written by raster command 4.
@@ -858,6 +864,72 @@ pub fn build_motion(stream: &[u32], src: &Sources, m: Option<&MotionIn>) -> (Vec
     build_with(stream, src, &BuildIn { motion: m, ..Default::default() })
 }
 
+/// Sort keys that follow each other by less than this many steps of a
+/// 32-bit float sort as one ([`group_keys`]): an eighth of a step of the
+/// stream's 24-bit floats.
+pub const KEY_GAP: u32 = 32;
+/// ... or by less than this in depth, however many steps that is: lettering
+/// modelled a constant 0.00004 behind its board shows at any distance
+/// (`srallyc`'s trackside boards), and windows 0.0009 in front of a wall that
+/// comes later in the list are not covered by it.
+pub const KEY_NEAR: f32 = 0.0001;
+
+/// The sort by full-precision depth (Model 2A; docs/hw/geometrizer.md
+/// section 4.7). A rule that fits what the games show, not the board's
+/// confirmed behaviour.
+///
+/// "Close is equal" alone is no order (a = b and b = c, but a < c). So: in
+/// each window the polygons are put in order of their full keys, far to
+/// near, and cut into groups wherever a key is both `gap` steps or more and
+/// `near` or more from the one before it. A group sorts as one key, its farthest:
+/// inside it the list's order decides, as between equal keys. Every polygon
+/// is in exactly one group and the groups are in key order, so this is
+/// always a consistent order. The price is that a chain of close keys is
+/// one group however long it is: its ends can be further apart than that
+/// and still be drawn in list order.
+pub fn group_keys(polys: &mut [Poly], gap: u32, near: f32) {
+    let mut order: Vec<u32> = (0..polys.len() as u32).collect();
+    // Equal keys are one group whatever their order, so it need not be stable.
+    order.sort_unstable_by(|&a, &b| {
+        let (a, b) = (&polys[a as usize], &polys[b as usize]);
+        a.window.cmp(&b.window).then(b.key.total_cmp(&a.key))
+    });
+    let (mut last, mut head, mut window) = (0.0f32, 0.0f32, usize::MAX);
+    for i in order {
+        let p = &mut polys[i as usize];
+        let apart = last.to_bits().abs_diff(p.key.to_bits()) >= gap && (last - p.key).abs() >= near;
+        if p.window != window || apart {
+            (head, window) = (p.key, p.window);
+        }
+        last = p.key;
+        p.key = head;
+    }
+}
+
+/// Whether two convex polygons share screen area (touching edges don't).
+pub fn overlap(a: &[SVtx], b: &[SVtx]) -> bool {
+    let span = |p: &[SVtx], x: f32, y: f32| {
+        p.iter().map(|v| v.x * x + v.y * y).fold((f32::MAX, f32::MIN), |(l, h), d| (l.min(d), h.max(d)))
+    };
+    let split = |x: f32, y: f32| {
+        let ((al, ah), (bl, bh)) = (span(a, x, y), span(b, x, y));
+        // A hundredth of a pixel, for shared edges.
+        let e = 0.01 * x.hypot(y);
+        ah <= bl + e || bh <= al + e
+    };
+    if split(1.0, 0.0) || split(0.0, 1.0) {
+        return false;
+    }
+    let edges = |p: &[SVtx]| {
+        (0..p.len()).any(|k| {
+            let (u, v) = (&p[k], &p[(k + 1) % p.len()]);
+            let (x, y) = (u.y - v.y, v.x - u.x);
+            x.hypot(y) > 1e-3 && split(x, y)
+        })
+    };
+    !edges(a) && !edges(b)
+}
+
 fn build_impl(stream: &[u32], src: &Sources, input: &BuildIn) -> (Vec<Poly>, Vec<Window>) {
     let m = input.motion;
     // Smooth shading: the lit polygons by the stream index of their
@@ -885,6 +957,12 @@ fn build_impl(stream: &[u32], src: &Sources, input: &BuildIn) -> (Vec<Poly>, Vec
     let mut block = 0;
     let mut i = 0;
     let rd = |i: usize| stream.get(i).copied().unwrap_or(0xff00_000f);
+    // A z word as the sort keys take it: with the bits the stream drops.
+    let z_low = Some(src.z_low).filter(|l| !l.is_empty() && l.len() == stream.len());
+    let depth = |k: usize| {
+        let low = z_low.and_then(|l| l.get(k)).copied().unwrap_or(0);
+        f32::from_bits(rd(k) << 8 | low as u32)
+    };
     let given = m.is_some();
     let mut m = m.filter(|m| m.s0.len() == stream.len() && m.s1.len() == stream.len());
     // With motion: the stream's `0x1` commands so far (what `valid` is
@@ -944,6 +1022,7 @@ fn build_impl(stream: &[u32], src: &Sources, input: &BuildIn) -> (Vec<Poly>, Vec
                 };
                 let mut p0 = pos(i + 2);
                 let mut p1 = pos(i + 5);
+                let (mut d0, mut d1) = (depth(i + 4), depth(i + 7));
                 i += 8;
                 let mut prev_z = 1e10f32;
                 block += 1;
@@ -972,6 +1051,8 @@ fn build_impl(stream: &[u32], src: &Sources, input: &BuildIn) -> (Vec<Poly>, Vec
                         .map(|(c, px, _)| (c, px));
                     let pa = pos(i + 3);
                     let pb = if quad { pos(i + 6) } else { pa };
+                    let da = depth(i + 5);
+                    let db = if quad { depth(i + 8) } else { da };
                     i += if quad { 9 } else { 6 };
 
                     let mut verts: Vec<Vtx> = if quad { vec![p1, p0, pa, pb] } else { vec![p1, p0, pa] };
@@ -1002,11 +1083,11 @@ fn build_impl(stream: &[u32], src: &Sources, input: &BuildIn) -> (Vec<Poly>, Vec
                     let link = (attr >> 8) & 3;
                     let double_sided = attr & (1 << 17) != 0;
                     let backface = luma_word & (1 << 23) != 0;
-                    let (minz, maxz) = verts.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.z), b.max(p.z)));
+                    let maxz = verts.iter().fold(f32::MIN, |b, p| b.max(p.z));
                     let key = match (attr >> 10) & 3 {
                         0 => prev_z,
-                        1 => minz,
-                        2 => maxz,
+                        1 => f32::MAX.min(d1).min(d0).min(da).min(db),
+                        2 => f32::MIN.max(d1).max(d0).max(da).max(db),
                         _ => 1e10,
                     };
                     prev_z = key;
@@ -1144,15 +1225,18 @@ fn build_impl(stream: &[u32], src: &Sources, input: &BuildIn) -> (Vec<Poly>, Vec
                     }
 
                     // Next polygon's leading edge (section 3.4).
-                    (p0, p1) = match link {
-                        1 => (p0, pa),
-                        3 => (pb, p1),
-                        _ => (pa, pb),
+                    (p0, p1, d0, d1) = match link {
+                        1 => (p0, pa, d0, da),
+                        3 => (pb, p1, db, d1),
+                        _ => (pa, pb, da, db),
                     };
                 }
             }
             _ => {}
         }
+    }
+    if z_low.is_some() {
+        group_keys(&mut polys, KEY_GAP, KEY_NEAR);
     }
     match m {
         // Objects whose motion is unknown: no previous position.
@@ -2702,6 +2786,7 @@ mod tests {
     fn checker_applies_to_flat_polygons() {
         let (ram, palette) = (vec![0u8; 0x40_0000 + 0x8000], vec![0u8; 0x1_c000]);
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &ram,
@@ -2774,6 +2859,7 @@ mod tests {
         let mut palette = vec![0u8; 0x1_c000];
         depth_sources(&mut palette);
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &ram,
@@ -2815,6 +2901,7 @@ mod tests {
         let mut palette = vec![0u8; 0x1_c000];
         depth_sources(&mut palette);
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &ram,
@@ -2881,6 +2968,7 @@ mod tests {
         let mut render_ram = vec![0u8; 0x40_0000];
         render_ram[1] = 0x0f;
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &render_ram,
@@ -2930,6 +3018,7 @@ mod tests {
             palette[tr(ch, 63)] = 5;
         }
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &ram,
@@ -2970,6 +3059,7 @@ mod tests {
         palette[tr(0, 32)] = 100;
         palette[tr(1, 32)] = 50;
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &ram,
@@ -3022,6 +3112,7 @@ mod tests {
         }
         let palette = vec![0u8; 0x1_c000];
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &ram,
@@ -3109,7 +3200,7 @@ mod tests {
     }
 
     fn motion_sources(palette: &[u8]) -> Sources<'_> {
-        Sources { texture_rom: &[], texture_point_ram: &[], render_ram: &[], palette, xoff: 0.0, yoff: 0.0 }
+        Sources { z_low: &[], texture_rom: &[], texture_point_ram: &[], render_ram: &[], palette, xoff: 0.0, yoff: 0.0 }
     }
 
     /// An affine map of view space (positions are times the focal
@@ -3838,6 +3929,7 @@ mod tests {
         ) -> (Vec<u8>, Vec<Poly>) {
             let (rr, pal) = (render_ram(), palette());
             let src = Sources {
+                z_low: &[],
                 texture_rom: &[],
                 texture_point_ram: ram,
                 render_ram: &rr,
@@ -4212,6 +4304,123 @@ mod tests {
             assert_eq!(material_luma(&pl, [0.0, 0.0, 1.0], 50.5, (0.3, 0.2), 0.0), None, "scale 0");
             let (v, _) = material_luma(&pl, [0.0, 0.0, 1.0], 50.5, (0.3, 0.2), 4.0).unwrap();
             assert!(v.is_finite() && v < 50.5, "tilted away from a light on the axis: darker");
+        }
+    }
+
+    /// Two near-coplanar polygons whose keys are one 24-bit float: the
+    /// farther is later in the list, so by the stream's keys alone it covers
+    /// the nearer one whenever they round together, and not when they don't
+    /// (issue #56). With the bits the stream drops the nearer one shows
+    /// either way.
+    #[test]
+    fn near_coplanar_polygons_keep_their_order_when_their_keys_round_together() {
+        // Two squares of view-space depth `near` and `far`, `far` later.
+        let frame = |near: f32, far: f32| {
+            let (mut s, mut low) = (vec![0xff00_0003, 0, 0x1f0180, 0, 0, 0, 0], Vec::new());
+            for (z, tag) in [(near, 1u32), (far, 2)] {
+                let b = z.to_bits();
+                s.extend([0xff00_0001, 0x80_0000, 0x80_0000 + 8 * tag]);
+                let corner = |s: &mut Vec<u32>, low: &mut Vec<u8>, x: f32, y: f32| {
+                    s.extend([(x * z).to_bits() >> 8, (y * z).to_bits() >> 8, b >> 8]);
+                    low.resize(s.len() - 1, 0);
+                    low.push(b as u8);
+                };
+                corner(&mut s, &mut low, -9.0, -9.0);
+                corner(&mut s, &mut low, 9.0, -9.0);
+                // A quad, both sides, max z, linked.
+                s.extend([1 | 1 << 8 | 2 << 10 | 1 << 17, 0, 0]);
+                corner(&mut s, &mut low, 9.0, 9.0);
+                corner(&mut s, &mut low, -9.0, 9.0);
+                s.push(0);
+            }
+            s.push(0xff00_000f);
+            low.resize(s.len(), 0);
+            (s, low)
+        };
+        let (points, render, palette) = (vec![0u16; 64], vec![0u8; 0x41_0000], vec![0u8; 0x1_c000]);
+        let top = |s: &[u32], z_low: &[u8]| {
+            let src = Sources {
+                z_low,
+                texture_rom: &[],
+                texture_point_ram: &points,
+                render_ram: &render,
+                palette: &palette,
+                xoff: 0.0,
+                yoff: 0.0,
+            };
+            let mut polys = build(s, &src);
+            assert_eq!(polys.len(), 2);
+            let first = polys[0].block;
+            let placed = place(&mut polys, &View::native());
+            (polys[placed[1].poly].block - first, polys[0].points.clone())
+        };
+        // About 48 units away, where a step is 0.0000038 and the stream's 256
+        // of them.
+        let z = |bits: u32| f32::from_bits(0x4240_0000 + bits);
+        // 240 steps (0.0009) apart: across a 24-bit step, then within one.
+        let (split, together) = (frame(z(200), z(440)), frame(z(5), z(245)));
+        // By the stream alone the order depends on where the step falls.
+        assert_eq!(top(&split.0, &[]).0, 0);
+        assert_eq!(top(&together.0, &[]).0, 1, "the farther one covers it: the flicker");
+        assert_eq!(top(&split.0, &split.1).0, 0);
+        assert_eq!(top(&together.0, &together.1).0, 0);
+        // Only the order: the corners are the stream's.
+        assert_eq!(top(&split.0, &split.1).1.len(), top(&split.0, &[]).1.len());
+        // A decal in its wall's plane, off by rounding only: the list decides.
+        let decal = frame(z(250), z(270));
+        assert_eq!(top(&decal.0, &decal.1).0, 1);
+        // Lettering a hair behind its board, later in the list: on top at any
+        // distance, though that is ever more steps as it comes near.
+        let mut wrong = 0;
+        for d in [0.7f32, 2.3, 5.1, 9.7, 12.3, 21.9, 30.3] {
+            let board = frame(d, d + 0.000036);
+            assert_eq!(top(&board.0, &board.1).0, 1, "at {d}");
+            wrong += (top(&board.0, &[]).0 == 0) as u32;
+        }
+        assert!(wrong > 0, "by the stream's keys it is lost at times");
+        // Bits of another stream (not its length) are not used.
+        assert_eq!(top(&together.0, &together.1[1..]).0, 1);
+    }
+
+    /// Grouping close keys is a consistent order whatever the keys: groups
+    /// are cut only at gaps, a chain is one group however long, and the
+    /// result doesn't depend on the order the polygons came in.
+    #[test]
+    fn close_keys_group_into_a_consistent_order() {
+        let base = 0x4040_0000u32;
+        let poly = |window: usize, bits: u32| flat(1, 0.3, f32::from_bits(base + bits), window);
+        let run = |mut p: Vec<Poly>| {
+            group_keys(&mut p, KEY_GAP, 0.0);
+            p.iter().map(|p| p.key.to_bits() - base).collect::<Vec<_>>()
+        };
+        // 31 apart joins, 32 doesn't; a chain joins ends that are far apart.
+        assert_eq!(run(vec![poly(0, 0), poly(0, 31)]), [31, 31]);
+        assert_eq!(run(vec![poly(0, 0), poly(0, 32)]), [0, 32]);
+        assert_eq!(run(vec![poly(0, 0), poly(0, 60), poly(0, 30), poly(0, 100)]), [60, 60, 60, 100]);
+        // Near in depth joins too, however many steps that is.
+        let mut near = vec![poly(0, 0), poly(0, 400), poly(0, 900)];
+        group_keys(&mut near, KEY_GAP, KEY_NEAR);
+        let key = |k: usize| near[k].key.to_bits() - base;
+        assert_eq!((key(0), key(1), key(2)), (400, 400, 900));
+        // Each window on its own.
+        assert_eq!(run(vec![poly(0, 0), poly(1, 20), poly(0, 40)]), [0, 20, 40]);
+        // Any keys, any order: the same groups, in key order, cut at gaps.
+        let mut x = 1u32;
+        let keys: Vec<u32> = (0..400)
+            .map(|_| {
+                x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                (x >> 8) % 9000
+            })
+            .collect();
+        let ahead = run(keys.iter().map(|&k| poly(0, k)).collect());
+        let mut back = run(keys.iter().rev().map(|&k| poly(0, k)).collect());
+        back.reverse();
+        assert_eq!(ahead, back);
+        let mut pairs: Vec<_> = keys.iter().copied().zip(ahead).collect();
+        pairs.sort_unstable();
+        for w in pairs.windows(2) {
+            assert_eq!(w[1].0 - w[0].0 < KEY_GAP, w[0].1 == w[1].1, "{w:?}");
+            assert!(w[0].1 <= w[1].1);
         }
     }
 }

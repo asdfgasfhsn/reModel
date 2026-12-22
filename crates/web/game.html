@@ -624,8 +624,11 @@
           const m = e.data;
           // Undefined for a skipped frame; `between`: smooth motion's
           // in-betweens; `light`, `betweenLight`: smooth shading's side
-          // channel for the frame and each in-between.
-          if (m.type === "frame") set_geo_frame(m.stream, m.points, m.between, m.light, m.betweenLight);
+          // channel for the frame and each in-between; `zLow`,
+          // `betweenZLow`: the bits of z a 2A game's streams drop.
+          if (m.type === "frame") {
+            set_geo_frame(m.stream, m.points, m.between, m.light, m.betweenLight, m.zLow, m.betweenZLow);
+          }
           else if (m.type === "stats") geoMs = m.msPerFrame;
           else if (m.type === "error") {
             // The game waits for this worker: without it, run the
