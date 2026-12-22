@@ -4,7 +4,7 @@
 use super::{devices, save, toast, Controls, Outcome, View};
 use crate::joy::cal::{CalPart, CalStep, Found, Step, Summary};
 use crate::joy::{ClassSel, RoleRef, Scope, Target};
-use crate::kit::spec::{Entry, Group, Meters, Row, StepBlock, Steps};
+use crate::kit::spec::{Entry, Group, Meters, Row, StepBack, StepBlock, Steps};
 use romset::bindings::joy::{DeviceKey, Element, ElementKind};
 use romset::controls::RoleKind as K;
 use romset::Cabinet;
@@ -79,7 +79,7 @@ fn wanted(key: DeviceKey, again: bool, v: &View) -> Vec<CalPart> {
     let part = |p: &CalPart| match p {
         CalPart::Wheel => Some(K::Steer),
         CalPart::Pedal(k) => Some(*k),
-        CalPart::Gear(n) => Some(K::Gear(*n)).filter(|_| buttons),
+        CalPart::Gear(n) => buttons.then_some(K::Gear(*n)),
         // No game has one.
         CalPart::Lever => None,
     };
@@ -446,6 +446,8 @@ impl Setup {
             (None, None) => "This step moves on by itself.".into(),
         };
         Steps {
+            // What was found is kept (`leave_setup`).
+            back: StepBack::Leave,
             heading: "Set up".into(),
             steps: names.into_iter().map(String::from).collect(),
             at,

@@ -181,7 +181,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, dock: &Dock, screen: Rect) {
         let strip = Rect::from_min_max(r.min + vec2(12.0 * s, 8.0 * s), pos2(r.right() - 12.0 * s, r.top() + 28.0 * s));
         detail::grey_strip(&pen, strip);
         let l = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
-        pen.text(caption, l, At::Left, strip.left(), r.top() + 48.0 * s, Some(strip.width()), Role::Other, r);
+        pen.text(caption, l, At::Left, strip.left(), r.top() + 45.0 * s, Some(strip.width()), Role::Other, r);
     }
     // The dock bar: Hide, the tabs, then the actions and Back at the right.
     let y = origin.y + cells_h + 10.0 * s;

@@ -487,6 +487,7 @@ fn calibrate() -> Layout {
             vec![StepBlock::Rows(found)],
         ],
         buttons: ["Next", "Skip pedals", "Start again"].map(String::from).to_vec(),
+        back: StepBack::PreviousStep,
         note: "This step moves on by itself when both pedals are found. Leaving now keeps the wheel and the gas."
             .into(),
     })
@@ -518,6 +519,7 @@ fn report() -> Layout {
             })],
         ],
         buttons: ["Next", "Cancel"].map(String::from).to_vec(),
+        back: StepBack::PreviousStep,
         note: "Folders under your home are written as ~.".into(),
     })
 }
@@ -567,11 +569,10 @@ fn toast(word: &str, text: &str, button: Option<&str>) -> Toast {
     Toast { id: word.into(), word: word.into(), text: text.into(), button: button.map(String::from) }
 }
 
-/// Every scene.
 /// The Controls section itself (`pages/controls`), on made-up devices.
 fn controls() -> Vec<Scene> {
-    use crate::joy::page::scenes::{scenes, On};
-    let of = |s: crate::joy::page::scenes::PageScene| {
+    use crate::pages::controls::scenes::{scenes, On};
+    let of = |s: crate::pages::controls::scenes::PageScene| {
         let mut layout = s.screen.layout;
         if let Layout::Page(p) = &mut layout {
             (p.heading, p.sections, p.section) = ("Settings".into(), sections(None), 2);
@@ -593,6 +594,7 @@ fn controls() -> Vec<Scene> {
     scenes().into_iter().map(of).collect()
 }
 
+/// Every scene.
 pub fn scenes() -> Vec<Scene> {
     let mut out = controls();
     out.extend(samples_of_everything());

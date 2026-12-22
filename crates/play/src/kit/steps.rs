@@ -55,7 +55,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, steps: &Steps, hint: hints::Bar, sc
         });
     });
     let r = Rect::from_min_max(pos2(screen.left(), foot), screen.max);
-    bar::hint_bar(cx, ui, r, r.left() + grid::HINT_PAD * s, hint.hints, &hint.note);
+    bar::hint_bar(cx, ui, r, r.left() + super::page::inset(cx) * s, hint.hints, &hint.note);
 }
 
 /// Prompt, lead, columns, buttons and note.
@@ -90,7 +90,13 @@ fn body(cx: &mut Cx, ui: &mut Ui, steps: &Steps, width: f32) {
         let r = Rect::from_min_size(pos2(x, top), vec2(col, 4000.0 * s));
         let used = ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-            for block in blocks {
+            for (b, block) in blocks.iter().enumerate() {
+                // A column's first line stands level with its neighbour's,
+                // whether a box's title or a group's heading.
+                if b == 0 && matches!(block, StepBlock::Rows(g) if g.title.is_some()) {
+                    let above = parts::heading_drop(cx, ui, grid::STEP_TITLE_BASE);
+                    parts::take(ui, above * s);
+                }
                 self::block(cx, ui, block);
                 parts::take(ui, if narrow { 8.0 } else { 14.0 } * s);
             }

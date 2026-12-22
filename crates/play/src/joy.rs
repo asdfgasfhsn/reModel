@@ -96,18 +96,15 @@ pub struct Notice {
 }
 
 impl Notice {
-    /// In words, while no page words it.
+    /// In words, where there is no button to the page.
     pub fn text(&self) -> String {
-        format!(
-            "{} is not a gamepad: it does nothing until it is set up (docs/play.md, \"Wheels, pedals and other devices\")",
-            self.name
-        )
+        format!("{} is not set up yet: open Settings, then Controls", self.name)
     }
 }
 
 /// Whether the player has a page to set a device up on. Once it has, those
 /// told before are told once more ([`Told::Early`]).
-const PAGE: bool = false;
+const PAGE: bool = true;
 
 /// A device as a page lists it.
 #[derive(Clone, Debug, PartialEq)]
@@ -1963,9 +1960,3 @@ impl Joy {
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-/// The Controls section, until the settings screen has it: only the tests
-/// and the kit's gallery see it.
-#[cfg(test)]
-#[path = "pages/controls.rs"]
-pub(crate) mod page;

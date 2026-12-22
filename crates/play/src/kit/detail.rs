@@ -23,7 +23,8 @@ pub(super) fn meters(cx: &mut Cx, ui: &mut Ui, m: &Meters, at: egui::Pos2, width
     let x = r.left() + grid::NAME_PAD * s;
     let mut y = r.top() + 12.0 * s;
     let head = look(grid::TEXT, Face::Semi, pen::TEXT_DIM);
-    pen.text(&m.title.to_uppercase(), head, At::Left, x, y + 16.0 * s, Some(width - 32.0 * s), Role::Heading, r);
+    let base = r.top() + grid::STEP_TITLE_BASE * s;
+    pen.text(&m.title.to_uppercase(), head, At::Left, x, base, Some(width - 32.0 * s), Role::Heading, r);
     if cfg!(test) {
         pen.log.headings.push(x);
     }

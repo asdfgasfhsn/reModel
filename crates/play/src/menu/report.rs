@@ -217,7 +217,9 @@ impl Menu {
         self.report.entered = false;
         self.report.check_focus = Focus::default();
         if std::mem::take(&mut self.report.from_controls) {
-            self.page = Page::Controls;
+            // (The settings screen's Controls opens it too.)
+            let from_pages = std::mem::take(&mut self.from_pages);
+            self.page = if from_pages { Page::Pages } else { Page::Controls };
             return;
         }
         self.report.step = Step::Items;

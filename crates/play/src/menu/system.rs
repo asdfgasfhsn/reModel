@@ -299,7 +299,7 @@ impl State {
 }
 
 /// `~/` as the home folder.
-fn expand(text: &str) -> String {
+pub(crate) fn expand(text: &str) -> String {
     match (text.strip_prefix("~/"), dirs::home_dir()) {
         (Some(rest), Some(home)) => home.join(rest).display().to_string(),
         _ => text.to_string(),

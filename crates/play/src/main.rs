@@ -67,6 +67,7 @@ mod pacing;
 mod pack;
 mod pad;
 mod padhub;
+mod pages;
 mod perf;
 mod perfcheck;
 mod photo;
@@ -863,8 +864,9 @@ fn bezel_arg(v: &str) -> Result<(bool, Option<&str>), String> {
     }
 }
 
-fn options(s: &mut Settings) -> Result<Options, String> {
-    let mut o = Options {
+/// What a run does with no command line.
+fn default_options() -> Options {
+    Options {
         sound: true,
         interp: false,
         jit: true,
@@ -916,7 +918,11 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         net_players: 0,
         net_profile: linknet::Profile::default(),
         name: None,
-    };
+    }
+}
+
+fn options(s: &mut Settings) -> Result<Options, String> {
+    let mut o = default_options();
     let mut args = std::env::args().skip(1).peekable();
     let mut cli = |k: &str, v: &str| s.cli.insert(k.to_string(), v.to_string());
     let mut rom = None;
@@ -2133,7 +2139,9 @@ struct Play {
     /// The gamepad driving the launcher or menu, and what it asked for
     /// this frame.
     pad_nav: pad::PadNav,
-    navs: Vec<launcher::Nav>,
+    /// The pad's presses for the menu and the launcher, each with whether it
+    /// is a held direction repeating.
+    navs: Vec<(launcher::Nav, bool)>,
     /// Between the pad and the game: the menu's buttons, and buttons kept
     /// from the game.
     gate: pad::Gate,
@@ -4465,6 +4473,11 @@ impl Play {
             let mut raw = Vec::new();
             loop {
                 let next = joy::source::pump(g, |g, id| self.joy.names(id, &g.gamepad(id)), &mut raw);
+                // A wheel being set up keeps the launcher awake, as a pad's presses do.
+                if !raw.is_empty() && self.menu.on_pages() {
+                    self.last_input = now;
+                    self.pad_events += 1;
+                }
                 raw.drain(..).for_each(|e| self.joy.event(e, now));
                 let Some((ev, named)) = next else { break };
                 inputcheck::with(|l| {
@@ -4614,7 +4627,9 @@ impl Play {
         self.joy.tick(now);
         let bindings = self.launcher_bindings.as_ref().or(self.session.as_ref().map(|s| &s.bindings));
         if let Some(n) = self.joy.notice(bindings) {
-            self.menu.notify(n.text());
+            if let Some(text) = self.menu.pages.notice(&n, self.menu.on_pages()) {
+                self.menu.notify(text);
+            }
         }
         if let Some(text) = self.joy.who_said(now) {
             self.menu.warn(text);
@@ -4661,7 +4676,9 @@ impl Play {
                 Src::Player => false,
             };
             let swapped = swap(self);
-            self.pad_event(ev, scripted, now);
+            if !self.pages_input(ev, src, now) {
+                self.pad_event(ev, scripted, now);
+            }
             // A press over before the game reads still lasts a frame (`controls::Taps`), unless
             // the gate keeps it from the game (a hotkey's second half, a menu's, the operator's).
             let press = match ev {
@@ -4684,10 +4701,10 @@ impl Play {
                 self.hub.tap(id, b);
             }
         }
-        if (self.launcher.open || self.menu.open) && self.menu.capture.is_none() {
+        if (self.launcher.open || self.menu.open) && self.menu.capture.is_none() && !self.menu.pages_listen() {
             // A held direction's repeat is an event too (it wakes an idle menu).
             if let Some(nav) = self.pad_nav.repeat(now) {
-                self.navs.push(nav);
+                self.navs.push((nav, true));
                 self.pad_events += 1;
             }
         }
@@ -4726,6 +4743,45 @@ impl Play {
         false
     }
 
+    /// A pad's event while the settings screen waits for an input to bind:
+    /// the input wanted, and no move in the menu. False if it does not wait
+    /// for a pad's.
+    fn pages_input(&mut self, ev: pad::Event, src: Src, now: Instant) -> bool {
+        use pad::Event;
+        if !self.menu.pages_listen_pad() {
+            return false;
+        }
+        let id = match src {
+            Src::Pad(id) | Src::Seat(_, id) => Some(usize::from(id)),
+            Src::Player => None,
+        };
+        let pages = &mut self.menu.pages;
+        match ev {
+            // B held cancels: it is the input wanted once let go.
+            Event::Pressed(gilrs::Button::East) => {
+                self.gate.keep(gilrs::Button::East);
+                pages.back_button(true, now);
+            }
+            Event::Released(b) => {
+                self.gate.release(b, now);
+                // (A direction held when the wait began is let go.)
+                self.pad_nav.event(ev, now);
+                if b == gilrs::Button::East && pages.back_button(false, now) {
+                    pages.caught(id, romset::bindings::Capture::Button(romset::PadButton::East));
+                }
+            }
+            ev => {
+                if let Event::Pressed(b) = ev {
+                    self.gate.keep(b);
+                }
+                if let Some(c) = controls::captured(ev) {
+                    pages.caught(id, c);
+                }
+            }
+        }
+        true
+    }
+
     /// A gamepad event: a press skips the splash (and does nothing else,
     /// unless `scripted`); else it's for the Controls page waiting for a
     /// binding (Guide cancels), the launcher, or the game: through the gate
@@ -4754,7 +4810,7 @@ impl Play {
             return;
         }
         if self.launcher.open {
-            self.navs.extend(self.pad_nav.event(ev, now));
+            self.navs.extend(self.pad_nav.event(ev, now).into_iter().map(|n| (n, false)));
             return;
         }
         if self.photo.is_some() {
@@ -4774,13 +4830,18 @@ impl Play {
         }
         if let Event::Pressed(b) = ev {
             if self.gate.press(b, now, self.menu.open) {
+                // The settings screen closes what is open first, then itself.
+                if self.menu.on_pages() {
+                    self.navs.push((launcher::Nav::Back, false));
+                    return;
+                }
                 self.set_menu(!self.menu.open);
                 self.menu.pad_used = true;
                 return;
             }
         }
         if self.menu.open {
-            self.navs.extend(self.pad_nav.event(ev, now));
+            self.navs.extend(self.pad_nav.event(ev, now).into_iter().map(|n| (n, false)));
         }
     }
 
@@ -6501,6 +6562,9 @@ impl Play {
                 None => menu::Keeps::default(),
             };
             let inherit = self.session.as_ref().map(|s| s.game.id).map(|id| self.inherit_for(id));
+            if self.menu.on_pages() {
+                self.menu.pages.refresh(&mut self.settings, self.session.as_ref().map(|s| s.game.id));
+            }
             let cheats = self.session.as_ref().map(|s| s.cheat_rows()).unwrap_or_default();
             let g = self.gpu.as_mut().unwrap();
             let picture = self
@@ -6548,8 +6612,8 @@ impl Play {
                 self.session.as_ref().filter(|s| !s.preview).and_then(|s| s.net.as_ref()).and_then(|n| n.panel.clone());
             let operator_bar = self.operator.clone().filter(|_| !self.menu.open);
             let operator_picture = view.picture;
-            let navs = launcher::Nav::view_as_back(&std::mem::take(&mut self.navs));
-            let (menu, splash, bezel) = (&mut self.menu, &mut self.splash, &mut self.bezel);
+            let pad = std::mem::take(&mut self.navs);
+            let (menu, joy, splash, bezel) = (&mut self.menu, &mut self.joy, &mut self.splash, &mut self.bezel);
             let (players, held, keys_text, launcher) =
                 (&mut self.players, &mut self.seats, self.players_keys.as_str(), &self.launcher);
             let mut players_out = None;
@@ -6587,19 +6651,20 @@ impl Play {
                     operator::paint(ctx, mode, operator_picture);
                 }
                 // The Players screen over the menu takes the input first.
-                let navs = if let Some(screen) = players.as_mut() {
+                let pad = if let Some(screen) = players.as_mut() {
                     let poster = launcher.poster(romset::variants::title_of(screen.game.id));
+                    let navs = launcher::Nav::view_as_back(&presses(&pad));
                     players_out = screen.ui(ctx, &navs, held, &launcher::PlayersView { poster, keys: keys_text });
                     Vec::new()
                 } else {
-                    navs.clone()
+                    pad.clone()
                 };
                 let prefs = menu::Prefs {
                     fullscreen: &mut fullscreen,
                     overlay: Some(&mut overlay_pref),
                     vrr: Some(&mut vrr_pref),
                 };
-                let actions = menu.ui(ctx, &mut values, prefs, &view, bindings.as_deref_mut(), &navs);
+                let actions = menu_frame(menu, joy, ctx, &mut values, prefs, &view, bindings.as_deref_mut(), &pad);
                 if let Some(f) = fade {
                     let painter =
                         ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("game fade")));
@@ -6984,6 +7049,7 @@ impl Play {
                     self.set_menu(true);
                     self.menu.system = true;
                     self.menu.pad_used = self.launcher.pad_used;
+                    self.menu.open_pages();
                 }
                 launcher::Action::AskQuit => {
                     self.set_menu(true);
@@ -7216,6 +7282,7 @@ impl Play {
             cont,
             menu_open: self.menu.open,
             capturing: self.menu.capture.is_some() || self.menu.editing(),
+            menu_owns_keys: self.menu.on_pages(),
             settings: {
                 let (picture, sound, speed) = menu::summary(&self.values, None);
                 launcher::SettingsLine {
@@ -7232,7 +7299,9 @@ impl Play {
         };
         // Settings is the menu's side panel over the launcher, for the
         // selected game (its Controls page edits that game's bindings).
-        let wants_bindings = self.menu.open && (self.menu.on_controls() || self.menu.on_game_steering());
+        let on_pages = self.menu.on_pages();
+        let wants_bindings = self.menu.open
+            && (self.menu.on_controls() || self.menu.on_game_steering() || on_pages && !self.menu.system);
         if wants_bindings && self.launcher_bindings.is_none() {
             self.launcher_bindings = selected.map(|g| settings::load_bindings(g, self.joy.profile(g.cabinet)));
         }
@@ -7242,6 +7311,9 @@ impl Play {
         // The launcher's Settings are the system's; a game's own come from
         // its page (`SettingsAt`).
         let system_mode = self.menu.system;
+        if on_pages {
+            self.menu.pages.refresh(&mut self.settings, selected.filter(|_| !system_mode).map(|g| g.id));
+        }
         let keeps = match selected {
             Some(g) => menu::Keeps { all_games: self.settings.all_games_preset(g.id) },
             None => menu::Keeps::default(),
@@ -7285,12 +7357,13 @@ impl Play {
             rumble,
         };
         let vrr_now = self.vrr_on();
-        let navs = std::mem::take(&mut self.navs);
+        let pad = std::mem::take(&mut self.navs);
         // System settings edit the system's values, a game's page the game's.
         let mut values = if system_mode { self.settings.system_for("") } else { self.values.clone() };
         let before = values.clone();
         let mut fullscreen = self.settings.fullscreen;
         let (launcher, menu, splash) = (&mut self.launcher, &mut self.menu, &mut self.splash);
+        let joy = &mut self.joy;
         let (players, held, keys_text) = (&mut self.players, &mut self.seats, self.players_keys.as_str());
         let mut players_out = None;
         let bindings = &mut self.launcher_bindings;
@@ -7305,19 +7378,19 @@ impl Play {
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
             // The Players screen over everything: it takes the input (and draws first, so
             // it takes the keys before the launcher reads them).
-            let navs = if let Some(screen) = players.as_mut() {
+            let pad = if let Some(screen) = players.as_mut() {
                 let poster = launcher.poster(romset::variants::title_of(screen.game.id));
+                let navs = launcher::Nav::view_as_back(&presses(&pad));
                 players_out = screen.ui(ctx, &navs, held, &launcher::PlayersView { poster, keys: keys_text });
                 Vec::new()
             } else {
-                navs.clone()
+                pad.clone()
             };
+            let navs = presses(&pad);
             let mut actions = launcher.ui(ctx, navs.clone(), &view);
             let prefs =
                 menu::Prefs { fullscreen: &mut fullscreen, overlay: Some(&mut overlay_pref), vrr: Some(&mut vrr_pref) };
-            for action in
-                menu.ui(ctx, &mut values, prefs, &menu_view, bindings.as_mut(), &launcher::Nav::view_as_back(&navs))
-            {
+            for action in menu_frame(menu, joy, ctx, &mut values, prefs, &menu_view, bindings.as_mut(), &pad) {
                 match action {
                     menu::Action::Resume => actions.push(launcher::Action::CloseSettings),
                     menu::Action::ResetOwn => {
@@ -7600,11 +7673,22 @@ impl Play {
         r.event(self.started.elapsed().as_secs_f64(), frame, text);
     }
 
+    /// Esc with no launcher up: open or close the menu. The settings screen
+    /// reads Esc itself, and says when to leave.
+    fn escape(&mut self) {
+        if !self.menu.on_pages() {
+            self.set_menu(!self.menu.open);
+        }
+    }
+
     fn set_menu(&mut self, open: bool) {
         if open != self.menu.open {
             self.rec_event(format!("menu {}", if open { "open" } else { "close" }));
         }
         self.menu.open = open;
+        // Whatever opens or closes the menu, the settings screen starts afresh.
+        self.menu.pages.hide();
+        self.menu.pages.close_devices(&mut self.joy);
         // The Esc menu opening, or a game reset, ends operator mode.
         self.operator = None;
         self.operator_armed = None;
@@ -8589,12 +8673,18 @@ impl ApplicationHandler<Wake> for Play {
         }
         // Remapping: the next key binds (Esc cancels), and doesn't reach the
         // menu.
-        if self.menu.capture.is_some() {
+        if self.menu.capture.is_some() || self.menu.pages_listen() {
+            let event_copy = event.clone();
             if let WindowEvent::KeyboardInput { event, .. } = &event {
                 if event.state == ElementState::Pressed && !event.repeat {
                     match event.physical_key {
+                        // (The settings screen cancels its own wait.)
+                        PhysicalKey::Code(KeyCode::Escape) if self.menu.on_pages() => {}
                         PhysicalKey::Code(KeyCode::Escape) => self.menu.capture = None,
                         PhysicalKey::Code(k) => match controls::code_name(k) {
+                            Some(name) if self.menu.on_pages() => {
+                                self.menu.pages.caught(None, romset::bindings::Capture::Key(name.to_string()))
+                            }
                             Some(name) => self.capture(romset::bindings::Capture::Key(name.to_string())),
                             None => self.menu.warn("That key can't be bound: pick another"),
                         },
@@ -8604,6 +8694,13 @@ impl ApplicationHandler<Wake> for Play {
                 // Releases go on to egui: a key it saw go down (the Enter
                 // that started this) would otherwise stay down there.
                 if event.state == ElementState::Pressed {
+                    // The settings screen ignores a key while it listens, but
+                    // must see it go down, or its repeats look like new presses.
+                    if self.menu.on_pages() {
+                        if let Some(g) = &mut self.gpu {
+                            let _ = g.overlay.state.on_window_event(&g.window, &event_copy);
+                        }
+                    }
                     return;
                 }
             }
@@ -8635,6 +8732,11 @@ impl ApplicationHandler<Wake> for Play {
             WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else { return };
                 let pressed = event.state == ElementState::Pressed;
+                // The settings screen has every key: none of the player's own
+                // shortcuts act.
+                if self.menu.holds_keys() {
+                    return;
+                }
                 if pressed && !event.repeat && code == KeyCode::F11 {
                     let fullscreen = !self.settings.fullscreen;
                     return self.set_prefs(fullscreen);
@@ -8680,7 +8782,7 @@ impl ApplicationHandler<Wake> for Play {
                     match code {
                         // (The Players screen over the menu takes Esc itself, to close.)
                         KeyCode::Escape if self.players.is_some() => return,
-                        KeyCode::Escape => return self.set_menu(!self.menu.open),
+                        KeyCode::Escape => return self.escape(),
                         KeyCode::F5 => return self.save_slot(0),
                         KeyCode::F9 => return self.load_slot(0),
                         KeyCode::F6 if !self.menu.open => return self.toggle_steering_feel(),
@@ -8733,6 +8835,176 @@ impl ApplicationHandler<Wake> for Play {
             _ => {}
         }
     }
+}
+
+impl Play {
+    /// The player before its window: what `main` found (the settings, the
+    /// controllers, a replay) and nothing running.
+    fn new(
+        mut opts: Options,
+        mut settings: Settings,
+        gilrs: Option<Gilrs>,
+        mut joy: joy::Joy,
+        ff_main: bool,
+        live: Option<live::Live>,
+    ) -> Play {
+        let seats = pad_seats(gilrs.as_ref(), &joy);
+        let splash = splash::Splash::new(opts.splash);
+        let launcher_view = settings.launcher_view;
+        let stress = opts.stress.as_deref().map(|v| stress::Stress::parse(v).expect("checked when parsed"));
+        // A stress run's changes are not the player's: no path writes them.
+        settings.no_write |= stress.is_some();
+        let overlay_set =
+            overlay::Setting { mode: opts.overlay.unwrap_or(settings.overlay.mode), corner: settings.overlay.corner };
+        let joy_replay = opts.joy_replay.take();
+        // (Nor are a replay's devices.)
+        joy.no_write |= stress.is_some() || joy_replay.is_some();
+        Play {
+            opts,
+            settings,
+            values: GameSettings::default(),
+            sources: [Source::Default; KEYS.len()],
+            applied: GameSettings::default(),
+            values_for: String::new(),
+            session: None,
+            games: Vec::new(),
+            unsupported: 0,
+            menu: menu::Menu::default(),
+            slot_cache: None,
+            launcher: {
+                let mut l = launcher::Launcher::default();
+                l.mode = launcher_view;
+                l
+            },
+            previews: preview::Previews::default(),
+            preview: PreviewState::default(),
+            launcher_bindings: None,
+            splash,
+            bezel: None,
+            surround: Default::default(),
+            copy_hold: 0,
+            gpu: None,
+            keys: HashSet::new(),
+            taps: controls::Taps::default(),
+            hub: padhub::PadHub::default(),
+            gilrs,
+            joy,
+            joy_replay,
+            ff_main,
+            ff_own: None,
+            ff_test: None,
+            pad: None,
+            pad_nav: pad::PadNav::default(),
+            navs: Vec::new(),
+            gate: pad::Gate::default(),
+            operator: None,
+            operator_armed: None,
+            mouse: None,
+            mouse_used: false,
+            mouse_buttons: [false; 2],
+            stick: model2::input::StickCursor::default(),
+            stick_dirs: romset::StickDirs::default(),
+            seats,
+            cabinet: cabinet::Cabinet::default(),
+            players: None,
+            players_keys: String::new(),
+            epoch: Instant::now(),
+            smooth_at: Instant::now(),
+            game_fade: None,
+            redraws: 0,
+            draw_failures: 0,
+            draw_failures_in_row: 0,
+            display: String::new(),
+            underruns_logged: 0,
+            launcher_seen: false,
+            underrun_logged_at: None,
+            refreshes: 0,
+            refresh_part: 0.0,
+            owed: 0,
+            last_emulate: None,
+            report_was_open: false,
+            paused_at: None,
+            resume_watch: None,
+            net_pacer: Default::default(),
+            net_wake_at: None,
+            net_feed: Default::default(),
+            net_op_toast: false,
+            overlay_fed: false,
+            net_log_at: None,
+            net_peer_at: u64::MAX,
+            sync: sync::Sync::default(),
+            emulate_cost: 0.0,
+            overhead_cost: 0.0,
+            draw_cost: 0.0,
+            cost_frames: 0,
+            last_draw: Duration::ZERO,
+            overlay_set,
+            overlay_data: overlay::Collector::default(),
+            overlay_audio: None,
+            last_gpu: None,
+            last_gpu_at: Instant::now(),
+            gpu_timed: false,
+            waiting: None,
+            emulate_redraw: 0.0,
+            frame_log: None,
+            sound_log: None,
+            ff: None,
+            ff_log: None,
+            stick_log: None,
+            rec: None,
+            rec_used: false,
+            live,
+            live_exit: None,
+            tour_rec: None,
+            tour_rec_stopped: false,
+            steer_filters: Vec::new(),
+            steer_ab: false,
+            drawing: None,
+            proxy: None,
+            real_emulate: Duration::ZERO,
+            stats: Stats::new(),
+            present_rate: Default::default(),
+            started: Instant::now(),
+            stress,
+            pack: PackState::default(),
+            view_packs: Vec::new(),
+            look: LookState::default(),
+            max_anisotropy: 16,
+            temporal_supported: true,
+            photo: None,
+            idle_wake: None,
+            idle_redraw_at: None,
+            pad_events: 0,
+            menu_quiet: 0,
+            focused: true,
+            last_input: Instant::now(),
+            launcher_rested: false,
+            launcher_calm: false,
+        }
+    }
+}
+
+/// The presses alone.
+fn presses(pad: &[(launcher::Nav, bool)]) -> Vec<launcher::Nav> {
+    pad.iter().map(|p| p.0).collect()
+}
+
+/// The menu's frame, for a game's and the launcher's: the settings screen
+/// takes the pad's presses as they come, the menu's other pages take View as
+/// Back.
+#[allow(clippy::too_many_arguments)]
+fn menu_frame(
+    menu: &mut menu::Menu,
+    joy: &mut joy::Joy,
+    ctx: &egui::Context,
+    values: &mut GameSettings,
+    prefs: menu::Prefs,
+    view: &menu::View,
+    bindings: Option<&mut romset::bindings::Bindings>,
+    pad: &[(launcher::Nav, bool)],
+) -> Vec<menu::Action> {
+    menu.pages.feed(pad);
+    menu.ui_with(ctx, values, prefs, view, bindings, Some(joy), &launcher::Nav::view_as_back(&presses(pad)))
 }
 
 fn main() {
@@ -8873,140 +9145,8 @@ fn main() {
             println!("controller    {} ({how})", p.name());
         }
     }
-    let seats = pad_seats(gilrs.as_ref(), &joy);
     report::facts().cli_game = opts.game.is_some();
-    let splash = splash::Splash::new(opts.splash);
-    let launcher_view = settings.launcher_view;
-    let stress = opts.stress.as_deref().map(|v| stress::Stress::parse(v).expect("checked when parsed"));
-    // A stress run's changes are not the player's: no path writes them.
-    settings.no_write = stress.is_some();
-    let overlay_set =
-        overlay::Setting { mode: opts.overlay.unwrap_or(settings.overlay.mode), corner: settings.overlay.corner };
-    let joy_replay = opts.joy_replay.take();
-    // (Nor are a replay's devices.)
-    joy.no_write = stress.is_some() || joy_replay.is_some();
-    let mut play = Play {
-        opts,
-        settings,
-        values: GameSettings::default(),
-        sources: [Source::Default; KEYS.len()],
-        applied: GameSettings::default(),
-        values_for: String::new(),
-        session: None,
-        games: Vec::new(),
-        unsupported: 0,
-        menu: menu::Menu::default(),
-        slot_cache: None,
-        launcher: {
-            let mut l = launcher::Launcher::default();
-            l.mode = launcher_view;
-            l
-        },
-        previews: preview::Previews::default(),
-        preview: PreviewState::default(),
-        launcher_bindings: None,
-        splash,
-        bezel: None,
-        surround: Default::default(),
-        copy_hold: 0,
-        gpu: None,
-        keys: HashSet::new(),
-        taps: controls::Taps::default(),
-        hub: padhub::PadHub::default(),
-        gilrs,
-        joy,
-        joy_replay,
-        ff_main,
-        ff_own: None,
-        ff_test: None,
-        pad: None,
-        pad_nav: pad::PadNav::default(),
-        navs: Vec::new(),
-        gate: pad::Gate::default(),
-        operator: None,
-        operator_armed: None,
-        mouse: None,
-        mouse_used: false,
-        mouse_buttons: [false; 2],
-        stick: model2::input::StickCursor::default(),
-        stick_dirs: romset::StickDirs::default(),
-        seats,
-        cabinet: cabinet::Cabinet::default(),
-        players: None,
-        players_keys: String::new(),
-        epoch: Instant::now(),
-        smooth_at: Instant::now(),
-        game_fade: None,
-        redraws: 0,
-        draw_failures: 0,
-        draw_failures_in_row: 0,
-        display: String::new(),
-        underruns_logged: 0,
-        launcher_seen: false,
-        underrun_logged_at: None,
-        refreshes: 0,
-        refresh_part: 0.0,
-        owed: 0,
-        last_emulate: None,
-        report_was_open: false,
-        paused_at: None,
-        resume_watch: None,
-        net_pacer: Default::default(),
-        net_wake_at: None,
-        net_feed: Default::default(),
-        net_op_toast: false,
-        overlay_fed: false,
-        net_log_at: None,
-        net_peer_at: u64::MAX,
-        sync: sync::Sync::default(),
-        emulate_cost: 0.0,
-        overhead_cost: 0.0,
-        draw_cost: 0.0,
-        cost_frames: 0,
-        last_draw: Duration::ZERO,
-        overlay_set,
-        overlay_data: overlay::Collector::default(),
-        overlay_audio: None,
-        last_gpu: None,
-        last_gpu_at: Instant::now(),
-        gpu_timed: false,
-        waiting: None,
-        emulate_redraw: 0.0,
-        frame_log: None,
-        sound_log: None,
-        ff: None,
-        ff_log: None,
-        stick_log: None,
-        rec: None,
-        rec_used: false,
-        live,
-        live_exit: None,
-        tour_rec: None,
-        tour_rec_stopped: false,
-        steer_filters: Vec::new(),
-        steer_ab: false,
-        drawing: None,
-        proxy: None,
-        real_emulate: Duration::ZERO,
-        stats: Stats::new(),
-        present_rate: Default::default(),
-        started: Instant::now(),
-        stress,
-        pack: PackState::default(),
-        view_packs: Vec::new(),
-        look: LookState::default(),
-        max_anisotropy: 16,
-        temporal_supported: true,
-        photo: None,
-        idle_wake: None,
-        idle_redraw_at: None,
-        pad_events: 0,
-        menu_quiet: 0,
-        focused: true,
-        last_input: Instant::now(),
-        launcher_rested: false,
-        launcher_calm: false,
-    };
+    let mut play = Play::new(opts, settings, gilrs, joy, ff_main, live);
     if play.settings.rom == Settings::default().rom {
         // So there's an obvious place to put sets.
         let _ = std::fs::create_dir_all(&play.settings.rom);
@@ -9383,4 +9523,266 @@ mod tests {
 /// The audio device's underruns so far (0 without sound).
 fn s_underruns(sound: &Option<sound::Sound>) -> u64 {
     sound.as_ref().map_or(0, |snd| snd.queue.lock().unwrap().underruns)
+}
+/// Every way out of the settings screen, through the player's own handlers:
+/// the pad's (`Play::pad_event`, Guide included), Esc's (`Play::escape`) and
+/// the menu's frame. A field that is open closes first.
+#[cfg(test)]
+mod menu_close_tests {
+    use super::*;
+    use gilrs::Button;
+
+    struct Rig {
+        play: Play,
+        ctx: egui::Context,
+        values: GameSettings,
+        fullscreen: bool,
+    }
+
+    impl Rig {
+        fn new() -> Rig {
+            let mut settings = Settings::default();
+            settings.no_write = true;
+            // (Never the player's own folder: nothing is there to read, and nothing is written.)
+            let mut joy = joy::Joy::load(std::env::temp_dir().join("remodel-no-such-folder"));
+            joy.no_write = true;
+            let play = Play::new(default_options(), settings, None, joy, false, None);
+            assert!(play.joy.no_write && play.settings.no_write);
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            Rig { play, ctx, values: GameSettings::default(), fullscreen: false }
+        }
+
+        fn frame(&mut self, key: Option<egui::Key>) {
+            let system = self.play.system_view();
+            let view = menu::View {
+                playing: None,
+                game: None,
+                saves: &[],
+                max_anisotropy: 16,
+                temporal_supported: true,
+                has_bezel: false,
+                bezel_files: &[],
+                frame_name: None,
+                frame_loading: false,
+                light_hint: None,
+                no_surface_copy: false,
+                has_frame: false,
+                fill_hint: None,
+                has_wings: false,
+                shape: Default::default(),
+                inherit: None,
+                system: Some(&system),
+                run_ahead_dropped: false,
+                run_ahead_room: None,
+                picture: None,
+                keeps: Default::default(),
+                pack: None,
+                materials: None,
+                look: None,
+                pad: Default::default(),
+                link: None,
+                running: false,
+                quit_row: false,
+                cheats: &[],
+                rumble: Default::default(),
+            };
+            let events = key.into_iter().flat_map(|key| {
+                [true, false].map(|pressed| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Default::default(),
+                })
+            });
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+                events: events.collect(),
+                ..Default::default()
+            };
+            let pad = std::mem::take(&mut self.play.navs);
+            let (play, values, fullscreen) = (&mut self.play, &mut self.values, &mut self.fullscreen);
+            let mut actions = Vec::new();
+            let mut out = self.ctx.run_ui(input, |ui| {
+                let prefs = menu::Prefs { fullscreen, overlay: None, vrr: None };
+                actions = menu_frame(&mut play.menu, &mut play.joy, ui.ctx(), values, prefs, &view, None, &pad);
+            });
+            out.textures_delta.clear();
+            if actions.iter().any(|a| matches!(a, menu::Action::Resume)) {
+                play.set_menu(false);
+            }
+        }
+
+        /// The settings screen, on System's first row (a folder's path).
+        fn open(&mut self) {
+            self.play.set_menu(true);
+            self.play.menu.system = true;
+            self.play.menu.open_pages();
+            self.play.menu.pages.open(pages::Section::System, false);
+            self.frame(None);
+            assert!(self.play.menu.on_pages());
+        }
+
+        fn open_field(&mut self) {
+            self.open();
+            self.frame(Some(egui::Key::Enter));
+            self.frame(None);
+            assert!(self.play.menu.holds_keys(), "the folder's field is open");
+        }
+
+        fn pad(&mut self, b: Button) {
+            let now = Instant::now();
+            self.play.pad_event(pad::Event::Pressed(b), true, now);
+            self.play.pad_event(pad::Event::Released(b), true, now);
+            self.frame(None);
+            self.frame(None);
+        }
+
+        /// Esc as `window_event` takes it: egui gets the key too.
+        fn esc(&mut self) {
+            if !self.play.menu.holds_keys() {
+                self.play.escape();
+            }
+            self.frame(Some(egui::Key::Escape));
+            self.frame(None);
+        }
+    }
+
+    /// A made-up wheel, as the player's own loop would give it to `joy`.
+    fn plug(r: &mut Rig) {
+        use joy::source::{Seen, SrcEvent};
+        use romset::bindings::joy::Element;
+        let values = vec![(Element::axis(0), 0.0), (Element::axis(1), -1.0), (Element::button(0), 0.0)];
+        let auto = joy::Class::Named;
+        let seen = Seen { id: 90, name: "Sample wheel".into(), usb: Some((0x1209, 77)), auto, values };
+        r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
+        r.play.joy.event(SrcEvent::Value(90, Element::button(0), 1.0), Instant::now());
+        r.play.joy.event(SrcEvent::Value(90, Element::button(0), 0.0), Instant::now());
+    }
+
+    fn open_settings(r: &mut Rig) {
+        r.play.set_menu(true);
+        r.play.menu.system = true;
+        r.play.menu.open_pages();
+        r.frame(None);
+        r.frame(None);
+    }
+
+    /// The notice of a device leads to its card, and that to its set-up;
+    /// leaving at any point leaves nothing measuring.
+    #[test]
+    fn a_new_device_is_set_up_from_its_notice() {
+        let mut r = Rig::new();
+        plug(&mut r);
+        let n = r.play.joy.notice(None).expect("used, and nothing is bound to it");
+        let said = r.play.menu.pages.notice(&n, false).unwrap();
+        assert!(said.contains("open Settings, then Controls"), "{said}");
+        open_settings(&mut r);
+        r.frame(Some(egui::Key::Enter));
+        r.frame(None);
+        assert!(r.play.joy.busy(), "Set up had the focus, and measures");
+        r.esc();
+        assert!(!r.play.joy.busy() && r.play.menu.on_pages(), "Esc leaves the set-up, not the screen");
+        r.frame(Some(egui::Key::Enter));
+        r.frame(None);
+        assert!(r.play.joy.busy());
+        r.play.set_menu(false);
+        assert!(!r.play.joy.busy(), "closed from outside");
+        // Looked at: the next time the screen opens where it always does.
+        open_settings(&mut r);
+        r.frame(Some(egui::Key::Enter));
+        r.frame(None);
+        assert!(!r.play.joy.busy());
+    }
+
+    /// Controls, on the pad's (`sub` 1) or the keyboard's (2) first binding,
+    /// waiting for an input.
+    fn listen(sub: usize) -> Rig {
+        let mut r = Rig::new();
+        r.play.set_menu(true);
+        r.play.menu.system = true;
+        r.play.menu.open_pages();
+        r.play.menu.pages.open(pages::Section::Controls, true);
+        r.frame(None);
+        for _ in 0..sub {
+            r.pad(Button::RightTrigger2);
+        }
+        // Past the links to the tuning.
+        for _ in 0..if sub == 1 { 3 } else { 0 } {
+            r.pad(Button::DPadDown);
+        }
+        assert!(!r.play.menu.pages_listen());
+        r.pad(Button::South);
+        assert!(r.play.menu.pages_listen(), "a binding was chosen");
+        assert_eq!(r.play.menu.pages_listen_pad(), sub == 1);
+        r
+    }
+
+    fn give(r: &mut Rig, ev: pad::Event, at: Instant) {
+        if !r.play.pages_input(ev, Src::Player, at) {
+            r.play.pad_event(ev, true, at);
+        }
+    }
+
+    #[test]
+    fn a_key_is_caught_for_a_binding_and_moves_nothing() {
+        let mut r = listen(2);
+        r.play.menu.pages.caught(None, romset::bindings::Capture::Key("KeyP".into()));
+        // (egui has the key as well.)
+        r.frame(Some(egui::Key::P));
+        assert!(!r.play.menu.pages_listen(), "bound");
+        r.frame(None);
+        assert!(r.play.menu.on_pages() && !r.play.menu.holds_keys());
+        // The pad's B is no key: it cancels.
+        let mut r = listen(2);
+        r.pad(Button::East);
+        assert!(!r.play.menu.pages_listen() && r.play.menu.on_pages());
+    }
+
+    #[test]
+    fn b_is_an_input_when_let_go_and_cancels_when_held() {
+        let mut r = listen(1);
+        let now = Instant::now();
+        // The wheel's row takes a stick: a button says so, and B did not cancel.
+        give(&mut r, pad::Event::Pressed(Button::East), now);
+        r.frame(None);
+        assert!(r.play.menu.pages_listen(), "not yet known which");
+        // Held for longer than the kit's wait.
+        let mut r = listen(1);
+        let long = Instant::now().checked_sub(Duration::from_secs(2)).unwrap();
+        give(&mut r, pad::Event::Pressed(Button::East), long);
+        r.frame(None);
+        assert!(!r.play.menu.pages_listen(), "cancelled");
+        give(&mut r, pad::Event::Released(Button::East), Instant::now());
+        r.frame(None);
+        assert!(r.play.menu.on_pages(), "letting go of it is no Back");
+        // A stick is what it wants.
+        let mut r = listen(1);
+        give(&mut r, pad::Event::Axis(gilrs::Axis::RightStickX, 1.0), Instant::now());
+        r.frame(None);
+        r.frame(None);
+        assert!(!r.play.menu.pages_listen() && r.play.menu.on_pages(), "bound");
+        assert!(r.play.navs.is_empty());
+    }
+
+    #[test]
+    fn a_field_closes_first_then_the_screen() {
+        for button in [Some(Button::East), Some(Button::Start), Some(Button::Mode), None] {
+            let mut r = Rig::new();
+            r.open_field();
+            let press = |r: &mut Rig| match button {
+                Some(b) => r.pad(b),
+                None => r.esc(),
+            };
+            press(&mut r);
+            assert!(r.play.menu.open && r.play.menu.on_pages(), "{button:?} left with the field open");
+            assert!(!r.play.menu.holds_keys(), "{button:?} kept the field open");
+            press(&mut r);
+            assert!(!r.play.menu.open, "{button:?} did not close the screen");
+            // And it opens again, with nothing left of the last time.
+            r.open();
+            assert!(!r.play.menu.holds_keys(), "{button:?}");
+        }
+    }
 }

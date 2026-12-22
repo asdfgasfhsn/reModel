@@ -7,23 +7,15 @@
 //! [`Controls::apply`] for each event. Both give [`Outcome`]s: what only the
 //! caller can do. [`Controls::close`] when it is put away. Keys and pad
 //! presses go to [`Controls::pressed`] while [`Controls::listens`].
+//! [`super::Pages`] is that caller.
 
-// (Used by the tests and the gallery until the settings screen has it.)
-#![allow(dead_code)]
-
-#[path = "controls/binds.rs"]
 mod binds;
-#[path = "controls/devices.rs"]
 mod devices;
 #[cfg(test)]
-#[path = "controls/scenes.rs"]
 pub mod scenes;
-#[path = "controls/setup.rs"]
 mod setup;
 #[cfg(test)]
-#[path = "controls/tests.rs"]
 mod tests;
-#[path = "controls/tune.rs"]
 mod tune;
 
 use crate::controls::PadLive;
@@ -91,6 +83,9 @@ pub fn stand_in(joy: &Joy) -> Bindings {
     b.set_profile(joy.profile(Cabinet::Driving), romset::bindings::RESERVED_KEYS);
     b
 }
+
+/// The id of the toast about a device ([`Controls::notice`]).
+pub const NOTICE: &str = "controls-device";
 
 /// The sub-tabs.
 const DEVICES: usize = 0;
@@ -187,7 +182,7 @@ impl Controls {
     pub fn notice(&mut self, n: &Notice) -> Toast {
         self.noticed = Some(n.device);
         Toast {
-            id: "controls-device".into(),
+            id: NOTICE.into(),
             word: "New controller".into(),
             text: format!("{} is not set up yet", n.name),
             button: Some("Set up".into()),
@@ -221,10 +216,27 @@ impl Controls {
 
     /// Keys and pad presses are the page's: the caller sends them to
     /// [`Controls::pressed`], and none to the kit as a move. (Holding B
-    /// still is the kit's.) With a question about two controllers up, a
-    /// press on one of them answers it, so they move nothing either.
+    /// still is the kit's.) Not with a question up: its buttons are the
+    /// kit's. (A press on one of the two controllers asked about never gets
+    /// here: `Joy::who_pad` has it.)
     pub fn listens(&self) -> bool {
-        self.listen.is_some() && !matches!(self.ask, Some(Ask::Captured(_) | Ask::Named { .. }))
+        self.listen.is_some() && self.ask.is_none()
+    }
+
+    /// It is a key that is waited for.
+    pub fn listens_to_keys(&self) -> bool {
+        self.listen.as_ref().is_some_and(|l| l.row.class == ClassSel::Keyboard)
+    }
+
+    /// The settings screen was opened: start at the top. A device noticed is
+    /// still to be shown.
+    pub fn fresh(&mut self) {
+        *self = Controls { noticed: self.noticed.take(), ..Controls::default() };
+    }
+
+    /// A device was noticed and not looked at yet.
+    pub fn has_noticed(&self) -> bool {
+        self.noticed.is_some()
     }
 
     /// Time passing, once a frame, before the page is drawn.

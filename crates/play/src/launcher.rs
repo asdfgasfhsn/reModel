@@ -226,6 +226,8 @@ pub struct View<'a> {
     /// The menu is waiting for a key or button to bind (Esc is the
     /// binding's, not the way out).
     pub capturing: bool,
+    /// The menu up reads Esc and Start itself (the settings screen).
+    pub menu_owns_keys: bool,
     /// What the selected game's settings are now, for the game page's rows.
     pub settings: SettingsLine,
 }
@@ -807,7 +809,7 @@ impl Launcher {
 
         // The menu over the launcher takes the input; Esc and Start close it.
         let keys = if view.menu_open {
-            if !view.capturing {
+            if !view.capturing && !view.menu_owns_keys {
                 let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
                 if esc || navs.contains(&Nav::Start) {
                     actions.push(Action::CloseSettings);
@@ -1905,6 +1907,7 @@ mod tests {
             cont,
             menu_open,
             capturing: false,
+            menu_owns_keys: false,
             settings: SettingsLine::default(),
         }
     }

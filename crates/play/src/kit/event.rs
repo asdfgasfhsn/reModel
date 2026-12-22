@@ -97,10 +97,9 @@ impl Press {
 pub struct Input<'a> {
     /// The pad's presses this frame (not the keyboard's: the kit reads
     /// those from egui), as they come from the pad: not through
-    /// [`Nav::view_as_back`], or View could not undo.
-    pub pad: &'a [Nav],
-    /// Those presses are a held direction repeating: it stops at the ends.
-    pub pad_repeat: bool,
+    /// [`Nav::view_as_back`], or View could not undo. Each says whether it
+    /// is a held direction repeating, which stops at the ends.
+    pub pad: &'a [(Nav, bool)],
     /// How long B has been held, seconds (0: not held).
     pub back_held: f32,
 }
@@ -128,6 +127,8 @@ pub enum Event {
     Option(String, usize),
     /// One level back.
     Back,
+    /// Back on a step that leads to the one before it.
+    PreviousStep,
     /// A section or a sub-tab chosen.
     Section(usize),
     SubTab(usize),

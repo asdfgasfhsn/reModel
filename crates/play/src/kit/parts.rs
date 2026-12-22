@@ -15,6 +15,14 @@ pub(super) fn take(ui: &mut Ui, h: f32) -> Rect {
     ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover()).0
 }
 
+/// What to leave above a column's first heading for its baseline to fall
+/// `base` under the column's top, design points.
+pub(super) fn heading_drop(cx: &mut Cx, ui: &mut Ui, base: f32) -> f32 {
+    let pen = Pen::new(ui, cx.s, cx.log);
+    let middle = (2.0 + grid::TEXT * grid::LINE / 2.0) * cx.s;
+    (base - pen.centre_baseline(middle, grid::TEXT) / cx.s).max(0.0)
+}
+
 /// A group heading: 16 semibold capitals, on the name edge.
 pub(super) fn heading(cx: &mut Cx, ui: &mut Ui, title: &str, first: bool, style: Style) {
     let above = if first { 2.0 } else { 16.0 };

@@ -30,11 +30,10 @@ pub const VALUE_W_SIDE: f32 = 156.0;
 /// The changed mark's square.
 pub const SQUARE: f32 = 8.0;
 
-/// Page margins: the bar's text (and at 4:3), the hint bar's, step by
-/// step's content (and at 4:3).
-pub const BAR_PAD: f32 = 28.0;
-pub const BAR_PAD_NARROW: f32 = 14.0;
-pub const HINT_PAD: f32 = 24.0;
+/// Page margins: the page's inset, which the bar's heading and the hint
+/// bar share (and at 4:3), and step by step's content (and at 4:3).
+pub const PAGE_INSET: f32 = 28.0;
+pub const PAGE_INSET_NARROW: f32 = 14.0;
 pub const STEPS_PAD: f32 = 32.0;
 pub const STEPS_PAD_NARROW: f32 = 20.0;
 /// The side panel's rows from its edge, its version line's and rows' room.
@@ -69,6 +68,9 @@ pub const BAR_H: f32 = 60.0;
 pub const HINT_H: f32 = 48.0;
 pub const LIST_W: f32 = 760.0;
 pub const LIST_W_STAGE: f32 = 600.0;
+/// The stage's columns at 21:9.
+pub const LIST_W_STAGE_WIDE: f32 = 680.0;
+pub const DETAIL_W_STAGE_WIDE: f32 = 760.0;
 pub const DETAIL_W: f32 = 380.0;
 pub const DETAIL_W_WIDE: f32 = 520.0;
 /// The detail panel narrows to this before the rows give way.
@@ -80,6 +82,10 @@ pub const COLUMN_GAP_MIN: f32 = 20.0;
 pub const PAGE_PAD_MIN: f32 = 16.0;
 /// A sub-page's line above the rows.
 pub const SUB_H: f32 = 42.0;
+
+/// A step column's first line (a box's title or a group's heading): its
+/// baseline under the column's top.
+pub const STEP_TITLE_BASE: f32 = 28.0;
 
 /// The side panel's width.
 pub const SIDE_W: f32 = 340.0;

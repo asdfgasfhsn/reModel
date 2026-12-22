@@ -570,7 +570,7 @@ fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
     r.set(1, B(1), 1.0);
     let n = r.j.notice(None).unwrap();
     assert_eq!((n.setup.clone(), n.name.as_str()), (Setup::NotSetUp, "Wheel"));
-    assert!(n.text().contains("Wheels, pedals and other devices"));
+    assert!(n.text().contains("open Settings, then Controls"));
     assert_eq!(r.j.notice(None), None);
     assert!(r.j.devices(None)[0].new, "new for all of this run");
     // At the next start it is not new, and not said again.
@@ -579,13 +579,17 @@ fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
     r.set(1, B(1), 1.0);
     assert_eq!((r.j.devices(None)[0].new, r.j.notice(None)), (false, None));
     assert_eq!(of(&r, 0), Setup::NotSetUp);
-    // Where there is a page to set it up on it is worth another word, until
-    // that page has shown it.
-    let (key, m) = (r.j.devs[0].key, r.j.devs[0].key.model);
-    assert!(std::fs::read_to_string(d.join("devices.txt")).unwrap().contains("seen = early\n"));
-    assert!(r.j.was_told(m, false) && !r.j.was_told(m, true));
-    r.j.known(key).told = Told::Yes;
-    assert!(r.j.was_told(m, true));
+    // One said by a version with no page to set it up on is said once more.
+    let file = d.join("devices.txt");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("seen = yes\n"));
+    std::fs::write(&file, text.replace("seen = yes\n", "seen = early\n")).unwrap();
+    for said in [true, false] {
+        let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
+        plug(&mut r);
+        r.set(1, B(1), 1.0);
+        assert_eq!(r.j.notice(None).is_some(), said);
+    }
     std::fs::remove_dir_all(d).unwrap();
 }
 

@@ -90,34 +90,14 @@ fn all(d: &mut Desk) -> Vec<Screen> {
     v
 }
 
-/// Those the kit is about to allow: a tab of inputs with other rows beside
-/// them, which are held to a page's limits by themselves.
-fn mixed(d: &mut Desk) -> Vec<String> {
-    let screens = all(d);
-    let mut out = Vec::new();
-    for s in &screens {
-        let Layout::Page(p) = &s.layout else { continue };
-        let binds =
-            |g: &Group| g.entries.iter().all(|e| matches!(e, Entry::Row(Row { control: Control::Binding { .. }, .. })));
-        let (inputs, rest): (Vec<Group>, Vec<Group>) = p.groups.iter().cloned().partition(binds);
-        let with = |groups| Screen { layout: Layout::Page(Page { groups, ..p.clone() }), over: None };
-        out.extend(problems(&[with(inputs)], &[]));
-        out.extend(problems(&[with(rest)], &[]));
-    }
-    // One home for each setting: over all of them, the sizes aside.
-    let sizes = |p: &String| p.contains(" rows (most 12)") || p.contains(" groups (most 4)");
-    out.extend(problems(&screens, &[]).into_iter().filter(|p| !sizes(p)));
-    out
-}
-
 #[test]
 fn every_games_page_keeps_the_kits_limits() {
     for g in romset::games::ALL {
         let mut d = Desk::new(g.id);
         d.wheel();
-        assert_eq!(mixed(&mut d), Vec::<String>::new(), "{}", g.id);
+        assert_eq!(problems(&all(&mut d), &[]), Vec::<String>::new(), "{}", g.id);
         d.game = None;
-        assert_eq!(mixed(&mut d), Vec::<String>::new(), "{} with no game", g.id);
+        assert_eq!(problems(&all(&mut d), &[]), Vec::<String>::new(), "{} with no game", g.id);
     }
     let screens: Vec<Screen> = scenes::scenes().into_iter().map(|s| s.screen).collect();
     let steps: Vec<Screen> = screens.into_iter().filter(|s| matches!(s.layout, Layout::Steps(_))).collect();
