@@ -13,7 +13,9 @@ use romset::bindings::joy::{DeviceKey, Element};
 use romset::Bindings;
 
 const A: fn(u16) -> Element = Element::axis;
-const B: fn(u16) -> Element = Element::button;
+/// A button with a number that is a joystick's on every system (on Linux those
+/// start at BTN_TRIGGER; below are keys).
+const B: fn(u16) -> Element = |n| Element::button(0x120 + n);
 pub const WHEEL: Id = 10;
 pub const PEDALS: Id = 11;
 
@@ -128,6 +130,28 @@ impl Desk {
         self.rig.plug(WHEEL, 1, "Sample wheel", Class::Named, &values)
     }
 
+    /// Select Set up, and say it is a wheel (or a stick) if asked.
+    pub fn begin_set_up(&mut self, key: DeviceKey) {
+        self.card(key, 0);
+        if self.page.sub == Some(super::Sub::What) {
+            self.act(Event::Activate("is-wheel".into()));
+        }
+    }
+
+    /// One frame's time passing, and what the page makes of it.
+    pub fn poll(&mut self) -> Vec<Outcome> {
+        let mut v = view!(self);
+        self.page.poll(&mut v)
+    }
+
+    /// The tab the page opens on.
+    pub fn opens_on(&mut self) -> usize {
+        self.page.fresh();
+        let v = view!(self);
+        self.page.choose_tab(&v);
+        self.page.tab
+    }
+
     pub fn card(&mut self, key: DeviceKey, button: usize) {
         self.act(Event::Device(super::devices::id(key), button));
     }
@@ -166,7 +190,7 @@ impl Desk {
     /// A wheel with everything set up.
     pub fn set_up(&mut self) -> DeviceKey {
         let key = self.wheel();
-        self.card(key, 0);
+        self.begin_set_up(key);
         self.turn();
         self.gas();
         self.brake();
@@ -205,7 +229,7 @@ pub fn scenes() -> Vec<PageScene> {
     let mut d = Desk::new("daytona");
     let key = d.wheel();
     out.push(d.scene("new", card(key, 0)));
-    d.card(key, 0);
+    d.begin_set_up(key);
     d.run(300);
     out.push(d.scene("setup-1-off", On::Button(0)));
     d.run(900);
@@ -249,7 +273,7 @@ pub fn scenes() -> Vec<PageScene> {
     // Left after the gas: the brake is still to be found.
     let mut d = Desk::new("daytona");
     let key = d.wheel();
-    d.card(key, 0);
+    d.begin_set_up(key);
     d.turn();
     d.gas();
     d.act(Event::Back);
@@ -274,7 +298,7 @@ pub fn scenes() -> Vec<PageScene> {
     // Unplugged in the middle.
     let mut d = Desk::new("daytona");
     let key = d.wheel();
-    d.card(key, 0);
+    d.begin_set_up(key);
     d.run(1200);
     d.rig.unplug(WHEEL);
     d.run(20);

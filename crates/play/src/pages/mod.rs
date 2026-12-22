@@ -321,8 +321,8 @@ pub struct Pages {
     back: Option<Instant>,
     /// A setting was changed: Controls looks up again where each is set.
     stale: bool,
-    /// Just opened: show the device noticed, if there is one.
-    look: bool,
+    /// The section the player last went to.
+    chosen: Section,
     toasts: Vec<Toast>,
     /// The settings changed that are kept for the game's kind of cabinet
     /// (the others are the game's own): the caller takes them.
@@ -355,13 +355,17 @@ impl Pages {
         self.asking = false;
         self.controls.fresh();
         (self.stand_in, self.stale) = (None, true);
-        self.look = section == Section::Controls;
         self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
     }
 
     #[cfg(test)]
     pub fn controls_tab(&mut self, tab: usize) {
         self.controls.open_tab(tab);
+    }
+
+    #[cfg(test)]
+    pub fn on(&self) -> (Section, bool, Option<&str>) {
+        (self.section, self.kit.has_toast(controls::NOTICE), self.focused.as_deref())
     }
 
     #[cfg(test)]
@@ -429,13 +433,22 @@ impl Pages {
     /// A device that does nothing yet was used: a toast here, or if the
     /// screen is not up (`shown`) what to say instead. The screen then opens
     /// on the device.
-    pub fn notice(&mut self, n: &Notice, shown: bool) -> Option<String> {
-        let toast = self.controls.notice(n);
+    /// `waiting`: how many there are to set up. (On Controls its card says it.)
+    pub fn notice(&mut self, said: &[Notice], waiting: u32, shown: bool) -> Option<String> {
+        if said.is_empty() || shown && self.section == Section::Controls {
+            return None;
+        }
+        let toast = self.controls.notice(said, waiting);
         if shown {
             self.toasts.push(toast);
             return None;
         }
-        Some(n.text())
+        Some(format!("{}: open Settings, then Controls", toast.text))
+    }
+
+    /// The section the player last went to.
+    pub fn chosen(&self) -> Section {
+        self.chosen
     }
 
     /// Whether a device noticed waits to be looked at.
@@ -557,7 +570,8 @@ impl Pages {
         if let Some(mut v) = lent!(settings) {
             if on_controls {
                 if !self.still {
-                    if std::mem::take(&mut self.look) && self.controls.has_noticed() {
+                    self.kit.dismiss(controls::NOTICE);
+                    if self.controls.has_noticed() {
                         outcomes.extend(self.controls.open_noticed(&mut v));
                     }
                     self.controls.choose_tab(&v);
@@ -666,6 +680,7 @@ impl Pages {
                 }
                 Event::Section(i) => {
                     self.section = Section::ALL[i.min(Section::ALL.len() - 1)];
+                    self.chosen = self.section;
                     self.stale = true;
                     self.fine = None;
                     continue;

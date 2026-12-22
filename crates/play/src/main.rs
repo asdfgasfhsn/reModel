@@ -2536,6 +2536,43 @@ impl Play {
         self.apply_values();
     }
 
+    /// Say which devices wait to be set up: once in a notice, and their count
+    /// on the menus' ways to Controls. Not over a game being played
+    /// (`away`: it is not): then at the next pause.
+    fn tell_devices(&mut self, away: bool) {
+        (self.menu.waiting, self.launcher.waiting) = (None, None);
+        let named = |d: &joy::DeviceInfo| d.connected && d.likely && d.class == joy::Class::Named;
+        if !away || !self.joy.devices(None).iter().any(named) {
+            return;
+        }
+        // For the game that Controls would open on: what is counted here is
+        // what it shows. (Not the one the launcher plays behind its list.)
+        let own = if !self.launcher.open {
+            self.launcher_bindings.as_ref().or(self.session.as_ref().map(|s| &s.bindings))
+        } else {
+            self.launcher_bindings.as_ref().filter(|_| !self.menu.system)
+        };
+        let stand_in;
+        let b = match own {
+            Some(b) => b,
+            None => {
+                stand_in = pages::controls::stand_in(&self.joy);
+                &stand_in
+            }
+        };
+        let waiting = pages::controls::Controls::attention(&self.joy, b);
+        let mut said = Vec::new();
+        if self.photo.is_none() {
+            while let Some(n) = self.joy.notice(Some(b)) {
+                said.push(n);
+            }
+        }
+        (self.menu.waiting, self.launcher.waiting) = (waiting, waiting);
+        if let Some(text) = self.menu.pages.notice(&said, waiting.unwrap_or(0), self.menu.on_pages()) {
+            self.menu.notify(text);
+        }
+    }
+
     /// Take back the settings the player removed in Controls, each where it was
     /// set, and say which.
     fn drop_values(&mut self, set: Option<&str>) -> Vec<&'static str> {
@@ -4696,23 +4733,7 @@ impl Play {
             self.joy.end_read();
         }
         self.joy.tick(now);
-        let bindings = self.launcher_bindings.as_ref().or(self.session.as_ref().map(|s| &s.bindings));
-        // (Never over a game being played: it is said at the next pause.)
-        let waits = |j: &joy::Joy| {
-            let mut all = j.devices(bindings).into_iter();
-            all.any(|d| d.connected && d.likely && d.class == joy::Class::Named && d.setup != joy::Setup::Ignored)
-        };
-        let waiting = (away && waits(&self.joy)).then(|| match bindings {
-            Some(b) => pages::controls::Controls::attention(&self.joy, b),
-            None => pages::controls::Controls::attention(&self.joy, &pages::controls::stand_in(&self.joy)),
-        });
-        (self.menu.waiting, self.launcher.waiting) = (waiting.flatten(), waiting.flatten());
-        let said = if away && self.photo.is_none() { self.joy.notice(bindings) } else { None };
-        if let Some(n) = said {
-            if let Some(text) = self.menu.pages.notice(&n, self.menu.on_pages()) {
-                self.menu.notify(text);
-            }
-        }
+        self.tell_devices(away);
         if let Some(text) = self.joy.who_said(now) {
             self.menu.warn(text);
         }
@@ -9716,12 +9737,12 @@ mod menu_close_tests {
         use joy::source::{Seen, SrcEvent};
         use romset::bindings::joy::Element;
         let mut values = vec![(Element::axis(0), 0.0), (Element::axis(1), -1.0), (Element::axis(2), -1.0)];
-        values.push((Element::button(0), 0.0));
+        values.push((Element::button(0x120), 0.0));
         let auto = joy::Class::Named;
         let seen = Seen { id: 90, name: "Sample wheel".into(), usb: Some((0x1209, 77)), auto, values, has: Vec::new() };
         r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
-        r.play.joy.event(SrcEvent::Value(90, Element::button(0), 1.0), Instant::now());
-        r.play.joy.event(SrcEvent::Value(90, Element::button(0), 0.0), Instant::now());
+        r.play.joy.event(SrcEvent::Value(90, Element::button(0x120), 1.0), Instant::now());
+        r.play.joy.event(SrcEvent::Value(90, Element::button(0x120), 0.0), Instant::now());
     }
 
     fn open_settings(r: &mut Rig) {
@@ -9739,16 +9760,21 @@ mod menu_close_tests {
         let mut r = Rig::new();
         plug(&mut r);
         let n = r.play.joy.notice(None).expect("used, and nothing is bound to it");
-        let said = r.play.menu.pages.notice(&n, false).unwrap();
+        let said = r.play.menu.pages.notice(&[n], 1, false).unwrap();
         assert!(said.contains("open Settings, then Controls"), "{said}");
         open_settings(&mut r);
-        r.frame(Some(egui::Key::Enter));
-        r.frame(None);
+        // "Set up", then "Wheel": what its name says.
+        let set_up = |r: &mut Rig| {
+            for _ in 0..2 {
+                r.frame(Some(egui::Key::Enter));
+                r.frame(None);
+            }
+        };
+        set_up(&mut r);
         assert!(r.play.joy.busy(), "Set up had the focus, and measures");
         r.esc();
         assert!(!r.play.joy.busy() && r.play.menu.on_pages(), "Esc leaves the set-up, not the screen");
-        r.frame(Some(egui::Key::Enter));
-        r.frame(None);
+        set_up(&mut r);
         assert!(r.play.joy.busy());
         r.play.set_menu(false);
         assert!(!r.play.joy.busy(), "closed from outside");
@@ -9759,6 +9785,86 @@ mod menu_close_tests {
         assert!(!r.play.joy.busy());
     }
 
+    /// Devices that wait are said once, together, and not over a game being
+    /// played; the menus and the page count the same.
+    #[test]
+    fn devices_are_told_of_at_the_pause_once_and_counted_alike() {
+        use joy::source::{Seen, SrcEvent};
+        use romset::bindings::joy::Element;
+        let mut r = Rig::new();
+        let press = |r: &mut Rig, id: usize| {
+            let auto = joy::Class::Named;
+            let values = vec![(Element::axis(0), 0.0), (Element::button(0x120), 0.0)];
+            let name = format!("Sample {id}");
+            let seen = Seen { id, name, usb: Some((0x1209, id as u16)), auto, values, has: Vec::new() };
+            r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
+            r.play.joy.event(SrcEvent::Value(id, Element::button(0x120), 1.0), Instant::now());
+            r.play.joy.event(SrcEvent::Value(id, Element::button(0x120), 0.0), Instant::now());
+        };
+        (81..84).for_each(|id| press(&mut r, id));
+        r.play.launcher.open = false;
+        r.play.tell_devices(false);
+        assert!(r.play.menu.notice_texts().is_empty() && !r.play.menu.pages.has_noticed(), "playing: silent");
+        assert_eq!((r.play.menu.waiting, r.play.launcher.waiting), (None, None));
+        let game = &romset::games::DAYTONA;
+        r.play.launcher_bindings = Some(settings::load_bindings(game, r.play.joy.profile(game.cabinet)));
+        for _ in 0..3 {
+            r.play.tell_devices(true);
+            assert_eq!(r.play.menu.notice_texts(), ["3 devices are not set up: open Settings, then Controls"]);
+            assert_eq!(r.play.menu.waiting, Some(3));
+        }
+        // The launcher, with whatever plays behind it, counts as its Settings do.
+        r.play.launcher.open = true;
+        r.play.menu.system = true;
+        r.play.tell_devices(true);
+        assert_eq!(r.play.launcher.waiting, Some(3));
+        let b = pages::controls::stand_in(&r.play.joy);
+        assert_eq!(pages::controls::Controls::attention(&r.play.joy, &b), Some(3));
+        // One more: the count goes on, and a name is only for one alone.
+        press(&mut r, 84);
+        r.play.tell_devices(true);
+        assert_eq!(r.play.menu.notice_texts().last(), Some(&"4 devices are not set up: open Settings, then Controls"));
+    }
+
+    /// The notice leads to Controls once, onto the first card; from then on
+    /// the screen opens where it always does. On Controls nothing covers the
+    /// tabs.
+    #[test]
+    fn a_notice_leads_to_controls_once_and_never_lies_over_it() {
+        use pages::Section;
+        let mut r = Rig::new();
+        r.play.launcher.open = true;
+        plug(&mut r);
+        r.play.menu.system = true;
+        r.play.tell_devices(true);
+        open_settings(&mut r);
+        let (section, toast, _) = r.play.menu.pages.on();
+        assert_eq!((section, toast), (Section::Controls, false));
+        r.play.set_menu(false);
+        for _ in 0..2 {
+            open_settings(&mut r);
+            assert_eq!(r.play.menu.pages.on().0, Section::Picture);
+        }
+        // Another one, while the screen is up elsewhere: a toast, until
+        // Controls is opened.
+        let n = joy::Notice {
+            device: r.play.joy.devices(None)[0].key,
+            name: "Sample wheel".into(),
+            setup: joy::Setup::NotSetUp,
+        };
+        r.play.menu.pages.notice(std::slice::from_ref(&n), 1, true);
+        r.frame(None);
+        assert!(r.play.menu.pages.on().1);
+        r.pad(Button::RightTrigger);
+        r.pad(Button::RightTrigger);
+        r.frame(None);
+        assert_eq!((r.play.menu.pages.on().0, r.play.menu.pages.on().1), (Section::Controls, false));
+        // And while Controls is up, its card is enough.
+        r.play.menu.pages.notice(&[n], 1, true);
+        r.frame(None);
+        assert!(!r.play.menu.pages.on().1 && !r.play.menu.pages.has_noticed());
+    }
+
     /// Controls opens on what the player has, however it is come to: a press
     /// on the devices' tab would bind a pad by its name.
     #[test]
@@ -9766,12 +9872,12 @@ mod menu_close_tests {
         use joy::source::{Seen, SrcEvent};
         use romset::bindings::joy::Element;
         let connect = |r: &mut Rig, id: usize, name: &str, auto| {
-            let values = vec![(Element::button(0), 0.0), (Element::axis(0), 0.0)];
+            let values = vec![(Element::button(0x120), 0.0), (Element::axis(0), 0.0)];
             let seen = Seen { id, name: name.into(), usb: Some((0x1209, id as u16)), auto, values, has: Vec::new() };
             r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
         };
         for direct in [true, false] {
-            for (pad, wheel, tab) in [(false, false, 2), (true, false, 1), (true, true, 0), (false, true, 0)] {
+            for (pad, wheel, tab) in [(false, false, 2), (true, false, 1), (true, true, 1), (false, true, 2)] {
                 let mut r = Rig::new();
                 if pad {
                     connect(&mut r, 80, "Sample pad", joy::Class::Pad);
@@ -9922,7 +10028,8 @@ mod menu_close_tests {
     fn del_on_a_tuning_row_takes_it_back_from_the_kind() {
         use romset::scopes::Scope;
         let driving = Scope::Cabinet(romset::Cabinet::Driving);
-        for game in [Some(&romset::games::DAYTONA), None] {
+        let daytona = Some(&romset::games::DAYTONA);
+        for (game, pad) in [(daytona, false), (None, false), (daytona, true), (None, true)] {
             let mut r = Rig::new();
             let mut v = GameSettings::default();
             v.wheel.dead = 5;
@@ -9949,14 +10056,18 @@ mod menu_close_tests {
             r.frame(None);
             r.play.menu.pages.focus("wheel_dead");
             r.frame(None);
-            r.frame(Some(egui::Key::Delete));
+            // (X on a pad.)
+            if pad {
+                r.play.navs = vec![(launcher::Nav::Saves, false)];
+            }
+            r.frame((!pad).then_some(egui::Key::Delete));
             let v = r.values.clone();
             match game {
                 Some(_) => r.play.keep_values("daytona", v),
                 None => r.play.keep_system_values(v, &before),
             }
             let left = r.play.settings.winner(Some("daytona"), pages::controls::STAND_IN, "wheel_dead");
-            assert!(left.is_none(), "with a game: {}", game.is_some());
+            assert!(left.is_none(), "with a game: {}, by pad: {pad}", game.is_some());
             assert_eq!(r.play.settings.resolve("srallyc").0.wheel.dead, 0);
         }
     }

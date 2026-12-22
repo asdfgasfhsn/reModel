@@ -96,10 +96,25 @@ pub struct Notice {
 }
 
 impl Notice {
-    /// In words, where there is no button to the page.
-    pub fn text(&self) -> String {
-        format!("{} is not set up yet: open Settings, then Controls", self.name)
+    /// In words, `waiting` devices being without a set-up: its name only if
+    /// it is the one.
+    pub fn text(&self, waiting: u32) -> String {
+        match waiting {
+            0 | 1 => format!("{} is not set up yet", self.name),
+            n => format!("{n} devices are not set up"),
+        }
     }
+}
+
+/// The system whose rules say what is a controller: this one. (A test run can
+/// name another in `REMODEL_TEST_OS`.)
+fn default_os() -> &'static str {
+    let here = romset::bindings::joy::this_os();
+    #[cfg(test)]
+    if let Ok(os) = std::env::var("REMODEL_TEST_OS") {
+        return ["linux", "windows", "macos"].into_iter().find(|o| *o == os).unwrap_or(here);
+    }
+    here
 }
 
 /// Whether the player has a page to set a device up on. Once it has, those
@@ -391,6 +406,8 @@ pub struct Joy {
     in_games: BTreeMap<usize, Vec<(JoyToken, String)>>,
     /// Models the player was first told of in this run.
     told: HashSet<Model>,
+    /// Those used since the start: one plugged in again is still known.
+    was_used: HashSet<Model>,
     ends: BTreeMap<(Model, Element), Ends>,
     /// When the capture or calibration running was last polled, and the
     /// ticks since.
@@ -463,7 +480,7 @@ impl Joy {
     /// Nothing known and nothing kept.
     pub fn empty() -> Joy {
         Joy {
-            os: romset::bindings::joy::this_os(),
+            os: default_os(),
             dir: None,
             devs: Vec::new(),
             file: DeviceFile::default(),
@@ -474,6 +491,7 @@ impl Joy {
             no_write: false,
             in_games: BTreeMap::new(),
             told: HashSet::new(),
+            was_used: HashSet::new(),
             ends: BTreeMap::new(),
             polled: None,
             unpolled: 0,
@@ -558,6 +576,12 @@ impl Joy {
         self.in_games.insert(std::ptr::from_ref(b.controls()) as usize, own);
     }
 
+    /// Go by another system's rules of what is a controller.
+    #[cfg(test)]
+    pub fn set_os(&mut self, os: &'static str) {
+        self.os = os;
+    }
+
     /// Keep a game's bindings, in its own file.
     pub fn save_game(&mut self, game: &romset::Game, b: &Bindings) {
         self.game_changed(b);
@@ -638,7 +662,7 @@ impl Joy {
                     auto: s.auto,
                     first: raw.clone(),
                     raw,
-                    used: false,
+                    used: self.was_used.contains(&model),
                     has: s.has,
                     pad: PadState::default(),
                 });
@@ -653,7 +677,11 @@ impl Joy {
                 let Some(d) = self.devs.iter_mut().find(|d| d.id == id) else { return };
                 let key = d.key;
                 let first = *d.first.entry(e).or_insert(v);
-                d.used |= (v - first).abs() >= 0.25 || (e.kind != ElementKind::Axis && v.abs() > 0.5);
+                let counts = source::counts_as_use(e, self.os);
+                if counts && ((v - first).abs() >= 0.25 || (e.kind != ElementKind::Axis && v.abs() > 0.5)) {
+                    d.used = true;
+                    self.was_used.insert(key.model);
+                }
                 let was = d.raw.insert(e, v);
                 if self.who_event(id, e, v, was) {
                     return;
@@ -759,8 +787,7 @@ impl Joy {
     fn likely(&self, d: &Dev) -> bool {
         let known = self.file.models.get(&d.key.model).into_iter().flat_map(|k| k.axes.keys());
         let has = d.raw.keys().chain(&d.has).chain(known).copied();
-        self.class(d) == Class::Pad
-            || source::could_be_controller(&d.name, has, d.used, romset::bindings::joy::this_os())
+        self.class(d) == Class::Pad || source::could_be_controller(&d.name, has, d.used, self.os)
     }
 
     /// A device's elements: those that have sent a value or have a

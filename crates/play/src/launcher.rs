@@ -1709,7 +1709,11 @@ impl Launcher {
         let grid = self.mode == ViewMode::Grid;
         // Text, not the four-way-arrow glyph: none of the bundled fonts has it.
         let choose = "D-pad";
-        let settings = self.waiting.map_or("System settings".to_string(), |n| format!("System settings ({n})"));
+        let settings = match self.waiting {
+            Some(1) => "1 device to set up".to_string(),
+            Some(n) => format!("{n} devices to set up"),
+            None => "System settings".into(),
+        };
         let hint = |chip, label: &str, click| Hint { chip, label: label.to_string(), click };
         if self.pad_used {
             let mut h = vec![

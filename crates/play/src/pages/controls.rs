@@ -22,7 +22,7 @@ pub use tune::lend;
 use crate::controls::PadLive;
 use crate::joy::source::Id;
 use crate::joy::which::WhoAsk;
-use crate::joy::{CaptureState, Class, ClassSel, How, Joy, Notice, Refused, Setup as State, Target, Token};
+use crate::joy::{CaptureState, Class, ClassSel, How, Joy, Notice, Refused, Target, Token};
 use crate::kit::spec::*;
 use crate::kit::{Event, Screen, Toast};
 use crate::settings::scoped::Place;
@@ -157,8 +157,9 @@ pub struct Controls {
     places: BTreeMap<&'static str, Place>,
     /// The screen was opened: which tab is not chosen yet.
     choose: bool,
-    /// The device a notice was about.
-    noticed: Option<DeviceKey>,
+    /// A notice was given and not looked at; the device it named, if one.
+    noticed: bool,
+    named: Option<DeviceKey>,
     filter: SteerFilter,
     stepped: Option<Instant>,
     /// The pad's sticks as the game would get them.
@@ -198,12 +199,14 @@ impl Controls {
 
     /// What to say of a device that was used and does nothing yet. Its
     /// button opens the page on it ([`Controls::open_noticed`]).
-    pub fn notice(&mut self, n: &Notice) -> Toast {
-        self.noticed = Some(n.device);
+    pub fn notice(&mut self, said: &[Notice], waiting: u32) -> Toast {
+        let last = said.last();
+        self.noticed = true;
+        self.named = last.filter(|_| waiting <= 1).map(|n| n.device);
         Toast {
             id: NOTICE.into(),
-            word: "New controller".into(),
-            text: format!("{} is not set up yet", n.name),
+            word: if said.len() == 1 { "New controller:" } else { "New controllers:" }.into(),
+            text: last.map(|n| n.text(waiting)).unwrap_or_default(),
             button: Some("Set up".into()),
         }
     }
@@ -214,7 +217,9 @@ impl Controls {
         let mut out = self.leave_setup(v);
         self.close(v.joy);
         (self.tab, self.sub, self.choose) = (DEVICES, None, false);
-        if let Some(id) = self.noticed.take().and_then(|k| self.show_card(k, v)) {
+        self.noticed = false;
+        let key = self.named.take().or_else(|| devices::first_waiting(v));
+        if let Some(id) = key.and_then(|k| self.show_card(k, v)) {
             out.push(Outcome::Focus(id));
         }
         out
@@ -255,12 +260,12 @@ impl Controls {
     /// The settings screen was opened: start at the top. A device noticed is
     /// still to be shown.
     pub fn fresh(&mut self) {
-        *self = Controls { noticed: self.noticed.take(), choose: true, ..Controls::default() };
+        *self = Controls { noticed: self.noticed, named: self.named, choose: true, ..Controls::default() };
     }
 
     /// A device was noticed and not looked at yet.
     pub fn has_noticed(&self) -> bool {
-        self.noticed.is_some()
+        self.noticed
     }
 
     /// Shown for the first time since the screen was opened: start on what the
@@ -271,8 +276,10 @@ impl Controls {
             return;
         }
         let on: Vec<_> = v.joy.devices(Some(v.b)).into_iter().filter(|d| d.connected).collect();
-        let named = |d: &&crate::joy::DeviceInfo| d.class == Class::Named && d.likely && d.setup != State::Ignored;
-        self.tab = if self.noticed.is_some() || on.iter().any(|d| named(&d)) {
+        // (One that is for another kind of game, or was never set up, is not
+        // what they play this with.)
+        let used = |d: &crate::joy::DeviceInfo| d.class == Class::Named && devices::in_use(v.joy, v.b, d.key);
+        self.tab = if on.iter().any(used) {
             DEVICES
         } else if v.pad.connected || on.iter().any(|d| d.class == Class::Pad) {
             PAD
@@ -294,6 +301,17 @@ impl Controls {
     /// Time passing, once a frame, before the page is drawn.
     pub fn poll(&mut self, v: &mut View) -> Vec<Outcome> {
         self.step_filter(v);
+        // The devices of a sub-page can all be gone: back to the page.
+        let gone = match self.sub {
+            Some(Sub::Waiting) => devices::first_waiting(v).is_none(),
+            Some(Sub::Ignored) => !devices::any_ignored(v),
+            Some(Sub::What) => !self.asked.is_some_and(|k| devices::connected(v, k)),
+            _ => false,
+        };
+        if gone {
+            (self.sub, self.asked) = (None, None);
+            return Controls::first_button(v).map(Outcome::Focus).into_iter().collect();
+        }
         if self.setup.is_some() {
             return self.poll_setup(v);
         }

@@ -313,6 +313,17 @@ impl Kit {
         self.st.toasts.drain(..extra);
     }
 
+    /// Put a toast away.
+    pub fn dismiss(&mut self, id: &str) {
+        self.st.toasts.retain(|t| t.0.id != id);
+    }
+
+    /// Whether a toast shows.
+    #[cfg(test)]
+    pub fn has_toast(&self, id: &str) -> bool {
+        self.st.toasts.iter().any(|t| t.0.id == id)
+    }
+
     /// Draw `screen` over the whole window and say what the player did.
     pub fn show(&mut self, ctx: &Context, screen: &Screen, input: &Input) -> Frame {
         let full = ctx.content_rect();
@@ -527,6 +538,8 @@ fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Re
     let time = cx.time;
     cx.st.toasts.retain(|t| time - t.1 < t.0.life());
     let top = match layout {
+        // (Under the sub-tabs, or the sub-page's title.)
+        Layout::Page(p) if p.sub_page.is_some() || !p.sub_tabs.is_empty() => page::UNDER_TABS,
         Layout::Page(_) | Layout::Steps(_) => grid::BAR_H + 10.0,
         Layout::Dock(_) => 64.0,
         Layout::Side(_) => grid::TOAST_PAD,

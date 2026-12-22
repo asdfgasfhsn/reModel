@@ -79,8 +79,8 @@ impl PadNav {
     /// for nothing, and a stick it leaves pushed does not either.
     pub fn swallow(&mut self, ev: Event, now: Instant) {
         self.event(ev, now);
+        (self.held, self.dpad) = (None, None);
         if matches!(ev, Event::Axis(..)) {
-            self.held = None;
             self.spent = !self.centred();
         }
     }
@@ -616,5 +616,17 @@ mod tests {
         g.tick(t + ms(200));
         g.menu_changed();
         assert!(!g.passes(Button::Start, true));
+    }
+
+    /// Bound to the d-pad, a direction still held does not walk the menu.
+    #[test]
+    fn a_swallowed_direction_does_not_repeat() {
+        let t = Instant::now();
+        let mut p = PadNav::default();
+        p.swallow(Event::Pressed(Button::DPadUp), t);
+        assert_eq!(p.repeat(t + REPEAT_DELAY * 2), None);
+        p.event(Event::Released(Button::DPadUp), t);
+        assert_eq!(p.event(Event::Pressed(Button::DPadUp), t), Some(Nav::Up));
+        assert_eq!(p.repeat(t + REPEAT_DELAY), Some(Nav::Up));
     }
 }
