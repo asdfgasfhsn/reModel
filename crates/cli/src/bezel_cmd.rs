@@ -200,13 +200,12 @@ fn placement_json(frame: &std::path::Path, o: &Placement) -> Result<String, Stri
     j.insert("picture_aspect".into(), json!(round2(pa)));
     j.insert("wide".into(), json!(o.wide.name()));
     let solve = matches!(o.aspect, Ok(bezel::layout::AspectRule::Fit));
-    let Some((fit, aspect, asked)) = fit_follow(&art, side.stretch, o.wide, pa, solve, (o.size[0], o.size[1])) else {
+    let Some((fit, aspect, asked)) = fit_follow(&art, o.wide, pa, solve, (o.size[0], o.size[1])) else {
         j.insert("fit".into(), Value::Null);
         return Ok(Value::Object(j).to_string());
     };
     let fit_name = match fit {
         Fit::Made => "made",
-        Fit::Stretch => "stretch",
         Fit::Procedural => "plain",
         Fit::Follow => "follow",
     };
@@ -512,9 +511,8 @@ mod tests {
         );
         // The player's rule: the lesser of 12% of the height and 0.6 of the frame's width over
         // the sign's shape (10:1), whole pixels, with the frame laid out in what is left below.
-        let (art, side, _) = bezel::frame::load_art_notes(&p).unwrap();
-        let (fit, aspect) =
-            bezel::layout::fit_for(&art.win, side.stretch, bezel::layout::Wide::AsMade, 16.0 / 9.0).unwrap();
+        let (art, _, _) = bezel::frame::load_art_notes(&p).unwrap();
+        let (fit, aspect) = bezel::layout::fit_for(&art.win, bezel::layout::Wide::AsMade, 16.0 / 9.0).unwrap();
         let fr_w = bezel::layout::layout(&art, fit, 3840.0, 1080.0, aspect).fr[2];
         let want = (1080.0f32 * 0.12).min(fr_w * 0.6 / 10.0).floor();
         assert!(want >= 1.0);

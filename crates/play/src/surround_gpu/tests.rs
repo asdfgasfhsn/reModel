@@ -594,7 +594,7 @@ fn surround_pass_cost() {
                 let sidecar = if wings { "wing = both Wing.png\nmarquee = Sign.png\n" } else { "" };
                 let f = crate::bezel_frame::testkit::frame([1920, 1080], sidecar);
                 let fill = if wings { Some(crate::bezel_frame::Fill::Wings) } else { None };
-                let plan = f.plan_fill(crate::bezel_frame::Wide::Stretch, w as f32 / h as f32, mode, fill).unwrap();
+                let plan = f.plan_fill(crate::bezel_frame::Wide::AsMade, w as f32 / h as f32, mode, fill).unwrap();
                 j.pic = f.picture(plan, w, h);
                 j.frame = Some(f.draw(plan, w, h, true).unwrap());
             } else if art {
@@ -1129,7 +1129,7 @@ fn surround_resize_cost() {
             let (w, h) = sizes[i % 2];
             let t = target(&device, &queue, w, h, |_, _| [0, 0, 0, 255]);
             let fill = wings.then_some(Fill::Wings);
-            let plan = f.plan_fill(Wide::Stretch, w as f32 / h as f32, Mode::Art, fill).unwrap();
+            let plan = f.plan_fill(Wide::AsMade, w as f32 / h as f32, Mode::Art, fill).unwrap();
             let mut j = job(Mode::Art);
             j.pic = f.picture(plan, w, h);
             j.snap = false;
