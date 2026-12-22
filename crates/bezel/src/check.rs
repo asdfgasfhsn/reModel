@@ -444,6 +444,12 @@ fn extras(r: &mut Report, path: &Path, side: &Sidecar) {
             }
         }
     }
+    if side.marquee.is_some() {
+        r.info(
+            "marquee: drawn only with wings, and when the picture is held short of its shape or the frame leaves 20% \
+             of the width free each side; at Fill the screen, only in height the frame leaves free",
+        );
+    }
     if let Some(w) = side.wide {
         r.info(format!("wide: {}", w.name()));
     }
@@ -916,6 +922,17 @@ mod tests {
         assert!(r.mentions("a <- input.p1.btn3: none of the "), "said at once: {}", r.render());
         assert!(r.mentions("b <- game.rpm: none of the "), "said at once: {}", r.render());
         assert!(!r.mentions("b <- input.fire1: none of"), "guns have triggers: {}", r.render());
+    }
+
+    #[test]
+    fn a_marquee_says_when_it_is_drawn() {
+        let d = dir("marquee-when");
+        let png = frame_png(400, 300, [60, 30, 340, 240]);
+        put(&d, "m.txt", b"marquee = Sign.png\n");
+        let r = check(&put(&d, "m.png", &png), None);
+        assert!(r.mentions("marquee: drawn only with wings") && r.mentions("Fill the screen"), "{}", r.render());
+        let r = check(&put(&d, "none.png", &png), None);
+        assert!(!r.mentions("marquee"), "{}", r.render());
     }
 
     #[test]

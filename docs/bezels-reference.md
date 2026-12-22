@@ -280,7 +280,7 @@ plain name beside the frame, no folders.
 | `extend_max` | a shape, `21:9` or `2.35` | the widest picture shape Follow picture widens this frame to; it replaces the default fold limit |
 | `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can widen to ("Picture shapes"); default `spill` where a spill is drawn for the frame (Edge glow On, or Auto and a `layer = spill` line), else `dark` |
 | `wing` | `left\|right\|both FILE [mirror] [seamless]` | a side panel picture for `wide = wings`; may repeat |
-| `marquee` | `FILE` | a picture above the frame, drawn with wings |
+| `marquee` | `FILE` | a picture above the frame, drawn with wings when the picture is held short of its shape or the frame leaves 20% of the width free each side; where the picture is to fill the window (or the frame leaves under 5% each side), only if the frame leaves the height free |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
 | `lamp` | `NAME x,y,w,h COLOUR [on left\|right]` | a lamp in the art, or on a wing's picture with `on left` or `on right` ("Surround layers", "On the wings"); may repeat |
 | `image` | `NAME FILE x,y,w,h [on left\|right]` | a picture placed at a box in the art (or on a wing's picture), drawn over the art and under the lamps, its opacity a bind target ("Images", "On the wings"); may repeat |
@@ -322,7 +322,7 @@ sidecar marks with `extend` lines, folded or tiled. In each band the extra width
 shared by its fold spans by their widths; tile spans take whole periods first and the
 rest goes to the folds (a band with only tiles gets part periods: with one span at
 both ends of its run, with more at the band's two ends only, left of the first span and
-right of the last). A fold span under 200 px takes pixels only in pairs, so that none is stretched by
+right of the last, the spans between them taking whole tiles). A fold span under 200 px takes pixels only in pairs, so that none is stretched by
 an odd one: where a band's folds cannot split what the tiles leave, it repeats one
 period fewer and gives the folds the difference, and failing that the window is an art
 pixel narrower than asked. `remodel bezel check` warns of any run of widths more than
@@ -389,7 +389,8 @@ the end of this section), which beats the sidecar:
   outpainting it): it is then scaled to the frame's height and its rows
   start at the frame's top (below a marquee), so the art's rows meet
   across the join, and the join shadow is left out; above and below the frame's
-  rows (under a marquee) it draws nothing. Without it the picture is a
+  rows (under a marquee) it draws nothing, and the bare wall there goes from the
+  wall's light at the wing's outer edge to the frame's light at the frame. Without it the picture is a
   panel of its own, scaled to the window's height, with the shadow. The
   picture's outer third still fades into the wall. With a spill drawn (Edge glow On, or
   Auto with a `layer = spill` line) there is no dark wall: the spill and the speed lines
@@ -408,7 +409,8 @@ the wing shows the wing's inner part). The **marquee** keeps the stricter
 rule: the picture held, or a fifth of the width each side. Where the
 picture is asked to fill the window (Fill the screen, or a shape that is the
 window's own) a marquee takes nothing from it: it is drawn only if the
-frame leaves room for it above and below. With 4:3 or 16:9 on a wider
+frame leaves room for it above and below, and the same where the
+frame leaves less than 5% of the width each side. With 4:3 or 16:9 on a wider
 display it takes its height from the picture. (A frame on a 21:9 display
 leaves from a few percent to about 12% each side, by frame, and gets its
 wings where that is 5% or more, or where the picture is held.) The room is judged from the window's size alone, so a given size
