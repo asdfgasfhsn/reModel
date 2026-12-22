@@ -677,8 +677,8 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
 
     // What a frame does for a picture shaped unlike its window.
     let d = adv.differs(st, &["bezel_wide"]);
-    let help = "For a picture shaped unlike the frame: Stretch keeps its corners, Plain draws a plain frame, No frame \
-                draws none (the strips stay beside 4:3).";
+    let help = "For a picture shaped unlike the frame: Plain frame (the default) draws a plain frame, Stretch frame stretches \
+                the border art only, No frame draws none.";
     if let Some(why) = dims[3] {
         adv.dim_row(ui, "Wide picture", why, help);
     } else {

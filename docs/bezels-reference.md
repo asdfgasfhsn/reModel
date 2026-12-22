@@ -77,9 +77,9 @@ this order, so that on a pad the fifth row is always the fifth row:
    Key `lighting = auto|off|subtle|cabinet|showroom` (`auto`, the default, is
    the frame's own suggestion, else Subtle; the row says which, as "Auto
    (Subtle)"), `--lighting`.
-4. **Wide picture**: Stretch frame, Plain frame, No frame ("Picture shapes",
+4. **Wide picture**: Plain frame (the default), Stretch frame, No frame ("Picture shapes",
    below). Applies to your own frames. Key `bezel_wide =
-   stretch|frame|hide`, `--bezel-wide`.
+   stretch|frame|hide` (default `frame`), `--bezel-wide`.
 5. **Side fill**: Auto, Dark, Glow, Wings: what fills the sides of an
    ultra-wide display beside the frame
    ("Picture shapes and ultra-wide displays"). Auto is the frame's own
@@ -282,11 +282,15 @@ there are.
 The picture is 4:3 with Aspect "4:3", 16:9 with Aspect "16:9" (the window's
 own shape in a window narrower than that, as Fit), else the window's own
 shape (between 4:3 and 32:9). Where it has the shape of the frame's window (within 4%) the
-art is drawn as it was made. Otherwise **Wide picture** decides: **Stretch frame**
-(the default) keeps the corners at their size and stretches the edges (nine
-slices; the borders may shrink to half to keep the picture most of the
-window's height), **Plain frame** draws a plain frame in the art's colour,
-**No frame** draws none (the built-in strips, if any, beside a 4:3 picture). A
+art is drawn as it was made. Otherwise **Wide picture** decides: **Plain
+frame** (the default) draws a plain frame in the art's colour, with Side fill
+beside it, so no art is ever stretched; **Stretch frame** keeps the corners at
+their size and stretches the edges (nine slices; the borders may shrink to half
+to keep the picture most of the window's height), the border art only: a
+lamp's or an image's box is drawn at its art shape (scaled by the smaller of
+the two stretch factors, centred where the stretched box's centre falls), so
+lamps stay round and images are never distorted, wherever they sit (on a wing
+too); **No frame** draws none (the built-in strips, if any, beside a 4:3 picture). A
 `stretch = no` frame draws a plain frame where Stretch would stretch.
 
 *Aspect 16:9 on an ultra-wide display.* The game draws its wide view at 16:9,
@@ -304,7 +308,7 @@ own, 16:9 is the picture shape that goes into the stretch below, and the
 The setting is the `wide` key (`wide = 16:9`; `true` is Fit and `false`
 4:3, as before) and `--aspect 16:9`.
 
-*Ultra-wide displays.* A stretched picture is capped in shape: it is at
+*Ultra-wide displays.* With Stretch frame the picture is capped in shape: it is at
 most 1.34 times wider than the art's window is (so 16:9 in a frame made for
 4:3 is not held back). On a wider display (21:9, 32:9) the picture, and with
 it the game's view, stops at that shape, the frame keeps its proportions,
@@ -439,7 +443,7 @@ notice, and nothing is promised to frames made for it.
 3. **The frame's art** (Frame not Off), over the spill and the streaks.
 4. **Lamps** (with the art): each `lamp` is a lit rounded shape at a place
    in the art (art pixels, like `window`, carried through the same slices as
-   the art, so they stay on their buttons when the frame stretches), its
+   the art, so they stay on their buttons when the frame stretches; the box keeps its own shape, so a round lamp is never oval), its
    brightness the value bound to its name, drawn as light added over the
    frame with a glow round it. A plain generated frame has none. A lamp
    whose rectangle overlaps the game's picture is cut to its largest part
@@ -459,7 +463,9 @@ image, `streaks` or `spill`).
 - **Placement.** The box is carried through the same slices as a lamp's box
   (the `keep` spans, the stretch), so an image over a lamp's box coincides
   with the lamp at every window shape, and an image in a kept span is not
-  stretched. A box that spans the edge of a kept span maps at its two ends
+  stretched. Under Stretch frame the box is drawn at its own shape (the smaller of
+  the two stretch factors, centred where the stretched box's centre falls), so an
+  image is never distorted. A box that spans the edge of a kept span maps at its two ends
   only: the part between stretches with the slice it is in, so keep a box
   within one span. Images draw only with art, and only outside the game's
   picture: the part of a box inside the picture's window is never drawn (the

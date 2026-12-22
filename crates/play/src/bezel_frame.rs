@@ -29,10 +29,12 @@ pub use bezel::sidecar::{plain_name, Fill, Lighting, Sidecar};
 /// (the "Wide picture" row; `bezel_wide` in the settings files).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Wide {
-    /// Nine slices: corners kept, edges stretched to the picture's shape.
-    #[default]
+    /// Nine slices: corners kept, edges stretched to the picture's shape
+    /// (the border art only: lamps and images keep their shape).
     Stretch,
-    /// A plain generated frame in the art's colour.
+    /// A plain generated frame in the art's colour. The default: frames are
+    /// never stretched unless asked.
+    #[default]
     Frame,
     /// No frame for that picture (the built-in side strips, if any).
     Hide,
@@ -1087,7 +1089,7 @@ impl Frame {
                     let x = |tx: f32| if side == 0 { g.seam - j(tx) } else { g.seam + j(tx) };
                     let (xa, xb) = (x(tx0), x(tx1));
                     let (y0, y1) = (b[1] * sy * hf / g.tex[1], (b[1] + b[3]) * sy * hf / g.tex[1]);
-                    let full = [xa.min(xb), y0, (xb - xa).abs(), y1 - y0];
+                    let full = keep_shape([b[2], b[3]], [xa.min(xb), y0, (xb - xa).abs(), y1 - y0]);
                     let (vx0, vx1) = if side == 0 { (g.seam - g.n, g.seam) } else { (g.seam, g.seam + g.n) };
                     let (cx0, cx1) = (full[0].max(vx0).max(0.0), (full[0] + full[2]).min(vx1).min(wf));
                     let (cy0, cy1) = (full[1].max(0.0), (full[1] + full[3]).min(hf));
@@ -1183,10 +1185,24 @@ impl Frame {
                 });
                 let (x0, x1) = (map(x, aw, &cx, &cu), map(x + bw, aw, &cx, &cu));
                 let (y0, y1) = (map(y, ah, &l.y, &l.v), map(y + bh, ah, &l.y, &l.v));
-                [x0, y0, x1 - x0, y1 - y0]
+                keep_shape([bw, bh], [x0, y0, x1 - x0, y1 - y0])
             })
             .collect()
     }
+}
+
+/// A lamp's or image's box as the frame's slices carried it (`mapped`: x, y,
+/// width, height), redrawn at the art box's own shape (`art`: width, height):
+/// scaled by the smaller of the two axis factors and centred on where the
+/// mapped box's centre is. A stretched frame so never makes a round lamp or
+/// an image oval; where both factors agree nothing changes.
+fn keep_shape(art: [f32; 2], mapped: [f32; 4]) -> [f32; 4] {
+    if art[0] <= 0.0 || art[1] <= 0.0 {
+        return mapped;
+    }
+    let s = (mapped[2].abs() / art[0]).min(mapped[3].abs() / art[1]);
+    let (w, h) = (art[0] * s, art[1] * s);
+    [mapped[0] + (mapped[2] - w) / 2.0, mapped[1] + (mapped[3] - h) / 2.0, w, h]
 }
 
 /// Where a lamp is put when none of it is outside the picture.
@@ -1872,12 +1888,45 @@ mod tests {
             assert_eq!(draw.images.iter().map(|p| p.rect).collect::<Vec<_>>(), images);
         }
         // Stretched wide, the kept span (a deck) keeps its proportions as the border does, while
-        // the box outside it takes the stretch: the 160 x 40 image stays 4:1.
+        // the box outside it is carried by the stretch but keeps its shape.
         let (w, h) = (2400, 600);
         let r = f.image_rects(plan_of(&f, w, h), w, h)[0];
         assert!((r[2] / r[3] - 4.0).abs() < 0.2, "kept: {r:?}");
+        // The box outside it is carried by the stretch but drawn at its own shape: 100 x 40 stays 2.5:1.
         let r = f.image_rects(plan_of(&f, w, h), w, h)[1];
-        assert!(r[2] / r[3] > 2.6, "stretched: {r:?}");
+        assert!((r[2] / r[3] - 2.5).abs() < 0.05, "stretched but not distorted: {r:?}");
+    }
+
+    #[test]
+    fn the_default_wide_picture_is_plain_frame_and_never_stretches() {
+        assert_eq!(Wide::default(), Wide::Frame);
+        assert_eq!(crate::settings::GameSettings::default().bezel_wide, Wide::Frame);
+        assert_eq!(Wide::parse("stretch"), Some(Wide::Stretch), "Stretch frame is still a choice");
+        let f = testkit::frame([800, 500], "");
+        for (w, h) in [(1600u32, 900u32), (2560, 1080), (3440, 1440), (5120, 1440)] {
+            let plan = f.plan(Wide::default(), w as f32 / h as f32, Mode::Both).unwrap();
+            assert_ne!(plan.fit, Fit::Stretch, "{w}x{h}");
+        }
+    }
+
+    /// A lamp's or an image's drawn box keeps the art box's shape when the frame
+    /// stretches, wherever the window is wide: the smaller factor, centred.
+    #[test]
+    fn a_lamp_and_an_image_keep_their_shape_when_the_frame_stretches() {
+        // A round lamp (a square box) and an image 3:1, both in the top border.
+        let text = "lamp = round 350,20,40,40 #fff\nimage = sign a.png 100,10,150,50\n";
+        let f = testkit::frame([800, 500], text);
+        for (w, h) in [(1000u32, 500u32), (1500, 500), (2400, 600), (3200, 500)] {
+            let plan = f.plan(Wide::Stretch, w as f32 / h as f32, Mode::Both).unwrap();
+            assert_eq!(plan.fit, Fit::Stretch, "{w}x{h}");
+            let lamp = f.lamp_rects(plan, w, h)[0];
+            assert!((lamp[2] - lamp[3]).abs() < 0.01, "{w}x{h}: the lamp is square, not {lamp:?}");
+            let img = f.image_rects(plan, w, h)[0];
+            assert!((img[2] / img[3] - 3.0).abs() < 0.01, "{w}x{h}: the image is 3:1, not {img:?}");
+        }
+        // The helper: the smaller factor, centred on the mapped centre.
+        let r = keep_shape([10.0, 10.0], [100.0, 0.0, 40.0, 20.0]);
+        assert_eq!(r, [110.0, 0.0, 20.0, 20.0]);
     }
 
     #[test]
@@ -1956,8 +2005,9 @@ mod tests {
             near(b.full[0], s1 + j0);
             near(b.full[2], j1 - j0);
             for pl in [a, b] {
-                near(pl.full[1], 20.0 * h as f32 / 100.0);
-                near(pl.full[3], 40.0 * h as f32 / 100.0);
+                // Centred on the box's place, at the box's own 1:2 shape (the smaller factor).
+                near(pl.full[1] + pl.full[3] / 2.0, 40.0 * h as f32 / 100.0);
+                near(pl.full[2] * 2.0, pl.full[3]);
                 // What shows is the box where the wing is shown (its inner `n` pixels).
                 assert!(pl.rect[0] >= pl.full[0] - 0.01 && pl.rect[2] <= pl.full[2] + 0.01, "{pl:?} ({ww} wide)");
                 if gl.n >= j1 {

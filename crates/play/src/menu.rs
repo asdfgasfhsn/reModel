@@ -3038,7 +3038,13 @@ mod tests {
         assert!(!r.s.bezel, "Off");
         // Wide picture: Stretch frame, Plain frame, No frame (with the frame on).
         r.press(1, Nav::Right);
-        r.press(3, Nav::Down).press(1, Nav::Right);
+        r.press(3, Nav::Down);
+        assert_eq!(r.s.bezel_wide, crate::bezel_frame::Wide::Frame, "the default is Plain frame");
+        r.press(1, Nav::Left);
+        assert_eq!(r.s.bezel_wide, crate::bezel_frame::Wide::Stretch);
+        r.run(&[&[]]);
+        assert!(r.shows("Stretch frame"));
+        r.press(1, Nav::Right);
         assert_eq!(r.s.bezel_wide, crate::bezel_frame::Wide::Frame);
         r.run(&[&[]]);
         assert!(r.shows("Plain frame"));

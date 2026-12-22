@@ -25,7 +25,8 @@ a Bezel section with five rows, always in this order:
 3. **Frame lighting**: how much the picture lights the frame (Off, Subtle,
    Cabinet, Showroom). Auto takes the frame's own suggestion.
 4. **Wide picture**: what to do when the picture's shape is not the shape the
-   frame was made for (stretch it, draw a plain frame, or draw none).
+   frame was made for (draw a plain frame, the default; stretch the frame's
+   border art; or draw none). Frames are never stretched unless you ask.
 5. **Side fill**: what fills the sides on a very wide display.
 
 A row that cannot do anything now is dimmed and says why. The built-in
@@ -150,7 +151,7 @@ bind  = lamp-on  lamp.view1
 bind  = lamp-off lamp.view1 0 1 1 0
 ```
 
-Images follow the frame when it stretches, and the frame's lighting treats
+Images follow the frame when it stretches (Wide picture, Stretch frame), keeping their own shape, and the frame's lighting treats
 them as the art. See [Images](bezels-reference.md#images).
 
 A lamp or an image can sit on a side panel too: end its line with `on left`
