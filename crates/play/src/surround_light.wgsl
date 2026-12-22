@@ -76,6 +76,30 @@ fn wall_dist(p: vec2f) -> f32 {
     return -1.0;
 }
 
+// How much of the wall's light a pixel in a wing's columns takes: a seamless wing has the
+// frame's rows only (`wing_at`), so above and below it is the bare wall, which goes from the
+// wall's light at the wing's outer edge (1) to the frame's at the frame (0), with no step at
+// either. 0 anywhere else.
+fn over_wing(p: vec2f) -> f32 {
+    if (p.y >= fp.fr.y && p.y < fp.fr.y + fp.fr.w) { return 0.0; }
+    let bits = u32(fp.kind.z) & u32(fp.ww.z);
+    let x = floor(p.x);
+    let l = fp.side.z - 1.0 - x;
+    if ((bits & 1u) != 0u && l >= 0.0 && l < fp.wm.y) { return smoothstep(0.0, 1.0, l / fp.wm.y); }
+    let r = x - fp.side.w;
+    if ((bits & 2u) != 0u && r >= 0.0 && r < fp.wm.z) { return smoothstep(0.0, 1.0, r / fp.wm.z); }
+    return 0.0;
+}
+
+// The wall's light on `f` at `p`, `wd` from the frame.
+fn lit_wall(p: vec2f, f: vec4f, wd: f32) -> vec4f {
+    let c = clamp(p, pr.pic.xy, pr.pic.xy + pr.pic.zw);
+    let uv = (c - pr.pic.xy) / max(pr.pic.zw, vec2f(1.0));
+    // One term, its gain at most the level's strength (under 1): follows the flash limit.
+    let g_wall = f.a * pr.lit2.z * exp(-wd / (0.2 * max(pr.size.y, 1.0)));
+    return vec4f(f.rgb + blur(uv, 0.10) * g_wall, f.a);
+}
+
 // A soft shoulder for the lit frame: as it was below the knee, then
 // approaching white without reaching it, so a pale frame beside a white
 // picture keeps its detail instead of clipping flat.
@@ -108,13 +132,7 @@ fn lit_frame(p: vec2f, f: vec4f, flags: u32, mean_rgb: vec3f) -> vec4f {
     if (a <= 0.0) { return f; }
     // The dark fill beside the frame: the screen's light on the wall, no room light.
     let wd = wall_dist(p);
-    if (wd >= 0.0) {
-        let wc = clamp(p, pr.pic.xy, pr.pic.xy + pr.pic.zw);
-        let wuv = (wc - pr.pic.xy) / max(pr.pic.zw, vec2f(1.0));
-        // One term, its gain at most the level's strength (under 1): follows the flash limit.
-        let g_wall = a * pr.lit2.z * exp(-wd / (0.2 * max(pr.size.y, 1.0)));
-        return vec4f(f.rgb + blur(wuv, 0.10) * g_wall, a);
-    }
+    if (wd >= 0.0) { return lit_wall(p, f, wd); }
     let d = max(pic_dist(p), 0.0);
     let dn = d / max(pr.pic.w, 1.0);
     let c = clamp(p, pr.pic.xy, pr.pic.xy + pr.pic.zw);
@@ -138,7 +156,12 @@ fn lit_frame(p: vec2f, f: vec4f, flags: u32, mean_rgb: vec3f) -> vec4f {
     let k = min(1.0, 1.0 / max(g_room + g_glow + g_refl, 1e-4));
     let rgb = f.rgb * (1.0 - 0.30 * room)
         + k * (f.rgb * (0.75 * room * mean) + glow_col * g_glow + refl * g_refl);
-    return vec4f(soft_clip(rgb / a) * a, a);
+    let lit = vec4f(soft_clip(rgb / a) * a, a);
+    let over = over_wing(p);
+    if (over <= 0.0 || pr.lit2.y <= 2.0 || pr.lit2.z <= 0.0) { return lit; }
+    // (A blend of the two changes no faster than the faster of them.)
+    let s = pr.lit2.y;
+    return mix(lit, lit_wall(p, f, max(s - p.x, p.x - (pr.size.x - s) + 1.0)), over);
 }
 
 // Whether a frame or strip is beside the picture's edge at `q` (just outside it).

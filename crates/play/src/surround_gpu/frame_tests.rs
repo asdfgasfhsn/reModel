@@ -453,6 +453,47 @@ fn a_wing_takes_the_frames_room_light() {
     assert!(wing_lit < wing_off, "and the wing beside it: {wing_lit} < {wing_off}");
 }
 
+/// Above a seamless wing (under a marquee's band) is the bare wall, lit as the wall beyond the
+/// wing is, going over to the frame's light: no step at the wing's outer edge or the frame's.
+#[test]
+fn the_wall_above_a_seamless_wing_is_lit_as_the_wall_beside_it() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let c = Case {
+        sidecar: "wing = both Wing.png seamless\nmarquee = Sign.png\n",
+        fill: Some(Fill::Wings),
+        mode: Mode::Art,
+        ..case("wing", [3840, 1080])
+    };
+    let (f, plan, size, backdrop) = built(&c);
+    let [w, h] = size;
+    let draw = f.draw(plan, w, h, backdrop).expect("a frame");
+    let (left, right) = (draw.params[8].round() as u32, (draw.params[8] + draw.params[10]).round() as u32);
+    let top = draw.params[9].round() as u32;
+    assert!(top > 8, "{top}");
+    let mut s = Surround::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let t = target(&device, &queue, w, h, |_, _| [230, 230, 230, 255]);
+    let mut j = job(Mode::Art);
+    j.pic = f.picture(plan, w, h);
+    j.wall = draw.side;
+    j.frame = Some(draw);
+    j.light = Lighting::Showroom;
+    s.draw(&device, &queue, &t, &j);
+    let rgba = read(&device, &queue, &t);
+    let lum = |x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        rgba[i..i + 3].iter().map(|&v| v as i32).sum::<i32>()
+    };
+    let y = top / 2;
+    let (mut most, mut at) = (0, 0);
+    for x in (2..left + 12).chain(right - 12..w - 2) {
+        let d = (lum(x, y) - lum(x - 1, y)).abs();
+        if d > most {
+            (most, at) = (d, x);
+        }
+    }
+    assert!(most <= 6, "a step of {most} at x {at}, y {y}");
+}
+
 /// A fill that is dark paints the side columns and a spill leaves them to
 /// the surround; the picture's opening is clear either way.
 #[test]
