@@ -20,10 +20,10 @@ pub use bezel::frame::MAX_SIDE;
 pub use bezel::frame::{files, load_art, resample, Art};
 #[cfg(test)]
 pub use bezel::frame::{find_window, from_pixels, stems};
-pub use bezel::frame::{EXTRA_SIDE, MARQUEE_SHAPE, MIN_SIDE, WING_SHAPE};
+pub use bezel::frame::{MARQUEE_SHAPE, MIN_SIDE, WING_SHAPE};
 #[cfg(test)]
 pub use bezel::layout::STRETCH_LIMIT;
-pub use bezel::layout::{keep_shape, layout, layout_top, outside, picture_top, Fit, Layout, Wide, PARKED};
+pub use bezel::layout::{keep_shape, layout_top, outside, picture_top, Fit, Layout, Wide, PARKED};
 #[cfg(test)]
 pub use bezel::sidecar::MAX_KEEP;
 pub use bezel::sidecar::{plain_name, Fill, Lighting, Sidecar};
@@ -254,7 +254,8 @@ pub struct Plan {
     pub capped: bool,
 }
 
-pub use bezel::layout::{MARQUEE_ROOM, WING_ROOM};
+#[cfg(test)]
+pub use bezel::layout::{layout, MARQUEE_ROOM, WING_ROOM};
 
 /// How a source picture's texels are laid out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
