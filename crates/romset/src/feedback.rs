@@ -77,8 +77,9 @@ pub enum FfProtocol {
     Daytona,
     /// OverRev and Super GT 24h: no command register; the force is in the
     /// byte with the lamps (register 5), in bits 4-7 (level) and 1 (side).
-    /// For the default cabinet type; the others put it elsewhere.
-    LampByte,
+    /// The cabinet types below `kinds` do; the others put it elsewhere or
+    /// lay it out another way. The type is the byte at `kind_at` in work RAM.
+    LampByte { kind_at: u32, kinds: u8 },
 }
 
 impl FfProtocol {
@@ -115,14 +116,15 @@ impl FfProtocol {
             FfProtocol::Daytona => match cmd {
                 0x10..=0x17 => Some(Feedback::new(Kind::Spring, level)),
                 0x20..=0x27 => Some(Feedback::new(Kind::Clutch, level)),
-                0x30..=0x3f => Some(Feedback::new(Kind::Center, level)),
+                // Sixteen levels here: 8 and up with speed.
+                0x30..=0x3f => Some(Feedback::new(Kind::Center, (cmd & 15) as f32 / 15.0)),
                 0x40..=0x47 => Some(Feedback::new(Kind::Uncenter, level)),
                 0x50..=0x57 | 0x60..=0x67 => Some(Feedback::pushing(Kind::Kick, level, roll)),
                 _ => None,
             },
             // Bit 1 is set with the wheel left of the centre, so it pushes
             // right (taken from "back to the centre").
-            FfProtocol::LampByte => {
+            FfProtocol::LampByte { .. } => {
                 let push = if cmd & 2 != 0 { 1.0 } else { -1.0 };
                 Some(Feedback::pushing(Kind::Force, (cmd >> 4) as f32 / 15.0, push))
             }
@@ -132,7 +134,20 @@ impl FfProtocol {
     /// The force is in the lamp byte (`Bus::lamp_latch`), to be read once a
     /// frame, rather than in the bytes the command tap collects.
     pub fn in_lamp_byte(self) -> bool {
-        self == FfProtocol::LampByte
+        matches!(self, FfProtocol::LampByte { .. })
+    }
+
+    /// The commands of a frame that ended: the ones the tap collected, or
+    /// for a force in the lamp byte that byte, if the cabinet type (read
+    /// with `peek`) puts it there.
+    pub fn commands(self, tapped: Vec<u8>, lamp_byte: u8, peek: impl Fn(u32) -> Option<u32>) -> Vec<u8> {
+        match self {
+            FfProtocol::LampByte { kind_at, kinds } => match peek(kind_at) {
+                Some(kind) if kind < kinds as u32 => vec![lamp_byte],
+                _ => Vec::new(),
+            },
+            _ => tapped,
+        }
     }
 
     /// The game restates its command every frame, so a command lasts as long
@@ -148,7 +163,7 @@ impl FfProtocol {
             FfProtocol::Indy500 => "indy500",
             FfProtocol::Rally => "rally",
             FfProtocol::Daytona => "daytona",
-            FfProtocol::LampByte => "lamp-byte",
+            FfProtocol::LampByte { .. } => "lamp-byte",
         }
     }
 }
@@ -208,6 +223,8 @@ mod tests {
         assert_eq!(get(p, 0x10).0, Kind::Spring);
         assert_eq!(get(p, 0x27), (Kind::Clutch, 1.0, None));
         assert_eq!(get(p, 0x3c).0, Kind::Center);
+        // Centring grows with the level through all sixteen.
+        assert!((0x30..0x3f).all(|c| get(p, c).1 < get(p, c + 1).1));
         assert_eq!(get(p, 0x42), (Kind::Uncenter, 2.0 / 7.0, None));
         assert_eq!(get(p, 0x57), (Kind::Kick, 1.0, Some(-1.0)));
         assert_eq!(get(p, 0x63), (Kind::Kick, 3.0 / 7.0, Some(1.0)));
@@ -218,12 +235,17 @@ mod tests {
 
     #[test]
     fn the_lamp_byte_carries_side_and_level() {
-        let p = FfProtocol::LampByte;
+        let p = FfProtocol::LampByte { kind_at: 0x50_0000, kinds: 2 };
         assert!(p.in_lamp_byte());
         assert_eq!(get(p, 0xf2), (Kind::Force, 1.0, Some(1.0)));
         assert_eq!(get(p, 0xf0), (Kind::Force, 1.0, Some(-1.0)));
         // The lamps in the other bits change nothing.
         assert_eq!(p.decode(0x3d), p.decode(0x30));
         assert_eq!(p.decode(0x0d).unwrap().signed(), 0.0);
+        // Only from the cabinet types that put it there.
+        let of = |kind| p.commands(vec![1], 0xf2, |a| (a == 0x50_0000).then_some(kind));
+        assert_eq!((of(0), of(1), of(2)), (vec![0xf2], vec![0xf2], vec![]));
+        assert_eq!(p.commands(vec![1], 0xf2, |_| None), []);
+        assert_eq!(FfProtocol::Stcc.commands(vec![0x57], 0xf2, |_| None), [0x57]);
     }
 }

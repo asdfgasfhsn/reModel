@@ -1338,14 +1338,21 @@ Hits and jolts rumble; the steady steering force does not, as it would only
 buzz. `daytona` rumbles on walls, other cars and rough ground, `srallyc` on
 crashes and hard jolts, `indy500` for as long as the car touches a wall, and
 `stcc`, `overrev` and `sgt24h`, which send only a steering force, when that
-force is thrown there and back (`sgt24h` seldom). The rule and the numbers are in
+force is thrown there and back (`sgt24h` seldom) while the wheel is not being
+turned fast: a quick tap of the stick throws the force the same way, so it is
+left out. `overrev` and `sgt24h` rumble only with the cabinet type (I/O TYPE) of
+a new set-up, or `overrev`'s next one; the others are silent. `srallyc`'s own
+force setting scales what it sends: below its default the pad misses more
+crashes, and at 0 nearly all. The rule and the numbers are in
 docs/force-feedback.md, section 6. Other games
 with the setting on print an `ff` line saying their commands are not decoded.
 How it feels is not tested: tune with `--ff-log FILE`, a
 line per game frame with a command (`frame raw=df decoded=[kick:-1.00] now=1.00
 motors=strong/weak sink=pad|none|off`, the sign being the push, - left; it works with no pad, and with the
-setting off `sink=off`). Rumble stops in the Esc menu, photo mode and the
-launcher, when the game ends, on quitting and when the pad is disconnected.
+setting off `sink=off`). Rumble stops in the Esc menu (in a network game it
+goes on, as the game does), photo mode and the launcher, when a state is loaded,
+when the game stands still for 150 ms, when the game ends, on quitting and when
+the pad is disconnected.
 A pad with no force feedback gets one `ff` line and no rumble. Not tried with
 a real pad yet (see docs/force-feedback.md).
 

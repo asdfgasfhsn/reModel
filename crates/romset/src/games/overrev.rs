@@ -31,7 +31,8 @@ pub static OVERREV: Game = Game {
     sky: None,
     controls: CONTROLS,
     drive_board: None,
-    force_feedback: Some(crate::FfProtocol::LampByte),
+    // Types 0 and 1 send the force in the lamp byte (2 to 4: register 4).
+    force_feedback: Some(crate::FfProtocol::LampByte { kind_at: 0x59_0d07, kinds: 2 }),
     link_board: None,
     parent: None,
     backup_ram: &[],
