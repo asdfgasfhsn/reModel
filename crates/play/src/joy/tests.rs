@@ -558,7 +558,7 @@ fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
         r.plug(1, 1, "Wheel", Class::Named, &[]);
         r.plug(2, 2, "Pad", Class::Pad, &[]);
         r.plug(3, 3, "Nothing on it", Class::Named, &[]);
-        r.set(2, B(1), 1.0);
+        r.set(2, B(0x121), 1.0);
         r.set(0, A(1), -0.9);
     };
     plug(&mut r);
@@ -577,7 +577,7 @@ fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
     // At the next start it is not new, and not said again.
     let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
     plug(&mut r);
-    r.set(1, B(1), 1.0);
+    r.set(1, B(0x121), 1.0);
     assert_eq!((r.j.devices(None)[0].new, r.j.notice(None)), (false, None));
     assert_eq!(of(&r, 0), Setup::NotSetUp);
     // One said by a version with no page to set it up on is said once more.
@@ -588,7 +588,7 @@ fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
     for said in [true, false] {
         let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
         plug(&mut r);
-        r.set(1, B(1), 1.0);
+        r.set(1, B(0x121), 1.0);
         assert_eq!(r.j.notice(None).is_some(), said);
     }
     std::fs::remove_dir_all(d).unwrap();
@@ -865,7 +865,7 @@ fn someone_elses_change_is_not_undone() {
     let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(1), -1.0), (A(2), -1.0)]);
     bound(r.capture(all(GAS), 0, A(1), -1.0, 1.0));
     r.j.save().unwrap();
-    let os = super::default_os();
+    let os = romset::bindings::joy::this_os();
     let edit = |f: &str, from: &str, to: &str| {
         let t = std::fs::read_to_string(d.join(f)).unwrap();
         assert!(t.contains(from), "{t}");

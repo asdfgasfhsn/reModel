@@ -108,7 +108,7 @@ impl Notice {
 
 /// The system whose rules say what is a controller: this one. (A test run can
 /// name another in `REMODEL_TEST_OS`.)
-fn default_os() -> &'static str {
+fn rules_os() -> &'static str {
     let here = romset::bindings::joy::this_os();
     #[cfg(test)]
     if let Ok(os) = std::env::var("REMODEL_TEST_OS") {
@@ -389,6 +389,8 @@ struct Running {
 
 pub struct Joy {
     os: &'static str,
+    /// The system whose rules say what is a controller ([`rules_os`]).
+    rules: &'static str,
     /// The data folder; None keeps nothing (tests).
     dir: Option<PathBuf>,
     devs: Vec<Dev>,
@@ -480,7 +482,8 @@ impl Joy {
     /// Nothing known and nothing kept.
     pub fn empty() -> Joy {
         Joy {
-            os: default_os(),
+            os: romset::bindings::joy::this_os(),
+            rules: rules_os(),
             dir: None,
             devs: Vec::new(),
             file: DeviceFile::default(),
@@ -579,7 +582,7 @@ impl Joy {
     /// Go by another system's rules of what is a controller.
     #[cfg(test)]
     pub fn set_os(&mut self, os: &'static str) {
-        self.os = os;
+        self.rules = os;
     }
 
     /// Keep a game's bindings, in its own file.
@@ -677,7 +680,7 @@ impl Joy {
                 let Some(d) = self.devs.iter_mut().find(|d| d.id == id) else { return };
                 let key = d.key;
                 let first = *d.first.entry(e).or_insert(v);
-                let counts = source::counts_as_use(e, self.os);
+                let counts = source::counts_as_use(e, self.rules);
                 if counts && ((v - first).abs() >= 0.25 || (e.kind != ElementKind::Axis && v.abs() > 0.5)) {
                     d.used = true;
                     self.was_used.insert(key.model);
@@ -787,7 +790,7 @@ impl Joy {
     fn likely(&self, d: &Dev) -> bool {
         let known = self.file.models.get(&d.key.model).into_iter().flat_map(|k| k.axes.keys());
         let has = d.raw.keys().chain(&d.has).chain(known).copied();
-        self.class(d) == Class::Pad || source::could_be_controller(&d.name, has, d.used, self.os)
+        self.class(d) == Class::Pad || source::could_be_controller(&d.name, has, d.used, self.rules)
     }
 
     /// A device's elements: those that have sent a value or have a
