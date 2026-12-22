@@ -4100,6 +4100,9 @@ a wheel and a stick, the one turned further steers.
 - Some wheels are offered by Windows as a Gamepad. They are then read as
   one, and buttons a gamepad does not have can't be seen, whichever class
   is set.
+- A mouse, keyboard or hub that shows up as a controller can be silenced
+  with `ignored = yes` under its model in `devices.txt`. The player writes
+  `seen = yes` there once it has told you of a device.
 - An axis is listed once it has moved: until then its value is not known,
   and it counts as at rest.
 - A pedal that has no line in `devices.txt` gives nothing, since nothing

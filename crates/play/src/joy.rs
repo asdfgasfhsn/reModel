@@ -71,6 +71,20 @@ impl std::fmt::Display for JoyError {
     }
 }
 
+/// What a device still needs from the player.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Setup {
+    /// Nothing is bound to it: it does nothing.
+    NotSetUp,
+    /// Bound, but these parts ("Brake") are not calibrated: an axis with a
+    /// guessed calibration, or with none (a pedal then gives nothing).
+    Partly(Vec<String>),
+    /// Ready to play (a standard pad always is).
+    Ready,
+    /// The player wants nothing of it ([`Joy::set_ignored`]).
+    Ignored,
+}
+
 /// A device as a page lists it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeviceInfo {
@@ -82,6 +96,10 @@ pub struct DeviceInfo {
     pub connected: bool,
     /// Every axis it has a calibration for was measured, and it has one.
     pub calibrated: bool,
+    pub setup: Setup,
+    /// First met in this run (or never yet told of): said once for a model,
+    /// and remembered.
+    pub new: bool,
     /// Another of the same model is connected: which is which goes by the
     /// order they connected.
     pub twins: bool,
@@ -282,9 +300,9 @@ pub struct Joy {
     dirty: [bool; 2],
     /// Each file's text as last read or written, to tell someone else's change.
     seen: [Option<String>; 2],
-    /// Models some game's own file binds (`<set>/controls.txt`).
-    in_games: HashSet<Model>,
-    /// Models the player has been told are waiting to be set up.
+    /// What some game's own file binds (`<set>/controls.txt`).
+    in_games: HashSet<JoyToken>,
+    /// Models the player was first told of in this run.
     told: HashSet<Model>,
     ends: BTreeMap<(Model, Element), Ends>,
     /// When the capture or calibration running was last polled, and the
@@ -326,7 +344,7 @@ impl Joy {
         for game in romset::games::ALL {
             let text = std::fs::read_to_string(dir.join(game.id).join("controls.txt")).unwrap_or_default();
             let b = Bindings::with_overrides(&game.controls, &text, romset::bindings::RESERVED_KEYS);
-            j.in_games.extend(b.slots().iter().flat_map(|s| b.joy(s.0).unwrap_or(&[])).map(|t| t.device.model));
+            j.in_games.extend(b.slots().iter().flat_map(|s| b.joy(s.0).unwrap_or(&[])).copied());
         }
         j.dir = Some(dir);
         j
@@ -383,38 +401,41 @@ impl Joy {
     /// changed here goes on top of theirs. One that can't be read is moved
     /// aside first, to `devices.unreadable.txt`.
     pub fn save(&mut self) -> Result<(), JoyError> {
+        self.save_file(DEVICES)?;
+        self.save_file(PROFILE)
+    }
+
+    fn save_file(&mut self, i: usize) -> Result<(), JoyError> {
         let Some(dir) = self.dir.clone() else { return Ok(()) };
-        for i in [DEVICES, PROFILE] {
-            if !self.dirty[i] {
-                continue;
-            }
-            let (f, path) = (FILES[i], dir.join(FILES[i]));
-            let fail = |e: std::io::Error| JoyError(format!("Could not save {f}: {e}"));
-            let disk = match std::fs::read_to_string(&path) {
-                Ok(t) => Some(t),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                    std::fs::rename(&path, path.with_extension("unreadable.txt")).map_err(fail)?;
-                    None
-                }
-                Err(e) => return Err(fail(e)),
-            };
-            if let Some(theirs) = disk.filter(|t| self.seen[i].as_ref() != Some(t)) {
-                let base = self.seen[i].as_deref().unwrap_or("");
-                if i == DEVICES {
-                    let read = |t: &str| DeviceFile::parse(t, self.os);
-                    self.file = self.file.merged(&read(base), &read(&theirs));
-                } else {
-                    let read = |t: &str| Profile::parse(t, romset::bindings::RESERVED_KEYS);
-                    self.profile = self.profile.merged(&read(base), &read(&theirs));
-                }
-            }
-            let text = if i == DEVICES { self.file.text(self.os) } else { self.profile.text() };
-            write_whole(&path, &text).map_err(fail)?;
-            self.seen[i] = Some(text);
-            self.dirty[i] = false;
-            self.states[i] = self.state(i);
+        if !self.dirty[i] {
+            return Ok(());
         }
+        let (f, path) = (FILES[i], dir.join(FILES[i]));
+        let fail = |e: std::io::Error| JoyError(format!("Could not save {f}: {e}"));
+        let disk = match std::fs::read_to_string(&path) {
+            Ok(t) => Some(t),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                std::fs::rename(&path, path.with_extension("unreadable.txt")).map_err(fail)?;
+                None
+            }
+            Err(e) => return Err(fail(e)),
+        };
+        if let Some(theirs) = disk.filter(|t| self.seen[i].as_ref() != Some(t)) {
+            let base = self.seen[i].as_deref().unwrap_or("");
+            if i == DEVICES {
+                let read = |t: &str| DeviceFile::parse(t, self.os);
+                self.file = self.file.merged(&read(base), &read(&theirs));
+            } else {
+                let read = |t: &str| Profile::parse(t, romset::bindings::RESERVED_KEYS);
+                self.profile = self.profile.merged(&read(base), &read(&theirs));
+            }
+        }
+        let text = if i == DEVICES { self.file.text(self.os) } else { self.profile.text() };
+        write_whole(&path, &text).map_err(fail)?;
+        self.seen[i] = Some(text);
+        self.dirty[i] = false;
+        self.states[i] = self.state(i);
         Ok(())
     }
 
@@ -494,7 +515,7 @@ impl Joy {
                 let first = *d.first.entry(e).or_insert(v);
                 d.used |= (v - first).abs() >= 0.5 || (e.kind != ElementKind::Axis && v.abs() > 0.5);
                 let was = d.raw.insert(e, v);
-                if !self.is_named(id) {
+                if !self.devs.iter().any(|d| d.id == id && self.active(d)) {
                     return;
                 }
                 if let Some(c) = &mut self.capture {
@@ -524,7 +545,7 @@ impl Joy {
 
     /// A named device is there no more: a capture or calibration using it ends.
     fn left(&mut self, key: DeviceKey, name: &str) {
-        let others = self.devs.iter().any(|d| d.key != key && self.class(d) == Class::Named);
+        let others = self.devs.iter().any(|d| d.key != key && self.active(d));
         if let Some(c) = &mut self.capture {
             c.capture.unplugged(key, name, others);
         }
@@ -535,7 +556,8 @@ impl Joy {
 
     /// Every device: those connected in the order they came, then the known
     /// ones that are not.
-    pub fn devices(&self) -> Vec<DeviceInfo> {
+    /// `b`: the bindings of the game being played or set up, if there is one.
+    pub fn devices(&self, b: Option<&Bindings>) -> Vec<DeviceInfo> {
         let known = |m: &Model| self.file.models.get(m);
         let calibrated =
             |m: &Model| known(m).is_some_and(|k| !k.axes.is_empty() && k.axes.values().all(|a| !a.provisional));
@@ -550,6 +572,8 @@ impl Joy {
                 class_override: known(&d.key.model).and_then(|k| k.class),
                 connected: true,
                 calibrated: calibrated(&d.key.model),
+                setup: self.setup(d.key.model, self.class(d), b),
+                new: self.is_new(d.key.model),
                 twins: self.devs.iter().any(|o| o.key.model == d.key.model && o.key != d.key),
                 rotation: known(&d.key.model).and_then(|k| k.rotation),
             })
@@ -563,6 +587,8 @@ impl Joy {
                 class_override: k.class,
                 connected: false,
                 calibrated: calibrated(&model),
+                setup: self.setup(model, k.class.unwrap_or(Class::Named), b),
+                new: self.is_new(model),
                 twins: false,
                 rotation: k.rotation,
             });
@@ -638,37 +664,110 @@ impl Joy {
         k
     }
 
-    /// The connected named devices nothing is bound to, once for each model:
-    /// neither for every game, nor in a game's own bindings.
-    pub fn to_set_up(&self, b: Option<&Bindings>) -> Vec<(DeviceKey, &str)> {
-        let has = |m: Model, v: &[JoyToken]| v.iter().any(|t| t.device.model == m);
-        let bound = |m: Model| {
-            self.in_games.contains(&m)
-                || self.profile.slots().iter().any(|s| s.1.joy.as_deref().is_some_and(|v| has(m, v)))
-                || b.is_some_and(|b| b.slots().iter().any(|s| has(m, b.joy_for(s.0))))
-        };
-        let mut out: Vec<(DeviceKey, &str)> = Vec::new();
-        for d in self.devs.iter().filter(|d| self.class(d) == Class::Named && !bound(d.key.model)) {
-            if !out.iter().any(|o| o.0.model == d.key.model) {
-                out.push((d.key, &d.name));
-            }
-        }
-        out
+    fn ignored(&self, m: Model) -> bool {
+        self.file.models.get(&m).is_some_and(|k| k.ignored)
     }
 
-    /// What to tell the player of a device of [`to_set_up`](Self::to_set_up)
-    /// they have just used, once for each model. (Not when it is merely
-    /// there: some keyboards show up as controllers.)
+    /// A named device the player has not set aside.
+    fn active(&self, d: &Dev) -> bool {
+        self.class(d) == Class::Named && !self.ignored(d.key.model)
+    }
+
+    fn is_new(&self, m: Model) -> bool {
+        self.told.contains(&m) || !self.file.models.get(&m).is_some_and(|k| k.seen)
+    }
+
+    /// What model `m` still needs: bound for every driving game, in `b`, or
+    /// in some game's own file.
+    fn setup(&self, m: Model, class: Class, b: Option<&Bindings>) -> Setup {
+        if class == Class::Pad {
+            return Setup::Ready;
+        }
+        if self.ignored(m) {
+            return Setup::Ignored;
+        }
+        let mut bound: Vec<(JoyToken, Option<String>)> = Vec::new();
+        for (s, e) in self.profile.slots() {
+            bound.extend(e.joy.iter().flatten().map(|t| (*t, profile::role_label(s.role))));
+        }
+        for &(s, _) in b.iter().flat_map(|b| b.slots()) {
+            let label = b.map(|b| Joy::role_label(b, Joy::role_of(b, s)));
+            bound.extend(b.iter().flat_map(|b| b.joy_for(s)).map(|t| (*t, label.clone())));
+        }
+        bound.extend(self.in_games.iter().map(|t| (*t, None)));
+        bound.retain(|t| t.0.device.model == m);
+        if bound.is_empty() {
+            return Setup::NotSetUp;
+        }
+        let mut parts: Vec<String> = Vec::new();
+        let mut said: HashSet<Element> = HashSet::new();
+        for (t, label) in bound {
+            let guess =
+                t.element.kind == ElementKind::Axis && self.cal(t.device, t.element).is_none_or(|c| c.provisional);
+            // (Bound in another game only: by its number.)
+            if guess && (label.is_some() || !said.contains(&t.element)) {
+                let label = label.unwrap_or_else(|| self.label(t.device, t.element));
+                if !parts.contains(&label) {
+                    parts.push(label);
+                }
+                said.insert(t.element);
+            }
+        }
+        if parts.is_empty() {
+            Setup::Ready
+        } else {
+            Setup::Partly(parts)
+        }
+    }
+
+    /// Set a model aside, or take it back: a mouse, keyboard or hub that
+    /// shows up as a controller. Nothing is read of it or said about it; its
+    /// bindings and calibration stay.
+    pub fn set_ignored(&mut self, key: DeviceKey, on: bool) -> Result<(), JoyError> {
+        let d = self.devs.iter().find(|d| d.key.model == key.model);
+        if d.is_none() && !self.file.models.contains_key(&key.model) {
+            return Err(JoyError(format!("{} is not known", key.model)));
+        }
+        if on && d.is_some_and(|d| self.class(d) == Class::Pad) {
+            return Err(JoyError(format!("{} is used as a gamepad", self.name_of(key))));
+        }
+        self.known(key).ignored = on;
+        let same = self.devs.iter().filter(|d| on && d.key.model == key.model);
+        for (k, name) in same.map(|d| (d.key, d.name.clone())).collect::<Vec<_>>() {
+            self.taps.retain(|t| t.0 != k);
+            self.down.borrow_mut().retain(|t| t.device != k);
+            self.left(k, &name);
+        }
+        Ok(())
+    }
+
+    /// The player has been told of a model (a page showed it as new).
+    pub fn mark_seen(&mut self, key: DeviceKey) {
+        self.told.remove(&key.model);
+        if self.is_new(key.model) {
+            self.known(key).seen = true;
+        }
+    }
+
+    /// What to tell the player of a named device that nothing is bound to,
+    /// when they first use it: once for each model, kept in `devices.txt`
+    /// at once. (Not when it is merely there: some keyboards and mice show up
+    /// as controllers, and gilrs can't say that one has no axes or buttons.)
     pub fn notice(&mut self, b: Option<&Bindings>) -> Option<String> {
-        if self.busy() || !self.devs.iter().any(|d| d.used && !self.told.contains(&d.key.model)) {
+        if self.busy() {
             return None;
         }
-        let used = |k: DeviceKey| self.devs.iter().any(|d| d.key.model == k.model && d.used);
-        let list = self.to_set_up(b);
-        let (key, name) = list.into_iter().find(|d| used(d.0) && !self.told.contains(&d.0.model))?;
-        let text = format!("{name} is not a gamepad: it does nothing until it is set up");
+        let waits = |d: &&Dev| {
+            let m = d.key.model;
+            d.used && self.is_new(m) && !self.told.contains(&m) && self.setup(m, self.class(d), b) == Setup::NotSetUp
+        };
+        let (key, name) = self.devs.iter().find(waits).map(|d| (d.key, d.name.clone()))?;
+        self.known(key).seen = true;
         self.told.insert(key.model);
-        Some(text)
+        if let Err(e) = self.save_file(DEVICES) {
+            println!("controller    {e}");
+        }
+        Some(format!("{name} is not a gamepad: it does nothing until it is set up"))
     }
 
     /// Time passing, once a frame. A capture or calibration nobody polls any
@@ -837,7 +936,7 @@ impl Joy {
 
     /// The device of `t`, if it is there, a named one, and the game's to read.
     fn readable(&self, t: &JoyToken) -> Option<&Dev> {
-        self.dev(t.device).filter(|d| !self.busy() && self.class(d) == Class::Named)
+        self.dev(t.device).filter(|d| !self.busy() && self.active(d))
     }
 
     /// What a bound axis gives the game: past its calibration, for a wheel
@@ -1002,7 +1101,7 @@ impl Joy {
         match token {
             Token::Joy(t) => {
                 if at.scope == Scope::Game {
-                    self.in_games.insert(t.device.model);
+                    self.in_games.insert(t);
                 }
                 if at.scope == Scope::Game && !slot.is_some_and(|s| b.takes_joy(s)) {
                     return no("This takes gamepad buttons only");
@@ -1268,7 +1367,7 @@ impl Joy {
             (true, false) => Want::Pedal,
             _ => Want::Button,
         };
-        let named = self.devs.iter().filter(|d| self.class(d) == Class::Named);
+        let named = self.devs.iter().filter(|d| self.active(d));
         let values = named.flat_map(|d| d.raw.iter().map(|(e, v)| (d.key, *e, *v)));
         let capture = Capture::new(want, now, values.collect::<Vec<_>>());
         self.cal = None;
@@ -1351,6 +1450,9 @@ impl Joy {
         let d = self.need(key)?;
         if self.class(d) != Class::Named {
             return Err(JoyError(format!("{} is used as a gamepad", d.name)));
+        }
+        if self.ignored(key.model) {
+            return Err(JoyError(format!("{} is ignored", d.name)));
         }
         let cal = Calibration::new(&d.name, now, d.raw.iter().map(|(e, v)| (*e, *v)), parts);
         self.capture = None;

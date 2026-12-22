@@ -24,6 +24,10 @@ pub struct Known {
     pub class: Option<Class>,
     /// Degrees from lock to lock, as set in the wheel's own software.
     pub rotation: Option<u16>,
+    /// The player wants nothing of it: no notice, no use.
+    pub ignored: bool,
+    /// The player has been told of it.
+    pub seen: bool,
     pub axes: BTreeMap<Element, AxisCal>,
 }
 
@@ -86,6 +90,8 @@ impl DeviceFile {
             pick(&a.name, &b.name, &mut t.name);
             pick(&a.class, &b.class, &mut t.class);
             pick(&a.rotation, &b.rotation, &mut t.rotation);
+            pick(&a.ignored, &b.ignored, &mut t.ignored);
+            pick(&a.seen, &b.seen, &mut t.seen);
             for (e, c) in a.axes.iter().filter(|(e, c)| b.axes.get(e) != Some(c)) {
                 t.axes.insert(*e, *c);
             }
@@ -110,6 +116,8 @@ impl DeviceFile {
                 "name" => known.name = v.to_string(),
                 "class" => known.class = Class::parse(v),
                 "rotation" => known.rotation = v.parse().ok().filter(|r| ROTATION.contains(r)),
+                "ignored" => known.ignored = v == "yes",
+                "seen" => known.seen = v == "yes",
                 k => {
                     let axis = Element::parse(k).filter(|e| e.kind == ElementKind::Axis);
                     if let (Some(e), Some(c)) = (axis, AxisCal::parse(v)) {
@@ -135,6 +143,9 @@ impl DeviceFile {
             }
             if let Some(r) = k.rotation {
                 s += &format!("rotation = {r}\n");
+            }
+            for (name, _) in [("ignored", k.ignored), ("seen", k.seen)].iter().filter(|x| x.1) {
+                s += &format!("{name} = yes\n");
             }
             for (e, c) in &k.axes {
                 s += &format!("{e} = {}\n", c.text());
@@ -170,7 +181,7 @@ mod tests {
 
     #[test]
     fn the_file_round_trips_and_skips_what_it_cannot_read() {
-        let text = "os = linux\n\n[0eb7:6204]\nname = Test Pedals\na0 = pedal rest=-1.000 full=0.960 noise=0.0060\n\n[346e:0004]\nname = Test Wheel\nclass = device\nrotation = 540\na0 = steer min=-1.000 max=1.000 centre=0.010 noise=0.0040\n";
+        let text = "os = linux\n\n[0eb7:6204]\nname = Test Pedals\na0 = pedal rest=-1.000 full=0.960 noise=0.0060\n\n[346e:0004]\nname = Test Wheel\nclass = device\nrotation = 540\nignored = yes\nseen = yes\na0 = steer min=-1.000 max=1.000 centre=0.010 noise=0.0040\n";
         let f = DeviceFile::parse(text, "linux");
         assert_eq!(f.models.len(), 2);
         assert_eq!(f.text("linux"), text);

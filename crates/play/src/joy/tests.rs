@@ -130,7 +130,7 @@ fn near(a: f32, b: f32) -> bool {
 #[test]
 fn the_reported_r5_is_a_named_device_whose_resting_pedals_do_nothing() {
     let mut r = Rig::dump(R5);
-    let d = &r.j.devices()[0];
+    let d = &r.j.devices(None)[0];
     let key = d.key;
     assert_eq!(
         (d.key, d.class, d.calibrated),
@@ -163,7 +163,7 @@ fn the_reported_r5_is_a_named_device_whose_resting_pedals_do_nothing() {
 #[test]
 fn a_wheel_with_its_pedals_on_the_base_calibrates_and_drives() {
     let mut r = Rig::dump(WINDOWS);
-    let key = r.j.devices()[0].key;
+    let key = r.j.devices(None)[0].key;
     r.until(0.2);
     r.j.calibrate_start(key, &[], r.now).unwrap();
     let mut done = None;
@@ -184,7 +184,7 @@ fn a_wheel_with_its_pedals_on_the_base_calibrates_and_drives() {
     assert!(!s.skipped.contains(&CalPart::Wheel) && !s.skipped.iter().any(|p| matches!(p, CalPart::Pedal(_))));
     assert_eq!(r.j.calibrate_poll(r.now), None, "said once");
     r.j.bind_found(key, &s, &mut r.b);
-    assert!(r.j.devices()[0].calibrated);
+    assert!(r.j.devices(None)[0].calibrated);
     // (The dump lets the wheel go 1% off centre.)
     r.until(12.0);
     assert!(near(r.read("wheel.axis"), 0.0));
@@ -210,7 +210,7 @@ fn pedals_resting_at_either_end_of_one_device() {
 #[test]
 fn four_devices_each_drive_their_own_part() {
     let mut r = Rig::dump(LINUX);
-    let names: Vec<String> = r.j.devices().iter().map(|d| d.name.clone()).collect();
+    let names: Vec<String> = r.j.devices(None).iter().map(|d| d.name.clone()).collect();
     assert_eq!(names, ["Synthetic Base", "Synthetic Pedals", "Synthetic Shifter", "Synthetic Handbrake"]);
     for (role, from, until, want) in [
         (STEER, 0.9, 2.5, "joy:1209:0010/a0"),
@@ -377,7 +377,7 @@ fn a_wheel_set_by_hand_is_a_wheel() {
     }
     let c = r.j.live(key)[0].cal.unwrap();
     assert_eq!(c.text(), "steer min=-0.800 max=0.900 centre=0.100 noise=0.0100");
-    assert!(r.j.devices()[0].calibrated);
+    assert!(r.j.devices(None)[0].calibrated);
 }
 
 #[test]
@@ -428,23 +428,81 @@ fn a_capture_nobody_polls_ends() {
 
 #[test]
 fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
-    let mut r = Rig::new();
-    r.plug(0, 1, "Wheel", Class::Named, &[(A(1), -1.0)]);
-    r.plug(1, 1, "Wheel", Class::Named, &[]);
-    r.plug(2, 2, "Pad", Class::Pad, &[]);
-    r.plug(3, 3, "Pedals", Class::Named, &[(A(1), -1.0)]);
-    r.set(2, B(1), 1.0);
-    r.set(0, A(1), -0.9);
-    let names = |r: &Rig| r.j.to_set_up(Some(&r.b)).iter().map(|d| d.1.to_string()).collect::<Vec<_>>();
-    assert_eq!(names(&r), ["Wheel", "Pedals"], "a model once");
+    let d = folder("notice");
+    let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
+    let plug = |r: &mut Rig| {
+        r.plug(0, 1, "Wheel", Class::Named, &[(A(1), -1.0)]);
+        r.plug(1, 1, "Wheel", Class::Named, &[]);
+        r.plug(2, 2, "Pad", Class::Pad, &[]);
+        r.plug(3, 3, "Nothing on it", Class::Named, &[]);
+        r.set(2, B(1), 1.0);
+        r.set(0, A(1), -0.9);
+    };
+    plug(&mut r);
+    let list = r.j.devices(None);
+    assert_eq!(list.len(), 4, "one with nothing on it is listed too");
+    assert!(list.iter().all(|d| d.new));
+    let of = |r: &Rig, i: usize| r.j.devices(None)[i].setup.clone();
+    assert_eq!((of(&r, 0), of(&r, 2)), (Setup::NotSetUp, Setup::Ready));
     assert_eq!(r.j.notice(None), None, "there, but not used");
     r.set(1, B(1), 1.0);
     assert!(r.j.notice(None).unwrap().starts_with("Wheel is not a gamepad"));
     assert_eq!(r.j.notice(None), None);
-    // Bound to something, in one game or all, it is not waiting.
-    bound(r.capture(game(GAS), 3, A(1), -1.0, 1.0));
-    assert_eq!(names(&r), ["Wheel"]);
-    assert_eq!((r.j.notice(None), r.j.to_set_up(None).len()), (None, 1), "nor from the launcher");
+    assert!(r.j.devices(None)[0].new, "new for all of this run");
+    // At the next start it is not new, and not said again.
+    let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
+    plug(&mut r);
+    r.set(1, B(1), 1.0);
+    assert_eq!((r.j.devices(None)[0].new, r.j.notice(None)), (false, None));
+    assert_eq!(of(&r, 0), Setup::NotSetUp);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn what_a_device_still_needs() {
+    let mut r = Rig::new();
+    let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(0), 0.0), (A(1), -1.0)]);
+    bound(r.capture(all(UP), 0, B(4), 0.0, 1.0));
+    let of = |r: &Rig| r.j.devices(Some(&r.b))[0].setup.clone();
+    assert_eq!(of(&r), Setup::Ready, "buttons need no calibration");
+    bound(r.capture(all(STEER), 0, A(0), 0.0, 1.0));
+    bound(r.capture(game(BRAKE), 0, A(1), -1.0, 1.0));
+    assert_eq!(of(&r), Setup::Partly(vec!["Steering".into(), "Brake".into()]));
+    assert_eq!(
+        r.j.devices(None)[0].setup,
+        Setup::Partly(vec!["Steering".into(), "Axis 2".into()]),
+        "from the launcher"
+    );
+    for c in r.j.known(key).axes.values_mut() {
+        c.provisional = false;
+    }
+    assert_eq!(of(&r), Setup::Ready);
+}
+
+#[test]
+fn an_ignored_device_is_left_alone() {
+    let mut r = Rig::new();
+    let key = r.plug(0, 1, "Mouse", Class::Named, &[(A(1), -1.0)]);
+    let pad = r.plug(1, 2, "Pad", Class::Pad, &[]);
+    bound(r.capture(all(GAS), 0, A(1), -1.0, 1.0));
+    r.set(0, A(1), 1.0);
+    assert!(r.read("gas.axis") > 0.9);
+    r.start_capture(all(BRAKE));
+    r.set(0, A(1), 0.0);
+    r.j.set_ignored(key, true).unwrap();
+    assert_eq!(r.poll(), CaptureState::Lost("Mouse".into()));
+    r.set(0, A(1), 1.0);
+    assert_eq!((r.read("gas.axis"), r.j.notice(None)), (0.0, None));
+    assert_eq!(r.j.devices(None)[0].setup, Setup::Ignored);
+    assert!(r.j.is_named(0), "still no pad: no seat, no menus");
+    assert!(r.j.calibrate_start(key, &[], r.now).is_err());
+    let s = r.capture(all(BRAKE), 0, A(1), -1.0, 1.0);
+    assert_eq!(s, CaptureState::Waiting { moving: None, let_go: false });
+    r.j.capture_cancel();
+    r.set(0, A(1), 1.0);
+    r.j.set_ignored(key, false).unwrap();
+    assert!(r.read("gas.axis") > 0.9, "as it was");
+    assert!(r.j.set_ignored(pad, true).is_err(), "a gamepad plays");
 }
 
 #[test]
@@ -511,7 +569,7 @@ fn twins_are_told_apart_by_the_order_they_came() {
     let a = r.plug(0, 1, "Pedals", Class::Named, &[]);
     let b = r.plug(1, 1, "Pedals", Class::Named, &[]);
     assert_eq!((a.unit, b.unit), (1, 2));
-    assert!(r.j.devices().iter().all(|d| d.twins));
+    assert!(r.j.devices(None).iter().all(|d| d.twins));
     r.j.event(SrcEvent::Disconnected(0), r.now);
     assert_eq!(r.plug(2, 1, "Pedals", Class::Named, &[]).unit, 1);
 }
@@ -541,9 +599,9 @@ fn a_replay_does_not_touch_the_devices_that_are_here() {
     r.plug(0, 9, "Pad", Class::Pad, &[]);
     r.until(0.2);
     r.set(0, A(0), 0.7);
-    assert_eq!(r.j.devices().len(), 2);
+    assert_eq!(r.j.devices(None).len(), 2);
     assert!(!r.j.is_named(0) && r.j.is_named(D));
-    let wheel = r.j.devices()[1].key;
+    let wheel = r.j.devices(None)[1].key;
     assert_eq!(r.j.live(wheel).iter().find(|l| l.element == A(0)).unwrap().raw, Some(0.0));
 }
 
@@ -613,8 +671,8 @@ fn what_is_saved_is_read_again() {
     let again = Joy::load(d.clone());
     assert_eq!((&again.file, &again.profile), (&r.j.file, &r.j.profile));
     assert!(again.files().iter().all(|f| f.1 == FileState::Ok));
-    assert_eq!(again.devices()[0].name, "Wheel");
-    assert!(!again.devices()[0].connected);
+    assert_eq!(again.devices(None)[0].name, "Wheel");
+    assert!(!again.devices(None)[0].connected);
     let left: Vec<_> = std::fs::read_dir(&d).unwrap().map(|f| f.unwrap().file_name()).collect();
     assert_eq!(left.len(), 2, "no part files: {left:?}");
     std::fs::remove_dir_all(d).unwrap();
