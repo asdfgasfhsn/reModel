@@ -3,7 +3,7 @@
 use super::{Cx, Did, Out};
 use crate::kit::spec::{Entry, Row};
 use crate::kit::Value;
-use crate::menu::{expand, Action, Folder, Page, Tab};
+use crate::menu::{expand, Action, Folder, Page};
 
 /// The row Esc on the launcher lands on.
 pub(super) const QUIT: &str = "quit";
@@ -14,6 +14,7 @@ const DEFAULT: &str = "The default";
 /// A folder's path, typed. Empty goes back to the default (the ROM folder has
 /// none to go back to).
 fn folder(
+    cx: &Cx,
     out: &mut Out,
     folder: Folder,
     (id, name): (&str, &str),
@@ -23,7 +24,7 @@ fn folder(
 ) -> Entry {
     let mut row = Row::text(id, name, path.unwrap_or(DEFAULT)).every_game().help(help);
     row.scope_line = Some(note.to_string());
-    out.row(row, move |t, did| {
+    out.row(cx, row, &[], move |t, did| {
         if let Did::Set(Value::Text(text)) = did {
             // The field starts with what the row shows.
             let text = text.trim();
@@ -43,6 +44,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         let count = |n: usize, what: &str| format!("{n} {}{what}", if n == 1 { "game" } else { "games" });
         let rows = vec![
             folder(
+                cx,
                 out,
                 Folder::Roms,
                 ("roms", "ROM folder"),
@@ -51,6 +53,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 "MAME sets, zips or folders. Type the folder's path, then Enter.",
             ),
             folder(
+                cx,
                 out,
                 Folder::Packs,
                 ("packs", "Texture packs"),
@@ -59,6 +62,7 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 "Each game's pack is in its own folder here. Empty goes back to the default.",
             ),
             folder(
+                cx,
                 out,
                 Folder::Photos,
                 ("photos", "Photos"),
@@ -70,13 +74,13 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
         out.group("Folders", rows);
     }
     let row = Row::link("report", "Report a problem", "").help("Writes a report you can send with a bug.");
-    let rows = vec![out.goto(row, Page::Report, Tab::Display)];
+    let rows = vec![out.goto(cx, row, Page::Report)];
     out.group("Help", rows);
     let version = Row::info("version", "Version", remodel_version::VERSION).help("The version of reModel running.");
-    let mut rows = vec![out.row(version, |_, _| {})];
+    let mut rows = vec![out.row(cx, version, &[], |_, _| {})];
     if view.playing.is_none() {
         let row = Row::action(QUIT, "Quit reModel", "", false).help("Closes reModel.");
-        rows.push(out.row(row, |t, did| {
+        rows.push(out.row(cx, row, &[], |t, did| {
             if matches!(did, Did::Activate) {
                 t.actions.push(Action::Quit);
             }

@@ -2588,8 +2588,7 @@ impl Play {
         let own = std::array::from_fn(|i| {
             self.sources[i] == settings::Source::Game && self.values.get(KEYS[i]) != system.get(KEYS[i])
         });
-        let differ = self.settings.differing(set);
-        menu::Inherit { system, own, differ, origins: self.sources }
+        menu::Inherit { system, own, origins: self.sources }
     }
 
     /// What System settings' pages say besides the settings: the folders,
@@ -6827,12 +6826,6 @@ impl Play {
                     }
                 }
                 menu::Action::Quit => self.quit(el),
-                menu::Action::ResetOwn => {
-                    if let Some(set) = self.session.as_ref().map(|s| s.game.id) {
-                        self.settings.reset_game(set);
-                        self.use_values(set);
-                    }
-                }
                 menu::Action::ResetKeys(keys) => {
                     if let Some(set) = self.session.as_ref().map(|s| s.game.id) {
                         self.settings.reset_keys(set, &keys);
@@ -7083,17 +7076,13 @@ impl Play {
                     self.menu.pad_used = self.launcher.pad_used;
                     self.menu.ask_quit();
                 }
-                launcher::Action::SettingsAt(page, tab) => {
+                launcher::Action::GameSettings => {
                     self.set_menu(true);
                     self.menu.pad_used = self.launcher.pad_used;
-                    self.menu.open_at(page, tab);
+                    self.menu.open_pages();
                 }
                 launcher::Action::CloseSettings => self.set_menu(false),
                 launcher::Action::Rescan(rom) => self.set_folder(menu::Folder::Roms, Some(rom)),
-                launcher::Action::ResetGame(set) => {
-                    self.settings.reset_game(&set);
-                    self.use_values(&set);
-                }
                 launcher::Action::Quit => self.quit(el),
             }
         }
@@ -7307,21 +7296,9 @@ impl Play {
             unsupported: self.unsupported,
             cont,
             menu_open: self.menu.open,
-            capturing: self.menu.capture.is_some() || self.menu.editing(),
+            capturing: self.menu.capture.is_some(),
             menu_owns_keys: self.menu.on_pages(),
-            settings: {
-                let (picture, sound, speed) = menu::summary(&self.values, None);
-                launcher::SettingsLine {
-                    display: self.values.aspect.label().to_string(),
-                    picture: picture.to_string(),
-                    sound,
-                    speed,
-                    free_play: selected
-                        .and_then(|g| link::play_for(g.id))
-                        .filter(|p| p.free_play.is_some())
-                        .map(|_| self.values.free_play.label().to_string()),
-                }
-            },
+            picture: self.values.preset.label(),
         };
         // Settings is the menu's side panel over the launcher, for the
         // selected game (its Controls page edits that game's bindings).
@@ -7335,7 +7312,7 @@ impl Play {
             self.launcher_bindings = None;
         }
         // The launcher's Settings are the system's; a game's own come from
-        // its page (`SettingsAt`).
+        // its page (`GameSettings`).
         let system_mode = self.menu.system;
         if on_pages {
             self.menu.pages.refresh(&mut self.settings, selected.filter(|_| !system_mode).map(|g| g.id));
@@ -7399,7 +7376,6 @@ impl Play {
         let mut overlay_pref = self.overlay_set;
         let mut vrr_pref = vrr_now;
         let (mut reset_keys, mut folders) = (Vec::new(), Vec::new());
-        let mut factory = false;
         let mut rumble_test = None;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
             // The Players screen over everything: it takes the input (and draws first, so
@@ -7419,16 +7395,12 @@ impl Play {
             for action in menu_frame(menu, joy, ctx, &mut values, prefs, &menu_view, bindings.as_mut(), &pad) {
                 match action {
                     menu::Action::Resume => actions.push(launcher::Action::CloseSettings),
-                    menu::Action::ResetOwn => {
-                        actions.extend(selected.map(|g| launcher::Action::ResetGame(g.id.to_string())))
-                    }
                     menu::Action::ResetKeys(keys) => reset_keys.push(keys),
                     menu::Action::SetFolder(folder, path) => folders.push((folder, path)),
                     menu::Action::Bindings => changed = true,
                     menu::Action::Players => actions
                         .extend(selected.map(|g| launcher::Action::Players { set: g.id.to_string(), link: None })),
                     menu::Action::Quit => actions.push(launcher::Action::Quit),
-                    menu::Action::Factory => factory = true,
                     menu::Action::TestRumble(gain) => rumble_test = Some(gain),
                     // Nothing's running to save, load, reset or photograph.
                     _ => {}
@@ -7447,9 +7419,6 @@ impl Play {
             if let (Some(game), Some(b)) = (selected, &self.launcher_bindings) {
                 self.joy.save_game(game, b);
             }
-        }
-        if factory {
-            self.factory_settings();
         }
         self.set_prefs(fullscreen);
         self.set_overlay(overlay_pref);

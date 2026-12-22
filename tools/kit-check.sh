@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 BASE=tools/kit-baseline.txt
 SRC=crates/play/src
 # Painting, space, frames, shapes, widgets, colours, font sizes.
-PAT='\.painter(_at)?\(|layer_painter|allocate_(exact_size|space|rect|painter|ui|response|at_least)|egui::Frame|Frame::(new|NONE|none)\b|\b(Stroke|Shape)\b|\bui\.(button|small_button|label|colored_label|heading|add|add_sized|add_enabled|checkbox|selectable_label|radio_value|separator)\(|theme::menu_row|Color32|FontId|FontFamily|RichText|theme::(BG|PANEL_FILL|PANEL_EDGE|RAISED|TEXT|TEXT_2|TEXT_DIM|CYAN|CYAN_LIGHT|BLUE|RED|YELLOW|GREEN|INK)\b|\.size\([0-9]'
+PAT='\.painter(_at)?\(|layer_painter|allocate_(exact_size|space|rect|painter|ui|response|at_least)|egui::Frame|Frame::(new|NONE|none)\b|(^|[^"A-Za-z0-9_])(Stroke|Shape)\b|\bui\.(button|small_button|label|colored_label|heading|add|add_sized|add_enabled|checkbox|selectable_label|radio_value|separator)\(|theme::menu_row|Color32|FontId|FontFamily|RichText|theme::(BG|PANEL_FILL|PANEL_EDGE|RAISED|TEXT|TEXT_2|TEXT_DIM|CYAN|CYAN_LIGHT|BLUE|RED|YELLOW|GREEN|INK)\b|\.size\([0-9]'
 pages() {
     git ls-files --cached --others --exclude-standard \
         "$SRC/menu.rs" "$SRC/menu/*.rs" "$SRC/pages.rs" "$SRC/pages/*.rs" "$SRC/launcher.rs" "$SRC/launcher/*.rs" \

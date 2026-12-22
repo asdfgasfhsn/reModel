@@ -202,28 +202,20 @@ crates/play/src/menu.rs	egui::Shadow { offset: [-10, 0], blur: 60, spread: 0, co
 crates/play/src/menu.rs	egui::Shape::Text(t) => Some(t.galley.text().to_string()),
 crates/play/src/menu.rs	egui::Shape::Text(t) => Some(t.galley.text().to_string()),
 crates/play/src/menu.rs	egui::Shape::Text(t) => Some(t.galley.text().to_string()),
-crates/play/src/menu.rs	egui::Shape::Text(t) => Some(t.galley.text().to_string()),
-crates/play/src/menu.rs	egui::Shape::Text(t) => Some(t.galley.text().to_string()),
 crates/play/src/menu.rs	egui::Stroke::NONE,
 crates/play/src/menu.rs	fill: Option<Color32>,
 crates/play/src/menu.rs	fn fit_text(p: &egui::Painter, text: &str, font: &FontId, w: f32) -> String {
 crates/play/src/menu.rs	fn pill(ui: &mut egui::Ui, focus: &mut Focus, rect: Rect, text: &str, fill: Option<Color32>, enabled: bool) -> bool {
 crates/play/src/menu.rs	if pill(ui, focus, at(x + w + gap, w), "Save here", Some(theme::RAISED), true) {
 crates/play/src/menu.rs	if pill(ui, focus, at(x, w), "Load", Some(theme::BLUE), can_load) {
-crates/play/src/menu.rs	if pill_sized(ui, rows.focus, r, "Reset all to system", Some(theme::RAISED), inh.differ > 0, 14.0) {
 crates/play/src/menu.rs	let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0 * s), Sense::hover());
 crates/play/src/menu.rs	let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0 * s), Sense::hover());
 crates/play/src/menu.rs	let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 88.0 * s), Sense::hover());
-crates/play/src/menu.rs	let btn_font = FontId::new(14.0 * s, theme::bold());
-crates/play/src/menu.rs	let btn_w = p.layout_no_wrap("Reset all to system".to_string(), btn_font, theme::TEXT).size().x + 24.0 * s;
 crates/play/src/menu.rs	let color = if on && !self.dim { theme::CYAN } else { DIM.gamma_multiply(0.35) };
 crates/play/src/menu.rs	let fill = if resp.hovered() { Color32::from_white_alpha(36) } else { theme::RAISED };
 crates/play/src/menu.rs	let font = FontId::new(11.0 * s, theme::bold());
 crates/play/src/menu.rs	let font = FontId::new(13.0 * s, FontFamily::Proportional);
 crates/play/src/menu.rs	let font = FontId::new(15.0 * s, theme::semibold());
-crates/play/src/menu.rs	let galley = foot_galley(ui.painter(), &differ_text(who, inh.differ), s, foot.text_w);
-crates/play/src/menu.rs	let galley = foot_galley(ui.painter(), &note, s, area.width());
-crates/play/src/menu.rs	let galley = foot_galley(ui.painter(), &rows.help(), s, area.width());
 crates/play/src/menu.rs	let galley = p.layout(text, FontId::new(size * s, FontFamily::Proportional), colour, wrap);
 crates/play/src/menu.rs	let galley = p.layout_no_wrap("CHEATS".into(), font, theme::YELLOW);
 crates/play/src/menu.rs	let galley = p.layout_no_wrap("Paused".into(), FontId::new(17.0 * s, theme::semibold()), theme::TEXT);
@@ -233,7 +225,6 @@ crates/play/src/menu.rs	let label_font = FontId::new(14.0 * s, FontFamily::Propo
 crates/play/src/menu.rs	let name_font = FontId::new(17.0 * s, theme::bold());
 crates/play/src/menu.rs	let name_w = p.layout_no_wrap(name.to_string(), name_font.clone(), theme::TEXT).size().x;
 crates/play/src/menu.rs	let one = p.layout_no_wrap("Ag".to_string(), FontId::new(14.0 * s, FontFamily::Proportional), theme::TEXT_DIM);
-crates/play/src/menu.rs	let p = ctx.layer_painter(egui::LayerId::background());
 crates/play/src/menu.rs	let p = ctx.layer_painter(egui::LayerId::background());
 crates/play/src/menu.rs	let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("remodel-paused-pill")));
 crates/play/src/menu.rs	let p = ui.painter().clone();
@@ -283,11 +274,7 @@ crates/play/src/menu.rs	ui.allocate_rect(reg.panel, Sense::click_and_drag());
 crates/play/src/menu.rs	ui.label(
 crates/play/src/menu.rs	ui.label(
 crates/play/src/menu.rs	ui.label(
-crates/play/src/menu.rs	ui.painter().galley(at, galley, theme::TEXT_DIM);
-crates/play/src/menu.rs	ui.painter().galley(pos2(area.left(), area.top()), galley, theme::TEXT_DIM);
-crates/play/src/menu.rs	ui.painter().galley(pos2(area.left(), y), galley, theme::TEXT_DIM);
 crates/play/src/menu.rs	ui.painter().hline(foot.x_range(), foot.top(), Stroke::new(1.0, Color32::from_white_alpha(20)));
-crates/play/src/menu.rs	ui.painter().hline(reg.extra.x_range(), reg.extra.top(), Stroke::new(1.0, Color32::from_white_alpha(20)));
 crates/play/src/menu.rs	ui.painter().rect_filled(Rect::from_min_size(pos2(x, y), vec2(w, 3.0 * s)), 1.5 * s, theme::CYAN);
 crates/play/src/menu.rs	ui.painter().text(pos2(x, rect.center().y - 1.0 * s), Align2::LEFT_CENTER, label, font.clone(), colour);
 crates/play/src/menu.rs	use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Shape, Stroke};
@@ -603,21 +590,6 @@ crates/play/src/menu/steering.rs	ui.painter().galley(pos2(area.left(), y), galle
 crates/play/src/menu/steering.rs	ui.painter().galley(pos2(rect.left() + 14.0 * s, rect.top()), galley, theme::TEXT_DIM);
 crates/play/src/menu/steering.rs	ui.painter().hline(reg.extra.x_range(), reg.extra.top(), Stroke::new(1.0, Color32::from_white_alpha(20)));
 crates/play/src/menu/steering.rs	ui.painter().text(
-crates/play/src/menu/system.rs	.color(theme::TEXT_DIM),
-crates/play/src/menu/system.rs	.color(theme::TEXT_DIM),
-crates/play/src/menu/system.rs	.color(theme::TEXT_DIM),
-crates/play/src/menu/system.rs	.font(FontId::new(13.0 * s, theme::semibold()))
-crates/play/src/menu/system.rs	.font(FontId::new(14.0 * s, FontFamily::Proportional))
-crates/play/src/menu/system.rs	.font(FontId::new(14.0 * s, FontFamily::Proportional))
-crates/play/src/menu/system.rs	.font(FontId::new(16.0 * s, FontFamily::Monospace))
-crates/play/src/menu/system.rs	egui::RichText::new("HELP")
-crates/play/src/menu/system.rs	egui::RichText::new(format!("reModel {}", remodel_version::VERSION))
-crates/play/src/menu/system.rs	egui::RichText::new(help)
-crates/play/src/menu/system.rs	let r = ui.add(field);
-crates/play/src/menu/system.rs	ui.add(
-crates/play/src/menu/system.rs	ui.label(
-crates/play/src/menu/system.rs	ui.label(
-crates/play/src/menu/system.rs	ui.painter().hline(reg.extra.x_range(), reg.extra.top(), Stroke::new(1.0, Color32::from_white_alpha(20)));
 crates/play/src/netpage.rs	.color(theme::TEXT),
 crates/play/src/netpage.rs	.color(theme::TEXT),
 crates/play/src/netpage.rs	.color(theme::TEXT),

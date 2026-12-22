@@ -18,7 +18,6 @@ pub enum Level {
     Version,
     Together,
     Saves,
-    Settings,
     About,
 }
 
@@ -29,7 +28,6 @@ impl Level {
             Level::Version => "Version",
             Level::Together => "Play together",
             Level::Saves => "Saves",
-            Level::Settings => "Game settings",
             Level::About => "About this version",
         }
     }
@@ -41,7 +39,6 @@ impl Level {
             Level::Version => "version",
             Level::Together => "together",
             Level::Saves => "saves",
-            Level::Settings => "settings",
             Level::About => "about",
         }
     }
@@ -741,8 +738,8 @@ impl Launcher {
                     .right(if saved == 0 { "None yet".to_string() } else { format!("{saved} saved") })
                     .chevron();
                 go(row(ui, focus, level, &spec, u), Click::Enter(Level::Saves), clicks);
-                let spec = Row::new("settings", "Game settings").right(view.settings.picture.clone()).chevron();
-                go(row(ui, focus, level, &spec, u), Click::Enter(Level::Settings), clicks);
+                let spec = Row::new("settings", "Game settings").right(view.picture.to_string()).chevron();
+                go(row(ui, focus, level, &spec, u), Click::GameSettings, clicks);
                 if !info.about.is_empty() {
                     let spec = Row::new("about", "About this version").chevron();
                     go(row(ui, focus, level, &spec, u), Click::Enter(Level::About), clicks);
@@ -793,47 +790,6 @@ impl Launcher {
                     {
                         clicks.push(Click::Load(item.from));
                     }
-                }
-            }
-            Level::Settings => {
-                let st = &view.settings;
-                let rows = [
-                    (
-                        "picture",
-                        "Picture",
-                        st.picture.clone(),
-                        Click::SettingsAt(menu::Page::Picture, menu::Tab::Display),
-                    ),
-                    (
-                        "controls",
-                        "Controls",
-                        String::new(),
-                        Click::SettingsAt(menu::Page::Controls, menu::Tab::Display),
-                    ),
-                    (
-                        "display",
-                        "Display",
-                        st.display.clone(),
-                        Click::SettingsAt(menu::Page::Settings, menu::Tab::Display),
-                    ),
-                    ("sound", "Sound", st.sound.clone(), Click::SettingsAt(menu::Page::Settings, menu::Tab::Sound)),
-                    (
-                        "speed",
-                        "Speed and latency",
-                        st.speed.clone(),
-                        Click::SettingsAt(menu::Page::Settings, menu::Tab::Motion),
-                    ),
-                ];
-                for (key, label, right, click) in rows {
-                    go(row(ui, focus, level, &Row::new(key, label).right(right).chevron(), u), click, clicks);
-                }
-                if let Some(fp) = &st.free_play {
-                    let spec = Row::new("free play", "Free play").right(fp.clone()).chevron();
-                    go(
-                        row(ui, focus, level, &spec, u),
-                        Click::SettingsAt(menu::Page::Settings, menu::Tab::More),
-                        clicks,
-                    );
                 }
             }
             Level::About => {

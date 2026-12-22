@@ -1,11 +1,368 @@
-//! Picture: for now, the way to the menu's own page.
+//! Picture: the style, the light of the whole picture, and Fine tuning (a row
+//! for each rendering setting, the texture pack and the comic look).
 
-use super::{Cx, Out};
-use crate::kit::spec::Row;
-use crate::menu::{Page, Tab};
+use super::{style_cards, Cx, Did, Keys, Out};
+use crate::hints::{style_line, with_current, BLOOM, BLOOM_HELP, CRT, CRT_HELP};
+use crate::kit::spec::{Control, Entry, Row, Slider, Tab};
+use crate::kit::Value;
+use crate::menu::{self, custom_relief, render_choices, render_help, render_label, CREASES, RELIEF};
+use crate::settings::{Preset, BEZEL_KEYS, PICTURE_KEYS, SCREEN_KEYS};
 
-pub(super) fn build(_: &Cx, out: &mut Out) {
-    let row = Row::link("picture", "Picture styles", "").help("Picture style, brightness and the rendering settings.");
-    let rows = vec![out.goto(row, Page::Picture, Tab::Display)];
-    out.group("", rows);
+/// The row that opens Fine tuning.
+pub(super) const FINE: &str = "fine";
+
+/// The height the render resolutions are listed for with no game on screen.
+const HEIGHT: u32 = 1080;
+
+pub(super) fn build(cx: &Cx, out: &mut Out) {
+    match cx.fine {
+        None => top(cx, out),
+        Some(tab) => {
+            out.page.sub_page = Some("Fine tuning".into());
+            out.page.sub_tabs = ["Rendering", "Texture pack", "Comic lines", "Comic shading"].map(Tab::new).to_vec();
+            out.page.sub_tab = tab.min(3);
+            match tab {
+                0 => rendering(cx, out),
+                1 => pack(cx, out),
+                2 => comic_lines(cx, out),
+                _ => comic_shading(cx, out),
+            }
+        }
+    }
+}
+
+/// The settings a style card sets: what dropping the game's own picture
+/// removes.
+fn style_keys() -> Keys {
+    static KEYS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| ["preset"].into_iter().chain(PICTURE_KEYS).chain(SCREEN_KEYS).chain(BEZEL_KEYS).collect())
+}
+
+/// The first sentence, for a table's help that runs long.
+fn first_sentence(help: &str) -> String {
+    help.split_once(". ").map_or_else(|| help.to_string(), |(a, _)| format!("{a}."))
+}
+
+fn top(cx: &Cx, out: &mut Out) {
+    let (s, game) = (cx.s, cx.view.game);
+    let at = Preset::ALL.iter().position(|p| *p == s.preset).unwrap_or(0);
+    let mut row = Row::new("preset", "Picture style", Control::Presets { cards: style_cards(), at })
+        .help(&style_line(s.preset, game));
+    if cx.view.inherit.is_some() {
+        row.scope_line = Some(format!("The system uses {}.", cx.view.keeps.all_games.label()));
+    }
+    let cards = out.row(cx, row, style_keys(), |t, did| {
+        if let Did::Set(Value::Index(i)) = did {
+            if let Some(p) = Preset::ALL.get(*i) {
+                t.picture.choose_style(t.s, *p, t.game);
+            }
+        }
+    });
+    out.group("Style", vec![cards]);
+    let light = |value: f32, min: f32, max: f32, step: f32, decimals: usize| Slider {
+        min,
+        max,
+        step,
+        value,
+        decimals,
+        ..Slider::default()
+    };
+    let mut rows = vec![out.slider(
+        cx,
+        ("brightness", "Brightness"),
+        &["brightness"],
+        light(s.brightness as f32, -5.0, 5.0, 1.0, 0),
+        "Scales the light of the whole picture, over any style. Each step is 6%.",
+        |t, v| t.s.brightness = v.round() as i8,
+    )];
+    rows.push(out.slider(
+        cx,
+        ("gamma", "Gamma"),
+        &["gamma"],
+        light(s.gamma as f32 / 100.0, 0.8, 1.4, 0.05, 2),
+        "Above 1.00 darkens the mid-tones, below lightens them. Black and white stay put.",
+        |t, v| t.s.gamma = (v * 100.0).round() as u8,
+    ));
+    let levels = [(0u8, "As the game"), (32, "Deeper"), (64, "Deepest")];
+    let mut levels: Vec<(u8, String)> = levels.iter().map(|(v, n)| (*v, n.to_string())).collect();
+    if !levels.iter().any(|l| l.0 == s.black_level) {
+        levels.push((s.black_level, s.black_level.to_string()));
+    }
+    rows.push(out.pick(
+        cx,
+        ("black_level", "Black level"),
+        &["black_level"],
+        levels,
+        &s.black_level,
+        "As the game is its own black. Deeper and Deepest take more off the bottom.",
+        |t, v| t.s.black_level = v,
+    ));
+    out.group("Light", rows);
+    let row = Row::link(FINE, "Fine tuning", "").help("Rendering, the texture pack and the comic look, one by one.");
+    let fine = out.row(cx, row, &[], |t, did| t.fine |= matches!(did, Did::Activate));
+    out.group("Detail", vec![fine]);
+}
+
+fn rendering(cx: &Cx, out: &mut Out) {
+    let (s, view) = (cx.s, cx.view);
+    let temporal = s.temporal_on() && view.temporal_supported;
+    let screen = view.picture.map(|p| (p[2].round().max(1.0) as u32, p[3].round().max(1.0) as u32));
+    let height = screen.map_or(HEIGHT, |p| p.1);
+    let mut list: Vec<(gpu::RenderRes, String)> =
+        render_choices(height, temporal).into_iter().map(|r| (r, render_label(r))).collect();
+    if !list.iter().any(|o| o.0 == s.render) {
+        list.push((s.render, render_label(s.render)));
+    }
+    let at = list.iter().position(|o| o.0 == s.render).unwrap_or(0);
+    let names = list.iter().map(|o| o.1.clone()).collect();
+    let help = first_sentence(&render_help(s.render, screen, temporal).0);
+    let row = Row::new("render", "Render resolution", Control::List { choices: names, at }).help(&help);
+    let mut rows = vec![out.row(cx, row, &["render"], move |t, did| {
+        if let Did::Set(Value::Index(i)) = did {
+            if let Some(o) = list.get(*i) {
+                t.s.render = o.0;
+            }
+        }
+    })];
+    if view.temporal_supported {
+        let (id, help) = (
+            ("temporal", "Shimmer reduction"),
+            "Blends frames to stop fine detail shimmering, in place of edge smoothing. A little soft.",
+        );
+        rows.push(if s.geo_chip {
+            out.unavailable(cx, id, &["temporal"], "Needs the Native geometrizer", help)
+        } else {
+            out.switch(cx, id, &["temporal"], s.temporal, help, move |t, on| {
+                t.s.temporal = on;
+                // Shimmer reduction draws no smaller than half.
+                if on && t.s.render.size(height * 16 / 9, height).1 * 2 < height {
+                    t.s.render = gpu::RenderRes::Percent(50);
+                }
+            })
+        });
+    }
+    let (id, help) = (("aa", "Edge smoothing"), "Softens jagged edges on polygons. Costs GPU memory.");
+    rows.push(if temporal {
+        out.unavailable(cx, id, &["aa"], "Shimmer reduction is on", help)
+    } else {
+        let list = vec![(0, "Off".to_string()), (4, "4×".to_string()), (8, "8×".to_string())];
+        out.pick(cx, id, &["aa"], list, &s.aa, help, |t, v| t.s.aa = v)
+    });
+    let list = [(gpu::Shading::Flat, "Flat"), (gpu::Shading::Vertex, "Blended"), (gpu::Shading::Pixel, "Per pixel")];
+    let list = list.iter().map(|(v, n)| (*v, n.to_string())).collect();
+    let help = "Flat is the board's own. Blended smooths light across polygons; per pixel does each dot.";
+    let mut light = out.pick(cx, ("shading", "Lighting"), &["shading"], list, &s.shading, help, |t, v| t.s.shading = v);
+    let note = menu::lighting_note(s);
+    if let (Entry::Row(row), false) = (&mut light, note.is_empty()) {
+        row.scope_line = Some(note.into());
+    }
+    rows.push(light);
+    let strengths = |list: &[(u8, &str)], now: u8| with_current(list, now);
+    if view.temporal_supported {
+        let list = strengths(&BLOOM, s.bloom);
+        rows.push(out.pick(cx, ("bloom", "Glow"), &["bloom"], list, &s.bloom, BLOOM_HELP, |t, v| t.s.bloom = v));
+    }
+    let list = strengths(&CRT, s.crt);
+    rows.push(out.pick(cx, ("crt", "CRT"), &["crt"], list, &s.crt, CRT_HELP, |t, v| t.s.crt = v));
+    out.group("Rendering", rows);
+
+    let help = "Polygons that cross sort right. Off draws them in the game's order.";
+    let mut rows = vec![out.switch(cx, ("depth", "Depth buffer"), &["depth"], s.depth, help, |t, v| t.s.depth = v)];
+    let (id, help) = (
+        ("stipple", "See-through polygons"),
+        "The checkerboard shadows and glass: an even blend, or the original pattern.",
+    );
+    rows.push(if temporal {
+        let list = vec![(false, "Even blend".to_string()), (true, "Checkerboard".to_string())];
+        out.pick(cx, id, &["stipple"], list, &s.stipple_keep, help, |t, v| t.s.stipple_keep = v)
+    } else {
+        out.unavailable(cx, id, &["stipple"], "Needs Shimmer reduction", help)
+    });
+    let (id, help) = (("crease", "Crease angle"), "Faces meeting more sharply than this keep a hard edge.");
+    rows.push(if s.shading == gpu::Shading::Flat {
+        out.unavailable(cx, id, &["crease"], "Lighting is Flat", help)
+    } else {
+        let game = view.game.map_or(romset::Shading::DEFAULT.crease, |g| g.shading.crease);
+        let mut list = vec![(gpu::CREASE_AUTO, format!("As the game ({game}°)"))];
+        list.extend(CREASES.iter().map(|c| (*c, format!("{c}°"))));
+        if !list.iter().any(|o| o.0 == s.crease) {
+            list.push((s.crease, format!("{}°", s.crease)));
+        }
+        out.pick(cx, id, &["crease"], list, &s.crease, help, |t, v| t.s.crease = v)
+    });
+    let why = if s.shading == gpu::Shading::Flat { "Lighting is Flat" } else { "Crease angle is 0°" };
+    let (id, help) = (
+        ("shading_fine", "Blend brightness levels"),
+        "No banding on large smooth surfaces. Off keeps the game's 64 levels.",
+    );
+    rows.push(if s.light_on() {
+        out.switch(cx, id, &["shading_fine"], s.shading_fine, help, |t, v| t.s.shading_fine = v)
+    } else {
+        out.unavailable(cx, id, &["shading_fine"], why, help)
+    });
+    let (id, help) = (
+        ("shading_balance", "Brightness balance"),
+        "Smooth surfaces as bright as the game's. Off, bumpy ones come out brighter.",
+    );
+    rows.push(if s.light_on() {
+        out.switch(cx, id, &["shading_balance"], s.shading_balance, help, |t, v| t.s.shading_balance = v)
+    } else {
+        out.unavailable(cx, id, &["shading_balance"], why, help)
+    });
+    out.group("Geometry", rows);
+}
+
+fn pack(cx: &Cx, out: &mut Out) {
+    let (s, view) = (cx.s, cx.view);
+    let list = vec![(false, "None".to_string()), (true, "On".to_string())];
+    let help = "Replacement textures from this game's texpack folder, if it has one.";
+    let mut row = out.pick(cx, ("pack", "Texture pack"), &["pack"], list, &s.pack, help, |t, v| t.s.pack = v);
+    if let (Entry::Row(row), true, Some(text)) = (&mut row, s.pack, view.pack) {
+        row.scope_line = Some(text.into());
+    }
+    let mut rows = vec![row];
+    let off = "Texture pack is off";
+    if cx.can_link() {
+        let (id, help) = (
+            ("link_pack", "Pack in link play"),
+            "Which of the split screen's views draw the pack. The game is the same either way.",
+        );
+        rows.push(if cx.playing_alone() {
+            out.unavailable(cx, id, &["link_pack"], "Not in a link game", help)
+        } else if !s.pack {
+            out.unavailable(cx, id, &["link_pack"], off, help)
+        } else {
+            let mut list = crate::link::PackViews::choices(view.link.unwrap_or(4));
+            if !list.iter().any(|o| o.0 == s.link_pack) {
+                list.push((s.link_pack, format!("Views {}", s.link_pack.name())));
+            }
+            out.pick(cx, id, &["link_pack"], list, &s.link_pack, help, |t, v| t.s.link_pack = v)
+        });
+    }
+    let (id, help) = (
+        ("tex_filter", "Texture filtering"),
+        "Of the pack's images: mipmaps stop shimmer far away, anisotropic adds sharpness.",
+    );
+    rows.push(if s.pack {
+        let mut list: Vec<(model2::enhance::TexFilter, String)> = crate::settings::tex_filters(view.max_anisotropy)
+            .iter()
+            .filter_map(|(label, v)| model2::enhance::TexFilter::parse(v).map(|f| (f, label.to_string())))
+            .collect();
+        if !list.iter().any(|o| o.0 == s.tex_filter) {
+            list.push((s.tex_filter, "Not on this GPU".into()));
+        }
+        out.pick(cx, id, &["tex_filter"], list, &s.tex_filter, help, |t, v| t.s.tex_filter = v)
+    } else {
+        out.unavailable(cx, id, &["tex_filter"], off, help)
+    });
+    let (id, help) = (("materials", "Material maps"), "The pack's normal maps: bumps lit by the game's own lights.");
+    rows.push(if !s.pack {
+        out.unavailable(cx, id, &["materials"], off, help)
+    } else if s.geo_chip {
+        out.unavailable(cx, id, &["materials"], "Needs the Native geometrizer", help)
+    } else {
+        let mut row = out.switch(cx, id, &["materials"], s.materials, help, |t, v| t.s.materials = v);
+        if let (Entry::Row(row), true, Some(text)) = (&mut row, s.materials, view.materials) {
+            row.scope_line = Some(text.into());
+        }
+        row
+    });
+    let (id, help) = (
+        ("materials_relief", "Material relief"),
+        "How strongly the bumps shade. Faithful keeps the game's own lighting sum.",
+    );
+    rows.push(if s.materials_on() && !s.geo_chip {
+        let mut list: Vec<(gpu::Relief, String)> =
+            RELIEF.iter().filter_map(|(text, v)| gpu::Relief::parse(v).map(|r| (r, text.to_string()))).collect();
+        if let Some(text) = custom_relief(s.materials_relief) {
+            list.push((s.materials_relief, text));
+        }
+        out.pick(cx, id, &["materials_relief"], list, &s.materials_relief, help, |t, v| t.s.materials_relief = v)
+    } else {
+        out.unavailable(cx, id, &["materials_relief"], "Material maps is off", help)
+    });
+    out.group("Texture pack", rows);
+}
+
+const LOOK_OFF: &str = "Comic look is off";
+
+/// The row of one of the look's values: a slider over its range.
+fn look_value(cx: &Cx, out: &mut Out, name: &str) -> Entry {
+    use model2::look::{Kind, Params};
+    let (i, p) = model2::look::param(name).expect("a look value");
+    let help = first_sentence(p.help);
+    let id = (p.name, p.label);
+    let keys: Keys = &["look_tuning"];
+    if !cx.s.look {
+        return out.unavailable(cx, id, keys, LOOK_OFF, &help);
+    }
+    // The values shown are the running look's: there is none without a game.
+    let now = match cx.view.look {
+        Some(look) => look.params.num(p.name),
+        None => Params::default().values[i],
+    };
+    if cx.view.look.is_none() {
+        return out.unavailable(cx, id, keys, "Set them in a game", &help);
+    }
+    let name: &'static str = p.name;
+    let tune = move |t: &mut super::Target, value: String| {
+        t.s.look_tuning.insert(name.to_string(), value);
+    };
+    let mut row = match p.kind {
+        Kind::Flag => {
+            out.switch(cx, id, keys, now >= 0.5, &help, move |t, on| tune(t, if on { "on" } else { "off" }.to_string()))
+        }
+        Kind::Steps => {
+            let mut list: Vec<(u32, String)> = vec![(0, "Off".into())];
+            list.extend((2..=p.max as u32).map(|n| (n, n.to_string())));
+            out.pick(cx, id, keys, list, &(now as u32), &help, move |t, v| tune(t, v.to_string()))
+        }
+        _ => {
+            let step = if p.max >= 1000.0 { 1000.0 } else { p.step };
+            let decimals = if step >= 1.0 { 0 } else { 2 };
+            let slider = Slider { min: p.min, max: p.max, step, value: now, decimals, ..Slider::default() };
+            out.slider(cx, id, keys, slider, &help, move |t, v| {
+                // To the thousandth, as the file writes it.
+                tune(t, format!("{}", (v * 1000.0).round() / 1000.0))
+            })
+        }
+    };
+    if let Entry::Row(row) = &mut row {
+        // One key holds every value: the mark is for the values tuned.
+        row.changed = row.changed.take().filter(|_| cx.s.look_tuning.contains_key(name));
+    }
+    row
+}
+
+fn look_group(cx: &Cx, out: &mut Out, title: &str, names: &[&str]) {
+    let rows = names.iter().map(|n| look_value(cx, out, n)).collect();
+    out.group(title, rows);
+}
+
+fn comic_lines(cx: &Cx, out: &mut Out) {
+    let help = "Ink outlines, flat bands of light and halftone dots.";
+    let on = out.switch(cx, ("look", "Comic look"), &["look"], cx.s.look, help, |t, v| t.s.look = v);
+    out.group("Comic look", vec![on]);
+    let lines = ["outline", "outline_weight", "outline_opacity", "outline_depth", "outline_ids", "outline_silhouette"];
+    look_group(cx, out, "Lines", &lines);
+    look_group(cx, out, "Distance and rim", &["outline_fade_near", "outline_fade_far", "rim"]);
+}
+
+fn comic_shading(cx: &Cx, out: &mut Out) {
+    look_group(cx, out, "Bands", &["toon_steps", "toon_floor", "toon_cut", "toon_gain"]);
+    look_group(cx, out, "Dots", &["halftone", "halftone_pitch", "halftone_ramp", "halftone_angle"]);
+    let speed = look_value(cx, out, "speed_lines");
+    let (id, help) = (("look_reset", "Back to the look's values"), "Drops every value changed here.");
+    let reset = if !cx.s.look {
+        out.unavailable(cx, id, &[], LOOK_OFF, help)
+    } else if cx.s.look_tuning.is_empty() {
+        out.unavailable(cx, id, &[], "Nothing changed", help)
+    } else {
+        out.row(cx, Row::action(id.0, id.1, "", false).help(help), &[], |t, did| {
+            if matches!(did, Did::Activate) {
+                t.s.look_tuning.clear();
+            }
+        })
+    };
+    out.group("More", vec![speed, reset]);
 }

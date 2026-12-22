@@ -124,7 +124,9 @@ fn frame(kit: &mut Kit, ctx: &egui::Context, s: &mut Sound, pad: &[(crate::launc
 
 Then add a scene to `crates/play/src/kit/gallery/sample.rs` if it shows a state
 the gallery lacks, look at it, and hold the page to the limits with
-`kit::limits::problems(&[screen], &[])` in a test.
+`kit::limits::problems(&[screen], &[])` in a test. Only the pages a test gives to
+`limits::problems` are checked for names and choices that fit; the settings
+screen's are in `pages/tests.rs`, which also checks that nothing is cut short.
 
 ## Events
 

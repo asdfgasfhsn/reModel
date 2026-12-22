@@ -5,6 +5,16 @@
 
 use crate::settings::{GameSettings, Preset, MAX_RUN_AHEAD};
 
+/// A strength row's choices, with the one set by flag or file that isn't
+/// among them.
+pub fn with_current(list: &[(u8, &str)], now: u8) -> Vec<(u8, String)> {
+    let mut out: Vec<(u8, String)> = list.iter().map(|(n, t)| (*n, t.to_string())).collect();
+    if !out.iter().any(|o| o.0 == now) {
+        out.push((now, format!("{now}%")));
+    }
+    out
+}
+
 /// The CRT row's choices (strength in percent, label).
 pub const CRT: [(u8, &str); 4] = [(0, "Off"), (30, "Light"), (60, "Medium"), (100, "Strong")];
 
@@ -125,10 +135,9 @@ pub fn run_ahead_note(room: Option<u32>, max: u32, chosen: u32) -> Option<String
     })
 }
 
-/// The help line of the run-ahead row: what it does for `game`, what this
-/// computer can do (`room`), and whether it was switched off.
-pub fn run_ahead_help(game: Option<&romset::Game>, dropped: bool, room: Option<u32>, chosen: u32) -> String {
-    let mut text = match game {
+/// The help line of the run-ahead row: what it does for `game`.
+pub fn run_ahead_help(game: Option<&romset::Game>) -> String {
+    match game {
         None => "Hides input lag at the cost of CPU time.".to_string(),
         Some(g) if g.run_ahead_max > g.input_lag => format!(
             "Hides a frame of lag from the punches; the stick has none, so it judders. About {}x the CPU time.",
@@ -140,15 +149,7 @@ pub fn run_ahead_help(game: Option<&romset::Game>, dropped: bool, room: Option<u
             frames(g.input_lag as u32),
             g.run_ahead_max + 1
         ),
-    };
-    if let Some(note) = run_ahead_note(room, run_ahead_max(game), chosen) {
-        text += " ";
-        text += &note;
     }
-    if dropped {
-        text += " Switched off: it could not keep up. Choose it again to retry.";
-    }
-    text
 }
 
 fn frames(n: u32) -> String {
@@ -220,28 +221,19 @@ mod tests {
 
     #[test]
     fn run_ahead_help_says_what_it_does_for_the_game() {
-        let help = |id: &str, dropped| run_ahead_help(romset::games::playable(id), dropped, None, 0);
-        let h = help("sgt24h", false);
+        let help = |id: &str| run_ahead_help(romset::games::playable(id));
+        let h = help("sgt24h");
         assert!(h.contains("3 frames") && h.contains("4 frames"), "{h}");
-        let h = help("stcc", false);
+        let h = help("stcc");
         assert!(h.contains("1 frame") && !h.contains("1 frames"), "{h}");
         for id in ["schamp", "lastbrnx"] {
-            let h = help(id, false);
+            let h = help(id);
             assert!(h.contains("punches") && h.contains("judder"), "{id}: {h}");
         }
-        assert!(!help("stcc", false).contains("too slow") && !help("stcc", false).contains("could not keep up"));
-        assert!(help("stcc", true).contains("could not keep up"));
-        assert!(run_ahead_help(None, false, None, 0).contains("input lag"));
+        assert!(run_ahead_help(None).contains("input lag"));
         assert_eq!(run_ahead_max(romset::games::playable("sgt24h")), 3);
         assert_eq!(run_ahead_max(romset::games::playable("hotd")), 0);
         assert!(!run_ahead_shown(romset::games::playable("hotd")));
         assert!(run_ahead_shown(romset::games::playable("sgt24h")));
-        // With an estimate, the line says what the machine can do.
-        let sgt = romset::games::playable("sgt24h");
-        let h = run_ahead_help(sgt, false, Some(2), 0);
-        assert!(h.contains("4 frames") && h.ends_with("about 2."), "{h}");
-        let h = run_ahead_help(sgt, false, Some(0), 3);
-        assert!(h.contains("too slow for run-ahead"), "{h}");
-        assert!(run_ahead_help(sgt, false, Some(1), 3).contains("3 is more"));
     }
 }

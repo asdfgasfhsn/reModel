@@ -3,6 +3,12 @@
 //! its groups each frame from the settings and says what each row does; this
 //! module shows the page and applies what the player did. The sections draw
 //! nothing themselves (docs/ui-kit.md).
+//!
+//! The Esc menu's Picture page and its Advanced page
+//! ([`menu::Page::Picture`], [`menu::Page::Advanced`]) repeat rows of the
+//! Picture, Screen and Speed sections: they are how the picture is tuned over
+//! the game until the live dock takes over, and go away with it (stage K5).
+//! A setting's one home is its row here.
 
 pub(crate) mod controls;
 mod game;
@@ -11,14 +17,18 @@ mod screen;
 mod sound;
 mod speed;
 mod system;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+pub use tests::gallery_screens;
 
 use crate::joy::source::Id;
 use crate::joy::{Joy, Notice};
-use crate::kit::spec::{Entry, Group, Layout, Page, Row, Screen, Tab};
-use crate::kit::{Event, Input, Kit, Source, Toast, Value};
+use crate::kit::spec::{Card, Control, Entry, Group, Layout, Over, Page, Question, Row, Screen, Slider, Tab, Toast};
+use crate::kit::{Event, Input, Kit, Source, Value};
 use crate::launcher::Nav;
-use crate::menu::{self, Action, Prefs, View};
-use crate::settings::{GameSettings, Settings};
+use crate::menu::{self, Action, PictureState, Prefs, View};
+use crate::settings::{GameSettings, Preset, Settings};
 use controls::{Controls, Outcome, Rumble};
 use romset::bindings::Capture;
 use romset::Bindings;
@@ -61,20 +71,56 @@ impl Section {
     }
 }
 
+/// The settings a row stands for.
+type Keys = &'static [&'static str];
+
 /// What a section reads to build its groups.
 struct Cx<'a> {
     s: &'a GameSettings,
     view: &'a View<'a>,
+    /// The player-wide settings (None: no row for it).
+    fullscreen: bool,
+    overlay: Option<crate::overlay::Setting>,
+    vrr: Option<bool>,
+    /// Where in the section: Picture's Fine tuning and its tab.
+    fine: Option<usize>,
+}
+
+impl Cx<'_> {
+    /// The game shown, and whether it can be played linked.
+    fn can_link(&self) -> bool {
+        self.view.game.is_none_or(|g| crate::link::play_for(g.id).is_some())
+    }
+
+    /// A game is running, and it is not a link game.
+    fn playing_alone(&self) -> bool {
+        self.view.playing.is_some() && self.view.link.is_none()
+    }
+
+    /// The game's own value for any of `keys`.
+    fn own(&self, keys: Keys) -> bool {
+        let Some(i) = self.view.inherit else { return false };
+        match keys {
+            ["preset", ..] => i.own_picture(),
+            _ => keys.iter().any(|k| i.is_own(k)),
+        }
+    }
 }
 
 /// What a row's effect can change.
 struct Target<'a, 'p> {
     s: &'a mut GameSettings,
-    #[allow(dead_code)] // For the Screen and Speed pages' player-wide rows.
     prefs: &'a mut Prefs<'p>,
     actions: &'a mut Vec<Action>,
+    /// The style's stash, for choosing Custom again.
+    picture: &'a mut PictureState,
+    game: Option<&'static romset::Game>,
     /// Leave for one of the menu's own pages; Back there returns here.
-    goto: Option<(menu::Page, menu::Tab)>,
+    goto: Option<menu::Page>,
+    /// Open Picture's Fine tuning.
+    fine: bool,
+    /// Ask before erasing the game's records.
+    ask_factory: bool,
 }
 
 /// What the player did with a row.
@@ -85,25 +131,108 @@ enum Did {
 
 type Act = Box<dyn Fn(&mut Target, &Did)>;
 
+struct Wired {
+    id: String,
+    keys: Keys,
+    act: Act,
+}
+
 /// What a section makes of itself: the page's groups and what each row does.
 #[derive(Default)]
 struct Out {
     page: Page,
-    acts: Vec<(String, Act)>,
+    wired: Vec<Wired>,
 }
 
 impl Out {
-    /// `row`, and what `act` does when the player changes or follows it.
-    fn row(&mut self, row: Row, act: impl Fn(&mut Target, &Did) + 'static) -> Entry {
-        self.acts.push((row.id.clone(), Box::new(act)));
+    /// `row`, standing for the settings `keys`, and what `act` does when the
+    /// player changes or follows it. A row the game has its own value for is
+    /// marked.
+    fn row(&mut self, cx: &Cx, mut row: Row, keys: Keys, act: impl Fn(&mut Target, &Did) + 'static) -> Entry {
+        if cx.own(keys) && row.unavailable.is_none() {
+            row.changed = Some("This game".into());
+        }
+        if cx.view.inherit.is_some() && !keys.is_empty() && row.scope_line.is_none() {
+            let line = if cx.own(keys) { "This game has its own." } else { "Not changed for this game." };
+            row.scope_line = Some(line.into());
+        }
+        self.wired.push(Wired { id: row.id.clone(), keys, act: Box::new(act) });
         Entry::Row(row)
     }
 
+    /// One of `options` by name: a Switch of two, a Stepper of up to six, a
+    /// List of more or of longer names.
+    #[allow(clippy::too_many_arguments)]
+    fn pick<T: Clone + PartialEq + 'static>(
+        &mut self,
+        cx: &Cx,
+        (id, name): (&str, &str),
+        keys: Keys,
+        options: Vec<(T, String)>,
+        current: &T,
+        help: &str,
+        set: impl Fn(&mut Target, T) + 'static,
+    ) -> Entry {
+        let at = options.iter().position(|o| o.0 == *current).unwrap_or(0);
+        let names: Vec<String> = options.iter().map(|o| o.1.clone()).collect();
+        let short = names.iter().all(|n| n.chars().count() <= crate::kit::limits::CHOICE);
+        let control = match names.len() {
+            2 if names.concat().chars().count() <= crate::kit::limits::SWITCH_NAMES => {
+                Control::Switch { names: [names[0].clone(), names[1].clone()], at }
+            }
+            3..=6 if short => Control::Stepper { choices: names, at },
+            _ => Control::List { choices: names, at },
+        };
+        self.row(cx, Row::new(id, name, control).help(help), keys, move |t, did| {
+            if let Did::Set(Value::Index(i)) = did {
+                if let Some(o) = options.get(*i) {
+                    set(t, o.0.clone());
+                }
+            }
+        })
+    }
+
+    /// Off or On.
+    fn switch(
+        &mut self,
+        cx: &Cx,
+        row: (&str, &str),
+        keys: Keys,
+        on: bool,
+        help: &str,
+        set: impl Fn(&mut Target, bool) + 'static,
+    ) -> Entry {
+        let options = vec![(false, "Off".to_string()), (true, "On".to_string())];
+        self.pick(cx, row, keys, options, &on, help, set)
+    }
+
+    fn slider(
+        &mut self,
+        cx: &Cx,
+        (id, name): (&str, &str),
+        keys: Keys,
+        slider: Slider,
+        help: &str,
+        set: impl Fn(&mut Target, f32) + 'static,
+    ) -> Entry {
+        self.row(cx, Row::new(id, name, Control::Slider(slider)).help(help), keys, move |t, did| {
+            if let Did::Set(Value::Number(v)) = did {
+                set(t, *v);
+            }
+        })
+    }
+
+    /// A row that can't be changed now: `why` in place of its value.
+    fn unavailable(&mut self, cx: &Cx, (id, name): (&str, &str), keys: Keys, why: &str, help: &str) -> Entry {
+        let row = Row::new(id, name, Control::Nothing).unavailable(why).help(help);
+        self.row(cx, row, keys, |_, _| {})
+    }
+
     /// A row that opens one of the menu's own pages.
-    fn goto(&mut self, row: Row, page: menu::Page, tab: menu::Tab) -> Entry {
-        self.row(row, move |t, did| {
+    fn goto(&mut self, cx: &Cx, row: Row, page: menu::Page) -> Entry {
+        self.row(cx, row, &[], move |t, did| {
             if matches!(did, Did::Activate) {
-                t.goto = Some((page, tab));
+                t.goto = Some(page);
             }
         })
     }
@@ -113,6 +242,39 @@ impl Out {
             self.page.groups.push(Group::new(title, entries));
         }
     }
+
+    /// A line under every setting's help that has none of its own (the games
+    /// that keep their own values).
+    fn note(&mut self, note: &str) {
+        for group in &mut self.page.groups {
+            for entry in &mut group.entries {
+                if let Entry::Row(row) = entry {
+                    let setting = !matches!(row.control, Control::Link { .. } | Control::Info { .. });
+                    if setting && row.scope_line.is_none() {
+                        row.scope_line = Some(note.to_string());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The preset cards of the picture's styles.
+fn style_cards() -> Vec<Card> {
+    Preset::ALL
+        .iter()
+        .map(|p| {
+            let note = match p {
+                Preset::Original => "As the cabinet",
+                Preset::Sharp => "Clean and crisp",
+                Preset::Enhanced => "Recommended",
+                Preset::Crt => "Arcade monitor",
+                Preset::Comic => "Ink and dots",
+                Preset::Custom => "Your own mix",
+            };
+            Card::new(p.label(), note)
+        })
+        .collect()
 }
 
 /// Where to go when the settings screen is left.
@@ -120,7 +282,7 @@ impl Out {
 pub enum Leave {
     Back,
     /// One of the menu's own pages, to come back from.
-    To(menu::Page, menu::Tab),
+    To(menu::Page),
     /// The controller check, to come back from.
     Check,
 }
@@ -137,6 +299,10 @@ pub struct Devices<'a> {
 pub struct Pages {
     kit: Kit,
     section: Section,
+    /// Picture's Fine tuning is open, on this tab.
+    fine: Option<usize>,
+    /// Factory settings is asking.
+    asking: bool,
     /// The pad's presses for the next frame, each with whether it repeats.
     pad: Vec<(Nav, bool)>,
     controls: Controls,
@@ -169,6 +335,8 @@ impl Pages {
     /// Open on `section`, the hint bar naming the pad's buttons or the keys.
     pub fn open(&mut self, section: Section, pad: bool) {
         self.section = section;
+        self.fine = None;
+        self.asking = false;
         self.controls.fresh();
         (self.stand_in, self.stale) = (None, true);
         self.look = section == Section::Controls;
@@ -186,6 +354,7 @@ impl Pages {
     pub fn hide(&mut self) {
         self.kit.hide();
         self.pad.clear();
+        self.asking = false;
         self.caught.clear();
         self.back = None;
     }
@@ -250,8 +419,15 @@ impl Pages {
         self.kit.holds_keys()
     }
 
-    fn build(&self, s: &GameSettings, view: &View) -> (Page, Vec<(String, Act)>) {
-        let cx = Cx { s, view };
+    fn build(&self, s: &GameSettings, prefs: &Prefs, view: &View) -> (Screen, Vec<Wired>) {
+        let cx = Cx {
+            s,
+            view,
+            fullscreen: *prefs.fullscreen,
+            overlay: prefs.overlay.as_deref().copied(),
+            vrr: prefs.vrr.as_deref().copied(),
+            fine: self.fine,
+        };
         let mut out = Out::default();
         match self.section {
             Section::Picture => picture::build(&cx, &mut out),
@@ -263,11 +439,36 @@ impl Pages {
             Section::Game => game::build(&cx, &mut out),
             Section::System => system::build(&cx, &mut out),
         }
-        (out.page, out.acts)
+        // Which games keep their own values, on the defaults every game
+        // starts from.
+        if let Some(sv) = view.system {
+            let note = match self.section {
+                Section::Picture => Some(sv.picture_note()),
+                Section::Screen => Some(sv.keepers_note(1)),
+                Section::Speed => Some(sv.keepers_note(2)),
+                Section::Sound => Some(sv.keepers_note(3)),
+                Section::Game => Some(sv.keepers_note(4)),
+                Section::Controls | Section::System => None,
+            };
+            if let Some(note) = note.filter(|n| !n.is_empty()) {
+                out.note(&note);
+            }
+        }
+        let Out { page, wired } = out;
+        let over = self.asking.then(|| {
+            Over::Question(Question {
+                title: "Factory settings".into(),
+                sentence: "This game's high scores, records and settings are erased, and it starts again.".into(),
+                buttons: ["Erase and reset".into(), "Keep them".into()],
+                safe: 1,
+            })
+        });
+        (Screen { layout: Layout::Page(page), over }, wired)
     }
 
     /// One frame: draw the page, apply what the player did to `settings` and
     /// `prefs`, ask for the rest in `actions`, and say whether to leave.
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -276,10 +477,11 @@ impl Pages {
         view: &View,
         devices: Option<Devices>,
         actions: &mut Vec<Action>,
+        picture: &mut PictureState,
     ) -> Option<Leave> {
         let now = Instant::now();
         let mut leave = None;
-        let (mut page, acts) = self.build(settings, view);
+        let (built, wired) = self.build(settings, prefs, view);
         // Lend the Controls section what it works on.
         let (mut joy, mut bindings) = devices.map_or((None, None), |d| (Some(d.joy), d.bindings));
         if let (Some(joy), None) = (&joy, &bindings) {
@@ -320,8 +522,7 @@ impl Pages {
             }
             waiting = Controls::attention(v.joy, v.b);
         }
-        let mut screen =
-            screen.unwrap_or_else(|| Screen { layout: Layout::Page(std::mem::take(&mut page)), over: None });
+        let mut screen = screen.unwrap_or(built);
         if let Layout::Page(p) = &mut screen.layout {
             dress(self.section, p, view, waiting);
         }
@@ -330,7 +531,17 @@ impl Pages {
         }
         let pad = std::mem::take(&mut self.pad);
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
-        let shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held });
+        // The pad's X drops the game's own value (the keyboard's Del does).
+        let drop_own = (pad.iter().any(|p| p.0 == Nav::Saves) && !self.kit.holds_keys())
+            .then(|| self.kit.focused_row(&screen).map(str::to_string))
+            .flatten();
+        let mut shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held });
+        if let (Some(id), Layout::Page(page)) = (drop_own, &screen.layout) {
+            let rows = page.groups.iter().flat_map(|g| &g.entries);
+            if rows.into_iter().any(|e| matches!(e, Entry::Row(r) if r.id == id && r.changed.is_some())) {
+                shown.events.push(Event::Remove(id));
+            }
+        }
         self.focused = self.kit.focused_row(&screen).map(String::from);
 
         // What Controls makes of it; the rest is for the rows below.
@@ -365,34 +576,90 @@ impl Pages {
                 Outcome::KeepBindings => actions.push(Action::Bindings),
                 Outcome::TestRumble => actions.push(Action::TestRumble(settings.ff_gain)),
                 Outcome::Check => leave = Some(Leave::Check),
-                Outcome::Players => leave = Some(Leave::To(menu::Page::Players, menu::Tab::Display)),
+                Outcome::Players => leave = Some(Leave::To(menu::Page::Players)),
                 Outcome::Leave => leave = Some(Leave::Back),
                 Outcome::Pass(e) => events.push(e),
             }
         }
-        let mut target = Target { s: settings, prefs, actions, goto: None };
+        let was = settings.preset;
+        let game = view.game;
+        let mut target =
+            Target { s: settings, prefs, actions, picture, game, goto: None, fine: false, ask_factory: false };
+        let mut changed = false;
         for event in events {
             let (id, did) = match event {
+                Event::Back if self.asking => {
+                    self.asking = false;
+                    continue;
+                }
+                Event::Back if self.fine.is_some() => {
+                    self.fine = None;
+                    self.kit.focus(picture::FINE);
+                    continue;
+                }
                 Event::Back => {
                     leave = Some(Leave::Back);
+                    continue;
+                }
+                Event::Button(i) if self.asking => {
+                    self.asking = false;
+                    if i == 0 {
+                        target.actions.push(Action::Factory);
+                    }
                     continue;
                 }
                 Event::Section(i) => {
                     self.section = Section::ALL[i.min(Section::ALL.len() - 1)];
                     self.stale = true;
+                    self.fine = None;
+                    continue;
+                }
+                Event::SubTab(i) => {
+                    self.fine = self.fine.map(|_| i);
                     continue;
                 }
                 Event::Set(id, value) => (id, Did::Set(value)),
                 Event::Activate(id) => (id, Did::Activate),
+                Event::Remove(id) => {
+                    if let (Some(w), Some(inherit)) = (wired.iter().find(|w| w.id == id), view.inherit) {
+                        for key in w.keys {
+                            target.s.set(key, &inherit.system.get(key));
+                        }
+                        if !w.keys.is_empty() {
+                            target.actions.push(Action::ResetKeys(w.keys.to_vec()));
+                            let toast = Toast {
+                                id: "removed".into(),
+                                word: "Removed".into(),
+                                text: "This game's own setting".into(),
+                                button: None,
+                            };
+                            self.kit.toast(ctx, toast);
+                        }
+                    }
+                    continue;
+                }
                 _ => continue,
             };
-            if let Some((_, act)) = acts.iter().find(|a| a.0 == id) {
-                act(&mut target, &did);
+            if let Some(w) = wired.iter().find(|w| w.id == id) {
+                (w.act)(&mut target, &did);
+                changed = true;
             }
         }
+        if changed {
+            // A style whose picture rows no longer all match is Custom, from
+            // the style it was.
+            *target.s = target.s.clone().settled(game);
+            if was != Preset::Custom && target.s.preset == Preset::Custom {
+                target.picture.base = Some(was);
+            }
+        }
+        if target.fine {
+            self.fine = Some(0);
+        }
+        self.asking |= target.ask_factory;
         // The next frame shows what changed.
         ctx.request_repaint();
-        let leave = target.goto.map(|(page, tab)| Leave::To(page, tab)).or(leave);
+        let leave = target.goto.map(Leave::To).or(leave);
         if let (Some(_), Some(joy)) = (leave, joy) {
             self.controls.close(joy);
         }

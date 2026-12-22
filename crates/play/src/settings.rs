@@ -159,14 +159,6 @@ impl Aspect {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Aspect::Fit => "Fill the screen",
-            Aspect::Four3 => "4:3",
-            Aspect::Wide169 => "16:9",
-        }
-    }
-
     /// `true`/`false` (and `fit`, `4:3`) as the files and `--aspect` write them, and `16:9`.
     pub fn parse(v: &str) -> Option<Aspect> {
         match v.trim() {
@@ -1731,6 +1723,7 @@ impl Settings {
     /// How many of `set`'s settings differ from the system's, as the
     /// footer says: the picture's rows (a style and what it sets) count
     /// as one.
+    #[cfg(test)]
     pub fn differing(&mut self, set: &str) -> usize {
         let mine = self.resolve(set).0;
         let system = self.system_for(set);
@@ -1755,6 +1748,7 @@ impl Settings {
     }
 
     /// Drop `set`'s own settings: it plays with the defaults for all games.
+    #[cfg(test)]
     pub fn reset_game(&mut self, set: &str) {
         self.reread(set);
         let was = std::mem::take(self.game_layer(set));

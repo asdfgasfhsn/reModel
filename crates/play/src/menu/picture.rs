@@ -17,7 +17,7 @@
 use super::{custom_relief, pill, regions, shading_hint, side_panel, Menu, Page, PanelSpec, Step, View};
 use super::{CREASES, RELIEF};
 use crate::focus::Focus;
-use crate::hints::{style_line, style_tag, BLOOM, BLOOM_HELP, CRT, CRT_HELP};
+use crate::hints::{style_line, style_tag, with_current, BLOOM, BLOOM_HELP, CRT, CRT_HELP};
 use crate::launcher::{Nav, DIM};
 use crate::settings::{GameSettings, Preset, BEZEL_KEYS, PICTURE_KEYS, PRESET_KEYS, SCREEN_KEYS};
 use crate::theme::{self, Chip};
@@ -25,7 +25,7 @@ use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Shape, 
 
 /// What the pages keep between frames.
 #[derive(Default)]
-pub(super) struct State {
+pub(crate) struct State {
     /// The focus on each page.
     focus: Focus,
     adv_focus: Focus,
@@ -41,13 +41,40 @@ pub(super) struct State {
     stash: Option<(GameSettings, Option<Preset>)>,
     /// The style the Custom settings came from, once it was changed under
     /// a style.
-    pub(super) base: Option<Preset>,
+    pub(crate) base: Option<Preset>,
     /// Where to show the "before" picture this frame, if Compare is up:
     /// x, y, width, height in window pixels.
     pub wipe_rect: Option<(u32, u32, u32, u32)>,
 }
 
 impl State {
+    /// Choose style `p` for `s`: its rows, or for Custom the last ones the
+    /// player made (kept when another style was chosen over them).
+    pub(crate) fn choose_style(&mut self, s: &mut GameSettings, p: Preset, game: Option<&romset::Game>) {
+        if p == s.preset {
+            return;
+        }
+        if s.preset == Preset::Custom {
+            self.stash = Some((s.clone(), self.base));
+        }
+        if p == Preset::Custom {
+            let from = s.preset;
+            match self.stash.clone() {
+                Some((c, base)) => {
+                    for k in PRESET_KEYS {
+                        s.set(k, &c.get(k));
+                    }
+                    self.base = base;
+                }
+                None => self.base = Some(from),
+            }
+            s.preset = Preset::Custom;
+        } else {
+            s.apply_preset(p, game);
+            self.base = None;
+        }
+    }
+
     /// Whether Compare's divider is up on `page`.
     pub fn comparing(&self, page: Page) -> bool {
         self.compare && page == Page::Picture
@@ -81,33 +108,6 @@ impl Menu {
             return s.preset;
         }
         self.picture.base.unwrap_or_else(|| nearest_style(s, game))
-    }
-
-    /// Choose style `p` for `s`: its rows, or for Custom the last ones the
-    /// player made (kept when another style was chosen over them).
-    fn choose_style(&mut self, s: &mut GameSettings, p: Preset, game: Option<&romset::Game>) {
-        if p == s.preset {
-            return;
-        }
-        if s.preset == Preset::Custom {
-            self.picture.stash = Some((s.clone(), self.picture.base));
-        }
-        if p == Preset::Custom {
-            let from = s.preset;
-            match self.picture.stash.clone() {
-                Some((c, base)) => {
-                    for k in PRESET_KEYS {
-                        s.set(k, &c.get(k));
-                    }
-                    self.picture.base = base;
-                }
-                None => self.picture.base = Some(from),
-            }
-            s.preset = Preset::Custom;
-        } else {
-            s.apply_preset(p, game);
-            self.picture.base = None;
-        }
     }
 
     /// The picture styles.
@@ -205,7 +205,7 @@ impl Menu {
             self.picture.wipe = 0.5;
         }
         if let Some(p) = chosen {
-            self.choose_style(settings, p, view.game);
+            self.picture.choose_style(settings, p, view.game);
         }
         if to_advanced || back {
             self.picture.wipe_rect = None;
@@ -544,7 +544,7 @@ pub(super) fn has_art(view: &View) -> bool {
 }
 
 /// What the Frame lighting row says where the window's surface cannot be copied from.
-const LIGHT_UNAVAILABLE: &str = "Unavailable";
+pub(crate) const LIGHT_UNAVAILABLE: &str = "Unavailable";
 
 /// Why each Bezel row cannot do anything now (docs/bezels-reference.md, "Bezel settings"), in
 /// the page's order: Frame, Edge glow, Frame lighting, Frame fit, Side
@@ -552,7 +552,7 @@ const LIGHT_UNAVAILABLE: &str = "Unavailable";
 /// value and its stored setting kept; None: the row applies. Frame alone
 /// decides whether art is drawn, so the rows that belong to the frame look
 /// at it first.
-pub(super) fn bezel_dims(st: &GameSettings, view: &View) -> [Option<&'static str>; 5] {
+pub(crate) fn bezel_dims(st: &GameSettings, view: &View) -> [Option<&'static str>; 5] {
     let art = has_art(view);
     let on = st.bezel;
     // A frame file of the player's is in use (System settings has none to ask).
@@ -691,7 +691,7 @@ pub(super) fn screen_shape_row(ui: &mut egui::Ui, adv: &mut Adv, st: &mut GameSe
 }
 
 /// The Screen shape row's help (also on Settings, Display).
-pub(super) const SHAPE_HELP: &str = "The shape of the game's picture. The frame widens to fit it. Fill the screen \
+pub(crate) const SHAPE_HELP: &str = "The shape of the game's picture. The frame widens to fit it. Fill the screen \
     picks the shape at which picture and frame together fill this display.";
 
 /// The Advanced page's Frame group: what a frame does for a picture shaped unlike its window,
@@ -1011,16 +1011,6 @@ fn group(ui: &mut egui::Ui, text: &str) {
     ui.add_space(4.0 * s);
 }
 
-/// The strength rows' choices, with the one set by flag or file that isn't
-/// among them.
-fn with_current(list: &[(u8, &str)], now: u8) -> Vec<(u8, String)> {
-    let mut out: Vec<(u8, String)> = list.iter().map(|(n, t)| (*n, t.to_string())).collect();
-    if !out.iter().any(|o| o.0 == now) {
-        out.push((now, format!("{now}%")));
-    }
-    out
-}
-
 /// The height the render resolutions are listed for when the picture's is
 /// not known (no game running).
 const RENDER_FALLBACK_HEIGHT: u32 = 1080;
@@ -1029,7 +1019,7 @@ const RENDER_FALLBACK_HEIGHT: u32 = 1080;
 /// most lines first: the screen's own, 75%, 67%, 50% and the board's
 /// multiples that are smaller than the picture. With temporal smoothing,
 /// whose upscaler draws no smaller than half, none under 50%.
-pub(super) fn render_choices(height: u32, temporal: bool) -> Vec<gpu::RenderRes> {
+pub(crate) fn render_choices(height: u32, temporal: bool) -> Vec<gpu::RenderRes> {
     use gpu::RenderRes::{Board, Percent, Screen};
     let mut list = vec![Screen, Percent(75), Percent(67), Percent(50)];
     let line = model2::video::HEIGHT as u32;
@@ -1043,7 +1033,7 @@ pub(super) fn render_choices(height: u32, temporal: bool) -> Vec<gpu::RenderRes>
 
 /// A render resolution's value as the row shows it. Its size, which does
 /// not fit beside the label, starts the help line (`render_help`).
-pub(super) fn render_label(r: gpu::RenderRes) -> String {
+pub(crate) fn render_label(r: gpu::RenderRes) -> String {
     match r {
         gpu::RenderRes::Screen => "Screen's".into(),
         gpu::RenderRes::Percent(n) => format!("{n}%"),
@@ -1052,7 +1042,7 @@ pub(super) fn render_label(r: gpu::RenderRes) -> String {
 }
 
 /// The render resolution row's help and its second, dim line.
-pub(super) fn render_help(r: gpu::RenderRes, screen: Option<(u32, u32)>, temporal: bool) -> (String, &'static str) {
+pub(crate) fn render_help(r: gpu::RenderRes, screen: Option<(u32, u32)>, temporal: bool) -> (String, &'static str) {
     let Some((w, h)) = screen else {
         return match r {
             gpu::RenderRes::Screen => ("Draws the 3D with your screen's own pixels. Lower is easier on the GPU.".into(), "For mini PCs and older graphics cards."),
@@ -1407,7 +1397,7 @@ fn look_rows(ui: &mut egui::Ui, adv: &mut Adv, s: &mut GameSettings, look: &mode
 
 /// The Lighting row's dim note when the setting isn't doing what it says
 /// (`shading_hint`'s cases that matter).
-fn lighting_note(s: &GameSettings) -> &'static str {
+pub(crate) fn lighting_note(s: &GameSettings) -> &'static str {
     match shading_hint(s) {
         h if s.shading != gpu::Shading::Flat && (s.crease == 0 || s.geo_chip) => h,
         _ => "",

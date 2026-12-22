@@ -147,11 +147,9 @@ pub enum Action {
     AskQuit,
     /// Open it on one of the selected game's pages (the game page's
     /// Game settings rows); going back closes it.
-    SettingsAt(menu::Page, menu::Tab),
+    GameSettings,
     /// Close it (Esc, Start).
     CloseSettings,
-    /// Drop the game's own settings (the menu's "Reset all to system").
-    ResetGame(String),
     /// Look for games in this ROM folder.
     Rescan(String),
     /// The player's name for network link play was edited.
@@ -229,19 +227,8 @@ pub struct View<'a> {
     /// The menu up reads Esc and Start itself (the settings screen).
     pub menu_owns_keys: bool,
     /// What the selected game's settings are now, for the game page's rows.
-    pub settings: SettingsLine,
-}
-
-/// The selected game's settings in a few words each.
-#[derive(Clone, Debug, Default)]
-pub struct SettingsLine {
-    pub picture: String,
-    pub sound: String,
-    pub speed: String,
-    /// The Free play setting's label, for a game that has one.
-    pub free_play: Option<String>,
-    /// How the game is shown: its aspect.
-    pub display: String,
+    /// The selected game's picture style.
+    pub picture: &'static str,
 }
 
 /// The preview as a texture, and where the game's picture is in it.
@@ -312,7 +299,7 @@ pub(crate) enum Click {
     /// Start from a save slot.
     Load(Start),
     /// Open the menu on a page of the game's settings.
-    SettingsAt(menu::Page, menu::Tab),
+    GameSettings,
 }
 
 pub struct Launcher {
@@ -1015,7 +1002,7 @@ impl Launcher {
                 }
             }
             Click::Load(from) => actions.extend(set.map(|set| Action::Play { set, from })),
-            Click::SettingsAt(page, tab) => actions.push(Action::SettingsAt(page, tab)),
+            Click::GameSettings => actions.push(Action::GameSettings),
         }
     }
 
@@ -1908,7 +1895,7 @@ mod tests {
             menu_open,
             capturing: false,
             menu_owns_keys: false,
-            settings: SettingsLine::default(),
+            picture: "",
         }
     }
 
@@ -2875,27 +2862,6 @@ mod tests {
     }
 
     #[test]
-    fn game_settings_rows_open_the_menu_pages() {
-        let mut r = Rig::new(&SET, &["hotd"]);
-        r.press(1, Nav::Accept);
-        // (Play, Players, Saves, Game settings: hotd has no versions and does not link.)
-        r.press(3, Nav::Down).press(1, Nav::Accept);
-        assert_eq!(level(&r), Some(page::Level::Settings));
-        for text in ["Picture", "Controls", "Display", "Sound", "Speed and latency"] {
-            assert!(r.shows(text), "{text}: {:?}", r.texts());
-        }
-        assert!(!r.shows("Use the settings for all games"), "{:?}", r.texts());
-        r.press(1, Nav::Accept);
-        assert!(r.actions.iter().any(|a| matches!(a, Action::SettingsAt(menu::Page::Picture, _))));
-        r.actions.clear();
-        r.press(2, Nav::Down).press(1, Nav::Accept);
-        assert!(r.actions.iter().any(|a| matches!(a, Action::SettingsAt(menu::Page::Settings, menu::Tab::Display))));
-        r.actions.clear();
-        r.press(1, Nav::Down).press(1, Nav::Accept);
-        assert!(r.actions.iter().any(|a| matches!(a, Action::SettingsAt(menu::Page::Settings, menu::Tab::Sound))));
-    }
-
-    #[test]
     fn about_this_version_says_what_there_is_to_say() {
         let mut r = Rig::new(&["topskatr", "topskatrj", "hotd"], &[]);
         go_to(&mut r, "hotd");
@@ -2930,7 +2896,7 @@ mod tests {
             assert!(has(&r, "Select") && has(&r, "Back to games") && has(&r, "Continue"), "pad {pad}: {:?}", r.texts());
             assert_eq!(r.shows("Esc"), !pad);
             // A level down: Choose and Back, no Continue.
-            r.l.page_enter(page::Level::Settings);
+            r.l.page_enter(page::Level::Saves);
             r.frame(&[], Vec::new());
             assert!(
                 has(&r, "Choose") && has(&r, "Back") && !has(&r, "Continue") && !has(&r, "Select"),
@@ -2961,13 +2927,7 @@ mod tests {
                 let u = layout(Rect::from_min_size(Pos2::ZERO, r.size)).u;
                 let small: Vec<_> = r.texts().into_iter().filter(|(_, s)| *s < 13.99 * u).collect();
                 assert!(small.is_empty(), "{id} {size:?}: {small:?}");
-                for level in [
-                    page::Level::Version,
-                    page::Level::Together,
-                    page::Level::Saves,
-                    page::Level::Settings,
-                    page::Level::About,
-                ] {
+                for level in [page::Level::Version, page::Level::Together, page::Level::Saves, page::Level::About] {
                     r.l.page_enter(level);
                     for _ in 0..3 {
                         r.frame(&[], Vec::new());

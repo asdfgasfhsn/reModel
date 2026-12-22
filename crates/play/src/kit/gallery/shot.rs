@@ -192,8 +192,22 @@ fn write(path: &Path, w: usize, h: usize, rgba: &[u8]) -> Result<(), String> {
 
 fn render(dir: &Path, only: Option<&str>) -> Result<usize, String> {
     let gpu = gpu()?;
-    let scenes =
-        &move || -> Vec<Scene> { scenes().into_iter().filter(|s| only.is_none_or(|o| s.name.contains(o))).collect() };
+    // The samples, then the settings screen's own pages.
+    let real = || {
+        crate::pages::gallery_screens().into_iter().map(|(name, screen)| Scene {
+            name,
+            screen,
+            focus: None,
+            source: crate::kit::Source::Keys,
+            armed: None,
+            typing: None,
+            open: None,
+            toasts: Vec::new(),
+        })
+    };
+    let scenes = &move || -> Vec<Scene> {
+        scenes().into_iter().chain(real()).filter(|s| only.is_none_or(|o| s.name.contains(o))).collect()
+    };
     if scenes().is_empty() {
         return Err("no scene matches".into());
     }

@@ -30,12 +30,9 @@
 //! Tab and Shift+Tab) for tabs, Backspace to go back; Esc closes the menu.
 
 use crate::focus::Focus;
-use crate::hints::{run_ahead_help, run_ahead_max, run_ahead_shown, RUN_AHEAD};
 use crate::launcher::{Nav, DIM};
 use crate::pages::Leave;
 use crate::saves::{self, SlotInfo};
-#[cfg(test)]
-use crate::settings::Aspect;
 use crate::settings::{GameSettings, Preset, KEYS};
 
 mod cheats;
@@ -49,6 +46,9 @@ mod steering;
 mod system;
 use crate::theme::{self, Chip, Level, Toasts};
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Shape, Stroke};
+pub(crate) use picture::{
+    bezel_dims, lighting_note, render_choices, render_help, render_label, State as PictureState, LIGHT_UNAVAILABLE,
+};
 use romset::bindings::{Bindings, Slot};
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime};
@@ -66,8 +66,6 @@ pub enum Action {
     Load(u8),
     /// Leave the game for the launcher.
     Games,
-    /// Drop all the game's own settings, so it takes the system's.
-    ResetOwn,
     /// Drop these keys from the game's own settings (a row's reset).
     ResetKeys(Vec<&'static str>),
     /// System settings: a folder was chosen (None: the default again).
@@ -100,15 +98,12 @@ pub enum Page {
     #[default]
     Pause,
     SaveLoad,
-    Settings,
     /// The picture styles, and Compare.
     Picture,
     /// Each picture setting.
     Advanced,
     /// The game's controls: bindings, the device's picture, the tuning.
     Controls,
-    /// System settings: the ROM, texture pack and photo folders.
-    Folders,
     /// Steering and rumble: the tuning every controller has (steering feel,
     /// pedals, sticks) and rumble; a game's own from its Controls page.
     Steering,
@@ -122,43 +117,6 @@ pub enum Page {
     Pages,
 }
 
-/// The settings tabs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tab {
-    #[default]
-    Display,
-    Motion,
-    Sound,
-    More,
-}
-
-impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Display, Tab::Motion, Tab::Sound, Tab::More];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Tab::Display => "Display",
-            Tab::Motion => "Motion",
-            Tab::Sound => "Sound",
-            Tab::More => "More",
-        }
-    }
-
-    /// The page's heading: the Motion tab is "Speed and latency" there.
-    pub fn heading(self) -> &'static str {
-        match self {
-            Tab::Motion => "Speed and latency",
-            other => other.label(),
-        }
-    }
-
-    /// The tab `d` places on, wrapping round.
-    pub fn step(self, d: i32) -> Tab {
-        let i = Tab::ALL.iter().position(|t| *t == self).unwrap_or(0) as i32;
-        Tab::ALL[(i + d).rem_euclid(Tab::ALL.len() as i32) as usize]
-    }
-}
-
 #[derive(Default)]
 pub struct Menu {
     pub open: bool,
@@ -169,9 +127,8 @@ pub struct Menu {
     toasts: Toasts,
     /// The menu was open last frame (opening it dismisses error toasts).
     was_open: bool,
-    /// Which screen the menu is on (besides Controls) and which settings tab.
+    /// Which screen the menu is on.
     pub page: Page,
-    pub tab: Tab,
     /// The menu is the launcher's System settings, not one game's.
     pub system: bool,
     /// System settings' own state (the pages' focus, a folder being typed).
@@ -211,8 +168,6 @@ pub struct Menu {
     reset_armed: Option<Instant>,
     /// Operator menu was selected once, and wants a second.
     operator_armed: Option<Instant>,
-    /// Factory settings (More) was selected once, and wants a second.
-    factory_armed: Option<Instant>,
     /// The menu was opened straight onto a page (the launcher's game page
     /// does that): going back from it closes the menu instead of showing
     /// the pause menu.
@@ -249,8 +204,6 @@ pub struct Inherit {
     pub system: GameSettings,
     /// Each setting (`KEYS` order) the game has its own value for.
     pub own: [bool; KEYS.len()],
-    /// How many of the game's settings differ from the system's.
-    pub differ: usize,
     /// Where each setting's value comes from (`KEYS` order).
     pub origins: [crate::settings::Source; KEYS.len()],
 }
@@ -393,14 +346,14 @@ pub struct Keeps {
 }
 
 /// Smooth shading's crease angles besides the game's own, in degrees.
-const CREASES: [u8; 4] = [20, 30, 40, 60];
+pub(crate) const CREASES: [u8; 4] = [20, 30, 40, 60];
 
 /// Material maps' rules: relief strengths and the faithful rule (`off`).
 pub const RELIEF: [(&str, &str); 5] = [("1", "1"), ("2", "2"), ("4", "4"), ("8", "8"), ("faithful", "off")];
 
 /// The label of one more relief choice when `r` is none of [`RELIEF`]'s
 /// ("custom (1.5)"), so the menu shows the strength in effect.
-fn custom_relief(r: gpu::Relief) -> Option<String> {
+pub(crate) fn custom_relief(r: gpu::Relief) -> Option<String> {
     (!RELIEF.iter().any(|(_, v)| gpu::Relief::parse(v) == Some(r))).then(|| format!("custom ({})", r.name()))
 }
 
@@ -448,10 +401,6 @@ struct Rows<'a> {
     reset: Vec<&'static str>,
     /// The focused row is the game's own.
     own_focused: bool,
-    /// Factory settings was pressed once already (it wants a second).
-    factory_armed: bool,
-    /// Factory settings was pressed this frame.
-    factory: bool,
     /// The next row is an action, not a choice: no arrows.
     action: bool,
     /// The next rows are greyed: they show their value and take no change.
@@ -503,29 +452,9 @@ pub struct ShapeFacts {
     pub note: Option<ShapeNote>,
 }
 
-/// The settings each row of the settings pages is (by its label), for what
-/// is the game's own and what resetting it drops.
+/// The settings a row of the Steering and rumble page is, by its label.
 fn row_keys(label: &str) -> &'static [&'static str] {
     match label {
-        "Screen shape" => &["wide"],
-        "HUD position" => &["hud_edges"],
-        "Frame" => &["bezel", "bezel_frame"],
-        "Edge glow" => &["edge_glow"],
-        "Frame lighting" => &["lighting"],
-        "Frame fit" => &["bezel_wide"],
-        "Side fill" => &["bezel_fill"],
-        "Link play layout" => &["link_layout"],
-        "Exact arcade speed" => &["exact"],
-        "Smooth motion" => &["smooth"],
-        "Run-ahead" => &["run_ahead"],
-        "Effects" | "Volume" => &["sfx_db"],
-        "Music" => &["music_db"],
-        "Link play sound" => &["link_audio"],
-        "Free play" => &["free_play"],
-        "Input delay (hosting)" => &["net_delay"],
-        "Geometrizer" => &["geo"],
-        "Catalogue" => &["catalogue"],
-        "Texture filtering" => &["tex_filter"],
         "Rumble" => &["force_feedback"],
         "Rumble strength" => &["ff_gain"],
         _ => &[],
@@ -547,8 +476,6 @@ impl<'a> Rows<'a> {
             reset_pressed: false,
             reset: Vec::new(),
             own_focused: false,
-            factory_armed: false,
-            factory: false,
             action: false,
             dim: false,
             helps: Vec::new(),
@@ -675,45 +602,6 @@ impl<'a> Rows<'a> {
         } else {
             step
         }
-    }
-
-    /// A row choosing `value` among `options`: whether it changed.
-    fn choose<T: Copy + PartialEq>(
-        &mut self,
-        ui: &mut egui::Ui,
-        label: &str,
-        value: &mut T,
-        options: &[(T, &str)],
-        help: &str,
-    ) -> bool {
-        let at = options.iter().position(|o| o.0 == *value);
-        let n = options.len();
-        let text = at.map_or("", |i| options[i].1);
-        let can = at.map_or((false, false), |i| (i > 0, i + 1 < n));
-        let to = match (self.row(ui, label, text, can, help), at) {
-            (Step::Dec, Some(i)) if i > 0 => i - 1,
-            (Step::Inc, Some(i)) if i + 1 < n => i + 1,
-            (Step::Cycle, Some(i)) => (i + 1) % n,
-            _ => return false,
-        };
-        *value = options[to].0;
-        true
-    }
-
-    /// An on/off row.
-    fn toggle(&mut self, ui: &mut egui::Ui, label: &str, value: &mut bool, help: &str) -> bool {
-        self.choose(ui, label, value, &[(false, "Off"), (true, "On")], help)
-    }
-
-    /// A level in dB, a step at a time.
-    fn db(&mut self, ui: &mut egui::Ui, label: &str, value: &mut f32, range: (f32, f32), help: &str) {
-        let text = format!("{}{} dB", if *value > 0.0 { "+" } else { "" }, *value);
-        let step = match self.row(ui, label, &text, (*value > range.0, *value < range.1), help) {
-            Step::Dec => -1.0,
-            Step::Inc | Step::Cycle => 1.0,
-            Step::None => 0.0,
-        };
-        *value = (*value + step).clamp(range.0, range.1);
     }
 
     /// The help line to show.
@@ -892,7 +780,6 @@ impl Menu {
             self.thumbs.clear();
             self.reset_armed = None;
             self.operator_armed = None;
-            self.factory_armed = None;
             self.direct = false;
             self.close_asked = false;
             self.own_focused = false;
@@ -905,11 +792,11 @@ impl Menu {
         if self.page == Page::Pages {
             let mut prefs = prefs;
             let devices = joy.map(|joy| crate::pages::Devices { joy, bindings });
-            match self.pages.show(ctx, settings, &mut prefs, view, devices, &mut actions) {
+            match self.pages.show(ctx, settings, &mut prefs, view, devices, &mut actions, &mut self.picture) {
                 Some(Leave::Back) if self.direct || self.system => actions.push(Action::Resume),
                 Some(Leave::Back) => self.back_to_pause(),
-                Some(Leave::To(page, tab)) => {
-                    self.go_to(page, tab);
+                Some(Leave::To(page)) => {
+                    self.go_to(page);
                     self.from_pages = true;
                 }
                 Some(Leave::Check) => {
@@ -924,8 +811,7 @@ impl Menu {
         {
             paused_pill(ctx);
         }
-        let keys =
-            if self.capture.is_none() && !self.editing() && !self.checking() { menu_keys(ctx) } else { Vec::new() };
+        let keys = if self.capture.is_none() && !self.checking() { menu_keys(ctx) } else { Vec::new() };
         self.note_input(ctx, navs, &keys);
         let all: Vec<Nav> = navs.iter().chain(&keys).copied().collect();
         let navs = &all[..];
@@ -950,13 +836,10 @@ impl Menu {
             }
         }
         match self.page {
-            Page::Pause if self.system => self.system_page(ctx, settings, view, navs, &mut actions),
             Page::Pause => self.pause_page(ctx, settings, view, navs, &mut actions),
             Page::SaveLoad => self.save_page(ctx, view, navs, &mut actions),
-            Page::Settings => self.settings_page(ctx, settings, prefs, view, navs, &mut actions),
             Page::Picture => self.picture_page(ctx, settings, view, navs, &mut actions),
             Page::Advanced => self.advanced_page(ctx, settings, view, navs),
-            Page::Folders => self.folders_page(ctx, view, navs, &mut actions),
             Page::Steering => self.steering_page(ctx, settings, view, bindings.as_deref(), navs, &mut actions),
             Page::Players => self.players_page(ctx, view, navs, &mut actions),
             Page::Cheats => self.cheats_page(ctx, view, navs, &mut actions),
@@ -1013,14 +896,6 @@ impl Menu {
         self.on_pages() && self.pages.holds_keys()
     }
 
-    /// Open the menu (already `open`) straight onto `page` (and `tab`, for
-    /// Settings): a way back from it closes the menu.
-    pub fn open_at(&mut self, page: Page, tab: Tab) {
-        self.page = page;
-        self.tab = tab;
-        self.direct = true;
-    }
-
     /// Back from a page: to the pause menu, or out of the menu when it was
     /// opened straight onto the page.
     fn back_to_pause(&mut self) {
@@ -1029,7 +904,6 @@ impl Menu {
             return;
         }
         self.page = Page::Pause;
-        self.factory_armed = None;
         self.pause_focus = Focus::default();
         if self.direct {
             self.close_asked = true;
@@ -1067,7 +941,7 @@ impl Menu {
         let mut arm_operator = false;
         let used = view.saves.iter().flatten().count();
         let (picture, _, _) = summary(settings, view.game);
-        let mut go: Option<(Page, Tab)> = None;
+        let mut go: Option<Page> = None;
         let mut arm = false;
         let s = theme::scale(ctx);
         let way_out = if playing { "Resume" } else { "Close" };
@@ -1099,7 +973,7 @@ impl Menu {
                             actions.push(Action::Load(0));
                         }
                         if focus.menu_row(ui, "Save slots", &format!("{used} used ›")) {
-                            go = Some((Page::SaveLoad, Tab::Display));
+                            go = Some(Page::SaveLoad);
                         }
                         // Not in link play (one machine's picture) or a network game (the others would wait).
                         if view.link.is_none() && !view.running && focus.menu_row(ui, "Photo mode", "F8") {
@@ -1116,7 +990,7 @@ impl Menu {
                                 let on = view.cheats.iter().filter(|c| c.on).count();
                                 let value = if on > 0 { format!("{on} on ›") } else { "off ›".to_string() };
                                 if focus.menu_row(ui, "Cheats", &value) {
-                                    go = Some((Page::Cheats, Tab::Display));
+                                    go = Some(Page::Cheats);
                                 }
                             }
                         }
@@ -1168,14 +1042,14 @@ impl Menu {
                     });
                     ui.add_space(5.0 * s);
                     if focus.menu_row(ui, "Picture", &format!("{picture} ›")) {
-                        go = Some((Page::Picture, Tab::Display));
+                        go = Some(Page::Picture);
                     }
                     // (From the launcher the game is the one selected.)
                     if (playing || view.game.is_some()) && focus.menu_row(ui, "Controls", "›") {
-                        go = Some((Page::Controls, Tab::Display));
+                        go = Some(Page::Controls);
                     }
                     if focus.menu_row(ui, "Settings", "›") {
-                        go = Some((Page::Pages, Tab::Display));
+                        go = Some(Page::Pages);
                     }
                     ui.add_space(6.0 * s);
                     ui.horizontal(|ui| {
@@ -1188,7 +1062,7 @@ impl Menu {
                     });
                     ui.add_space(5.0 * s);
                     if focus.menu_row(ui, "Report a problem", "›") {
-                        go = Some((Page::Report, Tab::Display));
+                        go = Some(Page::Report);
                     }
                     // (Last: a row more above HELP would not fit at 720 points.)
                     if let Some(name) = self.swap.as_ref().filter(|_| playing) {
@@ -1224,23 +1098,19 @@ impl Menu {
             self.warn("Select Operator menu again: it ends the game in progress");
         }
 
-        if let Some((page, tab)) = go {
-            self.go_to(page, tab);
+        if let Some(page) = go {
+            self.go_to(page);
         }
     }
 
-    /// Go to `page` (and `tab`, for Settings) with its state fresh.
-    fn go_to(&mut self, page: Page, tab: Tab) {
+    /// Go to `page` with its state fresh.
+    fn go_to(&mut self, page: Page) {
         self.reset_armed = None;
         self.operator_armed = None;
-        self.factory_armed = None;
         self.from_pages = false;
         self.page = page;
         if page == Page::Pages {
             self.pages.open(self.first_section(), self.pad_used);
-        }
-        if page == Page::Settings {
-            self.tab = tab;
         }
         self.slots_focus = Focus::default();
         self.cheats_focus = Focus::default();
@@ -1371,136 +1241,6 @@ impl Menu {
             self.back_to_pause();
         }
     }
-
-    /// The settings: tabs of rows. For a game, each row is the system's or
-    /// the game's own, with a reset for it and for all of them; in System
-    /// settings they are the defaults, with what games keep their own.
-    fn settings_page(
-        &mut self,
-        ctx: &egui::Context,
-        settings: &mut GameSettings,
-        mut prefs: Prefs,
-        view: &View,
-        navs: &[Nav],
-        actions: &mut Vec<Action>,
-    ) {
-        let rest = self.settings_focus.begin(navs);
-        let mut back = rest.contains(&Nav::Back);
-        let reset_pressed = rest.contains(&Nav::Saves);
-        let tab_step = rest.iter().filter(|n| **n == Nav::NextGroup).count() as i32
-            - rest.iter().filter(|n| **n == Nav::PrevGroup).count() as i32;
-        if tab_step != 0 {
-            self.tab = self.tab.step(tab_step);
-            self.settings_focus = Focus::default();
-        }
-        let nav_mode = self.pad_used || self.keys_used;
-        let mut tab = self.tab;
-        let s = theme::scale(ctx);
-        let who = self.who(view);
-        let (pad_used, own_before) = (self.pad_used, self.own_focused);
-        let focus = &mut self.settings_focus;
-        focus.show = nav_mode;
-        if self.factory_armed.is_some_and(|t| t.elapsed() > RESET_CONFIRM) {
-            self.factory_armed = None;
-        }
-        let mut rows = Rows::new(focus, nav_mode);
-        rows.factory_armed = self.factory_armed.is_some();
-        rows.inherit = view.inherit;
-        rows.game = who;
-        rows.reset_pressed = reset_pressed;
-        let mut hints = vec![(Chip::LeftRight, "Change"), (Chip::Key("LB RB"), "Tabs")];
-        hints.push(match (view.inherit.is_some() && own_before, pad_used) {
-            (true, true) => (Chip::X, "Reset"),
-            (true, false) => (Chip::Key("Del"), "Reset"),
-            _ => (Chip::B, "Back"),
-        });
-        let note = view.system.map(|sv| sv.keepers_note(tab)).unwrap_or_default();
-        let helps = tab_helps(ctx, tab, settings, *prefs.fullscreen, view);
-        let foot = SettingsFoot::measure(ctx, s, who, view.inherit.is_some(), &note, &helps);
-        let spec = PanelSpec { game: who, heading: tab.heading(), back: true, extra_h: foot.extra_h };
-        let mut reset_all = false;
-        back |= side_panel(ctx, &spec, &hints, |ui, reg| {
-            ui.scope_builder(egui::UiBuilder::new().max_rect(reg.body.shrink2(vec2(16.0 * s, 0.0))), |ui| {
-                tabs(ui, &mut tab);
-                // What the system has for these rows, read as they'd read.
-                if let Some(inh) = rows.inherit {
-                    let mut idle = Focus::default();
-                    let mut dry = Rows::new(&mut idle, false);
-                    dry.dry = true;
-                    let (mut sys, mut full) = (inh.system.clone(), *prefs.fullscreen);
-                    tab_rows(
-                        ui,
-                        &mut dry,
-                        tab,
-                        &mut sys,
-                        &mut Prefs {
-                            fullscreen: &mut full,
-                            overlay: Some(&mut Default::default()),
-                            vrr: Some(&mut false),
-                        },
-                        view,
-                    );
-                    rows.system_text = dry.noted;
-                }
-                rows.focus.scroll_area("settings").show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0 * s;
-                    tab_rows(ui, &mut rows, tab, settings, &mut prefs, view);
-                });
-            });
-            ui.painter().hline(reg.extra.x_range(), reg.extra.top(), Stroke::new(1.0, Color32::from_white_alpha(20)));
-            let area = reg.extra.shrink2(vec2(16.0 * s, FOOT_PAD * s));
-            let mut y = area.top();
-            if let Some(inh) = view.inherit {
-                // The line about the system's settings, and its button beside it.
-                let galley = foot_galley(ui.painter(), &differ_text(who, inh.differ), s, foot.text_w);
-                let top = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), foot.top_h));
-                let at = pos2(area.left(), top.center().y - galley.size().y / 2.0);
-                ui.painter().galley(at, galley, theme::TEXT_DIM);
-                let r = Rect::from_center_size(
-                    pos2(area.right() - foot.btn_w / 2.0, top.center().y),
-                    vec2(foot.btn_w, FOOT_BTN_H * s),
-                );
-                if pill_sized(ui, rows.focus, r, "Reset all to system", Some(theme::RAISED), inh.differ > 0, 14.0) {
-                    reset_all = true;
-                }
-                y += foot.top_h + FOOT_PAD * s;
-            } else if !note.is_empty() {
-                let galley = foot_galley(ui.painter(), &note, s, area.width());
-                y += galley.size().y + FOOT_PAD * s;
-                ui.painter().galley(pos2(area.left(), area.top()), galley, theme::TEXT_DIM);
-            }
-            let galley = foot_galley(ui.painter(), &rows.help(), s, area.width());
-            ui.painter().galley(pos2(area.left(), y), galley, theme::TEXT_DIM);
-            false
-        });
-        let Rows { reset, own_focused, factory, .. } = rows;
-        self.own_focused = own_focused;
-        if factory {
-            if self.factory_armed.take().is_some() {
-                actions.push(Action::Factory);
-            } else {
-                self.factory_armed = Some(Instant::now());
-                self.warn(FACTORY_ARMED);
-            }
-        }
-        if !reset.is_empty() {
-            actions.push(Action::ResetKeys(reset));
-        }
-        if reset_all {
-            actions.push(Action::ResetOwn);
-        }
-        self.settings_focus.end();
-        if tab != self.tab {
-            self.tab = tab;
-            self.settings_focus = Focus::default();
-        }
-        // A picture style whose rows no longer all match (texture
-        // filtering, on More) is Custom.
-        *settings = settings.clone().settled(view.game);
-        if back {
-            self.back_to_pause();
-        }
-    }
 }
 
 /// The side panel's width, and its header's and footer's heights, in
@@ -1516,20 +1256,6 @@ const RESET_CONFIRM: Duration = Duration::from_secs(4);
 const OPERATOR_ARMED: &str = "again to confirm";
 const OPERATOR_NET_NOTE: &str = "Not in a network game";
 const OPERATOR_LINK_NOTE: &str = "Not in link play";
-
-/// Why Smooth motion and Run-ahead are greyed in a network or link game.
-fn fixed_session_note(view: &View) -> &'static str {
-    if view.running {
-        "Fixed for this network game."
-    } else {
-        "Fixed for this link game."
-    }
-}
-
-/// What Factory settings says on More, and when it has been pressed once.
-const FACTORY_HELP: &str = "Puts the game's own settings (its test menu: difficulty, coins, records) back to the \
-    factory's and restarts it. Save slots, controls and reModel's settings are kept; Continue is cleared.";
-const FACTORY_ARMED: &str = "Press again: high scores and records are erased too";
 
 /// The panel's rectangle and the regions in it, tiling it top to bottom:
 /// header, body, extra (a page's own footer, `extra_h` design points, maybe
@@ -1646,14 +1372,6 @@ pub(crate) fn side_panel(
             ui.scope_builder(egui::UiBuilder::new().max_rect(chips), |ui| theme::chips(ui, hints));
         });
     back
-}
-
-/// The settings' tab strip: the one clicked is chosen.
-fn tabs(ui: &mut egui::Ui, tab: &mut Tab) {
-    let labels: Vec<&str> = Tab::ALL.iter().map(|t| t.label()).collect();
-    let mut at = Tab::ALL.iter().position(|t| t == tab).unwrap_or(0);
-    tab_strip(ui, "settings-tab", &labels, &mut at);
-    *tab = Tab::ALL[at];
 }
 
 /// A strip of tabs (the settings page's, and Steering and rumble's): the
@@ -1804,37 +1522,11 @@ pub(crate) fn slot_card(
     focus.register(ui, &r)
 }
 
-/// "3 of Daytona USA's settings differ from the system." (the footer).
-fn differ_text(game: &str, n: usize) -> String {
-    match n {
-        0 => format!("{game} uses the system settings."),
-        1 => format!("1 of {game}'s settings differs from the system."),
-        n => format!("{n} of {game}'s settings differ from the system."),
-    }
-}
-
 /// The most lines a settings page's help may run to; the region it is in
 /// is as tall as the page's longest.
 pub(crate) const HELP_MAX_LINES: usize = 4;
 /// The width a page's footer text has, design points.
 pub(crate) const FOOT_TEXT_W: f32 = PANEL_W - 32.0;
-/// The footer's padding, and its button's height (design points).
-const FOOT_PAD: f32 = 6.0;
-const FOOT_BTN_H: f32 = 30.0;
-
-/// A footer's dim 14 point text laid out at `width`, at most
-/// `HELP_MAX_LINES` lines (cut short with "…").
-fn foot_galley(p: &egui::Painter, text: &str, s: f32, width: f32) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple(
-        text.to_string(),
-        FontId::new(14.0 * s, FontFamily::Proportional),
-        theme::TEXT_DIM,
-        width,
-    );
-    job.wrap.max_rows = HELP_MAX_LINES.max(1);
-    job.wrap.break_anywhere = false;
-    p.layout_job(job)
-}
 
 /// How many lines `text` runs to as a settings footer's text `width` wide, and a line's height.
 pub(crate) fn foot_lines(ctx: &egui::Context, text: &str, s: f32, width: f32) -> (usize, f32) {
@@ -1851,312 +1543,36 @@ pub(crate) fn foot_lines(ctx: &egui::Context, text: &str, s: f32, width: f32) ->
     (g.rows.len(), one.size().y)
 }
 
-/// Every help line the rows of `tab` can show as the page is now, for
-/// sizing its footer (a dry run of the rows, drawing nothing).
-pub(crate) fn tab_helps(
-    ctx: &egui::Context,
-    tab: Tab,
-    settings: &GameSettings,
-    fullscreen: bool,
-    view: &View,
-) -> Vec<String> {
-    let mut idle = Focus::default();
-    let mut rows = Rows::new(&mut idle, false);
-    rows.dry = true;
-    let (mut s, mut full) = (settings.clone(), fullscreen);
-    let mut ui = egui::Ui::new(
-        ctx.clone(),
-        egui::Id::unique("remodel-help-dry"),
-        egui::UiBuilder::new()
-            .layer_id(egui::LayerId::background())
-            .max_rect(Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 100.0))),
+const FOOT_PAD: f32 = 6.0;
+
+/// A footer's dim 14 point text laid out at `width`, at most
+/// `HELP_MAX_LINES` lines (cut short with "…").
+fn foot_galley(p: &egui::Painter, text: &str, s: f32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple(
+        text.to_string(),
+        FontId::new(14.0 * s, FontFamily::Proportional),
+        theme::TEXT_DIM,
+        width,
     );
-    tab_rows(
-        &mut ui,
-        &mut rows,
-        tab,
-        &mut s,
-        &mut Prefs { fullscreen: &mut full, overlay: Some(&mut Default::default()), vrr: Some(&mut false) },
-        view,
-    );
-    let mut helps = std::mem::take(&mut rows.helps);
-    if tab == Tab::More {
-        helps.push(FACTORY_ARMED.to_string());
-    }
-    helps
-}
-
-/// The sizes of a settings page's footer region, from what it holds.
-struct SettingsFoot {
-    /// The region's height, design points.
-    extra_h: f32,
-    /// Pixels: the top part (the line about the system with its button, or
-    /// the note), the button's width, the text beside it.
-    top_h: f32,
-    btn_w: f32,
-    text_w: f32,
-}
-
-impl SettingsFoot {
-    /// The region as tall as the longest of `helps` (at most `HELP_MAX_LINES`),
-    /// the page's note or the line about the system, with room between.
-    fn measure(ctx: &egui::Context, s: f32, game: &str, scoped: bool, note: &str, helps: &[String]) -> SettingsFoot {
-        let width = FOOT_TEXT_W * s;
-        let lines = helps.iter().map(|h| foot_lines(ctx, h, s, width).0).max().unwrap_or(1);
-        let (_, line_h) = foot_lines(ctx, "Ag", s, width);
-        let help_h = lines.clamp(1, HELP_MAX_LINES) as f32 * line_h;
-        let p = ctx.layer_painter(egui::LayerId::background());
-        let btn_font = FontId::new(14.0 * s, theme::bold());
-        let btn_w = p.layout_no_wrap("Reset all to system".to_string(), btn_font, theme::TEXT).size().x + 24.0 * s;
-        let text_w = width - btn_w - 10.0 * s;
-        let top_h = if scoped {
-            // The longest the line gets (a count of two digits).
-            let (n, _) = foot_lines(ctx, &differ_text(game, 10), s, text_w);
-            (n.min(HELP_MAX_LINES) as f32 * line_h).max(FOOT_BTN_H * s)
-        } else if note.is_empty() {
-            0.0
-        } else {
-            foot_lines(ctx, note, s, width).0.min(HELP_MAX_LINES) as f32 * line_h
-        };
-        let gap = if top_h > 0.0 { FOOT_PAD * s } else { 0.0 };
-        let extra_h = ((FOOT_PAD * s * 2.0 + top_h + gap + help_h) / s).ceil();
-        SettingsFoot { extra_h, top_h, btn_w, text_w }
-    }
-}
-
-/// The rows of a settings tab.
-fn tab_rows(ui: &mut egui::Ui, rows: &mut Rows, tab: Tab, s: &mut GameSettings, prefs: &mut Prefs, view: &View) {
-    match tab {
-        Tab::Display => display_rows(ui, rows, s, prefs, view),
-        Tab::Motion => motion_rows(ui, rows, s, view),
-        Tab::Sound => sound_rows(ui, rows, s, view),
-        Tab::More => more_rows(ui, rows, s, view),
-    }
-}
-
-fn display_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, prefs: &mut Prefs, view: &View) {
-    let help = match view.shape.note {
-        Some(n) => format!("{} {}", picture::SHAPE_HELP, n.text()),
-        None => picture::SHAPE_HELP.to_string(),
-    };
-    rows.choose(
-        ui,
-        "Screen shape",
-        &mut s.aspect,
-        &[
-            (crate::settings::Aspect::Four3, "4:3"),
-            (crate::settings::Aspect::Wide169, "16:9"),
-            (crate::settings::Aspect::Fit, "Fill the screen"),
-        ],
-        &help,
-    );
-    if s.aspect.wide() {
-        rows.choose(
-            ui,
-            "HUD position",
-            &mut s.hud_edges,
-            &[(true, "At the edges"), (false, "Centred")],
-            "Where the score, speed and other displays go on a wide screen: out at the edges, or together in the \
-             middle as in the original.",
-        );
-    }
-    rows.toggle(ui, "Fullscreen", &mut *prefs.fullscreen, "Fills the screen (F11 does the same, any time).");
-    if let Some(o) = prefs.overlay.as_deref_mut() {
-        use crate::overlay::{Corner, Mode};
-        let modes: Vec<(Mode, &str)> = Mode::ALL.iter().map(|m| (*m, m.label())).collect();
-        rows.choose(
-            ui,
-            "Performance overlay",
-            &mut o.mode,
-            &modes,
-            "A readout over the game: frame rate against the game's, speed, the display's mode, and with Full a \
-             frame-time graph and the audio's state. F7 cycles it while playing.",
-        );
-        let corners: Vec<(Corner, &str)> = Corner::ALL.iter().map(|c| (*c, c.label())).collect();
-        rows.choose(
-            ui,
-            "Overlay corner",
-            &mut o.corner,
-            &corners,
-            "Which top corner of the window the performance overlay sits in.",
-        );
-    }
-    if let Some(v) = prefs.vrr.as_deref_mut() {
-        rows.toggle(
-            ui,
-            "Variable refresh",
-            v,
-            "For a G-Sync or FreeSync display with it on in the desktop or driver, fullscreen: shows each game frame \
-             once, at exact speed, so the display follows the game. Judders on a fixed-rate display.",
-        );
-    }
-    if view.link == Some(2) {
-        let list: Vec<(crate::link::Layout, &str)> = crate::link::Layout::ALL.iter().map(|l| (*l, l.label())).collect();
-        rows.choose(
-            ui,
-            "Link play layout",
-            &mut s.link_layout,
-            &list,
-            "Two players: side by side, stacked, or whichever gives each picture more room in this window. Three and \
-             four players take quadrants.",
-        );
-    }
-}
-
-fn motion_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &View) {
-    rows.toggle(
-        ui,
-        "Exact arcade speed",
-        &mut s.exact,
-        "The arcade board runs at 57.5 frames a second. Off shows one game frame per screen refresh: about 4% \
-         fast, but smooth.",
-    );
-    // In a link or network game the picture's recording is fixed at the start
-    // (the others would wait for a machine that changed): greyed, not changeable.
-    let fixed = view.running || view.link.is_some();
-    let was = rows.dim;
-    rows.dim = was || fixed;
-    let fixed_note = |help: &str| {
-        if fixed {
-            format!("{help} {}", fixed_session_note(view))
-        } else {
-            help.to_string()
-        }
-    };
-    if !s.geo_chip {
-        rows.toggle(
-            ui,
-            "Smooth motion",
-            &mut s.smooth,
-            &fixed_note("Draws in-between frames on screens faster than 60 Hz, a frame later."),
-        );
-    }
-    let max = run_ahead_max(view.game);
-    // What the game takes: a setting past that (from before, or another
-    // game's) is the most, which is what the player runs (off for a game
-    // with none, whose row is then not shown).
-    if view.game.is_some() {
-        s.run_ahead = s.run_ahead.min(max);
-    }
-    if run_ahead_shown(view.game) {
-        let list: Vec<(u32, &str)> = RUN_AHEAD.iter().copied().filter(|(n, _)| *n <= max).collect();
-        let help = run_ahead_help(view.game, view.run_ahead_dropped && !fixed, view.run_ahead_room, s.run_ahead);
-        rows.choose(ui, "Run-ahead", &mut s.run_ahead, &list, &fixed_note(&help));
-    }
-    rows.dim = was;
-}
-
-fn sound_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &View) {
-    // Only a game with a music board (the manifest says) has a second level;
-    // the rest play everything on the sound board. No game (System
-    // settings): both rows, for the games that have one.
-    if view.game.is_some_and(|g| !g.has_music_board()) {
-        rows.db(
-            ui,
-            "Volume",
-            &mut s.sfx_db,
-            (-20.0, 20.0),
-            "This game plays its music on the same sound chip as its effects, so they share one level, in dB.",
-        );
-    } else {
-        rows.db(
-            ui,
-            "Effects",
-            &mut s.sfx_db,
-            (-20.0, 20.0),
-            "The level of the sound board: effects and announcer, in dB.",
-        );
-        rows.db(ui, "Music", &mut s.music_db, (-30.0, 10.0), "The level of the music board, in dB.");
-    }
-    if view.link.is_some() {
-        let list: Vec<(crate::link::Audio, &str)> = crate::link::Audio::ALL.iter().map(|a| (*a, a.label())).collect();
-        rows.choose(
-            ui,
-            "Link play sound",
-            &mut s.link_audio,
-            &list,
-            "Which machines you hear. Player 1 loudest keeps the others quiet behind it; All equal mixes them; \
-             Spread pans them left to right; Player 1 only turns the other sound boards off, saving CPU time.",
-        );
-    }
-}
-
-fn more_rows(ui: &mut egui::Ui, rows: &mut Rows, s: &mut GameSettings, view: &View) {
-    if view.game.and_then(|g| crate::link::play_for(g.id)).is_some_and(|p| p.free_play.is_some()) {
-        let list: Vec<(crate::link::FreePlay, &str)> =
-            crate::link::FreePlay::ALL.iter().map(|f| (*f, f.label())).collect();
-        rows.choose(
-            ui,
-            "Free play",
-            &mut s.free_play,
-            &list,
-            "Start a game without coins, from the next start. Link play only (the default) leaves a single game as \
-             the arcade has it. In a network game the host's choice counts.",
-        );
-    }
-    if view.game.is_some_and(|g| crate::link::play_for(g.id).is_some()) {
-        rows.choose(
-            ui,
-            "Input delay (hosting)",
-            &mut s.net_delay,
-            &[
-                (0, "Automatic"),
-                (1, "1 frame"),
-                (2, "2 frames"),
-                (3, "3 frames"),
-                (4, "4 frames"),
-                (5, "5 frames"),
-                (6, "6 frames"),
-            ],
-            "For network games you host, from the next game. Automatic follows the network (sharp; or \
-             --net-delay smooth). A number fixes it: more frames, fewer holds, later controls.",
-        );
-    }
-    rows.choose(
-        ui,
-        "Geometrizer",
-        &mut s.geo_chip,
-        &[(false, "Native"), (true, "The game's chip")],
-        "Takes effect the next time a game starts. Native is faster and needed for smooth motion, temporal \
-         anti-aliasing and smooth lighting; the chip runs the game's own program.",
-    );
-    rows.toggle(
-        ui,
-        "Catalogue",
-        &mut s.catalogue,
-        "Takes effect the next time a game starts. Records the textures, tile patterns, 2D layouts and objects the \
-         game shows into out/GAME/catalogue as you play: a map of its art for restyling.",
-    );
-    if s.pack {
-        let mut list: Vec<(model2::enhance::TexFilter, &str)> = crate::settings::tex_filters(view.max_anisotropy)
-            .iter()
-            .filter_map(|(label, v)| model2::enhance::TexFilter::parse(v).map(|f| (f, *label)))
-            .collect();
-        if !list.iter().any(|o| o.0 == s.tex_filter) {
-            list.push((s.tex_filter, "Not on this GPU"));
-        }
-        rows.choose(
-            ui,
-            "Texture filtering",
-            &mut s.tex_filter,
-            &list,
-            "Of the texture pack's images: mipmaps stop the shimmer at a distance, anisotropic filtering adds \
-             sharpness.",
-        );
-    }
-    if view.game.is_some() && view.system.is_none() && !view.running {
-        let (value, help) = if rows.factory_armed { ("Press again", FACTORY_ARMED) } else { ("", FACTORY_HELP) };
-        rows.action = true;
-        if rows.row(ui, "Factory settings", value, (false, false), help) == Step::Cycle {
-            rows.factory = true;
-        }
-        rows.action = false;
-    }
+    job.wrap.max_rows = HELP_MAX_LINES.max(1);
+    job.wrap.break_anywhere = false;
+    p.layout_job(job)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pause menu's Sound line names the level the Sound page has:
+    /// Volume for a game with one, Music where there is a music board.
+    #[test]
+    fn the_sound_summary_names_the_games_level() {
+        let s = GameSettings { sfx_db: 8.0, music_db: -8.0, ..GameSettings::default() };
+        let line = |id| summary(&s, romset::games::playable(id)).1;
+        assert_eq!(line("daytona"), "Volume +8 dB");
+        assert_eq!(line("topskatr"), "Music -8 dB");
+        assert_eq!(summary(&s, None).1, "Music -8 dB");
+    }
 
     #[test]
     fn a_relief_off_the_list_is_a_custom_choice() {
@@ -2452,14 +1868,6 @@ mod tests {
             self
         }
 
-        /// Into the old Settings pages, onto their first row.
-        fn open_settings(&mut self) -> &mut Rig {
-            self.menu.go_to(Page::Settings, Tab::Display);
-            self.run(&[&[], &[]]);
-            assert_eq!(self.menu.tab, Tab::Display);
-            self
-        }
-
         /// Into the Picture page, onto its first widget (the first style).
         fn open_picture(&mut self) -> &mut Rig {
             self.press(8, Nav::Down).run(&[&[Nav::Accept], &[]]);
@@ -2472,16 +1880,6 @@ mod tests {
             // Six styles, the Screen rows, the four Shape and frame rows, Compare, Advanced.
             self.open_picture().press(14, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
             assert_eq!(self.menu.page, Page::Advanced);
-            self
-        }
-
-        /// Into the settings tab `t`.
-        fn open_tab(&mut self, t: Tab) -> &mut Rig {
-            self.open_settings();
-            let n = Tab::ALL.iter().position(|x| *x == t).unwrap();
-            self.press(n, Nav::NextGroup);
-            self.frame(&[], Vec::new());
-            assert_eq!(self.menu.tab, t);
             self
         }
 
@@ -2498,7 +1896,6 @@ mod tests {
                 Action::Save(_) => "save",
                 Action::Load(_) => "load",
                 Action::Games => "games",
-                Action::ResetOwn => "reset-own",
                 Action::ResetKeys(_) => "reset-keys",
                 Action::SetFolder(..) => "set-folder",
                 Action::Reset => "reset",
@@ -2717,92 +2114,6 @@ mod tests {
         assert!(!crate::inputcheck::with(|l| l.on));
     }
 
-    #[test]
-    fn system_settings_end_with_help_and_report_a_problem() {
-        let game = romset::games::find("topskatr").unwrap();
-        let mut menu = Menu { open: true, system: true, ..Default::default() };
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        let mut s = GameSettings::default();
-        let mut fullscreen = false;
-        let sv = SystemView::default();
-        let mut run = |menu: &mut Menu, navs: &[Nav]| {
-            let view = View {
-                playing: None,
-                game: Some(game),
-                saves: &[],
-                max_anisotropy: 16,
-                temporal_supported: true,
-                has_bezel: false,
-                bezel_files: &[],
-                frame_name: None,
-                frame_loading: false,
-                light_hint: None,
-                no_surface_copy: false,
-                has_frame: false,
-                fill_hint: None,
-                has_wings: false,
-                shape: Default::default(),
-                inherit: None,
-                system: Some(&sv),
-                run_ahead_dropped: false,
-                run_ahead_room: None,
-                pack: None,
-                materials: None,
-                look: None,
-                pad: Default::default(),
-                link: None,
-                running: false,
-                quit_row: false,
-                rumble: Default::default(),
-                cheats: &[],
-                picture: None,
-                keeps: Keeps::default(),
-            };
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| {
-                menu.ui(
-                    ui.ctx(),
-                    &mut s,
-                    Prefs { fullscreen: &mut fullscreen, overlay: None, vrr: None },
-                    &view,
-                    None,
-                    navs,
-                );
-            });
-            out.textures_delta.clear();
-            out.shapes
-                .iter()
-                .filter_map(|c| match &c.shape {
-                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        };
-        run(&mut menu, &[]);
-        let texts = run(&mut menu, &[]);
-        assert!(texts.iter().any(|t| t == "HELP") && texts.iter().any(|t| t == "Report a problem"), "{texts:?}");
-        // The eight pages, then Report a problem.
-        for _ in 0..8 {
-            run(&mut menu, &[Nav::Down]);
-        }
-        run(&mut menu, &[Nav::Accept]);
-        let texts = run(&mut menu, &[]);
-        assert_eq!(menu.page, Page::Report);
-        assert!(texts.iter().any(|t| t.contains("WHAT WENT WRONG")), "{texts:?}");
-        // On to the files: no game's settings or perf log.
-        for _ in 0..6 {
-            run(&mut menu, &[Nav::Down]);
-        }
-        run(&mut menu, &[Nav::Accept]);
-        let texts = run(&mut menu, &[]);
-        assert!(texts.iter().any(|t| t == "system.txt"), "{texts:?}");
-        assert!(!texts.iter().any(|t| t == "settings.txt" || t == "perf.log"), "{texts:?}");
-    }
-
     /// The Esc menu with every optional row showing (Cheats, Players, Operator menu, Quit reModel)
     /// fits the 720-point panel's body without scrolling down to its HELP group: everything above
     /// it is on screen at rest, and the group (a header and a row) is a scroll away.
@@ -2824,73 +2135,6 @@ mod tests {
         let help = 68.0; // the HELP header, its spacing and one row
         assert!(content <= view + help, "the Esc menu's rows are {content} points in a view of {view}");
         assert!(r.shows("Report a problem"), "the HELP row: {:?}", r.texts);
-    }
-
-    /// Every help line of the settings pages runs to at most four lines at the panel's width, in
-    /// the theme's font: past that it would cover the hint bar. Detail belongs in docs/play.md.
-    #[test]
-    fn every_settings_help_fits_in_four_lines() {
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
-            ..Default::default()
-        };
-        let sysview = SystemView::default();
-        let mut long: Vec<String> = Vec::new();
-        let mut checked = 0;
-        let mut out = ctx.run_ui(input, |ui| {
-            let ctx = ui.ctx().clone();
-            let mut check = |text: &str, long: &mut Vec<String>| {
-                checked += 1;
-                let n = foot_lines(&ctx, text, 1.0, FOOT_TEXT_W).0;
-                if n > HELP_MAX_LINES && !long.iter().any(|l| l.ends_with(text)) {
-                    long.push(format!("{n} lines: {text}"));
-                }
-            };
-            for game in romset::games::ALL {
-                if romset::games::playable(game.id).is_none() {
-                    continue;
-                }
-                let rig = Rig::new(game.id);
-                for (link, dropped, room, system) in [
-                    (None, false, None, false),
-                    (Some(2), true, Some(0), false),
-                    (Some(4), false, Some(1), false),
-                    (None, true, Some(3), true),
-                ] {
-                    let mut view = rig.view_for_test();
-                    view.link = link;
-                    view.run_ahead_dropped = dropped;
-                    view.run_ahead_room = room;
-                    view.system = system.then_some(&sysview);
-                    // (Switched off, run-ahead is off.)
-                    let ra = |n: u32| if dropped { 0 } else { n };
-                    for settings in [
-                        GameSettings::default(),
-                        GameSettings { aspect: Aspect::Four3, pack: true, run_ahead: ra(3), ..Default::default() },
-                        GameSettings { geo_chip: true, run_ahead: ra(9), ..Default::default() },
-                    ] {
-                        for tab in Tab::ALL {
-                            for help in tab_helps(&ctx, tab, &settings, false, &view) {
-                                check(&help, &mut long);
-                            }
-                        }
-                    }
-                }
-            }
-            for kind in [controls::Tuned::Stick, controls::Tuned::Steer, controls::Tuned::Pedal] {
-                check(kind.help(), &mut long);
-            }
-            for help in [steering::FEEL_HELP, steering::RATE_HELP] {
-                check(help, &mut long);
-            }
-            check(FACTORY_HELP, &mut long);
-            check(FACTORY_ARMED, &mut long);
-        });
-        out.textures_delta.clear();
-        assert!(checked > 100, "{checked} lines checked");
-        assert!(long.is_empty(), "help over {HELP_MAX_LINES} lines:\n{}", long.join("\n"));
     }
 
     /// The help the Advanced page and the Picture page's Screen rows show under the focused row runs
@@ -2994,44 +2238,6 @@ mod tests {
     }
 
     #[test]
-    fn factory_settings_is_on_more_and_asks_twice() {
-        let mut r = Rig::new("topskatr");
-        r.open_tab(Tab::More);
-        assert!(r.shows("Factory settings"), "{:?}", r.texts);
-        // It is the last row on More: down to it, A asks, A again does it.
-        r.press(30, Nav::Down).run(&[&[Nav::Accept]]);
-        assert!(r.actions.is_empty(), "the first only asks");
-        assert!(r.menu.factory_armed.is_some());
-        r.run(&[&[]]);
-        assert!(r.shows("Press again") && r.shows(FACTORY_ARMED), "{:?}", r.texts);
-        r.run(&[&[Nav::Accept]]);
-        assert_eq!(r.names(), ["factory"]);
-        assert!(r.menu.factory_armed.is_none());
-        // Too late: it asks again.
-        let mut r = Rig::new("topskatr");
-        r.open_tab(Tab::More);
-        r.press(30, Nav::Down).run(&[&[Nav::Accept]]);
-        r.menu.factory_armed = r.menu.factory_armed.map(|t| t - RESET_CONFIRM * 2);
-        r.run(&[&[Nav::Accept]]);
-        assert!(r.actions.is_empty() && r.menu.factory_armed.is_some());
-    }
-
-    #[test]
-    fn factory_settings_has_its_help_and_is_not_in_a_network_game_or_system_settings() {
-        let mut r = Rig::new("topskatr");
-        r.open_tab(Tab::More);
-        r.press(30, Nav::Down).run(&[&[]]);
-        assert!(r.shows("Puts the game's own settings"), "{:?}", r.texts);
-        assert!(r.shows("Continue is cleared."), "{:?}", r.texts);
-        let mut r = Rig::new("topskatr");
-        r.open_tab(Tab::More);
-        assert!(r.shows("Factory settings"));
-        r.running = true;
-        r.run(&[&[]]);
-        assert!(!r.shows("Factory settings"));
-    }
-
-    #[test]
     fn save_and_load_slots() {
         let mut r = Rig::new("topskatr");
         // Down to Save slots, in. A on the quick slot (saved) selects it
@@ -3090,39 +2296,6 @@ mod tests {
         // A window too short for its regions squeezes the body to nothing.
         let tiny = regions(Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 200.0)), 1.0, 80.0);
         assert!(tiny.body.height() >= 0.0 && tiny.panel.width() == 380.0);
-    }
-
-    #[test]
-    fn rows_change_with_left_and_right() {
-        let mut r = Rig::new("topskatr");
-        assert_eq!(r.s.aspect, Aspect::Fit);
-        // Screen shape (4:3, 16:9, Fill the screen): left to 16:9, and on to 4:3, where the HUD
-        // row goes (left again at the start of the choices does nothing); Right twice goes
-        // back to Fill the screen.
-        r.open_settings().run(&[&[Nav::Left]]);
-        assert_eq!(r.s.aspect, Aspect::Wide169);
-        r.run(&[&[Nav::Left]]);
-        assert_eq!(r.s.aspect, Aspect::Four3);
-        r.run(&[&[Nav::Left]]);
-        assert_eq!(r.s.aspect, Aspect::Four3);
-        r.run(&[&[Nav::Right], &[Nav::Right]]);
-        assert_eq!(r.s.aspect, Aspect::Fit);
-        r.run(&[&[Nav::Down], &[Nav::Right]]);
-        assert!(!r.s.hud_edges, "At the edges is the first choice: right goes on to Centred");
-    }
-
-    #[test]
-    fn hud_row_follows_the_aspect() {
-        let mut r = Rig::new("topskatr");
-        // Fill the screen: HUD position is the second row (centred with
-        // right); the third is Fullscreen.
-        r.open_settings().run(&[&[Nav::Down], &[Nav::Right], &[Nav::Down], &[Nav::Accept]]);
-        assert!(!r.s.hud_edges);
-        assert!(r.fullscreen);
-        // 4:3: no HUD row; Fullscreen is the second.
-        let mut r = Rig::new("topskatr");
-        r.open_settings().run(&[&[Nav::Left], &[Nav::Left], &[Nav::Down], &[Nav::Accept]]);
-        assert!(r.s.aspect == Aspect::Four3 && r.s.hud_edges);
     }
 
     /// The Picture page's Bezel rows: five, always there, in the same order
@@ -3430,148 +2603,10 @@ mod tests {
     }
 
     #[test]
-    fn tabs_switch_with_the_shoulder_buttons_and_keys() {
-        let mut r = Rig::new("topskatr");
-        r.open_settings();
-        assert_eq!(r.menu.tab, Tab::Display);
-        r.run(&[&[Nav::NextGroup], &[Nav::NextGroup]]);
-        assert_eq!(r.menu.tab, Tab::Sound);
-        r.run(&[&[Nav::PrevGroup]]);
-        assert_eq!(r.menu.tab, Tab::Motion);
-        // Round the ends.
-        r.run(&[&[Nav::PrevGroup], &[Nav::PrevGroup]]);
-        assert_eq!(r.menu.tab, Tab::More);
-        r.run(&[&[Nav::NextGroup]]);
-        assert_eq!(r.menu.tab, Tab::Display);
-        // The keyboard: E and Tab forward, Q and Shift+Tab back.
-        let key = |k: egui::Key, shift: bool| egui::Event::Key {
-            key: k,
-            physical_key: Some(k),
-            pressed: true,
-            repeat: false,
-            modifiers: if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE },
-        };
-        r.frame(&[], vec![key(egui::Key::E, false)]);
-        assert_eq!(r.menu.tab, Tab::Motion);
-        r.frame(&[], vec![key(egui::Key::Tab, false)]);
-        assert_eq!(r.menu.tab, Tab::Sound);
-        r.frame(&[], vec![key(egui::Key::Q, false)]);
-        r.frame(&[], vec![key(egui::Key::Tab, true)]);
-        assert_eq!(r.menu.tab, Tab::Display);
-        // The arrow keys move and change a row like the pad's d-pad.
-        r.frame(&[], vec![key(egui::Key::ArrowLeft, false)]);
-        assert_eq!(r.s.aspect, Aspect::Wide169);
-        assert!(!r.menu.pad_used, "the keyboard isn't the pad");
-        assert!(r.menu.keys_used);
-    }
-
-    #[test]
-    fn sound_rows_are_in_decibels() {
-        let mut r = Rig::new("topskatr");
-        let (sfx, music) = (r.s.sfx_db, r.s.music_db);
-        // Effects: right three, left one; music: left one.
-        r.open_tab(Tab::Sound).press(3, Nav::Right).press(1, Nav::Left);
-        r.run(&[&[Nav::Down], &[Nav::Left]]);
-        assert_eq!((r.s.sfx_db, r.s.music_db), (sfx + 2.0, music - 1.0));
-    }
-
-    #[test]
-    fn music_row_only_for_games_with_a_music_board() {
-        // topskatr (DSB2) has Effects and Music; daytona plays all on the SCSP.
-        let mut r = Rig::new("topskatr");
-        r.open_tab(Tab::Sound);
-        let (sfx, music) = (r.s.sfx_db, r.s.music_db);
-        r.run(&[&[Nav::Down], &[Nav::Left]]);
-        assert_eq!((r.s.sfx_db, r.s.music_db), (sfx, music - 1.0), "Music is the second row");
-        let mut r = Rig::new("daytona");
-        r.open_tab(Tab::Sound);
-        let (sfx, music) = (r.s.sfx_db, r.s.music_db);
-        r.run(&[&[Nav::Left], &[Nav::Down], &[Nav::Left]]);
-        assert_eq!(r.s.music_db, music, "daytona has no Music row to land on");
-        assert!(r.s.sfx_db < sfx, "its one row, Volume, is the first");
-    }
-
-    #[test]
     fn music_board_comes_from_the_manifest() {
         let has = |id| romset::games::playable(id).is_some_and(|g| g.has_music_board());
         assert!(has("topskatr") && has("stcc"));
         assert!(!has("hotd") && !has("daytona") && !has("vcop"));
-    }
-
-    /// The pause menu's Sound line names the level the Sound page has:
-    /// Volume for a game with one, Music where there is a music board.
-    #[test]
-    fn the_sound_summary_names_the_games_level() {
-        let s = GameSettings { sfx_db: 8.0, music_db: -8.0, ..GameSettings::default() };
-        let line = |id| summary(&s, romset::games::playable(id)).1;
-        assert_eq!(line("daytona"), "Volume +8 dB");
-        assert_eq!(line("topskatr"), "Music -8 dB");
-        assert_eq!(summary(&s, None).1, "Music -8 dB");
-    }
-
-    /// A game's scope: its rows are the system's (dim, tagged "System") or
-    /// its own; changing one makes it the game's, X gives it back, and the
-    /// footer counts them and resets them all. No switch of scope anywhere.
-    #[test]
-    fn a_games_rows_are_the_systems_or_its_own() {
-        let inherit = |own: &[&str]| {
-            let mut i = Inherit {
-                system: GameSettings::default(),
-                own: [false; KEYS.len()],
-                differ: own.len(),
-                origins: [crate::settings::Source::Default; KEYS.len()],
-            };
-            for k in own {
-                i.own[KEYS.iter().position(|x| x == k).unwrap()] = true;
-            }
-            i
-        };
-        for t in Tab::ALL {
-            let mut r = Rig::new("topskatr");
-            r.inherit = Some(inherit(&[]));
-            r.open_tab(t);
-            assert!(r.shows("Top Skater uses the system settings."), "{t:?}: {:?}", r.texts);
-            assert!(r.shows("Reset all to system") && !r.shows("Applies to") && !r.shows("All games"));
-        }
-        // Display: Screen shape is the game's own (the system has 4:3 in this
-        // test: "System: 4:3" beside it), the HUD and the rest inherited.
-        let mut r = Rig::new("topskatr");
-        let mut i = inherit(&["wide"]);
-        i.system.aspect = Aspect::Four3;
-        r.inherit = Some(i);
-        r.s.aspect = Aspect::Fit;
-        r.open_tab(Tab::Display);
-        assert!(r.shows("System: 4:3"), "{:?}", r.texts);
-        assert!(r.shows("Top Skater"), "the game's tag: {:?}", r.texts);
-        assert!(r.shows("System"), "the inherited rows' tag");
-        assert!(r.shows("1 of Top Skater's settings differs from the system."), "{:?}", r.texts);
-        // X on the focused (own) row hands it back; on another it does nothing.
-        r.run(&[&[Nav::Saves]]);
-        assert!(r.actions.iter().any(|a| matches!(a, Action::ResetKeys(k) if k == &["wide"])), "{:?}", r.names());
-        let mut r2 = Rig::new("topskatr");
-        r2.inherit = Some(inherit(&["wide"]));
-        r2.open_tab(Tab::Display).press(1, Nav::Down).run(&[&[Nav::Saves]]);
-        assert!(r2.names().is_empty(), "{:?}", r2.names());
-        // Reset all to system, from the footer.
-        let mut r3 = Rig::new("topskatr");
-        r3.inherit = Some(inherit(&["wide"]));
-        r3.open_tab(Tab::Display).press(60, Nav::Down).run(&[&[Nav::Accept]]);
-        assert_eq!(r3.names(), ["reset-own"]);
-        // Keyboard: Delete is X.
-        let mut r4 = Rig::new("topskatr");
-        r4.inherit = Some(inherit(&["wide"]));
-        r4.open_tab(Tab::Display);
-        r4.frame(
-            &[],
-            vec![egui::Event::Key {
-                key: egui::Key::Delete,
-                physical_key: Some(egui::Key::Delete),
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
-        assert_eq!(r4.names(), ["reset-keys"]);
     }
 
     #[test]
@@ -3668,7 +2703,6 @@ mod tests {
         r.inherit = Some(Inherit {
             system: GameSettings::default(),
             own: [false; KEYS.len()],
-            differ: 0,
             origins: [crate::settings::Source::Default; KEYS.len()],
         });
         r.open_picture();
@@ -3684,7 +2718,6 @@ mod tests {
         let mut i = Inherit {
             system: GameSettings::default(),
             own: [false; KEYS.len()],
-            differ: 1,
             origins: [crate::settings::Source::Default; KEYS.len()],
         };
         i.own[0] = true;
@@ -3926,75 +2959,6 @@ mod tests {
     }
 
     #[test]
-    fn motion_rows_and_the_run_ahead_cap() {
-        // topskatr has no lag to hide: exact speed, smooth motion, nothing
-        // else.
-        let mut r = Rig::new("topskatr");
-        r.open_tab(Tab::Motion).press(1, Nav::Down).press(1, Nav::Down).press(1, Nav::Right);
-        assert!(r.s.run_ahead == 0);
-        // stcc lags a frame: run-ahead is the third row, off or 1.
-        let mut r = Rig::new("stcc");
-        r.open_tab(Tab::Motion).press(2, Nav::Down).press(5, Nav::Right);
-        assert_eq!(r.s.run_ahead, 1);
-        // sgt24h measures 4: offered up to 3.
-        let mut r = Rig::new("sgt24h");
-        r.open_tab(Tab::Motion).press(2, Nav::Down).press(5, Nav::Right);
-        assert_eq!(r.s.run_ahead, 3);
-        // With the chip there are no in-betweens: smooth motion's row goes,
-        // run-ahead is the second.
-        let mut r = Rig::new("stcc");
-        r.s.geo_chip = true;
-        r.open_tab(Tab::Motion).press(1, Nav::Down).press(1, Nav::Right);
-        assert_eq!(r.s.run_ahead, 1);
-        // A value above the cap (another game's, or from before) becomes the
-        // cap: off for a game with none, and stcc's 1, which can be turned off.
-        let mut r = Rig::new("topskatr");
-        r.s.run_ahead = 3;
-        r.open_tab(Tab::Motion);
-        assert_eq!(r.s.run_ahead, 0);
-        let mut r = Rig::new("stcc");
-        r.s.run_ahead = 3;
-        r.open_tab(Tab::Motion);
-        assert_eq!(r.s.run_ahead, 1);
-        r.press(2, Nav::Down).press(5, Nav::Left);
-        assert_eq!(r.s.run_ahead, 0);
-    }
-
-    /// A link or network game's menu greys Smooth motion and Run-ahead: they
-    /// change the machine, which the others cannot follow mid-game.
-    #[test]
-    fn motion_rows_are_greyed_in_a_network_game() {
-        let mut r = Rig::new("stcc");
-        r.s.smooth = false;
-        r.open_tab(Tab::Motion);
-        r.running = true;
-        r.press(1, Nav::Down).press(1, Nav::Right);
-        assert!(!r.s.smooth, "smooth motion changed in a network game");
-        r.press(1, Nav::Down).press(5, Nav::Right);
-        assert_eq!(r.s.run_ahead, 0, "run-ahead changed in a network game");
-        // The speed row stays live.
-        let mut r = Rig::new("stcc");
-        let exact = r.s.exact;
-        r.open_tab(Tab::Motion);
-        r.running = true;
-        r.press(1, Nav::Right);
-        assert_ne!(r.s.exact, exact);
-    }
-
-    /// The same-screen link game's menu greys them too (`view.link`).
-    #[test]
-    fn motion_rows_are_greyed_in_a_link_game() {
-        let mut r = Rig::new("stcc");
-        r.s.smooth = false;
-        r.open_tab(Tab::Motion);
-        r.link = Some(2);
-        r.press(1, Nav::Down).press(1, Nav::Right);
-        assert!(!r.s.smooth, "smooth motion changed in a link game");
-        r.press(1, Nav::Down).press(5, Nav::Right);
-        assert_eq!(r.s.run_ahead, 0, "run-ahead changed in a link game");
-    }
-
-    #[test]
     fn shading_row() {
         let mut s = GameSettings { shading: gpu::Shading::Pixel, ..Default::default() };
         // Pixel is per pixel with the native geometrizer; the chip doesn't
@@ -4095,128 +3059,6 @@ mod tests {
         assert_eq!(glow(&mut r, &[], vec![click]), 0, "the mouse turns it off");
     }
 
-    /// The menu over the launcher is System settings: an index of pages, no
-    /// game rows.
-    #[test]
-    fn from_the_launcher_the_menu_is_the_systems() {
-        let game = romset::games::find("topskatr").unwrap();
-        let mut menu = Menu { open: true, system: true, ..Default::default() };
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        let mut s = GameSettings::default();
-        let mut fullscreen = false;
-        let sv = SystemView { rom: "rom".into(), games: 3, ..Default::default() };
-        let mut run = |menu: &mut Menu, navs: &[Nav]| {
-            let view = View {
-                playing: None,
-                game: Some(game),
-                saves: &[],
-                max_anisotropy: 16,
-                temporal_supported: true,
-                has_bezel: false,
-                bezel_files: &[],
-                frame_name: None,
-                frame_loading: false,
-                light_hint: None,
-                no_surface_copy: false,
-                has_frame: false,
-                fill_hint: None,
-                has_wings: false,
-                shape: Default::default(),
-                inherit: None,
-                system: Some(&sv),
-                run_ahead_dropped: false,
-                run_ahead_room: None,
-                pack: None,
-                materials: None,
-                look: None,
-                pad: Default::default(),
-                link: None,
-                running: false,
-                quit_row: false,
-                rumble: Default::default(),
-                cheats: &[],
-                picture: None,
-                keeps: Keeps::default(),
-            };
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
-                ..Default::default()
-            };
-            let mut actions = Vec::new();
-            let mut out = ctx.run_ui(input, |ui| {
-                let prefs = Prefs { fullscreen: &mut fullscreen, overlay: None, vrr: None };
-                actions = menu.ui(ui.ctx(), &mut s, prefs, &view, None, navs);
-            });
-            out.textures_delta.clear();
-            let texts: Vec<String> = out
-                .shapes
-                .iter()
-                .filter_map(|c| match &c.shape {
-                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
-                    _ => None,
-                })
-                .collect();
-            (names(&actions), texts)
-        };
-        run(&mut menu, &[]);
-        let (_, texts) = run(&mut menu, &[]);
-        let has = |t: &[String], n: &str| t.iter().any(|x| x.contains(n));
-        for page in
-            ["Folders", "Picture", "Display", "Motion", "Sound", "Steering and rumble", "Players", "Quit reModel"]
-        {
-            assert!(has(&texts, page), "{page}: {texts:?}");
-        }
-        assert!(
-            !has(&texts, "Back to games") && !has(&texts, "Resume") && !has(&texts, "Use the settings"),
-            "{texts:?}"
-        );
-        assert!(has(&texts, "SYSTEM SETTINGS"), "{texts:?}");
-        // Into Folders (the first row): the three folders, the ROM one's path.
-        run(&mut menu, &[Nav::Accept]);
-        let (_, texts) = run(&mut menu, &[]);
-        assert_eq!(menu.page, Page::Folders);
-        for f in ["ROM folder", "Texture packs", "Photos"] {
-            assert!(has(&texts, f), "{f}: {texts:?}");
-        }
-        // A changes the ROM folder: the field opens with the path; Enter
-        // saves it as an action.
-        run(&mut menu, &[Nav::Accept]);
-        run(&mut menu, &[]);
-        assert!(menu.editing());
-        // B cancels the typing first, then leaves the page.
-        run(&mut menu, &[Nav::Back]);
-        assert!(!menu.editing() && menu.page == Page::Folders);
-        run(&mut menu, &[Nav::Back]);
-        assert_eq!(menu.page, Page::Pause);
-        // Steering and rumble, and Players: their pages.
-        for _ in 0..6 {
-            run(&mut menu, &[Nav::Down]);
-        }
-        run(&mut menu, &[Nav::Accept]);
-        let (_, texts) = run(&mut menu, &[]);
-        assert_eq!(menu.page, Page::Steering);
-        assert!(has(&texts, "STEERING AND RUMBLE") && has(&texts, "Feel") && has(&texts, "Pedals"), "{texts:?}");
-        run(&mut menu, &[Nav::Back]);
-        run(&mut menu, &[Nav::Down]);
-        run(&mut menu, &[Nav::Accept]);
-        let (_, texts) = run(&mut menu, &[]);
-        assert_eq!(menu.page, Page::Players);
-        assert!(has(&texts, "Who plays P1 and P2"), "{texts:?}");
-        run(&mut menu, &[Nav::Back]);
-        // B from the index closes it (as Resume does over a game).
-        let (acts, _) = run(&mut menu, &[Nav::Back]);
-        assert_eq!(acts, ["resume"]);
-        // Opened to quit (Esc on the launcher): Quit reModel is chosen, so
-        // Enter quits.
-        menu.ask_quit();
-        run(&mut menu, &[]);
-        run(&mut menu, &[]);
-        menu.pages.feed(&[(Nav::Accept, false)]);
-        let (acts, _) = run(&mut menu, &[]);
-        assert_eq!(acts, ["quit"]);
-    }
-
     impl Rig {
         /// Into the Controls page, onto its first action.
         fn open_controls(&mut self) -> &mut Rig {
@@ -4251,7 +3093,7 @@ mod tests {
     /// A rig on the Steering and rumble page's tab `tab`, on its first row.
     fn steering_rig(id: &str, tab: steering::SteerTab) -> Rig {
         let mut r = Rig::new(id);
-        r.menu.open_at(Page::Steering, Tab::Display);
+        r.menu.go_to(Page::Steering);
         r.menu.sys.steer_tab = tab;
         r.frame(&[], Vec::new());
         r.frame(&[], Vec::new());
@@ -4699,7 +3541,7 @@ mod tests {
         r.pad.axes[1] = 0.5;
         r.s.tuning.feel = crate::steer::Feel::Direct;
         r.s.tuning.smooth = crate::steer::Smoothing::Off;
-        r.menu.open_at(Page::Steering, Tab::Display);
+        r.menu.go_to(Page::Steering);
         r.run(&[&[], &[]]);
         assert!(r.shows("+50%"), "{:?}", r.texts);
         let gets = r.texts.iter().filter(|t| t.starts_with('+')).count();
