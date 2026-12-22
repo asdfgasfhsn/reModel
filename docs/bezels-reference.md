@@ -336,7 +336,9 @@ the end of this section), which beats the sidecar:
   the picture is scaled to the window's height and drawn against the frame,
   with a soft shadow where they meet; its outer third fades into the dark
   wall, which is the rest of the side (as `dark`, lit by the picture with
-  lighting; the lit wall also lies under the wing). A side narrower than the
+  lighting; the lit wall also lies under the wing). With the glow drawn (a `layer = spill`
+  or `streaks` frame, Edge glow on) there is no dark wall: the spill and the speed lines
+  run under the wing and show through its see-through parts, as through the art's. A side narrower than the
   picture shows its inner part. With
   `marquee = FILE`, a sign (at most 12% of the height) is drawn above the
   frame, centred, and the frame is laid out below it.

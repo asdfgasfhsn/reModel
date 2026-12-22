@@ -656,9 +656,10 @@ impl Frame {
             back = 4;
         } else if fill == Fill::Dark {
             back = 3;
-        } else if fill == Fill::Wings {
-            back = (src.wings[0].is_some() as u32) | (src.wings[1].is_some() as u32) << 1;
         }
+        // (Wings with the spill drawn have no backdrop under them: the wings' see-through
+        // parts show the spill and the speed lines, as the art's do. Without a spill the
+        // backdrop is all over, above.)
         // The wings: for each side, the share of a panel drawn and how it is scaled.
         let mut wing_bits = 0u32;
         let shadow = (wf * 0.025).max(1.0);

@@ -311,20 +311,12 @@ fn picture_of(
     render(device, queue, f, plan, [w, h], backdrop)
 }
 
-/// The dark wall the backdrop is, where it is made (the formula the
-/// shader has; the pixels it gives are whole numbers, so one apart at most).
-fn wall_at(x: u32, y: u32, [w, h]: [u32; 2], avg: [f32; 3]) -> [u8; 4] {
-    let (dx, dy) =
-        ((x as f32 + 0.5 - w as f32 / 2.0) / (w as f32 / 2.0), (y as f32 + 0.5 - h as f32 / 2.0) / (h as f32 / 2.0));
-    let k = (1.0 - 0.55 * (dx * dx * 0.6 + dy * dy * 0.9)).clamp(0.25, 1.0);
-    let c = avg.map(|a| ((6.0 + a * 0.07) * k * 1.6) as u8);
-    [c[0], c[1], c[2], 255]
-}
-
-/// At 32:9 a wing is drawn once, fading into the dark wall: the outermost
-/// columns are the dark fill, nothing repeats beyond the wing.
+/// At 32:9 a wing is drawn once, fading out toward its outer edge: with the spill
+/// drawn there is no backdrop under it (the spill and the speed lines are what shows
+/// through the wing's see-through parts, and beyond it), so the columns past the wing
+/// are left clear for the surround.
 #[test]
-fn a_wing_is_drawn_once_and_fades_into_the_dark_wall() {
+fn a_wing_is_drawn_once_and_fades_out_over_the_surround() {
     let Some((device, queue)) = gpu(false) else { return };
     let c = Case { sidecar: "wing = both Wing.png\n", fill: Some(Fill::Wings), ..case("wing", [3840, 1080]) };
     let (f, plan, size, backdrop) = built(&c);
@@ -332,23 +324,20 @@ fn a_wing_is_drawn_once_and_fades_into_the_dark_wall() {
     let got = picture_of(&device, &queue, &f, plan, size, backdrop);
     let draw = f.draw(plan, size[0], size[1], backdrop).expect("a frame");
     let (w, h) = (size[0], size[1]);
-    let at = |x: u32, y: u32| -> [u8; 4] { got.rgba[((y * w + x) * 4) as usize..][..4].try_into().unwrap() };
-    let want = |x: u32, y: u32| wall_at(x, y, size, f.art.avg);
-    let apart = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).map(|(a, b)| (*a as i32 - b as i32).abs()).sum::<i32>();
+    let alpha = |x: u32, y: u32| got.rgba[((y * w + x) * 4 + 3) as usize];
     // The synthetic wing is 60 x 360: 180 pixels wide at this height.
     let ww = 180u32;
     let (left, right) = (draw.params[8].round() as u32, (draw.params[8] + draw.params[10]).round() as u32);
     assert!(left > ww * 2, "the side holds more than two wings at 32:9 ({left})");
     for y in [0, 200, h / 2, h - 1] {
         for x in [0, 1, left - ww - 1, left - 2 * ww, w - 1, right + ww + 1, right + 2 * ww] {
-            assert!(apart(at(x, y), want(x, y)) <= 3, "dark wall at {x},{y}: {:?} {:?}", at(x, y), want(x, y));
+            assert_eq!(alpha(x, y), 0, "nothing under or beyond the wing at {x},{y}: the surround shows");
         }
     }
-    // The wing is there against the frame, fades toward its outer edge, and its far end is nearly the wall.
+    // The wing is there against the frame and fades toward its outer edge.
     let y = h / 2;
-    let gap = |x: u32| apart(at(x, y), want(x, y));
-    assert!(gap(left - ww / 2) > 3, "wing body");
-    assert!(gap(left - 8) > gap(left - ww + 8) && gap(left - ww + 8) < gap(left - ww / 2), "it fades out");
+    assert!(alpha(left - ww / 2, y) > 0, "wing body");
+    assert!(alpha(left - 8, y) > alpha(left - ww + 8, y), "it fades out");
 }
 
 /// A fill that is dark paints the side columns and a spill leaves them to
