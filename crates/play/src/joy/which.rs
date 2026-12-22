@@ -161,6 +161,16 @@ impl Joy {
         if open.len() < 2 {
             return None;
         }
+        let (uses, say): (Vec<_>, Vec<_>) = self.uses_anywhere(model, &open, b).into_iter().unzip();
+        let i = pick(&uses)?;
+        let name = self.name_of(DeviceKey { model, unit: open[i] });
+        let does = say[i].first().cloned().unwrap_or_default();
+        Some(Ask { who: WhoAsk { model, name, unit: open[i], does, wrong: false }, others: others(&uses, i) })
+    }
+
+    /// What is bound to each of `units` in any game, and it in words, the
+    /// game of `b` first.
+    fn uses_anywhere(&self, model: Model, units: &[u8], b: &Bindings) -> Vec<(Uses<String>, Vec<String>)> {
         // Each unit's uses everywhere, and what they are where it says most.
         let of = |unit: u8| {
             let mine = |t: &JoyToken| self.is_of(t, model, unit);
@@ -191,11 +201,7 @@ impl Joy {
             }
             (all, say)
         };
-        let (uses, say): (Vec<_>, Vec<_>) = open.iter().map(|u| of(*u)).unzip();
-        let i = pick(&uses)?;
-        let name = self.name_of(DeviceKey { model, unit: open[i] });
-        let does = say[i].first().cloned().unwrap_or_default();
-        Some(Ask { who: WhoAsk { model, name, unit: open[i], does, wrong: false }, others: others(&uses, i) })
+        units.iter().map(|u| of(*u)).collect()
     }
 
     /// Put a question, or none.
@@ -336,14 +342,17 @@ impl Joy {
         (self.capture, self.cal) = (None, None);
     }
 
-    /// The order is known without a question: these were bound just now, to
-    /// the units as they are.
+    /// The order is known without a question: these are bound just now, to
+    /// the units as they are, and nothing told them apart before (none was
+    /// bound, or all alike).
     pub(super) fn first_bound(&mut self, model: Model, b: &Bindings) {
         let named = |v: &[JoyToken]| v.iter().any(|t| t.device.model == model);
         let before = b.slots().iter().any(|s| named(b.joy_for(s.0)))
             || self.in_games.values().flatten().any(|t| t.0.device.model == model)
             || self.profiles.iter().flat_map(Profile::slots).any(|s| s.1.joy.as_deref().is_some_and(named));
-        if !before {
+        let open = self.open(model);
+        let alike = || open.len() > 1 && self.uses_anywhere(model, &open, b).windows(2).all(|w| w[0].0 == w[1].0);
+        if !before || alike() {
             self.all_known(model);
         }
     }

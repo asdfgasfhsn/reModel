@@ -1481,3 +1481,42 @@ fn a_calibration_ends_a_waiting_question() {
     p.r.j.calibrate_start(pedals, &[], p.r.now).unwrap();
     assert!(p.r.j.which.waiting.is_none() && !p.r.j.is_kept(0));
 }
+
+/// Twins bound alike raise no question, and the first new line that tells
+/// them apart does not stop the rest of the set.
+#[test]
+fn a_set_for_one_of_two_bound_alike_is_bound_whole() {
+    let twins = |elements: [Element; 2]| {
+        let mut r = Rig::new();
+        for id in 0..2 {
+            r.plug(id, 1, "Wheel", Class::Named, &[(A(0), 0.0), (A(1), -1.0), (A(2), -1.0), (B(3), 0.0), (B(4), 0.0)]);
+        }
+        let (one, two) = (r.j.devs[0].key, r.j.devs[1].key);
+        let t = |device, element| JoyToken { device, element, part: Part::Whole };
+        // As a file of an earlier session has it.
+        assert!(r.b.set_joy(r.slot("view1"), Some(vec![t(one, elements[0]), t(two, elements[1])])));
+        (r, one, two)
+    };
+    let role = |r: RoleRef| if let RoleRef::Role(k) = r { cal::Found::Role(k) } else { unreachable!() };
+    let whole = Part::Whole;
+    let found = vec![(role(STEER), A(0), whole), (role(GAS), A(1), whole), (role(BRAKE), A(2), whole)];
+    let set = cal::Summary { found, ..Default::default() };
+    let bound_to = |r: &Rig, key: DeviceKey| {
+        let has = |s: &&str| r.b.joy_for(r.slot(s)).iter().any(|t| t.device == key);
+        ["wheel.axis", "gas.axis", "brake.axis"].iter().filter(|s| has(s)).count()
+    };
+    // Alike; and each with an element of its own, which raises none either.
+    for elements in [[B(3), B(3)], [B(3), B(4)]] {
+        let (mut r, one, _) = twins(elements);
+        assert_eq!(r.j.who(&r.b), None);
+        r.j.bind_found(one, &set, &mut r.b).unwrap();
+        assert_eq!(bound_to(&r, one), 3, "{elements:?}");
+    }
+    // One at a time too.
+    let (mut r, _, two) = twins([B(3), B(3)]);
+    for (role, element) in [(STEER, A(0)), (GAS, A(1)), (BRAKE, A(2))] {
+        let t = Token::Joy(JoyToken { device: two, element, part: whole });
+        r.j.bind(&all(role), t, How::default(), &mut r.b).unwrap();
+    }
+    assert_eq!((bound_to(&r, two), r.j.who(&r.b)), (3, None));
+}
