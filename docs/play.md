@@ -4072,7 +4072,7 @@ state hashes don't change.
 
 ## Bezels
 
-A bezel is artwork round the game's picture: the built-in side panels beside
+A bezel is artwork round the game's picture: a built-in frame, the built-in side panels beside
 a 4:3 picture, a frame of your own (a PNG or WebP with a see-through window,
 drawn at any picture shape), the game's own picture carried outwards as
 light (Edge glow), lighting from the picture, and lamps and streaks that

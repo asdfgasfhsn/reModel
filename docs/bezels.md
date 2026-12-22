@@ -25,7 +25,7 @@ a Shape and frame group with four rows, in this order:
    else the built-in strips; its value says which ("Auto (daytona.png)", "Auto
    (built-in: kind-driving)", "Auto (strips)").
 3. **Edge glow**: the game's own picture carried outwards as light behind
-   the frame. Auto (the default) draws what your frame's own text file asks
+   the frame. Auto (the default) draws what the frame's own text file asks
    for (speed streaks, a spill) and nothing for a frame that asks for none;
    On always draws the glow; Off never does.
 4. **Frame lighting**: how much the picture lights the frame (Off, Subtle,
@@ -37,7 +37,7 @@ Two more rows are on the Advanced page, in the Frame group: **Frame fit**
 stretched.
 
 A row that cannot do anything now is dimmed and says why. The built-in
-artwork shows only beside a 4:3 picture in a wider window. Details:
+strips show only beside a 4:3 picture in a wider window. Details:
 [Bezel settings](bezels-reference.md#bezel-settings).
 
 ## Make your first frame

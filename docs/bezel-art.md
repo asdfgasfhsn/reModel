@@ -394,7 +394,7 @@ and a picture for each shape and state. It needs the game's ROM set and
 `DIR=` draws every PNG and WebP in a folder; one not named for a set needs
 `GAME=SET`. `SHEET_OPTS` takes `--frames N` (in play; 3000, or the recipe's
 `frames = N`), `--idle-frames N` (300, or `idle_frames`) and
-`--sizes 1920x1080,2560x1080` (a size may end in `/16:9`, as `2560x1080/16:9`, to draw the Aspect 16:9 picture there) and
+`--sizes 1920x1080,2560x1080` (a size may end in `/16:9`, as `2560x1080/16:9`, to draw the picture at Screen shape 16:9 there) and
 `--play-input SCRIPT` (what the in-play shots do, a script such as `coin-start,gas=0xff@2300-99999` or a file holding one,
 instead of `coin-start`: the racers want the accelerator held). A shape that failed says so in its cell, with
 the log beside the page.

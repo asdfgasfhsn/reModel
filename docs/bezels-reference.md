@@ -16,24 +16,29 @@ Contents: [What is drawn](#what-is-drawn) Â· [Bezel settings](#bezel-settings) Â
 ## What is drawn
 
 
-A bezel is artwork round or beside the game's picture. Three things can be
+A bezel is artwork round or beside the game's picture. Four things can be
 drawn there, and the **Frame** and **Edge glow** rows of the Picture page
 (below) pick which. **Frame** alone decides whether art is drawn:
 
-- **The built-in strips** (Frame Auto, with no frame file of yours): with the
+- **The built-in strips** (Frame Auto, for a game with no frame file of yours
+  and no built-in frame): with the
   4:3 aspect in a wider window the game's own bezel fills the sides: original
   artwork, one per game (`assets/bezels/README.md`; a clone uses its parent's),
   as tall as the picture and centred on it. A wide view draws the game there
   instead, so it shows none, nor does a window 4:3 or taller. They are built
   into the binary (`crates/play/build.rs`) and drawn by
   `crates/play/src/bezel.rs`, or by the surround pass when they are lit
-  ("Bezel lighting", below). They are the fallback frame in every case:
+  ("Bezel lighting", below). They are what Auto falls back to last:
   with Edge glow on too they are drawn over the glow, which then shows only
   above and below a 4:3 picture (the strips cover both sides), or in a window
   4:3 or taller. To see the glow without them, set Frame to Off.
+- **A built-in frame** (Frame Auto with no frame file of yours, or picked as
+  `built-in: NAME`): Top Skater, Rail Chase 2, Virtua Fighter 2, the driving
+  cabinets and the light-gun games have one. It is drawn as a frame of your
+  own is, in place of the strips.
 - **Your own frame** (Frame Auto or a file): a PNG or WebP with a see-through
   window the game shows in, drawn at any picture shape, including a window
-  4:3 or taller. It replaces the strips. The [guide](bezels.md#make-your-first-frame) says how
+  4:3 or taller. It replaces the built-in frame and the strips. The [guide](bezels.md#make-your-first-frame) says how
   to make one.
 - **The edge glow** (Edge glow On, or Auto with a frame whose sidecar asks
   for layers): the game's own picture carried outwards, behind any frame
@@ -106,12 +111,12 @@ the row applies again. The reasons, first match wins:
 
 | Row | Reason shown | When |
 |---|---|---|
-| Frame | No art found | the game has no strips and no frame of yours |
+| Frame | No art found | the game has no strips, no built-in frame and no frame of yours |
 | Frame lighting | No art found | as above |
 | Frame lighting | Frame is off | Frame is Off |
 | Frame lighting | Unavailable | the window's surface cannot be copied from (the lighting reads the picture through a copy; see "Costs and limits") |
 | Frame fit | Frame is off | Frame is Off |
-| Frame fit | No frame file | no frame of yours is in use: none applies to the game, the one found could not be used, or the lookup is still running (so only the strips can be drawn) |
+| Frame fit | No frame file | no frame is in use, yours or built in: none applies to the game, the one found could not be used, or the lookup is still running (so only the strips can be drawn) |
 | Side fill | Frame is off, No frame file | as Frame fit |
 | Side fill | No frame when wide | Frame fit is No frame when wide |
 
@@ -349,9 +354,9 @@ the 16:9 picture's own edge (moved out by half of what the picture is wider
 than 4:3, at the art's proportions): the panels are the same size as beside a
 4:3 picture, and what is left of the side is the glow, or dark. Nothing is drawn into the sides
 by the game, so the HUD, the light guns and the mouse see the 16:9 view as
-they do under Fit (the sides count as off the screen). With a frame in use,
-the frame follows 16:9 as above. In a window narrower than 16:9 it behaves as Fit.
-Screen shape is the Aspect row of earlier versions under a new name (Fit the window is now Fill the screen, even in a window). The setting is the `wide` key (`wide = 16:9`; `true` is Fit and `false`
+they do under Fill the screen (the sides count as off the screen). With a frame in use,
+the frame follows 16:9 as above. In a window narrower than 16:9 it behaves as Fill the screen.
+Screen shape is the Aspect row of earlier versions under a new name (Fit the window is now Fill the screen, even in a window). The setting is the `wide` key (`wide = 16:9`; `true` is Fill the screen and `false`
 4:3, as before) and `--aspect 16:9`.
 
 *Ultra-wide displays.* Where the picture is held short of the shape asked for
@@ -399,8 +404,9 @@ loaded); `wide = wings` only makes Wings the Auto fill, and the Side fill row
 can pick Wings on any frame that ships wing art. **Wings** are drawn when the picture is held, or when the frame
 leaves at least 5% of the window's width on each side (a side narrower than
 the wing shows the wing's inner part). The **marquee** keeps the stricter
-rule: the picture held, or a fifth of the width each side, so it
-never shrinks the picture on a 16:9 display. (A frame on a 21:9 display
+rule: the picture held, or a fifth of the width each side. Held
+includes Fill the screen on a 16:9 display, where a frame's picture is
+narrower than the window: a marquee there takes its height from the picture. (A frame on a 21:9 display
 leaves from a few percent to about 12% each side, by frame, and gets its
 wings where that is 5% or more, or where the picture is held.) The room is judged from the window's size alone, so a given size
 always draws the same and a resize cannot flicker between two. With less
@@ -424,9 +430,9 @@ A sidecar's `wide = mirror` is not a fill: it is logged as `bezel:` and ignored 
 ## Bezel lighting
 
 On a cabinet the screen lights the plastic round it. With a frame drawn
-(Frame not Off), or the built-in side strips (Frame Auto with none of yours),
+(Frame not Off), or the built-in side strips (Frame Auto with no frame, yours or built in),
 the surround pass lights it from the game's picture. The level is the **Frame
-lighting** row of the Picture page's Bezel section: **Subtle** (the default
+lighting** row of the Picture page's Shape and frame group: **Subtle** (the default
 once a frame is on), **Cabinet**, **Showroom**, or **Off**, which draws
 exactly what was drawn before. A frame's sidecar may suggest a level
 (`lighting = cabinet`); **Auto**, the default, takes it (the row shows it,
@@ -443,7 +449,7 @@ instead.
 | **Screen shadow**: the frame's lip darkens the picture's edge, deeper at the top | 0.28 | 0.38 | 0.50 |
 | **Reflection**: a blurred, mirrored picture on the frame's glossy parts | none | 0.20 | 0.38 |
 | **Glare**: a soft, static highlight along the glass's rim | none | 0.10 | 0.18 |
-| **Wall glow**: on a dark fill beside the frame (a display wider than the frame can stretch to, `wide = dark` or the default where no spill is drawn), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
+| **Wall glow**: on a dark fill beside the frame (a display wider than the frame can widen to, `wide = dark` or the default where no spill is drawn), the picture's edge colour on the wall, fading with distance from the frame (by a factor of e every 20% of the window's height); the dark fill has no room light | 0.18 | 0.38 | 0.62 |
 
 The strengths are in `crates/play/src/bezel_light.rs`; the effects are
 `surround_light.wgsl`, drawn by the surround pass.
@@ -497,7 +503,7 @@ notice, and nothing is promised to frames made for it.
 3. **The frame's art** (Frame not Off), over the spill and the streaks.
 4. **Lamps** (with the art): each `lamp` is a lit rounded shape at a place
    in the art (art pixels, like `window`, carried through the same slices as
-   the art, so they stay on their buttons when the frame widens; the box keeps its own shape, so a round lamp is never oval), its
+   the art, so they stay on their buttons when the frame widens; the box keeps its own shape, except that one drawn across an `extend` span grows with it, so keep round lamps clear of the spans), its
    brightness the value bound to its name, drawn as light added over the
    frame with a glow round it. A plain generated frame has none. A lamp
    whose rectangle overlaps the game's picture is cut to its largest part
@@ -554,7 +560,7 @@ image, `streaks` or `spill`).
 A `lamp` or `image` line may end with `on left` or `on right`. Its box is then
 in that side's wing picture's own pixels (the file as loaded, before the
 player scales it down), not the art's. It is placed exactly as the wing is
-drawn: scaled to the window's height, measured from the frame's outer edge,
+drawn: scaled to the window's height (a `seamless` wing: to the frame's height, from the frame's top), measured from the frame's outer edge,
 flipped where the wing is flipped (a `both` wing on the left is mirrored, so
 is its box; so is `mirror`), and cut off where the side is narrower than the
 wing and only its inner part shows. An image's part beyond the visible wing is
