@@ -31,10 +31,18 @@ export function findBind(frame, match) {
   return hits[0];
 }
 
-// Lamp boxes in stage pixels, for art of artW x artH shown over a 1920x1080 stage (16:9 art only).
-export function stageLamps(frame, artW, artH, stageW = 1920, stageH = 1080) {
-  if (Math.abs(artW / artH - stageW / stageH) > 0.01) throw new Error(`frame art is ${artW}x${artH}: annotations need 16:9 art`);
-  const k = stageW / artW, out = {};
-  for (const [n, b] of Object.entries(frame.lamps)) out[n] = { x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k };
-  return out;
+// A bind row for several lamps: "fl1,fr1 game.speed" is shown as one line when each lamp has exactly one
+// `bind = LAMP game.speed ...` line and the rest of those lines is word for word the same (a frame's
+// left and right lamps are bound alike). A line that names the lamps together is used as it stands.
+// Returns { text, lamps, at } with `at` the index of the first line, for the .txt's order.
+export function findBindRow(frame, spec) {
+  const [first, ...rest] = spec.trim().split(/\s+/);
+  const lamps = first.split(','), prefix = rest.join(' ');
+  if (!prefix) throw new Error(`bind row "${spec}": name a signal after the lamps`);
+  const together = frame.binds.filter(b => b.body === spec || b.body.startsWith(spec + ' '));
+  if (together.length === 1) return { text: together[0].body, lamps: together[0].targets, at: frame.binds.indexOf(together[0]) };
+  const lines = lamps.map(l => findBind(frame, `${l} ${prefix}`));
+  const tails = lines.map(b => b.body.slice(b.body.indexOf(' ') + 1));
+  if (tails.some(t => t !== tails[0])) throw new Error(`bind row "${spec}": the lamps' lines differ (${tails.join(' | ')}); give the lamps one row each`);
+  return { text: `${lamps.join(',')} ${tails[0]}`, lamps, at: frame.binds.indexOf(lines[0]) };
 }

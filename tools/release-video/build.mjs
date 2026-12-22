@@ -11,8 +11,9 @@ import { REPO, TOOL_DIR, fontDir, needTools } from './lib/paths.mjs';
 import { timeline, offGrid } from './lib/timeline.mjs';
 import { narrate } from './lib/tts.mjs';
 import { mixNarration } from './lib/audio.mjs';
-import { parseFrameTxt, findBind, stageLamps } from './lib/frametxt.mjs';
-import { shoot, binaries } from './shoot.mjs';
+import { parseFrameTxt, findBindRow } from './lib/frametxt.mjs';
+import { numberRows, layoutMarkers, placementArgs, checkPlacement } from './lib/annotate.mjs';
+import { shoot, binaries, frameFiles } from './shoot.mjs';
 
 import { validateShots, parseSize } from './lib/shots.mjs';
 import { runClaims } from './claims.mjs';
@@ -113,27 +114,39 @@ export async function build(argv) {
     shotInfo[name] = { dir: `footage/${name}`, count: s.count, ext, w: size.w, h: size.h };
   }
 
-  // ---- annotations: the frame's real bind lines and lamp boxes
+  // ---- annotations: the frame's real bind lines, and where the player drew each lamp over this footage
   const beats = JSON.parse(JSON.stringify(data.beats || []));
   beats.forEach((b, i) => {
     if (!b.annotate) return;
-    const A = b.annotate, at = `beats[${i}].annotate`;
+    const A = b.annotate, at = `beats[${i}].annotate`, shot = shots[b.shot];
     if (!artSrc[A.frame]) throw new Error(`${at}: frame "${A.frame}" is not in assets`);
     const txtFile = artSrc[A.frame].replace(/\.[a-z]+$/i, '.txt');
     if (!existsSync(txtFile)) throw new Error(`${at}: the frame's text file ${txtFile} does not exist`);
     const frame = parseFrameTxt(readFileSync(txtFile, 'utf8'));
-    const sz = imageSize(artSrc[A.frame]);
-    const lamps = stageLamps(frame, sz.w, sz.h);
-    if (!A.plate || !['x', 'y', 'w', 'h'].every(k => Number.isFinite(A.plate[k]))) throw new Error(`${at}: plate {x,y,w,h} is required`);
-    if (!['bottom', 'side'].includes(A.from || 'bottom')) throw new Error(`${at}: from must be bottom or side`);
-    A.from = A.from || 'bottom';
-    A.lamps = lamps;
-    A.rows = (A.rows || []).map(r => {
-      const bind = findBind(frame, r.bind);
-      for (const t of bind.targets) if (!lamps[t]) throw new Error(`${at}: bind "${r.bind}" targets ${t}, which is not a lamp of the frame`);
-      const only = r.targets || bind.targets;
-      return { text: bind.text, slot: r.slot, targets: only.map(n => { if (!lamps[n]) throw new Error(`${at}: ${n} is not a lamp`); return { name: n, ...lamps[n] }; }), from: r.from, to: r.to };
-    });
+    if (!A.plate || !['x', 'w', 'bottom'].every(k => Number.isFinite(A.plate[k]))) throw new Error(`${at}: plate {x,w,bottom} is required (its height follows its content)`);
+    // The lamp boxes are where the player drew them over this shot: its own layout code, for the shot's
+    // window size and flags (the frame stretches to the picture, so the art's boxes are not the drawn ones).
+    const img = frameFiles(resolve(place(shot.frame.dir)), shot.frame.name)[0];
+    if (resolve(img).replace(/\.\w+$/, '') !== artSrc[A.frame].replace(/\.\w+$/, '')) throw new Error(`${at}: frame "${A.frame}" is not the frame of shot ${b.shot} (${img})`);
+    const pr = spawnSync(`${REPO}/tools/capped`, [binaries().remodel, ...placementArgs(shot, img)], { encoding: 'utf8' });
+    if (pr.status !== 0) throw new Error(`${at}: remodel bezel check --placement failed (exit ${pr.status}): ${pr.stderr || pr.stdout}`);
+    const placed = checkPlacement(JSON.parse(pr.stdout), b.shot);
+    mkdirSync(`${out}/ui`, { recursive: true });
+    writeFileSync(`${out}/ui/placement-${b.id || i}.json`, JSON.stringify(placed, null, 1) + '\n');
+    A.lamps = placed.lamps; A.picture = placed.picture; A.placement = { fit: placed.fit, frame: placed.frame };
+    let last = -1;
+    const rows = numberRows((A.rows || []).map(r => {
+      const row = findBindRow(frame, r.bind);
+      if (row.at <= last) throw new Error(`${at}: row "${r.bind}" is out of order: rows follow the .txt's order, outer lamp first`);
+      last = row.at;
+      for (const t of row.lamps) if (!placed.lamps[t]) throw new Error(`${at}: row "${r.bind}" drives ${t}, which the player does not place in this window`);
+      return row;
+    }));
+    A.rows = rows;
+    const drivenN = new Map();
+    for (const r of rows) for (const t of r.lamps) drivenN.set(t, r.n);
+    A.markers = layoutMarkers([...drivenN].map(([name, n]) => ({ name, n, ...placed.lamps[name] })));
+    A.cols = A.cols ?? (rows.length > 3 ? 2 : 1);
   });
 
   // ---- menu stills and terminal output

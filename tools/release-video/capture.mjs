@@ -116,7 +116,10 @@ export async function capture({ page, out, mode, frames = [], onFrame, ffmpegOut
 
     const t0 = Date.now();
     for (const f of list) {
-      await evaluate(`window.renderAt(${f}).then(() => 1)`);
+      // Drawn and decoded, then two animation frames so that the compositor has the new picture before it is captured
+      // (a capture taken a moment early showed the previous frame's picture once in a while). Bounded: a page that never
+      // gets an animation frame is captured after a quarter of a second.
+      await evaluate(`window.renderAt(${f}).then(() => new Promise(r => { const t = setTimeout(r, 250); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(1); })); }))`);
       const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
       const png = Buffer.from(shot.data, 'base64');
       if (mode === 'render') { if (!ff.stdin.write(png)) await Promise.race([new Promise(r => ff.stdin.once('drain', r)), ffGone.then(c => { throw new Error(`ffmpeg exited ${c}`); })]); }

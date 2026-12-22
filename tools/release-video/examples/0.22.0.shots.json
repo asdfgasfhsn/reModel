@@ -11,7 +11,11 @@
       "frame": {
         "dir": "$ART/topskatr",
         "name": "topskatr"
-      }
+      },
+      "flags": [
+        "--bezel-wide",
+        "made"
+      ]
     },
     {
       "name": "sr",
@@ -23,7 +27,11 @@
       "frame": {
         "dir": "$ART/kind-driving",
         "name": "kind-driving"
-      }
+      },
+      "flags": [
+        "--bezel-wide",
+        "made"
+      ]
     },
     {
       "name": "dy",
@@ -35,7 +43,11 @@
       "frame": {
         "dir": "$ART/kind-driving",
         "name": "kind-driving"
-      }
+      },
+      "flags": [
+        "--bezel-wide",
+        "made"
+      ]
     }
   ]
 }

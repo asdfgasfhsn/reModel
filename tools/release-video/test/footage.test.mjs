@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateShots, recordingArgs, playArgs } from '../lib/shots.mjs';
-import { parseFrameTxt, findBind, stageLamps } from '../lib/frametxt.mjs';
+import { parseFrameTxt, findBind, findBindRow } from '../lib/frametxt.mjs';
+import { numberRows, layoutMarkers, placementArgs, checkPlacement } from '../lib/annotate.mjs';
 import { srt, srtTime } from '../lib/subtitles.mjs';
 import { narrationFilter } from '../lib/audio.mjs';
 import { timeline, cues } from '../lib/timeline.mjs';
@@ -49,10 +50,54 @@ test('frame text: window, lamps, binds; a bind is found by its whole-token prefi
   assert.throws(() => findBind(f, 'fl1 game.speed'), /0 lines/);
   assert.throws(() => findBind(f, 'fl'), /0 lines/);
 });
-test('lamp boxes scale to the stage, and only for 16:9 art', () => {
-  const l = stageLamps(parseFrameTxt(TXT), 1672, 941);
-  assert.ok(Math.abs(l.fl1.x - 63 * 1920 / 1672) < 1e-9);
-  assert.throws(() => stageLamps(parseFrameTxt(TXT), 1000, 1000), /16:9/);
+const TXT2 = `lamp = fl1 63,45,48,104 #fff
+lamp = fr1 1564,44,48,104 #fff
+bind = fl1 game.wipeout 0 1 0.42 0 smooth 450
+bind = fl1 game.speed 0.0 0.35 0 0.58 smooth 250 add
+bind = fr1 game.wipeout 0 1 0.42 0 smooth 450
+bind = fr1 game.speed 0.0 0.35 0 0.58 smooth 250 add
+bind = fl2 game.speed 0.1 0.5 0 0.58 smooth 250 add
+bind = fr2 game.speed 0.1 0.5 0 0.6 smooth 250 add
+`;
+test('a bind row for several lamps merges their lines when the rest is word for word the same', () => {
+  const f = parseFrameTxt(TXT2);
+  const r = findBindRow(f, 'fl1,fr1 game.speed');
+  assert.equal(r.text, 'fl1,fr1 game.speed 0.0 0.35 0 0.58 smooth 250 add');
+  assert.deepEqual(r.lamps, ['fl1', 'fr1']);
+  assert.equal(r.at, 1);
+  assert.equal(findBindRow(f, 'fl1 game.speed').text, 'fl1 game.speed 0.0 0.35 0 0.58 smooth 250 add');
+  assert.throws(() => findBindRow(f, 'fl2,fr2 game.speed'), /differ/);
+  assert.throws(() => findBindRow(f, 'fl1,fr1 game.nothing'), /0 lines/);
+  assert.throws(() => findBindRow(f, 'fl1,fr1'), /signal/);
+  // A line that names both lamps is taken as written.
+  assert.equal(findBindRow(parseFrameTxt('bind = a,b game.speed 0 1\n'), 'a,b game.speed').text, 'a,b game.speed 0 1');
+});
+test('rows are numbered by their lamps, in order of first appearance', () => {
+  const rows = numberRows([{ lamps: ['tl1', 'tr1'] }, { lamps: ['tr1', 'tl1'] }, { lamps: ['tl2', 'tr2'] }, { lamps: ['tl2', 'tr2'] }]);
+  assert.deepEqual(rows.map(r => r.n), [1, 1, 2, 2]);
+});
+test('markers: inset and thinner for lamps close together, discs below side-by-side lamps, beside the others', () => {
+  const ts = [['fl1', 43.4], ['fl2', 79.9], ['fl3', 117.1]].map(([name, x], i) => ({ name, n: i + 1, x, y: 90, w: 33, h: 119 }));
+  const m = layoutMarkers(ts);
+  assert.deepEqual(m[0].box, { x: 44.4, y: 91, w: 31, h: 117 });
+  assert.equal(m[0].ring, 0.6);
+  assert.ok(m.every(k => k.disc.below && k.disc.y > 209));
+  const sr = [{ name: 'tl1', n: 1, x: 118, y: 288, w: 83, h: 60 }, { name: 'tl2', n: 2, x: 118, y: 368, w: 83, h: 60 }, { name: 'tr1', n: 1, x: 1719, y: 288, w: 83, h: 60 }];
+  const k = layoutMarkers(sr);
+  assert.deepEqual(k[0].box, { x: 117, y: 287, w: 85, h: 62 });   // outset by 1 px where there is room
+  assert.equal(k[0].ring, 1);
+  assert.deepEqual([k[0].disc.x, k[0].disc.y, k[0].disc.below], [96, 318, false]);   // outer side: left of a left lamp
+  assert.ok(k[2].disc.x > 1802);                                                     // right of a right lamp
+});
+test('the player is asked where the lamps are, for the shot\'s window and flags; the default must not decide', () => {
+  const s = { name: 'ts', size: '1920x1080', flags: ['--bezel-wide', 'made'] };
+  assert.deepEqual(placementArgs(s, '/f.webp'), ['bezel', 'check', '/f.webp', '--placement', '1920x1080', '--wide', 'made']);
+  assert.deepEqual(placementArgs({ ...s, flags: ['--bezel-wide=frame', '--aspect', '16:9'] }, '/f.webp').slice(-4), ['--wide', 'frame', '--aspect', '16:9']);
+  assert.throws(() => placementArgs({ ...s, flags: [] }, '/f.webp'), /--bezel-wide/);
+  assert.throws(() => checkPlacement({ fit: 'plain' }, 'ts'), /plain frame/);
+  assert.throws(() => checkPlacement({ fit: null }, 'ts'), /no frame/);
+  assert.throws(() => checkPlacement({ fit: 'stretch', wings: true }, 'ts'), /wings/);
+  assert.equal(checkPlacement({ fit: 'stretch', wings: false }, 'ts').fit, 'stretch');
 });
 
 test('subtitles: srt times and blocks', () => {

@@ -8,8 +8,8 @@ and the process for an agent is in `.claude/skills/release-video/SKILL.md`. It r
 build machine only and is not part of any release archive or of `make check`.
 
 The look is annotated footage: the game's picture full-bleed, white on near-black, Archivo
-and IBM Plex Mono, thin lines. A frame's own `bind =` lines are drawn on the picture with
-a thin leader to each lamp they drive; `remodel bezel check` is shown as its real output
+and IBM Plex Mono, thin lines. A frame's own `bind =` lines are listed on a plate on the frame's floor, each
+starting with a number that the lamps it drives carry too (a three-ply outline and a number disc, no leader lines); `remodel bezel check` is shown as its real output
 beside a numbered key. There is no accent colour, no per-word highlight, no pill or chip,
 no glowing text, no all-caps italic type and no "01 · LABEL" eyebrows.
 
@@ -76,14 +76,22 @@ and menu labels are not checked at all (stand-ins, refused without `ALLOW_PLACEH
   fails if a caption or annotation enters the band.
 - `assets`: original frame art (and the logo, `assets/reModel-logo.png`), scaled to the
   stage once at build time.
-- `annotate` on a footage beat: `{ frame: ASSET, plate: {x,y,w,h}, from: "bottom"|"side",
-  rows: [{ bind: "fl3,fr3 game.speed", slot, from, to }], slots, channel }`. The frame's
-  `.txt` beside the asset's image is read: each row is the one `bind =` line that starts
-  with that text (it fails on none or several), drawn word for word, with a thin leader
-  to every lamp it names (lamp boxes from the same `.txt`, scaled to the stage; the art
-  must be 16:9). The plate holds the spoken line and the rows; it must stay off every lamp
-  box of the frame (the stills check fails otherwise). `slot` rows share a line when they
-  are not on screen together.
+- `annotate` on a footage beat: `{ frame: ASSET, plate: {x, w, bottom}, cols, rows: [{ bind: "fl1,fr1 game.speed" }] }`.
+  The frame's `.txt` beside the asset's image is read. Each row names the lamps and a signal; every
+  lamp must have exactly one `bind = LAMP SIGNAL ...` line and the rest of those lines must be word for
+  word alike (they are shown as one `fl1,fr1 game.speed ...` row); a line that names the lamps together
+  is used as written. Rows follow the `.txt`'s order, outer lamp first, and rows with the same lamps share a
+  number (1, 2, 3 in first-appearance order), which starts the row and sits on the lamps as a disc beside
+  or below them. Each driven lamp has a black, white, black outline (inset 1 px and thinner where lamps
+  sit within 8 px of each other). More than three rows go in two columns (`cols` overrides). The markers
+  fade in with the caption and do not move.
+  Where the lamps are is asked of the player: the build runs `remodel bezel check IMAGE --placement WxH
+  --wide W [--aspect A]` (the player's own layout code; `W` and `A` are the shot's `--bezel-wide` and
+  `--aspect`, and a shot under an annotation must pass `--bezel-wide` itself so that the player's default
+  cannot change the video) and uses the lamp boxes it prints, saved as `ui/placement-ID.json`. It fails
+  where the player would draw a plain frame or wings. The plate (`x`, `w`, `bottom` from the foot, its
+  height follows the text; its caption 28 px, its rows 20 px) must stay off the game picture and off every
+  driven lamp; the stills check fails otherwise, and when an outline is not on its lamp's box.
 - `terminal` beat: `command`, `output` and a `key`. `output.capture: { frame, game }` runs
   `remodel bezel check NAME.ext --game G` in the frame's folder (through `tools/capped`)
   and shows its report, which must end `0 errors, 0 warnings`; the shown command must be

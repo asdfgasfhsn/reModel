@@ -10,9 +10,12 @@
 //   lamps         [{ name, x, y, w, h }] the lamp boxes of the frame under it, in stage pixels
 //   rendered      innerText (after CSS text-transform), text the raw text
 //   overflow      the element's own content is wider or taller than its box
+//   picture       {x,y,w,h} the game picture's rectangle: a caption or annotation must stay off it
+//   lamp          for role marker (an outline): the lamp's box it must sit on
 // Violations are strings; an empty list is a pass.
 
-export const MIN_FONT = { headline: 84, text: 40, detail: 30, caption: 34, annotation: 24 };
+// plate-caption and plate-row: the spoken line and the bind rows of an annotated beat's plate, which sits on the frame's floor.
+export const MIN_FONT = { headline: 84, text: 40, detail: 30, caption: 34, annotation: 24, 'plate-caption': 28, 'plate-row': 20 };
 const EPS = 0.75;
 const inside = (r, p) => r.x >= p.x - EPS && r.y >= p.y - EPS && r.x + r.w <= p.x + p.w + EPS && r.y + r.h <= p.y + p.h + EPS;
 const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -32,7 +35,14 @@ export function checkLayout(items, { width = 1920, height = 1080, safeBottom = 0
     if (it.cap && sb > 0 && overlap(it.rect, { x: 0, y: height - sb, w: width, h: sb })) {
       v.push(`${tag} covers the bottom ${sb}px of the frame (the lamps): ${fmt(it.rect)}`);
     }
+    // (an annotated beat gives its driven lamps only: the plate may sit over the frame's other, idle lamps)
     if (it.cap && it.lamps) for (const l of it.lamps) if (overlap(it.rect, l)) v.push(`${tag} covers lamp ${l.name}: ${fmt(it.rect)} meets ${fmt(l)}`);
+    if (it.cap && it.picture && overlap(it.rect, it.picture)) v.push(`${tag} covers the game picture: ${fmt(it.rect)} meets ${fmt(it.picture)}`);
+    // An outline sits on its lamp: within 2 px of the lamp's box all round (an inset or outset of 1 px is the rule).
+    if (it.role === 'marker' && it.lamp) {
+      const l = it.lamp, r = it.rect;
+      if (Math.abs(r.x - l.x) > 2 || Math.abs(r.y - l.y) > 2 || Math.abs(r.x + r.w - l.x - l.w) > 2 || Math.abs(r.y + r.h - l.y - l.h) > 2) v.push(`${tag} is not on its lamp: ${fmt(r)} against ${fmt(l)}`);
+    }
     if (it.text && /remodel/i.test(it.text)) {
       for (const m of String(it.rendered ?? it.text).matchAll(/remodel/gi)) {
         if (m[0] !== 'reModel' && !(m[0] === 'remodel' && it.role !== 'headline')) v.push(`${tag} shows the brand as "${m[0]}"; it must read reModel`);

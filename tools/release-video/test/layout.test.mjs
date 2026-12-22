@@ -36,6 +36,16 @@ test('a beat can set its own safe area, and a caption must stay off every lamp',
   assert.match(checkLayout([cap(900, { safeBottom: 0, lamps: [lamp] })])[0], /covers lamp dl/);
   assert.deepEqual(checkLayout([cap(700, { safeBottom: 0, lamps: [lamp] })]), []);
 });
+test('a caption must stay off the game picture, and an outline must sit on its lamp', () => {
+  const pic = { x: 264, y: 91, w: 1392, h: 783 };
+  const cap = y => item({ cap: true, panel: null, picture: pic, rect: { x: 580, y, w: 760, h: 100 } });
+  assert.match(checkLayout([cap(800)])[0], /game picture/);
+  assert.deepEqual(checkLayout([cap(880)]), []);
+  const lamp = { x: 43, y: 90, w: 33, h: 119 };
+  const box = r => item({ role: 'marker', panel: null, text: '', rendered: '', lamp, rect: r });
+  assert.deepEqual(checkLayout([box({ x: 44, y: 91, w: 31, h: 117 })]), []);
+  assert.match(checkLayout([box({ x: 60, y: 91, w: 31, h: 117 })])[0], /not on its lamp/);
+});
 test('the brand must keep its case', () => {
   assert.match(checkLayout([item({ role: 'headline', fontSize: 100, text: 'reModel 0.22', rendered: 'REMODEL 0.22' })])[0], /must read reModel/);
   assert.deepEqual(checkLayout([item({ role: 'headline', fontSize: 100, text: 'reModel', rendered: 'reModel' })]), []);

@@ -47,9 +47,9 @@
       ]
     },
     "say": {
-      "text": "Bezels: frames of your own round the picture, lit by it and driven by the game.",
+      "text": "Frames of your own round the picture, lit by it and driven by the game.",
       "src": [
-        "CHANGELOG: Bezels: frames of your own round the picture, lit by it and driven by the game"
+        "CHANGELOG: frames of your own round the picture, lit by it and driven by the game"
       ]
     }
   },
@@ -69,26 +69,21 @@
       },
       "annotate": {
         "frame": "topskatr",
-        "from": "bottom",
         "plate": {
-          "x": 452,
-          "y": 852,
-          "w": 966,
-          "h": 226
+          "x": 590,
+          "w": 740,
+          "bottom": 14,
+          "alpha": 0.7
         },
-        "slots": 3,
         "rows": [
           {
-            "bind": "fl3,fr3 game.speed",
-            "slot": 0
+            "bind": "fl1,fr1 game.speed"
           },
           {
-            "bind": "fl2,fr2 game.speed",
-            "slot": 1
+            "bind": "fl2,fr2 game.speed"
           },
           {
-            "bind": "fl1,fr1 game.speed",
-            "slot": 2
+            "bind": "fl3,fr3 game.speed"
           }
         ]
       }
@@ -108,23 +103,30 @@
       },
       "annotate": {
         "frame": "kind-driving",
-        "from": "side",
-        "channel": 26,
         "plate": {
-          "x": 1040,
-          "y": 880,
-          "w": 700,
-          "h": 192
+          "x": 330,
+          "w": 1260,
+          "bottom": 14,
+          "alpha": 0.7
         },
-        "slots": 2,
         "rows": [
           {
-            "bind": "tr1 game.speed",
-            "slot": 0
+            "bind": "tl1,tr1 game.speed"
           },
           {
-            "bind": "tr3 game.speed",
-            "slot": 1
+            "bind": "tl1,tr1 input.gas"
+          },
+          {
+            "bind": "tl2,tr2 game.speed"
+          },
+          {
+            "bind": "tl2,tr2 input.gas"
+          },
+          {
+            "bind": "tl3,tr3 game.speed"
+          },
+          {
+            "bind": "tl3,tr3 input.gas"
           }
         ]
       }
@@ -145,23 +147,21 @@
       },
       "annotate": {
         "frame": "kind-driving",
-        "from": "side",
-        "channel": 26,
         "plate": {
-          "x": 1040,
-          "y": 880,
-          "w": 700,
-          "h": 192
+          "x": 590,
+          "w": 740,
+          "bottom": 14,
+          "alpha": 0.7
         },
-        "slots": 2,
         "rows": [
           {
-            "bind": "tr1 game.speed",
-            "slot": 0
+            "bind": "tl1,tr1 game.speed"
           },
           {
-            "bind": "tr3 game.speed",
-            "slot": 1
+            "bind": "tl2,tr2 game.speed"
+          },
+          {
+            "bind": "tl3,tr3 game.speed"
           }
         ]
       }

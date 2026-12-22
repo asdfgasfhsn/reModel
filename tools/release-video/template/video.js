@@ -26,7 +26,7 @@ function h(tag, cls, attrs = {}, html) {
   const e = SVG_TAGS.has(tag) ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
   if (cls) e.setAttribute('class', cls);
   for (const [k, v] of Object.entries(attrs)) {
-    if (k === 'style') Object.assign(e.style, v); else e.setAttribute(k, v);
+    if (k === 'style') { for (const [p, x] of Object.entries(v)) { if (p.startsWith('--')) e.style.setProperty(p, x); else e.style[p] = x; } } else e.setAttribute(k, v);
   }
   if (html != null) e.innerHTML = html;
   return e;
@@ -109,62 +109,45 @@ function sceneHook(tl) {
   return el;
 }
 
-// Leaders: a thin line from each bind row to each lamp it drives, drawn from the row's own place on the page.
-function drawLeaders(svg, plate, binds, A, rowEls) {
-  const p = A.plate, cx = p.x + p.w / 2, n = { L: 0, R: 0 };
-  const sideOf = t => (t.x + t.w / 2 < cx ? 'L' : 'R');
-  A.rows.forEach(r => r.targets.forEach(t => n[sideOf(t)]++));
-  const used = { L: 0, R: 0 };
-  A.rows.forEach((r, i) => {
-    const el = rowEls[i], y = Math.round(p.y + binds.offsetTop + el.offsetTop + 16);   // the middle of the row's first line (the plate is the binds' offset parent)
-    r.targets.forEach(t => {
-      const s = sideOf(t), edge = s === 'L' ? p.x : p.x + p.w;
-      let pts;
-      if (A.from === 'side') {
-        const d = (A.channel ?? 14) + 14 * (n[s] - 1 - used[s]++), sx = s === 'L' ? t.x : t.x + t.w, sy = t.y + t.h / 2, vx = s === 'L' ? sx - d : sx + d;
-        pts = [[sx, sy], [vx, sy], [vx, y], [edge, y]];
-      } else {
-        used[s]++;
-        const x = t.x + t.w / 2;
-        pts = [[x, t.y + t.h + 6], [x, y], [edge, y]];
-      }
-      const g = h('g', '', {}); g.dataset.row = i;
-      g.innerHTML = `<polyline points="${pts.map(q => q.map(Math.round).join(',')).join(' ')}"/><rect x="${Math.round(pts[0][0]) - 4}" y="${Math.round(pts[0][1]) - 4}" width="8" height="8"/>`;
-      svg.append(g);
-    });
-  });
-}
-
+// Annotated footage: a plate on the frame's floor with the spoken line and the numbered bind rows; each driven
+// lamp has a three-ply outline (black, white, black) and a number disc, the same number that starts its row.
+// Nothing moves: the markers fade in with the plate.
 function sceneFootage(tl, beat) {
   const el = h('div', 'scene');
   const img = h('img', 'full', { alt: '' }); el.append(img);
   const A = beat.annotate, safe = beat.safe?.bottom ?? DATA.safe?.bottom ?? 0;
-  const lamps = A ? Object.entries(A.lamps).map(([name, b]) => ({ name, ...b })) : [];
-  const extra = { cap: '1', safe: String(safe), lamps: JSON.stringify(lamps) };
-  let svg = null, rowEls = [], leadersDone = false, plate, bindsEl = null;
-  const pos = A ? { left: A.plate.x + 'px', top: A.plate.y + 'px', width: A.plate.w + 'px', height: A.plate.h + 'px' }
+  const lamps = A ? A.markers.map(m => ({ name: m.name, ...A.lamps[m.name] })) : [];   // the driven lamps: the plate stays off these
+  const extra = { cap: '1', safe: String(safe), lamps: JSON.stringify(lamps), ...(A ? { picture: JSON.stringify(A.picture) } : {}) };
+  const pos = A ? { left: A.plate.x + 'px', bottom: A.plate.bottom + 'px', width: A.plate.w + 'px' }
     : { left: '70px', right: '70px', bottom: safe + 22 + 'px' };
-  if (A) { svg = h('svg', 'leaders', { width: W, height: H }); el.append(svg); }
-  plate = chk(h('div', 'plate', { style: pos }), 'panel', tl.id + '.plate', extra);
-  plate.dataset.panel = '1';
-  const say = chk(h('p', 'say', {}, sayText(beat)), 'caption', tl.id + '.say', extra);
-  plate.append(say);
+  const marks = h('div', 'marks');
   if (A) {
-    const binds = bindsEl = h('div', 'binds', { style: { height: (A.slots ?? A.rows.length) * 32 + 'px' } });
-    rowEls = A.rows.map((r, i) => { const d = chk(h('div', 'bind', { style: { top: (r.slot ?? i) * 32 + 'px' } }, esc(r.text)), 'annotation', `${tl.id}.bind${i}`, extra); binds.append(d); return d; });
+    const px = v => Math.round(v * 100) / 100 + 'px';
+    for (const m of A.markers) {
+      const box = chk(h('div', 'box', { style: { left: px(m.box.x), top: px(m.box.y), width: px(m.box.w), height: px(m.box.h), '--o': m.ring } }), 'marker', `${tl.id}.box.${m.name}`, { lamp: JSON.stringify(A.lamps[m.name]) });
+      const disc = chk(h('div', 'disc', { style: { left: px(m.disc.x), top: px(m.disc.y) } }, String(m.n)), 'marker-disc', `${tl.id}.disc.${m.name}`);
+      marks.append(box, disc);
+    }
+    el.append(marks);
+  }
+  const plate = chk(h('div', 'plate' + (A ? ' on-floor' : ''), { style: { ...pos, ...(A?.plate.alpha != null ? { '--alpha': A.plate.alpha } : {}) } }), 'panel', tl.id + '.plate', extra);
+  plate.dataset.panel = '1';
+  plate.append(chk(h('p', 'say', {}, sayText(beat)), A ? 'plate-caption' : 'caption', tl.id + '.say', extra));
+  if (A) {
+    const binds = h('div', 'binds', { style: { gridTemplateColumns: `repeat(${A.cols}, auto)` } });
+    A.rows.forEach((r, i) => {
+      const d = h('div', 'bind', {}, `<span class="rn">${r.n}</span>`);
+      d.append(chk(h('span', 'bt', {}, esc(r.text)), 'plate-row', `${tl.id}.bind${i}`, extra));
+      binds.append(d);
+    });
     plate.append(binds);
   }
   el.append(plate);
   stamp(el, tl.id);
   scenes.push({ tl, el, update: rf => {
-    if (A && !leadersDone) { drawLeaders(svg, plate, bindsEl, A, rowEls); leadersDone = true; }
     const t = outCubic(ramp(rf, -FADE, 0));
     plate.style.opacity = t;
-    if (A) A.rows.forEach((r, i) => {
-      const on = outCubic(ramp(rf, r.from ?? 0, (r.from ?? 0) + 12)) * (1 - ease(ramp(rf, r.to ?? 1e9, (r.to ?? 1e9) + 12)));
-      rowEls[i].style.opacity = on;
-      svg.querySelectorAll(`g[data-row="${i}"]`).forEach(g => { g.style.opacity = on; });
-    });
+    marks.style.opacity = t;
     return setImg(img, shotUrl(beat.shot, rf));
   } });
 }
@@ -307,6 +290,8 @@ window.LAYOUT = function () {
       win: e.dataset.win ? JSON.parse(e.dataset.win) : null,
       safeBottom: e.dataset.safe != null ? +e.dataset.safe : undefined,
       lamps: e.dataset.lamps ? JSON.parse(e.dataset.lamps) : undefined,
+      picture: e.dataset.picture ? JSON.parse(e.dataset.picture) : undefined,
+      lamp: e.dataset.lamp ? JSON.parse(e.dataset.lamp) : undefined,
       fontSize: parseFloat(cs.fontSize), text: e.textContent, rendered: e.innerText,
       // line boxes of tight display type overshoot a little; that is not a spill
       overflow: e.dataset.chk !== 'media' && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + (e.dataset.chk === 'panel' ? 30 : Math.max(1, 0.2 * parseFloat(cs.fontSize)))) };
