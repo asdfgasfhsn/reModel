@@ -376,6 +376,7 @@ mod tests {
         Frame {
             frame: 0,
             stream: vec![],
+            z_low: Vec::new(),
             texture_point_ram: vec![],
             render_ram: vec![],
             palette,

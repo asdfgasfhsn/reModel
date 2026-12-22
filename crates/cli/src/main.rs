@@ -7,6 +7,7 @@ mod catalogue_viewer;
 mod coverage;
 mod crawl;
 mod depth_check;
+mod flicker_check;
 mod gates;
 mod geo_check;
 mod glyphs;
@@ -327,6 +328,23 @@ commands:
                        to OUT (default out/GAME/look-render). --frames A,B
                        draws only those captured frames; --bench N also
                        times N draws of each without and with the look
+  flicker-check SEQ [OUT]
+                       what flickers in consecutive frames (--capture-seq):
+                       pixels that change and are back within --hold N frames
+                       (default 8) while the camera stands still, with the
+                       polygon shown before and instead and why (order
+                       flipped, not sent, culled, moved, same polygon in
+                       another colour), ranked; toggles.png marks them in OUT
+                       (default SEQ/flicker). Software colours, or --gpu.
+                       --range A,B frames, --rect X0,Y0,X1,Y1, --threshold N,
+                       --top N, --shots F,.. (save frames), --probe X,Y@F
+                       (the polygons there). --moving: order flips while the
+                       camera moves too; --pops: models that come and go
+                       inside the picture; --rule NAME: another sort rule
+                       (f24-new, the renderer's; f24-old, f32-new, f32-old,
+                       mN-new, mN-old, gapN); --decals (any capture): windows
+                       and signs on their walls, and which rules hide them
+                       (docs/hw/geometrizer.md 4.6)
   depth-check [DIR] [OUT]
                        draw the frames captured in DIR on the GPU with the
                        depth buffer off and on (default view 1440x1080; with
@@ -1407,6 +1425,7 @@ fn main() -> ExitCode {
         "tile-check" => cmd_tile_check(&o, roms),
         "texmap" => cmd_texmap(&o, roms),
         "depth-check" => cmd_depth_check(&o, roms),
+        "flicker-check" => cmd_flicker_check(&o, roms),
         "look-render" => cmd_look_render(&o, roms),
         "lighting-check" => cmd_lighting_check(&o, roms),
         "lockstep" => cmd_lockstep(&o, roms),
@@ -2601,6 +2620,121 @@ fn cmd_depth_check(o: &Opts, roms: &RomSet) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn cmd_flicker_check(o: &Opts, roms: &RomSet) -> ExitCode {
+    let mut args = o.args.clone();
+    let mut opts = flicker_check::Options {
+        view: VIEW.get().copied(),
+        gpu: false,
+        depth: DEPTH.get().copied().unwrap_or(false),
+        rule: None,
+        against: None,
+        range: (0, u64::MAX),
+        threshold: 24,
+        hold: 8,
+        top: 30,
+        still: true,
+        rect: None,
+        shots: Vec::new(),
+        probes: Vec::new(),
+    };
+    let (mut decals, mut pops, mut chains) = (false, false, false);
+    let mut i = 1;
+    while i < args.len() {
+        let (flag, value) = (args[i].clone(), args.get(i + 1).cloned().unwrap_or_default());
+        let rule = flicker_check::Rule::parse(&value);
+        let list: Vec<usize> = value.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+        let used = match (flag.as_str(), list.as_slice()) {
+            ("--gpu", _) => {
+                opts.gpu = true;
+                1
+            }
+            ("--decals", _) => {
+                decals = true;
+                1
+            }
+            ("--chains", _) => {
+                chains = true;
+                1
+            }
+            ("--pops", _) => {
+                pops = true;
+                1
+            }
+            ("--probe", _) if depth_check::Probe::parse(&value).is_some() => {
+                opts.probes.extend(depth_check::Probe::parse(&value));
+                2
+            }
+            ("--rule", _) if rule.is_some() => {
+                opts.rule = rule;
+                2
+            }
+            ("--against", _) if rule.is_some() => {
+                opts.against = rule;
+                2
+            }
+            ("--moving", _) => {
+                opts.still = false;
+                1
+            }
+            ("--range", &[a, b]) => {
+                opts.range = (a as u64, b as u64);
+                2
+            }
+            ("--rect", &[x0, y0, x1, y1]) => {
+                opts.rect = Some([x0, y0, x1, y1]);
+                2
+            }
+            ("--shots", frames) if !frames.is_empty() => {
+                opts.shots = frames.iter().map(|&f| f as u64).collect();
+                2
+            }
+            ("--threshold", &[n]) if n < 256 => {
+                opts.threshold = n as u8;
+                2
+            }
+            ("--hold", &[n]) if n > 0 => {
+                opts.hold = n;
+                2
+            }
+            ("--top", &[n]) => {
+                opts.top = n;
+                2
+            }
+            (f, _) if f.starts_with("--") => {
+                eprintln!("error: flicker-check: bad option or value: {f} {value}");
+                return ExitCode::FAILURE;
+            }
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        args.drain(i..i + used);
+    }
+    let Some(root) = args.get(1).map(PathBuf::from) else {
+        eprintln!("error: flicker-check needs a --capture-seq directory");
+        return ExitCode::FAILURE;
+    };
+    let out = args.get(2).map(PathBuf::from).unwrap_or_else(|| root.join("flicker"));
+    let windows = (roms.game.hud_windows, roms.game.hud_element_windows);
+    let done = if decals {
+        flicker_check::decals(&root, roms.game.id, &opts)
+    } else if let Some(other) = opts.against {
+        flicker_check::against(&root, windows, &out, other, &opts)
+    } else if chains {
+        flicker_check::chains(&root, roms.game.id, &opts)
+    } else if pops {
+        flicker_check::pops(&root, windows, &opts)
+    } else {
+        flicker_check::run(&root, windows, &out, &opts)
+    };
+    if let Err(e) = done {
+        eprintln!("error: {e}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
 fn cmd_lighting_check(o: &Opts, roms: &RomSet) -> ExitCode {
     let mut args = o.args.clone();
     let mut probes = Vec::new();
@@ -3341,7 +3475,7 @@ fn machine(roms: &RomSet) -> model2::Machine {
 
 /// The last frame's in-between at `t`, timed (None: the frame's own
 /// stream is what shows then).
-fn in_between(m: &mut model2::Machine, t: f32) -> Option<Vec<u32>> {
+fn in_between(m: &mut model2::Machine, t: f32) -> Option<model2::smooth::Drawing> {
     m.bus.geo.sync();
     let frame = m.bus.geo.engine().smooth_frame()?;
     let start = std::time::Instant::now();
@@ -3479,10 +3613,11 @@ fn snapshot(m: &mut model2::Machine, path: &std::path::Path) {
     );
     for &t in ts {
         let stream = in_between(m, t);
-        draw_png(m, stream.as_deref(), &path.with_file_name(format!("{stem}-t{:03.0}.png", t * 100.0)));
+        draw_png(m, stream.as_ref(), &path.with_file_name(format!("{stem}-t{:03.0}.png", t * 100.0)));
     }
     // The frame before as it was drawn, to compare with t = 0.
-    let prev = m.bus.geo.last_frame().0.to_vec();
+    let geo = &m.bus.geo;
+    let prev = model2::smooth::Drawing { stream: geo.last_frame().0.to_vec(), z_low: geo.last_z_low().to_vec() };
     draw_png(m, Some(&prev), &path.with_file_name(format!("{stem}-prev.png")));
 }
 
@@ -3504,7 +3639,7 @@ fn capture_seq(
 
 /// Draw the machine's current frame to a PNG at `path`, with `stream` for
 /// its polygons if given, else the geometrizer's last frame's.
-fn draw_png(m: &model2::Machine, stream: Option<&[u32]>, path: &std::path::Path) {
+fn draw_png(m: &model2::Machine, stream: Option<&model2::smooth::Drawing>, path: &std::path::Path) {
     let (view, rgb) = render(m, stream, path);
     let png = png::encode_rgb(view.width, view.height, &rgb);
     let _ = std::fs::write(path, png);
@@ -3512,7 +3647,11 @@ fn draw_png(m: &model2::Machine, stream: Option<&[u32]>, path: &std::path::Path)
 
 /// The machine's current frame as `draw_png` draws it (`path` names it
 /// for `REMODEL_PROBE`'s report): the view, and its RGB pixels.
-fn render(m: &model2::Machine, stream: Option<&[u32]>, path: &std::path::Path) -> (model2::video::View, Vec<u8>) {
+fn render(
+    m: &model2::Machine,
+    stream: Option<&model2::smooth::Drawing>,
+    path: &std::path::Path,
+) -> (model2::video::View, Vec<u8>) {
     let out_view = VIEW.get().copied().unwrap_or_else(model2::video::View::native).with_sky(m.sky());
     // Anti-aliasing: draw and compose larger, average down at the end.
     let k = supersample_factor(AA.get().copied().unwrap_or(1));
@@ -3520,9 +3659,10 @@ fn render(m: &model2::Machine, stream: Option<&[u32]>, path: &std::path::Path) -
     let depth = DEPTH.get().copied().unwrap_or(false);
     let b = &m.bus;
     let geo = b.geo.engine();
-    let stream = stream.unwrap_or(&geo.stream);
+    let (stream, z_low) = stream.map_or((&geo.stream, &geo.z_low), |d| (&d.stream, &d.z_low));
     let (xoff, yoff) = b.sync_offsets();
     let src = model2::raster::Sources {
+        z_low,
         texture_rom: &b.texture_rom,
         texture_point_ram: &geo.texture_point_ram,
         render_ram: b.render_ram(),
@@ -3535,7 +3675,7 @@ fn render(m: &model2::Machine, stream: Option<&[u32]>, path: &std::path::Path) -
     let game = games::find(GAME_ID.get().map_or("topskatr", |s| s.as_str())).ok();
     let light = game.and_then(|g| light_options_lamps(g, lamps));
     // The side channel goes with the engine's own stream.
-    let side = if std::ptr::eq(stream, &geo.stream[..]) { geo.light_frame() } else { None };
+    let side = if std::ptr::eq(stream, &geo.stream) { geo.light_frame() } else { None };
     let mut polys = model2::raster::build_shaded_with(stream, &src, side.as_deref(), light.as_ref());
     model2::video::HudLayout::new(b.tile_ram(), b.palette_ram(), &view).anchor(&mut polys, &view);
     let (mut rgb3d, covered) = match packs.as_mut() {

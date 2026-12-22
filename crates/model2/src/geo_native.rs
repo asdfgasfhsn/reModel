@@ -224,9 +224,22 @@ pub struct Io<'a, 'b> {
     /// facts and each polygon's normal and lighting, as the program used
     /// them. None: nothing is recorded (and nothing computed for it).
     pub light: Option<&'a mut crate::light::Tap>,
+    /// The low 8 bits of each view-space z, which the stream's 24-bit
+    /// floats drop, at the z word's place in `out` (2A only; the renderer
+    /// sorts by them, `crate::raster::Sources::z_low`). None: not kept.
+    pub z_low: Option<&'a mut Vec<u8>>,
 }
 
 impl Io<'_, '_> {
+    /// A view-space z, a 32-bit float: the stream takes its upper 24 bits.
+    #[inline]
+    pub(crate) fn emit_z(&mut self, z: u32) {
+        if let Some(low) = self.z_low.as_deref_mut() {
+            low.resize(self.out.len(), 0);
+            low.push(z as u8);
+        }
+        self.out.push(z >> 8);
+    }
     /// A transform command's operands as read, before they are used.
     #[inline]
     pub(crate) fn xform(&mut self, kind: crate::smooth::Kind, w: &mut [u32]) {
@@ -1213,6 +1226,7 @@ mod tests {
             out: &mut out,
             tap: None,
             light: None,
+            z_low: None,
         };
         n.run_frame(&mut io);
         out
@@ -1237,6 +1251,7 @@ mod tests {
             out: &mut out,
             tap: None,
             light: Some(&mut tap),
+            z_low: None,
         };
         n.run_frame(&mut io);
         (out, tap.finish(1))

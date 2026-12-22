@@ -67,6 +67,7 @@ impl Scene {
 
     pub(crate) fn src(&self) -> Sources<'_> {
         Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &self.render,

@@ -1109,6 +1109,7 @@ mod tests {
         };
         let (render, palette) = (bytes(0x480000), bytes(0x20000));
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &render,
@@ -1202,6 +1203,7 @@ mod tests {
         };
         let (render, palette) = (bytes(0x480000), bytes(0x20000));
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &render,
@@ -1283,6 +1285,7 @@ mod tests {
         };
         let (render, palette) = (bytes(0x480000), bytes(0x20000));
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &render,
@@ -1558,6 +1561,7 @@ mod tests {
             }
         }
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &render,
@@ -1655,6 +1659,7 @@ mod tests {
         let Some(mut gpu) = Renderer::for_test() else { return };
         let (render, palette) = (vec![0x5au8; 0x480000], vec![0x3cu8; 0x20000]);
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &render,
@@ -1716,6 +1721,7 @@ mod tests {
         let Some(mut gpu) = Renderer::for_test() else { return };
         let (render, palette) = (vec![0x5au8; 0x480000], vec![0x3cu8; 0x20000]);
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &render,
@@ -1761,6 +1767,7 @@ mod tests {
         let Some(mut gpu) = Renderer::for_test() else { return };
         let (render, palette) = (vec![0x5au8; 0x480000], vec![0x3cu8; 0x20000]);
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &render,
@@ -1823,6 +1830,7 @@ mod tests {
         let render = vec![0x5au8; 0x480000];
         let palette: Vec<u8> = (0..0x20000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &render,
@@ -1888,6 +1896,7 @@ mod tests {
         let render = vec![0x5au8; 0x480000];
         let palette: Vec<u8> = (0..0x20000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
         let src = Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &render,
@@ -1990,6 +1999,7 @@ mod tests {
         /// Frame `k` of `polys` (the first after a reset).
         fn frame(&self, g: &mut Renderer, k: u64, mut polys: Vec<Poly>) -> Vec<u8> {
             let src = Sources {
+                z_low: &[],
                 texture_rom: &[],
                 texture_point_ram: &[],
                 render_ram: &self.render,

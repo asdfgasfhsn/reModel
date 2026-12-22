@@ -594,6 +594,7 @@ mod tests {
         let palette = vec![0u8; 0x2_0000];
         let rom = [0u16; 4];
         let src = Sources {
+            z_low: &[],
             texture_rom: &rom,
             texture_point_ram: &[],
             render_ram: &ram,
@@ -657,6 +658,7 @@ mod tests {
         let mut reg = Registry::default();
         let (ram, palette, rom) = (vec![0u8; 0x40_0000], vec![0u8; 0x2_0000], [0u16; 4]);
         let src = Sources {
+            z_low: &[],
             texture_rom: &rom,
             texture_point_ram: &[],
             render_ram: &ram,

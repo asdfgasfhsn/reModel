@@ -869,6 +869,15 @@ materials-identity: release ## Check that texture pack PACK with all its normal 
 depth-check: release ## Draw the captured frames on the GPU with the depth buffer off and on, report and picture the differences into OUT/depth-check (GPU_OPTS: --aa N, --height, --aspect; PROBE=X,Y@FRAME, AGAINST=DIR; needs a GPU)
 	$(LOCK_RENDER) $(RUN) $(GPU_OPTS) depth-check $(OUT)/capture $(OUT)/depth-check $(foreach p,$(PROBE),--probe $(p)) $(if $(AGAINST),--against $(AGAINST))
 
+# flicker-check: FLICKER_OPTS for the command ("--moving", "--pops",
+# "--decals", "--rule f32-new", "--gpu"); SEQ_FROM, SEQ_FRAMES and INPUT pick
+# the frames, as for temporal-capture.
+FLICKER_OPTS ?=
+FLICKER_SEQ  ?= out/scratch/flicker/$(GAME)
+flicker-check: release ## Capture SEQ_FRAMES consecutive frames from SEQ_FROM (INPUT, default coin-start) and report what flickers and why, polygon by polygon, into FLICKER_SEQ/flicker (FLICKER_OPTS: --moving, --pops, --decals, --chains, --rule NAME, --against NAME, --gpu, --range A,B; docs/hw/geometrizer.md 4.6-4.8)
+	$(RUN) --fresh-eeprom --geo native --capture-seq $(FLICKER_SEQ) --seq $(SEQ_FROM),$(SEQ_FRAMES) --input $(or $(INPUT),$(BENCH_INPUT)) run 4000000000 0 >/dev/null
+	$(RUN) flicker-check $(FLICKER_SEQ) $(FLICKER_OPTS)
+
 # lighting-check: LIGHT_OPTS for the command, e.g. "--every 5" (pictures of
 # every 5th frame), "--probe X,Y@FRAME" (repeatable), "--bench [N]";
 # GPU_OPTS before it ("--crease N", "--height", "--aspect").

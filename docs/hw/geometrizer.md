@@ -315,6 +315,140 @@ Window-space Y runs upward: sy = 512 − wy.
   value is a large constant (*Unconfirmed: to be re-derived (provenance review)*; a
   list whose first polygon uses the "previous z" key would confirm it).
 
+### 4.6 Equal and nearly equal sort keys: what the games show (2026-12-23)
+Found with `remodel flicker-check` on the games, reModel's current rule being the
+stream's 24-bit z, the later polygon on top of an equal key (still so on every board but 2A: §4.7). "Step" is one step of a
+32-bit float; the stream's 24-bit float drops 8 bits, so its step is 256 of them.
+
+- *Confirmed (by running it):* `srallyc`'s flickering windows (issue #56) are **two
+  polygons of one model whose keys tie**, not a depth fight. Both sort by max z. The
+  window comes before its wall in the list, and its key is nearer by about 0.0009 at 47.17,
+  240 steps: less than one step of the stream. The car's idle movement makes them round to
+  one value in 16 of 490 frames, and by the stream's keys the wall, later in the list, covers the window. Two of
+  those frames follow each other, so it goes 15 times. The same frames and polygons on the
+  software renderer, an NVIDIA and an Intel GPU, with the depth buffer on or off (the pair
+  is one group, which keeps the sort's order). Before the stream's truncation the wall is
+  farther in all 490 frames. Four more such decals, on another model there, tie in every frame
+  looked at, so they never show. Reproduce: `make flicker-check GAME=srallyc SEQ_FROM=2850
+  SEQ_FRAMES=490 FLICKER_OPTS='--rule f24-new'`.
+- *Confirmed (by running them):* **a polygon with the "previous z" key is meant to show
+  over the one before it.** Counted over coin-start runs, decals inside a larger opaque
+  polygon of their model: 451 of 451 such pairs come after their surface in the list
+  (28 on 2A, 24 on 2B, 399 on 2C; eight games), none before it. So of equal keys the later polygon shows, at least there.
+- *Confirmed (by running it):* the earlier polygon on top of every equal key is wrong in
+  `srallyc` too: it brings the windows back and loses the lettering of a trackside board.
+- *Not evidence either way:* pairs with keys of their own that are equal at full precision
+  split evenly (796 with the decal later, 709 earlier); most only share a far edge.
+- *Confirmed (by running them):* **sorting on the full 32-bit z is worse.** Polygons that
+  share their farthest corner differ by a step or so of rounding, which 24 bits hide:
+  order flips under a moving camera went from 2,834 to 253,949 pixels in `dynamcop` and from
+  4,328 to 15,463 in `motoraid` (200 frames each), both 2A like `srallyc`. None of the
+  nine key widths tried from 10 to 23 bits suits all three.
+- *Confirmed (by running them):* taking keys as equal when they are **less than 32 steps
+  apart at full precision** (the later on top, otherwise the farther first) has no flips in
+  `srallyc`'s 490 frames, shows the seven decals that tie there, and over 250 frames of each
+  of 31 games removes `sgt24h`'s (39,897 to 0 pixels, moving), most of `waverunr`'s, `vcop2`'s
+  and `indy500`'s, with the rest level or better (`vf2`, `von`, `rchase2` up by less than 1%).
+  64 flips as little but ties two of the seven windows again. **Flips alone were not enough
+  to judge it by:** it also hides the lettering of `srallyc`'s trackside boards, steadily, once
+  they are nearer than about 16 units. §4.7 has the rule that came of that.
+- *Unconfirmed:* what the boards do. On 2B and 2C the uploaded geometrizer program itself
+  drops the 8 bits, so their rasteriser never sees them, and `sgt24h` (2B) may flicker on
+  the cabinet or be sorted by a rule not known yet. The original Model 2's and 2A's
+  geometrizer is fixed function, and what it passes on is not known.
+- *Confirmed (by running it):* a second kind of flip is **not** about precision:
+  `daytona`'s car shadow goes under the road for a frame when the road piece's farthest
+  corner passes the shadow's (keys 3.30 to 2.45 against 2.64, frame 4170 with the gas held).
+  Every rule tried draws it so. *Unconfirmed:* whether the cabinet does.
+- *Confirmed (by running them):* **pop-in is the games' own.** In 400 frames of each of 31
+  games no polygon with a new corner in the middle of the picture was in the stream and not
+  drawn. In `srallyc`'s Desert (the scripted race of `docs/games/srallyc.md`) five models of
+  the far hillside leave together at frame 3098 and return at 3117; the list the game wrote
+  at frame 3100 does not name the one searched for. *Unconfirmed:* whether the cabinet leaves
+  them out at the same place.
+
+A 2A game's capture holds the bits the stream drops (`zlow.bin`). For the other boards'
+counts above, a one-off build kept them (`emit` in `geo_native.rs` and `geo_native_2c.rs`);
+without them `f32` and `gapN` equal `f24`.
+
+### 4.7 The sort on Model 2A: a rule that fits, not the board's confirmed behaviour (2026-12-23)
+On 2A, and only there, reModel sorts by the z its geometrizer had before the stream dropped
+the low 8 bits. The rule (`raster::group_keys`), in each window:
+
+1. Put the polygons in order of their full-precision key, far to near.
+2. Cut that order into groups wherever a key is **both 32 steps or more and 0.0001 or more in
+   depth** from the one before it.
+3. Draw group after group. Inside a group the list decides: the later polygon on top.
+
+- **It is always one consistent order.** "Closer than N is equal" by itself is not: a = b and
+  b = c, yet a before c. Here every polygon is in exactly one group and the groups follow
+  the keys.
+- **A long chain of close keys is one group**, so its ends may be further apart than the
+  limits and are still drawn in list order. Measured over 15 stretches of 324 to 490 frames
+  of the seven 2A games and `manxttc`: 4,427 of
+  201,590 groups of different keys (2.2%) are such chains, most in `vf2`; the longest runs over 3,469 steps
+  at z 0.72, 0.03% of its depth. See them: `FLICKER_OPTS=--chains`.
+- *Confirmed (by running it):* why the second limit. The red lettering of `srallyc`'s
+  "SEGA SATURN" boards (`80fc38/80f062`, drawn from RAM) is 0.000034 to 0.000038 **behind** its
+  board (`09ce76/09d806`) and comes later in the list, at any distance: 9 steps at 42 units,
+  37 at 12, over 4,000 beside the car. So it can only be meant to show by its place in the
+  list, and no number of steps fits. The windows of issue #56 are 0.0009 in front of their
+  wall, the closest of the decals beside them 0.0007 on the grid, and come earlier.
+  From 0.00005 to 0.0002 the pixels that change there and in `vcop2` differ by 49
+  at most (of 17,000 in each, over all frames); at 0.0004 by some 1,500.
+- *Confirmed (by running them), against the stream's 24 bits:* the windows show in all 490
+  frames; the board's lettering no longer drops out (parts of it did, for single frames
+  between 2856 and 2898 of the drive off the grid); a house keeps its corner (it went flat in 3 frames,
+  2955-2963); `vcop2`'s scaffold railing keeps its bars (it alternated with slats, frames
+  4084-4112). Elsewhere what changed is where limbs, track pieces or a shore
+  meet, at most 135 pixels a frame. Every pair of polygons that changed 10 pixels or more in a frame
+  was looked at, before and after: none looked wrong. Order flips with the camera moving:
+  `vcop2` 3,148 to 502 pixels, `srallyc` 16,368 to 712, `dynamcop` 10,644 to 8,114, the others level
+  or a little better, but for one stretch of `vf2` (3,624 to 3,686; the other 12,039 to 11,754).
+- *Confirmed (by running it):* the decals beside those of issue #56 that never showed are
+  windows, and sort in front of their walls now. `0a9a50/0aa110` +108 is a window of the timbered house, now
+  partly in view; +180 and +234 are two rows of four windows, +306 and +324 a pair of
+  yellow ones on one wall, of which only +306 used to be drawn. Those stay behind nearer
+  buildings from the grid; drawn without what hides them, all sit on their walls as windows should.
+- The same on the GPU at 1080p 16:9, plain, 4x MSAA, temporal anti-aliasing at 100% and 67%, the
+  depth buffer on, per-pixel shading, and smooth motion's in-betweens (alone, and with temporal
+  anti-aliasing, MSAA and the depth buffer): in 26 frames of the grid, the pixels round the window that went away and came back
+  fell from 770 to 9 without temporal, and from 102-192 to 13-47 with it. What is left is in the same
+  frames before and after; it was not traced.
+- **Cost:** `skytargt` (2,355 polygons a frame, the most of the stretches): about 0.08 ms more
+  CPU time per draw (1.28 to 1.36 ms), none on the GPU.
+
+**Where the bits go.** Beside the stream, never in it: `Engine::z_low`, one byte per stream
+word. The stream, the state hashes and save states are the same as without (streams compared word
+for word over those stretches). A loaded state has none until its next frame, which until then is
+sorted by the stream's z. So is the web player's picture when its geometrizer runs in a worker
+(the bits aren't sent), and a scene saved before this.
+
+**Which boards.** Only 2A. The original Model 2 has a fixed-function geometrizer as well, and
+could; 2B's and 2C's program drops the bits itself, so there the chip and
+the native geometrizer both keep the order by the stream's 24 bits.
+
+- *Unconfirmed:* all of it, as to the board. What 2A's geometrizer hands its rasteriser and how
+  that orders close polygons is not known. The constants were chosen on `srallyc` and checked on the other
+  games. A film of a real cabinet's grid and of those boards would test it.
+
+### 4.8 Open questions left by the flicker hunt
+Not fixed, each with a way to see it:
+
+- **A shadow under the road** (*Unconfirmed:* the cabinet's behaviour). `daytona`'s car shadow
+  `168a56/1099c8+45` goes under road piece `05335a/001328+2316` for frame 4170: their keys
+  cross, 3.30 to 2.45 against 2.64, far more than rounding. See it:
+  `make flicker-check GAME=daytona INPUT='coin-start,gas=0xff@2300-9000' SEQ_FROM=4000 SEQ_FRAMES=250 FLICKER_OPTS=--moving`.
+- **Scenery that pops in** (*Unconfirmed:* whether the cabinet drops it at the same place). The game
+  itself leaves the models out: `srallyc`'s `0adcc4`, `0ae152`, `0ae81c`, `0aeba0` and `0af0ba` are gone in
+  frames 3098-3116. See it: the same command with `GAME=srallyc SEQ_FROM=3050 SEQ_FRAMES=100
+  FLICKER_OPTS=--pops` and the input
+  `coin-start,gas=0xff@2300-9000,wheel=0xa0@3085-3165,wheel=0x70@3360-3420,wheel=0xb0@3590-3640`.
+- **Black dashes in the sky**, a separate fault, in **the software renderer only**: gaps between
+  neighbouring polygons of `srallyc`'s sky, in the same run at frames 3097 and 3116, where the GPU's
+  picture is whole (those two frames compared). See it: add `--shots 3097,3116` to those options, then
+  `--gpu` too.
+
 ---
 
 ## 5. Texturing and colour

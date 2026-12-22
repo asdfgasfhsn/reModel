@@ -342,12 +342,16 @@ impl App {
                 own = if engine.light_on()
                     && (self.renderer.light_options().is_some() || self.renderer.quality().materials)
                 {
-                    f.render_lit(t as f32).map(|(s, side)| {
+                    f.render_lit(t as f32).map(|(d, side)| {
                         self.renderer.set_light_frame(Some(Arc::new(side)));
-                        (s, f)
+                        self.renderer.set_z_low(d.z_low);
+                        (d.stream, f)
                     })
                 } else {
-                    f.render(t as f32).map(|s| (s, f))
+                    f.render(t as f32).map(|d| {
+                        self.renderer.set_z_low(d.z_low);
+                        (d.stream, f)
+                    })
                 };
                 if own.is_some() {
                     self.smooth_drawn.0 += 1;
@@ -1430,9 +1434,9 @@ impl GeoEngine {
             for k in 0..steps {
                 let t = k as f32 / steps as f32;
                 let (s, l) = if lit {
-                    f.render_lit(t).map_or((Vec::new(), Vec::new()), |(s, side)| (s, side.to_words()))
+                    f.render_lit(t).map_or((Vec::new(), Vec::new()), |(d, side)| (d.stream, side.to_words()))
                 } else {
-                    (f.render(t).unwrap_or_default(), Vec::new())
+                    (f.render(t).unwrap_or_default().stream, Vec::new())
                 };
                 out.push(&js_sys::Uint32Array::from(&s[..]));
                 self.between_light.push(l);
@@ -1553,7 +1557,7 @@ impl Headless {
     /// Draw the last geometrizer frame's in-between at `t` (to time it):
     /// its words, 0 where the frame's own stream shows.
     pub fn between_len(&self, t: f32) -> u32 {
-        self.geo.smooth_frame().and_then(|f| f.render(t)).map_or(0, |s| s.len() as u32)
+        self.geo.smooth_frame().and_then(|f| f.render(t)).map_or(0, |d| d.stream.len() as u32)
     }
 
     /// Run the geometrizer jobs the frames so far posted.

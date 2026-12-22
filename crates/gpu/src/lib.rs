@@ -624,6 +624,7 @@ struct Drawn3d {
     /// The polygon list and the texture points the frame came with.
     stream: Vec<u32>,
     points: Vec<u16>,
+    z_low: Vec<u8>,
     key: Drawn3dKey,
     /// It had polygons.
     has_3d: bool,
@@ -775,6 +776,9 @@ pub struct Renderer {
     /// The lighting side channel for the next frame `build_polys` shades
     /// ([`Renderer::set_light_frame`], or the engine's in `present_bus*`).
     light_side: Option<std::sync::Arc<model2::light::Frame>>,
+    /// The bits of z dropped from the geometry passed to the next
+    /// `present_*` call ([`Renderer::set_z_low`]).
+    z_low: Vec<u8>,
     /// The last frame's shading, kept for a repeat of the same frame.
     light_cache: Option<LightCache>,
     /// Group 0 of the temporal pipelines (`raster_layout` and binding 5).
@@ -1240,6 +1244,7 @@ impl Renderer {
             light_rules: (&romset::Shading::DEFAULT, 0),
             light_stats: None,
             light_side: None,
+            z_low: Vec::new(),
             light_cache: None,
             raster_layout_t,
             temporal,
@@ -1860,6 +1865,14 @@ impl Renderer {
     /// shading on (None otherwise).
     pub fn light_stats(&self) -> Option<model2::light::Stats> {
         self.light_stats
+    }
+
+    /// The bits of z that the stream passed as `geo` to the next
+    /// `present_*` call dropped (`model2::smooth::Drawing::z_low`), used
+    /// once. Without this, that stream is sorted by its own z; the
+    /// geometrizer's own frame brings its bits itself.
+    pub fn set_z_low(&mut self, z_low: Vec<u8>) {
+        self.z_low = z_low;
     }
 
     /// The lighting side channel (`model2::light::Frame`) of the geometry
@@ -3436,7 +3449,7 @@ impl Renderer {
         let e = bus.geo.engine();
         let (smooth, light) = (e.smooth_frame(), e.light_frame());
         let engine = (&e.stream[..], &e.texture_point_ram[..]);
-        let own = Own { engine, smooth: smooth.as_deref(), light: light.as_ref(), late: false };
+        let own = Own { engine, z_low: &e.z_low, smooth: smooth.as_deref(), light: light.as_ref(), late: false };
         self.present_ref(BoardRef::of(bus), own, geo, None, view, target, format, origin);
     }
 
@@ -3452,8 +3465,13 @@ impl Renderer {
         origin: (u32, u32),
     ) {
         let g = &bus.geo;
-        let own =
-            Own { engine: g.last_frame(), smooth: g.last_smooth().map(|f| &**f), light: g.last_light(), late: true };
+        let own = Own {
+            engine: g.last_frame(),
+            z_low: g.last_z_low(),
+            smooth: g.last_smooth().map(|f| &**f),
+            light: g.last_light(),
+            late: true,
+        };
         self.present_ref(BoardRef::of(bus), own, None, None, view, target, format, origin);
     }
 
@@ -3483,7 +3501,7 @@ impl Renderer {
         let e = bus.geo.engine();
         let (smooth, light) = (e.smooth_frame(), e.light_frame());
         let engine = (&e.stream[..], &e.texture_point_ram[..]);
-        let own = Own { engine, smooth: smooth.as_deref(), light: light.as_ref(), late: false };
+        let own = Own { engine, z_low: &e.z_low, smooth: smooth.as_deref(), light: light.as_ref(), late: false };
         self.present_ref(BoardRef::of(bus), own, geo, Some(motion), view, target, format, origin);
     }
 
@@ -3503,7 +3521,13 @@ impl Renderer {
         format: wgpu::TextureFormat,
         origin: (u32, u32),
     ) {
-        let own = Own { engine: f.engine(), smooth: f.smooth().map(|s| &**s), light: f.light(), late: f.late() };
+        let own = Own {
+            engine: f.engine(),
+            z_low: f.z_low(),
+            smooth: f.smooth().map(|s| &**s),
+            light: f.light(),
+            late: f.late(),
+        };
         let motion = geo.is_some().then_some(motion);
         self.present_ref(f.board(), own, geo, motion, view, target, format, origin);
     }
@@ -3534,8 +3558,11 @@ impl Renderer {
         if geo.is_none() && self.light_side.is_none() {
             self.light_side = own.light.cloned();
         }
+        // Other geometry sorts by the bits given for it (`set_z_low`).
+        let given = std::mem::take(&mut self.z_low);
+        let z_low = if geo.is_some() { &given[..] } else { own.z_low };
         if self.quality.temporal == 0 {
-            return self.draw_bus(b, geo.unwrap_or(own.engine), view, target, format, origin);
+            return self.draw_bus(b, geo.unwrap_or(own.engine), z_low, view, target, format, origin);
         }
         // The frame's own polygons are drawn with its motion data (tagged
         // as the game frame: a repeat when drawn again).
@@ -3545,7 +3572,7 @@ impl Renderer {
         };
         let motion = motion.unwrap_or(own_motion.as_ref());
         let (stream, points) = geo.unwrap_or(own.engine);
-        let src = b.sources(points);
+        let src = b.sources(points, z_low);
         self.draw_bus_t(b, stream, &src, own.engine.0, motion, view, target, format, origin);
     }
 
@@ -3604,12 +3631,13 @@ impl Renderer {
         &mut self,
         b: BoardRef,
         (stream, points): (&[u32], &[u16]),
+        z_low: &[u8],
         view: &View,
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
         origin: (u32, u32),
     ) {
-        let src = b.sources(points);
+        let src = b.sources(points, z_low);
         // The same polygons, memory and view as the last frame: its 3D
         // layer again. Not where what is drawn depends on more than those.
         let plain = self.pack.is_none()
@@ -3624,7 +3652,7 @@ impl Renderer {
             r.layers_generation.map(|g| Drawn3dKey::of(b.versions, g, r.quality, view, &src)).filter(|_| plain)
         };
         if let (Some(d), Some(layers), Some(key)) = (&last, &layers, key(self)) {
-            if d.key == key && d.stream == stream && d.points == points {
+            if d.key == key && d.stream == stream && d.points == points && d.z_low == z_low {
                 self.light_side = None;
                 self.black = b.black;
                 self.floor3d = self.board_floor(&b);
@@ -3654,6 +3682,8 @@ impl Renderer {
             d.stream.extend_from_slice(stream);
             d.points.clear();
             d.points.extend_from_slice(points);
+            d.z_low.clear();
+            d.z_low.extend_from_slice(z_low);
             d
         });
         let (render, palette) = b.versions;
@@ -3733,6 +3763,7 @@ impl Renderer {
 /// side channel, and whether it is the frame before the newest (late).
 struct Own<'a> {
     engine: (&'a [u32], &'a [u16]),
+    z_low: &'a [u8],
     smooth: Option<&'a model2::smooth::Frame>,
     light: Option<&'a std::sync::Arc<model2::light::Frame>>,
     late: bool,

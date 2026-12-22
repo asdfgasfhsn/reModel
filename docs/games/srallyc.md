@@ -516,6 +516,14 @@ mirror's box). Checked at 16:9 (bit-identical to before), 21:9, 32:9.
   so is *unconfirmed*.
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start with gas to frame 6,900, the first stage reached):* no tile sky either: all four tile maps are blank or HUD-only and every scroll register is 0 through the race, so there is no tile-map seam and nothing for `SkySpec`. `srallycb` and `srallyp` were not run (they share the parent's scenery; *unconfirmed*).
 
+- *Confirmed (by running it, 2026-12-23):* the windows of the grey stone building at the
+  Desert start vanish for single frames while the car waits (issue #56): the window and its
+  wall sort equal once rounded, and the wall is drawn over it. Windows of the building beside
+  it never show for the same reason. Sorting at full precision, with keys that are nearly equal
+  left to the list's order, shows them and keeps the lettering of the "SEGA SATURN" boards,
+  which is a hair behind them. That rule fits the evidence; the board's own is unconfirmed:
+  `docs/hw/geometrizer.md` 4.6 and 4.7.
+
 ## Memory test
 
 - *Confirmed (by running it, `remodel run` with a scripted input):* hold `test@1300-1330` in attract (the cursor starts on EXIT), then 1 `service` presses and `test`. Result: ROM IC6-15, 45-50, 54, 55, 79-89 all GOOD. `srallyp` (the prototype) reads **IC12 and IC13 BAD** (*unconfirmed* cause: those are the program's RAM copy, and the prototype's program carries the parent's CRC table, so a dump of the prototype's own program would not match it; every other chip GOOD).

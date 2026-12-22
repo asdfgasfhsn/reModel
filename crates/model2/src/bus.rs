@@ -598,7 +598,12 @@ impl Model2Bus {
                 .map(|c| u16::from_le_bytes(*c))
                 .collect::<Vec<_>>()
                 .into(),
-            geo: Geometrizer::new(polygon_rom(roms), geo::Core::of(board)),
+            geo: {
+                let mut geo = Geometrizer::new(polygon_rom(roms), geo::Core::of(board));
+                // 2A only: docs/hw/geometrizer.md section 4.7.
+                geo.set_z_low(board == Board::Model2A);
+                geo
+            },
             copro_empty_reads: 0,
             copro_result_hash: 0xcbf2_9ce4_8422_2325,
             copro_empty_by_ip: BTreeMap::new(),

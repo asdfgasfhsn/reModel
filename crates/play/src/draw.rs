@@ -420,7 +420,7 @@ fn draw_game_on(
         // Smooth motion: the polygons part way from the frame before to
         // this one, by the time since this one was due.
         let t_smooth = Instant::now();
-        let between = job.smooth.and_then(|(at, period)| {
+        let mut between = job.smooth.and_then(|(at, period)| {
             let sf = f.smooth()?;
             let t = (t_smooth.saturating_duration_since(at).as_secs_f64() / period) as f32;
             if job.lit {
@@ -429,8 +429,9 @@ fn draw_game_on(
                 sf.render(t).map(|stream| (stream, None, sf, t))
             }
         });
-        if let Some((_, side, _, _)) = &between {
+        if let Some((drawing, side, _, _)) = &mut between {
             r.set_light_frame(side.clone());
+            r.set_z_low(std::mem::take(&mut drawing.z_low));
         }
         match &between {
             Some((stream, _, sf, t)) if temporal => {
@@ -440,12 +441,12 @@ fn draw_game_on(
                 // forward, not a repeat.
                 let tag = gpu::FrameTag { frame: sf.frame, t: t.max(1e-4) };
                 let m = gpu::BusMotion::of(sf, tag, None);
-                r.present_board(f, Some((stream, &sf.points)), Some(&m), view, target, format, origin);
+                r.present_board(f, Some((&stream.stream, &sf.points)), Some(&m), view, target, format, origin);
                 report.smooth = Some(t_smooth.elapsed());
             }
             Some((stream, _, sf, _)) => {
                 report.smooth = Some(t_smooth.elapsed());
-                r.present_board(f, Some((stream, &sf.points)), None, view, target, format, origin);
+                r.present_board(f, Some((&stream.stream, &sf.points)), None, view, target, format, origin);
             }
             None => r.present_board(f, None, None, view, target, format, origin),
         }
