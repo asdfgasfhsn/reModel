@@ -199,6 +199,10 @@ mod tests {
         let to = rx.local_addr().unwrap();
         let mut net = Net::new(rx, Faults::default()).unwrap();
         let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        // macOS sends no datagram larger than the socket's send buffer, 9,216 bytes unless asked. No
+        // game's packet is that large (`wire`'s test of the game table), so only this one asks.
+        #[cfg(target_os = "macos")]
+        socket2::SockRef::from(&tx).set_send_buffer_size(1 << 16).unwrap();
         let worst = crate::wire::data_worst(crate::wire::MAX_HOSTS, crate::wire::MAX_BLOCK, 1);
         for n in [worst, crate::wire::MAX_DATAGRAM + 100] {
             let mut b = vec![7u8; n];

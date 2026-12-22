@@ -634,6 +634,8 @@ mod tests {
             for k in 1..p.max_nodes {
                 let n = data_worst(p.max_nodes - k + 1, p.block, k);
                 assert!(n <= MAX_DATAGRAM, "{id}: a host of {k} nodes sends {n} bytes");
+                // What macOS sends from a socket as it comes (the largest today: Daytona's 3,514).
+                assert!(n <= 9216, "{id}: macOS would not send a host of {k} nodes' {n} bytes");
             }
             seen += 1;
         }
