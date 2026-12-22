@@ -207,7 +207,7 @@ Other recipe lines set the frame's layers and signals:
 | `streaks = speed` | streaks that follow the game's speed (`game.speed`), else the accelerator (`input.gas`) |
 | `streaks = gas`, `streaks = steady N` | the accelerator only; a constant rate |
 | `spill = time_low`, `spill = playing`, `spill = steady N` | brighten the glow when the clock is low; with a credit in play; a constant |
-| `layer`, `keep`, `wing`, `lighting`, `wide`, `stretch`, `marquee`, `gloss` | written to the sidecar as they are ([Sidecar reference](bezels-reference.md#sidecar-reference)); `streaks` adds `layer = streaks` |
+| `layer`, `keep`, `wing`, `lighting`, `wide`, `stretch`, `marquee`, `gloss` | written to the sidecar as they are ([Sidecar reference](bezels-reference.md#sidecar-reference)); `streaks` adds `layer = streaks`. A wing made by outpainting the frame's art takes `seamless` (`wing = left FILE seamless`): it is drawn at the frame's scale and rows with no join shadow, so the art continues across the join |
 | `bind = ...` | written as it is, after the generated ones |
 
 `game = SET` names the game the signals are asked of; `GAME=SET` on the make

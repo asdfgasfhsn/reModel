@@ -64,6 +64,12 @@ fn strip_art(w: vec2f, inside: bool) -> vec4f {
 fn wall_dist(p: vec2f) -> f32 {
     let s = pr.lit2.y;
     if (s <= 2.0 || pr.lit2.z <= 0.0) { return -1.0; }
+    // A wing is part of the frame's art, lit as the frame is (room light and all): the
+    // wall's light is only on the bare backdrop beyond it.
+    let bits = u32(fp.kind.z);
+    let x = floor(p.x);
+    if ((bits & 1u) != 0u && x < fp.side.z && fp.side.z - 1.0 - x < fp.wm.y) { return -1.0; }
+    if ((bits & 2u) != 0u && x >= fp.side.w && x - fp.side.w < fp.wm.z) { return -1.0; }
     if (p.x < s) { return s - p.x; }
     let right = pr.size.x - s;
     if (p.x >= right) { return p.x - right + 1.0; }

@@ -252,7 +252,7 @@ plain name beside the frame, no folders.
 | `extend` | `top`, `bottom` or `Y0-Y1`, then `X0-X1` spans (commas or spaces between), then optionally `tile` | plain spans of a border (art pixels across, inside the window's columns) that supply the extra width when Follow picture widens the window; `top` is the rows above the window, `bottom` those below, `Y0-Y1` a band of its own rows (it takes those rows out of `top` or `bottom`). Without `tile` each span is folded (drawn forwards, back over itself, forwards, so the joins are mirrored); with it each span is one whole period, repeated whole. May repeat; 16 spans a band. See "Picture shapes" |
 | `extend_max` | a shape, `21:9` or `2.35` | the widest picture shape Follow picture widens this frame to; it replaces the default fold limit |
 | `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can stretch to ("Picture shapes"); default `spill` where a spill is drawn for the frame (Edge glow On, or Auto and a `layer = spill` line), else `dark` |
-| `wing` | `left\|right\|both FILE [mirror]` | a side panel picture for `wide = wings`; may repeat |
+| `wing` | `left\|right\|both FILE [mirror] [seamless]` | a side panel picture for `wide = wings`; may repeat |
 | `marquee` | `FILE` | a picture above the frame, drawn with wings |
 | `layer` | `spill rows`, `spill ambient`, `streaks` | a surround layer ("Surround layers"); may repeat |
 | `lamp` | `NAME x,y,w,h COLOUR [on left\|right]` | a lamp in the art, or on a wing's picture with `on left` or `on right` ("Surround layers", "On the wings"); may repeat |
@@ -358,7 +358,15 @@ the end of this section), which beats the sidecar:
   the picture is scaled to the window's height and drawn against the frame,
   with a soft shadow where they meet; its outer third fades into the dark
   wall, which is the rest of the side (as `dark`, lit by the picture with
-  lighting; the lit wall also lies under the wing). With the glow drawn (a `layer = spill`
+  lighting). The wing itself is lit as the frame's art is (the room light
+  and the glow, from the same formulas), so the two match in tone at the
+  join; only the bare wall beyond it gets the wall's light. A trailing
+  `seamless` says the picture continues the frame's art (made by
+  outpainting it): it is then scaled to the frame's height and its rows
+  start at the frame's top (below a marquee), so the art's rows meet
+  across the join, and the join shadow is left out. Without it the picture is a
+  panel of its own, scaled to the window's height, with the shadow. The
+  picture's outer third still fades into the wall. With the glow drawn (a `layer = spill`
   or `streaks` frame, Edge glow on) there is no dark wall: the spill and the speed lines
   run under the wing and show through its see-through parts, as through the art's. A side narrower than the
   picture shows its inner part. With

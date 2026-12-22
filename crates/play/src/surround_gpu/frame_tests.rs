@@ -4,7 +4,7 @@
 
 use super::tests::{gpu, job, read, target};
 use super::*;
-use crate::bezel_frame::{testkit, Fill, Frame, Plan, Wide};
+use crate::bezel_frame::{testkit, Fill, Frame, Lighting, Plan, Wide};
 
 /// One window the frame is drawn in.
 #[derive(Clone, Copy)]
@@ -369,6 +369,61 @@ fn a_wing_is_drawn_once_and_fades_out_over_the_surround() {
     let y = h / 2;
     assert!(alpha(left - ww / 2, y) > 0, "wing body");
     assert!(alpha(left - 8, y) > alpha(left - ww + 8, y), "it fades out");
+}
+
+/// A seamless wing joins the frame with no shadow: its column against the frame is the
+/// picture's own colour, where a panel's is the same picture darkened to 40% by the join
+/// shadow.
+#[test]
+fn a_seamless_wing_has_no_join_shadow() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let at_join = |sidecar: &'static str| {
+        let c = Case { sidecar, fill: Some(Fill::Wings), ..case("wing", [3840, 1080]) };
+        let (f, plan, size, backdrop) = built(&c);
+        let got = picture_of(&device, &queue, &f, plan, size, backdrop);
+        let seam = f.draw(plan, size[0], size[1], backdrop).expect("a frame").params[14] as u32;
+        let i = ((size[1] / 2 * size[0] + seam - 1) * 4) as usize;
+        got.rgba[i..i + 3].iter().map(|&v| v as u32).sum::<u32>()
+    };
+    let panel = at_join("wing = both Wing.png\n");
+    let seamless = at_join("wing = both Wing.png seamless\n");
+    assert!(seamless > 100, "the wing is there: {seamless}");
+    assert!(panel * 100 >= seamless * 36 && panel * 100 <= seamless * 44, "panel {panel}, seamless {seamless}");
+}
+
+/// A wing is lit as the frame is: the room light (a dim picture dims the frame) reaches it,
+/// where it used to be lit as the wall beside the frame (glow only), brighter than the
+/// frame beside it.
+#[test]
+fn a_wing_takes_the_frames_room_light() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let c = Case { sidecar: "wing = both Wing.png seamless\n", fill: Some(Fill::Wings), ..case("wing", [3840, 1080]) };
+    let (f, plan, size, backdrop) = built(&c);
+    let [w, h] = size;
+    let draw = f.draw(plan, w, h, backdrop).expect("a frame");
+    let (seam, side) = (draw.params[14] as u32, draw.side);
+    let run = |light: Lighting| {
+        let mut s = Surround::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let t = target(&device, &queue, w, h, |_, _| [0, 0, 0, 255]);
+        let mut j = job(Mode::Art);
+        j.pic = f.picture(plan, w, h);
+        let mut d = draw.clone();
+        d.middle = true;
+        j.frame = Some(d);
+        j.light = light;
+        j.wall = side;
+        s.draw(&device, &queue, &t, &j);
+        let rgba = read(&device, &queue, &t);
+        let lum = |x: u32| {
+            let i = ((h / 2 * w + x) * 4) as usize;
+            rgba[i..i + 3].iter().map(|&v| v as u32).sum::<u32>()
+        };
+        (lum(seam - 3), lum(seam + 3))
+    };
+    let (wing_off, frame_off) = run(Lighting::Off);
+    let (wing_lit, frame_lit) = run(Lighting::Cabinet);
+    assert!(frame_lit < frame_off, "a dark picture dims the frame: {frame_lit} < {frame_off}");
+    assert!(wing_lit < wing_off, "and the wing beside it: {wing_lit} < {wing_off}");
 }
 
 /// A fill that is dark paints the side columns and a spill leaves them to

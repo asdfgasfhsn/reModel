@@ -91,23 +91,35 @@ pub struct WingSpec {
     pub file: String,
     /// The file's left edge is the one next to the frame.
     pub inner_left: bool,
+    /// `seamless`: the picture continues the frame's art (outpainted from it), so it
+    /// is drawn at the frame's scale and rows, with no join shadow.
+    pub seamless: bool,
 }
 
 /// `left|right|both FILE [mirror]`. The file is drawn as it is on the right
 /// of the frame (its left edge against it) and flipped on the left, so
 /// `both` is symmetric; `mirror` flips what is drawn, for a file made the
-/// other way round. Result: left, right.
+/// other way round; `seamless` says the picture continues the frame's art
+/// (no join shadow, the frame's scale and rows). Result: left, right.
 fn parse_wing(raw: &str) -> Option<[Option<WingSpec>; 2]> {
     let (side, rest) = raw.split_once(char::is_whitespace)?;
-    let rest = rest.trim();
-    let (file, flip) = match rest.rsplit_once(char::is_whitespace) {
-        Some((f, m)) if m.eq_ignore_ascii_case("mirror") => (f.trim(), true),
-        _ => (rest, false),
-    };
+    let mut rest = rest.trim();
+    let (mut flip, mut seamless) = (false, false);
+    while let Some((f, m)) = rest.rsplit_once(char::is_whitespace) {
+        if m.eq_ignore_ascii_case("mirror") {
+            flip = true;
+        } else if m.eq_ignore_ascii_case("seamless") {
+            seamless = true;
+        } else {
+            break;
+        }
+        rest = f.trim();
+    }
+    let file = rest;
     if !plain_name(file) {
         return None;
     }
-    let spec = |inner_left: bool| Some(WingSpec { file: file.to_string(), inner_left: inner_left != flip });
+    let spec = |inner_left: bool| Some(WingSpec { file: file.to_string(), inner_left: inner_left != flip, seamless });
     match side.to_ascii_lowercase().as_str() {
         "left" => Some([spec(false), None]),
         "right" => Some([None, spec(true)]),
