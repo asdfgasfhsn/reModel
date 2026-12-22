@@ -1,0 +1,13 @@
+87 crates/play/src/launcher.rs
+40 crates/play/src/launcher/page.rs
+38 crates/play/src/launcher/players.rs
+98 crates/play/src/menu.rs
+14 crates/play/src/menu/cheats.rs
+83 crates/play/src/menu/controls.rs
+1 crates/play/src/menu/figure.rs
+77 crates/play/src/menu/picture.rs
+80 crates/play/src/menu/report.rs
+30 crates/play/src/menu/steering.rs
+11 crates/play/src/menu/system.rs
+16 crates/play/src/netpage.rs
+35 crates/play/src/photo/dock.rs

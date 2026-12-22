@@ -12,6 +12,8 @@ make check            # format check, clippy, unit tests, the browser build type
 make changed          # what a change since origin/main (CHANGED_BASE=...) can affect: crates to test, web-check, lock-test, benchmarks (tools/changed.py)
 make check-changed    # make check on the affected crates only (those touched and every crate depending on them); make check stays the full gate
 make provenance-check # clean-room guard, part of check and check-changed: fails if a file cites another emulator's source code beyond tools/provenance-baseline.txt (old citations being re-derived; only ever lowered)
+make kit-check         # settings kit guard, part of check and check-changed: fails if a page module draws for itself beyond tools/kit-baseline.txt (docs/ui-kit.md; only ever lowered)
+make kit-gallery       # every part of the settings kit in every state at five window sizes, as PNGs in out/scratch/kit-gallery (KIT_OUT=, KIT_SCENE=NAME; needs a GPU, no window, no ROM; docs/ui-kit.md)
 make web-check         # type-check the browser build (remodel-web for wasm32, which lint and test do not compile); part of make check, skipped with a note without the wasm toolchain
 make bench-changed    # bench-all and bench-variants, only when the change can move a state hash (emulator, CLI, renderer, recompiler, benchmark files)
 make build            # debug build of the whole workspace

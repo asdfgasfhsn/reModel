@@ -181,10 +181,13 @@ fmt: ## Format all Rust code
 fmt-check: ## Fail if any Rust code is unformatted
 	$(CARGO) fmt --all -- --check
 
-check: fmt-check provenance-check link-judges-test bezel-art-test lint lock-test capped-test release-test test web-check ## Everything a change must pass before commit
+check: fmt-check provenance-check kit-check link-judges-test bezel-art-test lint lock-test capped-test release-test test web-check ## Everything a change must pass before commit
 
 provenance-check: ## Clean-room guard: fail if a file cites another emulator's source code (C++ file names, MAME's or Supermodel's source tree, Mednafen) beyond the baseline of old citations still being re-derived (tools/provenance-baseline.txt, only ever lowered)
 	@tools/provenance-check.sh
+
+kit-check: ## Fail if a page module draws for itself (painter, space, frames, colours, font sizes) instead of using the settings kit, beyond tools/kit-baseline.txt, which only ever shrinks (docs/ui-kit.md)
+	@tools/kit-check.sh
 
 # What differs from CHANGED_BASE (unpushed commits, uncommitted edits, new
 # files) decides what check-changed and bench-changed run: tools/changed.py.
@@ -194,7 +197,7 @@ CHANGED      := env CARGO="$(CARGO)" python3 -I tools/changed.py
 changed: ## Say what a change since CHANGED_BASE (default origin/main) can affect: the crates to test (those touched and every crate depending on them), web-check, lock-test and whether the benchmarks can move
 	@$(CHANGED) why $(CHANGED_BASE)
 
-check-changed: fmt-check provenance-check link-judges-test bezel-art-test ## `make check` for what changed since CHANGED_BASE only: clippy and tests on the affected crates (`make changed`), lock-test and web-check when they apply; `make check` stays the full gate (releases, core changes)
+check-changed: fmt-check provenance-check kit-check link-judges-test bezel-art-test ## `make check` for what changed since CHANGED_BASE only: clippy and tests on the affected crates (`make changed`), lock-test and web-check when they apply; `make check` stays the full gate (releases, core changes)
 	@$(CHANGED) why $(CHANGED_BASE)
 	@set -e; crates=$$($(CHANGED) crates $(CHANGED_BASE)); \
 	if [ "$$crates" = all ]; then sel=--workspace; else sel="$$crates"; fi; \
@@ -758,6 +761,14 @@ pack-resolve: release ## Which of several stacked packs wins each asset and the 
 LOOK      ?= comic
 LOOK_OUT  ?= $(OUT)/look-render
 LOOK_OPTS ?=
+# Where `make kit-gallery` writes; KIT_SCENE=NAME draws only the scenes
+# whose name holds NAME.
+KIT_OUT   ?= out/scratch/kit-gallery
+KIT_SCENE ?=
+kit-gallery: ## Draw every part of the settings kit in every state at five window sizes to PNGs in KIT_OUT (default out/scratch/kit-gallery), a contact sheet per size; no window, no ROM, needs a GPU; KIT_SCENE=NAME for some
+	$(call release_build,remodel-play)
+	$(LOCK_RENDER) $(CAP) $(PLAY) --kit-gallery $(KIT_OUT) $(KIT_SCENE)
+
 look-render: release ## Draw the captured frames (CAPTURE=DIR, default OUT/capture) on the GPU without and with a look: LOOK=comic (the built-in Comic defaults) or a look.txt or directory with one; PACK=DIR adds a texture pack, LOOK_SET="outline_weight=3 toon_steps=2" sets parameters, VIEW sets the view (default 1080p 16:9), LOOK_OPTS="--frames 2100,3300 --bench 20" selects frames and times the cost; writes FRAME-plain/-look/-sheet.png to LOOK_OUT (default OUT/look-render); for agents tuning a look (docs/texture-packs.md, "Looks"; needs a GPU)
 	$(LOCK_RENDER) $(RUN) $(VIEW) $(if $(PACK),--texture-pack $(PACK)) $(GPU_OPTS) --look $(LOOK) $(foreach s,$(LOOK_SET),--look-set $(s)) look-render $(or $(CAPTURE),$(OUT)/capture) $(LOOK_OUT) $(LOOK_OPTS)
 
