@@ -129,11 +129,12 @@ def legacy_path():
     return os.environ.get("REMODEL_HEAVY_LOCK") or os.path.join(main_checkout(), "out", "heavy.lock")
 
 
-def openers(path):
+def openers(path, among=()):
     """Who has the file open, without /proc/locks (macOS): the lock's holder,
-    what it passed the file on to, and those waiting for it."""
+    what it passed the file on to, and those waiting for it. `among`: ask of
+    these processes only (of all, lsof takes most of a second)."""
     lsof = "/usr/sbin/lsof" if os.path.exists("/usr/sbin/lsof") else "lsof"
-    return [int(p) for p in output(lsof, "-t", "--", path).split() if int(p) != os.getpid()]
+    return [int(p) for p in output(lsof, "-t", *(["-a", "-p", ",".join(map(str, among))] if among else []), "--", path).split() if int(p) != os.getpid()]
 
 
 def legacy_held_above():
@@ -147,7 +148,7 @@ def legacy_held_above():
     up = ancestors()
     if not os.path.exists("/proc/locks"):
         # (One above that has it open holds it: a waiter has started nothing.)
-        return any(p in up for p in openers(legacy_path()))
+        return bool(up) and any(p in up for p in openers(legacy_path(), up))
     try:
         for line in open("/proc/locks"):
             f = line.split()
