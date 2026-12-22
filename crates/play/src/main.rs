@@ -125,17 +125,18 @@ usage: remodel-play [options]
   --bezel auto|off|FILE
                      the game's bezel: your frame from the bezels folder
                      (by set, kind, board), else the built-in art beside a
-                     4:3 picture; off; or one file in that folder
+                     4:3 picture; off; one file in that folder; or a
+                     built-in frame ('built-in: NAME')
                      (default auto; on is auto)
-  --bezel-wide follow|made|stretch|frame|hide
+  --bezel-wide follow|made|frame|hide
                      a frame for a picture shaped unlike its window: the
                      window widened to the picture by the frame's marked
                      spans (follow; a frame without them is as made),
-                     the art as made, stretched, a plain frame, or none
-                     (default follow)
+                     the art as made, a plain frame, or none
+                     (default follow; stretch is read as follow)
   --bezel-fill auto|dark|spill|wings
                      what fills the sides of a display wider than the frame
-                     can stretch to: dark, the game's spill,
+                     can widen to: dark, the game's spill,
                      or the frame's wing pictures (default auto: the frame's own `wide`)
   --edge-glow auto|on|off the game's own picture carried outwards as light behind
                      any frame (default auto: the layers
@@ -824,6 +825,19 @@ fn shot_frames_need_fast(shot_frames: bool, fast: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// `--bezel VALUE`: whether the bezel is on, and the frame it picks. `on` or `auto`: Auto;
+/// `off`: none; else a file in the bezels folder, or a built-in frame (`built-in: NAME`).
+fn bezel_arg(v: &str) -> Result<(bool, Option<&str>), String> {
+    match v {
+        "on" | "auto" => Ok((true, None)),
+        "off" => Ok((false, None)),
+        v if bezel_frame::pick_ok(v) => Ok((true, Some(v))),
+        v => Err(format!(
+            "--bezel wants off, auto, a file name in the bezels folder or a built-in frame's name, not {v}"
+        )),
+    }
+}
+
 fn options(s: &mut Settings) -> Result<Options, String> {
     let mut o = Options {
         sound: true,
@@ -911,19 +925,11 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                 cli("wide", aspect.name());
             }
             "--bezel" => {
-                // on or auto: Auto; off: none; else a file in the bezels folder.
-                match value()?.as_str() {
-                    "on" | "auto" => {
-                        cli("bezel", "true");
-                    }
-                    "off" => {
-                        cli("bezel", "false");
-                    }
-                    v if bezel_frame::plain_name(v) => {
-                        cli("bezel", "true");
-                        cli("bezel_frame", v);
-                    }
-                    v => return Err(format!("--bezel wants off, auto or a file name in the bezels folder, not {v}")),
+                let v = value()?;
+                let (on, frame) = bezel_arg(&v)?;
+                cli("bezel", if on { "true" } else { "false" });
+                if let Some(f) = frame {
+                    cli("bezel_frame", f);
                 }
             }
             "--bezel-wide" => {
@@ -8969,6 +8975,18 @@ mod tests {
     }
 
     use super::{motion_change, refresh_divisor, refreshes_gone, runs_alone, ResumeWatch};
+
+    #[test]
+    fn the_bezel_flag_takes_off_auto_a_file_or_a_built_in_frame() {
+        use super::bezel_arg;
+        assert_eq!(bezel_arg("auto"), Ok((true, None)));
+        assert_eq!(bezel_arg("off"), Ok((false, None)));
+        assert_eq!(bezel_arg("a.png"), Ok((true, Some("a.png"))));
+        assert_eq!(bezel_arg("built-in: topskatr"), Ok((true, Some("built-in: topskatr"))));
+        for bad in ["built-in: nothing", "../a.png", "c:a.png"] {
+            assert!(bezel_arg(bad).is_err(), "{bad}");
+        }
+    }
 
     /// `REMODEL_TEST_NET_PAUSE` (the races' pauses): each SECS@AT is a pause from AT s for
     /// SECS s; a malformed spec is refused whole.

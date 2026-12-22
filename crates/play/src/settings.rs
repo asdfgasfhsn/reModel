@@ -606,7 +606,7 @@ impl GameSettings {
                 _ => false,
             },
             "bezel_frame" => {
-                let ok = v.trim().is_empty() || crate::bezel_frame::plain_name(v.trim());
+                let ok = v.trim().is_empty() || crate::bezel_frame::pick_ok(v.trim());
                 if ok {
                     self.bezel_frame = v.trim().to_string();
                 }
@@ -2865,6 +2865,38 @@ mod tests {
         );
         let (g, _) = s.resolve("hotd");
         assert_eq!(g.bezel_frame, "", "a gun game does not take the driving kind's frame");
+    }
+
+    /// A built-in frame's name has a colon, which no file name of the player's may: it is
+    /// accepted by itself, kept by the edit, written, read back and resolved.
+    #[test]
+    fn a_built_in_frame_pick_is_set_edited_saved_and_resolved() {
+        let pick = "built-in: kind-driving";
+        let mut g = GameSettings::default();
+        assert!(g.set("bezel_frame", pick), "the Frame row's value");
+        assert_eq!(g.get("bezel_frame"), pick);
+        for bad in ["built-in: nothing", "built-in: ", "built-in: ../x.png", "built-in:kind-driving", "c: x.png"] {
+            assert!(!g.set("bezel_frame", bad), "{bad}");
+        }
+        for for_all in [false, true] {
+            let mut s = without_scope_files(Settings::default());
+            s.games.insert("daytona".into(), Layer::new());
+            let mut v = s.resolve("daytona").0;
+            v.bezel_frame = pick.into();
+            s.apply_edit("daytona", &v, for_all);
+            assert_eq!(s.resolve("daytona").0.bezel_frame, pick, "kept by the edit, for all: {for_all}");
+            // Written and read back, as the settings file and the game's own file are.
+            let back = if for_all {
+                Settings::parse(&s.text()).defaults
+            } else {
+                let text: String = s.games["daytona"].iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
+                layer(Path::new("daytona/settings.txt"), lines(&text))
+            };
+            assert_eq!(back.get("bezel_frame").map(String::as_str), Some(pick), "for all: {for_all}");
+            let mut r = without_scope_files(Settings::default());
+            r.games.insert("daytona".into(), back);
+            assert_eq!(r.resolve("daytona").0.bezel_frame, pick);
+        }
     }
 
     /// An edit that gives a game what its kind already gives it is not

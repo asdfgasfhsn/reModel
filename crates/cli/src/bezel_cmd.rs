@@ -171,7 +171,9 @@ impl Placement {
 /// wings and the marquee are not drawn into rectangles: `wings` and `marquee` say when the
 /// player would draw them, and a lamp or image on a wing is listed in `wing_boxes`, not placed.
 fn placement_json(frame: &std::path::Path, o: &Placement) -> Result<String, String> {
-    use bezel::layout::{fit_follow, layout_top, marquee_top, outside, picture_top, wings_drawn, Fit, PARKED};
+    use bezel::layout::{
+        fit_follow, held_short, layout_top, marquee_top, outside, picture_top, wings_drawn, Fit, PARKED,
+    };
     use bezel::sidecar::Fill;
     use serde_json::{json, Map, Value};
     let frame = if frame.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt")) {
@@ -209,7 +211,7 @@ fn placement_json(frame: &std::path::Path, o: &Placement) -> Result<String, Stri
         Fit::Follow => "follow",
     };
     j.insert("fit".into(), json!(fit_name));
-    let capped = aspect < asked - 1e-3;
+    let capped = held_short(&art, aspect, asked);
     j.insert("capped".into(), json!(capped));
 
     // The wings and the marquee, as the player loads them (same files, shape checks and scaling).
@@ -459,6 +461,16 @@ mod tests {
     }
 
     const TXT: &str = "window = 100,50,200,150\nlamp = a 10,60,20,40 #ff0000\nlamp = b 370,60,20,40 #ff0000\nlamp = hid 150,100,10,10 #ff0000\n";
+
+    /// A frame one art pixel short of the shape asked for is not held at a limit.
+    #[test]
+    fn a_width_about_a_pixel_short_is_not_capped() {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bezels/frames/vf2.webp");
+        let j = json(&p, [1920, 1080], Some("16:9"), None);
+        assert_eq!((j["fit"].as_str(), j["capped"].as_bool()), (Some("follow"), Some(false)), "{}", j["extension"]);
+        let j = json(&p, [5120, 1440], Some("3.5555"), None);
+        assert_eq!(j["capped"].as_bool(), Some(true), "32:9 is past the folds");
+    }
 
     #[test]
     fn a_frame_in_a_window_of_its_own_shape_is_scaled_and_centred() {

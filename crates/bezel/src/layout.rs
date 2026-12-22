@@ -32,6 +32,12 @@ impl AspectRule {
     }
 }
 
+/// Whether a picture of shape `aspect` was held short of the shape `asked` for: by more than
+/// two art pixels of the window's height, since the spans supply whole (and often even) pixels.
+pub fn held_short(art: &Art, aspect: f32, asked: f32) -> bool {
+    aspect < asked - 2.0 / (art.win.y1 - art.win.y0).max(1.0)
+}
+
 /// The share of the window's width the frame must leave on each side for the
 /// wings to be drawn there (less is a sliver, not worth a wing).
 pub const WING_ROOM: f32 = 0.05;

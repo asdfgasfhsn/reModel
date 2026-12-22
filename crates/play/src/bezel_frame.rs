@@ -476,6 +476,15 @@ include!(concat!(env!("OUT_DIR"), "/frames.rs"));
 /// (it has a colon), so it can never be one of the player's files.
 pub const BUILT_IN: &str = "built-in: ";
 
+/// What a pick (`bezel_frame`, `--bezel`) may be: a file name in the bezels folder
+/// (`plain_name`), or `built-in: NAME` of a frame the player has.
+pub fn pick_ok(pick: &str) -> bool {
+    match pick.strip_prefix(BUILT_IN) {
+        Some(name) => FRAMES.iter().any(|f| f.0 == name),
+        None => plain_name(pick),
+    }
+}
+
 /// The built-in frames that apply to `game`, in lookup order (the same scopes as the player's
 /// files: its set, its parent, its kind, its board, the default).
 fn built_in_for(game: &romset::scopes::GameKey) -> Vec<&'static str> {
@@ -648,7 +657,13 @@ impl Frame {
     ) -> Option<Plan> {
         let (fit, aspect, asked) = bezel::layout::fit_follow(&self.art, self.sidecar.stretch, wide, pa, solve, size)?;
         let base = if surround.spill() { Fill::Spill } else { Fill::Dark };
-        Some(Plan { fit, aspect, fill: self.fill_for(surround, choice), base, capped: aspect < asked - 1e-3 })
+        Some(Plan {
+            fit,
+            aspect,
+            fill: self.fill_for(surround, choice),
+            base,
+            capped: bezel::layout::held_short(&self.art, aspect, asked),
+        })
     }
 
     /// What fills the space beside the frame: the sidecar's `wide`, else
@@ -2358,6 +2373,15 @@ mod tests {
         assert_eq!(lookup(&d, &key("topskatr"), "built-in: nothing").unwrap().name, "default.png");
         assert!(!plain_name("built-in: topskatr"), "never the name of a player's file");
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// VF2's top folds take no odd pixel, so 16:9 comes out an art pixel short: not a limit.
+    #[test]
+    fn a_width_about_a_pixel_short_is_not_capped() {
+        let f = load_built_in("vf2").unwrap();
+        let plan = |pa| f.plan_sized(Wide::Follow, pa, false, (1920, 1080), Mode::Art, None).unwrap();
+        assert!(!plan(16.0 / 9.0).capped, "{}", plan(16.0 / 9.0).aspect);
+        assert!(plan(32.0 / 9.0).capped);
     }
 
     /// Every built-in frame passes `remodel bezel check` (no errors, none of its sidecar lines unread).

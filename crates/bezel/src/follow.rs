@@ -224,20 +224,22 @@ fn fold_shares(spans: &[Span], rem: f32) -> Option<Vec<f32>> {
 }
 
 /// The pieces of one band widened by `e` pixels, left to right over the whole art width `aw`.
-/// None when the band cannot take that much: its fold spans past `FOLD_LIMIT` times their
+/// Tiles repeat as many whole periods as fit, or fewer where the folds cannot split what is
+/// left (an odd pixel) and can with a period more. None when the band cannot take that much: its fold spans past `FOLD_LIMIT` times their
 /// width beyond whole tiles (`limit`), or too many pieces for the shader's table.
 pub fn band_pieces(spans: &[Span], aw: f32, e: f32, limit: bool) -> Option<Vec<Piece>> {
     let per: f32 = spans.iter().filter(|s| s.tile).map(|s| s.b - s.a).sum();
     let fold: f32 = spans.iter().filter(|s| !s.tile).map(|s| s.b - s.a).sum();
-    let n = if per > 0.0 { (e / per).floor() } else { 0.0 };
-    let rem = e - n * per;
-    if limit && fold > 0.0 && rem > FOLD_LIMIT * fold + 0.01 {
-        return None;
-    }
+    let most = if per > 0.0 { (e / per).floor() as usize } else { 0 };
+    // Fewer periods leave the folds more, so the search ends at the fold limit.
+    let (n, rem, shares) = (0..=most)
+        .rev()
+        .map(|n| (n, e - n as f32 * per))
+        .take_while(|&(_, rem)| !(limit && fold > 0.0 && rem > FOLD_LIMIT * fold + 0.01))
+        .find_map(|(n, rem)| Some((n, rem, fold_shares(spans, rem)?)))?;
     let mut pieces: Vec<Piece> = Vec::new();
     let mut x = 0.0f32;
     let parts = if fold > 0.0 || per <= 0.0 { vec![0.0; spans.len()] } else { tile_parts(spans, rem) };
-    let shares = fold_shares(spans, rem)?;
     let mut fi = 0;
     for (i, s) in spans.iter().enumerate() {
         let w = s.b - s.a;
@@ -251,7 +253,7 @@ pub fn band_pieces(spans: &[Span], aw: f32, e: f32, limit: bool) -> Option<Vec<P
             if first > 0.0 {
                 pieces.push(Piece { u: [s.b - first, s.b], len: first });
             }
-            for _ in 0..=(n as usize) {
+            for _ in 0..=n {
                 pieces.push(Piece { u: [s.a, s.b], len: w });
                 if pieces.len() > MAX_ROW_EDGES * 2 {
                     return None;
@@ -394,6 +396,28 @@ pub struct Issue {
     pub text: String,
 }
 
+/// The runs of whole widths (first and last art pixels added) below the widest up to `upto`
+/// that no pieces reach, longer than the two art pixels nothing notices.
+pub fn reach_gaps(art: &Art, upto: f32) -> Vec<[f32; 2]> {
+    let Some(segs) = segments(art) else { return Vec::new() };
+    let top = max_extension(art, upto) as usize;
+    let mut out = Vec::new();
+    let mut from = None;
+    for e in 0..=top {
+        match (rows_for(art, &segs, e as f32).is_some(), from) {
+            (false, None) => from = Some(e),
+            (true, Some(a)) => {
+                if e - a > 2 {
+                    out.push([a as f32, (e - 1) as f32]);
+                }
+                from = None;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// What `remodel bezel check` says of a frame's `extend` lines: the spans' places, and the lamp
 /// and image boxes (`boxes`: name and x, y, width, height in the art's pixels, none on a wing)
 /// that a span would tear. Empty for a frame with no `extend` line.
@@ -506,6 +530,17 @@ pub fn lint(art: &Art, boxes: &[(String, [f32; 4])]) -> Vec<Issue> {
     let why = segments_why(art);
     if let Ok(segs) = why {
         let wh = (f.y1 - f.y0).max(1.0);
+        let ww = f.x1 - f.x0;
+        for [a, b] in reach_gaps(art, (crate::layout::PICTURE_ASPECTS.1 * wh - ww).floor()) {
+            out.push(Issue {
+                error: false,
+                text: format!(
+                    "extend: the window cannot widen to {:.2}:1-{:.2}:1 ({a}-{b} art pixels), though it goes wider",
+                    (ww + a) / wh,
+                    (ww + b) / wh
+                ),
+            });
+        }
         let e = max_extension(art, wh);
         if let Some(rows) = rows_for(art, &segs, e).filter(|_| e >= 1.0) {
             let rows: Vec<(f32, f32, crate::layout::Row)> = segs
@@ -574,6 +609,55 @@ mod tests {
 
     fn total(p: &[Piece]) -> f32 {
         p.iter().map(|p| p.len).sum()
+    }
+
+    /// Every built-in frame with `extend` spans reaches 16:9 and, at Fill on a 3440x1440
+    /// display, fills it (kind-driving's deck stops at about 2.03:1).
+    #[test]
+    fn every_built_in_frame_with_spans_reaches_the_common_shapes() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bezels/frames");
+        let mut seen = 0;
+        for name in ["kind-driving", "kind-gun", "rchase2", "topskatr", "vf2"] {
+            let (a, side, _) = crate::frame::load_art_notes(&dir.join(format!("{name}.webp"))).unwrap();
+            if a.extend.is_empty() {
+                continue;
+            }
+            seen += 1;
+            let (ww, wh) = (a.win.x1 - a.win.x0, a.win.y1 - a.win.y0);
+            let slack = 2.0 / wh;
+            for (size, solve) in [((1920, 1080), false), ((3440, 1440), false)] {
+                let (fit, aspect, _) = fit_follow(&a, side.stretch, Wide::Follow, 16.0 / 9.0, solve, size).unwrap();
+                assert!(fit == Fit::Follow && aspect >= 16.0 / 9.0 - slack, "{name} 16:9 at {size:?}: {aspect}");
+            }
+            let (_, aspect, want) =
+                fit_follow(&a, side.stretch, Wide::Follow, 3440.0 / 1440.0, true, (3440, 1440)).unwrap();
+            let least = if name == "kind-driving" { want.min(2.02) } else { want };
+            assert!(aspect >= least - slack, "{name} Fill at 3440x1440: {aspect}, wanted {want}");
+            // No run of unreachable widths longer than the tolerance, up to the widest.
+            let gaps = reach_gaps(&a, (32.0 / 9.0 * wh - ww).floor());
+            assert!(gaps.is_empty(), "{name}: {gaps:?}");
+        }
+        assert!(seen >= 4, "{seen}");
+    }
+
+    /// A tile period that is odd must not stop a band from taking an even-only width: the
+    /// folds take the whole remainder with one period fewer.
+    #[test]
+    fn an_odd_tile_period_does_not_stop_the_window_widening() {
+        let a = art_h(DR, 678.0);
+        assert_eq!(max_extension(&a, 300.0), 300.0, "16:9");
+        for e in 0..=468 {
+            assert!(max_extension(&a, e as f32) >= e as f32 - 1.0, "{e}");
+        }
+    }
+
+    #[test]
+    fn lint_warns_of_widths_the_frame_cannot_reach() {
+        // A 20 px fold takes at most 60 past whole tiles of 300: 61 to 299 are out of reach.
+        let a = art("extend = top 492-512\nextend = top 600-900 tile\nextend = bottom 405-905\n");
+        let gaps = lint(&a, &[]);
+        assert!(gaps.iter().any(|i| !i.error && i.text.contains("cannot widen to")), "{gaps:?}");
+        assert!(lint(&art(TS), &[]).iter().all(|i| !i.text.contains("cannot widen to")));
     }
 
     #[test]
