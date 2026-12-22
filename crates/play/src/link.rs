@@ -518,11 +518,13 @@ impl<B: Board> LinkSet<B> {
 
     /// Seat `i` of the players' seats (`seats::Seats`) plays machine `i`: the
     /// gamepads and the keyboard follow the seats. A seat that changes pad starts
-    /// with a fresh gate and sticks.
-    pub fn sync(&mut self, held: &crate::seats::Seats<gilrs::GamepadId>) {
+    /// with a fresh gate and sticks. The pads the game's bindings name (`claimed`) hold none
+    /// (`cabinet::holder`).
+    pub fn sync(&mut self, held: &crate::seats::Seats<gilrs::GamepadId>, claimed: &[gilrs::GamepadId]) {
+        use crate::cabinet::holder;
         use crate::seats::Who;
         for (i, seat) in self.seats.iter_mut().enumerate() {
-            let pad = match held.held(i) {
+            let pad = match holder(held, i, claimed) {
                 Some(Who::Pad(id)) => Some(id),
                 _ => None,
             };
@@ -530,7 +532,7 @@ impl<B: Board> LinkSet<B> {
                 *seat = Seat { pad, gate: pad::Gate::default(), dirs: romset::StickDirs::default() };
             }
         }
-        self.keyboard = held.keyboard_seat().filter(|&s| s < self.seats.len());
+        self.keyboard = (0..self.seats.len()).find(|&s| holder(held, s, claimed) == Some(Who::Keyboard));
     }
 
     /// Set every sound board's level for the audio mode.
@@ -711,24 +713,24 @@ mod tests {
     fn the_keyboard_plays_the_machine_of_its_seat() {
         let mut held = Seats::<gilrs::GamepadId>::default();
         let mut l = set_of(4);
-        l.sync(&held);
+        l.sync(&held, &[]);
         assert_eq!(l.keyboard, Some(0));
         assert!(held.move_seat(0, 2, 4));
-        l.sync(&held);
+        l.sync(&held, &[]);
         assert_eq!(l.keyboard, Some(2), "P3 plays machine 3");
         held.leave(2);
-        l.sync(&held);
+        l.sync(&held, &[]);
         assert_eq!(l.keyboard, None);
         // `--link-keyboard off`: the keyboard takes no seat.
         held.set_keyboard(false);
-        l.sync(&held);
+        l.sync(&held, &[]);
         assert_eq!(l.keyboard, None);
         assert!(l.seats.iter().all(|s| s.pad.is_none()));
         // Seats past the machines are not played.
         let mut two = set_of(2);
         let mut held = Seats::<gilrs::GamepadId>::default();
         held.move_seat(0, 3, 4);
-        two.sync(&held);
+        two.sync(&held, &[]);
         assert_eq!(two.keyboard, None, "P4 has no machine in a game of two");
     }
 

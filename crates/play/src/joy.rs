@@ -222,6 +222,9 @@ pub enum Refused {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CaptureState {
+    /// First it has to be known which of two units is which: a press on the
+    /// one asked for answers ([`Joy::who_cancel`]: the order they came in).
+    Which(which::WhoAsk),
     /// No capture is running.
     Idle,
     Waiting {
@@ -369,7 +372,8 @@ pub struct Joy {
     /// Nothing is written: the devices are a replay's, or the changes a test's.
     pub no_write: bool,
     /// What each game's own file binds (`<set>/controls.txt`), by its controls.
-    in_games: BTreeMap<usize, Vec<JoyToken>>,
+    /// With what each does there.
+    in_games: BTreeMap<usize, Vec<(JoyToken, String)>>,
     /// Models the player was first told of in this run.
     told: HashSet<Model>,
     ends: BTreeMap<(Model, Element), Ends>,
@@ -531,7 +535,8 @@ impl Joy {
 
     /// A game's own bindings are now `b`'s.
     pub fn game_changed(&mut self, b: &Bindings) {
-        let own = b.slots().iter().flat_map(|s| b.joy(s.0).unwrap_or(&[])).copied().collect();
+        let of = |s: Slot| b.joy(s).unwrap_or(&[]).iter().map(move |t| (*t, Joy::role_label(b, Joy::role_of(b, s))));
+        let own = b.slots().iter().flat_map(|s| of(s.0)).collect();
         self.in_games.insert(std::ptr::from_ref(b.controls()) as usize, own);
     }
 
@@ -606,6 +611,7 @@ impl Joy {
                 let unit = (1..=u8::MAX).find(free).unwrap_or(u8::MAX);
                 let raw: BTreeMap<_, _> = s.values.into_iter().filter(|v| v.1.is_finite()).collect();
                 let key = DeviceKey { model, unit };
+                self.who_came(key);
                 self.devs.push(Dev {
                     id: s.id,
                     key,
@@ -654,7 +660,7 @@ impl Joy {
         let Some(i) = self.devs.iter().position(|d| d.id == id) else { return };
         let named = self.is_named(id);
         let d = self.devs.remove(i);
-        self.who_left(id, d.key.model);
+        self.who_left(id, d.key);
         self.taps.retain(|t| t.0 != d.key);
         self.down.borrow_mut().retain(|t| t.device != d.key);
         if named {
@@ -836,7 +842,7 @@ impl Joy {
         }
         let here = b.map(|b| std::ptr::from_ref(b.controls()) as usize);
         let others = self.in_games.iter().filter(|g| Some(*g.0) != here);
-        bound.extend(others.flat_map(|g| g.1).map(|t| (*t, None, None)));
+        bound.extend(others.flat_map(|g| g.1).map(|t| (t.0, None, None)));
         // (A pad's names mean nothing of a device that is not read as one.)
         bound.retain(|t| t.0.device.model == m && !t.0.element.is_pad());
         if bound.is_empty() {
@@ -925,7 +931,7 @@ impl Joy {
         self.unpolled += 1;
         let polled = *self.polled.get_or_insert(now);
         if self.unpolled > 30 && now.saturating_duration_since(polled) >= ABANDONED {
-            self.capture = None;
+            self.capture_cancel();
             self.cal = None;
         }
     }
@@ -1078,7 +1084,7 @@ impl Joy {
 
     /// A capture or calibration is running: the devices are its, not the game's.
     pub fn busy(&self) -> bool {
-        self.capture.is_some() || self.cal.is_some()
+        self.capture.is_some() || self.cal.is_some() || self.which.waiting.is_some()
     }
 
     /// The device of `t`, if it is there and the game's to read: a named one,
@@ -1621,7 +1627,13 @@ impl Joy {
 
     /// Wait for a named device to be moved for `target` (pads and keys are
     /// not looked at). Ends a capture or calibration already running.
+    /// Where two units of a model have bindings and it is not known which is
+    /// which, that is asked first ([`CaptureState::Which`]; a pad can answer
+    /// too): a page that binds a pad by name starts one of these before.
     pub fn capture_start(&mut self, target: Target, b: &Bindings, now: Instant) {
+        if self.ask_before(target, b) {
+            return self.polled(now);
+        }
         let slot = Joy::slot(b, target.role);
         let two_way = match (target.role.role(), slot) {
             (Some((_, r)), _) => profile::role_two_way(r),
@@ -1651,6 +1663,9 @@ impl Joy {
     /// said once, then it is `Idle`.
     pub fn capture_poll(&mut self, b: &mut Bindings, now: Instant) -> CaptureState {
         self.polled(now);
+        if let Some(s) = self.which_first(b, now) {
+            return s;
+        }
         let Some(run) = &mut self.capture else { return CaptureState::Idle };
         if let Some((got, held_by, text)) = &run.asked {
             return CaptureState::Conflict { token: got.token, held_by: *held_by, text: text.clone() };
@@ -1712,6 +1727,7 @@ impl Joy {
     /// Stop a capture; nothing it saw is kept.
     pub fn capture_cancel(&mut self) {
         self.capture = None;
+        self.which_dropped();
     }
 
     // Calibration.

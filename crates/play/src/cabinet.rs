@@ -70,7 +70,7 @@ pub struct Frame<'a> {
 pub fn holder<I: Copy + PartialEq>(seats: &Seats<I>, seat: usize, claimed: &[I]) -> Option<Who<I>> {
     match seats.held(seat) {
         Some(Who::Pad(id)) if claimed.contains(&id) => {
-            (seat == 0 && seats.keyboard_seat().is_none()).then_some(Who::Keyboard)
+            (seat == 0 && seats.keyboard_on() && seats.keyboard_seat().is_none()).then_some(Who::Keyboard)
         }
         who => who,
     }
@@ -226,5 +226,7 @@ mod tests {
         assert_eq!(holder(&s, 0, &[1, 2]), Some(Who::Keyboard));
         assert!(!super::active(&s, 2, &[1, 2]));
         assert_eq!((s.held(0), s.held(1)), (Some(Who::Pad(2)), Some(Who::Pad(1))), "kept");
+        s.set_keyboard(false);
+        assert_eq!(holder(&s, 0, &[1, 2]), None, "the keyboard was told to stay out");
     }
 }

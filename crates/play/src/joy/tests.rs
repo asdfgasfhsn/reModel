@@ -1148,17 +1148,24 @@ impl Pads {
         self.hub.claim(ids);
     }
 
+    /// A pad's event as `App` takes it: the question's first.
+    fn told(&mut self, id: Id, on: bool, b: PadButton) -> bool {
+        let g = crate::controls::button(b);
+        let ev = if on { crate::pad::Event::Pressed(g) } else { crate::pad::Event::Released(g) };
+        let kept = self.r.j.who_pad(id, ev);
+        if !kept {
+            self.event(id, ev);
+        }
+        kept
+    }
+
     /// A button of pad `id` as gilrs tells it: the raw element and the pad's event, in either order.
     fn button(&mut self, id: Id, on: bool, raw_first: bool) {
         for raw in [raw_first, !raw_first] {
             if raw {
                 self.r.set(id, B(0), on as u8 as f32);
-            } else if !on || !self.r.j.is_kept(id) {
-                if on {
-                    self.press(id, PadButton::South);
-                } else {
-                    self.release(id, PadButton::South);
-                }
+            } else {
+                self.told(id, on, PadButton::South);
             }
         }
     }
@@ -1219,12 +1226,25 @@ fn until_it_is_answered_they_give_nothing_and_the_menu_has_them() {
     p.poll(true);
     assert_eq!(p.frame(), [right], "held, and the other's now");
     p.button(0, false, true);
-    // One unplugged, and back: asked again.
+    // One unplugged, and back: the other stayed, so it is that one.
     p.r.j.event(SrcEvent::Disconnected(0), p.r.now);
     p.poll(true);
     assert_eq!(p.r.j.who(&p.r.b), None, "there is one");
     assert!(p.r.j.swap(model).is_err());
     p.r.plug(0, 0x28e, "Example Arcade Stick", Class::Pad, &[]);
+    p.poll(true);
+    assert_eq!(p.r.j.who(&p.r.b), None);
+    p.button(0, true, true);
+    assert_eq!(p.frame(), [right], "still the right one");
+    p.button(0, false, true);
+    p.frame();
+    // Both unplugged: which comes back first says nothing.
+    for id in [0, 1] {
+        p.r.j.event(SrcEvent::Disconnected(id), p.r.now);
+    }
+    for id in [1, 0] {
+        p.r.plug(id, 0x28e, "Example Arcade Stick", Class::Pad, &[]);
+    }
     p.poll(true);
     assert!(p.r.j.who(&p.r.b).is_some());
     assert!(p.frame().is_empty());
@@ -1341,4 +1361,98 @@ fn a_guns_trigger_can_be_a_named_devices() {
     r.set(0, B(1), 1.0);
     let trigger = r.b.controls().guns[0].trigger;
     assert!(r.held(trigger));
+}
+
+/// Two sticks whose triggers are axes: a pull answers, and is held until let go.
+#[test]
+fn a_pads_trigger_answers_and_start_and_select_do_not() {
+    let mut p = next_start();
+    p.name(1, RoleKind::RightButton(2), Pressed::Axis(PadAxis::LeftTrigger, false));
+    p.name(0, RoleKind::LeftButton(2), Pressed::Axis(PadAxis::LeftTrigger, false));
+    p.r.j.which = Default::default();
+    p.poll(true);
+    for b in [PadButton::Start, PadButton::Select] {
+        assert!(!p.told(1, true, b), "the menu's");
+        p.told(1, false, b);
+    }
+    assert!(p.r.j.who(&p.r.b).is_some());
+    let trigger = PadButton::LeftTrigger;
+    // The raw axis, resting at -1 with nothing to say so, then the pad's press.
+    p.r.set(1, A(2), -1.0);
+    p.r.set(1, A(2), 0.9);
+    assert!(p.r.j.who(&p.r.b).is_some());
+    assert!(p.told(1, true, trigger));
+    p.poll(true);
+    assert_eq!((p.r.j.who(&p.r.b), p.r.j.devs[1].key.unit), (None, 1));
+    assert!(p.frame().is_empty(), "held since it answered");
+    p.r.set(1, A(2), -1.0);
+    p.told(1, false, trigger);
+    p.told(1, true, trigger);
+    assert_eq!(p.frame(), [button_of(&p.r.b, RoleKind::LeftButton(2))]);
+}
+
+/// What only the other one has bound may be a wrong button on this one.
+#[test]
+fn a_button_that_only_the_other_has_answers_nothing() {
+    let mut p = next_start();
+    p.name(1, RoleKind::RightButton(2), Pressed::Button(PadButton::East));
+    p.r.j.which = Default::default();
+    p.poll(true);
+    assert!(p.told(0, true, PadButton::East));
+    p.told(0, false, PadButton::East);
+    p.poll(true);
+    assert_eq!(p.r.j.who(&p.r.b).unwrap().does, "Left stick");
+    // One that neither has is as good as any.
+    assert!(p.told(0, true, PadButton::North));
+    p.poll(true);
+    assert_eq!((p.r.j.who(&p.r.b), p.r.j.devs[0].key.unit), (None, 1));
+}
+
+/// One wheel that shows as two devices of one id: nothing to ask, and a
+/// natural move is not taken for an answer.
+#[test]
+fn one_wheel_as_two_devices_is_not_asked_about() {
+    let mut r = Rig::new();
+    let wheel = r.plug(0, 1, "Wheel", Class::Named, &[(A(0), 0.0)]);
+    let rim = r.plug(1, 1, "Wheel", Class::Named, &[(B(3), 0.0)]);
+    let t = |device, element| Some(vec![JoyToken { device, element, part: Part::Whole }]);
+    assert!(r.b.set_joy(r.slot("wheel.axis"), t(wheel, A(0))) && r.b.set_joy(r.slot("shiftup"), t(rim, B(3))));
+    r.j.playing(Some(&r.b), true);
+    assert_eq!(r.j.who(&r.b), None);
+    r.set(1, B(3), 1.0);
+    assert!(r.held("shiftup"));
+    // They can be exchanged all the same: they may have come the other way round.
+    let (model, _) = r.j.swappable(&r.b).unwrap();
+    r.j.swap(model).unwrap();
+    assert!(!r.held("shiftup"));
+    assert_eq!(r.j.swappable(&Bindings::defaults(&romset::games::find("von").unwrap().controls)), None);
+}
+
+/// Before something new is bound beside bindings that may be the other's.
+#[test]
+fn which_is_which_comes_before_a_capture() {
+    let mut p = next_start();
+    // Set up for another kind of game: this one has none of it.
+    let mut b = Bindings::defaults(&romset::games::DAYTONA.controls);
+    assert_eq!(p.r.j.who(&b), None);
+    p.r.j.capture_start(all(UP), &b, p.r.now);
+    let CaptureState::Which(w) = p.r.j.capture_poll(&mut b, p.r.now) else { panic!() };
+    assert_eq!((w.unit, w.does.as_str()), (1, "Left stick"));
+    assert!(p.r.j.busy() && p.r.j.who_said(p.r.now).is_none(), "the page has it");
+    p.r.j.playing(None, false);
+    assert!(p.told(1, true, PadButton::South));
+    assert!(matches!(p.r.j.capture_poll(&mut b, p.r.now), CaptureState::Waiting { let_go: true, .. }));
+    p.told(1, false, PadButton::South);
+    let s = p.r.j.capture_poll(&mut b, p.r.now);
+    assert_eq!(s, CaptureState::Waiting { moving: None, let_go: false, again: false }, "now it captures");
+    assert_eq!(p.r.j.devs[1].key.unit, 1);
+    p.r.j.capture_cancel();
+    // Known now, so not asked again; and given up, nothing is left of it.
+    p.r.j.capture_start(all(UP), &b, p.r.now);
+    assert!(matches!(p.r.j.capture_poll(&mut b, p.r.now), CaptureState::Waiting { .. }));
+    p.r.j.which = Default::default();
+    p.r.j.capture_start(all(UP), &b, p.r.now);
+    assert!(p.r.j.is_kept(0));
+    p.r.j.capture_cancel();
+    assert!(!p.r.j.busy() && !p.r.j.is_kept(0));
 }

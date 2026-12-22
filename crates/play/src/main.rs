@@ -3150,7 +3150,7 @@ impl Play {
         set.audio = values.link_audio;
         // `--link-keyboard off`: the keyboard takes no seat this session.
         self.seats.set_keyboard(self.opts.link_keyboard);
-        set.sync(&self.seats);
+        set.sync(&self.seats, self.hub.claimed());
         for i in 1..players {
             let spec = self.opts.link_inputs.get(i).cloned().flatten().or_else(|| self.opts.input.clone());
             if let Some(spec) = spec {
@@ -4505,12 +4505,13 @@ impl Play {
                     }
                     _ => {}
                 }
+                // Its press answers which of two it is: neither the game's nor the menu's.
+                if pad::Event::from_gilrs(&ev.event).is_some_and(|e| self.joy.who_pad(ev.id.into(), e)) {
+                    continue;
+                }
                 // A pad the game's bindings name: no seat, and its ordinary layout is off.
                 if self.hub.is_claimed(ev.id) {
-                    // (Its press answers which of two it is: neither the game's nor the menu's.)
-                    let kept = self.joy.is_kept(ev.id.into());
-                    let up = matches!(ev.event, gilrs::EventType::ButtonReleased(..));
-                    if let Some(e) = pad::Event::from_gilrs(&ev.event).filter(|_| up || !kept) {
+                    if let Some(e) = pad::Event::from_gilrs(&ev.event) {
                         let r = self.hub.claimed_event(ev.id, e, self.pad, playing);
                         if r.took_over {
                             self.pad = Some(ev.id);
@@ -4555,7 +4556,7 @@ impl Play {
                             println!("link play     player {} plays on {name}", seat + 1);
                             self.menu.notify(format!("Player {} joined on {name}", seat + 1));
                             self.pad = Some(ev.id);
-                            l.sync(&self.seats);
+                            l.sync(&self.seats, self.hub.claimed());
                             continue;
                         }
                     }
@@ -5039,9 +5040,12 @@ impl Play {
 
     /// The pads the running game's bindings name are theirs alone in it (`Joy::claims`).
     fn claim_pads(&mut self) {
-        let running = self.session.as_ref().filter(|s| !s.preview && !self.launcher.open);
+        // (A scripted run reads no device: it has nothing to ask.)
+        let real = |s: &&Session| !s.preview && s.script.is_none() && !self.launcher.open;
+        let running = self.session.as_ref().filter(real);
         let ask = !self.menu.open && self.photo.is_none();
         let ids = self.joy.playing(running.map(|s| &s.bindings), ask);
+        self.menu.swap = running.filter(|_| self.menu.open).and_then(|s| self.joy.swappable(&s.bindings)).map(|w| w.1);
         let pads = self.gilrs.iter().flat_map(|g| g.gamepads()).map(|(id, _)| id);
         self.hub.claim(pads.filter(|id| ids.contains(&usize::from(*id))).collect());
     }
@@ -5074,7 +5078,7 @@ impl Play {
             let tuning = self.values.tuning.with_feel_bypassed(self.steer_ab);
             let none = HashSet::new();
             let gilrs = self.gilrs.as_ref();
-            l.sync(&self.seats);
+            l.sync(&self.seats, self.hub.claimed());
             let machines = std::iter::once(&mut s.machine).chain(l.machines.iter_mut());
             for (i, (m, seat)) in machines.zip(l.seats.iter_mut()).enumerate() {
                 let script = if i == 0 { s.script.as_ref() } else { l.scripts[i - 1].as_ref() };
@@ -5082,8 +5086,7 @@ impl Play {
                     script.apply(m.frames, &mut m.bus);
                     continue;
                 }
-                let seat_pad = seat.pad.filter(|id| !self.hub.is_claimed(*id));
-                let pad = gilrs.and_then(|g| seat_pad.map(|id| g.gamepad(id)));
+                let pad = gilrs.and_then(|g| seat.pad.map(|id| g.gamepad(id)));
                 let dirs = controls::read_sticks(&mut seat.dirs, pad.as_ref(), tuning);
                 let keys = if l.keyboard == Some(i) { &*keys_now } else { &none };
                 if self.steer_filters.len() <= i {
@@ -5094,7 +5097,7 @@ impl Play {
                 let devices = controls::Devices {
                     keys,
                     pad,
-                    taps: taps.pad(seat_pad),
+                    taps: taps.pad(seat.pad),
                     pads: None,
                     gate: &seat.gate,
                     tuning,
@@ -6700,6 +6703,15 @@ impl Play {
                     }
                 }
                 menu::Action::Players => self.open_players_in_game(),
+                menu::Action::Swap => {
+                    let of = self.session.as_ref().and_then(|s| self.joy.swappable(&s.bindings));
+                    if let Some((model, name)) = of {
+                        match self.joy.swap(model) {
+                            Ok(()) => self.menu.notify(format!("Swapped the two: {name}")),
+                            Err(e) => self.menu.warn(e.to_string()),
+                        }
+                    }
+                }
                 menu::Action::Cheat(i) => {
                     let changed = self.session.as_mut().and_then(|s| {
                         let on = s.toggle_cheat(i)?;

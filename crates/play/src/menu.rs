@@ -81,6 +81,8 @@ pub enum Action {
     Photo,
     /// Open the Players screen: who plays which seat.
     Players,
+    /// Exchange the two controllers of one model ([`Menu::swap`]).
+    Swap,
     /// Turn the game's `n`th cheat (`View::cheats`) on or off.
     Cheat(usize),
     /// The game's bindings changed (save them).
@@ -156,6 +158,9 @@ impl Tab {
 #[derive(Default)]
 pub struct Menu {
     pub open: bool,
+    /// The controllers of one model that the running game uses for different
+    /// things, by name: the pause menu can exchange them.
+    pub swap: Option<String>,
     /// The corner notices.
     toasts: Toasts,
     /// The menu was open last frame (opening it dismisses error toasts).
@@ -1033,6 +1038,11 @@ impl Menu {
                             || view.game.is_some_and(|g| crate::seats::cabinet_players(&g.controls) > 1);
                         if seated && !view.running && focus.menu_row(ui, "Players", "›") {
                             actions.push(Action::Players);
+                        }
+                        if let Some(name) = &self.swap {
+                            if focus.menu_row(ui, "Swap the two controllers", name) {
+                                actions.push(Action::Swap);
+                            }
                         }
                         if focus.menu_row(ui, "Reset game", if armed { "again to confirm" } else { "" }) {
                             if armed {
@@ -2416,6 +2426,7 @@ mod tests {
                 Action::Factory => "factory",
                 Action::Photo => "photo",
                 Action::Players => "players",
+                Action::Swap => "swap",
                 Action::Cheat(_) => "cheat",
                 Action::Bindings => "bindings",
                 Action::TestRumble(_) => "test-rumble",
@@ -2460,6 +2471,19 @@ mod tests {
         assert!(!r.shows("Photo mode"), "{:?}", r.texts);
         assert!(!r.shows("Players"), "{:?}", r.texts);
         assert!(r.shows("Resume"), "{:?}", r.texts);
+    }
+
+    /// Two controllers of one model with different uses can be exchanged, only then.
+    #[test]
+    fn the_swap_row_is_there_for_two_of_one_model_only() {
+        let mut r = Rig::new("von");
+        assert!(!r.shows("Swap the two controllers"), "{:?}", r.texts);
+        r.menu.swap = Some("Example Arcade Stick".into());
+        r.frame(&[], Vec::new());
+        assert!(r.shows("Swap the two controllers") && r.shows("Example Arcade Stick"), "{:?}", r.texts);
+        // Resume, Quick save, Quick load, Save slots, Photo mode, then it.
+        r.press(5, Nav::Down).run(&[&[Nav::Accept]]);
+        assert_eq!(r.names(), ["swap"]);
     }
 
     /// A game with a poke table of cheats has a Cheats row after Photo mode,

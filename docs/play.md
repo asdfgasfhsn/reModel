@@ -4218,17 +4218,50 @@ named devices; it does not touch the others.
 
 **One particular gamepad** can be bound too, by the names of its buttons and
 axes: two arcade sticks that show up as Xbox 360 controllers, one for each
-lever of Virtual-On, are
+lever of Virtual-On, are in `<data>/controls/kind-twin-stick.txt`
 
 ```text
 os = windows
 left.up = joy:045e:028e/DPadUp
+left.down = joy:045e:028e/DPadDown
+left.left = joy:045e:028e/DPadLeft
+left.right = joy:045e:028e/DPadRight
 left.button1 = joy:045e:028e/South
+left.button2 = joy:045e:028e/East
 right.up = joy:045e:028e#2/DPadUp
+right.down = joy:045e:028e#2/DPadDown
+right.left = joy:045e:028e#2/DPadLeft
+right.right = joy:045e:028e#2/DPadRight
 right.button1 = joy:045e:028e#2/South
+right.button2 = joy:045e:028e#2/East
+coin = joy:045e:028e/Select
+start = joy:045e:028e/Start
 ```
 
-and so on. The names are those of `pad:` lines (`South`, `LeftShoulder`,
+or, for this game alone and by its own names, in `<data>/von/controls.txt`:
+
+```text
+os = windows
+lup = joy:045e:028e/DPadUp
+ldown = joy:045e:028e/DPadDown
+lleft = joy:045e:028e/DPadLeft
+lright = joy:045e:028e/DPadRight
+lshot = joy:045e:028e/South
+ldash = joy:045e:028e/East
+rup = joy:045e:028e#2/DPadUp
+rdown = joy:045e:028e#2/DPadDown
+rleft = joy:045e:028e#2/DPadLeft
+rright = joy:045e:028e#2/DPadRight
+rshot = joy:045e:028e#2/South
+rdash = joy:045e:028e#2/East
+coin1 = joy:045e:028e/Select
+start = joy:045e:028e/Start
+```
+
+If the two sticks have different USB ids (Windows may give them different
+ones; `--joy-dump` shows each), write each with its own id and no `#2`: they
+are never mixed up then, and nothing is asked. `#2` is for two with the same
+id. The names are those of `pad:` lines (`South`, `LeftShoulder`,
 `DPadUp`, `LeftStickUp`...) and of the axes (`LeftStickX`, `-LeftStickY`,
 `RightTrigger`, `Triggers`). It stays a gamepad, with these differences in a
 game whose bindings name it:
@@ -4241,17 +4274,33 @@ game whose bindings name it:
 - It still works the menus, and Start and Select together open them.
 - Its sticks and triggers follow the pads' own tuning, but steering with it
   has no smoothing and no turn rate, and does not skip a game's dead zone.
+- Rumble goes to the pad in seat 1, else to the ordinary pad last used, else
+  to one bound by name: the pad that steers by name may not be the one that
+  rumbles.
+- Steam Input adds a virtual pad that may have the same id as a real Xbox 360
+  pad. If it has, the question below comes each session (unconfirmed: not
+  tried here).
 
 #### Which is which
 
 Two devices of one model can only be told apart by the order they connected,
 and that can change with a restart or a replug. So a game that binds them
 differently (or binds one and not the other) asks, once a session: press a
-button on the one it names ("Left stick", "Player 1"). A pedal set with no
-buttons answers by a calibrated pedal pressed; letting one go does not. Until then neither gives that game
-anything, and the press that answers is not the game's. The answer holds
-for every game until one of them is unplugged. It is not asked while the
-menu is open, nor right after you bind them, since then it is known.
+button on the one it names ("Left stick", "Player 1"). Until then neither
+gives that game anything, and the press that answers is not the game's.
+
+- A pad's triggers answer too. Start and Select do not: they open the menu.
+- A pedal set with no buttons answers by a calibrated pedal pressed; letting
+  one go does not.
+- A button that only the other one has bound is no answer, since it may be a
+  wrong button on the right one: press another.
+- The answer holds for every game. One that is unplugged and comes back while
+  the other stayed is known; if both were unplugged it is asked again.
+- Nothing is asked while the menu is open, right after you bind them (it is
+  known then), or where each has buttons and axes of its own, as one wheel
+  that shows as two devices.
+- The pause menu's **Swap the two controllers** exchanges them at any time.
+  The row is there while the game has different uses for two of one model.
 
 **Tuning** (settings keys, for all games, all driving games or one):
 `wheel_dead` (percent, 0) and `wheel_curve` (`linear`) are a wheel's own dead
