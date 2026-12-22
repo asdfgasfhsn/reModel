@@ -281,6 +281,11 @@ pub fn scenes() -> Vec<PageScene> {
         }
     }
 
+    // From the launcher.
+    let mut d = Desk::new("daytona");
+    d.game = None;
+    out.push(d.scene("no-game", row("players")));
+
     let mut d = Desk::new("daytona");
     d.act(Event::SubTab(SHORTCUTS));
     out.push(d.scene("shortcuts", row("fixed-Quick save")));

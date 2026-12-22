@@ -215,8 +215,12 @@ impl Controls {
                 "Two controllers of one model can come up in either order. If each does what the other should, swap them.",
             ));
         }
+        rows.truncate(crate::kit::limits::GROUP_ROWS - 2);
         rows.push(Row::link("check", "Controller check", "").help("Every button and axis of a controller, live."));
-        rows.truncate(crate::kit::limits::GROUP_ROWS);
+        // (With a game, the Esc menu and the game's page lead there.)
+        if v.game.is_none() {
+            rows.push(Row::link("players", "Players", "").help("Which controller is which player."));
+        }
         let title = if done.len() + list.len() == 1 { "This device" } else { "Devices" };
         if !list.is_empty() {
             p.groups.push(Group::new("", list.into_iter().map(card).collect()));

@@ -152,6 +152,9 @@ pub struct Pages {
     /// Just opened: show the device noticed, if there is one.
     look: bool,
     toasts: Vec<Toast>,
+    /// The settings changed that are kept for the game's kind of cabinet
+    /// (the others are the game's own): the caller takes them.
+    pub kept: Vec<&'static str>,
     /// The row with focus in the last frame.
     focused: Option<String>,
 }
@@ -355,11 +358,14 @@ impl Pages {
             match o {
                 Outcome::Focus(id) => self.kit.focus(&id),
                 Outcome::Toast(t) => self.kit.toast(ctx, t),
-                // (The caller keeps what changed in `settings`.)
-                Outcome::Keep(_) => self.stale = true,
+                Outcome::Keep(keys) => {
+                    self.kept.extend(keys);
+                    self.stale = true;
+                }
                 Outcome::KeepBindings => actions.push(Action::Bindings),
                 Outcome::TestRumble => actions.push(Action::TestRumble(settings.ff_gain)),
                 Outcome::Check => leave = Some(Leave::Check),
+                Outcome::Players => leave = Some(Leave::To(menu::Page::Players, menu::Tab::Display)),
                 Outcome::Leave => leave = Some(Leave::Back),
                 Outcome::Pass(e) => events.push(e),
             }

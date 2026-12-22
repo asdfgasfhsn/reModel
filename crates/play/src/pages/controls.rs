@@ -70,6 +70,8 @@ pub enum Outcome {
     TestRumble,
     /// Open the controller check.
     Check,
+    /// Open the Players page.
+    Players,
     /// Back, from the page's top.
     Leave,
     /// Not the page's own.
@@ -501,6 +503,7 @@ impl Controls {
             "response" => self.sub = Some(Sub::Response),
             "rumble" => self.sub = Some(Sub::Rumble),
             "check" => return vec![Outcome::Check],
+            "players" => return vec![Outcome::Players],
             "rumble-test" => return vec![Outcome::TestRumble],
             "swap" => {
                 let Some((model, name)) = v.joy.swappable(v.b) else { return Vec::new() };

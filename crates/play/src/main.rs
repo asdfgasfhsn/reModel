@@ -2538,6 +2538,32 @@ impl Play {
 
     /// Keep what the launcher or menu changed in `set`'s settings, and
     /// apply it.
+    /// [`Play::edit_values`], but what Controls changed is for every game of
+    /// the kind, as its bindings are; a game that has its own line for it
+    /// keeps its own.
+    fn keep_values(&mut self, set: &str, mut v: GameSettings) {
+        let mut keys = std::mem::take(&mut self.menu.pages.kept);
+        let own =
+            |k: &str| KEYS.iter().position(|x| *x == k).is_some_and(|i| self.sources[i] == settings::Source::Game);
+        keys.retain(|k| !own(k));
+        if let (Ok(game), false) = (romset::games::find(set), keys.is_empty()) {
+            let kind = romset::scopes::Scope::Cabinet(game.cabinet);
+            match self.settings.save_at(Some(set), kind, &keys, &v, false) {
+                Ok(saved) => {
+                    println!("settings      {}: {} (saved for the kind)", kind.name(), saved.written.join(", "))
+                }
+                Err(e) => {
+                    self.menu.error(format!("Settings not saved: {e}"));
+                    for k in &keys {
+                        v.set(k, &self.values.get(k));
+                    }
+                }
+            }
+            self.use_values(set);
+        }
+        self.edit_values(set, v);
+    }
+
     fn edit_values(&mut self, set: &str, v: GameSettings) {
         if v != self.values {
             // For the log: what the launcher or menu changed.
@@ -3766,7 +3792,7 @@ impl Play {
                 r.present_bus(&mut s.shown().bus, None, &view, &target, format, origin);
             }
             s.drew_ahead = s.run_ahead.as_ref().is_some_and(|ra| ra.is_ahead_of(&s.machine));
-            let (bezel, menu) = (&mut self.bezel, &mut self.menu);
+            let (bezel, menu, joy) = (&mut self.bezel, &mut self.menu, &mut self.joy);
             let cheats = s.cheat_rows();
             let mut values = self.values.clone();
             let mut fullscreen = self.settings.fullscreen;
@@ -3829,7 +3855,7 @@ impl Play {
                 // The menu as it is (drawing it changes nothing).
                 if menu.open {
                     let prefs = menu::Prefs { fullscreen: &mut fullscreen, overlay: None, vrr: None };
-                    menu.ui(ctx, &mut values, prefs, &menu_view, Some(&mut s.bindings), &[]);
+                    menu.ui_with(ctx, &mut values, prefs, &menu_view, Some(&mut s.bindings), Some(joy), &[]);
                 }
             });
         }
@@ -6690,7 +6716,7 @@ impl Play {
             self.set_overlay(overlay_pref);
             self.set_vrr(vrr_pref);
             if let Some(set) = self.session.as_ref().map(|s| s.game.id) {
-                self.edit_values(set, values);
+                self.keep_values(set, values);
             }
         }
         let overhead = t_capture.elapsed();
@@ -7432,6 +7458,7 @@ impl Play {
             self.set_folder(folder, path);
         }
         if system_mode {
+            self.menu.pages.kept.clear();
             if values != before {
                 println!("settings      system: changed (saved for all games)");
                 self.settings.edit_system(&values);
@@ -7441,7 +7468,7 @@ impl Play {
                 self.settings.reset_keys(set, &keys);
                 self.use_values(set);
             }
-            self.edit_values(set, values);
+            self.keep_values(set, values);
         }
         // The Players screen's way out: Start plays the game it was opened for.
         if let Some(out) = players_out {
@@ -9537,6 +9564,7 @@ mod menu_close_tests {
         ctx: egui::Context,
         values: GameSettings,
         fullscreen: bool,
+        game: Option<&'static romset::Game>,
     }
 
     impl Rig {
@@ -9550,14 +9578,14 @@ mod menu_close_tests {
             assert!(play.joy.no_write && play.settings.no_write);
             let ctx = egui::Context::default();
             theme::install(&ctx);
-            Rig { play, ctx, values: GameSettings::default(), fullscreen: false }
+            Rig { play, ctx, values: GameSettings::default(), fullscreen: false, game: None }
         }
 
         fn frame(&mut self, key: Option<egui::Key>) {
             let system = self.play.system_view();
             let view = menu::View {
                 playing: None,
-                game: None,
+                game: self.game,
                 saves: &[],
                 max_anisotropy: 16,
                 temporal_supported: true,
@@ -9694,6 +9722,42 @@ mod menu_close_tests {
         r.frame(Some(egui::Key::Enter));
         r.frame(None);
         assert!(!r.play.joy.busy());
+    }
+
+    /// The wheel's tuning is for every driving game; one with its own keeps it.
+    #[test]
+    fn a_tuning_changed_in_one_game_is_for_its_kind() {
+        let mut r = Rig::new();
+        let dead = |r: &mut Rig, set: &str| r.play.settings.resolve(set).0.wheel.dead;
+        r.play.use_values("daytona");
+        r.game = Some(&romset::games::DAYTONA);
+        r.play.set_menu(true);
+        r.play.menu.open_pages();
+        r.play.menu.pages.open(pages::Section::Controls, false);
+        r.frame(None);
+        use egui::Key::{ArrowDown, ArrowRight, Enter};
+        let step = |r: &mut Rig| {
+            for key in [Enter, ArrowDown, ArrowRight] {
+                r.frame(Some(key));
+                r.frame(None);
+            }
+            let v = r.values.clone();
+            assert!(v.wheel.dead > 0 && r.play.menu.pages.kept.contains(&"wheel_dead"));
+            r.play.keep_values("daytona", v);
+        };
+        step(&mut r);
+        let n = r.values.wheel.dead;
+        assert_eq!((dead(&mut r, "daytona"), dead(&mut r, "srallyc"), dead(&mut r, "vf2")), (n, n, 0));
+        let at = KEYS.iter().position(|k| *k == "wheel_dead").unwrap();
+        assert!(r.play.sources[at] != settings::Source::Game, "no line of its own");
+        // Its own line: what is changed there stays there.
+        let mut own = r.values.clone();
+        own.wheel.dead = n + 3;
+        r.play.edit_values("daytona", own.clone());
+        own.wheel.dead = n + 4;
+        r.play.menu.pages.kept = vec!["wheel_dead"];
+        r.play.keep_values("daytona", own);
+        assert_eq!((dead(&mut r, "daytona"), dead(&mut r, "srallyc")), (n + 4, n));
     }
 
     /// Controls, on the pad's (`sub` 1) or the keyboard's (2) first binding,

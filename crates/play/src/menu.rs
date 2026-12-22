@@ -841,8 +841,8 @@ impl Menu {
         }
     }
 
-    /// Draw the menu (when open) and the notices; `navs` are the pad's
-    /// this frame.
+    /// [`Menu::ui_with`] without the player's devices.
+    #[cfg(test)]
     pub fn ui(
         &mut self,
         ctx: &egui::Context,
@@ -855,7 +855,8 @@ impl Menu {
         self.ui_with(ctx, settings, prefs, view, bindings, None, navs)
     }
 
-    /// [`Menu::ui`] with the player's devices, which the settings screen's
+    /// Draw the menu (when open) and the notices; `navs` are the pad's
+    /// this frame, `joy` the player's devices, which the settings screen's
     /// Controls works on.
     #[allow(clippy::too_many_arguments)]
     pub fn ui_with(
