@@ -138,9 +138,13 @@ pub(super) fn panel(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, r:
         let mut pen = Pen::new(ui, s, cx.log);
         let pic = Rect::from_min_size(pos2(r.left(), y), vec2(w, w * 9.0 / 16.0));
         pen.p.rect_filled(pic, 0.0, Color32::BLACK);
-        if let Some(t) = picture {
-            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            pen.p.image(t, pic, uv, Color32::WHITE);
+        if let Some((t, uv, aspect)) = picture {
+            let fitted = match aspect {
+                a if a > pic.width() / pic.height() => vec2(pic.width(), pic.width() / a),
+                a if a > 0.0 => vec2(pic.height() * a, pic.height()),
+                _ => pic.size(),
+            };
+            pen.p.image(t, Rect::from_center_size(pic.center(), fitted), uv, Color32::WHITE);
         }
         pen.outline(pic, 0.0, 1.0, pen::line());
         y = pic.bottom() + 6.0 * s;

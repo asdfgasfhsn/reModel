@@ -84,6 +84,8 @@ struct Cx<'a> {
     vrr: Option<bool>,
     /// Where in the section: Picture's Fine tuning and its tab.
     fine: Option<usize>,
+    /// There is a picture of the running game to show.
+    live: bool,
 }
 
 impl Cx<'_> {
@@ -152,7 +154,7 @@ impl Out {
         if cx.own(keys) && row.unavailable.is_none() {
             row.changed = Some("This game".into());
         }
-        if cx.view.inherit.is_some() && !keys.is_empty() && row.scope_line.is_none() {
+        if cx.view.inherit.is_some() && !keys.is_empty() && row.scope_line.is_none() && row.unavailable.is_none() {
             let line = if cx.own(keys) { "This game has its own." } else { "Not changed for this game." };
             row.scope_line = Some(line.into());
         }
@@ -250,7 +252,7 @@ impl Out {
             for entry in &mut group.entries {
                 if let Entry::Row(row) = entry {
                     let setting = !matches!(row.control, Control::Link { .. } | Control::Info { .. });
-                    if setting && row.scope_line.is_none() {
+                    if setting && row.scope_line.is_none() && row.unavailable.is_none() {
                         row.scope_line = Some(note.to_string());
                     }
                 }
@@ -294,6 +296,19 @@ pub struct Devices<'a> {
     pub bindings: Option<&'a mut Bindings>,
 }
 
+/// The running game's picture with the settings as they are: the player
+/// draws it into a texture while a page shows it.
+#[derive(Clone, Copy, Debug)]
+pub struct Live {
+    pub texture: egui::TextureId,
+    /// The game's picture in the texture, and its width over its height.
+    pub uv: egui::Rect,
+    pub aspect: f32,
+}
+
+/// The kit's handle for [`Live`].
+pub(crate) const LIVE: u64 = 1;
+
 /// The settings screen and where the player is in it.
 #[derive(Default)]
 pub struct Pages {
@@ -323,6 +338,8 @@ pub struct Pages {
     pub kept: Vec<&'static str>,
     /// The row with focus in the last frame.
     focused: Option<String>,
+    /// The game's picture, if one is running behind the screen.
+    pub live: Option<Live>,
 }
 
 impl Pages {
@@ -414,6 +431,11 @@ impl Pages {
         }
     }
 
+    /// The page shown has the game's picture on it, so it is to be drawn.
+    pub fn shows_picture(&self) -> bool {
+        self.live.is_some() && self.section == Section::Picture
+    }
+
     /// Every key is the screen's: the caller acts on none.
     pub fn holds_keys(&self) -> bool {
         self.kit.holds_keys()
@@ -427,6 +449,7 @@ impl Pages {
             overlay: prefs.overlay.as_deref().copied(),
             vrr: prefs.vrr.as_deref().copied(),
             fine: self.fine,
+            live: self.live.is_some(),
         };
         let mut out = Out::default();
         match self.section {
@@ -481,6 +504,9 @@ impl Pages {
     ) -> Option<Leave> {
         let now = Instant::now();
         let mut leave = None;
+        if let Some(l) = self.live {
+            self.kit.set_picture_part(LIVE, l.texture, l.uv, l.aspect);
+        }
         let (built, wired) = self.build(settings, prefs, view);
         // Lend the Controls section what it works on.
         let (mut joy, mut bindings) = devices.map_or((None, None), |d| (Some(d.joy), d.bindings));

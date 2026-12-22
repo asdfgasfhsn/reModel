@@ -3,6 +3,7 @@
 
 use super::{style_cards, Cx, Did, Keys, Out};
 use crate::hints::{style_line, with_current, BLOOM, BLOOM_HELP, CRT, CRT_HELP};
+use crate::kit::spec::Preview;
 use crate::kit::spec::{Control, Entry, Row, Slider, Tab};
 use crate::kit::Value;
 use crate::menu::{self, custom_relief, render_choices, render_help, render_label, CREASES, RELIEF};
@@ -15,6 +16,9 @@ pub(super) const FINE: &str = "fine";
 const HEIGHT: u32 = 1080;
 
 pub(super) fn build(cx: &Cx, out: &mut Out) {
+    if cx.live {
+        out.page.preview = Some(Preview { picture: Some(super::LIVE), caption: "The game as it is now".into() });
+    }
     match cx.fine {
         None => top(cx, out),
         Some(tab) => {
@@ -49,7 +53,7 @@ fn top(cx: &Cx, out: &mut Out) {
     let mut row = Row::new("preset", "Picture style", Control::Presets { cards: style_cards(), at })
         .help(&style_line(s.preset, game));
     if cx.view.inherit.is_some() {
-        row.scope_line = Some(format!("The system uses {}.", cx.view.keeps.all_games.label()));
+        row.scope_line = Some(format!("Other games use {}.", cx.view.keeps.all_games.label()));
     }
     let cards = out.row(cx, row, style_keys(), |t, did| {
         if let Did::Set(Value::Index(i)) = did {

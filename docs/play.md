@@ -3641,7 +3641,7 @@ back to the system. B or Esc goes back one level.
   fast; in-between frames (not with the chip geometrizer); run-ahead (only up
   to the game's useful maximum, and no row for a game with no lag to hide);
   variable refresh; the performance overlay and its corner.
-- **Game**: cheats, free play, the input delay when hosting, the Operator menu,
+- **Game**: free play, the input delay when hosting, the Operator menu,
   **Factory settings** (not in a network game; only with a game running) and,
   for testing, the geometrizer and the catalogue.
 - **System** (from the home screen): the ROM folder (`--rom`, remembered), the

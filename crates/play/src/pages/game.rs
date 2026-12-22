@@ -1,26 +1,15 @@
-//! Game: cheats, what a link game starts with, the machine's own menus and
+//! Game: what a link game starts with, the machine's own menus and
 //! the rows for testing reModel.
 
 use super::{Cx, Did, Out};
 use crate::kit::spec::Row;
-use crate::menu::{Action, Page};
+use crate::menu::Action;
 
 const NETWORK: &str = "Not in a network game";
 
 pub(super) fn build(cx: &Cx, out: &mut Out) {
     let (s, view) = (cx.s, cx.view);
     let playing = view.playing.is_some();
-    if playing && !view.cheats.is_empty() {
-        let on = view.cheats.iter().filter(|c| c.on).count();
-        let value = if on == 0 { "Off".to_string() } else { format!("{on} on") };
-        let (id, help) = (("cheats", "Cheats"), "This game's cheats.");
-        let row = if view.running {
-            out.unavailable(cx, id, &[], NETWORK, help)
-        } else {
-            out.goto(cx, Row::link(id.0, id.1, &value).help(help), Page::Cheats)
-        };
-        out.group("Play", vec![row]);
-    }
     let mut rows = Vec::new();
     let link = view.game.and_then(|g| crate::link::play_for(g.id));
     if link.is_some_and(|p| p.free_play.is_some()) {

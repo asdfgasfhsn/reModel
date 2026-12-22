@@ -243,7 +243,14 @@ fn overlay<'a>(layout: &Layout, over: Option<&'a Over>, open: Option<&Open>) -> 
 impl Kit {
     /// The picture for the handle `id` (a preview, a save slot).
     pub fn set_picture(&mut self, id: u64, texture: TextureId) {
-        self.st.pictures.insert(id, texture);
+        let all = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+        self.set_picture_part(id, texture, all, 0.0);
+    }
+
+    /// The same, of the part `uv` of the texture, which is `aspect` wide to
+    /// one high: shown whole, with black beside it.
+    pub fn set_picture_part(&mut self, id: u64, texture: TextureId, uv: egui::Rect, aspect: f32) {
+        self.st.pictures.insert(id, (texture, uv, aspect));
     }
 
     /// The texts the last frame cut short: names, values, reasons, help and

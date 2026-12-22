@@ -1864,6 +1864,49 @@ fn preview_quality() -> gpu::Quality {
     gpu::Quality { render: gpu::RenderRes::Board(1), ..gpu::Quality::default() }
 }
 
+/// The settings screen's picture of the running game: a texture of the
+/// window's `size`, the game in it at `view` and `origin` as in the window.
+/// None wanted (`size` None): the texture goes.
+fn live_picture(
+    g: &mut Gpu,
+    size: Option<[u32; 2]>,
+    view: &model2::video::View,
+    origin: (u32, u32),
+) -> Option<pages::Live> {
+    let format = g.config.format;
+    let core = g.drawer.core();
+    if g.live.as_ref().is_some_and(|t| Some(t.size) != size) {
+        if let Some(old) = g.live.take() {
+            core.egui.free_texture(&old.id);
+        }
+    }
+    let size = size?;
+    if g.live.is_none() {
+        let device = core.renderer.device();
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("settings preview"),
+            size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let tv = texture.create_view(&Default::default());
+        let id = core.egui.register_native_texture(device, &tv, wgpu::FilterMode::Linear);
+        g.live = Some(PreviewTarget { _texture: texture, view: tv, id, size });
+    }
+    let (w, h) = (size[0] as f32, size[1] as f32);
+    let at = egui::pos2(origin.0 as f32 / w, origin.1 as f32 / h);
+    let part = egui::vec2(view.width as f32 / w, view.height as f32 / h);
+    Some(pages::Live {
+        texture: g.live.as_ref()?.id,
+        uv: egui::Rect::from_min_size(at, part),
+        aspect: view.width as f32 / view.height as f32,
+    })
+}
+
 /// The launcher's preview: the game drawn into a texture egui shows.
 struct PreviewTarget {
     _texture: wgpu::Texture,
@@ -1881,6 +1924,8 @@ struct Gpu {
     refresh: Option<f64>,
     overlay: Overlay,
     preview: Option<PreviewTarget>,
+    /// The settings screen's preview of the running game, while it is up.
+    live: Option<PreviewTarget>,
     /// The surface, renderer and the frame drawn: on the draw thread while
     /// a draw is in flight (`draw::Drawer::core` waits for it).
     drawer: draw::Drawer,
@@ -3750,6 +3795,9 @@ impl Play {
             let net_panel = self.session.as_ref().and_then(|s| s.net.as_ref()).and_then(|n| n.panel.clone());
             let overlay_off = overlay::Setting { mode: overlay::Mode::Off, ..self.overlay_set };
             let (Some(g), Some(s)) = (&mut self.gpu, &mut self.session) else { return Err("no game".into()) };
+            let alone = s.link.is_none() && !s.preview;
+            self.menu.pages.live = live_picture(g, (self.menu.on_pages() && alone).then_some([w, h]), &view, origin);
+            let live = g.live.as_ref().filter(|_| self.menu.pages.shows_picture()).map(|t| t.view.clone());
             let core = g.drawer.core();
             let mut quality = self.values.quality(self.temporal_supported);
             if let (Some(l), Some(lv)) = (&mut s.link, &link_views) {
@@ -3789,6 +3837,9 @@ impl Play {
                 r.set_quality(quality);
                 r.set_look(look_now.clone());
                 r.present_bus(&mut s.shown().bus, None, &view, &target, format, origin);
+                if let Some(live) = &live {
+                    r.present_bus(&mut s.shown().bus, None, &view, live, format, origin);
+                }
             }
             s.drew_ahead = s.run_ahead.as_ref().is_some_and(|ra| ra.is_ahead_of(&s.machine));
             let (bezel, menu, joy) = (&mut self.bezel, &mut self.menu, &mut self.joy);
@@ -6212,6 +6263,7 @@ impl Play {
             smooth: fast.then_some((self.smooth_at, period)),
             lit,
             compare: None,
+            live: None,
             link: g.link.as_ref().map(|l| l.views.clone()),
         })
     }
@@ -6648,9 +6700,13 @@ impl Play {
             let mut vrr_pref = vrr_now;
             let (overlay_now, overlay_data) = (self.overlay_set, &self.overlay_data);
             let no_game = self.session.is_none();
+            let alone =
+                game.as_ref().is_some_and(|j| j.link.is_none()) && self.session.as_ref().is_some_and(|s| !s.preview);
             let mut bindings = self.session.as_mut().map(|s| &mut s.bindings);
             let scale = g.window.scale_factor() as f32;
             let size = [g.config.width, g.config.height];
+            let (gview, gorigin) = (g.view, g.origin);
+            menu.pages.live = live_picture(g, (menu.on_pages() && alone).then_some(size), &gview, gorigin);
             let paint;
             (paint, actions) = run_overlay(g, no_game, size, None, |ctx| {
                 if let (Some(b), Some((rect, pic))) = (bezel.as_mut(), bezel_at) {
@@ -6727,6 +6783,7 @@ impl Play {
         let mut game = game;
         if let Some(gj) = game.as_mut().filter(|g| g.link.is_none()) {
             gj.compare = compare;
+            gj.live = g.live.as_ref().filter(|_| self.menu.pages.shows_picture()).map(|t| t.view.clone());
         }
         let job = draw::Job {
             game,
@@ -8610,6 +8667,7 @@ impl ApplicationHandler<Wake> for Play {
             refresh,
             overlay,
             preview: None,
+            live: None,
             drawer,
             pack_stats: gpu::PackStats::default(),
             link: None,

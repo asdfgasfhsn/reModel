@@ -213,10 +213,10 @@ impl SystemView {
 }
 
 /// "Top Skater keeps its own values for this page." and the like; with none
-/// to name, "Every game uses these."
+/// to name, "Used by every game without its own setting."
 pub fn keepers_text(titles: &[String]) -> String {
     match titles {
-        [] => "Every game uses these.".to_string(),
+        [] => "Used by every game without its own setting.".to_string(),
         [one] => format!("{one} keeps its own values for this page."),
         [a, b] => format!("{a} and {b} keep their own values for this page."),
         [a, b, rest @ ..] => format!("{a}, {b} and {} more keep their own values for this page.", rest.len()),

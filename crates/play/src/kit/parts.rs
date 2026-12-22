@@ -247,7 +247,7 @@ fn slot(cx: &mut Cx, ui: &mut Ui, slot: &Slot) {
     let r = take(ui, 88.0 * s);
     let resp = ui.interact(r, slot_id(&slot.id), Sense::CLICK);
     let hit = if cx.takes(false) { cx.st.hit(ui, &resp, false, false) } else { Hit::default() };
-    let picture = slot.picture.and_then(|p| cx.st.pictures.get(&p).copied());
+    let picture = slot.picture.and_then(|p| cx.st.pictures.get(&p).map(|p| p.0));
     let mut pen = Pen::new(ui, s, cx.log);
     if hit.focused {
         pen.focus(r, grid::RADIUS, true);

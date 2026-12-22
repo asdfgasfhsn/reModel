@@ -53,7 +53,9 @@ pub struct State {
     pub toasts: Vec<(Toast, f64)>,
     /// Presses clicked in the hint bar, for the next frame.
     pub queued: Vec<Press>,
-    pub pictures: HashMap<u64, TextureId>,
+    /// Each handle's texture, the part of it shown, and that part's aspect
+    /// (0: stretched to the box it is shown in).
+    pub pictures: HashMap<u64, (TextureId, egui::Rect, f32)>,
     /// Text blocks' scroll, lines.
     pub scrolled: HashMap<String, usize>,
     /// The wheel's turn not yet a whole line.

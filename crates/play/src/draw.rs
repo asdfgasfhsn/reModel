@@ -291,6 +291,9 @@ pub struct GameJob {
     /// The picture menu's Compare: the frame drawn as the arcade original
     /// on one side of a divider.
     pub compare: Option<Compare>,
+    /// A second copy of the picture, the window's size, for the settings
+    /// screen's preview.
+    pub live: Option<wgpu::TextureView>,
     /// Link play: each machine's view and its top-left corner in the target,
     /// machine 0's first (drawn from `Core::frame`, the others from
     /// `Core::views`); `view` and `origin` of the job are not used.
@@ -453,6 +456,9 @@ fn draw_game_on(
     }
     if let Some(c) = &compare {
         r.wipe(target, format, c.rect);
+    }
+    if let Some(live) = job.live.as_ref().filter(|_| !f.is_empty()) {
+        r.present_board(f, None, None, view, live, format, origin);
     }
     // Smooth shading: what the frame was drawn as, and its cost (a repeat
     // of a frame costs nothing: the renderer keeps its shading).
