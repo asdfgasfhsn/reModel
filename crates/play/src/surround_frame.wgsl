@@ -220,6 +220,9 @@ fn wing_at(p: vec2f) -> vec4f {
     // A seamless wing continues the frame's art: its rows are the frame's (the frame's top and
     // height, not the window's), so the join does not shift; it has no join shadow.
     let seamless = ((u32(fp.ww.z) >> select(1u, 0u, left)) & 1u) != 0u;
+    // Its rows are only the frame's: above and below (a marquee's band) its edge rows
+    // would otherwise be carried on.
+    if (seamless && (p.y < fp.fr.y || p.y >= fp.fr.y + fp.fr.w)) { return vec4f(0.0); }
     let span = select(vec2f(0.0, pr.size.y), vec2f(fp.fr.y, max(fp.fr.w, 1.0)), seamless);
     let c = vec2f(select(w.x - off, off, w.w > 0.5), (p.y - span.x) * w.y / span.y);
     let g = vec2f(w.z, w.y / span.y);

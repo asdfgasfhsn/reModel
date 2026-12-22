@@ -391,6 +391,33 @@ fn a_seamless_wing_has_no_join_shadow() {
     assert!(panel * 100 >= seamless * 36 && panel * 100 <= seamless * 44, "panel {panel}, seamless {seamless}");
 }
 
+/// A seamless wing has the frame's rows only: above and below the frame (here under a
+/// marquee's band) its edge row is not carried on.
+#[test]
+fn a_seamless_wing_is_clear_outside_the_frames_rows() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let c = Case {
+        sidecar: "wing = both Wing.png seamless\nmarquee = Sign.png\n",
+        fill: Some(Fill::Wings),
+        ..case("wing", [3840, 1080])
+    };
+    let (f, plan, size, backdrop) = built(&c);
+    assert!(!backdrop);
+    let got = picture_of(&device, &queue, &f, plan, size, backdrop);
+    let draw = f.draw(plan, size[0], size[1], backdrop).expect("a frame");
+    let w = size[0];
+    let alpha = |x: u32, y: u32| got.rgba[((y * w + x) * 4 + 3) as usize];
+    let (left, right) = (draw.params[8].round() as u32, (draw.params[8] + draw.params[10]).round() as u32);
+    let top = draw.params[9].round() as u32;
+    assert!(top > 4, "the marquee leaves the frame below the top: {top}");
+    for x in [left - 8, right + 8] {
+        assert!(alpha(x, size[1] / 2) > 0, "the wing is there at {x}");
+        for y in [0, top / 2, top - 2] {
+            assert_eq!(alpha(x, y), 0, "nothing of the wing above the frame at {x},{y}");
+        }
+    }
+}
+
 /// A wing is lit as the frame is: the room light (a dim picture dims the frame) reaches it,
 /// where it used to be lit as the wall beside the frame (glow only), brighter than the
 /// frame beside it.
