@@ -125,6 +125,12 @@ pub struct DeviceInfo {
     /// order they connected.
     pub twins: bool,
     pub rotation: Option<u16>,
+    /// It could be a controller: not a keyboard's or mouse's side interface.
+    pub likely: bool,
+    /// The axes and buttons it is known to have. (Often not all, or none,
+    /// before it is used.)
+    pub axes: usize,
+    pub buttons: usize,
 }
 
 /// One element of a device now.
@@ -333,6 +339,8 @@ struct Dev {
     /// device since: a press, or an axis moved an eighth of its range.
     first: BTreeMap<Element, f32>,
     used: bool,
+    /// What it is known to have besides (`Seen::has`).
+    has: Vec<Element>,
     /// What a standard pad holds, for the bindings that name it.
     pad: PadState,
 }
@@ -631,6 +639,7 @@ impl Joy {
                     first: raw.clone(),
                     raw,
                     used: false,
+                    has: s.has,
                     pad: PadState::default(),
                 });
             }
@@ -711,6 +720,9 @@ impl Joy {
                 new: self.is_new(d.key.model),
                 twins: self.devs.iter().any(|o| o.key.model == d.key.model && o.key != d.key),
                 rotation: known(&d.key.model).and_then(|k| k.rotation),
+                likely: self.likely(d),
+                axes: self.count(d, ElementKind::Axis),
+                buttons: self.count(d, ElementKind::Button),
             })
             .collect();
         for (&model, k) in self.file.models.iter().filter(|m| !self.devs.iter().any(|d| d.key.model == *m.0)) {
@@ -726,9 +738,29 @@ impl Joy {
                 new: self.is_new(model),
                 twins: false,
                 rotation: k.rotation,
+                likely: true,
+                axes: k.axes.len(),
+                buttons: 0,
             });
         }
         v
+    }
+
+    fn count(&self, d: &Dev, kind: ElementKind) -> usize {
+        let mut v = self.elements(d.key);
+        v.extend(&d.has);
+        v.retain(|e| e.kind == kind);
+        v.sort();
+        v.dedup();
+        v.len()
+    }
+
+    /// Whether a device could be a controller, by what is known of it.
+    fn likely(&self, d: &Dev) -> bool {
+        let known = self.file.models.get(&d.key.model).into_iter().flat_map(|k| k.axes.keys());
+        let has = d.raw.keys().chain(&d.has).chain(known).copied();
+        self.class(d) == Class::Pad
+            || source::could_be_controller(&d.name, has, d.used, romset::bindings::joy::this_os())
     }
 
     /// A device's elements: those that have sent a value or have a
@@ -920,7 +952,11 @@ impl Joy {
         }
         let waits = |d: &&Dev| {
             let m = d.key.model;
-            d.used && self.is_new(m) && !self.told.contains(&m) && self.setup(m, self.class(d), b) == Setup::NotSetUp
+            d.used
+                && self.likely(d)
+                && self.is_new(m)
+                && !self.told.contains(&m)
+                && self.setup(m, self.class(d), b) == Setup::NotSetUp
         };
         let (key, name) = self.devs.iter().find(waits).map(|d| (d.key, d.name.clone()))?;
         self.known(key).told = if PAGE { Told::Yes } else { Told::Early };
@@ -1536,8 +1572,8 @@ impl Joy {
         [(Side::Neg, i.map(Slot::Neg)), (Side::Pos, i.map(Slot::Pos))]
     }
 
-    /// Say nothing of a class here: what lies under it shows. (A game's keys
-    /// and pad buttons are one line, and go together.)
+    /// Say nothing of a class here: what lies under it shows. (Of a game's
+    /// keys and pad buttons, which are one line, the other half stays.)
     pub fn inherit(&mut self, at: &Target, class: ClassSel, b: &mut Bindings) {
         let (role, slot) = (self.role_in(b, at.role), Joy::slot(b, at.role));
         let analog = Joy::analog(b, at.role);
@@ -1557,13 +1593,110 @@ impl Joy {
             Scope::Game => {
                 let Some(s) = slot else { return };
                 match class {
-                    ClassSel::Named => drop(b.set_joy(s, None)),
-                    ClassSel::Keyboard if analog => ends.iter().filter_map(|e| e.1).for_each(|s| b.reset(s)),
-                    _ => b.reset(s),
+                    ClassSel::Keyboard if analog => {
+                        ends.iter().filter_map(|e| e.1).for_each(|s| Joy::reset_own(class, b, s))
+                    }
+                    _ => Joy::reset_own(class, b, s),
                 }
             }
         }
         self.changed(at.scope, b);
+    }
+
+    /// What `reset_class` would change: for every game of the kind, and in
+    /// this game's own lines.
+    pub fn changed_of(&self, class: ClassSel, b: &Bindings) -> (bool, bool) {
+        let kind = self.under(b).is_some_and(|p| p.slots().iter().any(|s| Joy::says(class, &s.1)));
+        (kind, b.slots().iter().any(|s| Joy::own_of(class, b, s.0)))
+    }
+
+    /// Whether the game's own line for a slot differs, in this class, from
+    /// what lies under it.
+    pub fn own_of(class: ClassSel, b: &Bindings, s: Slot) -> bool {
+        if class == ClassSel::Named {
+            return b.joy(s).is_some();
+        }
+        match (b.get(s), b.default_of(s)) {
+            (Some(Value::Inputs(now)), Some(Value::Inputs(under))) => {
+                Joy::of_class(class, now) != Joy::of_class(class, under)
+            }
+            (now, under) => class == ClassSel::Pad && now != under,
+        }
+    }
+
+    /// A slot's keys, or its pad buttons.
+    fn of_class(class: ClassSel, all: &[Input]) -> Vec<Input> {
+        let key = class == ClassSel::Keyboard;
+        all.iter().filter(|i| matches!(i, Input::Key(_)) == key).cloned().collect()
+    }
+
+    /// This class of a game's own line for a slot back to what lies under it.
+    /// Its keys and pad buttons are one line: the other half stays as it is,
+    /// and with it the line.
+    fn reset_own(class: ClassSel, b: &mut Bindings, s: Slot) {
+        if class == ClassSel::Named {
+            b.set_joy(s, None);
+            return;
+        }
+        let (Some(Value::Inputs(now)), Some(Value::Inputs(under))) = (b.get(s), b.default_of(s)) else {
+            if class == ClassSel::Pad {
+                b.reset(s);
+            }
+            return;
+        };
+        let other = if class == ClassSel::Keyboard { ClassSel::Pad } else { ClassSel::Keyboard };
+        let kept = Joy::of_class(other, now);
+        if kept == Joy::of_class(other, under) {
+            b.reset(s);
+            return;
+        }
+        let mine = Joy::of_class(class, under);
+        let all = if class == ClassSel::Keyboard { [mine, kept].concat() } else { [kept, mine].concat() };
+        b.set(s, Value::Inputs(all));
+    }
+
+    /// [`Joy::reset_own`] for a slot that has no role.
+    pub fn reset_slot(&mut self, class: ClassSel, s: Slot, b: &mut Bindings) {
+        Joy::reset_own(class, b, s);
+        self.changed(Scope::Game, b);
+    }
+
+    /// Whether the profile of the game's kind says something of this class
+    /// for a role (`side`: the end of an analog, for its keys).
+    pub fn kind_has(&self, class: ClassSel, b: &Bindings, role: RoleRef, side: Side) -> bool {
+        let Some(r) = self.role_in(b, role) else { return false };
+        let r = if side == Side::Button || class != ClassSel::Keyboard { r } else { RoleSlot { side, ..r } };
+        self.under(b).and_then(|p| p.get(r)).is_some_and(|e| Joy::says(class, e))
+    }
+
+    fn says(class: ClassSel, e: &profile::Entry) -> bool {
+        match class {
+            ClassSel::Named => e.joy.is_some(),
+            ClassSel::Pad => e.pad.is_some() || e.axis.is_some(),
+            ClassSel::Keyboard => e.keys.is_some(),
+        }
+    }
+
+    /// Every binding of one class back to its default: for all games of the
+    /// kind (inputs this game does not have too), and in this game's own
+    /// lines. The other classes, calibration and other games' own lines stay.
+    pub fn reset_class(&mut self, class: ClassSel, b: &mut Bindings) {
+        if self.changed_of(class, b).0 {
+            let slots: Vec<RoleSlot> = self.under(b).iter().flat_map(|p| p.slots()).map(|s| s.0).collect();
+            for s in slots {
+                self.entry(b, s, |e| match class {
+                    ClassSel::Named => e.joy = None,
+                    ClassSel::Pad => (e.pad, e.axis) = (None, None),
+                    ClassSel::Keyboard => e.keys = None,
+                });
+            }
+            self.changed(Scope::Kind, b);
+        }
+        let own: Vec<Slot> = b.slots().iter().map(|s| s.0).filter(|s| Joy::own_of(class, b, *s)).collect();
+        for s in own {
+            Joy::reset_own(class, b, s);
+        }
+        self.changed(Scope::Game, b);
     }
 
     /// The roles of the kind of cabinet, then the game's other inputs, each
@@ -1678,8 +1811,8 @@ impl Joy {
     }
 
     /// Set the keys of a button (`Side::Button`) or of one end of an analog;
-    /// `None`: say nothing of them here, what lies under shows. (A game's keys
-    /// and pad buttons are one line, and go together.)
+    /// `None`: say nothing of them here, what lies under shows. (A game's pad
+    /// buttons, on the same line, stay.)
     pub fn set_keys(
         &mut self,
         at: &Target,
@@ -1689,7 +1822,7 @@ impl Joy {
     ) -> Result<(), JoyError> {
         let reserved = |k: &String| romset::bindings::RESERVED_KEYS.contains(&k.as_str());
         if keys.iter().flatten().any(reserved) {
-            return Err(JoyError("That is the player's own key: pick another".into()));
+            return Err(JoyError("reModel uses that key itself: pick another".into()));
         }
         let slot = match side {
             Side::Neg | Side::Pos => self.ends(b, at.role).into_iter().find(|e| e.0 == side).and_then(|e| e.1),
@@ -1707,7 +1840,7 @@ impl Joy {
                 self.put_inputs(at.scope, role, slot, true, keys, rest, b);
             }
             (None, Scope::Kind, Some(r), _) => self.entry(b, r, |e| e.keys = None),
-            (None, _, _, Some(s)) => b.reset(s),
+            (None, _, _, Some(s)) => Joy::reset_own(ClassSel::Keyboard, b, s),
             _ => {}
         }
         self.changed(at.scope, b);

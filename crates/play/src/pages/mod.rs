@@ -31,6 +31,7 @@ use crate::menu::{self, Action, PictureState, Prefs, View};
 use crate::settings::{GameSettings, Preset, Settings};
 use controls::{Controls, Outcome, Rumble};
 use romset::bindings::Capture;
+use romset::scopes::Scope;
 use romset::Bindings;
 use std::time::Instant;
 
@@ -321,6 +322,11 @@ pub struct Live {
 /// The kit's handle for [`Live`].
 pub(crate) const LIVE: u64 = 1;
 
+struct Held {
+    keys: Vec<&'static str>,
+    values: GameSettings,
+}
+
 /// The settings screen and where the player is in it.
 #[derive(Default)]
 pub struct Pages {
@@ -348,6 +354,16 @@ pub struct Pages {
     /// The settings changed that are kept for the game's kind of cabinet
     /// (the others are the game's own): the caller takes them.
     pub kept: Vec<&'static str>,
+    /// The settings the player took back, and where from: the caller takes
+    /// them too.
+    pub dropped: Vec<(Scope, &'static str)>,
+    /// What a slider of Controls is being dragged to: the caller sees it, and
+    /// saves it, once it is let go.
+    held: Option<Held>,
+    /// The devices' file is to be saved, likewise.
+    save_devices: bool,
+    /// Drawn as it is, for a picture: nothing is read, measured or changed.
+    pub still: bool,
     /// The row with focus in the last frame.
     focused: Option<String>,
     /// The game's picture, if one is running behind the screen.
@@ -372,6 +388,31 @@ impl Pages {
         self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
     }
 
+    #[cfg(test)]
+    pub fn controls_tab(&mut self, tab: usize) {
+        self.controls.open_tab(tab);
+    }
+
+    #[cfg(test)]
+    pub fn focus(&mut self, id: &str) {
+        self.kit.focus(id);
+    }
+
+    /// A slider is being dragged: what it changes is not to be saved yet.
+    pub fn dragging(&self) -> bool {
+        self.kit.dragging()
+    }
+
+    #[cfg(test)]
+    pub fn hold_slider(&mut self, id: &str) {
+        self.kit.hold_slider(id);
+    }
+
+    #[cfg(test)]
+    pub fn on_controls_tab(&self) -> usize {
+        self.controls.open_on()
+    }
+
     /// Open on System with Quit reModel chosen (Esc on the launcher).
     pub fn ask_quit(&mut self, pad: bool) {
         self.open(Section::System, pad);
@@ -386,6 +427,7 @@ impl Pages {
         self.asking = false;
         self.caught.clear();
         self.back = None;
+        self.held = None;
     }
 
     /// Nothing is listened for or measured any more (with [`Pages::hide`]).
@@ -523,6 +565,11 @@ impl Pages {
         if let Some(l) = self.live {
             self.kit.set_picture_part(LIVE, l.texture, l.uv, l.aspect);
         }
+        let on_controls = self.section == Section::Controls;
+        let base = (on_controls || self.held.is_some()).then(|| settings.clone());
+        if let Some(h) = &self.held {
+            controls::lend(&h.values, settings);
+        }
         let (built, wired) = self.build(settings, prefs, view);
         // Lend the Controls section what it works on.
         let (mut joy, mut bindings) = devices.map_or((None, None), |d| (Some(d.joy), d.bindings));
@@ -542,6 +589,7 @@ impl Pages {
                         rumble: Rumble {
                             pad: view.rumble.pad.as_ref().map(|p| p.name.clone()),
                             testing: view.rumble.testing,
+                            never: cfg!(target_os = "macos"),
                         },
                         focused: focused.as_deref(),
                         now,
@@ -551,48 +599,52 @@ impl Pages {
             };
         }
         let mut outcomes = Vec::new();
-        let on_controls = self.section == Section::Controls;
         let mut screen = None;
         let mut waiting = None;
         if let Some(mut v) = lent!(settings) {
             if on_controls {
-                if std::mem::take(&mut self.look) && self.controls.has_noticed() {
-                    outcomes.extend(self.controls.open_noticed(v.joy));
+                if !self.still {
+                    if std::mem::take(&mut self.look) && self.controls.has_noticed() {
+                        outcomes.extend(self.controls.open_noticed(&mut v));
+                    }
+                    self.controls.choose_tab(&v);
+                    outcomes.extend(self.controls.poll(&mut v));
                 }
-                outcomes.extend(self.controls.poll(&mut v));
                 screen = Some(self.controls.screen(&v));
             }
             waiting = Controls::attention(v.joy, v.b);
         }
         let mut screen = screen.unwrap_or(built);
         if let Layout::Page(p) = &mut screen.layout {
+            note_link(self.section, p, view);
+        }
+        if let Layout::Page(p) = &mut screen.layout {
             dress(self.section, p, view, waiting);
+        }
+        if self.still {
+            // (What the kit makes of the frame is dropped.)
+            self.kit.show(ctx, &screen, &Input { pad: &[], back_held: 0.0 });
+            self.focused = focused;
+            if let Some(b) = base {
+                *settings = b;
+            }
+            return None;
         }
         for t in self.toasts.drain(..) {
             self.kit.toast(ctx, t);
         }
         let pad = std::mem::take(&mut self.pad);
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
-        // The pad's X drops the game's own value (the keyboard's Del does).
-        let drop_own = (pad.iter().any(|p| p.0 == Nav::Saves) && !self.kit.holds_keys())
-            .then(|| self.kit.focused_row(&screen).map(str::to_string))
-            .flatten();
-        let mut shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held });
-        if let (Some(id), Layout::Page(page)) = (drop_own, &screen.layout) {
-            let rows = page.groups.iter().flat_map(|g| &g.entries);
-            if rows.into_iter().any(|e| matches!(e, Entry::Row(r) if r.id == id && r.changed.is_some())) {
-                shown.events.push(Event::Remove(id));
-            }
-        }
+        let shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held });
         self.focused = self.kit.focused_row(&screen).map(String::from);
 
         // What Controls makes of it; the rest is for the rows below.
         let mut events = Vec::new();
         for event in shown.events {
             match lent!(settings) {
-                Some(v) if event == Event::ToastButton(controls::NOTICE.into()) => {
+                Some(mut v) if event == Event::ToastButton(controls::NOTICE.into()) => {
                     self.section = Section::Controls;
-                    outcomes.extend(self.controls.open_noticed(v.joy));
+                    outcomes.extend(self.controls.open_noticed(&mut v));
                 }
                 Some(mut v) if on_controls => outcomes.extend(self.controls.apply(event, &mut v)),
                 _ => events.push(event),
@@ -607,18 +659,20 @@ impl Pages {
         if !self.controls.listens() {
             self.back = None;
         }
+        let mut keep = Vec::new();
         for o in outcomes {
             match o {
                 Outcome::Focus(id) => self.kit.focus(&id),
                 Outcome::Toast(t) => self.kit.toast(ctx, t),
-                Outcome::Keep(keys) => {
-                    self.kept.extend(keys);
+                Outcome::Keep(keys) => keep.extend(keys),
+                Outcome::Drop(scope, keys) => {
+                    self.dropped.extend(keys.into_iter().map(|k| (scope, k)));
                     self.stale = true;
                 }
+                Outcome::SaveDevices => self.save_devices = true,
                 Outcome::KeepBindings => actions.push(Action::Bindings),
                 Outcome::TestRumble => actions.push(Action::TestRumble(settings.ff_gain)),
                 Outcome::Check => leave = Some(Leave::Check),
-                Outcome::Players => leave = Some(Leave::To(menu::Page::Players)),
                 Outcome::Leave => leave = Some(Leave::Back),
                 Outcome::Pass(e) => events.push(e),
             }
@@ -702,10 +756,52 @@ impl Pages {
         // The next frame shows what changed.
         ctx.request_repaint();
         let leave = target.goto.map(Leave::To).or(leave);
-        if let (Some(_), Some(joy)) = (leave, joy) {
-            self.controls.close(joy);
+        // A slider being dragged changes its value many times a second: it is
+        // saved, and where it is set looked up, once it is let go.
+        let dragging = self.kit.dragging() && leave.is_none();
+        let mut keys = self.held.take().map(|h| h.keys).unwrap_or_default();
+        keys.extend(keep);
+        keys.sort_unstable();
+        keys.dedup();
+        match base {
+            Some(base) if dragging && !keys.is_empty() => {
+                self.held = Some(Held { keys, values: settings.clone() });
+                controls::lend(&base, settings);
+            }
+            _ if !keys.is_empty() => {
+                self.kept.extend(keys);
+                self.stale = true;
+            }
+            _ => {}
+        }
+        if let Some(joy) = joy {
+            if !dragging && std::mem::take(&mut self.save_devices) {
+                if let Err(e) = joy.save() {
+                    let text = e.to_string();
+                    self.kit.toast(ctx, Toast { id: "devices".into(), word: "Failed:".into(), text, button: None });
+                }
+            }
+            if leave.is_some() {
+                self.controls.close(joy);
+            }
         }
         leave
+    }
+}
+
+/// A link game keeps what it started with, and hides those rows: the first
+/// row of a section that lost some says so.
+fn note_link(section: Section, page: &mut Page, view: &View) {
+    let fixed = view.running || view.link.is_some();
+    if !fixed || !matches!(section, Section::Speed | Section::Game) {
+        return;
+    }
+    let first = page.groups.iter_mut().flat_map(|g| &mut g.entries).find_map(|e| match e {
+        Entry::Row(row) => Some(row),
+        _ => None,
+    });
+    if let Some(row) = first {
+        row.help = format!("{} Some settings are fixed during link play.", row.help).trim_start().into();
     }
 }
 

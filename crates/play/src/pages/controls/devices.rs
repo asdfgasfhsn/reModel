@@ -1,7 +1,7 @@
 //! The devices: a card for each that waits for the player, the others beside
 //! the rows, and what they send now.
 
-use super::{setup, toast, Controls, Outcome, View};
+use super::{setup, toast, Controls, Outcome, Sub, View};
 use crate::joy::{Class, ClassSel, Joy, Live, RoleRef, Setup, WheelTuning};
 use crate::kit::spec::{Device, DeviceInfo, DeviceState, Entry, Group, Meter, Meters, Page, Row};
 use romset::bindings::joy::{DeviceKey, ElementKind, JoyToken};
@@ -9,6 +9,9 @@ use romset::bindings::profile::Source;
 use romset::bindings::Slot;
 use romset::controls::RoleKind as K;
 use romset::Bindings;
+
+/// Cards on the page itself; more are behind a row.
+const CARDS: usize = 2;
 
 /// Meters shown at once.
 const METERS: usize = 6;
@@ -65,7 +68,7 @@ fn parts(live: &[Live]) -> String {
 pub fn cards(joy: &Joy, b: &Bindings) -> Vec<Card> {
     let (all, uses) = (joy.devices(Some(b)), uses(joy, b));
     let named: Vec<_> = all.into_iter().filter(|d| d.class == Class::Named).collect();
-    let fresh = named.iter().any(|d| d.connected && d.setup == Setup::NotSetUp);
+    let fresh = named.iter().any(|d| d.connected && d.likely && d.setup == Setup::NotSetUp);
     let missing: Vec<String> = missing(joy, b).into_iter().map(|m| m.1).collect();
     let mut out = Vec::new();
     for d in named {
@@ -77,6 +80,8 @@ pub fn cards(joy: &Joy, b: &Bindings) -> Vec<Card> {
             Setup::Ignored => DeviceState::Ignored,
             // (One that never did anything and is gone is nobody's concern.)
             Setup::NotSetUp if !d.connected => continue,
+            // (A keyboard's side interface; the controller check has it.)
+            Setup::NotSetUp if !d.likely => continue,
             _ if !d.connected => DeviceState::NotConnected,
             Setup::NotSetUp => DeviceState::NotSetUp,
             _ if mine.is_empty() => DeviceState::OtherGame(String::new()),
@@ -135,8 +140,13 @@ pub fn raw_axes(joy: &Joy, key: DeviceKey, watched: impl Fn(&Live) -> bool) -> V
     axes.take(METERS).map(one).collect()
 }
 
-/// What the devices send, and what the game gets of it.
-pub fn meters(v: &View) -> Meters {
+/// What the devices send, and what the game gets of it. None with no device.
+pub fn meters(v: &View) -> Option<Meters> {
+    let on: Vec<_> = v.joy.devices(Some(v.b)).into_iter().filter(|d| d.connected && d.class == Class::Named).collect();
+    let on: Vec<_> = on.into_iter().filter(|d| d.likely && d.setup != Setup::Ignored).collect();
+    if on.is_empty() {
+        return None;
+    }
     let wheel: WheelTuning = v.settings.wheel;
     let mut out: Vec<Meter> = Vec::new();
     // What the game gets is said of one input, the one with focus or the
@@ -165,8 +175,6 @@ pub fn meters(v: &View) -> Meters {
         out.insert(at, m);
     }
     out.truncate(METERS);
-    let on: Vec<_> = v.joy.devices(Some(v.b)).into_iter().filter(|d| d.connected && d.class == Class::Named).collect();
-    let on: Vec<_> = on.into_iter().filter(|d| d.setup != Setup::Ignored).collect();
     if out.is_empty() {
         out = on.first().map(|d| raw_axes(v.joy, d.key, |_| false)).unwrap_or_default();
     }
@@ -176,57 +184,107 @@ pub fn meters(v: &View) -> Meters {
     };
     let held: Vec<String> = on.iter().flat_map(held).collect();
     let reading = match held.len() {
-        _ if on.is_empty() => "no device".into(),
         0 => "none held".into(),
         1 => held[0].clone(),
         n => format!("{n} held"),
     };
     let pressed = if held.is_empty() { 0.0 } else { 1.0 };
     out.push(Meter { label: "Buttons".into(), value: pressed, centred: false, reading, watched: false });
-    Meters { title: "What the devices send now".into(), meters: out }
+    Some(Meters { title: "What the devices send now".into(), meters: out })
+}
+
+fn card(c: Card) -> Entry {
+    Entry::Device(Device { id: id(c.key), info: c.info })
+}
+
+/// The devices that wait for the player, and those that are done.
+fn listed(v: &View) -> (Vec<Card>, Vec<Card>) {
+    let all = cards(v.joy, v.b).into_iter().filter(|c| c.info.state != DeviceState::Ignored);
+    all.partition(|c| c.info.state.waits())
+}
+
+fn ignored_cards(v: &View) -> Vec<Card> {
+    cards(v.joy, v.b).into_iter().filter(|c| c.info.state == DeviceState::Ignored).collect()
 }
 
 impl Controls {
-    /// The cards that wait or can be taken back, the links under them, and
-    /// the other devices beside the rows.
+    /// The cards that wait, two at most, and those that are done beside the
+    /// rows.
+    pub(super) fn waiting_group(&self, v: &View, p: &mut Page) {
+        let (list, beside) = listed(v);
+        p.devices = beside.into_iter().map(|c| c.info).collect();
+        let more = list.len().saturating_sub(CARDS);
+        let mut entries: Vec<Entry> = list.into_iter().take(CARDS).map(card).collect();
+        if more > 0 {
+            let name = format!("{more} more {} to set up", if more == 1 { "device" } else { "devices" });
+            entries.push(Entry::Row(Row::link("more-devices", &name, "").help("Set them up, or ignore them.")));
+        }
+        if !entries.is_empty() {
+            p.groups.push(Group::new("", entries));
+        }
+    }
+
+    /// The page of the devices that wait, or of those ignored.
+    pub(super) fn cards_page(&self, ignored: bool, v: &View, p: &mut Page) {
+        let list = if ignored { ignored_cards(v) } else { listed(v).0 };
+        p.groups = vec![Group::new("", list.into_iter().map(card).collect())];
+    }
+
+    /// What is seldom needed: the tuning, measuring again, the check.
     pub(super) fn device_groups(&self, v: &View, p: &mut Page) {
-        let mut cards = cards(v.joy, v.b);
-        // Those that wait come first.
-        cards.sort_by_key(|c| !c.info.state.waits());
-        let (list, beside): (Vec<_>, Vec<_>) = cards.into_iter().partition(|c| !c.info.state.buttons().is_empty());
-        let card = |c: Card| Entry::Device(Device { id: id(c.key), info: c.info });
+        let (list, beside) = listed(v);
         let done: Vec<&Card> = beside.iter().filter(|c| matches!(c.info.state, DeviceState::Ready(_))).collect();
         let mut rows = Vec::new();
-        if setup::steers(v.b.kind()) {
+        // (Nothing to tune without a wheel.)
+        if setup::steers(v.b.kind()) && list.len() + beside.len() > 0 {
             let lock = format!("Full lock {}°", v.settings.wheel.lock);
             rows.push(Row::link("tuning", "Wheel tuning", &lock).help(
                 "How far the wheel turns the car, how finely it steers near the middle, and what the gear lever is.",
             ));
         }
-        for c in done.iter().filter(|_| setup::Task::of(v.b.kind()).is_some()) {
+        let mut again = Vec::new();
+        let task = setup::Task::of(v.b.kind());
+        for c in done.iter().filter(|c| task.is_some_and(|t| setup::drives(c.key, t, v))) {
             let value = if done.len() > 1 { c.info.name.as_str() } else { "Calibrated" };
-            rows.push(
+            again.push(
                 Row::link(&format!("calibrate-{}", id(c.key)), "Calibrate", value)
                     .help("Measure it again, step by step: where it rests and how far it goes."),
             );
+        }
+        if again.len() == 1 {
+            rows.append(&mut again);
         }
         if let Some((_, name)) = v.joy.swappable(v.b) {
             rows.push(Row::action("swap", "Swap the two", &name, false).help(
                 "Two controllers of one model can come up in either order. If each does what the other should, swap them.",
             ));
         }
-        rows.truncate(crate::kit::limits::GROUP_ROWS - 2);
         rows.push(Row::link("check", "Controller check", "").help("Every button and axis of a controller, live."));
-        // (With a game, the Esc menu and the game's page lead there.)
-        if v.game.is_none() {
-            rows.push(Row::link("players", "Players", "").help("Which controller is which player."));
+        let ignored = ignored_cards(v).len();
+        if ignored > 0 {
+            rows.push(Row::link("ignored-devices", "Ignored devices", &ignored.to_string()).help("Take one back."));
         }
         let title = if done.len() + list.len() == 1 { "This device" } else { "Devices" };
-        if !list.is_empty() {
-            p.groups.push(Group::new("", list.into_iter().map(card).collect()));
+        let group = |title: &str, rows: &[Row]| Group::new(title, rows.iter().cloned().map(Entry::Row).collect());
+        p.groups.push(group(title, &rows));
+        // Several devices have a group of their own for it.
+        for (i, part) in again.chunks(crate::kit::limits::GROUP_ROWS).enumerate() {
+            p.groups.push(group(if i == 0 { "Measure again" } else { "" }, part));
         }
-        p.groups.push(Group::new(title, rows.into_iter().map(Entry::Row).collect()));
-        p.devices = beside.into_iter().map(|c| c.info).collect();
+    }
+
+    /// Turn to where a device's card is, and say its id; None: it has none
+    /// with buttons.
+    pub(super) fn show_card(&mut self, key: DeviceKey, v: &View) -> Option<String> {
+        self.sub = None;
+        if let Some(i) = listed(v).0.iter().position(|c| c.key == key) {
+            self.sub = (i >= CARDS).then_some(Sub::Waiting);
+        } else if ignored_cards(v).iter().any(|c| c.key == key) {
+            self.sub = Some(Sub::Ignored);
+        } else {
+            return None;
+        }
+        Some(id(key))
     }
 
     /// A card's button.
@@ -246,9 +304,12 @@ impl Controls {
                 let mut out = super::save(v);
                 if !ignored {
                     out.push(toast("device", "Ignored", c.info.name));
+                    // (Its card is gone from here.)
+                    self.sub = self.sub.filter(|_| !listed(v).0.is_empty());
+                    out.push(Outcome::Focus("ignored-devices".into()));
+                } else if let Some(id) = self.show_card(c.key, v) {
+                    out.push(Outcome::Focus(id));
                 }
-                // The card's buttons are others now.
-                out.push(Outcome::Focus(id(c.key)));
                 out
             }
         }

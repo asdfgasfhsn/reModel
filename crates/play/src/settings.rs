@@ -1043,6 +1043,13 @@ pub struct Settings {
     /// changes are not the player's): [`Settings::save`] and the game's own
     /// file both skip.
     pub no_write: bool,
+    /// A slider is being dragged: what an edit changes is written once it is
+    /// let go ([`Settings::hold_writes`]).
+    holding: bool,
+    /// Held back: the defaults for all games, and each game's own settings
+    /// as they were before.
+    held_all: bool,
+    held_games: BTreeMap<String, Layer>,
     /// What the files held when read or last written.
     kept: keep::Kept,
     /// The folder the files are in, for tests; None: the data folder.
@@ -1069,6 +1076,9 @@ impl Default for Settings {
             scopes: BTreeMap::new(),
             cli: Layer::new(),
             no_write: false,
+            holding: false,
+            held_all: false,
+            held_games: BTreeMap::new(),
             kept: Default::default(),
             root: None,
         }
@@ -1635,6 +1645,13 @@ impl Settings {
     pub fn edit(&mut self, set: &str, new: &GameSettings) {
         let was = self.game_layer(set).clone();
         let (all, game) = self.apply_edit(set, new, false);
+        if self.holding {
+            self.held_all |= all;
+            if game {
+                self.held_games.entry(set.to_string()).or_insert(was);
+            }
+            return;
+        }
         if all {
             self.save();
         }
@@ -1643,11 +1660,30 @@ impl Settings {
         }
     }
 
+    /// Keep edits back from the files while `hold`; write them when it ends.
+    /// What the settings resolve to changes at once either way.
+    pub fn hold_writes(&mut self, hold: bool) {
+        self.holding = hold;
+        if hold {
+            return;
+        }
+        if std::mem::take(&mut self.held_all) {
+            self.save();
+        }
+        for (set, was) in std::mem::take(&mut self.held_games) {
+            self.save_game(&set, &was, &[]);
+        }
+    }
+
     /// The system settings (the defaults for all games) with `new`'s
     /// changes: System settings edits these, and no game's own change.
     pub fn edit_system(&mut self, new: &GameSettings) {
         if self.apply_edit("", new, true).0 {
-            self.save();
+            if self.holding {
+                self.held_all = true;
+            } else {
+                self.save();
+            }
         }
     }
 
@@ -1991,6 +2027,31 @@ mod tests {
         let s = Settings { root: Some(d.to_path_buf()), ..Settings::parse(&text) };
         s.kept.read(&d.join("play-settings.txt"), s.held(&text));
         s
+    }
+
+    /// While a slider is dragged the value counts at once, and the file is
+    /// written when it is let go.
+    #[test]
+    fn a_held_edit_is_written_when_it_is_let_go() {
+        let d = folder("settings-held");
+        let (all, own) = (d.join("play-settings.txt"), d.join("daytona/settings.txt"));
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
+        let mut s = kept_in(&d);
+        s.hold_writes(true);
+        let mut v = s.resolve("daytona").0;
+        for n in 1..=3 {
+            v.brightness = n;
+            s.edit("daytona", &v);
+            let mut system = s.system_for("");
+            system.brightness = n;
+            s.edit_system(&system);
+        }
+        assert_eq!(s.system_for("").brightness, 3);
+        assert_eq!((read(&all), read(&own)), (String::new(), String::new()), "not yet");
+        s.hold_writes(false);
+        assert_eq!(kept_in(&d).system_for("").brightness, 3);
+        assert!(read(&all).contains("brightness"));
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// The files the player writes today, saved again with nothing changed,

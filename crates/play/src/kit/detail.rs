@@ -194,7 +194,8 @@ fn devices_and_meters(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect, mut y: f32
     if !page.devices.is_empty() {
         let mut pen = Pen::new(ui, s, cx.log);
         let gap = 12.0 * s;
-        let cols = if r.width() < 500.0 * s { 1 } else { 2 };
+        // One card fills the panel.
+        let cols = if page.devices.len() < 2 || r.width() < 500.0 * s { 1 } else { 2 };
         let w = (r.width() - gap * (cols - 1) as f32) / cols as f32;
         for (i, d) in page.devices.iter().enumerate() {
             let at = pos2(r.left() + (i % cols) as f32 * (w + gap), y + (i / cols) as f32 * (DEVICE_H * s + gap));
@@ -225,9 +226,10 @@ pub(super) fn narrow_foot(
     let help = row.filter(|r| !r.help.is_empty());
     let columns = page.meters.as_ref().map_or(1, |m| if m.meters.len() > NARROW_METERS { 2 } else { 1 });
     let meters_h = page.meters.as_ref().map_or(0.0, |m| (meters_h(m.meters.len().div_ceil(columns)) + 8.0) * s);
-    // Always two lines, whatever has focus: the list above must not move
-    // as the focus does.
-    let help_h = 2.0 * grid::TEXT * grid::LINE * s;
+    // Always three lines, whatever has focus: the list above must not move
+    // as the focus does. Two of help, and what a marked row's square says.
+    let line_h = grid::TEXT * grid::LINE * s;
+    let help_h = 3.0 * line_h;
     let top = bottom - meters_h - help_h - 20.0 * s;
     // On the list's column: the rows' edges, and their names' for the text.
     let edge = LIST_PAD * s;
@@ -245,7 +247,14 @@ pub(super) fn narrow_foot(
         let mut job = pen.job(&format!("{}. ", row.name), look(grid::TEXT, Face::Bold, pen::TEXT));
         job.append(&row.help, 0.0, pen.format(look(grid::TEXT, Face::Regular, pen::TEXT_2)));
         let g = pen.wrapped(job, inner.width() - (grid::NAME_PAD + grid::VALUE_PAD) * s, 2);
+        let under = y + g.size().y;
         pen.put(g, pos2(inner.left() + grid::NAME_PAD * s, y), Role::Help, grid::TEXT, inner);
+        if let Some(line) = row.scope_line.as_ref().filter(|_| row.changed.is_some()) {
+            let x = pen.square(inner.left() + (grid::NAME_PAD + grid::SQUARE) * s, under + line_h / 2.0).right();
+            let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
+            let to = inner.right() - grid::VALUE_PAD * s;
+            paragraph(&mut pen, line, dim, pos2(x + 8.0 * s, under), to - x - 8.0 * s, 1, inner, Role::Other);
+        }
     }
     top
 }

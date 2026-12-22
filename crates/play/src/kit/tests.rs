@@ -595,7 +595,8 @@ fn every_pad_action_has_a_key() {
     let shift = egui::Modifiers::SHIFT;
     let ctrl = egui::Modifiers::COMMAND;
     let save = vec![Event::SaveFor("s".into())];
-    assert_eq!(r.pad(Nav::Saves), save);
+    // (A changed row: the pad's X takes it back until Save for… is here.)
+    assert_eq!(r.pad(Nav::Saves), vec![Event::Remove("s".into())]);
     assert_eq!(r.press(egui::Key::S), save);
     let tune = vec![Event::Tune("s".into())];
     assert_eq!(r.pad(Nav::Continue), tune);
@@ -614,16 +615,25 @@ fn every_pad_action_has_a_key() {
 }
 
 #[test]
-fn save_for_is_only_offered_where_a_row_can_be_saved() {
+fn a_pads_x_takes_back_a_changed_value_and_nothing_else() {
     let mut r = Rig::page(vec![
         Row::switch("a", "Every", ["Off", "On"], 0).every_game(),
         Row::switch("b", "Off", ["Off", "On"], 0).saved_per_game().unavailable("No"),
+        Row::switch("c", "Changed", ["Off", "On"], 0).changed("Driving games"),
     ]);
+    let hinted = |r: &Rig| r.kit.log.texts.iter().any(|t| t.text == "Remove");
     assert_eq!(r.pad(Nav::Saves), vec![]);
+    assert!(!hinted(&r));
     r.pad(Nav::Down);
     assert_eq!(r.pad(Nav::Saves), vec![]);
     assert_eq!(r.pad(Nav::Right), vec![]);
-    assert!(!r.kit.log.texts.iter().any(|t| t.text == "Save for…"));
+    assert!(!hinted(&r));
+    r.pad(Nav::Down);
+    assert!(hinted(&r));
+    assert_eq!(r.pad(Nav::Saves), vec![Event::Remove("c".into())]);
+    // The keyboard's note names where the value is set.
+    r.press(egui::Key::ArrowLeft);
+    assert!(r.kit.log.texts.iter().any(|t| t.text == "Del: remove driving games' setting"));
 }
 
 #[test]
@@ -634,8 +644,6 @@ fn hints_follow_the_last_input_and_can_be_clicked() {
     r.press(egui::Key::ArrowUp);
     let esc = r.find("Esc");
     assert_eq!(r.click(esc), vec![Event::Back]);
-    let save = r.find("Save for…");
-    assert_eq!(r.click(save), vec![Event::SaveFor("stepper".into())]);
     r.pad(Nav::Down);
     assert!(r.kit.log.texts.iter().any(|t| t.text == "B" && t.role == Role::Cap));
 }

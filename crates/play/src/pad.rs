@@ -65,6 +65,9 @@ pub struct PadNav {
     held: Option<(Nav, Instant, Instant)>,
     stick: (f32, f32),
     dpad: Option<Nav>,
+    /// The stick was pushed for something else: it moves nothing until it
+    /// has been back in the middle.
+    spent: bool,
 }
 
 /// First repeat of a held direction, then every `REPEAT`.
@@ -72,6 +75,20 @@ pub const REPEAT_DELAY: Duration = Duration::from_millis(380);
 pub const REPEAT: Duration = Duration::from_millis(110);
 
 impl PadNav {
+    /// An event that was meant for something else (an input to bind): it asks
+    /// for nothing, and a stick it leaves pushed does not either.
+    pub fn swallow(&mut self, ev: Event, now: Instant) {
+        self.event(ev, now);
+        if matches!(ev, Event::Axis(..)) {
+            self.held = None;
+            self.spent = !self.centred();
+        }
+    }
+
+    fn centred(&self) -> bool {
+        self.stick.0.abs() < 0.4 && self.stick.1.abs() < 0.4
+    }
+
     /// What `ev` asks for, if anything (directions also repeat: `repeat`).
     pub fn event(&mut self, ev: Event, now: Instant) -> Option<Nav> {
         match ev {
@@ -118,6 +135,10 @@ impl PadNav {
                     Axis::LeftStickX => self.stick.0 = v,
                     Axis::LeftStickY => self.stick.1 = v,
                     _ => return None,
+                }
+                if self.spent {
+                    self.spent = !self.centred();
+                    return None;
                 }
                 let (x, y) = self.stick;
                 // Up is positive in gilrs.

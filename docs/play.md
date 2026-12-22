@@ -1326,13 +1326,9 @@ Off by default. The games with a force feedback wheel send it commands; with
 `force_feedback = rumble` the player turns those into the rumble motors of the
 gamepad that drives the cabinet (seat 1's pad, else the one last used), on
 Linux and Windows through gilrs; macOS has no rumble there and the setting is
-ignored (the `ff` startup line says so). It is set on the **Rumble** tab of
-the Steering and rumble page ("Steering and rumble", below): in the launcher's
-Settings > Controls > Steering and rumble for every game, or in a game with the
-**Steering and rumble ›** button on its Controls page (Esc menu > Controls,
-beside Controller check, or the **Change ›** button of the summary card under
-the picture) for that game only (its title heads the page, and B goes back to
-Controls); or with the keys in the
+ignored (the `ff` startup line says so). It is set in
+Settings > Controls > Pad > **Rumble** (the row is not there on macOS), for
+every game of the same kind; or with the keys in the
 settings file (`play-settings.txt` in the data folder, or a game's own file)
 or on the command line:
 
@@ -3628,8 +3624,9 @@ back to the system. B or Esc goes back one level.
   list shows the game as it is now.
 - **Screen**: screen shape, fullscreen, HUD position, link play layout; the
   frame (bezel), its lighting, the edge glow, frame fit and side fill.
-- **Controls**: the devices, what each input is set to, the tuning, and setting
-  up a wheel step by step.
+- **Controls**: a tab each for wheels and other devices, the pad, the keyboard
+  and the shortcuts, opening on what you have connected. From the home
+  screen, with no game, it is for all driving games.
 - **Sound**: effects and music levels in dB (the default 8:-8 was set by ear,
   `docs/hw/sound.md`). Only a game with a separate music board has two
   levels: Top Skater (DSB2) and Sega Touring Car Championship (DSB1), with
@@ -3938,9 +3935,9 @@ Linear; Pedals none, 100%, Linear. Fine is `0.5u + 0.5u^3` on the travel
 past the dead zone: half way along the travel it gives 0.31, where
 Linear gives 0.5 and Gentle (`u^2`) 0.25. A stick used as d-pad directions
 (`StickDirs`) still takes the dead zone as a threshold. Tuning follows the
-per-game keys, as the Picture page's settings are (for the game on its
-Controls page's Change button; for every game in the home screen's Settings,
-Controls, Steering and rumble), and is kept with the settings as `steer_dead`, `steer_sens`, `steer_curve`,
+per-game keys, as the Picture page's settings are, but is set for every game of
+the same kind (Settings > Controls > Pad, **Steering feel** and **Triggers and
+sticks**), and is kept with the settings as `steer_dead`, `steer_sens`, `steer_curve`,
 `steer_smooth`, `stick_dead`, `stick_sens`, `stick_curve` and `pedal_dead`, `pedal_sens`,
 `pedal_curve`; a settings file without the `steer_` keys gets the steering
 defaults. **Steering smoothing.** A pad stick wanders by a percent or two when held
@@ -3976,8 +3973,8 @@ price of letting more noise through when the stick moves. These are numbers
 for a made-up signal: `--stick-log` below measures a real pad, and the
 levels can be retuned from it.
 
-**Steering feel.** The Steering tab of the Steering and rumble page has a **Feel**
-row at the top (the Controls page's summary card names the choice): **Direct**, **Smooth**, **Arcade** or
+**Steering feel.** Settings > Controls > Pad > **Steering feel** has the
+choice at the top (the row on the Pad tab names the choice): **Direct**, **Smooth**, **Arcade** or
 **Custom** (`steer_feel`, per game with the system's as its default, like the
 rest; Smooth when the key is missing: the default from 0.20.0, chosen in a
 playtest, so a settings file that never set it now reads as Smooth).
@@ -4077,8 +4074,15 @@ state hashes don't change.
 <a id="wheels"></a>
 ### Wheels, pedals and other devices
 
-The part of this below the menus is in place: devices are read, and driven
-by the files described here. The Controls page does not offer them yet.
+They are set up in **Settings > Controls**, on the first tab (its name goes
+by the game: "Wheel and pedals", "Light guns", ...). **Set up** on a device's
+card measures it step by step. A device that could be several things is asked
+about first; one with buttons only goes straight to the rows, where you select
+a row and then press what should do it. Pedals with their own plug are a
+device of their own: skip the pedals in the wheel's steps. Leaving in the
+middle, or pulling the plug, keeps what was found. What is set here is for
+every game of the same kind, unless the row says "Only for this game". The
+same is kept in the files described below.
 
 A controller is either a **gamepad** or a **named device**. A gamepad is one
 with a real pad's layout: the controller library knows it (an SDL mapping),
@@ -4086,8 +4090,9 @@ or Windows itself offers it as a Gamepad, or on Linux the kernel gives it a
 gamepad's own codes (the south button and both sticks). Anything else (a wheel, a pedal
 set, a shifter, a handbrake) is a named device: it is read by the system's
 own numbers for its axes and buttons, never as an imagined left stick or
-trigger. It does nothing until something is bound to it (the player says so on
-the screen, once for each model, when it is first used), never moves the
+trigger. It does nothing until something is bound to it (the player says so once
+for each model, when a menu is open and not over a running game; the Esc
+menu's Settings row and the launcher count the devices that wait), never moves the
 menus, takes no seat, and plays for the player whose input it is bound to
 (in link play, for this machine's first seat). It adds to the keys and the pad and does not replace them: of
 a wheel and a stick, the one turned further steers.

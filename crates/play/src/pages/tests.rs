@@ -27,6 +27,8 @@ struct Scene {
     from: From,
     game: &'static romset::Game,
     s: GameSettings,
+    /// Which settings the game has its own value for.
+    own: [bool; KEYS.len()],
 }
 
 fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
@@ -37,7 +39,7 @@ fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
     let cheats = [CheatRow { label: "Infinite time".into(), on: true }];
     let inherit = Inherit {
         system: GameSettings::default(),
-        own: [true; KEYS.len()],
+        own: scene.own,
         origins: [crate::settings::Source::Default; KEYS.len()],
     };
     let files = ["mine.png".to_string()];
@@ -96,7 +98,7 @@ fn scenes() -> Vec<Scene> {
         let game = romset::games::playable(id).unwrap();
         for from in [From::Launcher, From::GamePage, From::Game, From::Link(2), From::Link(4), From::Network] {
             for s in settings() {
-                out.push(Scene { from, game, s });
+                out.push(Scene { from, game, s, own: [true; KEYS.len()] });
             }
         }
     }
@@ -129,7 +131,7 @@ fn a_section_shows_only_where_it_has_a_job() {
     use Section::*;
     let tried = |from, id: &str| {
         let game = romset::games::playable(id).unwrap();
-        with_view(&Scene { from, game, s: GameSettings::default() }, Section::shown)
+        with_view(&Scene { from, game, s: GameSettings::default(), own: [true; KEYS.len()] }, Section::shown)
     };
     let but = |gone: Section| Section::ALL.into_iter().filter(|s| *s != gone).collect::<Vec<_>>();
     for from in [From::Game, From::Link(2), From::Network] {
@@ -139,6 +141,54 @@ fn a_section_shows_only_where_it_has_a_job() {
     // A game's page in the launcher: Game for what a link game starts with.
     assert_eq!(tried(From::GamePage, "daytona"), Section::ALL);
     assert_eq!(tried(From::GamePage, "hotd"), but(Game));
+}
+
+/// On every row of every section, the pad's X does what the hint bar says:
+/// "Remove" where the value is the game's own, and nothing anywhere else.
+#[test]
+fn what_x_is_said_to_do_is_what_it_does() {
+    let ctx = egui::Context::default();
+    crate::theme::install(&ctx);
+    let mut pages = Pages::default();
+    let mut kit = Kit::default();
+    let mut tried = [0, 0];
+    let game = romset::games::playable("daytona").unwrap();
+    let own = std::array::from_fn(|i| ["brightness", "hud_edges", "free_play", "exact", "sfx_db"].contains(&KEYS[i]));
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own };
+    for place in places() {
+        let screen = build(&mut pages, &scene, place).0;
+        let Layout::Page(page) = &screen.layout else { continue };
+        let rows: Vec<(String, bool)> = page
+            .groups
+            .iter()
+            .flat_map(|g| &g.entries)
+            .filter_map(|e| match e {
+                Entry::Row(r) => Some((r.id.clone(), r.changed.is_some())),
+                _ => None,
+            })
+            .collect();
+        for (id, changed) in rows {
+            kit.focus(&id);
+            let mut got = Vec::new();
+            for (i, pad) in [None, Some(Nav::Saves), None].into_iter().enumerate() {
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+                    time: Some((tried[0] + tried[1]) as f64 + i as f64 * 0.1),
+                    ..Default::default()
+                };
+                let pad: Vec<(Nav, bool)> = pad.into_iter().map(|n| (n, false)).collect();
+                let mut out = ctx.run_ui(raw, |ui| {
+                    got.extend(kit.show(ui.ctx(), &screen, &Input { pad: &pad, back_held: 0.0 }).events);
+                });
+                out.textures_delta.clear();
+            }
+            let hinted = kit.painted("Remove");
+            let removes = got.contains(&Event::Remove(id.clone()));
+            assert_eq!((hinted, removes), (changed, changed), "{place:?} {id}: {got:?}");
+            tried[changed as usize] += 1;
+        }
+    }
+    assert!(tried[0] > 10 && tried[1] >= 4, "{tried:?}");
 }
 
 #[test]
@@ -262,8 +312,12 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
     let scenes = [("launcher", From::Launcher, plain.clone()), ("game", From::Game, plain), ("all", From::Game, all)];
     let mut out = Vec::new();
     let mut pages = Pages::default();
-    for (name, from, s) in scenes {
-        let scene = Scene { from, game, s };
+    // As a player's: a row or two changed, the rest as they came.
+    let changed = ["brightness", "hud_edges"];
+    let own = std::array::from_fn(|i| changed.contains(&KEYS[i]));
+    for (name, from, mut s) in scenes {
+        (s.brightness, s.hud_edges) = (2, false);
+        let scene = Scene { from, game, s, own };
         for place in places() {
             let tab = place.1.map_or(String::new(), |t| format!("-fine{t}"));
             let name = format!("real-{name}-{:?}{tab}", place.0).to_lowercase();
@@ -280,7 +334,7 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         }
     }
     pages.asking = true;
-    let scene = Scene { from: From::Game, game, s: GameSettings::default() };
+    let scene = Scene { from: From::Game, game, s: GameSettings::default(), own };
     let mut screen = build(&mut pages, &scene, (Section::Game, None)).0;
     if let Layout::Page(p) = &mut screen.layout {
         with_view(&scene, |view| dress(Section::Game, p, view, None));

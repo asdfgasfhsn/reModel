@@ -40,7 +40,6 @@ mod controls;
 pub use controls::conflict_text;
 mod figure;
 mod picture;
-mod players;
 mod report;
 mod steering;
 mod system;
@@ -107,8 +106,6 @@ pub enum Page {
     /// Steering and rumble: the tuning every controller has (steering feel,
     /// pedals, sticks) and rumble; a game's own from its Controls page.
     Steering,
-    /// System settings: who plays (`players`).
-    Players,
     /// The game's cheats (`cheats`).
     Cheats,
     /// Help > Report a problem (`report`).
@@ -119,6 +116,8 @@ pub enum Page {
 
 #[derive(Default)]
 pub struct Menu {
+    /// Devices that wait to be set up: the Settings row says so.
+    pub waiting: Option<u32>,
     pub open: bool,
     /// The controllers of one model that the running game uses for different
     /// things, by name: the pause menu can exchange them.
@@ -841,7 +840,6 @@ impl Menu {
             Page::Picture => self.picture_page(ctx, settings, view, navs, &mut actions),
             Page::Advanced => self.advanced_page(ctx, settings, view, navs),
             Page::Steering => self.steering_page(ctx, settings, view, bindings.as_deref(), navs, &mut actions),
-            Page::Players => self.players_page(ctx, view, navs, &mut actions),
             Page::Cheats => self.cheats_page(ctx, view, navs, &mut actions),
             Page::Report => self.report_page(ctx, settings, view, navs, &mut actions),
             Page::Controls | Page::Pages => {}
@@ -920,6 +918,7 @@ impl Menu {
         navs: &[Nav],
         actions: &mut Vec<Action>,
     ) {
+        let waiting = self.waiting;
         let focus = &mut self.pause_focus;
         focus.show = self.pad_used || self.keys_used;
         focus.row_h = Some(theme::PAUSE_ROW_H);
@@ -1048,7 +1047,12 @@ impl Menu {
                     if (playing || view.game.is_some()) && focus.menu_row(ui, "Controls", "›") {
                         go = Some(Page::Controls);
                     }
-                    if focus.menu_row(ui, "Settings", "›") {
+                    let settings = match waiting {
+                        Some(1) => "1 device to set up ›".to_string(),
+                        Some(n) => format!("{n} devices to set up ›"),
+                        None => "›".into(),
+                    };
+                    if focus.menu_row(ui, "Settings", &settings) {
                         go = Some(Page::Pages);
                     }
                     ui.add_space(6.0 * s);

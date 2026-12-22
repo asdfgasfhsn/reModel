@@ -55,6 +55,9 @@ pub(super) fn groups(cx: &mut Cx, ui: &mut Ui, groups: &[Group], style: Style) {
     for (g, group) in groups.iter().enumerate() {
         if let Some(title) = &group.title {
             heading(cx, ui, title, g == 0, style);
+        } else if g > 0 && style == Style::Page {
+            // A group of its own with no name still stands apart.
+            take(ui, grid::GROUP_GAP * cx.s);
         }
         for entry in &group.entries {
             self::entry(cx, ui, entry, style);

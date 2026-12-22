@@ -244,6 +244,8 @@ pub struct Summary {
     /// The parts passed over, by hand or because nobody answered: not
     /// calibrated, and what they had before stands.
     pub skipped: Vec<CalPart>,
+    /// It ended because the device was unplugged.
+    pub unplugged: bool,
 }
 
 const HANDS_OFF: Duration = Duration::from_secs(1);
@@ -388,10 +390,16 @@ impl Calibration {
         }
     }
 
-    /// The device went away: nothing is kept.
+    /// The device went away: it ends here, and what is certain is kept, as
+    /// when the player leaves.
     pub fn unplugged(&mut self) {
-        if !self.finished() {
-            self.step = Step::Failed(format!("{} was unplugged. Nothing was changed.", self.name));
+        if self.finished() {
+            return;
+        }
+        self.stop();
+        match &mut self.step {
+            Step::Done(s) => s.unplugged = true,
+            s => *s = Step::Failed(format!("{} was unplugged. Nothing was changed.", self.name)),
         }
     }
 
@@ -561,18 +569,23 @@ impl Calibration {
     /// now, is not. None if nothing was found.
     pub fn leave(mut self) -> Option<Summary> {
         if !self.finished() {
-            let doubt = |t: &(Found, Element, bool)| {
-                let first = self.firsts.get(&t.1);
-                !self.again.contains(&t.1) && first.is_some_and(|f| doubtful(*f, self.axes[&t.1].rest))
-            };
-            let kept: Vec<_> = self.travels.iter().filter(|t| !doubt(t)).copied().collect();
-            self.travels = kept;
-            self.finish();
+            self.stop();
         }
         match self.step {
             Step::Done(s) => Some(s),
             _ => None,
         }
+    }
+
+    /// End here with what is certain.
+    fn stop(&mut self) {
+        let doubt = |t: &(Found, Element, bool)| {
+            let first = self.firsts.get(&t.1);
+            !self.again.contains(&t.1) && first.is_some_and(|f| doubtful(*f, self.axes[&t.1].rest))
+        };
+        let kept: Vec<_> = self.travels.iter().filter(|t| !doubt(t)).copied().collect();
+        self.travels = kept;
+        self.finish();
     }
 
     /// The axis two pedals share, if they do.

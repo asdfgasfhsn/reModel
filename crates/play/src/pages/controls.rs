@@ -17,18 +17,21 @@ mod setup;
 #[cfg(test)]
 mod tests;
 mod tune;
+pub use tune::lend;
 
 use crate::controls::PadLive;
 use crate::joy::source::Id;
 use crate::joy::which::WhoAsk;
-use crate::joy::{CaptureState, ClassSel, How, Joy, Notice, Refused, Target, Token};
+use crate::joy::{CaptureState, Class, ClassSel, How, Joy, Notice, Refused, Setup as State, Target, Token};
 use crate::kit::spec::*;
 use crate::kit::{Event, Screen, Toast};
+use crate::settings::scoped::Place;
 use crate::settings::GameSettings;
 use crate::steer::SteerFilter;
 use binds::{Bind, Opt};
 use romset::bindings::joy::DeviceKey;
 use romset::bindings::Capture as Pressed;
+use romset::scopes::Scope;
 use romset::{Bindings, Cabinet};
 use setup::Setup;
 use std::collections::BTreeMap;
@@ -54,6 +57,8 @@ pub struct View<'a> {
 pub struct Rumble {
     pub pad: Option<String>,
     pub testing: bool,
+    /// Not on this system: nothing is offered.
+    pub never: bool,
 }
 
 /// What the caller does for the page.
@@ -64,25 +69,31 @@ pub enum Outcome {
     Toast(Toast),
     /// These settings were changed in `View::settings`: keep them.
     Keep(Vec<&'static str>),
+    /// Say nothing of these settings any more where they are set.
+    Drop(Scope, Vec<&'static str>),
+    /// What is known of the devices was changed: save it (once a slider is let
+    /// go).
+    SaveDevices,
     /// The game's own bindings may have changed: keep them too. (What is for
     /// every game of the kind is kept already.)
     KeepBindings,
     TestRumble,
     /// Open the controller check.
     Check,
-    /// Open the Players page.
-    Players,
     /// Back, from the page's top.
     Leave,
     /// Not the page's own.
     Pass(Event),
 }
 
+/// The kind of game the page is about when it is about no game.
+pub const STAND_IN: Cabinet = Cabinet::Driving;
+
 /// The bindings the page shows with no game: a driving game's, as set up for
 /// all of them.
 pub fn stand_in(joy: &Joy) -> Bindings {
     let mut b = Bindings::defaults(&romset::games::DAYTONA.controls);
-    b.set_profile(joy.profile(Cabinet::Driving), romset::bindings::RESERVED_KEYS);
+    b.set_profile(joy.profile(STAND_IN), romset::bindings::RESERVED_KEYS);
     b
 }
 
@@ -97,6 +108,11 @@ const SHORTCUTS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sub {
+    /// The devices that wait, when they are many; those ignored.
+    Waiting,
+    Ignored,
+    /// What a device is ([`Controls::asked`]).
+    What,
     Wheel,
     Steering,
     Response,
@@ -132,11 +148,15 @@ enum Ask {
 pub struct Controls {
     tab: usize,
     sub: Option<Sub>,
+    /// The device it is asked of.
+    asked: Option<DeviceKey>,
     listen: Option<Listen>,
     ask: Option<Ask>,
     setup: Option<Setup>,
     /// Where each setting is changed, if it is ([`Controls::refresh`]).
-    places: BTreeMap<&'static str, String>,
+    places: BTreeMap<&'static str, Place>,
+    /// The screen was opened: which tab is not chosen yet.
+    choose: bool,
     /// The device a notice was about.
     noticed: Option<DeviceKey>,
     filter: SteerFilter,
@@ -170,11 +190,8 @@ impl Controls {
     pub fn refresh(&mut self, settings: &mut crate::settings::Settings, set: Option<&str>) {
         self.places.clear();
         for key in tune::KEYS {
-            let Some(chain) = settings.chain(set, key) else { continue };
-            // What is set for every game is no change to one.
-            let own = |s: &&crate::settings::scoped::Step| s.wins && s.place.scope != romset::scopes::Scope::Default;
-            if let Some(s) = chain.steps.iter().find(own) {
-                self.places.insert(chain.key, s.place.label.clone());
+            if let Some(place) = settings.winner(set, STAND_IN, key) {
+                self.places.insert(key, place);
             }
         }
     }
@@ -192,10 +209,15 @@ impl Controls {
     }
 
     /// Open the page on the device last noticed.
-    pub fn open_noticed(&mut self, joy: &mut Joy) -> Vec<Outcome> {
-        self.close(joy);
-        (self.tab, self.sub) = (DEVICES, None);
-        self.noticed.take().map(|k| Outcome::Focus(devices::id(k))).into_iter().collect()
+    pub fn open_noticed(&mut self, v: &mut View) -> Vec<Outcome> {
+        // (What a set-up under way has found is kept.)
+        let mut out = self.leave_setup(v);
+        self.close(v.joy);
+        (self.tab, self.sub, self.choose) = (DEVICES, None, false);
+        if let Some(id) = self.noticed.take().and_then(|k| self.show_card(k, v)) {
+            out.push(Outcome::Focus(id));
+        }
+        out
     }
 
     /// The page is put away: nothing listens or measures any more.
@@ -233,12 +255,40 @@ impl Controls {
     /// The settings screen was opened: start at the top. A device noticed is
     /// still to be shown.
     pub fn fresh(&mut self) {
-        *self = Controls { noticed: self.noticed.take(), ..Controls::default() };
+        *self = Controls { noticed: self.noticed.take(), choose: true, ..Controls::default() };
     }
 
     /// A device was noticed and not looked at yet.
     pub fn has_noticed(&self) -> bool {
         self.noticed.is_some()
+    }
+
+    /// Shown for the first time since the screen was opened: start on what the
+    /// player has. A press on a pad on the devices' tab would bind it by its
+    /// name.
+    pub fn choose_tab(&mut self, v: &View) {
+        if !std::mem::take(&mut self.choose) {
+            return;
+        }
+        let on: Vec<_> = v.joy.devices(Some(v.b)).into_iter().filter(|d| d.connected).collect();
+        let named = |d: &&crate::joy::DeviceInfo| d.class == Class::Named && d.likely && d.setup != State::Ignored;
+        self.tab = if self.noticed.is_some() || on.iter().any(|d| named(&d)) {
+            DEVICES
+        } else if v.pad.connected || on.iter().any(|d| d.class == Class::Pad) {
+            PAD
+        } else {
+            KEYS
+        };
+    }
+
+    #[cfg(test)]
+    pub fn open_tab(&mut self, tab: usize) {
+        (self.tab, self.sub, self.choose) = (tab, None, false);
+    }
+
+    #[cfg(test)]
+    pub fn open_on(&self) -> usize {
+        self.tab
     }
 
     /// Time passing, once a frame, before the page is drawn.
@@ -342,18 +392,26 @@ impl Controls {
             self.sub_page(sub, v, &mut p);
         } else {
             match self.tab {
-                SHORTCUTS => p.groups = tune::shortcuts(),
+                SHORTCUTS => p.groups = tune::shortcuts(v.pad.style),
                 KEYS => p.groups = self.bind_groups(ClassSel::Keyboard, v),
                 PAD => {
-                    p.groups = vec![Group::new("Every pad", self.pad_links(v))];
-                    p.groups.extend(self.bind_groups(ClassSel::Pad, v));
-                    p.meters = Some(self.pad_meters(v, None));
+                    p.groups = self.bind_groups(ClassSel::Pad, v);
+                    let links = self.pad_links(v);
+                    if !links.is_empty() {
+                        p.groups.push(Group::new("Every pad", links));
+                    }
+                    p.meters = self.pad_meters(v, None);
                 }
                 _ => {
-                    self.device_groups(v, &mut p);
+                    self.waiting_group(v, &mut p);
                     p.groups.extend(self.bind_groups(ClassSel::Named, v));
-                    p.meters = Some(devices::meters(v));
+                    self.device_groups(v, &mut p);
+                    p.meters = devices::meters(v);
                 }
+            }
+            // By how often each is used: to start over is the last.
+            if let Some(class) = [ClassSel::Named, ClassSel::Pad, ClassSel::Keyboard].get(self.tab) {
+                p.groups.push(binds::reset_group(*class, v));
             }
         }
         Screen { layout: Layout::Page(p), over: self.ask.as_ref().map(|a| Over::Question(self.question(a))) }
@@ -444,6 +502,12 @@ impl Controls {
             Event::Back => {
                 self.quiet(v.joy);
                 let from = match self.sub.take() {
+                    Some(Sub::Waiting) => "more-devices",
+                    Some(Sub::Ignored) => "ignored-devices",
+                    Some(Sub::What) => {
+                        let id = self.asked.take().and_then(|k| self.show_card(k, v));
+                        return id.map(Outcome::Focus).into_iter().collect();
+                    }
                     Some(Sub::Wheel) => "tuning",
                     Some(Sub::Steering) => "steering",
                     Some(Sub::Response) => "response",
@@ -477,12 +541,15 @@ impl Controls {
                 }
             }
             Event::Remove(id) if self.row(&id, v).is_some() => {
-                if let Some(r) = self.row(&id, v).filter(Bind::own) {
+                if let Some(r) = self.row(&id, v).filter(Bind::changed) {
                     self.quiet(v.joy);
                     r.act(Opt::Default, v);
-                    return save(v);
+                    let mut out = save(v);
+                    out.push(toast("removed", "Removed:", r.where_set(v.b.kind())));
+                    return out;
                 }
             }
+            Event::Remove(id) if self.places.contains_key(id.as_str()) => return self.unset(&id),
             Event::Device(id, i) => return self.device_button(&id, i, v),
             Event::Activate(id) => return self.activate(&id, v),
             Event::Set(id, value) => return self.set(&id, &value, v),
@@ -498,12 +565,13 @@ impl Controls {
     fn activate(&mut self, id: &str, v: &mut View) -> Vec<Outcome> {
         self.quiet(v.joy);
         match id {
+            "more-devices" => self.sub = Some(Sub::Waiting),
+            "ignored-devices" => self.sub = Some(Sub::Ignored),
             "tuning" => self.sub = Some(Sub::Wheel),
             "steering" => self.sub = Some(Sub::Steering),
             "response" => self.sub = Some(Sub::Response),
             "rumble" => self.sub = Some(Sub::Rumble),
             "check" => return vec![Outcome::Check],
-            "players" => return vec![Outcome::Players],
             "rumble-test" => return vec![Outcome::TestRumble],
             "swap" => {
                 let Some((model, name)) = v.joy.swappable(v.b) else { return Vec::new() };
@@ -513,6 +581,9 @@ impl Controls {
                 }];
             }
             _ => {
+                if let Some(out) = self.it_is(id, v).or_else(|| self.reset(id, v)) {
+                    return out;
+                }
                 let Some(key) = devices::find(v.joy, v.b, id.strip_prefix("calibrate-").unwrap_or("")) else {
                     return vec![Outcome::Pass(Event::Activate(id.into()))];
                 };

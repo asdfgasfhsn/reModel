@@ -2,7 +2,7 @@
 //! it.
 
 use super::bar::{cap, Cap, Hint, Rank};
-use super::spec::{BackTo, Control, Layout, ListItem, Over, Row, Scope, StepBack};
+use super::spec::{BackTo, Control, Layout, ListItem, Over, Row, StepBack};
 use super::{Press, Source};
 
 /// The hint bar's entries and the note at its right.
@@ -34,6 +34,16 @@ pub enum Waiting {
 
 fn hint(caps: Vec<Cap>, what: &str, press: Option<Press>, rank: Rank) -> Hint {
     Hint { caps, what: what.into(), press, rank }
+}
+
+/// What Del does to a row set at `place` ("This game", "Driving games").
+fn remove_note(place: &str) -> String {
+    let p = place.to_lowercase();
+    match p.as_str() {
+        "this game" => "Del: remove this game's setting".into(),
+        _ if p.ends_with('s') && !p.ends_with("like this") => format!("Del: remove {p}' setting"),
+        _ => format!("Del: remove the setting for {p}"),
+    }
 }
 
 /// The entries for `layout` (under `over`) with `focused` focused.
@@ -121,15 +131,16 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
                 Control::Text { .. } => h.push(one(Press::Accept, "Type", Rank::Normal)),
                 Control::Info { .. } | Control::Nothing => {}
             }
-            if row.scope == Scope::PerGame {
-                h.push(one(Press::SaveFor, "Save for…", Rank::Normal));
+            // (Save for… is not here yet: X takes a changed value back.)
+            if row.changed.is_some() && pad {
+                h.push(one(Press::SaveFor, "Remove", Rank::Normal));
             }
             if row.dock && !matches!(layout, Layout::Dock(_)) {
                 let press = if pad { Press::Extra } else { Press::Tune };
                 h.push(one(press, "Tune over the game", Rank::First));
             }
-            if row.changed.is_some() && !pad {
-                out.note = "Del: remove this game's own setting".into();
+            if let Some(place) = row.changed.as_deref().filter(|_| !pad) {
+                out.note = remove_note(place);
             }
         }
         Focused::Row(_) | Focused::Nothing => {}

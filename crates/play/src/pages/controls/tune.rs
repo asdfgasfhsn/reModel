@@ -2,15 +2,17 @@
 //! and sticks, rumble). Each row's id is its settings key. And the player's
 //! own shortcuts, which are fixed.
 
-use super::{devices, save, setup, toast, Controls, Outcome, Sub, View};
-use crate::controls::{is_stick, Curve, Response};
+use super::{devices, setup, toast, Controls, Outcome, Sub, View};
+use crate::controls::{is_stick, Curve, PadStyle, Response};
 use crate::ff;
 use crate::joy::{Class, ClassSel, WheelTuning};
 use crate::kit::spec::{Control, Entry, Group, Meter, Meters, Page, Row, Slider};
 use crate::kit::Value;
+use crate::settings::GameSettings;
 use crate::steer::{Feel, Smoothing, MAX_RATE};
 use romset::controls::RoleKind as K;
-use romset::PadAxis;
+use romset::scopes::Scope;
+use romset::{PadAxis, PadButton as P};
 use std::time::Instant;
 
 /// Every setting on the page.
@@ -35,6 +37,12 @@ pub const KEYS: [&str; 19] = [
     "force_feedback",
     "ff_gain",
 ];
+
+/// Give `to` all of `from`'s [`KEYS`].
+pub fn lend(from: &GameSettings, to: &mut GameSettings) {
+    (to.wheel, to.gear_gate, to.tuning) = (from.wheel, from.gear_gate, from.tuning);
+    (to.force_feedback, to.ff_gain) = (from.force_feedback, from.ff_gain);
+}
 
 /// The wheel's own turn: not told, one step under the least (`Joy::set_rotation`).
 const NO_TURN: f32 = 60.0;
@@ -70,21 +78,24 @@ fn response(prefix: &str, name: &str, r: Response, help: &str) -> Vec<Row> {
 }
 
 /// The player's own shortcuts: what, the key, the pad's buttons, help.
-const FIXED: [(&str, &str, &str, &str); 9] = [
-    ("Esc menu", "Esc", "Select + Start", "Pause the game and open the menu."),
-    ("Quick save", "F5", "Select + R1", "Save the game as it is now."),
-    ("Quick load", "F9", "Select + L1", "Go back to the last quick save."),
-    ("Photo mode", "F8", "Select + Y", "Stop the game and look around for a picture."),
-    ("Compare steering", "F6", "Select + B", "Switch between your steering feel and Direct, to compare them."),
-    ("Performance overlay", "F7", "", "Show how fast the game runs."),
-    ("Service and Test", "F1 / F2", "", "The cabinet's own service and test buttons."),
-    ("Operator menu", "", "Select + X twice", "The cabinet's own settings."),
-    ("Full screen", "F11", "", "Fill the screen, or go back to a window."),
+const FIXED: [(&str, &str, &[P], &str); 9] = [
+    ("Esc menu", "Esc", &[P::Select, P::Start], "Pause the game and open the menu."),
+    ("Quick save", "F5", &[P::Select, P::RightShoulder], "Save the game as it is now."),
+    ("Quick load", "F9", &[P::Select, P::LeftShoulder], "Go back to the last quick save."),
+    ("Photo mode", "F8", &[P::Select, P::North], "Stop the game and look around for a picture."),
+    ("Compare steering", "F6", &[P::Select, P::East], "Switch between your steering feel and Direct, to compare them."),
+    ("Performance overlay", "F7", &[], "Show how fast the game runs."),
+    ("Service and Test", "F1 / F2", &[], "The cabinet's own service and test buttons."),
+    ("Operator menu", "", &[P::Select, P::West], "The cabinet's own settings."),
+    ("Full screen", "F11", &[], "Fill the screen, or go back to a window."),
 ];
 
-pub fn shortcuts() -> Vec<Group> {
-    let row = |(name, key, pad, help): &(&str, &str, &str, &str)| {
-        let value = [*key, *pad].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ");
+pub fn shortcuts(style: PadStyle) -> Vec<Group> {
+    let row = |(name, key, pad, help): &(&str, &str, &[P], &str)| {
+        let pad = pad.iter().map(|b| style.name(*b)).collect::<Vec<_>>().join(" + ");
+        // (Pressed again to confirm: it ends the game.)
+        let pad = if *name == "Operator menu" { format!("{pad} twice") } else { pad };
+        let value = [*key, pad.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ");
         Entry::Row(Row::info(&format!("fixed-{name}"), name, &value).help(help))
     };
     vec![
@@ -113,11 +124,37 @@ fn text(id: &str, value: &Value) -> Option<String> {
     }
 }
 
+/// Whether the game reads a trigger, and a stick that does not steer.
+fn shaped(v: &View) -> (bool, bool) {
+    let c = v.b.controls();
+    let axes = || c.analogs.iter().enumerate().map(|(i, a)| (v.b.axis(i).axis, a.steering));
+    let triggers = axes().any(|a| matches!(a.0, PadAxis::LeftTrigger | PadAxis::RightTrigger));
+    // (A gun is aimed with one.)
+    (triggers, !c.guns.is_empty() || axes().any(|a| is_stick(a.0) && !a.1))
+}
+
 impl Controls {
+    /// Say nothing of a setting any more where it is set.
+    pub(super) fn unset(&mut self, id: &str) -> Vec<Outcome> {
+        let Some((key, place)) = self.places.get_key_value(id) else { return Vec::new() };
+        let same = |k: &&'static str| self.places.get(k).is_some_and(|p| p.scope == place.scope);
+        let mut keys = vec![*key];
+        // (Custom took its rates along.)
+        if *key == "steer_feel" {
+            keys.extend(["steer_turn", "steer_back"].into_iter().filter(|k| same(k)));
+        }
+        let what = match place.scope {
+            Scope::Game(_) => "this game's own setting".into(),
+            Scope::Cabinet(kind) => format!("the setting for {}", super::binds::games(Some(kind))),
+            _ => format!("the setting for: {}", place.label),
+        };
+        vec![Outcome::Drop(place.scope, keys), toast("removed", "Removed:", what)]
+    }
+
     /// A row marked as set for this game, or its kind, and one that can be.
     fn kept(&self, r: Row) -> Row {
         match self.places.get(r.id.as_str()) {
-            Some(place) => r.changed(place),
+            Some(place) => r.changed(&place.label),
             None => r.saved_per_game(),
         }
     }
@@ -125,6 +162,9 @@ impl Controls {
     pub(super) fn pad_links(&self, v: &View) -> Vec<Entry> {
         let t = &v.settings.tuning;
         let on = v.settings.force_feedback == ff::Mode::Rumble;
+        // Only what this game has a use for.
+        let steered = v.b.controls().analogs.iter().any(|a| a.steering);
+        let (triggers, sticks) = shaped(v);
         let rows = [
             Row::link("steering", "Steering feel", t.feel.label())
                 .help("How a stick steers: as it is, or like a wheel that has to be turned."),
@@ -133,9 +173,8 @@ impl Controls {
             Row::link("rumble", "Rumble", if on { "On" } else { "Off" })
                 .help("The game's force feedback, felt in the pad."),
         ];
-        // A game that is not steered has no use for the first.
-        let steered = v.b.controls().analogs.iter().any(|a| a.steering);
-        rows.into_iter().skip(!steered as usize).map(Entry::Row).collect()
+        let use_of = [steered, triggers || sticks, !v.rumble.never];
+        rows.into_iter().zip(use_of).filter(|r| r.1).map(|r| Entry::Row(r.0)).collect()
     }
 
     /// The page under a link.
@@ -145,6 +184,18 @@ impl Controls {
         };
         let s = &*v.settings;
         let title = match sub {
+            Sub::Waiting | Sub::Ignored => {
+                self.cards_page(sub == Sub::Ignored, v, p);
+                if sub == Sub::Ignored {
+                    "Ignored devices"
+                } else {
+                    "Devices to set up"
+                }
+            }
+            Sub::What => {
+                self.what_page(v, p);
+                "What is it?"
+            }
             Sub::Wheel => {
                 let (from, to) = (*WheelTuning::LOCK.start() as f32, *WheelTuning::LOCK.end() as f32);
                 p.groups.push(group(
@@ -168,7 +219,7 @@ impl Controls {
                     vec![Row::switch("gear_lever", "Between gears", ["Stays in gear", "Neutral"], s.gear_gate as usize)
                         .help("Neutral is for a real H gate: with no gear held, the car is in neutral. Stays in gear is for buttons: the last gear pressed stays.")],
                 ));
-                p.meters = Some(devices::meters(v));
+                p.meters = devices::meters(v);
                 "Wheel tuning"
             }
             Sub::Steering => {
@@ -207,34 +258,24 @@ impl Controls {
                     }
                 }
                 p.groups.push(group("Fine tuning", rows.into_iter().chain(rates).collect()));
-                p.meters = Some(self.pad_meters(v, Some(true)));
+                p.meters = self.pad_meters(v, Some(true));
                 "Steering feel"
             }
             Sub::Response => {
                 let t = s.tuning;
-                p.groups.push(group(
-                    "Triggers",
-                    response(
-                        "pedal",
-                        "Trigger",
-                        t.pedal,
-                        "Nothing is read inside it. Useful if a trigger never quite lets go.",
-                    ),
-                ));
-                p.groups.push(group(
-                    "Sticks that aim",
-                    response(
-                        "stick",
-                        "Stick",
-                        t.stick,
-                        "Nothing is read inside it. Past it the reading rises smoothly.",
-                    ),
-                ));
-                p.meters = Some(self.pad_meters(v, Some(false)));
+                let (triggers, sticks) = shaped(v);
+                let help = "Nothing is read inside it. Useful if a trigger never quite lets go.";
+                if triggers {
+                    p.groups.push(group("Triggers", response("pedal", "Trigger", t.pedal, help)));
+                }
+                let help = "Nothing is read inside it. Past it the reading rises smoothly.";
+                if sticks {
+                    p.groups.push(group("Sticks that aim", response("stick", "Stick", t.stick, help)));
+                }
+                p.meters = self.pad_meters(v, Some(false));
                 "Triggers and sticks"
             }
             Sub::Rumble => {
-                let mac = cfg!(target_os = "macos").then_some("Not on macOS yet");
                 let on = s.force_feedback == ff::Mode::Rumble;
                 let gain = slider(0.0, 100.0, 10.0, s.ff_gain.unwrap_or(0) as f32, "%", Some("Auto"));
                 let pad = v.rumble.pad.as_deref();
@@ -242,12 +283,12 @@ impl Controls {
                     (
                         Row::switch("force_feedback", "Rumble", ["Off", "On"], on as usize)
                             .help("Turns what the game does to its wheel into rumble."),
-                        mac,
+                        None,
                     ),
                     (
                         Row::new("ff_gain", "Strength", gain)
                             .help("Auto suits most pads. Turn it down if a game shakes too hard."),
-                        mac.or((!on).then_some("Rumble is off")),
+                        (!on).then_some("Rumble is off"),
                     ),
                 ];
                 let row = |(r, why): (Row, Option<&str>)| match why {
@@ -258,8 +299,9 @@ impl Controls {
                 let value = if v.rumble.testing { "Rumbling…" } else { pad.unwrap_or("") };
                 let test = Row::action("rumble-test", "Test", value, false)
                     .help("Half a second at the strength chosen, with Rumble off too.");
-                let test = row((test, mac.or(pad.is_none().then_some("No pad that can rumble"))));
-                p.groups.push(Group::new("Try it", vec![Entry::Row(test)]));
+                if pad.is_some() {
+                    p.groups.push(Group::new("Try it", vec![Entry::Row(test)]));
+                }
                 "Rumble"
             }
         };
@@ -281,7 +323,7 @@ impl Controls {
             let Some((key, _)) = self.wheel(v) else { return Vec::new() };
             let turn = (*n > NO_TURN).then_some(*n as u16);
             return match v.joy.set_rotation(key, turn) {
-                Ok(()) => save(v),
+                Ok(()) => vec![Outcome::SaveDevices],
                 Err(e) => vec![toast("device", "Failed:", e.to_string())],
             };
         }
@@ -320,8 +362,12 @@ impl Controls {
     }
 
     /// What the pad's sticks and triggers do, and what the game gets of it;
-    /// `steering`: only the ones that steer, or only the others.
-    pub(super) fn pad_meters(&self, v: &View, steering: Option<bool>) -> Meters {
+    /// `steering`: only the ones that steer, or only the others. None with no
+    /// pad.
+    pub(super) fn pad_meters(&self, v: &View, steering: Option<bool>) -> Option<Meters> {
+        if !v.pad.connected {
+            return None;
+        }
         let c = v.b.controls();
         let t = v.settings.tuning;
         let shaping = t.shaping();
@@ -348,28 +394,24 @@ impl Controls {
             };
             let focused = v.focused.is_some_and(|f| super::binds::is(f, ClassSel::Pad) && f.ends_with(analog.name));
             for (label, value) in [(analog.label(), raw), ("Game gets".into(), got)] {
-                let reading = match (v.pad.connected, two) {
-                    (false, _) => "no pad".into(),
-                    (_, true) => format!("{:+.0}%", value * 100.0),
-                    _ => format!("{:.0}%", value * 100.0),
-                };
+                let reading = if two { format!("{:+.0}%", value * 100.0) } else { format!("{:.0}%", value * 100.0) };
                 out.push(Meter { label, value, centred: two, reading, watched: focused });
             }
         }
         if out.is_empty() {
             // Buttons only, or a gun: the sticks as they are.
             for a in [PadAxis::LeftStickX, PadAxis::LeftStickY, PadAxis::RightStickX, PadAxis::RightStickY] {
-                let (value, reading) = (v.pad.axis(a), if v.pad.connected { "" } else { "no pad" });
+                let value = v.pad.axis(a);
                 out.push(Meter {
                     label: upper(a.label()),
                     value,
                     centred: true,
-                    reading: reading.into(),
+                    reading: String::new(),
                     watched: false,
                 });
             }
         }
         out.truncate(8);
-        Meters { title: "What the pad sends now".into(), meters: out }
+        Some(Meters { title: "What the pad sends now".into(), meters: out })
     }
 }

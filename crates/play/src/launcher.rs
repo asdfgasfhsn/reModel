@@ -303,6 +303,8 @@ pub(crate) enum Click {
 }
 
 pub struct Launcher {
+    /// Devices that wait to be set up: the hint to the settings says so.
+    pub waiting: Option<u32>,
     pub open: bool,
     /// The playable games (titles and their variants), and the recently
     /// played (latest first).
@@ -385,6 +387,7 @@ fn button_id(name: &str) -> Id {
 impl Default for Launcher {
     fn default() -> Self {
         Launcher {
+            waiting: None,
             open: false,
             all: Vec::new(),
             cards: Vec::new(),
@@ -1706,6 +1709,7 @@ impl Launcher {
         let grid = self.mode == ViewMode::Grid;
         // Text, not the four-way-arrow glyph: none of the bundled fonts has it.
         let choose = "D-pad";
+        let settings = self.waiting.map_or("System settings".to_string(), |n| format!("System settings ({n})"));
         let hint = |chip, label: &str, click| Hint { chip, label: label.to_string(), click };
         if self.pad_used {
             let mut h = vec![
@@ -1717,7 +1721,7 @@ impl Launcher {
             if grid {
                 h.push(hint(Chip::Key("LT RT"), "Filter", Some(Click::NextFilter)));
             }
-            h.push(hint(Chip::Menu, "System settings", Some(Click::Settings)));
+            h.push(hint(Chip::Menu, &settings, Some(Click::Settings)));
             h.push(hint(Chip::B, "Quit", Some(Click::Quit)));
             h
         } else {
@@ -1730,7 +1734,7 @@ impl Launcher {
             if grid {
                 h.push(hint(Chip::Key("[ ]"), "Filter", Some(Click::NextFilter)));
             }
-            h.push(hint(Chip::Key("Tab"), "System settings", Some(Click::Settings)));
+            h.push(hint(Chip::Key("Tab"), &settings, Some(Click::Settings)));
             h.push(hint(Chip::Key("Esc"), "Quit", Some(Click::Quit)));
             h
         }

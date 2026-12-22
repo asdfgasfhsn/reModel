@@ -1,10 +1,11 @@
 //! Setting a device up step by step, on Joy's calibration: hands off, then
 //! each part asked for by what moves.
 
-use super::{devices, save, toast, Controls, Outcome, View};
+use super::Sub;
+use super::{binds, devices, save, toast, Controls, Outcome, View};
 use crate::joy::cal::{CalPart, CalStep, Found, Step, Summary};
 use crate::joy::{ClassSel, RoleRef, Scope, Target};
-use crate::kit::spec::{Entry, Group, Meters, Row, StepBack, StepBlock, Steps};
+use crate::kit::spec::{Entry, Group, Meters, Page, Row, StepBack, StepBlock, Steps};
 use romset::bindings::joy::{DeviceKey, Element, ElementKind};
 use romset::controls::RoleKind as K;
 use romset::Cabinet;
@@ -34,9 +35,14 @@ impl Task {
     }
 }
 
+/// What a device can be, on the page that asks.
+const IS: [&str; 5] = ["is-wheel", "is-pedals", "is-shifter", "is-handbrake", "is-other"];
+
 /// How it ended.
 enum End {
     Kept,
+    /// The device was unplugged; what had been found by then is kept.
+    Unplugged(String),
     /// Measured, and not bound: it is not known which of two this is.
     Which(Summary, String),
     Failed(String),
@@ -46,7 +52,14 @@ pub struct Setup {
     pub key: DeviceKey,
     name: String,
     task: Task,
+    kind: Option<Cabinet>,
     parts: Vec<CalPart>,
+    /// What the game calls each part.
+    names: Vec<(CalPart, String)>,
+    /// It was set up before, and is measured again.
+    again: bool,
+    /// The player is leaving: nothing more is started.
+    leaving: bool,
     /// The stick's second way.
     second: bool,
     /// The axis of the stick's first way.
@@ -59,8 +72,34 @@ pub struct Setup {
     end: Option<End>,
 }
 
-/// The parts of `b`'s game to ask a device for. `again`: all of them, though
-/// some are done.
+fn role_of(p: CalPart) -> Option<K> {
+    match p {
+        CalPart::Wheel => Some(K::Steer),
+        CalPart::Pedal(k) => Some(k),
+        CalPart::Gear(n) => Some(K::Gear(n)),
+        // No game has one.
+        CalPart::Lever => None,
+    }
+}
+
+fn has_gears(v: &View) -> bool {
+    v.joy.bindings(v.b).iter().any(|r| r.in_game && matches!(r.role, RoleRef::Role(K::Gear(_))))
+}
+
+/// The device does something its set-up measures.
+pub fn drives(key: DeviceKey, task: Task, v: &View) -> bool {
+    let rows = v.joy.bindings(v.b);
+    let measured = |r: &&crate::joy::RoleRow| match task {
+        Task::Wheel => CalPart::ALL.iter().any(|p| role_of(*p).is_some_and(|k| r.role == RoleRef::Role(k))),
+        Task::Stick => true,
+    };
+    let tokens = rows.iter().filter(|r| r.in_game).filter(measured).flat_map(|r| &r.named.tokens);
+    let mut mine = tokens.filter_map(|t| romset::bindings::joy::JoyToken::parse(t)).filter(|t| t.device == key);
+    mine.any(|t| task == Task::Wheel || t.element.kind == romset::bindings::joy::ElementKind::Axis)
+}
+
+/// The parts of `b`'s game to ask a device for. `again`: those it does
+/// already, to be measured once more, and those nothing does yet.
 fn wanted(key: DeviceKey, again: bool, v: &View) -> Vec<CalPart> {
     let rows: Vec<_> = v.joy.bindings(v.b).into_iter().filter(|r| r.in_game).collect();
     let live = v.joy.live(key);
@@ -76,17 +115,27 @@ fn wanted(key: DeviceKey, again: bool, v: &View) -> Vec<CalPart> {
     };
     let has = |k: K| rows.iter().any(|r| r.role == RoleRef::Role(k));
     let buttons = live.iter().any(|l| l.element.kind == ElementKind::Button);
-    let part = |p: &CalPart| match p {
-        CalPart::Wheel => Some(K::Steer),
-        CalPart::Pedal(k) => Some(*k),
-        CalPart::Gear(n) => buttons.then_some(K::Gear(*n)),
-        // No game has one.
-        CalPart::Lever => None,
-    };
+    let part = |p: &CalPart| role_of(*p).filter(|_| buttons || !matches!(p, CalPart::Gear(_)));
     let all = CalPart::ALL.into_iter().filter(|p| part(p).is_some_and(has));
-    let open: Vec<CalPart> = all.clone().filter(|p| part(p).is_some_and(|k| !done(k))).collect();
-    if again || open.is_empty() {
-        return all.collect();
+    let mine = |k: K| {
+        let row = rows.iter().find(|r| r.role == RoleRef::Role(k));
+        let tokens = row.into_iter().flat_map(|r| &r.named.tokens);
+        tokens.filter_map(|t| romset::bindings::joy::JoyToken::parse(t)).any(|t| t.device == key)
+    };
+    let open: Vec<CalPart> = if again {
+        // (A shifter has no use for the wheel that is missing.)
+        let axis = all.clone().any(|p| !matches!(p, CalPart::Gear(_)) && part(&p).is_some_and(mine));
+        let missing = devices::missing(v.joy, v.b).into_iter().filter(|_| axis);
+        let missing: Vec<K> = missing.map(|m| m.0).collect();
+        // (A lever's gears go together: a gear left out may be there now.)
+        let gears = all.clone().any(|p| matches!(p, CalPart::Gear(_)) && part(&p).is_some_and(mine));
+        let asks = |p: &CalPart| part(p).is_some_and(|k| mine(k) || missing.contains(&k));
+        all.clone().filter(|p| asks(p) || gears && matches!(p, CalPart::Gear(_))).collect()
+    } else {
+        all.clone().filter(|p| part(p).is_some_and(|k| !done(k))).collect()
+    };
+    if open.is_empty() && !again {
+        return if drives(key, Task::Wheel, v) { wanted(key, true, v) } else { all.collect() };
     }
     // One pedal is asked for with the other: they may share an axis.
     let pedal = |p: &CalPart| matches!(p, CalPart::Pedal(_));
@@ -94,8 +143,8 @@ fn wanted(key: DeviceKey, again: bool, v: &View) -> Vec<CalPart> {
     all.filter(|p| open.contains(p) || pedals && pedal(p)).collect()
 }
 
-fn words(parts: &[CalPart]) -> String {
-    let names: Vec<String> = parts.iter().map(|p| p.label()).collect();
+/// "Wheel, Gas and Brake".
+fn list(names: &[String]) -> String {
     match names.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
         Some((last, _)) => last.clone(),
@@ -106,20 +155,122 @@ fn words(parts: &[CalPart]) -> String {
 impl Controls {
     pub(super) fn start_setup(&mut self, key: DeviceKey, again: bool, v: &mut View) -> Vec<Outcome> {
         self.quiet(v.joy);
-        let Some(task) = Task::of(v.b.kind()) else {
-            let row = Controls::first_row(v).map(Outcome::Focus);
-            let say = toast("device", "Set each row", "select it, then press what should do it");
-            return row.into_iter().chain([say]).collect();
+        let Some(task) = Task::of(v.b.kind()) else { return self.by_rows(false, v) };
+        let Some(d) = v.joy.devices(Some(v.b)).into_iter().find(|d| d.key == key) else { return Vec::new() };
+        if again {
+            let parts = if task == Task::Stick { vec![CalPart::Wheel] } else { wanted(key, true, v) };
+            if parts.is_empty() {
+                return self.by_rows(false, v);
+            }
+            return self.begin(key, task, parts, true, v);
+        }
+        if task == Task::Stick && d.axes > 0 {
+            return self.begin(key, task, vec![CalPart::Wheel], false, v);
+        }
+        // Anything less than a wheel with its pedals could be one of several
+        // things: one that shows only buttons too, since an axis may not be
+        // known before it moves. (One that does something already is known.)
+        if task == Task::Wheel && (drives(key, task, v) || d.axes >= 3 && d.buttons > 0) {
+            let parts = wanted(key, false, v);
+            return self.begin(key, task, parts, false, v);
+        }
+        self.sub = Some(Sub::What);
+        self.asked = Some(key);
+        // Buttons only is most likely a shifter, or a box of buttons.
+        let is = match task {
+            _ if d.axes > 0 => 0,
+            Task::Wheel if has_gears(v) => 2,
+            _ => 4,
         };
-        let parts = match task {
-            Task::Wheel => wanted(key, again, v),
-            Task::Stick => vec![CalPart::Wheel],
-        };
-        self.begin(key, task, parts, v)
+        vec![Outcome::Focus(IS[is].into())]
     }
 
-    fn begin(&mut self, key: DeviceKey, task: Task, parts: Vec<CalPart>, v: &mut View) -> Vec<Outcome> {
+    /// Set it row by row: the first row that has nothing yet has focus
+    /// (`gears`: one of the gear lever's, if there is one).
+    fn by_rows(&mut self, gears: bool, v: &View) -> Vec<Outcome> {
+        self.sub = None;
+        let row = binds::first_unset(v, |r| gears && r.is_gear()).or_else(|| binds::first_unset(v, |_| true));
+        let Some(id) = row else {
+            let row = Controls::first_row(v).map(Outcome::Focus);
+            let say = toast("device", "Nothing is left to set:", "to change a row, select it");
+            return row.into_iter().chain([say]).collect();
+        };
+        vec![Outcome::Focus(id), toast("device", "Set each row", "select it, then press what should do it")]
+    }
+
+    /// "What is it?": a device that could be several things.
+    pub(super) fn what_page(&self, v: &View, p: &mut Page) {
+        let bike = v.b.kind() == Some(Cabinet::Handlebar);
+        let stick = Task::of(v.b.kind()) == Some(Task::Stick);
+        let name = |i: usize| match i {
+            0 if stick => ("Stick", "It is measured both ways."),
+            0 if bike => ("Handlebar", "It steers. Its throttle and brake are asked for too."),
+            0 => ("Wheel", "It steers. Pedals and gears that are plugged into it are asked for too."),
+            1 if bike => ("Throttle or brake", "On their own plug."),
+            1 => ("Pedals", "On their own plug: gas, brake or both."),
+            2 => ("Shifter", "A gear lever: each gear is asked for."),
+            3 => ("Handbrake", "No game has one of its own: you choose a row for it."),
+            _ => ("Something else", "You select a row, then press or move what should do it."),
+        };
+        let gears = has_gears(v);
+        let rows = IS.iter().enumerate().filter(|(i, _)| if stick { matches!(i, 0 | 4) } else { *i != 2 || gears });
+        let row = |(i, id): (usize, &&str)| {
+            let (name, help) = name(i);
+            Entry::Row(Row::link(id, name, "").help(help))
+        };
+        p.groups = vec![Group::new("", rows.map(row).collect())];
+        if let Some(key) = self.asked {
+            p.devices = devices::cards(v.joy, v.b).into_iter().filter(|c| c.key == key).map(|c| c.info).collect();
+            let meters = devices::raw_axes(v.joy, key, |_| false);
+            p.meters = (!meters.is_empty()).then(|| Meters { title: "What the device sends now".into(), meters });
+        }
+    }
+
+    /// The player said what it is.
+    pub(super) fn it_is(&mut self, id: &str, v: &mut View) -> Option<Vec<Outcome>> {
+        let i = IS.iter().position(|x| *x == id)?;
+        let Some(key) = self.asked.take() else { return Some(Vec::new()) };
+        self.sub = None;
+        let axes = v.joy.devices(Some(v.b)).into_iter().find(|d| d.key == key).map_or(0, |d| d.axes);
+        if i == 2 && axes == 0 {
+            // Gears on buttons: nothing to measure.
+            return Some(self.by_rows(true, v));
+        }
+        if i == 0 && Task::of(v.b.kind()) == Some(Task::Stick) {
+            return Some(self.begin(key, Task::Stick, vec![CalPart::Wheel], false, v));
+        }
+        let open = wanted(key, false, v);
+        let has = |p: &CalPart| {
+            v.joy.bindings(v.b).iter().any(|r| r.in_game && role_of(*p).is_some_and(|k| r.role == RoleRef::Role(k)))
+        };
+        let parts: Vec<CalPart> = CalPart::ALL
+            .into_iter()
+            .filter(has)
+            .filter(|p| match (i, p) {
+                (0, CalPart::Wheel) => true,
+                (0, p) => open.contains(p),
+                (1, p) => matches!(p, CalPart::Pedal(_)),
+                (2, p) => matches!(p, CalPart::Gear(_)),
+                _ => false,
+            })
+            .collect();
+        Some(match i {
+            _ if !parts.is_empty() => self.begin(key, Task::Wheel, parts, false, v),
+            _ => self.by_rows(false, v),
+        })
+    }
+
+    fn begin(&mut self, key: DeviceKey, task: Task, parts: Vec<CalPart>, again: bool, v: &mut View) -> Vec<Outcome> {
         let name = v.joy.devices(Some(v.b)).into_iter().find(|d| d.key == key).map(|d| d.name).unwrap_or_default();
+        let rows = v.joy.bindings(v.b);
+        let named = |p: &CalPart| {
+            let row = rows.iter().find(|r| r.in_game && role_of(*p).is_some_and(|k| r.role == RoleRef::Role(k)))?;
+            // (With no game the kind's names, as on the rows.)
+            let own = row.game_label.clone().filter(|_| v.game.is_some() && !matches!(p, CalPart::Gear(_)));
+            Some((*p, own.unwrap_or_else(|| p.label())))
+        };
+        let names = CalPart::ALL.iter().filter_map(named).collect();
+        let kind = v.b.kind();
         if let Err(e) = v.joy.calibrate_start(key, &parts, v.now) {
             return vec![toast("device", "Failed:", e.to_string())];
         }
@@ -127,7 +278,11 @@ impl Controls {
             key,
             name,
             task,
+            kind,
             parts,
+            names,
+            again,
+            leaving: false,
             second: false,
             first: None,
             step: None,
@@ -154,6 +309,8 @@ impl Controls {
         }
         match now {
             Step::Failed(why) => {
+                // (The stick's first way is kept already.)
+                let why = if s.second { why.replace("Nothing was changed", "Left and right is set") } else { why };
                 s.end = Some(End::Failed(why));
                 Vec::new()
             }
@@ -180,33 +337,31 @@ impl Controls {
                 s.done(found, v)
             }
             (Some("Start again"), _) => {
-                let (task, parts) = (s.task, s.parts.clone());
+                let (task, parts, again) = (s.task, s.parts.clone(), s.again);
                 self.setup = None;
                 v.joy.calibrate_cancel();
-                self.begin(key, task, parts, v)
+                self.begin(key, task, parts, again, v)
             }
             (Some("Stop here"), end) => {
                 s.end = end;
                 self.leave_setup(v)
             }
-            _ => {
+            (_, end) => {
+                let fresh = matches!(end, Some(End::Kept)) && !s.again;
                 self.setup = None;
-                vec![Outcome::Focus(self.back_to(key, v))]
+                // What is left to set, if it is a new device's turn.
+                let next = binds::first_unset(v, |_| true).filter(|_| fresh);
+                let card = self.back_to(key, v);
+                let to = if self.sub.is_some() { card } else { next.unwrap_or(card) };
+                vec![Outcome::Focus(to)]
             }
         }
     }
 
     /// Where focus goes after a set-up: the device's card if it still has
     /// one in the list, else its Calibrate row.
-    fn back_to(&self, key: DeviceKey, v: &View) -> String {
-        let id = devices::id(key);
-        let cards = devices::cards(v.joy, v.b);
-        let listed = cards.iter().any(|c| c.key == key && !c.info.state.buttons().is_empty());
-        if listed {
-            id
-        } else {
-            format!("calibrate-{id}")
-        }
+    fn back_to(&mut self, key: DeviceKey, v: &View) -> String {
+        self.show_card(key, v).unwrap_or_else(|| format!("calibrate-{}", devices::id(key)))
     }
 
     /// Back: what was found is kept, and the rest can be done another time.
@@ -214,19 +369,25 @@ impl Controls {
         let Some(mut s) = self.setup.take() else { return Vec::new() };
         let mut out = Vec::new();
         if s.end.is_none() {
+            s.leaving = true;
+            let first = s.second;
+            let kept = |what: String, all: bool| {
+                let rest = if all { "" } else { ". Set up the rest any time" };
+                toast("setup", "Kept", format!("{what}{rest}"))
+            };
             if let Some((_, found)) = v.joy.calibrate_leave() {
-                let parts: Vec<CalPart> = found.found.iter().filter_map(|f| part_of(f.0)).collect();
+                let what = s.kept(&found);
+                let all = if s.task == Task::Stick { s.second } else { found.found.len() >= s.parts.len() };
                 out = s.done(found, v);
                 match &s.end {
-                    Some(End::Kept) => {
-                        let what = if s.task == Task::Stick { "Left and right".into() } else { words(&parts) };
-                        out.push(toast("setup", "Kept", format!("{what}. Set up the rest any time")));
-                    }
+                    Some(End::Kept | End::Unplugged(_)) => out.push(kept(what, all)),
                     Some(End::Which(_, why) | End::Failed(why)) => {
                         out.push(toast("setup", "Failed:", why.clone()));
                     }
                     None => v.joy.calibrate_cancel(),
                 }
+            } else if first {
+                out.push(kept("Left and right".into(), false));
             }
         }
         out.push(Outcome::Focus(self.back_to(s.key, v)));
@@ -244,6 +405,33 @@ fn part_of(f: Found) -> Option<CalPart> {
 }
 
 impl Setup {
+    /// What the game calls a part.
+    fn label(&self, p: &CalPart) -> String {
+        self.names.iter().find(|n| n.0 == *p).map_or_else(|| p.label(), |n| n.1.clone())
+    }
+
+    fn words<'a>(&self, parts: impl IntoIterator<Item = &'a CalPart>) -> String {
+        list(&parts.into_iter().map(|p| self.label(p)).collect::<Vec<_>>())
+    }
+
+    /// What a calibration found, in words.
+    fn kept(&self, found: &Summary) -> String {
+        match (self.task, self.second) {
+            (Task::Stick, false) => "Left and right".into(),
+            (Task::Stick, true) => "Left and right, up and down".into(),
+            _ => self.words(&found.found.iter().filter_map(|f| part_of(f.0)).collect::<Vec<_>>()),
+        }
+    }
+
+    fn bike(&self) -> bool {
+        self.kind == Some(Cabinet::Handlebar)
+    }
+
+    /// The device steers, by what it is asked for.
+    fn steers(&self) -> bool {
+        self.parts.contains(&CalPart::Wheel)
+    }
+
     /// The part asked for now.
     fn asked(&self) -> Option<CalPart> {
         match self.step.as_ref()?.step {
@@ -283,7 +471,9 @@ impl Setup {
             }
         }
         self.end = Some(End::Kept);
-        if self.task == Task::Stick && !self.second {
+        if found.unplugged {
+            self.end = Some(End::Unplugged(self.kept(&found)));
+        } else if self.task == Task::Stick && !self.second && !self.leaving {
             (self.second, self.first) = (true, found.found.first().map(|f| f.1));
             self.end = v.joy.calibrate_start(self.key, &self.parts, v.now).err().map(|e| End::Failed(e.to_string()));
         }
@@ -293,6 +483,7 @@ impl Setup {
     fn buttons(&self) -> Vec<&'static str> {
         match &self.end {
             Some(End::Which(..)) => vec!["Keep this order", "Start again", "Close"],
+            Some(End::Unplugged(_)) => vec!["Done"],
             Some(_) => vec!["Done", "Start again"],
             None if self.asked().is_some() => vec!["Skip this", "Start again", "Stop here"],
             None => vec!["Stop here"],
@@ -303,6 +494,7 @@ impl Setup {
     fn place(&self) -> (Vec<&'static str>, usize) {
         let step = self.step.as_ref();
         let closing = step.is_some_and(|s| s.closing) || matches!(self.end, Some(End::Kept | End::Which(..)));
+        let bike = self.bike();
         if self.task == Task::Stick {
             let at = match (self.asked().is_some() || self.end.is_some(), self.second) {
                 (_, true) => 2,
@@ -321,8 +513,8 @@ impl Setup {
                 }
             }
         };
-        add("Wheel", |p| *p == CalPart::Wheel);
-        add("Pedals", |p| matches!(p, CalPart::Pedal(_)));
+        add(if bike { "Handlebar" } else { "Wheel" }, |p| *p == CalPart::Wheel);
+        add(if bike { "Levers" } else { "Pedals" }, |p| matches!(p, CalPart::Pedal(_)));
         add("Gears", |p| matches!(p, CalPart::Gear(_)));
         names.push("Hands off");
         if closing {
@@ -332,16 +524,31 @@ impl Setup {
     }
 
     /// What to do now, and a line on it.
-    fn prompt(&self) -> (String, String) {
+    fn prompt(&self, v: &View) -> (String, String) {
         match &self.end {
             Some(End::Kept) => {
-                let skipped = self.step.as_ref().map(|s| s.skipped.clone()).unwrap_or_default();
-                let lead = if skipped.is_empty() {
-                    "It works in every game of this kind.".into()
-                } else {
-                    format!("It works in every game of this kind. Not set: {}.", words(&skipped))
+                // (What was passed over may have been set before, or do its
+                // work on another device.)
+                let rows = v.joy.bindings(v.b);
+                let unset = |p: &&CalPart| {
+                    let role = role_of(**p).map(RoleRef::Role);
+                    rows.iter().any(|r| Some(r.role) == role && r.in_game && r.named.tokens.is_empty())
                 };
-                return ("All set".into(), lead);
+                let skipped = self.step.as_ref().map(|s| s.skipped.clone()).unwrap_or_default();
+                let skipped: Vec<&CalPart> = skipped.iter().filter(unset).collect();
+                let mut lead = Vec::new();
+                if !skipped.is_empty() {
+                    lead.push(format!("Not set: {}.", self.words(skipped)));
+                }
+                if binds::first_unset(v, |r| !r.analog).is_some() {
+                    let what = if steers(self.kind) && !self.bike() { "Paddles and buttons" } else { "Buttons" };
+                    lead.push(format!("{what}: set them in the rows below."));
+                }
+                return ("Measured and set".into(), lead.join(" "));
+            }
+            Some(End::Unplugged(what)) => {
+                let lead = format!("{} was unplugged. Kept: {what}. Set up the rest when it is back.", self.name);
+                return ("It ended early".into(), lead);
             }
             Some(End::Which(_, why)) => {
                 let lead = format!("{why}. Keep the order they came in, or set one up with the other unplugged.");
@@ -353,8 +560,19 @@ impl Setup {
         let step = self.step.as_ref().map_or(&Step::HandsOff, |s| &s.step);
         let closing = self.step.as_ref().is_some_and(|s| s.closing);
         let stick = self.task == Task::Stick;
+        let bike = self.bike();
         let (what, lead) = match step {
-            Step::HandsOff if stick => ("Let go of the stick", "This finds where it rests."),
+            Step::HandsOff if stick || !self.steers() => {
+                (if stick { "Let go of the stick" } else { "Hands and feet off it" }, "This finds where it rests.")
+            }
+            Step::HandsOff if bike && closing => ("Let go once more", "This checks that each lever comes back."),
+            Step::HandsOff if bike => ("Let go of the handlebar and levers", "This finds where each part rests."),
+            Step::WheelLeft if bike => ("Turn or lean fully left and hold it", "Then the same to the right."),
+            Step::WheelRight if bike => ("Turn or lean fully right and hold it", "As far as it goes."),
+            Step::Pedal(k) if bike => {
+                let what = self.label(&CalPart::Pedal(*k)).to_lowercase();
+                return (format!("Use the {what} fully, then let go"), "It is found by what moves.".into());
+            }
             Step::HandsOff if closing => {
                 ("Hands and feet off once more", "This checks that each pedal comes back to its rest.")
             }
@@ -369,10 +587,15 @@ impl Setup {
             Step::WheelRight if stick => ("Push the stick fully right and hold it", "As far as it goes."),
             Step::WheelLeft => ("Turn the wheel fully left and hold it", "Then the same to the right."),
             Step::WheelRight => ("Turn the wheel fully right and hold it", "As far as it goes."),
-            Step::Pedal(K::Gas) => {
-                ("Press the gas to the floor, then let go", "Each pedal is found by which one moves.")
+            Step::Pedal(k) => {
+                let what = self.label(&CalPart::Pedal(*k)).to_lowercase();
+                let lead = if self.steers() && !self.again {
+                    "Pedals with their own plug are set up after this. Skip this."
+                } else {
+                    "Each pedal is found by which one moves."
+                };
+                return (format!("Press the {what} to the floor, then let go"), lead.into());
             }
-            Step::Pedal(_) => ("Press the brake to the floor, then let go", "Each pedal is found by which one moves."),
             Step::Lever => ("Pull the handbrake, then let go", "It is found by what moves."),
             Step::Gear(n) => {
                 let lead = "If your lever has no such gear, skip this.";
@@ -410,7 +633,8 @@ impl Setup {
             _ => "",
         };
         let parts = self.parts.iter().filter(|p| !matches!(p, CalPart::Gear(_)));
-        let mut out: Vec<Entry> = parts.map(|p| row(&format!("found-{}", p.label()), &p.label(), state(p))).collect();
+        let mut out: Vec<Entry> =
+            parts.map(|p| row(&format!("found-{}", p.label()), &self.label(p), state(p))).collect();
         let gears: Vec<&CalPart> = self.parts.iter().filter(|p| matches!(p, CalPart::Gear(_))).collect();
         if !gears.is_empty() {
             let n = gears.iter().filter(|p| state(p) == "found").count();
@@ -427,7 +651,7 @@ impl Setup {
 
     pub fn steps(&self, v: &View) -> Steps {
         let (names, at) = self.place();
-        let (prompt, lead) = self.prompt();
+        let (prompt, lead) = self.prompt(v);
         let asking = self.asked().is_some() && self.end.is_none();
         let moved = |l: &crate::joy::Live| {
             let rest = self.rest.get(&l.element);

@@ -253,6 +253,12 @@ impl Kit {
         self.st.pictures.insert(id, (texture, uv, aspect));
     }
 
+    /// Whether the last frame painted `text` as a piece of its own.
+    #[cfg(test)]
+    pub fn painted(&self, text: &str) -> bool {
+        self.log.texts.iter().any(|t| t.text == text)
+    }
+
     /// The texts the last frame cut short: names, values, reasons, help and
     /// headings, for the tests of the pages.
     #[cfg(test)]
@@ -284,6 +290,16 @@ impl Kit {
     /// result), scrolled into view. It holds across a change of page.
     pub fn focus(&mut self, target: &str) {
         self.st.seek = Some(target.to_string());
+    }
+
+    #[cfg(test)]
+    pub fn hold_slider(&mut self, id: &str) {
+        self.st.drag = Some(id.into());
+    }
+
+    /// The mouse holds a slider.
+    pub fn dragging(&self) -> bool {
+        self.st.drag.is_some()
     }
 
     /// Every key is the kit's: an overlay, a field being typed into, a wait
@@ -725,6 +741,13 @@ fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
             cx.out.push(Event::SubTab(turn(dock.tab, d, dock.tabs.len())))
         }
         (Press::Extra | Press::Tune, Layout::Dock(dock)) => cx.out.push(Event::DockHidden(!dock.hidden)),
+        // Until "Save for…" is here, the pad's X takes a changed value back,
+        // as the keyboard's Del does.
+        (Press::SaveFor, _) if cx.st.source == Source::Pad && row.is_some_and(|r| r.changed.is_some()) => {
+            if let Some(r) = row {
+                cx.out.push(Event::Remove(r.id.clone()));
+            }
+        }
         (Press::SaveFor, _) => {
             if let Some(r) = usable.filter(|r| r.scope == spec::Scope::PerGame) {
                 cx.out.push(Event::SaveFor(r.id.clone()));

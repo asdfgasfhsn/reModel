@@ -11,6 +11,8 @@ pub const SIDE_ROW_H: f32 = 40.0;
 pub const OVER_ROW_H: f32 = 44.0;
 /// An Info row in a step's column.
 pub const STEP_INFO_H: f32 = 42.0;
+/// Over a group that has no heading.
+pub const GROUP_GAP: f32 = 24.0;
 pub const ROW_GAP: f32 = 6.0;
 pub const RADIUS: f32 = 12.0;
 
