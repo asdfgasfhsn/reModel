@@ -506,3 +506,76 @@ fn the_pads_meters_show_what_the_game_gets() {
     assert_eq!(role, RoleRef::Role(K::Steer));
     assert_eq!(GAMES.len(), 5);
 }
+
+/// Reset is for its own tab: the other two, what was measured and the other
+/// games' own lines stay.
+#[test]
+fn a_tabs_reset_leaves_the_others_alone() {
+    use romset::bindings::{Input, Value};
+    let tabs = [(DEVICES, "device"), (PAD, "pad"), (KEYS, "key")];
+    let ids = ["device.gas.axis", "pad.shiftup", "key.shiftup"];
+    let look = |d: &mut Desk| {
+        let mut all = Vec::new();
+        for (i, (tab, _)) in tabs.iter().enumerate() {
+            d.act(Event::SubTab(*tab));
+            all.push(input(d, ids[i]));
+        }
+        all
+    };
+    let plain = look(&mut Desk::new("daytona"));
+    for (i, (tab, name)) in tabs.iter().enumerate() {
+        // Set for the kind, and for this game itself.
+        for own in [false, true] {
+            let mut d = Desk::new("daytona");
+            let reset = format!("reset-bindings-{name}");
+            d.act(Event::SubTab(*tab));
+            assert_eq!(find(&mut d, &reset).unavailable.as_deref(), Some("Nothing to reset"));
+            let key = d.set_up();
+            // A gear lever's line is one this game has; what it has not goes too.
+            if own {
+                let slot = d.rig.b.slot_named("shiftup").unwrap();
+                let v = vec![Input::Key("KeyU".into()), Input::Pad(PadButton::North)];
+                d.rig.b.set(slot, Value::Inputs(v));
+            } else {
+                d.act(Event::SubTab(PAD));
+                d.act(Event::Listen("pad.shiftup".into()));
+                d.press(Some(0), Pressed::Button(PadButton::North));
+                d.act(Event::SubTab(KEYS));
+                d.act(Event::Listen("key.shiftup".into()));
+                d.press(None, Pressed::Key("KeyU".into()));
+            }
+            let was = look(&mut d);
+            assert!(was.iter().zip(&plain).all(|(a, b)| a != b), "{was:?}");
+            let cal = d.rig.j.live(key).into_iter().map(|l| l.cal).collect::<Vec<_>>();
+            d.act(Event::SubTab(*tab));
+            let row = find(&mut d, &reset);
+            assert!(row.unavailable.is_none() && row.help.contains("all driving games"), "{}", row.help);
+            assert_eq!(row.help.contains("of its own"), own && i > 0, "{}", row.help);
+            let out = d.act(Event::Activate(reset.clone()));
+            assert!(out.contains(&Outcome::KeepBindings) && words(&out).contains("for all driving games"), "{out:?}");
+            assert_eq!(find(&mut d, &reset).unavailable.as_deref(), Some("Nothing to reset"));
+            let mut want = was;
+            want[i] = plain[i].clone();
+            assert_eq!(look(&mut d), want, "{name}, own: {own}");
+            assert_eq!(d.rig.j.live(key).into_iter().map(|l| l.cal).collect::<Vec<_>>(), cal, "still measured");
+        }
+    }
+}
+
+/// The kind has inputs this game has not (or another set them): they go too.
+#[test]
+fn a_reset_is_for_the_whole_kind() {
+    let kind = |d: &Desk| d.rig.j.profile(Cabinet::Driving).slots().iter().filter(|s| s.1.keys.is_some()).count();
+    let mut d = Desk::new("daytona");
+    d.act(Event::SubTab(KEYS));
+    d.act(Event::Listen("key.gear4".into()));
+    d.press(None, Pressed::Key("KeyU".into()));
+    assert_eq!(kind(&d), 1);
+    // A driving game with no gear lever.
+    let mut driving = romset::games::ALL.iter().copied().filter(|g| g.cabinet == Cabinet::Driving);
+    let other = driving.find(|g| Bindings::defaults(&g.controls).slot_named("gear4").is_none()).unwrap();
+    d.rig.b = Bindings::defaults(&other.controls);
+    d.rig.b.set_profile(d.rig.j.profile(Cabinet::Driving), romset::bindings::RESERVED_KEYS);
+    d.act(Event::Activate("reset-bindings-key".into()));
+    assert_eq!(kind(&d), 0);
+}

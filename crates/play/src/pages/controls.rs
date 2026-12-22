@@ -513,6 +513,9 @@ impl Controls {
                 }];
             }
             _ => {
+                if let Some(out) = self.reset(id, v) {
+                    return out;
+                }
                 let Some(key) = devices::find(v.joy, v.b, id.strip_prefix("calibrate-").unwrap_or("")) else {
                     return vec![Outcome::Pass(Event::Activate(id.into()))];
                 };

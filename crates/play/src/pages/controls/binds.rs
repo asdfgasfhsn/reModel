@@ -1,7 +1,7 @@
 //! The binding rows: each of the game's inputs, by its own name, and what a
 //! device, the pad or the keyboard has for it.
 
-use super::{Controls, Listen, View};
+use super::{save, toast, Controls, Listen, Outcome, View};
 use crate::controls::PadStyle;
 use crate::joy::{Cell, ClassSel, Joy, RoleRef, Scope, Target, Token};
 use crate::kit::spec::{Control, Ends, Entry, Group, Listening, Row};
@@ -38,6 +38,34 @@ fn games(kind: Option<Cabinet>) -> &'static str {
         Some(Cabinet::StickAndButtons) => "stick and button games",
         Some(Cabinet::FlightStick) => "flight games",
         Some(Cabinet::Special) | None => "games like this",
+    }
+}
+
+/// The id of a tab's Reset row.
+const RESET: &str = "reset-bindings";
+
+/// The bindings of a tab, in words.
+fn what(class: ClassSel, kind: Option<Cabinet>) -> &'static str {
+    match (class, kind) {
+        (ClassSel::Pad, _) => "pad bindings",
+        (ClassSel::Keyboard, _) => "key bindings",
+        (_, Some(Cabinet::Driving)) => "wheel and pedal bindings",
+        (_, Some(Cabinet::Handlebar)) => "handlebar bindings",
+        (_, Some(Cabinet::RideOn)) => "board and ski bindings",
+        (_, Some(Cabinet::Gun)) => "light gun bindings",
+        (_, Some(Cabinet::TwinStick)) => "twin stick bindings",
+        (_, Some(Cabinet::StickAndButtons)) => "arcade stick bindings",
+        (_, Some(Cabinet::FlightStick)) => "flight stick bindings",
+        (_, Some(Cabinet::Special) | None) => "device bindings",
+    }
+}
+
+/// Who a tab's Reset is for: "all driving games".
+fn whose(kind: Option<Cabinet>) -> String {
+    if kind.is_some() {
+        format!("all {}", games(kind))
+    } else {
+        "this game".into()
     }
 }
 
@@ -471,6 +499,31 @@ impl Bind {
     }
 }
 
+fn reset_id(class: ClassSel) -> String {
+    format!("{RESET}-{}", prefix(class).trim_end_matches('.'))
+}
+
+/// The row that puts a tab's bindings back, last on it.
+fn reset_row(class: ClassSel, v: &View) -> Row {
+    let kind = v.b.kind();
+    let (_, own) = v.joy.changed_of(class, v.b);
+    let also =
+        v.game.filter(|_| own && kind.is_some()).map_or(String::new(), |g| format!(", and those {g} has of its own"));
+    let stays = match class {
+        ClassSel::Named => "The devices' calibration and the wheel tuning stay.",
+        ClassSel::Pad => "Steering feel, dead zones and rumble stay.",
+        ClassSel::Keyboard => "The pad and other devices stay as they are.",
+    };
+    let help = format!("Puts the {} for {} back to their defaults{also}. {stays}", what(class, kind), whose(kind));
+    let row =
+        Row::action(&reset_id(class), &format!("Reset {}", what(class, kind)), &format!("For {}", whose(kind)), true);
+    let row = row.help(&help);
+    match v.joy.changed_of(class, v.b) {
+        (false, false) => row.unavailable("Nothing to reset"),
+        _ => row,
+    }
+}
+
 impl Controls {
     /// The binding rows of a class, in groups the kit's limits allow.
     pub(super) fn bind_groups(&self, class: ClassSel, v: &View) -> Vec<Group> {
@@ -490,6 +543,17 @@ impl Controls {
                 out.push(Group::new(if i == 0 { &title } else { "" }, part.to_vec()));
             }
         }
+        out.push(Group::new("Start over", vec![Entry::Row(reset_row(class, v))]));
         out
+    }
+
+    /// A tab's Reset was confirmed (`id`: another row's is not ours).
+    pub(super) fn reset(&mut self, id: &str, v: &mut View) -> Option<Vec<Outcome>> {
+        let class = [ClassSel::Named, ClassSel::Pad, ClassSel::Keyboard].into_iter().find(|c| reset_id(*c) == id)?;
+        v.joy.reset_class(class, v.b);
+        let mut out = save(v);
+        let kind = v.b.kind();
+        out.push(toast("reset", "Reset", format!("{}, for {}", what(class, kind), whose(kind))));
+        Some(out)
     }
 }

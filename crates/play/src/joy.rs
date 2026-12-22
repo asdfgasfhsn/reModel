@@ -1566,6 +1566,78 @@ impl Joy {
         self.changed(at.scope, b);
     }
 
+    /// What `reset_class` would change: for every game of the kind, and in
+    /// this game's own lines.
+    pub fn changed_of(&self, class: ClassSel, b: &Bindings) -> (bool, bool) {
+        let set = |e: &profile::Entry| match class {
+            ClassSel::Named => e.joy.is_some(),
+            ClassSel::Pad => e.pad.is_some() || e.axis.is_some(),
+            ClassSel::Keyboard => e.keys.is_some(),
+        };
+        let kind = self.under(b).is_some_and(|p| p.slots().iter().any(|s| set(&s.1)));
+        (kind, b.slots().iter().any(|s| Joy::own_of(class, b, s.0)))
+    }
+
+    /// Whether the game's own line for a slot differs, in this class, from
+    /// what lies under it.
+    fn own_of(class: ClassSel, b: &Bindings, s: Slot) -> bool {
+        if class == ClassSel::Named {
+            return b.joy(s).is_some();
+        }
+        match (b.get(s), b.default_of(s)) {
+            (Some(Value::Inputs(now)), Some(Value::Inputs(under))) => {
+                Joy::of_class(class, now) != Joy::of_class(class, under)
+            }
+            (now, under) => class == ClassSel::Pad && now != under,
+        }
+    }
+
+    /// A slot's keys, or its pad buttons.
+    fn of_class(class: ClassSel, all: &[Input]) -> Vec<Input> {
+        let key = class == ClassSel::Keyboard;
+        all.iter().filter(|i| matches!(i, Input::Key(_)) == key).cloned().collect()
+    }
+
+    /// Every binding of one class back to its default: for all games of the
+    /// kind (inputs this game does not have too), and in this game's own
+    /// lines. The other classes, calibration and other games' own lines stay.
+    pub fn reset_class(&mut self, class: ClassSel, b: &mut Bindings) {
+        if self.changed_of(class, b).0 {
+            let slots: Vec<RoleSlot> = self.under(b).iter().flat_map(|p| p.slots()).map(|s| s.0).collect();
+            for s in slots {
+                self.entry(b, s, |e| match class {
+                    ClassSel::Named => e.joy = None,
+                    ClassSel::Pad => (e.pad, e.axis) = (None, None),
+                    ClassSel::Keyboard => e.keys = None,
+                });
+            }
+            self.changed(Scope::Kind, b);
+        }
+        let own: Vec<Slot> = b.slots().iter().map(|s| s.0).filter(|s| Joy::own_of(class, b, *s)).collect();
+        for s in own {
+            if class == ClassSel::Named {
+                b.set_joy(s, None);
+                continue;
+            }
+            let (Some(Value::Inputs(now)), Some(Value::Inputs(under))) = (b.get(s), b.default_of(s)) else {
+                b.reset(s);
+                continue;
+            };
+            // A game's keys and pad buttons are one line: the other class's
+            // half stays as it is, and with it the line.
+            let other = if class == ClassSel::Keyboard { ClassSel::Pad } else { ClassSel::Keyboard };
+            let kept = Joy::of_class(other, now);
+            if kept == Joy::of_class(other, under) {
+                b.reset(s);
+                continue;
+            }
+            let mine = Joy::of_class(class, under);
+            let all = if class == ClassSel::Keyboard { [mine, kept].concat() } else { [kept, mine].concat() };
+            b.set(s, Value::Inputs(all));
+        }
+        self.changed(Scope::Game, b);
+    }
+
     /// The roles of the kind of cabinet, then the game's other inputs, each
     /// with its bindings by class.
     pub fn bindings(&self, b: &Bindings) -> Vec<RoleRow> {

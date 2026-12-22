@@ -232,6 +232,7 @@ pub fn scenes() -> Vec<PageScene> {
     d.run(900);
     out.push(d.scene("conflict", On::Button(0)));
     d.act(Event::Close);
+    out.push(d.scene("reset", row("reset-bindings-device")));
     let mut s = d.scene("options", row("device.wheel.axis"));
     s.options = true;
     out.push(s);
