@@ -150,6 +150,42 @@ raw event (time, device, native code, gilrs name, value) for SECS seconds
 Move and press everything on the device, steering to both ends, each pedal
 fully, every button, and attach the output to an issue.
 
+**`--gun-dump [SECS]`** (`make gun-dump GUN_SECS=N`) is for light guns that
+work as a mouse ([#22](https://github.com/asdfgasfhsn/reModel/issues/22)).
+Playing with several guns is not possible yet; this shows what real ones
+send. It opens a full-screen window and asks for a few shots with each gun:
+at a mark in the middle and near each corner, one beside the screen, then
+every other button. Enter skips a step. It ends with Esc, with Ctrl-C in the
+terminal, or after SECS seconds (default 180), and writes `gun-dump.txt` in
+the player's data folder, over the one before, and says where that is.
+
+On Windows:
+
+1. Plug in the guns. In the Explorer, open the folder with
+   `remodel-play.exe`, click the address bar, type `powershell` and press
+   Enter.
+2. Type `.\remodel-play.exe --gun-dump` and press Enter. Do what the window
+   asks, for each gun in turn, then press Esc.
+3. Type `%APPDATA%\remodel` in the Explorer's address bar (in portable mode
+   it is the `data` folder beside the player). The file is `gun-dump.txt`.
+4. **Read it before you post it**, then attach it to the issue, with the
+   guns' model, firmware and mode.
+
+What is in it: the system, the window's size, each device that sent
+something, its movements and buttons, and where the cursor was at each shot.
+A device is "device 1", "device 2", with its connection and its model's
+numbers (`VID`, `PID`, `MI`, `Col`). Its Windows path is not written, since
+that can identify the device and may hold its Bluetooth address. The file
+says only whether two devices of a run had the same path: to show whether a
+gun keeps its path, unplug it during the "every other button" step, plug it
+in again and move it. Keys are named in that step only, since some guns send
+them, and only counted in the others: type nothing private there.
+
+Windows and X11 tell one device from another; Wayland and macOS give all
+pointers as one. A gun that works as a gamepad is for `--joy-dump`.
+(`--gun-dump SECS --shot FILE` saves its first picture with a mark as a PNG,
+drawn apart from the window, to check the drawing.)
+
 By hand, attach `play.log` and `play.prev.log` (the session before), from the
 player's data folder: `%APPDATA%\remodel` on Windows (paste it into the
 Explorer address bar), `~/Library/Application Support/remodel` on macOS,

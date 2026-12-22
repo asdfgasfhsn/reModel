@@ -44,6 +44,7 @@ mod ff;
 mod focus;
 mod gpustart;
 mod gputime;
+mod gundump;
 mod hints;
 mod inputcheck;
 mod joydump;
@@ -223,6 +224,13 @@ usage: remodel-play [options]
                      wheel or other device that cannot be bound. It must
                      be the only argument (docs/play.md, \"Controller
                      check\")
+  --gun-dump [SECS]  open no game: a full-screen window that asks for a few
+                     shots with each light gun and writes what every
+                     mouse-like device sends to gun-dump.txt in the data
+                     folder, for SECS seconds at most (default 180). It
+                     must be the only argument, but for `--shot FILE`
+                     after it: save its first frame with a mark as a PNG
+                     (docs/play.md, \"Controller check\")
   --perf-log [FILE]  print a line for each redraw that took longer to
                      emulate than its frames' share of real time, with
                      what the JITs did in it, and for each that came over
@@ -7947,6 +7955,11 @@ struct Opened {
 /// crash is for `gpustart`'s probe and its next-start fallback. Stops the
 /// player with every attempt listed when none works.
 fn open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool, overlay: bool) -> Opened {
+    try_open_gpu(el, window, perf_log, overlay).unwrap_or_else(|msg| panic!("{msg}"))
+}
+
+/// [`open_gpu`], with every attempt listed as the error.
+fn try_open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool, overlay: bool) -> Result<Opened, String> {
     // None: `--gpu-backend` or `WGPU_BACKEND` names the API, which is then
     // the only one.
     let list: Vec<Option<gpustart::Backend>> = match gpustart::candidates() {
@@ -8032,13 +8045,12 @@ fn open_gpu(el: &ActiveEventLoop, window: &Arc<Window>, perf_log: bool, overlay:
         match device {
             Ok((device, queue)) => {
                 gpustart::worked(&adapter.get_info());
-                return Opened { surface, adapter, device, queue, name, timing };
+                return Ok(Opened { surface, adapter, device, queue, name, timing });
             }
             Err(e) => fail(format!("{name}: the device was refused ({e})")),
         }
     }
-    let msg = gpustart::exhausted();
-    panic!("{msg}");
+    Err(gpustart::exhausted())
 }
 
 impl ApplicationHandler<Wake> for Play {
@@ -8604,6 +8616,19 @@ fn main() {
                 }),
             };
             std::process::exit(joydump::run(secs));
+        }
+    }
+    // `--gun-dump [SECS]`: a window of its own; no game, no settings.
+    {
+        let mut a = std::env::args().skip(1);
+        if a.next().as_deref() == Some("--gun-dump") {
+            std::process::exit(match gundump::args(&a.collect::<Vec<_>>()) {
+                Ok((secs, shot)) => gundump::run(secs, shot),
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    2
+                }
+            });
         }
     }
     // `--perf-check`: the player runs itself (`perfcheck`); `--perf-sweep`

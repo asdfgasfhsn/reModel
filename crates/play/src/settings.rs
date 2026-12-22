@@ -1074,7 +1074,9 @@ fn resolved() -> &'static (PathBuf, DataWhy) {
     DATA.get_or_init(|| {
         let r = romset::datadir::resolve();
         if let DataWhy::PortableFailed(e) = &r.1 {
-            eprintln!("warning: portable.txt found but {e}; using {} instead", r.0.display());
+            // (Without the user's name: `--gun-dump`'s output is for posting.)
+            let text = format!("warning: portable.txt found but {e}; using {} instead", r.0.display());
+            eprintln!("{}", crate::report::Redactor::current().apply(&text));
         }
         r
     })
