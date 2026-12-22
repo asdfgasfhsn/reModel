@@ -4439,8 +4439,10 @@ it ("A copy to hand out").
   around `=` are optional, CRLF line ends and a byte order mark are fine,
   a value may be in single or double quotes, `True` is `true`, a key given
   twice takes its last line, and `fullscreen` is on for `true`, `1`, `yes`
-  or `on`. (The player writes the file back as plain `key = value` lines
-  when a setting changes; sections and comments are not kept.)
+  or `on`. When a setting changes the player writes only that line: sections,
+  comments and other keys stay, and a new key goes after the last one the
+  player knows, or before the first section. The file may be a link, which
+  stays one; one that is read-only is not changed, and the player says so.
 
 ## Settings stress
 

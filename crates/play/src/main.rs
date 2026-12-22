@@ -8128,6 +8128,9 @@ impl ApplicationHandler<Wake> for Play {
             self.settings.gpu_backend = Some(b);
             self.settings.save();
         }
+        if let Some(e) = self.settings.save_failure() {
+            self.menu.error(format!("Settings not saved: {e}"));
+        }
         // However this returns, the loop waits next: a hang if a game or the
         // launcher is up and focused and the wait goes on.
         struct Park(bool);

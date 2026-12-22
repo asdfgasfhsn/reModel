@@ -1,6 +1,9 @@
 //! Settings kept at a chosen scope: where a value comes from, saving it for
 //! this game, a kind of cabinet, a board or every game, and going back to
 //! what is inherited. (No page uses it yet.)
+//!
+//! [`Settings::chain`] and [`Settings::places`] go through every game: they
+//! are for opening a list, not for every frame.
 #![allow(dead_code)]
 
 use super::{key_class, scope_takes, GameSettings, Layer, Preset, Settings, Source, KEYS, PRESET_KEYS};
@@ -51,22 +54,43 @@ pub struct Chain {
     pub source: Source,
 }
 
+/// A key that a save was about, in one file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub scope: Scope,
+    pub key: &'static str,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+/// Why a value saved is not what the game plays with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hidden {
+    pub key: &'static str,
+    /// The more specific place that says otherwise.
+    pub by: Source,
+    /// It says so by this picture style, not by a line of the key's own.
+    pub style: Option<Preset>,
+}
+
 /// What a save did.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Saved {
     pub written: Vec<&'static str>,
     /// Asked for, and not a key this scope takes.
     pub refused: Vec<&'static str>,
-    /// Saved, but the game still plays with what this says.
-    pub hidden: Vec<(&'static str, Source)>,
+    /// Saved, but the game plays with something else: which keys (a picture
+    /// style's rows too), and what sets them. None where that is the same.
+    pub hidden: Vec<Hidden>,
     /// It was saved, and the game's own lines could not be cleared: why.
     pub not_cleared: Option<String>,
-    /// What each file that was changed held for the keys that changed.
-    pub before: Vec<(Scope, &'static str, Option<String>)>,
-    /// The command line's values this ended.
-    cli: Layer,
-    /// The game had no file of its own before (a variant's).
-    made: bool,
+    /// What changed in each file. (With a picture style, all of its rows.)
+    pub changes: Vec<Change>,
+    set: String,
+    /// The command line's values this ended, and what the game plays with since.
+    cli: Vec<(String, String, String)>,
+    /// The variant whose file this made, and what it read from its parent's.
+    made: Option<(&'static str, Layer)>,
 }
 
 fn every_game() -> &'static [&'static Game] {
@@ -219,7 +243,8 @@ impl Settings {
     /// kept beside the old one: with it only the rows that differ from it are
     /// kept (Custom: all). `clear_narrower`: this game's own lines for those
     /// keys go, so that it plays with what was saved unless a scope between
-    /// says otherwise ([`Saved::hidden`]). An error means nothing changed.
+    /// says otherwise ([`Saved::hidden`]). The files are read again first. An
+    /// error means nothing was saved.
     pub fn save_at(
         &mut self,
         set: Option<&str>,
@@ -228,104 +253,171 @@ impl Settings {
         from: &GameSettings,
         clear_narrower: bool,
     ) -> Result<Saved, String> {
+        self.change(set, scope, keys, Some(from), clear_narrower)
+    }
+
+    /// Say nothing of `keys` at `scope` any more: what lies under it counts,
+    /// unless a more specific place says otherwise ([`Saved::hidden`]).
+    pub fn inherit_at(&mut self, set: Option<&str>, scope: Scope, keys: &[&str]) -> Result<Saved, String> {
+        self.change(set, scope, keys, None, false)
+    }
+
+    fn change(
+        &mut self,
+        set: Option<&str>,
+        scope: Scope,
+        keys: &[&str],
+        from: Option<&GameSettings>,
+        clear_narrower: bool,
+    ) -> Result<Saved, String> {
         let game = game(set)?;
         let (keys, refused) = keys_for(game, scope, keys)?;
-        let mut out = Saved { refused, made: self.no_file(set), ..Saved::default() };
+        let mut out = Saved { refused, set: set.unwrap_or("").to_string(), ..Saved::default() };
         if keys.is_empty() {
             return Ok(out);
         }
+        self.refresh(scope).map_err(|e| e.to_string())?;
+        let own_scope = game.map(|g| Scope::Game(g.id)).filter(|s| *s != scope);
+        let own_read = own_scope.map_or(Ok(()), |s| self.refresh(s));
         let was = self.layer_at(scope);
         let mut now = was.clone();
         drop_keys(&mut now, &keys);
         let styled = keys.contains(&"preset");
-        let like = style(from.preset, game);
-        for k in KEYS {
-            let row = styled && PRESET_KEYS.contains(&k);
-            let differs = from.preset == Preset::Custom || from.get(k) != like.get(k);
-            if if row { differs } else { keys.contains(&k) } {
-                now.insert(k.to_string(), from.get(k));
+        if let Some(from) = from {
+            let like = style(from.preset, game);
+            for k in KEYS {
+                let row = styled && PRESET_KEYS.contains(&k);
+                let differs = from.preset == Preset::Custom || from.get(k) != like.get(k);
+                if if row { differs } else { keys.contains(&k) } {
+                    now.insert(k.to_string(), from.get(k));
+                }
             }
         }
+        // What the change is about: a style's rows too.
+        let about: Vec<&'static str> =
+            KEYS.into_iter().filter(|k| keys.contains(k) || styled && PRESET_KEYS.contains(k)).collect();
         // The wider file first: a failure between the two loses nothing.
-        self.put(scope, now.clone())?;
-        note(&mut out.before, scope, &was, &now);
-        if let Some(g) = game.filter(|_| clear_narrower && !matches!(scope, Scope::Game(_))) {
-            let own = self.layer_at(Scope::Game(g.id));
+        self.put_noted(scope, now, &about, &mut out)?;
+        if let Some(s) = own_scope.filter(|_| clear_narrower) {
+            let own = self.layer_at(s);
             let mut rest = own.clone();
             drop_keys(&mut rest, &keys);
-            if rest != own {
-                match self.put(Scope::Game(g.id), rest.clone()) {
-                    Ok(()) => note(&mut out.before, Scope::Game(g.id), &own, &rest),
-                    Err(e) => out.not_cleared = Some(e),
-                }
-            }
+            let cleared = match own_read {
+                Err(e) => Err(e.to_string()),
+                Ok(()) if rest == own => Ok(()),
+                Ok(()) => self.put_noted(s, rest, &about, &mut out),
+            };
+            out.not_cleared = cleared.err();
         }
-        out.cli = self.cli.clone();
-        drop_keys(&mut self.cli, &keys);
-        out.cli.retain(|k, _| !self.cli.contains_key(k));
-        if let Some(g) = game {
-            let sources = self.resolve(g.id).1;
-            let of = |k: &'static str| (k, sources[KEYS.iter().position(|x| *x == k).expect("one of them")]);
-            out.hidden = keys.iter().map(|k| of(k)).filter(|h| h.1 != source(scope)).collect();
+        if from.is_some() {
+            let cli = self.cli.clone();
+            drop_keys(&mut self.cli, &keys);
+            let ended = cli.into_iter().filter(|(k, _)| !self.cli.contains_key(k)).collect::<Vec<_>>();
+            let plays = self.resolve(&out.set).0;
+            out.cli = ended.into_iter().map(|(k, v)| (k.clone(), v, plays.get(&k))).collect();
+        }
+        if game.is_some() {
+            out.hidden = self.hidden(&out.set.clone(), scope, &about);
         }
         out.written = keys;
         Ok(out)
     }
 
-    /// Say nothing of `keys` at `scope` any more: what lies under it counts.
-    pub fn inherit_at(&mut self, set: Option<&str>, scope: Scope, keys: &[&str]) -> Result<Saved, String> {
-        let (keys, refused) = keys_for(game(set)?, scope, keys)?;
-        let mut out = Saved { refused, made: self.no_file(set), ..Saved::default() };
+    /// Which of `keys` the game `set` plays with otherwise than the places up
+    /// to `scope` say.
+    fn hidden(&mut self, set: &str, scope: Scope, keys: &[&'static str]) -> Vec<Hidden> {
+        let game = romset::games::find(set).ok();
+        let mut layers = self.inherited_layers(set);
+        layers.push((self.game_layer(set).clone(), Source::Game));
+        layers.push((self.cli.clone(), Source::CommandLine));
+        let layers: Vec<(&Layer, Source)> = layers.iter().map(|(l, s)| (l, *s)).collect();
+        let upto = layers.iter().take_while(|l| l.1 as u8 <= source(scope) as u8).count();
+        let (said, _) = Self::stack(&layers[..upto], set);
+        let (plays, by) = Self::stack(&layers, set);
+        let mut out = Vec::new();
+        for key in keys {
+            let by = by[KEYS.iter().position(|k| k == key).expect("one of them")];
+            if by as u8 > source(scope) as u8 && plays.get(key) != said.get(key) {
+                let layer = layers.iter().find(|l| l.1 == by).expect("it set the key").0;
+                out.push(Hidden { key, by, style: says(layer, key, game).and_then(|v| v.1) });
+            }
+        }
+        out
+    }
+
+    /// [`Settings::put`], noting in `out` what it did to `keys`.
+    fn put_noted(&mut self, scope: Scope, now: Layer, keys: &[&'static str], out: &mut Saved) -> Result<(), String> {
         let was = self.layer_at(scope);
-        let mut now = was.clone();
-        drop_keys(&mut now, &keys);
-        if now != was {
-            self.put(scope, now.clone())?;
-            note(&mut out.before, scope, &was, &now);
-        }
-        out.written = keys;
-        Ok(out)
-    }
-
-    /// Put back what a save changed (and nothing else changed since). The
-    /// game's own lines come first, so that a failure between the two leaves
-    /// the game as it was. An error can leave the wider scope as saved.
-    pub fn undo(&mut self, saved: &Saved) -> Result<(), String> {
-        let mut scopes: Vec<Scope> = Vec::new();
-        for (s, ..) in saved.before.iter().rev() {
-            if !scopes.contains(s) {
-                scopes.push(*s);
-            }
-        }
-        for scope in scopes {
-            let mut l = self.layer_at(scope);
-            for (_, k, v) in saved.before.iter().filter(|b| b.0 == scope) {
-                match v {
-                    Some(v) => drop(l.insert(k.to_string(), v.clone())),
-                    None => drop(l.remove(*k)),
-                }
-            }
-            self.put(scope, l.clone())?;
-            // A variant that had no file reads its parent's again.
-            if let Scope::Game(id) = scope {
-                let file = self.game_file(id);
-                if saved.made && !self.no_write && self.parents(id).is_some_and(|p| p == l) && file.exists() {
-                    std::fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-                    self.games.remove(id);
-                }
-            }
-        }
-        self.cli.extend(saved.cli.clone());
+        let made = match scope {
+            Scope::Game(id) if super::parent_of(id).is_some() && !self.game_file(id).exists() => Some(id),
+            _ => None,
+        };
+        self.put(scope, now.clone(), keys)?;
+        out.made = made.map(|id| (id, was.clone())).or(out.made.take());
+        let of = |l: &Layer, k: &str| l.get(k).cloned();
+        out.changes.extend(keys.iter().map(|k| Change { scope, key: k, before: of(&was, k), after: of(&now, k) }));
         Ok(())
     }
 
-    /// What the parent of variant `id` has of its own.
-    fn parents(&mut self, id: &str) -> Option<Layer> {
-        super::parent_of(id).map(|p| self.game_layer(p).clone())
+    /// Put back what a save changed, in the files as they are now. A key that
+    /// was changed again since stays (a picture style and its rows as one):
+    /// those are returned. The game's own lines come first, so that a failure
+    /// between the two leaves the game as it was. An error can leave the wider
+    /// scope as saved.
+    pub fn undo(&mut self, saved: &Saved) -> Result<Vec<(Scope, &'static str)>, String> {
+        let mut scopes: Vec<Scope> = Vec::new();
+        for c in saved.changes.iter().rev() {
+            if !scopes.contains(&c.scope) {
+                scopes.push(c.scope);
+            }
+        }
+        let plays = self.resolve(&saved.set).0;
+        let mut kept = Vec::new();
+        for scope in scopes {
+            self.refresh(scope).map_err(|e| e.to_string())?;
+            let mut l = self.layer_at(scope);
+            let all: Vec<&Change> = saved.changes.iter().filter(|c| c.scope == scope).collect();
+            let again = |c: &Change| l.get(c.key) != c.after.as_ref();
+            let picture = |c: &Change| c.key == "preset" || PRESET_KEYS.contains(&c.key);
+            let styled = all.iter().any(|c| c.key == "preset") && all.iter().any(|c| picture(c) && again(c));
+            let (stay, back): (Vec<&Change>, Vec<&Change>) =
+                all.into_iter().partition(|c| again(c) || styled && picture(c));
+            kept.extend(stay.iter().filter(|c| c.before != c.after).map(|c| (scope, c.key)));
+            for c in &back {
+                match &c.before {
+                    Some(v) => drop(l.insert(c.key.to_string(), v.clone())),
+                    None => drop(l.remove(c.key)),
+                }
+            }
+            // A variant that had no file, and has nothing else in it now,
+            // reads its parent's again.
+            let made = saved.made.as_ref().filter(|(id, was)| scope == Scope::Game(id) && *was == l && !self.no_write);
+            if let Some((id, _)) = made.filter(|m| self.only_ours(m.0)) {
+                let file = self.game_file(id);
+                std::fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+                self.kept.forget(&file);
+                self.games.remove(*id);
+            } else {
+                self.put(scope, l, &back.iter().map(|c| c.key).collect::<Vec<_>>())?;
+            }
+        }
+        for (k, v, then) in &saved.cli {
+            if plays.get(k) == *then && !kept.iter().any(|s| s.1 == k) {
+                self.cli.entry(k.clone()).or_insert(v.clone());
+            }
+        }
+        Ok(kept)
     }
 
-    fn no_file(&self, set: Option<&str>) -> bool {
-        set.is_some_and(|s| !self.game_file(s).exists())
+    /// The set's file has nothing but settings and the player's own first line.
+    fn only_ours(&self, id: &str) -> bool {
+        let head = format!("# remodel-play settings for {id}");
+        let ours = |l: &str| {
+            l.trim().is_empty()
+                || l.starts_with(&head)
+                || super::lines(l).all(|(k, _)| KEYS.contains(&k)) && !l.starts_with(['#', ';', '['])
+        };
+        std::fs::read_to_string(self.game_file(id)).is_ok_and(|t| t.lines().all(ours))
     }
 
     fn layer_at(&mut self, scope: Scope) -> Layer {
@@ -336,20 +428,22 @@ impl Settings {
         }
     }
 
-    /// Make `now` a scope's settings, in its file and then here.
-    fn put(&mut self, scope: Scope, now: Layer) -> Result<(), String> {
+    /// Make `now` a scope's settings, in its file and then here; `named`: the
+    /// keys written whatever the file was thought to hold.
+    fn put(&mut self, scope: Scope, now: Layer, named: &[&str]) -> Result<(), String> {
         let text = |e: std::io::Error| e.to_string();
         match scope {
             Scope::Default => {
                 let was = std::mem::replace(&mut self.defaults, now);
-                self.try_save().map_err(|e| {
+                self.try_save(named).map_err(|e| {
                     self.defaults = was;
                     text(e)
                 })?;
             }
             Scope::Game(id) => {
-                self.try_save_game(id, &now).map_err(text)?;
-                self.games.insert(id.to_string(), now);
+                self.try_save_game(id, &now, named).map_err(text)?;
+                let was = self.games.insert(id.to_string(), now.clone());
+                self.follow(id, was.as_ref(), &now);
             }
             s => {
                 let name = s.name();
@@ -358,7 +452,8 @@ impl Settings {
                     let rows: String = now.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
                     let whole = format!("{head} (every game in it that sets nothing of its own)\n{rows}");
                     let file = self.scope_file(&name);
-                    self.kept.write(&file, &now, &whole, |l| l.starts_with(&head), None).map_err(text)?;
+                    let ours = |l: &str| l.starts_with(&head);
+                    self.kept.write(&file, &now, named, &whole, ours, None).map_err(text)?;
                 }
                 self.scopes.insert(name, now);
             }
@@ -381,12 +476,6 @@ fn keys_for(
         return Err(format!("{k} is not a game setting"));
     }
     Ok(KEYS.iter().filter(|k| keys.contains(k)).partition(|k| takes(scope, k)))
-}
-
-/// What `was` held of the keys that are another in `now`.
-fn note(to: &mut Vec<(Scope, &'static str, Option<String>)>, scope: Scope, was: &Layer, now: &Layer) {
-    let changed = KEYS.iter().filter(|k| was.get(**k) != now.get(**k));
-    to.extend(changed.map(|k| (scope, *k, was.get(*k).cloned())));
 }
 
 #[cfg(test)]
@@ -422,7 +511,7 @@ mod tests {
         s.save_at(DAYTONA, Scope::Game("daytona"), &["sfx_db"], &with(&[("sfx_db", "4")]), true).unwrap();
         // Every game: this game's own line goes, the kind's still wins.
         let r = s.save_at(DAYTONA, Scope::Default, &["sfx_db"], &with(&[("sfx_db", "6")]), true).unwrap();
-        assert_eq!(r.hidden, [("sfx_db", Source::Cabinet)]);
+        assert_eq!(r.hidden, [Hidden { key: "sfx_db", by: Source::Cabinet, style: None }]);
         assert!(!d.join("daytona/settings.txt").exists());
         // The same as read from the files.
         for mut s in [s.clone(), kept_in(&d)] {
@@ -439,7 +528,8 @@ mod tests {
             assert_eq!((c.value.as_str(), c.source), (built_in.as_str(), Source::Cabinet));
         }
         let r = s.inherit_at(DAYTONA, DRIVING, &["sfx_db"]).unwrap();
-        assert_eq!(r.before, [(DRIVING, "sfx_db", Some(built_in))]);
+        let gone = Change { scope: DRIVING, key: "sfx_db", before: Some(built_in), after: None };
+        assert_eq!(r.changes, [gone]);
         assert!(!d.join("scopes/kind-driving.txt").exists(), "nothing left in it");
         assert_eq!(s.resolve("daytona").0.get("sfx_db"), "6");
         assert!(s.chain(DAYTONA, "vrr").is_none() && s.chain(Some("nope"), "aa").is_none());
@@ -547,7 +637,7 @@ mod tests {
         for scope in [Scope::Game(set), Scope::Default] {
             let r = s.save_at(Some(set), scope, &["aa"], &with(&[("aa", "8")]), true).unwrap();
             assert!(text(&d, &format!("{set}/settings.txt")).contains("sfx_db = 4"), "its parent's, from now its own");
-            s.undo(&r).unwrap();
+            assert!(s.undo(&r).unwrap().is_empty());
             assert!(!d.join(set).join("settings.txt").exists());
             assert_eq!(s.resolve(set), was);
         }
@@ -571,8 +661,133 @@ mod tests {
         std::fs::create_dir(&own).unwrap();
         let r = s.save_at(DAYTONA, Scope::Default, &["aa"], &with(&[("aa", "8")]), true).unwrap();
         assert!(r.not_cleared.is_some());
-        assert_eq!((r.hidden, s.resolve("daytona").0.get("aa")), (vec![("aa", Source::Game)], "0".into()));
+        assert_eq!((r.hidden[0].by, s.resolve("daytona").0.get("aa")), (Source::Game, "0".into()));
         assert!(text(&d, "play-settings.txt").contains("aa = 8"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// A file changed by hand, or by another player, while this one runs.
+    #[test]
+    fn a_named_save_writes_whatever_the_file_says_by_now() {
+        let d = folder("scoped-stale");
+        let file = d.join("scopes/kind-driving.txt");
+        let write = |t: &str| std::fs::write(&file, t).unwrap();
+        let mut s = kept_in(&d);
+        let aa = |v: &str| with(&[("aa", v)]);
+        s.save_at(DAYTONA, DRIVING, &["aa"], &aa("4"), true).unwrap();
+        write("aa = 8\nsfx_db = 4\n");
+        s.save_at(DAYTONA, DRIVING, &["aa"], &aa("4"), true).unwrap();
+        assert_eq!(text(&d, "scopes/kind-driving.txt"), "aa = 4\nsfx_db = 4\n");
+        assert_eq!(s.resolve("daytona").0.get("sfx_db"), "4", "and what it says counts");
+        write("aa = 8\nsfx_db = 4\nbloom = junk\n");
+        let r = s.inherit_at(DAYTONA, DRIVING, &["aa", "bloom"]).unwrap();
+        assert_eq!(text(&d, "scopes/kind-driving.txt"), "sfx_db = 4\n");
+        assert_eq!(r.changes.iter().find(|c| c.key == "aa").unwrap().before.as_deref(), Some("8"));
+        assert!(s.undo(&r).unwrap().is_empty());
+        assert!(text(&d, "scopes/kind-driving.txt").contains("aa = 8"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn an_undo_leaves_what_was_changed_since() {
+        let d = folder("scoped-undo-later");
+        let mut s = kept_in(&d);
+        let own = Scope::Game("daytona");
+        s.cli.insert("aa".into(), "2".into());
+        let r = s.save_at(DAYTONA, own, &["aa", "sfx_db"], &with(&[("aa", "4"), ("sfx_db", "4")]), true).unwrap();
+        s.save_at(DAYTONA, own, &["aa"], &with(&[("aa", "8")]), true).unwrap();
+        assert_eq!(s.undo(&r).unwrap(), [(own, "aa")]);
+        assert_eq!((s.resolve("daytona").0.get("aa"), s.layer_at(own).len()), ("8".into(), 1));
+        // A style and its rows are one: no old row comes back beside a new style.
+        s.save_at(DAYTONA, own, &["aa"], &with(&[("aa", "8")]), true).unwrap();
+        let game = romset::games::find("daytona").ok();
+        let styled = |p| style(p, game);
+        let r = s.save_at(DAYTONA, own, &["preset"], &styled(Preset::Crt), true).unwrap();
+        let other = Preset::ALL.into_iter().find(|p| ![Preset::Crt, Preset::Custom].contains(p)).unwrap();
+        s.save_at(DAYTONA, own, &["preset"], &styled(other), true).unwrap();
+        let was = s.layer_at(own);
+        assert!(s.undo(&r).unwrap().contains(&(own, "preset")));
+        assert_eq!(s.layer_at(own), was);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_variants_file_goes_again_only_if_the_save_made_it() {
+        let d = folder("scoped-variant");
+        std::fs::create_dir_all(d.join("daytona")).unwrap();
+        std::fs::write(d.join("daytona/settings.txt"), "aa = 4\n").unwrap();
+        let mut s = kept_in(&d);
+        let set = romset::variants::all().iter().find(|v| super::super::parent_of(v.id) == Some("daytona")).unwrap().id;
+        let (own, file) = (Scope::Game(set), d.join(set).join("settings.txt"));
+        // Its parent's value: no key changes, and a file is there.
+        let r = s.save_at(Some(set), own, &["aa"], &with(&[("aa", "4")]), true).unwrap();
+        assert!(file.exists());
+        s.save_at(DAYTONA, Scope::Game("daytona"), &["aa"], &with(&[("aa", "8")]), true).unwrap();
+        assert_eq!(s.resolve(set).0.get("aa"), "4", "its own");
+        s.undo(&r).unwrap();
+        assert!(!file.exists());
+        assert_eq!(s.resolve(set).0.get("aa"), "8", "its parent's of now");
+        // With something else in it by then, it stays.
+        for later in ["# mine\n", "sfx_db = 4\n"] {
+            let r = s.save_at(Some(set), own, &["aa"], &with(&[("aa", "0")]), true).unwrap();
+            std::fs::write(&file, text(&d, &format!("{set}/settings.txt")) + later).unwrap();
+            s.undo(&r).unwrap();
+            assert!(text(&d, &format!("{set}/settings.txt")).ends_with(later));
+            std::fs::remove_file(&file).unwrap();
+            s = kept_in(&d);
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn what_still_wins_over_a_save_is_told_with_its_style() {
+        let mut s = Settings { no_write: true, ..Settings::default() };
+        let own = Scope::Game("daytona");
+        let game = romset::games::find("daytona").ok();
+        let crt = style(Preset::Crt, game);
+        s.save_at(DAYTONA, own, &["preset"], &crt, true).unwrap();
+        // A row under a game's own style; the same value there is not worth a word.
+        let off = &GameSettings::default().get("crt");
+        assert_ne!(crt.get("crt"), *off);
+        let r = s.save_at(DAYTONA, DRIVING, &["crt"], &with(&[("crt", off)]), false).unwrap();
+        assert_eq!(r.hidden, [Hidden { key: "crt", by: Source::Game, style: Some(Preset::Crt) }]);
+        assert!(s.save_at(DAYTONA, DRIVING, &["crt"], &crt, false).unwrap().hidden.is_empty());
+        // Going back to what is inherited is hidden the same way.
+        assert_eq!(s.inherit_at(DAYTONA, DRIVING, &["crt"]).unwrap().hidden.len(), 1);
+        // A style for every game, under one row of the kind's.
+        s.inherit_at(DAYTONA, own, &["preset"]).unwrap();
+        s.save_at(DAYTONA, DRIVING, &["crt"], &with(&[("crt", off)]), true).unwrap();
+        let r = s.save_at(DAYTONA, Scope::Default, &["preset"], &crt, true).unwrap();
+        assert_eq!(r.hidden, [Hidden { key: "crt", by: Source::Cabinet, style: None }]);
+    }
+
+    #[test]
+    fn nothing_is_written_when_nothing_may_be() {
+        let d = folder("scoped-no-write");
+        std::fs::create_dir_all(d.join("daytona")).unwrap();
+        std::fs::write(d.join("daytona/settings.txt"), "aa = 4\n").unwrap();
+        std::fs::write(d.join("play-settings.txt"), "sfx_db = 4\n").unwrap();
+        let files = || {
+            let list = |p: &Path| std::fs::read_dir(p).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
+            let mut v = [list(&d), list(&d.join("daytona"))].concat();
+            v.sort();
+            v.into_iter().map(|p| (std::fs::read_to_string(&p).ok(), p)).collect::<Vec<_>>()
+        };
+        let mut s = Settings { no_write: true, ..kept_in(&d) };
+        let set = romset::variants::all().iter().find(|v| super::super::parent_of(v.id) == Some("daytona")).unwrap().id;
+        let (was, before) = (files(), (s.resolve("daytona"), s.resolve(set)));
+        let mut done = Vec::new();
+        for (set, scope) in [("daytona", Scope::Default), ("daytona", DRIVING), (set, Scope::Game(set)), (set, FAMILY)]
+        {
+            done.push(
+                s.save_at(Some(set), scope, &["aa", "sfx_db"], &with(&[("aa", "8"), ("sfx_db", "6")]), true).unwrap(),
+            );
+            assert_eq!(s.resolve(set).0.get("aa"), "8");
+        }
+        done.push(s.inherit_at(DAYTONA, DRIVING, &["aa"]).unwrap());
+        done.iter().rev().for_each(|r| assert!(s.undo(r).unwrap().is_empty()));
+        assert_eq!((s.resolve("daytona"), s.resolve(set)), before);
+        assert_eq!(files(), was);
         std::fs::remove_dir_all(d).unwrap();
     }
 }

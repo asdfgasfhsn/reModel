@@ -1489,16 +1489,25 @@ impl Settings {
 
     /// Keep the settings (not the command line's).
     pub fn save(&self) {
-        if let Err(e) = self.try_save() {
+        let r = self.try_save(&[]);
+        if let Err(e) = &r {
             eprintln!("warning: the settings could not be saved: {e}");
         }
+        self.kept.ended(r);
     }
 
-    fn try_save(&self) -> std::io::Result<()> {
+    /// Why a save failed, once for each reason: for the player to be told.
+    pub fn save_failure(&self) -> Option<String> {
+        self.kept.untold()
+    }
+
+    /// Write the settings; `named`: the keys written whatever the file was
+    /// thought to hold.
+    fn try_save(&self, named: &[&str]) -> std::io::Result<()> {
         if self.no_write {
             return Ok(());
         }
-        self.kept.write(&self.at("play-settings.txt"), &self.entries(), &self.text(), |_| false, None)
+        self.kept.write(&self.at("play-settings.txt"), &self.entries(), named, &self.text(), |_| false, None)
     }
 
     /// A file in the folder the settings are kept in.
@@ -1553,7 +1562,8 @@ impl Settings {
     /// The settings `set` plays with, and where each came from (by
     /// `KEYS` order).
     pub fn resolve(&mut self, set: &str) -> (GameSettings, [Source; KEYS.len()]) {
-        let own = self.game_layer(set).clone();
+        // (No game: `<data dir>/settings.txt` is nobody's.)
+        let own = if set.is_empty() { Layer::new() } else { self.game_layer(set).clone() };
         let mut layers = self.inherited_layers(set);
         layers.push((own, Source::Game));
         layers.push((self.cli.clone(), Source::CommandLine));
@@ -1628,12 +1638,13 @@ impl Settings {
     /// for all games). A changed setting the command line gave is the
     /// player's from then on. Saves what changed.
     pub fn edit(&mut self, set: &str, new: &GameSettings) {
+        let was = self.game_layer(set).clone();
         let (all, game) = self.apply_edit(set, new, false);
         if all {
             self.save();
         }
         if game {
-            self.save_game(set);
+            self.save_game(set, &was, &[]);
         }
     }
 
@@ -1708,11 +1719,10 @@ impl Settings {
     /// Drop `keys` from `set`'s own settings (a row's "reset to system").
     /// Saves.
     pub fn reset_keys(&mut self, set: &str, keys: &[&str]) {
-        let own = self.game_layer(set);
-        for k in keys {
-            own.remove(*k);
-        }
-        self.save_game(set);
+        self.reread(set);
+        let was = self.game_layer(set).clone();
+        self.game_layer(set).retain(|k, _| !keys.contains(&k.as_str()));
+        self.save_game(set, &was, keys);
     }
 
     /// How many of `set`'s settings differ from the system's, as the
@@ -1743,19 +1753,99 @@ impl Settings {
 
     /// Drop `set`'s own settings: it plays with the defaults for all games.
     pub fn reset_game(&mut self, set: &str) {
-        self.game_layer(set).clear();
-        self.save_game(set);
+        self.reread(set);
+        let was = std::mem::take(self.game_layer(set));
+        self.save_game(set, &was, &KEYS);
     }
 
-    fn save_game(&mut self, set: &str) {
-        let own = self.game_layer(set).clone();
-        if let Err(e) = self.try_save_game(set, &own) {
-            eprintln!("warning: {set}'s settings could not be saved: {e}");
+    /// Before keys of `set`'s go: what else its file says by now. (One that
+    /// can't be read can't be saved either, which says why.)
+    fn reread(&mut self, set: &str) {
+        if let Ok(g) = romset::games::find(set) {
+            let _ = self.refresh(Scope::Game(g.id));
         }
     }
 
-    /// Write `own` as `set`'s own settings.
-    fn try_save_game(&self, set: &str, own: &Layer) -> std::io::Result<()> {
+    /// Keep `set`'s own settings, which were `was`; `named` as in
+    /// [`Settings::try_save`].
+    fn save_game(&mut self, set: &str, was: &Layer, named: &[&str]) {
+        let own = self.game_layer(set).clone();
+        let r = self.try_save_game(set, &own, named);
+        if let Err(e) = &r {
+            eprintln!("warning: {set}'s settings could not be saved: {e}");
+        }
+        self.kept.ended(r);
+        self.follow(set, Some(was), &own);
+    }
+
+    /// `parent`'s own settings went from `was` to `now`: so did those of its
+    /// variants that read its file.
+    fn follow(&mut self, parent: &str, was: Option<&Layer>, now: &Layer) {
+        let same = |l: &Layer| was.is_none_or(|w| w == l);
+        let reads = |id: &&String| parent_of(id) == Some(parent) && !self.game_file(id).exists();
+        let ids: Vec<String> = self.games.iter().filter(|(id, l)| same(l) && reads(id)).map(|g| g.0.clone()).collect();
+        self.games.extend(ids.into_iter().map(|id| (id, now.clone())));
+    }
+
+    /// Read a scope's file again: what was written there meanwhile counts,
+    /// under what was changed here and could not be saved.
+    fn refresh(&mut self, scope: Scope) -> std::io::Result<()> {
+        if self.no_write {
+            return Ok(());
+        }
+        let name = scope.name();
+        let (file, src) = match scope {
+            Scope::Default => (self.at("play-settings.txt"), None),
+            Scope::Game(id) => (self.game_file(id), None),
+            Scope::BoardFamily(_) => (self.scope_file(&name), Some(Source::BoardFamily)),
+            Scope::BoardRevision(_) => (self.scope_file(&name), Some(Source::BoardRevision)),
+            Scope::Cabinet(_) => (self.scope_file(&name), Some(Source::Cabinet)),
+        };
+        if let Scope::Game(id) = scope {
+            if let Some(p) = romset::games::find(id).ok().and_then(|g| g.parent).filter(|_| !file.exists()) {
+                self.refresh(Scope::Game(p))?;
+                let l = self.game_layer(p).clone();
+                self.games.insert(id.to_string(), l);
+                return Ok(());
+            }
+        }
+        let text = keep::read(&file)?.unwrap_or_default();
+        let mut now = match src {
+            Some(src) => scope_from_text(&file, &text, src),
+            None => layer(&file, lines(&text)),
+        };
+        let here = match scope {
+            Scope::Default => Some(self.defaults.clone()),
+            Scope::Game(id) => self.games.get(id).cloned(),
+            _ => self.scopes.get(&name).cloned(),
+        };
+        let mut base = held(&text, |k| src.is_none_or(|s| scope_takes(s, k)));
+        if let Some(mut was) = self.kept.held(&file) {
+            // (The rest of `play-settings.txt` stays as it was read.)
+            base.extend(was.iter().filter(|(k, _)| key_class(k).is_none()).map(|(k, v)| (k.clone(), v.clone())));
+            migrate_temporal(&mut was);
+            for k in KEYS {
+                match here.as_ref().map(|l| l.get(k)).filter(|v| *v != was.get(k)) {
+                    Some(Some(v)) => drop(now.insert(k.to_string(), v.clone())),
+                    Some(None) => drop(now.remove(k)),
+                    None => {}
+                }
+            }
+        }
+        self.kept.read(&file, base);
+        match scope {
+            Scope::Default => self.defaults = now,
+            Scope::Game(id) => {
+                self.games.insert(id.to_string(), now.clone());
+                self.follow(id, here.as_ref(), &now);
+            }
+            _ => drop(self.scopes.insert(name, now)),
+        }
+        Ok(())
+    }
+
+    /// Write `own` as `set`'s own settings; `named` as in [`Settings::try_save`].
+    fn try_save_game(&self, set: &str, own: &Layer, named: &[&str]) -> std::io::Result<()> {
         if self.no_write {
             return Ok(());
         }
@@ -1768,7 +1858,8 @@ impl Settings {
         // bring the parent's back.
         let none = format!("{head}: none of its own (not its parent's either)\n");
         let keep = parent_of(set).is_some_and(|q| self.game_file(q).exists());
-        self.kept.write(&self.game_file(set), own, &text, |l| l.starts_with(&head), keep.then_some(&none))
+        let ours = |l: &str| l.starts_with(&head);
+        self.kept.write(&self.game_file(set), own, named, &text, ours, keep.then_some(&none))
     }
 }
 
@@ -1798,19 +1889,28 @@ pub fn load_bindings(game: &'static romset::Game, profile: &Profile) -> romset::
 
 /// Keep the player's changes (removing the file when there are none).
 pub fn save_bindings(game: &romset::Game, b: &romset::Bindings) {
+    use crate::joy::devices::{remove_whole, write_whole};
+    let tell = |r: std::io::Result<()>| {
+        if let Err(e) = r {
+            eprintln!("warning: {}'s controls could not be saved: {e}", game.id);
+        }
+    };
     let p = bindings_path(game);
     let text = b.overrides();
     if text.is_empty() {
         // Keep an empty file for a variant whose parent has remaps, so the parent's don't return.
         if game.parent.is_some_and(|q| data_dir().join(q).join("controls.txt").exists()) {
-            write(&p, &format!("# remodel-play controls for {}: the defaults (not its parent's remaps)\n", game.id));
-        } else {
-            let _ = std::fs::remove_file(p);
+            tell(write_whole(
+                &p,
+                &format!("# remodel-play controls for {}: the defaults (not its parent's remaps)\n", game.id),
+            ));
+        } else if p.exists() {
+            tell(remove_whole(&p));
         }
         return;
     }
     let text = format!("# remodel-play controls for {} (only changes from its defaults)\n{text}", game.id);
-    let _ = crate::joy::devices::write_whole(&p, &text);
+    tell(write_whole(&p, &text));
 }
 
 #[cfg(test)]
@@ -1860,7 +1960,8 @@ mod tests {
             let mut s = kept_in(&d);
             s.game_layer("daytona");
             s.save();
-            s.save_game("daytona");
+            let own_was = s.game_layer("daytona").clone();
+            s.save_game("daytona", &own_was, &[]);
             assert_eq!((read(&all), read(&own)), was, "nothing changed");
             // Changed by hand while the player runs, then something else here.
             std::fs::write(&all, was.0.replace("aa = 4", "aa = 8")).unwrap();
@@ -1871,7 +1972,9 @@ mod tests {
             s.reset_game("daytona");
             assert_eq!(own.exists(), !mark.is_empty(), "nothing of the player's is left, the rest stays");
             if own.exists() {
-                assert!(read(&own).ends_with(mark) && !read(&own).contains("sfx_db"));
+                // (Every line with a key of the player's goes, junk too.)
+                let mark = mark.replace("render = junk\r\n", "");
+                assert!(read(&own).ends_with(&mark) && !read(&own).contains("sfx_db"));
             }
             std::fs::write(&own, &was.1).unwrap();
         }
@@ -1884,8 +1987,55 @@ mod tests {
         // What can't be read is not written over.
         std::fs::write(&all, [b'a', 0xff]).unwrap();
         s.vrr = true;
-        assert!(s.try_save().is_err());
+        assert!(s.try_save(&[]).is_err());
         assert_eq!(std::fs::read(&all).unwrap(), [b'a', 0xff]);
+        // Told once, and again only after a save that worked.
+        s.save();
+        assert!(s.save_failure().is_some_and(|e| e.contains("play-settings.txt")));
+        s.save();
+        assert_eq!(s.save_failure(), None);
+        std::fs::write(&all, "").unwrap();
+        s.save();
+        std::fs::write(&all, [b'a', 0xff]).unwrap();
+        s.save();
+        assert!(s.save_failure().is_some() && s.save_failure().is_none());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// What is reset goes from the file as it is by then, and nothing else.
+    #[test]
+    fn a_reset_reads_the_file_again_and_a_variant_follows_its_parent() {
+        let d = folder("settings-reset");
+        let own = d.join("daytona/settings.txt");
+        let set = romset::variants::all().iter().find(|v| parent_of(v.id) == Some("daytona")).unwrap().id;
+        std::fs::create_dir_all(d.join("daytona")).unwrap();
+        std::fs::write(&own, "aa = 4\n").unwrap();
+        let mut s = kept_in(&d);
+        assert_eq!((s.resolve("daytona").0.get("aa"), s.resolve(set).0.get("aa")), ("4".into(), "4".into()));
+        std::fs::write(&own, "aa = 8\nsfx_db = 4\nmine = 1\n").unwrap();
+        s.reset_keys("daytona", &["aa"]);
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), "sfx_db = 4\nmine = 1\n");
+        assert_eq!((s.resolve("daytona").0.get("sfx_db"), s.resolve(set).0.get("sfx_db")), ("4".into(), "4".into()));
+        let mut v = s.resolve("daytona").0;
+        assert!(v.set("sfx_db", "6"));
+        s.edit("daytona", &v);
+        assert_eq!(s.resolve(set).0.get("sfx_db"), "6", "it plays with its parent's");
+        std::fs::write(&own, "aa = 8\nmine = 1\n").unwrap();
+        s.reset_game("daytona");
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), "mine = 1\n");
+        assert!(s.game_layer("daytona").is_empty() && s.game_layer(set).is_empty());
+        // One that could not be saved is still in force after a file is read again.
+        std::fs::remove_file(&own).unwrap();
+        std::fs::create_dir(&own).unwrap();
+        assert!(v.set("sfx_db", "4"));
+        s.edit("daytona", &v);
+        std::fs::remove_dir(&own).unwrap();
+        std::fs::write(&own, "aa = 8\n").unwrap();
+        s.reset_keys("daytona", &["bezel"]);
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), "aa = 8\nsfx_db = 4\n");
+        // With no game there is no game's file to read.
+        std::fs::write(d.join("settings.txt"), "sfx_db = 4\n").unwrap();
+        assert_ne!(s.resolve("").0.get("sfx_db"), "4");
         std::fs::remove_dir_all(d).unwrap();
     }
 
