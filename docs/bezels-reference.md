@@ -405,9 +405,11 @@ loaded); `wide = wings` only makes Wings the Auto fill, and the Side fill row
 can pick Wings on any frame that ships wing art. **Wings** are drawn when the picture is held, or when the frame
 leaves at least 5% of the window's width on each side (a side narrower than
 the wing shows the wing's inner part). The **marquee** keeps the stricter
-rule: the picture held, or a fifth of the width each side. Held
-includes Fill the screen on a 16:9 display, where a frame's picture is
-narrower than the window: a marquee there takes its height from the picture. (A frame on a 21:9 display
+rule: the picture held, or a fifth of the width each side. Where the
+picture is asked to fill the window (Fill the screen, or a shape that is the
+window's own) a marquee takes nothing from it: it is drawn only if the
+frame leaves room for it above and below. With 4:3 or 16:9 on a wider
+display it takes its height from the picture. (A frame on a 21:9 display
 leaves from a few percent to about 12% each side, by frame, and gets its
 wings where that is 5% or more, or where the picture is held.) The room is judged from the window's size alone, so a given size
 always draws the same and a resize cannot flicker between two. With less

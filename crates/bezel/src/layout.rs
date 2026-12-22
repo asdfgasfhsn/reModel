@@ -55,13 +55,17 @@ pub fn wings_drawn(art: &Art, fit: Fit, w: u32, h: u32, pa: f32, capped: bool) -
 
 /// Pixels reserved above the frame for the marquee (`marquee`: its loaded size): only with the
 /// fill Wings in effect and the picture held to the cap or `MARQUEE_ROOM` free each side, at
-/// most 12% of the height and a size that keeps the sign well inside the frame's width.
+/// most 12% of the height and a size that keeps the sign well inside the frame's width. Where
+/// the picture is asked to fill the window (`fills`: `asks_to_fill`) the sign takes nothing
+/// from it: it is drawn only if the frame leaves that much room above and below anyway.
+#[allow(clippy::too_many_arguments)]
 pub fn marquee_top(
     art: &Art,
     fit: Fit,
     (w, h): (u32, u32),
     pa: f32,
     capped: bool,
+    fills: bool,
     fill_wings: bool,
     marquee: Option<[usize; 2]>,
 ) -> f32 {
@@ -73,7 +77,18 @@ pub fn marquee_top(
         return 0.0;
     }
     let ar = m[0] as f32 / m[1] as f32;
-    (h as f32 * 0.12).min(l.fr[2] * 0.6 / ar).floor()
+    let top = (h as f32 * 0.12).min(l.fr[2] * 0.6 / ar).floor();
+    // (The frame is centred: what is free is above and below it.)
+    if fills && h as f32 - l.fr[3] < top {
+        return 0.0;
+    }
+    top
+}
+
+/// Whether a picture of shape `pa` is asked to fill a `w` x `h` window: Screen shape Fill the
+/// screen (`solve`), or another shape in a window of that shape.
+pub fn asks_to_fill(pa: f32, solve: bool, (w, h): (u32, u32)) -> bool {
+    solve || (h > 0 && (pa * h as f32 / w.max(1) as f32 - 1.0).abs() < 1e-3)
 }
 
 /// How the frame meets a picture whose shape differs from its window's

@@ -370,7 +370,7 @@ The keys are a stable contract. Rectangles are `{x, y, w, h}` in window pixels.
 | `capped` | the picture was held short of the shape asked for (by more than two art pixels of the window's height): As made, no spans, or past the widening limit |
 | `extension` | only with `fit` `follow`: `art_px` (art pixels added to the window's width), `scale` (window pixels an art pixel), `window_shape` (the widened window, width over height) and `rows`, each `{y: [top, bottom], art_y: [top, bottom], edges: [[x, art x], ...]}`: the pieces a row of art is drawn in, left to right (art x running backwards is a folded span; two edges at one x are a jump) |
 | `wings` | the wings are drawn: the fill is Wings (Side fill, else the sidecar's `wide = wings`), a wing loaded and its shape accepted, and the picture capped or at least 5% of the width free each side |
-| `marquee` | the marquee is drawn (wings, and capped or 20% free each side) |
+| `marquee` | the marquee is drawn (wings, and capped or 20% free each side; where the picture is asked to fill the window, only if the frame leaves the height free) |
 | `top` | pixels reserved above the frame for the marquee (0 without one); `frame` and `picture` are laid out below it |
 | `frame`, `picture` | the frame's outer rectangle and the game picture |
 | `lamps`, `images` | name to rectangle; a lamp the picture overlaps is cut as the player cuts it, one wholly inside it is left out; none with `fit` `plain` |

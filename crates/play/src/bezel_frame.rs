@@ -253,6 +253,8 @@ pub struct Plan {
     pub base: Fill,
     /// The picture was held to the stretch limit (the display is wider).
     pub capped: bool,
+    /// The picture is asked to fill the window: a marquee takes nothing from it.
+    pub fills: bool,
 }
 
 #[cfg(test)]
@@ -663,6 +665,7 @@ impl Frame {
             fill: self.fill_for(surround, choice),
             base,
             capped: bezel::layout::held_short(&self.art, aspect, asked),
+            fills: bezel::layout::asks_to_fill(pa, solve, size),
         })
     }
 
@@ -702,7 +705,8 @@ impl Frame {
     /// Pixels reserved above the frame for the marquee (`bezel::layout::marquee_top`).
     fn top(&self, plan: Plan, w: u32, h: u32) -> f32 {
         let m = self.sources.marquee.as_ref().map(|m| [m.size[0] as usize, m.size[1] as usize]);
-        bezel::layout::marquee_top(&self.art, plan.fit, (w, h), plan.aspect, plan.capped, plan.fill == Fill::Wings, m)
+        let wings = plan.fill == Fill::Wings;
+        bezel::layout::marquee_top(&self.art, plan.fit, (w, h), plan.aspect, plan.capped, plan.fills, wings, m)
     }
 
     #[cfg(test)]
@@ -1421,7 +1425,14 @@ mod tests {
         };
         let g = Frame::new("g.png".into(), art(1600, 900, (0, 0, 1600, 900)), sc, extras, None);
         // The art as authored (Made), centred, leaves the rest of a wider window.
-        let made = Plan { fit: Fit::Made, aspect: 16.0 / 9.0, fill: Fill::Wings, base: Fill::Dark, capped: false };
+        let made = Plan {
+            fit: Fit::Made,
+            aspect: 16.0 / 9.0,
+            fill: Fill::Wings,
+            base: Fill::Dark,
+            capped: false,
+            fills: false,
+        };
         let room = g.side_space(made, 3680, 1600);
         assert!(room > 3680.0 * WING_ROOM && room < 3680.0 * MARQUEE_ROOM, "{room}");
         assert_eq!(g.fill_in(made, 3680, 1600), Fill::Wings);
@@ -2138,7 +2149,14 @@ mod tests {
         let ex = Extras { wings: [None, Some((wing, true, false))], marquee: None, images: None };
         let f = Frame::new("f.png".into(), art(1600, 1100, (200, 100, 1400, 1000)), Sidecar::default(), ex, None);
         // A plain frame 60 pixels narrower than the window: 30 pixels a side.
-        let plan = Plan { fit: Fit::Procedural, aspect: 1.0624, fill: Fill::Wings, base: Fill::Dark, capped: true };
+        let plan = Plan {
+            fit: Fit::Procedural,
+            aspect: 1.0624,
+            fill: Fill::Wings,
+            base: Fill::Dark,
+            capped: true,
+            fills: false,
+        };
         let draw = f.draw(plan, 1200, 1080, true).unwrap();
         assert_eq!(draw.params[2], 2.0, "the right wing only");
         assert!((draw.params[8] - 30.0).abs() < 1.0, "{:?}", &draw.params[8..12]);
@@ -2223,7 +2241,14 @@ mod tests {
         let mut a = art(1600, 900, (200, 100, 1400, 800));
         a.win.x0 = f32::NAN;
         let f = Frame::new("n.png".into(), a, Sidecar::default(), Extras::default(), None);
-        let plan = Plan { fit: Fit::Stretch, aspect: 16.0 / 9.0, fill: Fill::Dark, base: Fill::Dark, capped: false };
+        let plan = Plan {
+            fit: Fit::Stretch,
+            aspect: 16.0 / 9.0,
+            fill: Fill::Dark,
+            base: Fill::Dark,
+            capped: false,
+            fills: false,
+        };
         assert!(f.draw(plan, 1920, 1080, false).is_none());
     }
 
