@@ -771,7 +771,7 @@ pub struct Job {
 
 /// The photo's images: the geometry for each (raster stream, lighting
 /// side channel), kept in `cache` for the same frame, camera and blur.
-pub type Shots = Vec<(Vec<u32>, Option<std::sync::Arc<model2::light::Frame>>)>;
+pub type Shots = Vec<(model2::smooth::Drawing, Option<std::sync::Arc<model2::light::Frame>>)>;
 
 /// What `shots` were made for.
 #[derive(Clone, PartialEq)]
@@ -855,7 +855,10 @@ pub fn draw(
                     })
                     .collect()
             }
-            None => vec![(f.stream().to_vec(), f.light_frame().cloned())],
+            None => {
+                let own = model2::smooth::Drawing { stream: f.stream().to_vec(), z_low: f.z_low().to_vec() };
+                vec![(own, f.light_frame().cloned())]
+            }
         };
         core.photo_shots = Some((key, shots));
     }
@@ -869,8 +872,10 @@ pub fn draw(
     let crate::draw::Core { frame, renderer, photo_shots, .. } = core;
     let shots = &photo_shots.as_ref().unwrap().1;
     let points = frame.points();
-    let list: Vec<gpu::PhotoShot> =
-        shots.iter().map(|(s, l)| gpu::PhotoShot { stream: s, points, light: l.clone() }).collect();
+    let list: Vec<gpu::PhotoShot> = shots
+        .iter()
+        .map(|(s, l)| gpu::PhotoShot { stream: &s.stream, z_low: &s.z_low, points, light: l.clone() })
+        .collect();
     let k = job.ss.max(1);
     let big = model2::video::View {
         width: view.width * k as usize,

@@ -37,9 +37,11 @@ impl<'a> BoardRef<'a> {
         }
     }
 
-    /// The rasteriser's sources with texture point RAM `points`.
-    pub fn sources(&self, points: &'a [u16]) -> Sources<'a> {
+    /// The rasteriser's sources with texture point RAM `points`, and the
+    /// stream's `z_low` ([`Sources::z_low`]).
+    pub fn sources(&self, points: &'a [u16], z_low: &'a [u8]) -> Sources<'a> {
         Sources {
+            z_low,
             texture_rom: self.texture_rom,
             texture_point_ram: points,
             render_ram: self.render_ram,
@@ -75,6 +77,7 @@ pub struct BoardFrame {
     /// RAM, and its smooth motion frame and lighting side channel if it
     /// recorded them.
     stream: Vec<u32>,
+    z_low: Vec<u8>,
     points: Vec<u16>,
     smooth: Option<Arc<model2::smooth::Frame>>,
     light: Option<Arc<model2::light::Frame>>,
@@ -127,15 +130,16 @@ impl BoardFrame {
         self.black = b.black;
         self.frame = b.frame;
         let geo = &bus.geo;
-        let ((stream, points), smooth, light) = if late {
-            (geo.last_frame(), geo.last_smooth().cloned(), geo.last_light().cloned())
+        let ((stream, points), z_low, smooth, light) = if late {
+            (geo.last_frame(), geo.last_z_low(), geo.last_smooth().cloned(), geo.last_light().cloned())
         } else {
             let e = geo.engine();
-            ((&e.stream[..], &e.texture_point_ram[..]), e.smooth_frame(), e.light_frame())
+            ((&e.stream[..], &e.texture_point_ram[..]), &e.z_low[..], e.smooth_frame(), e.light_frame())
         };
         copy(&mut self.stream, stream);
         copy(&mut self.points, points);
-        bytes += stream.len() * 4 + points.len() * 2;
+        copy(&mut self.z_low, z_low);
+        bytes += stream.len() * 4 + points.len() * 2 + z_low.len();
         (self.smooth, self.light, self.late) = (smooth, light, late);
         self.bytes = bytes;
     }
@@ -161,6 +165,7 @@ impl BoardFrame {
             black: 0.0,
             frame: f.frame,
             stream: f.stream.clone(),
+            z_low: f.z_low.clone(),
             points: f.texture_point_ram.clone(),
             smooth,
             light: f.light_frame().map(Arc::new),
@@ -209,6 +214,11 @@ impl BoardFrame {
             black: self.black,
             frame: self.frame,
         }
+    }
+
+    /// The bits of z the stream drops ([`Sources::z_low`]).
+    pub fn z_low(&self) -> &[u8] {
+        &self.z_low
     }
 
     /// The texture point RAM drawn with the frame's polygons.

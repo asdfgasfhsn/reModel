@@ -805,6 +805,8 @@ const DISPLAY_VERSION: u32 = 1;
 /// Shared (`Arc`) so a front end can draw in-betweens while the engine
 /// runs the next frame.
 pub struct Frame {
+    /// Replays keep the low bits of z ([`Drawing::z_low`]).
+    z_low: bool,
     native: Native,
     buffer: Vec<u8>,
     jumps: Vec<u32>,
@@ -844,7 +846,22 @@ pub struct Motion {
     pub cut: bool,
 }
 
+/// A frame's list run again: the raster stream, and the bits of z it drops
+/// (`crate::raster::Sources::z_low`; empty where they aren't kept).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Drawing {
+    pub stream: Vec<u32>,
+    pub z_low: Vec<u8>,
+}
+
 impl Frame {
+    /// Whether replays keep the bits of z the stream drops: on for a frame
+    /// of a machine that keeps them, off for one read from a file (which
+    /// doesn't say) until this.
+    pub fn set_z_low(&mut self, on: bool) {
+        self.z_low = on;
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         native: Native,
@@ -858,8 +875,10 @@ impl Frame {
         plan: Plan,
         frame: u64,
         window: Option<[u32; 7]>,
+        z_low: bool,
     ) -> Self {
         Frame {
+            z_low,
             native,
             buffer,
             jumps,
@@ -958,13 +977,14 @@ impl Frame {
             plan,
             ids.2,
             window,
+            false,
         ))
     }
 
     /// The raster stream between frame N-1 and frame N at `t` (0 to 1),
     /// or None where it is frame N's own (`t` of 1 or more, a cut, nothing
     /// matched): draw the engine's stream then.
-    pub fn render(&self, t: f32) -> Option<Vec<u32>> {
+    pub fn render(&self, t: f32) -> Option<Drawing> {
         if t >= 1.0 || self.plan.still() {
             return None;
         }
@@ -976,13 +996,13 @@ impl Frame {
     /// as the engine records a game frame's with `Engine::set_light` on,
     /// so smooth shading draws in-betweens at the level of the game
     /// frames around them, not from the stream alone.
-    pub fn render_lit(&self, t: f32) -> Option<(Vec<u32>, crate::light::Frame)> {
+    pub fn render_lit(&self, t: f32) -> Option<(Drawing, crate::light::Frame)> {
         if t >= 1.0 || self.plan.still() {
             return None;
         }
         let mut tap = crate::light::Tap::new();
-        let (stream, _) = self.replay(self.plan.values(t), Vec::new(), None, Some(&mut tap), None);
-        Some((stream, tap.finish(self.frame)))
+        let (drawing, _) = self.replay(self.plan.values(t), Vec::new(), None, Some(&mut tap), None);
+        Some((drawing, tap.finish(self.frame)))
     }
 
     /// Motion data for this frame ([`Motion`]): one replay at `t` = 0,
@@ -1001,12 +1021,12 @@ impl Frame {
                     *v = false;
                 }
             }
-            Motion { s0, valid, cut: false }
+            Motion { s0: s0.stream, valid, cut: false }
         })
     }
 
     /// Frame N's list again with these transforms.
-    pub(crate) fn render_values(&self, values: Vec<Xform>) -> Vec<u32> {
+    pub(crate) fn render_values(&self, values: Vec<Xform>) -> Drawing {
         self.replay(values, Vec::new(), None, None, None).0
     }
 
@@ -1020,10 +1040,10 @@ impl Frame {
         values: Vec<Xform>,
         turn: Option<[f32; 9]>,
         lit: bool,
-    ) -> (Vec<u32>, Option<crate::light::Frame>) {
+    ) -> (Drawing, Option<crate::light::Frame>) {
         let mut tap = lit.then(crate::light::Tap::new);
-        let (stream, _) = self.replay(values, Vec::new(), None, tap.as_mut(), turn);
-        (stream, tap.map(|t| t.finish(self.frame)))
+        let (drawing, _) = self.replay(values, Vec::new(), None, tap.as_mut(), turn);
+        (drawing, tap.map(|t| t.finish(self.frame)))
     }
 
     /// Frame N's list again with these transforms (`snap`: those that are
@@ -1040,10 +1060,11 @@ impl Frame {
         log: Option<&mut Vec<Access>>,
         light: Option<&mut crate::light::Tap>,
         turn: Option<[f32; 9]>,
-    ) -> (Vec<u32>, Vec<bool>) {
+    ) -> (Drawing, Vec<bool>) {
         let mut native = self.native.clone();
         let (mut words, mut fed, mut out, mut latch) = (0, Vec::new(), Vec::new(), self.latch);
         let mut overlay = HashMap::new();
+        let mut z_low = Vec::new();
         let mut tap = Tap::Replay { values, next: 0, lost: false, snap, snapped: 0, blocks: Vec::new(), turn };
         let mut list = crate::geo::ListDma::new(&self.buffer, &self.jumps, self.read_ptr, &mut words, &mut fed);
         let poly = match log {
@@ -1057,15 +1078,16 @@ impl Frame {
             out: &mut out,
             tap: Some(&mut tap),
             light,
+            z_low: self.z_low.then_some(&mut z_low),
         };
         match &mut native {
             Native::B(n) => n.run_frame(&mut io),
             Native::C(n) => n.run_frame(&mut io),
         }
-        out.retain(|&w| w != crate::geo::RASTER_NOP);
-        crate::geo::carry_window(&mut out, self.window);
+        crate::geo::drop_nops(&mut out, &mut z_low);
+        crate::geo::carry_window(&mut out, &mut z_low, self.window);
         let Tap::Replay { blocks, .. } = tap else { unreachable!() };
-        (out, blocks)
+        (Drawing { stream: out, z_low }, blocks)
     }
 }
 
@@ -1286,6 +1308,7 @@ mod tests {
                 out: &mut out,
                 tap,
                 light: None,
+                z_low: None,
             };
             n.run_frame(&mut io);
             out.retain(|&w| w != crate::geo::RASTER_NOP);
@@ -1307,14 +1330,26 @@ mod tests {
         let plan = Plan::new(&prev, tap.into_list());
         assert_eq!(plan.matched, 2);
         let native = Native::B(Box::new(before));
-        let frame =
-            Frame::new(native, list(2.0), Vec::new(), 0, 0, poly.clone(), rom.clone(), Vec::new(), plan, 3, None);
-        assert_eq!(frame.render_values(frame.plan.values(1.0)), real);
+        let frame = Frame::new(
+            native,
+            list(2.0),
+            Vec::new(),
+            0,
+            0,
+            poly.clone(),
+            rom.clone(),
+            Vec::new(),
+            plan,
+            3,
+            None,
+            false,
+        );
+        assert_eq!(frame.render_values(frame.plan.values(1.0)).stream, real);
         assert!(frame.render(1.0).is_none());
         let mid = frame.render(0.5).unwrap();
-        assert_eq!(mid.len(), real.len());
+        assert_eq!(mid.stream.len(), real.len());
         // P0 at the translation, x times fx: 2 · 1 halfway, 2 · 2 in frame N.
-        assert_eq!(mid[3], f(2.0) >> 8);
+        assert_eq!(mid.stream[3], f(2.0) >> 8);
         assert_eq!(real[3], f(4.0) >> 8);
         // With its lighting side channel: the same stream, one block with
         // its face (the stream's one object block; no window here, so
@@ -1323,7 +1358,7 @@ mod tests {
         assert_eq!(lit, mid);
         assert_eq!((side.frame, side.blocks.len(), side.faces.len()), (3, 1, 1));
         assert_eq!(side.faces[0].n, [0.0, 0.0, 1.0]);
-        assert_eq!(crate::light::self_check(&lit, &side).stats.misaligned_frames, 0);
+        assert_eq!(crate::light::self_check(&lit.stream, &side).stats.misaligned_frames, 0);
         assert!(frame.render_lit(1.0).is_none());
         assert!(poly.iter().all(|&w| w == 0), "polygon RAM untouched");
         assert_eq!(ram[0x10], 0xabcd, "the real frame's write");
@@ -1332,11 +1367,11 @@ mod tests {
         let bytes = frame.to_bytes();
         let again = Frame::from_bytes(&bytes).unwrap();
         assert_eq!((again.frame, again.plan.transforms().len()), (3, 2));
-        assert_eq!(again.render_values(again.plan.values(1.0)), real);
+        assert_eq!(again.render_values(again.plan.values(1.0)).stream, real);
         let cam = crate::photo::Camera { eye: [1.0, 0.5, 2.0], yaw: 0.4, pitch: -0.2, roll: 0.1, zoom: 1.5 };
         let (a, la) = crate::photo::render(&frame, &cam, 1.0, true);
         let (b, lb) = crate::photo::render(&again, &cam, 1.0, true);
-        assert_ne!(a, real, "the camera moved something");
+        assert_ne!(a.stream, real, "the camera moved something");
         assert_eq!(a, b);
         assert_eq!(la.unwrap().to_words(), lb.unwrap().to_words());
         assert_eq!(again.to_bytes(), bytes, "writing it again changes nothing");
@@ -1368,6 +1403,7 @@ mod tests {
             Plan::new(&[], cur.clone()),
             12,
             Some([1, 2, 3, 4, 5, 6, 7]),
+            false,
         );
         let bytes = frame.to_bytes();
         let again = Frame::from_bytes(&bytes).unwrap();
@@ -1451,6 +1487,7 @@ mod tests {
                 out: &mut out,
                 tap: Some(tap),
                 light: None,
+                z_low: None,
             };
             n.run_frame(&mut io);
             out.retain(|&w| w != crate::geo::RASTER_NOP);
@@ -1473,7 +1510,8 @@ mod tests {
             let real = run(&mut n, now, &mut tap, &mut ram);
             let plan = Plan::new(&prev, tap.into_list());
             let native = Native::B(Box::new(before));
-            let frame = Frame::new(native, now.to_vec(), Vec::new(), 0, 0, poly, rom.clone(), vec![], plan, 3, None);
+            let frame =
+                Frame::new(native, now.to_vec(), Vec::new(), 0, 0, poly, rom.clone(), vec![], plan, 3, None, false);
             (prev_stream, real, frame)
         };
         // P1 moves from x = 1 to x = 2 in the model, the object from 0 to
@@ -1486,7 +1524,7 @@ mod tests {
         // The in-between at t = 0 keeps frame N's model (P1 at 2 + 0 = 2,
         // times fx 2), as before.
         let t0 = frame.render_values(frame.plan.values(0.0));
-        assert_eq!(t0[6], f(4.0) >> 8);
+        assert_eq!(t0.stream[6], f(4.0) >> 8);
         assert_eq!(m.s0[6], f(2.0) >> 8);
         // Written after it is drawn (the next frame's model), or twice:
         // no motion data.
@@ -1540,6 +1578,7 @@ mod tests {
                 out: &mut out,
                 tap: Some(tap),
                 light: None,
+                z_low: None,
             };
             n.run_frame(&mut io);
             out.retain(|&w| w != crate::geo::RASTER_NOP);
@@ -1571,6 +1610,7 @@ mod tests {
                 plan,
                 3,
                 None,
+                false,
             );
             (prev_stream, real, frame)
         };
@@ -1591,6 +1631,7 @@ mod tests {
         // Through raster::build_motion: polygon for polygon.
         let palette = vec![0u8; 0x1_c000];
         let src = crate::raster::Sources {
+            z_low: &[],
             texture_rom: &[],
             texture_point_ram: &[],
             render_ram: &[],

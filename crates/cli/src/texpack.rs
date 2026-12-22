@@ -604,6 +604,7 @@ mod tests {
         let (faded, normal) = (palette(255), palette(90));
         let draw = |p: &mut Packs, pal: &[u8], n: usize| {
             let src = Sources {
+                z_low: &[],
                 texture_rom: &[],
                 texture_point_ram: &[],
                 render_ram: &ram,

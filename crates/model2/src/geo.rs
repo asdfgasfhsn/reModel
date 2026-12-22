@@ -218,11 +218,15 @@ pub(crate) fn last_window(stream: &[u32]) -> Option<[u32; 7]> {
 /// frame's stream on its own, so that window is put at the start of a
 /// stream that doesn't begin with its own, which also carries it through
 /// frames that set none.
-pub(crate) fn carry_window(stream: &mut Vec<u32>, window: Option<[u32; 7]>) {
+/// `z_low` (one entry per stream word, or none kept) moves with it.
+pub(crate) fn carry_window(stream: &mut Vec<u32>, z_low: &mut Vec<u8>, window: Option<[u32; 7]>) {
     let Some(window) = window else { return };
     let first = raster_commands(stream).map(|(_, w)| w & 0xf).find(|&c| c == 0x3 || c == 0x1);
     if first != Some(0x3) {
         stream.splice(0..0, window);
+        if !z_low.is_empty() {
+            z_low.splice(0..0, [0; 7]);
+        }
     }
 }
 
@@ -378,6 +382,17 @@ enum Phase {
 /// One frame of a native geometrizer (`run` is its `run_frame`) over `list`
 /// and polygon memory `poly`: the raster words it makes (no NOPs) and
 /// whether it wrote polygon RAM.
+/// Drop the no-ops from a frame's stream, and their entries from `z_low`
+/// (when kept: empty, or as long as the stream).
+pub(crate) fn drop_nops(out: &mut Vec<u32>, z_low: &mut Vec<u8>) {
+    if !z_low.is_empty() {
+        z_low.resize(out.len(), 0);
+        let mut words = out.iter();
+        z_low.retain(|_| words.next() != Some(&RASTER_NOP));
+    }
+    out.retain(|&w| w != RASTER_NOP);
+}
+
 fn native_frame<'a>(
     run: impl FnOnce(&mut crate::geo_native::Io),
     list: &'a mut ListDma<'_>,
@@ -385,12 +400,15 @@ fn native_frame<'a>(
     latch: &'a mut u32,
     tap: Option<&'a mut crate::smooth::Tap>,
     light: Option<&'a mut crate::light::Tap>,
+    z_low: Option<&'a mut Vec<u8>>,
 ) -> (Vec<u32>, bool) {
     let mut out = Vec::new();
-    let mut io = crate::geo_native::Io { list, poly, latch, out: &mut out, tap, light };
+    let mut none = Vec::new();
+    let mut z_low = z_low;
+    let mut io = crate::geo_native::Io { list, poly, latch, out: &mut out, tap, light, z_low: z_low.as_deref_mut() };
     run(&mut io);
     let wrote = io.poly.wrote;
-    out.retain(|&w| w != RASTER_NOP);
+    drop_nops(&mut out, z_low.unwrap_or(&mut none));
     (out, wrote)
 }
 
@@ -555,6 +573,12 @@ pub struct Engine {
     jumps: Vec<u32>,
     /// Rasteriser stream produced for the most recent frame.
     pub stream: Vec<u32>,
+    /// The low 8 bits of the stream's z words, one entry per word
+    /// (`crate::raster::Sources::z_low`); empty where they aren't kept.
+    /// Render-only: not saved, not hashed.
+    pub z_low: Vec<u8>,
+    /// Keep them ([`Geometrizer::set_z_low`]).
+    keep_z_low: bool,
     /// List words consumed for the most recent frame.
     pub list_words: usize,
     pub fault: Option<u32>,
@@ -765,6 +789,7 @@ pub struct Geometrizer {
     /// ([`Geometrizer::last_frame`]).
     keep_last: bool,
     last: (Vec<u32>, Vec<u16>),
+    last_z_low: Vec<u8>,
     /// That frame's smooth motion data, if it had any (render-only, not
     /// saved).
     last_smooth: Option<Arc<crate::smooth::Frame>>,
@@ -821,6 +846,7 @@ impl Geometrizer {
             threaded: cfg!(not(target_arch = "wasm32")),
             keep_last: false,
             last: (Vec::new(), Vec::new()),
+            last_z_low: Vec::new(),
             last_smooth: None,
             last_light: None,
             remote: None,
@@ -867,6 +893,17 @@ impl Geometrizer {
     /// [`Geometrizer::set_keep_last`]; empty otherwise).
     pub fn last_frame(&self) -> (&[u32], &[u16]) {
         (&self.last.0, &self.last.1)
+    }
+
+    /// [`Engine::z_low`] of [`Geometrizer::last_frame`]'s frame.
+    pub fn last_z_low(&self) -> &[u8] {
+        &self.last_z_low
+    }
+
+    /// Keep the bits of z the raster stream drops ([`Engine::z_low`]; the
+    /// local engine): for 2A, where the renderer sorts by them.
+    pub fn set_z_low(&mut self, on: bool) {
+        self.engine_mut().keep_z_low = on;
     }
 
     /// The smooth motion data of [`Geometrizer::last_frame`]'s frame
@@ -987,6 +1024,7 @@ impl Geometrizer {
         if self.keep_last {
             self.last.0.clear();
             self.last.0.extend_from_slice(&e.stream);
+            self.last_z_low.clone_from(&e.z_low);
             self.last.1.clear();
             self.last.1.extend_from_slice(&e.texture_point_ram);
             self.last_smooth = e.smooth_frame();
@@ -1138,6 +1176,8 @@ impl Engine {
             buffer: Vec::new(),
             jumps: Vec::new(),
             stream: Vec::new(),
+            z_low: Vec::new(),
+            keep_z_low: false,
             list_words: 0,
             fault: None,
             frames: 0,
@@ -1193,6 +1233,8 @@ impl Engine {
             buffer: Vec::new(),
             jumps: Vec::new(),
             stream: Vec::new(),
+            z_low: Vec::new(),
+            keep_z_low: false,
             list_words: 0,
             fault: None,
             frames: 0,
@@ -1386,6 +1428,7 @@ impl Engine {
     fn run_frame(&mut self, booted: bool, read_ptr: u32) {
         let window = last_window(&self.stream);
         self.stream.clear();
+        self.z_low.clear();
         self.fed.clear();
         self.list_words = 0;
         if let Some(l) = self.light.as_deref_mut() {
@@ -1408,7 +1451,7 @@ impl Engine {
         self.busy += t.elapsed();
         self.slowest = self.slowest.max(t.elapsed());
         self.buffer = buffer;
-        carry_window(&mut self.stream, window);
+        carry_window(&mut self.stream, &mut self.z_low, window);
         self.apply_raster_writes();
         self.finish_smooth(read_ptr, window);
     }
@@ -1431,6 +1474,7 @@ impl Engine {
         self.buffer.clone_from(&src.buffer);
         self.jumps.clone_from(&src.jumps);
         self.stream.clone_from(&src.stream);
+        self.z_low.clone_from(&src.z_low);
         self.list_words = src.list_words;
         self.fault = src.fault;
         self.frames = src.frames;
@@ -1662,6 +1706,7 @@ impl Engine {
                     plan,
                     self.frames,
                     window,
+                    self.keep_z_low,
                 )));
                 s.stale |= wrote;
             }
@@ -1688,8 +1733,15 @@ impl Engine {
         let before = tap.is_some().then(|| (crate::smooth::Native::B(Box::new(n.clone())), self.poly_latch));
         let mut list = ListDma::new(buffer, &self.jumps, read_ptr, &mut self.list_words, &mut self.fed);
         let poly = GeoExt::new(&mut self.poly_ram, &self.poly_rom).tracked(self.read_map.as_deref());
-        let (out, wrote) =
-            native_frame(|io| n.run_frame(io), &mut list, poly, &mut self.poly_latch, tap.as_mut(), light.as_mut());
+        let (out, wrote) = native_frame(
+            |io| n.run_frame(io),
+            &mut list,
+            poly,
+            &mut self.poly_latch,
+            tap.as_mut(),
+            light.as_mut(),
+            None,
+        );
         self.stream.extend(out);
         self.finish_light(light);
         if let (Some(s), Some((native, latch)), Some(tap)) = (self.smooth.as_deref_mut(), before, tap) {
@@ -1712,7 +1764,7 @@ impl Engine {
         let mut list = ListDma::new(buffer, &self.jumps, read_ptr, &mut words, &mut fed);
         let poly = GeoExt::new(&mut self.check_poly, &self.poly_rom);
         let (native, _) =
-            native_frame(|io| n.run_frame(io), &mut list, poly, &mut self.check_latch, None, light.as_mut());
+            native_frame(|io| n.run_frame(io), &mut list, poly, &mut self.check_latch, None, light.as_mut(), None);
         let native_ms = t.elapsed().as_secs_f32() * 1e3;
         let c = &mut self.check;
         let mut resync = c.stream(self.frames, (sharc_ms, native_ms), &self.stream, &native);
@@ -1763,7 +1815,9 @@ impl Engine {
         let before = tap.is_some().then(|| crate::smooth::Native::C(Box::new(n.clone())));
         let mut list = ListDma::new(buffer, &self.jumps, read_ptr, &mut self.list_words, &mut self.fed);
         let poly = GeoExt::new(&mut self.poly_ram, &self.poly_rom).tracked(self.read_map.as_deref());
-        let (out, wrote) = native_frame(|io| n.run_frame(io), &mut list, poly, &mut 0, tap.as_mut(), light.as_mut());
+        let z_low = self.keep_z_low.then_some(&mut self.z_low);
+        let (out, wrote) =
+            native_frame(|io| n.run_frame(io), &mut list, poly, &mut 0, tap.as_mut(), light.as_mut(), z_low);
         self.stream.extend(out);
         self.finish_light(light);
         if let (Some(s), Some(native), Some(tap)) = (self.smooth.as_deref_mut(), before, tap) {
@@ -1785,7 +1839,7 @@ impl Engine {
         let (mut words, mut fed) = (0, Vec::new());
         let mut list = ListDma::new(buffer, &self.jumps, read_ptr, &mut words, &mut fed);
         let poly = GeoExt::new(&mut self.check_poly, &self.poly_rom);
-        let (native, _) = native_frame(|io| n.run_frame(io), &mut list, poly, &mut 0, None, light.as_mut());
+        let (native, _) = native_frame(|io| n.run_frame(io), &mut list, poly, &mut 0, None, light.as_mut(), None);
         let native_ms = t.elapsed().as_secs_f32() * 1e3;
         let c = &mut self.check;
         let mut resync = c.stream(self.frames, (chip_ms, native_ms), &self.stream, &native);
@@ -2171,6 +2225,7 @@ impl state::State for Engine {
         self.poly_ram.load(r)?;
         self.buffer.load(r)?;
         self.stream.load(r)?;
+        self.z_low.clear();
         self.list_words.load(r)?;
         self.fault.load(r)?;
         self.frames.load(r)?;
@@ -2227,18 +2282,37 @@ mod tests {
         first.extend(win(8));
         assert_eq!(last_window(&first), Some(win(8)));
         let mut none: Vec<u32> = object.to_vec();
-        carry_window(&mut none, last_window(&first));
+        carry_window(&mut none, &mut Vec::new(), last_window(&first));
         assert_eq!(none[..7], win(8));
         assert_eq!(none[7..], object);
         let mut empty = vec![0xff00_0008, 0];
-        carry_window(&mut empty, Some(win(9)));
+        carry_window(&mut empty, &mut Vec::new(), Some(win(9)));
         assert_eq!(last_window(&empty), Some(win(9)));
         let mut own = first.clone();
-        carry_window(&mut own, Some(win(9)));
+        carry_window(&mut own, &mut Vec::new(), Some(win(9)));
         assert_eq!(own, first);
         let mut nothing = object.to_vec();
-        carry_window(&mut nothing, None);
+        carry_window(&mut nothing, &mut Vec::new(), None);
         assert_eq!(nothing, object);
+    }
+
+    /// The bits of z beside the stream stay at their z words' places when
+    /// no-ops go and a window is put in front; where none are kept, none
+    /// appear.
+    #[test]
+    fn the_low_bits_of_z_stay_beside_their_words() {
+        let mut s = vec![0xff00_0001, RASTER_NOP, 11, 12, RASTER_NOP, 13, 0];
+        let mut low = vec![0, 0, 0, 7, 0, 9];
+        let mut none = Vec::new();
+        let mut same = s.clone();
+        drop_nops(&mut s, &mut low);
+        assert_eq!((&s[..], &low[..]), (&[0xff00_0001, 11, 12, 13, 0][..], &[0, 0, 7, 9, 0][..]));
+        carry_window(&mut s, &mut low, Some([0xff00_0003, 1, 2, 3, 4, 5, 6]));
+        assert_eq!(low.len(), s.len());
+        assert_eq!((s[9], low[9], s[10], low[10]), (12, 7, 13, 9));
+        drop_nops(&mut same, &mut none);
+        carry_window(&mut same, &mut none, Some([0xff00_0003, 1, 2, 3, 4, 5, 6]));
+        assert!(same == s && none.is_empty());
     }
 
     /// Jump words come only from the command port, and stop being jumps

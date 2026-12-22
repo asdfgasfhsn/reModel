@@ -31,11 +31,19 @@
 //! polygon lying in the plane of a larger one of the same model, inside it (a
 //! window on a wall), is meant to show, so a rule that sorts it under
 //! the larger one is wrong there. Rules are a key precision (`f24`, the
-//! stream's; `f32`, the geometrizer's before it drops the low 8 bits, only in
-//! captures of a build that keeps them in the z words' unused top byte;
+//! stream's; `f32`, the geometrizer's before it drops the low 8 bits, which
+//! only 2A captures hold, `zlow.bin`;
 //! `mN`, that rounded to N mantissa bits; `gapN`, that with values closer than N
-//! steps taken as equal) and which of two equal keys
-//! shows (`new`, the later in the list; `old`, the earlier).
+//! steps of the one before taken as equal; `gapN-D`, or closer than D
+//! millionths of a unit of depth, `raster::group_keys`) and which of two equal keys
+//! shows (`new`, the later in the list; `old`, the earlier). Without it, the
+//! renderer's own: `gap32-100` where the capture has the low bits, else `f24-new`.
+//!
+//! `--against NAME` compares two rules instead of two frames: every pair of
+//! polygons of which one shows where the other did, with the frame where most
+//! pixels changed and its crops (the other rule's picture, then this one's).
+//!
+//! `--chains` reports how far the renderer's groups of close keys reach.
 
 use model2::capture::{self, Frame};
 use model2::raster::{self, Placed, Poly};
@@ -47,7 +55,10 @@ pub struct Options {
     pub view: Option<View>,
     pub gpu: bool,
     pub depth: bool,
-    pub rule: Rule,
+    /// None: the renderer's own.
+    pub rule: Option<Rule>,
+    /// `--against`: the rule to compare `rule` with.
+    pub against: Option<Rule>,
     /// Only frames in this range (inclusive).
     pub range: (u64, u64),
     /// A change counts from this difference in a channel.
@@ -76,6 +87,8 @@ pub enum Precision {
     /// Full-precision values that follow each other by less than this many
     /// steps of a 32-bit float are one key.
     Gap(u32),
+    /// ... or by less than so many millionths of a unit of depth.
+    Near(u32, u32),
 }
 
 /// A sorting rule to try ([`RULES`]).
@@ -86,7 +99,7 @@ pub struct Rule {
     pub old: bool,
 }
 
-/// The rules by name; the first is the renderer's.
+/// The rules by name; the first is the renderer's for the stream's keys alone.
 pub const RULES: [(&str, Rule); 7] = [
     ("f24-new", Rule { precision: Precision::F24, old: false }),
     ("f24-old", Rule { precision: Precision::F24, old: true }),
@@ -101,6 +114,9 @@ impl Rule {
     pub fn parse(s: &str) -> Option<Rule> {
         if let Some(r) = RULES.iter().find(|r| r.0 == s) {
             return Some(r.1);
+        }
+        if let Some((n, d)) = s.strip_prefix("gap").and_then(|s| s.split_once('-')) {
+            return Some(Rule { precision: Precision::Near(n.parse().ok()?, d.parse().ok()?), old: false });
         }
         if let Some(n) = s.strip_prefix("gap") {
             return Some(Rule { precision: Precision::Gap(n.parse().ok()?), old: false });
@@ -118,7 +134,7 @@ impl Rule {
     fn key(self, z24: f32, z32: f32) -> f32 {
         match self.precision {
             Precision::F24 => z24,
-            Precision::F32 | Precision::Gap(_) => z32,
+            Precision::F32 | Precision::Gap(_) | Precision::Near(..) => z32,
             Precision::Bits(n) => {
                 let drop = 23 - n as u32;
                 f32::from_bits(z32.to_bits().saturating_add(1 << (drop - 1)) >> drop << drop)
@@ -131,6 +147,7 @@ impl Rule {
         let (ka, kb) = (self.key(a.key24, a.key32), self.key(b.key24, b.key32));
         let tie = match self.precision {
             Precision::Gap(n) => ka.to_bits().abs_diff(kb.to_bits()) < n,
+            Precision::Near(n, d) => ka.to_bits().abs_diff(kb.to_bits()) < n || (ka - kb).abs() < d as f32 * 1e-6,
             _ => ka == kb,
         };
         !tie && ka < kb || tie && (a.at > b.at) != self.old
@@ -169,10 +186,12 @@ struct Id {
 }
 
 /// The stream's polygons by the index of their attribute word.
-fn identify(stream: &[u32]) -> HashMap<u32, Sent> {
+fn identify(stream: &[u32], z_low: &[u8]) -> HashMap<u32, Sent> {
     let rd = |i: usize| stream.get(i).copied().unwrap_or(0xff00_000f);
     // A z word at both precisions.
-    let z = |i: usize| (f32::from_bits(rd(i) << 8), f32::from_bits(rd(i) << 8 | rd(i) >> 24));
+    let z = |i: usize| {
+        (f32::from_bits(rd(i) << 8), { f32::from_bits(rd(i) << 8 | z_low.get(i).copied().unwrap_or(0) as u32) })
+    };
     let mut out = HashMap::new();
     let mut copies: HashMap<(u32, u32), u32> = HashMap::new();
     let mut i = 0;
@@ -248,33 +267,27 @@ struct Drawn {
     sent: HashMap<Id, bool>,
 }
 
-fn draw(f: &Frame, rom: &[u16], view: &View, o: (Rule, bool), gpu: Option<&mut gpu::Renderer>) -> Drawn {
+fn draw(f: &Frame, rom: &[u16], view: &View, o: (Option<Rule>, bool), gpu: Option<&mut gpu::Renderer>) -> Drawn {
     let src = f.sources(rom);
     let mut polys = raster::build(&f.stream, &src);
     video::HudLayout::new(&f.tiles, &f.palette, view).anchor(&mut polys, view);
-    let ids = identify(&f.stream);
-    for p in &mut polys {
-        if let Some(s) = ids.get(&p.at) {
-            p.key = o.0.key(s.key24, s.key32);
-        }
-    }
-    if let Precision::Gap(n) = o.0.precision {
-        // From far to near, a key within `n` steps of the one before joins it.
-        let mut order: Vec<usize> = (0..polys.len()).collect();
-        order.sort_by(|&a, &b| polys[a].window.cmp(&polys[b].window).then(polys[b].key.total_cmp(&polys[a].key)));
-        let (mut last, mut head, mut window) = (0.0f32, 0.0f32, usize::MAX);
-        for i in order {
-            let p = &mut polys[i];
-            if p.window != window || last.to_bits().abs_diff(p.key.to_bits()) >= n {
-                (head, window) = (p.key, p.window);
+    let ids = identify(&f.stream, &f.z_low);
+    if let Some(rule) = o.0 {
+        for p in &mut polys {
+            if let Some(s) = ids.get(&p.at) {
+                p.key = rule.key(s.key24, s.key32);
             }
-            last = p.key;
-            p.key = head;
         }
-    }
-    if o.0.old {
-        // `place` sorts stably and draws the last of equal keys on top.
-        polys.reverse();
+        if let Precision::Gap(n) = rule.precision {
+            raster::group_keys(&mut polys, n, 0.0);
+        }
+        if let Precision::Near(n, d) = rule.precision {
+            raster::group_keys(&mut polys, n, d as f32 * 1e-6);
+        }
+        if rule.old {
+            // `place` sorts stably and draws the last of equal keys on top.
+            polys.reverse();
+        }
     }
     let placed = raster::place(&mut polys, view);
     let owner = raster::visible(&polys, &placed, &src, view).owner;
@@ -752,6 +765,183 @@ pub fn pops(root: &Path, windows: (&[usize], &[usize]), o: &Options) -> Result<(
     Ok(())
 }
 
+/// One pair of polygons that two rules put in another order.
+#[derive(Default)]
+struct Swap {
+    pixels: usize,
+    frames: usize,
+    first: u64,
+    last: u64,
+    /// The frame with the most pixels changed: their number, the frame, their
+    /// box, and that box and its surroundings by either rule.
+    most: (usize, u64, [usize; 4], Vec<u8>, (usize, usize)),
+}
+
+/// `--against`: what shows by one rule and not by the other, over all frames.
+pub fn against(
+    root: &Path,
+    windows: (&[usize], &[usize]),
+    out_dir: &Path,
+    other: Rule,
+    o: &Options,
+) -> Result<(), String> {
+    let rom = capture::load_texture_rom(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let view = o.view.unwrap_or_else(|| View::new(384, 4.0 / 3.0, Hud::Center)).with_hud_windows(windows.0, windows.1);
+    std::fs::create_dir_all(out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
+    let jobs = std::thread::available_parallelism().map_or(4, |n| n.get()).min(12);
+    type Pair = (Option<Id>, Option<Id>);
+    let mut swaps: BTreeMap<Pair, Swap> = BTreeMap::new();
+    let (mut frames, mut changed, mut pixels) = (0, 0, 0);
+    let mut all = capture::frames(root).map_err(|e| e.to_string())?;
+    loop {
+        let mut batch = Vec::new();
+        for f in all.by_ref() {
+            let (_, f) = f.map_err(|e| e.to_string())?;
+            if f.frame >= o.range.0 && f.frame <= o.range.1 {
+                batch.push(f);
+            }
+            if batch.len() == jobs {
+                break;
+            }
+        }
+        if batch.is_empty() {
+            break;
+        }
+        let drawn: Vec<(Drawn, Drawn)> = std::thread::scope(|s| {
+            let (rom, view) = (&rom, &view);
+            let both = |f| (draw(f, rom, view, (Some(other), false), None), draw(f, rom, view, (o.rule, false), None));
+            let t: Vec<_> = batch.iter().map(|f| s.spawn(move || both(f))).collect();
+            t.into_iter().map(|t| t.join().expect("draw")).collect()
+        });
+        for (a, b) in drawn {
+            frames += 1;
+            let mut here: BTreeMap<Pair, (usize, [usize; 4])> = BTreeMap::new();
+            for i in (0..view.width * view.height).filter(|&i| far(a.colour(i), b.colour(i)) > SAME) {
+                let (x, y) = (i % view.width, i / view.width);
+                let (n, q) = here.entry((a.id(i), b.id(i))).or_insert((0, [x, y, x, y]));
+                *n += 1;
+                *q = [q[0].min(x), q[1].min(y), q[2].max(x), q[3].max(y)];
+            }
+            changed += !here.is_empty() as usize;
+            // The copy's number isn't kept: it changes as models come and go.
+            let plain = |id: Option<Id>| id.map(|id| Id { copy: 0, ..id });
+            for ((p, q), (n, bbox)) in here {
+                pixels += n;
+                let s = swaps.entry((plain(p), plain(q))).or_default();
+                if s.frames == 0 {
+                    s.first = a.frame;
+                }
+                s.pixels += n;
+                s.frames += (s.last != a.frame) as usize;
+                s.last = a.frame;
+                if n > s.most.0 {
+                    let (w, h) = (96.min(view.width), 72.min(view.height));
+                    let at = |lo: usize, hi: usize, size: usize, max: usize| {
+                        ((lo + hi) / 2).saturating_sub(size / 2).min(max - size)
+                    };
+                    let (x0, y0) = (at(bbox[0], bbox[2], w, view.width), at(bbox[1], bbox[3], h, view.height));
+                    let mut crop = Vec::with_capacity((2 * w + 2) * h * 3);
+                    for y in y0..y0 + h {
+                        let row = |d: &Drawn| d.rgb[(y * view.width + x0) * 3..(y * view.width + x0 + w) * 3].to_vec();
+                        crop.extend(row(&a));
+                        crop.extend([255, 0, 255, 255, 0, 255]);
+                        crop.extend(row(&b));
+                    }
+                    s.most = (n, a.frame, bbox, crop, (2 * w + 2, h));
+                }
+            }
+        }
+    }
+    let mut rows: Vec<_> = swaps.iter().collect();
+    rows.sort_by_key(|(_, s)| std::cmp::Reverse(s.pixels));
+    println!("against       {frames} frames, {changed} changed, {pixels} pixels, {} polygon pairs", rows.len());
+    let name = |id: &Option<Id>| id.map_or("-".into(), |i| format!("{:06x}/{:06x}+{}", i.model.0, i.model.1, i.offset));
+    for (k, ((a, b), s)) in rows.iter().enumerate().take(o.top) {
+        let (n, f, q, crop, (w, h)) = &s.most;
+        println!(
+            "{k:>3} {:<22} -> {:<22} {:>7} px in {:>3} frames {}-{}; most {n} at {f}, box {},{}-{},{}",
+            name(a),
+            name(b),
+            s.pixels,
+            s.frames,
+            s.first,
+            s.last,
+            q[0],
+            q[1],
+            q[2],
+            q[3]
+        );
+        let file = out_dir.join(format!("swap-{k:02}.png"));
+        std::fs::write(&file, png::encode_rgb(*w, *h, crop)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// `--chains`: what grouping close keys joins that its keys would tell apart
+/// ([`raster::group_keys`]): the longest groups, and the pairs a group draws
+/// the other way round than the stream's keys do.
+pub fn chains(root: &Path, game: &str, o: &Options) -> Result<(), String> {
+    let rom = capture::load_texture_rom(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let (mut frames, mut polygons, mut joined, mut long, mut turned) = (0, 0, 0, 0, 0);
+    // (steps or polygons, frame, key).
+    let mut deepest = 0.0f32;
+    let (mut widest, mut fullest, mut worst) = ((0, 0, 0.0f32), (0, 0, 0.0f32), (0, 0, 0.0f32));
+    for f in capture::frames(root).map_err(|e| e.to_string())? {
+        let (_, f) = f.map_err(|e| e.to_string())?;
+        if f.frame < o.range.0 || f.frame > o.range.1 {
+            continue;
+        }
+        if f.z_low.is_empty() {
+            if identify(&f.stream, &[]).is_empty() {
+                continue; // no polygons
+            }
+            return Err(format!("{game}: the capture has no low bits of z (a 2A game's has)"));
+        }
+        frames += 1;
+        let ids = identify(&f.stream, &f.z_low);
+        let mut polys = raster::build(&f.stream, &f.sources(&rom));
+        polygons += polys.len();
+        polys.sort_by(|a, b| a.window.cmp(&b.window).then(b.key.total_cmp(&a.key)));
+        for group in polys.chunk_by(|a, b| a.window == b.window && a.key.to_bits() == b.key.to_bits()) {
+            let sent: Vec<&Sent> = group.iter().filter_map(|p| ids.get(&p.at)).collect();
+            let bits = || sent.iter().map(|s| s.key32.to_bits());
+            let (Some(lo), Some(hi)) = (bits().min(), bits().max()) else { continue };
+            if lo == hi {
+                continue;
+            }
+            joined += 1;
+            let key = f32::from_bits(hi);
+            let deep = (key - f32::from_bits(lo)).abs();
+            // Ends that aren't close themselves: a chain.
+            if hi - lo >= raster::KEY_GAP && deep >= raster::KEY_NEAR {
+                long += 1;
+                widest = if hi - lo > widest.0 { (hi - lo, f.frame, key) } else { widest };
+                deepest = deepest.max(deep / key.abs());
+            }
+            fullest = if sent.len() > fullest.0 { (sent.len(), f.frame, key) } else { fullest };
+            for (k, a) in sent.iter().enumerate() {
+                for b in &sent[k + 1..] {
+                    let (first, last) = if a.at < b.at { (a, b) } else { (b, a) };
+                    if last.key24 > first.key24 {
+                        turned += 1;
+                        let apart = last.key32.to_bits().abs_diff(first.key32.to_bits());
+                        worst = if apart > worst.0 { (apart, f.frame, key) } else { worst };
+                    }
+                }
+            }
+        }
+    }
+    println!(
+        "{game:<9} chains   {frames} frames, {polygons} polygons: {joined} groups of different keys, {long} of them chains \
+         (ends {} steps and {} or more apart); longest {} steps (frame {}, z {:.4}), {:.5}% of z at most; most polygons {} (frame {}, z {:.4}); \
+         {turned} pairs drawn against the stream's keys, at most {} steps apart (frame {}, z {:.4})",
+        raster::KEY_GAP,
+        raster::KEY_NEAR,
+        widest.0, widest.1, widest.2, deepest * 100.0, fullest.0, fullest.1, fullest.2, worst.0, worst.1, worst.2
+    );
+    Ok(())
+}
+
 /// A decal found on its surface, over the frames it was seen in.
 #[derive(Default)]
 struct Decal {
@@ -826,7 +1016,7 @@ pub fn decals(root: &Path, game: &str, o: &Options) -> Result<(), String> {
         }
         frames += 1;
         let polys = raster::build(&f.stream, &f.sources(&rom));
-        let ids = identify(&f.stream);
+        let ids = identify(&f.stream, &f.z_low);
         low_bits |= ids.values().any(|s| s.key24 != s.key32);
         for block in polys.chunk_by(|a, b| a.block == b.block) {
             for a in block {
@@ -923,7 +1113,7 @@ mod tests {
         object(&mut s);
         object(&mut s);
         s.push(0xff00_000f);
-        let mut ids: Vec<_> = identify(&s).into_values().map(|s| (s.id, s.drawn)).collect();
+        let mut ids: Vec<_> = identify(&s, &[]).into_values().map(|s| (s.id, s.drawn)).collect();
         ids.sort_by_key(|s| s.0);
         let id = |copy, offset| Id { model: (0x10, 0x20), copy, offset };
         assert_eq!(ids, [(id(0, 0), true), (id(0, 6), false), (id(1, 0), true), (id(1, 6), false)]);

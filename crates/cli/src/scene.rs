@@ -759,6 +759,8 @@ fn crop_picture(p: Picture, view: &View, c: [i64; 4]) -> Result<Picture, String>
 /// What a scene's display list gives for a camera.
 pub struct Posed {
     pub stream: Vec<u32>,
+    /// The bits of z it drops (`model2::raster::Sources::z_low`).
+    pub z_low: Vec<u8>,
     pub side: Option<model2::light::Frame>,
     pub near: f32,
     pub hud: bool,
@@ -804,8 +806,8 @@ pub fn pose_frame(frame: &model2::smooth::Frame, spec: &str, lit: bool) -> Resul
     let spec = expand_camera(spec).map_err(|e| Answer::fail(Code::BadRequest, format!("--camera: {e}")))?;
     let spec = model2::photo::Spec::parse(&spec, scale)
         .map_err(|e| Answer::fail(Code::BadRequest, format!("--camera: {e}")))?;
-    let (stream, side) = model2::photo::render(frame, &spec.camera, 1.0, lit);
-    Ok(Posed { stream, side, near: spec.near_plane(scale), hud: spec.hud, warnings: spec.warnings })
+    let (model2::smooth::Drawing { stream, z_low }, side) = model2::photo::render(frame, &spec.camera, 1.0, lit);
+    Ok(Posed { stream, z_low, side, near: spec.near_plane(scale), hud: spec.hud, warnings: spec.warnings })
 }
 
 /// `display.bin`'s bytes, or the answer that says to make the scene again.
@@ -840,7 +842,12 @@ pub fn draw(game: &Game, scene_dir: &Path, o: &DrawOpts, gpu: &mut gpu::Renderer
     let f =
         Frame::load(&frame_dir).map_err(|e| Answer::fail(Code::Internal, format!("{}: {e}", frame_dir.display())))?;
     let display = match &o.camera {
-        Some(_) => Some(display_frame(scene_dir)?),
+        Some(_) => {
+            // The file doesn't say whether the machine kept them; the capture does.
+            let mut display = display_frame(scene_dir)?;
+            display.set_z_low(!f.z_low.is_empty());
+            Some(display)
+        }
         None => None,
     };
     let mut d = draw_frame(game, f, &rom, display.as_ref(), o, gpu)?;
@@ -882,7 +889,8 @@ pub fn draw_frame(
             return Err(Answer::fail(Code::Missing, "this frame has no display list, so no free camera"));
         };
         let posed = pose_frame(display, spec, light.as_ref().is_some_and(|l| l.runs()))?;
-        (f.stream, side, near, hide_hud) = (posed.stream, posed.side, posed.near, !posed.hud);
+        (f.stream, f.z_low, side) = (posed.stream, posed.z_low, posed.side);
+        (near, hide_hud) = (posed.near, !posed.hud);
         warnings = posed.warnings;
     }
     let src = f.sources(rom);
@@ -1494,12 +1502,17 @@ mod tests {
         let cap = dir.join("capture");
         let rom: std::sync::Arc<[u16]> = capture::load_texture_rom(&cap).unwrap().into();
         let f = Frame::load(&capture_frame_dir(&cap).unwrap()).unwrap();
-        let sf = model2::smooth::Frame::from_bytes(&std::fs::read(dir.join(DISPLAY_FILE)).unwrap()).unwrap();
+        let mut sf = model2::smooth::Frame::from_bytes(&std::fs::read(dir.join(DISPLAY_FILE)).unwrap()).unwrap();
+        sf.set_z_low(!f.z_low.is_empty());
         let spec = model2::photo::Spec::parse(spec, model2::photo::scene_scale(sf.plan.transforms())).unwrap();
-        let (stream, side) = model2::photo::render(&sf, &spec.camera, 1.0, false);
+        let (drawing, side) = model2::photo::render(&sf, &spec.camera, 1.0, false);
         let board = gpu::BoardFrame::from_capture(&f, rom, None);
-        let shot =
-            gpu::PhotoShot { stream: &stream, points: &f.texture_point_ram, light: side.map(std::sync::Arc::new) };
+        let shot = gpu::PhotoShot {
+            stream: &drawing.stream,
+            z_low: &drawing.z_low,
+            points: &f.texture_point_ram,
+            light: side.map(std::sync::Arc::new),
+        };
         let scale = model2::photo::scene_scale(sf.plan.transforms());
         let req = gpu::PhotoRequest {
             view: *view,

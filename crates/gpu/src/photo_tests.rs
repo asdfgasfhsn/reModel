@@ -26,7 +26,7 @@ fn a_photo_draws_in_both_output_formats_and_again() {
     let frame = BoardFrame::blank();
     let (w, h) = (160u32, 90u32);
     let view = View::new(h as usize, w as f32 / h as f32, Hud::Center);
-    let shots: Vec<Shot> = (0..4).map(|_| Shot { stream: &[], points: &[], light: None }).collect();
+    let shots: Vec<Shot> = (0..4).map(|_| Shot { stream: &[], z_low: &[], points: &[], light: None }).collect();
     let look = Look { aperture: 0.02, ..Look::default() };
     let req = Request { view, shots: &shots, hud: true, hide_base: false, look, bloom_levels: 0, near: 0.0 };
     for format in [wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Bgra8Unorm] {

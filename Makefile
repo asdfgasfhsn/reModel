@@ -871,7 +871,7 @@ depth-check: release ## Draw the captured frames on the GPU with the depth buffe
 # the frames, as for temporal-capture.
 FLICKER_OPTS ?=
 FLICKER_SEQ  ?= out/scratch/flicker/$(GAME)
-flicker-check: release ## Capture SEQ_FRAMES consecutive frames from SEQ_FROM (INPUT, default coin-start) and report what flickers and why, polygon by polygon, into FLICKER_SEQ/flicker (FLICKER_OPTS: --moving, --pops, --decals, --rule NAME, --gpu, --range A,B; docs/hw/geometrizer.md 4.6)
+flicker-check: release ## Capture SEQ_FRAMES consecutive frames from SEQ_FROM (INPUT, default coin-start) and report what flickers and why, polygon by polygon, into FLICKER_SEQ/flicker (FLICKER_OPTS: --moving, --pops, --decals, --chains, --rule NAME, --against NAME, --gpu, --range A,B; docs/hw/geometrizer.md 4.6-4.8)
 	$(RUN) --fresh-eeprom --geo native --capture-seq $(FLICKER_SEQ) --seq $(SEQ_FROM),$(SEQ_FRAMES) --input $(or $(INPUT),$(BENCH_INPUT)) run 4000000000 0 >/dev/null
 	$(RUN) flicker-check $(FLICKER_SEQ) $(FLICKER_OPTS)
 

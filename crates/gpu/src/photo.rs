@@ -75,6 +75,8 @@ impl Default for Look {
 /// its texture point RAM) and its lighting side channel, if it has one.
 pub struct Shot<'a> {
     pub stream: &'a [u32],
+    /// The bits of z it drops (`model2::raster::Sources::z_low`).
+    pub z_low: &'a [u8],
     pub points: &'a [u16],
     pub light: Option<Arc<model2::light::Frame>>,
 }
@@ -547,6 +549,7 @@ impl Renderer {
         let n = req.shots.len();
         for (i, shot) in req.shots.iter().enumerate() {
             self.set_light_frame(shot.light.clone());
+            self.set_z_low(shot.z_low.to_vec());
             if i + 1 == n {
                 self.photo_depth = Some((view_of(&iz), view_of(&zbuf)));
             }

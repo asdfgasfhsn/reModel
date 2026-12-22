@@ -519,7 +519,10 @@ mirror's box). Checked at 16:9 (bit-identical to before), 21:9, 32:9.
 - *Confirmed (by running it, 2026-12-23):* the windows of the grey stone building at the
   Desert start vanish for single frames while the car waits (issue #56): the window and its
   wall sort equal once rounded, and the wall is drawn over it. Windows of the building beside
-  it never show for the same reason. Evidence and candidate rules: `docs/hw/geometrizer.md` 4.6.
+  it never show for the same reason. Sorting at full precision, with keys that are nearly equal
+  left to the list's order, shows them and keeps the lettering of the "SEGA SATURN" boards,
+  which is a hair behind them. That rule fits the evidence; the board's own is unconfirmed:
+  `docs/hw/geometrizer.md` 4.6 and 4.7.
 
 ## Memory test
 

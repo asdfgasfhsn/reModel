@@ -270,7 +270,7 @@ pub fn render(
     camera: &Camera,
     t: f32,
     lit: bool,
-) -> (Vec<u32>, Option<crate::light::Frame>) {
+) -> (crate::smooth::Drawing, Option<crate::light::Frame>) {
     let (values, turn) = camera.pose(frame.plan.values(t.min(1.0)));
     frame.render_posed(values, turn, lit)
 }
