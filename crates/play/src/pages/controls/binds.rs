@@ -28,7 +28,7 @@ pub fn tab_name(kind: Option<Cabinet>) -> &'static str {
 }
 
 /// The games something set for a kind is for.
-fn games(kind: Option<Cabinet>) -> &'static str {
+pub fn games(kind: Option<Cabinet>) -> &'static str {
     match kind {
         Some(Cabinet::Driving) => "driving games",
         Some(Cabinet::Handlebar) => "handlebar games",
@@ -40,6 +40,9 @@ fn games(kind: Option<Cabinet>) -> &'static str {
         Some(Cabinet::Special) | None => "games like this",
     }
 }
+
+/// The group of what no cabinet's kind has.
+const ONLY_HERE: &str = "Only in this game";
 
 /// The group of what fires and reloads the gun a pad aims.
 const PAD_GUN: &str = "The gun the pad aims";
@@ -116,6 +119,9 @@ pub struct Bind {
     /// The profile of the game's kind has it.
     shared: bool,
     cell: Cell,
+    /// In this class the game says something of its own, or its kind does.
+    mine: bool,
+    kinds: bool,
     /// The keys and pad buttons it shares with others: "Also Hold".
     also: Option<String>,
 }
@@ -134,7 +140,7 @@ pub fn is(id: &str, class: ClassSel) -> bool {
 }
 
 fn group(role: RoleRef, two: bool) -> String {
-    let Some((player, kind)) = role.role() else { return "Only in this game".into() };
+    let Some((player, kind)) = role.role() else { return ONLY_HERE.into() };
     let whose = |what: &str| {
         if two {
             format!("Player {player} {what}")
@@ -152,7 +158,7 @@ fn group(role: RoleRef, two: bool) -> String {
         K::RightLever(_) | K::RightButton(_) => "Right stick".into(),
         K::Trigger => whose("gun"),
         K::Coin | K::Start | K::Service | K::Test => "Cabinet".into(),
-        K::Aim | K::Axis(_) | K::Roll | K::Pitch => "Only in this game".into(),
+        K::Aim | K::Axis(_) | K::Roll | K::Pitch => ONLY_HERE.into(),
     }
 }
 
@@ -218,6 +224,8 @@ pub fn rows(v: &View, class: ClassSel) -> Vec<Bind> {
         group: group(role, two),
         shared: v.joy.shared(b, role),
         cell,
+        mine: slot(b, role, side).is_some_and(|s| Joy::own_of(class, b, s)),
+        kinds: v.joy.kind_has(class, b, role, side),
         also: None,
     };
     if class == ClassSel::Keyboard {
@@ -294,11 +302,23 @@ pub fn rows(v: &View, class: ClassSel) -> Vec<Bind> {
             group: if own { PAD_GUN } else { "Reload" }.into(),
             shared: false,
             cell,
+            mine: Joy::own_of(class, b, *slot),
+            kinds: false,
             also: None,
         });
     }
-    // (What the pad does comes first.)
-    out.sort_by_key(|r| r.group != PAD_GUN);
+    // By how often they are used: what plays the game, then the cabinet's.
+    out.sort_by_key(|r| {
+        let role = if let At::Role(r, _) = r.at { r.role().map(|r| r.1) } else { None };
+        match role {
+            _ if r.group == PAD_GUN => 0,
+            Some(K::Start) => 3,
+            Some(K::Coin) => 4,
+            Some(K::Service | K::Test) => 5,
+            _ if r.group == ONLY_HERE => 2,
+            _ => 1,
+        }
+    });
     // Two rows of a group never read the same.
     for i in 0..out.len() {
         let same = |o: &Bind| o.group == out[i].group && o.name == out[i].name;
@@ -333,9 +353,23 @@ impl Bind {
         }
     }
 
-    /// It says something of its own for this game.
-    pub fn own(&self) -> bool {
-        self.cell.from == Source::Game
+    /// It was changed, for this game or its kind, and can go back. (A device's
+    /// binding for the kind is no change: there is nothing under it.)
+    pub fn changed(&self) -> bool {
+        self.mine || self.kinds && self.class != ClassSel::Named
+    }
+
+    /// Where: "Driving games".
+    pub fn where_set(&self, kind: Option<Cabinet>) -> String {
+        if self.mine {
+            return "this game's own binding".into();
+        }
+        format!("the binding for {}", games(kind))
+    }
+
+    /// One of a gear lever's.
+    pub fn is_gear(&self) -> bool {
+        matches!(self.at, At::Role(RoleRef::Role(K::Gear(_) | K::Neutral), _))
     }
 
     /// Where a change goes: every game of the kind, unless the kind has no
@@ -343,7 +377,8 @@ impl Bind {
     /// kind would then not show).
     pub fn target(&self) -> Option<Target> {
         let At::Role(role, _) = self.at else { return None };
-        let scope = if self.shared && !self.own() { Scope::Kind } else { Scope::Game };
+        // (The game's line hides the kind's, for keys and pad buttons alike.)
+        let scope = if self.shared && self.cell.from != Source::Game { Scope::Kind } else { Scope::Game };
         Some(Target { role, scope })
     }
 
@@ -358,11 +393,7 @@ impl Bind {
         // A pad's stick is one: another would take its place.
         let add = set && !(self.analog && self.class == ClassSel::Pad);
         let flip = set && self.analog && self.two_way;
-        // (A device has no default: without what was set for the kind there is nothing.)
-        let default = match self.class {
-            ClassSel::Named => self.own(),
-            _ => self.cell.from != Source::Manifest,
-        };
+        let default = self.changed();
         let without = self.missing();
         let all =
             [(Opt::Flip, flip), (Opt::Add, add), (Opt::Clear, set), (Opt::Default, default), (Opt::Without, without)];
@@ -373,7 +404,7 @@ impl Bind {
     pub fn act(&self, o: Opt, v: &mut View) {
         match (self.at, self.target()) {
             (At::Slot(s), _) => match o {
-                Opt::Default => v.b.reset(s),
+                Opt::Default => v.joy.reset_slot(self.class, s, v.b),
                 Opt::Clear => self.keep(s, Vec::new(), v.b),
                 Opt::Flip | Opt::Add | Opt::Without => {}
             },
@@ -408,7 +439,7 @@ impl Bind {
     pub fn put(&self, c: &Pressed, add: bool, v: &mut View) -> Result<bool, String> {
         if let Pressed::Key(k) = c {
             if RESERVED_KEYS.contains(&k.as_str()) {
-                return Err(format!("{} is one of the player's own keys", Input::Key(k.clone()).text()));
+                return Err(format!("reModel uses {} itself: pick another", Input::Key(k.clone()).text()));
             }
         }
         let trigger = |b: &PadButton| match b {
@@ -472,7 +503,8 @@ impl Bind {
         (!with.is_empty()).then(|| format!("{} is also {}", input.text(), with.join(", ")))
     }
 
-    fn listening(&self, l: &Listen) -> Listening {
+    fn listening(&self, l: &Listen, kind: Option<Cabinet>) -> Listening {
+        let car = kind == Some(Cabinet::Driving);
         let prompt = match (self.class, l.let_go, l.again) {
             (ClassSel::Keyboard, ..) => "Press a key…",
             (ClassSel::Pad, ..) if self.analog && self.two_way => "Push the stick right or down…",
@@ -481,9 +513,10 @@ impl Bind {
             (_, _, true) => "Once more, and let go…",
             (_, true, _) => "Now let go…",
             _ => match self.at {
-                At::Role(RoleRef::Role(K::Steer), _) => "Turn the wheel right…",
+                At::Role(RoleRef::Role(K::Steer), _) if car => "Turn the wheel right…",
                 _ if self.analog && self.two_way => "Push it right or down…",
-                _ if self.analog => "Press the pedal fully…",
+                _ if self.analog && car => "Press the pedal fully…",
+                _ if self.analog => "Move it fully…",
                 _ => "Press the button…",
             },
         };
@@ -497,7 +530,7 @@ impl Bind {
     }
 
     fn show(&self, listen: Option<&Listen>, kind: Option<Cabinet>) -> Row {
-        let listening = listen.filter(|l| l.row.id == self.id).map(|l| self.listening(l));
+        let listening = listen.filter(|l| l.row.id == self.id).map(|l| self.listening(l, kind));
         let input = if self.cell.tokens.is_empty() {
             if self.class == ClassSel::Named && self.cell.from != Source::Manifest { "No device" } else { "Not set" }
                 .into()
@@ -511,7 +544,10 @@ impl Bind {
             ClassSel::Named if self.analog && self.two_way => {
                 "Select, then turn or push it to the right. If it then goes the wrong way, flip the direction."
             }
-            ClassSel::Named if self.analog => "Select, then press the pedal to the floor and let go.",
+            ClassSel::Named if self.analog && kind == Some(Cabinet::Driving) => {
+                "Select, then press the pedal to the floor and let go."
+            }
+            ClassSel::Named if self.analog => "Select, then move it as far as it goes and let go.",
             ClassSel::Named => "Select, then press the button or move the lever on your device.",
             ClassSel::Pad if self.analog => "Select, then move the stick or trigger that should do this.",
             ClassSel::Pad => "Select, then press the button that should do this.",
@@ -523,9 +559,23 @@ impl Bind {
             _ => "Only for this game.".into(),
         };
         row.scope_line = Some(self.also.iter().cloned().chain([place]).collect::<Vec<_>>().join(" "));
-        row.changed = self.own().then(|| "This game".into());
+        row.changed = self.changed().then(|| if self.mine { "This game".into() } else { capital(games(kind)) });
         row
     }
+}
+
+fn capital(s: &str) -> String {
+    format!("{}{}", s[..1].to_uppercase(), &s[1..])
+}
+
+/// The first row no device does anything for yet, of those `of` takes.
+pub fn first_unset(v: &View, of: impl Fn(&Bind) -> bool) -> Option<String> {
+    let unset = |r: &Bind| r.cell.tokens.is_empty() && r.cell.from == Source::Manifest;
+    rows(v, ClassSel::Named).into_iter().find(|r| unset(r) && of(r)).map(|r| r.id)
+}
+
+pub fn reset_group(class: ClassSel, v: &View) -> Group {
+    Group::new("Start over", vec![Entry::Row(reset_row(class, v))])
 }
 
 fn reset_id(class: ClassSel) -> String {
@@ -572,7 +622,6 @@ impl Controls {
                 out.push(Group::new(if i == 0 { &title } else { "" }, part.to_vec()));
             }
         }
-        out.push(Group::new("Start over", vec![Entry::Row(reset_row(class, v))]));
         out
     }
 

@@ -1,6 +1,6 @@
 //! The page from the kit's events to the bindings, and its limits.
 
-use super::scenes::{Desk, GAMES, WHEEL};
+use super::scenes::{Desk, GAMES, PEDALS, WHEEL};
 use super::*;
 use crate::joy::source::Id as DeviceId;
 use crate::joy::{Class, RoleRef, Setup as State};
@@ -172,10 +172,18 @@ fn a_new_wheel_is_set_up_step_by_step_and_drives() {
     assert_eq!((s.at, s.prompt.as_str()), (4, "Hands and feet off once more"));
     d.run(1200);
     let s = steps(&mut d);
-    assert_eq!((s.prompt.as_str(), &s.buttons[..]), ("All set", &["Done".to_string(), "Start again".into()][..]));
+    assert_eq!(
+        (s.prompt.as_str(), &s.buttons[..]),
+        ("Measured and set", &["Done".to_string(), "Start again".into()][..])
+    );
     assert!(d.said.contains(&Outcome::KeepBindings));
-    let out = d.act(Event::Button(0));
-    assert!(matches!(&out[..], [Outcome::Focus(id)] if id.starts_with("calibrate-")), "{out:?}");
+    assert_eq!(s.lead, "Paddles and buttons: set them in the rows below.");
+    // And there the first of them has focus.
+    assert_eq!(d.act(Event::Button(0)), [Outcome::Focus("device.shiftup".into())]);
+    // Measured again, it is back where it was started.
+    let again = format!("calibrate-{}", devices::id(key));
+    d.act(Event::Activate(again.clone()));
+    assert_eq!(d.act(Event::Back), [Outcome::Focus(again)]);
     assert_eq!(cards(&mut d), [DeviceState::Ready("Ready".into())]);
     assert_eq!(Controls::attention(&d.rig.j, &d.rig.b), None);
     assert_eq!(input(&mut d, "device.gas.axis"), "Axis 2 · Sample wheel");
@@ -262,8 +270,11 @@ fn a_device_is_ignored_and_taken_back() {
     let mut d = Desk::new("daytona");
     let key = d.wheel();
     d.card(key, 1);
-    assert_eq!(cards(&mut d), [DeviceState::Ignored]);
+    // It is out of the way, behind a row.
+    assert!(cards(&mut d).is_empty());
     assert_eq!(Controls::attention(&d.rig.j, &d.rig.b), None);
+    d.act(Event::Activate("ignored-devices".into()));
+    assert_eq!(cards(&mut d), [DeviceState::Ignored]);
     d.card(key, 0);
     assert_eq!(cards(&mut d), [DeviceState::NotSetUp]);
 }
@@ -341,12 +352,16 @@ fn keys_and_pad_buttons_are_set_for_the_kind_and_go_back() {
     assert!(d.page.listens());
     // The player's own key is refused, and the wait goes on.
     let out = d.press(None, Pressed::Key("F5".into()));
-    assert!(words(&out).contains("own keys"), "{out:?}");
+    assert!(words(&out).contains("reModel uses F5 itself: pick another"), "{out:?}");
     assert!(d.page.listens());
     d.press(None, Pressed::Key("KeyP".into()));
     assert!(!d.page.listens());
     assert_eq!(input(&mut d, id), "P");
-    assert!(find(&mut d, id).changed.is_none(), "for the kind, not this game");
+    assert_eq!(find(&mut d, id).changed.as_deref(), Some("Driving games"), "for the kind, not this game");
+    // The pad's half of the same input was not changed.
+    d.act(Event::SubTab(PAD));
+    assert!(find(&mut d, "pad.shiftup").changed.is_none());
+    d.act(Event::SubTab(KEYS));
     option(&mut d, id, "Add another");
     d.press(None, Pressed::Key("KeyO".into()));
     assert_eq!(input(&mut d, id), "P, O");
@@ -435,7 +450,7 @@ fn a_stick_is_measured_both_ways() {
         d.run(800);
         d.rig.set(5, A(n), 0.0);
     }
-    assert_eq!(steps(&mut d).prompt, "All set");
+    assert_eq!(steps(&mut d).prompt, "Measured and set");
     d.act(Event::Button(0));
     assert_eq!(input(&mut d, "device.stickx.axis"), "Axis 1 · Sample stick");
     assert_eq!(input(&mut d, "device.sticky.axis"), "Axis 2 · Sample stick");
@@ -499,7 +514,7 @@ fn closing_ends_everything_and_a_notice_opens_the_device() {
     d.act(Event::SubTab(KEYS));
     let n = Notice { device: key, name: "Sample wheel".into(), setup: State::NotSetUp };
     assert_eq!(d.page.notice(&n).button.as_deref(), Some("Set up"));
-    let out = d.page.open_noticed(&mut d.rig.j);
+    let out = d.notice_opened();
     assert_eq!(out, [Outcome::Focus(devices::id(key))]);
     assert_eq!(page(&mut d).sub_tab, DEVICES);
 }
@@ -716,5 +731,308 @@ fn every_link_of_the_page_with_no_game_leads_somewhere() {
             assert!(d.page.sub.is_some() || out == [Outcome::Check], "{}: {out:?}", r.id);
             d.act(Event::SubTab(tab));
         }
+    }
+}
+
+/// Taken back with Del or X, a change goes from where it was made.
+#[test]
+fn a_kinds_binding_and_a_tuning_are_removed_where_they_were_set() {
+    let mut d = Desk::new("daytona");
+    d.act(Event::SubTab(KEYS));
+    let id = "key.shiftup";
+    let was = input(&mut d, id);
+    d.act(Event::Listen(id.into()));
+    d.press(None, Pressed::Key("KeyU".into()));
+    let out = d.act(Event::Remove(id.into()));
+    assert!(words(&out).contains("Removed: the binding for driving games"), "{out:?}");
+    assert_eq!((input(&mut d, id), find(&mut d, id).changed), (was, None));
+    // The tuning.
+    let mut s = crate::settings::Settings::default();
+    s.no_write = true;
+    let kind = Scope::Cabinet(Cabinet::Driving);
+    s.save_at(Some("daytona"), kind, &["steer_feel", "steer_turn"], &GameSettings::default(), false).unwrap();
+    s.save_at(Some("daytona"), Scope::Game("daytona"), &["wheel_dead"], &GameSettings::default(), false).unwrap();
+    d.page.refresh(&mut s, Some("daytona"));
+    let out = d.act(Event::Remove("steer_feel".into()));
+    assert_eq!(out[0], Outcome::Drop(kind, vec!["steer_feel", "steer_turn"]));
+    assert!(words(&out).contains("the setting for driving games"), "{out:?}");
+    let out = d.act(Event::Remove("wheel_dead".into()));
+    assert_eq!(out[0], Outcome::Drop(Scope::Game("daytona"), vec!["wheel_dead"]));
+    assert!(words(&out).contains("this game's own setting"), "{out:?}");
+    assert!(d.act(Event::Remove("steer_lock".into())).iter().all(|o| !matches!(o, Outcome::Drop(..))));
+}
+
+/// A game's keys and pad buttons are one line: one half goes back to what the
+/// kind has, the other stays the game's.
+#[test]
+fn back_to_default_is_for_the_keys_or_the_pad_alone() {
+    use romset::bindings::{Input, Value};
+    for (tab, id, other_tab, other, key) in
+        [(KEYS, "key.shiftup", PAD, "pad.shiftup", true), (PAD, "pad.shiftup", KEYS, "key.shiftup", false)]
+    {
+        let mut d = Desk::new("daytona");
+        // What the kind has is not the manifest's.
+        d.act(Event::SubTab(KEYS));
+        d.act(Event::Listen("key.shiftup".into()));
+        d.press(None, Pressed::Key("KeyK".into()));
+        d.act(Event::SubTab(PAD));
+        d.act(Event::Listen("pad.shiftup".into()));
+        d.press(Some(0), Pressed::Button(PadButton::West));
+        let slot = d.rig.b.slot_named("shiftup").unwrap();
+        d.rig.b.set(slot, Value::Inputs(vec![Input::Key("KeyU".into()), Input::Pad(PadButton::North)]));
+        d.act(Event::SubTab(tab));
+        option(&mut d, id, "Back to default");
+        assert_eq!(input(&mut d, id), if key { "K" } else { "X" }, "{id}: the kind's");
+        assert_ne!(find(&mut d, id).changed.as_deref(), Some("This game"));
+        d.act(Event::SubTab(other_tab));
+        assert_eq!(input(&mut d, other), if key { "Y" } else { "U" }, "{other} stays");
+        assert_eq!(find(&mut d, other).changed.as_deref(), Some("This game"));
+        option(&mut d, other, "Back to default");
+        assert_eq!(d.rig.b.source(slot), romset::bindings::profile::Source::Profile, "nothing is left of the line");
+    }
+    // A gun's reload, which no kind has.
+    let mut d = Desk::new("hotd");
+    let slot = d.rig.b.slot_named("gun1.reload").unwrap();
+    d.rig.b.set(slot, Value::Inputs(vec![Input::Key("KeyU".into()), Input::Pad(PadButton::North)]));
+    d.act(Event::SubTab(KEYS));
+    option(&mut d, "key.gun1.reload", "Back to default");
+    assert_eq!(input(&mut d, "key.gun1.reload"), "R");
+    d.act(Event::SubTab(PAD));
+    assert_eq!(input(&mut d, "pad.gun1.reload"), "Y");
+}
+
+/// A wheel, then pedals on their own plug: neither is asked for the other's.
+#[test]
+fn separate_pedals_are_their_own_device() {
+    let mut d = Desk::new("daytona");
+    let wheel = d.wheel();
+    d.card(wheel, 0);
+    d.turn();
+    let s = steps(&mut d);
+    assert_eq!(s.lead, "Pedals with their own plug are set up after this. Skip this.");
+    // Both pedals, then the gears.
+    for _ in 0..3 {
+        d.act(Event::Button(0));
+    }
+    d.run(1200);
+    assert!(steps(&mut d).lead.contains("Not set: Gas, Brake"), "{}", steps(&mut d).lead);
+    d.act(Event::Button(0));
+    // Two axes, and nothing to say what it is: it is asked.
+    let pedals = d.rig.plug(PEDALS, 2, "Sample pedals", Class::Named, &[(A(0), -1.0), (A(1), -1.0)]);
+    let out = d.act(Event::Device(devices::id(pedals), 0));
+    assert_eq!(out, [Outcome::Focus("is-wheel".into())]);
+    assert_eq!(page(&mut d).sub_page.as_deref(), Some("What is it?"));
+    d.act(Event::Activate("is-pedals".into()));
+    let measure = |d: &mut Desk| {
+        assert_eq!(steps(d).steps, ["Hands off", "Pedals", "Hands off"]);
+        assert_eq!(steps(d).prompt, "Hands and feet off it");
+        d.run(1100);
+        for n in [0, 1] {
+            assert!(!steps(d).lead.contains("own plug"));
+            d.go(PEDALS, n, -1.0, 1.0);
+            d.go(PEDALS, n, 1.0, -1.0);
+            d.run(20);
+        }
+        d.run(1200);
+        assert!(!steps(d).lead.contains("Not set"), "{}", steps(d).lead);
+        d.act(Event::Button(0));
+    };
+    measure(&mut d);
+    assert_eq!(input(&mut d, "device.gas.axis"), "Axis 1 · Sample pedals");
+    // Again: the pedals' own parts only, and the wheel's only the wheel.
+    d.act(Event::Activate(format!("calibrate-{}", devices::id(pedals))));
+    measure(&mut d);
+    d.act(Event::Activate(format!("calibrate-{}", devices::id(wheel))));
+    assert_eq!(steps(&mut d).steps, ["Hands off", "Wheel", "Hands off"]);
+    // Skipped, it is set all the same.
+    d.run(1100);
+    d.act(Event::Button(0));
+    d.run(20);
+    assert!(!steps(&mut d).lead.contains("Not set"));
+    d.act(Event::Button(0));
+    assert_eq!(input(&mut d, "device.wheel.axis"), "Axis 1 · Sample wheel");
+}
+
+/// What is asked for is what the device can be.
+#[test]
+fn a_handbrake_and_a_shifter_are_not_asked_to_turn() {
+    let focus =
+        |out: &[Outcome]| out.iter().find_map(|o| if let Outcome::Focus(f) = o { Some(f.clone()) } else { None });
+    let mut d = Desk::new("daytona");
+    let brake = d.rig.plug(40, 50, "Sample handbrake", Class::Named, &[(A(0), -1.0)]);
+    d.card(brake, 0);
+    assert!(!d.rig.j.busy());
+    // Back leads to its card.
+    assert_eq!(d.act(Event::Back), [Outcome::Focus(devices::id(brake))]);
+    d.card(brake, 0);
+    let out = d.act(Event::Activate("is-handbrake".into()));
+    assert!(focus(&out).unwrap().starts_with("device.") && !d.rig.j.busy(), "{out:?}");
+    // Buttons only: a shifter goes to the gears.
+    let lever = d.rig.plug(41, 51, "Sample shifter", Class::Named, &[(B(0), 0.0), (B(1), 0.0)]);
+    let out = d.act(Event::Device(devices::id(lever), 0));
+    assert_eq!(focus(&out).as_deref(), Some("device.gear1"));
+    // A lever with an axis as well says what it is, and is asked for gears.
+    let lever = d.rig.plug(42, 52, "Sample lever", Class::Named, &[(A(0), 0.0), (B(0), 0.0)]);
+    d.card(lever, 0);
+    d.act(Event::Activate("is-shifter".into()));
+    assert_eq!(steps(&mut d).steps, ["Hands off", "Gears", "Hands off"]);
+}
+
+/// The second of two sticks starts at what the first left, not over it.
+#[test]
+fn setting_up_a_second_device_goes_to_what_is_not_set() {
+    let mut d = Desk::new("von");
+    let on: Vec<(Element, f32)> = (0..6).map(|n| (B(n), 0.0)).collect();
+    d.rig.plug(20, 7, "Sample left stick", Class::Named, &on);
+    let second = d.rig.plug(21, 8, "Sample right stick", Class::Named, &on);
+    let bind = |d: &mut Desk, id: &str, n: u16| {
+        d.act(Event::Listen(id.into()));
+        d.rig.set(20, B(n % 6), 1.0);
+        d.run(400);
+        d.rig.set(20, B(n % 6), 0.0);
+        d.run(400);
+        if d.screen().over.is_some() {
+            d.act(Event::Button(1));
+        }
+    };
+    bind(&mut d, "device.lup", 0);
+    bind(&mut d, "device.ldown", 1);
+    let out = d.act(Event::Device(devices::id(second), 0));
+    let first = binds::first_unset(&d.view(), |_| true).unwrap();
+    assert!(first != "device.lup" && first != "device.ldown");
+    assert_eq!(out[0], Outcome::Focus(first));
+    // Nothing is left: it says so.
+    let rows: Vec<String> = binds::rows(&d.view(), ClassSel::Named).into_iter().map(|r| r.id).collect();
+    for id in rows {
+        let i = options(&mut d, &id).iter().position(|o| o == "Clear");
+        if let Some(i) = i {
+            d.act(Event::Option(id, i));
+        } else {
+            let r = binds::rows(&d.view(), ClassSel::Named).into_iter().find(|r| r.id == id).unwrap();
+            let at = r.target().unwrap();
+            d.rig.j.clear(&at, ClassSel::Named, &mut d.rig.b);
+        }
+    }
+    let out = d.act(Event::Device(devices::id(second), 0));
+    assert!(words(&out).contains("Nothing is left to set"), "{out:?}");
+}
+
+/// Unplugged in the middle, what was found is kept as when leaving.
+#[test]
+fn unplugging_keeps_what_was_found() {
+    let mut d = Desk::new("daytona");
+    let key = d.wheel();
+    d.card(key, 0);
+    d.turn();
+    d.gas();
+    d.rig.unplug(WHEEL);
+    d.run(20);
+    let s = steps(&mut d);
+    assert!(s.lead.contains("Kept: Wheel and Gas") && s.buttons == ["Done"], "{} {:?}", s.lead, s.buttons);
+    d.act(Event::Button(0));
+    d.wheel();
+    assert_eq!(input(&mut d, "device.gas.axis"), "Axis 2 · Sample wheel");
+    assert_eq!(cards(&mut d), [DeviceState::Partly("Brake: not found yet".into())]);
+    // A stick, in its second way.
+    let mut d = Desk::new("skytargt");
+    let key = d.rig.plug(5, 9, "Sample stick", Class::Named, &[(A(0), 0.0), (A(1), 0.0)]);
+    d.card(key, 0);
+    d.run(1200);
+    d.go(5, 0, 0.0, -1.0);
+    d.run(800);
+    d.go(5, 0, -1.0, 1.0);
+    d.run(1200);
+    d.rig.unplug(5);
+    d.run(20);
+    let s = steps(&mut d);
+    assert!(s.lead.contains("Left and right is set") && !s.lead.contains("Nothing was changed"), "{}", s.lead);
+}
+
+/// The toast of another device, pressed in the middle of a set-up.
+#[test]
+fn a_notice_opened_in_a_set_up_keeps_what_was_found() {
+    let mut d = Desk::new("daytona");
+    let key = d.wheel();
+    d.card(key, 0);
+    d.turn();
+    let other = d.rig.plug(40, 50, "Sample handbrake", Class::Named, &[(A(0), -1.0)]);
+    d.page.notice(&Notice { device: other, name: "Sample handbrake".into(), setup: State::NotSetUp });
+    let out = d.notice_opened();
+    assert!(words(&out).contains("Kept Wheel"), "{out:?}");
+    assert_eq!(out.last(), Some(&Outcome::Focus(devices::id(other))));
+    assert_eq!(input(&mut d, "device.wheel.axis"), "Axis 1 · Sample wheel");
+}
+
+/// Two cards at most, then a row for the rest; the game's own rows come next,
+/// and what is seldom needed after them.
+#[test]
+fn many_devices_are_folded_and_the_rows_are_in_order_of_use() {
+    let mut d = Desk::new("daytona");
+    let keys: Vec<_> = (0..5)
+        .map(|i| d.rig.plug(50 + i, 60 + i as u16, &format!("Sample {i}"), Class::Named, &[(A(0), 0.0)]))
+        .collect();
+    assert_eq!(problems(&all(&mut d), &[]), Vec::<String>::new());
+    d.act(Event::SubTab(DEVICES));
+    let p = page(&mut d);
+    assert_eq!(p.groups[0].entries.len(), 3);
+    assert_eq!(find(&mut d, "more-devices").name, "3 more devices to set up");
+    let heads: Vec<String> = p.groups.iter().filter_map(|g| g.title.clone()).filter(|t| !t.is_empty()).collect();
+    assert_eq!(heads.first().map(String::as_str), Some("Driving"));
+    assert_eq!(heads[heads.len() - 2..], ["Devices", "Start over"]);
+    let ids: Vec<String> = binds::rows(&d.view(), ClassSel::Named).into_iter().map(|r| r.id).collect();
+    assert_eq!(&ids[..3], ["device.wheel.axis", "device.gas.axis", "device.brake.axis"]);
+    let place = |id: &str| ids.iter().position(|x| x.starts_with(id)).unwrap_or_else(|| panic!("{id} in {ids:?}"));
+    assert!(place("device.gear1") < place("device.view1") && place("device.view1") < place("device.start"));
+    assert!(place("device.start") < place("device.coin1") && place("device.coin1") < place("device.service"));
+    // The rest are a page further, and one noticed there is found there.
+    d.act(Event::Activate("more-devices".into()));
+    assert_eq!(cards(&mut d).len(), 5);
+    assert_eq!(d.act(Event::Back), [Outcome::Focus("more-devices".into())]);
+    d.page.notice(&Notice { device: keys[4], name: "Sample 4".into(), setup: State::NotSetUp });
+    assert_eq!(d.notice_opened(), [Outcome::Focus(devices::id(keys[4]))]);
+    assert_eq!(cards(&mut d).len(), 5);
+    // The pad's bindings come before what every pad has.
+    d.act(Event::SubTab(PAD));
+    let heads: Vec<_> = page(&mut d).groups.into_iter().filter_map(|g| g.title).collect();
+    assert_eq!(heads[heads.len() - 2..], ["Every pad", "Start over"]);
+}
+
+/// Nothing is there only to fill the space, and nothing that can't apply.
+#[test]
+fn what_does_not_apply_is_not_shown() {
+    let links = |d: &mut Desk| {
+        let rows = page(d).groups.into_iter().flat_map(|g| g.entries);
+        rows.filter_map(|e| if let Entry::Row(r) = e { Some(r.id) } else { None }).collect::<Vec<_>>()
+    };
+    let mut d = Desk::new("daytona");
+    assert!(page(&mut d).meters.is_none() && !links(&mut d).contains(&"tuning".to_string()));
+    d.act(Event::SubTab(PAD));
+    assert!(page(&mut d).meters.is_some());
+    d.pad.connected = false;
+    assert!(page(&mut d).meters.is_none());
+    // Buttons alone need no dead zones.
+    let mut d = Desk::new("vf2");
+    d.act(Event::SubTab(PAD));
+    let l = links(&mut d);
+    assert!(!l.contains(&"response".to_string()) && !l.contains(&"steering".to_string()));
+}
+
+/// Handlebars and boards are asked for by their own names.
+#[test]
+fn a_handlebar_game_is_worded_for_one() {
+    for g in romset::games::ALL.iter().filter(|g| g.cabinet == Cabinet::Handlebar) {
+        let mut d = Desk::new(g.id);
+        let key = d.wheel();
+        d.card(key, 0);
+        let mut said = Vec::new();
+        for _ in 0..6 {
+            let Layout::Steps(s) = d.screen().layout else { break };
+            said.push(format!("{} {} {}", s.prompt, s.lead, s.steps.join(" ")));
+            d.run(1100);
+            d.act(Event::Button(0));
+        }
+        let said = said.join("\n").to_lowercase();
+        assert!(said.contains("handlebar") && !said.contains("wheel") && !said.contains("pedal"), "{}: {said}", g.id);
+        assert!(said.contains("throttle") && !said.contains("gas"), "{}: {said}", g.id);
     }
 }

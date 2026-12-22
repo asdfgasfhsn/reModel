@@ -53,7 +53,7 @@ macro_rules! view {
             settings: &mut $d.settings,
             game: $d.game,
             pad: $d.pad,
-            rumble: Rumble { pad: Some("Sample pad".into()), testing: false },
+            rumble: Rumble { pad: Some("Sample pad".into()), testing: false, never: false },
             focused: $d.focused.as_deref(),
             now: $d.rig.now,
         }
@@ -83,6 +83,11 @@ impl Desk {
 
     pub fn view(&mut self) -> View<'_> {
         view!(self)
+    }
+
+    pub fn notice_opened(&mut self) -> Vec<Outcome> {
+        let mut v = view!(self);
+        self.page.open_noticed(&mut v)
     }
 
     pub fn act(&mut self, e: Event) -> Vec<Outcome> {
@@ -249,10 +254,22 @@ pub fn scenes() -> Vec<PageScene> {
     d.gas();
     d.act(Event::Back);
     out.push(d.scene("partly", card(key, 0)));
-    d.rig.plug(PEDALS, 2, "Sample keyboard hub", Class::Named, &[(B(0), 0.0)]);
+    d.rig.plug(PEDALS, 2, "Sample button hub", Class::Named, &[(B(0), 0.0)]);
     let hub = d.rig.j.devices(None).into_iter().find(|x| x.name.contains("hub")).unwrap().key;
     d.card(hub, 1);
+    d.act(Event::Activate("ignored-devices".into()));
     out.push(d.scene("ignored", card(hub, 0)));
+
+    // More devices than the page has room for, and one that could be
+    // anything.
+    let mut d = Desk::new("daytona");
+    let many = ["handbrake", "pedals", "shifter", "wheel base", "button box"].iter().enumerate();
+    let many: Vec<DeviceKey> = many
+        .map(|(i, n)| d.rig.plug(50 + i, 60 + i as u16, &format!("Sample {n}"), Class::Named, &[(A(0), 0.0)]))
+        .collect();
+    out.push(d.scene("many", card(many[0], 0)));
+    d.card(many[0], 0);
+    out.push(d.scene("what", row("is-handbrake")));
 
     // Unplugged in the middle.
     let mut d = Desk::new("daytona");

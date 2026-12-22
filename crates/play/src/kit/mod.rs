@@ -279,6 +279,16 @@ impl Kit {
         self.st.seek = Some(target.to_string());
     }
 
+    #[cfg(test)]
+    pub fn hold_slider(&mut self, id: &str) {
+        self.st.drag = Some(id.into());
+    }
+
+    /// The mouse holds a slider.
+    pub fn dragging(&self) -> bool {
+        self.st.drag.is_some()
+    }
+
     /// Every key is the kit's: an overlay, a field being typed into, a wait
     /// for an input or an armed action. The caller acts on none of them, not
     /// even its own shortcuts. Ask only while the screen is up.

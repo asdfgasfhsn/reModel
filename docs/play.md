@@ -3626,8 +3626,9 @@ back to the system. B or Esc goes back one level.
   **Fine tuning** (tabs Rendering, Texture pack, Comic lines, Comic shading).
 - **Screen**: screen shape, HUD position, fullscreen, link play layout; the
   frame (bezel), its lighting, the edge glow, frame fit and side fill.
-- **Controls**: the game's Controls page; from the home screen, **Steering and
-  rumble** and **Players**.
+- **Controls**: a tab each for wheels and other devices, the pad, the keyboard
+  and the shortcuts, opening on what you have connected. From the home
+  screen, with no game, it is for all driving games.
 - **Sound**: effects and music levels in dB (the default 8:-8 was set by ear,
   `docs/hw/sound.md`). Only a game with a separate music board has two
   levels: Top Skater (DSB2) and Sega Touring Car Championship (DSB1), with
@@ -4073,8 +4074,15 @@ state hashes don't change.
 <a id="wheels"></a>
 ### Wheels, pedals and other devices
 
-The part of this below the menus is in place: devices are read, and driven
-by the files described here. The Controls page does not offer them yet.
+They are set up in **Settings > Controls**, on the first tab (its name goes
+by the game: "Wheel and pedals", "Light guns", ...). **Set up** on a device's
+card measures it step by step. A device that could be several things is asked
+about first; one with buttons only goes straight to the rows, where you select
+a row and then press what should do it. Pedals with their own plug are a
+device of their own: skip the pedals in the wheel's steps. Leaving in the
+middle, or pulling the plug, keeps what was found. What is set here is for
+every game of the same kind, unless the row says "Only for this game". The
+same is kept in the files described below.
 
 A controller is either a **gamepad** or a **named device**. A gamepad is one
 with a real pad's layout: the controller library knows it (an SDL mapping),
@@ -4082,8 +4090,9 @@ or Windows itself offers it as a Gamepad, or on Linux the kernel gives it a
 gamepad's own codes (the south button and both sticks). Anything else (a wheel, a pedal
 set, a shifter, a handbrake) is a named device: it is read by the system's
 own numbers for its axes and buttons, never as an imagined left stick or
-trigger. It does nothing until something is bound to it (the player says so on
-the screen, once for each model, when it is first used), never moves the
+trigger. It does nothing until something is bound to it (the player says so once
+for each model, when a menu is open and not over a running game; the Esc
+menu's Settings row and the launcher count the devices that wait), never moves the
 menus, takes no seat, and plays for the player whose input it is bound to
 (in link play, for this machine's first seat). It adds to the keys and the pad and does not replace them: of
 a wheel and a stick, the one turned further steers.

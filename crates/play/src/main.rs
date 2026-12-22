@@ -2536,11 +2536,25 @@ impl Play {
         self.apply_values();
     }
 
+    /// Take back the settings the player removed in Controls, each where it was
+    /// set, and say which.
+    fn drop_values(&mut self, set: Option<&str>) -> Vec<&'static str> {
+        let dropped = std::mem::take(&mut self.menu.pages.dropped);
+        for (scope, key) in &dropped {
+            match self.settings.inherit_at(set, *scope, &[key]) {
+                Ok(_) => println!("settings      {}: {key} removed", scope.name()),
+                Err(e) => self.menu.error(format!("Settings not saved: {e}")),
+            }
+        }
+        dropped.into_iter().map(|d| d.1).collect()
+    }
+
     /// Keep what the launcher's Settings changed from `before`, the defaults
     /// for all games. What Controls changed is for the kind its page is
     /// about ([`pages::controls::STAND_IN`]), and its other values, which are
     /// that kind's too, are no change to the defaults.
     fn keep_system_values(&mut self, mut values: GameSettings, before: &GameSettings) {
+        self.drop_values(None);
         let keys = std::mem::take(&mut self.menu.pages.kept);
         if !keys.is_empty() {
             let kind = romset::scopes::Scope::Cabinet(pages::controls::STAND_IN);
@@ -2562,6 +2576,13 @@ impl Play {
     /// the kind, as its bindings are; a game that has its own line for it
     /// keeps its own.
     fn keep_values(&mut self, set: &str, mut v: GameSettings) {
+        let dropped = self.drop_values(Some(set));
+        if !dropped.is_empty() {
+            self.use_values(set);
+            for k in dropped {
+                v.set(k, &self.values.get(k));
+            }
+        }
         let mut keys = std::mem::take(&mut self.menu.pages.kept);
         let own =
             |k: &str| KEYS.iter().position(|x| *x == k).is_some_and(|i| self.sources[i] == settings::Source::Game);
@@ -3876,7 +3897,9 @@ impl Play {
                 // The menu as it is (drawing it changes nothing).
                 if menu.open {
                     let prefs = menu::Prefs { fullscreen: &mut fullscreen, overlay: None, vrr: None };
+                    menu.pages.still = true;
                     menu.ui_with(ctx, &mut values, prefs, &menu_view, Some(&mut s.bindings), Some(joy), &[]);
+                    menu.pages.still = false;
                 }
             });
         }
@@ -4668,12 +4691,24 @@ impl Play {
         }
         // A press in the launcher, the menu or photo mode is not the game's.
         let playing = self.session.as_ref().is_some_and(|s| !s.preview);
-        if !playing || self.launcher.open || self.menu.open || self.photo.is_some() {
+        let away = !playing || self.launcher.open || self.menu.open;
+        if away || self.photo.is_some() {
             self.joy.end_read();
         }
         self.joy.tick(now);
         let bindings = self.launcher_bindings.as_ref().or(self.session.as_ref().map(|s| &s.bindings));
-        if let Some(n) = self.joy.notice(bindings) {
+        // (Never over a game being played: it is said at the next pause.)
+        let waits = |j: &joy::Joy| {
+            let mut all = j.devices(bindings).into_iter();
+            all.any(|d| d.connected && d.likely && d.class == joy::Class::Named && d.setup != joy::Setup::Ignored)
+        };
+        let waiting = (away && waits(&self.joy)).then(|| match bindings {
+            Some(b) => pages::controls::Controls::attention(&self.joy, b),
+            None => pages::controls::Controls::attention(&self.joy, &pages::controls::stand_in(&self.joy)),
+        });
+        (self.menu.waiting, self.launcher.waiting) = (waiting.flatten(), waiting.flatten());
+        let said = if away && self.photo.is_none() { self.joy.notice(bindings) } else { None };
+        if let Some(n) = said {
             if let Some(text) = self.menu.pages.notice(&n, self.menu.on_pages()) {
                 self.menu.notify(text);
             }
@@ -4821,6 +4856,8 @@ impl Play {
                 if let Event::Pressed(b) = ev {
                     self.gate.keep(b);
                 }
+                // (The stick goes on being pushed after it is bound.)
+                self.pad_nav.swallow(ev, now);
                 if let Some(c) = controls::captured(ev) {
                     pages.caught(id, c);
                 }
@@ -9573,6 +9610,19 @@ mod menu_close_tests {
         }
 
         fn frame(&mut self, key: Option<egui::Key>) {
+            let events = key.into_iter().flat_map(|key| {
+                [true, false].map(|pressed| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Default::default(),
+                })
+            });
+            self.events(events.collect());
+        }
+
+        fn events(&mut self, events: Vec<egui::Event>) {
             let system = self.play.system_view();
             let view = menu::View {
                 playing: None,
@@ -9606,18 +9656,9 @@ mod menu_close_tests {
                 cheats: &[],
                 rumble: Default::default(),
             };
-            let events = key.into_iter().flat_map(|key| {
-                [true, false].map(|pressed| egui::Event::Key {
-                    key,
-                    physical_key: None,
-                    pressed,
-                    repeat: false,
-                    modifiers: Default::default(),
-                })
-            });
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
-                events: events.collect(),
+                events,
                 ..Default::default()
             };
             let pad = std::mem::take(&mut self.play.navs);
@@ -9672,7 +9713,8 @@ mod menu_close_tests {
     fn plug(r: &mut Rig) {
         use joy::source::{Seen, SrcEvent};
         use romset::bindings::joy::Element;
-        let values = vec![(Element::axis(0), 0.0), (Element::axis(1), -1.0), (Element::button(0), 0.0)];
+        let mut values = vec![(Element::axis(0), 0.0), (Element::axis(1), -1.0), (Element::axis(2), -1.0)];
+        values.push((Element::button(0), 0.0));
         let auto = joy::Class::Named;
         let seen = Seen { id: 90, name: "Sample wheel".into(), usb: Some((0x1209, 77)), auto, values, has: Vec::new() };
         r.play.joy.event(SrcEvent::Connected(seen), Instant::now());
@@ -9810,9 +9852,12 @@ mod menu_close_tests {
         r.play.menu.open_pages();
         r.play.menu.pages.open(pages::Section::Controls, false);
         r.play.menu.pages.controls_tab(0);
+        plug(&mut r);
         r.frame(None);
         use egui::Key::{ArrowDown, ArrowRight, Enter};
         let step = |r: &mut Rig| {
+            r.play.menu.pages.focus("tuning");
+            r.frame(None);
             for key in [Enter, ArrowDown, ArrowRight] {
                 r.frame(Some(key));
                 r.frame(None);
@@ -9836,6 +9881,113 @@ mod menu_close_tests {
         assert_eq!((dead(&mut r, "daytona"), dead(&mut r, "srallyc")), (n + 4, n));
     }
 
+    /// Taken back where it was set, the kind's first, it is gone there, and
+    /// not saved again for the game.
+    #[test]
+    fn a_tuning_is_taken_back_where_it_was_set() {
+        use romset::scopes::Scope;
+        let driving = Scope::Cabinet(romset::Cabinet::Driving);
+        let mut r = Rig::new();
+        let dead = |r: &mut Rig, set: &str| r.play.settings.resolve(set).0.wheel.dead;
+        let mut v = GameSettings::default();
+        for (scope, n) in [(driving, 5), (Scope::Game("daytona"), 9)] {
+            v.wheel.dead = n;
+            r.play.settings.save_at(Some("daytona"), scope, &["wheel_dead"], &v, false).unwrap();
+        }
+        for (scope, daytona, srallyc) in [(Scope::Game("daytona"), 5, 5), (driving, 0, 0)] {
+            r.play.use_values("daytona");
+            let shown = r.play.values.clone();
+            let at = r.play.settings.winner(Some("daytona"), pages::controls::STAND_IN, "wheel_dead").unwrap();
+            assert_eq!(at.scope, scope);
+            r.play.menu.pages.dropped = vec![(scope, "wheel_dead")];
+            r.play.keep_values("daytona", shown);
+            assert_eq!((dead(&mut r, "daytona"), dead(&mut r, "srallyc")), (daytona, srallyc), "{scope:?}");
+            assert_eq!(r.play.values.wheel.dead, daytona);
+        }
+        assert!(r.play.settings.winner(Some("daytona"), pages::controls::STAND_IN, "wheel_dead").is_none());
+        // With no game, the kind's.
+        v.wheel.dead = 6;
+        r.play.settings.save_at(None, driving, &["wheel_dead"], &v, false).unwrap();
+        let before = r.play.settings.system_for("");
+        r.play.menu.pages.dropped = vec![(driving, "wheel_dead")];
+        r.play.keep_system_values(before.clone(), &before);
+        assert_eq!(dead(&mut r, "srallyc"), 0);
+    }
+
+    /// A slider being dragged is the caller's once it is let go: no file and
+    /// no look through every game for each step on the way.
+    #[test]
+    fn a_dragged_slider_is_kept_when_it_is_let_go() {
+        let mut r = Rig::new();
+        r.play.set_menu(true);
+        r.play.menu.system = true;
+        r.play.menu.open_pages();
+        r.play.menu.pages.open(pages::Section::Controls, false);
+        r.play.menu.pages.controls_tab(0);
+        plug(&mut r);
+        r.frame(None);
+        r.play.menu.pages.focus("tuning");
+        r.frame(None);
+        r.frame(Some(egui::Key::Enter));
+        r.frame(None);
+        let at = |x: f32, down: bool| {
+            let pos = egui::pos2(x, 400.0);
+            let press = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: down,
+                modifiers: Default::default(),
+            };
+            vec![egui::Event::PointerMoved(pos), press]
+        };
+        r.events(at(0.0, true));
+        for x in [900.0, 0.0, 1000.0] {
+            r.play.menu.pages.hold_slider("wheel_dead");
+            r.events(at(x, true)[..1].to_vec());
+            assert!(r.play.menu.pages.kept.is_empty() && r.values.wheel.dead == 0, "not yet");
+        }
+        r.events(at(1000.0, false));
+        r.frame(None);
+        assert_eq!(r.play.menu.pages.kept, ["wheel_dead"]);
+        assert!(r.values.wheel.dead > 0);
+    }
+
+    /// A stick pushed to bind it is still pushed afterwards, and moves
+    /// nothing until it has been back in the middle.
+    #[test]
+    fn a_stick_that_was_bound_moves_nothing_until_it_is_let_go() {
+        use pad::Event;
+        let mut r = listen(1);
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        give(&mut r, Event::Axis(gilrs::Axis::LeftStickY, -1.0), at(0));
+        r.frame(None);
+        r.frame(None);
+        assert!(!r.play.menu.pages_listen(), "bound");
+        assert!(r.play.pad_nav.repeat(at(2000)).is_none(), "held on");
+        give(&mut r, Event::Axis(gilrs::Axis::LeftStickY, -0.9), at(2100));
+        assert!(r.play.navs.is_empty() && r.play.pad_nav.repeat(at(4000)).is_none());
+        // Back in the middle, it is the menu's again.
+        give(&mut r, Event::Axis(gilrs::Axis::LeftStickY, 0.0), at(4100));
+        assert!(r.play.navs.is_empty());
+        give(&mut r, Event::Axis(gilrs::Axis::LeftStickY, -1.0), at(4200));
+        assert_eq!(r.play.navs, [(launcher::Nav::Down, false)]);
+    }
+
+    /// A picture of the screen changes nothing on it: not what was pressed,
+    /// not a wait, not a set-up.
+    #[test]
+    fn a_still_screen_reads_nothing() {
+        let mut r = listen(2);
+        r.play.menu.pages.caught(None, romset::bindings::Capture::Key("KeyP".into()));
+        r.play.menu.pages.still = true;
+        r.frame(None);
+        r.play.menu.pages.still = false;
+        assert!(r.play.menu.pages_listen(), "the key still waits to be taken");
+        r.frame(None);
+        assert!(!r.play.menu.pages_listen());
+    }
+
     /// Controls, on the pad's (`sub` 1) or the keyboard's (2) first binding,
     /// waiting for an input.
     fn listen(sub: usize) -> Rig {
@@ -9848,10 +10000,6 @@ mod menu_close_tests {
         r.frame(None);
         for _ in 0..sub {
             r.pad(Button::RightTrigger2);
-        }
-        // Past the links to the tuning.
-        for _ in 0..if sub == 1 { 3 } else { 0 } {
-            r.pad(Button::DPadDown);
         }
         assert!(!r.play.menu.pages_listen());
         r.pad(Button::South);
