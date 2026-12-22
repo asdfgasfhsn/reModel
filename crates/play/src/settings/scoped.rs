@@ -84,7 +84,8 @@ pub struct Saved {
     pub hidden: Vec<Hidden>,
     /// It was saved, and the game's own lines could not be cleared: why.
     pub not_cleared: Option<String>,
-    /// What changed in each file. (With a picture style, all of its rows.)
+    /// The keys it was about in each file it wrote, also those whose value
+    /// stayed the same. (With a picture style, all of its rows.)
     pub changes: Vec<Change>,
     set: String,
     /// The command line's values this ended, and what the game plays with since.
@@ -374,6 +375,12 @@ impl Settings {
         let plays = self.resolve(&saved.set).0;
         let mut kept = Vec::new();
         for scope in scopes {
+            // The file it made is gone already (an undo before this one): the
+            // variant reads its parent's, which is nothing to write as its own.
+            let made = |(id, _): &(&'static str, Layer)| scope == Scope::Game(id) && !self.game_file(id).exists();
+            if !self.no_write && saved.made.as_ref().is_some_and(made) {
+                continue;
+            }
             self.refresh(scope).map_err(|e| e.to_string())?;
             let mut l = self.layer_at(scope);
             let all: Vec<&Change> = saved.changes.iter().filter(|c| c.scope == scope).collect();
@@ -724,9 +731,11 @@ mod tests {
         assert!(file.exists());
         s.save_at(DAYTONA, Scope::Game("daytona"), &["aa"], &with(&[("aa", "8")]), true).unwrap();
         assert_eq!(s.resolve(set).0.get("aa"), "4", "its own");
-        s.undo(&r).unwrap();
-        assert!(!file.exists());
-        assert_eq!(s.resolve(set).0.get("aa"), "8", "its parent's of now");
+        for _ in 0..2 {
+            assert!(s.undo(&r).unwrap().is_empty());
+            assert!(!file.exists(), "undone once or twice");
+            assert_eq!(s.resolve(set).0.get("aa"), "8", "its parent's of now");
+        }
         // With something else in it by then, it stays.
         for later in ["# mine\n", "sfx_db = 4\n"] {
             let r = s.save_at(Some(set), own, &["aa"], &with(&[("aa", "0")]), true).unwrap();
