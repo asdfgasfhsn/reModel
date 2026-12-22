@@ -614,12 +614,12 @@ fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, inp
 
     // Listening for an input: only cancelling gets through.
     let listening = rows_of(layout).into_iter().find_map(|r| match &r.control {
-        Control::Binding { listening: Some(l), .. } => Some((r.id.clone(), l.hold_back)),
+        Control::Binding { listening: Some(l), .. } => Some((r.id.clone(), l.hold_back, l.prompt.clone())),
         _ => None,
     });
-    if let Some((id, hold_back)) = listening {
-        let since = cx.st.listening.as_ref().filter(|x| x.0 == id).map_or(cx.time, |x| x.1);
-        cx.st.listening = Some((id.clone(), since));
+    if let Some((id, hold_back, prompt)) = listening {
+        let since = cx.st.listening.as_ref().filter(|x| x.0 == id && x.2 == prompt).map_or(cx.time, |x| x.1);
+        cx.st.listening = Some((id.clone(), since, prompt));
         let held = input.back_held >= HOLD_BACK;
         let back = presses.iter().any(|p| p.0 == Press::Back);
         // B may be the button wanted: the pad's short press is the caller's.

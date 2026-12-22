@@ -133,7 +133,7 @@ fn block(cx: &mut Cx, ui: &mut Ui, block: &StepBlock) {
             let h = detail::meters_h(m.meters.len()) * s;
             let w = ui.available_width();
             parts::take(ui, h);
-            detail::meters(cx, ui, m, at, w);
+            detail::meters(cx, ui, m, at, w, 1);
         }
         StepBlock::Rows(group) => {
             if let Some(title) = &group.title {

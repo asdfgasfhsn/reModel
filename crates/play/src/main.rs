@@ -8761,12 +8761,12 @@ impl Play {
         let launcher_view = settings.launcher_view;
         let stress = opts.stress.as_deref().map(|v| stress::Stress::parse(v).expect("checked when parsed"));
         // A stress run's changes are not the player's: no path writes them.
-        settings.no_write = stress.is_some();
+        settings.no_write |= stress.is_some();
         let overlay_set =
             overlay::Setting { mode: opts.overlay.unwrap_or(settings.overlay.mode), corner: settings.overlay.corner };
         let joy_replay = opts.joy_replay.take();
         // (Nor are a replay's devices.)
-        joy.no_write = stress.is_some() || joy_replay.is_some();
+        joy.no_write |= stress.is_some() || joy_replay.is_some();
         Play {
             opts,
             settings,
@@ -9033,7 +9033,8 @@ fn main() {
     // A rumble wanted later builds a second gilrs then (`ff::Host`).
     let ff_main = settings.any_rumble();
     let gilrs = joy::source::builder().with_force_feedback(ff_main).build().ok();
-    let mut joy = joy::Joy::load(settings::data_dir());
+    // (A folder that doesn't exist: no test reads the player's.)
+    let mut joy = joy::Joy::load(std::env::temp_dir().join("remodel-test-no-such-folder"));
     for (file, state) in joy.files() {
         match state {
             joy::FileState::Ok => {}

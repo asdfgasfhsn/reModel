@@ -208,7 +208,8 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
     let slots = grid::slots(rect, cx.s, style, cx.narrow);
     let listening = match &row.control {
         Control::Binding { listening: Some(l), .. } => {
-            let since = cx.st.listening.as_ref().filter(|x| x.0 == row.id).map_or(cx.time, |x| x.1);
+            let same = |x: &&(String, f64, String)| x.0 == row.id && x.2 == l.prompt;
+            let since = cx.st.listening.as_ref().filter(same).map_or(cx.time, |x| x.1);
             let left = (WAIT - (cx.time - since)).ceil().clamp(0.0, WAIT);
             Some(format!("{} {left}", l.prompt))
         }

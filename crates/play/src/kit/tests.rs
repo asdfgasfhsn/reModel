@@ -468,6 +468,19 @@ fn listening_ends_on_esc_a_held_b_or_ten_seconds() {
     let mut r = listening(false);
     r.time += 11.0;
     assert_eq!(r.frame(&[], Vec::new()), cancel);
+    // A new prompt ("now let go") starts the wait again.
+    let mut r = listening(false);
+    r.time += 8.0;
+    assert_eq!(r.frame(&[], Vec::new()), vec![]);
+    let Layout::Page(page) = &mut r.screen.layout else { unreachable!("a page") };
+    let Entry::Row(row) = &mut page.groups[0].entries[0] else { unreachable!("a row") };
+    let Control::Binding { listening: Some(l), .. } = &mut row.control else { unreachable!("listening") };
+    l.prompt = "Now let go…".into();
+    assert_eq!(r.frame(&[], Vec::new()), vec![]);
+    r.time += 8.0;
+    assert_eq!(r.frame(&[], Vec::new()), vec![], "16 s in all, 8 since the prompt changed");
+    r.time += 3.0;
+    assert_eq!(r.frame(&[], Vec::new()), cancel);
 }
 
 #[test]

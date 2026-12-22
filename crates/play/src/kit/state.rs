@@ -41,7 +41,9 @@ pub struct State {
     pub typing: Option<(String, String)>,
     /// When typing last heard a key.
     pub typed: f64,
-    pub listening: Option<(String, f64)>,
+    /// The row listening, since when, and the prompt it showed: a new prompt
+    /// ("now let go") starts the wait again.
+    pub listening: Option<(String, f64, String)>,
     pub source: Source,
     /// The page on screen, and where each was left.
     pub page: String,

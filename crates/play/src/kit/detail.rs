@@ -14,11 +14,16 @@ pub fn meters_h(n: usize) -> f32 {
     12.0 + grid::TEXT * grid::LINE + 10.0 + n as f32 * 26.0 + 8.0
 }
 
-/// Live meters in a box across `width` from `at`; returns the box.
-pub(super) fn meters(cx: &mut Cx, ui: &mut Ui, m: &Meters, at: egui::Pos2, width: f32) -> Rect {
+/// How many meters stand in one column at 4:3, before they go two abreast so
+/// as to leave the list its room.
+const NARROW_METERS: usize = 3;
+
+/// Live meters in a box across `width` from `at`, in `columns` filled row by
+/// row; returns the box.
+pub(super) fn meters(cx: &mut Cx, ui: &mut Ui, m: &Meters, at: egui::Pos2, width: f32, columns: usize) -> Rect {
     let s = cx.s;
     let mut pen = Pen::new(ui, s, cx.log);
-    let r = Rect::from_min_size(at, vec2(width, meters_h(m.meters.len()) * s));
+    let r = Rect::from_min_size(at, vec2(width, meters_h(m.meters.len().div_ceil(columns)) * s));
     pen.outline(r, grid::RADIUS, 1.0, pen::line());
     let x = r.left() + grid::NAME_PAD * s;
     let mut y = r.top() + 12.0 * s;
@@ -33,13 +38,18 @@ pub(super) fn meters(cx: &mut Cx, ui: &mut Ui, m: &Meters, at: egui::Pos2, width
     let reading = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
     let longest =
         |pen: &Pen, texts: &mut dyn Iterator<Item = &str>, l| texts.fold(0.0f32, |w, t| w.max(pen.width(t, l)));
-    let lw = longest(&pen, &mut m.meters.iter().map(|m| m.label.as_str()), label).min(width * 0.45);
-    let rw = longest(&pen, &mut m.meters.iter().map(|m| m.reading.as_str()), reading).min(width * 0.35);
-    for meter in &m.meters {
-        let cy = y + 10.0 * s;
+    // A column and the space between two.
+    let gap = 32.0 * s;
+    let col = (width - gap * (columns - 1) as f32) / columns as f32;
+    let lw = longest(&pen, &mut m.meters.iter().map(|m| m.label.as_str()), label).min(col * 0.45);
+    let rw = longest(&pen, &mut m.meters.iter().map(|m| m.reading.as_str()), reading).min(col * 0.35);
+    for (i, meter) in m.meters.iter().enumerate() {
+        let left = r.left() + (i % columns) as f32 * (col + gap);
+        let x = left + grid::NAME_PAD * s;
+        let cy = y + (i / columns) as f32 * 26.0 * s + 10.0 * s;
         let base = pen.centre_baseline(cy, grid::TEXT);
         pen.text(&meter.label, label, At::Left, x, base, Some(lw), Role::Other, r);
-        let right = r.right() - 16.0 * s;
+        let right = left + col - 16.0 * s;
         pen.text(&meter.reading, reading, At::Right, right, base, Some(rw), Role::Other, r);
         let bar = Rect::from_min_max(pos2(x + lw + 12.0 * s, cy - 6.0 * s), pos2(right - rw - 12.0 * s, cy + 6.0 * s));
         pen.fill(bar, 3.0, pen::white(20));
@@ -56,7 +66,6 @@ pub(super) fn meters(cx: &mut Cx, ui: &mut Ui, m: &Meters, at: egui::Pos2, width
         if meter.centred {
             pen.p.vline(bar.center().x, bar.y_range(), egui::Stroke::new(1.0, pen::white(128)));
         }
-        y += 26.0 * s;
     }
     r
 }
@@ -175,7 +184,7 @@ fn devices_and_meters(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect, mut y: f32
     let s = cx.s;
     if !page.stage {
         if let Some(m) = &page.meters {
-            y = meters(cx, ui, m, pos2(r.left(), y), r.width()).bottom() + 16.0 * s;
+            y = meters(cx, ui, m, pos2(r.left(), y), r.width(), 1).bottom() + 16.0 * s;
         }
     }
     if !page.devices.is_empty() {
@@ -191,7 +200,7 @@ fn devices_and_meters(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect, mut y: f32
     }
     if page.stage {
         if let Some(m) = &page.meters {
-            y = meters(cx, ui, m, pos2(r.left(), y), r.width()).bottom() + 16.0 * s;
+            y = meters(cx, ui, m, pos2(r.left(), y), r.width(), 1).bottom() + 16.0 * s;
         }
     }
     y
@@ -210,7 +219,8 @@ pub(super) fn narrow_foot(
 ) -> f32 {
     let s = cx.s;
     let help = row.filter(|r| !r.help.is_empty());
-    let meters_h = page.meters.as_ref().map_or(0.0, |m| (meters_h(m.meters.len()) + 8.0) * s);
+    let columns = page.meters.as_ref().map_or(1, |m| if m.meters.len() > NARROW_METERS { 2 } else { 1 });
+    let meters_h = page.meters.as_ref().map_or(0.0, |m| (meters_h(m.meters.len().div_ceil(columns)) + 8.0) * s);
     // Always two lines, whatever has focus: the list above must not move
     // as the focus does.
     let help_h = 2.0 * grid::TEXT * grid::LINE * s;
@@ -224,7 +234,7 @@ pub(super) fn narrow_foot(
     }
     let mut y = top + 10.0 * s;
     if let Some(m) = &page.meters {
-        y = meters(cx, ui, m, pos2(inner.left(), y), inner.width()).bottom() + 8.0 * s;
+        y = meters(cx, ui, m, pos2(inner.left(), y), inner.width(), columns).bottom() + 8.0 * s;
     }
     if let Some(row) = help {
         let mut pen = Pen::new(ui, s, cx.log);
