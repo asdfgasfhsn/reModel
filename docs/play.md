@@ -4092,8 +4092,8 @@ set, a shifter, a handbrake) is a named device: it is read by the system's
 own numbers for its axes and buttons, never as an imagined left stick or
 trigger. It does nothing until something is bound to it (the player says so on
 the screen, once for each model, when it is first used), never moves the
-menus, takes no seat, and plays for player 1 (in link play, this machine's
-first seat). It adds to the keys and the pad and does not replace them: of
+menus, takes no seat, and plays for the player whose input it is bound to
+(in link play, for this machine's first seat). It adds to the keys and the pad and does not replace them: of
 a wheel and a stick, the one turned further steers.
 
 - A device taken for the wrong kind can be set right, for its model, with
@@ -4116,7 +4116,8 @@ a wheel and a stick, the one turned further steers.
 - A wheel or pedal axis that steers, accelerates or brakes can't be a button
   as well, and binding never replaces what a calibration measured.
 - A wheel base that shows up as two devices with the same USB id looks like
-  two of one model (`#2`), and the two share one section of `devices.txt`.
+  two of one model (`#2`), and the two share one section of `devices.txt`;
+  the player then [asks which is which](#which-is-which) once a session.
   No such device has been seen here; `--joy-dump` notes devices that share
   an id.
 - A wheel that worked as a "gamepad" before 0.23, without a layout of its
@@ -4155,9 +4156,42 @@ shiftup = joy:1209:0001/b5
 gear1 = joy:1209:0001/b12
 ```
 
-The names are `steer`, `gas`, `brake` (`.axis`, or `-` and `+` for what holds
-them at an end), `shiftup`, `shiftdown`, `gear1` to `gear4`, `neutral`,
-`view1` to `view4`, `coin`, `start`, `service` and `test`. Keys and pad
+Each kind of cabinet has such a file, for every game of that kind, with the
+names that mean the same in all of them:
+
+| File | Names |
+|---|---|
+| `kind-driving.txt` | `steer`, `gas`, `brake`, `shiftup`, `shiftdown`, `gear1` to `gear4`, `neutral`, `view1` to `view4` |
+| `kind-handlebar.txt` | `steer`, `gas`, `brake`, `shiftup`, `shiftdown`, `view1` |
+| `kind-stick-and-buttons.txt` | `up`, `down`, `left`, `right`, `button1` to `button3`; the same with `p2.` before them for player 2 |
+| `kind-twin-stick.txt` | `left.up`, `left.down`, `left.left`, `left.right`, `left.button1`, `left.button2`; the same with `right.` |
+| `kind-flight-stick.txt` | `stickx`, `sticky`, `action1`, `action2`, `view1` |
+| `kind-gun.txt` | `trigger`, `p2.trigger` (not the aim) |
+| `kind-ride-on.txt` | none of its own: each of these games is ridden its own way |
+
+All of them have `coin`, `start`, `service` and `test`, and those for two
+players `p2.coin` and `p2.start`. `steer`, `gas`, `brake`, `stickx` and
+`sticky` are written with `.axis`, or with `-` and `+` for what holds them at
+an end. What only one game has is bound in that game's own `controls.txt`.
+
+`button1` to `button3` are the game's switches in the order of its input
+port, which is not always the order on the panel. That order is not recorded
+for any of these games:
+
+| Game | `button1` | `button2` | `button3` | Panel order |
+|---|---|---|---|---|
+| `doa` | hold | punch | kick | not recorded |
+| `dynabb97` | switch 1 | switch 2 | | not recorded |
+| `dynamcop` | punch | kick | jump | not recorded |
+| `fvipers` | punch | kick | guard | not recorded |
+| `lastbrnx` | punch | kick | guard | not recorded |
+| `pltkids` | shot | bomb | | not recorded |
+| `schamp` | punch | kick | barrier | not recorded |
+| `vf2` | punch | kick | guard | not recorded |
+| `vstriker` | short pass | shoot | long pass | not recorded |
+| `zerogun` | shot | bomb | | not recorded |
+
+A line in one game's `controls.txt` changes it for that game. Keys and pad
 buttons are written as in a game's `controls.txt`. For each input, and for
 the keyboard, the pad and named devices apart, a game's own line comes
 first, then this file, then the game's defaults; `key:none`, `pad:none` and
@@ -4166,21 +4200,57 @@ game's own `controls.txt` still decides both together, as before; telling
 them apart there comes later.)
 
 A device is `joy:VENDOR:PRODUCT`, with `#2` for a second one of the same
-model (which is which goes by the order they connected). After the slash:
+model ([which is which](#which-is-which)). After the slash:
 `a0` an axis, `-a0` the same inverted, `a1+` and `a1-` the halves of an axis
 two pedals share, `b8` a button, `h0u`, `h0d`, `h0l`, `h0r` a hat. The
 numbers are the system's, so they differ between Windows, Linux and macOS:
-`os = ` says whose the lines after it are. Both files, and a game's own
+`os = ` says whose the lines after it are. These files, and a game's own
 `controls.txt`, can hold a section for each system; the player uses and
 changes its own and keeps the others as they are. Lines for devices with no
 `os = ` above them are kept and not used.
 
-Both files are read when the player starts, so a change made by hand needs a
+These files are read when the player starts, so a change made by hand needs a
 restart. If one was changed while the player ran, what the player then saves
 goes on top of that change. A save writes the player's own section anew:
 comments, and lines it can't read, are dropped from it. An older version of
 the player that saves a game's `controls.txt` drops that game's lines for
-named devices; it does not touch the other two files.
+named devices; it does not touch the others.
+
+**One particular gamepad** can be bound too, by the names of its buttons and
+axes: two arcade sticks that show up as Xbox 360 controllers, one for each
+lever of Virtual-On, are
+
+```text
+os = windows
+left.up = joy:045e:028e/DPadUp
+left.button1 = joy:045e:028e/South
+right.up = joy:045e:028e#2/DPadUp
+right.button1 = joy:045e:028e#2/South
+```
+
+and so on. The names are those of `pad:` lines (`South`, `LeftShoulder`,
+`DPadUp`, `LeftStickUp`...) and of the axes (`LeftStickX`, `-LeftStickY`,
+`RightTrigger`, `Triggers`). It stays a gamepad, with these differences in a
+game whose bindings name it:
+
+- It does there only what names it. Its ordinary layout is off, coin and
+  start with it: bind those by name as well, or use the keyboard.
+- It takes no seat there. A seat it holds is kept for other games, and if
+  that leaves player 1's seat empty the keyboard has it.
+- It still works the menus, and Start and Select together open them.
+- Its sticks and triggers follow the pads' own tuning, but steering with it
+  has no smoothing and no turn rate, and does not skip a game's dead zone.
+
+#### Which is which
+
+Two devices of one model can only be told apart by the order they connected,
+and that can change with a restart or a replug. So a game that binds them
+differently (or binds one and not the other) asks, once a session: press a
+button on the one it names ("Left stick", "Player 1"). A pedal set with no
+buttons answers by a pedal pressed. Until then neither gives that game
+anything, and the press that answers is not the game's. The answer holds
+for every game until one of them is unplugged. It is not asked while the
+menu is open, nor right after you bind them, since then it is known.
 
 **Tuning** (settings keys, for all games, all driving games or one):
 `wheel_dead` (percent, 0) and `wheel_curve` (`linear`) are a wheel's own dead
@@ -4357,8 +4427,9 @@ driver, under the user's cache folder).
   watchdog work, `REMODEL_TEST_HANG=main:5` (or `draw:5`, `audio:5`) makes
   that thread sleep 5 s once, a few seconds into a game.
 - `reports/report-GAME-YYYYMMDD-HHMMSS.zip`: what Help > Report a problem saved (above, ["Reporting a problem"](#reporting-a-problem)); never deleted by the player.
-- `devices.txt` and `controls/kind-driving.txt`: wheels, pedals and other
-  devices, and what they do in every driving game ([above](#wheels))
+- `devices.txt` and `controls/kind-<kind>.txt`: wheels, pedals and other
+  devices, and what they do in every game of a kind of cabinet
+  ([above](#wheels))
 - `<set>/controls.txt`: the game's remapped controls, only what differs
   from its manifest (above, "Remapping").
 - `bezels/`: your own bezel frames, `<set>.png`, `kind-driving.webp`,
