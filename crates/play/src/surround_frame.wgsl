@@ -198,7 +198,8 @@ fn wing_fade(t: f32) -> f32 {
 
 // The side panels: one copy of the picture scaled to the window's height, its
 // inner edge against the frame, a soft shadow where the frame meets it, its
-// outer part faded into the wall under it.
+// outer part faded into the wall under it. A seamless wing (it continues the
+// frame's art) is scaled to the frame's height and rows, with no shadow.
 fn wing_at(p: vec2f) -> vec4f {
     let bits = u32(fp.kind.z);
     if (bits == 0u) { return vec4f(0.0); }
@@ -216,8 +217,12 @@ fn wing_at(p: vec2f) -> vec4f {
     let ww = select(fp.ww.y, fp.ww.x, left);
     let need = select(fp.wm.z, fp.wm.y, left);
     let off = (j + 0.5) * w.z;
-    let c = vec2f(select(w.x - off, off, w.w > 0.5), p.y * w.y / pr.size.y);
-    let g = vec2f(w.z, w.y / pr.size.y);
+    // A seamless wing continues the frame's art: its rows are the frame's (the frame's top and
+    // height, not the window's), so the join does not shift; it has no join shadow.
+    let seamless = ((u32(fp.ww.z) >> select(1u, 0u, left)) & 1u) != 0u;
+    let span = select(vec2f(0.0, pr.size.y), vec2f(fp.fr.y, max(fp.fr.w, 1.0)), seamless);
+    let c = vec2f(select(w.x - off, off, w.w > 0.5), (p.y - span.x) * w.y / span.y);
+    let g = vec2f(w.z, w.y / span.y);
     var s: vec4f;
     if (left) {
         s = tex_box(t_wl, c, vec2f(0.0), w.xy, g);
@@ -227,7 +232,7 @@ fn wing_at(p: vec2f) -> vec4f {
     let t = clamp(1.0 - j / fp.wm.x, 0.0, 1.0);
     // The fade is for a whole panel; a cropped one ends at the window.
     let f = select(wing_fade(j / ww), 1.0, need < ww);
-    let k = (1.0 - 0.6 * t * t) * f;
+    let k = select(1.0 - 0.6 * t * t, 1.0, seamless) * f;
     return vec4f(s.rgb * k, s.a * f);
 }
 

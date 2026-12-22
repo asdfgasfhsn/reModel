@@ -125,8 +125,8 @@ impl Drop for Lookups {
 /// The side panels and the marquee, loaded beside the frame.
 #[derive(Default)]
 struct Extras {
-    /// Left, right, with the file's edge that meets the frame.
-    wings: [Option<(Tex, bool)>; 2],
+    /// Left, right, with the file's edge that meets the frame, and whether it continues the art.
+    wings: [Option<(Tex, bool, bool)>; 2],
     marquee: Option<Tex>,
     images: Option<Atlas>,
 }
@@ -196,8 +196,9 @@ impl Extras {
     /// the Auto default). Each is scaled down once to a small size. A wing or
     /// marquee that cannot be read is logged and left out.
     fn load(dir: &Path, side: &Sidecar) -> Extras {
-        let wings = [0, 1]
-            .map(|i| side.wings[i].as_ref().and_then(|w| Some((load_pic(dir, &w.file, WING_SHAPE)?, w.inner_left))));
+        let wings = [0, 1].map(|i| {
+            side.wings[i].as_ref().and_then(|w| Some((load_pic(dir, &w.file, WING_SHAPE)?, w.inner_left, w.seamless)))
+        });
         Extras {
             wings,
             marquee: side.marquee.as_deref().and_then(|m| load_pic(dir, m, MARQUEE_SHAPE)),
@@ -320,8 +321,9 @@ pub struct Sources {
     pub id: u64,
     pub art: Option<Tex>,
     pub gloss: Option<Tex>,
-    /// Left, right, and whether the file's left edge is the one at the frame.
-    pub wings: [Option<(Tex, bool)>; 2],
+    /// Left, right, whether the file's left edge is the one at the frame, and whether it
+    /// continues the frame's art (`seamless`).
+    pub wings: [Option<(Tex, bool, bool)>; 2],
     pub marquee: Option<Tex>,
     /// The sidecar's `image` pictures.
     pub images: Option<Atlas>,
@@ -432,6 +434,11 @@ struct WingGeo {
     tex: [f32; 2],
     decoded: [f32; 2],
     inner_left: bool,
+    /// Continues the frame's art: drawn at the frame's scale and rows, no join shadow.
+    seamless: bool,
+    /// The rows the picture spans: the window's whole height, or (seamless) the frame's.
+    y0: f32,
+    h: f32,
 }
 
 impl Draw {
@@ -692,8 +699,10 @@ impl Frame {
         let mut wing_bits = 0u32;
         let shadow = (wf * 0.025).max(1.0);
         let (mut need, mut ww_of) = ([0.0f32; 2], [1.0f32; 2]);
-        for g in self.wing_geos(fill, seam, w, h).into_iter().flatten() {
+        let mut seamless = 0u32;
+        for g in self.wing_geos(fill, seam, w, h, [l.fr[1], l.fr[3]]).into_iter().flatten() {
             wing_bits |= 1 << g.side;
+            seamless |= (g.seamless as u32) << g.side;
             need[g.side] = g.n;
             ww_of[g.side] = g.ww;
             let at = [44, 48][g.side];
@@ -733,7 +742,7 @@ impl Frame {
             on(y1 < hf - 1.0),
         ]);
         p[52..56].copy_from_slice(&[shadow, need[0], need[1], 0.0]);
-        p[56..60].copy_from_slice(&[ww_of[0], ww_of[1], 0.0, 0.0]);
+        p[56..60].copy_from_slice(&[ww_of[0], ww_of[1], seamless as f32, 0.0]);
         if !procedural {
             let [aw, ah] = art.size.map(|v| v as f32);
             let at = |t: f32, size: f32| t.round().clamp(0.0, size);
@@ -777,7 +786,7 @@ impl Frame {
         let (images, lamp_clips) = if procedural {
             (Vec::new(), Vec::new())
         } else {
-            let geos = self.wing_geos(fill, seam, w, h);
+            let geos = self.wing_geos(fill, seam, w, h, [l.fr[1], l.fr[3]]);
             let lamps = self.sidecar.spec.lamps.iter().map(|l| (l.rect, l.wing));
             (
                 self.place_all(plan, w, h, &geos, self.sidecar.spec.images.iter().map(|i| (i.rect, i.wing)), true),
@@ -797,19 +806,23 @@ impl Frame {
 
     /// The wings drawn in a window, from the frame's seams (`fill` Wings and room
     /// for at least 2 pixels).
-    fn wing_geos(&self, fill: Fill, seam: [usize; 2], w: u32, h: u32) -> [Option<WingGeo>; 2] {
+    ///
+    /// `rows` is the frame's top and height: a seamless wing is scaled and placed as the
+    /// frame is, so its rows meet the frame's.
+    fn wing_geos(&self, fill: Fill, seam: [usize; 2], w: u32, h: u32, rows: [f32; 2]) -> [Option<WingGeo>; 2] {
         let mut out = [None; 2];
         if fill != Fill::Wings {
             return out;
         }
         for (side, wing) in self.sources.wings.iter().enumerate() {
-            let Some((tex, inner_left)) = wing else { continue };
+            let Some((tex, inner_left, seamless)) = wing else { continue };
             let space = if side == 0 { seam[0] } else { (w as usize).saturating_sub(seam[1]) };
             if space < 2 {
                 continue;
             }
             let (tw, th) = (tex.size[0] as f32, tex.size[1] as f32);
-            let ww = ((tw * h as f32 / th).round() as usize).max(1);
+            let (y0, gh) = if *seamless && rows[1] >= 1.0 { (rows[0], rows[1]) } else { (0.0, h as f32) };
+            let ww = ((tw * gh / th).round() as usize).max(1);
             let n = ww.min(space);
             let take = ((n as f32 * tw / ww as f32).ceil() as usize).clamp(1, tex.size[0] as usize);
             out[side] = Some(WingGeo {
@@ -821,6 +834,9 @@ impl Frame {
                 tex: [tw, th],
                 decoded: tex.decoded.map(|v| v as f32),
                 inner_left: *inner_left,
+                seamless: *seamless,
+                y0,
+                h: gh,
             });
         }
         out
@@ -859,7 +875,7 @@ impl Frame {
                     let j = |tx: f32| (if g.inner_left { tx } else { g.tex[0] - tx }) / g.kx;
                     let x = |tx: f32| if side == 0 { g.seam - j(tx) } else { g.seam + j(tx) };
                     let (xa, xb) = (x(tx0), x(tx1));
-                    let (y0, y1) = (b[1] * sy * hf / g.tex[1], (b[1] + b[3]) * sy * hf / g.tex[1]);
+                    let (y0, y1) = (g.y0 + b[1] * sy * g.h / g.tex[1], g.y0 + (b[1] + b[3]) * sy * g.h / g.tex[1]);
                     let full = keep_shape([b[2], b[3]], [xa.min(xb), y0, (xb - xa).abs(), y1 - y0]);
                     let (vx0, vx1) = if side == 0 { (g.seam - g.n, g.seam) } else { (g.seam, g.seam + g.n) };
                     let (cx0, cx1) = (full[0].max(vx0).max(0.0), (full[0] + full[2]).min(vx1).min(wf));
@@ -927,7 +943,7 @@ impl Frame {
     fn geos_of(&self, plan: Plan, w: u32, h: u32) -> [Option<WingGeo>; 2] {
         let l = layout_top(&self.art, plan.fit, w as f32, h as f32, plan.aspect, self.top(plan, w, h));
         let seam = [l.fr[0].round().max(0.0) as usize, (l.fr[0] + l.fr[2]).round().min(w as f32) as usize];
-        self.wing_geos(self.fill_in(plan, w, h), seam, w, h)
+        self.wing_geos(self.fill_in(plan, w, h), seam, w, h, [l.fr[1], l.fr[3]])
     }
 
     /// Boxes in the art's pixels carried to a `w` x `h` window through the
@@ -1030,7 +1046,7 @@ pub(crate) mod testkit {
         art.extend = sidecar.extend.clone();
         art.extend_max = sidecar.extend_max;
         let extras = Extras {
-            wings: [0, 1].map(|i| sidecar.wings[i].as_ref().map(|w| (pic(60, 360), w.inner_left))),
+            wings: [0, 1].map(|i| sidecar.wings[i].as_ref().map(|w| (pic(60, 360), w.inner_left, w.seamless))),
             marquee: sidecar.marquee.as_ref().map(|_| pic(600, 50)),
             images: None,
         };
@@ -1251,7 +1267,7 @@ mod tests {
         let (sidecar, bad) = Sidecar::parse(sidecar);
         assert!(bad.is_empty(), "{bad:?}");
         let extras = Extras {
-            wings: [0, 1].map(|i| sidecar.wings[i].as_ref().map(|w| (pic(40, 100), w.inner_left))),
+            wings: [0, 1].map(|i| sidecar.wings[i].as_ref().map(|w| (pic(40, 100), w.inner_left, w.seamless))),
             marquee: sidecar.marquee.as_ref().map(|_| pic(120, 20)),
             images: None,
         };
@@ -1332,7 +1348,7 @@ mod tests {
         let (sc, _) = Sidecar::parse("wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
         let pic = |w: usize, h: usize| Tex::from_rgba([w, h], &vec![200; w * h * 4]);
         let extras = Extras {
-            wings: [0, 1].map(|i| sc.wings[i].as_ref().map(|w| (pic(40, 100), w.inner_left))),
+            wings: [0, 1].map(|i| sc.wings[i].as_ref().map(|w| (pic(40, 100), w.inner_left, w.seamless))),
             marquee: Some(pic(120, 20)),
             images: None,
         };
@@ -1374,6 +1390,14 @@ mod tests {
         let w = |i: usize| s.wings[i].clone().unwrap();
         assert_eq!((w(0).file.as_str(), w(0).inner_left, w(1).inner_left), ("Side.PNG", true, true));
         assert_eq!(s.marquee.as_deref(), Some("Top Sign.webp"));
+        // `seamless` and `mirror` read in either order, and only as the line's last words.
+        let (s, bad) = Sidecar::parse("wing = left a.png seamless\nwing = right b c.png mirror seamless\n");
+        assert!(bad.is_empty(), "{bad:?}");
+        let w = |i: usize| s.wings[i].clone().unwrap();
+        assert_eq!((w(0).file.as_str(), w(0).seamless, w(0).inner_left), ("a.png", true, false));
+        assert_eq!((w(1).file.as_str(), w(1).seamless, w(1).inner_left), ("b c.png", true, false));
+        let (s, _) = Sidecar::parse("wing = both a.png\n");
+        assert!(!s.wings[0].as_ref().unwrap().seamless, "a panel keeps its shadow unless it says so");
         let (s, _) = Sidecar::parse("wing = left a.png\nwing = right b.png mirror\n");
         let w = |i: usize| s.wings[i].clone().unwrap();
         assert_eq!((w(0).file.as_str(), w(0).inner_left), ("a.png", false));
@@ -1961,6 +1985,28 @@ mod tests {
         assert_eq!(f.plan_fill(Wide::Stretch, 21.0 / 9.0, Mode::Art, Some(Fill::Spill)).unwrap().fill, Fill::Spill);
     }
 
+    /// A `seamless` wing continues the frame's art: it is scaled to the frame's height and
+    /// starts at the frame's top (below the marquee), so its rows meet the frame's; a plain
+    /// panel is scaled to the window.
+    #[test]
+    fn a_seamless_wing_takes_the_frames_rows_and_a_panel_the_windows() {
+        let (w, h) = (2560u32, 1080u32);
+        for (line, seamless) in [("wing = both Wing.png\n", false), ("wing = both Wing.png seamless\n", true)] {
+            let f = wide_frame(&format!("wide = wings\n{line}marquee = Sign.png\n"));
+            let plan = f.plan(Wide::Stretch, 21.0 / 9.0, Mode::Art).unwrap();
+            let l = f.layout(plan, w, h);
+            assert!(l.fr[1] > 1.0, "the marquee leaves the frame below the top: {:?}", l.fr);
+            let g = f.geos_of(plan, w, h)[0].expect("a wing");
+            assert_eq!(g.seamless, seamless);
+            let (y0, gh) = if seamless { (l.fr[1], l.fr[3]) } else { (0.0, h as f32) };
+            assert_eq!((g.y0, g.h), (y0, gh));
+            // Its width follows the same height (the picture is 40 x 100).
+            assert_eq!(g.ww, (40.0 * gh / 100.0).round());
+            let d = f.draw(plan, w, h, true).unwrap();
+            assert_eq!(d.params[58], if seamless { 3.0 } else { 0.0 }, "the shader's seamless bits");
+        }
+    }
+
     #[test]
     fn wings_sit_beside_the_frame_and_a_marquee_above_it_without_touching_the_picture() {
         let f = wide_frame("wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
@@ -2022,7 +2068,7 @@ mod tests {
         // A panel 8 times as tall as wide on a window with 30 pixels beside the frame draws those
         // 30 columns (its scaled width is far more), and only on the side that has one.
         let wing = Tex::from_rgba([10, 80], &vec![200; 10 * 80 * 4]);
-        let ex = Extras { wings: [None, Some((wing, true))], marquee: None, images: None };
+        let ex = Extras { wings: [None, Some((wing, true, false))], marquee: None, images: None };
         let f = Frame::new("f.png".into(), art(1600, 1100, (200, 100, 1400, 1000)), Sidecar::default(), ex, None);
         // A plain frame 60 pixels narrower than the window: 30 pixels a side.
         let plan = Plan { fit: Fit::Procedural, aspect: 1.0624, fill: Fill::Wings, base: Fill::Dark, capped: true };
