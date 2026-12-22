@@ -127,7 +127,7 @@ usage: remodel-play [options]
                      (by set, kind, board), else the built-in art beside a
                      4:3 picture; off; or one file in that folder
                      (default auto; on is auto)
-  --bezel-wide stretch|frame|hide
+  --bezel-wide made|stretch|frame|hide
                      a frame for a picture shaped unlike its window:
                      stretched, a plain frame, or none (default stretch)
   --bezel-fill auto|dark|spill|wings
@@ -926,7 +926,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             "--bezel-wide" => {
                 let v = value()?;
                 if bezel_frame::Wide::parse(&v).is_none() {
-                    return Err(format!("--bezel-wide wants stretch, frame or hide, not {v}"));
+                    return Err(format!("--bezel-wide wants made, stretch, frame or hide, not {v}"));
                 }
                 cli("bezel_wide", &v);
             }

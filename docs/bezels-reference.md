@@ -77,9 +77,9 @@ this order, so that on a pad the fifth row is always the fifth row:
    Key `lighting = auto|off|subtle|cabinet|showroom` (`auto`, the default, is
    the frame's own suggestion, else Subtle; the row says which, as "Auto
    (Subtle)"), `--lighting`.
-4. **Wide picture**: Plain frame (the default), Stretch frame, No frame ("Picture shapes",
+4. **Wide picture**: As made (the default), Stretch frame, Plain frame, No frame ("Picture shapes",
    below). Applies to your own frames. Key `bezel_wide =
-   stretch|frame|hide` (default `frame`), `--bezel-wide`.
+   made|stretch|frame|hide` (default `made`), `--bezel-wide`.
 5. **Side fill**: Auto, Dark, Glow, Wings: what fills the sides of an
    ultra-wide display beside the frame
    ("Picture shapes and ultra-wide displays"). Auto is the frame's own
@@ -282,9 +282,13 @@ there are.
 The picture is 4:3 with Aspect "4:3", 16:9 with Aspect "16:9" (the window's
 own shape in a window narrower than that, as Fit), else the window's own
 shape (between 4:3 and 32:9). Where it has the shape of the frame's window (within 4%) the
-art is drawn as it was made. Otherwise **Wide picture** decides: **Plain
-frame** (the default) draws a plain frame in the art's colour, with Side fill
-beside it, so no art is ever stretched; **Stretch frame** keeps the corners at
+art is drawn as it was made. Otherwise **Wide picture** decides: **As made**
+(the default) draws the art at its own shape, scaled to fit the window and
+centred, and holds the picture to the art window's shape; Side fill takes what is
+left at the sides (or above and below), with the wing and marquee rules as at
+the stretch cap below, and nothing is stretched (`keep` spans do not apply);
+**Plain frame** draws a generated frame in the art's colour, not the art;
+**Stretch frame** keeps the corners at
 their size and stretches the edges (nine slices; the borders may shrink to half
 to keep the picture most of the window's height), the border art only: a
 lamp's or an image's box is drawn at its art shape (scaled by the smaller of
@@ -308,7 +312,7 @@ own, 16:9 is the picture shape that goes into the stretch below, and the
 The setting is the `wide` key (`wide = 16:9`; `true` is Fit and `false`
 4:3, as before) and `--aspect 16:9`.
 
-*Ultra-wide displays.* With Stretch frame the picture is capped in shape: it is at
+*Ultra-wide displays.* With Stretch frame (and, at its own limit, As made) the picture is capped in shape: it is at
 most 1.34 times wider than the art's window is (so 16:9 in a frame made for
 4:3 is not held back). On a wider display (21:9, 32:9) the picture, and with
 it the game's view, stops at that shape, the frame keeps its proportions,

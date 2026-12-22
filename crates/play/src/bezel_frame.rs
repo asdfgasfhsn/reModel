@@ -29,22 +29,26 @@ pub use bezel::sidecar::{plain_name, Fill, Lighting, Sidecar};
 /// (the "Wide picture" row; `bezel_wide` in the settings files).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Wide {
+    /// The art at its own shape, scaled to fit the window and centred; the
+    /// picture is held to the art's window and Side fill takes the rest.
+    /// The default: nothing is stretched.
+    #[default]
+    AsMade,
     /// Nine slices: corners kept, edges stretched to the picture's shape
     /// (the border art only: lamps and images keep their shape).
     Stretch,
-    /// A plain generated frame in the art's colour. The default: frames are
-    /// never stretched unless asked.
-    #[default]
+    /// A plain generated frame in the art's colour (not the art).
     Frame,
     /// No frame for that picture (the built-in side strips, if any).
     Hide,
 }
 
 impl Wide {
-    pub const ALL: [Wide; 3] = [Wide::Stretch, Wide::Frame, Wide::Hide];
+    pub const ALL: [Wide; 4] = [Wide::AsMade, Wide::Stretch, Wide::Frame, Wide::Hide];
 
     pub fn parse(s: &str) -> Option<Wide> {
         Some(match s.trim() {
+            "made" => Wide::AsMade,
             "stretch" => Wide::Stretch,
             "frame" => Wide::Frame,
             "hide" => Wide::Hide,
@@ -54,6 +58,7 @@ impl Wide {
 
     pub fn name(self) -> &'static str {
         match self {
+            Wide::AsMade => "made",
             Wide::Stretch => "stretch",
             Wide::Frame => "frame",
             Wide::Hide => "hide",
@@ -62,6 +67,7 @@ impl Wide {
 
     pub fn label(self) -> &'static str {
         match self {
+            Wide::AsMade => "As made",
             Wide::Stretch => "Stretch frame",
             Wide::Frame => "Plain frame",
             Wide::Hide => "No frame",
@@ -803,16 +809,23 @@ impl Frame {
         surround: crate::surround::Mode,
         choice: Option<Fill>,
     ) -> Option<Plan> {
-        let fit = if (pa / self.art.win.aspect() - 1.0).abs() < 0.04 {
+        let matches = (pa / self.art.win.aspect() - 1.0).abs() < 0.04;
+        let fit = if matches {
             Fit::Made
         } else {
             match wide {
+                Wide::AsMade => Fit::Made,
                 Wide::Stretch if self.sidecar.stretch => Fit::Stretch,
                 Wide::Stretch | Wide::Frame => Fit::Procedural,
                 Wide::Hide => return None,
             }
         };
-        let aspect = if fit == Fit::Stretch { pa.min(self.art.win.aspect() * STRETCH_LIMIT) } else { pa };
+        let aspect = match fit {
+            Fit::Stretch => pa.min(self.art.win.aspect() * STRETCH_LIMIT),
+            // As made: the picture has the art window's shape, whatever the display's.
+            Fit::Made if !matches => self.art.win.aspect(),
+            _ => pa,
+        };
         let base = if surround.spill() { Fill::Spill } else { Fill::Dark };
         Some(Plan { fit, aspect, fill: self.fill_for(surround, choice), base, capped: aspect < pa - 1e-3 })
     }
@@ -1898,14 +1911,48 @@ mod tests {
     }
 
     #[test]
-    fn the_default_wide_picture_is_plain_frame_and_never_stretches() {
-        assert_eq!(Wide::default(), Wide::Frame);
-        assert_eq!(crate::settings::GameSettings::default().bezel_wide, Wide::Frame);
+    fn the_default_wide_picture_is_as_made_and_never_stretches() {
+        assert_eq!(Wide::default(), Wide::AsMade);
+        assert_eq!(crate::settings::GameSettings::default().bezel_wide, Wide::AsMade);
+        assert_eq!(Wide::parse("made"), Some(Wide::AsMade));
         assert_eq!(Wide::parse("stretch"), Some(Wide::Stretch), "Stretch frame is still a choice");
-        let f = testkit::frame([800, 500], "");
-        for (w, h) in [(1600u32, 900u32), (2560, 1080), (3440, 1440), (5120, 1440)] {
-            let plan = f.plan(Wide::default(), w as f32 / h as f32, Mode::Both).unwrap();
-            assert_ne!(plan.fit, Fit::Stretch, "{w}x{h}");
+        assert_eq!(Wide::parse("frame"), Some(Wide::Frame));
+        let f = wide_frame("");
+        for (w, h) in [(1600u32, 1200u32), (1920, 1080), (2560, 1080), (3440, 1440), (5120, 1440)] {
+            let plan = f.plan(Wide::default(), w as f32 / h as f32, Mode::Art).unwrap();
+            assert_eq!(plan.fit, Fit::Made, "{w}x{h}");
+        }
+    }
+
+    /// As made: the art keeps its own shape at every window shape, centred,
+    /// and the picture is held to the art window's.
+    #[test]
+    fn as_made_keeps_the_arts_aspect_at_every_window_shape() {
+        let f = wide_frame("");
+        let art_aspect = f.art.size[0] as f32 / f.art.size[1] as f32;
+        let win = f.art.win.aspect();
+        for (w, h) in [(1600u32, 1200u32), (1920, 1080), (2560, 1080), (3440, 1440), (5120, 1440), (1000, 1000)] {
+            let plan = f.plan(Wide::AsMade, w as f32 / h as f32, Mode::Art).unwrap();
+            assert_eq!(plan.fit, Fit::Made);
+            assert!((plan.aspect - win).abs() < 1e-3, "{w}x{h}: the picture has the window's shape");
+            let l = f.layout(plan, w, h);
+            assert!((l.fr[2] / l.fr[3] - art_aspect).abs() < 1e-3, "{w}x{h}: art {:?}", l.fr);
+            assert!(((l.fr[0] + l.fr[2] / 2.0) - w as f32 / 2.0).abs() < 1.0, "{w}x{h}: centred");
+            assert!(((l.fr[1] + l.fr[3] / 2.0) - h as f32 / 2.0).abs() < 1.0, "{w}x{h}: centred");
+            assert!(l.fr[2] <= w as f32 + 0.5 && l.fr[3] <= h as f32 + 0.5, "{w}x{h}: fits");
+        }
+    }
+
+    #[test]
+    fn wings_get_room_under_the_default_at_21_9() {
+        let f = wide_frame("wide = wings\nwing = both W.png\n");
+        for (w, h) in [(2560u32, 1080u32), (3440, 1440), (5120, 1440)] {
+            let plan = f.plan(Wide::default(), w as f32 / h as f32, Mode::Art).unwrap();
+            assert_eq!(plan.fill, Fill::Wings);
+            assert!(plan.capped, "{w}x{h}: the picture is held to the art's window");
+            assert!(f.draw(plan, w, h, true).is_some());
+            let geos = f.geos_of(plan, w, h);
+            assert!(geos[0].is_some() && geos[1].is_some(), "{w}x{h}: both wings are drawn");
         }
     }
 

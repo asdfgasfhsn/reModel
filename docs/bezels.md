@@ -25,8 +25,9 @@ a Bezel section with five rows, always in this order:
 3. **Frame lighting**: how much the picture lights the frame (Off, Subtle,
    Cabinet, Showroom). Auto takes the frame's own suggestion.
 4. **Wide picture**: what to do when the picture's shape is not the shape the
-   frame was made for (draw a plain frame, the default; stretch the frame's
-   border art; or draw none). Frames are never stretched unless you ask.
+   frame was made for (keep the art at its own shape and fill the sides, the default; stretch
+   the frame's border art; draw a generated plain frame; or draw none). Frames
+   are never stretched unless you ask.
 5. **Side fill**: what fills the sides on a very wide display.
 
 A row that cannot do anything now is dimmed and says why. The built-in
