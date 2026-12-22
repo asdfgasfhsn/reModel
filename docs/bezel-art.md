@@ -249,6 +249,26 @@ with square corners. Set `window_in_sidecar = no` or `yes` to decide it. The
 sidecar says it was written from the recipe: change the recipe, run it
 again.
 
+## Mark the spans a wide picture may use
+
+With Wide picture on Follow picture (the default) the player widens the frame's window to the
+picture's shape without stretching the art. It needs to know which parts of the borders are
+plain enough to repeat. Add `extend` lines to the sidecar, in the art's pixels across, each
+span inside the window's columns:
+
+    extend = top 492-552, 1110-1158          # fold (the default): mirrored back and forth
+    extend = top 556-680, 932-1056 tile      # each span is one whole period, repeated
+    extend = bottom 405-525, 1115-1225
+    extend = 725-772 725-876 tile            # a band of its own rows, Y0-Y1 first
+
+Give the top and the bottom each at least one span; a frame missing either stays as made. Use
+fold for plain metal, concrete, wood; tile for a pattern that repeats exactly (checker squares,
+a speaker and the beam to the next). Keep lamps and images wholly inside or outside a span,
+and on the same side of every span in the rows they cover. Leave a plain stretch of the top
+beam and of the deck either side of the centre feature, and draw floors without perspective
+lines, so the folds do not show. `extend_max = 21:9` caps the shape. `remodel bezel check FRAME
+--placement 3440x1440 --wide follow --aspect fit` prints the widened geometry (`extension`).
+
 ## Check it
 
 ```

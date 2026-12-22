@@ -164,9 +164,11 @@ pub(super) fn draw_of(img: &Image, gloss: Option<&Image>) -> Draw {
     p[8..12].copy_from_slice(&[0.0, 0.0, wf, hf]);
     p[28..32].copy_from_slice(&[0.0, 0.0, hf, hf]);
     p[32..36].copy_from_slice(&[0.0, 0.0, hf, hf]);
-    // The middle row is the only one: its columns [0, 0, w, w].
-    p[64..67].copy_from_slice(&[0.0, 4.0, 0.0]);
-    p[140..148].copy_from_slice(&[0.0, 0.0, 0.0, 0.0, wf, wf, wf, wf]);
+    // One row, the whole image, its columns [0, w].
+    p[64] = 1.0;
+    p[crate::bezel_frame::P_ROWS..crate::bezel_frame::P_ROWS + 4].copy_from_slice(&[0.0, hf, 0.0, hf]);
+    p[crate::bezel_frame::P_COUNTS] = 2.0;
+    p[crate::bezel_frame::P_EDGES..crate::bezel_frame::P_EDGES + 4].copy_from_slice(&[0.0, 0.0, wf, wf]);
     Draw {
         sources: Arc::new(sources),
         params: Arc::new(p),
@@ -1246,7 +1248,10 @@ fn params_layout_matches_wgsl() {
     assert_eq!(at["lamp_col"], P_LAMP_COL);
     assert_eq!((at["lit"], at["lit2"], at["strip"], at["strip2"]), (P_LIT, P_LIT2, P_STRIP, P_STRIP2));
     assert_eq!((at["img_rect"], at["img_src"], at["img_val"]), (P_IMG_RECT, P_IMG_SRC, P_IMG_VAL));
-    assert_eq!((at["img_map"], at["img_side"], at["lamp_clip"], at["img_bake"]), (P_IMG_MAP, P_IMG_SIDE, P_LAMP_CLIP, P_IMG_BAKE));
+    assert_eq!(
+        (at["img_map"], at["img_side"], at["lamp_clip"], at["img_bake"]),
+        (P_IMG_MAP, P_IMG_SIDE, P_LAMP_CLIP, P_IMG_BAKE)
+    );
     assert!(src.contains(&format!("MAX_LAMPS: u32 = {}u", MAX_LAMPS)));
     assert!(src.contains(&format!("lamp_rect: array<vec4f, {MAX_LAMPS}>")));
     assert!(src.contains(&format!("img_rect: array<vec4f, {MAX_IMAGES}>")));

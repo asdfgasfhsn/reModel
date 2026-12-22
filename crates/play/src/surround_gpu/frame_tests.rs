@@ -299,6 +299,37 @@ fn the_shader_draws_the_reference_frames() {
     eprintln!("worst: {} away from seams, {} anywhere", worst.max, worst.max_all);
 }
 
+/// A frame that follows the picture (`extend` spans, folded): the shader reads each window
+/// pixel of the top band from the column the layout's row says, including the spans that run
+/// backwards, so the gradient in the art comes out as the CPU's map says, with no seam.
+#[test]
+fn a_following_frame_is_drawn_from_its_folded_rows() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let f = testkit::frame([640, 480], "extend = top 200-300\nextend = bottom 200-300\n");
+    let size = [560u32, 240];
+    let plan = f.plan_sized(Wide::Follow, 2.3, false, (size[0], size[1]), Mode::Art, None).expect("a plan");
+    assert_eq!(plan.fit, crate::bezel_frame::Fit::Follow);
+    let got = render(&device, &queue, &f, plan, size, true);
+    let l = f.layout_for_test(plan, size[0], size[1]);
+    let row = &l.rows()[0];
+    assert!(row.u.windows(2).any(|w| w[1] < w[0]), "a fold runs backwards: {:?}", row.u);
+    // A row of the top band that is plain (art y 52 to 60 of 480, scaled to the window).
+    let s = l.fr[3] / 480.0;
+    let y = (l.fr[1] + 56.0 * s) as u32;
+    let mut worst = 0i32;
+    let mut x = (l.fr[0] + 40.0 * s).ceil();
+    while x < l.fr[0] + l.fr[2] - 40.0 * s {
+        let i = (0..row.x.len() - 1).find(|&i| x + 0.5 >= row.x[i] && x + 0.5 < row.x[i + 1]).expect("a piece");
+        let k = (x + 0.5 - row.x[i]) / (row.x[i + 1] - row.x[i]);
+        let u = (row.u[i] + k * (row.u[i + 1] - row.u[i])) * 640.0;
+        let want = 40.0 + (220.0 - 40.0) * u / 640.0;
+        let have = got.rgba[((y * size[0] + x as u32) * 4) as usize] as f32;
+        worst = worst.max((have - want).abs().round() as i32);
+        x += 1.0;
+    }
+    assert!(worst <= 8, "the drawn columns differ from the layout's by {worst}");
+}
+
 /// The shader's picture of a frame in a window of its own size, the whole window drawn.
 fn picture_of(
     device: &wgpu::Device,

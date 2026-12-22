@@ -127,9 +127,12 @@ usage: remodel-play [options]
                      (by set, kind, board), else the built-in art beside a
                      4:3 picture; off; or one file in that folder
                      (default auto; on is auto)
-  --bezel-wide made|stretch|frame|hide
-                     a frame for a picture shaped unlike its window:
-                     stretched, a plain frame, or none (default stretch)
+  --bezel-wide follow|made|stretch|frame|hide
+                     a frame for a picture shaped unlike its window: the
+                     window widened to the picture by the frame's marked
+                     spans (follow; a frame without them is as made),
+                     the art as made, stretched, a plain frame, or none
+                     (default follow)
   --bezel-fill auto|dark|spill|wings
                      what fills the sides of a display wider than the frame
                      can stretch to: dark, the game's spill,
@@ -926,7 +929,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             "--bezel-wide" => {
                 let v = value()?;
                 if bezel_frame::Wide::parse(&v).is_none() {
-                    return Err(format!("--bezel-wide wants made, stretch, frame or hide, not {v}"));
+                    return Err(format!("--bezel-wide wants follow, made, stretch, frame or hide, not {v}"));
                 }
                 cli("bezel_wide", &v);
             }

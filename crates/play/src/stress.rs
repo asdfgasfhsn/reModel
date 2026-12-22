@@ -16,7 +16,7 @@ pub const CHOICES: &[(&str, &[&str])] = &[
     ("wide", &["true", "false", "16:9"]),
     ("bezel", &["true", "false"]),
     ("bezel_frame", &["default.png", "kind-driving.png", "kind-driving.webp", "no-such-frame.png"]),
-    ("bezel_wide", &["made", "stretch", "frame", "hide"]),
+    ("bezel_wide", &["follow", "made", "stretch", "frame", "hide"]),
     ("bezel_fill", &["auto", "dark", "spill", "wings"]),
     ("edge_glow", &["auto", "on", "off"]),
     ("lighting", &["auto", "off", "subtle", "cabinet", "showroom"]),
