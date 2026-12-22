@@ -27,8 +27,15 @@ if [ "$(uname)" != Darwin ] && ! systemd-run --user --scope --quiet true >/dev/n
 else
     MEMCAP=128M "$capped" python3 -I -c "$eat" 300 20 2>/dev/null; rc=$?
     check "one over the cap is killed (137)" test $rc = 137
-    MEMCAP=128M "$capped" sh -c 'python3 -I -c "$1" 300 20; exit $?' - "$eat" 2>/dev/null; rc=$?
-    check "and so is what it started" test $rc = 137
+    # What ends the shell above it differs: systemd stops the rest of the
+    # scope (143), the macOS watcher kills it all (137).
+    pid=$(mktemp)
+    MEMCAP=128M "$capped" sh -c 'python3 -I -c "$1" 300 20 & echo $! > "$2"; wait $!; exit $?' - "$eat" "$pid" 2>/dev/null; rc=$?
+    check "one over the cap ends the command that started it" test $rc = 137 -o $rc = 143
+    n=0
+    while kill -0 "$(cat "$pid")" 2>/dev/null && [ $n -lt 20 ]; do sleep 0.1; n=$((n + 1)); done
+    check "...and is gone itself" sh -c "test -s '$pid' && ! kill -0 \$(cat '$pid') 2>/dev/null"
+    rm -f "$pid"
 fi
 MEMCAP=512M "$capped" sleep 20 & h=$!
 sleep 1; kill -TERM $h; wait $h 2>/dev/null; rc=$?
