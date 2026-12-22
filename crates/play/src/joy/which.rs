@@ -20,11 +20,17 @@ pub struct WhoAsk {
     pub unit: u8,
     /// What it does in the game: "Player 1", "Left stick", or its controls.
     pub does: String,
+    /// The last press was on something that only the other one has bound:
+    /// no answer.
+    pub wrong: bool,
 }
 
 impl WhoAsk {
     /// In words, while no page words it.
     pub fn text(&self) -> String {
+        if self.wrong {
+            return format!("That button belongs to the other one. Press another on the one for: {}", self.does);
+        }
         format!("Which {} is which? Press a button on the one for: {}", self.name, self.does)
     }
 }
@@ -50,6 +56,8 @@ pub(super) struct Which {
     asking: Option<Ask>,
     /// The device that answered, and with what: that press is not the game's.
     quiet: Option<(Id, By)>,
+    /// The last press answered nothing ([`WhoAsk::wrong`]).
+    wrong: bool,
     /// When the question was last put in words.
     said: Option<Instant>,
     /// A capture that begins once it is answered.
@@ -143,7 +151,7 @@ impl Joy {
         let roles = uses[i].iter().map(|u| Joy::role_of(b, u.0)).collect();
         let does = does(roles, b.kind(), |r| Joy::role_label(b, r));
         let name = self.name_of(DeviceKey { model, unit: open[i] });
-        Some(Ask { who: WhoAsk { model, name, unit: open[i], does }, others: others(&uses, i) })
+        Some(Ask { who: WhoAsk { model, name, unit: open[i], does, wrong: false }, others: others(&uses, i) })
     }
 
     /// The question before something new is bound: a unit's bindings in any
@@ -187,13 +195,13 @@ impl Joy {
         let i = pick(&uses)?;
         let name = self.name_of(DeviceKey { model, unit: open[i] });
         let does = say[i].first().cloned().unwrap_or_default();
-        Some(Ask { who: WhoAsk { model, name, unit: open[i], does }, others: others(&uses, i) })
+        Some(Ask { who: WhoAsk { model, name, unit: open[i], does, wrong: false }, others: others(&uses, i) })
     }
 
     /// Put a question, or none.
     fn ask(&mut self, ask: Option<Ask>) {
         if ask != self.which.asking {
-            self.which.said = None;
+            (self.which.said, self.which.wrong) = (None, false);
             self.which.asking = ask;
         }
     }
@@ -221,10 +229,23 @@ impl Joy {
         v
     }
 
+    /// The question as it stands.
+    fn asked(&self) -> Option<WhoAsk> {
+        self.which.asking.as_ref().map(|a| WhoAsk { wrong: self.which.wrong, ..a.who.clone() })
+    }
+
+    /// Whether binding something of `model` has to wait for the question.
+    pub(super) fn order_open(&self, model: Model, b: &Bindings) -> Result<(), JoyError> {
+        match self.who_bound(model, b) {
+            Some(a) => Err(JoyError(format!("It is not known yet which {} is which", a.who.name))),
+            None => Ok(()),
+        }
+    }
+
     /// The question in words, when it is time to say it (again). (Not a
     /// capture's: its page has it.)
     pub fn who_said(&mut self, now: Instant) -> Option<String> {
-        let text = self.which.asking.as_ref().filter(|_| self.which.waiting.is_none())?.who.text();
+        let text = self.asked().filter(|_| self.which.waiting.is_none())?.text();
         let due = self.which.said.is_none_or(|t| now.saturating_duration_since(t) >= AGAIN);
         due.then(|| {
             self.which.said = Some(now);
@@ -249,8 +270,8 @@ impl Joy {
         let target = self.which.waiting?;
         let ask = self.models().into_iter().find_map(|m| self.who_bound(m, b));
         self.ask(ask);
-        if let Some(a) = &self.which.asking {
-            return Some(CaptureState::Which(a.who.clone()));
+        if let Some(a) = self.asked() {
+            return Some(CaptureState::Which(a));
         }
         if self.which.quiet.is_some() {
             return Some(CaptureState::Waiting { moving: None, let_go: true, again: false });
@@ -375,8 +396,12 @@ impl Joy {
         let Some(a) = self.which.asking.clone() else { return };
         let Some(here) = self.devs.iter().find(|d| d.id == id).map(|d| d.key.unit) else { return };
         let model = a.who.model;
-        // (One that is known, or a button that only the other has bound.)
-        if !self.open(model).contains(&here) || a.others.iter().any(|o| share(*o, e)) {
+        if !self.open(model).contains(&here) {
+            return;
+        }
+        // A button that only the other has bound: said at once, and asked on.
+        if a.others.iter().any(|o| share(*o, e)) {
+            (self.which.wrong, self.which.said) = (true, None);
             return;
         }
         self.exchange(model, here, a.who.unit);

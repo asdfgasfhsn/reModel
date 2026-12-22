@@ -4298,7 +4298,8 @@ gives that game anything, and the press that answers is not the game's.
   the other stayed is known; if both were unplugged it is asked again.
 - Nothing is asked while the menu is open, right after you bind them (it is
   known then), or where each has buttons and axes of its own, as one wheel
-  that shows as two devices.
+  that shows as two devices. Two like that which came the other way round do
+  nothing: use the Swap row below.
 - The pause menu's last row, **Swap the two controllers**, exchanges them at
   any time.
   The row is there while the game has different uses for two of one model.

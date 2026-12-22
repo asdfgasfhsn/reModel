@@ -190,7 +190,7 @@ fn a_wheel_with_its_pedals_on_the_base_calibrates_and_drives() {
     assert_eq!(s.skipped.first(), Some(&CalPart::Lever));
     assert!(!s.skipped.contains(&CalPart::Wheel) && !s.skipped.iter().any(|p| matches!(p, CalPart::Pedal(_))));
     assert_eq!(r.j.calibrate_poll(r.now), None, "said once");
-    r.j.bind_found(key, &s, &mut r.b);
+    r.j.bind_found(key, &s, &mut r.b).unwrap();
     assert!(r.j.devices(None)[0].calibrated);
     // (The dump lets the wheel go 1% off centre.)
     r.until(12.0);
@@ -1258,13 +1258,14 @@ fn only_a_game_that_tells_them_apart_asks() {
     // One is bound and the other not: the wrong one could be the one that plays.
     let mut one = of("vf2");
     let t = p.r.j.pad_token(0, &Pressed::Button(PadButton::South), false).unwrap();
-    p.r.j.bind(&game(RoleRef::P2(RoleKind::Button(1))), Token::Joy(t), How::default(), &mut one).unwrap();
+    // (As its file has it: `bind` waits for the answer.)
+    let slot = Joy::slot(&one, RoleRef::P2(RoleKind::Button(1))).unwrap();
+    assert!(one.set_joy(slot, Some(vec![t])));
     assert_eq!(p.r.j.who(&one).unwrap().does, "Player 2");
     assert_eq!(p.r.j.playing(Some(&one), true), [0, 1], "neither has its ordinary layout");
     // Both for the same: nothing to tell apart.
     let both = JoyToken { device: DeviceKey { unit: 2, ..t.device }, ..t };
-    let how = How { add: true, take: false };
-    p.r.j.bind(&game(RoleRef::P2(RoleKind::Button(1))), Token::Joy(both), how, &mut one).unwrap();
+    assert!(one.set_joy(slot, Some(vec![t, both])));
     assert_eq!(p.r.j.who(&one), None);
 }
 
@@ -1367,6 +1368,7 @@ fn a_guns_trigger_can_be_a_named_devices() {
 #[test]
 fn a_pads_trigger_answers_and_start_and_select_do_not() {
     let mut p = next_start();
+    p.r.j.who_cancel(p.r.j.devs[0].key.model);
     p.name(1, RoleKind::RightButton(2), Pressed::Axis(PadAxis::LeftTrigger, false));
     p.name(0, RoleKind::LeftButton(2), Pressed::Axis(PadAxis::LeftTrigger, false));
     p.r.j.which = Default::default();
@@ -1395,6 +1397,7 @@ fn a_pads_trigger_answers_and_start_and_select_do_not() {
 #[test]
 fn a_button_that_only_the_other_has_answers_nothing() {
     let mut p = next_start();
+    p.r.j.who_cancel(p.r.j.devs[0].key.model);
     p.name(1, RoleKind::RightButton(2), Pressed::Button(PadButton::East));
     p.r.j.which = Default::default();
     p.poll(true);
@@ -1402,6 +1405,9 @@ fn a_button_that_only_the_other_has_answers_nothing() {
     p.told(0, false, PadButton::East);
     p.poll(true);
     assert_eq!(p.r.j.who(&p.r.b).unwrap().does, "Left stick");
+    let said = p.r.j.who_said(p.r.now).unwrap();
+    assert_eq!(said, "That button belongs to the other one. Press another on the one for: Left stick");
+    assert_eq!(p.r.j.who_said(p.r.now), None, "once");
     // One that neither has is as good as any.
     assert!(p.told(0, true, PadButton::North));
     p.poll(true);
@@ -1440,6 +1446,13 @@ fn which_is_which_comes_before_a_capture() {
     assert_eq!((w.unit, w.does.as_str()), (1, "Left stick"));
     assert!(p.r.j.busy() && p.r.j.who_said(p.r.now).is_none(), "the page has it");
     p.r.j.playing(None, false);
+    // Bound without a capture it is refused, and nothing changes.
+    let kept = b.clone();
+    let t =
+        JoyToken { device: p.r.j.devs[1].key, element: Element::of_pad_button(PadButton::South), part: Part::Whole };
+    let no = p.r.j.bind(&all(UP), Token::Joy(t), How { take: true, add: false }, &mut b);
+    assert!(matches!(no, Err(Refused::No(_))) && b.slots() == kept.slots());
+    assert!(p.r.j.bind_found(t.device, &cal::Summary::default(), &mut b).is_err());
     assert!(p.told(1, true, PadButton::South));
     assert!(matches!(p.r.j.capture_poll(&mut b, p.r.now), CaptureState::Waiting { let_go: true, .. }));
     p.told(1, false, PadButton::South);

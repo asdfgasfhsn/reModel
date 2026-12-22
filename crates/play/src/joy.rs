@@ -1333,7 +1333,8 @@ impl Joy {
     /// [`save`](Self::save)) or for `b`'s game (kept with its bindings). One
     /// element of a device drives one analog role: if it drives another,
     /// this says which and changes nothing, unless `how` says to take it.
-    /// (Taking can change this game's own lines too: keep both.)
+    /// (Taking can change this game's own lines too: keep both.) Refused
+    /// while it is not known which of two units of its model is which.
     pub fn bind(&mut self, at: &Target, token: Token, how: How, b: &mut Bindings) -> Result<(), Refused> {
         let no = |s: &str| Err(Refused::No(JoyError(s.into())));
         let slot = Joy::slot(b, at.role);
@@ -1344,6 +1345,8 @@ impl Joy {
         let analog = Joy::analog(b, at.role);
         match token {
             Token::Joy(t) => {
+                // (A capture asks which is which before it gets here.)
+                self.order_open(t.device.model, b).map_err(Refused::No)?;
                 self.first_bound(t.device.model, b);
                 if at.scope == Scope::Game && !slot.is_some_and(|s| b.takes_joy(s)) {
                     return no("This takes gamepad buttons only");
@@ -1769,8 +1772,10 @@ impl Joy {
     }
 
     /// Bind a calibrated device's wheel, pedals and gears for every game of
-    /// `b`'s kind (what it has no role for stays unbound).
-    pub fn bind_found(&mut self, key: DeviceKey, s: &cal::Summary, b: &mut Bindings) {
+    /// `b`'s kind (what it has no role for stays unbound). Nothing is bound
+    /// while it is not known which of two of its model is which.
+    pub fn bind_found(&mut self, key: DeviceKey, s: &cal::Summary, b: &mut Bindings) -> Result<(), JoyError> {
+        self.order_open(key.model, b)?;
         for &(found, element, part) in &s.found {
             if let cal::Found::Role(role) = found {
                 let at = Target { role: RoleRef::Role(role), scope: Scope::Kind };
@@ -1778,6 +1783,7 @@ impl Joy {
                 let _ = self.bind(&at, token, How { take: true, add: false }, b);
             }
         }
+        Ok(())
     }
 
     pub fn calibrate_skip(&mut self, now: Instant) {
