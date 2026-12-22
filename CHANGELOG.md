@@ -13,7 +13,7 @@ message is its text), set `version` in the root `Cargo.toml`, commit, then
 creates the annotated tag `vx.y.z` without pushing. Details in
 [docs/usage.md](docs/usage.md), "Versions and releases".
 
-## Unreleased
+## 0.22.0 (2026-12-23): bezels
 
 **Games with a built-in frame now draw a smaller picture inside it by default.** Top Skater, Rail Chase 2, Virtua Fighter 2, the driving cabinets and the light-gun games are the ones that have one. At 1920x1080, 0.21.4 filled the window with the picture; 0.22.0 draws it at about 1038x778 inside the frame (1001x751 for light-gun games). Set **Frame** to Off to have the full-window picture back.
 
