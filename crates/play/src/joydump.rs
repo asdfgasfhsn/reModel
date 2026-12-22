@@ -37,6 +37,25 @@ pub fn device_lines(pads: &[PadSnap]) -> Vec<String> {
     v
 }
 
+/// How the player reads a device by itself: "NAME: class pad" or "device".
+fn class_line(p: &gilrs::Gamepad) -> String {
+    format!("{}: class {}", p.name(), crate::joy::source::class_of(p).name())
+}
+
+/// A line for each usb id more than one device has.
+pub fn shared_usb(pads: &[PadSnap]) -> Vec<String> {
+    let mut ids: Vec<&str> = pads.iter().map(|p| p.usb.as_str()).filter(|u| !u.is_empty()).collect();
+    ids.sort_unstable();
+    let count = |u: &str| pads.iter().filter(|p| p.usb == u).count();
+    let mut out: Vec<String> = ids
+        .iter()
+        .filter(|u| count(u) > 1)
+        .map(|u| format!("note: {} devices share {u}: two of one model, or one device in parts", count(u)))
+        .collect();
+    out.dedup();
+    out
+}
+
 /// Run the dump; the process exit code.
 pub fn run(secs: u64) -> i32 {
     // Unfiltered: what is printed is what the player reads a wheel by.
@@ -54,6 +73,8 @@ pub fn run(secs: u64) -> i32 {
     for l in device_lines(&pads) {
         println!("  {l}");
     }
+    g.gamepads().for_each(|(_, p)| println!("  {}", class_line(&p)));
+    shared_usb(&pads).iter().for_each(|l| println!("  {l}"));
     let mut log = InputLog::counting();
     let start = Instant::now();
     let end = start + Duration::from_secs(secs);
@@ -69,11 +90,13 @@ pub fn run(secs: u64) -> i32 {
         let now = Instant::now();
         let p = g.gamepad(ev.id);
         let t = now.saturating_duration_since(start).as_secs_f64();
-        if ev.event == gilrs::EventType::Connected {
-            device_lines(&[PadSnap::of(&p)]).iter().for_each(|l| println!("  {l}"));
-        }
         if let Some(l) = inputcheck::event_line(t, p.name(), &ev.event) {
             println!("{l}");
+        }
+        if ev.event == gilrs::EventType::Connected {
+            // (After its "connected" line: before it, it would be one more device.)
+            device_lines(&[PadSnap::of(&p)]).iter().for_each(|l| println!("  {l}"));
+            println!("  {}", class_line(&p));
         }
         log.pad_event(p.name(), &PadSnap::of(&p).id, &ev.event, now);
     }
@@ -92,6 +115,19 @@ mod tests {
         assert!(parse_secs("0").is_err());
         assert!(parse_secs("x").is_err());
         assert!(parse_secs("99999").is_err());
+    }
+
+    #[test]
+    fn devices_with_one_usb_id_are_noted() {
+        let p = |usb: &str| PadSnap {
+            name: "Base".into(),
+            id: String::new(),
+            usb: usb.into(),
+            mapping: String::new(),
+            elems: Vec::new(),
+        };
+        let l = shared_usb(&[p("1209:0001"), p(""), p("1209:0001"), p("1209:0002"), p("")]);
+        assert_eq!(l, ["note: 2 devices share 1209:0001: two of one model, or one device in parts"]);
     }
 
     #[test]

@@ -30,6 +30,9 @@ pub struct Known {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeviceFile {
     pub models: BTreeMap<Model, Known>,
+    /// The other systems' sections as they are, by system (empty: the file
+    /// did not say).
+    pub others: Vec<(String, String)>,
 }
 
 /// Degrees a wheel can be said to turn.
@@ -37,13 +40,60 @@ pub const ROTATION: std::ops::RangeInclusive<u16> = 90..=2520;
 
 /// The system a file's first `os = ` line names, if it has one.
 pub fn file_os(text: &str) -> Option<&str> {
-    text.lines().find_map(|l| l.trim().strip_prefix("os")?.trim_start().strip_prefix('=')).map(str::trim)
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("os")?.trim_start().strip_prefix('='))
+        .map(str::trim)
 }
 
 impl DeviceFile {
-    /// Read the file's text (from this system); lines that don't parse are
-    /// ignored.
-    pub fn parse(text: &str) -> DeviceFile {
+    /// Read the file's text on the system `here`: its own section, with
+    /// lines that don't parse ignored; the others are kept as they are.
+    pub fn parse(text: &str, here: &str) -> DeviceFile {
+        let (mut own, mut os) = (String::new(), String::new());
+        let mut others: Vec<(String, String)> = Vec::new();
+        for line in text.trim_start_matches('\u{feff}').lines() {
+            if let Some(o) = file_os(line) {
+                os = o.to_string();
+                continue;
+            }
+            if os == here {
+                own += &format!("{line}\n");
+            } else if let Some(o) = others.iter_mut().find(|o| o.0 == os) {
+                o.1 += &format!("{line}\n");
+            } else if !line.trim().is_empty() {
+                others.push((os.clone(), format!("{line}\n")));
+            }
+        }
+        DeviceFile { others, ..DeviceFile::parse_own(&own) }
+    }
+
+    /// `theirs` (the file as someone else left it) with what this one
+    /// changed since `base` on top.
+    pub fn merged(&self, base: &DeviceFile, theirs: &DeviceFile) -> DeviceFile {
+        fn pick<T: Clone + PartialEq>(ours: &T, base: &T, theirs: &mut T) {
+            if ours != base {
+                *theirs = ours.clone();
+            }
+        }
+        let (mut out, none) = (theirs.clone(), Known::default());
+        for (m, a) in &self.models {
+            let b = base.models.get(m).unwrap_or(&none);
+            if a == b {
+                continue;
+            }
+            let t = out.models.entry(*m).or_default();
+            pick(&a.name, &b.name, &mut t.name);
+            pick(&a.class, &b.class, &mut t.class);
+            pick(&a.rotation, &b.rotation, &mut t.rotation);
+            for (e, c) in a.axes.iter().filter(|(e, c)| b.axes.get(e) != Some(c)) {
+                t.axes.insert(*e, *c);
+            }
+        }
+        out
+    }
+
+    fn parse_own(text: &str) -> DeviceFile {
         let mut f = DeviceFile::default();
         let mut at: Option<Model> = None;
         for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
@@ -72,7 +122,12 @@ impl DeviceFile {
     }
 
     pub fn text(&self, os: &str) -> String {
-        let mut s = format!("os = {os}\n");
+        // (What names no system goes first: under an `os = ` it would be its.)
+        let mut s: String = self.others.iter().filter(|o| o.0.is_empty()).map(|o| o.1.as_str()).collect();
+        if self.models.is_empty() && !self.others.is_empty() {
+            return self.others_after(s);
+        }
+        s += &format!("os = {os}\n");
         for (m, k) in &self.models {
             s += &format!("\n[{m}]\nname = {}\n", k.name.replace(['\n', '\r'], " "));
             if let Some(c) = k.class {
@@ -85,16 +140,24 @@ impl DeviceFile {
                 s += &format!("{e} = {}\n", c.text());
             }
         }
+        self.others_after(s)
+    }
+
+    fn others_after(&self, mut s: String) -> String {
+        for (os, text) in self.others.iter().filter(|o| !o.0.is_empty()) {
+            s += &format!("\nos = {os}\n\n{}\n", text.trim_matches('\n'));
+        }
         s
     }
 }
 
-/// Replace `path` whole: a stop part way leaves the old file.
+/// Replace `path` whole: a stop part way leaves the old file. (Two players
+/// at once each write a part file of their own.)
 pub fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let part = path.with_extension("txt.part");
+    let part = path.with_extension(format!("{}.part", std::process::id()));
     std::fs::write(&part, text)?;
     std::fs::rename(&part, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&part);
@@ -108,7 +171,7 @@ mod tests {
     #[test]
     fn the_file_round_trips_and_skips_what_it_cannot_read() {
         let text = "os = linux\n\n[0eb7:6204]\nname = Test Pedals\na0 = pedal rest=-1.000 full=0.960 noise=0.0060\n\n[346e:0004]\nname = Test Wheel\nclass = device\nrotation = 540\na0 = steer min=-1.000 max=1.000 centre=0.010 noise=0.0040\n";
-        let f = DeviceFile::parse(text);
+        let f = DeviceFile::parse(text, "linux");
         assert_eq!(f.models.len(), 2);
         assert_eq!(f.text("linux"), text);
         assert_eq!(file_os(text), Some("linux"));
@@ -117,8 +180,24 @@ mod tests {
             "rotation = 540",
             "rotation = 5\nb3 = pedal rest=0 full=1\nfoo = bar\n[zz]\na1 = pedal rest=0 full=1\n[346e:0004]",
         );
-        let f = DeviceFile::parse(&odd);
+        let f = DeviceFile::parse(&odd, "linux");
         let k = &f.models[&Model::Usb(0x346e, 4)];
         assert_eq!((f.models.len(), k.rotation, k.axes.len(), k.class), (2, None, 1, Some(Class::Named)));
+    }
+
+    #[test]
+    fn each_system_has_its_section() {
+        let part = |r: u16| format!("[346e:0004]\nname = Wheel\nrotation = {r}\n");
+        let text =
+            format!("\u{feff}os = windows\n\n{}\nos = linux\n\n{}\nos = macos\n\n{}", part(540), part(900), part(270));
+        let m = Model::Usb(0x346e, 4);
+        let mut f = DeviceFile::parse(&text, "linux");
+        assert_eq!((f.models[&m].rotation, f.others.len()), (Some(900), 2));
+        f.models.get_mut(&m).unwrap().rotation = Some(1080);
+        let saved = f.text("linux");
+        for (os, r) in [("windows", 540), ("linux", 1080), ("macos", 270)] {
+            assert_eq!(DeviceFile::parse(&saved, os).models[&m].rotation, Some(r), "{os}: {saved}");
+        }
+        assert_eq!(DeviceFile::parse(&saved, "linux").text("linux"), saved, "steady");
     }
 }

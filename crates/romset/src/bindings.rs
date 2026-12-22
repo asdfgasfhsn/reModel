@@ -232,9 +232,8 @@ pub struct Bindings {
     /// This game's own bindings to named devices (an empty list: none, on
     /// purpose; a slot not here has none of its own).
     joy: Vec<(Slot, Vec<JoyToken>)>,
-    /// Such lines from another system: its name (empty: the file did not
-    /// say) and the lines, written back untouched.
-    foreign: Option<(String, Vec<String>)>,
+    /// Such lines from other systems, written back untouched.
+    foreign: joy::Foreign,
     /// What a control [`profile`] under this game's own lines binds to named
     /// devices, and the slots whose keys or pad bindings it changed.
     profile_joy: Vec<(Slot, Vec<JoyToken>)>,
@@ -322,7 +321,7 @@ impl Bindings {
             slots,
             defaults,
             joy: Vec::new(),
-            foreign: None,
+            foreign: Default::default(),
             profile_joy: Vec::new(),
             from_profile: Vec::new(),
         }
@@ -343,7 +342,7 @@ impl Bindings {
     /// `b` with the stored `overrides` on top, as read on the system `here`.
     fn layered(mut b: Bindings, overrides: &str, reserved: &[&str], here: &str) -> Bindings {
         let mut os = String::new();
-        for line in overrides.lines() {
+        for line in overrides.trim_start_matches('\u{feff}').lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
@@ -355,9 +354,9 @@ impl Bindings {
             }
             if let Some(tokens) = joy::parse_list(value) {
                 if os != here {
-                    b.foreign.get_or_insert_with(|| (os.clone(), Vec::new())).1.push(line.to_string());
+                    b.foreign.keep(&os, line);
                 } else if let (Some(slot), Some(tokens)) = (b.slot_named(name.trim()), tokens) {
-                    b.put_joy(slot, Some(tokens));
+                    b.set_joy(slot, Some(tokens));
                 }
                 continue;
             }
@@ -405,20 +404,8 @@ impl Bindings {
                 out += &format!("{} ={}{t}\n", self.slot_name(*slot), if t.is_empty() { "" } else { " " });
             }
         }
-        if !self.joy.is_empty() {
-            out += &format!("os = {here}\n");
-            for (slot, v) in &self.joy {
-                out += &format!("{} = {}\n", self.slot_name(*slot), joy::list_text(v));
-            }
-        } else if let Some((os, lines)) = &self.foreign {
-            if !os.is_empty() {
-                out += &format!("os = {os}\n");
-            }
-            for l in lines {
-                out += &format!("{l}\n");
-            }
-        }
-        out
+        let own = |j: &(Slot, Vec<JoyToken>)| format!("{} = {}\n", self.slot_name(j.0), joy::list_text(&j.1));
+        out + &self.foreign.text(here, &self.joy.iter().map(own).collect::<String>())
     }
 
     /// The slot's own bindings to named devices: `None` if this game says
@@ -434,17 +421,8 @@ impl Bindings {
     }
 
     /// Set the slot's own bindings to named devices, or with `None` leave it
-    /// to say nothing. False if it can't be bound so. Lines kept from another
-    /// system go once something is bound here: a file holds one system's.
+    /// to say nothing. False if it can't be bound so.
     pub fn set_joy(&mut self, slot: Slot, v: Option<Vec<JoyToken>>) -> bool {
-        let ok = self.put_joy(slot, v);
-        if ok && !self.joy.is_empty() {
-            self.foreign = None;
-        }
-        ok
-    }
-
-    fn put_joy(&mut self, slot: Slot, v: Option<Vec<JoyToken>>) -> bool {
         if !self.takes_joy(slot) {
             return false;
         }
@@ -459,10 +437,10 @@ impl Bindings {
         true
     }
 
-    /// The system whose bindings to named devices this game's file holds and
-    /// this one can't read (empty: the file does not say).
+    /// The system whose bindings to named devices this game's file holds
+    /// while it has none of this one's (empty: the file does not say).
     pub fn other_system(&self) -> Option<&str> {
-        self.foreign.as_ref().map(|f| f.0.as_str())
+        self.foreign.first().filter(|_| self.joy.is_empty())
     }
 
     /// Every slot with its bindings, in the order players see them.
@@ -829,11 +807,34 @@ mod tests {
         assert_eq!(b.get(slot(&b, "shiftup")).unwrap().inputs(), [Input::Key("KeyJ".into())], "keys still count");
         assert_eq!(b.overrides_on("linux"), format!("shiftup = KeyJ\n{text}"));
         assert!(b.set_joy(gas, Some(vec![JoyToken::parse("joy:346e:0004/a5").unwrap()])));
-        assert_eq!(b.overrides_on("linux"), "shiftup = KeyJ\nos = linux\ngas.axis = joy:346e:0004/a5\n");
+        assert_eq!(b.overrides_on("linux"), format!("shiftup = KeyJ\nos = linux\ngas.axis = joy:346e:0004/a5\n{text}"));
+        assert_eq!(b.other_system(), None);
         // A file that does not say is not guessed at.
         let b = Bindings::with_overrides_on(c, "gas.axis = joy:346e:0004/a2\n", RESERVED_KEYS, "linux");
         assert_eq!((b.joy(gas), b.other_system()), (None, Some("")));
         assert_eq!(b.overrides_on("linux"), "gas.axis = joy:346e:0004/a2\n");
+    }
+
+    /// A folder carried between systems: each keeps its own section.
+    #[test]
+    fn a_file_with_several_systems_keeps_them_all() {
+        let c = &games::DAYTONA.controls;
+        let line = |n: u8| format!("gas.axis = joy:346e:0004/a{n}\n");
+        let text =
+            format!("\u{feff}{}os = windows\n{}os = linux\n{}os = macos\n{}", line(1), line(2), line(3), line(4));
+        let mut b = Bindings::with_overrides_on(c, &text, RESERVED_KEYS, "linux");
+        let gas = slot(&b, "gas.axis");
+        assert_eq!(b.joy(gas).unwrap()[0].to_string(), "joy:346e:0004/a3");
+        b.set_joy(gas, Some(vec![JoyToken::parse("joy:346e:0004/a9").unwrap()]));
+        let saved = b.overrides_on("linux");
+        assert_eq!(
+            saved,
+            format!("{}os = linux\n{}os = windows\n{}os = macos\n{}", line(1), line(9), line(2), line(4))
+        );
+        for (os, n) in [("windows", 2), ("linux", 9), ("macos", 4)] {
+            let b = Bindings::with_overrides_on(c, &saved, RESERVED_KEYS, os);
+            assert_eq!(b.joy(gas).unwrap()[0].to_string(), format!("joy:346e:0004/a{n}"), "{os}");
+        }
     }
 
     /// What an older version makes of the new lines: nothing (it knows no

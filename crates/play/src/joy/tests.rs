@@ -89,9 +89,13 @@ impl Rig {
         self.start_capture(t);
         self.set(id, e, to);
         self.wait(400);
-        let s = self.poll();
+        let first = self.poll();
         self.set(id, e, from);
-        s
+        self.wait(800);
+        if matches!(first, CaptureState::Waiting { let_go: true, .. }) {
+            return self.poll();
+        }
+        first
     }
 
     fn slot(&self, name: &str) -> Slot {
@@ -140,12 +144,16 @@ fn the_reported_r5_is_a_named_device_whose_resting_pedals_do_nothing() {
     // Two pedals at an end are not two presses.
     r.start_capture(all(BRAKE));
     r.wait(2000);
-    assert_eq!(r.poll(), CaptureState::Waiting { moving: None });
+    assert_eq!(r.poll(), CaptureState::Waiting { moving: None, let_go: false });
     r.set(D, A(5), 0.9);
     r.wait(400);
+    assert!(matches!(r.poll(), CaptureState::Waiting { let_go: true, .. }), "not while it is held");
+    r.set(D, A(5), -0.999);
+    r.wait(800);
     assert_eq!(bound(r.poll()).to_string(), "joy:346e:0004/a5");
-    // The brake lets go again, all the way.
+    r.set(D, A(5), 0.9);
     assert!(r.read("brake.axis") > 0.9);
+    // The brake lets go again, all the way.
     r.set(D, A(5), -0.999);
     assert_eq!(r.read("brake.axis"), 0.0);
     assert_eq!(r.read("gas.axis"), 0.0);
@@ -206,9 +214,9 @@ fn four_devices_each_drive_their_own_part() {
     assert_eq!(names, ["Synthetic Base", "Synthetic Pedals", "Synthetic Shifter", "Synthetic Handbrake"]);
     for (role, from, until, want) in [
         (STEER, 0.9, 2.5, "joy:1209:0010/a0"),
-        (GAS, 2.9, 4.5, "joy:1209:0011/a2"),
-        (BRAKE, 4.9, 6.5, "joy:1209:0011/a5"),
-        (UP, 6.9, 7.3, "joy:1209:0012/b288"),
+        (GAS, 2.9, 4.95, "joy:1209:0011/a2"),
+        (BRAKE, 4.96, 6.95, "joy:1209:0011/a5"),
+        (UP, 6.96, 7.3, "joy:1209:0012/b288"),
     ] {
         r.until(from);
         r.start_capture(all(role));
@@ -254,9 +262,12 @@ fn pedals_beside_a_standard_pad_leave_it_alone() {
     r.start_capture(all(GAS));
     r.set(0, A(0), 1.0);
     r.wait(400);
-    assert_eq!(r.poll(), CaptureState::Waiting { moving: None });
+    assert_eq!(r.poll(), CaptureState::Waiting { moving: None, let_go: false });
     r.set(1, A(0), 0.8);
     r.wait(400);
+    r.poll();
+    r.set(1, A(0), -1.0);
+    r.wait(800);
     assert_eq!(bound(r.poll()).to_string(), "joy:1209:0002/a0");
     assert_eq!(r.b.slots(), before, "sticks, triggers and keys as they were");
     let t = JoyToken { device: pad, element: A(0), part: Part::Whole };
@@ -320,10 +331,120 @@ fn a_guess_does_not_replace_a_measured_calibration() {
     assert_eq!(r.j.live(key)[0].cal, Some(c));
     // By hand: fully pressed is here.
     r.set(0, A(1), 0.8);
-    r.j.set_full(key, A(1)).unwrap();
+    r.j.set_full(key, A(1), &r.b).unwrap();
     assert!(near(r.read("gas.axis"), 1.0));
-    assert!(r.j.set_rest(key, A(1)).is_err(), "rest and full at one place");
-    assert!(r.j.set_rest(key, A(7)).unwrap_err().0.contains("sent nothing"));
+    assert!(r.j.set_rest(key, A(1), &r.b).is_err(), "rest and full at one place");
+    assert!(r.j.set_rest(key, A(7), &r.b).unwrap_err().0.contains("sent nothing"));
+}
+
+/// The player starts with a foot on the gas, and lets go: no line, no gas.
+#[test]
+fn a_pedal_without_a_calibration_gives_nothing() {
+    for held in [1.0, 0.02, -1.0] {
+        let mut r = Rig::new();
+        let key = r.plug(0, 1, "Pedals", Class::Named, &[(A(1), held)]);
+        let t = |part| JoyToken { device: key, element: A(1), part };
+        r.j.bind(&all(GAS), Token::Joy(t(Part::Whole)), How::default(), &mut r.b).unwrap();
+        r.j.bind(&all(UP), Token::Joy(t(Part::Upper)), How::default(), &mut r.b).unwrap();
+        for v in [held, 0.0, -1.0, 1.0] {
+            r.set(0, A(1), v);
+            assert_eq!((r.read("gas.axis"), r.held("shiftup")), (0.0, false), "held at {held}, now {v}");
+        }
+        // Its full alone does not say where it rests; the two do.
+        r.j.set_full(key, A(1), &r.b).unwrap();
+        assert_eq!(r.read("gas.axis"), 0.0);
+        r.set(0, A(1), -0.9);
+        r.j.set_rest(key, A(1), &r.b).unwrap();
+        assert_eq!(r.j.live(key)[0].cal.unwrap().text(), "pedal rest=-0.900 full=1.000 noise=0.0100");
+        assert_eq!(r.read("gas.axis"), 0.0);
+        r.set(0, A(1), 1.0);
+        assert_eq!(r.read("gas.axis"), 1.0);
+    }
+}
+
+#[test]
+fn a_wheel_set_by_hand_is_a_wheel() {
+    let mut r = Rig::new();
+    let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(0), 0.1)]);
+    assert!(r.j.set_rest(key, A(0), &r.b).unwrap_err().0.contains("Bind"), "what it is for is not known");
+    let t = JoyToken { device: key, element: A(0), part: Part::Whole };
+    r.j.bind(&all(STEER), Token::Joy(t), How::default(), &mut r.b).unwrap();
+    r.j.set_rest(key, A(0), &r.b).unwrap();
+    for v in [-0.8, 0.9] {
+        assert!(r.j.live(key)[0].cal.unwrap().provisional);
+        r.set(0, A(0), v);
+        r.j.set_full(key, A(0), &r.b).unwrap();
+    }
+    let c = r.j.live(key)[0].cal.unwrap();
+    assert_eq!(c.text(), "steer min=-0.800 max=0.900 centre=0.100 noise=0.0100");
+    assert!(r.j.devices()[0].calibrated);
+}
+
+#[test]
+fn a_value_that_is_no_number_is_no_value() {
+    let mut r = Rig::new();
+    let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(1), -1.0), (A(2), f32::NAN)]);
+    bound(r.capture(all(GAS), 0, A(1), -1.0, 1.0));
+    r.start_capture(all(BRAKE));
+    for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        r.set(0, A(1), v);
+        r.set(0, A(2), v);
+    }
+    r.wait(400);
+    assert_eq!(r.poll(), CaptureState::Waiting { moving: None, let_go: false });
+    r.j.capture_cancel();
+    assert_eq!(r.read("gas.axis"), 0.0);
+    assert_eq!(r.j.live(key).len(), 1);
+}
+
+/// A page that closed without a word does not leave the wheel dead.
+#[test]
+fn a_capture_nobody_polls_ends() {
+    let mut r = Rig::new();
+    let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(1), -1.0)]);
+    for capture in [true, false] {
+        if capture {
+            r.start_capture(all(GAS));
+        } else {
+            r.j.calibrate_start(key, &[], r.now).unwrap();
+        }
+        // The player stood still a while (a stall): not the page's doing.
+        r.wait(6_000);
+        r.j.tick(r.now);
+        assert!(r.j.busy());
+        r.poll();
+        for _ in 0..200 {
+            r.wait(16);
+            r.j.tick(r.now);
+        }
+        assert!(r.j.busy(), "3 s");
+        for _ in 0..200 {
+            r.wait(16);
+            r.j.tick(r.now);
+        }
+        assert!(!r.j.busy());
+    }
+}
+
+#[test]
+fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
+    let mut r = Rig::new();
+    r.plug(0, 1, "Wheel", Class::Named, &[(A(1), -1.0)]);
+    r.plug(1, 1, "Wheel", Class::Named, &[]);
+    r.plug(2, 2, "Pad", Class::Pad, &[]);
+    r.plug(3, 3, "Pedals", Class::Named, &[(A(1), -1.0)]);
+    r.set(2, B(1), 1.0);
+    r.set(0, A(1), -0.9);
+    let names = |r: &Rig| r.j.to_set_up(Some(&r.b)).iter().map(|d| d.1.to_string()).collect::<Vec<_>>();
+    assert_eq!(names(&r), ["Wheel", "Pedals"], "a model once");
+    assert_eq!(r.j.notice(None), None, "there, but not used");
+    r.set(1, B(1), 1.0);
+    assert!(r.j.notice(None).unwrap().starts_with("Wheel is not a gamepad"));
+    assert_eq!(r.j.notice(None), None);
+    // Bound to something, in one game or all, it is not waiting.
+    bound(r.capture(game(GAS), 3, A(1), -1.0, 1.0));
+    assert_eq!(names(&r), ["Wheel"]);
+    assert_eq!((r.j.notice(None), r.j.to_set_up(None).len()), (None, 1), "nor from the launcher");
 }
 
 #[test]
@@ -509,12 +630,46 @@ fn another_systems_files_are_said_and_kept() {
     std::fs::write(d.join(PROFILE_FILE), format!("os = {other}\ngas.axis = joy:1209:0001/a1\n")).unwrap();
     let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
     assert!(r.j.files().iter().all(|f| f.1 == FileState::OtherSystem(other.into())));
-    let key = r.plug(0, 1, "Wheel", Class::Named, &[]);
+    r.plug(0, 1, "Wheel", Class::Named, &[(A(1), -1.0)]);
     assert!(r.j.is_named(0), "its class line is not used");
-    r.j.set_rotation(key, Some(540)).unwrap();
+    bound(r.capture(all(BRAKE), 0, A(1), -1.0, 1.0));
     r.j.save().unwrap();
-    assert_eq!(std::fs::read_to_string(d.join(format!("devices.{other}.txt"))).unwrap(), devices);
-    assert_eq!(r.j.files()[0].1, FileState::Ok);
-    assert!(std::fs::read_to_string(d.join(PROFILE_FILE)).unwrap().contains(other), "not touched");
+    assert!(r.j.files().iter().all(|f| f.1 == FileState::Ok));
+    let read = |f: &str| std::fs::read_to_string(d.join(f)).unwrap();
+    assert!(read(DEVICES_FILE).contains(devices.trim()), "{}", read(DEVICES_FILE));
+    assert!(read(PROFILE_FILE).ends_with(&format!("os = {other}\ngas.axis = joy:1209:0001/a1\n")));
+    assert!(read(PROFILE_FILE).contains("brake.axis"));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// Edited by hand, or by a second player, while this one runs.
+#[test]
+fn someone_elses_change_is_not_undone() {
+    let d = folder("merge");
+    let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
+    let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(1), -1.0), (A(2), -1.0)]);
+    bound(r.capture(all(GAS), 0, A(1), -1.0, 1.0));
+    r.j.save().unwrap();
+    let os = romset::bindings::joy::this_os();
+    let edit = |f: &str, from: &str, to: &str| {
+        let t = std::fs::read_to_string(d.join(f)).unwrap();
+        assert!(t.contains(from), "{t}");
+        std::fs::write(d.join(f), t.replace(from, to)).unwrap();
+    };
+    edit(PROFILE_FILE, &format!("os = {os}\n"), &format!("shiftup = KeyP\nos = {os}\nsteer.axis = joy:1209:0001/a0\n"));
+    edit(DEVICES_FILE, "name = Wheel\n", "name = Wheel\nrotation = 540\n");
+    // Not saved yet, and already in the next game's bindings: one copy.
+    bound(r.capture(all(BRAKE), 0, A(2), -1.0, 1.0));
+    let next = Bindings::with_profile(r.b.controls(), r.j.profile(), "", &[]);
+    assert_eq!(next.joy_for(r.slot("brake.axis")).len(), 1);
+    r.j.save().unwrap();
+    let again = Joy::load(d.clone());
+    let b = Bindings::with_profile(r.b.controls(), again.profile(), "", &[]);
+    for role in ["wheel.axis", "gas.axis", "brake.axis"] {
+        assert_eq!(b.joy_for(r.slot(role)).len(), 1, "{role}");
+    }
+    assert_eq!(b.source(r.slot("shiftup")), Source::Profile);
+    let k = &again.file.models[&key.model];
+    assert_eq!((k.rotation, k.axes.len()), (Some(540), 2));
     std::fs::remove_dir_all(d).unwrap();
 }

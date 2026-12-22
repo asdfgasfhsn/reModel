@@ -22,6 +22,7 @@
 
 use crate::controls::{Curve, Response, Tuning};
 use model2::enhance::TexFilter;
+use romset::bindings::profile::Profile;
 use romset::scopes::Scope;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -1719,17 +1720,16 @@ fn bindings_read_path(game: &romset::Game) -> PathBuf {
     read_path_in(&data_dir(), game.id, game.parent, "controls.txt")
 }
 
-/// The game's bindings: its manifest's, with the player's changes.
-pub fn load_bindings(game: &'static romset::Game) -> romset::Bindings {
+/// The game's bindings: its manifest's, a driving game's with `profile`
+/// (the one [`crate::joy::Joy`] holds) over them, and the player's changes.
+pub fn load_bindings(game: &'static romset::Game, profile: &Profile) -> romset::Bindings {
     let text = std::fs::read_to_string(bindings_read_path(game)).unwrap_or_default();
     let reserved = romset::bindings::RESERVED_KEYS;
     if game.cabinet != romset::Cabinet::Driving {
         return romset::Bindings::with_overrides(&game.controls, &text, reserved);
     }
     // The wheel (and more) set up for every driving game, under the game's own.
-    let profile = std::fs::read_to_string(data_dir().join(crate::joy::PROFILE_FILE)).unwrap_or_default();
-    let profile = romset::bindings::profile::Profile::parse(&profile, reserved);
-    romset::Bindings::with_profile(&game.controls, &profile, &text, reserved)
+    romset::Bindings::with_profile(&game.controls, profile, &text, reserved)
 }
 
 /// Keep the player's changes (removing the file when there are none).

@@ -1589,14 +1589,20 @@ impl Session {
 
     /// A session of `game` on `machine` with everything else off: the
     /// starting points of a game and of a launcher preview.
-    fn new(game: &'static romset::Game, machine: model2::Machine, sound: Option<Sound>, geo_chip: bool) -> Session {
+    fn new(
+        game: &'static romset::Game,
+        machine: model2::Machine,
+        sound: Option<Sound>,
+        geo_chip: bool,
+        profile: &romset::bindings::profile::Profile,
+    ) -> Session {
         Session {
             game,
             machine,
             sound,
             script: None,
             eeprom_factory: Vec::new(),
-            bindings: settings::load_bindings(game),
+            bindings: settings::load_bindings(game, profile),
             preview: false,
             run_ahead: None,
             run_ahead_dropped: false,
@@ -2957,7 +2963,7 @@ impl Play {
                 backup,
                 free_play: free_play && net_play.is_none() && linked.is_none(),
                 eeprom_factory,
-                ..Session::new(game, machine, sound, values.geo_chip)
+                ..Session::new(game, machine, sound, values.geo_chip, self.joy.profile())
             };
             if recording {
                 let name = self.opts.record.clone().flatten();
@@ -3221,7 +3227,10 @@ impl Play {
             core.forget_frame();
         }
         self.epoch = Instant::now() - Duration::from_secs_f64(machine.frames as f64 / clock_fps());
-        self.session = Some(Session { preview: true, ..Session::new(game, machine, sound, self.values.geo_chip) });
+        self.session = Some(Session {
+            preview: true,
+            ..Session::new(game, machine, sound, self.values.geo_chip, self.joy.profile())
+        });
         self.preview.shown = None;
         self.preview.leaving = None;
         self.sync.reset();
@@ -4439,15 +4448,11 @@ impl Play {
             });
             // A device that is not (or no more) a pad holds no seat and is not the pad in use.
             for (id, _) in g.gamepads().filter(|(id, _)| self.joy.is_named(usize::from(*id))) {
-                self.hub.forget(id);
-                if self.pad == Some(id) || self.seats.seat_of(seats::Who::Pad(id)).is_some() {
-                    self.pad = self.pad.filter(|p| *p != id);
-                    self.seats.unplug(id);
-                }
+                joy::source::leave_pads(id, &mut self.pad, &mut self.hub, &mut self.seats);
             }
             let mut raw = Vec::new();
             loop {
-                let next = joy::source::pump(g, |p| self.joy.names(p), &mut raw);
+                let next = joy::source::pump(g, |g, id| self.joy.names(id, &g.gamepad(id)), &mut raw);
                 raw.drain(..).for_each(|e| self.joy.event(e, now));
                 let Some((ev, named)) = next else { break };
                 inputcheck::with(|l| {
@@ -4578,6 +4583,11 @@ impl Play {
         let playing = self.session.as_ref().is_some_and(|s| !s.preview);
         if !playing || self.launcher.open || self.menu.open || self.photo.is_some() {
             self.joy.end_read();
+        }
+        self.joy.tick(now);
+        let bindings = self.launcher_bindings.as_ref().or(self.session.as_ref().map(|s| &s.bindings));
+        if let Some(text) = self.joy.notice(bindings) {
+            self.menu.notify(text);
         }
         while self.opts.nav.front().is_some_and(|n| n.0 <= secs) {
             events.push((self.opts.nav.pop_front().unwrap().1, true, Src::Player));
@@ -6959,7 +6969,7 @@ impl Play {
         let n = link.unwrap_or_else(|| seats::cabinet_players(&game.controls).max(2));
         let bindings = match &self.session {
             Some(s) if s.game.id == game.id => s.bindings.clone(),
-            _ => settings::load_bindings(game),
+            _ => settings::load_bindings(game, self.joy.profile()),
         };
         self.players_keys = seats::keys_summary(&bindings);
         let pad_used = self.launcher.pad_used || self.menu.pad_used;
@@ -7156,7 +7166,7 @@ impl Play {
         // selected game (its Controls page edits that game's bindings).
         let wants_bindings = self.menu.open && (self.menu.on_controls() || self.menu.on_game_steering());
         if wants_bindings && self.launcher_bindings.is_none() {
-            self.launcher_bindings = selected.map(settings::load_bindings);
+            self.launcher_bindings = selected.map(|g| settings::load_bindings(g, self.joy.profile()));
         }
         if !wants_bindings {
             self.launcher_bindings = None;
@@ -7730,7 +7740,7 @@ type LinkUi = (Vec<link::Cell>, Vec<(model2::video::View, (u32, u32))>, Option<l
 /// known one takes the seat it had).
 fn pad_seats(gil: Option<&Gilrs>, joy: &joy::Joy) -> seats::Seats<gilrs::GamepadId> {
     let mut s = seats::Seats::load();
-    for (id, p) in gil.into_iter().flat_map(|g| g.gamepads()).filter(|(_, p)| !joy.names(p)) {
+    for (id, p) in gil.into_iter().flat_map(|g| g.gamepads()).filter(|(id, p)| !joy.names(*id, p)) {
         s.sight(id, seats::pad_key(&p), seats::pad_detail(&p));
     }
     s
@@ -8755,7 +8765,7 @@ fn main() {
     if let Some(g) = &gilrs {
         for (id, p) in g.gamepads() {
             joy.event(joy::source::SrcEvent::Connected(joy::source::seen(id, &p)), Instant::now());
-            let how = if joy.names(&p) { "not a gamepad: bind it" } else { "used once a button or stick moves" };
+            let how = if joy.names(id, &p) { "not a gamepad: bind it" } else { "used once a button or stick moves" };
             println!("controller    {} ({how})", p.name());
         }
     }

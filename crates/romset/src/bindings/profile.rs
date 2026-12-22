@@ -135,8 +135,8 @@ pub struct Entry {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Profile {
     slots: Vec<(RoleSlot, Entry)>,
-    /// Lines for named devices from another system, kept as they are.
-    foreign: Option<(String, Vec<String>)>,
+    /// Lines for named devices from other systems, kept as they are.
+    foreign: joy::Foreign,
 }
 
 impl Profile {
@@ -148,7 +148,7 @@ impl Profile {
 
     pub(super) fn parse_on(text: &str, reserved: &[&str], here: &str) -> Profile {
         let (mut p, mut os) = (Profile::default(), String::new());
-        for line in text.lines() {
+        for line in text.trim_start_matches('\u{feff}').lines() {
             let line = line.trim();
             let Some((name, value)) = line.split_once('=').filter(|_| !line.starts_with('#')) else { continue };
             let (name, value) = (name.trim(), value.trim());
@@ -159,7 +159,7 @@ impl Profile {
             let slot = RoleSlot::parse(name);
             if let Some(tokens) = joy::parse_list(value) {
                 if os != here {
-                    p.foreign.get_or_insert_with(|| (os.clone(), Vec::new())).1.push(line.to_string());
+                    p.foreign.keep(&os, line);
                 } else if let (Some(slot), Some(t)) = (slot, tokens) {
                     p.entry(slot).joy = Some(t);
                 }
@@ -216,15 +216,28 @@ impl Profile {
                 out += &format!("{} = {}\n", s.name(), t.join(" "));
             }
         }
-        let own: Vec<_> = self.slots.iter().filter_map(|(s, e)| Some((s, e.joy.as_ref()?))).collect();
-        if !own.is_empty() {
-            out += &format!("os = {here}\n");
-            own.iter().for_each(|(s, v)| out += &format!("{} = {}\n", s.name(), joy::list_text(v)));
-        } else if let Some((os, lines)) = &self.foreign {
-            if !os.is_empty() {
-                out += &format!("os = {os}\n");
+        let line = |(s, e): &(RoleSlot, Entry)| Some(format!("{} = {}\n", s.name(), joy::list_text(e.joy.as_ref()?)));
+        out + &self.foreign.text(here, &self.slots.iter().filter_map(line).collect::<String>())
+    }
+
+    /// `theirs` (the file as someone else left it) with what this one changed
+    /// since `base` on top.
+    pub fn merged(&self, base: &Profile, theirs: &Profile) -> Profile {
+        fn pick<T: Clone + PartialEq>(ours: &T, base: &T, theirs: &mut T) {
+            if ours != base {
+                *theirs = ours.clone();
             }
-            lines.iter().for_each(|l| out += &format!("{l}\n"));
+        }
+        let (mut out, none) = (theirs.clone(), Entry::default());
+        for s in self.slots.iter().chain(&base.slots).map(|s| s.0) {
+            let (a, b) = (self.get(s).unwrap_or(&none), base.get(s).unwrap_or(&none));
+            if a != b {
+                let t = out.entry(s);
+                pick(&a.keys, &b.keys, &mut t.keys);
+                pick(&a.pad, &b.pad, &mut t.pad);
+                pick(&a.axis, &b.axis, &mut t.axis);
+                pick(&a.joy, &b.joy, &mut t.joy);
+            }
         }
         out
     }
@@ -242,12 +255,8 @@ impl Profile {
         &mut self.slots[i].1
     }
 
-    /// Set a slot's named devices (`None`: say nothing). Lines kept from
-    /// another system go once something is bound here.
+    /// Set a slot's named devices (`None`: say nothing).
     pub fn set_joy(&mut self, s: RoleSlot, v: Option<Vec<JoyToken>>) {
-        if v.is_some() {
-            self.foreign = None;
-        }
         self.entry(s).joy = v;
     }
 
@@ -255,9 +264,9 @@ impl Profile {
         &self.slots
     }
 
-    /// The system whose lines it holds and this one can't read.
+    /// The system whose lines it holds while it has none of this one's.
     pub fn other_system(&self) -> Option<&str> {
-        self.foreign.as_ref().map(|f| f.0.as_str())
+        self.foreign.first().filter(|_| self.slots.iter().all(|s| s.1.joy.is_none()))
     }
 }
 
@@ -444,8 +453,22 @@ mod tests {
         assert!(p.text_on("windows").contains("os = linux\nsteer.axis = joy:346e:0004/a0\n"));
         assert!(p.text_on("windows").contains("shiftup = KeyP\n"), "keys are the same everywhere");
         p.set_joy(RoleSlot::parse("gas.axis").unwrap(), Some(vec![t("joy:346e:0004/a1")]));
-        assert!(p.text_on("windows").ends_with("os = windows\ngas.axis = joy:346e:0004/a1\n"));
+        assert!(p.text_on("windows").contains("os = windows\ngas.axis = joy:346e:0004/a1\nos = linux\nsteer.axis"));
         assert_eq!(p.other_system(), None);
+    }
+
+    #[test]
+    fn changes_go_on_top_of_what_someone_else_wrote() {
+        let read = |t: &str| Profile::parse_on(t, RESERVED_KEYS, "linux");
+        let s = |n: &str| RoleSlot::parse(n).unwrap();
+        let base = read("os = linux\ngas.axis = joy:346e:0004/a2\nbrake.axis = joy:346e:0004/a5\n");
+        let theirs = read("shiftup = KeyP\nos = linux\ngas.axis = joy:346e:0004/a2\nbrake.axis = joy:346e:0004/a7\n");
+        let mut ours = base.clone();
+        ours.set_joy(s("gas.axis"), Some(vec![t("joy:346e:0004/a9")]));
+        let m = ours.merged(&base, &theirs);
+        assert_eq!(m.get(s("gas.axis")).unwrap().joy, Some(vec![t("joy:346e:0004/a9")]), "changed here");
+        assert_eq!(m.get(s("brake.axis")).unwrap().joy, Some(vec![t("joy:346e:0004/a7")]), "changed there");
+        assert_eq!(m.get(s("shiftup")).unwrap().keys, Some(vec!["KeyP".to_string()]));
     }
 
     /// No profile: exactly the bindings there were.

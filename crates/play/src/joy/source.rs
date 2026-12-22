@@ -40,15 +40,25 @@ pub trait JoySource {
     fn events(&mut self) -> Vec<SrcEvent>;
 }
 
-/// The class of a device by itself. gilrs knows a pad by an SDL mapping; on
-/// Windows it also gives the all-zero uuid to what Windows itself offers as
-/// a Gamepad, which has no such mapping (every other device's uuid holds a
-/// bus number, so it is never zero).
-pub fn auto_class(sdl_mapping: bool, windows: bool, zero_uuid: bool) -> Class {
-    if sdl_mapping || (windows && zero_uuid) {
-        Class::Pad
-    } else {
-        Class::Named
+/// Linux's codes for a gamepad's south button and its two sticks.
+const PAD_CODES: [u32; 5] = [1 << 16 | 0x130, 3 << 16, 3 << 16 | 1, 3 << 16 | 3, 3 << 16 | 4];
+
+/// The class of a device by itself: a pad has a real pad's layout, by
+/// - an SDL mapping;
+/// - on Windows, the all-zero uuid, which gilrs gives what Windows itself
+///   offers as a Gamepad (every other uuid holds a bus number);
+/// - on Linux, the kernel's own gamepad codes: the south button and both
+///   sticks (`has` a code). gilrs finds a mapping by the exact version of a
+///   pad, so ordinary pads of another version have none. (The east button is
+///   not asked for: gilrs claims it of every device.)
+///
+/// Anything else is a named device.
+pub fn auto_class(sdl_mapping: bool, os: &str, zero_uuid: bool, has: impl Fn(u32) -> bool) -> Class {
+    match os {
+        _ if sdl_mapping => Class::Pad,
+        "windows" if zero_uuid => Class::Pad,
+        "linux" if PAD_CODES.into_iter().all(has) => Class::Pad,
+        _ => Class::Named,
     }
 }
 
@@ -125,7 +135,10 @@ pub fn builder() -> GilrsBuilder {
 
 pub fn class_of(p: &Gamepad) -> Class {
     let sdl = p.mapping_source() == MappingSource::SdlMappings;
-    auto_class(sdl, cfg!(windows), p.uuid() == [0; 16])
+    let button = p.button_code(gilrs::Button::South);
+    let sticks = [Axis::LeftStickX, Axis::LeftStickY, Axis::RightStickX, Axis::RightStickY];
+    let codes: Vec<u32> = sticks.iter().filter_map(|a| p.axis_code(*a)).chain(button).map(|c| c.into_u32()).collect();
+    auto_class(sdl, romset::bindings::joy::this_os(), p.uuid() == [0; 16], |c| codes.contains(&c))
 }
 
 pub fn usb_of(p: &Gamepad) -> Option<(u16, u16)> {
@@ -137,31 +150,95 @@ pub fn seen(id: gilrs::GamepadId, p: &Gamepad) -> Seen {
     Seen { id: id.into(), name: p.os_name().to_string(), usb: usb_of(p), auto: class_of(p), values: Vec::new() }
 }
 
-/// The next event of a [`builder`]'s gilrs, and what it says of the device's
-/// raw elements. `named` tells the devices that are not pads: theirs come
-/// unfiltered. For a pad this does what gilrs' own `next_event` does with its
-/// default filters, in the same order.
-pub fn pump(g: &mut Gilrs, named: impl Fn(&Gamepad) -> bool, raw: &mut Vec<SrcEvent>) -> Option<(gilrs::Event, bool)> {
+/// What an event says of a device's raw elements.
+#[derive(Clone, Debug, PartialEq)]
+pub enum What {
+    Connected(Seen),
+    Disconnected,
+    Value(Element, f32),
+    Other,
+}
+
+/// What [`pump`] needs of a controller library: gilrs, or a test's.
+pub trait PadLib {
+    type Id: Copy;
+    type Event;
+    /// The next event as it came, with no filter on it.
+    fn next(&mut self) -> Option<(Self::Id, Self::Event)>;
+    fn number(id: Self::Id) -> Id;
+    fn what(&self, id: Self::Id, ev: &Self::Event) -> What;
+    /// The event past the filters a pad's go through; None: dropped.
+    fn filter(&mut self, ev: Self::Event) -> Option<Self::Event>;
+    /// Take the event into the library's own state of the device.
+    fn update(&mut self, ev: &Self::Event);
+}
+
+impl PadLib for Gilrs {
+    type Id = gilrs::GamepadId;
+    type Event = gilrs::Event;
+
+    fn next(&mut self) -> Option<(Self::Id, gilrs::Event)> {
+        self.next_event().map(|e| (e.id, e))
+    }
+    fn number(id: Self::Id) -> Id {
+        id.into()
+    }
+    fn what(&self, id: Self::Id, ev: &gilrs::Event) -> What {
+        match &ev.event {
+            EventType::Connected => What::Connected(seen(id, &self.gamepad(id))),
+            EventType::Disconnected => What::Disconnected,
+            e => translate(e, romset::bindings::joy::this_os()).map_or(What::Other, |(e, v)| What::Value(e, v)),
+        }
+    }
+    /// What gilrs' own `next_event` does with its default filters, in order.
+    fn filter(&mut self, ev: gilrs::Event) -> Option<gilrs::Event> {
+        let ev = Some(ev).filter_ev(&axis_dpad_to_button, self);
+        ev.filter_ev(&Jitter::new(), self).filter_ev(&deadzone, self).filter(|e| !e.is_dropped())
+    }
+    fn update(&mut self, ev: &gilrs::Event) {
+        Gilrs::update(self, ev);
+    }
+}
+
+/// The next event, and whether its device is a named one; what it says of
+/// the raw elements goes to `raw`. `named` tells the devices that are not
+/// pads: theirs come unfiltered.
+pub fn pump<L: PadLib>(
+    lib: &mut L,
+    named: impl Fn(&L, L::Id) -> bool,
+    raw: &mut Vec<SrcEvent>,
+) -> Option<(L::Event, bool)> {
     loop {
-        let ev = g.next_event()?;
-        let id = usize::from(ev.id);
-        match ev.event {
-            EventType::Connected => raw.push(SrcEvent::Connected(seen(ev.id, &g.gamepad(ev.id)))),
-            EventType::Disconnected => raw.push(SrcEvent::Disconnected(id)),
-            ref e => {
-                let os = romset::bindings::joy::this_os();
-                raw.extend(translate(e, os).map(|(el, v)| SrcEvent::Value(id, el, v)));
-            }
+        let (id, ev) = lib.next()?;
+        let n = L::number(id);
+        match lib.what(id, &ev) {
+            What::Connected(s) => raw.push(SrcEvent::Connected(s)),
+            What::Disconnected => raw.push(SrcEvent::Disconnected(n)),
+            What::Value(e, v) => raw.push(SrcEvent::Value(n, e, v)),
+            What::Other => {}
         }
-        if named(&g.gamepad(ev.id)) {
-            g.update(&ev);
-            return Some((ev, true));
+        let named = named(lib, id);
+        if let Some(ev) = if named { Some(ev) } else { lib.filter(ev) } {
+            lib.update(&ev);
+            return Some((ev, named));
         }
-        let out = Some(ev).filter_ev(&axis_dpad_to_button, g).filter_ev(&Jitter::new(), g).filter_ev(&deadzone, g);
-        if let Some(ev) = out.filter(|e| !e.is_dropped()) {
-            g.update(&ev);
-            return Some((ev, false));
-        }
+    }
+}
+
+/// Take a named device `id` out of all that is a pad's: the hub, the seats
+/// and the pad in use.
+pub fn leave_pads<I: Copy + Eq + std::hash::Hash>(
+    id: I,
+    pad: &mut Option<I>,
+    hub: &mut crate::padhub::PadHub<I>,
+    seats: &mut crate::seats::Seats<I>,
+) {
+    hub.forget(id);
+    if *pad == Some(id) {
+        *pad = None;
+    }
+    if seats.knows(id) {
+        seats.unplug(id);
     }
 }
 
@@ -212,6 +289,14 @@ impl Replay {
         // in while the dump ran, or in the table at the end).
         let mut top = true;
         for line in text.lines() {
+            // The class it had where it was, if the dump says.
+            if let Some((name, class)) = line.rsplit_once(": class ") {
+                let class = Class::parse(class.trim());
+                if let Some((d, c)) = r.devices.iter_mut().rfind(|d| d.name == name.trim()).zip(class) {
+                    d.auto = c;
+                }
+                continue;
+            }
             top &= !(line.contains(" code ") || line.starts_with(TABLE) || plugged(line).is_some());
             let Some((name, rest)) = line.split_once(": usb ") else { continue };
             let name = name.trim();
@@ -222,7 +307,7 @@ impl Replay {
             let hex = |s: &str| u16::from_str_radix(s, 16).ok();
             let usb = usb.and_then(|(v, p)| Some((hex(v)?, hex(p)?)));
             let zero = rest.split_once("uuid ").is_some_and(|u| u.1.starts_with(&"0".repeat(32)));
-            let auto = auto_class(rest.contains("mapping SDL mapping"), r.os == "windows", zero);
+            let auto = auto_class(rest.contains("mapping SDL mapping"), &r.os, zero, |_| false);
             // (Clear of the numbers gilrs gives the devices that are here.)
             let id = REPLAY_ID + r.devices.len();
             r.devices.push(Seen { id, name: name.to_string(), usb, auto, values: Vec::new() });
@@ -341,11 +426,86 @@ mod tests {
     }
 
     #[test]
-    fn windows_own_gamepads_are_pads() {
-        assert_eq!(auto_class(true, false, false), Class::Pad);
-        assert_eq!(auto_class(false, true, true), Class::Pad, "an Xbox pad: driver default, zero uuid");
-        assert_eq!(auto_class(false, true, false), Class::Named, "a wheel");
-        assert_eq!(auto_class(false, false, true), Class::Named, "elsewhere a zero uuid says nothing");
+    fn a_real_pads_layout_makes_a_pad() {
+        const WHEEL: &[u32] = &[0x10120, 0x10121, 0x30000, 0x30001, 0x30002, 0x30005];
+        let sticks = &PAD_CODES[1..];
+        let no_south: Vec<u32> = sticks.iter().copied().chain([0x10131]).collect();
+        let more: Vec<u32> = PAD_CODES.iter().copied().chain([0x10131, 0x30002]).collect();
+        for (sdl, os, zero, codes, want, why) in [
+            (true, "linux", false, &[][..], Class::Pad, "a pad gilrs knows"),
+            (false, "linux", false, &more[..], Class::Pad, "045e:0b12 at a version gilrs does not list"),
+            (false, "linux", false, WHEEL, Class::Named, "a wheel with joystick codes"),
+            (false, "linux", false, &no_south[..], Class::Named, "sticks and the east button gilrs makes up"),
+            (false, "linux", false, &PAD_CODES[..3], Class::Named, "one stick"),
+            (false, "linux", true, &[], Class::Named, "a zero uuid says nothing on Linux"),
+            (false, "windows", true, &[], Class::Pad, "an Xbox pad: driver default, zero uuid"),
+            (false, "windows", false, &[], Class::Named, "a wheel on Windows"),
+            (false, "windows", false, &PAD_CODES[..], Class::Named, "Linux's codes mean nothing on Windows"),
+            (false, "macos", false, &PAD_CODES[..], Class::Named, "nor on macOS"),
+        ] {
+            assert_eq!(auto_class(sdl, os, zero, |c| codes.contains(&c)), want, "{why}");
+        }
+    }
+
+    /// A library with a pad (0) and a wheel (1), which drops movements under
+    /// 0.1 where it is asked to filter.
+    #[derive(Default)]
+    struct Lib {
+        queue: std::collections::VecDeque<(usize, f32)>,
+        state: Vec<(usize, f32)>,
+    }
+
+    impl PadLib for Lib {
+        type Id = usize;
+        type Event = (usize, f32);
+        fn next(&mut self) -> Option<(usize, (usize, f32))> {
+            self.queue.pop_front().map(|e| (e.0, e))
+        }
+        fn number(id: usize) -> Id {
+            id
+        }
+        fn what(&self, _: usize, ev: &(usize, f32)) -> What {
+            What::Value(Element::axis(0), ev.1)
+        }
+        fn filter(&mut self, ev: (usize, f32)) -> Option<(usize, f32)> {
+            (ev.1.abs() >= 0.1).then_some((ev.0, ev.1 * 0.5))
+        }
+        fn update(&mut self, ev: &(usize, f32)) {
+            self.state.push(*ev);
+        }
+    }
+
+    #[test]
+    fn only_pads_are_filtered_and_every_raw_value_is_kept() {
+        let mut lib = Lib { queue: [(0, 0.05), (1, 0.05), (0, 0.8), (1, 0.8)].into(), ..Lib::default() };
+        let mut raw = Vec::new();
+        let got: Vec<_> = std::iter::from_fn(|| pump(&mut lib, |_, id| id == 1, &mut raw)).collect();
+        assert_eq!(got, [((1, 0.05), true), ((0, 0.4), false), ((1, 0.8), true)]);
+        assert_eq!(lib.state, [(1, 0.05), (0, 0.4), (1, 0.8)], "the library's state holds what was let through");
+        let values: Vec<_> =
+            raw.iter().map(|e| if let SrcEvent::Value(i, _, v) = e { (*i, *v) } else { panic!() }).collect();
+        assert_eq!(values, [(0, 0.05), (1, 0.05), (0, 0.8), (1, 0.8)]);
+    }
+
+    #[test]
+    fn a_named_device_leaves_the_seats_and_the_pads() {
+        use crate::pad::Event;
+        use crate::seats::{Seats, Who};
+        let (mut hub, mut seats) = (crate::padhub::PadHub::default(), Seats::default());
+        let key = |n: &str| crate::seats::PadKey { name: n.into(), uuid: String::new() };
+        for (id, n) in [(0, "Pad"), (1, "Wheel")] {
+            seats.sight(id, key(n), String::new());
+            hub.event(id, Event::Pressed(gilrs::Button::South), None);
+            hub.end_read();
+        }
+        seats.join_pad(1, 2);
+        let mut pad = Some(1);
+        assert!(hub.button(gilrs::Button::South));
+        leave_pads(1, &mut pad, &mut hub, &mut seats);
+        assert_eq!((pad, seats.knows(1), seats.seat_of(Who::Pad(1))), (None, false, None));
+        assert!(seats.knows(0) && hub.button(gilrs::Button::South), "the pad beside it stays");
+        leave_pads(0, &mut pad, &mut hub, &mut seats);
+        assert!(!hub.button(gilrs::Button::South), "no button is left held");
     }
 
     #[test]
@@ -379,14 +539,21 @@ mod tests {
         log.set_pads(vec![wheel.clone(), late.clone()]);
         let head = crate::joydump::device_lines(&[wheel]).join("\n  ");
         let event = "   0.100  Pedals  axis   code 65538 (0x10002) RightStickX    value -1.0000";
-        let text = format!("os = windows\n  {head}\n   0.050  Pedals  connected\n{event}\n\n{}", log.raw_text());
-        assert!(text.contains(TABLE) && text.matches(": usb ").count() == 3);
+        let text = format!("os = windows\n  {head}\n  Wheel: class pad\n   0.010  Wheel  connected\n  {head}\n   0.050  Pedals  connected\n{event}\n\n{}",
+            log.raw_text());
+        assert!(text.contains(TABLE) && text.matches(": usb ").count() == 4);
         let mut r = Replay::parse(&text).unwrap();
         r.at = 1.0;
         let evs = r.events();
         let first: Vec<_> =
             evs.iter().filter_map(|e| if let SrcEvent::Connected(s) = e { Some(s.usb) } else { None }).collect();
-        assert_eq!(first, [Some((0x346e, 4)), Some((0x1209, 2)), Some((0x1209, 2))], "each once, then its own line");
+        assert_eq!(
+            first,
+            [Some((0x346e, 4)), Some((0x1209, 2)), Some((0x346e, 4)), Some((0x1209, 2))],
+            "each once, then their own lines"
+        );
+        let SrcEvent::Connected(wheel) = &evs[0] else { panic!() };
+        assert_eq!(wheel.auto, Class::Pad, "the class it was given there");
         assert_eq!(evs.last(), Some(&SrcEvent::Value(REPLAY_ID + 1, Element::axis(2), -1.0)));
     }
 
@@ -402,7 +569,7 @@ mod tests {
         let end = Instant::now() + Duration::from_secs(10);
         while Instant::now() < end {
             a.extend(std::iter::from_fn(|| theirs.next_event()).map(|e| e.event));
-            b.extend(std::iter::from_fn(|| pump(&mut ours, |_| false, &mut Vec::new())).map(|e| e.0.event));
+            b.extend(std::iter::from_fn(|| pump(&mut ours, |_, _| false, &mut Vec::new())).map(|e| e.0.event));
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(a.len() > 200, "only {} events: was a pad moved?", a.len());

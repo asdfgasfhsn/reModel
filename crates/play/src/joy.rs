@@ -28,7 +28,7 @@ pub mod source;
 use crate::controls::{Curve, Response, Tuning};
 use cal::{AxisCal, CalPart, CalStep, Calibration, Range};
 use capture::{Capture, Got, Want};
-use devices::{file_os, write_whole, DeviceFile};
+use devices::{write_whole, DeviceFile};
 use romset::bindings::joy::{DeviceKey, Element, ElementKind, JoyToken, Model, Part};
 use romset::bindings::profile::{self, Profile, RoleSlot, Side, Source};
 use romset::bindings::{Axis, Input, Slot, Value};
@@ -160,6 +160,9 @@ pub enum CaptureState {
     Idle,
     Waiting {
         moving: Option<(DeviceKey, Element, f32)>,
+        /// It has moved enough: ask the player to let go of it. A pedal is
+        /// bound only once it is back at rest.
+        let_go: bool,
     },
     /// Bound (in memory: [`Joy::save`], or the game's own save, keeps it).
     Bound {
@@ -211,8 +214,8 @@ pub struct RoleRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileState {
     Ok,
-    /// Made on another system (its name; empty if the file does not say):
-    /// its devices are not used here.
+    /// It holds only another system's devices (its name; empty if the file
+    /// does not say), which are kept and not used here.
     OtherSystem(String),
     Unreadable(String),
 }
@@ -245,8 +248,20 @@ struct Dev {
     usb: Option<(u16, u16)>,
     auto: Class,
     raw: BTreeMap<Element, f32>,
-    /// The first value each axis sent: where an uncalibrated pedal rests.
+    /// The first value each axis sent, and whether the player has used the
+    /// device since: a press, or an axis moved a quarter of its range.
     first: BTreeMap<Element, f32>,
+    used: bool,
+}
+
+/// The ends of an axis set by hand, so far.
+#[derive(Clone, Copy, Default)]
+struct Ends {
+    rest: Option<f32>,
+    /// A pedal's full; the ends of an axis with a middle.
+    full: Option<f32>,
+    low: Option<f32>,
+    high: Option<f32>,
 }
 
 struct Running {
@@ -265,6 +280,17 @@ pub struct Joy {
     profile: Profile,
     states: [FileState; 2],
     dirty: [bool; 2],
+    /// Each file's text as last read or written, to tell someone else's change.
+    seen: [Option<String>; 2],
+    /// Models some game's own file binds (`<set>/controls.txt`).
+    in_games: HashSet<Model>,
+    /// Models the player has been told are waiting to be set up.
+    told: HashSet<Model>,
+    ends: BTreeMap<(Model, Element), Ends>,
+    /// When the capture or calibration running was last polled, and the
+    /// ticks since.
+    polled: Option<Instant>,
+    unpolled: u32,
     capture: Option<Running>,
     cal: Option<(DeviceKey, Calibration)>,
     /// Buttons pressed since the game last read, and axes held as buttons
@@ -273,6 +299,8 @@ pub struct Joy {
     down: RefCell<HashSet<JoyToken>>,
 }
 
+/// A page that has not polled for this long is gone.
+const ABANDONED: std::time::Duration = std::time::Duration::from_secs(5);
 const DEVICES: usize = 0;
 const PROFILE: usize = 1;
 /// The driving profile, in the data folder.
@@ -281,15 +309,24 @@ const DEVICES_FILE: &str = "devices.txt";
 const FILES: [&str; 2] = [DEVICES_FILE, PROFILE_FILE];
 
 impl Joy {
-    /// Read what is known from the data folder.
+    /// Read what is known from the data folder. (Once, at the start: a change
+    /// made to the files later is seen when this next saves.)
     pub fn load(dir: PathBuf) -> Joy {
         let mut j = Joy::empty();
         for (i, f) in FILES.iter().enumerate() {
             match std::fs::read_to_string(dir.join(f)) {
-                Ok(text) => j.read(i, &text),
+                Ok(text) => {
+                    j.read(i, &text);
+                    j.seen[i] = Some(text);
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => j.states[i] = FileState::Unreadable(e.to_string()),
             }
+        }
+        for game in romset::games::ALL {
+            let text = std::fs::read_to_string(dir.join(game.id).join("controls.txt")).unwrap_or_default();
+            let b = Bindings::with_overrides(&game.controls, &text, romset::bindings::RESERVED_KEYS);
+            j.in_games.extend(b.slots().iter().flat_map(|s| b.joy(s.0).unwrap_or(&[])).map(|t| t.device.model));
         }
         j.dir = Some(dir);
         j
@@ -305,6 +342,12 @@ impl Joy {
             profile: Profile::default(),
             states: [FileState::Ok, FileState::Ok],
             dirty: [false; 2],
+            seen: [None, None],
+            in_games: HashSet::new(),
+            told: HashSet::new(),
+            ends: BTreeMap::new(),
+            polled: None,
+            unpolled: 0,
             capture: None,
             cal: None,
             taps: HashSet::new(),
@@ -315,17 +358,19 @@ impl Joy {
     fn read(&mut self, i: usize, text: &str) {
         if i == PROFILE {
             self.profile = Profile::parse(text, romset::bindings::RESERVED_KEYS);
-            if let Some(os) = self.profile.other_system() {
-                self.states[i] = FileState::OtherSystem(os.to_string());
-            }
-            return;
+        } else {
+            self.file = DeviceFile::parse(text, self.os);
         }
-        let os = file_os(text).unwrap_or("");
-        if os == self.os {
-            self.file = DeviceFile::parse(text);
-        } else if !text.trim().is_empty() {
-            self.states[i] = FileState::OtherSystem(os.to_string());
-        }
+        self.states[i] = self.state(i);
+    }
+
+    /// Whether what is held is all another system's.
+    fn state(&self, i: usize) -> FileState {
+        let other = match i {
+            PROFILE => self.profile.other_system(),
+            _ => self.file.others.first().map(|o| o.0.as_str()).filter(|_| self.file.models.is_empty()),
+        };
+        other.map_or(FileState::Ok, |os| FileState::OtherSystem(os.to_string()))
     }
 
     /// `devices.txt` and the driving profile, as they were read.
@@ -333,31 +378,42 @@ impl Joy {
         [(FILES[0], self.states[0].clone()), (FILES[1], self.states[1].clone())]
     }
 
-    /// Keep what changed. Each file is replaced whole. A `devices.txt` from
-    /// another system (or one that could not be read) is moved aside first,
-    /// to `devices.<system>.txt`.
+    /// Keep what changed. Each file is replaced whole. If someone else
+    /// changed it since it was read (another player, an editor), what was
+    /// changed here goes on top of theirs. One that can't be read is moved
+    /// aside first, to `devices.unreadable.txt`.
     pub fn save(&mut self) -> Result<(), JoyError> {
         let Some(dir) = self.dir.clone() else { return Ok(()) };
-        for (i, f) in FILES.iter().enumerate().filter(|(i, _)| self.dirty[*i]).collect::<Vec<_>>() {
-            let path = dir.join(f);
+        for i in [DEVICES, PROFILE] {
+            if !self.dirty[i] {
+                continue;
+            }
+            let (f, path) = (FILES[i], dir.join(FILES[i]));
             let fail = |e: std::io::Error| JoyError(format!("Could not save {f}: {e}"));
-            let aside = match &self.states[i] {
-                FileState::OtherSystem(os) if i == DEVICES => Some(os.as_str()),
-                FileState::Unreadable(_) => Some("unreadable"),
-                _ => None,
+            let disk = match std::fs::read_to_string(&path) {
+                Ok(t) => Some(t),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                    std::fs::rename(&path, path.with_extension("unreadable.txt")).map_err(fail)?;
+                    None
+                }
+                Err(e) => return Err(fail(e)),
             };
-            if let Some(tag) = aside.filter(|_| path.exists()) {
-                let known = ["windows", "linux", "macos", "unreadable"].contains(&tag);
-                let tag = if known { tag } else { "other" };
-                std::fs::rename(&path, path.with_extension(format!("{tag}.txt"))).map_err(fail)?;
+            if let Some(theirs) = disk.filter(|t| self.seen[i].as_ref() != Some(t)) {
+                let base = self.seen[i].as_deref().unwrap_or("");
+                if i == DEVICES {
+                    let read = |t: &str| DeviceFile::parse(t, self.os);
+                    self.file = self.file.merged(&read(base), &read(&theirs));
+                } else {
+                    let read = |t: &str| Profile::parse(t, romset::bindings::RESERVED_KEYS);
+                    self.profile = self.profile.merged(&read(base), &read(&theirs));
+                }
             }
             let text = if i == DEVICES { self.file.text(self.os) } else { self.profile.text() };
             write_whole(&path, &text).map_err(fail)?;
+            self.seen[i] = Some(text);
             self.dirty[i] = false;
-            self.states[i] = match self.profile.other_system() {
-                Some(os) if i == PROFILE => FileState::OtherSystem(os.to_string()),
-                _ => FileState::Ok,
-            };
+            self.states[i] = self.state(i);
         }
         Ok(())
     }
@@ -383,8 +439,12 @@ impl Joy {
         self.devs.iter().any(|d| d.id == id && self.class(d) == Class::Named)
     }
 
-    /// Whether a gilrs gamepad is a named device.
-    pub fn names(&self, p: &gilrs::Gamepad) -> bool {
+    /// Whether gilrs gamepad `id` is a named device: by the class it has
+    /// here, or for one not seen yet the one it will have.
+    pub fn names(&self, id: gilrs::GamepadId, p: &gilrs::Gamepad) -> bool {
+        if let Some(d) = self.devs.iter().find(|d| d.id == usize::from(id)) {
+            return self.class(d) == Class::Named;
+        }
         self.class_for(source::usb_of(p), p.os_name(), source::class_of(p)) == Class::Named
     }
 
@@ -409,16 +469,30 @@ impl Joy {
                 self.drop_dev(s.id);
                 let free = |u: &u8| !self.devs.iter().any(|d| d.key == DeviceKey { model, unit: *u });
                 let unit = (1..=u8::MAX).find(free).unwrap_or(u8::MAX);
-                let raw: BTreeMap<_, _> = s.values.into_iter().collect();
+                let raw: BTreeMap<_, _> = s.values.into_iter().filter(|v| v.1.is_finite()).collect();
                 let key = DeviceKey { model, unit };
-                self.devs.push(Dev { id: s.id, key, name: s.name, usb: s.usb, auto: s.auto, first: raw.clone(), raw });
+                self.devs.push(Dev {
+                    id: s.id,
+                    key,
+                    name: s.name,
+                    usb: s.usb,
+                    auto: s.auto,
+                    first: raw.clone(),
+                    raw,
+                    used: false,
+                });
             }
             SrcEvent::Disconnected(id) => self.drop_dev(id),
             SrcEvent::Value(id, e, v) => {
+                // Not a number is no value: it would read as a full pedal.
+                if !v.is_finite() {
+                    return;
+                }
                 let v = v.clamp(-1.0, 1.0);
                 let Some(d) = self.devs.iter_mut().find(|d| d.id == id) else { return };
                 let key = d.key;
-                d.first.entry(e).or_insert(v);
+                let first = *d.first.entry(e).or_insert(v);
+                d.used |= (v - first).abs() >= 0.5 || (e.kind != ElementKind::Axis && v.abs() > 0.5);
                 let was = d.raw.insert(e, v);
                 if !self.is_named(id) {
                     return;
@@ -564,6 +638,57 @@ impl Joy {
         k
     }
 
+    /// The connected named devices nothing is bound to, once for each model:
+    /// neither for every game, nor in a game's own bindings.
+    pub fn to_set_up(&self, b: Option<&Bindings>) -> Vec<(DeviceKey, &str)> {
+        let has = |m: Model, v: &[JoyToken]| v.iter().any(|t| t.device.model == m);
+        let bound = |m: Model| {
+            self.in_games.contains(&m)
+                || self.profile.slots().iter().any(|s| s.1.joy.as_deref().is_some_and(|v| has(m, v)))
+                || b.is_some_and(|b| b.slots().iter().any(|s| has(m, b.joy_for(s.0))))
+        };
+        let mut out: Vec<(DeviceKey, &str)> = Vec::new();
+        for d in self.devs.iter().filter(|d| self.class(d) == Class::Named && !bound(d.key.model)) {
+            if !out.iter().any(|o| o.0.model == d.key.model) {
+                out.push((d.key, &d.name));
+            }
+        }
+        out
+    }
+
+    /// What to tell the player of a device of [`to_set_up`](Self::to_set_up)
+    /// they have just used, once for each model. (Not when it is merely
+    /// there: some keyboards show up as controllers.)
+    pub fn notice(&mut self, b: Option<&Bindings>) -> Option<String> {
+        if self.busy() || !self.devs.iter().any(|d| d.used && !self.told.contains(&d.key.model)) {
+            return None;
+        }
+        let used = |k: DeviceKey| self.devs.iter().any(|d| d.key.model == k.model && d.used);
+        let list = self.to_set_up(b);
+        let (key, name) = list.into_iter().find(|d| used(d.0) && !self.told.contains(&d.0.model))?;
+        let text = format!("{name} is not a gamepad: it does nothing until it is set up");
+        self.told.insert(key.model);
+        Some(text)
+    }
+
+    /// Time passing, once a frame. A capture or calibration nobody polls any
+    /// more ends by itself: while one runs the game reads no device.
+    pub fn tick(&mut self, now: Instant) {
+        if !self.busy() {
+            return;
+        }
+        self.unpolled += 1;
+        let polled = *self.polled.get_or_insert(now);
+        if self.unpolled > 30 && now.saturating_duration_since(polled) >= ABANDONED {
+            self.capture = None;
+            self.cal = None;
+        }
+    }
+
+    fn polled(&mut self, now: Instant) {
+        (self.polled, self.unpolled) = (Some(now), 0);
+    }
+
     fn need(&self, key: DeviceKey) -> Result<&Dev, JoyError> {
         self.dev(key).ok_or_else(|| JoyError(format!("{} is not connected", self.name_of(key))))
     }
@@ -598,53 +723,109 @@ impl Joy {
         Ok(())
     }
 
-    /// Take where an axis is now as its rest.
-    pub fn set_rest(&mut self, key: DeviceKey, e: Element) -> Result<(), JoyError> {
-        self.set_end(key, e, true)
+    /// Take where an axis is now as its rest (a wheel's centre).
+    pub fn set_rest(&mut self, key: DeviceKey, e: Element, b: &Bindings) -> Result<(), JoyError> {
+        self.set_end(key, e, true, b)
     }
 
-    /// Take where an axis is now as fully pressed (or a wheel's nearer end).
-    pub fn set_full(&mut self, key: DeviceKey, e: Element) -> Result<(), JoyError> {
-        self.set_end(key, e, false)
+    /// Take where an axis is now as fully pressed, or as the wheel's end on
+    /// that side. A pedal whose rest is not known yet still does nothing.
+    pub fn set_full(&mut self, key: DeviceKey, e: Element, b: &Bindings) -> Result<(), JoyError> {
+        self.set_end(key, e, false, b)
     }
 
-    fn set_end(&mut self, key: DeviceKey, e: Element, rest_not_full: bool) -> Result<(), JoyError> {
+    /// The part of an axis that is bound, and whether it steers.
+    fn use_of(&self, key: DeviceKey, e: Element, b: &Bindings) -> Option<(Part, bool)> {
+        let find = |v: &[JoyToken]| v.iter().find(|t| t.device.model == key.model && t.element == e).map(|t| t.part);
+        let here = b.slots().iter().find_map(|&(s, _)| {
+            let steers = matches!(s, Slot::Axis(i) if b.controls().analogs[i].steering);
+            Some((find(b.joy_for(s))?, steers))
+        });
+        let everywhere = || {
+            let of = |(s, x): &(RoleSlot, profile::Entry)| Some((find(x.joy.as_deref()?)?, s.role == RoleKind::Steer));
+            self.profile.slots().iter().find_map(of)
+        };
+        here.or_else(everywhere)
+    }
+
+    fn set_end(&mut self, key: DeviceKey, e: Element, rest: bool, b: &Bindings) -> Result<(), JoyError> {
         let label = self.label(key, e);
         let v = self.need(key)?.raw.get(&e).copied().filter(|_| e.kind == ElementKind::Axis);
         let v = v.ok_or_else(|| JoyError(format!("{label} has sent nothing yet: move it first")))?;
-        let mut c = self.cal_of(key, e, false, Part::Whole);
-        match (&mut c.range, rest_not_full) {
-            (Range::Steer { centre: r, .. } | Range::Shared { rest: r, .. }, true) => *r = v,
-            (Range::Pedal { rest, .. } | Range::Lever { rest, .. }, true) => *rest = v,
-            (Range::Pedal { full, .. } | Range::Lever { full, .. }, false) => *full = v,
-            (Range::Steer { min: lo, max: hi, centre: m } | Range::Shared { low: lo, high: hi, rest: m }, false) => {
-                *if v < *m { lo } else { hi } = v
+        let used = self.use_of(key, e, b);
+        let have = self.cal(key, e).copied().filter(|c| used.is_none_or(|u| u.1 == c.steers()));
+        let (part, steers) = match (used, have) {
+            (Some(u), _) => u,
+            (None, Some(c)) => (Part::Whole, c.steers()),
+            (None, None) => return Err(JoyError(format!("Bind {label} first: what it is for says how it is read"))),
+        };
+        let mut ends = self.ends.get(&(key.model, e)).copied().unwrap_or_default();
+        let middle = |c: &AxisCal| match c.range {
+            Range::Steer { centre: m, .. } | Range::Shared { rest: m, .. } => Some(m),
+            _ => None,
+        };
+        let halves = steers || have.as_ref().and_then(middle).is_some() || matches!(part, Part::Upper | Part::Lower);
+        if rest {
+            ends.rest = Some(v);
+        } else if !halves {
+            ends.full = Some(v);
+        } else {
+            let m = ends.rest.or(have.as_ref().and_then(middle)).unwrap_or(0.0);
+            *if v < m { &mut ends.low } else { &mut ends.high } = Some(v);
+        }
+        // What was set, else what there was, else the ends there can be.
+        let cal = if halves {
+            let (lo, hi, m) = match have.map(|c| c.range) {
+                Some(Range::Steer { min, max, centre }) => (min, max, Some(centre)),
+                Some(Range::Shared { low, high, rest }) => (low, high, Some(rest)),
+                _ => (-1.0, 1.0, steers.then_some(0.0)),
+            };
+            let (lo, hi) = (ends.low.unwrap_or(lo), ends.high.unwrap_or(hi));
+            let all = ends.rest.is_some() && ends.low.is_some() && ends.high.is_some();
+            ends.rest.or(m).map(|m| {
+                let steer = Range::Steer { min: lo, max: hi, centre: m };
+                (if steers { steer } else { Range::Shared { low: lo, high: hi, rest: m } }, all)
+            })
+        } else {
+            let (was, lever) = match have.map(|c| c.range) {
+                Some(Range::Pedal { rest, full }) => (Some((rest, full)), false),
+                Some(Range::Lever { rest, full }) => (Some((rest, full)), true),
+                _ => (None, false),
+            };
+            ends.rest.or(was.map(|w| w.0)).map(|rest| {
+                let other = if rest > 0.0 { -1.0 } else { 1.0 };
+                let full = ends.full.or(was.map(|w| w.1)).unwrap_or(other);
+                let range = if lever { Range::Lever { rest, full } } else { Range::Pedal { rest, full } };
+                (range, ends.rest.is_some() && ends.full.is_some())
+            })
+        };
+        if let Some((range, all)) = cal {
+            let provisional = have.is_none_or(|c| c.provisional) && !all;
+            let c = AxisCal { range, noise: have.map_or(0.01, |c| c.noise), provisional };
+            // What a calibration can't be is what the file would not read back.
+            if AxisCal::parse(&c.text()).is_none() {
+                return Err(JoyError(format!("{label} rests and ends at the same place: move it first")));
             }
+            self.known(key).axes.insert(e, c);
         }
-        // What a calibration can't be is what the file would not read back.
-        if AxisCal::parse(&c.text()).is_none() {
-            return Err(JoyError(format!("{label} rests and ends at the same place: move it first")));
-        }
-        self.known(key).axes.insert(e, c);
+        self.ends.insert((key.model, e), ends);
         Ok(())
     }
 
-    /// An axis' calibration, or what its values are taken to mean without one.
-    fn cal_of(&self, key: DeviceKey, e: Element, steering: bool, part: Part) -> AxisCal {
-        if let Some(c) = self.file.models.get(&key.model).and_then(|k| k.axes.get(&e)) {
-            return *c;
+    fn cal(&self, key: DeviceKey, e: Element) -> Option<&AxisCal> {
+        self.file.models.get(&key.model)?.axes.get(&e)
+    }
+
+    /// How a bound axis is read. A wheel without a calibration has its middle
+    /// in the middle; where a pedal without one rests is not known, and until
+    /// it is the pedal gives nothing: a car must never drive itself.
+    fn cal_of(&self, t: &JoyToken, steering: bool) -> Option<AxisCal> {
+        let wheel = Range::Steer { min: -1.0, max: 1.0, centre: 0.0 };
+        match self.cal(t.device, t.element) {
+            Some(c) if !steering || c.steers() => Some(*c),
+            _ if steering => Some(AxisCal { range: wheel, noise: 0.01, provisional: true }),
+            _ => None,
         }
-        let first = self.dev(key).and_then(|d| d.first.get(&e).copied()).unwrap_or(-1.0);
-        let range = if steering {
-            Range::Steer { min: -1.0, max: 1.0, centre: 0.0 }
-        } else if matches!(part, Part::Upper | Part::Lower) {
-            Range::Shared { low: -1.0, high: 1.0, rest: 0.0 }
-        } else if first > 0.5 {
-            Range::Pedal { rest: 1.0, full: -1.0 }
-        } else {
-            Range::Pedal { rest: -1.0, full: 1.0 }
-        };
-        AxisCal { range, noise: 0.01, provisional: true }
     }
 
     // What the game reads.
@@ -667,7 +848,7 @@ impl Joy {
         if t.element.kind != ElementKind::Axis {
             return if self.button(t) { 1.0 } else { 0.0 };
         }
-        let v = self.cal_of(t.device, t.element, steering, t.part).read(t.part, raw);
+        let v = self.cal_of(t, steering).map_or(0.0, |c| c.read(t.part, raw));
         if !steering {
             return tuning.pedal.apply(v);
         }
@@ -690,7 +871,7 @@ impl Joy {
             ElementKind::Button => raw.is_some_and(part) || self.taps.contains(&(t.device, t.element)),
             ElementKind::HatX | ElementKind::HatY => raw.is_some_and(part),
             ElementKind::Axis => {
-                let v = raw.map_or(0.0, |r| self.cal_of(t.device, t.element, false, t.part).read(t.part, r));
+                let v = raw.zip(self.cal_of(t, false)).map_or(0.0, |(r, c)| c.read(t.part, r));
                 let mut down = self.down.borrow_mut();
                 let on = v > if down.contains(t) { 0.4 } else { 0.5 };
                 if on {
@@ -820,6 +1001,9 @@ impl Joy {
         let analog = Joy::analog(b, at.role);
         match token {
             Token::Joy(t) => {
+                if at.scope == Scope::Game {
+                    self.in_games.insert(t.device.model);
+                }
                 if at.scope == Scope::Game && !slot.is_some_and(|s| b.takes_joy(s)) {
                     return no("This takes gamepad buttons only");
                 }
@@ -1088,19 +1272,21 @@ impl Joy {
         let values = named.flat_map(|d| d.raw.iter().map(|(e, v)| (d.key, *e, *v)));
         let capture = Capture::new(want, now, values.collect::<Vec<_>>());
         self.cal = None;
+        self.polled(now);
         self.capture = Some(Running { target, capture, asked: None });
     }
 
     /// The capture's state; what it caught is bound here. Ended states are
     /// said once, then it is `Idle`.
     pub fn capture_poll(&mut self, b: &mut Bindings, now: Instant) -> CaptureState {
+        self.polled(now);
         let Some(run) = &mut self.capture else { return CaptureState::Idle };
         if let Some((got, held_by, text)) = &run.asked {
             return CaptureState::Conflict { token: got.token, held_by: *held_by, text: text.clone() };
         }
         let target = run.target;
         match run.capture.poll(now) {
-            capture::State::Waiting { moving } => CaptureState::Waiting { moving },
+            capture::State::Waiting { moving, let_go } => CaptureState::Waiting { moving, let_go },
             capture::State::Got(got) => self.captured(target, got, false, b),
             capture::State::Lost(name) => {
                 self.capture = None;
@@ -1117,8 +1303,9 @@ impl Joy {
         let (token, moves_with) = (got.token, got.moves_with.clone());
         match self.bind(&target, Token::Joy(token), How { take, add: false }, b) {
             Ok(()) => {
-                // A guess never replaces a measurement.
-                let measured = |c: &AxisCal| !c.provisional;
+                // A guess never replaces a measurement (of the same use).
+                let steers = got.cal.is_some_and(|c| c.steers());
+                let measured = |c: &AxisCal| !c.provisional && c.steers() == steers;
                 let have = self.file.models.get(&token.device.model).and_then(|k| k.axes.get(&token.element));
                 if let Some(c) = got.cal.filter(|_| !have.is_some_and(measured)) {
                     self.known(token.device).axes.insert(token.element, c);
@@ -1167,6 +1354,7 @@ impl Joy {
         }
         let cal = Calibration::new(&d.name, now, d.raw.iter().map(|(e, v)| (*e, *v)), parts);
         self.capture = None;
+        self.polled(now);
         self.cal = Some((key, cal));
         Ok(())
     }
@@ -1176,6 +1364,7 @@ impl Joy {
     /// and [`save`](Self::save) keeps it. `Done` lists what was found, for
     /// [`bind_found`](Self::bind_found).
     pub fn calibrate_poll(&mut self, now: Instant) -> Option<CalStep> {
+        self.polled(now);
         let (key, c) = self.cal.as_mut()?;
         let (key, step) = (*key, c.poll(now));
         match &step.step {

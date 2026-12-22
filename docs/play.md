@@ -4084,11 +4084,13 @@ The part of this below the menus is in place: devices are read, and driven
 by the files described here. The Controls page does not offer them yet.
 
 A controller is either a **gamepad** or a **named device**. A gamepad is one
-the controller library has a real layout for (an SDL mapping, or on Windows
-what Windows itself offers as a Gamepad). Anything else (a wheel, a pedal
+with a real pad's layout: the controller library knows it (an SDL mapping),
+or Windows itself offers it as a Gamepad, or on Linux the kernel gives it a
+gamepad's own codes (the south button and both sticks). Anything else (a wheel, a pedal
 set, a shifter, a handbrake) is a named device: it is read by the system's
 own numbers for its axes and buttons, never as an imagined left stick or
-trigger. It does nothing until something is bound to it, never moves the
+trigger. It does nothing until something is bound to it (the player says so on
+the screen, once for each model, when it is first used), never moves the
 menus, takes no seat, and plays for player 1 (in link play, this machine's
 first seat). It adds to the keys and the pad and does not replace them: of
 a wheel and a stick, the one turned further steers.
@@ -4100,6 +4102,13 @@ a wheel and a stick, the one turned further steers.
   is set.
 - An axis is listed once it has moved: until then its value is not known,
   and it counts as at rest.
+- A pedal that has no line in `devices.txt` gives nothing, since nothing
+  says at which end it rests. Binding one asks for it to be pressed and let
+  go; it rests where it then lies. Take your feet off the pedals first.
+- A wheel base that shows up as two devices with the same USB id looks like
+  two of one model (`#2`), and the two share one section of `devices.txt`.
+  No such device has been seen here; `--joy-dump` notes devices that share
+  an id.
 - A wheel that worked as a "gamepad" before 0.23, without a layout of its
   own, is now a named device and has to be bound.
 
@@ -4122,6 +4131,8 @@ are the game's full lock; without it the wheel's whole turn is. `rest` and
 `full` can be either way round, so a pedal that rests at `+1` is no
 different from one that rests at `-1`; two pedals that share one axis are a
 `shared` line. An axis bound but not calibrated is marked `provisional`.
+(For a `pedal` or `lever` the line alone says which way it goes: `-a2`,
+`a2+` and `a2-` read as `a2`.)
 
 **`<data>/controls/kind-driving.txt`** binds by what an input is for, so a
 wheel set up once drives every driving game:
@@ -4149,10 +4160,17 @@ model (which is which goes by the order they connected). After the slash:
 `a0` an axis, `-a0` the same inverted, `a1+` and `a1-` the halves of an axis
 two pedals share, `b8` a button, `h0u`, `h0d`, `h0l`, `h0r` a hat. The
 numbers are the system's, so they differ between Windows, Linux and macOS:
-`os = ` says whose they are, and lines from another system are kept but not
-used. The player says so at its start. The first change made here moves
-another system's `devices.txt` to `devices.windows.txt` (or `linux`,
-`macos`).
+`os = ` says whose the lines after it are. Both files, and a game's own
+`controls.txt`, can hold a section for each system; the player uses and
+changes its own and keeps the others as they are. Lines for devices with no
+`os = ` above them are kept and not used.
+
+Both files are read when the player starts, so a change made by hand needs a
+restart. If one was changed while the player ran, what the player then saves
+goes on top of that change. A save writes the player's own section anew:
+comments, and lines it can't read, are dropped from it. An older version of
+the player that saves a game's `controls.txt` drops that game's lines for
+named devices; it does not touch the other two files.
 
 **Tuning** (settings keys, for all games, all driving games or one):
 `wheel_dead` (percent, 0) and `wheel_curve` (`linear`) are a wheel's own dead

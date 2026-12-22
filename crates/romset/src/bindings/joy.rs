@@ -296,6 +296,40 @@ pub fn list_text(v: &[JoyToken]) -> String {
     v.iter().map(JoyToken::to_string).collect::<Vec<_>>().join(" ")
 }
 
+/// Lines for named devices from other systems, by system (empty: the file
+/// did not say), kept as they are and written back with this one's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Foreign(Vec<(String, Vec<String>)>);
+
+impl Foreign {
+    pub(super) fn keep(&mut self, os: &str, line: &str) {
+        let i = self.0.iter().position(|f| f.0 == os).unwrap_or_else(|| {
+            self.0.push((os.to_string(), Vec::new()));
+            self.0.len() - 1
+        });
+        self.0[i].1.push(line.to_string());
+    }
+
+    /// The first system named, if there is any.
+    pub fn first(&self) -> Option<&str> {
+        self.0.first().map(|f| f.0.as_str())
+    }
+
+    /// Every system's lines in a section of its own, with `own` as `here`'s.
+    /// Lines of no named system come first: under an `os = ` they would be its.
+    pub(super) fn text(&self, here: &str, own: &str) -> String {
+        let section = |f: &(String, Vec<String>)| f.1.iter().map(|l| format!("{l}\n")).collect::<String>();
+        let mut out: String = self.0.iter().filter(|f| f.0.is_empty()).map(section).collect();
+        if !own.is_empty() {
+            out += &format!("os = {here}\n{own}");
+        }
+        for f in self.0.iter().filter(|f| !f.0.is_empty()) {
+            out += &format!("os = {}\n{}", f.0, section(f));
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

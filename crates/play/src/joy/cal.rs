@@ -66,6 +66,11 @@ impl AxisCal {
         AxisCal { range, noise, provisional: false }
     }
 
+    /// It is a wheel's, not a pedal's or lever's.
+    pub fn steers(&self) -> bool {
+        matches!(self.range, Range::Steer { .. })
+    }
+
     /// What `part` of the axis reads at `raw`: a wheel (or a shared axis
     /// read whole) -1 to 1, a pedal, a lever or a half 0 to 1.
     pub fn read(&self, part: Part, raw: f32) -> f32 {
@@ -486,6 +491,18 @@ impl Calibration {
     }
 
     fn finish(&mut self) {
+        // A pedal that is not at its rest now was held when "hands off" was
+        // taken: which end is its rest is not known, so it is left out.
+        // (One still easing back is nearer to its rest than to its end.)
+        let astray =
+            |t: &Track, up: bool| (t.last - t.rest).abs() > (if up { t.hi } else { t.lo } - t.rest).abs() / 2.0;
+        let (held, kept) = self.travels.iter().partition(|t| astray(&self.axes[&t.1], t.2));
+        self.travels = kept;
+        let held: Vec<(Found, Element, bool)> = held;
+        self.skipped.extend(held.iter().map(|t| match t.0 {
+            Found::Role(r) => CalPart::Pedal(r),
+            Found::Lever => CalPart::Lever,
+        }));
         let mut s = Summary { skipped: std::mem::take(&mut self.skipped), ..Summary::default() };
         if let Some((e, left_up)) = self.wheel.filter(|_| self.wheel_done) {
             let t = self.axes[&e];
@@ -692,6 +709,33 @@ mod tests {
         assert_eq!(s.skipped, want);
         assert_eq!(s.skipped[0].label(), "Brake");
         assert_eq!(s.found.len(), 3, "the wheel, the gas and gear 1 are kept");
+    }
+
+    /// A foot on the gas through "hands off": reversed, it would be full gas
+    /// with nobody on it.
+    #[test]
+    fn a_pedal_held_at_the_start_is_left_out() {
+        let mut r = Rig::new(&[(0, 0.0), (1, 1.0), (2, -1.0)]);
+        r.wait(1000);
+        r.go(0, 0.0, -0.98);
+        r.wait(800);
+        r.go(1, 1.0, -1.0);
+        r.go(0, -0.98, 0.98);
+        r.wait(800);
+        r.go(0, 0.98, 0.0);
+        assert_eq!(r.step(), Step::Pedal(RoleKind::Gas));
+        r.go(1, -1.0, 1.0);
+        assert_eq!(r.step(), Step::Pedal(RoleKind::Brake));
+        r.go(1, 1.0, -1.0);
+        r.go(2, -1.0, 1.0);
+        r.go(2, 1.0, -1.0);
+        for _ in 0..2 {
+            r.wait(10);
+            r.c.skip(r.now);
+        }
+        let s = r.done();
+        assert!(s.skipped.contains(&CalPart::Pedal(RoleKind::Gas)), "{s:?}");
+        assert!(!s.axes.iter().any(|a| a.0 == A(1)));
     }
 
     /// Asked again for the brake alone: both pedals, and nothing else.
