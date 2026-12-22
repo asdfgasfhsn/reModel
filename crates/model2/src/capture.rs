@@ -89,11 +89,16 @@ impl Frame {
         }
     }
 
+    /// `zlow.bin`, or none (an earlier frame's in the folder goes).
     fn write_z_low(&self, dir: &Path) -> std::io::Result<()> {
-        if self.z_low.is_empty() {
-            return Ok(());
+        let file = dir.join("zlow.bin");
+        if !self.z_low.is_empty() {
+            return std::fs::write(file, &self.z_low);
         }
-        std::fs::write(dir.join("zlow.bin"), &self.z_low)
+        match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// Save as `root/NNNNNN/`, writing `root/texture-rom.bin` if missing.
@@ -205,7 +210,8 @@ fn undelta(prev: &mut Vec<u8>, d: &[u8]) -> std::io::Result<()> {
 /// --capture-seq`, `remodel temporal-check`).
 ///
 /// `root/seq.txt` names the game, `root/texture-rom.bin` is shared, and
-/// each frame's `root/NNNNNN/` holds `stream.bin`, `meta.txt` (frame,
+/// each frame's `root/NNNNNN/` holds `stream.bin`, on 2A `zlow.bin` (the bits
+/// of z the stream drops, [`Frame::z_low`]), `meta.txt` (frame,
 /// sync offsets, and `motion none|cut|yes` with the smooth frame's number),
 /// with motion `s0.bin` (the list posed with the frame before's
 /// transforms) and `valid.bin` (a byte per object block)
@@ -413,6 +419,9 @@ mod tests {
         let g = Frame::load(&root.join("000043")).unwrap();
         assert_eq!(g.light_frame(), Some(side));
         assert_eq!(g.z_low, [0, 9]);
+        // Saved again without the bits: the old ones go.
+        Frame { z_low: Vec::new(), ..g }.save(&root, &[9, 10]).unwrap();
+        assert!(Frame::load(&root.join("000043")).unwrap().z_low.is_empty());
         assert_eq!(load_texture_rom(&root).unwrap(), [9, 10]);
         let _ = std::fs::remove_dir_all(root);
     }

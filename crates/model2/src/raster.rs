@@ -906,6 +906,30 @@ pub fn group_keys(polys: &mut [Poly], gap: u32, near: f32) {
     }
 }
 
+/// Whether two convex polygons share screen area (touching edges don't).
+pub fn overlap(a: &[SVtx], b: &[SVtx]) -> bool {
+    let span = |p: &[SVtx], x: f32, y: f32| {
+        p.iter().map(|v| v.x * x + v.y * y).fold((f32::MAX, f32::MIN), |(l, h), d| (l.min(d), h.max(d)))
+    };
+    let split = |x: f32, y: f32| {
+        let ((al, ah), (bl, bh)) = (span(a, x, y), span(b, x, y));
+        // A hundredth of a pixel, for shared edges.
+        let e = 0.01 * x.hypot(y);
+        ah <= bl + e || bh <= al + e
+    };
+    if split(1.0, 0.0) || split(0.0, 1.0) {
+        return false;
+    }
+    let edges = |p: &[SVtx]| {
+        (0..p.len()).any(|k| {
+            let (u, v) = (&p[k], &p[(k + 1) % p.len()]);
+            let (x, y) = (u.y - v.y, v.x - u.x);
+            x.hypot(y) > 1e-3 && split(x, y)
+        })
+    };
+    !edges(a) && !edges(b)
+}
+
 fn build_impl(stream: &[u32], src: &Sources, input: &BuildIn) -> (Vec<Poly>, Vec<Window>) {
     let m = input.motion;
     // Smooth shading: the lit polygons by the stream index of their
@@ -1062,8 +1086,8 @@ fn build_impl(stream: &[u32], src: &Sources, input: &BuildIn) -> (Vec<Poly>, Vec
                     let maxz = verts.iter().fold(f32::MIN, |b, p| b.max(p.z));
                     let key = match (attr >> 10) & 3 {
                         0 => prev_z,
-                        1 => f32::MAX.min(d0).min(d1).min(da).min(db),
-                        2 => f32::MIN.max(d0).max(d1).max(da).max(db),
+                        1 => f32::MAX.min(d1).min(d0).min(da).min(db),
+                        2 => f32::MIN.max(d1).max(d0).max(da).max(db),
                         _ => 1e10,
                     };
                     prev_z = key;
