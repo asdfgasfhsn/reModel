@@ -359,8 +359,9 @@ fn a_pedal_without_a_calibration_gives_nothing() {
         let mut r = Rig::new();
         let key = r.plug(0, 1, "Pedals", Class::Named, &[(A(1), held)]);
         let t = |part| JoyToken { device: key, element: A(1), part };
-        r.j.bind(&all(UP), Token::Joy(t(Part::Upper)), How::default(), &mut r.b).unwrap();
         r.j.bind(&all(GAS), Token::Joy(t(Part::Whole)), How::default(), &mut r.b).unwrap();
+        // (Both at once is only to be had by hand, in the file.)
+        assert!(r.b.set_joy(r.slot("shiftup"), Some(vec![t(Part::Upper)])));
         for v in [held, 0.0, -1.0, 1.0] {
             r.set(0, A(1), v);
             assert_eq!((r.read("gas.axis"), r.held("shiftup")), (0.0, false), "held at {held}, now {v}");
@@ -494,8 +495,20 @@ fn a_question_waits_and_a_new_measurement_forgets_the_old_ends() {
     for _ in 0..1000 {
         r.wait(16);
         r.j.tick(r.now);
+        assert!(matches!(r.poll(), CaptureState::Conflict { .. }), "as long as the page is there");
     }
-    assert!(matches!(r.poll(), CaptureState::Conflict { .. }), "16 s later");
+    // The page went away without an answer: the devices play again.
+    let mut gone = Rig::new();
+    gone.plug(0, 1, "Wheel", Class::Named, &[(A(1), -1.0)]);
+    bound(gone.capture(all(GAS), 0, A(1), -1.0, 1.0));
+    assert!(matches!(gone.capture(all(BRAKE), 0, A(1), -1.0, 1.0), CaptureState::Conflict { .. }));
+    for _ in 0..350 {
+        gone.wait(16);
+        gone.j.tick(gone.now);
+    }
+    assert!(!gone.j.busy());
+    gone.set(0, A(1), 1.0);
+    assert!(gone.read("gas.axis") > 0.9 && gone.read("brake.axis") == 0.0, "nothing was moved");
     bound(r.j.capture_answer(true, &mut r.b));
     // The rest set before is not taken for half of a measurement.
     r.set(0, A(1), 1.0);
@@ -551,7 +564,9 @@ fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
     assert_eq!((of(&r, 0), of(&r, 2)), (Setup::NotSetUp, Setup::Ready));
     assert_eq!(r.j.notice(None), None, "there, but not used");
     r.set(1, B(1), 1.0);
-    assert!(r.j.notice(None).unwrap().starts_with("Wheel is not a gamepad"));
+    let n = r.j.notice(None).unwrap();
+    assert_eq!((n.setup.clone(), n.name.as_str()), (Setup::NotSetUp, "Wheel"));
+    assert!(n.text().contains("Wheels, pedals and other devices"));
     assert_eq!(r.j.notice(None), None);
     assert!(r.j.devices(None)[0].new, "new for all of this run");
     // At the next start it is not new, and not said again.
@@ -560,6 +575,13 @@ fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
     r.set(1, B(1), 1.0);
     assert_eq!((r.j.devices(None)[0].new, r.j.notice(None)), (false, None));
     assert_eq!(of(&r, 0), Setup::NotSetUp);
+    // Where there is a page to set it up on it is worth another word, until
+    // that page has shown it.
+    let (key, m) = (r.j.devs[0].key, r.j.devs[0].key.model);
+    assert!(std::fs::read_to_string(d.join("devices.txt")).unwrap().contains("seen = early\n"));
+    assert!(r.j.was_told(m, false) && !r.j.was_told(m, true));
+    r.j.known(key).told = Told::Yes;
+    assert!(r.j.was_told(m, true));
     std::fs::remove_dir_all(d).unwrap();
 }
 
@@ -721,6 +743,26 @@ fn a_games_own_line_is_a_conflict_too() {
     assert!(matches!(refused, Err(Refused::Conflict { held_by: BRAKE, .. })));
     r.j.bind(&all(GAS), t, How { take: true, add: false }, &mut r.b).unwrap();
     assert!(r.b.joy_for(r.slot("brake.axis")).is_empty() && r.b.joy_for(r.slot("gas.axis")).len() == 1);
+}
+
+/// An axis that is a button already: turning the wheel would shift too.
+#[test]
+fn an_axis_that_is_a_button_is_asked_about() {
+    let mut r = Rig::new();
+    let key = r.plug(0, 1, "Wheel", Class::Named, &[(A(0), 0.0)]);
+    let t = |part| Token::Joy(JoyToken { device: key, element: A(0), part });
+    for at in [all, game] {
+        r.j.bind(&at(UP), t(Part::Upper), How::default(), &mut r.b).unwrap();
+        let refused = r.j.bind(&at(STEER), t(Part::Whole), How::default(), &mut r.b);
+        assert!(matches!(refused, Err(Refused::Conflict { held_by: UP, .. })), "{refused:?}");
+        r.j.bind(&at(STEER), t(Part::Whole), How { take: true, add: false }, &mut r.b).unwrap();
+        assert!(r.b.joy_for(r.slot("shiftup")).is_empty() && r.b.joy_for(r.slot("wheel.axis")).len() == 1);
+        r.j.clear(&at(STEER), ClassSel::Named, &mut r.b);
+        // The other way round it is refused, as before.
+        r.j.bind(&at(STEER), t(Part::Whole), How::default(), &mut r.b).unwrap();
+        assert!(matches!(r.j.bind(&at(UP), t(Part::Upper), How::default(), &mut r.b), Err(Refused::No(_))));
+        r.j.clear(&at(STEER), ClassSel::Named, &mut r.b);
+    }
 }
 
 /// From the device to the values a game reads, by the player's own reader.

@@ -28,7 +28,7 @@ pub mod source;
 use crate::controls::{Curve, Response, Tuning};
 use cal::{AxisCal, CalPart, CalStep, Calibration, Range};
 use capture::{Capture, Got, Want};
-use devices::{write_whole, DeviceFile};
+use devices::{write_whole, DeviceFile, Told};
 use romset::bindings::joy::{DeviceKey, Element, ElementKind, JoyToken, Model, Part};
 use romset::bindings::profile::{self, Profile, RoleSlot, Side, Source};
 use romset::bindings::{Axis, Input, Slot, Value};
@@ -84,6 +84,28 @@ pub enum Setup {
     /// The player wants nothing of it ([`Joy::set_ignored`]).
     Ignored,
 }
+
+/// Something to tell the player of a device ([`Joy::notice`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub device: DeviceKey,
+    pub name: String,
+    pub setup: Setup,
+}
+
+impl Notice {
+    /// In words, while no page words it.
+    pub fn text(&self) -> String {
+        format!(
+            "{} is not a gamepad: it does nothing until it is set up (docs/play.md, \"Wheels, pedals and other devices\")",
+            self.name
+        )
+    }
+}
+
+/// Whether the player has a page to set a device up on. Once it has, those
+/// told before are told once more ([`Told::Early`]).
+const PAGE: bool = false;
 
 /// A device as a page lists it.
 #[derive(Clone, Debug, PartialEq)]
@@ -187,7 +209,7 @@ pub struct How {
 /// Why `bind` did not.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Refused {
-    /// It drives another analog role already: ask, then bind with `take`.
+    /// It drives something else already: ask, then bind with `take`.
     Conflict {
         held_by: RoleRef,
         /// "Axis 2 is Gas".
@@ -748,8 +770,18 @@ impl Joy {
         self.class(d) == Class::Named && !self.ignored(d.key.model)
     }
 
+    /// Whether the player knows of a model already; `page`: there is a page
+    /// to set it up on, which an early notice could not name.
+    fn was_told(&self, m: Model, page: bool) -> bool {
+        match self.file.models.get(&m).map_or(Told::No, |k| k.told) {
+            Told::No => false,
+            Told::Early => !page,
+            Told::Yes => true,
+        }
+    }
+
     fn is_new(&self, m: Model) -> bool {
-        self.told.contains(&m) || !self.file.models.get(&m).is_some_and(|k| k.seen)
+        self.told.contains(&m) || !self.was_told(m, PAGE)
     }
 
     /// What model `m` still needs: bound for a kind of cabinet, in `b`, or
@@ -828,7 +860,7 @@ impl Joy {
     pub fn mark_seen(&mut self, key: DeviceKey) {
         self.told.remove(&key.model);
         if self.is_new(key.model) {
-            self.known(key).seen = true;
+            self.known(key).told = Told::Yes;
         }
     }
 
@@ -836,7 +868,7 @@ impl Joy {
     /// when they first use it: once for each model, kept in `devices.txt`
     /// at once. (Not when it is merely there: some keyboards and mice show up
     /// as controllers, and gilrs can't say that one has no axes or buttons.)
-    pub fn notice(&mut self, b: Option<&Bindings>) -> Option<String> {
+    pub fn notice(&mut self, b: Option<&Bindings>) -> Option<Notice> {
         if self.busy() {
             return None;
         }
@@ -845,19 +877,19 @@ impl Joy {
             d.used && self.is_new(m) && !self.told.contains(&m) && self.setup(m, self.class(d), b) == Setup::NotSetUp
         };
         let (key, name) = self.devs.iter().find(waits).map(|d| (d.key, d.name.clone()))?;
-        self.known(key).seen = true;
+        self.known(key).told = if PAGE { Told::Yes } else { Told::Early };
         self.told.insert(key.model);
         if let Err(e) = self.save_file(DEVICES) {
             println!("controller    {e}");
         }
-        Some(format!("{name} is not a gamepad: it does nothing until it is set up"))
+        Some(Notice { device: key, name, setup: Setup::NotSetUp })
     }
 
     /// Time passing, once a frame. A capture or calibration nobody polls any
-    /// more ends by itself: while one runs the game reads no device.
+    /// more ends by itself, one that asked something too: while one runs the
+    /// game reads no device.
     pub fn tick(&mut self, now: Instant) {
-        // (One that asked something waits for the answer.)
-        if !self.busy() || self.capture.as_ref().is_some_and(|r| r.asked.is_some()) {
+        if !self.busy() {
             return;
         }
         self.unpolled += 1;
@@ -1130,7 +1162,8 @@ impl Joy {
         everywhere.chain(here.flat_map(|s| b.joy_for(s).iter().map(move |t| (*t, Joy::role_of(b, s))))).collect()
     }
 
-    /// The other analog role `t` drives already.
+    /// What else `t` drives already, if the target is an analog: another
+    /// analog, or a button (turning the wheel would shift a gear too).
     fn holder(&self, target: &Target, t: &JoyToken, b: &Bindings) -> Option<RoleRef> {
         if !Joy::analog(b, target.role) {
             return None;
@@ -1139,18 +1172,18 @@ impl Joy {
         let profile = || {
             let of = |(s, e): &(RoleSlot, profile::Entry)| {
                 let role = RoleRef::of(s.player, s.role);
-                let other = s.side == Side::Axis && role != target.role;
+                let other = matches!(s.side, Side::Axis | Side::Button) && role != target.role;
                 (other && hit(e.joy.as_deref()?)).then_some(role)
             };
             self.under(b)?.slots().iter().find_map(of)
         };
         let game = || {
-            let axes = b.slots().iter().map(|s| s.0).filter(|s| matches!(s, Slot::Axis(_)));
+            let axes = b.slots().iter().map(|s| s.0).filter(|s| matches!(s, Slot::Axis(_) | Slot::Button(_)));
             axes.filter(|&s| hit(b.joy_for(s))).map(|s| Joy::role_of(b, s)).find(|r| *r != target.role)
         };
         // This game's own lines, which the profile does not change.
         let own = || {
-            let axes = b.slots().iter().map(|s| s.0).filter(|s| matches!(s, Slot::Axis(_)));
+            let axes = b.slots().iter().map(|s| s.0).filter(|s| matches!(s, Slot::Axis(_) | Slot::Button(_)));
             axes.filter(|&s| b.joy(s).is_some_and(hit)).map(|s| Joy::role_of(b, s)).find(|r| *r != target.role)
         };
         if target.scope == Scope::Kind {
@@ -1160,7 +1193,7 @@ impl Joy {
         }
     }
 
-    /// Let `t` go from analog role `held_by`, at the target's scope.
+    /// Let `t` go from role `held_by`, at the target's scope.
     fn take(&mut self, scope: Scope, held_by: RoleRef, t: &JoyToken, b: &mut Bindings) {
         let rest = |v: &[JoyToken]| v.iter().filter(|o| !o.overlaps(t)).copied().collect::<Vec<_>>();
         match scope {
