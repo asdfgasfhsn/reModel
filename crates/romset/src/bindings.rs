@@ -23,7 +23,26 @@
 //! axis); an empty list clears the slot. Lines that don't parse (an unknown
 //! slot, a bad or reserved key, the wrong kind of binding) are ignored, so
 //! stored data from another version or a hand edit can't break a game.
+//!
+//! A wheel, pedal set or other **named device** is bound beside those, on
+//! lines of its own ([`joy`]), after an `os = ` line naming the system whose
+//! element numbers they hold:
+//!
+//! ```text
+//! os = windows
+//! gas.axis = joy:346e:0004/a2
+//! ```
+//!
+//! They add to the keys and pad and never replace them. They are kept apart
+//! because an older version ignores a whole line for one token it does not
+//! know: on a shared line it would lose the player's keys. Lines made on
+//! another system are kept as they are but not used, until something is
+//! bound here. A line of keys and pad buttons still decides both together;
+//! deciding the keyboard and the pad separately is left for later.
 
+pub mod joy;
+
+use self::joy::JoyToken;
 use crate::controls::{key_label, key_symbol, Controls, PadAxis, PadButton, Reload};
 
 /// The players' own keys (menu, quick save and load, fullscreen): never
@@ -209,6 +228,12 @@ pub struct Bindings {
     /// reload, the pad crosshair's, the analogs, then the other buttons.
     slots: Vec<(Slot, Value)>,
     defaults: Vec<Value>,
+    /// This game's own bindings to named devices (an empty list: none, on
+    /// purpose; a slot not here has none of its own).
+    joy: Vec<(Slot, Vec<JoyToken>)>,
+    /// Such lines from another system: its name (empty: the file did not
+    /// say) and the lines, written back untouched.
+    foreign: Option<(String, Vec<String>)>,
 }
 
 fn inputs(keys: &[&str], pad: &[PadButton]) -> Value {
@@ -287,20 +312,38 @@ impl Bindings {
             }
         }
         let defaults = slots.iter().map(|s| s.1.clone()).collect();
-        Bindings { controls, slots, defaults }
+        Bindings { controls, slots, defaults, joy: Vec::new(), foreign: None }
     }
 
     /// The manifest's bindings with the stored `overrides` (see the module
     /// docs) on top; lines that don't parse, or that bind a key in
     /// `reserved`, are ignored.
     pub fn with_overrides(controls: &'static Controls, overrides: &str, reserved: &[&str]) -> Bindings {
+        Bindings::with_overrides_on(controls, overrides, reserved, joy::this_os())
+    }
+
+    /// [`Bindings::with_overrides`], as read on the system `here`.
+    fn with_overrides_on(controls: &'static Controls, overrides: &str, reserved: &[&str], here: &str) -> Bindings {
         let mut b = Bindings::defaults(controls);
+        let mut os = String::new();
         for line in overrides.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
             let Some((name, value)) = line.split_once('=') else { continue };
+            if name.trim() == "os" {
+                os = value.trim().to_string();
+                continue;
+            }
+            if let Some(tokens) = joy::parse_list(value) {
+                if os != here {
+                    b.foreign.get_or_insert_with(|| (os.clone(), Vec::new())).1.push(line.to_string());
+                } else if let (Some(slot), Some(tokens)) = (b.slot_named(name.trim()), tokens) {
+                    b.put_joy(slot, Some(tokens));
+                }
+                continue;
+            }
             let Some(slot) = b.slot_named(name.trim()) else { continue };
             if let Some(v) = b.parse_value(slot, value.trim(), reserved) {
                 b.set(slot, v);
@@ -334,6 +377,10 @@ impl Bindings {
 
     /// The changes from the manifest, as stored (empty: none).
     pub fn overrides(&self) -> String {
+        self.overrides_on(joy::this_os())
+    }
+
+    fn overrides_on(&self, here: &str) -> String {
         let mut out = String::new();
         for ((slot, v), d) in self.slots.iter().zip(&self.defaults) {
             if v != d {
@@ -341,7 +388,64 @@ impl Bindings {
                 out += &format!("{} ={}{t}\n", self.slot_name(*slot), if t.is_empty() { "" } else { " " });
             }
         }
+        if !self.joy.is_empty() {
+            out += &format!("os = {here}\n");
+            for (slot, v) in &self.joy {
+                out += &format!("{} = {}\n", self.slot_name(*slot), joy::list_text(v));
+            }
+        } else if let Some((os, lines)) = &self.foreign {
+            if !os.is_empty() {
+                out += &format!("os = {os}\n");
+            }
+            for l in lines {
+                out += &format!("{l}\n");
+            }
+        }
         out
+    }
+
+    /// The slot's own bindings to named devices: `None` if this game says
+    /// nothing about it, an empty list for none on purpose.
+    pub fn joy(&self, slot: Slot) -> Option<&[JoyToken]> {
+        self.joy.iter().find(|j| j.0 == slot).map(|j| &j.1[..])
+    }
+
+    /// Whether `slot` can be bound to a named device (the pad crosshair's
+    /// two take pad buttons only).
+    pub fn takes_joy(&self, slot: Slot) -> bool {
+        self.index(slot).is_some() && self.accepts(slot) != Accepts::Pad
+    }
+
+    /// Set the slot's own bindings to named devices, or with `None` leave it
+    /// to say nothing. False if it can't be bound so. Lines kept from another
+    /// system go once something is bound here: a file holds one system's.
+    pub fn set_joy(&mut self, slot: Slot, v: Option<Vec<JoyToken>>) -> bool {
+        let ok = self.put_joy(slot, v);
+        if ok && !self.joy.is_empty() {
+            self.foreign = None;
+        }
+        ok
+    }
+
+    fn put_joy(&mut self, slot: Slot, v: Option<Vec<JoyToken>>) -> bool {
+        if !self.takes_joy(slot) {
+            return false;
+        }
+        match (self.joy.iter().position(|j| j.0 == slot), v) {
+            (Some(i), Some(v)) => self.joy[i].1 = v,
+            (Some(i), None) => {
+                self.joy.remove(i);
+            }
+            (None, Some(v)) => self.joy.push((slot, v)),
+            (None, None) => {}
+        }
+        true
+    }
+
+    /// The system whose bindings to named devices this game's file holds and
+    /// this one can't read (empty: the file does not say).
+    pub fn other_system(&self) -> Option<&str> {
+        self.foreign.as_ref().map(|f| f.0.as_str())
     }
 
     /// Every slot with its bindings, in the order players see them.
@@ -669,6 +773,69 @@ mod tests {
             [Input::Key("KeyZ".into()), Input::Key("ArrowUp".into()), Input::Pad(PadButton::South)]
         );
         assert_eq!(b.axis(0), Axis { axis: PadAxis::LeftStickX, invert: false });
+    }
+
+    #[test]
+    fn a_wheel_adds_to_the_keys_and_pad_on_lines_of_its_own() {
+        let c = &games::DAYTONA.controls;
+        let text = "gas.axis = RightStickY\nshiftup = KeyJ\nos = windows\ngas.axis = joy:346e:0004/a2\nshiftup = joy:346e:0004/b5 joy:346e:0004/b22\nview1 = joy:none\n";
+        let b = Bindings::with_overrides_on(c, text, RESERVED_KEYS, "windows");
+        let (gas, up) = (slot(&b, "gas.axis"), slot(&b, "shiftup"));
+        assert_eq!(b.get(gas).unwrap().axis().axis, PadAxis::RightStickY, "the pad's line stands");
+        assert_eq!(b.get(up).unwrap().inputs(), [Input::Key("KeyJ".into())]);
+        assert_eq!(b.joy(gas).unwrap(), [JoyToken::parse("joy:346e:0004/a2").unwrap()]);
+        assert_eq!(b.joy(up).unwrap().len(), 2);
+        assert_eq!(b.joy(slot(&b, "view1")), Some(&[][..]), "none, on purpose");
+        assert_eq!(b.joy(slot(&b, "view2")), None, "nothing said");
+        assert_eq!(b.overrides_on("windows"), text);
+        assert_eq!(b.other_system(), None);
+    }
+
+    #[test]
+    fn remapping_the_pad_does_not_erase_the_wheel() {
+        let c = &games::DAYTONA.controls;
+        let mut b = Bindings::with_overrides_on(c, "os = linux\ngas.axis = joy:346e:0004/a2\n", RESERVED_KEYS, "linux");
+        let up = slot(&b, "shiftup");
+        b.assign(up, Some(0), Input::Key("KeyJ".into()), RESERVED_KEYS).unwrap();
+        assert!(b.overrides_on("linux").ends_with("os = linux\ngas.axis = joy:346e:0004/a2\n"));
+        b.reset_all();
+        assert_eq!(b.overrides_on("linux"), "os = linux\ngas.axis = joy:346e:0004/a2\n");
+    }
+
+    #[test]
+    fn another_systems_lines_are_kept_and_not_used() {
+        let c = &games::DAYTONA.controls;
+        let text = "os = windows\ngas.axis = joy:346e:0004/a2\n";
+        let mut b = Bindings::with_overrides_on(c, &format!("shiftup = KeyJ\n{text}"), RESERVED_KEYS, "linux");
+        let gas = slot(&b, "gas.axis");
+        assert_eq!((b.joy(gas), b.other_system()), (None, Some("windows")));
+        assert_eq!(b.get(slot(&b, "shiftup")).unwrap().inputs(), [Input::Key("KeyJ".into())], "keys still count");
+        assert_eq!(b.overrides_on("linux"), format!("shiftup = KeyJ\n{text}"));
+        assert!(b.set_joy(gas, Some(vec![JoyToken::parse("joy:346e:0004/a5").unwrap()])));
+        assert_eq!(b.overrides_on("linux"), "shiftup = KeyJ\nos = linux\ngas.axis = joy:346e:0004/a5\n");
+        // A file that does not say is not guessed at.
+        let b = Bindings::with_overrides_on(c, "gas.axis = joy:346e:0004/a2\n", RESERVED_KEYS, "linux");
+        assert_eq!((b.joy(gas), b.other_system()), (None, Some("")));
+        assert_eq!(b.overrides_on("linux"), "gas.axis = joy:346e:0004/a2\n");
+    }
+
+    /// What an older version makes of the new lines: nothing (it knows no
+    /// `os` input, and neither kind of value parses there).
+    #[test]
+    fn an_older_version_skips_the_new_lines() {
+        for g in games::ALL {
+            assert_eq!(Bindings::defaults(&g.controls).slot_named("os"), None, "{}", g.id);
+        }
+        for t in ["joy:346e:0004/a2", joy::NONE] {
+            assert!(Input::parse(t).is_none() && Axis::parse(t).is_none(), "{t}");
+        }
+    }
+
+    #[test]
+    fn the_pad_crosshair_takes_no_named_device() {
+        let mut b = Bindings::defaults(&games::HOTD.controls);
+        let t = JoyToken::parse("joy:346e:0004/b2").unwrap();
+        assert!(!b.set_joy(Slot::PadFire, Some(vec![t])) && b.overrides().is_empty());
     }
 
     #[test]

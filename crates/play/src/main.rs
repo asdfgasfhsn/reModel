@@ -46,6 +46,7 @@ mod gpustart;
 mod gputime;
 mod hints;
 mod inputcheck;
+mod joy;
 mod joydump;
 mod launcher;
 mod library;
