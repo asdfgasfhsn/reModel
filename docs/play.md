@@ -2017,6 +2017,10 @@ or the menu over a game, left from the pad:
 `--frames N` ends the run when the game reaches frame N (it stops there),
 so `--shot` pictures that frame: with `--input coin-start` the same frame
 the CLI's `--capture` saves, for `gpu-check` to draw beside it.
+`--quick-save-at F` and `--quick-load-at F` press F5 and F9 at game frame F,
+and `--reset-at F` chooses the menu's Reset game there (each between
+frames, once; `--frames` then counts from the reset); in link play the log
+gives the combined state hash at the save and the load.
 It's drawn with egui (`crates/play/src/launcher.rs`; what it lists, the
 filters, the sort and the quick resume are in `library.rs`), its layout,
 navigation, filters and hints tested headless (`cargo test -p remodel-play`).
@@ -2132,7 +2136,11 @@ carry), as a normal save file whose tail is the other machines' (so
 `remodel link-run --save-at` and the player agree about what the set is);
 loading it resumes the race exactly: the same inputs from there give the same
 combined hash as an unbroken run. Reset game and Back to games keep the
-player count.
+player count. A load keeps the session's own hub set-up (the game's link RAM
+geometry, the leaver's ghost: `LinkHub::set_up_as`), which the saved hub
+state leaves out; before 2026-12-22 a load fell back to the defaults
+(`srallyc`'s geometry), so a linked `sgt24h`, `overrev`, `von`, `stcc` or
+`skisuprg` went on wrongly after a quick load.
 
 **Reproducible.** `--frames N` prints each machine's state hash and the
 combined one (an FNV of the machines' hashes and the hub's state), which is

@@ -297,6 +297,20 @@ impl LinkHub {
         self.ghost_sum = play.ghost_sum;
     }
 
+    /// Set up as `like` is what a saved hub's state leaves out ([`LinkHub::load`]
+    /// gives [`LinkHub::new`]'s): the game's link RAM geometry, the ghost of a leaver,
+    /// the board's slot order and the tests' settings. A player loading a save into a
+    /// running session keeps its own hub's.
+    pub fn set_up_as(&mut self, like: &LinkHub) {
+        (self.layout, self.tx, self.rx, self.id_base, self.keep) =
+            (like.layout, like.tx, like.rx, like.id_base, like.keep);
+        self.ghost = like.ghost;
+        self.ghost_keep = like.ghost_keep.clone();
+        self.ghost_sum = like.ghost_sum;
+        self.freeze = like.freeze;
+        self.fixed_ids = like.fixed_ids.clone();
+    }
+
     /// The ID the hub gave node `i` (valid once ready).
     pub fn id(&self, i: usize) -> u8 {
         self.ids[i][i]

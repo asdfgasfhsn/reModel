@@ -524,7 +524,11 @@ impl LinkSet {
         let hub = take(rest, &mut at).ok_or_else(short)?;
         let mut buses: Vec<&mut model2::bus::Model2Bus> =
             std::iter::once(&mut m0.bus).chain(self.machines.iter_mut().map(|m| &mut m.bus)).collect();
-        self.hub = LinkHub::load(hub, &mut buses)?;
+        // (The save holds the hub's state; its geometry and the board's slot
+        // order are the session's own, as `remodel link-run --load` sets them.)
+        let mut loaded = LinkHub::load(hub, &mut buses)?;
+        loaded.set_up_as(&self.hub);
+        self.hub = loaded;
         Ok(sound0)
     }
 
@@ -715,6 +719,28 @@ mod tests {
         }
         for x in Layout::ALL {
             assert_eq!(Layout::parse(x.name()), Some(x));
+        }
+    }
+
+    /// A load keeps the session's hub set-up, which the saved hub state leaves
+    /// out: a loaded hub starts as [`LinkHub::new`]'s (`srallyc`'s link RAM
+    /// geometry), and [`LinkSet::load`] gives it the session's with
+    /// `set_up_as` (wrong for these games before, whose blocks are elsewhere
+    /// or whose leaver's ghost differs).
+    #[test]
+    fn a_load_keeps_the_games_link_setup() {
+        for id in ["sgt24h", "overrev", "von", "stcc", "skisuprg"] {
+            let play = play_for(id).unwrap_or_else(|| panic!("{id} links"));
+            let want = LinkHub::for_game(2, 1, play);
+            let mut h = LinkHub::new(2, 1);
+            assert!(
+                (h.tx, h.rx, h.id_base, h.layout) != (want.tx, want.rx, want.id_base, want.layout)
+                    || h.ghost != want.ghost,
+                "{id}: no different from the default"
+            );
+            h.set_up_as(&want);
+            assert_eq!((h.tx, h.rx, h.id_base, h.layout), (want.tx, want.rx, want.id_base, want.layout), "{id}");
+            assert_eq!((h.ghost, &h.ghost_keep, h.ghost_sum), (want.ghost, &want.ghost_keep, want.ghost_sum), "{id}");
         }
     }
 }

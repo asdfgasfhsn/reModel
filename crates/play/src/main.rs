@@ -375,6 +375,11 @@ usage: remodel-play [options]
                      there; with --shot, a picture of that frame, to set
                      beside the CLI's of the same frame; exits 1 when
                      the game can't start)
+  --quick-save-at F, --quick-load-at F
+                     as F5 or F9 pressed at frame F (link play says the
+                     combined state hash at each)
+  --reset-at F       as the menu's Reset game chosen at frame F; --frames
+                     then counts from the reset
   --no-splash        don't show the logo at startup
   --input SCRIPT     scripted inputs, as for `remodel run` (for timing runs),
                      e.g. coin-start (the game's own coin-up and start)
@@ -639,6 +644,10 @@ struct Options {
     seconds: Option<f64>,
     /// `--frames`: quit at this game frame.
     frames: Option<u64>,
+    /// `--quick-save-at F`, `--quick-load-at F`: F5 and F9 at frame F.
+    quick_at: (Option<u64>, Option<u64>),
+    /// `--reset-at F`: the menu's Reset game at frame F.
+    reset_at: Option<u64>,
     /// `--input`, parsed against the game's inputs when it starts.
     input: Option<String>,
     /// `--game`: start it straight away.
@@ -799,6 +808,8 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         catalogue_every: 60,
         seconds: None,
         frames: None,
+        quick_at: (None, None),
+        reset_at: None,
         input: None,
         game: None,
         scene: None,
@@ -836,6 +847,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
     let mut fullscreen = false;
     while let Some(a) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{a} needs a value"));
+        let frame = |v: String, what: &str| v.parse::<u64>().map_err(|_| format!("{what} wants a frame's number"));
         match a.as_str() {
             "--game" => o.game = Some(value()?),
             "--scene" => o.scene = Some(value()?),
@@ -1213,6 +1225,9 @@ fn options(s: &mut Settings) -> Result<Options, String> {
             }
             "--seconds" => o.seconds = Some(value()?.parse().map_err(|_| "bad --seconds")?),
             "--frames" => o.frames = Some(value()?.parse().map_err(|_| "bad --frames")?),
+            "--quick-save-at" => o.quick_at.0 = Some(frame(value()?, &a)?),
+            "--quick-load-at" => o.quick_at.1 = Some(frame(value()?, &a)?),
+            "--reset-at" => o.reset_at = Some(frame(value()?, &a)?),
             "-h" | "--help" => return Err(String::new()),
             "-V" | "--version" => {
                 println!("remodel-play {}", remodel_version::VERSION);
@@ -3057,6 +3072,9 @@ impl Play {
             path.display(),
             result.as_ref().map_or_else(|e| format!("failed: {e}"), |_| "ok".into())
         );
+        if let Some(l) = &mut s.link {
+            println!("{}", saves::link_hash_line(l.combined_hash(&mut s.machine), s.machine.frames, "saved"));
+        }
         let name = if slot == 0 { "Quick saved".to_string() } else { format!("Saved to slot {slot}") };
         match result {
             Ok(()) => {
@@ -3208,6 +3226,9 @@ impl Play {
         );
         match result {
             Ok(()) => {
+                if let Some(l) = &mut s.link {
+                    println!("{}", saves::link_hash_line(l.combined_hash(&mut s.machine), s.machine.frames, "loaded"));
+                }
                 // Exactly the cheats the save was made with: none for one made with none.
                 s.set_cheats(&cheats);
                 if let Some(r) = &mut self.rec {
@@ -5140,6 +5161,11 @@ impl Play {
             None
         };
         while !net_game && self.session.as_ref().is_some_and(|s| s.machine.frames < due) && ran < catch_up {
+            // `--quick-save-at` and the rest, between frames: a load or a
+            // reset ends this redraw's frames (the game is elsewhere).
+            if self.scripted_due() {
+                break;
+            }
             if self.session.as_ref().is_some_and(|s| !s.preview) {
                 if self.live.is_some() {
                     self.live_step();
@@ -5367,6 +5393,34 @@ impl Play {
         // The cheats that are on, held as a tour's pokes are (after the
         // history noted them: its replays hold them too).
         s.machine.bus.apply_holds();
+    }
+
+    /// `--quick-save-at F`, `--quick-load-at F`, `--reset-at F`: F5, F9 or
+    /// the menu's Reset game at frame F, between frames, each once. True if
+    /// the game is now elsewhere (a load or a reset).
+    fn scripted_due(&mut self) -> bool {
+        let Some(f) = self.session.as_ref().filter(|s| !s.preview).map(|s| s.machine.frames) else { return false };
+        let m = &mut self.opts;
+        let (save, load, reset) = (m.quick_at.0 == Some(f), m.quick_at.1 == Some(f), m.reset_at == Some(f));
+        if save {
+            m.quick_at.0 = None;
+        }
+        if load {
+            m.quick_at.1 = None;
+        }
+        if reset {
+            m.reset_at = None;
+        }
+        if save {
+            self.save_slot(0);
+        }
+        if load {
+            self.load_slot(0);
+        }
+        if reset {
+            self.reset_game();
+        }
+        load || reset
     }
 
     /// After a frame of the session has run (and, in a network game, passed its boundary):
