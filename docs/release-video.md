@@ -89,7 +89,10 @@ and menu labels are not checked at all (stand-ins, refused without `ALLOW_PLACEH
   --wide W [--aspect A]` (the player's own layout code; `W` and `A` are the shot's `--bezel-wide` and
   `--aspect`, and a shot under an annotation must pass `--bezel-wide` itself so that the player's default
   cannot change the video) and uses the lamp boxes it prints, saved as `ui/placement-ID.json`. It fails
-  where the player would draw a plain frame or wings. The plate (`x`, `w`, `bottom` from the foot, its
+  where the player would draw a plain frame or wings. The placement now reports `wings`, `marquee` and the
+  marquee's `top` offset by the player's own rule (with `--fill` the Side fill row, default Auto), and the lamp
+  boxes it prints are laid out below that offset; the wings and marquee themselves are still not given as
+  rectangles, so the refusal stays for now. The plate (`x`, `w`, `bottom` from the foot, its
   height follows the text; its caption 28 px, its rows 20 px) must stay off the game picture and off every
   driven lamp; the stills check fails otherwise, and when an outline is not on its lamp's box.
 - `terminal` beat: `command`, `output` and a `key`. `output.capture: { frame, game }` runs
