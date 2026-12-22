@@ -137,3 +137,37 @@ test('youtube text lists the spoken lines and names the subtitle file', () => {
   assert.match(y.text, /reModel-0\.22\.0\.srt/);
   assert.ok(!youtubeText(d).text.includes('.srt'));
 });
+
+test('a built-in frame runs as a new install does; a live shot has no recording', () => {
+  const b = shot({ frame: { dir: '/f', name: 'kind-driving', builtin: true } });
+  assert.deepEqual(validateShots({ shots: [b] }), []);
+  const a = playArgs(b, { rom: '/r', recording: '/o.rmrec', dir: '/d' });
+  assert.equal(a[a.indexOf('--bezel') + 1], 'auto');
+  assert.equal(a[a.indexOf('--lighting') + 1], 'auto');
+  assert.equal(playArgs(shot(), { rom: '/r', recording: '/o.rmrec', dir: '/d' }).includes('subtle'), true);
+  const live = shot({ tour: undefined, input: 'coin-start', live: true });
+  assert.deepEqual(validateShots({ shots: [live] }), []);
+  const l = playArgs(live, { rom: '/r', recording: null, dir: '/d' });
+  assert.deepEqual(l.slice(0, 7), ['--rom', '/r', '--game', 'topskatr', '--input', 'coin-start', '--no-sound']);
+  assert.ok(!l.includes('--replay'));
+  assert.match(validateShots({ shots: [shot({ live: true })] }).join(), /only with input/);
+  assert.match(validateShots({ shots: [shot({ flags: ['--game', 'vf2'] })] }).join(), /set by the footage stage/);
+  assert.match(validateShots({ shots: [shot({ frame: { dir: '/f', name: 'x', builtin: 'yes' } })] }).join(), /builtin/);
+});
+test('a bind row folds lines that each drive a pair of lamps, and must name every lamp of them', () => {
+  const f = parseFrameTxt('bind = tl1a,tl1b game.speed 0.62 0.85 0 1 smooth 150\nbind = tl1a,tl1b input.gas 0 1\nbind = tr1a,tr1b game.speed 0.62 0.85 0 1 smooth 150\nbind = bl,br event.overtake 0 1 0 0.8 decay 900 add\n');
+  const r = findBindRow(f, 'tl1a,tl1b,tr1a,tr1b game.speed');
+  assert.equal(r.text, 'tl1a,tl1b,tr1a,tr1b game.speed 0.62 0.85 0 1 smooth 150');
+  assert.equal(r.at, 0);
+  assert.throws(() => findBindRow(f, 'tl1a,tr1a game.speed'), /also drives tl1b/);
+  assert.equal(findBindRow(f, 'bl,br event.overtake').text, 'bl,br event.overtake 0 1 0 0.8 decay 900 add');
+});
+test('markers: lamps side by side with one number share one disc, on the outer side', () => {
+  const m = layoutMarkers([{ name: 'tl1a', n: 1, x: 199, y: 250, w: 60, h: 60 }, { name: 'tl1b', n: 1, x: 275, y: 250, w: 60, h: 60 },
+    { name: 'tr1a', n: 1, x: 1587, y: 250, w: 60, h: 60 }, { name: 'tr1b', n: 1, x: 1662, y: 250, w: 60, h: 60 }, { name: 'tl2a', n: 2, x: 199, y: 333, w: 60, h: 60 }]);
+  assert.deepEqual(m[0].disc, { x: 177, y: 280, below: false });
+  assert.equal(m[1].disc, null);
+  assert.equal(m[2].disc, null);
+  assert.deepEqual(m[3].disc, { x: 1744, y: 280, below: false });
+  assert.equal(m[4].disc.x, 177);
+});

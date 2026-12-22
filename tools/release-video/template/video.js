@@ -114,25 +114,34 @@ function sceneHook(tl) {
 // Nothing moves: the markers fade in with the plate.
 function sceneFootage(tl, beat) {
   const el = h('div', 'scene');
-  const img = h('img', 'full', { alt: '' }); el.append(img);
-  const A = beat.annotate, safe = beat.safe?.bottom ?? DATA.safe?.bottom ?? 0;
+  // A beat shows one shot, or `parts`: shots one after another, cut on the beat grid, each with a label
+  // (the same game at three screen shapes, or three games). A shot smaller than the stage (a wider screen)
+  // sits centred at its own size with a thin outline: the bars above and below hold the label and the line.
+  const parts = (beat.parts || [{ shot: beat.shot }]).map((p, i, all) => ({ ...p, at: Math.round(i * tl.frames / all.length / 30) * 30 }));
+  const s0 = DATA.shotInfo[parts[0].shot];
+  const boxed = s0.w < W || s0.h < H;
+  const ix = Math.round((W - s0.w) / 2), iy = Math.round((H - s0.h) / 2);
+  const img = h('img', boxed ? 'shot' : 'full', { alt: '', style: boxed ? { left: ix + 'px', top: iy + 'px', width: s0.w + 'px', height: s0.h + 'px' } : {} }); el.append(img);
+  if (boxed) el.append(h('div', 'screen', { style: { left: ix + 'px', top: iy + 'px', width: s0.w + 'px', height: s0.h + 'px' } }));
+  const A = beat.annotate, P = A ? A.plate : beat.plate, safe = beat.safe?.bottom ?? DATA.safe?.bottom ?? 0;
   const lamps = A ? A.markers.map(m => ({ name: m.name, ...A.lamps[m.name] })) : [];   // the driven lamps: the plate stays off these
-  const extra = { cap: '1', safe: String(safe), lamps: JSON.stringify(lamps), ...(A ? { picture: JSON.stringify(A.picture) } : {}) };
-  const pos = A ? { left: A.plate.x + 'px', bottom: A.plate.bottom + 'px', width: A.plate.w + 'px' }
+  const picture = A ? A.picture : boxed ? { x: ix, y: iy, w: s0.w, h: s0.h } : null;
+  const extra = { cap: '1', safe: String(safe), lamps: JSON.stringify(lamps), ...(picture ? { picture: JSON.stringify(picture) } : {}) };
+  const pos = P ? { left: P.x + 'px', bottom: P.bottom + 'px', width: P.w + 'px' }
     : { left: '70px', right: '70px', bottom: safe + 22 + 'px' };
   const marks = h('div', 'marks');
   if (A) {
     const px = v => Math.round(v * 100) / 100 + 'px';
     for (const m of A.markers) {
-      const box = chk(h('div', 'box', { style: { left: px(m.box.x), top: px(m.box.y), width: px(m.box.w), height: px(m.box.h), '--o': m.ring } }), 'marker', `${tl.id}.box.${m.name}`, { lamp: JSON.stringify(A.lamps[m.name]) });
-      const disc = chk(h('div', 'disc', { style: { left: px(m.disc.x), top: px(m.disc.y) } }, String(m.n)), 'marker-disc', `${tl.id}.disc.${m.name}`);
-      marks.append(box, disc);
+      const box = chk(h('div', 'box', { style: { left: px(m.box.x), top: px(m.box.y), width: px(m.box.w), height: px(m.box.h), '--o': m.ring, ...(m.round ? { borderRadius: '50%' } : {}) } }), 'marker', `${tl.id}.box.${m.name}`, { lamp: JSON.stringify(A.lamps[m.name]) });
+      marks.append(box);
+      if (m.disc) marks.append(chk(h('div', 'disc', { style: { left: px(m.disc.x), top: px(m.disc.y) } }, String(m.n)), 'marker-disc', `${tl.id}.disc.${m.name}`));
     }
     el.append(marks);
   }
-  const plate = chk(h('div', 'plate' + (A ? ' on-floor' : ''), { style: { ...pos, ...(A?.plate.alpha != null ? { '--alpha': A.plate.alpha } : {}) } }), 'panel', tl.id + '.plate', extra);
+  const plate = chk(h('div', 'plate' + (P ? ' on-floor' : '') + (boxed ? ' bare' : ''), { style: { ...pos, ...(P?.alpha != null ? { '--alpha': P.alpha } : {}) } }), 'panel', tl.id + '.plate', extra);
   plate.dataset.panel = '1';
-  plate.append(chk(h('p', 'say', {}, sayText(beat)), A ? 'plate-caption' : 'caption', tl.id + '.say', extra));
+  plate.append(chk(h('p', 'say', {}, sayText(beat)), P ? 'plate-caption' : 'caption', tl.id + '.say', extra));
   if (A) {
     const binds = h('div', 'binds', { style: { gridTemplateColumns: `repeat(${A.cols}, auto)` } });
     A.rows.forEach((r, i) => {
@@ -142,13 +151,25 @@ function sceneFootage(tl, beat) {
     });
     plate.append(binds);
   }
+  // Part labels: on a boxed shot in the bar above the screen; on a full-bleed one a row of the plate.
+  const labels = parts.map((p, i) => {
+    if (!p.label) return null;
+    const l = boxed
+      ? chk(h('p', 'shape', { style: { left: Math.max(ix, 70) + 'px', top: iy - 78 + 'px' } }, rich(p.label.text)), 'text', `${tl.id}.label${i}`)
+      : chk(h('p', 'partrow', {}, rich(p.label.text)), 'plate-row', `${tl.id}.label${i}`, extra);
+    (boxed ? el : plate).append(l);
+    return l;
+  });
   el.append(plate);
   stamp(el, tl.id);
   scenes.push({ tl, el, update: rf => {
     const t = outCubic(ramp(rf, -FADE, 0));
     plate.style.opacity = t;
     marks.style.opacity = t;
-    return setImg(img, shotUrl(beat.shot, rf));
+    let k = 0;
+    parts.forEach((p, i) => { if (rf >= p.at) k = i; });
+    labels.forEach((l, i) => { if (l) l.style.display = i === k ? '' : 'none'; });
+    return setImg(img, shotUrl(parts[k].shot, rf - parts[k].at));
   } });
 }
 

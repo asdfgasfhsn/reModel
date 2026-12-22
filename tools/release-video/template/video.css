@@ -34,6 +34,13 @@ code{font-weight:500;font-size:.86em;white-space:nowrap}
 .binds{margin-top:8px;display:grid;gap:0 36px}
 .bind{display:flex;align-items:center;gap:12px;font:400 20px/28px "IBM Plex Mono",monospace;color:var(--soft);white-space:pre}
 .rn{display:inline-block;flex:none;width:24px;height:24px;border-radius:50%;box-shadow:0 0 0 2px #fff;background:#0b0b0b;color:#fff;font:500 15px/24px "IBM Plex Mono",monospace;text-align:center;margin-left:2px}
+/* A shot of a screen wider than the stage: centred at its own size, a thin line round it, the shape named above it. */
+.shot{position:absolute}
+.screen{position:absolute;outline:1px solid rgba(255,255,255,.45);pointer-events:none}
+.shape{position:absolute;font:500 44px/1.2 Archivo,sans-serif;color:#fff;white-space:nowrap}
+.plate.bare{background:none;border:0;padding:0 0 0 0;border-radius:0}
+.partrow{margin-top:6px;font:400 20px/28px "IBM Plex Mono",monospace;color:var(--soft);white-space:pre}
+.partrow code{font-size:1em;font-weight:400}
 .marks{position:absolute;inset:0;pointer-events:none}
 .box{position:absolute;border-radius:calc(8px*var(--o));box-shadow:0 0 0 calc(2px*var(--o)) #000,0 0 0 calc(4px*var(--o)) #fff,0 0 0 calc(6px*var(--o)) #000}
 .disc{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;background:#0b0b0b;box-shadow:0 0 0 2px #fff,0 0 0 4px #000;color:#fff;font:500 16px/26px "IBM Plex Mono",monospace;text-align:center}

@@ -1,20 +1,42 @@
 {
-  "_note": "Footage for the 0.22.0 video: replays of each game's built-in tour in the player (docs/release-video.md, Footage), with the showcase frames. $ART is the folder holding topskatr/ and kind-driving/ (the example frames).",
+  "_note": "Footage for the 0.22.0 video (docs/release-video.md, Footage): the five frames built into the player, each run with an empty data folder and --bezel auto. $ART is a folder holding the frames' files as the player's commit has them (assets/bezels/frames/), read for the annotations and the placement only. The rc- shots are a 21:9 screen (1920x804) at the three Screen shapes, one stretch of the game cut in three.",
   "shots": [
     {
       "name": "ts",
       "game": "topskatr",
       "tour": "expert",
-      "from": 3240,
+      "from": 6775,
       "count": 300,
       "size": "1920x1080",
       "frame": {
-        "dir": "$ART/topskatr",
-        "name": "topskatr"
+        "dir": "$ART",
+        "name": "topskatr",
+        "builtin": true
       },
       "flags": [
         "--bezel-wide",
-        "made"
+        "follow",
+        "--aspect",
+        "fit"
+      ]
+    },
+    {
+      "name": "dy",
+      "game": "daytona",
+      "input": "coin-start,gas=0xff@2300-99999,wheel=0x70@2700-2800",
+      "from": 2640,
+      "count": 450,
+      "size": "1920x1080",
+      "frame": {
+        "dir": "$ART",
+        "name": "kind-driving",
+        "builtin": true
+      },
+      "flags": [
+        "--bezel-wide",
+        "follow",
+        "--aspect",
+        "fit"
       ]
     },
     {
@@ -22,31 +44,114 @@
       "game": "srallyc",
       "tour": "drive",
       "from": 2880,
-      "count": 240,
+      "count": 150,
       "size": "1920x1080",
       "frame": {
-        "dir": "$ART/kind-driving",
-        "name": "kind-driving"
+        "dir": "$ART",
+        "name": "kind-driving",
+        "builtin": true
       },
       "flags": [
         "--bezel-wide",
-        "made"
+        "follow",
+        "--aspect",
+        "fit"
       ]
     },
     {
-      "name": "dy",
-      "game": "daytona",
-      "tour": "coin-start",
-      "from": 2600,
-      "count": 180,
+      "name": "vc",
+      "game": "vcop",
+      "input": "coin-start",
+      "live": true,
+      "from": 3130,
+      "count": 150,
       "size": "1920x1080",
       "frame": {
-        "dir": "$ART/kind-driving",
-        "name": "kind-driving"
+        "dir": "$ART",
+        "name": "kind-gun",
+        "builtin": true
       },
       "flags": [
         "--bezel-wide",
-        "made"
+        "follow",
+        "--aspect",
+        "fit"
+      ]
+    },
+    {
+      "name": "vf",
+      "game": "vf2",
+      "tour": "coin-start",
+      "from": 1620,
+      "count": 150,
+      "size": "1920x1080",
+      "frame": {
+        "dir": "$ART",
+        "name": "vf2",
+        "builtin": true
+      },
+      "flags": [
+        "--bezel-wide",
+        "follow",
+        "--aspect",
+        "fit"
+      ]
+    },
+    {
+      "name": "rc-43",
+      "game": "rchase2",
+      "tour": "coin-start",
+      "from": 1950,
+      "count": 130,
+      "size": "1920x804",
+      "frame": {
+        "dir": "$ART",
+        "name": "rchase2",
+        "builtin": true
+      },
+      "flags": [
+        "--bezel-wide",
+        "follow",
+        "--aspect",
+        "4:3"
+      ]
+    },
+    {
+      "name": "rc-169",
+      "game": "rchase2",
+      "tour": "coin-start",
+      "from": 2070,
+      "count": 130,
+      "size": "1920x804",
+      "frame": {
+        "dir": "$ART",
+        "name": "rchase2",
+        "builtin": true
+      },
+      "flags": [
+        "--bezel-wide",
+        "follow",
+        "--aspect",
+        "16:9"
+      ]
+    },
+    {
+      "name": "rc-fill",
+      "game": "rchase2",
+      "tour": "coin-start",
+      "from": 2190,
+      "count": 130,
+      "size": "1920x804",
+      "frame": {
+        "dir": "$ART",
+        "name": "rchase2",
+        "builtin": true
+      },
+      "flags": [
+        "--bezel-wide",
+        "follow",
+        "--aspect",
+        "fit"
       ]
     }
   ]

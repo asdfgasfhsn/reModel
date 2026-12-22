@@ -22,6 +22,10 @@ import { frameFolderState, imageSize, makePlaceholder, frameExt } from './footag
 const COLOR = /^(#[0-9a-fA-F]{6}|[a-z]{3,20})$/;
 const KINDS = { release: ['footage', 'compare', 'menu', 'terminal', 'list'], fixes: ['footage', 'compare', 'list'] };
 
+// The shots a beat shows: one, a footage beat's parts in turn, or a compare beat's two.
+const beatShots = b => b.kind === 'footage' ? (b.parts ? b.parts.map(p => p.shot) : [b.shot]) : b.kind === 'compare' ? b.shots || [] : [];
+export const MIN_S = 20, MAX_S = 45;
+
 export async function build(argv) {
   const a = argv;
   const opt = n => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
@@ -42,7 +46,13 @@ export async function build(argv) {
   (data.beats || []).forEach((b, i) => {
     const at = `beats[${i}]`;
     if (!KINDS[data.template].includes(b.kind)) errors.push(`${at}: kind ${b.kind} is not allowed in the ${data.template} template`);
-    for (const n of b.kind === 'footage' ? [b.shot] : b.kind === 'compare' ? b.shots || [] : []) if (!shots[n]) errors.push(`${at}: shot "${n}" is not in the shots file`);
+    for (const n of beatShots(b)) if (!shots[n]) errors.push(`${at}: shot "${n}" is not in the shots file`);
+    if (b.kind === 'footage' && b.parts) {
+      if (b.shot || b.annotate) errors.push(`${at}: a beat has parts or one shot (annotations need one shot)`);
+      if (!Array.isArray(b.parts) || b.parts.length < 2 || b.parts.length > 4) errors.push(`${at}: parts is a list of two to four { shot, label }`);
+      else if (new Set(b.parts.map(p => shots[p.shot]?.size)).size > 1) errors.push(`${at}: the shots of one beat must be the same size`);
+    }
+    if (b.plate && !['x', 'w', 'bottom'].every(k => Number.isFinite(b.plate[k]))) errors.push(`${at}: plate needs {x,w,bottom}`);
     if (b.kind === 'list' && data.beats.filter(x => x.kind === 'list').length > 1) errors.push('at most one list beat a video');
     if (b.annotate && b.kind !== 'footage') errors.push(`${at}: annotate belongs to a footage beat`);
     if (b.kind === 'terminal' && !b.say) errors.push(`${at}: a terminal beat needs a say line (its caption)`);
@@ -67,7 +77,7 @@ export async function build(argv) {
   const nar = a.includes('--silent') ? { base: null, speech: {}, settings: null } : await narrate(data, process.env, { log: console.log });
   const speechSecs = Object.fromEntries(Object.entries(nar.speech).map(([k, v]) => [k, v.seconds]));
   const tl = timeline(data, speechSecs);
-  if (tl.seconds < 20 || tl.seconds > 30) errors.push(`length is ${tl.seconds.toFixed(1)} s (${tl.bars} bars); 20 to 30 s is allowed`);
+  if (tl.seconds < MIN_S || tl.seconds > MAX_S) errors.push(`length is ${tl.seconds.toFixed(1)} s (${tl.bars} bars); ${MIN_S} to ${MAX_S} s is allowed`);
   for (const o of offGrid(tl)) errors.push(`every cut must land on a beat (a multiple of 30 frames): ${o}`);
   if (errors.length) throw new Error(errors.join('\n'));
 
@@ -91,7 +101,7 @@ export async function build(argv) {
 
   // ---- footage: run the shots whose folders are not complete (the footage stage), then check them
   let placeholder = false;
-  const used = new Set((data.beats || []).flatMap(b => b.kind === 'footage' ? [b.shot] : b.kind === 'compare' ? b.shots : []));
+  const used = new Set((data.beats || []).flatMap(beatShots));
   const shotInfo = {};
   for (const name of used) {
     const s = shots[name], dir = `${out}/footage/${name}`, ext = frameExt(s), size = parseSize(s.size);
@@ -111,6 +121,7 @@ export async function build(argv) {
     if (st.have < s.count || !st.contiguous) throw new Error(`shot ${name}: ${dir} holds ${st.have} of ${s.count} ${ext} frames (000000.${ext} up); the footage stage has not run`);
     const sz = imageSize(`${dir}/000000.${ext}`);
     if (sz.w !== size.w || sz.h !== size.h) throw new Error(`shot ${name}: frames are ${sz.w}x${sz.h}, the shot says ${s.size}`);
+    if (size.w > 1920 || size.h > 1080) throw new Error(`shot ${name}: ${s.size} is larger than the stage (frames are shown 1:1)`);
     shotInfo[name] = { dir: `footage/${name}`, count: s.count, ext, w: size.w, h: size.h };
   }
 

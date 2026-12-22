@@ -1,11 +1,11 @@
 {
   "template": "release",
   "version": "0.22.0",
-  "_note": "The 0.22.0 video: real footage (replays of the built-in tours in the player), narration by a local speech server (TTS_URL). Text is from the Unreleased section of the bezels branch; rerun the claims check when it becomes ## 0.22.0.",
+  "_note": "The 0.22.0 video: real footage of the five frames built into the player (replays of the built-in tours, an input script for Daytona's pass, a live run for Virtua Cop), narration by a local speech server (TTS_URL). Text is from the Unreleased section of the bezels branch; rerun the claims check when it becomes ## 0.22.0.",
   "title": {
-    "text": "Your own bezels",
+    "text": "Bezels",
     "src": [
-      "CHANGELOG: Your own bezels and covers (issue #27)"
+      "CHANGELOG: Bezels: frames of your own round the picture"
     ]
   },
   "repo": {
@@ -22,8 +22,8 @@
     "speed": 1.1
   },
   "assets": {
-    "topskatr": "$ART/topskatr/topskatr.webp",
-    "kind-driving": "$ART/kind-driving/kind-driving.webp",
+    "topskatr": "$ART/topskatr.webp",
+    "kind-driving": "$ART/kind-driving.webp",
     "logo": "assets/reModel-logo.png"
   },
   "hook": {
@@ -32,7 +32,7 @@
       "x": 441,
       "y": 54,
       "w": 1039,
-      "h": 780
+      "h": 779
     },
     "version": {
       "text": "reModel 0.22.0",
@@ -47,9 +47,9 @@
       ]
     },
     "say": {
-      "text": "Frames of your own round the picture, lit by it and driven by the game.",
+      "text": "Five frames are built in, with nothing to install.",
       "src": [
-        "CHANGELOG: frames of your own round the picture, lit by it and driven by the game"
+        "CHANGELOG: Five built-in frames, with nothing to install"
       ]
     }
   },
@@ -62,9 +62,11 @@
         "bottom": 0
       },
       "say": {
-        "text": "In Top Skater the floodlights follow the game's speed.",
+        "text": "Top Skater has a frame of its own, and its floodlights follow the skater's speed.",
         "src": [
-          "CHANGELOG: Wave Runner, Ski Super G, Top Skater)"
+          "CHANGELOG: Top Skater, Rail Chase 2 and Virtua Fighter 2 have one each",
+          "CHANGELOG: `game.speed` for 10 games (Daytona USA, Sega Rally, Sega Touring Car, Super GT 24h, Over Rev, Manx TT, Motor Raid, Wave Runner, Ski Super G, Top Skater)",
+          "CHANGELOG: They are original artwork with lamps and lights"
         ]
       },
       "annotate": {
@@ -90,81 +92,145 @@
     },
     {
       "kind": "footage",
-      "id": "sega-rally",
-      "shot": "sr",
-      "safe": {
-        "bottom": 0
-      },
-      "say": {
-        "text": "Driving games with no frame of their own use kind-driving.",
-        "src": [
-          "CHANGELOG: found by game, then the cabinet's kind (`kind-driving`"
-        ]
-      },
-      "annotate": {
-        "frame": "kind-driving",
-        "plate": {
-          "x": 330,
-          "w": 1260,
-          "bottom": 14,
-          "alpha": 0.7
-        },
-        "rows": [
-          {
-            "bind": "tl1,tr1 game.speed"
-          },
-          {
-            "bind": "tl1,tr1 input.gas"
-          },
-          {
-            "bind": "tl2,tr2 game.speed"
-          },
-          {
-            "bind": "tl2,tr2 input.gas"
-          },
-          {
-            "bind": "tl3,tr3 game.speed"
-          },
-          {
-            "bind": "tl3,tr3 input.gas"
-          }
-        ]
-      }
-    },
-    {
-      "kind": "footage",
       "id": "daytona",
       "shot": "dy",
       "safe": {
         "bottom": 0
       },
       "say": {
-        "text": "Daytona USA uses the same frame, lit by its speed.",
+        "text": "Daytona USA's tower lamps follow speed, and passing or being passed lights the beacons.",
         "src": [
-          "CHANGELOG: (Daytona USA, Sega Rally, Sega Touring Car",
-          "CHANGELOG: found by game, then the cabinet's kind (`kind-driving`"
+          "CHANGELOG: `game.speed` for 10 games (Daytona USA",
+          "CHANGELOG: `event.overtake`, `event.overtaken`",
+          "docs/bezels-reference.md: | `event.overtaken`, `event.overtake` | `game.position` gets worse, better |",
+          "docs/bezels-reference.md: | [Daytona USA](games/daytona.md) | `game.speed`, `game.time_left`, `game.position`, `game.playing`, `lamp.view1`, `lamp.view2`, `lamp.view3`, `lamp.view4`, `lamp.leader`, `event.overtake`, `event.overtaken` |"
         ]
       },
       "annotate": {
         "frame": "kind-driving",
         "plate": {
-          "x": 590,
-          "w": 740,
+          "x": 688,
+          "w": 1224,
           "bottom": 14,
           "alpha": 0.7
         },
+        "cols": 1,
         "rows": [
           {
-            "bind": "tl1,tr1 game.speed"
+            "bind": "tl1a,tl1b,tr1a,tr1b game.speed"
           },
           {
-            "bind": "tl2,tr2 game.speed"
+            "bind": "tl2a,tl2b,tr2a,tr2b game.speed"
           },
           {
-            "bind": "tl3,tr3 game.speed"
+            "bind": "tl3a,tl3b,tr3a,tr3b game.speed"
+          },
+          {
+            "bind": "bl,br event.overtaken"
+          },
+          {
+            "bind": "bl,br event.overtake"
           }
         ]
       }
+    },
+    {
+      "kind": "footage",
+      "id": "others",
+      "safe": {
+        "bottom": 0
+      },
+      "plate": {
+        "x": 590,
+        "w": 740,
+        "bottom": 14,
+        "alpha": 0.7
+      },
+      "say": {
+        "text": "One frame serves every driving cabinet and one every light-gun game. Virtua Fighter 2 has its own.",
+        "src": [
+          "CHANGELOG: one serves every driving cabinet and one every light-gun game",
+          "CHANGELOG: Top Skater, Rail Chase 2 and Virtua Fighter 2 have one each"
+        ]
+      },
+      "parts": [
+        {
+          "shot": "sr",
+          "label": {
+            "text": "Sega Rally: Auto (built-in: kind-driving)",
+            "src": [
+              "docs/bezels-reference.md: The Frame row lists them after your files as `built-in: NAME`, and Auto says `Auto (built-in: NAME)` when it uses one",
+              "docs/bezels-reference.md: `kind-gun` for every driving cabinet (Daytona USA, Sega Rally"
+            ]
+          }
+        },
+        {
+          "shot": "vc",
+          "label": {
+            "text": "Virtua Cop: Auto (built-in: kind-gun)",
+            "src": [
+              "docs/bezels-reference.md: The Frame row lists them after your files as `built-in: NAME`, and Auto says `Auto (built-in: NAME)` when it uses one",
+              "CHANGELOG: `game.lives`, `game.ammo` for Virtua Cop",
+              "docs/bezels-reference.md: every light-gun game that has no frame of its own"
+            ]
+          }
+        },
+        {
+          "shot": "vf",
+          "label": {
+            "text": "Virtua Fighter 2: Auto (built-in: vf2)",
+            "src": [
+              "docs/bezels-reference.md: The Frame row lists them after your files as `built-in: NAME`, and Auto says `Auto (built-in: NAME)` when it uses one",
+              "docs/bezels-reference.md: `vf2` (Virtua Fighter 2) for those games"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "kind": "footage",
+      "id": "shape",
+      "safe": {
+        "bottom": 0
+      },
+      "say": {
+        "text": "In Rail Chase 2, Screen shape sets the picture and the frame together, and the art is never stretched.",
+        "src": [
+          "CHANGELOG: One Screen shape row (4:3, 16:9, Fill the screen) replaces Aspect and is the only row that sets a shape; the frame follows it",
+          "CHANGELOG: with the art at one scale, never stretched",
+          "docs/bezels.md: Frames are never stretched.",
+          "CHANGELOG: Top Skater, Rail Chase 2 and Virtua Fighter 2 have one each"
+        ]
+      },
+      "parts": [
+        {
+          "shot": "rc-43",
+          "label": {
+            "text": "Screen shape: 4:3",
+            "src": [
+              "CHANGELOG: One Screen shape row (4:3, 16:9, Fill the screen) replaces Aspect and is the only row that sets a shape; the frame follows it"
+            ]
+          }
+        },
+        {
+          "shot": "rc-169",
+          "label": {
+            "text": "Screen shape: 16:9",
+            "src": [
+              "CHANGELOG: One Screen shape row (4:3, 16:9, Fill the screen) replaces Aspect and is the only row that sets a shape; the frame follows it"
+            ]
+          }
+        },
+        {
+          "shot": "rc-fill",
+          "label": {
+            "text": "Screen shape: Fill the screen",
+            "src": [
+              "CHANGELOG: One Screen shape row (4:3, 16:9, Fill the screen) replaces Aspect and is the only row that sets a shape; the frame follows it"
+            ]
+          }
+        }
+      ]
     },
     {
       "kind": "terminal",
@@ -189,19 +255,19 @@
         "elide": [
           [
             4,
-            8
+            10
           ],
           [
-            10,
-            21
+            12,
+            12
           ],
           [
-            23,
-            34
+            16,
+            25
           ],
           [
-            37,
-            58
+            29,
+            62
           ]
         ]
       },
@@ -233,6 +299,16 @@
             "text": "the window",
             "src": [
               "CHANGELOG: reports the window, lamps, binds against"
+            ]
+          }
+        },
+        {
+          "line": "extend:",
+          "term": "extend",
+          "text": {
+            "text": "the spans a frame widens by",
+            "src": [
+              "CHANGELOG: `remodel bezel check` checks the spans and `--placement` reports the widened geometry"
             ]
           }
         },
@@ -312,9 +388,9 @@
       }
     ],
     "say": {
-      "text": "Frames draw for a game played alone or over the network.",
+      "text": "Auto uses your own frame first, then a built-in one.",
       "src": [
-        "CHANGELOG: for a game played alone or over the network (`--host`, `--join`)"
+        "CHANGELOG: Auto uses your own frame first, then a built-in one, then the strips"
       ]
     },
     "limits": [

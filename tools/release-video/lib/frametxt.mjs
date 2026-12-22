@@ -41,8 +41,17 @@ export function findBindRow(frame, spec) {
   if (!prefix) throw new Error(`bind row "${spec}": name a signal after the lamps`);
   const together = frame.binds.filter(b => b.body === spec || b.body.startsWith(spec + ' '));
   if (together.length === 1) return { text: together[0].body, lamps: together[0].targets, at: frame.binds.indexOf(together[0]) };
-  const lines = lamps.map(l => findBind(frame, `${l} ${prefix}`));
+  // Each lamp's own line for this signal: one that names it alone, or one whose target list holds it
+  // (`bind = tl1a,tl1b game.speed ...`, a lamp pair bound together).
+  const lineOf = l => {
+    const hits = frame.binds.filter(b => b.targets.includes(l) && (b.body.slice(b.body.indexOf(' ') + 1) === prefix || b.body.slice(b.body.indexOf(' ') + 1).startsWith(prefix + ' ')));
+    if (hits.length !== 1) throw new Error(`bind "${l} ${prefix}": ${hits.length} lines of the frame's .txt match (want exactly one)`);
+    return hits[0];
+  };
+  const lines = lamps.map(lineOf);
   const tails = lines.map(b => b.body.slice(b.body.indexOf(' ') + 1));
   if (tails.some(t => t !== tails[0])) throw new Error(`bind row "${spec}": the lamps' lines differ (${tails.join(' | ')}); give the lamps one row each`);
-  return { text: `${lamps.join(',')} ${tails[0]}`, lamps, at: frame.binds.indexOf(lines[0]) };
+  // A row shows what its lines drive, so it must name every lamp of each line it folds together.
+  for (const b of lines) for (const t of b.targets) if (!lamps.includes(t)) throw new Error(`bind row "${spec}": the line "${b.text}" also drives ${t}; name it in the row`);
+  return { text: `${lamps.join(',')} ${tails[0]}`, lamps, at: Math.min(...lines.map(b => frame.binds.indexOf(b))) };
 }

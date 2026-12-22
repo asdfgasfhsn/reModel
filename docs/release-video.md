@@ -1,6 +1,6 @@
 # Release videos
 
-A release with visible changes gets a 20 to 30 second video made from reModel's own
+A release with visible changes gets a 20 to 45 second video made from reModel's own
 renders and the release's CHANGELOG text, with a short narration. The owner uploads it to
 YouTube by hand before the tag; the release notes and the site show a poster that links
 out. The tooling is in `tools/release-video/` (Node with no packages, ffmpeg, ImageMagick)
@@ -69,7 +69,8 @@ and menu labels are not checked at all (stand-ins, refused without `ALLOW_PLACEH
   With a `say` line the beat lasts at least 0.3 s + the speech + 0.5 s, rounded up to whole
   beats; a beat with neither `bars` nor `say` is 2 bars (hook 1.5, end 1). Without a speech
   server the speech is estimated from the words (2.6 a second). The video must be 20 to
-  30 seconds and every cut on a beat.
+  45 seconds and every cut on a beat (the first videos were held to 30; 0.22.0's, with five
+  built-in frames and the screen shapes to show, is 40).
 - `safe.bottom`: pixels at the bottom of a footage beat that captions must stay out of.
   Required when any beat is footage; a beat may set its own `safe: { bottom }` (the
   annotated beats use 0 because the lamp check below is exact for them). The stills check
@@ -95,6 +96,15 @@ and menu labels are not checked at all (stand-ins, refused without `ALLOW_PLACEH
   rectangles, so the refusal stays for now. The plate (`x`, `w`, `bottom` from the foot, its
   height follows the text; its caption 28 px, its rows 20 px) must stay off the game picture and off every
   driven lamp; the stills check fails otherwise, and when an outline is not on its lamp's box.
+- A footage beat without `annotate` may give `plate: {x, w, bottom}` to put its line on the frame's
+  floor as an annotated beat does, and may show `parts` in place of one `shot`: two to four
+  `{ shot, label }`, cut one after another at equal lengths on the beat grid (each part plays its
+  shot from its first frame; shots of one size). A label is a claim like any other text. On a
+  full-bleed shot the label is a row of the plate; a shot smaller than the stage (a wider screen,
+  for instance 1920x804) sits centred at its own size with a thin outline, the label in the bar
+  above it and the spoken line in the bar below. Lamps side by side that share a number (a pair
+  bound by one line) carry one disc, on their outer side, and a square lamp box gets a round outline.
+  A row that folds lines together must name every lamp those lines drive.
 - `terminal` beat: `command`, `output` and a `key`. `output.capture: { frame, game }` runs
   `remodel bezel check NAME.ext --game G` in the frame's folder (through `tools/capped`)
   and shows its report, which must end `0 errors, 0 warnings`; the shown command must be
@@ -142,11 +152,18 @@ game frame from `from`:
   existing `.rmrec` named by `recording` (the owner's own, for instance);
 - the frames come from `tools/lock render -- tools/headless-sway -- tools/capped remodel-play
   --replay F --replay-here --fast --frames N --shot-frames DIR:FROM --shot-size WxH --bezel NAME
-  --lighting subtle --edge-glow auto --no-splash` with the frame's files copied into the
+  --lighting subtle --edge-glow auto --no-splash` (a built-in frame: `--bezel auto --lighting auto`) with the frame's files copied into the
   run's private `$XDG_DATA_HOME/remodel/bezels/` (never the real data folder);
 - into `out/release-video/VERSION/footage/NAME/` as `000000.png` upward, with a marker that
   records the command, the recording, the player and the frame files: an unchanged shot is not
   run again.
+
+A frame that is built into the player is shot as a new install shows it: `"frame": { "dir": "$ART",
+"name": "kind-driving", "builtin": true }` copies nothing (the run's data folder stays empty), passes
+`--bezel auto` and `--lighting auto`, and reads the files in `dir` (the frame's art and `.txt` from
+`assets/bezels/frames/` at the player's commit) only for the annotations and the placement. A shot
+with `"input": SCRIPT, "live": true` makes no recording: the player runs the game itself with
+`--input SCRIPT` (the CLI cannot record a light-gun game's aim, which is read through counters).
 
 The build refuses a shot whose folder is incomplete or whose frames are not the stated size
 (they are shown 1:1). Pick a stretch from the picture itself: scout a long range at low
@@ -167,8 +184,8 @@ tag. The description's link line is this template (the code carries the same lab
 
     Everything in this release: https://github.com/OWNER/REPO/blob/vX.Y.Z/CHANGELOG.md
 
-There are no chapters: YouTube needs at least three, each 10 seconds or longer, and a 20 to
-30 second video cannot hold them. The owner uploads the MP4; the release notes and site
+There are no chapters: YouTube needs at least three, each 10 seconds or longer, and a video
+this short reads better without them. The owner uploads the MP4; the release notes and site
 then link the poster to the video page.
 
 ## Browser

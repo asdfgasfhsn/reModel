@@ -6,6 +6,7 @@
 //   frames      tools/lock render -- tools/headless-sway -- remodel-play --replay F --replay-here --fast --frames N
 //               --shot-frames DIR:FROM --shot-size WxH --bezel NAME --lighting subtle --edge-glow auto --no-splash
 //               with the frame's files copied into the run's private $XDG_DATA_HOME/remodel/bezels/
+//               (a built-in frame: nothing copied, --bezel auto, the data folder empty as on a new install)
 //
 // Both run through tools/capped (a memory cap). The binaries are the release builds
 // named by REMODEL_BIN and REMODEL_PLAY_BIN (default: release/remodel and release/remodel-play
@@ -53,8 +54,9 @@ export function shoot(shot, { out, expand, rom = `${REPO}/rom`, log = console.lo
   const files = frameFiles(fdir, shot.frame.name);
 
   // ---- the recording
-  let rec;
-  if (shot.recording) rec = isAbsolute(shot.recording) ? shot.recording : resolve(REPO, shot.recording);
+  let rec = null;
+  if (shot.live) { /* the player runs the input script itself */ }
+  else if (shot.recording) rec = isAbsolute(shot.recording) ? shot.recording : resolve(REPO, shot.recording);
   else {
     mkdirSync(`${out}/recordings`, { recursive: true });
     const key = sha(JSON.stringify([shot.game, shot.tour ?? shot.input, shot.tour != null ? 0 : shot.from + shot.count, fileSha(bin.remodel)])).slice(0, 16);
@@ -64,11 +66,13 @@ export function shoot(shot, { out, expand, rom = `${REPO}/rom`, log = console.lo
       run(`${REPO}/tools/lock`, ['emulate', '--', `${REPO}/tools/capped`, bin.remodel, ...recordingArgs(shot, { rom, file: rec })], `recording for ${shot.name}`);
     }
   }
-  if (!existsSync(rec)) throw new Error(`shot ${shot.name}: recording ${rec} does not exist`);
+  if (rec && !existsSync(rec)) throw new Error(`shot ${shot.name}: recording ${rec} does not exist`);
 
   // ---- is the folder already this shot?
   const args = playArgs(shot, { rom, recording: rec, dir });
-  const sig = sha(JSON.stringify({ args, play: fileSha(bin.play), rec: fileSha(rec), frame: files.map(fileSha) }));
+  // A built-in frame is the player's own: nothing is copied, so the run's data folder stays empty.
+  const copied = shot.frame.builtin ? [] : files;
+  const sig = sha(JSON.stringify({ args, play: fileSha(bin.play), rec: rec ? fileSha(rec) : null, frame: files.map(fileSha), builtin: !!shot.frame.builtin }));
   const marker = `${dir}/.shot.json`;
   const have = existsSync(dir) ? readdirSync(dir).filter(n => /^\d{6}\.png$/.test(n)).length : 0;
   if (have >= shot.count && existsSync(marker) && JSON.parse(readFileSync(marker, 'utf8')).sig === sig) { log(`footage: ${shot.name}: up to date`); return dir; }
@@ -79,10 +83,10 @@ export function shoot(shot, { out, expand, rom = `${REPO}/rom`, log = console.lo
   log(`footage: ${shot.name}: ${shot.count} frames of ${shot.game} from frame ${shot.from} (${shot.size})`);
   const secs = String(Math.min(3600, 600 + Math.ceil((shot.from + shot.count) / 20)));
   run(`${REPO}/tools/lock`, ['render', '--', `${REPO}/tools/headless-sway`, '-r', `${Math.max(size.w, 1280)}x${Math.max(size.h, 720)}@60Hz`, '-t', secs, '--',
-    'sh', '-c', WRAPPER, 'sh', String(files.length), ...files, `${REPO}/tools/capped`, bin.play, ...args], `player for ${shot.name}`);
+    'sh', '-c', WRAPPER, 'sh', String(copied.length), ...copied, `${REPO}/tools/capped`, bin.play, ...args], `player for ${shot.name}`);
 
   // The player writes a perf log beside the recording it replays; it is not wanted.
-  if (existsSync(`${dirname(rec)}`)) for (const n of readdirSync(dirname(rec))) if (n.endsWith('.perf.log') && dirname(rec).startsWith(out)) rmSync(`${dirname(rec)}/${n}`, { force: true });
+  if (rec && existsSync(`${dirname(rec)}`)) for (const n of readdirSync(dirname(rec))) if (n.endsWith('.perf.log') && dirname(rec).startsWith(out)) rmSync(`${dirname(rec)}/${n}`, { force: true });
 
   // ---- tidy: frames numbered from 000000, exactly `count` of them
   let names = readdirSync(dir).filter(n => /^\d+\.png$/.test(n)).sort();

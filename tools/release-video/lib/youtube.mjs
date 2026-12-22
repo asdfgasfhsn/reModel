@@ -1,6 +1,6 @@
 // youtube.txt: the title and description (with the CHANGELOG link) the owner pastes
 // into YouTube by hand. Pure; tested. No chapters: YouTube needs at least three, each
-// 10 s or longer, and a 20 to 30 s video cannot hold them.
+// 10 s or longer, and a video this short reads better without them.
 export const LINK_LABEL = 'Everything in this release:';   // the template in docs/release-video.md
 export const SUBTITLE_LABEL = 'Subtitles: upload';
 

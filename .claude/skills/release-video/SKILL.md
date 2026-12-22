@@ -1,6 +1,6 @@
 ---
 name: release-video
-description: Make the release video for a reModel release with visible changes (20 to 30 s, 1920x1080, 57.5 fps, narrated or silent) from the CHANGELOG section, reModel's own renders and the tools in tools/release-video/. Use when asked to make, check or redo a release video, its stills, or its YouTube text.
+description: Make the release video for a reModel release with visible changes (20 to 45 s, 1920x1080, 57.5 fps, narrated or silent) from the CHANGELOG section, reModel's own renders and the tools in tools/release-video/. Use when asked to make, check or redo a release video, its stills, or its YouTube text.
 ---
 
 # Release video
@@ -47,7 +47,7 @@ Rules that do not bend:
    `template: "fixes"` for a patch release that has a visible fix. Each beat has an optional
    `say` line: one plain, dry, factual sentence from the CHANGELOG, which is spoken and shown
    as the caption. Beat length follows the speech (rounded up to whole beats); the total must be
-   20 to 30 s. Run `make release-video-claims VERSION=x.y.z` until it passes.
+   20 to 45 s. Run `make release-video-claims VERSION=x.y.z` until it passes.
 4. **Footage.** The build runs the footage stage for any shot whose folder is missing: it
    needs release builds of `remodel` and `remodel-play` from the release's code (build into
    your own target dir; `REMODEL_BIN`, `REMODEL_PLAY_BIN`), the ROMs, the frame art (`ART=DIR`)
@@ -66,7 +66,7 @@ Rules that do not bend:
    (frame 0) is a complete picture, and everything that must be read is legible at 390 px.
 6. **Render.** `make release-video VERSION=x.y.z`. Minutes. It re-runs the stills check
    first, then checks the file with ffprobe (size, rate, frame count = 120 x bars, 20 to
-   30 s, exactly one AAC 48 kHz audio stream when narrated and none when silent, under `MAX_MB`).
+   45 s, exactly one AAC 48 kHz audio stream when narrated and none when silent, under `MAX_MB`).
 7. **Finish.** Look at `reModel-VERSION-sheet.png` (cut from the finished file) and the
    poster. Read `report.txt`, `youtube.txt` (no chapters: YouTube needs three of 10 s or more) and the `.srt`.
 8. **Report.** Say what was looked at, what failed and was fixed, what is placeholder, whether it was narrated,

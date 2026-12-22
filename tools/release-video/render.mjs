@@ -22,7 +22,7 @@ export function specProblems({ video, audio, narrated, frames, bars, dur, mb, ca
   if (s.r_frame_rate !== `${FPS_NUM}/${FPS_DEN}`) problems.push(`frame rate ${s.r_frame_rate}, want ${FPS_NUM}/${FPS_DEN}`);
   if (+s.nb_read_frames !== frames) problems.push(`${s.nb_read_frames} frames, want ${frames} (120 x ${bars} bars)`);
   if (s.codec_name !== 'h264' || s.pix_fmt !== 'yuv420p') problems.push(`codec ${s.codec_name} ${s.pix_fmt}, want h264 yuv420p`);
-  if (dur < 20 || dur > 30) problems.push(`duration ${dur.toFixed(2)} s, want 20 to 30`);
+  if (dur < 20 || dur > 45) problems.push(`duration ${dur.toFixed(2)} s, want 20 to 45`);
   if (narrated) {
     if (audio.length !== 1) problems.push(`${audio.length} audio streams, want exactly one (the narration)`);
     else {
