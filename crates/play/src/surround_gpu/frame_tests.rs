@@ -565,27 +565,32 @@ fn a_wing_takes_the_frames_room_light() {
     assert!(wing_lit < wing_off, "and the wing beside it: {wing_lit} < {wing_off}");
 }
 
-/// Above a seamless wing (under a marquee's band) is the bare wall, lit as the wall beyond the
-/// wing is, going over to the frame's light: no step at the wing's outer edge or the frame's.
+/// Above and below a seamless wing is the bare wall, lit as the wall beyond the wing is, going
+/// over to the frame's light: no step at the wing's outer edge or the frame's. (The player's
+/// layouts leave room below only without wings, so the frame is laid out in a shorter window
+/// here: a band under it as well as the marquee's above.)
 #[test]
-fn the_wall_above_a_seamless_wing_is_lit_as_the_wall_beside_it() {
+fn the_wall_above_and_below_a_seamless_wing_is_lit_as_the_wall_beside_it() {
     let Some((device, queue)) = gpu(false) else { return };
     let c = Case {
         sidecar: "wing = both Wing.png seamless\nmarquee = Sign.png\n",
+        aspect: Some(16.0 / 9.0),
         fill: Some(Fill::Wings),
         mode: Mode::Art,
         ..case("wing", [3840, 1080])
     };
-    let (f, plan, size, backdrop) = built(&c);
-    let [w, h] = size;
-    let draw = f.draw(plan, w, h, backdrop).expect("a frame");
-    let (left, right) = (draw.params[8].round() as u32, (draw.params[8] + draw.params[10]).round() as u32);
-    let top = draw.params[9].round() as u32;
-    assert!(top > 8, "{top}");
+    let (f, plan, [w, h], backdrop) = built(&c);
+    let short = h - 100;
+    let l = f.layout_for_test(plan, w, short);
+    let (top, bottom) = (l.fr[1].round() as u32, (l.fr[1] + l.fr[3]).round() as u32);
+    let (left, right) = (l.fr[0].round() as u32, (l.fr[0] + l.fr[2]).round() as u32);
+    assert!(top > 8 && bottom + 8 < h, "a band above ({top}) and below ({bottom})");
+    let pic = f.picture(plan, w, short);
+    let draw = f.draw_laid(plan, w, h, backdrop, (l, pic, top as f32)).expect("a frame");
     let mut s = Surround::new(&device, wgpu::TextureFormat::Rgba8Unorm);
     let t = target(&device, &queue, w, h, |_, _| [230, 230, 230, 255]);
     let mut j = job(Mode::Art);
-    j.pic = f.picture(plan, w, h);
+    j.pic = pic;
     j.wall = draw.side;
     j.frame = Some(draw);
     j.light = Lighting::Showroom;
@@ -595,15 +600,38 @@ fn the_wall_above_a_seamless_wing_is_lit_as_the_wall_beside_it() {
         let i = ((y * w + x) * 4) as usize;
         rgba[i..i + 3].iter().map(|&v| v as i32).sum::<i32>()
     };
-    let y = top / 2;
-    let (mut most, mut at) = (0, 0);
-    for x in (2..left + 12).chain(right - 12..w - 2) {
-        let d = (lum(x, y) - lum(x - 1, y)).abs();
-        if d > most {
-            (most, at) = (d, x);
+    let worst = |y: u32| {
+        let step = |x: u32| ((lum(x, y) - lum(x - 1, y)).abs(), x);
+        (2..left + 12).chain(right - 12..w - 2).map(step).max().expect("columns")
+    };
+    let steps = [("above", worst(top / 2)), ("below", worst((bottom + h) / 2))];
+    assert!(steps.iter().all(|s| s.1 .0 <= 6), "the largest step and its x: {steps:?}");
+}
+
+/// A wide window's "As made" frame through the player's own layout: the art is drawn as the
+/// reference of its own shape has it, pixel for pixel, moved to the window's middle. (Inside
+/// the frame's feathered edges, which differ with what is beside them.)
+#[test]
+fn a_frame_as_made_in_a_wide_window_is_the_reference_moved_to_the_middle() {
+    let Some((device, queue)) = gpu(false) else { return };
+    let bytes = std::fs::read(reference_dir().join("made--spill.png")).expect("the reference");
+    let want = png::decode(&bytes).expect("a reference PNG").rgba;
+    // The reference is 400x304: the 640x480 art at 5/8, 2 px down.
+    let (f, plan, size, backdrop) = built(&case("as made, wide", [640, 300]));
+    assert_eq!(plan.fit, crate::bezel_frame::Fit::Made);
+    let l = f.layout_for_test(plan, size[0], size[1]);
+    assert_eq!(l.fr, [120.0, 0.0, 400.0, 300.0]);
+    let got = render(&device, &queue, &f, plan, size, backdrop).rgba;
+    let (mut worst, mut art) = (0, 0);
+    for (x, y) in (24..276).flat_map(|y| (24..376).map(move |x| (x, y))) {
+        let (g, r) = (((y * 640 + x + 120) * 4) as usize, (((y + 2) * 400 + x) * 4) as usize);
+        art += (want[r + 3] == 255) as u32;
+        for k in 0..4 {
+            worst = worst.max(got[g + k].abs_diff(want[r + k].min(want[r + 3])) as u32);
         }
     }
-    assert!(most <= 6, "a step of {most} at x {at}, y {y}");
+    assert!(art > 10_000, "there is art to compare: {art}");
+    assert!(worst <= TOL, "{worst}");
 }
 
 /// A fill that is dark paints the side columns and a spill leaves them to

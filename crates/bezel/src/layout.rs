@@ -56,8 +56,9 @@ pub fn wings_drawn(art: &Art, fit: Fit, w: u32, h: u32, pa: f32, capped: bool) -
 /// Pixels reserved above the frame for the marquee (`marquee`: its loaded size): only with the
 /// fill Wings in effect and the picture held to the cap or `MARQUEE_ROOM` free each side, at
 /// most 12% of the height and a size that keeps the sign well inside the frame's width. Where
-/// the picture is asked to fill the window (`fills`: `asks_to_fill`) the sign takes nothing
-/// from it: it is drawn only if the frame leaves that much room above and below anyway.
+/// the picture is asked to fill the window (`fills`: `asks_to_fill`), or the frame leaves less
+/// than `WING_ROOM` each side (a window all but filled), the sign takes nothing from the
+/// picture: it is drawn only if the frame leaves that much room above and below anyway.
 #[allow(clippy::too_many_arguments)]
 pub fn marquee_top(
     art: &Art,
@@ -79,7 +80,8 @@ pub fn marquee_top(
     let ar = m[0] as f32 / m[1] as f32;
     let top = (h as f32 * 0.12).min(l.fr[2] * 0.6 / ar).floor();
     // (The frame is centred: what is free is above and below it.)
-    if fills && h as f32 - l.fr[3] < top {
+    let filled = fills || l.fr[0] < w as f32 * WING_ROOM;
+    if filled && h as f32 - l.fr[3] < top {
         return 0.0;
     }
     top

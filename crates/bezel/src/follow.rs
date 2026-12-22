@@ -170,21 +170,32 @@ fn zigzag(a: f32, b: f32, mut e: f32, out: &mut Vec<Piece>) {
     out.push(Piece { u: [q, b], len: b - q + (e - 2.0 * h) });
 }
 
-/// Each tile span's part of the part period `rem` (indexed like `spans`, 0 for folds): whole
-/// pixels by largest remainder, so they total `rem` exactly and none is wider than its tile.
-fn tile_parts(spans: &[Span], rem: f32) -> Vec<f32> {
-    let per: f32 = spans.iter().filter(|s| s.tile).map(|s| s.b - s.a).sum();
-    let ideal: Vec<f32> = spans.iter().map(|s| if s.tile { rem * (s.b - s.a) / per } else { 0.0 }).collect();
-    let mut parts: Vec<f32> = ideal.iter().map(|x| x.floor()).collect();
-    let mut left = rem - parts.iter().sum::<f32>();
-    let mut order: Vec<usize> = (0..spans.len()).filter(|&i| spans[i].tile).collect();
-    order.sort_by(|&i, &j| (ideal[j] - parts[j]).total_cmp(&(ideal[i] - parts[i])));
-    while left >= 1.0 {
-        let Some(&i) = order.iter().find(|&&i| parts[i] < spans[i].b - spans[i].a) else { break };
-        parts[i] += 1.0;
-        left -= 1.0;
+/// How each span of a band of tiles only is drawn when it is widened by `n` whole periods and
+/// `rem` pixels more: the cut tile left of its whole ones, how many whole ones, and the cut
+/// tile right of them. Spans between the first and the last take whole tiles or nothing; what
+/// is left goes to the first (cut at its left) and the last (cut at its right), by their
+/// widths, so cut tiles are only at the band's two ends. A single span has both ends.
+fn tile_runs(spans: &[Span], n: usize, mut rem: f32) -> Vec<(f32, usize, f32)> {
+    let mut runs = vec![(0.0, n + 1, 0.0); spans.len()];
+    let (Some(first), Some(last)) = (spans.first(), spans.last()) else { return runs };
+    let (f, l) = (first.b - first.a, last.b - last.a);
+    if spans.len() == 1 {
+        let left = (rem / 2.0).floor();
+        return vec![(left, n + 1, rem - left)];
     }
-    parts
+    let end = spans.len() - 1;
+    for (run, s) in runs.iter_mut().zip(spans).take(end).skip(1) {
+        if s.b - s.a <= rem {
+            run.1 += 1;
+            rem -= s.b - s.a;
+        }
+    }
+    let left = (rem * f / (f + l)).round();
+    let whole = |share: f32, w: f32| ((share / w).floor(), share % w);
+    let ((nf, cut_f), (nl, cut_l)) = (whole(left, f), whole(rem - left, l));
+    runs[0] = (cut_f, n + 1 + nf as usize, 0.0);
+    runs[end] = (0.0, n + 1 + nl as usize, cut_l);
+    runs
 }
 
 /// Each fold span's share of `rem` pixels, whole and never negative, totalling `rem`: in pairs
@@ -239,7 +250,8 @@ pub fn band_pieces(spans: &[Span], aw: f32, e: f32, limit: bool) -> Option<Vec<P
         .find_map(|(n, rem)| Some((n, rem, fold_shares(spans, rem)?)))?;
     let mut pieces: Vec<Piece> = Vec::new();
     let mut x = 0.0f32;
-    let parts = if fold > 0.0 || per <= 0.0 { vec![0.0; spans.len()] } else { tile_parts(spans, rem) };
+    // (With a fold span the folds take what whole tiles leave.)
+    let runs = tile_runs(spans, n, if fold > 0.0 { 0.0 } else { rem });
     let mut fi = 0;
     for (i, s) in spans.iter().enumerate() {
         let w = s.b - s.a;
@@ -247,26 +259,18 @@ pub fn band_pieces(spans: &[Span], aw: f32, e: f32, limit: bool) -> Option<Vec<P
             pieces.push(Piece { u: [x, s.a], len: s.a - x });
         }
         if s.tile {
-            // A band with no fold span takes the part period at the ends of each run. With more
-            // than one tile span the first has it all on its left and the last on its right, so
-            // the cut tiles are at the band's two ends and whole ones meet everywhere between.
-            let part = parts[i];
-            let first = match (i == 0, i + 1 == spans.len()) {
-                (true, false) => part,
-                (false, true) => 0.0,
-                _ => (part / 2.0).floor(),
-            };
-            if first > 0.0 {
-                pieces.push(Piece { u: [s.b - first, s.b], len: first });
+            let (left, whole, right) = runs[i];
+            if left > 0.0 {
+                pieces.push(Piece { u: [s.b - left, s.b], len: left });
             }
-            for _ in 0..=n {
+            for _ in 0..whole {
                 pieces.push(Piece { u: [s.a, s.b], len: w });
                 if pieces.len() > MAX_ROW_EDGES * 2 {
                     return None;
                 }
             }
-            if part - first > 0.0 {
-                pieces.push(Piece { u: [s.a, s.a + part - first], len: part - first });
+            if right > 0.0 {
+                pieces.push(Piece { u: [s.a, s.a + right], len: right });
             }
         } else {
             zigzag(s.a, s.b, shares[fi], &mut pieces);
@@ -617,18 +621,14 @@ mod tests {
         p.iter().map(|p| p.len).sum()
     }
 
-    /// Every built-in frame with `extend` spans reaches 16:9 and, at Fill on a 3440x1440
+    /// Every built-in frame has `extend` spans, reaches 16:9 and, at Fill on a 3440x1440
     /// display, fills it (kind-driving's deck stops at about 2.03:1, kind-gun's at 16:9).
     #[test]
     fn every_built_in_frame_with_spans_reaches_the_common_shapes() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/bezels/frames");
-        let mut seen = 0;
         for name in ["kind-driving", "kind-gun", "rchase2", "topskatr", "vf2"] {
             let (a, _, _) = crate::frame::load_art_notes(&dir.join(format!("{name}.webp"))).unwrap();
-            if a.extend.is_empty() {
-                continue;
-            }
-            seen += 1;
+            assert!(can_follow(&a), "{name} has spans for Follow picture");
             let (ww, wh) = (a.win.x1 - a.win.x0, a.win.y1 - a.win.y0);
             let slack = 2.0 / wh;
             for (size, solve) in [((1920, 1080), false), ((3440, 1440), false)] {
@@ -646,7 +646,6 @@ mod tests {
             let gaps = reach_gaps(&a, (32.0 / 9.0 * wh - ww).floor());
             assert!(gaps.is_empty(), "{name}: {gaps:?}");
         }
-        assert!(seen >= 4, "{seen}");
     }
 
     /// A tile period that is odd must not stop a band from taking an even-only width: the
@@ -707,20 +706,30 @@ mod tests {
         assert!((total(&p) - 650.0).abs() < 1e-3);
     }
 
-    /// A checker strip between two posts: at every width a cut tile is only at the band's two
-    /// ends, and every join between them goes from a tile's end to its start.
+    /// Checker strips between posts, of two and more tile spans: at every width a cut tile is
+    /// only at the band's two ends, and every join between them goes from a tile's end to its
+    /// start.
     #[test]
     fn a_band_of_tiles_is_cut_only_at_its_ends() {
-        let sp = [Span { a: 390.0, b: 541.0, tile: true }, Span { a: 1131.0, b: 1282.0, tile: true }];
-        for e in 0..700 {
+        let bands: [&[[f32; 2]]; 5] = [
+            &[[390.0, 541.0], [1131.0, 1282.0]],
+            &[[400.0, 500.0], [700.0, 800.0], [1000.0, 1100.0]],
+            &[[400.0, 440.0], [700.0, 830.0], [1000.0, 1055.0]],
+            &[[400.0, 530.0], [700.0, 740.0], [1000.0, 1130.0]],
+            &[[300.0, 390.0], [500.0, 570.0], [700.0, 800.0], [1000.0, 1110.0]],
+        ];
+        for (spans, e) in bands.iter().flat_map(|b| (0..700).map(move |e| (b, e))) {
+            let sp: Vec<Span> = spans.iter().map(|s| Span { a: s[0], b: s[1], tile: true }).collect();
+            let (first, last) = (sp[0].a, sp[sp.len() - 1].b);
             let p = band_pieces(&sp, 1672.0, e as f32, true).unwrap();
             assert_eq!(total(&p), 1672.0 + e as f32);
+            assert!(p.iter().all(|p| p.len == p.u[1] - p.u[0]), "{e}: nothing is scaled: {p:?}");
             let joins: Vec<[f32; 2]> =
                 p.windows(2).map(|w| [w[0].u[1], w[1].u[0]]).filter(|j| (j[0] - j[1]).abs() > 1e-3).collect();
             for (i, j) in joins.iter().enumerate() {
                 let whole = sp.iter().any(|s| *j == [s.b, s.a]);
-                let left_end = i == 0 && j[0] == 390.0;
-                let right_end = i + 1 == joins.len() && j[1] == 1282.0;
+                let left_end = i == 0 && j[0] == first;
+                let right_end = i + 1 == joins.len() && j[1] == last;
                 assert!(whole || left_end || right_end, "{e}: a cut tile inside the band at {j:?}: {joins:?}");
             }
         }
@@ -1015,9 +1024,10 @@ mod tests {
     fn a_tiny_tile_is_never_given_a_part_wider_than_itself() {
         let sp = [Span { a: 10.0, b: 11.0, tile: true }, Span { a: 100.0, b: 400.0, tile: true }];
         for rem in 0..300 {
-            let t = tile_parts(&sp, rem as f32);
-            assert_eq!(t.iter().sum::<f32>(), rem as f32);
-            assert!(t[0] <= 1.0 && t[1] <= 300.0, "{rem}: {t:?}");
+            let t = tile_runs(&sp, 0, rem as f32);
+            let drawn: f32 = t.iter().zip(&sp).map(|(r, s)| r.0 + r.1 as f32 * (s.b - s.a) + r.2).sum();
+            assert_eq!(drawn, 301.0 + rem as f32);
+            assert!(t[0].0 < 1.0 && t[1].2 < 300.0, "{rem}: {t:?}");
         }
     }
 

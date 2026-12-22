@@ -1387,6 +1387,25 @@ mod tests {
         assert_eq!(spans.fill_in(low, 1920, 1080), Fill::Spill);
     }
 
+    /// Fill the screen (`solve`): a marquee takes nothing from the picture, as the player draws it.
+    #[test]
+    fn a_marquee_does_not_shrink_a_picture_that_fills_the_screen() {
+        let text = "wide = wings\nwing = both Wing.png\n";
+        let (plain, sign) = (wide_frame(text), wide_frame(&format!("{text}marquee = Sign.png\n")));
+        for (w, h) in [(1920u32, 1080u32), (2560, 1080), (3840, 1080)] {
+            let pa = w as f32 / h as f32;
+            let plan = |f: &Frame, pa, solve| f.plan_sized(Wide::Follow, pa, solve, (w, h), Mode::Art, None).unwrap();
+            let p = plan(&sign, pa, true);
+            assert!(p.capped && p.fill == Fill::Wings, "{w}x{h}: held short, with wings");
+            assert_eq!(sign.top(p, w, h), 0.0, "{w}x{h}");
+            assert_eq!(sign.picture(p, w, h), plain.picture(plan(&plain, pa, true), w, h), "{w}x{h}");
+            assert_eq!(sign.draw(p, w, h, true).unwrap().params[3] as u32 & 2, 0, "{w}x{h}: no sign");
+        }
+        // 16:9 on a 32:9 display is not asked to fill it: the sign is drawn.
+        let p = sign.plan_sized(Wide::Follow, 16.0 / 9.0, false, (3840, 1080), Mode::Art, None).unwrap();
+        assert!(sign.top(p, 3840, 1080) > 0.0);
+    }
+
     /// `wide = mirror` (removed) is said, and leaves the default fill.
     #[test]
     fn a_sidecar_wide_mirror_is_said_and_falls_back() {

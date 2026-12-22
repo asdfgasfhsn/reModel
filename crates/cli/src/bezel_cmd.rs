@@ -423,19 +423,25 @@ mod tests {
     /// A 400x300 frame with a 4:3 window (100,50,200x150), its sidecar `txt`, and a wing
     /// (`Wing.png`, 60x360) and a marquee (`Sign.png`, 1000x100) beside it.
     fn frame(name: &str, txt: &str) -> (Dir, PathBuf) {
+        frame_of(name, txt, (400, 300), (100, 50))
+    }
+
+    /// `frame` with art of `size` and its 200x150 window at `at`.
+    fn frame_of(name: &str, txt: &str, size: (usize, usize), at: (usize, usize)) -> (Dir, PathBuf) {
+        let ((w, h), (x0, y0)) = (size, at);
         let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../out/scratch/test-bezel-placement")
             .join(format!("{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        let mut px = vec![255u8; 400 * 300 * 4];
-        for y in 50..200 {
-            for x in 100..300 {
-                px[(y * 400 + x) * 4 + 3] = 0;
+        let mut px = vec![255u8; w * h * 4];
+        for y in y0..y0 + 150 {
+            for x in x0..x0 + 200 {
+                px[(y * w + x) * 4 + 3] = 0;
             }
         }
         let p = d.join("f.png");
-        std::fs::write(&p, png::encode_rgba(400, 300, &px)).unwrap();
+        std::fs::write(&p, png::encode_rgba(w, h, &px)).unwrap();
         std::fs::write(d.join("f.txt"), txt).unwrap();
         std::fs::write(d.join("Wing.png"), png::encode_rgba(60, 360, &vec![200u8; 60 * 360 * 4])).unwrap();
         std::fs::write(d.join("Sign.png"), png::encode_rgba(1000, 100, &vec![200u8; 1000 * 100 * 4])).unwrap();
@@ -536,9 +542,23 @@ mod tests {
                 assert_eq!(b["marquee"].as_bool(), Some(false), "{size:?} {wide}");
             }
         }
-        // A window taller than the frame has the room already: drawn, and nothing gets smaller.
-        let (a, b) = (json(&plain, [1000, 1080], None, None), json(&sign, [1000, 1080], None, None));
-        assert_eq!((&a["picture"]["w"], &a["picture"]["h"]), (&b["picture"]["w"], &b["picture"]["h"]));
+        // 16:9 art with a 4:3 window.
+        let txt = "window = 100,35,200,150\nwide = wings\nwing = both Wing.png\n";
+        let (_f, plain) = frame_of("fill-plain-169", txt, (400, 225), (100, 35));
+        let (_g, sign) = frame_of("fill-sign-169", &format!("{txt}marquee = Sign.png\n"), (400, 225), (100, 35));
+        let size_of = |j: &serde_json::Value| (j["picture"]["w"].clone(), j["picture"]["h"].clone());
+        // A 3:2 window is taller than the frame: the room is there, so the sign is drawn, and
+        // nothing gets smaller.
+        let (a, b) = (json(&plain, [1500, 1000], None, None), json(&sign, [1500, 1000], None, None));
+        assert_eq!((b["marquee"].as_bool(), b["top"].as_f64()), (Some(true), Some(90.0)));
+        assert_eq!(size_of(&a), size_of(&b));
+        // 16:9 in a window a little wider: all but filled, so a pixel of width does not bring a
+        // sign and a smaller picture. A much wider one does.
+        for size in [[1920, 1080], [1921, 1080], [1922, 1080], [1920, 1040]] {
+            let (a, b) = (json(&plain, size, Some("16:9"), None), json(&sign, size, Some("16:9"), None));
+            assert_eq!((b["marquee"].as_bool(), &a["picture"]), (Some(false), &b["picture"]), "{size:?}");
+        }
+        assert_eq!(json(&sign, [2560, 1080], Some("16:9"), None)["marquee"].as_bool(), Some(true));
     }
 
     #[test]
