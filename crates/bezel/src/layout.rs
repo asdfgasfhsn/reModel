@@ -494,6 +494,17 @@ impl Layout {
     /// Boxes (x, y, w, h) in the art's pixels carried to the window through the same slices as
     /// the art (`keep` spans, stretch). `art` is the art's size.
     pub fn place(&self, art: [usize; 2], boxes: &[[f32; 4]]) -> Vec<[f32; 4]> {
+        self.place_as(art, boxes, false)
+    }
+
+    /// `place` for images (`images`): the pictures are drawn into their box with one scale on
+    /// both axes, so in Follow picture a box over a span or in the widened window columns
+    /// keeps its shape (centred on the widened box) where a lamp's box grows.
+    pub fn place_images(&self, art: [usize; 2], boxes: &[[f32; 4]]) -> Vec<[f32; 4]> {
+        self.place_as(art, boxes, true)
+    }
+
+    fn place_as(&self, art: [usize; 2], boxes: &[[f32; 4]], images: bool) -> Vec<[f32; 4]> {
         let [aw, ah] = art.map(|v| v as f32);
         // Art pixel -> window pixel along an axis, through the slices.
         let map = |v: f32, size: f32, at: &[f32], uv: &[f32]| {
@@ -509,10 +520,12 @@ impl Layout {
                 let mid = (y + bh / 2.0) / ah;
                 if let Some(row) = self.follow.iter().find(|r| mid >= r.v[0] && mid < r.v[1]).or(self.follow.last()) {
                     // Follow picture: a box in a rigid piece moves with it, one holding spans
-                    // grows; no part of it is redrawn at another shape.
+                    // grows; no part of it is redrawn at another shape. An image's box keeps
+                    // its shape instead (a lamp is a light, an image is art).
                     let (x0, x1) = (row.map(x / aw, false), row.map((x + bw) / aw, true));
                     let (y0, y1) = (map(y, ah, &self.y, &self.v), map(y + bh, ah, &self.y, &self.v));
-                    return [x0, y0, x1 - x0, y1 - y0];
+                    let r = [x0, y0, x1 - x0, y1 - y0];
+                    return if images { keep_shape([bw, bh], r) } else { r };
                 }
                 let (cx, cu) = self.columns(if mid < self.v[1] {
                     0

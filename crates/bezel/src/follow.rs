@@ -64,8 +64,13 @@ fn spans_of(lines: &[&ExtendLine], aw: f32) -> Vec<Span> {
 /// The art's rows cut into bands and their spans, or None when the art has no `extend` lines,
 /// or the rows above or below its window have none (it then stays as made).
 pub fn segments(art: &Art) -> Option<Vec<Seg>> {
+    segments_why(art).ok()
+}
+
+/// `segments`, or the reason the art does not follow (what `remodel bezel check` says).
+pub fn segments_why(art: &Art) -> Result<Vec<Seg>, String> {
     if art.extend.is_empty() {
-        return None;
+        return Err("it has no `extend` line".to_string());
     }
     let (aw, ah) = (art.size[0] as f32, art.size[1] as f32);
     let f = art.win;
@@ -74,8 +79,11 @@ pub fn segments(art: &Art) -> Option<Vec<Seg>> {
         |p: &dyn Fn(&ExtendBand) -> bool| -> Vec<&ExtendLine> { art.extend.iter().filter(|l| p(&l.band)).collect() };
     let top = spans_of(&of(&|b| *b == ExtendBand::Top), aw);
     let bottom = spans_of(&of(&|b| *b == ExtendBand::Bottom), aw);
-    if (f.y0 > 0.5 && top.is_empty()) || (ah - f.y1 > 0.5 && bottom.is_empty()) {
-        return None;
+    if f.y0 > 0.5 && top.is_empty() {
+        return Err("no `top` span: the rows above the window would stretch".to_string());
+    }
+    if ah - f.y1 > 0.5 && bottom.is_empty() {
+        return Err("no `bottom` span: the rows below the window would stretch".to_string());
     }
     // The bands of their own, one for each row range the lines name.
     let mut own: Vec<([f32; 2], Vec<Span>)> = Vec::new();
@@ -114,10 +122,23 @@ pub fn segments(art: &Art) -> Option<Vec<Seg>> {
     }
     // A band of its own with no span would stretch the art: it is not a frame that follows.
     let bare = |s: &Seg| s.spans.is_none() && (s.y[1] <= ty + 0.5 || s.y[0] >= by - 0.5);
-    if segs.is_empty() || segs.iter().any(bare) || segs.len() > MAX_ROWS {
-        return None;
+    if segs.is_empty() {
+        return Err("the art has no rows".to_string());
     }
-    Some(segs)
+    if let Some(s) = segs.iter().find(|s| bare(s)) {
+        let corner = if s.y[0] <= 0.5 && f.y0 <= 0.5 && rr > 0.5 {
+            ": the window touches the top edge and has rounded corners, so the rows above its corners' end need a `top` span"
+        } else if s.y[1] >= ah - 0.5 && ah - f.y1 <= 0.5 && rr > 0.5 {
+            ": the window touches the bottom edge and has rounded corners, so the rows below its corners' start need a `bottom` span"
+        } else {
+            ""
+        };
+        return Err(format!("rows {}-{} have no span and would stretch{corner}", s.y[0], s.y[1]));
+    }
+    if segs.len() > MAX_ROWS {
+        return Err(format!("it needs {} rows of art, more than the {MAX_ROWS} the player draws", segs.len()));
+    }
+    Ok(segs)
 }
 
 /// Whether the art has the spans to follow a wider picture.
@@ -144,8 +165,45 @@ fn zigzag(a: f32, b: f32, mut e: f32, out: &mut Vec<Piece>) {
     let q = p - h;
     out.push(Piece { u: [a, p], len: p - a });
     out.push(Piece { u: [p, q], len: h });
-    // An odd pixel is spread over the last piece (one pixel in a hundred or more).
+    // An odd pixel (`band_pieces` only gives one to a span of 100+ columns) is spread over
+    // the last piece: one pixel in a hundred or more.
     out.push(Piece { u: [q, b], len: b - q + (e - 2.0 * h) });
+}
+
+/// Each fold span's share of `rem` pixels, whole and never negative, totalling `rem`: in pairs
+/// of pixels by largest remainder, so no span is stretched by an odd pixel. An odd pixel goes
+/// to the widest fold span if it has 100 or more columns (one in a hundred); with none that
+/// wide the band cannot take an odd `rem` (None, the caller tries one pixel less).
+fn fold_shares(spans: &[Span], rem: f32) -> Option<Vec<f32>> {
+    let folds: Vec<f32> = spans.iter().filter(|s| !s.tile).map(|s| s.b - s.a).collect();
+    if folds.is_empty() {
+        return Some(Vec::new());
+    }
+    let total: f32 = folds.iter().sum();
+    let pairs = (rem / 2.0).floor();
+    let odd = rem - pairs * 2.0;
+    let widest = folds.iter().cloned().fold(0.0f32, f32::max);
+    if odd > 0.0 && widest < 100.0 {
+        return None;
+    }
+    let ideal: Vec<f32> = folds.iter().map(|w| pairs * w / total).collect();
+    let mut units: Vec<f32> = ideal.iter().map(|x| x.floor()).collect();
+    let mut left = pairs - units.iter().sum::<f32>();
+    let mut order: Vec<usize> = (0..folds.len()).collect();
+    order.sort_by(|&i, &j| (ideal[j] - units[j]).total_cmp(&(ideal[i] - units[i])));
+    for &i in order.iter().cycle().take(folds.len() * 2) {
+        if left < 1.0 {
+            break;
+        }
+        units[i] += 1.0;
+        left -= 1.0;
+    }
+    let mut out: Vec<f32> = units.iter().map(|u| u * 2.0).collect();
+    if odd > 0.0 {
+        let k = folds.iter().position(|w| *w == widest).unwrap_or(0);
+        out[k] += odd;
+    }
+    Some(out)
 }
 
 /// The pieces of one band widened by `e` pixels, left to right over the whole art width `aw`.
@@ -161,8 +219,10 @@ pub fn band_pieces(spans: &[Span], aw: f32, e: f32, limit: bool) -> Option<Vec<P
     }
     let mut pieces: Vec<Piece> = Vec::new();
     let mut x = 0.0f32;
-    let mut left = rem;
-    let last_fold = spans.iter().rposition(|s| !s.tile);
+    let last_tile = spans.iter().rposition(|s| s.tile);
+    let mut tile_left = rem;
+    let shares = fold_shares(spans, rem)?;
+    let mut fi = 0;
     for (i, s) in spans.iter().enumerate() {
         let w = s.b - s.a;
         if s.a > x {
@@ -170,7 +230,16 @@ pub fn band_pieces(spans: &[Span], aw: f32, e: f32, limit: bool) -> Option<Vec<P
         }
         if s.tile {
             // A band with no fold span takes the part period at the ends of each run.
-            let part = if fold > 0.0 || per <= 0.0 { 0.0 } else { (rem * w / per).round() };
+            // The last tile takes what the others leave, so the parts total `rem` exactly.
+            let part = if fold > 0.0 || per <= 0.0 {
+                0.0
+            } else if Some(i) == last_tile {
+                tile_left
+            } else {
+                let p = (rem * w / per).floor();
+                tile_left -= p;
+                p
+            };
             let first = (part / 2.0).floor();
             if first > 0.0 {
                 pieces.push(Piece { u: [s.b - first, s.b], len: first });
@@ -185,9 +254,8 @@ pub fn band_pieces(spans: &[Span], aw: f32, e: f32, limit: bool) -> Option<Vec<P
                 pieces.push(Piece { u: [s.a, s.a + part - first], len: part - first });
             }
         } else {
-            let share = if Some(i) == last_fold { left } else { (rem * w / fold).round() };
-            left -= share;
-            zigzag(s.a, s.b, share, &mut pieces);
+            zigzag(s.a, s.b, shares[fi], &mut pieces);
+            fi += 1;
         }
         x = s.b;
     }
@@ -223,6 +291,11 @@ pub fn edges(pieces: &[Piece]) -> Option<Vec<[f32; 2]>> {
     (out.len() <= MAX_ROW_EDGES).then_some(out)
 }
 
+/// The width a row's pieces draw, in art pixels.
+pub fn total_len(pieces: &[Piece]) -> f32 {
+    pieces.iter().map(|p| p.len).sum()
+}
+
 /// The pieces of every row of art when the window is widened by `e` pixels, with the rows
 /// (`Seg`). None if any band cannot take `e`.
 pub fn rows_for(art: &Art, segs: &[Seg], e: f32) -> Option<Vec<Vec<Piece>>> {
@@ -234,7 +307,14 @@ pub fn rows_for(art: &Art, segs: &[Seg], e: f32) -> Option<Vec<Vec<Piece>>> {
                 Some(sp) => band_pieces(sp, aw, e, limit)?,
                 None => stretch_pieces(art, e),
             };
-            edges(&pieces).map(|_| pieces)
+            edges(&pieces)?;
+            debug_assert!(
+                (total_len(&pieces) - (aw + e)).abs() < 1e-3,
+                "a row totals {} not {}: it would not meet the others",
+                total_len(&pieces),
+                aw + e
+            );
+            ((total_len(&pieces) - (aw + e)).abs() < 1e-3).then_some(pieces)
         })
         .collect()
 }
@@ -274,7 +354,9 @@ pub fn max_extension(art: &Art, want: f32) -> f32 {
     }
     let mut tries = 0;
     while e > 0.0 && rows_for(art, &segs, e).is_none() && tries < 4000 {
-        e = (e - (want / 200.0).max(1.0).floor()).max(0.0);
+        // One pixel at a time first (an odd width may not fit), then in coarser steps.
+        let step = if tries < 8 { 1.0 } else { (want / 200.0).max(1.0).floor() };
+        e = (e - step).max(0.0);
         tries += 1;
     }
     e
@@ -335,16 +417,17 @@ pub fn lint(art: &Art, boxes: &[(String, [f32; 4])]) -> Vec<Issue> {
         };
         for s in &l.spans {
             bands[at].1.push(Span { a: s[0], b: s[1], tile: l.tile });
-            if s[0] < f.x0 - 0.5 || s[1] > f.x1 + 0.5 {
+            let rr = window_rr(art);
+            if s[0] < f.x0 + rr - 0.5 || s[1] > f.x1 - rr + 0.5 {
                 err(
                     &mut out,
                     format!(
-                        "extend: {} span {}-{} is not within the window's columns ({}-{})",
+                        "extend: {} span {}-{} is not within the window's columns ({}-{}, inside its rounded corners)",
                         band_name(&l.band),
                         s[0],
                         s[1],
-                        f.x0,
-                        f.x1
+                        f.x0 + rr,
+                        f.x1 - rr
                     ),
                 );
             }
@@ -415,7 +498,8 @@ pub fn lint(art: &Art, boxes: &[(String, [f32; 4])]) -> Vec<Issue> {
             }
         }
     }
-    if let Some(segs) = segments(art) {
+    let why = segments_why(art);
+    if let Ok(segs) = why {
         let wh = (f.y1 - f.y0).max(1.0);
         let e = max_extension(art, wh).max(1.0);
         if let Some(rows) = rows_for(art, &segs, e) {
@@ -448,11 +532,8 @@ pub fn lint(art: &Art, boxes: &[(String, [f32; 4])]) -> Vec<Issue> {
                 }
             }
         }
-    } else {
-        out.push(Issue {
-            error: false,
-            text: "extend: the frame does not follow (see the other messages)".to_string(),
-        });
+    } else if let Err(why) = why {
+        out.push(Issue { error: false, text: format!("extend: the frame does not follow: {why}") });
     }
     out
 }
@@ -510,7 +591,7 @@ mod tests {
     fn a_band_adds_exactly_the_width_asked_and_folds_have_no_jumps() {
         let a = art(TS);
         let segs = segments(&a).unwrap();
-        for e in [0.0, 1.0, 37.0, 150.0, 302.0, 500.0, 717.0] {
+        for e in [0.0, 2.0, 38.0, 150.0, 302.0, 500.0, 718.0] {
             for s in &segs {
                 let Some(sp) = &s.spans else { continue };
                 let Some(p) = band_pieces(sp, 1672.0, e, false) else { panic!("{e}") };
@@ -560,7 +641,8 @@ mod tests {
         // extend_max lifts the fold limit and sets the shape instead.
         let wide = art("extend = top 492-552\nextend = bottom 405-525\nextend_max = 21:9\n");
         let e = max_extension(&wide, 1000.0);
-        assert_eq!(e, (21.0f32 / 9.0 * 679.0 - 905.0).floor());
+        // The narrow top fold takes no odd pixel, so the width is the even one below.
+        assert_eq!(e, (21.0f32 / 9.0 * 679.0 - 905.0).floor() - 1.0);
         // Tiles take any width.
         assert!(
             max_extension(&art("extend = top 556-680 tile\nextend = bottom 556-680 tile\n"), 1000.0) >= 1000.0 - 5.0
@@ -653,6 +735,27 @@ mod tests {
     }
 
     #[test]
+    fn an_image_over_a_span_keeps_its_shape_where_a_lamp_grows() {
+        let a = art(TS);
+        let (fit, aspect, _) = fit_follow(&a, true, Wide::Follow, 16.0 / 9.0, false, (3440, 1440)).unwrap();
+        let l = layout(&a, fit, 3440.0, 1440.0, aspect);
+        let s = l.fr[3] / 941.0;
+        // Over the 556-680 tile in the top band, and in the window's columns in a window row.
+        for b in [[500.0, 10.0, 700.0, 20.0], [600.0, 300.0, 200.0, 100.0]] {
+            let lamp = l.place(a.size, &[b])[0];
+            let img = l.place_images(a.size, &[b])[0];
+            assert!(lamp[2] > b[2] * s + 10.0, "the lamp grows: {lamp:?}");
+            assert!((img[2] - b[2] * s).abs() < 0.01 && (img[3] - b[3] * s).abs() < 0.01, "{img:?}");
+            let (lc, ic) = (lamp[0] + lamp[2] / 2.0, img[0] + img[2] / 2.0);
+            assert!((lc - ic).abs() < 0.01, "centred on the widened box");
+        }
+        // A rigid box is the same either way.
+        let b = [63.0, 45.0, 48.0, 104.0];
+        let (p, q) = (l.place(a.size, &[b])[0], l.place_images(a.size, &[b])[0]);
+        assert!(p.iter().zip(q).all(|(x, y)| (x - y).abs() < 1e-3), "{p:?} {q:?}");
+    }
+
+    #[test]
     fn every_row_covers_the_frame_and_reaches_its_ends() {
         for (side, wh) in [(TS, 679.0), (DR, 678.0)] {
             let a = art_h(side, wh);
@@ -714,6 +817,99 @@ mod tests {
         let tile_repeats = ((aspect * 679.0 - 905.0) / 248.0).floor() as i32 * 2;
         assert!(jumps <= tile_repeats + 4, "{jumps} jumps for {tile_repeats} tile repeats");
         assert!(backs > 10, "the folds run backwards");
+    }
+
+    #[test]
+    fn every_band_totals_the_same_width_for_any_extension() {
+        let cases: Vec<Vec<Span>> = vec![
+            vec![Span { a: 100.0, b: 150.0, tile: true }, Span { a: 300.0, b: 350.0, tile: true }],
+            vec![
+                Span { a: 100.0, b: 133.0, tile: true },
+                Span { a: 200.0, b: 233.0, tile: true },
+                Span { a: 300.0, b: 333.0, tile: true },
+            ],
+            vec![
+                Span { a: 100.0, b: 126.0, tile: false },
+                Span { a: 140.0, b: 166.0, tile: false },
+                Span { a: 180.0, b: 206.0, tile: false },
+                Span { a: 220.0, b: 246.0, tile: false },
+            ],
+            vec![Span { a: 100.0, b: 260.0, tile: false }, Span { a: 300.0, b: 340.0, tile: false }],
+            vec![
+                Span { a: 100.0, b: 150.0, tile: true },
+                Span { a: 200.0, b: 330.0, tile: false },
+                Span { a: 350.0, b: 380.0, tile: false },
+            ],
+        ];
+        for sp in &cases {
+            for e in 0..400 {
+                // Some widths cannot be taken without a stretch (None); the rest are exact.
+                if let Some(p) = band_pieces(sp, 500.0, e as f32, false) {
+                    assert!((total(&p) - (500.0 + e as f32)).abs() < 1e-3, "{sp:?} e={e}: {}", total(&p));
+                    assert!(p.iter().all(|p| p.len > 0.0), "{sp:?} e={e}: {p:?}");
+                }
+            }
+        }
+        // Two 50 px tile spans at an odd extension: 1 px each way, not 2.
+        let p = band_pieces(&cases[0], 500.0, 31.0, false).unwrap();
+        assert_eq!(total(&p), 531.0);
+        // Three spans of 33 at 50: no pixel lost.
+        let p = band_pieces(&cases[1], 500.0, 50.0, false).unwrap();
+        assert_eq!(total(&p), 550.0);
+    }
+
+    #[test]
+    fn fold_shares_are_never_negative_and_sum_to_the_extension() {
+        let sp: Vec<Span> =
+            (0..4).map(|i| Span { a: 100.0 + 40.0 * i as f32, b: 126.0 + 40.0 * i as f32, tile: false }).collect();
+        for rem in [0.0, 2.0, 4.0, 6.0, 10.0, 52.0] {
+            let sh = fold_shares(&sp, rem).unwrap();
+            assert!(sh.iter().all(|s| *s >= 0.0 && s % 2.0 == 0.0), "{rem}: {sh:?}");
+            assert_eq!(sh.iter().sum::<f32>(), rem);
+        }
+        // Narrow spans cannot take an odd pixel without a stretch; a 100+ column span can.
+        assert!(fold_shares(&sp, 3.0).is_none());
+        let wide = [Span { a: 100.0, b: 230.0, tile: false }, Span { a: 300.0, b: 326.0, tile: false }];
+        let sh = fold_shares(&wide, 7.0).unwrap();
+        assert_eq!(sh.iter().sum::<f32>(), 7.0);
+        assert!(sh[1] % 2.0 == 0.0 && sh[0] % 2.0 == 1.0, "{sh:?}");
+        // The extension drops to one the narrow folds take whole, and rows still agree.
+        let a = art("extend = top 492-518, 540-566, 600-626, 650-676\nextend = bottom 405-431, 450-476\n");
+        let e = max_extension(&a, 101.0);
+        assert!(e > 0.0 && e % 2.0 == 0.0, "{e}");
+        assert!(rows_for(&a, &segments(&a).unwrap(), e).is_some());
+    }
+
+    #[test]
+    fn a_frame_that_does_not_follow_says_why() {
+        let why = |side: &str, win: Option<[f32; 4]>| {
+            let mut a = art(side);
+            if let Some(w) = win {
+                let size = a.size;
+                let mut b = from_pixels("t", size, vec![255; size[0] * size[1] * 4], Some(w)).unwrap();
+                b.extend = a.extend.clone();
+                b.win.r = 40.0;
+                a = b;
+            }
+            lint(&a, &[]).into_iter().map(|i| i.text).collect::<Vec<_>>().join("\n")
+        };
+        let t = why("extend = top 492-552\nextend = bottom 405-525\n", Some([384.0, 0.0, 905.0, 700.0]));
+        assert!(t.contains("rounded corners"), "{t}");
+        let rows: String = (0..14).map(|i| format!("extend = {}-{} 500-560\n", 100 + i * 20, 110 + i * 20)).collect();
+        let t = why(&format!("extend = top 492-552\nextend = bottom 405-525\n{rows}"), None);
+        assert!(t.contains("more than the 12"), "{t}");
+    }
+
+    #[test]
+    fn spans_in_a_rounded_corner_are_an_error() {
+        let size = [1672usize, 941];
+        let mut a =
+            from_pixels("t", size, vec![255; size[0] * size[1] * 4], Some([384.0, 47.0, 905.0, 679.0])).unwrap();
+        a.win.r = 30.0;
+        let (sc, _) = Sidecar::parse("extend = top 390-450\nextend = bottom 405-525\n");
+        a.extend = sc.extend;
+        let e: Vec<_> = lint(&a, &[]).into_iter().filter(|i| i.error).collect();
+        assert!(e.iter().any(|i| i.text.contains("not within")), "{e:?}");
     }
 
     #[test]
