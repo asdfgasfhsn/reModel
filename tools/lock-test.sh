@@ -8,6 +8,19 @@ work=${REMODEL_LOCK_TEST_DIR:-$here/../out/scratch/lock-test}
 rm -rf "$work"; mkdir -p "$work"
 export REMODEL_LOCK_DIR="$work/locks" REMODEL_HEAVY_LOCK="$work/heavy.lock"
 unset REMODEL_LOCKS_HELD
+# macOS has no flock(1): a stand-in that locks a file for a command's time.
+if ! command -v flock >/dev/null 2>&1; then
+    mkdir -p "$work/bin"
+    cat > "$work/bin/flock" <<'EOF'
+#!/usr/bin/env python3
+import fcntl, os, subprocess, sys
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)
+fcntl.flock(fd, fcntl.LOCK_EX)
+sys.exit(subprocess.run(sys.argv[2:], pass_fds=[fd]).returncode)
+EOF
+    chmod +x "$work/bin/flock"
+    PATH="$work/bin:$PATH"
+fi
 bad=0
 ok()   { echo "ok    $1"; }
 fail() { echo "FAIL  $1"; bad=1; }
@@ -79,6 +92,7 @@ sleep 0.5
 check "build honours a hand-typed flock on heavy.lock (waits, exit 3)" test $rc = 3
 "$lock" status > "$work/s8"
 check "status shows the hand-typed holder" contains "by hand" "$work/s8"
+check "...by its process" contains "by hand.*: pid [0-9]" "$work/s8"
 "$lock" render --wait 1 -- true; rc=$?
 check "a render does not wait for heavy.lock" test $rc = 0
 wait $h

@@ -9,12 +9,16 @@
 #
 # On Linux with a systemd user session the command runs in its own scope
 # with MemoryMax=$MEMCAP and no swap (so it fails fast rather than
-# thrashing); exceeding it kills the command alone. Elsewhere (macOS,
-# Windows, no user session) it runs as is.
+# thrashing); exceeding it kills the command alone. On macOS
+# tools/capped-mac.py watches the command's memory and kills it past the
+# cap. Elsewhere (Windows, no user session) it runs as is.
 cap=${MEMCAP-8G}
 if [ -n "$cap" ] && command -v systemd-run >/dev/null 2>&1 \
     && systemd-run --user --scope --quiet true >/dev/null 2>&1; then
     exec systemd-run --user --scope --quiet --collect \
         -p MemoryMax="$cap" -p MemorySwapMax=0 -- "$@"
+fi
+if [ -n "$cap" ] && [ "$(uname)" = Darwin ] && command -v python3 >/dev/null 2>&1; then
+    exec python3 -I "$(dirname "$0")/capped-mac.py" "$cap" "$@"
 fi
 exec "$@"
