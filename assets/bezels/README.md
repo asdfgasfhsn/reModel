@@ -100,9 +100,10 @@ files are the source.
 **Provenance.** The art is original, made with the Codex CLI's image
 generation (`codex exec`, 1672x941) from the prompts below, with the black
 screen opening cut to see-through. Top Skater's art was then re-made with
-OpenAI `gpt-image-2.5-sunburst` image edits; the prompt of its outpaint
-edit (extending the art sideways, a try at side wings that is not used
-now) is last.
+OpenAI `gpt-image-2.5-sunburst` image edits: the frame was put in the middle
+of a wider canvas with its sides masked, the model redrew the whole image
+and extended it sideways, and the middle 1672x941 of the result is the art
+(the extended sides are not used). That edit's prompt is last.
 
 Each prompt asked for "no text, letters, numbers, logos, brand
 marks, signage, stickers with writing, or recognisable characters or people
@@ -133,6 +134,6 @@ Top Skater's outpaint edit (`gpt-image-2.5-sunburst`, the masked sides of a wide
 
 > Outpaint the transparent (masked) areas at the far left and far right of this 21:9 image, continuing the existing illustration outward seamlessly so the whole image reads as one wider picture. The existing middle is a neon-lit night skate bowl around a giant outdoor video screen on a steel truss, floodlight masts, chain-link fence, teal and orange striped concrete ramps with rounded steel coping, and a concrete deck with a skateboard and button lamps. Continue the quarter-pipe ramp walls curving up with the same stripes, the steel coping meeting the existing coping at exactly the same height and thickness at the join, the chain-link fence behind them at the same height and scale, and the concrete deck with its rounded steel coping edge along the bottom, level with the existing one. Match perspective, lighting, colour, grain and detail exactly at the joins. The sky above the fence is plain flat pure black. No new masts, lamps, screens or focal objects; no text, letters, numbers, logos, signage or people.
 
-These are the built-in side strips. A player's own frames and covers
-(`<data>/bezels/`, `<data>/covers/`) are separate and take precedence;
+A player's own frames and covers
+(`<data>/bezels/`, `<data>/covers/`) are separate and take precedence over the built-in frames and strips;
 see docs/bezels.md and docs/bezels-reference.md ("What is drawn").

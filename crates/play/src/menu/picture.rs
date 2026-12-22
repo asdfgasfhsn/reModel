@@ -630,8 +630,8 @@ fn bezel_section(ui: &mut egui::Ui, focus: &mut Focus, nav_mode: bool, st: &mut 
         "Auto draws the cabinet's own strips beside a 4:3 picture in a wider window. Your frames go in the bezels \
          folder (docs/bezels.md)."
     } else {
-        "Auto uses the first frame found for the game, else the strips. Or pick a file from the bezels folder. Off \
-         draws no art."
+        "Auto uses the first frame found for the game (yours, then a built-in one), else the strips. Or pick one: \
+         your files from the bezels folder, then the built-in frames. Off draws no art."
     };
     if let Some(why) = dims[0] {
         adv.dim_row(ui, "Frame", why, help);
