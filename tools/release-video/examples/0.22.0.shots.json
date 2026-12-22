@@ -1,0 +1,41 @@
+{
+  "_note": "Footage for the 0.22.0 video: replays of each game's built-in tour in the player (docs/release-video.md, Footage), with the showcase frames. $ART is the folder holding topskatr/ and kind-driving/ (the example frames).",
+  "shots": [
+    {
+      "name": "ts",
+      "game": "topskatr",
+      "tour": "expert",
+      "from": 3240,
+      "count": 300,
+      "size": "1920x1080",
+      "frame": {
+        "dir": "$ART/topskatr",
+        "name": "topskatr"
+      }
+    },
+    {
+      "name": "sr",
+      "game": "srallyc",
+      "tour": "drive",
+      "from": 2880,
+      "count": 240,
+      "size": "1920x1080",
+      "frame": {
+        "dir": "$ART/kind-driving",
+        "name": "kind-driving"
+      }
+    },
+    {
+      "name": "dy",
+      "game": "daytona",
+      "tour": "coin-start",
+      "from": 2600,
+      "count": 180,
+      "size": "1920x1080",
+      "frame": {
+        "dir": "$ART/kind-driving",
+        "name": "kind-driving"
+      }
+    }
+  ]
+}

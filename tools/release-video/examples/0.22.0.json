@@ -1,0 +1,341 @@
+{
+  "template": "release",
+  "version": "0.22.0",
+  "_note": "The 0.22.0 video: real footage (replays of the built-in tours in the player), narration by a local speech server (TTS_URL). Text is from the Unreleased section of the bezels branch; rerun the claims check when it becomes ## 0.22.0.",
+  "title": {
+    "text": "Your own bezels",
+    "src": [
+      "CHANGELOG: Your own bezels and covers (issue #27)"
+    ]
+  },
+  "repo": {
+    "text": "github.com/asdfgasfhsn/reModel",
+    "src": [
+      "README.md: From a [release](https://github.com/asdfgasfhsn/reModel/releases): put"
+    ]
+  },
+  "safe": {
+    "bottom": 160
+  },
+  "narration": {
+    "voice": "am_puck",
+    "speed": 1.1
+  },
+  "assets": {
+    "topskatr": "$ART/topskatr/topskatr.webp",
+    "kind-driving": "$ART/kind-driving/kind-driving.webp",
+    "logo": "assets/reModel-logo.png"
+  },
+  "hook": {
+    "art": "topskatr",
+    "window": {
+      "x": 441,
+      "y": 54,
+      "w": 1039,
+      "h": 780
+    },
+    "version": {
+      "text": "reModel 0.22.0",
+      "src": [
+        "=version"
+      ]
+    },
+    "headline": {
+      "text": "Bezels",
+      "src": [
+        "CHANGELOG: Bezels: frames of your own round the picture"
+      ]
+    },
+    "say": {
+      "text": "Bezels: frames of your own round the picture, lit by it and driven by the game.",
+      "src": [
+        "CHANGELOG: Bezels: frames of your own round the picture, lit by it and driven by the game"
+      ]
+    }
+  },
+  "beats": [
+    {
+      "kind": "footage",
+      "id": "top-skater",
+      "shot": "ts",
+      "safe": {
+        "bottom": 0
+      },
+      "say": {
+        "text": "In Top Skater the floodlights follow the game's speed.",
+        "src": [
+          "CHANGELOG: Wave Runner, Ski Super G, Top Skater)"
+        ]
+      },
+      "annotate": {
+        "frame": "topskatr",
+        "from": "bottom",
+        "plate": {
+          "x": 452,
+          "y": 852,
+          "w": 966,
+          "h": 226
+        },
+        "slots": 3,
+        "rows": [
+          {
+            "bind": "fl3,fr3 game.speed",
+            "slot": 0
+          },
+          {
+            "bind": "fl2,fr2 game.speed",
+            "slot": 1
+          },
+          {
+            "bind": "fl1,fr1 game.speed",
+            "slot": 2
+          }
+        ]
+      }
+    },
+    {
+      "kind": "footage",
+      "id": "sega-rally",
+      "shot": "sr",
+      "safe": {
+        "bottom": 0
+      },
+      "say": {
+        "text": "Driving games with no frame of their own use kind-driving.",
+        "src": [
+          "CHANGELOG: found by game, then the cabinet's kind (`kind-driving`"
+        ]
+      },
+      "annotate": {
+        "frame": "kind-driving",
+        "from": "side",
+        "channel": 26,
+        "plate": {
+          "x": 1040,
+          "y": 880,
+          "w": 700,
+          "h": 192
+        },
+        "slots": 2,
+        "rows": [
+          {
+            "bind": "tr1 game.speed",
+            "slot": 0
+          },
+          {
+            "bind": "tr3 game.speed",
+            "slot": 1
+          }
+        ]
+      }
+    },
+    {
+      "kind": "footage",
+      "id": "daytona",
+      "shot": "dy",
+      "safe": {
+        "bottom": 0
+      },
+      "say": {
+        "text": "Daytona USA uses the same frame, lit by its speed.",
+        "src": [
+          "CHANGELOG: (Daytona USA, Sega Rally, Sega Touring Car",
+          "CHANGELOG: found by game, then the cabinet's kind (`kind-driving`"
+        ]
+      },
+      "annotate": {
+        "frame": "kind-driving",
+        "from": "side",
+        "channel": 26,
+        "plate": {
+          "x": 1040,
+          "y": 880,
+          "w": 700,
+          "h": 192
+        },
+        "slots": 2,
+        "rows": [
+          {
+            "bind": "tr1 game.speed",
+            "slot": 0
+          },
+          {
+            "bind": "tr3 game.speed",
+            "slot": 1
+          }
+        ]
+      }
+    },
+    {
+      "kind": "terminal",
+      "id": "check",
+      "say": {
+        "text": "remodel bezel check reads a frame and its .txt, and reports the window, lamps and binds.",
+        "src": [
+          "CHANGELOG: `remodel bezel check FRAME [--game SET]` reads a frame and its `.txt` with the player's own code and reports the window, lamps, binds against a game's signals"
+        ]
+      },
+      "command": {
+        "text": "remodel bezel check topskatr.webp --game topskatr",
+        "src": [
+          "CHANGELOG: `remodel bezel check FRAME [--game SET]` reads a frame"
+        ]
+      },
+      "output": {
+        "capture": {
+          "frame": "topskatr",
+          "game": "topskatr"
+        },
+        "elide": [
+          [
+            4,
+            8
+          ],
+          [
+            10,
+            21
+          ],
+          [
+            23,
+            34
+          ],
+          [
+            37,
+            58
+          ]
+        ]
+      },
+      "key": [
+        {
+          "line": "name:",
+          "term": "name",
+          "text": {
+            "text": "whether the file name is looked up",
+            "src": [
+              "CHANGELOG: size limits and whether the file name is looked up"
+            ]
+          }
+        },
+        {
+          "line": "image:",
+          "term": "image",
+          "text": {
+            "text": "size limits",
+            "src": [
+              "CHANGELOG: size limits and whether the file name is looked up"
+            ]
+          }
+        },
+        {
+          "line": "window:",
+          "term": "window",
+          "text": {
+            "text": "the window",
+            "src": [
+              "CHANGELOG: reports the window, lamps, binds against"
+            ]
+          }
+        },
+        {
+          "line": "lamps",
+          "term": "lamps",
+          "text": {
+            "text": "the lamps",
+            "src": [
+              "CHANGELOG: reports the window, lamps, binds against"
+            ]
+          }
+        },
+        {
+          "line": "binds",
+          "term": "binds",
+          "text": {
+            "text": "binds against a game's signals",
+            "src": [
+              "CHANGELOG: binds against a game's signals"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "end": {
+    "logo": "logo",
+    "title": {
+      "text": "reModel 0.22.0",
+      "src": [
+        "=version"
+      ]
+    },
+    "rows": [
+      {
+        "label": {
+          "text": "Bezels guide",
+          "src": [
+            "docs/bezels.md: # Bezels: guide"
+          ]
+        },
+        "value": {
+          "text": "docs/bezels.md",
+          "src": [
+            "docs/bezels.md: # Bezels: guide"
+          ]
+        }
+      },
+      {
+        "label": {
+          "text": "Everything in this release",
+          "src": [
+            "README.md: [CHANGELOG.md](CHANGELOG.md): the tagged versions"
+          ]
+        },
+        "value": {
+          "text": "CHANGELOG.md",
+          "src": [
+            "README.md: [CHANGELOG.md](CHANGELOG.md): the tagged versions"
+          ]
+        }
+      },
+      {
+        "label": {
+          "text": "Source",
+          "src": [
+            "README.md: From a [release](https://github.com/asdfgasfhsn/reModel/releases): put"
+          ]
+        },
+        "value": {
+          "text": "github.com/asdfgasfhsn/reModel",
+          "src": [
+            "README.md: From a [release](https://github.com/asdfgasfhsn/reModel/releases): put"
+          ]
+        }
+      }
+    ],
+    "say": {
+      "text": "Frames draw for a game played alone or over the network.",
+      "src": [
+        "CHANGELOG: for a game played alone or over the network (`--host`, `--join`)"
+      ]
+    },
+    "limits": [
+      {
+        "text": "A same-screen link, the launcher's previews and photo mode draw none.",
+        "src": [
+          "CHANGELOG: A same-screen link, the launcher's previews and photo mode draw none"
+        ]
+      },
+      {
+        "text": "The frame text format is version 1 and may change.",
+        "src": [
+          "CHANGELOG: This sidecar format is version 1 and experimental, and may change"
+        ]
+      }
+    ],
+    "credit": {
+      "text": "Game picture: reModel's own render. Frame art: original, made for reModel.",
+      "src": [
+        "=fixed"
+      ]
+    }
+  }
+}

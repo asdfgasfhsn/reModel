@@ -10,7 +10,7 @@
 // animation, no network. Every image is shown at its own pixel size (the build
 // scales art and stills beforehand), because a browser's resampling varies run to run.
 const DATA = window.DATA, TL = window.TL;
-const BEAT = 30, FADE = 15;
+const FADE = 15;
 const W = 1920, H = 1080;
 window.VIDEO = { fps_num: 115, fps_den: 2, frames: TL.frames, width: W, height: H };
 
@@ -21,23 +21,23 @@ const outCubic = x => 1 - Math.pow(1 - x, 3);
 const pad6 = n => String(n).padStart(6, '0');
 const esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
+const SVG_TAGS = new Set(['svg', 'g']);
 function h(tag, cls, attrs = {}, html) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
+  const e = SVG_TAGS.has(tag) ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
+  if (cls) e.setAttribute('class', cls);
   for (const [k, v] of Object.entries(attrs)) {
     if (k === 'style') Object.assign(e.style, v); else e.setAttribute(k, v);
   }
   if (html != null) e.innerHTML = html;
   return e;
 }
-// Text with an optional accent word, and the brand kept in its own case.
-function rich(text, accent) {
+// Text with the brand kept in its own case and commands, signals, flags and kind names in mono.
+const CODE = /remodel(?:-play)?\s+[a-z][a-z-]*(?:\s+[a-z][a-z-]*)?|\b(?:game|event|input|lamp|session)\.[a-z0-9_]+(?:\.[a-z0-9_]+)*|(?<![\w-])--[a-z][a-z0-9-]*|\bkind-[a-z]+|\b[\w/-]+\.(?:md|txt)\b/g;
+function rich(text) {
   const brand = s => esc(s).replace(/reModel/g, '<span class="brand">reModel</span>');
-  if (accent && text.includes(accent)) {
-    const i = text.indexOf(accent);
-    return brand(text.slice(0, i)) + '<b>' + brand(accent) + '</b>' + brand(text.slice(i + accent.length));
-  }
-  return brand(text);
+  let out = '', at = 0;
+  for (const m of text.matchAll(CODE)) { out += brand(text.slice(at, m.index)) + '<code>' + esc(m[0]) + '</code>'; at = m.index + m[0].length; }
+  return out + brand(text.slice(at));
 }
 const chk = (el, role, id, extra = {}) => { el.dataset.chk = role; el.dataset.id = id; for (const [k, v] of Object.entries(extra)) el.dataset[k] = v; return el; };
 
@@ -74,109 +74,121 @@ function fixedImg(url, attrs = {}) {
   img.src = url; shownSrc.set(img, url); waits.push(img.decode());
   return img;
 }
-function captionBlock(parent, beat, id) {
-  const bottom = (DATA.safe?.bottom || 0) + 22;
-  parent.append(h('div', 'gradient', { style: { bottom: (DATA.safe?.bottom || 0) - 80 + 'px' } }));
-  const cap = h('div', 'cap', { style: { bottom: bottom + 'px' } });
-  const left = h('div', '');
-  const eb = chk(h('div', 'mono eyebrow', {}, rich(beat.eyebrow?.text || '')), 'caption', id + '.eyebrow', { cap: '1' });
-  const hd = chk(h('h2', 'disp', { 'data-min': 84 }), 'headline', id + '.headline', { cap: '1' });
-  left.append(eb, hd);
-  const det = h('div', 'mono details');
-  const lines = (beat.details || []).map((d, i) => { const s = chk(h('span', '', {}, rich(d.text)), 'detail', `${id}.detail${i}`, { cap: '1' }); det.append(s); return s; });
-  cap.append(left, det);
-  parent.append(cap);
-  const state = { cap: -1 };
-  return rf => {
-    const caps = beat.captions || [];
-    let ci = 0; caps.forEach((c, i) => { if (rf >= (c.from || 0)) ci = i; });
-    if (ci !== state.cap && caps[ci]) { state.cap = ci; hd.innerHTML = rich(caps[ci].headline.text, caps[ci].headline.accent); }
-    (beat.details || []).forEach((d, i) => lines[i].className = rf >= (d.from ?? 0) && rf < (d.to ?? 1e9) ? 'on' : '');
-    const t = outCubic(ramp(rf, -FADE, 0));
-    cap.style.opacity = t; cap.style.transform = `translateY(${(1 - t) * 50}px)`;
-  };
-}
+const sayText = (beat, fallback = '') => beat.say ? rich(beat.say.text) : fallback;
 function stamp(parent, id) {
   if (DATA.placeholder) parent.append(chk(h('div', 'mono stamp', {}, 'Placeholder footage'), 'detail', id + '.stamp'));
 }
-function titleBlock(parent, beat, id) {
-  const t = h('div', 'title');
-  t.append(chk(h('div', 'mono eyebrow', {}, rich(beat.eyebrow?.text || '')), 'detail', id + '.eyebrow'));
-  const hd = chk(h('h2', 'disp', { 'data-min': 84 }, rich(beat.headline.text, beat.headline.accent)), 'headline', id + '.headline');
-  t.append(hd); parent.append(t);
+// The spoken line under a rule at the foot of a panel scene.
+function statement(parent, beat, id, top) {
+  if (!beat.say) return;
+  parent.append(h('div', 'rulebar', { style: { top: top - 30 + 'px' } }));
+  parent.append(chk(h('p', 'statement', { style: { top: top + 'px' } }, sayText(beat)), 'text', id + '.say'));
 }
 
 // ---------------------------------------------------------------- scenes
 function sceneHook(tl) {
-  const el = h('div', 'scene bg');
+  const el = h('div', 'scene dark');
   const hk = DATA.hook;
-  let panel, fitTargets;
+  let panel;
+  const ver = chk(h('div', 'ver', {}, rich(hk.version.text)), 'detail', 'hook.version');
+  const h1 = chk(h('h1', '', { 'data-min': 84 }, rich(hk.headline.text)), 'headline', 'hook.headline');
+  const lead = chk(h('p', 'lead', { 'data-min': 40 }, rich(hk.say ? hk.say.text : hk.lead.text)), 'text', 'hook.lead');
   if (DATA.template === 'fixes') {
-    panel = chk(h('div', 'hook-card', {}), 'panel', 'hook.panel', {});
-    panel.dataset.panel = '1';
-    panel.append(chk(h('div', 'mono eyebrow', {}, rich(hk.eyebrow.text)), 'detail', 'hook.eyebrow'));
-    const h1 = chk(h('h1', 'disp', { 'data-min': 84 }, rich(hk.headline.text, hk.headline.accent)), 'headline', 'hook.headline');
-    const lead = chk(h('p', '', { 'data-min': 44 }, rich(hk.lead.text)), 'text', 'hook.lead');
-    panel.append(h1, lead);
-    el.append(panel);
-    fitTargets = [h1, lead];
+    panel = h('div', 'hook-card'); panel.dataset.panel = '1';
   } else {
     el.append(fixedImg(DATA.artUrl[hk.art], { cls: 'full' }));
     const w = hk.window;
-    panel = chk(h('div', 'hook-panel', { style: { left: w.x + 'px', top: w.y + 'px', width: w.w + 'px', height: w.h + 'px' } }), 'panel', 'hook.panel', { win: JSON.stringify(w) });
-    panel.dataset.panel = '1';
-    panel.append(chk(h('div', 'mono eyebrow', {}, rich(hk.eyebrow.text)), 'detail', 'hook.eyebrow'));
-    const h1 = chk(h('h1', 'disp', { 'data-min': 84 }, rich(hk.headline.text, hk.headline.accent)), 'headline', 'hook.headline');
-    const rule = h('div', 'rule');
-    const lead = chk(h('p', '', { 'data-min': 44 }, rich(hk.lead.text)), 'text', 'hook.lead');
-    const chips = h('div', 'chips mono');
-    const chipEls = (hk.chips || []).map((c, i) => { const e = chk(h('span', 'chip', {}, rich(c.text)), 'chip', 'hook.chip' + i); chips.append(e); return e; });
-    panel.append(h1, rule, lead, chips);
-    el.append(panel);
-    fitTargets = [h1, lead, ...chipEls];
-    el._anim = (rf) => {
-      rule.style.width = (220 + 640 * (rf === 0 ? 1 : outCubic(ramp(rf, 4, 44)))) + 'px';   // frame 0 is the poster: finished
-      chipEls.forEach((c, i) => {
-        const on = rf === 0 || (rf >= BEAT * i + 15 && rf < BEAT * i + 45);
-        c.style.background = on ? '#ffe03a' : 'transparent'; c.style.color = on ? '#0b0b12' : '#fff'; c.style.borderColor = on ? '#ffe03a' : '#fff';
-      });
-    };
+    panel = h('div', 'hook-panel', { style: { left: w.x + 'px', top: w.y + 'px', width: w.w + 'px', height: w.h + 'px' } });
+    panel.dataset.panel = '1'; panel.dataset.win = JSON.stringify(w);
+    chk(panel, 'panel', 'hook.panel', { win: JSON.stringify(w) });
   }
+  panel.append(ver, h1, lead);
+  el.append(panel);
   stamp(el, 'hook');
-  scenes.push({ tl, el, panel, fitTargets, update: rf => { el._anim && el._anim(rf); } });
+  scenes.push({ tl, el, panel, fitTargets: [h1, lead], update: () => {} });
   return el;
+}
+
+// Leaders: a thin line from each bind row to each lamp it drives, drawn from the row's own place on the page.
+function drawLeaders(svg, plate, binds, A, rowEls) {
+  const p = A.plate, cx = p.x + p.w / 2, n = { L: 0, R: 0 };
+  const sideOf = t => (t.x + t.w / 2 < cx ? 'L' : 'R');
+  A.rows.forEach(r => r.targets.forEach(t => n[sideOf(t)]++));
+  const used = { L: 0, R: 0 };
+  A.rows.forEach((r, i) => {
+    const el = rowEls[i], y = Math.round(p.y + binds.offsetTop + el.offsetTop + 16);   // the middle of the row's first line (the plate is the binds' offset parent)
+    r.targets.forEach(t => {
+      const s = sideOf(t), edge = s === 'L' ? p.x : p.x + p.w;
+      let pts;
+      if (A.from === 'side') {
+        const d = (A.channel ?? 14) + 14 * (n[s] - 1 - used[s]++), sx = s === 'L' ? t.x : t.x + t.w, sy = t.y + t.h / 2, vx = s === 'L' ? sx - d : sx + d;
+        pts = [[sx, sy], [vx, sy], [vx, y], [edge, y]];
+      } else {
+        used[s]++;
+        const x = t.x + t.w / 2;
+        pts = [[x, t.y + t.h + 6], [x, y], [edge, y]];
+      }
+      const g = h('g', '', {}); g.dataset.row = i;
+      g.innerHTML = `<polyline points="${pts.map(q => q.map(Math.round).join(',')).join(' ')}"/><rect x="${Math.round(pts[0][0]) - 4}" y="${Math.round(pts[0][1]) - 4}" width="8" height="8"/>`;
+      svg.append(g);
+    });
+  });
 }
 
 function sceneFootage(tl, beat) {
   const el = h('div', 'scene');
-  const info = DATA.shotInfo[beat.shot];
   const img = h('img', 'full', { alt: '' }); el.append(img);
-  const cap = captionBlock(el, beat, tl.id);
+  const A = beat.annotate, safe = beat.safe?.bottom ?? DATA.safe?.bottom ?? 0;
+  const lamps = A ? Object.entries(A.lamps).map(([name, b]) => ({ name, ...b })) : [];
+  const extra = { cap: '1', safe: String(safe), lamps: JSON.stringify(lamps) };
+  let svg = null, rowEls = [], leadersDone = false, plate, bindsEl = null;
+  const pos = A ? { left: A.plate.x + 'px', top: A.plate.y + 'px', width: A.plate.w + 'px', height: A.plate.h + 'px' }
+    : { left: '70px', right: '70px', bottom: safe + 22 + 'px' };
+  if (A) { svg = h('svg', 'leaders', { width: W, height: H }); el.append(svg); }
+  plate = chk(h('div', 'plate', { style: pos }), 'panel', tl.id + '.plate', extra);
+  plate.dataset.panel = '1';
+  const say = chk(h('p', 'say', {}, sayText(beat)), 'caption', tl.id + '.say', extra);
+  plate.append(say);
+  if (A) {
+    const binds = bindsEl = h('div', 'binds', { style: { height: (A.slots ?? A.rows.length) * 32 + 'px' } });
+    rowEls = A.rows.map((r, i) => { const d = chk(h('div', 'bind', { style: { top: (r.slot ?? i) * 32 + 'px' } }, esc(r.text)), 'annotation', `${tl.id}.bind${i}`, extra); binds.append(d); return d; });
+    plate.append(binds);
+  }
+  el.append(plate);
   stamp(el, tl.id);
-  scenes.push({ tl, el, update: rf => { cap(rf); return setImg(img, shotUrl(beat.shot, rf)); } });
+  scenes.push({ tl, el, update: rf => {
+    if (A && !leadersDone) { drawLeaders(svg, plate, bindsEl, A, rowEls); leadersDone = true; }
+    const t = outCubic(ramp(rf, -FADE, 0));
+    plate.style.opacity = t;
+    if (A) A.rows.forEach((r, i) => {
+      const on = outCubic(ramp(rf, r.from ?? 0, (r.from ?? 0) + 12)) * (1 - ease(ramp(rf, r.to ?? 1e9, (r.to ?? 1e9) + 12)));
+      rowEls[i].style.opacity = on;
+      svg.querySelectorAll(`g[data-row="${i}"]`).forEach(g => { g.style.opacity = on; });
+    });
+    return setImg(img, shotUrl(beat.shot, rf));
+  } });
 }
 
 function sceneCompare(tl, beat) {
-  const el = h('div', 'scene bg');
-  titleBlock(el, beat, tl.id);
-  const imgs = [], panels = [];
+  const el = h('div', 'scene dark');
+  const imgs = [];
   beat.shots.forEach((name, i) => {
     const s = DATA.shotInfo[name];
-    const x = i === 0 ? 10 : W - 10 - s.w, y = 270;
+    const x = i === 0 ? 30 : W - 30 - s.w, y = 70;
     const p = h('div', 'panel', { style: { left: x + 'px', top: y + 'px', width: s.w + 'px', height: s.h + 'px' } });
     p.dataset.panel = '1'; chk(p, 'panel', `${tl.id}.panel${i}`);
     const img = chk(h('img', '', { alt: '' }), 'media', `${tl.id}.shot${i}`); p.append(img); el.append(p);
-    const lab = chk(h('div', 'mono label', { style: { left: x + 'px', top: y + s.h + 18 + 'px' } }, rich(beat.labels?.[i]?.text || '')), 'detail', `${tl.id}.label${i}`);
-    el.append(lab); imgs.push(img); panels.push(p);
+    el.append(chk(h('div', 'label', { style: { left: x + 'px', top: y + s.h + 18 + 'px' } }, rich(beat.labels?.[i]?.text || '')), 'text', `${tl.id}.label${i}`));
+    imgs.push(img);
   });
+  statement(el, beat, tl.id, 800);
   stamp(el, tl.id);
   scenes.push({ tl, el, update: rf => Promise.all(imgs.map((img, i) => setImg(img, shotUrl(beat.shots[i], rf)))) });
 }
 
 function sceneMenu(tl, beat) {
-  const el = h('div', 'scene bg');
-  titleBlock(el, beat, tl.id);
-  const px = beat.panel || { x: 760, y: 270, w: 1090, h: 700 };
+  const el = h('div', 'scene dark');
+  const px = beat.panel || { x: 380, y: 50, w: 1160, h: 700 };
   const p = h('div', 'panel', { style: { left: px.x + 'px', top: px.y + 'px', width: px.w + 'px', height: px.h + 'px' } });
   p.dataset.panel = '1'; chk(p, 'panel', tl.id + '.panel');
   const imgs = beat._stills.map((s, i) => {
@@ -185,7 +197,7 @@ function sceneMenu(tl, beat) {
   });
   const hls = (beat.highlights || []).map((r, i) => { const d = h('div', 'hl', { style: { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' } }); chk(d, 'media', `${tl.id}.hl${i}`); p.append(d); return d; });
   el.append(p);
-  if (beat.note) el.append(chk(h('div', 'mono', { style: { position: 'absolute', left: '70px', top: '420px', width: '620px', fontSize: '36px', lineHeight: 1.4 } }, rich(beat.note.text)), 'detail', tl.id + '.note'));
+  statement(el, beat, tl.id, 830);
   stamp(el, tl.id);
   scenes.push({ tl, el, update: rf => {
     const swap = beat._stills.length > 1 ? beat.swapAt ?? Math.floor(tl.frames / 2) : 1e9;
@@ -196,49 +208,63 @@ function sceneMenu(tl, beat) {
   } });
 }
 
+// A terminal showing the command's real output, with a numbered key beside it.
 function sceneTerminal(tl, beat) {
-  const el = h('div', 'scene bg');
-  titleBlock(el, beat, tl.id);
-  const px = beat.panel || { x: 70, y: 290, w: 1780, h: 680 };
-  const p = h('div', 'panel', { style: { left: px.x + 'px', top: px.y + 'px', width: px.w + 'px', height: px.h + 'px' } });
-  p.dataset.panel = '1'; chk(p, 'panel', tl.id + '.panel');
-  const t = chk(h('div', 'mono term', { style: { width: px.w + 'px', height: px.h + 'px' } }), 'detail', tl.id + '.text');
-  p.append(t); el.append(p);
-  const cmd = '$ ' + beat.command.text, lines = beat.output.lines;
+  const el = h('div', 'scene dark');
+  const out = beat.output.lines, keys = beat._keys;       // keys: [{ line, term, text }] (build resolved the output line of each)
+  const px = { x: 60, y: 40, w: 1230, h: 780 };
+  const term = chk(h('div', 'term', { style: { left: px.x + 'px', top: px.y + 'px', width: px.w + 'px', height: px.h + 'px' } }), 'annotation', tl.id + '.text');
+  term.dataset.panel = '1';
+  el.append(term);
+  const tab = h('table', 'key', { style: { left: '1350px', top: px.y + 'px', width: '510px' } });
+  const rows = keys.map((k, i) => {
+    const tr = h('tr', '', {});
+    tr.append(h('td', '', {}, `<span class="n">${i + 1}</span>`), chk(h('td', 't', {}, esc(k.term)), 'annotation', `${tl.id}.key${i}.term`), chk(h('td', 'd', {}, rich(k.text.text)), 'detail', `${tl.id}.key${i}`));
+    tab.append(tr); return tr;
+  });
+  el.append(tab);
+  statement(el, beat, tl.id, 870);
+  const cmd = '$ ' + beat.command.text;
+  const typeEnd = 15 + cmd.length * 2;
+  const lastLine = tl.frames - 40;
+  const gap = Math.max(2, Math.min(15, Math.floor((lastLine - typeEnd - 10) / Math.max(1, out.length))));
+  const lineAt = i => typeEnd + 10 + i * gap;
   stamp(el, tl.id);
   scenes.push({ tl, el, update: rf => {
     const typed = Math.min(cmd.length, Math.max(0, Math.floor((rf - 15) / 2)));
-    const shownLines = typed < cmd.length ? 0 : Math.min(lines.length, 1 + Math.floor((rf - 15 - cmd.length * 2) / 15));
-    let html = `<span class="prompt">${esc(cmd.slice(0, typed))}</span>`;
-    if (typed >= cmd.length) html += '\n' + lines.slice(0, Math.max(0, shownLines)).map(l => `<span class="out">${esc(l)}</span>`).join('\n');
-    else html += '<span class="cursor"> </span>';
-    t.innerHTML = html;
+    let html = `<div class="ln">${esc(cmd.slice(0, typed))}${typed < cmd.length ? '<span class="cursor"> </span>' : ''}</div>`;
+    if (typed >= cmd.length) out.forEach((l, i) => {
+      if (rf < lineAt(i)) return;
+      const k = keys.findIndex(x => x.line === i);
+      html += `<div class="ln">${k >= 0 ? `<span class="n">${k + 1}</span>` : ''}${esc(l) || ' '}</div>`;
+    });
+    term.innerHTML = html;
+    rows.forEach((tr, i) => { tr.style.opacity = rf >= lineAt(keys[i].line) ? 1 : 0.0; });
   } });
 }
 
 function sceneList(tl, beat) {
-  const el = h('div', 'scene bg');
-  titleBlock(el, beat, tl.id);
-  const rows = h('div', 'rows');
-  const re = beat.rows.map((r, i) => { const e = chk(h('div', 'row', { 'data-min': 44 }, rich(r.text)), 'text', `${tl.id}.row${i}`); rows.append(e); return e; });
-  rows.dataset.panel = '1'; rows.style.height = (H - 290 - 60) + 'px';
-  el.append(rows);
+  const el = h('div', 'scene dark');
+  const tab = h('table', 'tab', { style: { left: '120px', top: '150px', width: '1680px' } });
+  const re = beat.rows.map((r, i) => { const tr = h('tr', '', {}); tr.append(chk(h('td', '', { 'data-min': 40 }, rich(r.text)), 'text', `${tl.id}.row${i}`)); tab.append(tr); return tr; });
+  el.append(tab);
+  statement(el, beat, tl.id, 830);
   stamp(el, tl.id);
-  scenes.push({ tl, el, update: rf => re.forEach((e, i) => { const t = outCubic(ramp(rf, 20 + i * 15, 35 + i * 15)); e.style.opacity = t; e.style.transform = `translateX(${(1 - t) * 60}px)`; }) });
+  scenes.push({ tl, el, update: rf => re.forEach((e, i) => { e.style.opacity = outCubic(ramp(rf, 12 + i * 15, 27 + i * 15)); }) });
 }
 
 function sceneEnd(tl) {
   const e = DATA.end;
-  const el = h('div', 'scene end');
-  if (e.art) el.append(fixedImg(DATA.artUrl[e.art], { cls: 'art' }));
+  const el = h('div', 'scene end dark');
   el.dataset.panel = '1';
-  el.append(chk(h('div', 'mono eyebrow', {}, rich(e.eyebrow.text)), 'detail', 'end.eyebrow'));
-  el.append(chk(h('h1', 'disp', { 'data-min': 84 }, rich(e.title.text)), 'headline', 'end.title'));
-  const lines = e.lines.map((l, i) => chk(h('p', '', {}, rich(l.text)), 'text', 'end.line' + i));
-  el.append(...lines);
-  el.append(chk(h('div', 'mono url', {}, rich(e.url.text)), 'detail', 'end.url'));
-  (e.limits || []).forEach((l, i) => el.append(chk(h('p', '', { style: { marginTop: i ? '8px' : '34px', fontSize: '44px', color: '#cfe2ff' } }, rich(l.text)), 'text', 'end.limit' + i)));
-  el.append(chk(h('div', 'mono foot', {}, rich(e.credit.text)), 'detail', 'end.credit'));
+  if (e.logo) el.append(fixedImg(DATA.artUrl[e.logo], { cls: 'logo' }));
+  el.append(chk(h('h1', '', { 'data-min': 84 }, rich(e.title.text)), 'headline', 'end.title'));
+  const tab = h('table', '');
+  (e.rows || []).forEach((r, i) => { const tr = h('tr', ''); tr.append(chk(h('td', '', {}, rich(r.label.text)), 'text', `end.row${i}.label`), chk(h('td', '', {}, rich(r.value.text)), 'detail', `end.row${i}.value`)); tab.append(tr); });
+  el.append(tab);
+  const notes = [...(e.say ? [e.say] : []), ...(e.limits || [])];
+  notes.forEach((l, i) => el.append(chk(h('p', 'note', { style: { marginTop: i ? '10px' : '0' } }, rich(l.text)), 'text', 'end.note' + i)));
+  el.append(chk(h('p', 'cred', {}, rich(e.credit.text)), 'detail', 'end.credit'));
   stamp(el, 'end');
   scenes.push({ tl, el, update: () => {} });
 }
@@ -262,12 +288,7 @@ window.renderAt = function (f) {
     const vis = f >= from && !covered;
     s.el.style.display = vis ? '' : 'none';
     if (!vis) return;
-    const last = i === scenes.length - 1;
-    if (i > 0) {
-      const t = outCubic(ramp(f, s.tl.start - FADE, s.tl.start));
-      if (last) { s.el.style.opacity = 1; s.el.style.transform = t >= 1 ? '' : `translateX(${(1 - t) * W}px)`; }
-      else { s.el.style.opacity = ease(ramp(f, s.tl.start - FADE, s.tl.start)); s.el.style.transform = ''; }
-    }
+    if (i > 0) s.el.style.opacity = ease(ramp(f, s.tl.start - FADE, s.tl.start));
     const r = s.update(f - s.tl.start);
     if (r) need.push(r);
   });
@@ -284,6 +305,8 @@ window.LAYOUT = function () {
     return { id: e.dataset.id, role: e.dataset.chk, cap: e.dataset.cap === '1', rect: rect(e),
       panel: own ? null : (e.hasAttribute('data-panel') ? rect(e) : pe ? rect(pe) : null),
       win: e.dataset.win ? JSON.parse(e.dataset.win) : null,
+      safeBottom: e.dataset.safe != null ? +e.dataset.safe : undefined,
+      lamps: e.dataset.lamps ? JSON.parse(e.dataset.lamps) : undefined,
       fontSize: parseFloat(cs.fontSize), text: e.textContent, rendered: e.innerText,
       // line boxes of tight display type overshoot a little; that is not a spill
       overflow: e.dataset.chk !== 'media' && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + (e.dataset.chk === 'panel' ? 30 : Math.max(1, 0.2 * parseFloat(cs.fontSize)))) };
@@ -291,9 +314,8 @@ window.LAYOUT = function () {
 };
 
 window.ready = Promise.all([
-  document.fonts.load('italic 900 100px "Barlow Condensed"'),
-  document.fonts.load('600 50px "Barlow Condensed"'),
-  document.fonts.load('500 25px "IBM Plex Mono"'),
+  document.fonts.load('700 100px Archivo'), document.fonts.load('500 38px Archivo'), document.fonts.load('400 38px Archivo'),
+  document.fonts.load('400 25px "IBM Plex Mono"'), document.fonts.load('500 25px "IBM Plex Mono"'),
   ...waits,
 ]).then(async () => {
   await renderAt(0);

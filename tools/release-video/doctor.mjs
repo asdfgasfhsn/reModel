@@ -1,11 +1,12 @@
 // make release-video-doctor: checks the tools a release video needs and fetches
 // what is missing into out/release-video/cache/ (git-ignored): a pinned
-// chrome-headless-shell and three OFL fonts, each verified against the hash in
+// chrome-headless-shell and the OFL fonts, each verified against the hash in
 // pins.json. Requests are plain GETs of the pinned URLs: nothing about the
 // project is sent. Exit 0 when everything is in place, 1 otherwise.
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, chmodSync } from 'node:fs';
+import { ttsUrl } from './lib/tts.mjs';
 import { CACHE, pins, chromePath, fontDir, chromeMarker, sha256File } from './lib/paths.mjs';
 
 const sha = buf => createHash('sha256').update(buf).digest('hex');
@@ -64,6 +65,15 @@ if (existsSync(chromePath()) && chromeMarker()?.zip === p.chrome.sha256 && chrom
     } catch (e) { bad('chrome-headless-shell', 'unpack failed: ' + e.message); }
   }
 } else ok('chrome-headless-shell', `CHROME=${process.env.CHROME} (not the pinned build)`);
+
+// Narration is optional: TTS_URL names a local OpenAI-style speech server (Kokoro). Not having it is a note, not a problem.
+if (process.env.TTS_URL) {
+  try {
+    const base = ttsUrl();
+    const r = await fetch(`${base}/v1/models`, { signal: AbortSignal.timeout(5000) });
+    r.ok ? ok('speech server', `${base} answers`) : console.log(`  note     speech server ${base} answered HTTP ${r.status}; the build will fail narrating`);
+  } catch (e) { console.log(`  note     speech server not reachable (${e.message}); the build will fail narrating`); }
+} else console.log('  note     TTS_URL is not set: videos will be silent (set TTS_URL=http://HOST:PORT for narration)');
 
 console.log(problems.length ? `\n${problems.length} problem(s); fix them and run again.` : '\nall in place.');
 process.exit(problems.length ? 1 : 0);

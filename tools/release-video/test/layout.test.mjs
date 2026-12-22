@@ -10,8 +10,8 @@ const panel = { x: 100, y: 100, w: 800, h: 600 };
 const item = (o = {}) => ({ id: 't', role: 'text', rect: { x: 120, y: 120, w: 300, h: 60 }, panel, fontSize: 56, text: 'x', rendered: 'x', ...o });
 
 test('an element inside its panel passes', () => assert.deepEqual(checkLayout([item()]), []));
-test('a chip spilling out of its panel fails', () => {
-  const v = checkLayout([item({ role: 'chip', fontSize: 31, rect: { x: 700, y: 120, w: 300, h: 40 } })]);
+test('an annotation spilling out of its panel fails', () => {
+  const v = checkLayout([item({ role: 'annotation', fontSize: 24, rect: { x: 700, y: 120, w: 300, h: 40 } })]);
   assert.match(v[0], /crosses its panel/);
 });
 test('an element past the frame edge fails', () => assert.match(checkLayout([item({ panel: null, rect: { x: 1800, y: 10, w: 200, h: 40 } })])[0], /frame edge/));
@@ -21,6 +21,7 @@ test('an element outside the see-through window fails', () => {
 test('text under the minimum size fails, per role', () => {
   assert.match(checkLayout([item({ role: 'headline', fontSize: 70 })])[0], /minimum 84/);
   assert.match(checkLayout([item({ role: 'detail', fontSize: 26 })])[0], /minimum 30/);
+  assert.match(checkLayout([item({ role: 'annotation', fontSize: 20 })])[0], /minimum 24/);
   assert.deepEqual(checkLayout([item({ role: 'detail', fontSize: 30 })]), []);
 });
 test('a caption must stay out of the safe area at the bottom', () => {
@@ -28,12 +29,33 @@ test('a caption must stay out of the safe area at the bottom', () => {
   assert.match(checkLayout([cap(780)], { safeBottom: 246 })[0], /lamps/);
   assert.deepEqual(checkLayout([cap(700)], { safeBottom: 246 }), []);
 });
+test('a beat can set its own safe area, and a caption must stay off every lamp', () => {
+  const cap = (y, o = {}) => item({ cap: true, panel: null, rect: { x: 400, y, w: 900, h: 100 }, ...o });
+  assert.deepEqual(checkLayout([cap(900, { safeBottom: 0 })], { safeBottom: 246 }), []);
+  const lamp = { name: 'dl', x: 500, y: 930, w: 70, h: 70 };
+  assert.match(checkLayout([cap(900, { safeBottom: 0, lamps: [lamp] })])[0], /covers lamp dl/);
+  assert.deepEqual(checkLayout([cap(700, { safeBottom: 0, lamps: [lamp] })]), []);
+});
 test('the brand must keep its case', () => {
   assert.match(checkLayout([item({ role: 'headline', fontSize: 100, text: 'reModel 0.22', rendered: 'REMODEL 0.22' })])[0], /must read reModel/);
   assert.deepEqual(checkLayout([item({ role: 'headline', fontSize: 100, text: 'reModel', rendered: 'reModel' })]), []);
 });
 test('overflow of an element is reported', () => assert.match(checkLayout([item({ overflow: true })])[0], /overflows/));
 
+test('timeline: speech sets the length, rounded up to whole beats, never below the beat\'s own bars', () => {
+  const data = { hook: { bars: 1, say: { text: 'a b c' } }, beats: [{ kind: 'footage', id: 'x', say: { text: 'a' } }, { kind: 'list', id: 'y', bars: 2, say: { text: 'a' } }], end: {} };
+  const tl = timeline(data, { hook: 1, x: 5, y: 1 });
+  assert.equal(tl.scenes[0].frames, 120);                    // 0.3 + 1 + 0.5 s = 104 frames, under the 1 bar minimum
+  assert.equal(tl.scenes[1].frames, Math.ceil((0.3 + 5 + 0.5) * 57.5 / 30) * 30);   // 5 s of speech
+  assert.equal(tl.scenes[1].frames % 30, 0);
+  assert.equal(tl.scenes[2].frames, 240);                    // its own 2 bars hold
+  assert.equal(tl.scenes[1].say.from, Math.ceil(0.3 * 57.5));
+  assert.equal(tl.scenes[3].frames, 120);                    // no say, no bars: the default 1 bar
+});
+test('timeline: without audio the speech is estimated from the words', () => {
+  const tl = timeline({ hook: { say: { text: 'one two three four five six seven eight' } }, beats: [], end: {} });
+  assert.ok(tl.scenes[0].frames >= 120 && !tl.scenes[0].say.real);
+});
 test('timeline: beats on the beat grid, 120 frames a bar', () => {
   const tl = timeline({ hook: { bars: 1.5 }, beats: [{ kind: 'footage', bars: 2.5 }, { kind: 'list', bars: 1.5 }], end: { bars: 1 } });
   assert.equal(tl.frames, 6.5 * 120);
@@ -45,7 +67,7 @@ test('timeline: beats on the beat grid, 120 frames a bar', () => {
   assert.equal(settled(tl, 180), true);
 });
 test('shots file validation', () => {
-  assert.deepEqual(validateShots({ shots: [{ name: 'a', game: 'g', input: '', from: 0, count: 10, size: '1920x1080' }] }), []);
+  assert.deepEqual(validateShots({ shots: [{ name: 'a', game: 'g', tour: 'expert', from: 0, count: 10, size: '1920x1080', frame: { dir: 'd', name: 'f' } }] }), []);
   assert.ok(validateShots({ shots: [{ name: 'A', count: 0, size: 'x' }] }).length >= 3);
 });
 test('every scene start must be on the beat grid', () => {

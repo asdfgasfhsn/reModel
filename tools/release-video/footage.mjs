@@ -1,7 +1,7 @@
 // Footage frames: check that a shot's frame folder is complete, or draw stand-in
 // frames for a placeholder shot so the pipeline runs without game footage.
-// The real capture stage (remodel-play --shot-frames on a headless sway) is a
-// later stage; it writes the same folders. Frames are never committed.
+// The real capture stage is shoot.mjs (remodel-play --shot-frames on a headless sway);
+// it writes the same folders. Frames are never committed.
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { parseSize } from './lib/shots.mjs';

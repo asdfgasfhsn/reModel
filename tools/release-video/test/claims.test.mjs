@@ -98,3 +98,19 @@ test('the version section is found by number or as Unreleased', () => {
   assert.equal(extractSection(CHANGELOG, '0.22.0'), null);
   assert.ok(!extractSection(CHANGELOG, '0.22.0', true).includes('oldsignal'));
 });
+
+test('a say line is a claim like any other: it needs a src, and its fragment must be in the section', () => {
+  const ok = { version: '0.22.0', beats: [{ say: { text: 'Top Skater has a wipe-out signal.', src: ['CHANGELOG: `game.wipeout` for Top Skater'] } }] };
+  const r = run(ok);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.table[0].path, '$.beats[0].say');
+  assert.match(run({ version: '0.22.0', beats: [{ say: { text: 'Anything.' } }] }).errors[0], /no src/);
+  assert.match(run({ version: '0.22.0', beats: [{ say: { text: 'Top Skater.', src: ['CHANGELOG: `game.nothing` for Top Skater'] } }] }).errors[0], /not in the Unreleased section/);
+});
+test('a spoken comparative or an unsourced signal or game fails like a written one', () => {
+  const say = (text, src = ['CHANGELOG: `game.wipeout` for Top Skater']) => run({ version: '0.22.0', hook: { say: { text, src } } }).errors.join('|');
+  assert.match(say('Top Skater is the best game.'), /comparative/);
+  assert.match(say('Top Skater has game.rpm.'), /signal "game.rpm"/);
+  assert.match(say('Virtua Fighter 2 as well as Top Skater.'), /game "Virtua Fighter 2"/);
+  assert.match(say('Remodel check.'), /spelled reModel/);
+});

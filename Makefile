@@ -1176,22 +1176,25 @@ RV_DATA ?= $(or $(DATA),tools/release-video/releases/$(VERSION).json)
 # With DATA= and no VERSION=, the version (and so the output folder) comes from the data file.
 RV_VERSION = $(or $(VERSION),$(shell sed -n 's/^ *"version": *"\([0-9.]*\)".*/\1/p' $(RV_DATA) 2>/dev/null | head -1))
 RV_OUT  ?= out/release-video/$(RV_VERSION)
-RV_ARGS  = $(RV_DATA) --out $(RV_OUT) $(if $(SHOTS),--shots $(SHOTS)) $(if $(REF),--ref $(REF)) $(if $(UNRELEASED),--unreleased) $(if $(ALLOW_PLACEHOLDER),--allow-placeholder) $(if $(MAX_MB),--max-mb $(MAX_MB))
+# The footage stage runs the release binaries (docs/release-video.md, Footage); REMODEL_BIN and REMODEL_PLAY_BIN override.
+export REMODEL_BIN ?= $(abspath $(REMODEL))
+export REMODEL_PLAY_BIN ?= $(abspath $(PLAY))
+RV_ARGS  = $(RV_DATA) --out $(RV_OUT) $(if $(SHOTS),--shots $(SHOTS)) $(if $(REF),--ref $(REF)) $(if $(UNRELEASED),--unreleased) $(if $(ALLOW_PLACEHOLDER),--allow-placeholder) $(if $(SILENT),--silent) $(if $(NO_FOOTAGE),--no-footage) $(if $(MAX_MB),--max-mb $(MAX_MB))
 
-release-video-doctor: ## Check node, ffmpeg and ImageMagick, and fetch into out/release-video/cache/ the pinned chrome-headless-shell and three OFL fonts (hashes verified; no project details are sent)
+release-video-doctor: ## Check node, ffmpeg and ImageMagick, and fetch into out/release-video/cache/ the pinned chrome-headless-shell and the OFL fonts (Archivo, IBM Plex Mono; hashes verified; no project details are sent), and say whether TTS_URL (the narration server) answers
 	@node tools/release-video/doctor.mjs
 
-release-video-test: ## The release-video tests (claims check, layout checks, timeline, shots, youtube text): node's test runner, no network, a second; not part of check (it needs node, which the rest of check does not)
+release-video-test: ## The release-video tests (claims check incl. say lines, layout checks, timeline and speech timing, TTS cache, footage shots and commands, frame text, subtitles, youtube text): node's test runner, no network, a second; not part of check (it needs node, which the rest of check does not)
 	@cd tools/release-video && node --test test/
 
 release-video-claims: ## The claims check alone for VERSION (DATA=, REF=GITREF, UNRELEASED=1): every on-screen string must carry a src found word for word in that version's CHANGELOG section or a docs file
 	@node tools/release-video/claims.mjs $(RV_DATA) $(if $(REF),--ref $(REF)) $(if $(UNRELEASED),--unreleased) --out $(RV_OUT)/claims.txt
 
-release-video-stills: ## Build the page for VERSION, capture about a dozen frames, check the layout (nothing crosses its panel, the frame window or the safe area; text above the minimum size; the brand keeps its case; three frames recapture identically) and write sheet.png and sheet-phone.png under RV_OUT (default out/release-video/VERSION) (needs release-video-doctor; ALLOW_PLACEHOLDER=1 for stand-in footage, ART=DIR for frame art)
+release-video-stills: ## Build the page for VERSION (runs the footage stage for shots whose folders are missing, fetches or reuses the narration audio), capture about a dozen frames, check the layout (nothing crosses its panel, the frame window, the safe area or a lamp; text above the minimum size; the brand keeps its case; three frames recapture identically) and write sheet.png and sheet-phone.png under RV_OUT (default out/release-video/VERSION) (needs release-video-doctor and, for real footage, release builds of remodel and remodel-play (REMODEL_BIN, REMODEL_PLAY_BIN); ALLOW_PLACEHOLDER=1 for stand-in footage, ART=DIR for frame art, TTS_URL=http://HOST:PORT for narration, SILENT=1 to skip it)
 	@test -n "$(RV_DATA)" -a -f "$(RV_DATA)" || { echo "release-video-stills: no data object $(RV_DATA); set VERSION=x.y.z or DATA=FILE"; exit 2; }
 	node tools/release-video/stills.mjs $(RV_ARGS)
 
-release-video: ## Make the release video for VERSION: stills check, then every frame captured into ffmpeg (H.264, 1920x1080, 57.5 fps, silent; MUSIC=1 is reserved), the poster, youtube.txt (title, description; no chapters) and report.txt under RV_OUT; the owner uploads it by hand. Options as release-video-stills, plus MAX_MB
+release-video: ## Make the release video for VERSION: stills check, then every frame captured into ffmpeg (H.264, 1920x1080, 57.5 fps, with the narration as one AAC 48 kHz track when TTS_URL is set and silent otherwise; MUSIC=1 is refused), the poster, a .srt of the narration, youtube.txt (title, description; no chapters) and report.txt under RV_OUT; the owner uploads it by hand. Options as release-video-stills, plus MAX_MB
 	@test -n "$(RV_DATA)" -a -f "$(RV_DATA)" || { echo "release-video: no data object $(RV_DATA); set VERSION=x.y.z or DATA=FILE"; exit 2; }
 	node tools/release-video/render.mjs $(RV_ARGS)
 
