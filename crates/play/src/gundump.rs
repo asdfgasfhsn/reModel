@@ -220,7 +220,11 @@ impl Log {
 
     fn step(&mut self, step: Step, text: &str, now: Instant) {
         self.keys = step == Step::Buttons;
-        self.all.iter_mut().for_each(|p| p.sum = [0.0; 2]);
+        for p in &mut self.all {
+            p.sum = [0.0; 2];
+            // (A key still down is let go unseen: its next press counts.)
+            p.held.clear();
+        }
         self.say(now, format!("== {text}"));
     }
 
@@ -575,7 +579,13 @@ impl ApplicationHandler<crate::Wake> for App {
                 return el.exit();
             }
         };
-        let o = crate::open_gpu(el, &window, false, false);
+        let o = match crate::try_open_gpu(el, &window, false, false) {
+            Ok(o) => o,
+            Err(e) => {
+                self.failed = Some(e.trim_end_matches([':', ' ']).to_string());
+                return el.exit();
+            }
+        };
         let size = window.inner_size();
         let Some(config) = o.surface.get_default_config(&o.adapter, size.width.max(1), size.height.max(1)) else {
             self.failed = Some("the graphics card can't draw to the window".into());
@@ -914,6 +924,14 @@ mod tests {
         assert!(!text.contains("KeyQ") && !text.contains("KeyW"), "{text}");
         assert_eq!((text.matches("key Digit5 down").count(), text.matches("key Digit5 up").count()), (1, 1), "{text}");
         assert!(text.contains("keys Digit5") && text.contains("2 key presses in the other steps"), "{text}");
+        // Held past the end of its step, it is seen again in the next round.
+        for round in 1..=2 {
+            log.step(Step::Buttons, "buttons", now);
+            log.event(0, &key(KeyCode::KeyG, down), now);
+            log.step(Step::Still, "still", now);
+            log.event(0, &key(KeyCode::KeyG, up), now);
+            assert_eq!(log.out.iter().filter(|l| l.contains("key KeyG down")).count(), round);
+        }
     }
 
     #[test]
