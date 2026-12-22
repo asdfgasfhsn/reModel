@@ -134,7 +134,12 @@ struct Placement {
 }
 
 impl Placement {
-    fn parse(size: [u32; 2], aspect: Option<&str>, wide: Option<&str>, fill: Option<&str>) -> Result<Placement, String> {
+    fn parse(
+        size: [u32; 2],
+        aspect: Option<&str>,
+        wide: Option<&str>,
+        fill: Option<&str>,
+    ) -> Result<Placement, String> {
         use bezel::layout::{AspectRule, Wide};
         let aspect = match aspect.unwrap_or("fit") {
             "fit" => Ok(AspectRule::Fit),
@@ -206,11 +211,8 @@ fn placement_json(frame: &std::path::Path, o: &Placement) -> Result<String, Stri
     j.insert("capped".into(), json!(capped));
 
     // The wings and the marquee, as the player loads them (same files, shape checks and scaling).
-    let wing_loaded = side
-        .wings
-        .iter()
-        .flatten()
-        .any(|wg| bezel::frame::load_extra(dir, &wg.file, bezel::frame::WING_SHAPE).is_ok());
+    let wing_loaded =
+        side.wings.iter().flatten().any(|wg| bezel::frame::load_extra(dir, &wg.file, bezel::frame::WING_SHAPE).is_ok());
     let marquee = side
         .marquee
         .as_deref()
@@ -439,7 +441,10 @@ mod tests {
         assert_eq!(j["lamps"]["a"], serde_json::json!({ "x": 20.0, "y": 120.0, "w": 40.0, "h": 80.0 }));
         // A lamp inside the picture is not drawn.
         assert!(j["lamps"].get("hid").is_none());
-        assert_eq!((j["wings"].as_bool(), j["marquee"].as_bool(), j["top"].as_f64()), (Some(false), Some(false), Some(0.0)));
+        assert_eq!(
+            (j["wings"].as_bool(), j["marquee"].as_bool(), j["top"].as_f64()),
+            (Some(false), Some(false), Some(0.0))
+        );
     }
 
     #[test]
@@ -462,11 +467,15 @@ mod tests {
         let txt = format!("{TXT}wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
         let (_d, p) = frame("marquee", &txt);
         let j = json(&p, [3840, 1080], None, Some("stretch"));
-        assert_eq!((j["capped"].as_bool(), j["wings"].as_bool(), j["marquee"].as_bool()), (Some(true), Some(true), Some(true)));
+        assert_eq!(
+            (j["capped"].as_bool(), j["wings"].as_bool(), j["marquee"].as_bool()),
+            (Some(true), Some(true), Some(true))
+        );
         // The player's rule: the lesser of 12% of the height and 0.6 of the frame's width over
         // the sign's shape (10:1), whole pixels, with the frame laid out in what is left below.
         let (art, side, _) = bezel::frame::load_art_notes(&p).unwrap();
-        let (fit, aspect) = bezel::layout::fit_for(&art.win, side.stretch, bezel::layout::Wide::Stretch, 32.0 / 9.0).unwrap();
+        let (fit, aspect) =
+            bezel::layout::fit_for(&art.win, side.stretch, bezel::layout::Wide::Stretch, 32.0 / 9.0).unwrap();
         let fr_w = bezel::layout::layout(&art, fit, 3840.0, 1080.0, aspect).fr[2];
         let want = (1080.0f32 * 0.12).min(fr_w * 0.6 / 10.0).floor();
         assert!(want >= 1.0);
