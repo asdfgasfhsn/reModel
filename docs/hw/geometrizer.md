@@ -315,6 +315,59 @@ Window-space Y runs upward: sy = 512 − wy.
   value is a large constant (*Unconfirmed: to be re-derived (provenance review)*; a
   list whose first polygon uses the "previous z" key would confirm it).
 
+### 4.6 Equal and nearly equal sort keys: what the games show (2026-12-23)
+Found with `remodel flicker-check` on the games, reModel's current rule being the
+stream's 24-bit z, the later polygon on top of an equal key. "Step" is one step of a
+32-bit float; the stream's 24-bit float drops 8 bits, so its step is 256 of them.
+
+- *Confirmed (by running it):* `srallyc`'s flickering windows (issue #56) are **two
+  polygons of one model whose keys tie**, not a depth fight. Both sort by max z. The
+  window comes before its wall in the list, and its key is nearer by about 0.0009 at 47.17,
+  240 steps: less than one step of the stream. The car's idle movement makes them round to
+  one value in 16 of 490 frames, and the wall, later in the list, covers the window. Two of
+  those frames follow each other, so it goes 15 times. The same frames and polygons on the
+  software renderer, an NVIDIA and an Intel GPU, with the depth buffer on or off (the pair
+  is one group, which keeps the sort's order). Before the stream's truncation the wall is
+  farther in all 490 frames. Four more such decals, on another model there, tie in every frame
+  looked at, so they never show. Reproduce: `make flicker-check GAME=srallyc SEQ_FROM=2850 SEQ_FRAMES=490`.
+- *Confirmed (by running them):* **a polygon with the "previous z" key is meant to show
+  over the one before it.** Counted over coin-start runs, decals inside a larger opaque
+  polygon of their model: 451 of 451 such pairs come after their surface in the list
+  (28 on 2A, 24 on 2B, 399 on 2C; eight games), none before it. So of equal keys the later polygon shows, at least there.
+- *Confirmed (by running it):* the earlier polygon on top of every equal key is wrong in
+  `srallyc` too: it brings the windows back and loses the lettering of a trackside board.
+- *Not evidence either way:* pairs with keys of their own that are equal at full precision
+  split evenly (796 with the decal later, 709 earlier); most only share a far edge.
+- *Confirmed (by running them):* **sorting on the full 32-bit z is worse.** Polygons that
+  share their farthest corner differ by a step or so of rounding, which 24 bits hide:
+  order flips under a moving camera went from 2,834 to 253,949 pixels in `dynamcop` and from
+  4,328 to 15,463 in `motoraid` (200 frames each), both 2A like `srallyc`. None of the
+  nine key widths tried from 10 to 23 bits suits all three.
+- *Confirmed (by running them):* taking keys as equal when they are **less than 32 steps
+  apart at full precision** (the later on top, otherwise the farther first) has no flips in
+  `srallyc`'s 490 frames, shows the seven decals that tie there, and over 250 frames of each
+  of 31 games removes `sgt24h`'s (39,897 to 0 pixels, moving), most of `waverunr`'s, `vcop2`'s
+  and `indy500`'s, with the rest level or better (`vf2`, `von`, `rchase2` up by less than 1%).
+  64 flips as little but ties two of the seven windows again. It is a rule that fits, **not a finding about the board**.
+- *Unconfirmed:* what the boards do. On 2B and 2C the uploaded geometrizer program itself
+  drops the 8 bits, so their rasteriser never sees them, and `sgt24h` (2B) may flicker on
+  the cabinet or be sorted by a rule not known yet. The original Model 2's and 2A's
+  geometrizer is fixed function, and what it passes on is not known.
+- *Confirmed (by running it):* a second kind of flip is **not** about precision:
+  `daytona`'s car shadow goes under the road for a frame when the road piece's farthest
+  corner passes the shadow's (keys 3.30 to 2.45 against 2.64, frame 4170 with the gas held).
+  Every rule tried draws it so. *Unconfirmed:* whether the cabinet does.
+- *Confirmed (by running them):* **pop-in is the games' own.** In 400 frames of each of 31
+  games no polygon with a new corner in the middle of the picture was in the stream and not
+  drawn. In `srallyc`'s Desert (the scripted race of `docs/games/srallyc.md`) five models of
+  the far hillside leave together at frame 3098 and return at 3117; the list the game wrote
+  at frame 3100 does not name the one searched for. *Unconfirmed:* whether the cabinet leaves
+  them out at the same place.
+
+To count at full precision, build once with the z words' low 8 bits kept in the unused top
+byte (`emit` in `geo_native.rs` and `geo_native_2c.rs`: `z >> 8 | z << 24`) for the capture;
+the renderer ignores that byte. Without it `f32` and `gapN` equal `f24`.
+
 ---
 
 ## 5. Texturing and colour

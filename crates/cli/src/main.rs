@@ -7,6 +7,7 @@ mod catalogue_viewer;
 mod coverage;
 mod crawl;
 mod depth_check;
+mod flicker_check;
 mod gates;
 mod geo_check;
 mod glyphs;
@@ -327,6 +328,23 @@ commands:
                        to OUT (default out/GAME/look-render). --frames A,B
                        draws only those captured frames; --bench N also
                        times N draws of each without and with the look
+  flicker-check SEQ [OUT]
+                       what flickers in consecutive frames (--capture-seq):
+                       pixels that change and are back within --hold N frames
+                       (default 8) while the camera stands still, with the
+                       polygon shown before and instead and why (order
+                       flipped, not sent, culled, moved, same polygon in
+                       another colour), ranked; toggles.png marks them in OUT
+                       (default SEQ/flicker). Software colours, or --gpu.
+                       --range A,B frames, --rect X0,Y0,X1,Y1, --threshold N,
+                       --top N, --shots F,.. (save frames), --probe X,Y@F
+                       (the polygons there). --moving: order flips while the
+                       camera moves too; --pops: models that come and go
+                       inside the picture; --rule NAME: another sort rule
+                       (f24-new, the renderer's; f24-old, f32-new, f32-old,
+                       mN-new, mN-old, gapN); --decals (any capture): windows
+                       and signs on their walls, and which rules hide them
+                       (docs/hw/geometrizer.md 4.6)
   depth-check [DIR] [OUT]
                        draw the frames captured in DIR on the GPU with the
                        depth buffer off and on (default view 1440x1080; with
@@ -1407,6 +1425,7 @@ fn main() -> ExitCode {
         "tile-check" => cmd_tile_check(&o, roms),
         "texmap" => cmd_texmap(&o, roms),
         "depth-check" => cmd_depth_check(&o, roms),
+        "flicker-check" => cmd_flicker_check(&o, roms),
         "look-render" => cmd_look_render(&o, roms),
         "lighting-check" => cmd_lighting_check(&o, roms),
         "lockstep" => cmd_lockstep(&o, roms),
@@ -2595,6 +2614,108 @@ fn cmd_depth_check(o: &Opts, roms: &RomSet) -> ExitCode {
     let (aa, against) = (AA.get().copied().unwrap_or(1), against.as_deref());
     let light = light_options(roms.game);
     if let Err(e) = depth_check::run(&root, windows, VIEW.get().copied(), aa, &out, &probes, against, light.as_ref()) {
+        eprintln!("error: {e}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_flicker_check(o: &Opts, roms: &RomSet) -> ExitCode {
+    let mut args = o.args.clone();
+    let mut opts = flicker_check::Options {
+        view: VIEW.get().copied(),
+        gpu: false,
+        depth: DEPTH.get().copied().unwrap_or(false),
+        rule: flicker_check::RULES[0].1,
+        range: (0, u64::MAX),
+        threshold: 24,
+        hold: 8,
+        top: 30,
+        still: true,
+        rect: None,
+        shots: Vec::new(),
+        probes: Vec::new(),
+    };
+    let (mut decals, mut pops) = (false, false);
+    let mut i = 1;
+    while i < args.len() {
+        let (flag, value) = (args[i].clone(), args.get(i + 1).cloned().unwrap_or_default());
+        let rule = flicker_check::Rule::parse(&value);
+        let list: Vec<usize> = value.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+        let used = match (flag.as_str(), list.as_slice()) {
+            ("--gpu", _) => {
+                opts.gpu = true;
+                1
+            }
+            ("--decals", _) => {
+                decals = true;
+                1
+            }
+            ("--pops", _) => {
+                pops = true;
+                1
+            }
+            ("--probe", _) if depth_check::Probe::parse(&value).is_some() => {
+                opts.probes.extend(depth_check::Probe::parse(&value));
+                2
+            }
+            ("--rule", _) if rule.is_some() => {
+                opts.rule = rule.unwrap_or(opts.rule);
+                2
+            }
+            ("--moving", _) => {
+                opts.still = false;
+                1
+            }
+            ("--range", &[a, b]) => {
+                opts.range = (a as u64, b as u64);
+                2
+            }
+            ("--rect", &[x0, y0, x1, y1]) => {
+                opts.rect = Some([x0, y0, x1, y1]);
+                2
+            }
+            ("--shots", frames) if !frames.is_empty() => {
+                opts.shots = frames.iter().map(|&f| f as u64).collect();
+                2
+            }
+            ("--threshold", &[n]) if n < 256 => {
+                opts.threshold = n as u8;
+                2
+            }
+            ("--hold", &[n]) if n > 0 => {
+                opts.hold = n;
+                2
+            }
+            ("--top", &[n]) => {
+                opts.top = n;
+                2
+            }
+            (f, _) if f.starts_with("--") => {
+                eprintln!("error: flicker-check: bad option or value: {f} {value}");
+                return ExitCode::FAILURE;
+            }
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        args.drain(i..i + used);
+    }
+    let Some(root) = args.get(1).map(PathBuf::from) else {
+        eprintln!("error: flicker-check needs a --capture-seq directory");
+        return ExitCode::FAILURE;
+    };
+    let out = args.get(2).map(PathBuf::from).unwrap_or_else(|| root.join("flicker"));
+    let windows = (roms.game.hud_windows, roms.game.hud_element_windows);
+    let done = if decals {
+        flicker_check::decals(&root, roms.game.id, &opts)
+    } else if pops {
+        flicker_check::pops(&root, windows, &opts)
+    } else {
+        flicker_check::run(&root, windows, &out, &opts)
+    };
+    if let Err(e) = done {
         eprintln!("error: {e}");
         return ExitCode::FAILURE;
     }
