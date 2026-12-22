@@ -6,6 +6,29 @@ use std::path::Path;
 /// Spans a sidecar's `keep` may name for each band.
 pub const MAX_KEEP: usize = 16;
 
+/// Spans a sidecar's `extend` may name for each band (the rows it applies to).
+pub const MAX_EXTEND: usize = 16;
+
+/// The rows an `extend` line applies to.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ExtendBand {
+    /// The rows above the window (down to the top of its corners).
+    Top,
+    /// The rows below the window (from the bottom of its corners).
+    Bottom,
+    /// A band of its own: art rows `y0` to `y1`.
+    Rows(f32, f32),
+}
+
+/// One `extend` line: spans (art pixels across) of plain border that may be repeated
+/// to widen the window, and whether each is a whole period to tile (else it is folded).
+#[derive(Clone, PartialEq, Debug)]
+pub struct ExtendLine {
+    pub band: ExtendBand,
+    pub spans: Vec<[f32; 2]>,
+    pub tile: bool,
+}
+
 /// What fills the space beside a frame that has reached its stretch limit
 /// (a display wider than the frame can be stretched to; sidecar `wide`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -150,6 +173,12 @@ pub struct Sidecar {
     /// in art pixels across, that keep their size when the frame stretches
     /// (a deck, a row of buttons); the parts between them take the stretch.
     pub keep: [Vec<[f32; 2]>; 2],
+    /// `extend = top|bottom|Y0-Y1 SPANS [tile]` (repeatable): plain spans of the borders
+    /// that supply the extra width when the window follows a wider picture.
+    pub extend: Vec<ExtendLine>,
+    /// `extend_max = SHAPE`: the widest picture shape the frame follows (width over height);
+    /// None: the fold limit of each band.
+    pub extend_max: Option<f32>,
     /// `wide = dark|spill|wings`: what fills the space beside a frame
     /// past its stretch limit. None: spill with the surround's Spill or
     /// Both, else dark.
@@ -173,6 +202,8 @@ impl Default for Sidecar {
             window: None,
             lighting: None,
             keep: Default::default(),
+            extend: Vec::new(),
+            extend_max: None,
             wide: None,
             wings: [None, None],
             marquee: None,
@@ -237,6 +268,20 @@ impl Sidecar {
                         s.keep[band].extend(spans.into_iter().take(room));
                     })
                     .is_some(),
+                "extend" => match parse_extend(&v) {
+                    Some(line) => {
+                        let used: usize = s.extend.iter().filter(|l| l.band == line.band).map(|l| l.spans.len()).sum();
+                        let room = MAX_EXTEND.saturating_sub(used);
+                        over += line.spans.len().saturating_sub(room);
+                        let spans = line.spans.iter().copied().take(room).collect::<Vec<_>>();
+                        if !spans.is_empty() {
+                            s.extend.push(ExtendLine { spans, ..line });
+                        }
+                        true
+                    }
+                    None => false,
+                },
+                "extend_max" => parse_shape(&v).map(|a| s.extend_max = Some(a)).is_some(),
                 // The mirror fill was removed: said, and the default fill used.
                 "wide" if v == "mirror" => {
                     bad.push("wide = mirror was removed; using the default fill".to_string());
@@ -296,7 +341,7 @@ impl Sidecar {
         }
         if over > 0 {
             bad.push(format!(
-                "{over} entries over the limits ({} layers, {} lamps, {} images, {} binds, {MAX_KEEP} kept spans a band) were ignored",
+                "{over} entries over the limits ({} layers, {} lamps, {} images, {} binds, {MAX_KEEP} kept and {MAX_EXTEND} extend spans a band) were ignored",
                 crate::spec::MAX_LAYERS,
                 crate::spec::MAX_LAMPS,
                 crate::spec::MAX_IMAGES,
@@ -324,6 +369,41 @@ fn parse_keep(v: &str) -> Option<(usize, Vec<[f32; 2]>)> {
         })
         .collect::<Option<Vec<_>>>()?;
     (!spans.is_empty()).then_some((band, spans))
+}
+
+/// `top 492-552, 1110-1158 tile`, `bottom 405-525`, `725-772 725-876`: the rows, the spans (commas
+/// or spaces between), and `tile` (each span a whole period) or `fold` (the default).
+fn parse_extend(v: &str) -> Option<ExtendLine> {
+    let mut it = v.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty());
+    let range = |t: &str| -> Option<[f32; 2]> {
+        let (a, b) = t.split_once('-')?;
+        let (a, b): (f32, f32) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+        (a.is_finite() && b.is_finite() && a >= 0.0 && b > a).then_some([a, b])
+    };
+    let band = match it.next()? {
+        "top" => ExtendBand::Top,
+        "bottom" => ExtendBand::Bottom,
+        t => range(t).map(|r| ExtendBand::Rows(r[0], r[1]))?,
+    };
+    let mut tile = false;
+    let mut spans = Vec::new();
+    for t in it {
+        match t {
+            "tile" => tile = true,
+            "fold" => tile = false,
+            t => spans.push(range(t)?),
+        }
+    }
+    (!spans.is_empty()).then_some(ExtendLine { band, spans, tile })
+}
+
+/// A shape, `16:9` or `2.35` (width over height).
+pub fn parse_shape(v: &str) -> Option<f32> {
+    let a = match v.trim().split_once(':') {
+        Some((w, h)) => w.trim().parse::<f32>().ok()? / h.trim().parse::<f32>().ok()?,
+        None => v.trim().parse::<f32>().ok()?,
+    };
+    (a.is_finite() && (1.0..=20.0).contains(&a)).then_some(a)
 }
 
 fn yes_no(v: &str) -> Option<bool> {

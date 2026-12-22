@@ -627,7 +627,12 @@ impl Surround {
         for i in 0..n {
             // A lamp of no size is a pixel (the shader divides by its size).
             let r = job.lamps[i];
-            p[P_LAMP_RECT + i * 4..P_LAMP_RECT + 4 + i * 4].copy_from_slice(&[r[0], r[1], r[2].max(1.0), r[3].max(1.0)]);
+            p[P_LAMP_RECT + i * 4..P_LAMP_RECT + 4 + i * 4].copy_from_slice(&[
+                r[0],
+                r[1],
+                r[2].max(1.0),
+                r[3].max(1.0),
+            ]);
             let c = job.spec.lamps[i].color;
             p[P_LAMP_COL + i * 4..P_LAMP_COL + 4 + i * 4].copy_from_slice(&[c[0], c[1], c[2], out.lamps[i]]);
         }

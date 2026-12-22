@@ -148,7 +148,8 @@ impl Surround {
         let values = scene.values;
         let window = w as f32 / h.max(1) as f32;
         let pa = values.aspect.picture(window, ASPECTS.0, ASPECTS.1);
-        let mut plan = f.plan_fill(values.bezel_wide, pa, self.plan_mode(values), values.bezel_fill)?;
+        let solve = values.aspect == crate::settings::Aspect::Fit;
+        let mut plan = f.plan_sized(values.bezel_wide, pa, solve, (w, h), self.plan_mode(values), values.bezel_fill)?;
         // A sidecar's `wide = spill` with Edge glow off needs the surface
         // copy the spill reads; without it the fill is dark.
         plan.fill = fill_for_copy(plan.fill, self.plan_mode(values), scene.copy_offered);

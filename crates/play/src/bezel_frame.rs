@@ -444,20 +444,24 @@ impl Draw {
         let mut xs = vec![p[8], p[8] + p[10], p[12], p[13], p[14], p[15], p[60], p[60] + p[62], p[4], p[4] + p[6]];
         let mut ys = vec![p[9], p[9] + p[11], p[61] + p[63], p[5], p[5] + p[7]];
         ys.extend(&p[28..32]);
-        for (j, start) in [P_TOP, P_MID, P_BOT].into_iter().enumerate() {
-            xs.extend((0..p[64 + j] as usize).map(|i| p[start + i * 2]));
+        for j in 0..p[64] as usize {
+            ys.extend([p[P_ROWS + j * 4], p[P_ROWS + j * 4 + 1]]);
+            xs.extend((0..p[P_COUNTS + j] as usize).map(|i| p[P_EDGES + j * MAX_EDGES * 2 + i * 2]));
         }
         [xs, ys]
     }
 }
 
 /// Floats in the shader's `FrameP` block, and where its parts are.
-pub const FRAME_F32: usize = 220;
-/// Most columns in a row of slices' edges (the middle row has four).
-pub const MAX_EDGES: usize = 36;
-const P_TOP: usize = 68;
-const P_MID: usize = P_TOP + MAX_EDGES * 2;
-const P_BOT: usize = P_MID + 8;
+pub const FRAME_F32: usize = P_EDGES + MAX_ROWS * MAX_EDGES * 2;
+/// Most columns in a row's edges, and most rows of the art (`bezel::follow`).
+pub const MAX_EDGES: usize = bezel::follow::MAX_ROW_EDGES;
+pub const MAX_ROWS: usize = bezel::follow::MAX_ROWS;
+/// The rows: window y0 and y1, art v0 and v1 each (p[64] says how many); how many edges each
+/// has; then each row's edges, `MAX_EDGES` a row: x in the window, x in the art.
+pub(crate) const P_ROWS: usize = 68;
+pub(crate) const P_COUNTS: usize = P_ROWS + MAX_ROWS * 4;
+pub(crate) const P_EDGES: usize = P_COUNTS + MAX_ROWS;
 
 /// The files `lookup` tries, in order: the pick, then the chain's, with a file
 /// that is both only once (so a skipped one is logged once).
@@ -558,7 +562,9 @@ impl Frame {
     }
 
     /// `plan` with the player's "Side fill" choice (`bezel_fill`; None is
-    /// Auto: the sidecar's `wide`, else the default).
+    /// Auto: the sidecar's `wide`, else the default). The window's size is not
+    /// known here, so Follow picture draws the frame as made.
+    #[cfg(test)]
     pub fn plan_fill(
         &self,
         wide: Wide,
@@ -566,9 +572,24 @@ impl Frame {
         surround: crate::surround::Mode,
         choice: Option<Fill>,
     ) -> Option<Plan> {
-        let (fit, aspect) = bezel::layout::fit_for(&self.art.win, self.sidecar.stretch, wide, pa)?;
+        self.plan_sized(wide, pa, false, (0, 0), surround, choice)
+    }
+
+    /// `plan_fill` for a `size` window: Follow picture widens the frame to the picture asked
+    /// for (`pa`; with `solve`, the shape at which the frame exactly fills the window, the
+    /// Aspect row's Fit) as far as the frame's spans allow.
+    pub fn plan_sized(
+        &self,
+        wide: Wide,
+        pa: f32,
+        solve: bool,
+        size: (u32, u32),
+        surround: crate::surround::Mode,
+        choice: Option<Fill>,
+    ) -> Option<Plan> {
+        let (fit, aspect, asked) = bezel::layout::fit_follow(&self.art, self.sidecar.stretch, wide, pa, solve, size)?;
         let base = if surround.spill() { Fill::Spill } else { Fill::Dark };
-        Some(Plan { fit, aspect, fill: self.fill_for(surround, choice), base, capped: aspect < pa - 1e-3 })
+        Some(Plan { fit, aspect, fill: self.fill_for(surround, choice), base, capped: aspect < asked - 1e-3 })
     }
 
     /// What fills the space beside the frame: the sidecar's `wide`, else
@@ -610,6 +631,11 @@ impl Frame {
         bezel::layout::marquee_top(&self.art, plan.fit, (w, h), plan.aspect, plan.capped, plan.fill == Fill::Wings, m)
     }
 
+    #[cfg(test)]
+    pub(crate) fn layout_for_test(&self, plan: Plan, w: u32, h: u32) -> Layout {
+        self.layout(plan, w, h)
+    }
+
     fn layout(&self, plan: Plan, w: u32, h: u32) -> Layout {
         layout_top(&self.art, plan.fit, w as f32, h as f32, plan.aspect, self.top(plan, w, h))
     }
@@ -638,7 +664,9 @@ impl Frame {
         let l = layout_top(&self.art, plan.fit, wf, hf, plan.aspect, top);
         let pic = picture_top(&self.art, plan.fit, w, h, plan.aspect, top).map(|v| v as f32);
         let bands = l.bands.iter().flatten().flatten();
-        let all = [&l.pic, &l.fr, &l.x, &l.y, &l.u, &l.v].into_iter().flatten().chain(bands).chain([&l.rad]);
+        let follow = l.follow.iter().flat_map(|r| r.y.iter().chain(&r.v).chain(&r.x).chain(&r.u));
+        let all =
+            [&l.pic, &l.fr, &l.x, &l.y, &l.u, &l.v].into_iter().flatten().chain(bands).chain(follow).chain([&l.rad]);
         if !all.clone().all(|v| v.is_finite() && v.abs() < 1.0e7) {
             return None;
         }
@@ -711,26 +739,38 @@ impl Frame {
             let at = |t: f32, size: f32| t.round().clamp(0.0, size);
             p[28..32].copy_from_slice(&l.y.map(|t| t.round()));
             p[32..36].copy_from_slice(&l.v.map(|t| at(t * ah, ah)));
-            let mut n = [0usize; 3];
-            for (j, start) in [P_TOP, P_MID, P_BOT].into_iter().enumerate() {
-                let (cx, cu) = l.columns(j);
-                if cx.len() > MAX_EDGES {
+            let rows = l.rows();
+            if rows.len() > MAX_ROWS {
+                return None;
+            }
+            p[64] = rows.len() as f32;
+            for (j, row) in rows.iter().enumerate() {
+                if row.x.len() > MAX_EDGES {
                     return None;
                 }
-                n[j] = cx.len();
-                for (i, (x, u)) in cx.iter().zip(&cu).enumerate() {
-                    p[start + i * 2] = x.round();
-                    p[start + i * 2 + 1] = at(u * aw, aw);
+                p[P_ROWS + j * 4..P_ROWS + j * 4 + 4].copy_from_slice(&[
+                    row.y[0].round(),
+                    row.y[1].round(),
+                    at(row.v[0] * ah, ah),
+                    at(row.v[1] * ah, ah),
+                ]);
+                p[P_COUNTS + j] = row.x.len() as f32;
+                for (i, (x, u)) in row.x.iter().zip(&row.u).enumerate() {
+                    let at_i = P_EDGES + j * MAX_EDGES * 2 + i * 2;
+                    p[at_i] = x.round();
+                    p[at_i + 1] = at(u * aw, aw);
                 }
             }
-            p[64..67].copy_from_slice(&n.map(|v| v as f32));
         }
         // The art over the picture's middle: its deepest alpha against the glass's band.
         let [aw, ah] = art.size.map(|v| v.max(1) as f32);
         let win = art.win;
-        let scale = (l.fr[2] / aw)
+        // (A widened frame is as wide as the picture's shape asks, not as the art is scaled: its
+        // scale is the uniform one, the height's, and its picture's width is not the art's.)
+        let follow = plan.fit == Fit::Follow;
+        let scale = (if follow { 0.0 } else { l.fr[2] / aw })
             .max(l.fr[3] / ah)
-            .max(pic[2] / (win.x1 - win.x0).max(1.0))
+            .max(if follow { 0.0 } else { pic[2] / (win.x1 - win.x0).max(1.0) })
             .max(pic[3] / (win.y1 - win.y0).max(1.0));
         let middle = !procedural && src.depth * scale >= crate::surround_gpu::band(pic[3] as u32) as f32;
         let side = if matches!(fill, Fill::Dark | Fill::Wings) { l.fr[0].max(0.0) } else { 0.0 };
@@ -740,8 +780,8 @@ impl Frame {
             let geos = self.wing_geos(fill, seam, w, h);
             let lamps = self.sidecar.spec.lamps.iter().map(|l| (l.rect, l.wing));
             (
-                self.place_all(plan, w, h, &geos, self.sidecar.spec.images.iter().map(|i| (i.rect, i.wing))),
-                self.place_all(plan, w, h, &geos, lamps).iter().map(|pl| pl.clip).collect(),
+                self.place_all(plan, w, h, &geos, self.sidecar.spec.images.iter().map(|i| (i.rect, i.wing)), true),
+                self.place_all(plan, w, h, &geos, lamps, false).iter().map(|pl| pl.clip).collect(),
             )
         };
         Some(Draw {
@@ -798,10 +838,11 @@ impl Frame {
         h: u32,
         geos: &[Option<WingGeo>; 2],
         boxes: impl Iterator<Item = ([f32; 4], Option<usize>)>,
+        images: bool,
     ) -> Vec<Place> {
         let boxes: Vec<_> = boxes.collect();
         let art_boxes: Vec<[f32; 4]> = boxes.iter().filter(|b| b.1.is_none()).map(|b| b.0).collect();
-        let mut art = self.place(plan, w, h, &art_boxes).into_iter();
+        let mut art = self.place(plan, w, h, &art_boxes, images).into_iter();
         let (wf, hf) = (w as f32, h as f32);
         boxes
             .iter()
@@ -848,7 +889,7 @@ impl Frame {
         let geos = self.geos_of(plan, w, h);
         let lamps = self.sidecar.spec.lamps.iter().map(|l| (l.rect, l.wing));
         let spec = &self.sidecar.spec.lamps;
-        self.place_all(plan, w, h, &geos, lamps)
+        self.place_all(plan, w, h, &geos, lamps, false)
             .into_iter()
             .zip(spec)
             .map(|(pl, l)| {
@@ -873,7 +914,7 @@ impl Frame {
             return Vec::new();
         }
         let geos = self.geos_of(plan, w, h);
-        self.place_all(plan, w, h, &geos, self.sidecar.spec.images.iter().map(|i| (i.rect, i.wing)))
+        self.place_all(plan, w, h, &geos, self.sidecar.spec.images.iter().map(|i| (i.rect, i.wing)), true)
     }
 
     /// The rectangles of `image_places`.
@@ -891,8 +932,13 @@ impl Frame {
 
     /// Boxes in the art's pixels carried to a `w` x `h` window through the
     /// same slices as the art (`keep` spans, stretch).
-    fn place(&self, plan: Plan, w: u32, h: u32, boxes: &[[f32; 4]]) -> Vec<[f32; 4]> {
-        self.layout(plan, w, h).place(self.art.size, boxes)
+    fn place(&self, plan: Plan, w: u32, h: u32, boxes: &[[f32; 4]], images: bool) -> Vec<[f32; 4]> {
+        let l = self.layout(plan, w, h);
+        if images {
+            l.place_images(self.art.size, boxes)
+        } else {
+            l.place(self.art.size, boxes)
+        }
     }
 }
 
@@ -981,6 +1027,8 @@ pub(crate) mod testkit {
         let mut art = art(size[0], size[1]);
         let k = art.size[0] as f32 / size[0] as f32;
         art.keep = sidecar.keep.clone().map(|b| b.into_iter().map(|s| s.map(|v| v * k)).collect());
+        art.extend = sidecar.extend.clone();
+        art.extend_max = sidecar.extend_max;
         let extras = Extras {
             wings: [0, 1].map(|i| sidecar.wings[i].as_ref().map(|w| (pic(60, 360), w.inner_left))),
             marquee: sidecar.marquee.as_ref().map(|_| pic(600, 50)),
@@ -1017,7 +1065,15 @@ mod tests {
     fn art(w: usize, h: usize, win: (usize, usize, usize, usize)) -> Art {
         let px = frame(w, h, win);
         let win = find_window(w, h, &px).unwrap();
-        Art { size: [w, h], rgba: px, win, avg: [50.0; 3], keep: Default::default() }
+        Art {
+            size: [w, h],
+            rgba: px,
+            win,
+            avg: [50.0; 3],
+            keep: Default::default(),
+            extend: Vec::new(),
+            extend_max: None,
+        }
     }
 
     #[test]
@@ -1080,7 +1136,15 @@ mod tests {
         }
         let win = find_window(w, h, &px).unwrap();
         assert!(win.r <= (win.y1 - win.y0) / 2.0, "{win:?}");
-        let a = Art { size: [w, h], rgba: px, win, avg: [50.0; 3], keep: Default::default() };
+        let a = Art {
+            size: [w, h],
+            rgba: px,
+            win,
+            avg: [50.0; 3],
+            keep: Default::default(),
+            extend: Vec::new(),
+            extend_max: None,
+        };
         for (ww, hh, pa) in [(1920.0, 1080.0, 2.0), (1920.0, 1080.0, 21.0 / 9.0)] {
             let l = layout(&a, Fit::Stretch, ww, hh, pa);
             assert!(l.u[1] <= l.u[2] && l.v[1] <= l.v[2] && l.x[1] <= l.x[2] && l.y[1] <= l.y[2], "{l:?}");
@@ -1565,15 +1629,17 @@ mod tests {
     }
 
     #[test]
-    fn the_default_wide_picture_is_as_made_and_never_stretches() {
-        assert_eq!(Wide::default(), Wide::AsMade);
-        assert_eq!(crate::settings::GameSettings::default().bezel_wide, Wide::AsMade);
+    fn the_default_wide_picture_follows_and_a_frame_without_spans_is_as_made() {
+        assert_eq!(Wide::default(), Wide::Follow);
+        assert_eq!(crate::settings::GameSettings::default().bezel_wide, Wide::Follow);
+        assert_eq!(Wide::parse("follow"), Some(Wide::Follow));
         assert_eq!(Wide::parse("made"), Some(Wide::AsMade));
         assert_eq!(Wide::parse("stretch"), Some(Wide::Stretch), "Stretch frame is still a choice");
         assert_eq!(Wide::parse("frame"), Some(Wide::Frame));
         let f = wide_frame("");
         for (w, h) in [(1600u32, 1200u32), (1920, 1080), (2560, 1080), (3440, 1440), (5120, 1440)] {
-            let plan = f.plan(Wide::default(), w as f32 / h as f32, Mode::Art).unwrap();
+            let pa = w as f32 / h as f32;
+            let plan = f.plan_sized(Wide::default(), pa, true, (w, h), Mode::Art, None).unwrap();
             assert_eq!(plan.fit, Fit::Made, "{w}x{h}");
         }
     }

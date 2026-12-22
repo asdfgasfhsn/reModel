@@ -153,7 +153,7 @@ impl Placement {
         };
         let wide = match wide {
             None => Wide::default(),
-            Some(v) => Wide::parse(v).ok_or("--wide wants made, stretch, frame or hide")?,
+            Some(v) => Wide::parse(v).ok_or("--wide wants follow, made, stretch, frame or hide")?,
         };
         // The player's `bezel_fill` values (`glow` is the Side fill row's label for `spill`).
         let fill = match fill.unwrap_or("auto") {
@@ -171,7 +171,7 @@ impl Placement {
 /// wings and the marquee are not drawn into rectangles: `wings` and `marquee` say when the
 /// player would draw them, and a lamp or image on a wing is listed in `wing_boxes`, not placed.
 fn placement_json(frame: &std::path::Path, o: &Placement) -> Result<String, String> {
-    use bezel::layout::{fit_for, layout_top, marquee_top, outside, picture_top, wings_drawn, Fit, PARKED};
+    use bezel::layout::{fit_follow, layout_top, marquee_top, outside, picture_top, wings_drawn, Fit, PARKED};
     use bezel::sidecar::Fill;
     use serde_json::{json, Map, Value};
     let frame = if frame.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt")) {
@@ -197,7 +197,8 @@ fn placement_json(frame: &std::path::Path, o: &Placement) -> Result<String, Stri
     j.insert("screen".into(), json!({ "w": o.size[0], "h": o.size[1] }));
     j.insert("picture_aspect".into(), json!(round2(pa)));
     j.insert("wide".into(), json!(o.wide.name()));
-    let Some((fit, aspect)) = fit_for(&art.win, side.stretch, o.wide, pa) else {
+    let solve = matches!(o.aspect, Ok(bezel::layout::AspectRule::Fit));
+    let Some((fit, aspect, asked)) = fit_follow(&art, side.stretch, o.wide, pa, solve, (o.size[0], o.size[1])) else {
         j.insert("fit".into(), Value::Null);
         return Ok(Value::Object(j).to_string());
     };
@@ -205,9 +206,10 @@ fn placement_json(frame: &std::path::Path, o: &Placement) -> Result<String, Stri
         Fit::Made => "made",
         Fit::Stretch => "stretch",
         Fit::Procedural => "plain",
+        Fit::Follow => "follow",
     };
     j.insert("fit".into(), json!(fit_name));
-    let capped = aspect < pa - 1e-3;
+    let capped = aspect < asked - 1e-3;
     j.insert("capped".into(), json!(capped));
 
     // The wings and the marquee, as the player loads them (same files, shape checks and scaling).
@@ -227,6 +229,27 @@ fn placement_json(frame: &std::path::Path, o: &Placement) -> Result<String, Stri
 
     let l = layout_top(&art, fit, w, h, aspect, top);
     let pic = picture_top(&art, fit, o.size[0], o.size[1], aspect, top).map(|v| v as f32);
+    if fit == Fit::Follow {
+        // How the window was widened: the art pixels added, the scale, and each row's pieces
+        // (window x to art x; a column that runs backwards is a folded span).
+        let (aw, ah) = (art.size[0] as f32, art.size[1] as f32);
+        let e = (aspect * (art.win.y1 - art.win.y0) - (art.win.x1 - art.win.x0)).round();
+        let rows: Vec<Value> = l
+            .follow
+            .iter()
+            .map(|r| {
+                json!({
+                    "y": [round2(r.y[0]), round2(r.y[1])],
+                    "art_y": [round2(r.v[0] * ah), round2(r.v[1] * ah)],
+                    "edges": r.x.iter().zip(&r.u).map(|(x, u)| json!([round2(*x), round2(*u * aw)])).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        j.insert(
+            "extension".into(),
+            json!({ "art_px": e, "scale": round2(l.fr[3] / ah), "window_shape": round2(aspect), "rows": rows }),
+        );
+    }
     j.insert("frame".into(), rect(l.fr));
     j.insert("picture".into(), rect(pic));
     let mut wing_boxes = Vec::new();

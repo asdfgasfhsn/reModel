@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::sidecar::Sidecar;
+use crate::sidecar::{ExtendLine, Sidecar};
 
 /// Frames larger than this on a side are scaled down once, on load.
 pub const MAX_SIDE: usize = 4096;
@@ -49,6 +49,9 @@ pub struct Art {
     pub avg: [f32; 3],
     /// The sidecar's `keep` spans (top, bottom), in these pixels.
     pub keep: [Vec<[f32; 2]>; 2],
+    /// The sidecar's `extend` lines and `extend_max`, in these pixels.
+    pub extend: Vec<ExtendLine>,
+    pub extend_max: Option<f32>,
 }
 
 /// The largest see-through rectangle: the bounding box of the biggest
@@ -271,6 +274,19 @@ pub fn load_art_notes(path: &Path) -> Result<(Art, Sidecar, Vec<String>), String
     let mut art = from_pixels(&name, pic.size, pic.rgba, sidecar.window)?;
     let k = art.size[0] as f32 / decoded_w;
     art.keep = sidecar.keep.clone().map(|b| b.into_iter().map(|s| s.map(|v| v * k)).collect());
+    art.extend = sidecar
+        .extend
+        .iter()
+        .map(|l| ExtendLine {
+            band: match l.band {
+                crate::sidecar::ExtendBand::Rows(a, b) => crate::sidecar::ExtendBand::Rows(a * k, b * k),
+                b => b,
+            },
+            spans: l.spans.iter().map(|s| s.map(|v| v * k)).collect(),
+            tile: l.tile,
+        })
+        .collect();
+    art.extend_max = sidecar.extend_max;
     // The lamps and images are in the art's pixels as decoded, like `window` and `keep`.
     if k != 1.0 {
         let spec = std::sync::Arc::make_mut(&mut sidecar.spec);
@@ -323,7 +339,7 @@ pub fn from_pixels(name: &str, size: [usize; 2], mut rgba: Vec<u8>, window: Opti
         n += 1.0;
     }
     let avg = [0, 1, 2].map(|i| (sum[i] / n.max(1.0)) as f32);
-    Ok(Art { size, rgba, win, avg, keep: Default::default() })
+    Ok(Art { size, rgba, win, avg, keep: Default::default(), extend: Vec::new(), extend_max: None })
 }
 
 /// The names a game's frame may have, best first, without extension: the

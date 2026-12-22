@@ -261,6 +261,9 @@ pub fn check(path: &Path, game: Option<&str>) -> Report {
             }
         }
     }
+    if let Some(a) = &art_loaded {
+        extend_report(&mut r, a, &sidecar, k);
+    }
     if sidecar.wide.is_some() || sidecar.wings.iter().any(|w| w.is_some()) || sidecar.marquee.is_some() {
         extras(&mut r, path, &sidecar);
     }
@@ -283,6 +286,51 @@ pub fn check(path: &Path, game: Option<&str>) -> Report {
     images_report(&mut r, path, &sidecar.spec, decoded, art_loaded.as_ref().map(|a| (a.win, k)), &wings);
     spec_report(&mut r, &sidecar.spec, &wings, decoded, art_loaded.as_ref().map(|a| (a.win, k)), &stem, &kind, game);
     r
+}
+
+/// The `extend` lines: what they are, and what is wrong with them (`follow::lint`). `k` is the
+/// art's scale to the pixels the sidecar is written in.
+fn extend_report(r: &mut Report, art: &frame::Art, sidecar: &Sidecar, k: f32) {
+    use crate::sidecar::ExtendBand;
+    for l in &sidecar.extend {
+        let band = match l.band {
+            ExtendBand::Top => "top".to_string(),
+            ExtendBand::Bottom => "bottom".to_string(),
+            ExtendBand::Rows(a, b) => format!("{a}-{b}"),
+        };
+        let spans: Vec<String> = l.spans.iter().map(|s| format!("{}-{}", s[0], s[1])).collect();
+        r.info(format!("extend: {band} {}{}", spans.join(", "), if l.tile { " (tile)" } else { " (fold)" }));
+    }
+    if let Some(m) = sidecar.extend_max {
+        r.info(format!("extend_max: shape {m:.2}"));
+    }
+    let boxes: Vec<(String, [f32; 4])> = sidecar
+        .spec
+        .lamps
+        .iter()
+        .filter(|l| l.wing.is_none())
+        .map(|l| (format!("lamp {}", l.name), l.rect.map(|v| v * k)))
+        .chain(
+            sidecar
+                .spec
+                .images
+                .iter()
+                .filter(|i| i.wing.is_none())
+                .map(|i| (format!("image {}", i.name), i.rect.map(|v| v * k))),
+        )
+        .collect();
+    for i in crate::follow::lint(art, &boxes) {
+        if i.error {
+            r.error(i.text);
+        } else {
+            r.warn(i.text);
+        }
+    }
+    if !sidecar.extend.is_empty() && crate::follow::can_follow(art) {
+        let (ww, wh) = (art.win.x1 - art.win.x0, (art.win.y1 - art.win.y0).max(1.0));
+        let e = crate::follow::max_extension(art, 32.0 / 9.0 * wh - ww);
+        r.info(format!("extend: the window widens to {:.2}:1 at most (the window is {:.2}:1)", (ww + e) / wh, ww / wh));
+    }
 }
 
 /// The wings a sidecar names: whether each side has a `wing` line, and the size of its picture.

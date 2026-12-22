@@ -77,9 +77,9 @@ this order, so that on a pad the fifth row is always the fifth row:
    Key `lighting = auto|off|subtle|cabinet|showroom` (`auto`, the default, is
    the frame's own suggestion, else Subtle; the row says which, as "Auto
    (Subtle)"), `--lighting`.
-4. **Wide picture**: As made (the default), Stretch frame, Plain frame, No frame ("Picture shapes",
-   below). Applies to your own frames. Key `bezel_wide =
-   made|stretch|frame|hide` (default `made`), `--bezel-wide`.
+4. **Wide picture**: Follow picture (the default), As made, Stretch frame, Plain frame, No frame
+   ("Picture shapes", below). Applies to your own frames. Key `bezel_wide =
+   follow|made|stretch|frame|hide` (default `follow`), `--bezel-wide`.
 5. **Side fill**: Auto, Dark, Glow, Wings: what fills the sides of an
    ultra-wide display beside the frame
    ("Picture shapes and ultra-wide displays"). Auto is the frame's own
@@ -249,6 +249,8 @@ plain name beside the frame, no folders.
 | `lighting` | `off`, `subtle`, `cabinet`, `showroom` | the level this frame suggests ("Bezel lighting"); the player's own pick in the menu wins |
 | `gloss` | a file beside the frame | an image as large as the art whose brightness says how glossy each part is ("Bezel lighting"); PNG, WebP or JPEG |
 | `keep` | `top` or `bottom`, then `X0-X1` spans (commas between) | parts of the top or bottom border, in the art's pixels across, that keep their size when the frame stretches (a deck, a row of buttons); the parts between them take the stretch. A span is finite, from 0 up, with X1 above X0. More than one line adds spans. If the gaps would have to shrink below a fifth of their size, the border stretches evenly instead |
+| `extend` | `top`, `bottom` or `Y0-Y1`, then `X0-X1` spans (commas or spaces between), then optionally `tile` | plain spans of a border (art pixels across, inside the window's columns) that supply the extra width when Follow picture widens the window; `top` is the rows above the window, `bottom` those below, `Y0-Y1` a band of its own rows (it takes those rows out of `top` or `bottom`). Without `tile` each span is folded (drawn forwards, back over itself, forwards, so the joins are mirrored); with it each span is one whole period, repeated whole. May repeat; 16 spans a band. See "Picture shapes" |
+| `extend_max` | a shape, `21:9` or `2.35` | the widest picture shape Follow picture widens this frame to; it replaces the default fold limit |
 | `wide` | `dark`, `spill`, `wings` | what fills the space beside the frame on a display wider than it can stretch to ("Picture shapes"); default `spill` where a spill is drawn for the frame (Edge glow On, or Auto and a `layer = spill` line), else `dark` |
 | `wing` | `left\|right\|both FILE [mirror]` | a side panel picture for `wide = wings`; may repeat |
 | `marquee` | `FILE` | a picture above the frame, drawn with wings |
@@ -284,8 +286,28 @@ there are.
 The picture is 4:3 with Aspect "4:3", 16:9 with Aspect "16:9" (the window's
 own shape in a window narrower than that, as Fit), else the window's own
 shape (between 4:3 and 32:9). Where it has the shape of the frame's window (within 4%) the
-art is drawn as it was made. Otherwise **Wide picture** decides: **As made**
-(the default) draws the art at its own shape, scaled to fit the window and
+art is drawn as it was made. Otherwise **Wide picture** decides: **Follow picture**
+(the default) widens the frame's window to the picture's shape with the art at one
+uniform scale (never stretched): everything left and right of the window (the side
+pieces, lamps and images in them included) moves apart as rigid pieces and stays
+against the picture's edges, and the extra width comes only from the plain spans the
+sidecar marks with `extend` lines, folded or tiled. In each band the extra width is
+shared by its fold spans by their widths; tile spans take whole periods first and the
+rest goes to the folds (a band with only tiles gets part periods at the ends of the
+run). A lamp or image box wholly in a rigid piece moves with it at its size; one that
+holds whole spans grows by what they add. The scale fits the art's height to the window
+unless the widened frame is wider than the window, then its width (bars above and
+below). Aspect 4:3 keeps the window as made; 16:9 widens it to 16:9; Fit solves the
+shape at which the widened frame exactly fills the window
+(`(W * art_h / H - art_w + window_w) / window_h`, held to 4:3 to 32:9: about 2.18:1 on
+3440x1440). A band takes at most 3 times its fold spans' width beyond its whole
+tiles (or, with `extend_max`, the shape it names); past that the window stops widening
+and Side fill takes the rest, with the wing and marquee rules judged on the widened
+frame. A frame with no `extend` line, or none for the rows above or below the window, is
+drawn as As made. `remodel bezel check` errors on a span outside the window's columns,
+overlapping spans, a lamp or image box with an edge inside a span (or crossing rows whose
+spans move it differently). A per-shape art file (`variant =`) is not read yet.
+**As made** draws the art at its own shape, scaled to fit the window and
 centred, and holds the picture to the art window's shape; Side fill takes what is
 left at the sides (or above and below), with the wing and marquee rules as at
 the stretch cap below, and nothing is stretched (`keep` spans do not apply);

@@ -3036,10 +3036,14 @@ mod tests {
         assert_eq!(r.s.bezel_frame, "default.png");
         r.press(3, Nav::Left);
         assert!(!r.s.bezel, "Off");
-        // Wide picture: As made, Stretch frame, Plain frame, No frame (with the frame on).
+        // Wide picture: Follow picture, As made, Stretch frame, Plain frame, No frame (with the frame on).
         r.press(1, Nav::Right);
         r.press(3, Nav::Down);
-        assert_eq!(r.s.bezel_wide, crate::bezel_frame::Wide::AsMade, "the default is As made");
+        assert_eq!(r.s.bezel_wide, crate::bezel_frame::Wide::Follow, "the default is Follow picture");
+        r.run(&[&[]]);
+        assert!(r.shows("Follow picture"));
+        r.press(1, Nav::Right);
+        assert_eq!(r.s.bezel_wide, crate::bezel_frame::Wide::AsMade);
         r.run(&[&[]]);
         assert!(r.shows("As made"));
         r.press(1, Nav::Right);

@@ -47,12 +47,14 @@ struct FrameP {
     wm: vec4f,
     ww: vec4f,
     mq: vec4f,
-    // How many edges the top, middle and bottom rows have.
+    // How many rows of the art there are (x).
     cnt: vec4f,
-    // Each row's column edges: x in the window and x in the art.
-    top: array<vec2f, 36>,
-    mid: array<vec2f, 4>,
-    bot: array<vec2f, 36>,
+    // Each row: its window y0 and y1, its art y0 and y1; how many column edges it has.
+    rows: array<vec4f, 12>,
+    cnts: array<vec4f, 3>,
+    // Each row's column edges, 64 a row: x in the window and x in the art (which may run
+    // backwards: a folded span).
+    edges: array<vec2f, 768>,
 }
 
 fn over4(s: vec4f, o: vec4f) -> vec4f {
@@ -111,42 +113,40 @@ struct Hit {
     g: vec2f,
 }
 
-fn edge_at(row: u32, i: u32) -> vec2f {
-    if (row == 0u) { return fp.top[i]; }
-    if (row == 1u) { return fp.mid[i]; }
-    return fp.bot[i];
-}
-
 fn slice_hit(p: vec2f) -> Hit {
     var h: Hit;
     h.ok = false;
     let py = floor(p.y);
-    var row = 3u;
-    for (var j = 0u; j < 3u; j++) {
-        if (py >= fp.ys[j] && py < fp.ys[j + 1u]) {
+    let nr = min(u32(fp.cnt.x), 12u);
+    var row = 12u;
+    for (var j = 0u; j < nr; j++) {
+        if (py >= fp.rows[j].x && py < fp.rows[j].y) {
             row = j;
             break;
         }
     }
-    if (row == 3u) { return h; }
-    let v0 = fp.vs[row];
-    let v1 = fp.vs[row + 1u];
+    if (row == 12u) { return h; }
+    let rw = fp.rows[row];
+    let v0 = rw.z;
+    let v1 = rw.w;
     if (v1 <= v0) { return h; }
-    let y0 = fp.ys[row];
-    let gy = (v1 - v0) / (fp.ys[row + 1u] - y0);
+    let y0 = rw.x;
+    let gy = (v1 - v0) / (rw.y - y0);
     let px = floor(p.x);
-    let n = min(u32(fp.cnt[row]), 36u);
+    let n = min(u32(fp.cnts[row / 4u][row % 4u]), 64u);
+    let base = row * 64u;
     for (var i = 0u; i + 1u < n; i++) {
-        let a = edge_at(row, i);
-        let b = edge_at(row, i + 1u);
+        let a = fp.edges[base + i];
+        let b = fp.edges[base + i + 1u];
         if (px >= a.x && px < b.x) {
-            if (b.y <= a.y) { return h; }
+            // A piece may run backwards (a folded span): its texel step is negative.
+            if (b.y == a.y) { return h; }
             let gx = (b.y - a.y) / (b.x - a.x);
             h.ok = true;
             h.c = vec2f(a.y + (p.x - a.x) * gx, v0 + (p.y - y0) * gy);
-            h.lo = vec2f(a.y, v0);
-            h.hi = vec2f(b.y, v1);
-            h.g = vec2f(gx, gy);
+            h.lo = vec2f(min(a.y, b.y), v0);
+            h.hi = vec2f(max(a.y, b.y), v1);
+            h.g = vec2f(abs(gx), gy);
             return h;
         }
     }
