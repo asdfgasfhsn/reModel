@@ -4117,7 +4117,8 @@ a wheel and a stick, the one turned further steers.
   is set.
 - A mouse, keyboard or hub that shows up as a controller can be silenced
   with `ignored = yes` under its model in `devices.txt`. The player writes
-  `seen = yes` there once it has told you of a device.
+  `seen = early` there once it has told you of a device (`yes` once a page
+  to set it up on has shown it).
 - An axis is listed once it has moved: until then its value is not known,
   and it counts as at rest.
 - A pedal that has no line in `devices.txt` gives nothing, since nothing

@@ -25,6 +25,7 @@ make frame-cost GAME=daytona   # what each frame of a scripted run costs with no
 make agent-setup      # a new worktree: link rom/, copy the EEPROMs, make out/scratch/agent-NAME, write out/agent.env (ART=1: pinned binary); prints what is available as JSON
 make agent-bin        # build once and keep a read-only remodel in out/bin/COMMIT/ for agents that never build
 make lock-test        # tools/lock's own tests (a private lock folder; part of make check)
+make capped-test      # the memory cap's own tests (tools/capped; part of make check)
 make agent-env-test   # slice A's acceptance test: beside a build and a test run holding their locks, img and studio answer in under 2 s, parseable, with the right exit codes (no ROM)
 remodel img sheet OUT.png IMG.. | diff A.png B.png | stats IMG.png   # contact sheet, pixel difference, image numbers, with --json (no ROM; docs/uplift-studio.md, "Image tools")
 remodel bezel check FRAME [--game SET]   # a bezel frame and its .txt read by the player's own code (no ROM, no GPU): the window, lamps, binds against SET's signal table, layers, size limits, and whether the file name is looked up; exit 1 on errors (docs/bezel-art.md, "Check it"); `remodel bezel check FRAME --placement WxH [--aspect fit|4:3|16:9|N] [--wide follow|made|frame|hide (`stretch` reads as follow)] [--fill auto|dark|spill|wings]` prints instead, as JSON, where the player draws the frame, picture, lamps and images in a window of that size, and whether wings and a marquee are drawn (the player's own layout code); `remodel bezel signals SET` lists the signals a game's table provides
@@ -304,7 +305,8 @@ goes through `tools/capped`: on Linux with a systemd user session it runs in
 its own scope with `MemoryMax=$MEMCAP` (default `8G`) and no swap, so a
 runaway run is killed alone rather than the kernel's out-of-memory killer
 picking something else on the machine. `MEMCAP=16G` raises it for one
-command, `MEMCAP=` turns it off; elsewhere (macOS, Windows) runs aren't
+command, `MEMCAP=` turns it off. On macOS a watcher (`tools/capped-mac.py`) looks at the run's
+memory ten times a second and kills it past the cap; on Windows runs aren't
 capped. For a direct run: `tools/capped target/release/remodel ...`.
 
 ## ROM folder layouts
@@ -583,7 +585,9 @@ pack of a newer format than the build reads is refused with a message.
 **Continuous integration.** `.github/workflows/ci.yml` runs what `make
 check` runs (fmt-check, lint, test, web-check) on Ubuntu for every push to
 main and every pull request, except those that only change `docs/`, `site/`
-or Markdown files. The runners have no GPU, so the GPU tests
+or Markdown files. A second job beside it runs lint, the unit tests (without the
+GPU ones), `lock-test` and `capped-test` on macOS (about 11 minutes with an
+empty cache). The runners have no GPU, so the GPU tests
 skip (they print "no GPU adapter: skipped"); run `make check` here as
 before. The runner is small (4 CPUs, 16 GB): CI builds without debug info
 and gives up after 40 minutes. A test must never signal anything but its

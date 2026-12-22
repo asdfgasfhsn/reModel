@@ -1002,9 +1002,10 @@ mod tests {
             vec![Gl, Vulkan]
         };
         assert_eq!(candidates(), Some(all));
-        lock().as_mut().unwrap().avoid = vec![Vulkan];
+        let crashed = if cfg!(target_os = "macos") { Metal } else { Vulkan };
+        lock().as_mut().unwrap().avoid = vec![crashed];
         lock().as_mut().unwrap().pin = None;
-        assert_eq!(candidates().unwrap().last(), Some(&Vulkan));
+        assert_eq!(candidates().unwrap().last(), Some(&crashed));
         lock().as_mut().unwrap().forced = true;
         assert_eq!(candidates(), None);
         *lock() = None;

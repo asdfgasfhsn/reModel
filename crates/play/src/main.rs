@@ -4592,8 +4592,8 @@ impl Play {
         }
         self.joy.tick(now);
         let bindings = self.launcher_bindings.as_ref().or(self.session.as_ref().map(|s| &s.bindings));
-        if let Some(text) = self.joy.notice(bindings) {
-            self.menu.notify(text);
+        if let Some(n) = self.joy.notice(bindings) {
+            self.menu.notify(n.text());
         }
         while self.opts.nav.front().is_some_and(|n| n.0 <= secs) {
             events.push((self.opts.nav.pop_front().unwrap().1, true, Src::Player));

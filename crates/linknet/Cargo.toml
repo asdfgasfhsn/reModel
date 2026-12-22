@@ -12,3 +12,7 @@ name = "linknet"
 remodel-model2.workspace = true
 remodel-romset.workspace = true
 mdns-sd = "0.22"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The test that sends more than macOS lets a socket send unless asked.
+socket2 = "0.6"

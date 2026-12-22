@@ -122,8 +122,8 @@ JIT     ?=
 JIT_STEPS ?= 300000000
 # Every remodel and remodel-play run goes through tools/capped: its own
 # memory cap (MEMCAP, systemd's MemoryMax, default 8G; empty: none), so a
-# runaway run is stopped alone instead of starving the machine. No cap
-# where there's no systemd user session (macOS, Windows).
+# runaway run is stopped alone instead of starving the machine. On macOS a
+# watcher stops it; no cap on Windows or without a systemd user session.
 MEMCAP  ?= 8G
 export MEMCAP
 CAP     := $(CURDIR)/tools/capped
@@ -181,7 +181,7 @@ fmt: ## Format all Rust code
 fmt-check: ## Fail if any Rust code is unformatted
 	$(CARGO) fmt --all -- --check
 
-check: fmt-check provenance-check link-judges-test bezel-art-test lint lock-test release-test test web-check ## Everything a change must pass before commit
+check: fmt-check provenance-check link-judges-test bezel-art-test lint lock-test capped-test release-test test web-check ## Everything a change must pass before commit
 
 provenance-check: ## Clean-room guard: fail if a file cites another emulator's source code (C++ file names, MAME's or Supermodel's source tree, Mednafen) beyond the baseline of old citations still being re-derived (tools/provenance-baseline.txt, only ever lowered)
 	@tools/provenance-check.sh
@@ -323,6 +323,9 @@ release-test: ## Test tools/release.sh bench-all with a fake remodel and make: a
 
 lock-test: ## Test tools/lock in a private lock folder: two holders of a one-slot class, a bounded wait that expires (exit 3, naming the holder), a dead holder cleared, three renders at once and a fourth waiting, nesting, status, the hand-typed heavy.lock honoured and not deadlocked
 	@sh tools/lock-test.sh
+
+capped-test: ## Test tools/capped: exit code, input and arguments pass through, a command over the cap is killed with what it started (skipped where there is no cap: Linux without a systemd user session)
+	@sh tools/capped-test.sh
 
 agent-env-test: release ## Slice A's acceptance test (docs/uplift/agent-environment.md), no ROM or GPU: with a build and a test run holding their locks, a pinned binary answers img stats, diff and sheet in under 2 s without waiting, make builds nothing for a given REMODEL, and studio and img commands give parseable {ok, code, error, data, warnings, next} answers with the exit codes 0, 1, 2 and 3; AGENT_ENV_BIN=FILE tests another binary
 	@sh tools/agent-env-test.sh $(or $(AGENT_ENV_BIN),$(CURDIR)/$(REMODEL))

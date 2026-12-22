@@ -96,7 +96,22 @@ def alive(pid):
         return True
 
 
+def output(*cmd):
+    """What a command prints; nothing when it is not there."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True).stdout
+    except OSError:
+        return ""
+
+
 def ancestors():
+    if not os.path.isdir("/proc/self"):  # macOS
+        up = dict(map(int, l.split()) for l in output("ps", "-axo", "pid=,ppid=").splitlines())
+        out, pid = set(), up.get(os.getpid(), 0)
+        while pid > 1 and pid not in out:
+            out.add(pid)
+            pid = up.get(pid, 0)
+        return out
     out = set()
     pid = os.getpid()
     while pid > 1:
@@ -114,6 +129,14 @@ def legacy_path():
     return os.environ.get("REMODEL_HEAVY_LOCK") or os.path.join(main_checkout(), "out", "heavy.lock")
 
 
+def openers(path, among=()):
+    """Who has the file open, without /proc/locks (macOS): the lock's holder,
+    what it passed the file on to, and those waiting for it. `among`: ask of
+    these processes only (of all, lsof takes most of a second)."""
+    lsof = "/usr/sbin/lsof" if os.path.exists("/usr/sbin/lsof") else "lsof"
+    return [int(p) for p in output(lsof, "-t", *(["-a", "-p", ",".join(map(str, among))] if among else []), "--", path).split() if int(p) != os.getpid()]
+
+
 def legacy_held_above():
     """Whether a process above this one holds out/heavy.lock (a hand-typed
     `flock out/heavy.lock make ...`): /proc/locks names the pid that took it."""
@@ -123,6 +146,9 @@ def legacy_held_above():
         return False
     want = f":{st.st_ino}"
     up = ancestors()
+    if not os.path.exists("/proc/locks"):
+        # (One above that has it open holds it: a waiter has started nothing.)
+        return bool(up) and any(p in up for p in openers(legacy_path(), up))
     try:
         for line in open("/proc/locks"):
             f = line.split()
@@ -192,6 +218,16 @@ def legacy_holder():
     finally:
         os.close(fd)
     # who: /proc/locks names the pid
+    if not os.path.exists("/proc/locks"):
+        pids = openers(p)
+        for h in holders(lock_dir()):
+            if h.get("pid") in pids:
+                return {"class": "heavy.lock (via tools/lock " + h["class"] + ")", "pid": h["pid"],
+                        "cmd": h.get("cmd", ""), "held_s": h.get("held_s", 0)}
+        waiting = [w["pid"] for w in waiters(lock_dir())]
+        pid = min((q for q in pids if q not in waiting), default=0)
+        cmd = output("ps", "-o", "command=", "-p", str(pid)).strip() if pid else ""
+        return {"class": "heavy.lock (by hand)", "pid": pid, "cmd": cmd}
     try:
         st = os.stat(p)
         want = f":{st.st_ino}"

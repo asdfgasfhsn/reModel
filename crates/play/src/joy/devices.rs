@@ -17,6 +17,27 @@ use romset::bindings::joy::{Element, ElementKind, Model};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Whether the player has been told of a model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Told {
+    #[default]
+    No,
+    /// By a version with no page to set it up on: worth saying once more
+    /// where there is one.
+    Early,
+    Yes,
+}
+
+impl Told {
+    fn name(self) -> &'static str {
+        match self {
+            Told::No => "no",
+            Told::Early => "early",
+            Told::Yes => "yes",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Known {
     pub name: String,
@@ -27,7 +48,7 @@ pub struct Known {
     /// The player wants nothing of it: no notice, no use.
     pub ignored: bool,
     /// The player has been told of it.
-    pub seen: bool,
+    pub told: Told,
     pub axes: BTreeMap<Element, AxisCal>,
 }
 
@@ -91,7 +112,7 @@ impl DeviceFile {
             pick(&a.class, &b.class, &mut t.class);
             pick(&a.rotation, &b.rotation, &mut t.rotation);
             pick(&a.ignored, &b.ignored, &mut t.ignored);
-            pick(&a.seen, &b.seen, &mut t.seen);
+            pick(&a.told, &b.told, &mut t.told);
             for (e, c) in a.axes.iter().filter(|(e, c)| b.axes.get(e) != Some(c)) {
                 t.axes.insert(*e, *c);
             }
@@ -117,7 +138,7 @@ impl DeviceFile {
                 "class" => known.class = Class::parse(v),
                 "rotation" => known.rotation = v.parse().ok().filter(|r| ROTATION.contains(r)),
                 "ignored" => known.ignored = v == "yes",
-                "seen" => known.seen = v == "yes",
+                "seen" => known.told = [Told::Early, Told::Yes].into_iter().find(|t| t.name() == v).unwrap_or_default(),
                 k => {
                     let axis = Element::parse(k).filter(|e| e.kind == ElementKind::Axis);
                     if let (Some(e), Some(c)) = (axis, AxisCal::parse(v)) {
@@ -144,8 +165,11 @@ impl DeviceFile {
             if let Some(r) = k.rotation {
                 s += &format!("rotation = {r}\n");
             }
-            for (name, _) in [("ignored", k.ignored), ("seen", k.seen)].iter().filter(|x| x.1) {
-                s += &format!("{name} = yes\n");
+            if k.ignored {
+                s += "ignored = yes\n";
+            }
+            if k.told != Told::No {
+                s += &format!("seen = {}\n", k.told.name());
             }
             for (e, c) in &k.axes {
                 s += &format!("{e} = {}\n", c.text());

@@ -1,7 +1,8 @@
 # What `make check` runs, on every push to main and every pull request:
 # formatting, clippy with warnings as errors, the unit tests (no ROMs; the
 # GPU tests skip on a runner without one) and the browser build's type
-# check. docs/usage.md, "Continuous integration".
+# check. On macOS, beside it: clippy, the unit tests and the tests of the
+# tools that differ there. docs/usage.md, "Continuous integration".
 name: check
 
 on:
@@ -54,3 +55,22 @@ jobs:
         # A step's own limit; the whole check takes 13-15 minutes.
         timeout-minutes: 30
       - run: make web-check WASM_RUSTUP=$(command -v rustup)
+
+  macos:
+    # About 11 minutes with an empty cache.
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      # As above.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-nodebug
+      - run: make lock-test capped-test
+      - run: make lint
+      - run: make test GPU_TESTS=0
+        timeout-minutes: 30
