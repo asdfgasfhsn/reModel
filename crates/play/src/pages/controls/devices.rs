@@ -1,0 +1,257 @@
+//! The devices: a card for each that waits for the player, the others beside
+//! the rows, and what they send now.
+
+use super::{setup, toast, Controls, Outcome, View};
+use crate::joy::{Class, ClassSel, Joy, Live, RoleRef, Setup, WheelTuning};
+use crate::kit::spec::{Device, DeviceInfo, DeviceState, Entry, Group, Meter, Meters, Page, Row};
+use romset::bindings::joy::{DeviceKey, ElementKind, JoyToken};
+use romset::bindings::profile::Source;
+use romset::bindings::Slot;
+use romset::controls::RoleKind as K;
+use romset::Bindings;
+
+/// Meters shown at once.
+const METERS: usize = 6;
+
+pub struct Card {
+    pub key: DeviceKey,
+    pub info: DeviceInfo,
+}
+
+/// A device's id: its card's.
+pub fn id(key: DeviceKey) -> String {
+    format!("{}#{}", key.model, key.unit)
+}
+
+pub fn find(joy: &Joy, b: &Bindings, wanted: &str) -> Option<DeviceKey> {
+    joy.devices(Some(b)).into_iter().map(|d| d.key).find(|k| id(*k) == wanted)
+}
+
+/// What each device has in the game: the roles, with the tokens.
+fn uses(joy: &Joy, b: &Bindings) -> Vec<(JoyToken, RoleRef, String)> {
+    let rows = joy.bindings(b).into_iter().filter(|r| r.in_game);
+    let of = |r: crate::joy::RoleRow| {
+        let label = r.game_label.unwrap_or(r.label);
+        let tokens = r.named.tokens.iter().filter_map(|t| JoyToken::parse(t)).collect::<Vec<_>>();
+        tokens.into_iter().map(move |t| (t, r.role, label.clone()))
+    };
+    rows.flat_map(of).collect()
+}
+
+/// The wheel's and pedals' roles of the game that nothing was said of yet.
+pub fn missing(joy: &Joy, b: &Bindings) -> Vec<(K, String)> {
+    let part = |r: RoleRef| match r {
+        RoleRef::Role(k @ (K::Steer | K::Gas | K::Brake)) => Some(k),
+        _ => None,
+    };
+    let none = |r: &crate::joy::RoleRow| r.in_game && r.named.tokens.is_empty() && r.named.from == Source::Manifest;
+    let rows = joy.bindings(b).into_iter().filter(none);
+    rows.filter_map(|r| Some((part(r.role)?, r.game_label.unwrap_or(r.label)))).collect()
+}
+
+/// "3 axes, 12 buttons": those it has shown so far.
+fn parts(live: &[Live]) -> String {
+    let count = |k: ElementKind| live.iter().filter(|l| l.element.kind == k).count();
+    let word = |n: usize, one: &str, many: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {many}")),
+    };
+    let all = [word(count(ElementKind::Axis), "axis", "axes"), word(count(ElementKind::Button), "button", "buttons")];
+    all.into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
+/// Every named device worth a word, the connected ones first.
+pub fn cards(joy: &Joy, b: &Bindings) -> Vec<Card> {
+    let (all, uses) = (joy.devices(Some(b)), uses(joy, b));
+    let named: Vec<_> = all.into_iter().filter(|d| d.class == Class::Named).collect();
+    let fresh = named.iter().any(|d| d.connected && d.setup == Setup::NotSetUp);
+    let missing: Vec<String> = missing(joy, b).into_iter().map(|m| m.1).collect();
+    let mut out = Vec::new();
+    for d in named {
+        let mine: Vec<_> = uses.iter().filter(|u| u.0.device == d.key).collect();
+        let has = |f: fn(&K) -> bool| mine.iter().any(|u| u.1.role().is_some_and(|r| f(&r.1)));
+        let wheel = has(|k| *k == K::Steer);
+        let pedals = has(|k| matches!(k, K::Gas | K::Brake));
+        let state = match &d.setup {
+            Setup::Ignored => DeviceState::Ignored,
+            // (One that never did anything and is gone is nobody's concern.)
+            Setup::NotSetUp if !d.connected => continue,
+            _ if !d.connected => DeviceState::NotConnected,
+            Setup::NotSetUp => DeviceState::NotSetUp,
+            _ if mine.is_empty() => DeviceState::OtherGame(String::new()),
+            Setup::Partly(p) => DeviceState::Partly(format!("Not measured yet: {}", p.join(", "))),
+            // Another device that waits may be the pedals.
+            Setup::Ready if (wheel || pedals) && !missing.is_empty() && !fresh => {
+                DeviceState::Partly(format!("{}: not found yet", missing.join(", ")))
+            }
+            Setup::Ready => DeviceState::Ready(match d.rotation.filter(|_| wheel) {
+                Some(turn) => format!("Ready · turns {turn}°"),
+                None => "Ready".into(),
+            }),
+        };
+        let what = if wheel {
+            "Wheel"
+        } else if pedals {
+            "Pedals"
+        } else if has(|k| matches!(k, K::StickX | K::StickY | K::Lever(_) | K::LeftLever(_) | K::RightLever(_))) {
+            "Stick"
+        } else {
+            "Unknown controller"
+        };
+        let parts = parts(&joy.live(d.key));
+        let kind = [what, &parts].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        let mut does: Vec<&str> = Vec::new();
+        for u in &mine {
+            if !does.contains(&u.2.as_str()) {
+                does.push(&u.2);
+            }
+        }
+        let used_for = match does.len() {
+            0 => String::new(),
+            1..=4 => does.join(", "),
+            n => format!("{} and {} more", does[..3].join(", "), n - 3),
+        };
+        let name = if d.twins { format!("{} ({})", d.name, d.key.unit) } else { d.name };
+        out.push(Card { key: d.key, info: DeviceInfo { name, kind, used_for, state } });
+    }
+    out
+}
+
+/// A signed or plain reading.
+fn meter(label: &str, value: f32, centred: bool, watched: bool) -> Meter {
+    let reading = if centred { format!("{:+.0}%", value * 100.0) } else { format!("{:.0}%", value * 100.0) };
+    Meter { label: label.into(), value, centred, reading, watched }
+}
+
+/// What a device's axes send, as they come.
+pub fn raw_axes(joy: &Joy, key: DeviceKey, watched: impl Fn(&Live) -> bool) -> Vec<Meter> {
+    let axes = joy.live(key).into_iter().filter(|l| l.element.kind == ElementKind::Axis);
+    let one = |l: Live| {
+        let raw = l.raw.unwrap_or(0.0);
+        let watched = watched(&l);
+        Meter { value: raw, centred: true, reading: format!("{raw:+.2}"), watched, label: l.label }
+    };
+    axes.take(METERS).map(one).collect()
+}
+
+/// What the devices send, and what the game gets of it.
+pub fn meters(v: &View) -> Meters {
+    let wheel: WheelTuning = v.settings.wheel;
+    let mut out: Vec<Meter> = Vec::new();
+    // What the game gets is said of one input, the one with focus or the
+    // first: the list's room at 4:3 is what the meters leave.
+    let mut gets: Option<(usize, Meter)> = None;
+    for (token, role, label) in uses(v.joy, v.b) {
+        let Some(Slot::Axis(i)) = Joy::slot(v.b, role) else { continue };
+        let how = v.b.controls().axis_use(i);
+        let two = how.two_way();
+        let Some(sent) = v.joy.live(token.device).into_iter().find(|l| l.element == token.element) else { continue };
+        let Some(raw) = sent.raw else { continue };
+        let focused = v.focused.and_then(|f| f.strip_prefix("device.")) == Some(&v.b.slot_name(Slot::Axis(i)));
+        // Measured, it is empty at rest; else as it comes.
+        let mut m = match sent.cal {
+            Some(c) => meter(&label, c.read(token.part, raw), two, focused),
+            None => Meter { label, value: raw, centred: true, reading: format!("{raw:+.2}"), watched: focused },
+        };
+        m.reading = format!("{} {}", sent.label, m.reading);
+        out.push(m);
+        if gets.is_none() || focused {
+            gets =
+                Some((out.len(), meter("Game gets", v.joy.axis(&token, how, wheel, v.settings.tuning), two, focused)));
+        }
+    }
+    if let Some((at, m)) = gets {
+        out.insert(at, m);
+    }
+    out.truncate(METERS);
+    let on: Vec<_> = v.joy.devices(Some(v.b)).into_iter().filter(|d| d.connected && d.class == Class::Named).collect();
+    let on: Vec<_> = on.into_iter().filter(|d| d.setup != Setup::Ignored).collect();
+    if out.is_empty() {
+        out = on.first().map(|d| raw_axes(v.joy, d.key, |_| false)).unwrap_or_default();
+    }
+    let held = |d: &crate::joy::DeviceInfo| {
+        let down = |l: &Live| l.element.kind != ElementKind::Axis && l.raw.is_some_and(|r| r.abs() > 0.5);
+        v.joy.live(d.key).into_iter().filter(down).map(|l| l.label).collect::<Vec<_>>()
+    };
+    let held: Vec<String> = on.iter().flat_map(held).collect();
+    let reading = match held.len() {
+        _ if on.is_empty() => "no device".into(),
+        0 => "none held".into(),
+        1 => held[0].clone(),
+        n => format!("{n} held"),
+    };
+    let pressed = if held.is_empty() { 0.0 } else { 1.0 };
+    out.push(Meter { label: "Buttons".into(), value: pressed, centred: false, reading, watched: false });
+    Meters { title: "What the devices send now".into(), meters: out }
+}
+
+impl Controls {
+    /// The cards that wait or can be taken back, the links under them, and
+    /// the other devices beside the rows.
+    pub(super) fn device_groups(&self, v: &View, p: &mut Page) {
+        let mut cards = cards(v.joy, v.b);
+        // Those that wait come first.
+        cards.sort_by_key(|c| !c.info.state.waits());
+        let (list, beside): (Vec<_>, Vec<_>) = cards.into_iter().partition(|c| !c.info.state.buttons().is_empty());
+        let card = |c: Card| Entry::Device(Device { id: id(c.key), info: c.info });
+        let done: Vec<&Card> = beside.iter().filter(|c| matches!(c.info.state, DeviceState::Ready(_))).collect();
+        let mut rows = Vec::new();
+        if setup::steers(v.b.kind()) {
+            let lock = format!("Full lock {}°", v.settings.wheel.lock);
+            rows.push(Row::link("tuning", "Wheel tuning", &lock).help(
+                "How far the wheel turns the car, how finely it steers near the middle, and what the gear lever is.",
+            ));
+        }
+        for c in done.iter().filter(|_| setup::Task::of(v.b.kind()).is_some()) {
+            let value = if done.len() > 1 { c.info.name.as_str() } else { "Calibrated" };
+            rows.push(
+                Row::link(&format!("calibrate-{}", id(c.key)), "Calibrate", value)
+                    .help("Measure it again, step by step: where it rests and how far it goes."),
+            );
+        }
+        if let Some((_, name)) = v.joy.swappable(v.b) {
+            rows.push(Row::action("swap", "Swap the two", &name, false).help(
+                "Two controllers of one model can come up in either order. If each does what the other should, swap them.",
+            ));
+        }
+        rows.push(Row::link("check", "Controller check", "").help("Every button and axis of a controller, live."));
+        rows.truncate(crate::kit::limits::GROUP_ROWS);
+        let title = if done.len() + list.len() == 1 { "This device" } else { "Devices" };
+        if !list.is_empty() {
+            p.groups.push(Group::new("", list.into_iter().map(card).collect()));
+        }
+        p.groups.push(Group::new(title, rows.into_iter().map(Entry::Row).collect()));
+        p.devices = beside.into_iter().map(|c| c.info).collect();
+    }
+
+    /// A card's button.
+    pub(super) fn device_button(&mut self, card: &str, i: usize, v: &mut View) -> Vec<Outcome> {
+        self.quiet(v.joy);
+        let Some(c) = cards(v.joy, v.b).into_iter().find(|c| id(c.key) == card) else { return Vec::new() };
+        let ignored = c.info.state == DeviceState::Ignored;
+        match i {
+            0 if !ignored => {
+                v.joy.mark_seen(c.key);
+                self.start_setup(c.key, false, v)
+            }
+            _ => {
+                if let Err(e) = v.joy.set_ignored(c.key, !ignored) {
+                    return vec![toast("device", "Failed:", e.to_string())];
+                }
+                let mut out = super::save(v);
+                if !ignored {
+                    out.push(toast("device", "Ignored", c.info.name));
+                }
+                // The card's buttons are others now.
+                out.push(Outcome::Focus(id(c.key)));
+                out
+            }
+        }
+    }
+
+    /// The first input a device can be set to by hand.
+    pub(super) fn first_row(v: &View) -> Option<String> {
+        super::binds::rows(v, ClassSel::Named).into_iter().next().map(|r| r.id)
+    }
+}

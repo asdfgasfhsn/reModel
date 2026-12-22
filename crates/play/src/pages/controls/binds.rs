@@ -1,0 +1,495 @@
+//! The binding rows: each of the game's inputs, by its own name, and what a
+//! device, the pad or the keyboard has for it.
+
+use super::{Controls, Listen, View};
+use crate::controls::PadStyle;
+use crate::joy::{Cell, ClassSel, Joy, RoleRef, Scope, Target, Token};
+use crate::kit::spec::{Control, Ends, Entry, Group, Listening, Row};
+use romset::bindings::profile::{Side, Source};
+use romset::bindings::{Accepts, Axis, Capture as Pressed, Input, Slot, Value, RESERVED_KEYS};
+use romset::controls::RoleKind as K;
+use romset::{Bindings, Cabinet, PadAxis, PadButton};
+
+/// Rows in a group (`kit::limits`).
+const GROUP: usize = crate::kit::limits::GROUP_ROWS;
+
+/// The first sub-tab, by the game's kind of cabinet.
+pub fn tab_name(kind: Option<Cabinet>) -> &'static str {
+    match kind {
+        Some(Cabinet::Driving) => "Wheel and pedals",
+        Some(Cabinet::Handlebar) => "Handlebar",
+        Some(Cabinet::RideOn) => "Board and skis",
+        Some(Cabinet::Gun) => "Light guns",
+        Some(Cabinet::TwinStick) => "Twin sticks",
+        Some(Cabinet::StickAndButtons) => "Arcade sticks",
+        Some(Cabinet::FlightStick) => "Flight stick",
+        Some(Cabinet::Special) | None => "Other devices",
+    }
+}
+
+/// The games something set for a kind is for.
+fn games(kind: Option<Cabinet>) -> &'static str {
+    match kind {
+        Some(Cabinet::Driving) => "driving games",
+        Some(Cabinet::Handlebar) => "handlebar games",
+        Some(Cabinet::RideOn) => "ride-on games",
+        Some(Cabinet::Gun) => "gun games",
+        Some(Cabinet::TwinStick) => "twin stick games",
+        Some(Cabinet::StickAndButtons) => "stick and button games",
+        Some(Cabinet::FlightStick) => "flight games",
+        Some(Cabinet::Special) | None => "games like this",
+    }
+}
+
+/// What a row sets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum At {
+    /// An input, or one end of it (its keys).
+    Role(RoleRef, Side),
+    /// A slot no cabinet names: a gun's reload, the pad's crosshair.
+    Slot(Slot),
+}
+
+/// A row's options (Y or O), in the order shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opt {
+    Flip,
+    Add,
+    Clear,
+    Default,
+    /// No device does this, and none is missed.
+    Without,
+}
+
+impl Opt {
+    fn label(self) -> &'static str {
+        match self {
+            Opt::Flip => "Flip the direction",
+            Opt::Add => "Add another",
+            Opt::Clear => "Clear",
+            Opt::Default => "Back to default",
+            Opt::Without => "No device for this",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Bind {
+    pub id: String,
+    pub name: String,
+    pub class: ClassSel,
+    pub analog: bool,
+    two_way: bool,
+    at: At,
+    group: String,
+    /// The profile of the game's kind has it.
+    shared: bool,
+    cell: Cell,
+    /// The keys and pad buttons it shares with others: "Also Hold".
+    also: Option<String>,
+}
+
+fn prefix(class: ClassSel) -> &'static str {
+    match class {
+        ClassSel::Named => "device.",
+        ClassSel::Pad => "pad.",
+        ClassSel::Keyboard => "key.",
+    }
+}
+
+/// Whether `id` is a binding row's of this class.
+pub fn is(id: &str, class: ClassSel) -> bool {
+    id.starts_with(prefix(class))
+}
+
+fn group(role: RoleRef, two: bool) -> String {
+    let Some((player, kind)) = role.role() else { return "Only in this game".into() };
+    let whose = |what: &str| {
+        if two {
+            format!("Player {player} {what}")
+        } else {
+            format!("{}{}", what[..1].to_uppercase(), &what[1..])
+        }
+    };
+    match kind {
+        K::Steer | K::Gas | K::Brake | K::ShiftUp | K::ShiftDown => "Driving".into(),
+        K::Gear(_) | K::Neutral => "Gear lever".into(),
+        K::View(_) => "Views".into(),
+        K::Lever(_) | K::StickX | K::StickY | K::Action(_) => whose("stick"),
+        K::Button(_) => whose("buttons"),
+        K::LeftLever(_) | K::LeftButton(_) => "Left stick".into(),
+        K::RightLever(_) | K::RightButton(_) => "Right stick".into(),
+        K::Trigger => whose("gun"),
+        K::Coin | K::Start | K::Service | K::Test => "Cabinet".into(),
+        K::Aim | K::Axis(_) | K::Roll | K::Pitch => "Only in this game".into(),
+    }
+}
+
+/// The game's slot of a role, or of one end of it.
+fn slot(b: &Bindings, role: RoleRef, side: Side) -> Option<Slot> {
+    Some(match (Joy::slot(b, role)?, side) {
+        (Slot::Axis(i), Side::Neg) => Slot::Neg(i),
+        (Slot::Axis(i), Side::Pos) => Slot::Pos(i),
+        (s, _) => s,
+    })
+}
+
+/// An input's name: the game's own, but where that is only its number or
+/// axis ("Coin2", "Stickx") what every game calls it.
+fn name(role: RoleRef, game: Option<String>, label: &str) -> String {
+    let plain = matches!(role.role(), Some((_, K::Coin | K::Start | K::Service | K::Test | K::StickX | K::StickY)));
+    match game {
+        Some(l) if !plain => l,
+        _ => label.trim_start_matches("Player 2: ").to_string(),
+    }
+}
+
+/// One end of an analog on the keyboard: "Wheel left", "Gas".
+fn end(role: RoleRef, side: Side, two_way: bool, name: &str, label: String) -> String {
+    let way = match (role.role().map(|r| r.1), side) {
+        (Some(K::Steer), Side::Neg) => "left",
+        (Some(K::Steer), Side::Pos) => "right",
+        (Some(K::StickX), Side::Neg) => return "Stick left".into(),
+        (Some(K::StickX), Side::Pos) => return "Stick right".into(),
+        (Some(K::StickY), Side::Neg) => return "Stick up".into(),
+        (Some(K::StickY), Side::Pos) => return "Stick down".into(),
+        (_, Side::Pos) if !two_way => return name.into(),
+        _ => return label,
+    };
+    format!("{name} {way}")
+}
+
+/// "RT, left stick": a pad's cell in the words of the pad in use.
+fn pad_text(cell: &Cell, style: PadStyle) -> String {
+    let word = |t: &String| match (Input::parse(t), Axis::parse(t)) {
+        (Some(Input::Pad(p)), _) => style.name(p).to_string(),
+        (_, Some(a)) => a.text(),
+        _ => t.clone(),
+    };
+    cell.tokens.iter().map(word).collect::<Vec<_>>().join(", ")
+}
+
+/// Every row of a class, in the order shown.
+pub fn rows(v: &View, class: ClassSel) -> Vec<Bind> {
+    let b = &*v.b;
+    let all = v.joy.bindings(b);
+    let two = all.iter().any(|r| r.in_game && r.role.role().is_some_and(|r| r.0 == 2));
+    let mut out: Vec<Bind> = Vec::new();
+    // With no game only what every game of the kind has.
+    let known = |role: RoleRef| v.game.is_some() || role.role().is_some();
+    let bind = |role: RoleRef, side: Side, analog, name: String, cell: Cell| Bind {
+        id: format!("{}{}", prefix(class), slot(b, role, side).map_or(String::new(), |s| b.slot_name(s))),
+        name,
+        class,
+        analog,
+        two_way: Joy::two_way(b, role),
+        at: At::Role(role, side),
+        group: group(role, two),
+        shared: v.joy.shared(b, role),
+        cell,
+        also: None,
+    };
+    if class == ClassSel::Keyboard {
+        for k in v.joy.keys(b).into_iter().filter(|k| known(k.role)) {
+            let two = Joy::two_way(b, k.role);
+            // (A pedal's other end is no press; only what is set there shows.)
+            if k.side == Side::Neg && !two && k.cell.tokens.is_empty() {
+                continue;
+            }
+            let row = all.iter().find(|r| r.role == k.role);
+            let game = row.and_then(|r| r.game_label.clone()).filter(|_| v.game.is_some());
+            let name = name(k.role, game, row.map_or("", |r| &r.label));
+            let name = if k.side == Side::Button { name } else { end(k.role, k.side, two, &name, k.label) };
+            out.push(bind(k.role, k.side, false, name, k.cell));
+        }
+    } else {
+        for r in all.into_iter().filter(|r| r.in_game && known(r.role)) {
+            let name = name(r.role, r.game_label.filter(|_| v.game.is_some()), &r.label);
+            let cell = match class {
+                ClassSel::Named => r.named,
+                _ => Cell { text: pad_text(&r.pad, v.pad.style), ..r.pad },
+            };
+            out.push(bind(r.role, Side::Button, r.analog, name, cell));
+        }
+    }
+    // A gun's reload and the pad's crosshair.
+    for (slot, value) in b.slots().iter().filter(|_| class != ClassSel::Named && v.game.is_some()) {
+        let gun = matches!(slot, Slot::Reload(_)) || class == ClassSel::Pad && b.accepts(*slot) == Accepts::Pad;
+        if !gun {
+            continue;
+        }
+        let key = class == ClassSel::Keyboard;
+        let mine: Vec<&Input> = value.inputs().iter().filter(|i| matches!(i, Input::Key(_)) == key).collect();
+        let mut cell = Cell {
+            tokens: mine.iter().map(|i| i.token()).collect(),
+            text: mine.iter().map(|i| i.text()).collect::<Vec<_>>().join(", "),
+            from: b.source(*slot),
+            connected: true,
+        };
+        if !key {
+            cell.text = pad_text(&cell, v.pad.style);
+        }
+        out.push(Bind {
+            id: format!("{}{}", prefix(class), b.slot_name(*slot)),
+            name: b.label(*slot),
+            class,
+            analog: false,
+            two_way: false,
+            at: At::Slot(*slot),
+            group: "Aim and reload".into(),
+            shared: false,
+            cell,
+            also: None,
+        });
+    }
+    // Two rows of a group never read the same.
+    for i in 0..out.len() {
+        let same = |o: &Bind| o.group == out[i].group && o.name == out[i].name;
+        let second = matches!(out[i].at, At::Role(r, _) if r.role().is_some_and(|r| r.0 == 2));
+        if second && out.iter().filter(|o| same(o)).count() > 1 {
+            out[i].name = format!("{} (player 2)", out[i].name);
+        }
+    }
+    if class != ClassSel::Named {
+        let shared = b.conflicts();
+        for r in &mut out {
+            let Some(slot) = r.slot(b) else { continue };
+            let with = shared.iter().filter(|c| c.slots.contains(&slot) && r.cell.tokens.contains(&c.input.token()));
+            let mut names: Vec<String> = Vec::new();
+            for s in with.flat_map(|c| &c.slots).filter(|s| **s != slot) {
+                if !names.contains(&b.label(*s)) {
+                    names.push(b.label(*s));
+                }
+            }
+            r.also = (!names.is_empty()).then(|| format!("Also {}: both get it.", names.join(", ")));
+        }
+    }
+    out
+}
+
+impl Bind {
+    /// The game's own slot.
+    fn slot(&self, b: &Bindings) -> Option<Slot> {
+        match self.at {
+            At::Slot(s) => Some(s),
+            At::Role(r, side) => slot(b, r, side),
+        }
+    }
+
+    /// It says something of its own for this game.
+    pub fn own(&self) -> bool {
+        self.cell.from == Source::Game
+    }
+
+    /// Where a change goes: every game of the kind, unless the kind has no
+    /// such input or this game says otherwise already (what is set for the
+    /// kind would then not show).
+    pub fn target(&self) -> Option<Target> {
+        let At::Role(role, _) = self.at else { return None };
+        let scope = if self.shared && !self.own() { Scope::Kind } else { Scope::Game };
+        Some(Target { role, scope })
+    }
+
+    /// A wheel or pedal nothing was said of yet.
+    pub fn missing(&self) -> bool {
+        let drives = matches!(self.at, At::Role(RoleRef::Role(K::Steer | K::Gas | K::Brake), _));
+        self.class == ClassSel::Named && drives && self.cell.tokens.is_empty() && self.cell.from == Source::Manifest
+    }
+
+    pub fn options(&self) -> Vec<Opt> {
+        let set = !self.cell.tokens.is_empty();
+        // A pad's stick is one: another would take its place.
+        let add = set && !(self.analog && self.class == ClassSel::Pad);
+        let flip = set && self.analog && self.two_way;
+        // (A device has no default: without what was set for the kind there is nothing.)
+        let default = match self.class {
+            ClassSel::Named => self.own(),
+            _ => self.cell.from != Source::Manifest,
+        };
+        let without = self.missing();
+        let all =
+            [(Opt::Flip, flip), (Opt::Add, add), (Opt::Clear, set), (Opt::Default, default), (Opt::Without, without)];
+        all.into_iter().filter(|o| o.1).map(|o| o.0).collect()
+    }
+
+    /// Do an option, all but [`Opt::Add`].
+    pub fn act(&self, o: Opt, v: &mut View) {
+        match (self.at, self.target()) {
+            (At::Slot(s), _) => match o {
+                Opt::Default => v.b.reset(s),
+                Opt::Clear => self.keep(s, Vec::new(), v.b),
+                Opt::Flip | Opt::Add | Opt::Without => {}
+            },
+            (At::Role(_, side), Some(at)) => match o {
+                Opt::Flip => v.joy.flip(&at, self.class, v.b),
+                Opt::Add => {}
+                Opt::Clear if self.class == ClassSel::Keyboard => {
+                    // (Refused only where there is no such input: no row either.)
+                    let _ = v.joy.set_keys(&at, side, Some(Vec::new()), v.b);
+                }
+                Opt::Default if self.class == ClassSel::Keyboard => {
+                    let _ = v.joy.set_keys(&at, side, None, v.b);
+                }
+                Opt::Clear | Opt::Without => v.joy.clear(&at, self.class, v.b),
+                Opt::Default => v.joy.inherit(&at, self.class, v.b),
+            },
+            _ => {}
+        }
+    }
+
+    /// Put `mine` in a slot in place of its keys (or its pad buttons).
+    fn keep(&self, s: Slot, mine: Vec<Input>, b: &mut Bindings) {
+        let key = self.class == ClassSel::Keyboard;
+        let now = b.get(s).map(|v| v.inputs().to_vec()).unwrap_or_default();
+        let rest: Vec<Input> = now.into_iter().filter(|i| matches!(i, Input::Key(_)) != key).collect();
+        // Keys first, as everywhere.
+        let all = if key { [mine, rest].concat() } else { [rest, mine].concat() };
+        b.set(s, Value::Inputs(all));
+    }
+
+    /// Set the row to a key or a pad's input; false: it is no answer.
+    pub fn put(&self, c: &Pressed, add: bool, v: &mut View) -> Result<bool, String> {
+        if let Pressed::Key(k) = c {
+            if RESERVED_KEYS.contains(&k.as_str()) {
+                return Err(format!("{} is one of the player's own keys", Input::Key(k.clone()).text()));
+            }
+        }
+        let trigger = |b: &PadButton| match b {
+            PadButton::LeftTrigger => Some(PadAxis::LeftTrigger),
+            PadButton::RightTrigger => Some(PadAxis::RightTrigger),
+            _ => None,
+        };
+        let input = match c {
+            Pressed::Key(k) => Input::Key(k.clone()),
+            Pressed::Axis(axis, negative) if self.analog => {
+                return self.put_axis(Axis { axis: *axis, invert: *negative }, v);
+            }
+            Pressed::Button(b) if self.analog => match trigger(b) {
+                Some(axis) => return self.put_axis(Axis { axis, invert: false }, v),
+                None => return Err("this one takes a stick or a trigger".into()),
+            },
+            Pressed::Button(b) => Input::Pad(*b),
+            Pressed::Axis(a, negative) => match (PadButton::stick_dir(*a, *negative), self.slot(v.b)) {
+                (Some(b), Some(s)) if v.b.accepts(s) == Accepts::Inputs => Input::Pad(b),
+                _ => return Ok(false),
+            },
+        };
+        let had = self.cell.tokens.iter().filter_map(|t| Input::parse(t)).filter(|i| add && *i != input);
+        let all: Vec<Input> = had.chain([input.clone()]).collect();
+        match (self.at, self.target()) {
+            (At::Slot(s), _) => self.keep(s, all, v.b),
+            (At::Role(_, side), Some(at)) if self.class == ClassSel::Keyboard => {
+                let keys = all.into_iter().filter_map(|i| if let Input::Key(k) = i { Some(k) } else { None });
+                v.joy.set_keys(&at, side, Some(keys.collect()), v.b).map_err(|e| e.to_string())?;
+            }
+            (_, Some(at)) => self.bind(&at, Token::Input(input), add, v)?,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn put_axis(&self, a: Axis, v: &mut View) -> Result<bool, String> {
+        let Some(at) = self.target() else { return Ok(false) };
+        self.bind(&at, Token::PadAxis(a), false, v)?;
+        Ok(true)
+    }
+
+    fn bind(&self, at: &Target, token: Token, add: bool, v: &mut View) -> Result<(), String> {
+        use crate::joy::{How, Refused};
+        v.joy.bind(at, token, How { take: false, add }, v.b).map_err(|e| match e {
+            Refused::No(e) => e.to_string(),
+            Refused::Conflict { text, .. } => text,
+        })
+    }
+
+    /// "Z is also Hold": what else has the input just set.
+    pub fn also(&self, c: &Pressed, b: &Bindings) -> Option<String> {
+        let input = match c {
+            Pressed::Key(k) => Input::Key(k.clone()),
+            Pressed::Button(p) => Input::Pad(*p),
+            Pressed::Axis(..) => return None,
+        };
+        let slot = self.slot(b)?;
+        let c = b.conflicts_of(slot).into_iter().find(|c| c.input == input)?;
+        let with: Vec<String> = c.slots.iter().filter(|s| **s != slot).map(|s| b.label(*s)).collect();
+        (!with.is_empty()).then(|| format!("{} is also {}", input.text(), with.join(", ")))
+    }
+
+    fn listening(&self, l: &Listen) -> Listening {
+        let prompt = match (self.class, l.let_go, l.again) {
+            (ClassSel::Keyboard, ..) => "Press a key…",
+            (ClassSel::Pad, ..) if self.analog && self.two_way => "Push the stick right or down…",
+            (ClassSel::Pad, ..) if self.analog => "Pull a trigger…",
+            (ClassSel::Pad, ..) => "Press a button…",
+            (_, _, true) => "Once more, and let go…",
+            (_, true, _) => "Now let go…",
+            _ => match self.at {
+                At::Role(RoleRef::Role(K::Steer), _) => "Turn the wheel right…",
+                _ if self.analog && self.two_way => "Push it right or down…",
+                _ if self.analog => "Press the pedal fully…",
+                _ => "Press the button…",
+            },
+        };
+        let ends_with = match self.class {
+            ClassSel::Keyboard => Ends::AnyKey,
+            ClassSel::Pad => Ends::ButtonOrStick,
+            ClassSel::Named if self.analog && !self.two_way => Ends::PedalOrButton,
+            ClassSel::Named => Ends::AnyInput,
+        };
+        Listening { prompt: prompt.into(), ends_with, hold_back: self.class != ClassSel::Keyboard }
+    }
+
+    fn show(&self, listen: Option<&Listen>, kind: Option<Cabinet>) -> Row {
+        let listening = listen.filter(|l| l.row.id == self.id).map(|l| self.listening(l));
+        let input = if self.cell.tokens.is_empty() {
+            if self.class == ClassSel::Named && self.cell.from != Source::Manifest { "No device" } else { "Not set" }
+                .into()
+        } else {
+            self.cell.text.clone()
+        };
+        let options = self.options().iter().map(|o| o.label().to_string()).collect();
+        let mut row =
+            Row::new(&self.id, &self.name, Control::Binding { input, gone: !self.cell.connected, listening, options });
+        let help = match self.class {
+            ClassSel::Named if self.analog && self.two_way => {
+                "Select, then turn or push it to the right. If it then goes the wrong way, flip the direction."
+            }
+            ClassSel::Named if self.analog => "Select, then press the pedal to the floor and let go.",
+            ClassSel::Named => "Select, then press the button or move the lever on your device.",
+            ClassSel::Pad if self.analog => "Select, then move the stick or trigger that should do this.",
+            ClassSel::Pad => "Select, then press the button that should do this.",
+            ClassSel::Keyboard => "Select, then press the key that should do this.",
+        };
+        row.help = help.into();
+        let place = match self.target().map(|t| t.scope) {
+            Some(Scope::Kind) => format!("Set here, it is for all {}.", games(kind)),
+            _ => "Only for this game.".into(),
+        };
+        row.scope_line = Some(self.also.iter().cloned().chain([place]).collect::<Vec<_>>().join(" "));
+        row.changed = self.own().then(|| "This game".into());
+        row
+    }
+}
+
+impl Controls {
+    /// The binding rows of a class, in groups the kit's limits allow.
+    pub(super) fn bind_groups(&self, class: ClassSel, v: &View) -> Vec<Group> {
+        let listen = self.listen.as_ref().filter(|_| self.ask.is_none());
+        let mut groups: Vec<(String, Vec<Entry>)> = Vec::new();
+        for r in rows(v, class) {
+            let row = Entry::Row(r.show(listen, v.b.kind()));
+            match groups.iter_mut().find(|g| g.0 == r.group) {
+                Some(g) => g.1.push(row),
+                None => groups.push((r.group.clone(), vec![row])),
+            }
+        }
+        let mut out = Vec::new();
+        for (title, rows) in groups {
+            // A longer group goes on under no heading.
+            for (i, part) in rows.chunks(GROUP).enumerate() {
+                out.push(Group::new(if i == 0 { &title } else { "" }, part.to_vec()));
+            }
+        }
+        out
+    }
+}

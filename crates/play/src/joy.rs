@@ -285,6 +285,16 @@ pub struct RoleRow {
     pub named: Cell,
 }
 
+/// A button's keys, or those of one end of an analog ([`Joy::keys`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeyRow {
+    pub role: RoleRef,
+    pub side: Side,
+    /// What this game calls it.
+    pub label: String,
+    pub cell: Cell,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileState {
     Ok,
@@ -382,6 +392,8 @@ pub struct Joy {
     polled: Option<Instant>,
     unpolled: u32,
     capture: Option<Running>,
+    /// What is captured goes beside what the role has.
+    adding: bool,
     cal: Option<(DeviceKey, Calibration)>,
     /// Buttons pressed since the game last read, and axes held as buttons
     /// (a little less than half way lets go, so noise there does not flutter).
@@ -461,6 +473,7 @@ impl Joy {
             polled: None,
             unpolled: 0,
             capture: None,
+            adding: false,
             cal: None,
             taps: HashSet::new(),
             down: RefCell::default(),
@@ -1223,7 +1236,7 @@ impl Joy {
     // Binding.
 
     /// The game's slot for a target's role, if it has one.
-    fn slot(b: &Bindings, role: RoleRef) -> Option<Slot> {
+    pub fn slot(b: &Bindings, role: RoleRef) -> Option<Slot> {
         match role {
             RoleRef::Role(_) | RoleRef::P2(_) => {
                 let main = Joy::profile_slot(role)?;
@@ -1262,6 +1275,15 @@ impl Joy {
         match role.role() {
             Some((_, r)) => profile::role_analog(r),
             None => matches!(Joy::slot(b, role), Some(Slot::Axis(_))),
+        }
+    }
+
+    /// Whether an analog role moves both ways from its middle.
+    pub fn two_way(b: &Bindings, role: RoleRef) -> bool {
+        match (role.role(), Joy::slot(b, role)) {
+            (Some((_, r)), _) => profile::role_two_way(r),
+            (_, Some(Slot::Axis(i))) => b.controls().axis_use(i).two_way(),
+            _ => false,
         }
     }
 
@@ -1633,6 +1655,110 @@ impl Joy {
         }
     }
 
+    /// Every key the game's inputs can have: a button's, and those of each
+    /// end of an analog.
+    pub fn keys(&self, b: &Bindings) -> Vec<KeyRow> {
+        let mut v = Vec::new();
+        for r in self.bindings(b).into_iter().filter(|r| r.in_game) {
+            if !r.analog {
+                let label = r.game_label.unwrap_or(r.label);
+                v.push(KeyRow { role: r.role, side: Side::Button, label, cell: r.keyboard });
+                continue;
+            }
+            for (side, s) in self.ends(b, r.role) {
+                let Some((s, value)) = s.and_then(|s| Some((s, b.get(s)?))) else { continue };
+                let keys: Vec<&Input> = value.inputs().iter().filter(|i| matches!(i, Input::Key(_))).collect();
+                let cell = Cell {
+                    tokens: keys.iter().map(|i| i.token()).collect(),
+                    text: keys.iter().map(|i| i.text()).collect::<Vec<_>>().join(", "),
+                    from: b.source(s),
+                    connected: true,
+                };
+                v.push(KeyRow { role: r.role, side, label: b.label(s), cell });
+            }
+        }
+        v
+    }
+
+    /// Set the keys of a button (`Side::Button`) or of one end of an analog;
+    /// `None`: say nothing of them here, what lies under shows. (A game's keys
+    /// and pad buttons are one line, and go together.)
+    pub fn set_keys(
+        &mut self,
+        at: &Target,
+        side: Side,
+        keys: Option<Vec<String>>,
+        b: &mut Bindings,
+    ) -> Result<(), JoyError> {
+        let reserved = |k: &String| romset::bindings::RESERVED_KEYS.contains(&k.as_str());
+        if keys.iter().flatten().any(reserved) {
+            return Err(JoyError("That is the player's own key: pick another".into()));
+        }
+        let slot = match side {
+            Side::Neg | Side::Pos => self.ends(b, at.role).into_iter().find(|e| e.0 == side).and_then(|e| e.1),
+            _ => Joy::slot(b, at.role),
+        };
+        let role = self.role_in(b, at.role).map(|r| RoleSlot { side, ..r });
+        if at.scope == Scope::Kind && role.is_none() || at.scope == Scope::Game && slot.is_none() {
+            return Err(JoyError("This game has no such control".into()));
+        }
+        match (keys, at.scope, role, slot) {
+            (Some(keys), ..) => {
+                let rest = slot.and_then(|s| b.get(s)).map(|v| v.inputs().to_vec()).unwrap_or_default();
+                let rest = rest.into_iter().filter(|i| !matches!(i, Input::Key(_))).collect();
+                let keys = keys.into_iter().map(Input::Key).collect();
+                self.put_inputs(at.scope, role, slot, true, keys, rest, b);
+            }
+            (None, Scope::Kind, Some(r), _) => self.entry(b, r, |e| e.keys = None),
+            (None, _, _, Some(s)) => b.reset(s),
+            _ => {}
+        }
+        self.changed(at.scope, b);
+        Ok(())
+    }
+
+    /// Turn a wheel's or stick's direction round, a named device's or the
+    /// pad's. Nothing for a pedal or button: a pedal the wrong way round
+    /// would be pressed while nobody touches it.
+    pub fn flip(&mut self, at: &Target, class: ClassSel, b: &mut Bindings) {
+        let (role, slot) = (self.role_in(b, at.role), Joy::slot(b, at.role));
+        let Some(s) = slot.filter(|_| Joy::analog(b, at.role) && Joy::two_way(b, at.role)) else { return };
+        match class {
+            ClassSel::Keyboard => return,
+            ClassSel::Named => {
+                let mut v = b.joy_for(s).to_vec();
+                for t in &mut v {
+                    t.part = match t.part {
+                        Part::Whole => Part::Inverted,
+                        Part::Inverted => Part::Whole,
+                        p => p,
+                    };
+                }
+                match (at.scope, role) {
+                    (Scope::Kind, Some(r)) => self.entry(b, r, |e| e.joy = Some(v)),
+                    _ => drop(b.set_joy(s, Some(v))),
+                }
+            }
+            ClassSel::Pad => {
+                let Slot::Axis(i) = s else { return };
+                let a = b.axis(i);
+                let a = Axis { invert: !a.invert, ..a };
+                match (at.scope, role) {
+                    _ if a.axis == PadAxis::None => return,
+                    (Scope::Kind, Some(r)) => self.entry(b, r, |e| e.axis = Some(a)),
+                    _ => drop(b.set(s, Value::Axis(a))),
+                }
+            }
+        }
+        self.changed(at.scope, b);
+    }
+
+    /// Whether a role is one of its cabinet's kind, so that it can be set for
+    /// every game of the kind.
+    pub fn shared(&self, b: &Bindings, role: RoleRef) -> bool {
+        self.role_in(b, role).is_some()
+    }
+
     // Capture.
 
     /// Wait for a named device to be moved for `target` (pads and keys are
@@ -1641,16 +1767,22 @@ impl Joy {
     /// which, that is asked first ([`CaptureState::Which`]; a pad can answer
     /// too): a page that binds a pad by name starts one of these before.
     pub fn capture_start(&mut self, target: Target, b: &Bindings, now: Instant) {
+        self.adding = false;
+        self.capture_begin(target, b, now);
+    }
+
+    /// [`capture_start`](Self::capture_start), and what is caught goes beside
+    /// the devices the role has, rather than in their place.
+    pub fn capture_add(&mut self, target: Target, b: &Bindings, now: Instant) {
+        self.adding = true;
+        self.capture_begin(target, b, now);
+    }
+
+    fn capture_begin(&mut self, target: Target, b: &Bindings, now: Instant) {
         if self.ask_before(target, b) {
             return self.polled(now);
         }
-        let slot = Joy::slot(b, target.role);
-        let two_way = match (target.role.role(), slot) {
-            (Some((_, r)), _) => profile::role_two_way(r),
-            (_, Some(Slot::Axis(i))) => b.controls().axis_use(i).two_way(),
-            _ => false,
-        };
-        let want = match (Joy::analog(b, target.role), two_way) {
+        let want = match (Joy::analog(b, target.role), Joy::two_way(b, target.role)) {
             (true, true) => Want::Steer,
             (true, false) => Want::Pedal,
             _ => Want::Button,
@@ -1697,7 +1829,7 @@ impl Joy {
 
     fn captured(&mut self, target: Target, got: Got, take: bool, b: &mut Bindings) -> CaptureState {
         let (token, moves_with) = (got.token, got.moves_with.clone());
-        match self.bind(&target, Token::Joy(token), How { take, add: false }, b) {
+        match self.bind(&target, Token::Joy(token), How { take, add: self.adding }, b) {
             Ok(()) => {
                 // A guess never replaces a measurement.
                 let measured = self.cal(token.device, token.element).is_some_and(|c| !c.provisional);
@@ -1769,8 +1901,7 @@ impl Joy {
         match &step.step {
             cal::Step::Done(s) => {
                 self.cal = None;
-                self.known(key).axes.extend(s.axes.iter().copied());
-                self.ends.retain(|k, _| k.0 != key.model || !s.axes.iter().any(|a| a.0 == k.1));
+                self.measured(key, s);
             }
             cal::Step::Failed(_) => self.cal = None,
             _ => {}
@@ -1809,6 +1940,21 @@ impl Joy {
         }
     }
 
+    /// Stop a calibration and keep the parts it is done with: measured, and
+    /// to be bound with [`bind_found`](Self::bind_found). What was not found
+    /// stays as it was before.
+    pub fn calibrate_leave(&mut self) -> Option<(DeviceKey, cal::Summary)> {
+        let (key, c) = self.cal.take()?;
+        let s = c.leave()?;
+        self.measured(key, &s);
+        Some((key, s))
+    }
+
+    fn measured(&mut self, key: DeviceKey, s: &cal::Summary) {
+        self.known(key).axes.extend(s.axes.iter().copied());
+        self.ends.retain(|k, _| k.0 != key.model || !s.axes.iter().any(|a| a.0 == k.1));
+    }
+
     /// Stop a calibration; nothing it saw is kept.
     pub fn calibrate_cancel(&mut self) {
         self.cal = None;
@@ -1816,4 +1962,10 @@ impl Joy {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
+
+/// The Controls section, until the settings screen has it: only the tests
+/// and the kit's gallery see it.
+#[cfg(test)]
+#[path = "pages/controls.rs"]
+pub(crate) mod page;

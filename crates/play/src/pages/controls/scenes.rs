@@ -1,0 +1,322 @@
+//! The page in each of its states for the kit's gallery and tests, reached
+//! as a player would: made-up devices are plugged in and moved, and the
+//! kit's events applied. No real device is named.
+
+use super::{Controls, Outcome, Rumble, View, DEVICES, KEYS, PAD, SHORTCUTS};
+use crate::controls::PadLive;
+use crate::joy::source::Id;
+use crate::joy::tests::Rig;
+use crate::joy::Class;
+use crate::kit::{Event, Layout, Screen};
+use crate::settings::GameSettings;
+use romset::bindings::joy::{DeviceKey, Element};
+use romset::Bindings;
+
+const A: fn(u16) -> Element = Element::axis;
+const B: fn(u16) -> Element = Element::button;
+pub const WHEEL: Id = 10;
+pub const PEDALS: Id = 11;
+
+/// What has focus in a scene.
+pub enum On {
+    Row(String),
+    /// A device card's button.
+    Card(String, usize),
+    /// A step's or question's button.
+    Button(usize),
+}
+
+pub struct PageScene {
+    pub name: String,
+    pub screen: Screen,
+    pub on: On,
+    /// A binding row with its options open.
+    pub options: bool,
+}
+
+/// The page over a game and its devices.
+pub struct Desk {
+    pub rig: Rig,
+    pub page: Controls,
+    pub settings: GameSettings,
+    pub pad: PadLive,
+    pub game: Option<&'static str>,
+    pub focused: Option<String>,
+    pub said: Vec<Outcome>,
+}
+
+macro_rules! view {
+    ($d:expr) => {
+        View {
+            joy: &mut $d.rig.j,
+            b: &mut $d.rig.b,
+            settings: &mut $d.settings,
+            game: $d.game,
+            pad: $d.pad,
+            rumble: Rumble { pad: Some("Sample pad".into()), testing: false },
+            focused: $d.focused.as_deref(),
+            now: $d.rig.now,
+        }
+    };
+}
+
+impl Desk {
+    pub fn new(game: &str) -> Desk {
+        let g = romset::games::find(game).unwrap();
+        let mut rig = Rig::new();
+        rig.b = Bindings::defaults(&g.controls);
+        Desk {
+            rig,
+            page: Controls::default(),
+            settings: GameSettings::default(),
+            pad: PadLive { connected: true, ..PadLive::default() },
+            game: Some(g.title),
+            focused: None,
+            said: Vec::new(),
+        }
+    }
+
+    pub fn screen(&mut self) -> Screen {
+        let v = view!(self);
+        self.page.screen(&v)
+    }
+
+    pub fn act(&mut self, e: Event) -> Vec<Outcome> {
+        let mut v = view!(self);
+        let out = self.page.apply(e, &mut v);
+        self.said.extend(out.iter().cloned());
+        out
+    }
+
+    pub fn press(&mut self, id: Option<Id>, c: romset::bindings::Capture) -> Vec<Outcome> {
+        let mut v = view!(self);
+        let out = self.page.pressed(id, &c, &mut v);
+        self.said.extend(out.iter().cloned());
+        out
+    }
+
+    /// Let `ms` pass, a frame every 10.
+    pub fn run(&mut self, ms: u64) {
+        for _ in 0..=ms / 10 {
+            let mut v = view!(self);
+            let out = self.page.poll(&mut v);
+            self.said.extend(out);
+            self.rig.wait(10);
+        }
+    }
+
+    /// Move an axis there, a frame a step.
+    pub fn go(&mut self, id: Id, n: u16, from: f32, to: f32) {
+        for i in 1..=10 {
+            self.rig.set(id, A(n), from + (to - from) * i as f32 / 10.0);
+            self.run(10);
+        }
+    }
+
+    pub fn wheel(&mut self) -> DeviceKey {
+        let mut values = vec![(A(0), 0.0), (A(1), -1.0), (A(2), 1.0)];
+        values.extend((0..12).map(|n| (B(n), 0.0)));
+        self.rig.plug(WHEEL, 1, "Sample wheel", Class::Named, &values)
+    }
+
+    pub fn card(&mut self, key: DeviceKey, button: usize) {
+        self.act(Event::Device(super::devices::id(key), button));
+    }
+
+    /// Answer the steps up to (not with) the pedals.
+    pub fn turn(&mut self) {
+        self.run(1100);
+        self.go(WHEEL, 0, 0.0, -1.0);
+        self.run(800);
+        self.go(WHEEL, 0, -1.0, 1.0);
+        self.run(800);
+        self.go(WHEEL, 0, 1.0, 0.0);
+    }
+
+    pub fn gas(&mut self) {
+        self.go(WHEEL, 1, -1.0, 1.0);
+        self.go(WHEEL, 1, 1.0, -1.0);
+        self.run(20);
+    }
+
+    pub fn brake(&mut self) {
+        self.go(WHEEL, 2, 1.0, -1.0);
+        self.go(WHEEL, 2, -1.0, 1.0);
+        self.run(20);
+    }
+
+    pub fn gears(&mut self) {
+        for n in 1..=4 {
+            self.rig.set(WHEEL, B(n), 1.0);
+            self.run(20);
+            self.rig.set(WHEEL, B(n), 0.0);
+            self.run(20);
+        }
+    }
+
+    /// A wheel with everything set up.
+    pub fn set_up(&mut self) -> DeviceKey {
+        let key = self.wheel();
+        self.card(key, 0);
+        self.turn();
+        self.gas();
+        self.brake();
+        self.gears();
+        self.run(1200);
+        self.act(Event::Button(0));
+        key
+    }
+
+    fn scene(&mut self, name: &str, on: On) -> PageScene {
+        self.focused = if let On::Row(r) = &on { Some(r.clone()) } else { None };
+        PageScene { name: format!("controls-{name}"), screen: self.screen(), on, options: false }
+    }
+
+    /// The first row of the page, whatever it is.
+    pub fn first(&mut self) -> String {
+        let Layout::Page(p) = self.screen().layout else { panic!("no page") };
+        let rows = p.groups.iter().flat_map(|g| &g.entries);
+        let id = rows.filter_map(|e| if let crate::kit::spec::Entry::Row(r) = e { Some(r.id.clone()) } else { None });
+        id.into_iter().next().unwrap()
+    }
+}
+
+fn row(id: &str) -> On {
+    On::Row(id.into())
+}
+
+/// A game of each kind the page has most to say of.
+pub const GAMES: [(&str, &str); 5] =
+    [("daytona", "driving"), ("von", "twin"), ("vcop", "gun"), ("vf2", "fight"), ("skytargt", "flight")];
+
+pub fn scenes() -> Vec<PageScene> {
+    let mut out = Vec::new();
+    let card = |k: DeviceKey, i| On::Card(super::devices::id(k), i);
+
+    let mut d = Desk::new("daytona");
+    let key = d.wheel();
+    out.push(d.scene("new", card(key, 0)));
+    d.card(key, 0);
+    d.run(300);
+    out.push(d.scene("setup-1-off", On::Button(0)));
+    d.run(900);
+    d.go(WHEEL, 0, 0.0, -0.8);
+    out.push(d.scene("setup-2-wheel", On::Button(0)));
+    d.go(WHEEL, 0, -0.8, -1.0);
+    d.run(800);
+    d.go(WHEEL, 0, -1.0, 1.0);
+    d.run(800);
+    d.go(WHEEL, 0, 1.0, 0.0);
+    d.gas();
+    d.go(WHEEL, 2, 1.0, -0.4);
+    out.push(d.scene("setup-3-pedals", On::Button(0)));
+    d.go(WHEEL, 2, -0.4, 1.0);
+    d.run(6000);
+    out.push(d.scene("setup-4-gears", On::Button(0)));
+    d.gears();
+    out.push(d.scene("setup-5-off", On::Button(0)));
+    d.run(1200);
+    out.push(d.scene("setup-6-done", On::Button(0)));
+    d.act(Event::Button(0));
+    d.rig.set(WHEEL, A(0), 0.3);
+    d.rig.set(WHEEL, A(1), 0.4);
+    out.push(d.scene("driving", row("device.gas.axis")));
+    d.act(Event::Activate("tuning".into()));
+    out.push(d.scene("tuning", row("steer_lock")));
+    d.act(Event::Back);
+    d.act(Event::Listen("device.brake.axis".into()));
+    out.push(d.scene("listening", row("device.brake.axis")));
+    d.go(WHEEL, 1, 0.4, 1.0);
+    d.run(500);
+    d.go(WHEEL, 1, 1.0, -1.0);
+    d.run(900);
+    out.push(d.scene("conflict", On::Button(0)));
+    d.act(Event::Close);
+    let mut s = d.scene("options", row("device.wheel.axis"));
+    s.options = true;
+    out.push(s);
+
+    // Left after the gas: the brake is still to be found.
+    let mut d = Desk::new("daytona");
+    let key = d.wheel();
+    d.card(key, 0);
+    d.turn();
+    d.gas();
+    d.act(Event::Back);
+    out.push(d.scene("partly", card(key, 0)));
+    d.rig.plug(PEDALS, 2, "Sample keyboard hub", Class::Named, &[(B(0), 0.0)]);
+    let hub = d.rig.j.devices(None).into_iter().find(|x| x.name.contains("hub")).unwrap().key;
+    d.card(hub, 1);
+    out.push(d.scene("ignored", card(hub, 0)));
+
+    // Unplugged in the middle.
+    let mut d = Desk::new("daytona");
+    let key = d.wheel();
+    d.card(key, 0);
+    d.run(1200);
+    d.rig.unplug(WHEEL);
+    d.run(20);
+    out.push(d.scene("setup-failed", On::Button(0)));
+
+    // Two sticks of one model, each with its own lever.
+    let mut d = Desk::new("von");
+    d.sticks();
+    d.act(Event::Listen("device.lup".into()));
+    d.run(20);
+    out.push(d.scene("which", On::Button(0)));
+    // A button that only the right one has answers nothing.
+    d.rig.set(20, B(1), 1.0);
+    d.run(20);
+    out.push(d.scene("which-wrong", On::Button(0)));
+
+    for (game, kind) in GAMES {
+        let mut d = Desk::new(game);
+        for (tab, name) in [(DEVICES, "device"), (PAD, "pad"), (KEYS, "keys")] {
+            if game == "daytona" && tab == DEVICES {
+                continue;
+            }
+            d.act(Event::SubTab(tab));
+            let first = d.first();
+            out.push(d.scene(&format!("{kind}-{name}"), On::Row(first)));
+        }
+    }
+
+    let mut d = Desk::new("daytona");
+    d.act(Event::SubTab(SHORTCUTS));
+    out.push(d.scene("shortcuts", row("fixed-Quick save")));
+    d.act(Event::SubTab(PAD));
+    d.pad.axes[romset::PadAxis::ALL.iter().position(|a| *a == romset::PadAxis::LeftStickX).unwrap()] = 0.6;
+    d.run(500);
+    for (link, first) in [("steering", "steer_feel"), ("response", "pedal_dead"), ("rumble", "force_feedback")] {
+        d.act(Event::Activate(link.into()));
+        out.push(d.scene(link, row(first)));
+        d.act(Event::Back);
+    }
+    out
+}
+
+impl Desk {
+    /// Two units of one model, bound to the two levers.
+    pub fn sticks(&mut self) {
+        use crate::joy::{How, Joy, Scope, Target, Token};
+        use romset::bindings::joy::{JoyToken, Part};
+        let on: Vec<(Element, f32)> = (0..6).map(|n| (B(n), 0.0)).collect();
+        let l = self.rig.plug(20, 7, "Sample arcade stick", Class::Named, &on);
+        let r = self.rig.plug(21, 7, "Sample arcade stick", Class::Named, &on);
+        let rows = self.rig.j.bindings(&self.rig.b);
+        let named = |at: &str| rows.iter().find(|r| Joy::slot(&self.rig.b, r.role) == self.rig.b.slot_named(at));
+        let [left, right, down] = ["lup", "rup", "rdown"].map(|n| named(n).unwrap().role);
+        // The second unit's go to the profile as they would be after a restart.
+        for (device, role, n) in [(l, left, 0), (r, right, 0), (r, down, 1)] {
+            let token = Token::Joy(JoyToken { device, element: B(n), part: Part::Whole });
+            self.rig.j.bind(&Target { role, scope: Scope::Kind }, token, How::default(), &mut self.rig.b).unwrap();
+        }
+        // Plugged in again, both at once: which is which is open.
+        for id in [20, 21] {
+            self.rig.unplug(id);
+        }
+        for id in [21, 20] {
+            self.rig.plug(id, 7, "Sample arcade stick", Class::Named, &on);
+        }
+    }
+}

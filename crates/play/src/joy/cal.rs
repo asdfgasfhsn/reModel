@@ -167,6 +167,11 @@ pub struct CalStep {
     pub time_left: Option<Duration>,
     /// Gas and brake turned out to share one axis.
     pub shared_pedals: bool,
+    /// Everything was asked for: "hands off" is the last one, not the first.
+    pub closing: bool,
+    /// The parts found and passed over so far.
+    pub found: Vec<CalPart>,
+    pub skipped: Vec<CalPart>,
 }
 
 /// What a part the calibration found is.
@@ -538,7 +543,35 @@ impl Calibration {
             skippable: asking(&self.step),
             time_left: asking(&self.step).then_some(left),
             shared_pedals: self.shared().is_some(),
+            closing: self.closing,
+            found: self.found(),
+            skipped: self.skipped.clone(),
             step: self.step.clone(),
+        }
+    }
+
+    /// The parts found so far.
+    fn found(&self) -> Vec<CalPart> {
+        let wheel = self.wheel_done.then_some(CalPart::Wheel);
+        let travels = self.travels.iter().map(|t| t.0.part());
+        wheel.into_iter().chain(travels).chain(self.gears.iter().map(|g| CalPart::Gear(g.0))).collect()
+    }
+
+    /// End now and keep what is certain: a pedal in doubt, or not at its rest
+    /// now, is not. None if nothing was found.
+    pub fn leave(mut self) -> Option<Summary> {
+        if !self.finished() {
+            let doubt = |t: &(Found, Element, bool)| {
+                let first = self.firsts.get(&t.1);
+                !self.again.contains(&t.1) && first.is_some_and(|f| doubtful(*f, self.axes[&t.1].rest))
+            };
+            let kept: Vec<_> = self.travels.iter().filter(|t| !doubt(t)).copied().collect();
+            self.travels = kept;
+            self.finish();
+        }
+        match self.step {
+            Step::Done(s) => Some(s),
+            _ => None,
         }
     }
 
@@ -560,7 +593,7 @@ impl Calibration {
         self.travels = kept;
         let held: Vec<(Found, Element, bool)> = held;
         self.skipped.extend(held.iter().map(|t| t.0.part()));
-        let mut s = Summary { skipped: std::mem::take(&mut self.skipped), ..Summary::default() };
+        let mut s = Summary { skipped: self.skipped.clone(), ..Summary::default() };
         if let Some((e, left_up)) = self.wheel.filter(|_| self.wheel_done) {
             let t = self.axes[&e];
             s.axes.push((e, AxisCal::new(Range::Steer { min: t.lo, max: t.hi, centre: t.rest }, t.noise)));
