@@ -259,14 +259,8 @@ remodel bezel check frames/daytona.png --game daytona
 `remodel bezel check PATH [--game SET]` reads a frame and the `.txt` beside it
 with the player's own code (it needs no ROM and no GPU), and says what the
 player will make of them. `PATH` may be the image or its `.txt`; more than one
-path may be given. `--placement WxH` (one image) prints no report: it prints
-JSON, the frame's outer rectangle, the game picture, and every lamp and image
-box as the player draws them in a window of that size (`--aspect` is the
-Aspect row, default `fit`; `--wide` the Wide picture row, default `made`).
-It uses the player's own layout code, so a tool that draws on the frame (the
-release video's lamp markers) need not repeat the stretch rules. Boxes on a
-wing and the marquee are not laid out; `wings` says when the player would draw
-them. The report has:
+path may be given. `--placement WxH` is a different output, described under
+"Placement" below. The report has:
 
 - **name**: whether the file name is looked up: a set name,
   `kind-<cabinet>` with a cabinet slug (`kind-driving`, `kind-handlebar`,
@@ -325,6 +319,39 @@ replaced by `input.start` (the sidecar tool says so), and the recipe's
 steady streaks are a steady value. The image is what you generate: it
 differs from run to run, so the window and sizes above are those of the one
 this was made from.
+
+### Placement
+
+`remodel bezel check PATH --placement WxH [--aspect fit|4:3|16:9|N] [--wide made|stretch|frame|hide] [--fill auto|dark|spill|wings]`
+prints no report: it prints one line of JSON, where the player draws the
+frame in a window of that size (one frame; `PATH` may be the image or its
+`.txt`; `--game` is refused). It uses the player's own layout code, including
+the marquee's offset, and reads the wing and marquee pictures with the
+player's shape checks, so a tool that draws on the frame (the release video's
+lamp markers) need not repeat the rules. Options are checked before the frame
+is read (exit 2 for misuse); a frame that cannot be read exits 1. The options
+are the player's rows: `--aspect` the Aspect row (default `fit`; a number is
+a picture shape and is not held to the player's 4:3 to 32:9 range),
+`--wide` the Wide picture row (default `made`), `--fill` the Side fill row
+(`bezel_fill`, default `auto`; `glow` is accepted for `spill`).
+
+The keys are a stable contract. Rectangles are `{x, y, w, h}` in window pixels.
+
+| Key | Meaning |
+|---|---|
+| `screen` | `{w, h}`, the window |
+| `picture_aspect` | the picture's shape asked for by Aspect |
+| `wide` | the Wide picture choice: `made`, `stretch`, `frame` or `hide` |
+| `fit` | `made`, `stretch` or `plain` (`plain` is `--wide frame`: the generated frame). `null` with `--wide hide` when the picture's shape is not the frame's: no frame is drawn, and only `screen`, `picture_aspect`, `wide` and `fit` are given (so no `picture` either) |
+| `capped` | the picture was held to the stretch limit (the window is wider) |
+| `wings` | the wings are drawn: the fill is Wings (Side fill, else the sidecar's `wide = wings`), a wing loaded and its shape accepted, and the picture capped or at least 5% of the width free each side |
+| `marquee` | the marquee is drawn (wings, and capped or 20% free each side) |
+| `top` | pixels reserved above the frame for the marquee (0 without one); `frame` and `picture` are laid out below it |
+| `frame`, `picture` | the frame's outer rectangle and the game picture |
+| `lamps`, `images` | name to rectangle; a lamp the picture overlaps is cut as the player cuts it, one wholly inside it is left out; none with `fit` `plain` |
+| `wing_boxes` | names of the lamps and images on a wing's picture, which are not placed |
+
+The wings and the marquee themselves are not given as rectangles.
 
 ## See it in the player
 

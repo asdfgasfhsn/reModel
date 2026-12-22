@@ -38,6 +38,19 @@ impl Fill {
         }
     }
 
+    /// The fill in effect: the player's `choice` (None is Auto; Wings with no wing loaded is
+    /// ignored) beats the sidecar's `wide`; Wings with none loaded counts as unset; unset is
+    /// Spill where the surround draws a spill (`spill`), else Dark.
+    pub fn resolve(choice: Option<Fill>, wide: Option<Fill>, has_wings: bool, spill: bool) -> Fill {
+        let wanted = choice.filter(|c| *c != Fill::Wings || has_wings).or(wide);
+        match wanted {
+            Some(Fill::Wings) if has_wings => Fill::Wings,
+            Some(f) if f != Fill::Wings => f,
+            _ if spill => Fill::Spill,
+            _ => Fill::Dark,
+        }
+    }
+
     pub fn parse(s: &str) -> Option<Fill> {
         Some(match s.trim() {
             "dark" => Fill::Dark,

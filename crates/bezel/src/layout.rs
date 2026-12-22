@@ -8,6 +8,68 @@ use crate::frame::{Art, Window};
 /// Narrowest and widest picture shapes the player lays out (windows beyond are letterboxed).
 pub const PICTURE_ASPECTS: (f32, f32) = (4.0 / 3.0, 32.0 / 9.0);
 
+/// The picture's shape rule (the player's Aspect row): how a window's shape becomes the
+/// shape the game is drawn at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AspectRule {
+    /// The window's shape, within the views the game has.
+    Fit,
+    /// Always 4:3.
+    Four3,
+    /// The window's shape up to 16:9, then 16:9.
+    Wide169,
+}
+
+impl AspectRule {
+    /// The shape of the picture in a window of shape `window` (width over height):
+    /// `lo` to `hi` is the widest the game's view goes (4:3 to 32:9).
+    pub fn picture(self, window: f32, lo: f32, hi: f32) -> f32 {
+        match self {
+            AspectRule::Fit => window.clamp(lo, hi),
+            AspectRule::Four3 => lo,
+            AspectRule::Wide169 => window.clamp(lo, (16.0 / 9.0f32).min(hi)),
+        }
+    }
+}
+
+/// The share of the window's width the frame must leave on each side for the
+/// wings to be drawn there (less is a sliver, not worth a wing).
+pub const WING_ROOM: f32 = 0.05;
+
+/// The share each side must leave for the marquee (which shrinks the picture
+/// to make room above it): the old rule, so it never does on a 16:9 display.
+pub const MARQUEE_ROOM: f32 = 0.2;
+
+/// Whether the wings are drawn, when the fill is Wings (the wing loaded): the picture was
+/// held to the stretch cap (`capped`), or the frame leaves at least `WING_ROOM` of the width
+/// each side. Judged from the window alone, so a resize cannot flicker between two answers.
+pub fn wings_drawn(art: &Art, fit: Fit, w: u32, h: u32, pa: f32, capped: bool) -> bool {
+    capped || layout(art, fit, w as f32, h as f32, pa).fr[0] >= w as f32 * WING_ROOM
+}
+
+/// Pixels reserved above the frame for the marquee (`marquee`: its loaded size): only with the
+/// fill Wings in effect and the picture held to the cap or `MARQUEE_ROOM` free each side, at
+/// most 12% of the height and a size that keeps the sign well inside the frame's width.
+pub fn marquee_top(
+    art: &Art,
+    fit: Fit,
+    (w, h): (u32, u32),
+    pa: f32,
+    capped: bool,
+    fill_wings: bool,
+    marquee: Option<[usize; 2]>,
+) -> f32 {
+    let Some(m) = marquee.filter(|_| fill_wings && wings_drawn(art, fit, w, h, pa, capped)) else {
+        return 0.0;
+    };
+    let l = layout(art, fit, w as f32, h as f32, pa);
+    if !(capped || l.fr[0] >= w as f32 * MARQUEE_ROOM) {
+        return 0.0;
+    }
+    let ar = m[0] as f32 / m[1] as f32;
+    (h as f32 * 0.12).min(l.fr[2] * 0.6 / ar).floor()
+}
+
 /// How the frame meets a picture whose shape differs from its window's
 /// (the "Wide picture" row; `bezel_wide` in the settings files).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

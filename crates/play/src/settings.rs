@@ -182,10 +182,11 @@ impl Aspect {
     /// `lo` to `hi` is the widest the game's view goes (4:3 to 32:9).
     pub fn picture(self, window: f32, lo: f32, hi: f32) -> f32 {
         match self {
-            Aspect::Fit => window.clamp(lo, hi),
-            Aspect::Four3 => lo,
-            Aspect::Wide169 => window.clamp(lo, (16.0 / 9.0f32).min(hi)),
+            Aspect::Fit => bezel::layout::AspectRule::Fit,
+            Aspect::Four3 => bezel::layout::AspectRule::Four3,
+            Aspect::Wide169 => bezel::layout::AspectRule::Wide169,
         }
+        .picture(window, lo, hi)
     }
 }
 

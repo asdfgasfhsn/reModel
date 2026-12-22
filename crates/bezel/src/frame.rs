@@ -217,6 +217,28 @@ pub fn load_image(path: &Path) -> Result<crate::art::Picture, String> {
     Ok(crate::art::Picture { size: to, rgba: resample(&pic.rgba, pic.size, to) })
 }
 
+/// A wing or marquee picture from `dir`, refused unless its shape (width over height) is
+/// within `shape`, scaled down once so no side is over `EXTRA_SIDE`. With the size it was
+/// decoded at. The player and `remodel bezel check --placement` both load them here.
+pub fn load_extra(dir: &Path, name: &str, shape: [f32; 2]) -> Result<(crate::art::Picture, [u32; 2]), String> {
+    let bytes = std::fs::read(dir.join(name)).map_err(|e| format!("{name}: {e}"))?;
+    let pic = crate::art::decode_file(&bytes).map_err(|e| format!("{name}: {e}"))?;
+    let ar = pic.size[0] as f32 / pic.size[1].max(1) as f32;
+    if !(shape[0]..=shape[1]).contains(&ar) {
+        return Err(format!(
+            "{name}: {}x{} is not a shape for this use (width over height {:.2} to {:.2})",
+            pic.size[0], pic.size[1], shape[0], shape[1]
+        ));
+    }
+    let decoded = [pic.size[0] as u32, pic.size[1] as u32];
+    let k = (EXTRA_SIDE as f32 / pic.size[0].max(pic.size[1]) as f32).min(1.0);
+    if k >= 1.0 {
+        return Ok((pic, decoded));
+    }
+    let to = [(pic.size[0] as f32 * k).round().max(1.0) as usize, (pic.size[1] as f32 * k).round().max(1.0) as usize];
+    Ok((crate::art::Picture { size: to, rgba: resample(&pic.rgba, pic.size, to) }, decoded))
+}
+
 /// Why a file in the bezels folder is not used as a frame, or the frame.
 /// The sidecar's notes (lines that did not read) are logged as `bezel:` lines.
 pub fn load_art(path: &Path) -> Result<(Art, Sidecar), String> {

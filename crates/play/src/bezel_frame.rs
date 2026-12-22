@@ -180,26 +180,13 @@ impl Atlas {
     }
 }
 
-/// A wing or marquee picture from `dir`, refused unless its shape (width over
-/// height) is within `shape`, scaled down once on loading.
+/// A wing or marquee picture from `dir` (`bezel::frame::load_extra`), as a texture.
 fn load_pic(dir: &Path, name: &str, shape: [f32; 2]) -> Option<Tex> {
-    let bytes = std::fs::read(dir.join(name)).map_err(|e| eprintln!("bezel: {name}: {e}")).ok()?;
-    let pic = crate::art::decode_file(&bytes).map_err(|e| eprintln!("bezel: {name}: {e}")).ok()?;
-    let ar = pic.size[0] as f32 / pic.size[1].max(1) as f32;
-    if !(shape[0]..=shape[1]).contains(&ar) {
-        eprintln!(
-            "bezel: {name}: {}x{} is not a shape for this use (width over height {:.2} to {:.2})",
-            pic.size[0], pic.size[1], shape[0], shape[1]
-        );
-        return None;
+    let (pic, decoded) = bezel::frame::load_extra(dir, name, shape).map_err(|e| eprintln!("bezel: {e}")).ok()?;
+    let mut t = Tex::from_rgba(pic.size, &pic.rgba);
+    if pic.size != [decoded[0] as usize, decoded[1] as usize] {
+        t.decoded = decoded;
     }
-    let k = (EXTRA_SIDE as f32 / pic.size[0].max(pic.size[1]) as f32).min(1.0);
-    if k >= 1.0 {
-        return Some(Tex::from_rgba(pic.size, &pic.rgba));
-    }
-    let to = [(pic.size[0] as f32 * k).round().max(1.0) as usize, (pic.size[1] as f32 * k).round().max(1.0) as usize];
-    let mut t = Tex::from_rgba(to, &resample(&pic.rgba, pic.size, to));
-    t.decoded = [pic.size[0] as u32, pic.size[1] as u32];
     Some(t)
 }
 
@@ -267,13 +254,7 @@ pub struct Plan {
     pub capped: bool,
 }
 
-/// The share of the window's width the frame must leave on each side for the
-/// wings to be drawn there (less is a sliver, not worth a wing).
-const WING_ROOM: f32 = 0.05;
-
-/// The share each side must leave for the marquee (which shrinks the picture
-/// to make room above it): the old rule, so it never does on a 16:9 display.
-const MARQUEE_ROOM: f32 = 0.2;
+pub use bezel::layout::{MARQUEE_ROOM, WING_ROOM};
 
 /// How a source picture's texels are laid out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -605,14 +586,7 @@ impl Frame {
     /// `fill` under the player's choice, which beats the sidecar's `wide`;
     /// Wings with none loaded counts as Auto.
     pub fn fill_for(&self, surround: crate::surround::Mode, choice: Option<Fill>) -> Fill {
-        let has_wings = self.has_wings();
-        let wanted = choice.filter(|c| *c != Fill::Wings || has_wings).or(self.sidecar.wide);
-        match wanted {
-            Some(Fill::Wings) if has_wings => Fill::Wings,
-            Some(f) if f != Fill::Wings => f,
-            _ if surround.spill() => Fill::Spill,
-            _ => Fill::Dark,
-        }
+        Fill::resolve(choice, self.sidecar.wide, self.has_wings(), surround.spill())
     }
 
     /// The fill in effect in a `w` x `h` window: wings whenever the frame
@@ -622,35 +596,17 @@ impl Frame {
     /// same size always gives the same answer and a resize cannot flicker
     /// between two.
     fn fill_in(&self, plan: Plan, w: u32, h: u32) -> Fill {
-        if plan.fill != Fill::Wings {
-            return plan.fill;
-        }
-        let room = layout(&self.art, plan.fit, w as f32, h as f32, plan.aspect).fr[0] >= w as f32 * WING_ROOM;
-        if plan.capped || room {
-            Fill::Wings
+        if plan.fill != Fill::Wings || bezel::layout::wings_drawn(&self.art, plan.fit, w, h, plan.aspect, plan.capped) {
+            plan.fill
         } else {
             plan.base
         }
     }
 
-    /// Pixels reserved above the frame for the marquee: only with wings
-    /// in effect and the picture held to the cap or a fifth of the width free each side, at most 12% of the height and a size that keeps the sign
-    /// well inside the frame's width.
+    /// Pixels reserved above the frame for the marquee (`bezel::layout::marquee_top`).
     fn top(&self, plan: Plan, w: u32, h: u32) -> f32 {
-        // The marquee needs the wings and more room still: the cap, or a
-        // fifth of the width each side.
-        let room = |share: f32| layout(&self.art, plan.fit, w as f32, h as f32, plan.aspect).fr[0] >= w as f32 * share;
-        let Some(m) = self
-            .sources
-            .marquee
-            .as_ref()
-            .filter(|_| self.fill_in(plan, w, h) == Fill::Wings && (plan.capped || room(MARQUEE_ROOM)))
-        else {
-            return 0.0;
-        };
-        let l = layout(&self.art, plan.fit, w as f32, h as f32, plan.aspect);
-        let ar = m.size[0] as f32 / m.size[1] as f32;
-        (h as f32 * 0.12).min(l.fr[2] * 0.6 / ar).floor()
+        let m = self.sources.marquee.as_ref().map(|m| [m.size[0] as usize, m.size[1] as usize]);
+        bezel::layout::marquee_top(&self.art, plan.fit, (w, h), plan.aspect, plan.capped, plan.fill == Fill::Wings, m)
     }
 
     fn layout(&self, plan: Plan, w: u32, h: u32) -> Layout {

@@ -279,6 +279,8 @@ there are.
 
 ## Picture shapes and ultra-wide displays
 
+`remodel bezel check FRAME --placement WxH` prints where all of this puts the frame, picture and lamps in a window of a given size (docs/bezel-art.md, "Check it").
+
 The picture is 4:3 with Aspect "4:3", 16:9 with Aspect "16:9" (the window's
 own shape in a window narrower than that, as Fit), else the window's own
 shape (between 4:3 and 32:9). Where it has the shape of the frame's window (within 4%) the

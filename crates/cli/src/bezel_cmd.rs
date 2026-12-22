@@ -18,7 +18,7 @@ fn misuse() -> ExitCode {
     ExitCode::from(2)
 }
 
-const USAGE: &str = "usage: remodel bezel check PATH [--game SET] [--placement WxH [--aspect fit|4:3|16:9|N] [--wide made|stretch|frame|hide]]\n       remodel bezel signals SET\n       remodel bezel import PATH [--game SET | --name NAME] [--out DIR] [--force] [--dry-run] [--fit-4x3]\n                            [--screen WxH] [--viewport X,Y,W,H]";
+const USAGE: &str = "usage: remodel bezel check PATH [--game SET] [--placement WxH [--aspect fit|4:3|16:9|N] [--wide made|stretch|frame|hide] [--fill auto|dark|spill|wings]]\n       remodel bezel signals SET\n       remodel bezel import PATH [--game SET | --name NAME] [--out DIR] [--force] [--dry-run] [--fit-4x3]\n                            [--screen WxH] [--viewport X,Y,W,H]";
 
 pub fn main(global_game: Option<&str>, args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
@@ -34,8 +34,8 @@ pub fn main(global_game: Option<&str>, args: &[String]) -> ExitCode {
 
 fn check(global_game: Option<&str>, args: &[String]) -> ExitCode {
     let mut paths: Vec<PathBuf> = Vec::new();
-    let mut game = global_game.map(str::to_string);
-    let (mut screen, mut aspect, mut wide) = (None, None::<String>, None::<String>);
+    let mut game = None::<String>;
+    let (mut size, mut aspect, mut wide, mut fill) = (None, None::<String>, None::<String>, None::<String>);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -46,21 +46,22 @@ fn check(global_game: Option<&str>, args: &[String]) -> ExitCode {
                     return misuse();
                 }
             },
-            "--placement" | "--aspect" | "--wide" => {
+            "--placement" | "--aspect" | "--wide" | "--fill" => {
                 let Some(v) = it.next() else {
                     eprintln!("error: {a} wants a value\n{USAGE}");
                     return misuse();
                 };
                 match a.as_str() {
                     "--placement" => match parse_size(v) {
-                        Some(sz) => screen = Some(sz),
+                        Some(sz) => size = Some(sz),
                         None => {
                             eprintln!("error: --placement wants WIDTHxHEIGHT, e.g. 1920x1080\n{USAGE}");
                             return misuse();
                         }
                     },
                     "--aspect" => aspect = Some(v.clone()),
-                    _ => wide = Some(v.clone()),
+                    "--wide" => wide = Some(v.clone()),
+                    _ => fill = Some(v.clone()),
                 }
             }
             p if !p.starts_with("--") => paths.push(PathBuf::from(p)),
@@ -74,37 +75,46 @@ fn check(global_game: Option<&str>, args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return misuse();
     }
-    if screen.is_none() && (aspect.is_some() || wide.is_some()) {
-        eprintln!("error: --aspect and --wide go with --placement WxH\n{USAGE}");
-        return misuse();
-    }
-    if let Some(sz) = screen {
-        if paths.len() != 1 {
-            eprintln!("error: --placement takes one frame\n{USAGE}");
+    let Some(size) = size else {
+        if aspect.is_some() || wide.is_some() || fill.is_some() {
+            eprintln!("error: --aspect, --wide and --fill go with --placement WxH\n{USAGE}");
             return misuse();
         }
-        return match placement_json(&paths[0], sz, aspect.as_deref(), wide.as_deref()) {
-            Ok(j) => {
-                println!("{j}");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("error: {e}");
-                misuse()
-            }
-        };
+        let game = game.or_else(|| global_game.map(str::to_string));
+        let mut failed = false;
+        for p in &paths {
+            let r = bezel::check::check(p, game.as_deref());
+            println!("{}", p.display());
+            print!("{}", r.render());
+            failed |= r.errors() > 0;
+        }
+        return if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS };
+    };
+    if paths.len() != 1 {
+        eprintln!("error: --placement takes one frame\n{USAGE}");
+        return misuse();
     }
-    let mut failed = false;
-    for p in &paths {
-        let r = bezel::check::check(p, game.as_deref());
-        println!("{}", p.display());
-        print!("{}", r.render());
-        failed |= r.errors() > 0;
+    if game.is_some() {
+        eprintln!("error: --game has no use with --placement (a frame's layout does not depend on the game)\n{USAGE}");
+        return misuse();
     }
-    if failed {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
+    // Every option is validated before the frame is read.
+    let opts = match Placement::parse(size, aspect.as_deref(), wide.as_deref(), fill.as_deref()) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("error: {e}\n{USAGE}");
+            return misuse();
+        }
+    };
+    match placement_json(&paths[0], &opts) {
+        Ok(j) => {
+            println!("{j}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
     }
 }
 
@@ -113,58 +123,110 @@ fn parse_size(v: &str) -> Option<[u32; 2]> {
     (n.len() == 2 && v.split(['x', 'X']).count() == 2 && !n.contains(&0)).then(|| [n[0], n[1]])
 }
 
-/// Where the player draws `frame` in a `size` window, as JSON (all in window pixels): the
-/// frame's outer rectangle, the game picture, each lamp and image (a lamp the picture
-/// overlaps is cut as the player cuts it). `aspect` is the player's Aspect row: `fit` (the
-/// window's shape within the views the player has), `4:3`, `16:9`, or a number. Wings and the
-/// marquee are not laid out here (`wings` says when the frame has them and the picture is
-/// held to the stretch limit, where the player would draw them): a lamp on a wing is listed
-/// in `wing_boxes` and not placed.
-fn placement_json(
-    frame: &std::path::Path,
+/// What `--placement` is asked: the window, and the player's rows that shape the layout.
+struct Placement {
     size: [u32; 2],
-    aspect: Option<&str>,
-    wide: Option<&str>,
-) -> Result<String, String> {
-    use bezel::layout::{fit_for, layout, outside, picture_top, Fit, Wide, PARKED, PICTURE_ASPECTS as AS};
+    /// The Aspect row: a rule, or a number (not clamped to the player's range).
+    aspect: Result<bezel::layout::AspectRule, f32>,
+    wide: bezel::layout::Wide,
+    /// The Side fill row (None is Auto).
+    fill: Option<bezel::sidecar::Fill>,
+}
+
+impl Placement {
+    fn parse(size: [u32; 2], aspect: Option<&str>, wide: Option<&str>, fill: Option<&str>) -> Result<Placement, String> {
+        use bezel::layout::{AspectRule, Wide};
+        let aspect = match aspect.unwrap_or("fit") {
+            "fit" => Ok(AspectRule::Fit),
+            "4:3" => Ok(AspectRule::Four3),
+            "16:9" => Ok(AspectRule::Wide169),
+            n => Err(n
+                .parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite() && *v > 0.1 && *v < 20.0)
+                .ok_or("--aspect wants fit, 4:3, 16:9 or a number")?),
+        };
+        let wide = match wide {
+            None => Wide::default(),
+            Some(v) => Wide::parse(v).ok_or("--wide wants made, stretch, frame or hide")?,
+        };
+        // The player's `bezel_fill` values (`glow` is the Side fill row's label for `spill`).
+        let fill = match fill.unwrap_or("auto") {
+            "auto" => None,
+            "glow" => Some(bezel::sidecar::Fill::Spill),
+            v => Some(bezel::sidecar::Fill::parse(v).ok_or("--fill wants auto, dark, spill (glow) or wings")?),
+        };
+        Ok(Placement { size, aspect, wide, fill })
+    }
+}
+
+/// Where the player draws `frame` (the image, or its `.txt`) in a window, as JSON (all in window
+/// pixels): the frame's outer rectangle, the game picture, each lamp and image (a lamp the picture
+/// overlaps is cut as the player cuts it). The marquee's offset is the player's (`top`); the
+/// wings and the marquee are not drawn into rectangles: `wings` and `marquee` say when the
+/// player would draw them, and a lamp or image on a wing is listed in `wing_boxes`, not placed.
+fn placement_json(frame: &std::path::Path, o: &Placement) -> Result<String, String> {
+    use bezel::layout::{fit_for, layout_top, marquee_top, outside, picture_top, wings_drawn, Fit, PARKED};
+    use bezel::sidecar::Fill;
     use serde_json::{json, Map, Value};
-    let (art, side) = bezel::frame::load_art(frame)?;
-    let (w, h) = (size[0] as f32, size[1] as f32);
-    let window = w / h;
-    let pa = match aspect.unwrap_or("fit") {
-        "fit" => window.clamp(AS.0, AS.1),
-        "4:3" => AS.0,
-        "16:9" => window.clamp(AS.0, (16.0f32 / 9.0).min(AS.1)),
-        n => n
-            .parse::<f32>()
-            .ok()
-            .filter(|v| v.is_finite() && *v > 0.1 && *v < 20.0)
-            .ok_or("--aspect wants fit, 4:3, 16:9 or a number")?,
+    let frame = if frame.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt")) {
+        bezel::names::EXTENSIONS
+            .iter()
+            .map(|e| frame.with_extension(e))
+            .find(|p| p.is_file())
+            .ok_or_else(|| format!("{}: no png, webp, jpg or jpeg with this name beside it", frame.display()))?
+    } else {
+        frame.to_path_buf()
     };
-    let wide = match wide {
-        None => Wide::default(),
-        Some(v) => Wide::parse(v).ok_or("--wide wants made, stretch, frame or hide")?,
+    let (art, side, _) = bezel::frame::load_art_notes(&frame)?;
+    let dir = frame.parent().unwrap_or(std::path::Path::new("."));
+    let (w, h) = (o.size[0] as f32, o.size[1] as f32);
+    let window = w / h;
+    let (lo, hi) = bezel::layout::PICTURE_ASPECTS;
+    let pa = match o.aspect {
+        Ok(rule) => rule.picture(window, lo, hi),
+        Err(n) => n,
     };
     let rect = |r: [f32; 4]| json!({ "x": round2(r[0]), "y": round2(r[1]), "w": round2(r[2]), "h": round2(r[3]) });
-    let mut o = Map::new();
-    o.insert("screen".into(), json!({ "w": size[0], "h": size[1] }));
-    o.insert("picture_aspect".into(), json!(round2(pa)));
-    o.insert("wide".into(), json!(wide.name()));
-    let Some((fit, aspect)) = fit_for(&art.win, side.stretch, wide, pa) else {
-        o.insert("fit".into(), Value::Null);
-        return Ok(Value::Object(o).to_string());
+    let mut j = Map::new();
+    j.insert("screen".into(), json!({ "w": o.size[0], "h": o.size[1] }));
+    j.insert("picture_aspect".into(), json!(round2(pa)));
+    j.insert("wide".into(), json!(o.wide.name()));
+    let Some((fit, aspect)) = fit_for(&art.win, side.stretch, o.wide, pa) else {
+        j.insert("fit".into(), Value::Null);
+        return Ok(Value::Object(j).to_string());
     };
     let fit_name = match fit {
         Fit::Made => "made",
         Fit::Stretch => "stretch",
         Fit::Procedural => "plain",
     };
-    o.insert("fit".into(), json!(fit_name));
-    o.insert("capped".into(), json!(aspect < pa - 1e-3));
-    let l = layout(&art, fit, w, h, aspect);
-    let pic = picture_top(&art, fit, size[0], size[1], aspect, 0.0).map(|v| v as f32);
-    o.insert("frame".into(), rect(l.fr));
-    o.insert("picture".into(), rect(pic));
+    j.insert("fit".into(), json!(fit_name));
+    let capped = aspect < pa - 1e-3;
+    j.insert("capped".into(), json!(capped));
+
+    // The wings and the marquee, as the player loads them (same files, shape checks and scaling).
+    let wing_loaded = side
+        .wings
+        .iter()
+        .flatten()
+        .any(|wg| bezel::frame::load_extra(dir, &wg.file, bezel::frame::WING_SHAPE).is_ok());
+    let marquee = side
+        .marquee
+        .as_deref()
+        .and_then(|m| bezel::frame::load_extra(dir, m, bezel::frame::MARQUEE_SHAPE).ok())
+        .map(|(p, _)| p.size);
+    let fill_wings = Fill::resolve(o.fill, side.wide, wing_loaded, false) == Fill::Wings;
+    let wings = fill_wings && wings_drawn(&art, fit, o.size[0], o.size[1], aspect, capped);
+    let top = marquee_top(&art, fit, (o.size[0], o.size[1]), aspect, capped, fill_wings, marquee);
+    j.insert("wings".into(), json!(wings));
+    j.insert("marquee".into(), json!(top >= 1.0));
+    j.insert("top".into(), json!(top));
+
+    let l = layout_top(&art, fit, w, h, aspect, top);
+    let pic = picture_top(&art, fit, o.size[0], o.size[1], aspect, top).map(|v| v as f32);
+    j.insert("frame".into(), rect(l.fr));
+    j.insert("picture".into(), rect(pic));
     let mut wing_boxes = Vec::new();
     let mut put = |boxes: &[(String, [f32; 4], Option<usize>)], cut: bool| {
         let mut out = Map::new();
@@ -186,14 +248,10 @@ fn placement_json(
     let lamps: Vec<_> = side.spec.lamps.iter().map(|l| (l.name.clone(), l.rect, l.wing)).collect();
     let images: Vec<_> = side.spec.images.iter().map(|i| (i.name.clone(), i.rect, i.wing)).collect();
     let (lamps, images) = (put(&lamps, true), put(&images, false));
-    o.insert("lamps".into(), lamps);
-    o.insert("images".into(), images);
-    o.insert("wing_boxes".into(), json!(wing_boxes));
-    o.insert(
-        "wings".into(),
-        json!(aspect < pa - 1e-3 && (side.wings.iter().any(|w| w.is_some()) || side.marquee.is_some())),
-    );
-    Ok(Value::Object(o).to_string())
+    j.insert("lamps".into(), lamps);
+    j.insert("images".into(), images);
+    j.insert("wing_boxes".into(), json!(wing_boxes));
+    Ok(Value::Object(j).to_string())
 }
 
 fn round2(v: f32) -> f64 {
@@ -321,10 +379,20 @@ fn import(global_game: Option<&str>, args: &[String]) -> ExitCode {
 mod tests {
     use super::*;
 
-    /// A 400x300 frame with a 4:3 window (100,50,200x150) and two lamps beside it, in a scratch folder.
-    fn frame(name: &str, txt: &str) -> PathBuf {
-        let d =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch/test-bezel-placement").join(name);
+    /// A scratch folder that is removed when the test ends.
+    struct Dir(PathBuf);
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A 400x300 frame with a 4:3 window (100,50,200x150), its sidecar `txt`, and a wing
+    /// (`Wing.png`, 60x360) and a marquee (`Sign.png`, 1000x100) beside it.
+    fn frame(name: &str, txt: &str) -> (Dir, PathBuf) {
+        let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../out/scratch/test-bezel-placement")
+            .join(format!("{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let mut px = vec![255u8; 400 * 300 * 4];
@@ -336,18 +404,34 @@ mod tests {
         let p = d.join("f.png");
         std::fs::write(&p, png::encode_rgba(400, 300, &px)).unwrap();
         std::fs::write(d.join("f.txt"), txt).unwrap();
-        p
+        std::fs::write(d.join("Wing.png"), png::encode_rgba(60, 360, &vec![200u8; 60 * 360 * 4])).unwrap();
+        std::fs::write(d.join("Sign.png"), png::encode_rgba(1000, 100, &vec![200u8; 1000 * 100 * 4])).unwrap();
+        (Dir(d), p)
+    }
+
+    fn opts(size: [u32; 2], aspect: Option<&str>, wide: Option<&str>, fill: Option<&str>) -> Placement {
+        Placement::parse(size, aspect, wide, fill).unwrap()
     }
 
     fn json(p: &std::path::Path, size: [u32; 2], aspect: Option<&str>, wide: Option<&str>) -> serde_json::Value {
-        serde_json::from_str(&placement_json(p, size, aspect, wide).unwrap()).unwrap()
+        json_fill(p, size, aspect, wide, None)
+    }
+
+    fn json_fill(
+        p: &std::path::Path,
+        size: [u32; 2],
+        aspect: Option<&str>,
+        wide: Option<&str>,
+        fill: Option<&str>,
+    ) -> serde_json::Value {
+        serde_json::from_str(&placement_json(p, &opts(size, aspect, wide, fill)).unwrap()).unwrap()
     }
 
     const TXT: &str = "window = 100,50,200,150\nlamp = a 10,60,20,40 #ff0000\nlamp = b 370,60,20,40 #ff0000\nlamp = hid 150,100,10,10 #ff0000\n";
 
     #[test]
     fn a_frame_in_a_window_of_its_own_shape_is_scaled_and_centred() {
-        let p = frame("made", TXT);
+        let (_d, p) = frame("made", TXT);
         let j = json(&p, [800, 600], Some("4:3"), None);
         assert_eq!(j["fit"], "made");
         assert_eq!(j["frame"], serde_json::json!({ "x": 0.0, "y": 0.0, "w": 800.0, "h": 600.0 }));
@@ -355,11 +439,12 @@ mod tests {
         assert_eq!(j["lamps"]["a"], serde_json::json!({ "x": 20.0, "y": 120.0, "w": 40.0, "h": 80.0 }));
         // A lamp inside the picture is not drawn.
         assert!(j["lamps"].get("hid").is_none());
+        assert_eq!((j["wings"].as_bool(), j["marquee"].as_bool(), j["top"].as_f64()), (Some(false), Some(false), Some(0.0)));
     }
 
     #[test]
     fn a_wide_picture_stretches_the_frame_or_gets_a_plain_one_or_none() {
-        let p = frame("wide", TXT);
+        let (_d, p) = frame("wide", TXT);
         let s = json(&p, [1920, 1080], None, Some("stretch"));
         assert_eq!(s["fit"], "stretch");
         assert_eq!(s["capped"], false);
@@ -373,13 +458,74 @@ mod tests {
     }
 
     #[test]
-    fn bad_options_are_refused() {
-        let p = frame("bad", TXT);
-        assert!(placement_json(&p, [800, 600], Some("wide"), None).is_err());
-        assert!(placement_json(&p, [800, 600], None, Some("zoom")).is_err());
+    fn the_marquee_offset_is_the_players() {
+        let txt = format!("{TXT}wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
+        let (_d, p) = frame("marquee", &txt);
+        let j = json(&p, [3840, 1080], None, Some("stretch"));
+        assert_eq!((j["capped"].as_bool(), j["wings"].as_bool(), j["marquee"].as_bool()), (Some(true), Some(true), Some(true)));
+        // The player's rule: the lesser of 12% of the height and 0.6 of the frame's width over
+        // the sign's shape (10:1), whole pixels, with the frame laid out in what is left below.
+        let (art, side, _) = bezel::frame::load_art_notes(&p).unwrap();
+        let (fit, aspect) = bezel::layout::fit_for(&art.win, side.stretch, bezel::layout::Wide::Stretch, 32.0 / 9.0).unwrap();
+        let fr_w = bezel::layout::layout(&art, fit, 3840.0, 1080.0, aspect).fr[2];
+        let want = (1080.0f32 * 0.12).min(fr_w * 0.6 / 10.0).floor();
+        assert!(want >= 1.0);
+        assert_eq!(j["top"].as_f64(), Some(want as f64));
+        assert_eq!(j["frame"]["y"].as_f64(), Some(want as f64));
+        assert_eq!(j["frame"]["h"].as_f64(), Some(1080.0 - want as f64));
+    }
+
+    #[test]
+    fn the_wings_flag_follows_the_players_rule() {
+        let wings = |txt: &str, size: [u32; 2], wide: &str, fill: Option<&str>| {
+            let (_d, p) = frame("wings", txt);
+            // 4:3 in a wider window: not held to a cap, so only the room at the sides counts.
+            let aspect = (wide == "4:3").then_some("4:3");
+            let j = json_fill(&p, size, aspect, Some("stretch"), fill);
+            (j["wings"].as_bool().unwrap(), j["marquee"].as_bool().unwrap())
+        };
+        let base = format!("{TXT}wing = both Wing.png\nmarquee = Sign.png\n");
+        // Declared, but the sidecar's `wide` is dark: not wings. The player's choice beats it.
+        let dark = format!("{base}wide = dark\n");
+        assert_eq!(wings(&dark, [3840, 1080], "stretch", None), (false, false));
+        assert_eq!(wings(&dark, [3840, 1080], "stretch", Some("wings")), (true, true));
+        // A marquee without wings: nothing is drawn.
+        let none = format!("{TXT}marquee = Sign.png\nwide = wings\n");
+        assert_eq!(wings(&none, [3840, 1080], "stretch", None), (false, false));
+        // A wing that fails the shape check does not count either.
+        let bad = format!("{TXT}wing = both Sign.png\nwide = wings\n");
+        assert_eq!(wings(&bad, [3840, 1080], "stretch", None), (false, false));
+        // Not capped: wings need 5% of the width free each side (12.5% here, short of the
+        // marquee's 20%); a window with 2% each side has none.
+        let w = format!("{base}wide = wings\n");
+        assert_eq!(wings(&w, [1920, 1080], "4:3", None), (true, false));
+        assert_eq!(wings(&w, [1500, 1080], "4:3", None), (false, false));
+        // Glow is the player's `spill`.
+        assert!(Placement::parse([1, 1], None, None, Some("glow")).is_ok());
+    }
+
+    #[test]
+    fn a_txt_path_is_resolved_and_bad_options_are_refused() {
+        let (_d, p) = frame("bad", TXT);
+        let t = serde_json::from_str::<serde_json::Value>(
+            &placement_json(&p.with_extension("txt"), &opts([800, 600], Some("4:3"), None, None)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(t["fit"], "made");
+        assert!(placement_json(&p.with_extension("nope"), &opts([800, 600], None, None, None)).is_err());
+        assert!(Placement::parse([800, 600], Some("wide"), None, None).is_err());
+        assert!(Placement::parse([800, 600], None, Some("zoom"), None).is_err());
+        assert!(Placement::parse([800, 600], None, None, Some("bright")).is_err());
         assert_eq!(parse_size("1920x1080"), Some([1920, 1080]));
         assert_eq!(parse_size("1920"), None);
         assert_eq!(parse_size("0x5"), None);
         assert_eq!(parse_size("1x2x3"), None);
+        // Misuse is exit 2, before the frame is read; an unreadable frame is exit 1.
+        let a = |v: &[&str]| format!("{:?}", check(None, &v.iter().map(|s| s.to_string()).collect::<Vec<_>>()));
+        let (two, one) = (format!("{:?}", ExitCode::from(2)), format!("{:?}", ExitCode::FAILURE));
+        assert_eq!(a(&["x.png", "--placement", "800x600", "--fill", "bright"]), two);
+        assert_eq!(a(&["x.png", "--placement", "800x600", "--game", "hotd"]), two);
+        assert_eq!(a(&["x.png", "--fill", "dark"]), two);
+        assert_eq!(a(&["missing.png", "--placement", "800x600"]), one);
     }
 }

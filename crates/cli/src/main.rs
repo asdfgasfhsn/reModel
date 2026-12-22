@@ -679,13 +679,19 @@ commands:
                        memory against the budgets; with --dump, files whose
                        key the dump never drew. Exits non-zero on errors
                        (docs/texture-packs.md, Pack format)
-  bezel check PATH [--game SET] [--placement WxH [--aspect fit|4:3|16:9|N] [--wide made|stretch|frame|hide]]
+  bezel check PATH [--game SET] [--placement WxH [--aspect fit|4:3|16:9|N] [--wide made|stretch|frame|hide] [--fill auto|dark|spill|wings]]
                        check a bezel frame (PNG or WebP) and its .txt beside
                        it with the player's own reader (no ROM, no GPU): the
                        window, lamps, binds (against SET's signal table),
                        layers, size limits, and whether the file name is one
                        the player looks up. Exits 1 on errors, 2 if misused
-                       (docs/bezel-art.md, \"Check it\")
+                       (docs/bezel-art.md, \"Check it\"). With --placement
+                       WxH it prints JSON instead: where the player draws
+                       the frame, picture, lamps and images in a window of
+                       that size, whether wings and a marquee are drawn
+                       (--fill is the Side fill row), and the marquee's
+                       offset (docs/bezel-art.md, \"Placement\"); one
+                       frame, exit 1 if it cannot be read
   bezel import PATH [--game SET | --name NAME] [--out DIR] [--force] [--dry-run]
                        [--fit-4x3] [--screen WxH] [--viewport X,Y,W,H]
                        turn a RetroArch overlay you have (an overlay .cfg, a
