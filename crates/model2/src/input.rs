@@ -19,6 +19,7 @@
 
 use crate::bus::Model2Bus;
 use crate::video;
+use romset::controls::AxisUse;
 use romset::Controls;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -494,7 +495,7 @@ pub trait PlayerInput {
     }
     /// What a bound element of a named device (a wheel, a pedal) reads, past
     /// its calibration and the player's tuning: -1 to 1, or 0 to 1.
-    fn joy_axis(&self, _t: &JoyToken, _steering: bool) -> f32 {
+    fn joy_axis(&self, _t: &JoyToken, _how: AxisUse) -> f32 {
         0.0
     }
     /// Whether a bound element of a named device is held.
@@ -662,7 +663,7 @@ fn read_player_ramped(
                     skip = a.steering && p.skip_game_dead(b.axis(i).axis);
                 }
                 for t in b.joy_for(Slot::Axis(i)) {
-                    let d = p.joy_axis(t, a.steering);
+                    let d = p.joy_axis(t, controls.axis_use(i));
                     if d.abs() > axis.abs() {
                         (axis, skip) = (d, false);
                     }
@@ -1039,11 +1040,11 @@ mod tests {
         fn skip_game_dead(&self, _: romset::PadAxis) -> bool {
             true
         }
-        fn joy_axis(&self, t: &JoyToken, _: bool) -> f32 {
+        fn joy_axis(&self, t: &JoyToken, _: AxisUse) -> f32 {
             self.0.iter().find(|x| x.0 == t.to_string()).map_or(0.0, |x| x.1)
         }
         fn joy_button(&self, t: &JoyToken) -> bool {
-            self.joy_axis(t, false) > 0.5
+            self.joy_axis(t, AxisUse::OneWay) > 0.5
         }
     }
 

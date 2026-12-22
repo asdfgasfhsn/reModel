@@ -218,6 +218,11 @@ impl<I: Copy + PartialEq> Seats<I> {
         }
     }
 
+    /// Whether the keyboard may take seats.
+    pub fn keyboard_on(&self) -> bool {
+        self.kb_enabled
+    }
+
     /// Let the keyboard take seats (or not, for a session: `--link-keyboard off`). Its
     /// seat is freed while it is off and given back when it is on again.
     pub fn set_keyboard(&mut self, on: bool) {

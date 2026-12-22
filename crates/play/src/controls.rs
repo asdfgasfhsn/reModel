@@ -7,6 +7,7 @@ use crate::steer::{Feel, Smoothing};
 use gilrs::{Axis, Button};
 use romset::bindings::joy::JoyToken;
 use romset::bindings::Capture;
+use romset::controls::AxisUse;
 use romset::{PadAxis, PadButton, StickDirs};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -357,8 +358,8 @@ impl model2::input::PlayerInput for Devices<'_> {
         self.pad.is_some() && is_stick(a) && self.tuning.shaping().skip
     }
 
-    fn joy_axis(&self, t: &JoyToken, steering: bool) -> f32 {
-        self.joy.map_or(0.0, |j| j.axis(t, steering, self.wheel, self.tuning))
+    fn joy_axis(&self, t: &JoyToken, how: AxisUse) -> f32 {
+        self.joy.map_or(0.0, |j| j.axis(t, how, self.wheel, self.tuning))
     }
 
     fn joy_button(&self, t: &JoyToken) -> bool {
@@ -367,7 +368,7 @@ impl model2::input::PlayerInput for Devices<'_> {
 }
 
 /// gilrs names the shoulder buttons triggers, and the triggers trigger 2.
-fn button(b: PadButton) -> Button {
+pub fn button(b: PadButton) -> Button {
     match b {
         PadButton::South => Button::South,
         PadButton::East => Button::East,

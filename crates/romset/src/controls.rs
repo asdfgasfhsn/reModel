@@ -84,6 +84,23 @@ pub enum RoleKind {
     Action(u8),
 }
 
+/// How an analog input moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AxisUse {
+    /// Both ways from its middle, and it points a vehicle.
+    Steering,
+    /// Both ways from its middle: a stick, a lean, a swing.
+    TwoWay,
+    /// From rest to its end: a pedal, a throttle, a lever pulled.
+    OneWay,
+}
+
+impl AxisUse {
+    pub fn two_way(self) -> bool {
+        self != AxisUse::OneWay
+    }
+}
+
 /// A role and whose it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InputRole {
@@ -608,6 +625,24 @@ impl PadAxis {
 }
 
 impl Controls {
+    /// How analog input `i` moves: what a wheel, lever or pedal bound to it is.
+    pub fn axis_use(&self, i: usize) -> AxisUse {
+        let a = &self.analogs[i];
+        let two_way = match a.axis {
+            PadAxis::LeftTrigger | PadAxis::RightTrigger => false,
+            // (No pad axis of its own: a second player's, or one a pad has no room for.)
+            PadAxis::None => self.role_of(a.name).is_some_and(|r| {
+                matches!(r.kind, RoleKind::StickX | RoleKind::StickY | RoleKind::Roll | RoleKind::Pitch)
+            }),
+            _ => true,
+        };
+        match (a.steering, two_way) {
+            (true, _) => AxisUse::Steering,
+            (_, true) => AxisUse::TwoWay,
+            _ => AxisUse::OneWay,
+        }
+    }
+
     /// The role of input `name`: the one listed in [`Controls::roles`], else
     /// the one its place gives it: coins, starts, test and service by name;
     /// the steering analog; analogs named gas, throttle, accel and brake;

@@ -1872,19 +1872,20 @@ fn bindings_path(game: &romset::Game) -> PathBuf {
 
 /// The file the game's remaps are read from: its own, or while a variant
 /// has none its parent's (read-only; the first change writes the variant's own).
-fn bindings_read_path(game: &romset::Game) -> PathBuf {
-    read_path_in(&data_dir(), game.id, game.parent, "controls.txt")
+fn bindings_read_path(dir: &Path, game: &romset::Game) -> PathBuf {
+    read_path_in(dir, game.id, game.parent, "controls.txt")
 }
 
-/// The game's bindings: its manifest's, a driving game's with `profile`
+/// The game's bindings: its manifest's, with its kind of cabinet's `profile`
 /// (the one [`crate::joy::Joy`] holds) over them, and the player's changes.
 pub fn load_bindings(game: &'static romset::Game, profile: &Profile) -> romset::Bindings {
-    let text = std::fs::read_to_string(bindings_read_path(game)).unwrap_or_default();
+    load_bindings_in(&data_dir(), game, profile)
+}
+
+fn load_bindings_in(dir: &Path, game: &'static romset::Game, profile: &Profile) -> romset::Bindings {
+    let text = std::fs::read_to_string(bindings_read_path(dir, game)).unwrap_or_default();
     let reserved = romset::bindings::RESERVED_KEYS;
-    if game.cabinet != romset::Cabinet::Driving {
-        return romset::Bindings::with_overrides(&game.controls, &text, reserved);
-    }
-    // The wheel (and more) set up for every driving game, under the game's own.
+    // The wheel (and more) set up for every game of the kind, under the game's own.
     romset::Bindings::with_profile(&game.controls, profile, &text, reserved)
 }
 
@@ -1917,6 +1918,69 @@ pub fn save_bindings(game: &romset::Game, b: &romset::Bindings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The two ways docs/play.md sets up a stick for each of Virtual-On's levers, as written.
+    #[test]
+    fn the_guides_two_sticks_load() {
+        let doc = include_str!("../../../docs/play.md");
+        let blocks: Vec<&str> = doc.split("```text\n").filter_map(|b| b.split("```").next()).collect();
+        let blocks: Vec<&str> = blocks.into_iter().filter(|b| b.contains("joy:045e:028e#2/")).collect();
+        let &[kind, own] = &blocks[..] else { panic!("{} examples", blocks.len()) };
+        let here = |s: &str| s.replace("os = windows", &format!("os = {}", romset::bindings::joy::this_os()));
+        let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch/guide-sticks");
+        let _ = std::fs::remove_dir_all(&d);
+        let von = romset::games::find("von").unwrap();
+        let by_kind = load_bindings_in(&d, von, &Profile::parse(&here(kind), &[]));
+        std::fs::create_dir_all(d.join("von")).unwrap();
+        std::fs::write(d.join("von/controls.txt"), here(own)).unwrap();
+        let by_game = load_bindings_in(&d, von, &Profile::default());
+        let all = |b: &romset::Bindings| -> Vec<_> {
+            b.slots().iter().map(|s| (s.0, b.joy_for(s.0).to_vec())).filter(|s| !s.1.is_empty()).collect()
+        };
+        assert_eq!(all(&by_kind).len(), 14, "two levers with two buttons each, coin and start");
+        assert_eq!(all(&by_kind), all(&by_game));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// What is set up for a kind of cabinet reaches every game of it, of
+    /// every kind that has names, under the game's own lines.
+    #[test]
+    fn every_kinds_profile_reaches_its_games_as_they_load() {
+        use romset::bindings::profile::{role_analog, role_name, roles};
+        use romset::Cabinet;
+        let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch/load-bindings");
+        let _ = std::fs::remove_dir_all(&d);
+        let os = romset::bindings::joy::this_os();
+        let mut kinds = Vec::new();
+        for g in romset::games::ALL {
+            // The first role of the kind that is not a coin or start, else the coin.
+            let (_, role) = roles(g.cabinet).next().unwrap_or((1, romset::controls::RoleKind::Coin));
+            let end = if role_analog(role) { ".axis" } else { "" };
+            let line = format!("{}{end} = joy:1209:0001/b3", role_name(role).unwrap());
+            let p = Profile::parse(&format!("os = {os}\n{line}\n"), &[]);
+            let bound = |b: &romset::Bindings| -> Vec<_> {
+                b.slots().iter().filter(|s| !b.joy_for(s.0).is_empty()).map(|s| s.0).collect()
+            };
+            let b = load_bindings_in(&d, g, &p);
+            if g.cabinet == Cabinet::Special {
+                assert!(bound(&b).is_empty(), "{}: its kind has no names", g.id);
+                continue;
+            }
+            assert_eq!(bound(&b).len(), 1, "{} ({:?}): {line}", g.id, g.cabinet);
+            kinds.push(g.cabinet);
+            // Its own line, for nothing there, comes first.
+            let slot = bound(&b)[0];
+            let mut own = b.clone();
+            own.set_joy(slot, Some(Vec::new()));
+            std::fs::create_dir_all(d.join(g.id)).unwrap();
+            std::fs::write(d.join(g.id).join("controls.txt"), own.overrides()).unwrap();
+            assert!(bound(&load_bindings_in(&d, g, &p)).is_empty(), "{}", g.id);
+        }
+        for k in Cabinet::ALL.into_iter().filter(|k| *k != Cabinet::Special) {
+            assert!(kinds.contains(&k), "{k:?}");
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
 
     pub(super) fn folder(name: &str) -> PathBuf {
         let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch").join(name);

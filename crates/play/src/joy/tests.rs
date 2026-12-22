@@ -18,7 +18,7 @@ const STEER: RoleRef = RoleRef::Role(RoleKind::Steer);
 const UP: RoleRef = RoleRef::Role(RoleKind::ShiftUp);
 
 fn all(role: RoleRef) -> Target {
-    Target { role, scope: Scope::Driving }
+    Target { role, scope: Scope::Kind }
 }
 
 fn game(role: RoleRef) -> Target {
@@ -106,7 +106,14 @@ impl Rig {
     fn read(&self, name: &str) -> f32 {
         let slot = self.slot(name);
         let steer = name.starts_with("wheel");
-        let of = |t: &JoyToken| self.j.axis(t, steer, WheelTuning::default(), Tuning::default());
+        let of = |t: &JoyToken| {
+            self.j.axis(
+                t,
+                if steer { AxisUse::Steering } else { AxisUse::OneWay },
+                WheelTuning::default(),
+                Tuning::default(),
+            )
+        };
         self.b.joy_for(slot).iter().map(of).fold(0.0, |a, v| if v.abs() > f32::abs(a) { v } else { a })
     }
 
@@ -183,7 +190,7 @@ fn a_wheel_with_its_pedals_on_the_base_calibrates_and_drives() {
     assert_eq!(s.skipped.first(), Some(&CalPart::Lever));
     assert!(!s.skipped.contains(&CalPart::Wheel) && !s.skipped.iter().any(|p| matches!(p, CalPart::Pedal(_))));
     assert_eq!(r.j.calibrate_poll(r.now), None, "said once");
-    r.j.bind_found(key, &s, &mut r.b);
+    r.j.bind_found(key, &s, &mut r.b).unwrap();
     assert!(r.j.devices(None)[0].calibrated);
     // (The dump lets the wheel go 1% off centre.)
     r.until(12.0);
@@ -271,7 +278,11 @@ fn pedals_beside_a_standard_pad_leave_it_alone() {
     assert_eq!(bound(r.poll()).to_string(), "joy:1209:0002/a0");
     assert_eq!(r.b.slots(), before, "sticks, triggers and keys as they were");
     let t = JoyToken { device: pad, element: A(0), part: Part::Whole };
-    assert_eq!(r.j.axis(&t, true, WheelTuning::default(), Tuning::default()), 0.0, "a pad is not read here");
+    assert_eq!(
+        r.j.axis(&t, AxisUse::Steering, WheelTuning::default(), Tuning::default()),
+        0.0,
+        "a pad is not read here"
+    );
 }
 
 #[test]
@@ -293,7 +304,11 @@ fn an_element_drives_one_analog_role_unless_moved() {
     assert!(matches!(refused, Err(Refused::Conflict { held_by: BRAKE, .. })));
     r.j.bind(&game(GAS), t, How { take: true, add: false }, &mut r.b).unwrap();
     assert_eq!(r.b.joy(r.slot("brake.axis")), Some(&[][..]));
-    assert_eq!(r.j.profile().slots().iter().filter(|s| s.1.joy.is_some()).count(), 1, "the profile is as it was");
+    assert_eq!(
+        r.j.profile(Cabinet::Driving).slots().iter().filter(|s| s.1.joy.is_some()).count(),
+        1,
+        "the profile is as it was"
+    );
     r.j.inherit(&game(BRAKE), ClassSel::Named, &mut r.b);
     r.j.inherit(&game(GAS), ClassSel::Named, &mut r.b);
     assert_eq!(r.b.joy_source(r.slot("brake.axis")), Source::Profile);
@@ -314,7 +329,7 @@ fn a_cancelled_or_unplugged_step_keeps_nothing() {
     r.j.event(SrcEvent::Disconnected(0), r.now);
     assert!(matches!(r.j.calibrate_poll(r.now).unwrap().step, Step::Failed(_)));
     assert_eq!((r.j.calibrate_poll(r.now), r.j.busy()), (None, false));
-    assert_eq!((r.j.file.clone(), r.j.dirty), (DeviceFile::default(), [false; 2]));
+    assert_eq!((r.j.file.clone(), r.j.dirty), (DeviceFile::default(), [false; FILES]));
     assert!(r.j.calibrate_start(key, &[], r.now).is_err(), "not connected");
     // Polls with nothing running do nothing.
     assert_eq!(r.j.capture_answer(true, &mut r.b), CaptureState::Idle);
@@ -778,7 +793,7 @@ fn a_wheel_reaches_what_the_game_reads() {
             wheel: WheelTuning::default(),
         };
         let (steer, up) = (r.b.joy_for(r.slot("wheel.axis"))[0], r.b.joy_for(r.slot("shiftup"))[0]);
-        assert_eq!(d.joy_axis(&steer, true), if on { -1.0 } else { 0.0 });
+        assert_eq!(d.joy_axis(&steer, AxisUse::Steering), if on { -1.0 } else { 0.0 });
         assert_eq!(d.joy_button(&up), on);
     }
 }
@@ -801,7 +816,7 @@ fn what_is_saved_is_read_again() {
     r.j.set_rotation(key, Some(900)).unwrap();
     r.j.save().unwrap();
     let again = Joy::load(d.clone());
-    assert_eq!((&again.file, &again.profile), (&r.j.file, &r.j.profile));
+    assert_eq!((&again.file, &again.profiles), (&r.j.file, &r.j.profiles));
     assert!(again.files().iter().all(|f| f.1 == FileState::Ok));
     assert_eq!(again.devices(None)[0].name, "Wheel");
     assert!(!again.devices(None)[0].connected);
@@ -817,9 +832,10 @@ fn another_systems_files_are_said_and_kept() {
     let devices = format!("os = {other}\n\n[1209:0001]\nname = Wheel\nclass = pad\n");
     std::fs::write(d.join(DEVICES_FILE), &devices).unwrap();
     std::fs::create_dir_all(d.join("controls")).unwrap();
-    std::fs::write(d.join(PROFILE_FILE), format!("os = {other}\ngas.axis = joy:1209:0001/a1\n")).unwrap();
+    std::fs::write(d.join("controls/kind-driving.txt"), format!("os = {other}\ngas.axis = joy:1209:0001/a1\n"))
+        .unwrap();
     let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
-    assert!(r.j.files().iter().all(|f| f.1 == FileState::OtherSystem(other.into())));
+    assert!(r.j.files().iter().take(2).all(|f| f.1 == FileState::OtherSystem(other.into())));
     r.plug(0, 1, "Wheel", Class::Named, &[(A(1), -1.0)]);
     assert!(r.j.is_named(0), "its class line is not used");
     bound(r.capture(all(BRAKE), 0, A(1), -1.0, 1.0));
@@ -827,8 +843,8 @@ fn another_systems_files_are_said_and_kept() {
     assert!(r.j.files().iter().all(|f| f.1 == FileState::Ok));
     let read = |f: &str| std::fs::read_to_string(d.join(f)).unwrap();
     assert!(read(DEVICES_FILE).contains(devices.trim()), "{}", read(DEVICES_FILE));
-    assert!(read(PROFILE_FILE).ends_with(&format!("os = {other}\ngas.axis = joy:1209:0001/a1\n")));
-    assert!(read(PROFILE_FILE).contains("brake.axis"));
+    assert!(read("controls/kind-driving.txt").ends_with(&format!("os = {other}\ngas.axis = joy:1209:0001/a1\n")));
+    assert!(read("controls/kind-driving.txt").contains("brake.axis"));
     std::fs::remove_dir_all(d).unwrap();
 }
 
@@ -846,15 +862,19 @@ fn someone_elses_change_is_not_undone() {
         assert!(t.contains(from), "{t}");
         std::fs::write(d.join(f), t.replace(from, to)).unwrap();
     };
-    edit(PROFILE_FILE, &format!("os = {os}\n"), &format!("shiftup = KeyP\nos = {os}\nsteer.axis = joy:1209:0001/a0\n"));
+    edit(
+        "controls/kind-driving.txt",
+        &format!("os = {os}\n"),
+        &format!("shiftup = KeyP\nos = {os}\nsteer.axis = joy:1209:0001/a0\n"),
+    );
     edit(DEVICES_FILE, "name = Wheel\n", "name = Wheel\nrotation = 540\n");
     // Not saved yet, and already in the next game's bindings: one copy.
     bound(r.capture(all(BRAKE), 0, A(2), -1.0, 1.0));
-    let next = Bindings::with_profile(r.b.controls(), r.j.profile(), "", &[]);
+    let next = Bindings::with_profile(r.b.controls(), r.j.profile(Cabinet::Driving), "", &[]);
     assert_eq!(next.joy_for(r.slot("brake.axis")).len(), 1);
     r.j.save().unwrap();
     let again = Joy::load(d.clone());
-    let b = Bindings::with_profile(r.b.controls(), again.profile(), "", &[]);
+    let b = Bindings::with_profile(r.b.controls(), again.profile(Cabinet::Driving), "", &[]);
     for role in ["wheel.axis", "gas.axis", "brake.axis"] {
         assert_eq!(b.joy_for(r.slot(role)).len(), 1, "{role}");
     }
@@ -862,4 +882,641 @@ fn someone_elses_change_is_not_undone() {
     let k = &again.file.models[&key.model];
     assert_eq!((k.rotation, k.axes.len()), (Some(540), 2));
     std::fs::remove_dir_all(d).unwrap();
+}
+
+/// Each kind of cabinet has its own profile, in a file of its own.
+#[test]
+fn a_kind_of_cabinet_keeps_its_own_profile() {
+    let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/scratch/joy-kinds");
+    let _ = std::fs::remove_dir_all(&d);
+    let mut r = Rig::new();
+    r.j.dir = Some(d.clone());
+    let of = |id: &str| Bindings::defaults(&romset::games::find(id).unwrap().controls);
+    let stick = r.plug(1, 0x10, "Example Stick", Class::Named, &[(A(0), 0.0), (A(1), 0.0)]);
+    let joy = |element, part| Token::Joy(JoyToken { device: stick, element, part });
+    let mut doa = of("doa");
+    let hold = r.j.bindings(&doa).into_iter().find(|x| x.role == RoleRef::Role(RoleKind::Button(1))).unwrap();
+    assert_eq!((hold.label.as_str(), hold.game_label.as_deref()), ("Button 1", Some("Hold")));
+    r.j.bind(&all(RoleRef::P2(RoleKind::Button(1))), joy(B(1), Part::Whole), How::default(), &mut doa).unwrap();
+    // The other games of the kind have it, player 2's; no other kind does.
+    let mut vf2 = of("vf2");
+    vf2.set_profile(r.j.profile(Cabinet::StickAndButtons), &[]);
+    let at = |b: &Bindings, n: &str| b.joy_for(b.slot_named(n).unwrap()).len();
+    assert_eq!((at(&vf2, "punch2"), at(&vf2, "punch"), at(&doa, "hold2")), (1, 0, 1));
+    assert!(r.j.profile(Cabinet::Driving).slots().is_empty());
+    // A flight stick goes both ways from its middle, set up or not.
+    let mut sky = of("skytargt");
+    r.j.bind(&all(RoleRef::Role(RoleKind::StickX)), joy(A(0), Part::Whole), How::default(), &mut sky).unwrap();
+    let token = sky.joy_for(sky.slot_named("stickx.axis").unwrap())[0];
+    for v in [-1.0, 0.0, 0.5] {
+        r.set(1, A(0), v);
+        let got = r.j.axis(&token, AxisUse::TwoWay, WheelTuning::default(), Tuning::default());
+        assert!((got - v).abs() < 0.02, "{v}: {got}");
+        assert_eq!(r.j.axis(&token, AxisUse::OneWay, WheelTuning::default(), Tuning::default()), 0.0, "no pedal");
+    }
+    // What the kind does not share is the game's own.
+    let mut seg = of("segawski");
+    let slide = Target { role: RoleRef::Role(RoleKind::Axis(1)), scope: Scope::Kind };
+    assert!(matches!(r.j.bind(&slide, joy(A(1), Part::Whole), How::default(), &mut seg), Err(Refused::No(_))));
+    r.j.bind(&game(RoleRef::Input("slide")), joy(A(1), Part::Whole), How::default(), &mut seg).unwrap();
+    r.j.save().unwrap();
+    let mut files: Vec<_> =
+        std::fs::read_dir(d.join("controls")).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    files.sort();
+    assert_eq!(files, ["kind-flight-stick.txt", "kind-stick-and-buttons.txt"]);
+    assert_eq!(Joy::load(d.clone()).profiles, r.j.profiles);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// The player's pads as `App` wires them: the hub (gates, taps, claims) and
+/// the device layer, for one game's bindings.
+struct Pads {
+    r: Rig,
+    hub: crate::padhub::PadHub<Id>,
+    axes: BTreeMap<Id, [f32; 8]>,
+    pad: Option<Id>,
+    loose: StickDirs,
+    playing: bool,
+}
+
+impl Pads {
+    /// `game`, and as many pads of one model as `n`, with ids from 0.
+    fn new(game: &str, n: usize) -> Pads {
+        let mut r = Rig { b: Bindings::defaults(&romset::games::find(game).unwrap().controls), ..Rig::new() };
+        for id in 0..n {
+            r.plug(id, 0x28e, "Example Arcade Stick", Class::Pad, &[]);
+        }
+        let axes = (0..n).map(|id| (id, [0.0; 8])).collect();
+        Pads { r, hub: Default::default(), axes, pad: None, loose: StickDirs::default(), playing: true }
+    }
+
+    fn name(&mut self, id: Id, role: RoleKind, c: Pressed) {
+        let t = self.r.j.pad_token(id, &c, false).unwrap();
+        self.r.j.bind(&all(RoleRef::Role(role)), Token::Joy(t), How::default(), &mut self.r.b).unwrap();
+        self.hub.claim(self.r.j.claims(&self.r.b));
+    }
+
+    fn event(&mut self, id: Id, ev: crate::pad::Event) {
+        let r = if self.hub.is_claimed(id) {
+            self.hub.claimed_event(id, ev, self.pad, self.playing)
+        } else {
+            self.hub.event(id, ev, self.pad)
+        };
+        if r.took_over {
+            self.pad = Some(id);
+        }
+        match r.forward {
+            Some(crate::pad::Event::Pressed(b)) if self.playing => self.hub.tap(id, b),
+            Some(crate::pad::Event::Released(b)) => self.hub.gate_mut(id).release(b, self.r.now),
+            _ => {}
+        }
+    }
+
+    fn press(&mut self, id: Id, b: PadButton) {
+        self.event(id, crate::pad::Event::Pressed(crate::controls::button(b)));
+    }
+
+    fn release(&mut self, id: Id, b: PadButton) {
+        self.event(id, crate::pad::Event::Released(crate::controls::button(b)));
+    }
+
+    fn push(&mut self, id: Id, a: PadAxis, v: f32) {
+        self.axes.get_mut(&id).unwrap()[PadAxis::ALL.iter().position(|x| *x == a).unwrap()] = v;
+        self.event(id, crate::pad::Event::Axis(gilrs::Axis::LeftStickX, v));
+    }
+
+    /// The buttons the game sees in one frame.
+    fn frame(&mut self) -> Vec<&'static str> {
+        for &id in self.hub.claimed() {
+            let held = |b| self.hub.pad_button(id, crate::controls::button(b));
+            self.r.j.feed_pad(id, self.axes[&id], held, 0.15);
+        }
+        // The pad in use, unless it is claimed, has the ordinary sticks.
+        let free = self.pad.filter(|&p| !self.hub.is_claimed(p)).map_or([0.0; 8], |p| self.axes[&p]);
+        let at = |a| free[PadAxis::ALL.iter().position(|x| *x == a).unwrap()];
+        let (l, r) =
+            ((at(PadAxis::LeftStickX), at(PadAxis::LeftStickY)), (at(PadAxis::RightStickX), at(PadAxis::RightStickY)));
+        let dirs = self.loose.update(l, r, 0.15);
+        let ordinary = |i: &Input| match i {
+            Input::Pad(b) if b.is_stick_dir() => dirs.held(*b),
+            Input::Pad(b) => self.hub.button(crate::controls::button(*b)),
+            Input::Key(_) => false,
+        };
+        let b = &self.r.b;
+        let on = |i: &usize| {
+            b.button(*i).iter().any(ordinary) || b.joy_for(Slot::Button(*i)).iter().any(|t| self.r.j.button(t))
+        };
+        let v = (0..b.controls().buttons.len()).filter(on).map(|i| b.controls().buttons[i].name).collect();
+        self.hub.end_read();
+        v
+    }
+}
+
+/// The button of a game that has a role.
+fn button_of(b: &Bindings, role: RoleKind) -> &'static str {
+    match Joy::slot(b, RoleRef::Role(role)) {
+        Some(Slot::Button(i)) => b.controls().buttons[i].name,
+        s => panic!("{role:?}: {s:?}"),
+    }
+}
+
+/// Two arcade sticks of one model, one for each of Virtual-On's levers
+/// (whichever way the sticks send their lever): neither reaches the other's.
+#[test]
+fn two_identical_pads_play_one_lever_each() {
+    use romset::controls::Dir;
+    let dirs = [Dir::Up, Dir::Down, Dir::Left, Dir::Right];
+    let dpad = [PadButton::DPadUp, PadButton::DPadDown, PadButton::DPadLeft, PadButton::DPadRight];
+    let (x, y) = (PadAxis::LeftStickX, PadAxis::LeftStickY);
+    let stick = [(y, -1.0), (y, 1.0), (x, -1.0), (x, 1.0)];
+    for by_stick in [false, true] {
+        let mut p = Pads::new("von", 3);
+        for i in 0..4 {
+            let c = if by_stick { Pressed::Axis(stick[i].0, stick[i].1 < 0.0) } else { Pressed::Button(dpad[i]) };
+            p.name(0, RoleKind::LeftLever(dirs[i]), c.clone());
+            p.name(1, RoleKind::RightLever(dirs[i]), c);
+        }
+        for (pad, button) in [(0, RoleKind::LeftButton(1)), (1, RoleKind::RightButton(1))] {
+            p.name(pad, button, Pressed::Button(PadButton::South));
+        }
+        assert_eq!(p.hub.claimed(), [0, 1]);
+        for pad in [0, 1] {
+            let lever = |d| if pad == 0 { RoleKind::LeftLever(d) } else { RoleKind::RightLever(d) };
+            for i in 0..4 {
+                let want = vec![button_of(&p.r.b, lever(dirs[i]))];
+                if by_stick {
+                    p.push(pad, stick[i].0, stick[i].1);
+                    assert_eq!(p.frame(), want, "pad {pad}");
+                    p.push(pad, stick[i].0, 0.0);
+                } else {
+                    p.press(pad, dpad[i]);
+                    assert_eq!(p.frame(), want, "pad {pad}");
+                    p.release(pad, dpad[i]);
+                }
+                assert!(p.frame().is_empty());
+            }
+            // A press over before the game reads lasts one frame.
+            p.press(pad, PadButton::South);
+            p.release(pad, PadButton::South);
+            let fire = if pad == 0 { RoleKind::LeftButton(1) } else { RoleKind::RightButton(1) };
+            assert_eq!(p.frame(), [button_of(&p.r.b, fire)]);
+            // What else is on it does nothing here: its ordinary layout is off.
+            for b in PadButton::ALL.into_iter().filter(|b| *b != PadButton::South && (by_stick || !dpad.contains(b))) {
+                p.press(pad, b);
+                assert!(p.frame().is_empty(), "pad {pad} {b:?}");
+                p.release(pad, b);
+            }
+            p.push(pad, PadAxis::RightStickY, -1.0);
+            assert!(p.frame().is_empty());
+            p.push(pad, PadAxis::RightStickY, 0.0);
+        }
+        // A third pad plays as ever, and keeps its sticks while the others are used.
+        p.push(2, y, -1.0);
+        let third = p.frame();
+        assert!(!third.is_empty() && p.pad == Some(2));
+        p.press(0, PadButton::South);
+        p.release(0, PadButton::South);
+        assert_eq!((p.pad, p.frame().len()), (Some(2), third.len() + 1));
+        assert_eq!(p.frame(), third);
+        // In the menu a claimed pad is a pad like any other.
+        p.playing = false;
+        p.press(1, PadButton::South);
+        assert_eq!(p.pad, Some(1));
+    }
+}
+
+#[test]
+fn a_pad_is_claimed_only_where_its_name_is_bound() {
+    let mut p = Pads::new("von", 2);
+    p.name(1, RoleKind::LeftButton(1), Pressed::Button(PadButton::South));
+    assert_eq!(p.r.j.claims(&p.r.b), [1]);
+    assert!(p.r.j.claims(&Bindings::defaults(&romset::games::DAYTONA.controls)).is_empty(), "another kind of game");
+    assert!(!p.r.j.file.models.contains_key(&p.r.j.devs[1].key.model), "no calibration to keep");
+    assert_eq!(p.r.j.devices(Some(&p.r.b))[1].setup, Setup::Ready);
+    // Read as a named device it is no pad: its names give nothing.
+    let key = p.r.j.devs[1].key;
+    p.r.j.set_class(key, Some(Class::Named)).unwrap();
+    assert!(p.r.j.claims(&p.r.b).is_empty() && p.r.j.pad_token(1, &Pressed::Button(PadButton::South), false).is_none());
+    p.r.j.set_class(key, None).unwrap();
+    // Unplugged, it is nobody's; back, it is this one again.
+    p.r.j.event(SrcEvent::Disconnected(1), p.r.now);
+    assert!(p.r.j.claims(&p.r.b).is_empty());
+    assert!(!p.r.j.bindings(&p.r.b).iter().any(|r| !r.named.tokens.is_empty() && r.named.connected));
+}
+
+/// A pad's axes as a wheel, pedals and a flight stick, past the pads' own tuning.
+#[test]
+fn a_named_pads_axes_are_tuned_as_a_pads() {
+    let mut p = Pads::new("daytona", 1);
+    let token = |p: &Pads, a, neg| p.r.j.pad_token(0, &Pressed::Axis(a, neg), true).unwrap();
+    let (steer, gas) = (token(&p, PadAxis::LeftStickX, false), token(&p, PadAxis::RightTrigger, false));
+    p.r.j.bind(&all(STEER), Token::Joy(steer), How::default(), &mut p.r.b).unwrap();
+    p.r.j.bind(&all(GAS), Token::Joy(gas), How::default(), &mut p.r.b).unwrap();
+    // Its stick to one side is a button's; that it steers is asked about, or refused.
+    let left = p.r.j.pad_token(0, &Pressed::Axis(PadAxis::LeftStickX, true), false).unwrap();
+    assert!(matches!(p.r.j.bind(&all(UP), Token::Joy(left), How::default(), &mut p.r.b), Err(Refused::No(_))));
+    assert!(matches!(p.r.j.bind(&all(UP), Token::Joy(steer), How::default(), &mut p.r.b), Err(Refused::No(_))));
+    let mut axes = [0.0; 8];
+    axes[1] = -0.5;
+    axes[6] = 0.75;
+    p.r.j.feed_pad(0, axes, |_| false, 0.15);
+    let t = Tuning::default();
+    let read = |x: &JoyToken, how| p.r.j.axis(x, how, WheelTuning { lock: 270, ..Default::default() }, t);
+    assert_eq!(read(&steer, AxisUse::Steering), t.steer.apply(-0.5));
+    assert_eq!(read(&steer, AxisUse::TwoWay), t.stick.apply(-0.5));
+    let back = JoyToken { part: Part::Inverted, ..steer };
+    assert_eq!(read(&back, AxisUse::Steering), t.steer.apply(0.5));
+    assert_eq!((read(&steer, AxisUse::OneWay), read(&gas, AxisUse::OneWay)), (0.0, 0.75), "a pedal never goes below");
+}
+
+/// Virtual-On with a stick bound to each lever, at the next start: which of
+/// the two is which is not known.
+fn next_start() -> Pads {
+    let mut p = Pads::new("von", 2);
+    p.name(0, RoleKind::LeftButton(1), Pressed::Button(PadButton::South));
+    p.name(1, RoleKind::RightButton(1), Pressed::Button(PadButton::South));
+    p.name(0, RoleKind::Start, Pressed::Button(PadButton::Start));
+    assert_eq!(p.r.j.who(&p.r.b), None, "bound just now: known");
+    p.r.j.which = Default::default();
+    p
+}
+
+impl Pads {
+    /// `App`'s poll: the claims, and the question if `ask`.
+    fn poll(&mut self, ask: bool) {
+        let ids = self.r.j.playing(Some(&self.r.b), ask);
+        self.hub.claim(ids);
+    }
+
+    /// A pad's event as `App` takes it: the question's first.
+    fn told(&mut self, id: Id, on: bool, b: PadButton) -> bool {
+        let g = crate::controls::button(b);
+        let ev = if on { crate::pad::Event::Pressed(g) } else { crate::pad::Event::Released(g) };
+        let kept = self.r.j.who_pad(id, ev);
+        if !kept {
+            self.event(id, ev);
+        }
+        kept
+    }
+
+    /// A button of pad `id` as gilrs tells it: the raw element and the pad's event, in either order.
+    fn button(&mut self, id: Id, on: bool, raw_first: bool) {
+        for raw in [raw_first, !raw_first] {
+            if raw {
+                self.r.set(id, B(0), on as u8 as f32);
+            } else {
+                self.told(id, on, PadButton::South);
+            }
+        }
+    }
+}
+
+#[test]
+fn which_of_two_is_which_is_asked_before_they_play() {
+    for raw_first in [true, false] {
+        for answer in [0, 1] {
+            let mut p = next_start();
+            p.poll(true);
+            let w = p.r.j.who(&p.r.b).unwrap();
+            assert_eq!((w.unit, w.does.as_str()), (1, "Left stick"));
+            assert!(p.r.j.who_said(p.r.now).unwrap().contains("Left stick"));
+            assert_eq!(p.r.j.who_said(p.r.now), None, "said once, then again in a while");
+            assert_eq!(p.hub.claimed(), [0, 1]);
+            // The press answers, and is not the game's however long it is held.
+            p.button(answer, true, raw_first);
+            assert!(p.frame().is_empty());
+            p.poll(true);
+            assert_eq!(p.r.j.who(&p.r.b), None, "the other one is the other");
+            assert!(p.frame().is_empty(), "still held");
+            p.button(answer, false, raw_first);
+            p.poll(true);
+            assert!(p.frame().is_empty());
+            // Now each plays its own.
+            for (id, role) in [(answer, RoleKind::LeftButton(1)), (1 - answer, RoleKind::RightButton(1))] {
+                p.button(id, true, raw_first);
+                assert_eq!(p.frame(), [button_of(&p.r.b, role)], "answered by {answer}, pressed {id}");
+                p.button(id, false, raw_first);
+                assert!(p.frame().is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn until_it_is_answered_they_give_nothing_and_the_menu_has_them() {
+    let mut p = next_start();
+    // The menu is open: no press answers, and none is kept from it.
+    p.poll(false);
+    p.playing = false;
+    p.button(1, true, true);
+    p.button(1, false, true);
+    assert_eq!(p.pad, Some(1));
+    assert!(p.r.j.who(&p.r.b).is_some() && !p.r.j.is_kept(1));
+    assert!(!p.r.j.button(&JoyToken::parse("joy:1209:028e#2/South").unwrap()));
+    // Cancelled: the order they came in, and swapped.
+    p.playing = true;
+    let model = p.r.j.devs[0].key.model;
+    p.r.j.who_cancel(model);
+    p.poll(true);
+    let left = button_of(&p.r.b, RoleKind::LeftButton(1));
+    let right = button_of(&p.r.b, RoleKind::RightButton(1));
+    p.button(0, true, true);
+    assert_eq!(p.frame(), [left]);
+    p.r.j.swap(model).unwrap();
+    p.poll(true);
+    assert_eq!(p.frame(), [right], "held, and the other's now");
+    p.button(0, false, true);
+    // One unplugged, and back: the other stayed, so it is that one.
+    p.r.j.event(SrcEvent::Disconnected(0), p.r.now);
+    p.poll(true);
+    assert_eq!(p.r.j.who(&p.r.b), None, "there is one");
+    assert!(p.r.j.swap(model).is_err());
+    p.r.plug(0, 0x28e, "Example Arcade Stick", Class::Pad, &[]);
+    p.poll(true);
+    assert_eq!(p.r.j.who(&p.r.b), None);
+    p.button(0, true, true);
+    assert_eq!(p.frame(), [right], "still the right one");
+    p.button(0, false, true);
+    p.frame();
+    // Both unplugged: which comes back first says nothing.
+    for id in [0, 1] {
+        p.r.j.event(SrcEvent::Disconnected(id), p.r.now);
+    }
+    for id in [1, 0] {
+        p.r.plug(id, 0x28e, "Example Arcade Stick", Class::Pad, &[]);
+    }
+    p.poll(true);
+    assert!(p.r.j.who(&p.r.b).is_some());
+    assert!(p.frame().is_empty());
+}
+
+#[test]
+fn only_a_game_that_tells_them_apart_asks() {
+    let mut p = next_start();
+    let of = |id: &str| Bindings::defaults(&romset::games::find(id).unwrap().controls);
+    assert!(p.r.j.who(&of("daytona")).is_none());
+    // One is bound and the other not: the wrong one could be the one that plays.
+    let mut one = of("vf2");
+    let t = p.r.j.pad_token(0, &Pressed::Button(PadButton::South), false).unwrap();
+    // (As its file has it: `bind` waits for the answer.)
+    let slot = Joy::slot(&one, RoleRef::P2(RoleKind::Button(1))).unwrap();
+    assert!(one.set_joy(slot, Some(vec![t])));
+    assert_eq!(p.r.j.who(&one).unwrap().does, "Player 2");
+    assert_eq!(p.r.j.playing(Some(&one), true), [0, 1], "neither has its ordinary layout");
+    // Both for the same: nothing to tell apart.
+    let both = JoyToken { device: DeviceKey { unit: 2, ..t.device }, ..t };
+    assert!(one.set_joy(slot, Some(vec![t, both])));
+    assert_eq!(p.r.j.who(&one), None);
+}
+
+/// Three, and devices with no buttons: one question for each but the last.
+#[test]
+fn pedals_answer_by_being_pressed_and_three_take_two_questions() {
+    let mut r = Rig::new();
+    for id in 0..3 {
+        r.plug(id, 9, "Pedal", Class::Named, &[(A(1), -1.0)]);
+    }
+    let pedal = AxisCal { range: Range::Pedal { rest: -1.0, full: 1.0 }, noise: 0.01, provisional: false };
+    r.j.known(r.j.devs[0].key).axes.insert(A(1), pedal);
+    for (unit, role) in [(1, "gas.axis"), (2, "brake.axis"), (3, "view1")] {
+        let t = JoyToken { device: DeviceKey { unit, ..r.j.devs[0].key }, element: A(1), part: Part::Whole };
+        assert!(r.b.set_joy(r.slot(role), Some(vec![t])));
+    }
+    let asked = |r: &Rig| r.j.who(&r.b).map(|w| w.unit);
+    r.j.playing(Some(&r.b), true);
+    assert_eq!(asked(&r), Some(1));
+    r.set(2, A(1), -0.4);
+    assert_eq!(asked(&r), Some(1), "a foot on it is no answer");
+    r.set(2, A(1), 1.0);
+    r.j.playing(Some(&r.b), true);
+    assert_eq!((asked(&r), r.read("gas.axis")), (Some(2), 0.0));
+    r.set(2, A(1), -1.0);
+    // The one that is known pressed again answers nothing.
+    r.set(2, A(1), 1.0);
+    r.set(2, A(1), -1.0);
+    r.j.playing(Some(&r.b), true);
+    assert_eq!((asked(&r), r.j.devs[2].key.unit), (Some(2), 1));
+    r.set(0, A(1), 1.0);
+    r.j.playing(Some(&r.b), true);
+    assert_eq!((asked(&r), r.read("brake.axis")), (None, 0.0), "held since it answered");
+    r.set(0, A(1), -1.0);
+    for (id, role) in [(2, "gas.axis"), (0, "brake.axis")] {
+        r.set(id, A(1), 1.0);
+        assert_eq!(r.read(role), 1.0);
+        r.set(id, A(1), -1.0);
+    }
+}
+
+/// A foot is on the pedal as the question comes (a replug in a race): letting
+/// go is no answer, and the pedal is not left dead.
+#[test]
+fn letting_go_is_no_answer() {
+    for calibrated in [true, false] {
+        let mut r = Rig::new();
+        for id in 0..2 {
+            r.plug(id, 9, "Pedal", Class::Named, &[(A(1), 1.0), (B(1), 0.0)]);
+        }
+        let key = r.j.devs[0].key;
+        if calibrated {
+            let c = AxisCal { range: Range::Pedal { rest: -1.0, full: 1.0 }, noise: 0.01, provisional: false };
+            r.j.known(key).axes.insert(A(1), c);
+        }
+        let t = |unit| JoyToken { device: DeviceKey { unit, ..key }, element: A(1), part: Part::Whole };
+        assert!(
+            r.b.set_joy(r.slot("gas.axis"), Some(vec![t(1)])) && r.b.set_joy(r.slot("brake.axis"), Some(vec![t(2)]))
+        );
+        r.j.playing(Some(&r.b), true);
+        r.set(1, A(1), -1.0);
+        r.j.playing(Some(&r.b), true);
+        assert_eq!(r.j.who(&r.b).map(|w| w.unit), Some(1), "calibrated {calibrated}");
+        // Pressed, it is one; without a calibration only a button is.
+        r.set(1, if calibrated { A(1) } else { B(1) }, 1.0);
+        r.j.playing(Some(&r.b), true);
+        assert_eq!((r.j.who(&r.b), r.j.devs[1].key.unit), (None, 1));
+        r.set(1, if calibrated { A(1) } else { B(1) }, 0.0);
+        r.set(1, A(1), -1.0);
+        r.set(1, A(1), 1.0);
+        assert_eq!(r.read("gas.axis"), if calibrated { 1.0 } else { 0.0 });
+    }
+}
+
+/// Bindings that mean nothing of the devices as they are read ask nothing.
+#[test]
+fn numbers_bound_to_two_pads_are_no_question() {
+    let mut p = Pads::new("von", 2);
+    let key = p.r.j.devs[0].key;
+    let slot = Joy::slot(&p.r.b, RoleRef::Role(RoleKind::LeftButton(1))).unwrap();
+    assert!(p.r.b.set_joy(slot, Some(vec![JoyToken { device: key, element: B(8), part: Part::Whole }])));
+    assert!(p.r.j.who(&p.r.b).is_none() && p.r.j.playing(Some(&p.r.b), true).is_empty());
+    p.r.j.set_class(key, Some(Class::Named)).unwrap();
+    assert!(p.r.j.who(&p.r.b).is_some(), "as named devices they are told apart");
+}
+
+/// A gun's trigger on a named device fires beside what aims it.
+#[test]
+fn a_guns_trigger_can_be_a_named_devices() {
+    let mut r = Rig { b: Bindings::defaults(&romset::games::find("vcop").unwrap().controls), ..Rig::new() };
+    let key = r.plug(0, 7, "Example Pedal", Class::Named, &[(B(1), 0.0)]);
+    let t = Token::Joy(JoyToken { device: key, element: B(1), part: Part::Whole });
+    r.j.bind(&all(RoleRef::Role(RoleKind::Trigger)), t, How::default(), &mut r.b).unwrap();
+    r.set(0, B(1), 1.0);
+    let trigger = r.b.controls().guns[0].trigger;
+    assert!(r.held(trigger));
+}
+
+/// Two sticks whose triggers are axes: a pull answers, and is held until let go.
+#[test]
+fn a_pads_trigger_answers_and_start_and_select_do_not() {
+    let mut p = next_start();
+    p.r.j.who_cancel(p.r.j.devs[0].key.model);
+    p.name(1, RoleKind::RightButton(2), Pressed::Axis(PadAxis::LeftTrigger, false));
+    p.name(0, RoleKind::LeftButton(2), Pressed::Axis(PadAxis::LeftTrigger, false));
+    p.r.j.which = Default::default();
+    p.poll(true);
+    for b in [PadButton::Start, PadButton::Select] {
+        assert!(!p.told(1, true, b), "the menu's");
+        p.told(1, false, b);
+    }
+    assert!(p.r.j.who(&p.r.b).is_some());
+    let trigger = PadButton::LeftTrigger;
+    // The raw axis, resting at -1 with nothing to say so, then the pad's press.
+    p.r.set(1, A(2), -1.0);
+    p.r.set(1, A(2), 0.9);
+    assert!(p.r.j.who(&p.r.b).is_some());
+    assert!(p.told(1, true, trigger));
+    p.poll(true);
+    assert_eq!((p.r.j.who(&p.r.b), p.r.j.devs[1].key.unit), (None, 1));
+    assert!(p.frame().is_empty(), "held since it answered");
+    p.r.set(1, A(2), -1.0);
+    p.told(1, false, trigger);
+    p.told(1, true, trigger);
+    assert_eq!(p.frame(), [button_of(&p.r.b, RoleKind::LeftButton(2))]);
+}
+
+/// What only the other one has bound may be a wrong button on this one.
+#[test]
+fn a_button_that_only_the_other_has_answers_nothing() {
+    let mut p = next_start();
+    p.r.j.who_cancel(p.r.j.devs[0].key.model);
+    p.name(1, RoleKind::RightButton(2), Pressed::Button(PadButton::East));
+    p.r.j.which = Default::default();
+    p.poll(true);
+    assert!(p.told(0, true, PadButton::East));
+    p.told(0, false, PadButton::East);
+    p.poll(true);
+    assert_eq!(p.r.j.who(&p.r.b).unwrap().does, "Left stick");
+    let said = p.r.j.who_said(p.r.now).unwrap();
+    assert_eq!(said, "That button belongs to the other one. Press another on the one for: Left stick");
+    assert_eq!(p.r.j.who_said(p.r.now), None, "once");
+    // One that neither has is as good as any.
+    assert!(p.told(0, true, PadButton::North));
+    p.poll(true);
+    assert_eq!((p.r.j.who(&p.r.b), p.r.j.devs[0].key.unit), (None, 1));
+}
+
+/// One wheel that shows as two devices of one id: nothing to ask, and a
+/// natural move is not taken for an answer.
+#[test]
+fn one_wheel_as_two_devices_is_not_asked_about() {
+    let mut r = Rig::new();
+    let wheel = r.plug(0, 1, "Wheel", Class::Named, &[(A(0), 0.0)]);
+    let rim = r.plug(1, 1, "Wheel", Class::Named, &[(B(3), 0.0)]);
+    let t = |device, element| Some(vec![JoyToken { device, element, part: Part::Whole }]);
+    assert!(r.b.set_joy(r.slot("wheel.axis"), t(wheel, A(0))) && r.b.set_joy(r.slot("shiftup"), t(rim, B(3))));
+    r.j.playing(Some(&r.b), true);
+    assert_eq!(r.j.who(&r.b), None);
+    r.set(1, B(3), 1.0);
+    assert!(r.held("shiftup"));
+    // They can be exchanged all the same: they may have come the other way round.
+    let (model, _) = r.j.swappable(&r.b).unwrap();
+    r.j.swap(model).unwrap();
+    assert!(!r.held("shiftup"));
+    assert_eq!(r.j.swappable(&Bindings::defaults(&romset::games::find("von").unwrap().controls)), None);
+}
+
+/// Before something new is bound beside bindings that may be the other's.
+#[test]
+fn which_is_which_comes_before_a_capture() {
+    let mut p = next_start();
+    // Set up for another kind of game: this one has none of it.
+    let mut b = Bindings::defaults(&romset::games::DAYTONA.controls);
+    assert_eq!(p.r.j.who(&b), None);
+    p.r.j.capture_start(all(UP), &b, p.r.now);
+    let CaptureState::Which(w) = p.r.j.capture_poll(&mut b, p.r.now) else { panic!() };
+    assert_eq!((w.unit, w.does.as_str()), (1, "Left stick"));
+    assert!(p.r.j.busy() && p.r.j.who_said(p.r.now).is_none(), "the page has it");
+    p.r.j.playing(None, false);
+    // Bound without a capture it is refused, and nothing changes.
+    let kept = b.clone();
+    let t =
+        JoyToken { device: p.r.j.devs[1].key, element: Element::of_pad_button(PadButton::South), part: Part::Whole };
+    let no = p.r.j.bind(&all(UP), Token::Joy(t), How { take: true, add: false }, &mut b);
+    assert!(matches!(no, Err(Refused::No(_))) && b.slots() == kept.slots());
+    assert!(p.r.j.bind_found(t.device, &cal::Summary::default(), &mut b).is_err());
+    assert!(p.told(1, true, PadButton::South));
+    assert!(matches!(p.r.j.capture_poll(&mut b, p.r.now), CaptureState::Waiting { let_go: true, .. }));
+    p.told(1, false, PadButton::South);
+    let s = p.r.j.capture_poll(&mut b, p.r.now);
+    assert_eq!(s, CaptureState::Waiting { moving: None, let_go: false, again: false }, "now it captures");
+    assert_eq!(p.r.j.devs[1].key.unit, 1);
+    p.r.j.capture_cancel();
+    // Known now, so not asked again; and given up, nothing is left of it.
+    p.r.j.capture_start(all(UP), &b, p.r.now);
+    assert!(matches!(p.r.j.capture_poll(&mut b, p.r.now), CaptureState::Waiting { .. }));
+    p.r.j.which = Default::default();
+    p.r.j.capture_start(all(UP), &b, p.r.now);
+    assert!(p.r.j.is_kept(0));
+    p.r.j.capture_cancel();
+    assert!(!p.r.j.busy() && !p.r.j.is_kept(0));
+}
+
+/// A calibration started while a capture waits for an answer ends the question.
+#[test]
+fn a_calibration_ends_a_waiting_question() {
+    let mut p = next_start();
+    let pedals = p.r.plug(7, 9, "Pedals", Class::Named, &[(A(0), -1.0)]);
+    let b = Bindings::defaults(&romset::games::DAYTONA.controls);
+    p.r.j.capture_start(all(UP), &b, p.r.now);
+    assert!(p.r.j.is_kept(0));
+    p.r.j.calibrate_start(pedals, &[], p.r.now).unwrap();
+    assert!(p.r.j.which.waiting.is_none() && !p.r.j.is_kept(0));
+}
+
+/// Twins bound alike raise no question, and the first new line that tells
+/// them apart does not stop the rest of the set.
+#[test]
+fn a_set_for_one_of_two_bound_alike_is_bound_whole() {
+    let twins = |elements: [Element; 2]| {
+        let mut r = Rig::new();
+        for id in 0..2 {
+            r.plug(id, 1, "Wheel", Class::Named, &[(A(0), 0.0), (A(1), -1.0), (A(2), -1.0), (B(3), 0.0), (B(4), 0.0)]);
+        }
+        let (one, two) = (r.j.devs[0].key, r.j.devs[1].key);
+        let t = |device, element| JoyToken { device, element, part: Part::Whole };
+        // As a file of an earlier session has it.
+        assert!(r.b.set_joy(r.slot("view1"), Some(vec![t(one, elements[0]), t(two, elements[1])])));
+        (r, one, two)
+    };
+    let role = |r: RoleRef| if let RoleRef::Role(k) = r { cal::Found::Role(k) } else { unreachable!() };
+    let whole = Part::Whole;
+    let found = vec![(role(STEER), A(0), whole), (role(GAS), A(1), whole), (role(BRAKE), A(2), whole)];
+    let set = cal::Summary { found, ..Default::default() };
+    let bound_to = |r: &Rig, key: DeviceKey| {
+        let has = |s: &&str| r.b.joy_for(r.slot(s)).iter().any(|t| t.device == key);
+        ["wheel.axis", "gas.axis", "brake.axis"].iter().filter(|s| has(s)).count()
+    };
+    // Alike; and each with an element of its own, which raises none either.
+    for elements in [[B(3), B(3)], [B(3), B(4)]] {
+        let (mut r, one, _) = twins(elements);
+        assert_eq!(r.j.who(&r.b), None);
+        r.j.bind_found(one, &set, &mut r.b).unwrap();
+        assert_eq!(bound_to(&r, one), 3, "{elements:?}");
+    }
+    // One at a time too.
+    let (mut r, _, two) = twins([B(3), B(3)]);
+    for (role, element) in [(STEER, A(0)), (GAS, A(1)), (BRAKE, A(2))] {
+        let t = Token::Joy(JoyToken { device: two, element, part: whole });
+        r.j.bind(&all(role), t, How::default(), &mut r.b).unwrap();
+    }
+    assert_eq!((bound_to(&r, two), r.j.who(&r.b)), (3, None));
 }

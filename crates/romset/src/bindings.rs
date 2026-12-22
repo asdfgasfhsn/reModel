@@ -225,6 +225,8 @@ pub struct Conflict {
 #[derive(Clone)]
 pub struct Bindings {
     controls: &'static Controls,
+    /// The game's kind of cabinet: which [`profile`] is under its own lines.
+    kind: Option<crate::Cabinet>,
     /// Every slot, in the order players see them: each gun's trigger and
     /// reload, the pad crosshair's, the analogs, then the other buttons.
     slots: Vec<(Slot, Value)>,
@@ -261,6 +263,12 @@ fn operator_default(b: &crate::controls::ButtonInput) -> Option<(&'static [&'sta
         "test" => Some((&["F2"], &[])),
         _ => None,
     }
+}
+
+/// The kind of cabinet of the game whose controls these are.
+fn kind_of(c: &'static Controls) -> Option<crate::Cabinet> {
+    let variants = crate::variants::all().iter().filter_map(|v| crate::games::find(v.id).ok());
+    crate::games::ALL.iter().copied().chain(variants).find(|g| std::ptr::eq(&g.controls, c)).map(|g| g.cabinet)
 }
 
 impl Bindings {
@@ -318,6 +326,7 @@ impl Bindings {
         let defaults = slots.iter().map(|s| s.1.clone()).collect();
         Bindings {
             controls,
+            kind: kind_of(controls),
             slots,
             defaults,
             joy: Vec::new(),

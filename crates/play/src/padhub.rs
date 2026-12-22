@@ -47,11 +47,14 @@ pub struct Routed {
 
 pub struct PadHub<I> {
     pads: HashMap<I, Pad>,
+    /// Pads the running game's bindings name (`joy::Joy::claims`): they
+    /// play those alone, not the ordinary layout.
+    claimed: Vec<I>,
 }
 
 impl<I> Default for PadHub<I> {
     fn default() -> Self {
-        PadHub { pads: HashMap::new() }
+        PadHub { pads: HashMap::new(), claimed: Vec::new() }
     }
 }
 
@@ -79,6 +82,40 @@ impl<I: Copy + Eq + Hash> PadHub<I> {
         Routed { forward, took_over }
     }
 
+    /// The pads the running game's bindings name, from now on.
+    pub fn claim(&mut self, ids: Vec<I>) {
+        self.claimed = ids;
+    }
+
+    pub fn claimed(&self) -> &[I] {
+        &self.claimed
+    }
+
+    pub fn is_claimed(&self, id: I) -> bool {
+        self.claimed.contains(&id)
+    }
+
+    /// An event from a claimed pad. While the game plays it does not become
+    /// the pad in use (that is an ordinary pad's: its sticks steer); in a
+    /// menu it is a pad like any other.
+    pub fn claimed_event(&mut self, id: I, ev: Event, in_use: Option<I>, playing: bool) -> Routed {
+        let r = self.event(id, ev, in_use);
+        if !playing {
+            return r;
+        }
+        Routed { forward: r.forward.filter(|e| !matches!(e, Event::Axis(..))), took_over: false }
+    }
+
+    /// Whether the game may see `b` of pad `id` alone (held, or pressed since the last read,
+    /// through its gate).
+    pub fn pad_button(&self, id: I, b: Button) -> bool {
+        self.pads.get(&id).is_some_and(|p| Self::sees(p, b))
+    }
+
+    fn sees(p: &Pad, b: Button) -> bool {
+        p.gate.passes(b, p.held.contains(&b) || pad::tappable(b) && p.taps.contains(&b))
+    }
+
     /// `b` was pressed on pad `id` during play, and the pad's gate (which has seen the press by
     /// now) does not keep it from the game (a hotkey's second half, a press the menu or the
     /// operator mode took): keep it for the game's next read, so a press over before the read
@@ -92,9 +129,9 @@ impl<I: Copy + Eq + Hash> PadHub<I> {
     }
 
     /// Whether the game sees `b`: held (or pressed since the last read) on any pad, through
-    /// that pad's gate.
+    /// that pad's gate. (Not a claimed pad's.)
     pub fn button(&self, b: Button) -> bool {
-        self.pads.values().any(|p| p.gate.passes(b, p.held.contains(&b) || pad::tappable(b) && p.taps.contains(&b)))
+        self.pads.iter().any(|(id, p)| !self.is_claimed(*id) && Self::sees(p, b))
     }
 
     /// The game read its inputs: presses before now are spent.

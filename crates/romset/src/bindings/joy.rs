@@ -10,8 +10,14 @@
 //! joy:346e:0004/h0u     a hat's direction (u, d, l, r)
 //! joy:346e:0004#2/b8    the second device of that model
 //! joy:~1a2b3c4d/b8      a device with no USB ids, by a hash of its name
+//! joy:054c:09cc#2/South       a button of one particular standard pad
+//! joy:054c:09cc/LeftStickUp   its stick pushed one way
+//! joy:054c:09cc/-LeftStickY   its stick's axis, the other way round
 //! joy:none              nothing here, on purpose
 //! ```
+//!
+//! A standard pad's elements go by the names every pad has
+//! ([`PadButton`], [`PadAxis`]), and are only those of a device read as one.
 //!
 //! The numbers are the system's own: on Windows the index in its kind, on
 //! Linux the evdev code, on macOS the HID usage (X is `a48`; one off the
@@ -19,7 +25,7 @@
 //! between systems, so a file that holds such bindings says which system it
 //! was made on ([`this_os`]) and is not read on another.
 
-use crate::controls::Dir;
+use crate::controls::{Dir, PadAxis, PadButton};
 use std::fmt;
 
 /// Start of every token here.
@@ -99,7 +105,16 @@ pub enum ElementKind {
     /// A hat's two halves, each -1 to 1 (left and up are -1).
     HatX,
     HatY,
+    /// An element of a standard pad, by its name ([`Element::pad_button`],
+    /// [`Element::pad_axis`]); `n` is its place among them.
+    Pad,
 }
+
+/// The pad axes that are no button besides, after the buttons and the
+/// sticks' directions in `n`.
+const PAD_AXES: [PadAxis; 5] =
+    [PadAxis::LeftStickX, PadAxis::LeftStickY, PadAxis::RightStickX, PadAxis::RightStickY, PadAxis::Triggers];
+const PAD_BUTTONS: usize = PadButton::ALL.len() + PadButton::STICK_DIRS.len();
 
 /// One element of a device: a value the system reports by one code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -120,6 +135,63 @@ impl Element {
     }
     pub const fn button(n: u16) -> Element {
         Element::new(ElementKind::Button, n)
+    }
+
+    /// A standard pad's button, or its stick pushed one way.
+    pub fn of_pad_button(b: PadButton) -> Element {
+        Element::new(ElementKind::Pad, b as u16)
+    }
+
+    /// A standard pad's axis. (A trigger is its button too, by one name.)
+    pub fn of_pad_axis(a: PadAxis) -> Option<Element> {
+        match a {
+            PadAxis::None => None,
+            PadAxis::LeftTrigger => Some(Element::of_pad_button(PadButton::LeftTrigger)),
+            PadAxis::RightTrigger => Some(Element::of_pad_button(PadButton::RightTrigger)),
+            a => {
+                let i = PAD_AXES.iter().position(|x| *x == a)?;
+                Some(Element::new(ElementKind::Pad, (PAD_BUTTONS + i) as u16))
+            }
+        }
+    }
+
+    pub fn is_pad(&self) -> bool {
+        self.kind == ElementKind::Pad
+    }
+
+    /// The pad button or stick direction this is.
+    pub fn pad_button(&self) -> Option<PadButton> {
+        let all = || PadButton::ALL.into_iter().chain(PadButton::STICK_DIRS);
+        self.is_pad().then(|| all().nth(self.n as usize)).flatten()
+    }
+
+    /// The pad axis this is.
+    pub fn pad_axis(&self) -> Option<PadAxis> {
+        match self.pad_button() {
+            Some(PadButton::LeftTrigger) => Some(PadAxis::LeftTrigger),
+            Some(PadButton::RightTrigger) => Some(PadAxis::RightTrigger),
+            Some(_) => None,
+            None if self.is_pad() => PAD_AXES.get((self.n as usize).checked_sub(PAD_BUTTONS)?).copied(),
+            None => None,
+        }
+    }
+
+    /// The pad element of a name.
+    fn pad_named(s: &str) -> Option<Element> {
+        PadButton::from_name(s).map(Element::of_pad_button).or_else(|| Element::of_pad_axis(PadAxis::from_name(s)?))
+    }
+
+    /// The movements of a pad this reads, a bit for each button and each way
+    /// of a stick: a stick's axis is both its ways, `Triggers` both triggers.
+    fn pad_moves(&self) -> u32 {
+        let bit = |b: PadButton| 1u32 << b as u32;
+        let ways = |a| [true, false].into_iter().filter_map(|n| PadButton::stick_dir(a, n)).map(bit).sum();
+        match (self.pad_button(), self.pad_axis()) {
+            (Some(b), _) => bit(b),
+            (_, Some(PadAxis::Triggers)) => bit(PadButton::LeftTrigger) | bit(PadButton::RightTrigger),
+            (_, Some(a)) => ways(a),
+            _ => 0,
+        }
     }
 
     /// The number as a token has it: `48`, `196.2`.
@@ -151,6 +223,11 @@ impl fmt::Display for Element {
             ElementKind::Button => write!(f, "b{n}"),
             ElementKind::HatX => write!(f, "h{n}x"),
             ElementKind::HatY => write!(f, "h{n}y"),
+            ElementKind::Pad => match (self.pad_button(), self.pad_axis()) {
+                (Some(b), _) => write!(f, "{b:?}"),
+                (_, Some(a)) => write!(f, "{a:?}"),
+                _ => write!(f, "?"),
+            },
         }
     }
 }
@@ -202,7 +279,11 @@ impl JoyToken {
             None => (dev, 1),
         };
         let device = DeviceKey { model: Model::parse(model)?, unit };
-        let (element, part) = if let Some(h) = el.strip_prefix('h') {
+        let (element, part) = if let Some(e) = Element::pad_named(el) {
+            (e, Part::Whole)
+        } else if let Some(e) = el.strip_prefix('-').and_then(Element::pad_named) {
+            (e, e.pad_button().is_none().then_some(Part::Inverted)?)
+        } else if let Some(h) = el.strip_prefix('h') {
             let dir = h.chars().last()?;
             let (n, page) = number(h.strip_suffix(dir)?)?;
             let (kind, part) = match dir {
@@ -238,7 +319,8 @@ impl JoyToken {
 
     /// Whether both would read one movement of one device.
     pub fn overlaps(&self, o: &JoyToken) -> bool {
-        self.device == o.device && self.element == o.element && self.part.overlaps(o.part)
+        let one = self.element == o.element && self.part.overlaps(o.part);
+        self.device == o.device && (one || self.element.pad_moves() & o.element.pad_moves() != 0)
     }
 }
 
@@ -349,6 +431,11 @@ mod tests {
             "joy:045e:028e#2/b8",
             "joy:~0a1b2c3d/a196.2",
             "joy:0eb7:0020/-a196.2",
+            "joy:054c:09cc#2/South",
+            "joy:054c:09cc/LeftTrigger",
+            "joy:054c:09cc/LeftStickUp",
+            "joy:054c:09cc/-LeftStickY",
+            "joy:054c:09cc/Triggers",
         ] {
             let t = JoyToken::parse(s).unwrap_or_else(|| panic!("{s}"));
             assert_eq!(t.to_string(), s);
@@ -382,6 +469,12 @@ mod tests {
             "joy:+46e:0004/a0",
             "joy:~12/a0",
             "joy:346e:0004/a1.0",
+            "joy:054c:09cc/None",
+            "joy:054c:09cc/-None",
+            "joy:054c:09cc/-South",
+            "joy:054c:09cc/-LeftTrigger",
+            "joy:054c:09cc/LeftStickY+",
+            "joy:054c:09cc/south",
             "pad:South",
         ] {
             assert_eq!(JoyToken::parse(s), None, "{s}");
@@ -397,6 +490,35 @@ mod tests {
         }
         assert!(!t("a1").overlaps(&t("a2")) && !t("a1").overlaps(&t("b1")));
         assert!(!t("a1").overlaps(&JoyToken::parse("joy:346e:0004#2/a1").unwrap()), "another unit");
+    }
+
+    #[test]
+    fn a_pads_elements_go_by_their_names_and_share_their_movements() {
+        let all = || PadButton::ALL.into_iter().chain(PadButton::STICK_DIRS);
+        for b in all() {
+            let e = Element::of_pad_button(b);
+            assert_eq!((e.pad_button(), Element::pad_named(&e.to_string())), (Some(b), Some(e)));
+            assert_eq!(all().filter(|&o| Element::of_pad_button(o).pad_moves() & e.pad_moves() != 0).count(), 1);
+            assert_eq!(Element::parse(&e.to_string()), None, "no calibration has one");
+        }
+        for a in PadAxis::ALL.into_iter().filter(|a| *a != PadAxis::None) {
+            let e = Element::of_pad_axis(a).unwrap();
+            assert_eq!((e.pad_axis(), Element::pad_named(&e.to_string())), (Some(a), Some(e)));
+        }
+        let t = |s: &str| JoyToken::parse(&format!("joy:054c:09cc/{s}")).unwrap();
+        for (a, b, both) in [
+            ("LeftStickUp", "LeftStickY", true),
+            ("LeftStickUp", "-LeftStickY", true),
+            ("LeftStickUp", "LeftStickDown", false),
+            ("LeftStickUp", "LeftStickX", false),
+            ("LeftStickX", "RightStickX", false),
+            ("Triggers", "RightTrigger", true),
+            ("LeftTrigger", "RightTrigger", false),
+            ("South", "South", true),
+            ("South", "a0", false),
+        ] {
+            assert_eq!((t(a).overlaps(&t(b)), t(b).overlaps(&t(a))), (both, both), "{a} {b}");
+        }
     }
 
     #[test]
