@@ -368,7 +368,7 @@ impl model2::input::PlayerInput for Devices<'_> {
 }
 
 /// gilrs names the shoulder buttons triggers, and the triggers trigger 2.
-fn button(b: PadButton) -> Button {
+pub fn button(b: PadButton) -> Button {
     match b {
         PadButton::South => Button::South,
         PadButton::East => Button::East,

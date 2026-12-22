@@ -44,6 +44,8 @@ pub struct Frame<'a> {
     pub taps: &'a controls::Taps,
     pub gilrs: Option<&'a Gilrs>,
     pub seats: &'a Seats<GamepadId>,
+    /// The pads the game's bindings name ([`holder`]).
+    pub claimed: &'a [GamepadId],
     /// How many players the game seats.
     pub players: usize,
     /// The pad last used that holds no seat: it plays with the keyboard's P1 layout.
@@ -63,10 +65,22 @@ pub struct Frame<'a> {
     pub mouse: Mouse,
 }
 
+/// Who plays seat `seat` in a game whose bindings name the pads `claimed`: those hold no seat
+/// there (they keep it for other games). P1's seat is then the keyboard's, if it has no other.
+pub fn holder<I: Copy + PartialEq>(seats: &Seats<I>, seat: usize, claimed: &[I]) -> Option<Who<I>> {
+    match seats.held(seat) {
+        Some(Who::Pad(id)) if claimed.contains(&id) => {
+            (seat == 0 && seats.keyboard_seat().is_none()).then_some(Who::Keyboard)
+        }
+        who => who,
+    }
+}
+
 /// Whether the seats ask for more than the player's usual path gives: anything but the
 /// keyboard in P1 and the other seats empty.
-pub fn active<I: Copy + PartialEq>(seats: &Seats<I>, players: usize) -> bool {
-    players >= 2 && (0..players).any(|s| seats.held(s) != if s == 0 { Some(Who::Keyboard) } else { None })
+pub fn active<I: Copy + PartialEq>(seats: &Seats<I>, players: usize, claimed: &[I]) -> bool {
+    let usual = |s| if s == 0 { Some(Who::Keyboard) } else { None };
+    players >= 2 && (0..players).any(|s| holder(seats, s, claimed) != usual(s))
 }
 
 impl Cabinet {
@@ -75,7 +89,8 @@ impl Cabinet {
     /// pad in its seat.
     pub fn apply(&mut self, bus: &mut model2::bus::Model2Bus, base: &Bindings, f: Frame) {
         let none = HashSet::new();
-        let kb = f.seats.keyboard_seat().filter(|&s| s < f.players);
+        let held_by = |seat| holder(f.seats, seat, f.claimed);
+        let kb = (0..f.players).find(|&s| held_by(s) == Some(Who::Keyboard));
         let gil = f.gilrs;
         let pad_of = |id: GamepadId| gil.map(|g| g.gamepad(id));
         let tuning = f.tuning;
@@ -105,7 +120,7 @@ impl Cabinet {
             ));
         }
         for seat in 0..f.players {
-            let (keys, pad, id) = match f.seats.held(seat) {
+            let (keys, pad, id) = match held_by(seat) {
                 Some(Who::Pad(id)) if !f.in_menu => (&none, pad_of(id), Some(id)),
                 Some(Who::Keyboard) if seat > 0 && !f.in_menu => (f.keys, None, None),
                 _ => continue,
@@ -136,7 +151,7 @@ impl Cabinet {
         }
         let source = |seat: Option<usize>| sources.iter().find(|s| s.0 == seat);
         for g in 0..guns {
-            match f.seats.held(g) {
+            match held_by(g) {
                 // A pad aims its own gun with the sticks.
                 Some(Who::Pad(_)) => {
                     // (A gun that is a stick, `rchase2`'s, is aimed by the pad's sticks directly.)
@@ -184,14 +199,32 @@ mod tests {
     #[test]
     fn seats_as_they_start_take_the_usual_path() {
         let mut s = Seats::<u32>::default();
-        assert!(!super::active(&s, 2));
+        assert!(!super::active(&s, 2, &[]));
         pad(&mut s, 1);
-        assert!(!super::active(&s, 2));
+        assert!(!super::active(&s, 2, &[]));
         s.join_pad(1, 2);
-        assert!(super::active(&s, 2), "a pad in P2");
-        assert!(!super::active(&s, 1), "a game of one player");
+        assert!(super::active(&s, 2, &[]), "a pad in P2");
+        assert!(!super::active(&s, 1, &[]), "a game of one player");
         s.leave(1);
         s.leave(0);
-        assert!(super::active(&s, 2), "the keyboard left");
+        assert!(super::active(&s, 2, &[]), "the keyboard left");
+    }
+
+    /// Pads the game's bindings name hold no seat in it, and have theirs again in the next.
+    #[test]
+    fn a_pad_the_bindings_name_holds_no_seat() {
+        let mut s = Seats::<u32>::default();
+        pad(&mut s, 1);
+        pad(&mut s, 2);
+        s.join_pad(1, 2);
+        assert_eq!((holder(&s, 1, &[]), holder(&s, 1, &[1])), (Some(Who::Pad(1)), None));
+        assert!(super::active(&s, 2, &[]) && !super::active(&s, 2, &[1]), "the keyboard's usual path");
+        assert!(super::active(&s, 2, &[2]), "another's claim takes no seat away");
+        // Both seats held by such pads: the keyboard, which holds none, has the coin and start.
+        s.leave(0);
+        s.join_pad(2, 2);
+        assert_eq!(holder(&s, 0, &[1, 2]), Some(Who::Keyboard));
+        assert!(!super::active(&s, 2, &[1, 2]));
+        assert_eq!((s.held(0), s.held(1)), (Some(Who::Pad(2)), Some(Who::Pad(1))), "kept");
     }
 }

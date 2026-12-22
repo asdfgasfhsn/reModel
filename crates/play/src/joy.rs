@@ -31,9 +31,10 @@ use capture::{Capture, Got, Want};
 use devices::{write_whole, DeviceFile, Told};
 use romset::bindings::joy::{DeviceKey, Element, ElementKind, JoyToken, Model, Part};
 use romset::bindings::profile::{self, Profile, RoleSlot, Side, Source};
+use romset::bindings::Capture as Pressed;
 use romset::bindings::{Axis, Input, Slot, Value};
 use romset::controls::{AxisUse, RoleKind};
-use romset::{Bindings, Cabinet};
+use romset::{Bindings, Cabinet, PadAxis, PadButton, StickDirs};
 use source::{Id, SrcEvent};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
@@ -321,6 +322,18 @@ struct Dev {
     /// device since: a press, or an axis moved an eighth of its range.
     first: BTreeMap<Element, f32>,
     used: bool,
+    /// What a standard pad holds, for the bindings that name it.
+    pad: PadState,
+}
+
+/// A standard pad as the game may see it, read once a frame
+/// ([`Joy::feed_pad`]).
+#[derive(Default)]
+struct PadState {
+    /// In `PadAxis::ALL`'s order.
+    axes: [f32; 8],
+    held: Vec<PadButton>,
+    dirs: StickDirs,
 }
 
 /// The ends of an axis set by hand, so far.
@@ -598,6 +611,7 @@ impl Joy {
                     first: raw.clone(),
                     raw,
                     used: false,
+                    pad: PadState::default(),
                 });
             }
             SrcEvent::Disconnected(id) => self.drop_dev(id),
@@ -734,11 +748,18 @@ impl Joy {
             ElementKind::Button => format!("Button {}", e.n),
             ElementKind::HatX => "Hat left and right".into(),
             ElementKind::HatY => "Hat up and down".into(),
+            ElementKind::Pad => e.to_string(),
         }
     }
 
     fn token_label(&self, t: &JoyToken) -> String {
         use romset::controls::Dir;
+        if let Some(b) = t.element.pad_button() {
+            return b.label().into();
+        }
+        if let Some(axis) = t.element.pad_axis() {
+            return Axis { axis, invert: t.part == Part::Inverted }.text();
+        }
         match (t.hat_dir(), t.part) {
             (Some(Dir::Up), _) => "Hat up".into(),
             (Some(Dir::Down), _) => "Hat down".into(),
@@ -808,7 +829,8 @@ impl Joy {
         let here = b.map(|b| std::ptr::from_ref(b.controls()) as usize);
         let others = self.in_games.iter().filter(|g| Some(*g.0) != here);
         bound.extend(others.flat_map(|g| g.1).map(|t| (*t, None, None)));
-        bound.retain(|t| t.0.device.model == m);
+        // (A pad's names mean nothing of a device that is not read as one.)
+        bound.retain(|t| t.0.device.model == m && !t.0.element.is_pad());
         if bound.is_empty() {
             return Setup::NotSetUp;
         }
@@ -1051,15 +1073,77 @@ impl Joy {
         self.capture.is_some() || self.cal.is_some()
     }
 
-    /// The device of `t`, if it is there, a named one, and the game's to read.
+    /// The device of `t`, if it is there and the game's to read: a named one,
+    /// or for a pad's element a standard pad.
     fn readable(&self, t: &JoyToken) -> Option<&Dev> {
-        self.dev(t.device).filter(|d| !self.busy() && self.active(d))
+        let is = |d: &&Dev| if t.element.is_pad() { self.class(d) == Class::Pad } else { self.active(d) };
+        self.dev(t.device).filter(|d| !self.busy() && is(d))
+    }
+
+    /// The connected standard pads that a binding in force in `b` names. In
+    /// that game each is its bindings' alone: its ordinary layout is off and
+    /// it holds no seat.
+    pub fn claims(&self, b: &Bindings) -> Vec<Id> {
+        let tokens = b.slots().iter().flat_map(|s| b.joy_for(s.0)).filter(|t| t.element.is_pad());
+        let mut v: Vec<Id> =
+            tokens.filter_map(|t| self.dev(t.device)).filter(|d| self.class(d) == Class::Pad).map(|d| d.id).collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    /// What a claimed pad reads this frame: its axes (`controls::raw_axes`)
+    /// and the buttons the game may see; `dead`: the sticks' dead zone.
+    pub fn feed_pad(&mut self, id: Id, axes: [f32; 8], held: impl Fn(PadButton) -> bool, dead: f32) {
+        let Some(d) = self.devs.iter_mut().find(|d| d.id == id) else { return };
+        d.pad.axes = axes;
+        d.pad.held = PadButton::ALL.into_iter().filter(|b| held(*b)).collect();
+        let at = |a| axes[PadAxis::ALL.iter().position(|x| *x == a).unwrap_or(0)];
+        let (l, r) =
+            ((at(PadAxis::LeftStickX), at(PadAxis::LeftStickY)), (at(PadAxis::RightStickX), at(PadAxis::RightStickY)));
+        d.pad.dirs.update(l, r, dead);
+    }
+
+    /// The binding to one particular standard pad for what it just did
+    /// (`controls::captured`): for an analog its axis, else its button or
+    /// its stick's direction. None if it is not a pad or that can't be bound.
+    pub fn pad_token(&self, id: Id, c: &Pressed, analog: bool) -> Option<JoyToken> {
+        let d = self.devs.iter().find(|d| d.id == id && self.class(d) == Class::Pad)?;
+        let (element, part) = match *c {
+            Pressed::Button(b) => (Element::of_pad_button(b), Part::Whole),
+            Pressed::Axis(a, _) if analog && !crate::controls::is_stick(a) => (Element::of_pad_axis(a)?, Part::Whole),
+            Pressed::Axis(a, negative) if analog => {
+                (Element::of_pad_axis(a)?, if negative { Part::Inverted } else { Part::Whole })
+            }
+            Pressed::Axis(a, negative) => {
+                let way = PadButton::stick_dir(a, negative).map(Element::of_pad_button);
+                (way.or_else(|| Element::of_pad_axis(a))?, Part::Whole)
+            }
+            Pressed::Key(_) => return None,
+        };
+        Some(JoyToken { device: d.key, element, part })
+    }
+
+    /// A pad's element past the player's tuning of pads.
+    fn pad_axis(&self, d: &Dev, t: &JoyToken, how: AxisUse, tuning: Tuning) -> f32 {
+        let Some(a) = t.element.pad_axis() else { return if self.button(t) { 1.0 } else { 0.0 } };
+        let v = d.pad.axes[PadAxis::ALL.iter().position(|x| *x == a).unwrap_or(0)];
+        let v = tuning.for_axis(a, how == AxisUse::Steering).apply(v);
+        let v = if t.part == Part::Inverted { -v } else { v };
+        if how.two_way() {
+            v
+        } else {
+            v.max(0.0)
+        }
     }
 
     /// What a bound axis gives the game: past its calibration, for a wheel
     /// how much of its turn is the game's lock, and the player's tuning.
     pub fn axis(&self, t: &JoyToken, how: AxisUse, wheel: WheelTuning, tuning: Tuning) -> f32 {
         let Some(d) = self.readable(t) else { return 0.0 };
+        if t.element.is_pad() {
+            return self.pad_axis(d, t, how, tuning);
+        }
         let Some(&raw) = d.raw.get(&t.element) else { return 0.0 };
         if t.element.kind != ElementKind::Axis {
             return if self.button(t) { 1.0 } else { 0.0 };
@@ -1080,6 +1164,9 @@ impl Joy {
     /// axis past half its travel.
     pub fn button(&self, t: &JoyToken) -> bool {
         let Some(d) = self.readable(t) else { return false };
+        if let Some(b) = t.element.pad_button() {
+            return if b.is_stick_dir() { d.pad.dirs.held(b) } else { d.pad.held.contains(&b) };
+        }
         let raw = d.raw.get(&t.element).copied();
         let part = |v: f32| match t.part {
             Part::Upper => v > 0.5,
@@ -1089,6 +1176,8 @@ impl Joy {
         match t.element.kind {
             ElementKind::Button => raw.is_some_and(part) || self.taps.contains(&(t.device, t.element)),
             ElementKind::HatX | ElementKind::HatY => raw.is_some_and(part),
+            // (An axis of a pad is no button: `bind` refuses it.)
+            ElementKind::Pad => false,
             ElementKind::Axis => {
                 let v = raw.zip(self.cal_of(t, false)).map_or(0.0, |(r, c)| c.read(t.part, r));
                 let mut down = self.down.borrow_mut();
@@ -1236,7 +1325,11 @@ impl Joy {
                     return no("This takes gamepad buttons only");
                 }
                 // A wheel or pedal is no button besides.
-                let drives = |o: &&(JoyToken, RoleRef)| o.0.device == t.device && o.0.element == t.element;
+                let same = |o: &JoyToken| o.device == t.device && o.element == t.element || o.overlaps(&t);
+                let drives = |o: &&(JoyToken, RoleRef)| same(&o.0);
+                if !analog && t.element.is_pad() && t.element.pad_button().is_none() {
+                    return no("This takes a button or key");
+                }
                 if let Some((_, r)) = self.analogs(b).iter().find(drives).filter(|_| !analog) {
                     return no(&format!("{} is {}", self.token_label(&t), Joy::role_label(b, *r)));
                 }
