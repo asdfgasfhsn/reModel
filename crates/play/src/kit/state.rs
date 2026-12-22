@@ -4,7 +4,7 @@
 use super::{Press, Toast};
 use crate::focus::Focus;
 use egui::{Id, Response, TextureId, Ui};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Which caps the hint bar shows: the input used last.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,6 +37,7 @@ pub struct State {
     /// The overlay on screen (to start its focus once).
     pub over_key: Option<String>,
     pub armed: Option<(String, f64)>,
+    /// The Text row being typed into, and what it holds.
     pub typing: Option<(String, String)>,
     /// When typing last heard a key.
     pub typed: f64,
@@ -53,6 +54,22 @@ pub struct State {
     pub pictures: HashMap<u64, TextureId>,
     /// Text blocks' scroll, lines.
     pub scrolled: HashMap<String, usize>,
+    /// The wheel's turn not yet a whole line.
+    pub wheel: f32,
+    /// The egui frame the kit was last shown in, and the one it came up in.
+    pub frame: Option<u64>,
+    pub fresh: Option<u64>,
+    /// Every key is the kit's ([`super::Kit::holds_keys`]).
+    pub holds: bool,
+    /// Keys still down from a listening wait: presses are ignored until they
+    /// are all up.
+    pub swallow: HashSet<egui::Key>,
+    /// The slider the mouse is dragging.
+    pub drag: Option<String>,
+    /// A row, device or slot the caller asked to focus.
+    pub seek: Option<String>,
+    /// Search's field: what the caller last said, and what it holds.
+    pub search: Option<(String, String)>,
 }
 
 /// What happened to a focusable thing this frame.
@@ -61,6 +78,8 @@ pub struct Hit {
     pub focused: bool,
     /// Left and right presses it took.
     pub steps: i32,
+    /// Those presses are a held direction repeating.
+    pub held: bool,
     /// A or Enter.
     pub accepted: bool,
     /// The mouse: where it was clicked.
@@ -73,10 +92,11 @@ impl State {
     pub fn hit(&mut self, ui: &Ui, r: &Response, steps: bool, over: bool) -> Hit {
         let focus = if over { &mut self.over } else { &mut self.focus };
         let (steps, accepted) = focus.custom(ui, r, steps);
-        let clicked = r.clicked().then(|| r.interact_pointer_pos()).flatten();
+        // While listening, the mouse moves nothing.
+        let clicked = (r.clicked() && self.listening.is_none()).then(|| r.interact_pointer_pos()).flatten();
         if clicked.is_some() {
             focus.focus_to(r.id);
         }
-        Hit { focused: focus.focused() == Some(r.id), steps, accepted, clicked }
+        Hit { focused: focus.focused() == Some(r.id), steps, held: focus.held, accepted, clicked }
     }
 }

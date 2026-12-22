@@ -231,7 +231,7 @@ fn waiting() -> Vec<Scene> {
         gone: false,
         listening: Some(Listening {
             prompt: "Press the pedal fully…".into(),
-            ends_with: "Any pedal or button".into(),
+            ends_with: Ends::PedalOrButton,
             hold_back,
         }),
         options: Vec::new(),
@@ -356,7 +356,9 @@ fn controls_page(cards: &[&str]) -> Page {
 }
 
 fn side(heading: &str, blocks: Vec<Vec<Entry>>) -> Layout {
-    Layout::Side(SidePanel { game: GAME.into(), heading: heading.into(), blocks, version: "reModel 0.0.0".into() })
+    let back = if heading == "Paused" { BackTo::Resume } else { BackTo::Back };
+    let version = "reModel 0.0.0".into();
+    Layout::Side(SidePanel { game: GAME.into(), heading: heading.into(), blocks, version, back })
 }
 
 fn esc() -> Layout {
@@ -509,7 +511,11 @@ fn report() -> Layout {
         lead: "Nothing is sent from here. You see all of it before you copy it.".into(),
         columns: vec![
             vec![StepBlock::Rows(attach), StepBlock::Busy("Gathering the logs… 12 files".into())],
-            vec![StepBlock::Text(TextBlock { id: "report".into(), title: "What the report holds".into(), lines })],
+            vec![StepBlock::Text(TextBlock {
+                id: "report".into(),
+                title: "What the report holds".into(),
+                lines: lines.into(),
+            })],
         ],
         buttons: ["Next", "Cancel"].map(String::from).to_vec(),
         note: "Folders under your home are written as ~.".into(),
@@ -521,7 +527,7 @@ fn save_for() -> Over {
         title: "Save Black level: Deeper".into(),
         lead: "Where should it apply?".into(),
         items: vec![
-            ListItem::Row(Row::switch("all", "All 6 changed rows on this page", ["Off", "On"], 0)),
+            ListItem::Row(OverRow::switch("all", "All 6 changed rows on this page", ["Off", "On"], 0)),
             ListItem::Rule,
             ListItem::choice("This game", "Deeper now", false),
             ListItem::choice("Driving games (6)", "As the game now", false),
@@ -558,7 +564,7 @@ fn question() -> Over {
 }
 
 fn toast(word: &str, text: &str, button: Option<&str>) -> Toast {
-    Toast { word: word.into(), text: text.into(), button: button.map(String::from) }
+    Toast { id: word.into(), word: word.into(), text: text.into(), button: button.map(String::from) }
 }
 
 /// Every scene.
@@ -616,8 +622,12 @@ pub fn scenes() -> Vec<Scene> {
     out.push(scene("side-cheats", cheats()).on("time"));
     out.push(scene("dock-light", dock(dock_cells(), true, 1, false)).on("black"));
     out.push(scene("dock-rendering", dock(rendering_cells(), false, 2, false)).on("edges"));
-    out.push(scene("dock-bar", dock(dock_cells(), true, 1, false)).at(super::super::dock::button_id("Compare")));
-    out.push(scene("dock-hidden", dock(Vec::new(), false, 1, true)).at(super::super::dock::button_id("Show")));
+    out.push(scene("dock-bar", dock(dock_cells(), true, 1, false)).at(super::super::dock::action_id(0)));
+    out.push(scene("dock-hidden", dock(Vec::new(), false, 1, true)).keys());
+    let mut lists = dock_cells();
+    lists.push(Row::list("res", "Render resolution", &["Screen", "a", "b", "c", "d", "e", "f"], 0));
+    lists.push(presets());
+    out.push(scene("dock-list", dock(lists, false, 1, false)).on("res"));
     out.push(scene("steps-calibrate", calibrate()).at(steps::button_id(0)));
     out.push(scene("steps-report", report()).on("log"));
     out.push(scene("steps-text", report()).at(steps::text_id("report")));

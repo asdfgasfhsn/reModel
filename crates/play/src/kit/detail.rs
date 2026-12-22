@@ -6,6 +6,7 @@ use super::log::Role;
 use super::pen::{self, look, At, Face, Pen};
 use super::spec::{DeviceInfo, Meters, Page, Row};
 use super::Cx;
+use crate::focus::LIST_PAD;
 use egui::{pos2, vec2, Color32, Rect, Ui};
 
 /// The meters' box: height for `n` meters, design points.
@@ -19,10 +20,13 @@ pub(super) fn meters(cx: &mut Cx, ui: &mut Ui, m: &Meters, at: egui::Pos2, width
     let mut pen = Pen::new(ui, s, cx.log);
     let r = Rect::from_min_size(at, vec2(width, meters_h(m.meters.len()) * s));
     pen.outline(r, grid::RADIUS, 1.0, pen::line());
-    let x = r.left() + 16.0 * s;
+    let x = r.left() + grid::NAME_PAD * s;
     let mut y = r.top() + 12.0 * s;
     let head = look(grid::TEXT, Face::Semi, pen::TEXT_DIM);
     pen.text(&m.title.to_uppercase(), head, At::Left, x, y + 16.0 * s, Some(width - 32.0 * s), Role::Heading, r);
+    if cfg!(test) {
+        pen.log.headings.push(x);
+    }
     y += (grid::TEXT * grid::LINE + 10.0) * s;
     let label = look(grid::TEXT, Face::Regular, pen::TEXT_2);
     let reading = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
@@ -87,8 +91,8 @@ pub(super) fn paragraph(
 fn device(pen: &mut Pen, d: &DeviceInfo, r: Rect) {
     let s = pen.s;
     pen.outline(r, grid::RADIUS, 1.0, pen::line());
-    let x = r.left() + 16.0 * s;
-    let room = r.width() - 32.0 * s;
+    let x = r.left() + grid::NAME_PAD * s;
+    let room = r.width() - (grid::NAME_PAD + grid::VALUE_PAD) * s;
     let grey = d.state.greyed();
     let ink = |c| if grey { pen::OFF } else { c };
     let mut y = r.top() + 10.0 * s;
@@ -194,7 +198,15 @@ fn devices_and_meters(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect, mut y: f32
 
 /// At 4:3: the meters, then two lines of help, above `bottom`. Returns
 /// where it starts.
-pub(super) fn narrow_foot(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, screen: Rect, bottom: f32) -> f32 {
+pub(super) fn narrow_foot(
+    cx: &mut Cx,
+    ui: &mut Ui,
+    page: &Page,
+    row: Option<&Row>,
+    list: Rect,
+    screen: Rect,
+    bottom: f32,
+) -> f32 {
     let s = cx.s;
     let help = row.filter(|r| !r.help.is_empty());
     let meters_h = page.meters.as_ref().map_or(0.0, |m| (meters_h(m.meters.len()) + 8.0) * s);
@@ -202,7 +214,9 @@ pub(super) fn narrow_foot(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Ro
     // as the focus does.
     let help_h = 2.0 * grid::TEXT * grid::LINE * s;
     let top = bottom - meters_h - help_h - 20.0 * s;
-    let inner = Rect::from_min_max(pos2(screen.left() + 24.0 * s, top), pos2(screen.right() - 24.0 * s, bottom));
+    // On the list's column: the rows' edges, and their names' for the text.
+    let edge = LIST_PAD * s;
+    let inner = Rect::from_min_max(pos2(list.left() + edge, top), pos2(list.right() - edge, bottom));
     {
         let pen = Pen::new(ui, s, cx.log);
         pen.hline(screen.x_range(), top);
@@ -215,8 +229,8 @@ pub(super) fn narrow_foot(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Ro
         let mut pen = Pen::new(ui, s, cx.log);
         let mut job = pen.job(&format!("{}. ", row.name), look(grid::TEXT, Face::Bold, pen::TEXT));
         job.append(&row.help, 0.0, pen.format(look(grid::TEXT, Face::Regular, pen::TEXT_2)));
-        let g = pen.wrapped(job, inner.width(), 2);
-        pen.put(g, pos2(inner.left(), y), Role::Help, grid::TEXT, inner);
+        let g = pen.wrapped(job, inner.width() - (grid::NAME_PAD + grid::VALUE_PAD) * s, 2);
+        pen.put(g, pos2(inner.left() + grid::NAME_PAD * s, y), Role::Help, grid::TEXT, inner);
     }
     top
 }

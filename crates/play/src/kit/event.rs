@@ -96,8 +96,11 @@ impl Press {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Input<'a> {
     /// The pad's presses this frame (not the keyboard's: the kit reads
-    /// those from egui).
+    /// those from egui), as they come from the pad: not through
+    /// [`Nav::view_as_back`], or View could not undo.
     pub pad: &'a [Nav],
+    /// Those presses are a held direction repeating: it stops at the ends.
+    pub pad_repeat: bool,
     /// How long B has been held, seconds (0: not held).
     pub back_held: f32,
 }
@@ -147,8 +150,8 @@ pub enum Event {
     Close,
     /// Search's text changed.
     Query(String),
-    /// The toast's button.
-    ToastButton,
+    /// A toast's button, by the toast's id.
+    ToastButton(String),
     DockHidden(bool),
     DockAction(usize),
 }

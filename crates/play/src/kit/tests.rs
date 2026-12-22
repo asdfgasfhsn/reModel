@@ -261,12 +261,14 @@ struct Rig {
     size: Vec2,
     time: f64,
     held: f32,
+    repeat: bool,
 }
 
 impl Rig {
     fn new(screen: Screen) -> Rig {
         let size = vec2(1280.0, 720.0);
-        let mut rig = Rig { ctx: gallery::context(size), kit: Kit::default(), screen, size, time: 1.0, held: 0.0 };
+        let mut rig =
+            Rig { ctx: gallery::context(size), kit: Kit::default(), screen, size, time: 1.0, held: 0.0, repeat: false };
         rig.idle().idle();
         rig
     }
@@ -287,10 +289,11 @@ impl Rig {
             events,
             ..Default::default()
         };
-        let Rig { ctx, kit, screen, held, .. } = self;
+        let Rig { ctx, kit, screen, held, repeat, .. } = self;
         let mut got = Vec::new();
         let mut out = ctx.run_ui(input, |ui| {
-            got = kit.show(ui.ctx(), screen, &Input { pad, back_held: *held }).events;
+            let input = Input { pad, pad_repeat: *repeat, back_held: *held };
+            got = kit.show(ui.ctx(), screen, &input).events;
         });
         out.textures_delta.clear();
         got
@@ -445,7 +448,7 @@ fn listening_ends_on_esc_a_held_b_or_ten_seconds() {
         let control = Control::Binding {
             input: "x".into(),
             gone: false,
-            listening: Some(Listening { prompt: "Press…".into(), ends_with: "Any key".into(), hold_back }),
+            listening: Some(Listening { prompt: "Press…".into(), ends_with: Ends::AnyKey, hold_back }),
             options: Vec::new(),
         };
         Rig::page(vec![Row::new("b", "Brake", control), Row::info("i", "Other", "")])
@@ -630,6 +633,9 @@ fn a_click_elsewhere_disarms_and_drops_typing() {
     r.press(egui::Key::Enter);
     let folder = r.find("Folder");
     r.click(folder);
+    assert!(r.kit.st.typing.is_none(), "a click on the name only focuses");
+    let value = r.find("/a");
+    r.click(value);
     assert!(r.kit.st.armed.is_none());
     assert_eq!(r.on(), "t");
     assert!(r.kit.st.typing.is_some(), "the click starts typing");
@@ -645,7 +651,7 @@ fn the_callers_overlay_reports_rows_choices_and_search() {
             title: "Save".into(),
             query: query.map(String::from),
             items: vec![
-                ListItem::Row(Row::switch("all", "All rows", ["Off", "On"], 0)),
+                ListItem::Row(OverRow::switch("all", "All rows", ["Off", "On"], 0)),
                 ListItem::Rule,
                 ListItem::choice("This game", "", false),
             ],
@@ -686,12 +692,428 @@ fn device_buttons_slots_and_toasts() {
     r.screen = Screen { layout: Layout::Side(side), over: None };
     r.idle().idle();
     assert_eq!(r.pad(Nav::Accept), vec![Event::Slot("s".into())]);
-    let toast = Toast { word: "Saved".into(), text: "there.".into(), button: Some("Undo".into()) };
+    let toast = Toast { id: "saved".into(), word: "Saved".into(), text: "there.".into(), button: Some("Undo".into()) };
     r.kit.toast(&r.ctx.clone(), toast);
     r.idle().idle();
     let undo = r.find("Undo");
-    assert_eq!(r.click(undo), vec![Event::ToastButton]);
+    assert_eq!(r.click(undo), vec![Event::ToastButton("saved".into())]);
+    assert!(!r.kit.log.texts.iter().any(|t| t.text == "Undo"), "pressed, it goes");
+    let toast = Toast { id: "saved".into(), word: "Saved".into(), text: "there.".into(), button: Some("Undo".into()) };
+    r.kit.toast(&r.ctx.clone(), toast.clone());
+    r.idle().idle();
+    let body = r.find("Saved there.");
+    assert_eq!(r.click(body), vec![]);
+    r.idle();
+    assert!(!r.kit.log.texts.iter().any(|t| t.text == "Undo"), "a click puts it away");
+    r.kit.toast(&r.ctx.clone(), toast);
+    r.idle().idle();
     r.time += 6.0;
     r.idle();
     assert!(!r.kit.log.texts.iter().any(|t| t.text == "Undo"), "a toast goes by itself");
+}
+
+// ---- who has the keys ----
+
+fn key_event(key: egui::Key, pressed: bool) -> egui::Event {
+    egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE }
+}
+
+/// The player, as the ownership rule says: Esc opens its menu; while the menu
+/// is up it closes on the kit's Back alone.
+#[test]
+fn open_overlay_close_leaves_each_press_with_one_owner() {
+    let mut r = Rig::page(kinds_rows());
+    r.kit.hide();
+    let esc = vec![key_event(egui::Key::Escape, true)];
+    // The Esc that opens the menu reaches egui's first frame of it.
+    assert_eq!(r.frame(&[Nav::Back, Nav::Accept], esc), vec![], "the first frame takes no input");
+    r.frame(&[], vec![key_event(egui::Key::Escape, false)]);
+    assert!(!r.kit.holds_keys());
+    r.to("list");
+    r.press(egui::Key::Enter);
+    r.idle();
+    assert!(r.kit.holds_keys(), "an overlay");
+    assert_eq!(r.press(egui::Key::Escape), vec![], "Esc closes the list, not the menu");
+    assert!(!r.kit.holds_keys());
+    r.to("text");
+    r.press(egui::Key::Enter);
+    assert!(r.kit.holds_keys(), "typing");
+    assert_eq!(r.press(egui::Key::Escape), vec![]);
+    assert!(!r.kit.holds_keys());
+    assert_eq!(r.press(egui::Key::Escape), vec![Event::Back], "now the caller closes");
+}
+
+#[test]
+fn a_screen_that_was_away_takes_no_input_on_its_first_frame() {
+    let mut r = Rig::page(kinds_rows());
+    r.press(egui::Key::Enter);
+    // Frames with no kit in them: it notices by itself.
+    for _ in 0..3 {
+        r.time += 0.1;
+        let input = egui::RawInput { time: Some(r.time), ..Default::default() };
+        let mut out = r.ctx.run_ui(input, |_| {});
+        out.textures_delta.clear();
+    }
+    assert_eq!(r.frame(&[Nav::Back], vec![key_event(egui::Key::Enter, true)]), vec![]);
+}
+
+// ---- focus from the caller ----
+
+#[test]
+fn the_caller_can_focus_a_row_across_a_change_of_page() {
+    let mut r = Rig::page(kinds_rows());
+    r.kit.focus("binding");
+    r.idle().idle();
+    assert_eq!(r.on(), "binding");
+    if let Layout::Page(p) = &mut r.screen.layout {
+        p.section = 2;
+    }
+    r.kit.focus("link");
+    r.idle().idle();
+    assert_eq!(r.on(), "link");
+}
+
+#[test]
+fn the_focus_follows_vanishing_and_reordered_rows() {
+    let row = |id: &str| Row::info(id, id, "");
+    let mut r = Rig::page(vec![row("a"), row("b"), row("c")]);
+    r.pad(Nav::Down);
+    let page = |rows: Vec<Row>| Rig::page(rows).screen;
+    r.screen = page(vec![row("c"), row("a"), row("b")]);
+    r.idle().idle();
+    assert_eq!(r.on(), "b", "it follows the row");
+    r.screen = page(vec![row("c"), row("a")]);
+    r.idle().idle();
+    assert_eq!(r.on(), "a", "gone: the one in its place");
+}
+
+#[test]
+fn the_list_scrolls_when_the_focused_row_moves() {
+    let rows = |n: usize| (0..n).map(|i| Row::info(&format!("r{i}"), &format!("Row {i}"), "")).collect::<Vec<_>>();
+    let mut r = Rig::page(rows(12));
+    r.to("r8");
+    let mut more = rows(30);
+    // The focused row is now far down the list.
+    more.rotate_left(20);
+    r.screen = Rig::page(more).screen;
+    for _ in 0..4 {
+        r.idle();
+    }
+    assert_eq!(r.on(), "r8");
+    let (item, clip) = r.kit.log.focused[0];
+    assert!(clip.expand(0.6).contains_rect(item), "{item:?} cut by {clip:?}");
+}
+
+#[test]
+fn several_presses_in_a_frame_act_in_order() {
+    let mut r = Rig::page(kinds_rows());
+    assert_eq!(r.frame(&[Nav::Down, Nav::Accept], Vec::new()), set("switch", 1));
+    r.idle();
+    assert_eq!(r.frame(&[Nav::Up, Nav::Saves], Vec::new()), vec![Event::SaveFor("stepper".into())]);
+}
+
+#[test]
+fn a_held_direction_stops_at_the_ends() {
+    let mut r = Rig::page(kinds_rows());
+    r.repeat = true;
+    assert_eq!(r.pad(Nav::Up), vec![]);
+    assert_eq!(r.on(), "stepper", "no wrap");
+    assert_eq!(r.pad(Nav::Right), vec![], "already last");
+    r.repeat = false;
+    assert_eq!(r.pad(Nav::Right), set("stepper", 0), "a fresh press wraps");
+}
+
+#[test]
+fn an_armed_row_that_becomes_unavailable_disarms() {
+    let mut r = Rig::page(vec![Row::action("reset", "Reset", "", true)]);
+    r.pad(Nav::Accept);
+    let was = r.screen.clone();
+    r.screen = Rig::page(vec![Row::action("reset", "Reset", "", true).unavailable("Not now")]).screen;
+    r.idle();
+    r.screen = was;
+    r.idle();
+    assert_eq!(r.pad(Nav::Accept), vec![], "it arms again");
+}
+
+#[test]
+fn a_slider_with_its_ends_crossed_does_not_panic() {
+    let s = Slider { min: 5.0, max: 1.0, step: 0.0, value: 3.0, ..Slider::default() };
+    assert_eq!(super::rows::quantize(9.0, &s), 5.0);
+}
+
+// ---- listening ----
+
+#[test]
+fn keys_and_clicks_are_dead_around_a_wait_for_an_input() {
+    let binding = |listening| Control::Binding { input: "x".into(), gone: false, listening, options: Vec::new() };
+    let wait = Some(Listening { prompt: "Press…".into(), ends_with: Ends::AnyKey, hold_back: false });
+    let rows = |l| vec![Row::new("b", "Brake", binding(l)), Row::switch("s", "Switch", ["Off", "On"], 0)];
+    let mut r = Rig::page(rows(None));
+    let waiting = Rig::page(rows(wait)).screen;
+    let calm = r.screen.clone();
+    r.screen = waiting;
+    r.idle();
+    let on = r.find("On");
+    assert_eq!(r.click(on), vec![], "a click elsewhere does nothing");
+    assert_eq!(r.on(), "b");
+    // The key that was bound is still down when the wait ends.
+    r.screen = calm;
+    r.frame(&[], vec![key_event(egui::Key::Enter, true)]);
+    assert_eq!(r.frame(&[], vec![key_event(egui::Key::ArrowDown, true)]), vec![]);
+    assert_eq!(r.on(), "b", "nothing until all are up");
+    r.frame(&[], vec![key_event(egui::Key::Enter, false), key_event(egui::Key::ArrowDown, false)]);
+    r.press(egui::Key::ArrowDown);
+    assert_eq!(r.on(), "s");
+}
+
+// ---- the field ----
+
+#[test]
+fn the_field_takes_paste_the_caret_and_events_in_order() {
+    let mut r = Rig::page(vec![Row::text("folder", "Folder", "/a")]);
+    r.press(egui::Key::Enter);
+    r.idle();
+    r.frame(&[], vec![egui::Event::Paste("/roms".into())]);
+    r.press(egui::Key::Home);
+    r.press(egui::Key::ArrowRight);
+    r.frame(&[], vec![egui::Event::Text("x".into())]);
+    r.press(egui::Key::End);
+    // Text, then Enter, then text in one frame: the last is after the end.
+    let got = r.frame(
+        &[],
+        vec![egui::Event::Text("!".into()), key_event(egui::Key::Enter, true), egui::Event::Text("?".into())],
+    );
+    assert_eq!(got, vec![Event::Set("folder".into(), Value::Text("/xa/roms!".into()))]);
+}
+
+#[test]
+fn a_long_path_shows_its_tail() {
+    let path = format!("/home/player/{}/last-folder", "a-very-long-folder-name/".repeat(6));
+    let mut r = Rig::page(vec![Row::text("folder", "Folder", &path)]);
+    let shown = |r: &Rig| {
+        let t = r.kit.log.texts.iter().find(|t| t.text.ends_with("last-folder")).expect("the path");
+        (t.text.clone(), t.ink, t.within)
+    };
+    assert!(shown(&r).0.starts_with('…'));
+    r.press(egui::Key::Enter);
+    r.idle().idle();
+    let (text, ink, within) = shown(&r);
+    assert_eq!(text, path, "the field holds it all");
+    assert!(within.expand(0.6).contains_rect(ink), "and shows the end of it");
+    assert!(ink.right() > within.right() - 60.0);
+}
+
+// ---- the mouse ----
+
+fn button_event(at: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// Press at `from`, move to `to`, let go.
+fn drag(r: &mut Rig, from: egui::Pos2, to: egui::Pos2) -> Vec<Event> {
+    let mut got = r.frame(&[], vec![egui::Event::PointerMoved(from)]);
+    got.extend(r.frame(&[], vec![button_event(from, true)]));
+    got.extend(r.frame(&[], vec![egui::Event::PointerMoved(to)]));
+    got.extend(r.frame(&[], vec![button_event(to, false)]));
+    r.idle();
+    got
+}
+
+#[test]
+fn a_drag_begun_on_the_track_reaches_the_end_and_one_from_the_name_does_nothing() {
+    let slider = Slider { min: 0.0, max: 10.0, step: 1.0, value: 5.0, ..Slider::default() };
+    let mut r = Rig::page(vec![Row::info("first", "First", ""), Row::new("slider", "Slider", Control::Slider(slider))]);
+    let row = r.kit.log.rows.iter().find(|x| x.id == "slider").unwrap().clone();
+    let y = row.rect.center().y;
+    // Far past the end, off the row altogether.
+    let got = drag(&mut r, pos2(row.value_start + 40.0, y), pos2(2000.0, y + 300.0));
+    assert_eq!(got.last(), Some(&Event::Set("slider".into(), Value::Number(10.0))), "{got:?}");
+    assert_eq!(r.on(), "slider", "pressing focuses it");
+    let got = drag(&mut r, pos2(row.name_left + 5.0, y), pos2(row.value_start + 40.0, y));
+    assert_eq!(got, vec![]);
+}
+
+#[test]
+fn a_click_on_a_rows_name_only_focuses_it() {
+    let mut r = Rig::page(kinds_rows());
+    for name in ["Switch", "Stepper", "List", "Binding", "Text"] {
+        let at = r.find(name);
+        assert_eq!(r.click(at), vec![], "{name}");
+        assert!(r.kit.st.open.is_none() && r.kit.st.typing.is_none(), "{name}");
+        assert_eq!(r.on(), name.to_lowercase());
+    }
+}
+
+#[test]
+fn the_wheel_adds_up_to_lines() {
+    let lines: Vec<String> = (0..40).map(|n| format!("Line {n}")).collect();
+    let block = StepBlock::Text(TextBlock { id: "t".into(), title: "T".into(), lines: lines.into() });
+    let steps = Steps { columns: vec![vec![block]], ..Steps::default() };
+    let mut r = Rig::new(Screen { layout: Layout::Steps(steps), over: None });
+    let at = r.find("Line 2");
+    r.frame(&[], vec![egui::Event::PointerMoved(at)]);
+    // A trackpad's small turns, each under a line.
+    for _ in 0..20 {
+        r.frame(
+            &[],
+            vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -6.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+                source: egui::MouseWheelSource::Unknown,
+            }],
+        );
+    }
+    for _ in 0..30 {
+        r.idle();
+    }
+    let at = r.kit.st.scrolled["t"];
+    assert!((3..=7).contains(&at), "{at} lines");
+}
+
+// ---- the dock ----
+
+fn dock(cells: Vec<Row>, hidden: bool) -> Screen {
+    let actions = vec![("Compare".into(), None), ("Save for…".into(), Some(super::Press::SaveFor))];
+    let tabs = vec!["Light".into(), "Shape".into()];
+    let dock = Dock { tabs, cells, actions, hidden, ..Dock::default() };
+    Screen { layout: Layout::Dock(dock), over: None }
+}
+
+#[test]
+fn a_dock_action_is_one_event_however_it_is_pressed() {
+    let cells = vec![Row::stepper("c", "Cell", &["a", "b", "c"], 0).saved_per_game()];
+    let mut r = Rig::new(dock(cells, false));
+    let act = vec![Event::DockAction(1)];
+    assert_eq!(r.pad(Nav::Saves), act, "X on a cell");
+    assert_eq!(r.press(egui::Key::S), act);
+    let button = r.find("Save for…");
+    assert_eq!(r.click(button), act, "a click");
+    assert_eq!(r.pad(Nav::Saves), act, "X from the bar");
+    assert_eq!(r.pad(Nav::Accept), act, "A on the button");
+}
+
+#[test]
+fn a_hidden_dock_starts_on_show_and_the_mouse_works_both() {
+    let cells = vec![Row::stepper("c", "Cell", &["a", "b", "c"], 0)];
+    let mut r = Rig::new(dock(cells.clone(), false));
+    r.pad(Nav::Down);
+    r.screen = dock(cells.clone(), true);
+    r.idle().idle();
+    assert_eq!(r.pad(Nav::Accept), vec![Event::DockHidden(false)]);
+    let back = r.find("Back");
+    assert_eq!(r.click(back), vec![Event::Back]);
+    r.screen = dock(cells, false);
+    r.idle().idle();
+    let hide = r.find("Hide");
+    assert_eq!(r.click(hide), vec![Event::DockHidden(true)]);
+    let name = r.find("Cell");
+    assert_eq!(r.click(name), vec![], "the name only focuses");
+    let value = r.find("a");
+    assert_eq!(r.click(value), set("c", 1));
+    let shape = r.find("Shape");
+    assert_eq!(r.click(shape), vec![Event::SubTab(1)]);
+}
+
+#[test]
+fn dock_cells_show_lists_and_presets() {
+    let cards = vec![Card::new("Plain", ""), Card::new("Vivid", "")];
+    let cells = vec![
+        Row::list("l", "List", &["aa", "bb", "cc", "dd", "ee", "ff", "gg"], 1),
+        Row::new("p", "Preset", Control::Presets { cards, at: 1 }),
+    ];
+    let mut r = Rig::new(dock(cells, false));
+    r.find("bb");
+    r.find("Vivid");
+    assert_eq!(r.pad(Nav::Right), set("l", 2));
+}
+
+// ---- across columns and layouts ----
+
+#[test]
+fn a_layout_has_one_text_edge_per_column() {
+    for size in SIZES {
+        for scene in gallery::scenes() {
+            let narrow_steps = matches!(&scene.screen.layout, Layout::Steps(_));
+            if !narrow_steps {
+                continue;
+            }
+            let (log, _, s) = lay(&scene, size);
+            let Layout::Steps(steps) = &scene.screen.layout else { continue };
+            let text = |t: &str| log.texts.iter().find(|x| x.text == t).map(|x| x.ink.left());
+            let edge = log.rows.iter().map(|r| r.name_left).fold(f32::MAX, f32::min);
+            let edge = edge.min(*log.headings.iter().min_by(|a, b| a.total_cmp(b)).unwrap_or(&edge));
+            // Prompt, lead and note stand on the first column's.
+            for t in [&steps.prompt, &steps.lead, &steps.note] {
+                if let Some(x) = text(t.split('\n').next().unwrap_or_default()) {
+                    assert!((x - edge).abs() < 3.0 * s, "{} {size:?}: {t:?} at {x}, edge {edge}", scene.name);
+                }
+            }
+            // Every column: its headings and names on one line.
+            let columns: Vec<f32> = log.headings.clone();
+            for r in &log.rows {
+                assert!(columns.iter().any(|x| close(*x, r.name_left)), "{} {size:?}: {}", scene.name, r.id);
+            }
+        }
+    }
+}
+
+#[test]
+fn rows_have_the_same_edges_in_every_layout() {
+    every(|at, scene, log, _, s| {
+        let side = matches!(scene.screen.layout, Layout::Side(_));
+        for r in log.rows.iter().filter(|r| r.kind != "slot") {
+            let over = log.rows.iter().any(|_| scene.screen.over.is_some() || scene.open.is_some());
+            if side && !over {
+                assert!(close(r.name_left - r.rect.left(), grid::SIDE_NAME_PAD * s), "{at}: {}", r.id);
+            } else if !side {
+                assert!(close(r.name_left - r.rect.left(), grid::NAME_PAD * s), "{at}: {}", r.id);
+                assert!(close(r.rect.right() - r.value_end, grid::VALUE_PAD * s), "{at}: {}", r.id);
+            }
+        }
+        // One place for the changed square.
+        let marks: Vec<f32> = log.rows.iter().filter_map(|r| r.mark_end).collect();
+        if scene.screen.over.is_none() && matches!(scene.screen.layout, Layout::Page(_)) {
+            assert!(marks.windows(2).all(|w| close(w[0], w[1])), "{at}: {marks:?}");
+        }
+    });
+}
+
+// ---- page limits ----
+
+#[test]
+fn the_limits_name_what_is_over_them() {
+    let ok = Row::switch("a", "Fine", ["Off", "On"], 0).help("Help.");
+    let page = |groups: Vec<Group>| Screen { layout: Layout::Page(Page { groups, ..Page::default() }), over: None };
+    let group = |rows: &[Row]| Group::new("G", rows.iter().cloned().map(Entry::Row).collect());
+    assert_eq!(super::limits::problems(&[page(vec![group(std::slice::from_ref(&ok))])], &[]), Vec::<String>::new());
+    let many: Vec<Row> = (0..13).map(|i| Row::switch(&format!("r{i}"), "n", ["Off", "On"], 0).help("h")).collect();
+    let bad = [
+        Row::switch("n", "A name that goes on for far too long to fit", ["Off", "On"], 0),
+        Row::stepper("s", "Two", &["a", "a choice much longer than twenty"], 0).help("h"),
+    ];
+    let pages = [
+        page(many.chunks(3).map(group).collect()),
+        page(vec![group(&bad)]),
+        page(vec![group(std::slice::from_ref(&ok))]),
+        Screen {
+            layout: Layout::Page(Page {
+                section: 1,
+                groups: vec![group(std::slice::from_ref(&ok))],
+                ..Page::default()
+            }),
+            over: None,
+        },
+    ];
+    let got = super::limits::problems(&pages, &[]).join("\n");
+    for want in ["13 rows", "5 groups", "name \"A name", "no help", "Stepper of 2", "choice \"a choice", "already on"] {
+        assert!(got.contains(want), "{want}: {got}");
+    }
+    assert!(!super::limits::problems(&pages, &["a"]).join("\n").contains("already on"));
 }

@@ -53,8 +53,11 @@ pub struct Row {
     pub mark_start: Option<f32>,
 }
 
+/// Filled only in tests.
 #[derive(Clone, Debug, Default)]
 pub struct Log {
+    /// The box of everything painted by the pen, in order.
+    pub painted: Vec<Rect>,
     pub texts: Vec<Text>,
     pub rows: Vec<Row>,
     /// The left edge of each group heading.

@@ -765,9 +765,9 @@ LOOK_OPTS ?=
 # whose name holds NAME.
 KIT_OUT   ?= out/scratch/kit-gallery
 KIT_SCENE ?=
-kit-gallery: ## Draw every part of the settings kit in every state at five window sizes to PNGs in KIT_OUT (default out/scratch/kit-gallery), a contact sheet per size; no window, no ROM, needs a GPU; KIT_SCENE=NAME for some
-	$(call release_build,remodel-play)
-	$(LOCK_RENDER) $(CAP) $(PLAY) --kit-gallery $(KIT_OUT) $(KIT_SCENE)
+kit-gallery: ## Draw every part of the settings kit in every state at six window sizes to PNGs in KIT_OUT (default out/scratch/kit-gallery), a contact sheet per size; no window, no ROM, needs a GPU; KIT_SCENE=NAME for some
+	$(LOCK_BUILD) $(CARGO) test -p remodel-play --no-run --quiet
+	$(LOCK_RENDER) env KIT_OUT=$(abspath $(KIT_OUT)) KIT_SCENE=$(KIT_SCENE) $(CAP) $(CARGO) test -p remodel-play --quiet -- --ignored --exact kit::gallery::shot::write_gallery --nocapture
 
 look-render: release ## Draw the captured frames (CAPTURE=DIR, default OUT/capture) on the GPU without and with a look: LOOK=comic (the built-in Comic defaults) or a look.txt or directory with one; PACK=DIR adds a texture pack, LOOK_SET="outline_weight=3 toon_steps=2" sets parameters, VIEW sets the view (default 1080p 16:9), LOOK_OPTS="--frames 2100,3300 --bench 20" selects frames and times the cost; writes FRAME-plain/-look/-sheet.png to LOOK_OUT (default OUT/look-render); for agents tuning a look (docs/texture-packs.md, "Looks"; needs a GPU)
 	$(LOCK_RENDER) $(RUN) $(VIEW) $(if $(PACK),--texture-pack $(PACK)) $(GPU_OPTS) --look $(LOOK) $(foreach s,$(LOOK_SET),--look-set $(s)) look-render $(or $(CAPTURE),$(OUT)/capture) $(LOOK_OUT) $(LOOK_OPTS)

@@ -89,6 +89,13 @@ impl<'a> Pen<'a> {
         v * self.s
     }
 
+    /// Note what was painted, for the tests.
+    pub fn painted(&mut self, r: Rect) {
+        if cfg!(test) {
+            self.log.painted.push(r);
+        }
+    }
+
     /// `text` on one line, cut with an ellipsis at `width` screen points if given.
     pub fn galley(&self, text: &str, l: Look, width: Option<f32>) -> Arc<Galley> {
         let mut job = self.job(text, l);
@@ -133,15 +140,18 @@ impl<'a> Pen<'a> {
         if g.job.text.is_empty() {
             return;
         }
-        self.log.texts.push(Text {
-            text: g.job.text.clone(),
-            role,
-            size,
-            ink: g.mesh_bounds.translate(pos.to_vec2()),
-            within,
-            baseline: pos.y + first_baseline(&g),
-            elided: g.elided,
-        });
+        if cfg!(test) {
+            self.painted(Rect::from_min_size(pos, g.size()));
+            self.log.texts.push(Text {
+                text: g.job.text.clone(),
+                role,
+                size,
+                ink: g.mesh_bounds.translate(pos.to_vec2()),
+                within,
+                baseline: pos.y + first_baseline(&g),
+                elided: g.elided,
+            });
+        }
         let colour = g.job.sections.first().map_or(TEXT, |s| s.format.color);
         self.p.galley(pos, g, colour);
     }
@@ -177,11 +187,13 @@ impl<'a> Pen<'a> {
         y + size / 18.0 * grid::BASELINE * self.s
     }
 
-    pub fn fill(&self, r: Rect, radius: f32, fill: Color32) {
+    pub fn fill(&mut self, r: Rect, radius: f32, fill: Color32) {
+        self.painted(r);
         self.p.rect_filled(r, radius * self.s, fill);
     }
 
-    pub fn outline(&self, r: Rect, radius: f32, width: f32, colour: Color32) {
+    pub fn outline(&mut self, r: Rect, radius: f32, width: f32, colour: Color32) {
+        self.painted(r);
         self.p.rect_stroke(r, radius * self.s, Stroke::new(width * self.s, colour), StrokeKind::Inside);
     }
 
@@ -191,7 +203,9 @@ impl<'a> Pen<'a> {
 
     /// The focus drawing: 10% cyan fill and a 3 point ring outside `r`.
     pub fn focus(&mut self, r: Rect, radius: f32, fill: bool) {
-        self.log.focused.push((r, self.p.clip_rect()));
+        if cfg!(test) {
+            self.log.focused.push((r, self.p.clip_rect()));
+        }
         if fill {
             self.fill(r, radius, focus_fill());
         }
@@ -204,21 +218,23 @@ impl<'a> Pen<'a> {
     }
 
     /// The bar at a focused row's left.
-    pub fn focus_bar(&self, r: Rect) {
+    pub fn focus_bar(&mut self, r: Rect) {
         let bar = Rect::from_min_size(r.min, vec2(self.px(4.0), r.height())).shrink2(vec2(0.0, self.px(8.0)));
         self.fill(bar, 2.0, CYAN);
     }
 
     /// The changed mark's square, its right edge at `x`, centred on `y`.
-    pub fn square(&self, x: f32, y: f32) -> Rect {
+    pub fn square(&mut self, x: f32, y: f32) -> Rect {
         let d = self.px(grid::SQUARE);
         let r = Rect::from_min_size(pos2(x - d, y - d / 2.0), vec2(d, d));
+        self.painted(r);
         self.p.rect_filled(r, 0.0, CYAN);
         r
     }
 
     /// A stepper's arrow: 10 by 12, its left edge at `x`, pointing `dir`.
-    pub fn arrow(&self, x: f32, y: f32, dir: f32, colour: Color32) {
+    pub fn arrow(&mut self, x: f32, y: f32, dir: f32, colour: Color32) {
+        self.painted(Rect::from_min_size(pos2(x, y - self.px(6.0)), vec2(self.px(10.0), self.px(12.0))));
         let (w, h) = (self.px(10.0), self.px(6.0));
         let (tip, back) = if dir < 0.0 { (x, x + w) } else { (x + w, x) };
         self.p.add(Shape::convex_polygon(
@@ -229,7 +245,8 @@ impl<'a> Pen<'a> {
     }
 
     /// A link's chevron, its right end at `x`; returns its left edge.
-    pub fn chevron(&self, x: f32, y: f32, colour: Color32) -> f32 {
+    pub fn chevron(&mut self, x: f32, y: f32, colour: Color32) -> f32 {
+        self.painted(Rect::from_min_max(pos2(x - self.px(8.0), y - self.px(6.0)), pos2(x, y + self.px(6.0))));
         let (w, h) = (self.px(6.0), self.px(5.5));
         let stroke = Stroke::new(self.px(2.0), colour);
         let tip = x - self.px(1.0);

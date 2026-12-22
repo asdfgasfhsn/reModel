@@ -27,6 +27,17 @@ pub struct SidePanel {
     /// Up to 3 blocks of rows, a rule between them.
     pub blocks: Vec<Vec<Entry>>,
     pub version: String,
+    /// What Back does here.
+    pub back: BackTo,
+}
+
+/// Where Back goes from the side panel: what the hint bar calls it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BackTo {
+    #[default]
+    Back,
+    /// Back to the game.
+    Resume,
 }
 
 /// A tab's label, with the count of things waiting for the player.
@@ -178,10 +189,31 @@ pub struct Slider {
 pub struct Listening {
     /// "Press the pedal fully…"
     pub prompt: String,
-    /// What the hint bar names as ending it ("Any pedal or button").
-    pub ends_with: String,
+    /// What the hint bar names as ending it.
+    pub ends_with: Ends,
     /// B may be the button wanted: hold it for a second to cancel.
     pub hold_back: bool,
+}
+
+/// What ends a listening wait.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ends {
+    #[default]
+    AnyInput,
+    PedalOrButton,
+    ButtonOrStick,
+    AnyKey,
+}
+
+impl Ends {
+    pub fn words(self) -> &'static str {
+        match self {
+            Ends::AnyInput => "Any input",
+            Ends::PedalOrButton => "Any pedal or button",
+            Ends::ButtonOrStick => "Any button or stick",
+            Ends::AnyKey => "Any key",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -420,7 +452,8 @@ pub enum StepBlock {
 pub struct TextBlock {
     pub id: String,
     pub title: String,
-    pub lines: Vec<String>,
+    /// Shared, so a long report is not copied every frame.
+    pub lines: std::sync::Arc<[String]>,
 }
 
 /// What lies over a screen.
@@ -452,13 +485,32 @@ pub enum ListItem {
         tick: bool,
     },
     /// A row in the list (Save for…'s "All changed rows" switch).
-    Row(Row),
+    Row(OverRow),
     Rule,
 }
 
 impl ListItem {
     pub fn choice(name: &str, value: &str, tick: bool) -> ListItem {
         ListItem::Choice { name: name.into(), value: value.into(), tick }
+    }
+}
+
+/// A row an Overlay list can hold: one that changes in place (a Switch, a
+/// Stepper or a Slider). Nothing that opens or waits.
+#[derive(Clone, Debug)]
+pub struct OverRow(pub(super) Row);
+
+impl OverRow {
+    pub fn switch(id: &str, name: &str, names: [&str; 2], at: usize) -> OverRow {
+        OverRow(Row::switch(id, name, names, at))
+    }
+
+    pub fn stepper(id: &str, name: &str, choices: &[&str], at: usize) -> OverRow {
+        OverRow(Row::stepper(id, name, choices, at))
+    }
+
+    pub fn slider(id: &str, name: &str, slider: Slider) -> OverRow {
+        OverRow(Row::new(id, name, Control::Slider(slider)))
     }
 }
 
@@ -472,9 +524,12 @@ pub struct Question {
 }
 
 /// Something that happened and needs no answer. It starts with a word that
-/// says what kind ("Saved", "Failed:").
+/// says what kind ("Saved", "Failed:"). A click puts it away.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Toast {
+    /// The caller's name for it: the same id again replaces it, and its
+    /// button reports it.
+    pub id: String,
     pub word: String,
     pub text: String,
     /// One button ("Undo").

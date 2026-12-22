@@ -48,6 +48,17 @@ pub struct Focus {
     pub wrap: bool,
     /// A widget to focus as soon as it is drawn ([`Focus::want`]).
     want: Option<Id>,
+    /// Where the content of the list being drawn starts. With it, the
+    /// focused widget is scrolled into view whenever its place in the list,
+    /// or the view's height, changes (the kit's lists).
+    pub origin: Option<egui::Pos2>,
+    /// What to bring into view along with the next widget: its heading or
+    /// card.
+    pub lead: Option<Rect>,
+    /// The focused widget's place in its list, and the view's height.
+    place: Option<(Id, Rect, f32)>,
+    /// This frame's left and right presses are a held direction repeating.
+    pub held: bool,
 }
 
 /// Whether this frame's input hands the page back to the mouse: the
@@ -99,38 +110,51 @@ impl Focus {
         self.step.clear();
         self.moved = false;
         self.loose = 0;
+        self.held = false;
+        self.lead = None;
         let mut rest = Vec::new();
         for &nav in navs {
-            let at = self.on.and_then(|(id, _)| self.last.iter().position(|i| i.id == id));
-            let is_move = matches!(nav, Nav::Up | Nav::Down | Nav::Left | Nav::Right | Nav::Accept);
-            let Some(at) = at.filter(|_| is_move) else {
-                if !is_move {
-                    rest.push(nav);
-                }
-                continue;
-            };
-            let item = self.last[at];
-            match nav {
-                Nav::Accept if item.enabled => self.click.push(item.id),
-                Nav::Left | Nav::Right => {
-                    let d = if nav == Nav::Left { -1 } else { 1 };
-                    match item.kind {
-                        Kind::Stepper if item.enabled => self.step.push((item.id, d)),
-                        _ => match self.across(at, d as f32) {
-                            Some(to) => self.go(to),
-                            None => self.loose += d,
-                        },
-                    }
-                }
-                Nav::Up | Nav::Down => {
-                    if let Some(to) = self.vertical(at, if nav == Nav::Up { -1.0 } else { 1.0 }) {
-                        self.go(to);
-                    }
-                }
-                _ => {}
+            if !self.apply(nav, false) {
+                rest.push(nav);
             }
         }
         rest
+    }
+
+    /// One press, on the page as last drawn (after [`Focus::begin`]); false:
+    /// not a move or Accept. `repeat`: the direction is held, so it stops at
+    /// the ends.
+    pub fn apply(&mut self, nav: Nav, repeat: bool) -> bool {
+        if !matches!(nav, Nav::Up | Nav::Down | Nav::Left | Nav::Right | Nav::Accept) {
+            return false;
+        }
+        let Some(at) = self.on.and_then(|(id, _)| self.last.iter().position(|i| i.id == id)) else {
+            return true;
+        };
+        let item = self.last[at];
+        match nav {
+            Nav::Accept if item.enabled => self.click.push(item.id),
+            Nav::Left | Nav::Right => {
+                let d = if nav == Nav::Left { -1 } else { 1 };
+                match item.kind {
+                    Kind::Stepper if item.enabled => {
+                        self.step.push((item.id, d));
+                        self.held |= repeat;
+                    }
+                    _ => match self.across(at, d as f32) {
+                        Some(to) => self.go(to),
+                        None => self.loose += d,
+                    },
+                }
+            }
+            Nav::Up | Nav::Down => {
+                if let Some(to) = self.vertical(at, if nav == Nav::Up { -1.0 } else { 1.0 }, repeat) {
+                    self.go(to);
+                }
+            }
+            _ => {}
+        }
+        true
     }
 
     /// The net left and right presses this frame that nothing took (see
@@ -169,7 +193,7 @@ impl Focus {
 
     /// The widget on the nearest line above (`d` -1) or below `at`: the one
     /// most in line with it.
-    fn vertical(&self, at: usize, d: f32) -> Option<usize> {
+    fn vertical(&self, at: usize, d: f32, repeat: bool) -> Option<usize> {
         let c = self.last[at].rect;
         let lines = |towards: f32| -> Vec<usize> {
             (0..self.last.len())
@@ -182,7 +206,7 @@ impl Focus {
         };
         let mut cands = lines(d);
         let mut wrapped = false;
-        if cands.is_empty() && self.wrap {
+        if cands.is_empty() && self.wrap && !repeat {
             // Past the end: the farthest line the other way.
             cands = lines(-d);
             wrapped = true;
@@ -284,11 +308,17 @@ impl Focus {
             self.on = Some((r.id, self.items.len() - 1));
             self.moved = true;
         }
+        let lead = self.lead.take();
         if self.focused() == Some(r.id) {
-            if self.moved {
+            let place = self.origin.map(|o| (r.id, r.rect.translate(-o.to_vec2()), ui.clip_rect().height()));
+            let shifted = matches!((self.place, place), (Some(a), Some(b)) if a.0 == b.0
+                && ((a.1.min - b.1.min).length() > 1.0 || (a.2 - b.2).abs() > 1.0));
+            self.place = place;
+            if self.moved || shifted {
                 // The whole ring in view, not just the row.
                 let room = LIST_PAD * crate::theme::scale(ui.ctx());
-                ui.scroll_to_rect(r.rect.expand2(egui::vec2(0.0, room)), None);
+                let whole = lead.map_or(r.rect, |l| l.union(r.rect));
+                ui.scroll_to_rect(whole.expand2(egui::vec2(0.0, room)), None);
             }
             if self.show && ring {
                 glow(ui.painter(), r.rect);

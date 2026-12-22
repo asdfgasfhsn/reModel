@@ -25,8 +25,14 @@ pub fn columns(screen: Rect, s: f32, stage: bool) -> (Rect, Option<Rect>) {
         (true, false) => (grid::LIST_W_STAGE, w - 64.0 - gap - grid::LIST_W_STAGE),
         (true, true) => (680.0, 760.0),
     };
-    let list = list.min(w - 64.0 - gap - detail);
-    let x = screen.center().x - (list + gap + detail) * s / 2.0;
+    // Where the two don't fit (16:10), the space between and beside them
+    // goes first, then the detail panel narrows, then the rows.
+    let gap = (w - 64.0 - list - detail).clamp(grid::COLUMN_GAP_MIN, gap);
+    let room = w - 2.0 * grid::PAGE_PAD_MIN - gap;
+    let detail = detail.min(room - list).max(detail.min(grid::DETAIL_W_MIN));
+    let list = list.min(room - detail);
+    // Centred as seen: the rows stand LIST_PAD inside their column.
+    let x = screen.center().x - (list + gap + detail + LIST_PAD) * s / 2.0;
     (band(x, list), Some(band(x + (list + gap) * s, detail)))
 }
 
@@ -36,8 +42,8 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
     let top = screen.top() + grid::BAR_H * s;
     let foot = screen.bottom() - grid::HINT_H * s;
     section_bar(cx, ui, page, Rect::from_min_max(screen.min, pos2(screen.right(), top)));
-    let body_bottom = if cx.narrow { detail::narrow_foot(cx, ui, page, row, screen, foot) } else { foot };
     let (list, panel) = columns(screen, s, page.stage);
+    let body_bottom = if cx.narrow { detail::narrow_foot(cx, ui, page, row, list, screen, foot) } else { foot };
     let mut y = top + if cx.narrow { 14.0 } else { 18.0 } * s;
     let x = list.x_range();
     if page.sub_page.is_some() || !page.sub_tabs.is_empty() {
@@ -50,6 +56,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
         ui.set_clip_rect(area);
         let scroll = cx.st.focus.scroll_area("kit-list").tight().on(pen::BG);
         scroll.show(ui, |ui| {
+            cx.st.focus.origin = Some(ui.cursor().min);
             // Only the focused row is scrolled to; the rest is the list's.
             parts::groups(cx, ui, &page.groups, Style::Page);
         });
@@ -62,13 +69,14 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, page: &Page, row: Option<&Row>, hin
         });
     }
     let r = Rect::from_min_max(pos2(screen.left(), foot), screen.max);
-    bar::hint_bar(cx, ui, r, r.left() + 24.0 * s, hint.hints, &hint.note);
+    bar::hint_bar(cx, ui, r, r.left() + grid::HINT_PAD * s, hint.hints, &hint.note);
 }
 
 /// The bar: the heading (not at 4:3), the section tabs, whom it applies to.
 fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
     let s = cx.s;
-    let mut x = r.left() + if cx.narrow { 14.0 } else { 28.0 } * s;
+    let pad = if cx.narrow { grid::BAR_PAD_NARROW } else { grid::BAR_PAD };
+    let mut x = r.left() + pad * s;
     {
         let mut pen = Pen::new(ui, s, cx.log);
         pen.hline(r.x_range(), r.bottom() - 0.5);
@@ -83,7 +91,7 @@ fn section_bar(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
         cx.out.push(Event::Section(i));
     }
     let mut pen = Pen::new(ui, s, cx.log);
-    let right = r.right() - if cx.narrow { 14.0 } else { 28.0 } * s;
+    let right = r.right() - pad * s;
     let room = right - end - 14.0 * s;
     if room > 40.0 * s {
         let l = look(grid::TEXT, Face::Regular, pen::TEXT_2);
@@ -101,8 +109,8 @@ fn sub_line(cx: &mut Cx, ui: &mut Ui, page: &Page, r: Rect) {
         let pen = Pen::new(ui, s, cx.log);
         pen.hline(r.x_range(), r.bottom() - 0.5);
     }
+    let live = cx.takes(false) && cx.st.listening.is_none();
     if let Some(title) = &page.sub_page {
-        let live = cx.takes(false);
         let mut pen = Pen::new(ui, s, cx.log);
         let y = r.center().y;
         pen.p.add(egui::Shape::line(

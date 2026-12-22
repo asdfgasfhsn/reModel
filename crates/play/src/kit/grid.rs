@@ -30,6 +30,25 @@ pub const VALUE_W_SIDE: f32 = 156.0;
 /// The changed mark's square.
 pub const SQUARE: f32 = 8.0;
 
+/// Page margins: the bar's text (and at 4:3), the hint bar's, step by
+/// step's content (and at 4:3).
+pub const BAR_PAD: f32 = 28.0;
+pub const BAR_PAD_NARROW: f32 = 14.0;
+pub const HINT_PAD: f32 = 24.0;
+pub const STEPS_PAD: f32 = 32.0;
+pub const STEPS_PAD_NARROW: f32 = 20.0;
+/// The side panel's rows from its edge, its version line's and rows' room.
+pub const SIDE_INSET: f32 = 10.0;
+/// A toast's distance from the window's edge, and its width at most.
+pub const TOAST_PAD: f32 = 16.0;
+pub const TOAST_W: f32 = 640.0;
+/// A slider's value text takes at least this, and its track at least this.
+pub const NUMBER_W: f32 = 62.0;
+pub const TRACK_MIN: f32 = 60.0;
+/// Text under this many lines of a Text block, at 4:3 and elsewhere.
+pub const TEXT_LINES_NARROW: usize = 3;
+pub const TEXT_LINES: usize = 8;
+
 /// Every row's text sits this far under the row's middle.
 pub const BASELINE: f32 = 6.0;
 /// Line height, as a multiple of the size.
@@ -52,8 +71,13 @@ pub const LIST_W: f32 = 760.0;
 pub const LIST_W_STAGE: f32 = 600.0;
 pub const DETAIL_W: f32 = 380.0;
 pub const DETAIL_W_WIDE: f32 = 520.0;
+/// The detail panel narrows to this before the rows give way.
+pub const DETAIL_W_MIN: f32 = 340.0;
 pub const COLUMN_GAP: f32 = 36.0;
 pub const COLUMN_GAP_WIDE: f32 = 56.0;
+/// The least between the columns and beside them.
+pub const COLUMN_GAP_MIN: f32 = 20.0;
+pub const PAGE_PAD_MIN: f32 = 16.0;
 /// A sub-page's line above the rows.
 pub const SUB_H: f32 = 42.0;
 
@@ -115,7 +139,8 @@ pub fn slots(rect: Rect, s: f32, style: Style, narrow: bool) -> Slots {
         Style::Side => (SIDE_NAME_PAD, SIDE_VALUE_PAD, VALUE_W_SIDE),
         // An overlay is 520 wide whatever the window.
         Style::Over => (NAME_PAD, VALUE_PAD, VALUE_W_SIDE),
-        Style::StepInfo => (4.0, 4.0, VALUE_W),
+        // Flat, but on the same edges as the rows beside and below.
+        Style::StepInfo => (NAME_PAD, VALUE_PAD, VALUE_W),
     };
     let value_right = rect.right() - r * s;
     let value_left = value_right - w * s;

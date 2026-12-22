@@ -3,14 +3,14 @@
 reModel's settings screens and in-game menus are built from one closed set:
 **4 layouts, 8 rows and 21 parts** (`crates/play/src/kit/`). A page is data;
 it holds no drawing code. The kit draws it, moves the focus, writes the hint
-bar, handles pad, keys and mouse, and reports what the player did. The
-existing pages move onto it step by step.
+bar, handles pad, keys and mouse, and reports what the player did. No page
+of the player uses it yet; they move onto it step by step.
 
 **A new layout, row or part needs the owner's approval.** The request says
 which existing item was tried first and why it does not fit.
 
 `make kit-gallery` draws every item in every state at 1024x768, 1280x720,
-1920x1080, 2560x1080 and 3440x1440 into `out/scratch/kit-gallery/`, with a
+1280x800, 1920x1080, 2560x1080 and 3440x1440 into `out/scratch/kit-gallery/`, with a
 contact sheet per size (`KIT_SCENE=NAME` for some of them). It needs a GPU,
 but no window and no ROM.
 
@@ -62,25 +62,133 @@ set them.
 
 ## Adding a page
 
-1. Build a `kit::Screen` from your own state, each frame: a layout, its
-   groups and rows (`Row::stepper(...)`, `.saved_per_game()`, `.help(...)`).
-   Ids are yours; the kit never reads them.
-2. Give it to `Kit::show` with the pad's presses (`kit::Input`; the kit reads
-   the keyboard and mouse from egui itself).
-3. Apply the returned `Event`s. The kit changes nothing of yours: a toggled
-   switch shows toggled when your next `Screen` says so.
-4. Add a scene to `crates/play/src/kit/gallery/sample.rs` if it shows a state
-   the gallery lacks, and look at it.
+A page is a function from your state to a `Screen`, and a function that
+applies the events. This one is complete:
 
-A page module calls no painter, takes no screen space, builds no frame and
-names no colour or font size: `make kit-check` (part of `make check`) fails
-if it does. The pages that predate the kit are listed in
-`tools/kit-baseline.txt`, which only ever shrinks
+```rust
+use crate::kit::spec::*;
+use crate::kit::{Event, Input, Kit, Layout, Screen, Toast, Value};
+
+struct Sound {
+    music: f32,
+    mute: bool,
+    output: usize,
+}
+
+fn screen(s: &Sound) -> Screen {
+    let volume = Slider { min: 0.0, max: 100.0, step: 5.0, value: s.music, unit: "%".into(), ..Slider::default() };
+    let rows = vec![
+        Entry::Row(
+            Row::new("music", "Music volume", Control::Slider(volume))
+                .saved_per_game()
+                .help("How loud the game's music is."),
+        ),
+        Entry::Row(Row::switch("mute", "Mute", ["Off", "On"], s.mute as usize).every_game().help("No sound at all.")),
+        Entry::Row(
+            Row::stepper("output", "Output", &["Stereo", "Mono", "Swapped"], s.output)
+                .saved_per_game()
+                .help("Which speaker gets what."),
+        ),
+    ];
+    let page = Page {
+        heading: "Settings".into(),
+        sections: vec![Tab::new("Picture"), Tab::new("Sound")],
+        section: 1,
+        who: "Every game".into(),
+        groups: vec![Group::new("Volume", rows)],
+        ..Page::default()
+    };
+    Screen { layout: Layout::Page(page), over: None }
+}
+
+/// One frame; false: leave the page.
+fn frame(kit: &mut Kit, ctx: &egui::Context, s: &mut Sound, pad: &[crate::launcher::Nav]) -> bool {
+    let shown = screen(s);
+    let input = Input { pad, ..Input::default() };
+    for event in kit.show(ctx, &shown, &input).events {
+        match event {
+            Event::Set(id, Value::Number(v)) if id == "music" => s.music = v,
+            Event::Set(id, Value::Index(i)) if id == "mute" => s.mute = i == 1,
+            Event::Set(id, Value::Index(i)) if id == "output" => s.output = i,
+            Event::SaveFor(id) => {
+                let toast = Toast { id: "saved".into(), word: "Saved".into(), text: id, button: Some("Undo".into()) };
+                kit.toast(ctx, toast);
+            }
+            Event::Back => return false,
+            _ => {}
+        }
+    }
+    true
+}
+```
+
+Then add a scene to `crates/play/src/kit/gallery/sample.rs` if it shows a state
+the gallery lacks, look at it, and hold the page to the limits with
+`kit::limits::problems(&[screen], &[])` in a test.
+
+## Events
+
+The kit changes nothing of yours: a toggled switch shows toggled when your
+next `Screen` says so.
+
+| Event | When |
+|---|---|
+| `Set(id, value)` | a row or preset set changed: `Index` of its choice, `Number`, or `Text` |
+| `Activate(id)` | a Link followed, or an action confirmed |
+| `Listen(id)`, `CancelListen(id)` | a Binding wants an input; the wait was cancelled or ran out |
+| `Option(id, i)` | a Binding's option |
+| `Back` | one level back; on the top page, close |
+| `Section(i)`, `SubTab(i)` | a tab (in the dock, `SubTab` is its tab) |
+| `SaveFor(id)`, `Remove(id)`, `Tune(id)` | X or S, Del, Y or T on that row |
+| `Undo`, `Find` | View or Ctrl+Z; "/" |
+| `Slot(id)`, `Device(id, i)` | a save slot; a Device card's button |
+| `Button(i)` | a step's or a Question's button |
+| `Choose(i)`, `Close`, `Query(text)` | your own overlay: an item, Back, Search's words |
+| `ToastButton(id)` | that toast's button |
+| `DockHidden(bool)`, `DockAction(i)` | the dock hidden or shown; an action, however it was pressed |
+
+## Overlays, toasts, figures
+
+- A List and a Binding open their own overlay. For Save for… and search, set
+  `Screen::over` to `Over::List`, or `Over::Question` for a destructive
+  action, until you get `Close` or act on a choice. A row inside a list can
+  only be a Switch, a Stepper or a Slider (`OverRow`). Search keeps its words
+  in `List::query`; the field is the kit's, and `Query` tells you what it
+  holds. Matching is yours.
+- `Kit::toast` shows one (three at most). The same id replaces it; a click
+  puts it away.
+- `Page::figure` keeps room in the detail panel; `Frame::figure` says where,
+  and you draw it there. It is absent at 4:3.
+- `Kit::set_picture` gives the kit the textures that a preview or a save slot
+  names by number.
+- `Kit::focus(id)` focuses a row, device card or slot when its page is next
+  shown, across a change of page.
+
+## Who has the keys
+
+- While a kit screen is up, Esc and Start are the kit's. Close your menu on
+  `Event::Back`, never on the key: Esc also closes overlays and fields.
+- While `Kit::holds_keys()` is true (an overlay, a field, a wait, an armed
+  action), act on no key at all, your own shortcuts included.
+- The first frame a screen comes up takes no input, so the press that opened
+  it, and anything left over from the game, does nothing there. The kit sees
+  that it was not shown from egui's frame count; if you run no egui frames
+  while it is away, call `Kit::hide()`.
+- Pass the pad's presses as they come, not through `Nav::view_as_back`, or
+  View cannot undo. Set `Input::pad_repeat` for a held direction's repeats,
+  so lists and steppers stop at their ends.
+- While a Binding listens, the input wanted is yours to read from the device
+  (B too, where `hold_back`); keep it from egui or let its release through.
+
+A page module calls no painter, takes no screen space, builds no frame, adds
+no widget of its own and names no colour or font size: `make kit-check` (part
+of `make check`) fails if it does. The lines that the pages older than the kit
+draw with are listed in `tools/kit-baseline.txt`, and lines only leave it
 (`tools/kit-check.sh --update` after removing drawing code).
 
 ## Alignment
 
-All positions come from `kit/grid.rs`: row names, group headings and card
+Layout positions come from `kit/grid.rs`: row names, group headings and card
 titles share one left edge, marks have their own column, every value ends on
 one right edge, and a row's text sits on one baseline. Change a number there,
 not in a part.

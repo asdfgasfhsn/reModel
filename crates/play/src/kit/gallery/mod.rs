@@ -7,7 +7,6 @@ mod sample;
 mod shot;
 
 pub use sample::scenes;
-pub use shot::run;
 
 use super::spec::Screen;
 use super::{Kit, Source, Toast};
@@ -15,7 +14,7 @@ use crate::theme;
 use egui::{Context, Id, Pos2, Rect, Vec2};
 
 /// The sizes every scene is drawn at.
-pub const SIZES: [(u32, u32); 5] = [(1024, 768), (1280, 720), (1920, 1080), (2560, 1080), (3440, 1440)];
+pub const SIZES: [(u32, u32); 6] = [(1024, 768), (1280, 720), (1280, 800), (1920, 1080), (2560, 1080), (3440, 1440)];
 
 /// The picture handle the sample screens use for the game's picture.
 pub const PICTURE: u64 = 1;
@@ -50,7 +49,7 @@ pub fn kit(scene: &Scene) -> Kit {
     let mut kit = Kit::default();
     kit.st.source = scene.source;
     if let Some(on) = scene.focus {
-        kit.st.remember.insert(super::key(&scene.screen), on);
+        kit.st.remember.insert(super::key(&scene.screen.layout), on);
     }
     kit
 }

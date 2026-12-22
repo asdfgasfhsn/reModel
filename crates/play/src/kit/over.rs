@@ -1,11 +1,12 @@
 //! What lies over a screen: the Overlay list, the Question, and the toast.
 
+use super::field::{field, field_id};
 use super::grid::{self, Style};
 use super::log::{self, Role};
 use super::pen::{self, look, At, Face, Pen};
 use super::spec::{List, ListItem, Question, Toast};
 use super::state::Hit;
-use super::{detail, parts, Cx, Event};
+use super::{detail, parts, rows, Cx, Event};
 use crate::focus::LIST_PAD;
 use egui::{pos2, vec2, Color32, Id, Rect, Sense, Ui, UiBuilder};
 
@@ -26,7 +27,7 @@ fn dim(ui: &Ui, screen: Rect) {
     ui.painter().rect_filled(screen, 0.0, Color32::from_rgba_unmultiplied(4, 6, 11, 153));
 }
 
-fn boxed(pen: &Pen, r: Rect) {
+fn boxed(pen: &mut Pen, r: Rect) {
     pen.p.add(
         egui::Shadow { offset: [0, 12], blur: 28, spread: 0, color: Color32::from_black_alpha(150) }
             .as_shape(r, RADIUS * pen.s),
@@ -68,7 +69,7 @@ pub(super) fn list(cx: &mut Cx, ui: &mut Ui, list: &List, screen: Rect) {
     let x = inner.left() + grid::NAME_PAD * s;
     {
         let mut pen = Pen::new(ui, s, cx.log);
-        boxed(&pen, r);
+        boxed(&mut pen, r);
         let title = look(18.0, Face::Bold, pen::TEXT);
         pen.text(&list.title, title, At::Left, x, r.top() + 30.0 * s, Some(r.right() - x - 8.0 * s), Role::Other, r);
         if !list.lead.is_empty() {
@@ -86,19 +87,10 @@ pub(super) fn list(cx: &mut Cx, ui: &mut Ui, list: &List, screen: Rect) {
         ui.set_clip_rect(area);
         cx.st.over.scroll_area("kit-over").tight().on(BOX).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            cx.st.over.origin = Some(ui.cursor().min);
             if let Some(q) = &list.query {
                 let r = parts::take(ui, grid::OVER_ROW_H * s);
-                let mut pen = Pen::new(ui, s, cx.log);
-                pen.fill(r, grid::RADIUS, pen::white(15));
-                pen.outline(r, grid::RADIUS, 1.0, pen::YELLOW);
-                let base = r.center().y + grid::BASELINE * s;
-                let l = look(grid::NAME_SIZE, Face::Regular, pen::TEXT);
-                let end = pen
-                    .text(q, l, At::Left, r.left() + grid::NAME_PAD * s, base, None, Role::Value, r)
-                    .1
-                    .max(r.left() + grid::NAME_PAD * s);
-                let cursor = Rect::from_min_size(pos2(end + 2.0 * s, r.center().y - 10.0 * s), vec2(2.0 * s, 20.0 * s));
-                pen.fill(cursor, 0.0, pen::YELLOW);
+                search(cx, ui, &list.title, q, r);
                 parts::take(ui, 2.0 * s);
             }
             for (i, item) in list.items.iter().enumerate() {
@@ -108,7 +100,11 @@ pub(super) fn list(cx: &mut Cx, ui: &mut Ui, list: &List, screen: Rect) {
                         let pen = Pen::new(ui, s, cx.log);
                         pen.hline(gap.shrink2(vec2(8.0 * s, 0.0)).x_range(), gap.center().y);
                     }
-                    ListItem::Row(row) => parts::entry(cx, ui, &super::spec::Entry::Row(row.clone()), Style::Over),
+                    ListItem::Row(row) => {
+                        let rect = parts::take(ui, grid::OVER_ROW_H * s);
+                        rows::row(cx, ui, &row.0, Style::Over, rect);
+                        parts::take(ui, 2.0 * s);
+                    }
                     ListItem::Choice { name, value, tick } => {
                         let rect = parts::take(ui, grid::OVER_ROW_H * s);
                         choice(cx, ui, i, name, value, *tick, ticks, rect);
@@ -126,6 +122,33 @@ pub(super) fn list(cx: &mut Cx, ui: &mut Ui, list: &List, screen: Rect) {
     }
 }
 
+/// Search's field. The caller keeps the words; a change is reported.
+fn search(cx: &mut Cx, ui: &mut Ui, owner: &str, query: &str, r: Rect) {
+    let s = cx.s;
+    let id = field_id(owner);
+    {
+        let mut pen = Pen::new(ui, s, cx.log);
+        pen.fill(r, grid::RADIUS, pen::white(15));
+        pen.outline(r, grid::RADIUS, 1.0, pen::YELLOW);
+    }
+    let (seen, mut text) = match cx.st.search.take() {
+        // The caller has not changed it: keep what is being typed.
+        Some((seen, text)) if seen == query => (seen, text),
+        had => {
+            if had.is_none() {
+                ui.data_mut(|d| d.remove::<egui::widgets::text_edit::TextEditState>(id));
+            }
+            (query.to_string(), query.to_string())
+        }
+    };
+    let pad = grid::NAME_PAD * s;
+    let base = r.center().y + grid::BASELINE * s;
+    if field(cx, ui, id, &mut text, r.left() + pad, base, r.width() - 2.0 * pad, grid::NAME_SIZE, r) {
+        cx.out.push(Event::Query(text.clone()));
+    }
+    cx.st.search = Some((seen, text));
+}
+
 #[allow(clippy::too_many_arguments)]
 fn choice(cx: &mut Cx, ui: &mut Ui, i: usize, name: &str, value: &str, tick: bool, ticks: bool, r: Rect) {
     let s = cx.s;
@@ -139,11 +162,13 @@ fn choice(cx: &mut Cx, ui: &mut Ui, i: usize, name: &str, value: &str, tick: boo
         pen.fill(r, grid::RADIUS, pen::white(12));
     }
     let slots = grid::slots(r, s, Style::Over, false);
-    let l = look(17.0, Face::Semi, pen::TEXT);
+    let l = look(grid::NAME_SIZE, Face::Semi, pen::TEXT);
+    let painted = pen.log.painted.len();
     let (left, right) = pen.text(name, l, At::Left, slots.name_x, slots.baseline, None, Role::Name, r);
     let end = slots.value_right - if ticks { 24.0 * s } else { 0.0 };
     if tick {
         let (x, y) = (slots.value_right - 15.0 * s, r.center().y);
+        pen.painted(Rect::from_min_max(pos2(x, y - 6.0 * s), pos2(slots.value_right, y + 5.0 * s)));
         pen.p.add(egui::Shape::line(
             vec![pos2(x, y), pos2(x + 5.0 * s, y + 5.0 * s), pos2(x + 15.0 * s, y - 6.0 * s)],
             egui::Stroke::new(2.0 * s, pen::CYAN),
@@ -152,19 +177,24 @@ fn choice(cx: &mut Cx, ui: &mut Ui, i: usize, name: &str, value: &str, tick: boo
     let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
     let room = end - right - grid::GAP * s;
     let start = pen.text(value, dim, At::Right, end, slots.baseline, Some(room), Role::Value, r).0;
-    pen.log.rows.push(log::Row {
-        id: format!("item-{i}"),
-        kind: "choice",
-        rect: r,
-        name_left: left,
-        name_right: right,
-        name_baseline: slots.baseline,
-        value_start: start,
-        value_end: if ticks { slots.value_right } else { end },
-        value_baseline: (!value.is_empty()).then_some(slots.baseline),
-        mark_start: None,
-        mark_end: None,
-    });
+    if cfg!(test) {
+        // The right edge of the value and the tick, as painted.
+        let shown = pen.log.painted[painted + 1..].iter().copied().reduce(|a, b| a.union(b));
+        let edge = if ticks && !tick { slots.value_right } else { shown.map_or(slots.value_right, |r| r.right()) };
+        pen.log.rows.push(log::Row {
+            id: format!("item-{i}"),
+            kind: "choice",
+            rect: r,
+            name_left: left,
+            name_right: right,
+            name_baseline: slots.baseline,
+            value_start: start,
+            value_end: edge,
+            value_baseline: (!value.is_empty()).then_some(slots.baseline),
+            mark_start: None,
+            mark_end: None,
+        });
+    }
     if hit.accepted || hit.clicked.is_some() {
         cx.chose(i);
     }
@@ -187,7 +217,7 @@ pub(super) fn question(cx: &mut Cx, ui: &mut Ui, q: &Question, screen: Rect) {
     let x = r.left() + 20.0 * s;
     let y = {
         let mut pen = Pen::new(ui, s, cx.log);
-        boxed(&pen, r);
+        boxed(&mut pen, r);
         pen.text(
             &q.title,
             look(18.0, Face::Bold, pen::TEXT),
@@ -212,7 +242,7 @@ pub(super) fn question(cx: &mut Cx, ui: &mut Ui, q: &Question, screen: Rect) {
 }
 
 /// A toast, top left: its kind's word, the text, and maybe a button. It
-/// takes no focus; the button answers a click.
+/// takes no focus; a click puts it away, and on the button also reports it.
 pub(super) fn toast(cx: &mut Cx, ui: &mut Ui, t: &Toast, at: egui::Pos2, max: f32) -> f32 {
     let s = cx.s;
     let mut pen = Pen::new(ui, s, cx.log);
@@ -224,6 +254,10 @@ pub(super) fn toast(cx: &mut Cx, ui: &mut Ui, t: &Toast, at: egui::Pos2, max: f3
     let size = g.size();
     let h = if button.is_some() { size.y.max(grid::BUTTON_H * s) + 16.0 * s } else { size.y + 20.0 * s };
     let r = Rect::from_min_size(at, vec2(size.x + bw + 32.0 * s, h));
+    let live = cx.st.listening.is_none();
+    // Under the button, which is registered after it.
+    let body = ui.interact(r, Id::unique(("kit-toast-body", &t.id)), Sense::CLICK);
+    let mut gone = body.clicked() && live;
     pen.fill(r, grid::RADIUS, pen::PANEL);
     pen.outline(r, grid::RADIUS, 1.0, pen::white(56));
     pen.put(g, pos2(r.left() + 16.0 * s, r.center().y - size.y / 2.0), Role::Other, grid::TEXT, r);
@@ -232,14 +266,19 @@ pub(super) fn toast(cx: &mut Cx, ui: &mut Ui, t: &Toast, at: egui::Pos2, max: f3
             pos2(r.right() - 10.0 * s - w, r.center().y - grid::BUTTON_H * s / 2.0),
             vec2(w, grid::BUTTON_H * s),
         );
-        let resp = ui.interact(b, Id::unique(("kit-toast", &t.text)), Sense::CLICK);
+        let resp = ui.interact(b, Id::unique(("kit-toast", &t.id)), Sense::CLICK);
         pen.fill(b, grid::RADIUS, pen::white(if resp.hovered() { 36 } else { 20 }));
         let base = pen.centre_baseline(b.center().y, grid::TEXT);
         let l = look(grid::TEXT, Face::Semi, pen::TEXT);
         pen.text(label, l, At::Centre, b.center().x, base, None, Role::Value, b);
-        if resp.clicked() {
-            cx.out.push(Event::ToastButton);
+        if resp.clicked() && live {
+            cx.out.push(Event::ToastButton(t.id.clone()));
+            gone = true;
         }
+    }
+    if gone {
+        cx.st.toasts.retain(|x| x.0.id != t.id);
+        ui.ctx().request_repaint();
     }
     r.height()
 }

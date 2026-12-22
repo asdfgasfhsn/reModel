@@ -132,7 +132,7 @@ pub(super) fn tabs(
     let pad = if cx.narrow { 8.0 } else { 12.0 } * s;
     let (prev, next) = if sub { (Press::SubPrev, Press::SubNext) } else { (Press::SectionPrev, Press::SectionNext) };
     let source = cx.st.source;
-    let live = cx.takes(false);
+    let live = cx.takes(false) && cx.st.listening.is_none();
     let mut chosen = None;
     let mut queued = Vec::new();
     let mut pen = Pen::new(ui, s, cx.log);

@@ -8518,7 +8518,11 @@ impl ApplicationHandler<Wake> for Play {
                         _ => self.menu.warn("That key can't be bound: pick another"),
                     }
                 }
-                return;
+                // Releases go on to egui: a key it saw go down (the Enter
+                // that started this) would otherwise stay down there.
+                if event.state == ElementState::Pressed {
+                    return;
+                }
             }
         }
         let to_menu = match &mut self.gpu {
@@ -8675,8 +8679,6 @@ fn main() {
     {
         let a: Vec<String> = std::env::args().skip(1).collect();
         match a.first().map(String::as_str) {
-            // Hidden: the settings kit's pictures (`make kit-gallery`).
-            Some("--kit-gallery") => std::process::exit(kit::gallery::run(&a[1..])),
             Some("--perf-check") => std::process::exit(perfcheck::run(&a[1..])),
             Some("--perf-sweep") if a.len() == 3 => std::process::exit(perfcheck::sweep(&a[1], &a[2])),
             _ => {}

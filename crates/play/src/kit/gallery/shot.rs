@@ -192,42 +192,46 @@ fn write(path: &Path, w: usize, h: usize, rgba: &[u8]) -> Result<(), String> {
 
 fn render(dir: &Path, only: Option<&str>) -> Result<usize, String> {
     let gpu = gpu()?;
-    let scenes: Vec<Scene> = scenes().into_iter().filter(|s| only.is_none_or(|o| s.name.contains(o))).collect();
-    if scenes.is_empty() {
+    let scenes =
+        &move || -> Vec<Scene> { scenes().into_iter().filter(|s| only.is_none_or(|o| s.name.contains(o))).collect() };
+    if scenes().is_empty() {
         return Err("no scene matches".into());
     }
-    let mut written = 0;
-    for size in SIZES {
-        let folder = dir.join(format!("{}x{}", size.0, size.1));
-        std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-        let mut sheet = Sheet::new(scenes.len(), size);
-        for (i, scene) in scenes.iter().enumerate() {
-            let rgba = draw(&gpu, scene, size);
-            write(&folder.join(format!("{}.png", scene.name)), size.0 as usize, size.1 as usize, &rgba)?;
-            sheet.put(i, &rgba, size);
-            written += 1;
-        }
-        let path = dir.join(format!("sheet-{}x{}.png", size.0, size.1));
-        write(&path, sheet.size.0, sheet.size.1, &sheet.rgba)?;
-    }
-    Ok(written)
+    // A thread a size: the tests' build of this code is not optimised.
+    let gpu = &gpu;
+    std::thread::scope(|threads| {
+        let sizes: Vec<_> = SIZES.map(|size| threads.spawn(move || one_size(gpu, scenes, dir, size))).into();
+        sizes.into_iter().try_fold(0, |n, t| Ok(n + t.join().map_err(|_| "a size failed to draw".to_string())??))
+    })
 }
 
-/// `remodel-play --kit-gallery DIR [NAME]`: write the gallery (only the
-/// scenes whose name holds NAME). Returns the exit code.
-pub fn run(args: &[String]) -> i32 {
-    let Some(dir) = args.first() else {
-        eprintln!("error: --kit-gallery needs a folder");
-        return 2;
-    };
-    match render(Path::new(dir), args.get(1).map(String::as_str).filter(|n| !n.is_empty())) {
-        Ok(n) => {
-            println!("kit gallery: {n} pictures and a sheet per size in {dir}");
-            0
-        }
-        Err(e) => {
-            eprintln!("error: {e}");
-            1
-        }
+/// Every scene at one size, and their sheet.
+fn one_size(
+    gpu: &Gpu,
+    scenes: &(dyn Fn() -> Vec<Scene> + Sync),
+    dir: &Path,
+    size: (u32, u32),
+) -> Result<usize, String> {
+    let folder = dir.join(format!("{}x{}", size.0, size.1));
+    std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let scenes = scenes();
+    let mut sheet = Sheet::new(scenes.len(), size);
+    for (i, scene) in scenes.iter().enumerate() {
+        let rgba = draw(gpu, scene, size);
+        write(&folder.join(format!("{}.png", scene.name)), size.0 as usize, size.1 as usize, &rgba)?;
+        sheet.put(i, &rgba, size);
     }
+    write(&dir.join(format!("sheet-{}x{}.png", size.0, size.1)), sheet.size.0, sheet.size.1, &sheet.rgba)?;
+    Ok(scenes.len())
+}
+
+/// `make kit-gallery`: write the gallery into KIT_OUT (only the scenes
+/// whose name holds KIT_SCENE, if set).
+#[test]
+#[ignore = "draws pictures: make kit-gallery"]
+fn write_gallery() {
+    let dir = std::env::var("KIT_OUT").expect("KIT_OUT: the folder to write to");
+    let only = std::env::var("KIT_SCENE").ok().filter(|n| !n.is_empty());
+    let n = render(Path::new(&dir), only.as_deref()).expect("the gallery");
+    println!("kit gallery: {n} pictures and a sheet per size in {dir}");
 }

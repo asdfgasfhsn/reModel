@@ -4,6 +4,12 @@
 //! reports what the player did as [`Event`]s. It knows nothing about
 //! settings keys, games or devices.
 //!
+//! **Keys.** While the kit is on screen Esc and Start are its own: the
+//! caller closes its menu on [`Event::Back`], never on the key. While
+//! [`Kit::holds_keys`] is true every key is the kit's. The first frame a
+//! screen comes up takes no input, so the press that opened it does nothing
+//! there.
+//!
 //! A new layout, row or part needs the owner's approval.
 
 // The player's pages move onto the kit in a later step; until then only the
@@ -14,9 +20,14 @@ mod bar;
 mod detail;
 mod dock;
 mod event;
-pub mod gallery;
+#[cfg(test)]
+mod example;
+mod field;
+#[cfg(test)]
+mod gallery;
 mod grid;
 mod hints;
+pub mod limits;
 mod log;
 mod over;
 mod page;
@@ -35,10 +46,11 @@ pub use spec::{Layout, Over, Screen, Toast};
 pub use state::Source;
 
 use crate::theme;
-use egui::{Context, Id, Rect, Sense, TextureId, Ui};
+use egui::{Context, Id, Rect, Response, Sense, TextureId, Ui};
 use hints::{Focused, Waiting};
 use spec::{Control, Entry, ListItem, Row, StepBlock};
 use state::{Open, State, HOLD_BACK, WAIT};
+use std::borrow::Cow;
 
 /// The kit's own state between frames. One per screen stack.
 #[derive(Default)]
@@ -67,12 +79,41 @@ struct Cx<'a> {
     /// Something lies over the page.
     covered: bool,
     figure: Option<Rect>,
+    /// Typing ended this frame: keep what was typed, or drop it.
+    typed: Option<bool>,
 }
 
 impl Cx<'_> {
     /// Whether the layer (`over`: the overlay) takes focus and clicks now.
     fn takes(&self, over: bool) -> bool {
         over == self.covered
+    }
+
+    /// The mouse's drag on the slider `row`: how far along `track` the
+    /// pointer is, if the press began on the track. It stays with the slider
+    /// however far the pointer goes.
+    fn drag(&mut self, ui: &Ui, r: &Response, row: &str, track: Rect, over: bool) -> Option<f32> {
+        let grab = track.expand2(egui::vec2(8.0, 24.0) * self.s);
+        let along = |x: f32| ((x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0);
+        let (origin, at, down) =
+            ui.input(|i| (i.pointer.press_origin(), i.pointer.latest_pos(), i.pointer.primary_down()));
+        let live = self.takes(over) && self.st.listening.is_none();
+        // Pressed and let go within one frame.
+        if live && r.clicked() && self.st.drag.is_none() {
+            return r.interact_pointer_pos().filter(|p| grab.contains(*p)).map(|p| along(p.x));
+        }
+        if live && self.st.drag.is_none() && r.is_pointer_button_down_on() && origin.is_some_and(|o| grab.contains(o)) {
+            self.st.drag = Some(row.to_string());
+            let focus = if over { &mut self.st.over } else { &mut self.st.focus };
+            focus.focus_to(r.id);
+        }
+        if self.st.drag.as_deref() != Some(row) {
+            return None;
+        }
+        if !down {
+            self.st.drag = None;
+        }
+        at.map(|p| along(p.x))
     }
 
     /// Open the kit's own overlay for a List or a Binding.
@@ -98,8 +139,8 @@ fn row_of(entry: &Entry) -> Option<&Row> {
 }
 
 /// The rows of a screen, in order.
-fn rows_of(screen: &Screen) -> Vec<&Row> {
-    match &screen.layout {
+fn rows_of(layout: &Layout) -> Vec<&Row> {
+    match layout {
         Layout::Page(p) => p.groups.iter().flat_map(|g| &g.entries).filter_map(row_of).collect(),
         Layout::Side(p) => p.blocks.iter().flatten().filter_map(row_of).collect(),
         Layout::Dock(d) => d.cells.iter().collect(),
@@ -117,47 +158,66 @@ fn rows_of(screen: &Screen) -> Vec<&Row> {
     }
 }
 
+/// The cards and rows of a page or side panel.
+fn entries_of(layout: &Layout) -> Box<dyn Iterator<Item = &Entry> + '_> {
+    match layout {
+        Layout::Page(p) => Box::new(p.groups.iter().flat_map(|g| &g.entries)),
+        Layout::Side(p) => Box::new(p.blocks.iter().flatten()),
+        _ => Box::new(std::iter::empty()),
+    }
+}
+
+/// The focus's id for the row, save slot or device card `target`.
+fn target_id(layout: &Layout, target: &str) -> Option<Id> {
+    if rows_of(layout).iter().any(|r| r.id == target) {
+        return Some(rows::row_id(target, false));
+    }
+    entries_of(layout).find_map(|e| match e {
+        Entry::Slot(s) if s.id == target => Some(parts::slot_id(target)),
+        Entry::Device(d) if d.id == target && !d.info.state.buttons().is_empty() => {
+            Some(parts::device_button_id(target, 0))
+        }
+        _ => None,
+    })
+}
+
 /// What the page's focus is on.
-fn focused_of(screen: &Screen, on: Option<Id>) -> Focused<'_> {
+fn focused_of(layout: &Layout, on: Option<Id>) -> Focused<'_> {
     let Some(on) = on else { return Focused::Nothing };
-    if let Some(row) = rows_of(screen).into_iter().find(|r| rows::row_id(&r.id, false) == on) {
+    if let Some(row) = rows_of(layout).into_iter().find(|r| rows::row_id(&r.id, false) == on) {
         return Focused::Row(row);
     }
-    match &screen.layout {
-        Layout::Page(p) => {
-            for e in p.groups.iter().flat_map(|g| &g.entries) {
-                if let Entry::Device(d) = e {
-                    for (i, label) in d.info.state.buttons().iter().enumerate() {
-                        if parts::device_button_id(&d.id, i) == on {
-                            return Focused::Device(label);
-                        }
+    for e in entries_of(layout) {
+        match e {
+            Entry::Device(d) => {
+                for (i, label) in d.info.state.buttons().iter().enumerate() {
+                    if parts::device_button_id(&d.id, i) == on {
+                        return Focused::Device(label);
                     }
                 }
             }
+            Entry::Slot(s) if parts::slot_id(&s.id) == on => return Focused::Slot,
+            _ => {}
         }
-        Layout::Side(p) => {
-            if p.blocks.iter().flatten().any(|e| matches!(e, Entry::Slot(s) if parts::slot_id(&s.id) == on)) {
-                return Focused::Slot;
-            }
+    }
+    if let Layout::Steps(s) = layout {
+        if let Some(i) = (0..s.buttons.len()).find(|&i| steps::button_id(i) == on) {
+            return Focused::Button(&s.buttons[i]);
         }
-        Layout::Steps(s) => {
-            if let Some(i) = (0..s.buttons.len()).find(|&i| steps::button_id(i) == on) {
-                return Focused::Button(&s.buttons[i]);
-            }
-            if s.columns.iter().flatten().any(|b| matches!(b, StepBlock::Text(t) if steps::text_id(&t.id) == on)) {
-                return Focused::Text;
-            }
+        if s.columns.iter().flatten().any(|b| matches!(b, StepBlock::Text(t) if steps::text_id(&t.id) == on)) {
+            return Focused::Text;
         }
-        Layout::Dock(_) => {}
     }
     Focused::Nothing
 }
 
 /// Which screen this is, for coming back to where it was left.
-fn key(screen: &Screen) -> String {
-    match &screen.layout {
+fn key(layout: &Layout) -> String {
+    match layout {
         Layout::Page(p) => format!("page {} {} {:?}", p.section, p.sub_tab, p.sub_page),
         Layout::Side(p) => format!("side {}", p.heading),
+        // Hidden, it starts on Show and is not remembered.
+        Layout::Dock(d) if d.hidden => "hidden".into(),
         Layout::Dock(d) => format!("dock {}", d.tab),
         Layout::Steps(s) => format!("steps {} {}", s.heading, s.at),
     }
@@ -165,9 +225,9 @@ fn key(screen: &Screen) -> String {
 
 /// The overlay to draw: the kit's own for an open List or Binding, else the
 /// caller's.
-fn overlay(screen: &Screen, open: Option<&Open>) -> Option<Over> {
-    let Some(open) = open else { return screen.over.clone() };
-    let row = rows_of(screen).into_iter().find(|r| r.id == open.row)?;
+fn overlay<'a>(layout: &Layout, over: Option<&'a Over>, open: Option<&Open>) -> Option<Cow<'a, Over>> {
+    let Some(open) = open else { return over.map(Cow::Borrowed) };
+    let row = rows_of(layout).into_iter().find(|r| r.id == open.row)?;
     let (title, items) = match &row.control {
         Control::List { choices, at } if !open.options => {
             (row.name.clone(), choices.iter().enumerate().map(|(i, c)| ListItem::choice(c, "", i == *at)).collect())
@@ -177,7 +237,7 @@ fn overlay(screen: &Screen, open: Option<&Open>) -> Option<Over> {
         }
         _ => return None,
     };
-    Some(Over::List(spec::List { title, items, ..Default::default() }))
+    Some(Cow::Owned(Over::List(spec::List { title, items, ..Default::default() })))
 }
 
 impl Kit {
@@ -197,16 +257,38 @@ impl Kit {
 
     /// The focused row's id.
     pub fn focused_row<'a>(&self, screen: &'a Screen) -> Option<&'a str> {
-        match focused_of(screen, self.st.focus.focused()) {
+        match focused_of(&screen.layout, self.st.focus.focused()) {
             Focused::Row(r) => Some(&r.id),
             _ => None,
         }
     }
 
-    /// Show a toast (the same one again starts over).
+    /// Focus the row, save slot or device card `target` when the screen
+    /// that has it is next shown (opening on a marked device, a search's
+    /// result), scrolled into view. It holds across a change of page.
+    pub fn focus(&mut self, target: &str) {
+        self.st.seek = Some(target.to_string());
+    }
+
+    /// Every key is the kit's: an overlay, a field being typed into, a wait
+    /// for an input or an armed action. The caller acts on none of them, not
+    /// even its own shortcuts. Ask only while the screen is up.
+    pub fn holds_keys(&self) -> bool {
+        self.st.holds
+    }
+
+    /// The screen was put away: the next [`Kit::show`] is a first frame
+    /// again. Needed only where egui runs no frames in between; the kit
+    /// notices the others itself.
+    pub fn hide(&mut self) {
+        self.st.frame = None;
+        self.st.holds = false;
+    }
+
+    /// Show a toast (one with the same id is replaced).
     pub fn toast(&mut self, ctx: &Context, toast: Toast) {
         let now = ctx.input(|i| i.time);
-        self.st.toasts.retain(|t| t.0 != toast);
+        self.st.toasts.retain(|t| t.0.id != toast.id);
         self.st.toasts.push((toast, now));
         let extra = self.st.toasts.len().saturating_sub(3);
         self.st.toasts.drain(..extra);
@@ -219,12 +301,33 @@ impl Kit {
         let time = ctx.input(|i| i.time);
         self.log = log::Log::default();
         let narrow = full.width() / s < grid::NARROW;
+        let layout = &screen.layout;
+
+        // The first frame after the kit was not on screen.
+        let nr = ctx.cumulative_frame_nr();
+        if self.st.frame != Some(nr) {
+            if self.st.frame.is_none_or(|f| f + 1 != nr) {
+                self.st.fresh = Some(nr);
+            }
+            self.st.frame = Some(nr);
+        }
+        let fresh = self.st.fresh == Some(nr);
+        if fresh {
+            self.st.armed = None;
+            self.st.typing = None;
+            self.st.open = None;
+            self.st.listening = None;
+            self.st.drag = None;
+            self.st.search = None;
+            self.st.queued.clear();
+            self.st.swallow.clear();
+        }
 
         // A new screen: keep where the old one was, go back to where this one
         // was left.
-        let now = key(screen);
+        let now = key(layout);
         if now != self.st.page {
-            if let Some(on) = self.st.focus.focused() {
+            if let Some(on) = self.st.focus.focused().filter(|_| self.st.page != "hidden") {
                 self.st.remember.insert(self.st.page.clone(), on);
             }
             let was_step = self.st.page.starts_with("steps ");
@@ -235,37 +338,45 @@ impl Kit {
             self.st.armed = None;
             self.st.typing = None;
             self.st.open = None;
+            self.st.drag = None;
             if was_step {
                 self.st.step_changed = time;
             }
             self.st.page = now;
         }
         self.st.focus.wrap = true;
-        self.st.over.wrap = true;
 
-        let shown = overlay(screen, self.st.open.as_ref());
+        let shown = overlay(layout, screen.over.as_ref(), self.st.open.as_ref());
         if shown.is_none() {
             self.st.open = None;
+            self.st.search = None;
         }
-        let over_key = shown.as_ref().map(|o| match o {
+        let over_key = shown.as_deref().map(|o| match o {
             Over::List(l) => format!("list {}", l.title),
             Over::Question(q) => format!("question {}", q.title),
         });
         if over_key != self.st.over_key {
             self.st.over = Default::default();
-            self.st.over.wrap = true;
-            match (&shown, &self.st.open) {
-                (Some(Over::Question(q)), _) => self.st.over.want(over::answer_id(q.safe)),
+            self.st.search = None;
+            match shown.as_deref() {
+                Some(Over::Question(q)) => self.st.over.want(over::answer_id(q.safe)),
                 // A list with a current choice starts on it.
-                (Some(Over::List(l)), _) => {
+                Some(Over::List(l)) => {
                     let ticked = l.items.iter().position(|i| matches!(i, ListItem::Choice { tick: true, .. }));
                     if let Some(i) = ticked {
                         self.st.over.want(over::item_id(i));
                     }
                 }
-                _ => {}
+                None => {}
             }
             self.st.over_key = over_key;
+        }
+        self.st.over.wrap = true;
+        // What the caller asked to focus, now that its page is up.
+        if shown.is_none() {
+            if let Some(id) = self.st.seek.take().and_then(|t| target_id(layout, &t)) {
+                self.st.focus.want(id);
+            }
         }
 
         let mut cx = Cx {
@@ -277,9 +388,10 @@ impl Kit {
             time,
             covered: shown.is_some(),
             figure: None,
+            typed: None,
         };
-        let seen = Screen { layout: screen.layout.clone(), over: shown };
-        presses(&mut cx, ctx, &seen, input);
+        let over = shown.as_deref();
+        presses(&mut cx, ctx, layout, over, input, fresh);
 
         // Lay the screen out.
         let area = egui::Area::new(Id::unique("kit"))
@@ -290,7 +402,7 @@ impl Kit {
         area.show(ctx, |ui| {
             // Under the dock and beside the panel the game shows through and
             // keeps the pointer.
-            match &seen.layout {
+            match layout {
                 Layout::Page(_) | Layout::Steps(_) => {
                     ui.allocate_rect(full, Sense::hover());
                 }
@@ -299,19 +411,32 @@ impl Kit {
                 }
                 Layout::Dock(_) => {}
             }
-            draw(&mut cx, ui, &seen, full);
+            draw(&mut cx, ui, layout, over, full);
         });
-        let Cx { out, figure, .. } = cx;
+        let Cx { mut out, figure, typed, .. } = cx;
+        // After the field has had this frame's keys.
+        if let Some(keep) = typed {
+            if let Some((id, value)) = self.st.typing.take() {
+                ctx.memory_mut(|m| m.surrender_focus(field::field_id(&id)));
+                if keep {
+                    out.push(Event::Set(id, Value::Text(value)));
+                }
+            }
+        }
+        let covered = shown.is_some();
+        let listens = rows_of(layout).iter().any(|r| matches!(r.control, Control::Binding { listening: Some(_), .. }));
+        self.st.holds =
+            covered || self.st.open.is_some() || listens || self.st.typing.is_some() || self.st.armed.is_some();
         let before = (self.st.focus.focused(), self.st.over.focused());
         // A covered page registers nothing: ending its focus would lose it.
-        if seen.over.is_some() {
+        if covered {
             self.st.over.end();
         } else {
             self.st.focus.end();
         }
         let waiting = self.st.armed.is_some() || self.st.listening.is_some();
         let changed = before != (self.st.focus.focused(), self.st.over.focused());
-        if changed || !out.is_empty() || !self.st.queued.is_empty() || self.st.open.is_some() != seen.over.is_some() {
+        if changed || !out.is_empty() || !self.st.queued.is_empty() || self.st.open.is_some() != covered {
             ctx.request_repaint();
         }
         if waiting || !self.st.toasts.is_empty() {
@@ -321,8 +446,8 @@ impl Kit {
     }
 }
 
-fn draw(cx: &mut Cx, ui: &mut Ui, screen: &Screen, full: Rect) {
-    let focused = focused_of(screen, cx.st.focus.focused());
+fn draw(cx: &mut Cx, ui: &mut Ui, layout: &Layout, over: Option<&Over>, full: Rect) {
+    let focused = focused_of(layout, cx.st.focus.focused());
     let waiting = if cx.st.typing.is_some() {
         Waiting::Typing
     } else if cx.st.armed.is_some() {
@@ -331,40 +456,42 @@ fn draw(cx: &mut Cx, ui: &mut Ui, screen: &Screen, full: Rect) {
         Waiting::No
     };
     // In an overlay the hints are about its focused item.
-    let about = match &screen.over {
+    let about = match over {
         Some(Over::List(l)) => l
             .items
             .iter()
             .find_map(|i| match i {
-                ListItem::Row(r) if Some(rows::row_id(&r.id, true)) == cx.st.over.focused() => Some(Focused::Row(r)),
+                ListItem::Row(r) if Some(rows::row_id(&r.0.id, true)) == cx.st.over.focused() => {
+                    Some(Focused::Row(&r.0))
+                }
                 _ => None,
             })
             .unwrap_or(Focused::Nothing),
         Some(Over::Question(_)) => Focused::Nothing,
         None => focused,
     };
-    let bar = hints::bar(screen, about, cx.st.source, waiting);
+    let bar = hints::bar(layout, over, about, cx.st.source, waiting);
     let row = match focused {
         Focused::Row(r) => Some(r),
         _ => None,
     };
     // While something lies over the page, the hint bar is drawn over it.
-    let under = if screen.over.is_some() { hints::Bar::default() } else { bar.clone() };
-    match &screen.layout {
+    let under = if over.is_some() { hints::Bar::default() } else { bar.clone() };
+    match layout {
         Layout::Side(p) => side::show(cx, ui, p, under, full),
         Layout::Page(p) => page::show(cx, ui, p, row, under, full),
         Layout::Dock(d) => dock::show(cx, ui, d, full),
         Layout::Steps(p) => steps::show(cx, ui, p, under, full),
     }
-    if let Some(over) = &screen.over {
+    if let Some(over) = over {
         match over {
             Over::List(l) => over::list(cx, ui, l, full),
             Over::Question(q) => over::question(cx, ui, q, full),
         }
         // The hint bar stays above the dimmer.
-        let r = match &screen.layout {
-            Layout::Page(_) | Layout::Steps(_) => Some((full, 24.0)),
-            Layout::Side(_) => Some((side::panel_rect(full, cx.s), 20.0)),
+        let r = match layout {
+            Layout::Page(_) | Layout::Steps(_) => Some((full, grid::HINT_PAD)),
+            Layout::Side(_) => Some((side::panel_rect(full, cx.s), grid::SIDE_INSET + grid::SIDE_NAME_PAD)),
             Layout::Dock(_) => None,
         };
         if let Some((r, pad)) = r {
@@ -374,49 +501,48 @@ fn draw(cx: &mut Cx, ui: &mut Ui, screen: &Screen, full: Rect) {
     }
     let time = cx.time;
     cx.st.toasts.retain(|t| time - t.1 < t.0.life());
-    let top = match &screen.layout {
+    let top = match layout {
         Layout::Page(_) | Layout::Steps(_) => grid::BAR_H + 10.0,
         Layout::Dock(_) => 64.0,
-        Layout::Side(_) => 16.0,
+        Layout::Side(_) => grid::TOAST_PAD,
     };
-    let mut at = full.min + egui::vec2(16.0, top) * cx.s;
-    let room = match &screen.layout {
-        Layout::Side(_) => full.width() - (grid::SIDE_W + 32.0) * cx.s,
-        _ => (full.width() - 32.0 * cx.s).min(640.0 * cx.s),
+    let mut at = full.min + egui::vec2(grid::TOAST_PAD, top) * cx.s;
+    let room = match layout {
+        Layout::Side(_) => full.width() - (grid::SIDE_W + 2.0 * grid::TOAST_PAD) * cx.s,
+        _ => (full.width() - 2.0 * grid::TOAST_PAD * cx.s).min(grid::TOAST_W * cx.s),
     };
     for (t, _) in cx.st.toasts.clone() {
         at.y += over::toast(cx, ui, &t, at, room) + 8.0 * cx.s;
     }
 }
 
-/// This frame's presses, from the pad, the keyboard and hint bar clicks.
-fn gather(cx: &mut Cx, ctx: &Context, input: &Input, typing: bool) -> (Vec<Press>, String, usize) {
-    let mut presses = std::mem::take(&mut cx.st.queued);
+/// This frame's presses, from the pad, the keyboard and hint bar clicks,
+/// each with whether it is a held key repeating; and whether any key was
+/// heard.
+fn gather(cx: &mut Cx, ctx: &Context, input: &Input, typing: bool) -> (Vec<(Press, bool)>, bool) {
+    let mut presses: Vec<(Press, bool)> = std::mem::take(&mut cx.st.queued).into_iter().map(|p| (p, false)).collect();
     if !input.pad.is_empty() {
         cx.st.source = Source::Pad;
-        presses.extend(input.pad.iter().map(|&n| Press::from_nav(n)));
+        presses.extend(input.pad.iter().map(|&n| (Press::from_nav(n), input.pad_repeat)));
     }
-    let (mut text, mut erased, mut keys) = (String::new(), 0, false);
+    let (mut heard, mut keys) = (false, false);
     ctx.input(|i| {
+        // Keys still down from a wait that has ended: nothing until all are up.
+        cx.st.swallow.retain(|k| i.keys_down.contains(k));
+        let deaf = !cx.st.swallow.is_empty();
         for e in &i.events {
             match e {
                 egui::Event::Key { key, pressed: true, repeat, modifiers, .. } => {
-                    keys = true;
-                    if *key == egui::Key::Backspace {
-                        erased += 1;
-                    }
-                    let Some(p) = Press::from_key(*key, *modifiers) else { continue };
+                    (heard, keys) = (true, true);
+                    let Some(p) = Press::from_key(*key, *modifiers).filter(|_| !deaf) else { continue };
                     // Letters are text while typing; only moving repeats.
                     let moves = matches!(p, Press::Up | Press::Down | Press::Left | Press::Right);
                     let letter = matches!(p, Press::SaveFor | Press::Tune | Press::Options | Press::Find);
                     if (!*repeat || moves) && !(typing && letter) {
-                        presses.push(p);
+                        presses.push((p, *repeat));
                     }
                 }
-                egui::Event::Text(t) => {
-                    keys = true;
-                    text.push_str(t);
-                }
+                egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Cut => (heard, keys) = (true, true),
                 egui::Event::PointerButton { pressed: true, .. } => keys = true,
                 _ => {}
             }
@@ -425,60 +551,54 @@ fn gather(cx: &mut Cx, ctx: &Context, input: &Input, typing: bool) -> (Vec<Press
     if keys {
         cx.st.source = Source::Keys;
     }
-    (presses, text, erased)
+    (presses, heard)
 }
 
-/// Act on this frame's presses; those that move the focus go to it.
-fn presses(cx: &mut Cx, ctx: &Context, screen: &Screen, input: &Input) {
-    let query = match &screen.over {
-        Some(Over::List(l)) => l.query.clone(),
-        _ => None,
-    };
-    // A click elsewhere ends typing into a row, and disarms one.
+/// Act on this frame's presses, in the order they came.
+fn presses(cx: &mut Cx, ctx: &Context, layout: &Layout, over: Option<&Over>, input: &Input, fresh: bool) {
+    cx.st.focus.begin(&[]);
+    cx.st.over.begin(&[]);
+    let query = matches!(over, Some(Over::List(l)) if l.query.is_some());
+    // A click elsewhere ends typing into a row, and disarms one; so does the
+    // row becoming unavailable.
     let on = cx.st.focus.focused();
-    if cx.st.typing.as_ref().is_some_and(|t| on != Some(rows::row_id(&t.0, false))) {
+    let gone = |id: &str| {
+        on != Some(rows::row_id(id, false)) || rows_of(layout).iter().any(|r| r.id == id && r.unavailable.is_some())
+    };
+    if cx.st.typing.as_ref().is_some_and(|t| gone(&t.0)) {
         cx.st.typing = None;
     }
-    if cx.st.armed.as_ref().is_some_and(|a| on != Some(rows::row_id(&a.0, false))) {
+    if cx.st.armed.as_ref().is_some_and(|a| gone(&a.0)) {
         cx.st.armed = None;
     }
-    let typing = cx.st.typing.is_some() || query.is_some();
-    let (presses, text, erased) = gather(cx, ctx, input, typing);
-    let edit = |s: &mut String| {
-        for _ in 0..erased {
-            s.pop();
-        }
-        s.extend(text.chars().filter(|c| !c.is_control()));
-    };
+    // The press that brought the screen up, and any left over from before.
+    if fresh {
+        return;
+    }
+    let typing = cx.st.typing.is_some() || query;
+    let (mut presses, heard) = gather(cx, ctx, input, typing);
 
-    // Typing into a Text row takes everything.
-    if let Some((id, mut value)) = cx.st.typing.take() {
-        edit(&mut value);
-        if erased > 0 || !text.is_empty() {
+    // Typing into a Text row: the field has the keys; Enter and Esc end it.
+    if let Some((id, _)) = &cx.st.typing {
+        if heard {
             cx.st.typed = cx.time;
         }
         // Like every wait, it ends by itself: after 10 s with no key.
-        let mut keep = cx.time - cx.st.typed < WAIT;
-        for p in &presses {
-            match p {
-                Press::Accept if keep => {
-                    cx.out.push(Event::Set(id.clone(), Value::Text(value.clone())));
-                    keep = false;
-                }
-                Press::Back => keep = false,
-                _ => {}
-            }
+        if cx.time - cx.st.typed >= WAIT {
+            ctx.memory_mut(|m| m.surrender_focus(field::field_id(id)));
+            cx.st.typing = None;
+        } else {
+            cx.typed = presses.iter().find_map(|(p, _)| match p {
+                Press::Accept => Some(true),
+                Press::Back => Some(false),
+                _ => None,
+            });
         }
-        if keep {
-            cx.st.typing = Some((id, value));
-        }
-        cx.st.focus.begin(&[]);
-        cx.st.over.begin(&[]);
         return;
     }
 
     // Listening for an input: only cancelling gets through.
-    let listening = rows_of(screen).into_iter().find_map(|r| match &r.control {
+    let listening = rows_of(layout).into_iter().find_map(|r| match &r.control {
         Control::Binding { listening: Some(l), .. } => Some((r.id.clone(), l.hold_back)),
         _ => None,
     });
@@ -486,25 +606,27 @@ fn presses(cx: &mut Cx, ctx: &Context, screen: &Screen, input: &Input) {
         let since = cx.st.listening.as_ref().filter(|x| x.0 == id).map_or(cx.time, |x| x.1);
         cx.st.listening = Some((id.clone(), since));
         let held = input.back_held >= HOLD_BACK;
-        let back = presses.contains(&Press::Back);
+        let back = presses.iter().any(|p| p.0 == Press::Back);
         // B may be the button wanted: the pad's short press is the caller's.
         let cancel = if hold_back && cx.st.source == Source::Pad { held } else { back };
         if cancel || cx.time - since >= WAIT {
             cx.out.push(Event::CancelListen(id));
         }
-        cx.st.focus.begin(&[]);
         return;
     }
-    cx.st.listening = None;
+    // The wait just ended: what ended it is not also a press here.
+    if cx.st.listening.take().is_some() {
+        cx.st.swallow = ctx.input(|i| i.keys_down.iter().copied().collect());
+        return;
+    }
 
-    let mut presses = presses;
     if let Some((id, since)) = cx.st.armed.clone() {
         if cx.time - since >= WAIT {
             cx.st.armed = None;
-        } else if let Some(&p) = presses.first() {
+        } else if let Some(&(p, repeat)) = presses.first() {
             cx.st.armed = None;
             match p {
-                Press::Accept => {
+                Press::Accept if !repeat => {
                     cx.out.push(Event::Activate(id));
                     presses.remove(0);
                 }
@@ -516,58 +638,61 @@ fn presses(cx: &mut Cx, ctx: &Context, screen: &Screen, input: &Input) {
         }
     }
 
-    let mut moves = Vec::new();
-    if screen.over.is_some() {
-        for p in presses {
+    let typed_keys = cx.st.source == Source::Keys;
+    for (p, repeat) in presses {
+        if over.is_some() {
             match p {
                 Press::Back => {
                     if cx.st.open.take().is_none() {
                         cx.out.push(Event::Close);
                     }
                 }
-                _ => moves.extend(p.focus_nav()),
+                // Left and right move Search's caret.
+                Press::Left | Press::Right if query && typed_keys => {}
+                _ => {
+                    if let Some(n) = p.focus_nav() {
+                        cx.st.over.apply(n, repeat);
+                    }
+                }
+            }
+        } else {
+            match p.focus_nav() {
+                Some(n) => {
+                    cx.st.focus.apply(n, repeat);
+                }
+                None => page_press(cx, layout, p),
             }
         }
-        if let Some(q) = query {
-            let mut new = q.clone();
-            edit(&mut new);
-            if new != q {
-                cx.out.push(Event::Query(new));
-            }
-        }
-        cx.st.over.begin(&moves);
-        cx.st.focus.begin(&[]);
-        return;
     }
-    for p in presses {
-        match p.focus_nav() {
-            Some(n) => moves.push(n),
-            None => page_press(cx, screen, p),
-        }
-    }
-    cx.st.focus.begin(&moves);
 }
 
 /// A press that is not a move, on the page itself.
-fn page_press(cx: &mut Cx, screen: &Screen, p: Press) {
-    let row = match focused_of(screen, cx.st.focus.focused()) {
+fn page_press(cx: &mut Cx, layout: &Layout, p: Press) {
+    // A dock action's own press is that action, whatever has focus.
+    if let Layout::Dock(dock) = layout {
+        if let Some(i) = dock.actions.iter().position(|a| a.1 == Some(p)).filter(|_| !dock.hidden) {
+            cx.out.push(Event::DockAction(i));
+            return;
+        }
+    }
+    let row = match focused_of(layout, cx.st.focus.focused()) {
         Focused::Row(r) => Some(r),
         _ => None,
     };
     let usable = row.filter(|r| r.unavailable.is_none());
-    let step = |at: usize, d: i32, n: usize| rows::wrap(at, d, n);
+    let turn = |at: usize, d: i32, n: usize| rows::step(at, d, n, false);
     let d = if matches!(p, Press::SectionPrev | Press::SubPrev) { -1 } else { 1 };
-    match (p, &screen.layout) {
+    match (p, layout) {
         (Press::Back, _) => cx.out.push(Event::Back),
         (Press::SectionPrev | Press::SectionNext, Layout::Page(page)) if page.sections.len() > 1 => {
-            cx.out.push(Event::Section(step(page.section, d, page.sections.len())))
+            cx.out.push(Event::Section(turn(page.section, d, page.sections.len())))
         }
         (Press::SubPrev | Press::SubNext, Layout::Page(page)) if page.sub_tabs.len() > 1 => {
-            cx.out.push(Event::SubTab(step(page.sub_tab, d, page.sub_tabs.len())))
+            cx.out.push(Event::SubTab(turn(page.sub_tab, d, page.sub_tabs.len())))
         }
         // In the dock LB and RB change tab, and Y hides.
         (Press::SectionPrev | Press::SectionNext, Layout::Dock(dock)) if dock.tabs.len() > 1 => {
-            cx.out.push(Event::SubTab(step(dock.tab, d, dock.tabs.len())))
+            cx.out.push(Event::SubTab(turn(dock.tab, d, dock.tabs.len())))
         }
         (Press::Extra | Press::Tune, Layout::Dock(dock)) => cx.out.push(Event::DockHidden(!dock.hidden)),
         (Press::SaveFor, _) => {

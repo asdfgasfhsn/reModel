@@ -19,8 +19,9 @@ pub(super) fn take(ui: &mut Ui, h: f32) -> Rect {
 pub(super) fn heading(cx: &mut Cx, ui: &mut Ui, title: &str, first: bool, style: Style) {
     let above = if first { 2.0 } else { 16.0 };
     let r = take(ui, (above + grid::TEXT * grid::LINE + 8.0) * cx.s);
+    // Scrolled into view with the row under it.
+    cx.st.focus.lead = Some(r);
     let pad = if style == Style::Side { grid::SIDE_NAME_PAD } else { grid::NAME_PAD };
-    let pad = if style == Style::StepInfo { 4.0 } else { pad };
     let line = Rect::from_min_max(pos2(r.left(), r.top() + above * cx.s), pos2(r.right(), r.bottom() - 8.0 * cx.s));
     let mut pen = Pen::new(ui, cx.s, cx.log);
     let x = r.left() + pad * cx.s;
@@ -35,7 +36,9 @@ pub(super) fn heading(cx: &mut Cx, ui: &mut Ui, title: &str, first: bool, style:
         Role::Heading,
         r,
     );
-    pen.log.headings.push(x);
+    if cfg!(test) {
+        pen.log.headings.push(x);
+    }
 }
 
 /// A list of groups, one under another: headings, rows, cards.
@@ -125,10 +128,10 @@ fn presets(cx: &mut Cx, ui: &mut Ui, row: &Row, cards: &[Card], at: usize) {
     }
     let mut to = at;
     if hit.steps != 0 {
-        to = rows::wrap(at, hit.steps, cards.len());
+        to = rows::step(at, hit.steps, cards.len(), hit.held);
     }
     if hit.accepted {
-        to = rows::wrap(at, 1, cards.len());
+        to = rows::step(at, 1, cards.len(), false);
     }
     if let Some(p) = hit.clicked {
         to = (0..cards.len()).find(|&i| rect_of(i).contains(p)).unwrap_or(to);
@@ -215,6 +218,8 @@ fn device(cx: &mut Cx, ui: &mut Ui, d: &Device) {
     }
     let mut left = pos2(x, card.bottom() - (10.0 + grid::BUTTON_H) * s);
     for (i, label) in buttons.iter().enumerate() {
+        // The whole card comes into view with its button.
+        cx.st.focus.lead = Some(cx.st.focus.lead.map_or(card, |l| l.union(card)));
         let (w, pressed) = button(cx, ui, device_button_id(&d.id, i), label, left, false, card);
         left.x += w + 8.0 * s;
         if pressed {
@@ -267,19 +272,21 @@ fn slot(cx: &mut Cx, ui: &mut Ui, slot: &Slot) {
         }
     }
     let end = r.right() - grid::SIDE_VALUE_PAD * s;
-    pen.log.rows.push(log::Row {
-        id: slot.id.clone(),
-        kind: "slot",
-        rect: r,
-        name_left: x,
-        name_right: x,
-        name_baseline: r.top() + 27.0 * s,
-        value_start: end,
-        value_end: end,
-        value_baseline: None,
-        mark_start: None,
-        mark_end: None,
-    });
+    if cfg!(test) {
+        pen.log.rows.push(log::Row {
+            id: slot.id.clone(),
+            kind: "slot",
+            rect: r,
+            name_left: x,
+            name_right: x,
+            name_baseline: r.top() + 27.0 * s,
+            value_start: end,
+            value_end: end,
+            value_baseline: None,
+            mark_start: None,
+            mark_end: None,
+        });
+    }
     if hit.accepted || hit.clicked.is_some() {
         cx.out.push(Event::Slot(slot.id.clone()));
     }

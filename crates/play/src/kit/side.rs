@@ -25,7 +25,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
     p.rect_filled(panel, 0.0, pen::PANEL);
     p.vline(panel.left(), panel.y_range(), egui::Stroke::new(1.0, pen::EDGE));
     // The rows are 10 in from the panel; the headings stand on their names.
-    let edge = panel.left() + (10.0 + grid::SIDE_NAME_PAD) * s;
+    let edge = panel.left() + (grid::SIDE_INSET + grid::SIDE_NAME_PAD) * s;
     let foot = screen.bottom() - grid::HINT_H * s;
     {
         let mut pen = Pen::new(ui, s, cx.log);
@@ -46,13 +46,14 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
         pen.text(&side.version, dim, At::Left, edge, foot - 14.0 * s, Some(room), Role::Other, panel);
     }
     let area = Rect::from_min_max(
-        pos2(panel.left() + (10.0 - LIST_PAD) * s, panel.top() + (84.0 - LIST_PAD) * s),
-        pos2(panel.right() - (10.0 - LIST_PAD) * s, foot - 36.0 * s),
+        pos2(panel.left() + (grid::SIDE_INSET - LIST_PAD) * s, panel.top() + (84.0 - LIST_PAD) * s),
+        pos2(panel.right() - (grid::SIDE_INSET - LIST_PAD) * s, foot - 36.0 * s),
     );
     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
         ui.set_clip_rect(area);
         cx.st.focus.scroll_area("kit-side").tight().show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            cx.st.focus.origin = Some(ui.cursor().min);
             for (i, block) in side.blocks.iter().enumerate() {
                 if i > 0 {
                     let gap = parts::take(ui, 17.0 * s);
@@ -66,5 +67,6 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
         });
     });
     let r = Rect::from_min_max(pos2(panel.left(), foot), screen.max);
-    bar::hint_bar(cx, ui, r, panel.left() + 20.0 * s, hint.hints, &hint.note);
+    // Under the names.
+    bar::hint_bar(cx, ui, r, edge, hint.hints, &hint.note);
 }

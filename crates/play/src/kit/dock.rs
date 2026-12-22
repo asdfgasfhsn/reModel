@@ -11,9 +11,23 @@ use super::state::Hit;
 use super::{detail, Cx, Event, Press, Source, Value};
 use egui::{pos2, vec2, Color32, Id, Rect, Sense, Ui};
 
-/// The egui id of a button on the dock bar.
-pub fn button_id(name: &str) -> Id {
-    Id::unique(("kit-dock", name))
+/// The egui id of a button on the dock bar. By what it does, not what it
+/// says: the hidden dock's Back is not the bar's.
+fn button_id(does: &Does, hidden: bool) -> Id {
+    let which = match does {
+        Does::Hide => ("hide", 0),
+        Does::Show => ("show", 0),
+        Does::Tab(i) => ("tab", *i),
+        Does::Action(i) => ("action", *i),
+        Does::Back => ("back", 0),
+    };
+    Id::unique(("kit-dock", which, hidden))
+}
+
+/// The focus's id for the bar's action `i`.
+#[cfg(test)]
+pub fn action_id(i: usize) -> Id {
+    button_id(&Does::Action(i), false)
 }
 
 const FILL: Color32 = Color32::from_rgba_unmultiplied_const(6, 9, 16, 209);
@@ -54,7 +68,7 @@ fn button(cx: &mut Cx, ui: &mut Ui, b: &Button, left: egui::Pos2, measure: bool)
         return (w, false);
     }
     let r = Rect::from_min_size(left, vec2(w, grid::DOCK_BUTTON_H * s));
-    let resp = ui.interact(r, button_id(&b.label), Sense::CLICK);
+    let resp = ui.interact(r, button_id(&b.does, cx.st.page == "hidden"), Sense::CLICK);
     let hit = if cx.takes(false) { cx.st.hit(ui, &resp, false, false) } else { Hit::default() };
     let mut pen = Pen::new(ui, s, cx.log);
     if b.on {
@@ -112,7 +126,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, dock: &Dock, screen: Rect) {
             pos2(screen.right() - 14.0 * s - width, screen.bottom() - 10.0 * s - h),
             vec2(width, h),
         );
-        let pen = Pen::new(ui, s, cx.log);
+        let mut pen = Pen::new(ui, s, cx.log);
         pen.fill(r, 16.0, FILL);
         pen.outline(r, 16.0, 1.0, pen::white(31));
         run(cx, ui, &buttons, r.left() + 8.0 * s, r.top() + 4.0 * s, false);
@@ -146,7 +160,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, dock: &Dock, screen: Rect) {
         vec2(width, height),
     );
     {
-        let pen = Pen::new(ui, s, cx.log);
+        let mut pen = Pen::new(ui, s, cx.log);
         pen.fill(panel, 16.0, FILL);
         pen.outline(panel, 16.0, 1.0, pen::white(31));
     }
@@ -222,6 +236,8 @@ fn cell(cx: &mut Cx, ui: &mut Ui, row: &Row, r: Rect) {
         (Some(why), _) => why.clone(),
         (None, Control::Stepper { choices, at }) => choices.get(*at).cloned().unwrap_or_default(),
         (None, Control::Switch { names, at }) => names[(*at).min(1)].clone(),
+        (None, Control::List { choices, at }) => choices.get(*at).cloned().unwrap_or_default(),
+        (None, Control::Presets { cards, at }) => cards.get(*at).map_or_else(String::new, |c| c.title.clone()),
         (None, Control::Slider(sl)) => match &sl.named_stop {
             Some(n) if sl.value <= sl.min => n.clone(),
             _ => rows::number(sl.value, sl),
@@ -253,7 +269,8 @@ fn cell(cx: &mut Cx, ui: &mut Ui, row: &Row, r: Rect) {
     pen.arrow(left, y, -1.0, pen::CYAN);
     pen.arrow(right, y, 1.0, pen::CYAN);
     let mut d = hit.steps + hit.accepted as i32;
-    if let Some(p) = hit.clicked {
+    // The name's line only focuses; the value's line changes.
+    if let Some(p) = hit.clicked.filter(|p| p.y >= r.center().y) {
         let back = p.x >= left - 12.0 * s && p.x < left + 19.0 * s;
         d += if back { -1 } else { 1 };
     }
@@ -261,11 +278,16 @@ fn cell(cx: &mut Cx, ui: &mut Ui, row: &Row, r: Rect) {
         return;
     }
     let id = row.id.clone();
-    match &row.control {
-        Control::Stepper { choices, at } => {
-            cx.out.push(Event::Set(id, Value::Index(rows::wrap(*at, d, choices.len()))))
+    let mut index = |at: usize, n: usize| {
+        let to = rows::step(at, d, n, hit.held);
+        if to != at {
+            cx.out.push(Event::Set(id.clone(), Value::Index(to)));
         }
-        Control::Switch { at, .. } => cx.out.push(Event::Set(id, Value::Index(rows::wrap(*at, d, 2)))),
+    };
+    match &row.control {
+        Control::Stepper { choices, at } | Control::List { choices, at } => index(*at, choices.len()),
+        Control::Switch { at, .. } => index(*at, 2),
+        Control::Presets { cards, at } => index(*at, cards.len()),
         Control::Slider(sl) => {
             let to = rows::quantize(sl.value + d as f32 * sl.step, sl);
             if to != sl.value {

@@ -2,7 +2,7 @@
 //! it.
 
 use super::bar::{cap, Cap, Hint, Rank};
-use super::spec::{Control, Layout, ListItem, Over, Row, Scope, Screen};
+use super::spec::{BackTo, Control, Layout, ListItem, Over, Row, Scope};
 use super::{Press, Source};
 
 /// The hint bar's entries and the note at its right.
@@ -36,8 +36,8 @@ fn hint(caps: Vec<Cap>, what: &str, press: Option<Press>, rank: Rank) -> Hint {
     Hint { caps, what: what.into(), press, rank }
 }
 
-/// The entries for `screen` with `focused` focused.
-pub fn bar(screen: &Screen, focused: Focused, source: Source, waiting: Waiting) -> Bar {
+/// The entries for `layout` (under `over`) with `focused` focused.
+pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Source, waiting: Waiting) -> Bar {
     let pad = source == Source::Pad;
     let one = |press: Press, what: &str, rank| hint(vec![cap(press, source)], what, Some(press), rank);
     let back = |what: &str| one(Press::Back, what, Rank::Last);
@@ -58,13 +58,7 @@ pub fn bar(screen: &Screen, focused: Focused, source: Source, waiting: Waiting) 
         Waiting::No => {}
     }
     if let Focused::Row(Row { control: Control::Binding { listening: Some(l), .. }, .. }) = focused {
-        let ends: &'static str = match l.ends_with.as_str() {
-            "Any pedal or button" => "Any pedal or button",
-            "Any button or stick" => "Any button or stick",
-            "Any key" => "Any key",
-            _ => "Any input",
-        };
-        h.push(hint(vec![Cap::Key(ends)], "sets it", None, Rank::Normal));
+        h.push(hint(vec![Cap::Key(l.ends_with.words())], "sets it", None, Rank::Normal));
         if pad && l.hold_back {
             h.push(hint(vec![Cap::B], "Hold to cancel", Some(Press::Back), Rank::Last));
         } else {
@@ -73,7 +67,7 @@ pub fn bar(screen: &Screen, focused: Focused, source: Source, waiting: Waiting) 
         out.note = "Stops by itself after 10 s".into();
         return out;
     }
-    match &screen.over {
+    match over {
         Some(Over::Question(_)) => {
             h.push(hint(vec![Cap::Arrows], "Button", Some(Press::Right), Rank::Normal));
             h.push(one(Press::Accept, "Choose", Rank::Normal));
@@ -92,11 +86,11 @@ pub fn bar(screen: &Screen, focused: Focused, source: Source, waiting: Waiting) 
         }
         None => {}
     }
-    let (sections, sub_tabs) = match &screen.layout {
+    let (sections, sub_tabs) = match layout {
         Layout::Page(p) => (p.sections.len() > 1, p.sub_tabs.len() > 1),
         _ => (false, false),
     };
-    if matches!(screen.layout, Layout::Page(_)) {
+    if matches!(layout, Layout::Page(_)) {
         h.push(hint(vec![Cap::UpDown], "Row", Some(Press::Down), Rank::Normal));
     }
     let change = |what| hint(vec![Cap::Arrows], what, Some(Press::Right), Rank::Normal);
@@ -106,7 +100,7 @@ pub fn bar(screen: &Screen, focused: Focused, source: Source, waiting: Waiting) 
                 Control::Stepper { .. } | Control::Switch { .. } | Control::Slider(_) | Control::Presets { .. } => {
                     h.push(change("Change"));
                     // The Esc panel names A too: most of its rows use it.
-                    if matches!(screen.layout, Layout::Side(_)) && !matches!(row.control, Control::Slider(_)) {
+                    if matches!(layout, Layout::Side(_)) && !matches!(row.control, Control::Slider(_)) {
                         h.push(one(Press::Accept, "Select", Rank::Normal));
                     }
                 }
@@ -130,7 +124,7 @@ pub fn bar(screen: &Screen, focused: Focused, source: Source, waiting: Waiting) 
             if row.scope == Scope::PerGame {
                 h.push(one(Press::SaveFor, "Save for…", Rank::Normal));
             }
-            if row.dock && !matches!(screen.layout, Layout::Dock(_)) {
+            if row.dock && !matches!(layout, Layout::Dock(_)) {
                 let press = if pad { Press::Extra } else { Press::Tune };
                 h.push(one(press, "Tune over the game", Rank::First));
             }
@@ -153,9 +147,9 @@ pub fn bar(screen: &Screen, focused: Focused, source: Source, waiting: Waiting) 
     if sub_tabs {
         h.push(pair(Press::SubPrev, Press::SubNext, "Tab"));
     }
-    match &screen.layout {
+    match layout {
         Layout::Dock(_) => h.push(back("Back")),
-        Layout::Side(s) => h.push(back(if s.heading == "Paused" { "Resume" } else { "Back" })),
+        Layout::Side(s) => h.push(back(if s.back == BackTo::Resume { "Resume" } else { "Back" })),
         Layout::Steps(s) => h.push(back(if s.at == 0 { "Leave" } else { "Previous step" })),
         Layout::Page(_) => h.push(back("Back")),
     }

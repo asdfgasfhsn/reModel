@@ -4,9 +4,10 @@
 use super::grid::{self, Style};
 use super::log::Role;
 use super::pen::{self, look, At, Face, Pen};
-use super::spec::{Control, Entry, StepBlock, Steps, TextBlock};
+use super::spec::{StepBlock, Steps, TextBlock};
 use super::state::{Hit, STEP_GUARD};
 use super::{bar, detail, hints, parts, Cx, Event};
+use crate::focus::LIST_PAD;
 use egui::{pos2, vec2, Id, Rect, Sense, Ui, UiBuilder};
 
 /// The egui id of a step's button.
@@ -23,7 +24,7 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, steps: &Steps, hint: hints::Bar, sc
     let s = cx.s;
     ui.painter().rect_filled(screen, 0.0, pen::BG);
     let narrow = cx.narrow;
-    let side = if narrow { 20.0 } else { 32.0 };
+    let side = if narrow { grid::STEPS_PAD_NARROW } else { grid::STEPS_PAD };
     let top = Rect::from_min_size(screen.min, vec2(screen.width(), grid::BAR_H * s));
     let foot = screen.bottom() - grid::HINT_H * s;
     {
@@ -42,15 +43,19 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, steps: &Steps, hint: hints::Bar, sc
             pen.text(&steps.who, dim, At::Right, right, base, Some(right - end), Role::Other, top);
         }
     }
-    let width = (screen.width() - 2.0 * side * s).min((grid::STEPS_W - 64.0) * s);
+    let width = (screen.width() - 2.0 * side * s).min((grid::STEPS_W - 2.0 * grid::STEPS_PAD) * s);
     let left = screen.center().x - width / 2.0;
-    let area = Rect::from_min_max(pos2(left - 6.0 * s, top.bottom()), pos2(left + width + 6.0 * s, foot - 4.0 * s));
+    let area =
+        Rect::from_min_max(pos2(left - LIST_PAD * s, top.bottom()), pos2(left + width + LIST_PAD * s, foot - 4.0 * s));
     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
         ui.set_clip_rect(area);
-        cx.st.focus.scroll_area("kit-steps").tight().on(pen::BG).show(ui, |ui| body(cx, ui, steps, width));
+        cx.st.focus.scroll_area("kit-steps").tight().on(pen::BG).show(ui, |ui| {
+            cx.st.focus.origin = Some(ui.cursor().min);
+            body(cx, ui, steps, width)
+        });
     });
     let r = Rect::from_min_max(pos2(screen.left(), foot), screen.max);
-    bar::hint_bar(cx, ui, r, r.left() + 24.0 * s, hint.hints, &hint.note);
+    bar::hint_bar(cx, ui, r, r.left() + grid::HINT_PAD * s, hint.hints, &hint.note);
 }
 
 /// Prompt, lead, columns, buttons and note.
@@ -61,15 +66,18 @@ fn body(cx: &mut Cx, ui: &mut Ui, steps: &Steps, width: f32) {
     let start = ui.cursor().min;
     let left = start.x + ((ui.available_width() - width) / 2.0).max(0.0);
     let mut y = start.y + if narrow { 10.0 } else { 16.0 } * s;
+    // All the text stands on one edge, that of the rows' names.
+    let edge = left + grid::NAME_PAD * s;
+    let text_w = width - (grid::NAME_PAD + grid::VALUE_PAD) * s;
     {
         let mut pen = Pen::new(ui, s, cx.log);
         let within = Rect::from_x_y_ranges(left..=left + width, start.y..=f32::MAX);
         let size = if narrow { 23.0 } else { 26.0 };
         let prompt = look(size, Face::Bold, pen::TEXT);
-        y = detail::paragraph(&mut pen, &steps.prompt, prompt, pos2(left, y), width, 2, within, Role::Other) + 6.0 * s;
+        y = detail::paragraph(&mut pen, &steps.prompt, prompt, pos2(edge, y), text_w, 2, within, Role::Other) + 6.0 * s;
         let lead = look(17.0, Face::Regular, pen::TEXT_2);
-        let w = width.min(720.0 * s);
-        y = detail::paragraph(&mut pen, &steps.lead, lead, pos2(left, y), w, 3, within, Role::Help);
+        let w = text_w.min(720.0 * s);
+        y = detail::paragraph(&mut pen, &steps.lead, lead, pos2(edge, y), w, 3, within, Role::Help);
     }
     y += if narrow { 10.0 } else { 18.0 } * s;
     let n = steps.columns.len().max(1);
@@ -106,7 +114,7 @@ fn body(cx: &mut Cx, ui: &mut Ui, steps: &Steps, width: f32) {
     }
     let mut pen = Pen::new(ui, s, cx.log);
     let dim = look(grid::TEXT, Face::Regular, pen::TEXT_DIM);
-    y = detail::paragraph(&mut pen, &steps.note, dim, pos2(left, y), width, 2, within, Role::Other);
+    y = detail::paragraph(&mut pen, &steps.note, dim, pos2(edge, y), text_w, 2, within, Role::Other);
     // What the scroll area has to hold.
     ui.allocate_rect(Rect::from_min_max(start, pos2(start.x + 1.0, y + 8.0 * s)), Sense::hover());
 }
@@ -125,11 +133,7 @@ fn block(cx: &mut Cx, ui: &mut Ui, block: &StepBlock) {
             if let Some(title) = &group.title {
                 // The heading stands on the names below it: flat Info rows
                 // and rows that take focus have different ones.
-                let flat = group
-                    .entries
-                    .iter()
-                    .all(|e| matches!(e, Entry::Row(r) if matches!(r.control, Control::Info { .. })));
-                parts::heading(cx, ui, title, true, if flat { Style::StepInfo } else { Style::Page });
+                parts::heading(cx, ui, title, true, Style::Page);
             }
             for entry in &group.entries {
                 parts::entry(cx, ui, entry, Style::StepInfo);
@@ -143,7 +147,7 @@ fn block(cx: &mut Cx, ui: &mut Ui, block: &StepBlock) {
 /// Read-only text that scrolls. It takes focus; left and right page it.
 fn text_block(cx: &mut Cx, ui: &mut Ui, t: &TextBlock) {
     let s = cx.s;
-    let shown = if cx.narrow { 3 } else { 8 };
+    let shown = if cx.narrow { grid::TEXT_LINES_NARROW } else { grid::TEXT_LINES };
     let line = grid::TEXT * grid::LINE;
     let r = parts::take(ui, (12.0 + line + 8.0 + shown as f32 * line + 12.0) * s);
     let resp = ui.interact(r, text_id(&t.id), Sense::CLICK);
@@ -152,8 +156,11 @@ fn text_block(cx: &mut Cx, ui: &mut Ui, t: &TextBlock) {
     let mut at = cx.st.scrolled.get(&t.id).copied().unwrap_or(0) as i64;
     at += (hit.steps * shown as i32) as i64;
     if resp.hovered() {
-        let wheel = ui.input(|i| i.smooth_scroll_delta().y);
-        at -= (wheel / (line * s)).round() as i64;
+        // The wheel turns in points: keep what is not yet a line.
+        cx.st.wheel -= ui.input(|i| i.smooth_scroll_delta().y) / (line * s);
+        let whole = cx.st.wheel.trunc();
+        cx.st.wheel -= whole;
+        at += whole as i64;
     }
     let at = (at.max(0) as usize).min(max);
     cx.st.scrolled.insert(t.id.clone(), at);
@@ -162,7 +169,7 @@ fn text_block(cx: &mut Cx, ui: &mut Ui, t: &TextBlock) {
     if hit.focused {
         pen.focus(r, grid::RADIUS, false);
     }
-    let x = r.left() + 16.0 * s;
+    let x = r.left() + grid::NAME_PAD * s;
     let head = look(grid::TEXT, Face::Semi, pen::TEXT_DIM);
     pen.text(&t.title.to_uppercase(), head, At::Left, x, r.top() + 28.0 * s, None, Role::Heading, r);
     let top = r.top() + (12.0 + line + 8.0) * s;
@@ -184,6 +191,7 @@ fn text_block(cx: &mut Cx, ui: &mut Ui, t: &TextBlock) {
 fn busy(cx: &mut Cx, ui: &mut Ui, what: &str) {
     let s = cx.s;
     let r = parts::take(ui, 32.0 * s);
+    let r = r.with_min_x(r.left() + grid::NAME_PAD * s);
     let t = (cx.time / 1.4).fract() as f32;
     let mut pen = Pen::new(ui, s, cx.log);
     let track = Rect::from_min_size(pos2(r.left(), r.center().y - 3.0 * s), vec2(120.0 * s, 6.0 * s));
