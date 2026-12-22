@@ -729,15 +729,32 @@ impl Menu {
         }
     }
 
-    /// Draw the menu (when open) and the notices; `navs` are the pad's
-    /// this frame.
+    /// [`Menu::ui_with`] without the player's devices.
+    #[cfg(test)]
     pub fn ui(
         &mut self,
         ctx: &egui::Context,
         settings: &mut GameSettings,
         prefs: Prefs,
         view: &View,
+        bindings: Option<&mut Bindings>,
+        navs: &[Nav],
+    ) -> Vec<Action> {
+        self.ui_with(ctx, settings, prefs, view, bindings, None, navs)
+    }
+
+    /// Draw the menu (when open) and the notices; `navs` are the pad's
+    /// this frame, `joy` the player's devices, which the settings screen's
+    /// Controls works on.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ui_with(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &mut GameSettings,
+        prefs: Prefs,
+        view: &View,
         mut bindings: Option<&mut Bindings>,
+        joy: Option<&mut crate::joy::Joy>,
         navs: &[Nav],
     ) -> Vec<Action> {
         let mut actions = Vec::new();
@@ -774,11 +791,16 @@ impl Menu {
         // The settings screen reads its own keys and presses (`Pages::feed`).
         if self.page == Page::Pages {
             let mut prefs = prefs;
-            match self.pages.show(ctx, settings, &mut prefs, view, &mut actions, &mut self.picture) {
+            let devices = joy.map(|joy| crate::pages::Devices { joy, bindings });
+            match self.pages.show(ctx, settings, &mut prefs, view, devices, &mut actions, &mut self.picture) {
                 Some(Leave::Back) if self.direct || self.system => actions.push(Action::Resume),
                 Some(Leave::Back) => self.back_to_pause(),
                 Some(Leave::To(page)) => {
                     self.go_to(page);
+                    self.from_pages = true;
+                }
+                Some(Leave::Check) => {
+                    self.open_check();
                     self.from_pages = true;
                 }
                 None => {}
@@ -842,12 +864,31 @@ impl Menu {
     pub fn open_pages(&mut self) {
         self.page = Page::Pages;
         self.direct = true;
-        self.pages.open(Default::default(), self.pad_used);
+        self.pages.open(self.first_section(), self.pad_used);
+    }
+
+    /// Where the settings screen opens: on Controls if the player was just
+    /// told of a device there.
+    fn first_section(&self) -> crate::pages::Section {
+        if self.pages.has_noticed() {
+            return crate::pages::Section::Controls;
+        }
+        Default::default()
     }
 
     /// The settings screen is up: keys and presses are its own.
     pub fn on_pages(&self) -> bool {
         self.open && self.page == Page::Pages
+    }
+
+    /// The settings screen's Controls waits for an input to bind.
+    pub fn pages_listen(&self) -> bool {
+        self.on_pages() && self.pages.listens()
+    }
+
+    /// The same, for what a pad may give (not a key).
+    pub fn pages_listen_pad(&self) -> bool {
+        self.pages_listen() && self.pages.listens_to_pads()
     }
 
     /// The settings screen has every key (a field, a list, an armed action).
@@ -1069,7 +1110,7 @@ impl Menu {
         self.from_pages = false;
         self.page = page;
         if page == Page::Pages {
-            self.pages.open(Default::default(), self.pad_used);
+            self.pages.open(self.first_section(), self.pad_used);
         }
         self.slots_focus = Focus::default();
         self.cheats_focus = Focus::default();

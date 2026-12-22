@@ -1,0 +1,375 @@
+//! The tuning: the wheel's, and what every pad has (steering feel, triggers
+//! and sticks, rumble). Each row's id is its settings key. And the player's
+//! own shortcuts, which are fixed.
+
+use super::{devices, save, setup, toast, Controls, Outcome, Sub, View};
+use crate::controls::{is_stick, Curve, Response};
+use crate::ff;
+use crate::joy::{Class, ClassSel, WheelTuning};
+use crate::kit::spec::{Control, Entry, Group, Meter, Meters, Page, Row, Slider};
+use crate::kit::Value;
+use crate::steer::{Feel, Smoothing, MAX_RATE};
+use romset::controls::RoleKind as K;
+use romset::PadAxis;
+use std::time::Instant;
+
+/// Every setting on the page.
+pub const KEYS: [&str; 19] = [
+    "steer_lock",
+    "wheel_dead",
+    "wheel_curve",
+    "gear_lever",
+    "steer_feel",
+    "steer_dead",
+    "steer_sens",
+    "steer_curve",
+    "steer_smooth",
+    "steer_turn",
+    "steer_back",
+    "pedal_dead",
+    "pedal_sens",
+    "pedal_curve",
+    "stick_dead",
+    "stick_sens",
+    "stick_curve",
+    "force_feedback",
+    "ff_gain",
+];
+
+/// The wheel's own turn: not told, one step under the least (`Joy::set_rotation`).
+const NO_TURN: f32 = 60.0;
+
+fn slider(min: f32, max: f32, step: f32, value: f32, unit: &str, stop: Option<&str>) -> Control {
+    let named_stop = stop.map(String::from);
+    Control::Slider(Slider { min, max, step, value, decimals: 0, unit: unit.into(), named_stop })
+}
+
+fn curve(id: &str, name: &str, c: Curve) -> Row {
+    let names: Vec<&str> = Curve::ALL.iter().map(|c| c.label()).collect();
+    Row::stepper(id, name, &names, Curve::ALL.iter().position(|x| *x == c).unwrap_or(0)).help(
+        "Fine and Gentle make small movements count for less, for a steadier hand. Quick makes them count for more.",
+    )
+}
+
+fn dead(id: &str, name: &str, value: u8, help: &str) -> Row {
+    Row::new(id, name, slider(0.0, Response::MAX_DEAD as f32, 1.0, value as f32, "%", None)).help(help)
+}
+
+fn response(prefix: &str, name: &str, r: Response, help: &str) -> Vec<Row> {
+    let (from, to) = (*Response::SENS.start() as f32, *Response::SENS.end() as f32);
+    vec![
+        dead(&format!("{prefix}_dead"), &format!("{name} dead zone"), r.dead, help),
+        Row::new(
+            &format!("{prefix}_sens"),
+            &format!("{name} sensitivity"),
+            slider(from, to, 5.0, r.sens as f32, "%", None),
+        )
+        .help("Over 100% reaches full before the end of the travel. Under 100% never reaches it."),
+        curve(&format!("{prefix}_curve"), &format!("{name} curve"), r.curve),
+    ]
+}
+
+/// The player's own shortcuts: what, the key, the pad's buttons, help.
+const FIXED: [(&str, &str, &str, &str); 9] = [
+    ("Esc menu", "Esc", "Select + Start", "Pause the game and open the menu."),
+    ("Quick save", "F5", "Select + R1", "Save the game as it is now."),
+    ("Quick load", "F9", "Select + L1", "Go back to the last quick save."),
+    ("Photo mode", "F8", "Select + Y", "Stop the game and look around for a picture."),
+    ("Compare steering", "F6", "Select + B", "Switch between your steering feel and Direct, to compare them."),
+    ("Performance overlay", "F7", "", "Show how fast the game runs."),
+    ("Service and Test", "F1 / F2", "", "The cabinet's own service and test buttons."),
+    ("Operator menu", "", "Select + X twice", "The cabinet's own settings."),
+    ("Full screen", "F11", "", "Fill the screen, or go back to a window."),
+];
+
+pub fn shortcuts() -> Vec<Group> {
+    let row = |(name, key, pad, help): &(&str, &str, &str, &str)| {
+        let value = [*key, *pad].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ");
+        Entry::Row(Row::info(&format!("fixed-{name}"), name, &value).help(help))
+    };
+    vec![
+        Group::new("In a game", FIXED[..5].iter().map(row).collect()),
+        Group::new("More", FIXED[5..].iter().map(row).collect()),
+    ]
+}
+
+fn upper(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// The settings' text for a row's new value.
+fn text(id: &str, value: &Value) -> Option<String> {
+    let name = |all: &[&str], i: usize| all.get(i).map(|s| s.to_string());
+    match (id, value) {
+        ("steer_feel", Value::Index(i)) => Feel::ALL.get(*i).map(|f| f.name().into()),
+        ("steer_smooth", Value::Index(i)) => Smoothing::ALL.get(*i).map(|s| s.name().into()),
+        ("gear_lever", Value::Index(i)) => name(&["latch", "gate"], *i),
+        ("force_feedback", Value::Index(i)) => name(&[ff::Mode::Off.name(), ff::Mode::Rumble.name()], *i),
+        ("ff_gain", Value::Number(n)) if *n < 1.0 => Some("auto".into()),
+        (id, Value::Index(i)) if id.ends_with("_curve") => Curve::ALL.get(*i).map(|c| c.name().into()),
+        (_, Value::Number(n)) => Some(format!("{}", n.round() as i32)),
+        _ => None,
+    }
+}
+
+impl Controls {
+    /// A row marked as set for this game, or its kind, and one that can be.
+    fn kept(&self, r: Row) -> Row {
+        match self.places.get(r.id.as_str()) {
+            Some(place) => r.changed(place),
+            None => r.saved_per_game(),
+        }
+    }
+
+    pub(super) fn pad_links(&self, v: &View) -> Vec<Entry> {
+        let t = &v.settings.tuning;
+        let on = v.settings.force_feedback == ff::Mode::Rumble;
+        let rows = [
+            Row::link("steering", "Steering feel", t.feel.label())
+                .help("How a stick steers: as it is, or like a wheel that has to be turned."),
+            Row::link("response", "Triggers and sticks", "")
+                .help("Dead zones, sensitivity and curves of the triggers, and of sticks that aim or fly."),
+            Row::link("rumble", "Rumble", if on { "On" } else { "Off" })
+                .help("The game's force feedback, felt in the pad."),
+        ];
+        // A game that is not steered has no use for the first.
+        let steered = v.b.controls().analogs.iter().any(|a| a.steering);
+        rows.into_iter().skip(!steered as usize).map(Entry::Row).collect()
+    }
+
+    /// The page under a link.
+    pub(super) fn sub_page(&self, sub: Sub, v: &View, p: &mut Page) {
+        let group = |title: &str, rows: Vec<Row>| {
+            Group::new(title, rows.into_iter().map(|r| Entry::Row(self.kept(r))).collect())
+        };
+        let s = &*v.settings;
+        let title = match sub {
+            Sub::Wheel => {
+                let (from, to) = (*WheelTuning::LOCK.start() as f32, *WheelTuning::LOCK.end() as f32);
+                p.groups.push(group(
+                    "Steering",
+                    vec![
+                        Row::new("steer_lock", "Full lock at", slider(from, to, 10.0, s.wheel.lock as f32, "°", None))
+                            .help("How far you turn the wheel, from one side to the other, for the car's full lock. The arcade wheels turn about 270°. It needs the wheel's own turn, below."),
+                        dead("wheel_dead", "Wheel dead zone", s.wheel.dead, "How far the wheel turns before the car does. Leave it at 0 unless the car pulls to one side."),
+                        curve("wheel_curve", "Wheel curve", s.wheel.curve),
+                    ],
+                ));
+                if let Some(turn) = self.wheel(v) {
+                    let turn = turn.1.map_or(NO_TURN, f32::from);
+                    let row = Row::new("rotation", "Your wheel turns", slider(NO_TURN, 2520.0, 30.0, turn, "°", Some("Not set")))
+                        .every_game()
+                        .help("From one side to the other, as set in the wheel's own software. Without it the wheel's whole turn is the car's.");
+                    p.groups.push(Group::new("The wheel itself", vec![Entry::Row(row)]));
+                }
+                p.groups.push(group(
+                    "Gear lever",
+                    vec![Row::switch("gear_lever", "Between gears", ["Stays in gear", "Neutral"], s.gear_gate as usize)
+                        .help("Neutral is for a real H gate: with no gear held, the car is in neutral. Stays in gear is for buttons: the last gear pressed stays.")],
+                ));
+                p.meters = Some(devices::meters(v));
+                "Wheel tuning"
+            }
+            Sub::Steering => {
+                let t = s.tuning;
+                let feels: Vec<&str> = Feel::ALL.iter().map(|f| f.label()).collect();
+                let at = Feel::ALL.iter().position(|f| *f == t.feel).unwrap_or(0);
+                p.groups.push(group(
+                    "Feel",
+                    vec![Row::stepper("steer_feel", "Steering feel", &feels, at).help(&t.feel.help())],
+                ));
+                let mut rows = response(
+                    "steer",
+                    "Steering",
+                    t.steer,
+                    "Nothing is read inside it. A small one keeps the car straight.",
+                );
+                let smooth: Vec<&str> = Smoothing::ALL.iter().map(|m| m.label()).collect();
+                let at = Smoothing::ALL.iter().position(|m| *m == t.smooth).unwrap_or(0);
+                rows.push(
+                    Row::stepper("steer_smooth", "Smoothing", &smooth, at)
+                        .help("Calms a shaky stick. Stronger adds a little lag."),
+                );
+                let rate = |id: &str, name: &str, n: u8, help: &str| {
+                    Row::new(id, name, slider(0.0, MAX_RATE as f32, 1.0, n as f32, "frames", Some("No limit")))
+                        .help(help)
+                };
+                let mut rates = vec![
+                    rate("steer_turn", "Turn in", t.turn, "How long a full turn takes, from the middle to full lock."),
+                    rate("steer_back", "Return", t.back, "How long the way back takes, from full lock to the middle."),
+                ];
+                let fixed = matches!(t.feel, Feel::Smooth | Feel::Arcade);
+                for r in rows.iter_mut().chain(&mut rates) {
+                    let rate = matches!(r.id.as_str(), "steer_turn" | "steer_back");
+                    if fixed || rate && t.feel != Feel::Custom {
+                        *r = std::mem::take(r).unavailable(&format!("Set by {}", t.feel.label()));
+                    }
+                }
+                p.groups.push(group("Fine tuning", rows.into_iter().chain(rates).collect()));
+                p.meters = Some(self.pad_meters(v, Some(true)));
+                "Steering feel"
+            }
+            Sub::Response => {
+                let t = s.tuning;
+                p.groups.push(group(
+                    "Triggers",
+                    response(
+                        "pedal",
+                        "Trigger",
+                        t.pedal,
+                        "Nothing is read inside it. Useful if a trigger never quite lets go.",
+                    ),
+                ));
+                p.groups.push(group(
+                    "Sticks that aim",
+                    response(
+                        "stick",
+                        "Stick",
+                        t.stick,
+                        "Nothing is read inside it. Past it the reading rises smoothly.",
+                    ),
+                ));
+                p.meters = Some(self.pad_meters(v, Some(false)));
+                "Triggers and sticks"
+            }
+            Sub::Rumble => {
+                let mac = cfg!(target_os = "macos").then_some("Not on macOS yet");
+                let on = s.force_feedback == ff::Mode::Rumble;
+                let gain = slider(0.0, 100.0, 10.0, s.ff_gain.unwrap_or(0) as f32, "%", Some("Auto"));
+                let pad = v.rumble.pad.as_deref();
+                let rows = [
+                    (
+                        Row::switch("force_feedback", "Rumble", ["Off", "On"], on as usize)
+                            .help("Turns what the game does to its wheel into rumble."),
+                        mac,
+                    ),
+                    (
+                        Row::new("ff_gain", "Strength", gain)
+                            .help("Auto suits most pads. Turn it down if a game shakes too hard."),
+                        mac.or((!on).then_some("Rumble is off")),
+                    ),
+                ];
+                let row = |(r, why): (Row, Option<&str>)| match why {
+                    Some(why) => r.unavailable(why),
+                    None => r,
+                };
+                p.groups.push(group("Rumble", rows.into_iter().map(row).collect()));
+                let value = if v.rumble.testing { "Rumbling…" } else { pad.unwrap_or("") };
+                let test = Row::action("rumble-test", "Test", value, false)
+                    .help("Half a second at the strength chosen, with Rumble off too.");
+                let test = row((test, mac.or(pad.is_none().then_some("No pad that can rumble"))));
+                p.groups.push(Group::new("Try it", vec![Entry::Row(test)]));
+                "Rumble"
+            }
+        };
+        p.sub_page = Some(title.into());
+    }
+
+    /// The connected wheel the game steers with, and its own turn.
+    fn wheel(&self, v: &View) -> Option<(romset::bindings::joy::DeviceKey, Option<u16>)> {
+        let rows = v.joy.bindings(v.b);
+        let steer = rows.iter().find(|r| r.role == crate::joy::RoleRef::Role(K::Steer))?;
+        let token = steer.named.tokens.iter().find_map(|t| romset::bindings::joy::JoyToken::parse(t))?;
+        let known = v.joy.devices(Some(v.b)).into_iter().find(|d| d.key == token.device && d.class == Class::Named)?;
+        setup::steers(v.b.kind()).then_some((known.key, known.rotation))
+    }
+
+    /// A row was set.
+    pub(super) fn set(&mut self, id: &str, value: &Value, v: &mut View) -> Vec<Outcome> {
+        if let ("rotation", Value::Number(n)) = (id, value) {
+            let Some((key, _)) = self.wheel(v) else { return Vec::new() };
+            let turn = (*n > NO_TURN).then_some(*n as u16);
+            return match v.joy.set_rotation(key, turn) {
+                Ok(()) => save(v),
+                Err(e) => vec![toast("device", "Failed:", e.to_string())],
+            };
+        }
+        let Some(key) = KEYS.into_iter().find(|k| *k == id) else {
+            return vec![Outcome::Pass(crate::kit::Event::Set(id.into(), value.clone()))];
+        };
+        if let ("steer_feel", Value::Index(i)) = (id, value) {
+            let Some(feel) = Feel::ALL.get(*i) else { return Vec::new() };
+            v.settings.tuning.set_feel(*feel);
+            // Custom starts from the preset's rates: they are the player's now.
+            let rates = *feel == Feel::Custom;
+            return vec![Outcome::Keep(if rates { vec![key, "steer_turn", "steer_back"] } else { vec![key] })];
+        }
+        match text(id, value) {
+            Some(t) if v.settings.set(key, &t) => vec![Outcome::Keep(vec![key])],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The steering filter, as the game would run it: 60 steps a second, a
+    /// few at most.
+    pub(super) fn step_filter(&mut self, v: &View) {
+        if !v.pad.connected || self.tab != super::PAD {
+            self.filter.reset();
+            (self.stepped, self.smoothed) = (None, [0.0; 8]);
+            return;
+        }
+        let since = |t: Instant| v.now.saturating_duration_since(t).as_secs_f32() * 60.0;
+        let steps = self.stepped.map_or(1.0, since).round().min(4.0) as u32;
+        if steps > 0 {
+            self.stepped = Some(v.now);
+        }
+        for _ in 0..steps {
+            self.smoothed = self.filter.step(Some(&v.pad.axes), v.settings.tuning);
+        }
+    }
+
+    /// What the pad's sticks and triggers do, and what the game gets of it;
+    /// `steering`: only the ones that steer, or only the others.
+    pub(super) fn pad_meters(&self, v: &View, steering: Option<bool>) -> Meters {
+        let c = v.b.controls();
+        let t = v.settings.tuning;
+        let shaping = t.shaping();
+        let mut out = Vec::new();
+        for (i, analog) in c.analogs.iter().enumerate() {
+            let a = v.b.axis(i);
+            if a.axis == PadAxis::None || steering.is_some_and(|s| s != (analog.steering && is_stick(a.axis))) {
+                continue;
+            }
+            let two = c.axis_use(i).two_way();
+            let raw = a.read(|x| v.pad.axis(x));
+            let at = PadAxis::ALL.iter().position(|x| *x == a.axis).unwrap_or(0);
+            let got = if !(analog.steering && is_stick(a.axis)) {
+                t.for_axis(a.axis, false).apply(raw)
+            } else if t.feel == Feel::Direct && t.smooth == Smoothing::Off {
+                shaping.response.apply(raw)
+            } else {
+                let got = a.read(|_| self.smoothed[at]);
+                if shaping.skip {
+                    romset::controls::past_dead(analog.game_dead, analog.span, got)
+                } else {
+                    got
+                }
+            };
+            let focused = v.focused.is_some_and(|f| super::binds::is(f, ClassSel::Pad) && f.ends_with(analog.name));
+            for (label, value) in [(analog.label(), raw), ("Game gets".into(), got)] {
+                let reading = match (v.pad.connected, two) {
+                    (false, _) => "no pad".into(),
+                    (_, true) => format!("{:+.0}%", value * 100.0),
+                    _ => format!("{:.0}%", value * 100.0),
+                };
+                out.push(Meter { label, value, centred: two, reading, watched: focused });
+            }
+        }
+        if out.is_empty() {
+            // Buttons only, or a gun: the sticks as they are.
+            for a in [PadAxis::LeftStickX, PadAxis::LeftStickY, PadAxis::RightStickX, PadAxis::RightStickY] {
+                let (value, reading) = (v.pad.axis(a), if v.pad.connected { "" } else { "no pad" });
+                out.push(Meter {
+                    label: upper(a.label()),
+                    value,
+                    centred: true,
+                    reading: reading.into(),
+                    watched: false,
+                });
+            }
+        }
+        out.truncate(8);
+        Meters { title: "What the pad sends now".into(), meters: out }
+    }
+}

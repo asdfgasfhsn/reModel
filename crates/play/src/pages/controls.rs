@@ -1,21 +1,524 @@
-//! Controls: for now, the way to the menu's own Controls pages.
+//! The settings screen's Controls section: devices, what each input is set
+//! to, the tuning, and setting a wheel up step by step.
+//!
+//! [`Controls`] holds what the page itself remembers; everything else is
+//! read from [`View`] each frame. The caller, once a frame while the page is
+//! up: [`Controls::poll`], then the kit with [`Controls::screen`], then
+//! [`Controls::apply`] for each event. Both give [`Outcome`]s: what only the
+//! caller can do. [`Controls::close`] when it is put away. Keys and pad
+//! presses go to [`Controls::pressed`] while [`Controls::listens`].
+//! [`super::Pages`] is that caller.
 
-use super::{Cx, Out};
-use crate::kit::spec::Row;
-use crate::menu::Page;
+mod binds;
+mod devices;
+#[cfg(test)]
+pub mod scenes;
+mod setup;
+#[cfg(test)]
+mod tests;
+mod tune;
 
-pub(super) fn build(cx: &Cx, out: &mut Out) {
-    let mut rows = Vec::new();
-    if cx.view.game.is_some() {
-        let row = Row::link("controls", "Controls", "")
-            .help("This game's buttons and axes, steering and rumble, and the controller check.");
-        rows.push(out.goto(cx, row, Page::Controls));
-    } else {
-        let row = Row::link("steering", "Steering and rumble", "")
-            .help("Steering feel, pedals, sticks and rumble, for every game.");
-        rows.push(out.goto(cx, row, Page::Steering));
-        let row = Row::link("players", "Players", "").help("Which controller is which player.");
-        rows.push(out.goto(cx, row, Page::Players));
+use crate::controls::PadLive;
+use crate::joy::source::Id;
+use crate::joy::which::WhoAsk;
+use crate::joy::{CaptureState, ClassSel, How, Joy, Notice, Refused, Target, Token};
+use crate::kit::spec::*;
+use crate::kit::{Event, Screen, Toast};
+use crate::settings::GameSettings;
+use crate::steer::SteerFilter;
+use binds::{Bind, Opt};
+use romset::bindings::joy::DeviceKey;
+use romset::bindings::Capture as Pressed;
+use romset::{Bindings, Cabinet};
+use setup::Setup;
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+/// What the page is about, lent for one call.
+pub struct View<'a> {
+    pub joy: &'a mut Joy,
+    /// The game's bindings; with no game, [`stand_in`]'s.
+    pub b: &'a mut Bindings,
+    pub settings: &'a mut GameSettings,
+    /// The game's name; None: the page is about every game.
+    pub game: Option<&'a str>,
+    pub pad: PadLive,
+    pub rumble: Rumble,
+    /// The row with focus ([`crate::kit::Kit::focused_row`]).
+    pub focused: Option<&'a str>,
+    pub now: Instant,
+}
+
+/// The pad that would rumble.
+#[derive(Clone, Debug, Default)]
+pub struct Rumble {
+    pub pad: Option<String>,
+    pub testing: bool,
+}
+
+/// What the caller does for the page.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    /// Focus this row or device card.
+    Focus(String),
+    Toast(Toast),
+    /// These settings were changed in `View::settings`: keep them.
+    Keep(Vec<&'static str>),
+    /// The game's own bindings may have changed: keep them too. (What is for
+    /// every game of the kind is kept already.)
+    KeepBindings,
+    TestRumble,
+    /// Open the controller check.
+    Check,
+    /// Open the Players page.
+    Players,
+    /// Back, from the page's top.
+    Leave,
+    /// Not the page's own.
+    Pass(Event),
+}
+
+/// The bindings the page shows with no game: a driving game's, as set up for
+/// all of them.
+pub fn stand_in(joy: &Joy) -> Bindings {
+    let mut b = Bindings::defaults(&romset::games::DAYTONA.controls);
+    b.set_profile(joy.profile(Cabinet::Driving), romset::bindings::RESERVED_KEYS);
+    b
+}
+
+/// The id of the toast about a device ([`Controls::notice`]).
+pub const NOTICE: &str = "controls-device";
+
+/// The sub-tabs.
+const DEVICES: usize = 0;
+const PAD: usize = 1;
+const KEYS: usize = 2;
+const SHORTCUTS: usize = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sub {
+    Wheel,
+    Steering,
+    Response,
+    Rumble,
+}
+
+/// Waiting for an input.
+#[derive(Clone, Debug)]
+struct Listen {
+    row: Bind,
+    add: bool,
+    /// It has moved enough: let go; or it may have been held: once more.
+    let_go: bool,
+    again: bool,
+}
+
+/// A question over the page.
+#[derive(Clone, Debug)]
+enum Ask {
+    Which(WhoAsk),
+    /// Joy's capture holds what was moved.
+    Captured(String),
+    /// A pad's input, to be bound by the pad's name.
+    Named {
+        target: Target,
+        token: Token,
+        add: bool,
+        text: String,
+    },
+}
+
+#[derive(Default)]
+pub struct Controls {
+    tab: usize,
+    sub: Option<Sub>,
+    listen: Option<Listen>,
+    ask: Option<Ask>,
+    setup: Option<Setup>,
+    /// Where each setting is changed, if it is ([`Controls::refresh`]).
+    places: BTreeMap<&'static str, String>,
+    /// The device a notice was about.
+    noticed: Option<DeviceKey>,
+    filter: SteerFilter,
+    stepped: Option<Instant>,
+    /// The pad's sticks as the game would get them.
+    smoothed: [f32; 8],
+}
+
+fn toast(id: &str, word: &str, text: impl Into<String>) -> Outcome {
+    Outcome::Toast(Toast { id: format!("controls-{id}"), word: word.into(), text: text.into(), button: None })
+}
+
+/// Keep what is set for every game of the kind; the caller keeps the game's.
+fn save(v: &mut View) -> Vec<Outcome> {
+    let mut out = vec![Outcome::KeepBindings];
+    if let Err(e) = v.joy.save() {
+        out.push(toast("save", "Failed:", e.to_string()));
     }
-    out.group("", rows);
+    out
+}
+
+impl Controls {
+    /// How many devices wait for the player: the section's count.
+    pub fn attention(joy: &Joy, b: &Bindings) -> Option<u32> {
+        let n = devices::cards(joy, b).iter().filter(|c| c.info.state.waits()).count() as u32;
+        (n > 0).then_some(n)
+    }
+
+    /// The page was opened, or a setting saved: look up where each is set.
+    /// (It goes through every game: not for every frame.)
+    pub fn refresh(&mut self, settings: &mut crate::settings::Settings, set: Option<&str>) {
+        self.places.clear();
+        for key in tune::KEYS {
+            let Some(chain) = settings.chain(set, key) else { continue };
+            // What is set for every game is no change to one.
+            let own = |s: &&crate::settings::scoped::Step| s.wins && s.place.scope != romset::scopes::Scope::Default;
+            if let Some(s) = chain.steps.iter().find(own) {
+                self.places.insert(chain.key, s.place.label.clone());
+            }
+        }
+    }
+
+    /// What to say of a device that was used and does nothing yet. Its
+    /// button opens the page on it ([`Controls::open_noticed`]).
+    pub fn notice(&mut self, n: &Notice) -> Toast {
+        self.noticed = Some(n.device);
+        Toast {
+            id: NOTICE.into(),
+            word: "New controller".into(),
+            text: format!("{} is not set up yet", n.name),
+            button: Some("Set up".into()),
+        }
+    }
+
+    /// Open the page on the device last noticed.
+    pub fn open_noticed(&mut self, joy: &mut Joy) -> Vec<Outcome> {
+        self.close(joy);
+        (self.tab, self.sub) = (DEVICES, None);
+        self.noticed.take().map(|k| Outcome::Focus(devices::id(k))).into_iter().collect()
+    }
+
+    /// The page is put away: nothing listens or measures any more.
+    pub fn close(&mut self, joy: &mut Joy) {
+        self.quiet(joy);
+        if self.setup.take().is_some() {
+            joy.calibrate_cancel();
+        }
+        self.filter.reset();
+        self.stepped = None;
+    }
+
+    /// Stop waiting for an input, and drop the question about one.
+    fn quiet(&mut self, joy: &mut Joy) {
+        if self.listen.take().is_some() || self.ask.is_some() {
+            joy.capture_cancel();
+        }
+        self.ask = None;
+    }
+
+    /// Keys and pad presses are the page's: the caller sends them to
+    /// [`Controls::pressed`], and none to the kit as a move. (Holding B
+    /// still is the kit's.) Not with a question up: its buttons are the
+    /// kit's. (A press on one of the two controllers asked about never gets
+    /// here: `Joy::who_pad` has it.)
+    pub fn listens(&self) -> bool {
+        self.listen.is_some() && self.ask.is_none()
+    }
+
+    /// It is a key that is waited for.
+    pub fn listens_to_keys(&self) -> bool {
+        self.listen.as_ref().is_some_and(|l| l.row.class == ClassSel::Keyboard)
+    }
+
+    /// The settings screen was opened: start at the top. A device noticed is
+    /// still to be shown.
+    pub fn fresh(&mut self) {
+        *self = Controls { noticed: self.noticed.take(), ..Controls::default() };
+    }
+
+    /// A device was noticed and not looked at yet.
+    pub fn has_noticed(&self) -> bool {
+        self.noticed.is_some()
+    }
+
+    /// Time passing, once a frame, before the page is drawn.
+    pub fn poll(&mut self, v: &mut View) -> Vec<Outcome> {
+        self.step_filter(v);
+        if self.setup.is_some() {
+            return self.poll_setup(v);
+        }
+        let Some(l) = &mut self.listen else { return Vec::new() };
+        if l.row.class != ClassSel::Named || matches!(self.ask, Some(Ask::Named { .. })) {
+            return Vec::new();
+        }
+        let name = l.row.name.clone();
+        let state = v.joy.capture_poll(v.b, v.now);
+        if let CaptureState::Waiting { let_go, again, .. } = state {
+            (l.let_go, l.again) = (let_go, again);
+            self.ask = None;
+            return Vec::new();
+        }
+        self.heard(state, &name, v)
+    }
+
+    /// A capture went on.
+    fn heard(&mut self, state: CaptureState, name: &str, v: &mut View) -> Vec<Outcome> {
+        self.ask = match &state {
+            CaptureState::Which(who) => Some(Ask::Which(who.clone())),
+            CaptureState::Conflict { text, .. } => Some(Ask::Captured(text.clone())),
+            _ => None,
+        };
+        if self.ask.is_some() {
+            return Vec::new();
+        }
+        self.listen = None;
+        match state {
+            CaptureState::Bound { .. } => save(v),
+            CaptureState::Lost(device) => vec![toast("bind", "Stopped:", format!("{device} was unplugged"))],
+            CaptureState::TimedOut => vec![toast("bind", "Nothing set:", format!("nothing moved for {name}"))],
+            _ => vec![toast("bind", "Nothing set:", format!("that can't be used for {name}"))],
+        }
+    }
+
+    /// A key or a pad's button or stick, while [`Controls::listens`]. `id`:
+    /// the pad it is from.
+    pub fn pressed(&mut self, id: Option<Id>, c: &Pressed, v: &mut View) -> Vec<Outcome> {
+        let Some(l) = self.listen.clone().filter(|_| self.ask.is_none()) else { return Vec::new() };
+        let done = match (l.row.class, c) {
+            (ClassSel::Named, Pressed::Key(_)) => return Vec::new(),
+            (ClassSel::Named, c) => {
+                let token = id.and_then(|id| v.joy.pad_token(id, c, l.row.analog));
+                let (Some(token), Some(target)) = (token, l.row.target()) else { return Vec::new() };
+                let how = How { take: false, add: l.add };
+                match v.joy.bind(&target, Token::Joy(token), how, v.b) {
+                    Err(Refused::Conflict { text, .. }) => {
+                        self.ask = Some(Ask::Named { target, token: Token::Joy(token), add: l.add, text });
+                        return Vec::new();
+                    }
+                    Err(Refused::No(e)) => Err(e.to_string()),
+                    Ok(()) => {
+                        v.joy.capture_cancel();
+                        Ok(true)
+                    }
+                }
+            }
+            (class, c) if (class == ClassSel::Keyboard) != matches!(c, Pressed::Key(_)) => return Vec::new(),
+            (_, c) => l.row.put(c, l.add, v),
+        };
+        match done {
+            // (A stick on its way to a button is no answer.)
+            Ok(false) => Vec::new(),
+            Err(why) => vec![toast("bind", "Not that one:", why)],
+            Ok(true) => {
+                self.listen = None;
+                let mut out = save(v);
+                if let Some(also) = l.row.also(c, v.b) {
+                    out.push(toast("also", "Shared:", also));
+                }
+                out
+            }
+        }
+    }
+
+    /// The screen as it is now.
+    pub fn screen(&self, v: &View) -> Screen {
+        if let Some(s) = &self.setup {
+            return Screen { layout: Layout::Steps(s.steps(v)), over: None };
+        }
+        let mut p = Page {
+            sub_tabs: vec![
+                Tab { label: binds::tab_name(v.b.kind()).into(), attention: Controls::attention(v.joy, v.b) },
+                Tab::new("Pad"),
+                Tab::new("Keyboard"),
+                Tab::new("Shortcuts"),
+            ],
+            sub_tab: self.tab,
+            who: v.game.unwrap_or("Every game").into(),
+            stage: true,
+            ..Page::default()
+        };
+        if let Some(sub) = self.sub {
+            p.sub_tabs = Vec::new();
+            self.sub_page(sub, v, &mut p);
+        } else {
+            match self.tab {
+                SHORTCUTS => p.groups = tune::shortcuts(),
+                KEYS => p.groups = self.bind_groups(ClassSel::Keyboard, v),
+                PAD => {
+                    p.groups = vec![Group::new("Every pad", self.pad_links(v))];
+                    p.groups.extend(self.bind_groups(ClassSel::Pad, v));
+                    p.meters = Some(self.pad_meters(v, None));
+                }
+                _ => {
+                    self.device_groups(v, &mut p);
+                    p.groups.extend(self.bind_groups(ClassSel::Named, v));
+                    p.meters = Some(devices::meters(v));
+                }
+            }
+        }
+        Screen { layout: Layout::Page(p), over: self.ask.as_ref().map(|a| Over::Question(self.question(a))) }
+    }
+
+    fn question(&self, ask: &Ask) -> Question {
+        let row = self.listen.as_ref().map_or("", |l| l.row.name.as_str());
+        match ask {
+            Ask::Which(who) => Question {
+                title: "Which one is which?".into(),
+                sentence: if who.wrong {
+                    who.text()
+                } else {
+                    format!("There are two of {}. Press a button on the one for: {}.", who.name, who.does)
+                },
+                buttons: ["Keep this order".into(), "Swap them".into()],
+                safe: 0,
+            },
+            Ask::Captured(text) | Ask::Named { text, .. } => Question {
+                title: "Already in use".into(),
+                sentence: format!("{text}. Use it for {row} instead?"),
+                buttons: ["Leave it".into(), format!("Use for {row}")],
+                safe: 0,
+            },
+        }
+    }
+
+    /// Answer the question: its safe side, or the other.
+    fn answer(&mut self, yes: bool, v: &mut View) -> Vec<Outcome> {
+        let name = self.listen.as_ref().map(|l| l.row.name.clone()).unwrap_or_default();
+        match self.ask.take() {
+            // The wait for an input goes on by itself.
+            Some(Ask::Which(who)) if yes => match v.joy.swap(who.model) {
+                Ok(()) => Vec::new(),
+                Err(e) => vec![toast("which", "Failed:", e.to_string())],
+            },
+            Some(Ask::Which(who)) => {
+                v.joy.who_cancel(who.model);
+                Vec::new()
+            }
+            Some(Ask::Captured(_)) => {
+                let state = v.joy.capture_answer(yes, v.b);
+                if yes {
+                    return self.heard(state, &name, v);
+                }
+                self.listen = None;
+                Vec::new()
+            }
+            Some(Ask::Named { target, token, add, .. }) => {
+                self.listen = None;
+                v.joy.capture_cancel();
+                match yes.then(|| v.joy.bind(&target, token, How { take: true, add }, v.b)) {
+                    None => Vec::new(),
+                    Some(Ok(())) => save(v),
+                    Some(Err(Refused::No(e))) => vec![toast("bind", "Failed:", e.to_string())],
+                    Some(Err(Refused::Conflict { text, .. })) => vec![toast("bind", "Failed:", text)],
+                }
+            }
+            None => Vec::new(),
+        }
+    }
+
+    fn listen_to(&mut self, row: Bind, add: bool, v: &mut View) {
+        self.quiet(v.joy);
+        if let (ClassSel::Named, Some(target)) = (row.class, row.target()) {
+            if add {
+                v.joy.capture_add(target, v.b, v.now);
+            } else {
+                v.joy.capture_start(target, v.b, v.now);
+            }
+        }
+        self.listen = Some(Listen { row, add, let_go: false, again: false });
+    }
+
+    /// The binding row called `id`, as it is now.
+    fn row(&self, id: &str, v: &View) -> Option<Bind> {
+        let class = [ClassSel::Named, ClassSel::Pad, ClassSel::Keyboard].into_iter().find(|c| binds::is(id, *c))?;
+        binds::rows(v, class).into_iter().find(|r| r.id == id)
+    }
+
+    /// The player did something.
+    pub fn apply(&mut self, e: Event, v: &mut View) -> Vec<Outcome> {
+        match e {
+            Event::Button(i) if self.ask.is_some() => return self.answer(i == 1, v),
+            Event::Close if self.ask.is_some() => return self.answer(false, v),
+            Event::Button(i) if self.setup.is_some() => return self.setup_button(i, v),
+            Event::Back if self.setup.is_some() => return self.leave_setup(v),
+            Event::Back => {
+                self.quiet(v.joy);
+                let from = match self.sub.take() {
+                    Some(Sub::Wheel) => "tuning",
+                    Some(Sub::Steering) => "steering",
+                    Some(Sub::Response) => "response",
+                    Some(Sub::Rumble) => "rumble",
+                    None => return vec![Outcome::Leave],
+                };
+                return vec![Outcome::Focus(from.into())];
+            }
+            Event::SubTab(i) => {
+                self.quiet(v.joy);
+                (self.tab, self.sub) = (i.min(SHORTCUTS), None);
+            }
+            Event::Listen(id) => {
+                if let Some(r) = self.row(&id, v) {
+                    self.listen_to(r, false, v);
+                }
+            }
+            // (One that comes late must not drop the question that ended the wait.)
+            Event::CancelListen(_) if self.ask.is_none() => self.quiet(v.joy),
+            Event::CancelListen(_) => {}
+            Event::Option(id, i) => {
+                let Some(r) = self.row(&id, v) else { return Vec::new() };
+                match r.options().get(i) {
+                    Some(Opt::Add) => self.listen_to(r, true, v),
+                    Some(o) => {
+                        self.quiet(v.joy);
+                        r.act(*o, v);
+                        return save(v);
+                    }
+                    None => {}
+                }
+            }
+            Event::Remove(id) if self.row(&id, v).is_some() => {
+                if let Some(r) = self.row(&id, v).filter(Bind::own) {
+                    self.quiet(v.joy);
+                    r.act(Opt::Default, v);
+                    return save(v);
+                }
+            }
+            Event::Device(id, i) => return self.device_button(&id, i, v),
+            Event::Activate(id) => return self.activate(&id, v),
+            Event::Set(id, value) => return self.set(&id, &value, v),
+            Event::Section(_) => {
+                self.close(v.joy);
+                return vec![Outcome::Pass(e)];
+            }
+            e => return vec![Outcome::Pass(e)],
+        }
+        Vec::new()
+    }
+
+    fn activate(&mut self, id: &str, v: &mut View) -> Vec<Outcome> {
+        self.quiet(v.joy);
+        match id {
+            "tuning" => self.sub = Some(Sub::Wheel),
+            "steering" => self.sub = Some(Sub::Steering),
+            "response" => self.sub = Some(Sub::Response),
+            "rumble" => self.sub = Some(Sub::Rumble),
+            "check" => return vec![Outcome::Check],
+            "players" => return vec![Outcome::Players],
+            "rumble-test" => return vec![Outcome::TestRumble],
+            "swap" => {
+                let Some((model, name)) = v.joy.swappable(v.b) else { return Vec::new() };
+                return vec![match v.joy.swap(model) {
+                    Ok(()) => toast("which", "Swapped", format!("the two {name}")),
+                    Err(e) => toast("which", "Failed:", e.to_string()),
+                }];
+            }
+            _ => {
+                let Some(key) = devices::find(v.joy, v.b, id.strip_prefix("calibrate-").unwrap_or("")) else {
+                    return vec![Outcome::Pass(Event::Activate(id.into()))];
+                };
+                return self.start_setup(key, true, v);
+            }
+        }
+        Vec::new()
+    }
 }

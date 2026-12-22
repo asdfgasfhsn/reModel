@@ -133,6 +133,16 @@ impl Tuning {
             (false, _) => self.pedal,
         }
     }
+
+    /// Choose a steering feel. Moving from a preset to Custom starts its two
+    /// rates from the preset's; the other rows stay the player's own.
+    pub fn set_feel(&mut self, to: Feel) {
+        if to == Feel::Custom && matches!(self.feel, Feel::Smooth | Feel::Arcade) {
+            let p = self.shaping();
+            (self.turn, self.back) = (p.turn, p.back);
+        }
+        self.feel = to;
+    }
 }
 
 impl Default for Tuning {
@@ -157,6 +167,28 @@ pub enum PadStyle {
     #[default]
     Offset,
     SideBySide,
+}
+
+impl PadStyle {
+    /// How a pad button reads on a pad of this style.
+    pub fn name(self, b: PadButton) -> &'static str {
+        if self == PadStyle::Offset {
+            return b.label();
+        }
+        match b {
+            PadButton::South => "Cross",
+            PadButton::East => "Circle",
+            PadButton::West => "Square",
+            PadButton::North => "Triangle",
+            PadButton::LeftShoulder => "L1",
+            PadButton::RightShoulder => "R1",
+            PadButton::LeftTrigger => "L2",
+            PadButton::RightTrigger => "R2",
+            PadButton::Select => "Share",
+            PadButton::Start => "Options",
+            other => other.label(),
+        }
+    }
 }
 
 /// Sony's USB vendor id.

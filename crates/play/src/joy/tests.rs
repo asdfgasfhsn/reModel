@@ -26,29 +26,29 @@ fn game(role: RoleRef) -> Target {
 }
 
 /// A `Joy` and its clock, with Daytona's bindings.
-struct Rig {
-    j: Joy,
-    b: Bindings,
+pub(crate) struct Rig {
+    pub(crate) j: Joy,
+    pub(crate) b: Bindings,
     start: Instant,
-    now: Instant,
+    pub(crate) now: Instant,
     src: Box<dyn JoySource>,
     replay: Option<Replay>,
 }
 
 impl Rig {
-    fn new() -> Rig {
+    pub(crate) fn new() -> Rig {
         let (b, now) = (Bindings::defaults(&romset::games::DAYTONA.controls), Instant::now());
         Rig { j: Joy::empty(), b, start: now, now, src: Box::new(Fake::default()), replay: None }
     }
 
-    fn dump(text: &str) -> Rig {
+    pub(crate) fn dump(text: &str) -> Rig {
         let mut r = Rig { replay: Some(Replay::parse(text).unwrap()), ..Rig::new() };
         r.until(0.0);
         r
     }
 
     /// Run to `secs` from the start, in steps of 10 ms.
-    fn until(&mut self, secs: f64) {
+    pub(crate) fn until(&mut self, secs: f64) {
         loop {
             if let Some(p) = &mut self.replay {
                 p.at = (self.now - self.start).as_secs_f64();
@@ -62,17 +62,21 @@ impl Rig {
         }
     }
 
-    fn wait(&mut self, ms: u64) {
+    pub(crate) fn wait(&mut self, ms: u64) {
         self.now += Duration::from_millis(ms);
     }
 
-    fn plug(&mut self, id: Id, pid: u16, name: &str, auto: Class, values: &[(Element, f32)]) -> DeviceKey {
+    pub(crate) fn plug(&mut self, id: Id, pid: u16, name: &str, auto: Class, values: &[(Element, f32)]) -> DeviceKey {
         let s = Seen { id, name: name.into(), usb: Some((0x1209, pid)), auto, values: values.to_vec() };
         self.j.event(SrcEvent::Connected(s), self.now);
         self.j.devs.last().unwrap().key
     }
 
-    fn set(&mut self, id: Id, e: Element, v: f32) {
+    pub(crate) fn unplug(&mut self, id: Id) {
+        self.j.event(SrcEvent::Disconnected(id), self.now);
+    }
+
+    pub(crate) fn set(&mut self, id: Id, e: Element, v: f32) {
         self.j.event(SrcEvent::Value(id, e, v), self.now);
     }
 
@@ -566,7 +570,7 @@ fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
     r.set(1, B(1), 1.0);
     let n = r.j.notice(None).unwrap();
     assert_eq!((n.setup.clone(), n.name.as_str()), (Setup::NotSetUp, "Wheel"));
-    assert!(n.text().contains("Wheels, pedals and other devices"));
+    assert!(n.text().contains("open Settings, then Controls"));
     assert_eq!(r.j.notice(None), None);
     assert!(r.j.devices(None)[0].new, "new for all of this run");
     // At the next start it is not new, and not said again.
@@ -575,13 +579,17 @@ fn a_device_waiting_to_be_set_up_is_said_once_it_is_used() {
     r.set(1, B(1), 1.0);
     assert_eq!((r.j.devices(None)[0].new, r.j.notice(None)), (false, None));
     assert_eq!(of(&r, 0), Setup::NotSetUp);
-    // Where there is a page to set it up on it is worth another word, until
-    // that page has shown it.
-    let (key, m) = (r.j.devs[0].key, r.j.devs[0].key.model);
-    assert!(std::fs::read_to_string(d.join("devices.txt")).unwrap().contains("seen = early\n"));
-    assert!(r.j.was_told(m, false) && !r.j.was_told(m, true));
-    r.j.known(key).told = Told::Yes;
-    assert!(r.j.was_told(m, true));
+    // One said by a version with no page to set it up on is said once more.
+    let file = d.join("devices.txt");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("seen = yes\n"));
+    std::fs::write(&file, text.replace("seen = yes\n", "seen = early\n")).unwrap();
+    for said in [true, false] {
+        let mut r = Rig { j: Joy::load(d.clone()), ..Rig::new() };
+        plug(&mut r);
+        r.set(1, B(1), 1.0);
+        assert_eq!(r.j.notice(None).is_some(), said);
+    }
     std::fs::remove_dir_all(d).unwrap();
 }
 

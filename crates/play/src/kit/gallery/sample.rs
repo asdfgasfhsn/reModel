@@ -569,8 +569,39 @@ fn toast(word: &str, text: &str, button: Option<&str>) -> Toast {
     Toast { id: word.into(), word: word.into(), text: text.into(), button: button.map(String::from) }
 }
 
+/// The Controls section itself (`pages/controls`), on made-up devices.
+fn controls() -> Vec<Scene> {
+    use crate::pages::controls::scenes::{scenes, On};
+    let of = |s: crate::pages::controls::scenes::PageScene| {
+        let mut layout = s.screen.layout;
+        if let Layout::Page(p) = &mut layout {
+            (p.heading, p.sections, p.section) = ("Settings".into(), sections(None), 2);
+            p.sections[2].attention = p.sub_tabs.first().and_then(|t| t.attention);
+        }
+        let mut out = scene(&s.name, layout);
+        out.focus = Some(match &s.on {
+            On::Row(id) => rows::row_id(id, false),
+            On::Card(id, i) => parts::device_button_id(id, *i),
+            On::Button(i) => steps::button_id(*i),
+        });
+        out.open = match s.on {
+            On::Row(id) if s.options => Some((id, true)),
+            _ => None,
+        };
+        out.screen.over = s.screen.over;
+        out
+    };
+    scenes().into_iter().map(of).collect()
+}
+
 /// Every scene.
 pub fn scenes() -> Vec<Scene> {
+    let mut out = controls();
+    out.extend(samples_of_everything());
+    out
+}
+
+fn samples_of_everything() -> Vec<Scene> {
     let mut out = vec![
         scene("page-picture", Layout::Page(picture_page())).on("black"),
         scene("page-presets", Layout::Page(picture_page())).on("style"),

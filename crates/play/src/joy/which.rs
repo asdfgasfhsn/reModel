@@ -241,7 +241,7 @@ impl Joy {
     }
 
     /// Whether binding something of `model` has to wait for the question.
-    pub(super) fn order_open(&self, model: Model, b: &Bindings) -> Result<(), JoyError> {
+    pub fn order_open(&self, model: Model, b: &Bindings) -> Result<(), JoyError> {
         match self.who_bound(model, b) {
             Some(a) => Err(JoyError(format!("It is not known yet which {} is which", a.who.name))),
             None => Ok(()),
@@ -283,7 +283,7 @@ impl Joy {
             return Some(CaptureState::Waiting { moving: None, let_go: true, again: false });
         }
         self.which.waiting = None;
-        self.capture_start(target, b, now);
+        self.capture_begin(target, b, now);
         None
     }
 
