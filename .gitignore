@@ -7,3 +7,5 @@
 /soundtracks/
 /.claude/worktrees/
 __pycache__/
+# Envvars
+.env.private
