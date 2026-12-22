@@ -251,7 +251,7 @@ again.
 
 ## Mark the spans a wide picture may use
 
-With Wide picture on Follow picture (the default) the player widens the frame's window to the
+With Frame fit on Follow picture (the default) the player widens the frame's window to the
 picture's shape without stretching the art. It needs to know which parts of the borders are
 plain enough to repeat. Add `extend` lines to the sidecar, in the art's pixels across, each
 span inside the window's columns:
@@ -352,7 +352,7 @@ lamp markers) need not repeat the rules. Options are checked before the frame
 is read (exit 2 for misuse); a frame that cannot be read exits 1. The options
 are the player's rows: `--aspect` the Aspect row (default `fit`; a number is
 a picture shape and is not held to the player's 4:3 to 32:9 range),
-`--wide` the Wide picture row (default `made`), `--fill` the Side fill row
+`--wide` the Frame fit row (default `made`), `--fill` the Side fill row
 (`bezel_fill`, default `auto`; `glow` is accepted for `spill`).
 
 The keys are a stable contract. Rectangles are `{x, y, w, h}` in window pixels.
@@ -361,7 +361,7 @@ The keys are a stable contract. Rectangles are `{x, y, w, h}` in window pixels.
 |---|---|
 | `screen` | `{w, h}`, the window |
 | `picture_aspect` | the picture's shape asked for by Aspect |
-| `wide` | the Wide picture choice: `made`, `stretch`, `frame` or `hide` |
+| `wide` | the Frame fit choice: `made`, `stretch`, `frame` or `hide` |
 | `fit` | `made`, `stretch` or `plain` (`plain` is `--wide frame`: the generated frame). `null` with `--wide hide` when the picture's shape is not the frame's: no frame is drawn, and only `screen`, `picture_aspect`, `wide` and `fit` are given (so no `picture` either) |
 | `capped` | the picture was held to the stretch limit (the window is wider) |
 | `wings` | the wings are drawn: the fill is Wings (Side fill, else the sidecar's `wide = wings`), a wing loaded and its shape accepted, and the picture capped or at least 5% of the width free each side |

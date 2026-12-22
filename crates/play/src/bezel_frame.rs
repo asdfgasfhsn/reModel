@@ -1634,7 +1634,7 @@ mod tests {
         assert_eq!(crate::settings::GameSettings::default().bezel_wide, Wide::Follow);
         assert_eq!(Wide::parse("follow"), Some(Wide::Follow));
         assert_eq!(Wide::parse("made"), Some(Wide::AsMade));
-        assert_eq!(Wide::parse("stretch"), Some(Wide::Stretch), "Stretch frame is still a choice");
+        assert_eq!(Wide::parse("stretch"), Some(Wide::Follow), "the retired Stretch frame is read as Follow picture");
         assert_eq!(Wide::parse("frame"), Some(Wide::Frame));
         let f = wide_frame("");
         for (w, h) in [(1600u32, 1200u32), (1920, 1080), (2560, 1080), (3440, 1440), (5120, 1440)] {

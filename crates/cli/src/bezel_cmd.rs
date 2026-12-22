@@ -18,7 +18,7 @@ fn misuse() -> ExitCode {
     ExitCode::from(2)
 }
 
-const USAGE: &str = "usage: remodel bezel check PATH [--game SET] [--placement WxH [--aspect fit|4:3|16:9|N] [--wide made|stretch|frame|hide] [--fill auto|dark|spill|wings]]\n       remodel bezel signals SET\n       remodel bezel import PATH [--game SET | --name NAME] [--out DIR] [--force] [--dry-run] [--fit-4x3]\n                            [--screen WxH] [--viewport X,Y,W,H]";
+const USAGE: &str = "usage: remodel bezel check PATH [--game SET] [--placement WxH [--aspect fit|4:3|16:9|N] [--wide follow|made|frame|hide] [--fill auto|dark|spill|wings]]\n       remodel bezel signals SET\n       remodel bezel import PATH [--game SET | --name NAME] [--out DIR] [--force] [--dry-run] [--fit-4x3]\n                            [--screen WxH] [--viewport X,Y,W,H]";
 
 pub fn main(global_game: Option<&str>, args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
@@ -153,7 +153,7 @@ impl Placement {
         };
         let wide = match wide {
             None => Wide::default(),
-            Some(v) => Wide::parse(v).ok_or("--wide wants follow, made, stretch, frame or hide")?,
+            Some(v) => Wide::parse(v).ok_or("--wide wants follow, made, frame or hide (stretch reads as follow)")?,
         };
         // The player's `bezel_fill` values (`glow` is the Side fill row's label for `spill`).
         let fill = match fill.unwrap_or("auto") {
@@ -473,23 +473,20 @@ mod tests {
     #[test]
     fn a_wide_picture_stretches_the_frame_or_gets_a_plain_one_or_none() {
         let (_d, p) = frame("wide", TXT);
+        // The retired `stretch` is read as `follow`: a frame with no spans is drawn as made.
         let s = json(&p, [1920, 1080], None, Some("stretch"));
-        assert_eq!(s["fit"], "stretch");
-        assert_eq!(s["capped"], false);
-        assert!(s["picture"]["w"].as_f64().unwrap() / s["picture"]["h"].as_f64().unwrap() > 1.7);
+        assert_eq!(s["fit"], json(&p, [1920, 1080], None, Some("follow"))["fit"]);
         let plain = json(&p, [1920, 1080], None, Some("frame"));
         assert_eq!(plain["fit"], "plain");
         assert_eq!(plain["lamps"], serde_json::json!({}));
         assert!(json(&p, [1920, 1080], None, Some("hide"))["fit"].is_null());
-        // Past the limit the picture is held to it.
-        assert_eq!(json(&p, [3840, 1080], None, Some("stretch"))["capped"], true);
     }
 
     #[test]
     fn the_marquee_offset_is_the_players() {
         let txt = format!("{TXT}wide = wings\nwing = both Wing.png\nmarquee = Sign.png\n");
         let (_d, p) = frame("marquee", &txt);
-        let j = json(&p, [3840, 1080], None, Some("stretch"));
+        let j = json(&p, [3840, 1080], None, Some("made"));
         assert_eq!(
             (j["capped"].as_bool(), j["wings"].as_bool(), j["marquee"].as_bool()),
             (Some(true), Some(true), Some(true))
@@ -498,7 +495,7 @@ mod tests {
         // the sign's shape (10:1), whole pixels, with the frame laid out in what is left below.
         let (art, side, _) = bezel::frame::load_art_notes(&p).unwrap();
         let (fit, aspect) =
-            bezel::layout::fit_for(&art.win, side.stretch, bezel::layout::Wide::Stretch, 32.0 / 9.0).unwrap();
+            bezel::layout::fit_for(&art.win, side.stretch, bezel::layout::Wide::AsMade, 32.0 / 9.0).unwrap();
         let fr_w = bezel::layout::layout(&art, fit, 3840.0, 1080.0, aspect).fr[2];
         let want = (1080.0f32 * 0.12).min(fr_w * 0.6 / 10.0).floor();
         assert!(want >= 1.0);

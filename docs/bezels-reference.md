@@ -53,12 +53,12 @@ it is sent.
 
 The Picture page of the Esc menu (and of System settings) has a Bezel
 section under the Screen rows. It has five rows, always there and always in
-this order, so that on a pad the fifth row is always the fifth row:
+this order, so that on a pad each row is always where it was:
 
 1. **Frame**: Off, Auto (the lookup in "Which frame is used"), or one of the
    frames found that apply to this game, by file name. Auto's value says what
    it found: "Auto (daytona.png)", or "Auto (strips)" for the built-in
-   strips, also when a frame was found but Wide picture is No frame and the
+   strips, also when a frame was found but Frame fit is No frame when wide and the
    picture's shape hides it, so the strips are what is drawn. Keys `bezel = true|false` (`on` and `auto` also read as true, `off`
    as false; `--bezel on|off|auto`) and `bezel_frame = FILE` (a plain file
    name in the bezels folder; empty for Auto; `--bezel FILE` sets both).
@@ -77,10 +77,10 @@ this order, so that on a pad the fifth row is always the fifth row:
    Key `lighting = auto|off|subtle|cabinet|showroom` (`auto`, the default, is
    the frame's own suggestion, else Subtle; the row says which, as "Auto
    (Subtle)"), `--lighting`.
-4. **Wide picture**: Follow picture (the default), As made, Stretch frame, Plain frame, No frame
-   ("Picture shapes", below). Applies to your own frames. Key `bezel_wide =
-   follow|made|stretch|frame|hide` (default `follow`), `--bezel-wide`.
-5. **Side fill**: Auto, Dark, Glow, Wings: what fills the sides of an
+4. **Frame fit** (Advanced page, Frame group; was Wide picture): Follow picture (the default), As made,
+   Plain frame, No frame when wide ("Picture shapes", below). Applies to your own frames. Key `bezel_wide =
+   follow|made|frame|hide` (default `follow`), `--bezel-wide`. The retired `stretch` is still read, as `follow`.
+5. **Side fill** (Advanced page, Frame group): Auto, Dark, Glow, Wings: what fills the sides of an
    ultra-wide display beside the frame
    ("Picture shapes and ultra-wide displays"). Auto is the frame's own
    `wide`, else Glow where a spill is drawn for the frame, else Dark (the row says which, as
@@ -100,10 +100,10 @@ the row applies again. The reasons, first match wins:
 | Frame lighting | No art found | as above |
 | Frame lighting | Frame is off | Frame is Off |
 | Frame lighting | Unavailable | the window's surface cannot be copied from (the lighting reads the picture through a copy; see "Costs and limits") |
-| Wide picture | Frame is off | Frame is Off |
-| Wide picture | No frame file | no frame of yours is in use: none applies to the game, the one found could not be used, or the lookup is still running (so only the strips can be drawn) |
-| Side fill | Frame is off, No frame file | as Wide picture |
-| Side fill | No frame when wide | Wide picture is No frame |
+| Frame fit | Frame is off | Frame is Off |
+| Frame fit | No frame file | no frame of yours is in use: none applies to the game, the one found could not be used, or the lookup is still running (so only the strips can be drawn) |
+| Side fill | Frame is off, No frame file | as Frame fit |
+| Side fill | No frame when wide | Frame fit is No frame when wide |
 
 Edge glow is never dimmed. In System settings there is no game to ask, so
 only Frame Off dims the rows under it. The six keys (`bezel`, `bezel_frame`,
@@ -283,10 +283,10 @@ there are.
 
 `remodel bezel check FRAME --placement WxH` prints where all of this puts the frame, picture and lamps in a window of a given size (docs/bezel-art.md, "Placement").
 
-The picture is 4:3 with Aspect "4:3", 16:9 with Aspect "16:9" (the window's
-own shape in a window narrower than that, as Fit), else the window's own
+The picture is 4:3 with Screen shape "4:3", 16:9 with "16:9" (the window's
+own shape in a window narrower than that, as Fill the screen), else the window's own
 shape (between 4:3 and 32:9). Where it has the shape of the frame's window (within 4%) the
-art is drawn as it was made. Otherwise **Wide picture** decides: **Follow picture**
+art is drawn as it was made. Otherwise **Frame fit** decides: **Follow picture**
 (the default) widens the frame's window to the picture's shape with the art at one
 uniform scale (never stretched): everything left and right of the window (the side
 pieces, lamps and images in them included) moves apart as rigid pieces and stays
@@ -297,7 +297,7 @@ rest goes to the folds (a band with only tiles gets part periods at the ends of 
 run). A lamp or image box wholly in a rigid piece moves with it at its size; one that
 holds whole spans grows by what they add. The scale fits the art's height to the window
 unless the widened frame is wider than the window, then its width (bars above and
-below). Aspect 4:3 keeps the window as made; 16:9 widens it to 16:9; Fit solves the
+below). Screen shape 4:3 keeps the window as made; 16:9 widens it to 16:9; Fill the screen solves the
 shape at which the widened frame exactly fills the window
 (`(W * art_h / H - art_w + window_w) / window_h`, held to 4:3 to 32:9: about 2.18:1 on
 3440x1440). A band takes at most 3 times its fold spans' width beyond its whole
@@ -312,7 +312,7 @@ centred, and holds the picture to the art window's shape; Side fill takes what i
 left at the sides (or above and below), with the wing and marquee rules as at
 the stretch cap below, and nothing is stretched (`keep` spans do not apply);
 **Plain frame** draws a generated frame in the art's colour, not the art;
-**Stretch frame** keeps the corners at
+The retired **Stretch frame** (`bezel_wide = stretch` now reads as Follow picture; the layout code stays for tests and `bezel check` internals) kept the corners at
 their size and stretches the edges (nine slices; the borders may shrink to half
 to keep the picture most of the window's height), the border art only: a
 lamp's or an image's box is drawn at its art shape (scaled by the smaller of
@@ -321,7 +321,7 @@ lamps stay round and images are never distorted, wherever they sit (on a wing
 too); **No frame** draws none (the built-in strips, if any, beside a 4:3 picture). A
 `stretch = no` frame draws a plain frame where Stretch would stretch.
 
-*Aspect 16:9 on an ultra-wide display.* The game draws its wide view at 16:9,
+*Screen shape 16:9 on an ultra-wide display.* The game draws its wide view at 16:9,
 centred, and the window's sides (21:9, 32:9) are treated as beside a 4:3
 picture: the built-in strips, the Edge glow spill and speed lines when a
 frame's layers ask for them, and lighting. The art of the built-in strips has
@@ -333,10 +333,10 @@ by the game, so the HUD, the light guns and the mouse see the 16:9 view as
 they do under Fit (the sides count as off the screen). With a frame of your
 own, 16:9 is the picture shape that goes into the stretch below, and the
 1.34 cap is unchanged. In a window narrower than 16:9 it behaves as Fit.
-The setting is the `wide` key (`wide = 16:9`; `true` is Fit and `false`
+Screen shape is the Aspect row of earlier versions under a new name (Fit the window is now Fill the screen, even in a window). The setting is the `wide` key (`wide = 16:9`; `true` is Fit and `false`
 4:3, as before) and `--aspect 16:9`.
 
-*Ultra-wide displays.* With Stretch frame (and, at its own limit, As made) the picture is capped in shape: it is at
+*Ultra-wide displays.* With the retired Stretch layout (and, at its own limit, As made) the picture is capped in shape: it is at
 most 1.34 times wider than the art's window is (so 16:9 in a frame made for
 4:3 is not held back). On a wider display (21:9, 32:9) the picture, and with
 it the game's view, stops at that shape, the frame keeps its proportions,
@@ -388,7 +388,7 @@ Nothing changes up to the cap (4:3, 16:9, and 21:9 on frames whose window
 is wide enough). A game in its wide view on a very wide display is the
 capped case: a picture about 16:9 in the frame with the fill beside it.
 
-The **Side fill** row on the Picture page (Auto, Dark, Glow, Wings;
+The **Side fill** row on the Advanced page (Auto, Dark, Glow, Wings;
 `bezel_fill = auto|dark|spill|wings`, where `spill` is the Glow choice; `--bezel-fill`) picks the fill
 over the sidecar's `wide`; Auto leaves it to the sidecar. Glow keeps the
 rules above (it needs the surface copy with Edge glow off, else the fill is
@@ -493,7 +493,7 @@ image, `streaks` or `spill`).
 - **Placement.** The box is carried through the same slices as a lamp's box
   (the `keep` spans, the stretch), so an image over a lamp's box coincides
   with the lamp at every window shape, and an image in a kept span is not
-  stretched. Under Stretch frame the box is drawn at its own shape (the smaller of
+  stretched. Under the retired Stretch layout the box is drawn at its own shape (the smaller of
   the two stretch factors, centred where the stretched box's centre falls), so an
   image is never distorted. A box that spans the edge of a kept span maps at its two ends
   only: the part between stretches with the slice it is in, so keep a box
@@ -1042,3 +1042,11 @@ launcher is opened again from a game, and when the ROM folder is scanned
 again; a new cover is picked up then, not while the carousel is showing.
 
 
+
+## The note under Screen shape
+
+A dim line under the row, on both pages, shows only when what is drawn differs from the row's value:
+a frame with no extend spans (picture held at 4:3), a 16:9 picture on a 16:9 display (the frame is
+drawn smaller), Fill the screen on a display the frame as made already fills (the shape is 4:3), a stored
+Frame fit of As made, and a frame at the widest picture its spans allow (it names the shape reached).
+Frame Off draws no frame and no line.

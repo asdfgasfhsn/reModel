@@ -157,7 +157,7 @@ impl Aspect {
 
     pub fn label(self) -> &'static str {
         match self {
-            Aspect::Fit => "Fit the window",
+            Aspect::Fit => "Fill the screen",
             Aspect::Four3 => "4:3",
             Aspect::Wide169 => "16:9",
         }
