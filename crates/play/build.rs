@@ -35,6 +35,37 @@ fn embed(dir: &str, name: &str, doc: &str) -> String {
     out + "];\n"
 }
 
+/// `assets/bezels/frames/NAME.webp` with its `NAME.txt` sidecar as a static table `FRAMES` of
+/// (name, art bytes, sidecar text): the player's built-in frames (`bezel_frame.rs`).
+fn frames() -> String {
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let dir = Path::new(&manifest).join("../../assets/bezels/frames");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let read = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    let mut names: Vec<String> = read
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "webp"))
+        .filter_map(|e| Some(e.path().file_stem()?.to_str()?.to_string()))
+        .collect();
+    names.sort();
+    let mut out = String::from(
+        "/// The built-in frames: (name, WebP art, sidecar text), from `assets/bezels/frames`.\n\
+         pub static FRAMES: &[(&str, &[u8], &str)] = &[\n",
+    );
+    for n in names {
+        let art = dir.join(format!("{n}.webp")).canonicalize().expect("frame art");
+        let side = dir.join(format!("{n}.txt")).canonicalize().unwrap_or_else(|e| panic!("{n}.txt: {e}"));
+        println!("cargo:rerun-if-changed={}", art.display());
+        println!("cargo:rerun-if-changed={}", side.display());
+        out += &format!(
+            "    ({n:?}, include_bytes!({:?}), include_str!({:?})),\n",
+            art.display().to_string(),
+            side.display().to_string()
+        );
+    }
+    out + "];\n"
+}
+
 fn main() {
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).to_path_buf();
     let bezels = embed("bezels", "BEZELS", "Bezel art by set name (WebP), from `assets/bezels`.");
@@ -45,4 +76,5 @@ fn main() {
         "Poster art by set name (WebP), from `assets/posters` (`placeholder` for games without one).",
     );
     std::fs::write(out.join("posters.rs"), posters).unwrap();
+    std::fs::write(out.join("frames.rs"), frames()).unwrap();
 }

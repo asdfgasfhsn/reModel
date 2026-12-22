@@ -1,0 +1,48 @@
+# Virtua Fighter 2: the screen hung over a stone stage, a crowd either side, a spotlight rig in each top corner.
+# Behind the crowd and the banners the art is see-through: the fight lights the hall.
+# Art: vf2-arena, prompt in assets/bezels/README.md. Each player's rig flashes with that player's
+# punch, kick and guard (input.p1.btn1-3, input.p2.btn1-3); the lanterns glow with the guard.
+# Hand-tuned from the 0.22.0 showcase recipes; this file is the source now.
+window = 383,47,906,680
+lighting = cabinet
+layer = spill ambient
+# Lamps: x,y,w,h in the art's pixels.
+lamp = sl1 43,49,50,54 #fff0d0
+lamp = sl2 102,49,50,54 #fff0d0
+lamp = sl3 162,49,50,54 #fff0d0
+lamp = sl4 222,51,50,54 #fff0d0
+lamp = sr1 1400,49,50,54 #fff0d0
+lamp = sr2 1460,49,50,54 #fff0d0
+lamp = sr3 1520,49,50,54 #fff0d0
+lamp = sr4 1580,49,50,54 #fff0d0
+lamp = lanl 88,728,54,48 #6aa0ff
+lamp = lanr 1528,728,54,48 #ff6a5a
+lamp = gong 772,830,120,100 #ffc860
+# Binds: the game's own signal first, the controls where it has none.
+bind = sl1 game.playing 0 1 0.12 0.45 smooth 400
+bind = sl1 input.p1.btn1 0 1 0 0.55 smooth 30 decay 280 add
+bind = sl2 game.playing 0 1 0.12 0.45 smooth 400
+bind = sl2 input.p1.btn2 0 1 0 0.55 smooth 30 decay 280 add
+bind = sl3 game.playing 0 1 0.12 0.45 smooth 400
+bind = sl3 input.p1.btn3 0 1 0 0.55 smooth 30 decay 280 add
+bind = sl4 game.playing 0 1 0.12 0.45 smooth 400
+bind = sl4 input.start 0 1 0 0.55 smooth 30 decay 280 add
+bind = sr1 game.playing 0 1 0.12 0.45 smooth 400
+bind = sr1 input.p2.btn1 0 1 0 0.55 smooth 30 decay 280 add
+bind = sr2 game.playing 0 1 0.12 0.45 smooth 400
+bind = sr2 input.p2.btn2 0 1 0 0.55 smooth 30 decay 280 add
+bind = sr3 game.playing 0 1 0.12 0.45 smooth 400
+bind = sr3 input.p2.btn3 0 1 0 0.55 smooth 30 decay 280 add
+bind = sr4 game.playing 0 1 0.12 0.45 smooth 400
+bind = sr4 input.start2 0 1 0 0.55 smooth 30 decay 280 add
+bind = lanl game.playing 0 1 0.3 0.8 smooth 400
+bind = lanl input.p1.btn3 0 1 0 0.2 smooth 30 decay 300 add
+bind = lanr game.playing 0 1 0.3 0.8 smooth 400
+bind = lanr input.p2.btn3 0 1 0 0.2 smooth 30 decay 300 add
+bind = gong game.playing 0 1 0.1 0.35 smooth 600
+bind = gong input.start 0 1 0 0.65 smooth 30 decay 700 add
+bind = gong input.start2 0 1 0 0.65 smooth 30 decay 700 add
+bind = spill game.playing 0 1 0.55 0.9 smooth 500
+# Follow picture: the plain spans of the borders (art pixels across). Fold: mirrored back and forth. Tile: whole periods.
+extend = top 670-790, 882-1002
+extend = bottom 480-720, 950-1190

@@ -135,8 +135,26 @@ settings files (see "Files" in docs/play.md):
 
 A frame you pick for the game in the menu (or `--bezel FILE`) comes before
 all of these, and any file name works for it; if it is not in the folder,
-or cannot be used, the lookup above goes on without it. With none found, the
-built-in strips are used.
+or cannot be used, the lookup above goes on without it. With none of your
+files found, the **built-in frames** are tried by the same five steps (their
+names are in the next paragraph), and with none of those the built-in strips
+are used. Your files always come first: a `default.png` of yours beats a
+built-in frame made for the game itself.
+
+**Built-in frames.** Five frames are built into the player
+(`assets/bezels/frames/`, embedded by `crates/play/build.rs`), so they work
+with nothing in the bezels folder: `topskatr` (Top Skater), `rchase2` (Rail
+Chase 2) and `vf2` (Virtua Fighter 2) for those games, and `kind-driving` and
+`kind-gun` for every driving cabinet (Daytona USA, Sega Rally, Indianapolis
+500, the touring car games, ...) and every light-gun game that has no frame of
+its own. They are ordinary frames with `.txt` sidecars (lamps, bindings,
+lighting), drawn and lit like yours. The Frame row lists them after your files
+as `built-in: NAME`, and Auto says `Auto (built-in: NAME)` when it uses one.
+Pick one by name (`bezel_frame = built-in: topskatr`) or pick a file of your
+own, which always wins, or Off. To change one, copy it from the repository
+folder into the bezels folder under the name you want (a file of yours with
+the same scope name replaces it). How they were made is in
+`assets/bezels/README.md`.
 
 **Names for the Daytona USA example.** The game's chain is, best first:
 `daytona`, `kind-driving`, `board-model2-original`, `board-model2`,

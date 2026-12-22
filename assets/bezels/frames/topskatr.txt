@@ -1,0 +1,45 @@
+# Top Skater: a skate bowl at night around a giant screen, a truss frame, floodlight masts either side.
+# The black sky, the fence's mesh and the truss's gaps are see-through: the glow and the speed lines are the sky.
+# Showcase frame 0.22.0 (art: ts-c, prompt in assets/bezels/README.md).
+# Hand-tuned from the 0.22.0 showcase recipes; this file is the source now.
+window = 384,47,905,679
+lighting = cabinet
+layer = spill rows
+layer = streaks
+keep = bottom 270-400, 660-1010, 1220-1500
+# Lamps: x,y,w,h in the art's pixels.
+lamp = fl1 63,45,48,104 #e4f7ff
+lamp = fl2 116,45,48,104 #e4f7ff
+lamp = fl3 170,47,48,104 #e4f7ff
+lamp = fr1 1564,44,48,104 #e4f7ff
+lamp = fr2 1510,45,48,104 #e4f7ff
+lamp = fr3 1456,45,48,104 #e4f7ff
+lamp = bl 122,13,22,26 #ff3a24
+lamp = br 1529,13,22,26 #ff3a24
+lamp = dl 302,808,68,68 #ffa028
+lamp = dc 1251,808,68,68 #f4f6ff
+lamp = dr 1403,808,68,68 #ffa028
+# Binds: the game's own signal first, the controls where it has none.
+# Floods: fall at once on a bail and recover slowly (release 60 ms down, attack 1800 ms back up), brighter with speed (MAX 8; a ladder
+# from the outside in), a swell on a checkpoint.
+bind = fl1,fl2,fl3,fr1,fr2,fr3 game.wipeout 0 1 0.42 0 attack 1800 release 60
+bind = fl1,fl2,fl3,fr1,fr2,fr3 input.start 0 1 0.14 0.14
+bind = fl1,fr1 game.speed 0.0 0.45 0 0.58 smooth 250 add
+bind = fl2,fr2 game.speed 0.2 0.7 0 0.58 smooth 250 add
+bind = fl3,fr3 game.speed 0.4 0.95 0 0.58 smooth 250 add
+bind = fl1,fl2,fl3,fr1,fr2,fr3 event.checkpoint 0 1 0 0.35 add decay 1200
+# Beacons: a flash on the bail (the event), and a pulse while the clock is under 10 s (where the game turns its digits red).
+bind = bl,br event.wipeout 0 1 0 1 smooth 40 decay 1500
+bind = bl,br game.time_low 0 1 0 0.9 pulse 1.6 add
+bind = dl input.sel1 0 1 0.22 1 smooth 70
+bind = dc game.playing 0 1 0.55 0.12 smooth 400
+bind = dc input.start 0 1 0 0.45 smooth 60 decay 150 add
+bind = dr input.sel2 0 1 0.22 1 smooth 70
+bind = streaks game.speed 0.125 0.95 0.05 1 smooth 200
+bind = streaks input.start 0 1 0.06 0.06
+bind = spill game.wipeout 0 1 1 0.35 smooth 400
+bind = spill input.start 0 1 0.7 0.7
+# Follow picture: the plain spans of the borders (art pixels across). Fold: mirrored back and forth. Tile: whole periods.
+extend = top 492-552, 1110-1158
+extend = top 556-680, 932-1056 tile
+extend = bottom 405-525, 1115-1225

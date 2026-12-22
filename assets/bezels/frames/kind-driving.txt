@@ -1,0 +1,71 @@
+# Driving cabinets (Daytona USA, Sega Rally, Indy 500, the Touring Car): a race-control gantry over a night pit lane.
+# Sky and the gaps in the towers are see-through: the glow and the speed lines run behind it.
+# Showcase frame 0.22.0 (art: drv-gantry2, prompt in assets/bezels/README.md).
+# Hand-tuned from the 0.22.0 showcase recipes; this file is the source now.
+window = 384,47,905,678
+lighting = cabinet
+layer = spill rows
+layer = streaks
+keep = bottom 160-620, 740-930, 1000-1560
+# Lamps: x,y,w,h in the art's pixels.
+lamp = tl1a 173,218,52,52 #ff4a30
+lamp = tl1b 239,218,52,52 #ff4a30
+lamp = tl2a 173,290,52,52 #ffd24a
+lamp = tl2b 239,290,52,52 #ffd24a
+lamp = tl3a 173,361,52,52 #5cff7c
+lamp = tl3b 239,361,52,52 #5cff7c
+lamp = tr1a 1382,218,52,52 #ff4a30
+lamp = tr1b 1448,218,52,52 #ff4a30
+lamp = tr2a 1382,290,52,52 #ffd24a
+lamp = tr2b 1448,290,52,52 #ffd24a
+lamp = tr3a 1382,361,52,52 #5cff7c
+lamp = tr3b 1448,361,52,52 #5cff7c
+lamp = bl 185,22,104,76 #ffb020
+lamp = br 1383,22,104,76 #ffb020
+lamp = v1 190,838,84,58 #fff0cc
+lamp = v2 297,838,84,58 #fff0cc
+lamp = v3 405,838,80,58 #fff0cc
+lamp = v4 512,838,84,58 #fff0cc
+lamp = start 775,801,124,124 #6dff8a
+# Binds: the game's own signal first, the controls where it has none.
+bind = tl1a,tl1b game.speed 0.62 0.85 0 1 smooth 150
+bind = tl1a,tl1b input.gas 0.57 0.85 0 1 smooth 350
+bind = tl2a,tl2b game.speed 0.38 0.62 0 1 smooth 150
+bind = tl2a,tl2b input.gas 0.33 0.62 0 1 smooth 350
+bind = tl3a,tl3b game.speed 0.1 0.38 0 1 smooth 150
+bind = tl3a,tl3b input.gas 0.05 0.38 0 1 smooth 350
+bind = tr1a,tr1b game.speed 0.62 0.85 0 1 smooth 150
+bind = tr1a,tr1b input.gas 0.57 0.85 0 1 smooth 350
+bind = tr2a,tr2b game.speed 0.38 0.62 0 1 smooth 150
+bind = tr2a,tr2b input.gas 0.33 0.62 0 1 smooth 350
+bind = tr3a,tr3b game.speed 0.1 0.38 0 1 smooth 150
+bind = tr3a,tr3b input.gas 0.05 0.38 0 1 smooth 350
+bind = bl lamp.leader
+bind = bl game.time_low 0 1 0 1 smooth 120
+bind = bl game.playing 0 1 0 0.18 smooth 300 add
+bind = br lamp.leader
+bind = br game.time_low 0 1 0 1 smooth 120
+bind = br game.playing 0 1 0 0.18 smooth 300 add
+bind = v1 lamp.view1
+bind = v1 input.view1 0 1 0.12 1 smooth 60
+bind = v2 lamp.view2
+bind = v2 input.view2 0 1 0.12 1 smooth 60
+bind = v3 lamp.view3
+bind = v3 input.view3 0 1 0.12 1 smooth 60
+bind = v4 lamp.view4
+bind = v4 input.view4 0 1 0.12 1 smooth 60
+# Passed or passing (Sega Rally has the place): both beacons flash three times, fading, when a car passes you; swell once when you pass one.
+bind = bl,br event.overtaken 0 1 0 1 pulse 2.5 decay 1400 add
+bind = bl,br event.overtake 0 1 0 0.8 decay 900 add
+# A checkpoint's extension lights the start lamp.
+bind = start event.checkpoint 0 1 0 0.5 decay 900 add
+bind = start game.playing 0 1 0.6 0.12 smooth 300
+bind = start input.start 0 1 0 0.4 smooth 60 decay 150 add
+bind = streaks game.speed 0.1 0.9 0.1 1 smooth 250
+bind = streaks input.gas 0 1 0.1 1 smooth 350
+bind = spill game.time_low 0 1 0 0.3 smooth 400 add
+# Follow picture: the plain spans of the borders (art pixels across). Fold: mirrored back and forth. Tile: whole periods.
+extend = top 520-650, 1022-1152
+extend = top 753-920 tile
+extend = 725-772 725-876 tile
+extend = bottom 622-738, 934-974

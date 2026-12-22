@@ -1,0 +1,56 @@
+# Light-gun cabinets (Virtua Cop, The House of the Dead): a shooting booth with a red side for player 1 and a blue side for player 2.
+# The black corners are see-through: the glow shows there. Lamps are lit while that player is in; the lens flashes on the trigger.
+# Showcase frame 0.22.0 (art: gun-booth2, prompt in assets/bezels/README.md).
+# Hand-tuned from the 0.22.0 showcase recipes; this file is the source now.
+window = 400,61,872,654
+lighting = cabinet
+layer = spill rows
+keep = bottom 80-320, 340-710, 750-920, 960-1330, 1360-1595
+# Lamps: x,y,w,h in the art's pixels.
+lamp = panel1 88,757,222,47 #ff4a3c
+lamp = lens1 148,822,86,86 #ff4a3c
+lamp = start1 766,813,38,38 #ff4a3c
+lamp = strip1 334,66,24,634 #ff4a3c
+lamp = bar1 334,6,410,24 #ff4a3c
+lamp = panel2 1364,757,224,47 #4a7cff
+lamp = lens2 1438,822,86,86 #4a7cff
+lamp = start2 867,813,38,38 #4a7cff
+lamp = strip2 1314,66,24,634 #4a7cff
+lamp = bar2 930,6,410,24 #4a7cff
+# A hit: red lamps over each player's own side (the same places as the lit strip, bars and panel).
+lamp = hurt1 334,66,24,634 #ff6a48
+lamp = hurt1p 88,757,222,47 #ff6a48
+lamp = hurt2 1314,66,24,634 #ff6a48
+lamp = hurt2p 1364,757,224,47 #ff6a48
+# Binds: the game's own signal first, the controls where it has none.
+bind = panel1 game.playing.p1 0 1 0.04 0.85 smooth 350
+bind = panel1 input.start 0 1 0.04 0.85 smooth 100 decay 2500
+bind = strip1 game.playing.p1 0 1 0.04 0.7 smooth 350
+bind = strip1 input.start 0 1 0.04 0.7 smooth 100 decay 2500
+bind = bar1 game.playing.p1 0 1 0.14 0.9 smooth 400
+bind = bar1 input.start 0 1 0.14 0.9 smooth 100 decay 2500
+bind = bar1 input.fire1 0 1 0 0.4 decay 220 add
+bind = lens1 input.fire1 0 1 0 1 decay 250
+bind = lens1 game.playing.p1 0 1 0 0.22 smooth 400 add
+bind = start1 game.playing.p1 0 1 0.5 0.06 smooth 300
+bind = start1 input.start 0 1 0.5 0.5
+bind = start1 input.start 0 1 0 0.5 decay 150 add
+bind = panel2 game.playing.p2 0 1 0.04 0.85 smooth 350
+bind = panel2 input.start2 0 1 0.04 0.85 smooth 100 decay 2500
+bind = strip2 game.playing.p2 0 1 0.04 0.7 smooth 350
+bind = strip2 input.start2 0 1 0.04 0.7 smooth 100 decay 2500
+bind = bar2 game.playing.p2 0 1 0.14 0.9 smooth 400
+bind = bar2 input.start2 0 1 0.14 0.9 smooth 100 decay 2500
+bind = bar2 input.fire2 0 1 0 0.4 decay 220 add
+bind = lens2 input.fire2 0 1 0 1 decay 250
+bind = lens2 game.playing.p2 0 1 0 0.22 smooth 400 add
+bind = start2 game.playing.p2 0 1 0.5 0.06 smooth 300
+bind = start2 input.start2 0 1 0.5 0.5
+bind = start2 input.start2 0 1 0 0.5 decay 150 add
+bind = spill input.fire1 0 1 0 0.2 decay 180 add
+bind = spill input.fire2 0 1 0 0.2 decay 180 add
+# Hit: the player's own side flashes red three times, fading (the game's life lost; Virtua Cop and The House of the Dead).
+bind = hurt1,hurt1p event.hit.p1 0 1 0 1 pulse 2.5 decay 1500
+bind = hurt2,hurt2p event.hit.p2 0 1 0 1 pulse 2.5 decay 1500
+bind = spill event.hit.p1 0 1 0 0.25 decay 700 add
+bind = spill event.hit.p2 0 1 0 0.25 decay 700 add

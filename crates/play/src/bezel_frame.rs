@@ -470,6 +470,35 @@ pub(crate) const P_ROWS: usize = 68;
 pub(crate) const P_COUNTS: usize = P_ROWS + MAX_ROWS * 4;
 pub(crate) const P_EDGES: usize = P_COUNTS + MAX_ROWS;
 
+include!(concat!(env!("OUT_DIR"), "/frames.rs"));
+
+/// The prefix of a built-in frame's name in the menu and in a pick: not a plain file name
+/// (it has a colon), so it can never be one of the player's files.
+pub const BUILT_IN: &str = "built-in: ";
+
+/// The built-in frames that apply to `game`, in lookup order (the same scopes as the player's
+/// files: its set, its parent, its kind, its board, the default).
+fn built_in_for(game: &romset::scopes::GameKey) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for stem in bezel::frame::stems(game) {
+        if let Some(f) = FRAMES.iter().find(|f| f.0 == stem) {
+            out.push(f.0);
+        }
+    }
+    out
+}
+
+/// A built-in frame loaded: its name in the menu is `built-in: NAME`.
+fn load_built_in(name: &str) -> Result<Frame, String> {
+    let f = FRAMES.iter().find(|f| f.0 == name).ok_or_else(|| format!("no built-in frame {name}"))?;
+    let shown = format!("{BUILT_IN}{name}");
+    let (art, sidecar, notes) = bezel::frame::load_art_bytes(&format!("{name}.webp"), f.1, Some(f.2))?;
+    for n in notes {
+        eprintln!("bezel: {shown}: {n}");
+    }
+    Ok(Frame::new(shown, art, sidecar, Extras::default(), None))
+}
+
 /// The files `lookup` tries, in order: the pick, then the chain's, with a file
 /// that is both only once (so a skipped one is logged once).
 fn try_order(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Vec<PathBuf> {
@@ -487,10 +516,22 @@ fn try_order(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Vec<Path
     order
 }
 
-/// The frame for `game`: the player's pick (a file name in `dir`, "" for
-/// none), else the first usable file `files` finds. Files that cannot be
-/// frames are logged and skipped.
+/// The frame for `game`: the player's pick (a file name in `dir`, or a built-in
+/// frame's name, "" for none), else the first usable file `files` finds in
+/// `dir`, else the first built-in frame that applies to the game (same scopes).
+/// Files that cannot be frames are logged and skipped.
 pub fn lookup(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Option<Frame> {
+    // A pick of a built-in frame: used if it loads, else the automatic choice.
+    if let Some(name) = pick.strip_prefix(BUILT_IN) {
+        match load_built_in(name) {
+            Ok(f) => {
+                eprintln!("bezel: {} uses {}", game.id, f.name);
+                return Some(f);
+            }
+            Err(e) => eprintln!("bezel: {pick}: {e}; using the automatic choice"),
+        }
+    }
+    let pick = if pick.starts_with(BUILT_IN) { "" } else { pick };
     for p in try_order(dir, game, pick) {
         match load_art(&p) {
             Ok((art, sidecar)) => {
@@ -501,6 +542,15 @@ pub fn lookup(dir: &Path, game: &romset::scopes::GameKey, pick: &str) -> Option<
                 return Some(Frame::new(name, art, sidecar, extras, gloss));
             }
             Err(e) => eprintln!("bezel: skipped {e}"),
+        }
+    }
+    for name in built_in_for(game) {
+        match load_built_in(name) {
+            Ok(f) => {
+                eprintln!("bezel: {} uses {}", game.id, f.name);
+                return Some(f);
+            }
+            Err(e) => eprintln!("bezel: skipped built-in {name}: {e}"),
         }
     }
     None
@@ -547,13 +597,15 @@ pub fn dir() -> PathBuf {
     crate::settings::data_dir().join("bezels")
 }
 
-/// The files the menu lists for `game`: those that apply and can be frames
-/// by their type (a JPEG cannot).
+/// The frames the menu lists for `game`: the player's files that apply and can
+/// be frames by their type (a JPEG cannot), then the built-in frames that apply
+/// (`built-in: NAME`).
 pub fn listed(dir: &Path, game: &romset::scopes::GameKey) -> Vec<String> {
     files(dir, game)
         .iter()
         .filter(|p| !matches!(p.extension().and_then(|e| e.to_str()), Some("jpg" | "jpeg")))
         .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .chain(built_in_for(game).into_iter().map(|n| format!("{BUILT_IN}{n}")))
         .collect()
 }
 
@@ -2181,7 +2233,8 @@ mod tests {
         assert_eq!(stems, ["daytona", "kind-driving", "board-model2-original", "board-model2", "default"]);
 
         let d = dir("order");
-        assert!(lookup(&d, game, "").is_none());
+        // No file of the player's: the built-in frame for the kind.
+        assert_eq!(lookup(&d, game, "").unwrap().name, "built-in: kind-driving");
         put(&d, "default.png", true);
         assert_eq!(lookup(&d, game, "").unwrap().name, "default.png");
         put(&d, "board-model2.png", true);
@@ -2213,8 +2266,6 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
-    /// A name whose first file cannot be used falls to its other extensions
-    /// before the lookup goes on to the next name.
     /// A picked file that is also in the chain is tried once.
     #[test]
     fn a_picked_file_in_the_chain_is_tried_once() {
@@ -2259,18 +2310,67 @@ mod tests {
         std::fs::write(d.join("srallyc.jpg"), jpg).unwrap();
         put(&d, "kind-driving.png", true);
         assert_eq!(lookup(&d, game, "").unwrap().name, "kind-driving.png");
-        assert_eq!(listed(&d, game), ["kind-driving.png"]);
-        // Without another frame the JPEG gives none, with a reason.
+        assert_eq!(listed(&d, game), ["kind-driving.png", "built-in: kind-driving"]);
+        // Without another frame of the player's the JPEG gives none, with a reason (the built-in one serves).
         std::fs::remove_file(d.join("kind-driving.png")).unwrap();
-        assert!(lookup(&d, game, "").is_none());
+        assert_eq!(lookup(&d, game, "").unwrap().name, "built-in: kind-driving");
         let e = load_art(&d.join("srallyc.jpg"));
         assert!(e.err().is_some_and(|m| m.contains("no transparency")));
         // A PNG with no see-through window is skipped too.
         put(&d, "default.png", false);
-        assert!(lookup(&d, game, "").is_none());
+        assert_eq!(lookup(&d, game, "").unwrap().name, "built-in: kind-driving");
         // Only this test's folders: the lookup test runs alongside in the same parent.
         for name in ["parent", "jpeg"] {
             std::fs::remove_dir_all(d.parent().unwrap().join(name)).ok();
+        }
+    }
+
+    /// The built-in frames: one per set or kind, behind the player's files, listed after
+    /// them, picked by name, and every one loads with a window and a sidecar that reads.
+    #[test]
+    fn built_in_frames_come_after_the_players_files_and_are_listed_and_picked() {
+        let key = |id| romset::scopes::GameKey::of(romset::games::find(id).unwrap());
+        let names: Vec<_> = FRAMES.iter().map(|f| f.0).collect();
+        assert_eq!(names, ["kind-driving", "kind-gun", "rchase2", "topskatr", "vf2"]);
+        let d = dir("built-in");
+        // The set's own beats its kind's; a game with neither has none.
+        for (id, want) in [
+            ("topskatr", "topskatr"),
+            ("rchase2", "rchase2"),
+            ("vf2", "vf2"),
+            ("daytona", "kind-driving"),
+            ("srallyc", "kind-driving"),
+            ("vcop", "kind-gun"),
+            ("hotd", "kind-gun"),
+        ] {
+            let f = lookup(&d, &key(id), "").unwrap_or_else(|| panic!("{id}: a built-in frame"));
+            assert_eq!(f.name, format!("built-in: {want}"), "{id}");
+            assert_eq!(listed(&d, &key(id)).first().map(String::as_str), Some(f.name.as_str()), "{id}");
+        }
+        assert!(lookup(&d, &key("fvipers"), "").is_none(), "no built-in frame for a game with no scope of one");
+        assert!(listed(&d, &key("fvipers")).is_empty());
+        // The player's files beat them, at any scope (the default file beats a set's built-in frame).
+        put(&d, "default.png", true);
+        assert_eq!(lookup(&d, &key("topskatr"), "").unwrap().name, "default.png");
+        assert_eq!(listed(&d, &key("topskatr")), ["default.png", "built-in: topskatr"]);
+        // A pick of a built-in frame wins over the player's files; one that is not there falls back.
+        assert_eq!(lookup(&d, &key("topskatr"), "built-in: topskatr").unwrap().name, "built-in: topskatr");
+        assert_eq!(lookup(&d, &key("topskatr"), "built-in: nothing").unwrap().name, "default.png");
+        assert!(!plain_name("built-in: topskatr"), "never the name of a player's file");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// Every built-in frame passes `remodel bezel check` (no errors, none of its sidecar lines unread).
+    #[test]
+    fn every_built_in_frame_passes_the_check() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/bezels/frames");
+        for (name, art, side) in FRAMES {
+            let on_disk = std::fs::read(dir.join(format!("{name}.webp"))).unwrap();
+            assert_eq!(&on_disk, art, "{name}: embedded art is the file");
+            assert_eq!(std::fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap(), *side);
+            let r = bezel::check::check(&dir.join(format!("{name}.webp")), None);
+            assert!(r.errors() == 0 && r.warnings() == 0, "{name}:\n{}", r.render());
+            assert!(load_built_in(name).is_ok(), "{name}");
         }
     }
 

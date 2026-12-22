@@ -259,19 +259,29 @@ pub fn load_art(path: &Path) -> Result<(Art, Sidecar), String> {
 pub fn load_art_notes(path: &Path) -> Result<(Art, Sidecar, Vec<String>), String> {
     let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
     let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+    let text = std::fs::read_to_string(path.with_extension("txt")).ok();
+    load_art_bytes(&name, &bytes, text.as_deref())
+}
+
+/// [`load_art_notes`] from the file's bytes and its sidecar's text (None: no sidecar), for
+/// a frame that is not a file on disk (the player's built-in ones).
+pub fn load_art_bytes(
+    name: &str,
+    bytes: &[u8],
+    sidecar_text: Option<&str>,
+) -> Result<(Art, Sidecar, Vec<String>), String> {
     if bytes.starts_with(&[0xFF, 0xD8]) {
         return Err(format!(
             "{name}: a JPEG has no transparency, so it has no window to show the game in (use PNG or WebP for a frame)"
         ));
     }
-    let pic = crate::art::decode_file(&bytes).map_err(|e| format!("{name}: {e}"))?;
-    let side = path.with_extension("txt");
-    let (mut sidecar, notes) = match std::fs::read_to_string(&side) {
-        Ok(t) => Sidecar::parse(&t),
-        Err(_) => (Sidecar::default(), Vec::new()),
+    let pic = crate::art::decode_file(bytes).map_err(|e| format!("{name}: {e}"))?;
+    let (mut sidecar, notes) = match sidecar_text {
+        Some(t) => Sidecar::parse(t),
+        None => (Sidecar::default(), Vec::new()),
     };
     let decoded_w = pic.size[0].max(1) as f32;
-    let mut art = from_pixels(&name, pic.size, pic.rgba, sidecar.window)?;
+    let mut art = from_pixels(name, pic.size, pic.rgba, sidecar.window)?;
     let k = art.size[0] as f32 / decoded_w;
     art.keep = sidecar.keep.clone().map(|b| b.into_iter().map(|s| s.map(|v| v * k)).collect());
     art.extend = sidecar

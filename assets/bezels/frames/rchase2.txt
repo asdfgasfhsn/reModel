@@ -1,0 +1,26 @@
+# Rail Chase 2: the front of a mine-cart ride cabinet, two holstered blasters, a lantern in each corner.
+# Art: rchase2-cart, prompt in assets/bezels/README.md. The sidecar is in the final syntax, with the
+# lamps on the controls the game has (input.fire1/fire2 are its two shot buttons, input.start/start2).
+# Hand-tuned from the 0.22.0 showcase recipes; this file is the source now.
+lighting = cabinet
+layer = spill rows
+keep = bottom 400-615, 730-940, 1055-1270
+# Lamps: x,y,w,h in the art's pixels.
+lamp = lanl 152,150,86,100 #ffb45a
+lamp = lanr 1435,150,86,100 #ffb45a
+lamp = start1 740,822,84,60 #fff0d8
+lamp = start2 848,822,84,60 #fff0d8
+lamp = gunl 457,769,80,52 #4a8cff
+lamp = gunr 1145,769,80,52 #ff4a3a
+# Binds: the game's own signal first, the controls where it has none.
+bind = gunl input.fire1 0 1 0.35 1 smooth 30 decay 260
+bind = gunr input.fire2 0 1 0.35 1 smooth 30 decay 260
+bind = lanl input.fire1 0 1 0.55 1 smooth 40 decay 450
+bind = lanr input.fire2 0 1 0.55 1 smooth 40 decay 450
+bind = start1 input.start 0 1 0.3 1 smooth 80
+bind = start2 input.start2 0 1 0.25 1 smooth 80
+bind = spill input.fire1 0 1 0.8 1.1 smooth 60 decay 250
+bind = spill input.fire2 0 1 0 0.3 smooth 60 decay 250 add
+# Follow picture: the plain spans of the borders (art pixels across). Fold: mirrored back and forth. Tile: whole periods.
+extend = top 535-645, 1020-1135
+extend = bottom 618-728, 942-1052
