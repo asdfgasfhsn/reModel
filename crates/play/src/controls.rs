@@ -5,6 +5,7 @@
 
 use crate::steer::{Feel, Smoothing};
 use gilrs::{Axis, Button};
+use romset::bindings::joy::JoyToken;
 use romset::bindings::Capture;
 use romset::{PadAxis, PadButton, StickDirs};
 use std::borrow::Cow;
@@ -297,6 +298,10 @@ pub struct Devices<'a> {
     /// The sticks past the steering tuning and the smoothing, stepped once
     /// a frame ([`crate::steer::SteerFilter::step`]): what steering reads.
     pub steer: [f32; 8],
+    /// The named devices (wheels, pedals: `joy`), where they play, and how
+    /// the player has a wheel tuned.
+    pub joy: Option<&'a crate::joy::Joy>,
+    pub wheel: crate::joy::WheelTuning,
 }
 
 /// Move `dirs` by one frame of `pad`'s sticks, past the player's dead zone.
@@ -350,6 +355,14 @@ impl model2::input::PlayerInput for Devices<'_> {
 
     fn skip_game_dead(&self, a: PadAxis) -> bool {
         self.pad.is_some() && is_stick(a) && self.tuning.shaping().skip
+    }
+
+    fn joy_axis(&self, t: &JoyToken, steering: bool) -> f32 {
+        self.joy.map_or(0.0, |j| j.axis(t, steering, self.wheel, self.tuning))
+    }
+
+    fn joy_button(&self, t: &JoyToken) -> bool {
+        self.joy.is_some_and(|j| j.button(t))
     }
 }
 
@@ -593,6 +606,8 @@ mod tap_tests {
                 tuning: Tuning::default(),
                 dirs: StickDirs::default(),
                 steer: [0.0; 8],
+                joy: None,
+                wheel: Default::default(),
             };
             let down = model2::input::held(&devices, b.button(jump));
             taps.clear();

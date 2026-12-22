@@ -490,6 +490,10 @@ joy-dump: ## Print every raw event of the connected controllers (wheels, pedals,
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) --joy-dump $(JOY_SECS)
 
+joy-replay: ## Play GAME= (default daytona) with the controllers of a `make joy-dump` output, DUMP=FILE, as if they were connected: to try a wheel nobody has at hand (default: the made-up Windows wheel the tests use; PLAY_ARGS; docs/play.md, "Wheels, pedals and other devices")
+	$(call release_build,remodel-play)
+	$(CAP) $(PLAY) --game $(if $(filter command line environment,$(origin GAME)),$(GAME),daytona) --rom $(ROM) $(if $(filter 0,$(JIT)),--no-jit) --joy-replay $(or $(DUMP),crates/play/src/joy/fixtures/synthetic-windows.txt) $(PLAY_ARGS)
+
 stick-log: ## Play with a log of the gamepad's sticks, to measure how noisy a pad is: hold the stick still for 5 s, then steer; a CSV line a frame to STICK_LOG (default out/stick-log.csv) and, on quitting, each stick's mean, spread and largest offset at rest (GAME= to pick the game, default daytona; docs/play.md, "Measuring a pad")
 	$(call release_build,remodel-play)
 	$(CAP) $(PLAY) --game $(if $(filter command line environment,$(origin GAME)),$(GAME),daytona) --rom $(ROM) $(if $(filter 0,$(JIT)),--no-jit) --stick-log $(or $(STICK_LOG),out/stick-log.csv) $(PLAY_ARGS)

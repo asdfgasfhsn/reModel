@@ -224,6 +224,10 @@ usage: remodel-play [options]
                      wheel or other device that cannot be bound. It must
                      be the only argument (docs/play.md, \"Controller
                      check\")
+  --joy-replay FILE  play a --joy-dump's output as if its controllers were
+                     connected here, from the start of the player: to try
+                     a wheel nobody has at hand. A dump from another
+                     system works; its bindings are this one's to make
   --perf-log [FILE]  print a line for each redraw that took longer to
                      emulate than its frames' share of real time, with
                      what the JITs did in it, and for each that came over
@@ -702,6 +706,8 @@ struct Options {
     /// `--nav`: gamepad presses and releases at times since the start
     /// (seconds), in order.
     nav: std::collections::VecDeque<(f64, pad::Event)>,
+    /// `--joy-replay`: a `--joy-dump` played as if its devices were here.
+    joy_replay: Option<joy::source::Replay>,
     /// `--stress-settings`: changes made as the menu would, for a hunt for lock-ups.
     stress: Option<String>,
     /// `--texture-pack`: the pack for every game this run, in place of
@@ -879,6 +885,7 @@ fn options(s: &mut Settings) -> Result<Options, String> {
         vrr: None,
         shot_size: ([1920, 1080], 1.0),
         nav: Default::default(),
+        joy_replay: None,
         stress: None,
         texture_pack: None,
         overlap: true,
@@ -1002,6 +1009,12 @@ fn options(s: &mut Settings) -> Result<Options, String> {
                 o.shot_size = ([px(w)?, px(h)?], scale);
             }
             "--nav" => o.nav = parse_nav(&value()?)?,
+            "--joy-replay" => {
+                let file = value()?;
+                let text = std::fs::read_to_string(&file).map_err(|e| format!("--joy-replay {file}: {e}"))?;
+                o.joy_replay =
+                    Some(joy::source::Replay::parse(&text).map_err(|e| format!("--joy-replay {file}: {e}"))?);
+            }
             "--stress-settings" => {
                 let v = value()?;
                 stress::Stress::parse(&v)?;
@@ -2087,6 +2100,10 @@ struct Play {
     /// Every pad that holds no seat, each with its own gate (`padhub`).
     hub: padhub::PadHub<gilrs::GamepadId>,
     gilrs: Option<Gilrs>,
+    /// Wheels, pedals and other devices that are not pads (`joy`), and a
+    /// dump played as if its devices were here (`--joy-replay`).
+    joy: joy::Joy,
+    joy_replay: Option<joy::source::Replay>,
     /// `gilrs` was built with its force feedback thread (a setting asked for
     /// rumble at start-up).
     ff_main: bool,
@@ -4316,6 +4333,8 @@ impl Play {
             tuning,
             dirs,
             steer: [0.0; 8],
+            joy: Some(&self.joy),
+            wheel: self.values.wheel,
         };
         inputcheck::with(|l| {
             if l.acts.len() != n {
@@ -4418,13 +4437,39 @@ impl Play {
                     l.set_pads(g.gamepads().map(|(_, p)| inputcheck::PadSnap::of(&p)).collect());
                 }
             });
-            while let Some(ev) = g.next_event() {
+            // A device that is not (or no more) a pad holds no seat and is not the pad in use.
+            for (id, _) in g.gamepads().filter(|(id, _)| self.joy.is_named(usize::from(*id))) {
+                if self.pad == Some(id) || self.seats.seat_of(seats::Who::Pad(id)).is_some() {
+                    self.hub.forget(id);
+                    self.pad = self.pad.filter(|p| *p != id);
+                    self.seats.unplug(id);
+                }
+            }
+            let mut raw = Vec::new();
+            loop {
+                let next = joy::source::pump(g, |p| self.joy.names(p), &mut raw);
+                raw.drain(..).for_each(|e| self.joy.event(e, now));
+                let Some((ev, named)) = next else { break };
                 inputcheck::with(|l| {
                     if l.on {
                         let p = g.gamepad(ev.id);
                         l.pad_event(p.name(), &pad_guid(&p), &ev.event, now);
                     }
                 });
+                // Named devices (wheels, pedals) are read by `joy` alone: no seat, no menu.
+                if named {
+                    match ev.event {
+                        gilrs::EventType::Connected => {
+                            println!("controller    connected: {} (not a gamepad: bind it)", g.gamepad(ev.id).name())
+                        }
+                        gilrs::EventType::Disconnected => {
+                            println!("controller    disconnected: {}", g.gamepad(ev.id).name());
+                            self.hub.forget(ev.id);
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
                 match ev.event {
                     gilrs::EventType::Connected => {
                         let p = g.gamepad(ev.id);
@@ -4524,6 +4569,11 @@ impl Play {
             }
         }
         let secs = (now - self.started).as_secs_f64();
+        if let Some(r) = &mut self.joy_replay {
+            r.at = secs;
+            let evs = joy::source::JoySource::events(r);
+            evs.into_iter().for_each(|e| self.joy.event(e, now));
+        }
         while self.opts.nav.front().is_some_and(|n| n.0 <= secs) {
             events.push((self.opts.nav.pop_front().unwrap().1, true, Src::Player));
         }
@@ -4935,6 +4985,7 @@ impl Play {
         // What was pressed since the last read has been read.
         self.taps.clear();
         self.hub.end_read();
+        self.joy.end_read();
         // A network game has no service or test switch (`operator_allowed`): whatever they are
         // bound to, on either path, they are let go.
         if let Some(s) = self.session.as_mut().filter(|s| s.net.is_some() && !s.preview) {
@@ -4959,7 +5010,10 @@ impl Play {
         // The keys held, and those pressed and let go since the last read.
         let keys_now = self.taps.keys(&self.keys);
         let taps = &self.taps;
+        // Named devices play for player 1, and not while the menu is open.
+        let (joy, wheel) = ((!self.menu.open).then_some(&self.joy), self.values.wheel);
         let Some(s) = &mut self.session else { return };
+        s.machine.bus.gear.gate = self.values.gear_gate;
         if let Some(l) = s.link.as_mut() {
             // Link play: each player drives their machine, by their seat's devices.
             let tuning = self.values.tuning.with_feel_bypassed(self.steer_ab);
@@ -4990,6 +5044,8 @@ impl Play {
                     tuning,
                     dirs,
                     steer,
+                    joy: joy.filter(|_| i == 0),
+                    wheel,
                 };
                 model2::input::apply_player(&mut m.bus, &[(&s.bindings, &devices)]);
             }
@@ -5016,6 +5072,8 @@ impl Play {
                 loose_steer: &mut self.steer_filters[0],
                 loose_stick: &mut self.stick,
                 tuning: self.values.tuning.with_feel_bypassed(self.steer_ab),
+                joy,
+                wheel,
                 in_menu: self.menu.open,
                 mouse: cabinet::Mouse { aim: mouse_aim, buttons: self.mouse_buttons, used: self.mouse_used },
             };
@@ -5058,6 +5116,8 @@ impl Play {
                     tuning,
                     dirs,
                     steer,
+                    joy,
+                    wheel,
                 };
                 let bus = &mut s.machine.bus;
                 let b = &s.bindings;
@@ -7478,6 +7538,7 @@ impl Play {
         self.gate.menu_changed();
         self.hub.gates_mut().for_each(|g| g.menu_changed());
         self.hub.end_read();
+        self.joy.end_read();
         if let Some(l) = self.session.as_mut().and_then(|s| s.link.as_mut()) {
             l.seats.iter_mut().for_each(|seat| seat.gate.menu_changed());
         }
@@ -7662,9 +7723,9 @@ type LinkUi = (Vec<link::Cell>, Vec<(model2::video::View, (u32, u32))>, Option<l
 
 /// The seats as kept between runs, with the gamepads that are connected now sighted (a
 /// known one takes the seat it had).
-fn pad_seats(gil: Option<&Gilrs>) -> seats::Seats<gilrs::GamepadId> {
+fn pad_seats(gil: Option<&Gilrs>, joy: &joy::Joy) -> seats::Seats<gilrs::GamepadId> {
     let mut s = seats::Seats::load();
-    for (id, p) in gil.into_iter().flat_map(|g| g.gamepads()) {
+    for (id, p) in gil.into_iter().flat_map(|g| g.gamepads()).filter(|(_, p)| !joy.names(p)) {
         s.sight(id, seats::pad_key(&p), seats::pad_detail(&p));
     }
     s
@@ -8674,13 +8735,26 @@ fn main() {
     // for rumble at start-up.
     // A rumble wanted later builds a second gilrs then (`ff::Host`).
     let ff_main = settings.any_rumble();
-    let gilrs = gilrs::GilrsBuilder::new().with_force_feedback(ff_main).build().ok();
-    if let Some(g) = &gilrs {
-        for (_, p) in g.gamepads() {
-            println!("controller    {} (used once a button or stick moves)", p.name());
+    let gilrs = joy::source::builder().with_force_feedback(ff_main).build().ok();
+    let mut joy = joy::Joy::load(settings::data_dir());
+    for (file, state) in joy.files() {
+        match state {
+            joy::FileState::Ok => {}
+            joy::FileState::OtherSystem(os) => {
+                let os = if os.is_empty() { "another system" } else { &os };
+                println!("controller    {file} was made on {os}: its devices are not used here")
+            }
+            joy::FileState::Unreadable(e) => println!("controller    {file} could not be read: {e}"),
         }
     }
-    let seats = pad_seats(gilrs.as_ref());
+    if let Some(g) = &gilrs {
+        for (id, p) in g.gamepads() {
+            joy.event(joy::source::SrcEvent::Connected(joy::source::seen(id, &p)), Instant::now());
+            let how = if joy.names(&p) { "not a gamepad: bind it" } else { "used once a button or stick moves" };
+            println!("controller    {} ({how})", p.name());
+        }
+    }
+    let seats = pad_seats(gilrs.as_ref(), &joy);
     report::facts().cli_game = opts.game.is_some();
     let splash = splash::Splash::new(opts.splash);
     let launcher_view = settings.launcher_view;
@@ -8689,6 +8763,7 @@ fn main() {
     settings.no_write = stress.is_some();
     let overlay_set =
         overlay::Setting { mode: opts.overlay.unwrap_or(settings.overlay.mode), corner: settings.overlay.corner };
+    let joy_replay = opts.joy_replay.take();
     let mut play = Play {
         opts,
         settings,
@@ -8718,6 +8793,8 @@ fn main() {
         taps: controls::Taps::default(),
         hub: padhub::PadHub::default(),
         gilrs,
+        joy,
+        joy_replay,
         ff_main,
         ff_own: None,
         ff_test: None,

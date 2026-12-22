@@ -346,6 +346,11 @@ pub struct GameSettings {
     /// The dead zone, sensitivity and curve of the sticks and of the
     /// triggers (the Controls page). The defaults read as they always did.
     pub tuning: Tuning,
+    /// A wheel's tuning (`wheel_dead`, `wheel_curve`, `steer_lock`).
+    pub wheel: crate::joy::WheelTuning,
+    /// `gear_lever = gate`: a real H gate, in neutral when no gear is held
+    /// (`latch`: a gear pressed stays in).
+    pub gear_gate: bool,
     /// Controller rumble from the game's force feedback commands (off by
     /// default; docs/force-feedback.md) and its strength in percent
     /// (`None`: by the controller's family, `ff::FAMILY_GAINS`).
@@ -399,6 +404,8 @@ impl Default for GameSettings {
             free_play: Default::default(),
             net_delay: 0,
             tuning: Tuning::default(),
+            wheel: Default::default(),
+            gear_gate: false,
             force_feedback: Default::default(),
             ff_gain: None,
         }
@@ -406,7 +413,7 @@ impl Default for GameSettings {
 }
 
 /// Every game setting's key, in the order the panels show them.
-pub const KEYS: [&str; 57] = [
+pub const KEYS: [&str; 61] = [
     "preset",
     "wide",
     "bezel",
@@ -462,6 +469,10 @@ pub const KEYS: [&str; 57] = [
     "steer_feel",
     "steer_turn",
     "steer_back",
+    "wheel_dead",
+    "wheel_curve",
+    "steer_lock",
+    "gear_lever",
     "force_feedback",
     "ff_gain",
 ];
@@ -568,6 +579,10 @@ impl GameSettings {
             "steer_smooth" => self.tuning.smooth.name().to_string(),
             "steer_feel" => self.tuning.feel.name().to_string(),
             "steer_turn" => self.tuning.turn.to_string(),
+            "wheel_dead" => self.wheel.dead.to_string(),
+            "wheel_curve" => self.wheel.curve.name().to_string(),
+            "steer_lock" => self.wheel.lock.to_string(),
+            "gear_lever" => if self.gear_gate { "gate" } else { "latch" }.to_string(),
             "steer_back" => self.tuning.back.to_string(),
             "force_feedback" => self.force_feedback.name().to_string(),
             "ff_gain" => self.ff_gain.map_or("auto".to_string(), |n| n.to_string()),
@@ -708,6 +723,23 @@ impl GameSettings {
             "steer_curve" => Curve::parse(v).map(|c| self.tuning.steer.curve = c).is_some(),
             "steer_smooth" => crate::steer::Smoothing::parse(v).map(|c| self.tuning.smooth = c).is_some(),
             "steer_feel" => crate::steer::Feel::parse(v).map(|c| self.tuning.feel = c).is_some(),
+            "wheel_dead" => dead(v).map(|n| self.wheel.dead = n).is_some(),
+            "wheel_curve" => Curve::parse(v).map(|c| self.wheel.curve = c).is_some(),
+            "steer_lock" => {
+                let n = v.parse::<u16>().ok().filter(|n| crate::joy::WheelTuning::LOCK.contains(n));
+                n.map(|n| self.wheel.lock = n).is_some()
+            }
+            "gear_lever" => match v {
+                "latch" => {
+                    self.gear_gate = false;
+                    true
+                }
+                "gate" => {
+                    self.gear_gate = true;
+                    true
+                }
+                _ => false,
+            },
             "steer_turn" => rate(v).map(|n| self.tuning.turn = n).is_some(),
             "steer_back" => rate(v).map(|n| self.tuning.back = n).is_some(),
             "force_feedback" => crate::ff::Mode::parse(v).map(|m| self.force_feedback = m).is_some(),
@@ -1690,7 +1722,14 @@ fn bindings_read_path(game: &romset::Game) -> PathBuf {
 /// The game's bindings: its manifest's, with the player's changes.
 pub fn load_bindings(game: &'static romset::Game) -> romset::Bindings {
     let text = std::fs::read_to_string(bindings_read_path(game)).unwrap_or_default();
-    romset::Bindings::with_overrides(&game.controls, &text, romset::bindings::RESERVED_KEYS)
+    let reserved = romset::bindings::RESERVED_KEYS;
+    if game.cabinet != romset::Cabinet::Driving {
+        return romset::Bindings::with_overrides(&game.controls, &text, reserved);
+    }
+    // The wheel (and more) set up for every driving game, under the game's own.
+    let profile = std::fs::read_to_string(data_dir().join(crate::joy::PROFILE_FILE)).unwrap_or_default();
+    let profile = romset::bindings::profile::Profile::parse(&profile, reserved);
+    romset::Bindings::with_profile(&game.controls, &profile, &text, reserved)
 }
 
 /// Keep the player's changes (removing the file when there are none).
@@ -1706,7 +1745,8 @@ pub fn save_bindings(game: &romset::Game, b: &romset::Bindings) {
         }
         return;
     }
-    write(&p, &format!("# remodel-play controls for {} (only changes from its defaults)\n{text}", game.id));
+    let text = format!("# remodel-play controls for {} (only changes from its defaults)\n{text}", game.id);
+    let _ = crate::joy::devices::write_whole(&p, &text);
 }
 
 #[cfg(test)]
@@ -2922,13 +2962,12 @@ mod tests {
     #[test]
     fn scope_files_refuse_what_their_class_does_not_accept() {
         let f = Path::new("scopes/x.txt");
-        let text = "sfx_db = 4\ngear_lever = x\nrom = /a\nfullscreen = true\nversion.vf = vf2\nnonsense = 1\n";
+        let text = "sfx_db = 4\ngear_lever = gate\nrom = /a\nfullscreen = true\nversion.vf = vf2\nnonsense = 1\n";
         let board = scope_from_text(f, text, Source::BoardRevision);
         assert_eq!(board, layer_of(&[("sfx_db", "4")]));
-        // A kind may set a no-board key (it is not in the game keys yet, so
-        // only the others are checked here), and never a global one.
+        // A kind may set a no-board key, and never a global one.
         let kind = scope_from_text(f, text, Source::Cabinet);
-        assert_eq!(kind, layer_of(&[("sfx_db", "4")]));
+        assert_eq!(kind, layer_of(&[("sfx_db", "4"), ("gear_lever", "gate")]));
         assert_eq!(key_class("gear_lever"), Some(KeyClass::NoBoard));
         assert_eq!(key_class("sfx_db"), Some(KeyClass::Scoped));
         assert_eq!(key_class("rom"), None);

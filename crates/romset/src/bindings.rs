@@ -41,6 +41,7 @@
 //! deciding the keyboard and the pad separately is left for later.
 
 pub mod joy;
+pub mod profile;
 
 use self::joy::JoyToken;
 use crate::controls::{key_label, key_symbol, Controls, PadAxis, PadButton, Reload};
@@ -234,6 +235,10 @@ pub struct Bindings {
     /// Such lines from another system: its name (empty: the file did not
     /// say) and the lines, written back untouched.
     foreign: Option<(String, Vec<String>)>,
+    /// What a control [`profile`] under this game's own lines binds to named
+    /// devices, and the slots whose keys or pad bindings it changed.
+    profile_joy: Vec<(Slot, Vec<JoyToken>)>,
+    from_profile: Vec<Slot>,
 }
 
 fn inputs(keys: &[&str], pad: &[PadButton]) -> Value {
@@ -312,19 +317,31 @@ impl Bindings {
             }
         }
         let defaults = slots.iter().map(|s| s.1.clone()).collect();
-        Bindings { controls, slots, defaults, joy: Vec::new(), foreign: None }
+        Bindings {
+            controls,
+            slots,
+            defaults,
+            joy: Vec::new(),
+            foreign: None,
+            profile_joy: Vec::new(),
+            from_profile: Vec::new(),
+        }
     }
 
     /// The manifest's bindings with the stored `overrides` (see the module
     /// docs) on top; lines that don't parse, or that bind a key in
     /// `reserved`, are ignored.
     pub fn with_overrides(controls: &'static Controls, overrides: &str, reserved: &[&str]) -> Bindings {
-        Bindings::with_overrides_on(controls, overrides, reserved, joy::this_os())
+        Bindings::layered(Bindings::defaults(controls), overrides, reserved, joy::this_os())
     }
 
-    /// [`Bindings::with_overrides`], as read on the system `here`.
+    #[cfg(test)]
     fn with_overrides_on(controls: &'static Controls, overrides: &str, reserved: &[&str], here: &str) -> Bindings {
-        let mut b = Bindings::defaults(controls);
+        Bindings::layered(Bindings::defaults(controls), overrides, reserved, here)
+    }
+
+    /// `b` with the stored `overrides` on top, as read on the system `here`.
+    fn layered(mut b: Bindings, overrides: &str, reserved: &[&str], here: &str) -> Bindings {
         let mut os = String::new();
         for line in overrides.lines() {
             let line = line.trim();

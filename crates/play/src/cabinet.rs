@@ -55,6 +55,9 @@ pub struct Frame<'a> {
     pub loose_steer: &'a mut SteerFilter,
     pub loose_stick: &'a mut StickCursor,
     pub tuning: Tuning,
+    /// The named devices, which play for player 1 (None: the menu is open).
+    pub joy: Option<&'a crate::joy::Joy>,
+    pub wheel: crate::joy::WheelTuning,
     /// The menu is open over the game: the controls are the menu's.
     pub in_menu: bool,
     pub mouse: Mouse,
@@ -87,7 +90,18 @@ impl Cabinet {
             sources.push((
                 None,
                 base.clone(),
-                Devices { keys, pad, taps: f.loose_taps, pads: None, gate: f.loose_gate, tuning, dirs, steer },
+                Devices {
+                    keys,
+                    pad,
+                    taps: f.loose_taps,
+                    pads: None,
+                    gate: f.loose_gate,
+                    tuning,
+                    dirs,
+                    steer,
+                    joy: f.joy,
+                    wheel: f.wheel,
+                },
             ));
         }
         for seat in 0..f.players {
@@ -99,8 +113,18 @@ impl Cabinet {
             let dirs = controls::read_sticks(&mut self.dirs[seat], pad.as_ref(), tuning);
             let raw = pad.as_ref().map(controls::raw_axes);
             let steer = self.steer[seat].step(raw.as_ref(), tuning);
-            let devices =
-                Devices { keys, pad, taps: f.taps.pad(id), pads: None, gate: &self.gates[seat], tuning, dirs, steer };
+            let devices = Devices {
+                keys,
+                pad,
+                taps: f.taps.pad(id),
+                pads: None,
+                gate: &self.gates[seat],
+                tuning,
+                dirs,
+                steer,
+                joy: None,
+                wheel: f.wheel,
+            };
             sources.push((Some(seat), seats::player_bindings(base, seat), devices));
         }
         let all: Vec<(&Bindings, &dyn PlayerInput)> =

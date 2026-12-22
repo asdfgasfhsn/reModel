@@ -140,13 +140,20 @@ standard name), the range of values seen (axes -1..1, buttons 0..1), the
 value now and the number of changes. An element the system reports as an
 axis but gilrs delivered as a button (a wheel's pedal arriving as
 `LeftTrigger2`) is marked as such. This is what a wheel or other
-non-standard device sends, before any binding for it exists: wheels do not
-drive the game yet.
+non-standard device sends, before any binding for it exists ("[Wheels,
+pedals and other devices](#wheels)" has how they are bound).
 
 **`--joy-dump [SECS]`** (`make joy-dump JOY_SECS=N`) is the same without the
 player: it opens no game and no window, lists the devices and prints every
 raw event (time, device, native code, gilrs name, value) for SECS seconds
 (default 20, up to 3600), then the raw table. It takes no other arguments.
+Small movements are not filtered out, and its `os = ` line says which
+system's numbers these are. `--joy-replay FILE` (`make joy-replay DUMP=FILE
+GAME=ID`) starts the player with the dump's devices as if they were
+connected, sending what they sent, from the player's start. A dump from
+before 0.23 has no `os = ` line: add `os = windows` (or `linux`, `macos`)
+above its device lines. Two devices of one name can't be told apart in a
+dump: the first gets the events of both.
 Move and press everything on the device, steering to both ends, each pedal
 fully, every button, and attach the output to an issue.
 
@@ -4070,6 +4077,91 @@ the same code and keeps the same text in its settings. Scripted `--input`
 ignores bindings: it names the cabinet's inputs, so runs, oracles and
 state hashes don't change.
 
+<a id="wheels"></a>
+### Wheels, pedals and other devices
+
+The part of this below the menus is in place: devices are read, and driven
+by the files described here. The Controls page does not offer them yet.
+
+A controller is either a **gamepad** or a **named device**. A gamepad is one
+the controller library has a real layout for (an SDL mapping, or on Windows
+what Windows itself offers as a Gamepad). Anything else (a wheel, a pedal
+set, a shifter, a handbrake) is a named device: it is read by the system's
+own numbers for its axes and buttons, never as an imagined left stick or
+trigger. It does nothing until something is bound to it, never moves the
+menus, takes no seat, and plays for player 1 (in link play, this machine's
+first seat). It adds to the keys and the pad and does not replace them: of
+a wheel and a stick, the one turned further steers.
+
+- A device taken for the wrong kind can be set right, for its model, with
+  `class = pad` or `class = device` in `devices.txt`.
+- Some wheels are offered by Windows as a Gamepad. They are then read as
+  one, and buttons a gamepad does not have can't be seen, whichever class
+  is set.
+- An axis is listed once it has moved: until then its value is not known,
+  and it counts as at rest.
+- A wheel that worked as a "gamepad" before 0.23, without a layout of its
+  own, is now a named device and has to be bound.
+
+**`<data>/devices.txt`** holds what is known of each model, for every game:
+
+```text
+os = windows
+
+[346e:0004]
+name = MOZA R5
+rotation = 540
+a0 = steer min=-1.000 max=1.000 centre=0.000 noise=0.0040
+a2 = pedal rest=-1.000 full=0.960 noise=0.0060
+```
+
+`rotation` is the degrees the wheel turns from lock to lock, as set in its
+own software; it is not measured. With it, `steer_lock` degrees of the wheel
+are the game's full lock; without it the wheel's whole turn is. `rest` and
+`full` can be either way round, so a pedal that rests at `+1` is no
+different from one that rests at `-1`; two pedals that share one axis are a
+`shared` line. An axis bound but not calibrated is marked `provisional`.
+
+**`<data>/controls/kind-driving.txt`** binds by what an input is for, so a
+wheel set up once drives every driving game:
+
+```text
+os = windows
+steer.axis = joy:346e:0004/a0
+gas.axis = joy:346e:0004/a2
+shiftup = joy:346e:0004/b5
+gear1 = joy:346e:0004/b12
+```
+
+The names are `steer`, `gas`, `brake` (`.axis`, or `-` and `+` for what holds
+them at an end), `shiftup`, `shiftdown`, `gear1` to `gear4`, `neutral`,
+`view1` to `view4`, `coin`, `start`, `service` and `test`. Keys and pad
+buttons are written as in a game's `controls.txt`. For each input, and for
+the keyboard, the pad and named devices apart, a game's own line comes
+first, then this file, then the game's defaults; `key:none`, `pad:none` and
+`joy:none` bind nothing on purpose. (A line of keys and pad buttons in a
+game's own `controls.txt` still decides both together, as before; telling
+them apart there comes later.)
+
+A device is `joy:VENDOR:PRODUCT`, with `#2` for a second one of the same
+model (which is which goes by the order they connected). After the slash:
+`a0` an axis, `-a0` the same inverted, `a1+` and `a1-` the halves of an axis
+two pedals share, `b8` a button, `h0u`, `h0d`, `h0l`, `h0r` a hat. The
+numbers are the system's, so they differ between Windows, Linux and macOS:
+`os = ` says whose they are, and lines from another system are kept but not
+used. The player says so at its start. The first change made here moves
+another system's `devices.txt` to `devices.windows.txt` (or `linux`,
+`macos`).
+
+**Tuning** (settings keys, for all games, all driving games or one):
+`wheel_dead` (percent, 0) and `wheel_curve` (`linear`) are a wheel's own dead
+zone and curve; a pad stick's steering feel and smoothing do not touch it.
+`steer_lock` (90 to 1080 degrees, 270) is above. Pedals use `pedal_dead`,
+`pedal_sens` and `pedal_curve`, as triggers do. `gear_lever = gate` is for a
+real H shifter: no gear held is neutral. `latch`, the default, keeps the
+last gear pressed. The last two can't be set for a board, only for a kind
+of cabinet, a game or everything.
+
 ## Bezels
 
 A bezel is artwork round the game's picture: a built-in frame, the built-in side panels beside
@@ -4236,6 +4328,8 @@ driver, under the user's cache folder).
   watchdog work, `REMODEL_TEST_HANG=main:5` (or `draw:5`, `audio:5`) makes
   that thread sleep 5 s once, a few seconds into a game.
 - `reports/report-GAME-YYYYMMDD-HHMMSS.zip`: what Help > Report a problem saved (above, ["Reporting a problem"](#reporting-a-problem)); never deleted by the player.
+- `devices.txt` and `controls/kind-driving.txt`: wheels, pedals and other
+  devices, and what they do in every driving game ([above](#wheels))
 - `<set>/controls.txt`: the game's remapped controls, only what differs
   from its manifest (above, "Remapping").
 - `bezels/`: your own bezel frames, `<set>.png`, `kind-driving.webp`,

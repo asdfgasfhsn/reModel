@@ -1,0 +1,22 @@
+MOZA R5, from a player's report (issue #39): resting values from a check that
+recorded no events. Which axis is which pedal is not known. A later report
+wins over this one. Labels are what gilrs calls these codes on Windows; the
+values are as printed (gilrs negates RightStickY).
+
+os = windows
+  MOZA Windows Driver: usb 346e:0004, uuid unknown, mapping driver default (no SDL mapping), 15 elements
+now  MOZA Windows Driver  axis   code 65536 (0x10000) LeftStickX     value +0.0000
+now  MOZA Windows Driver  axis   code 65538 (0x10002) RightStickX    value -0.9900
+now  MOZA Windows Driver  axis   code 65541 (0x10005) RightStickY    value +0.9990
+now  MOZA Windows Driver  button code 0 (0x0) Unknown        value +0.0000
+now  MOZA Windows Driver  button code 1 (0x1) Unknown        value +0.0000
+now  MOZA Windows Driver  button code 2 (0x2) Unknown        value +0.0000
+now  MOZA Windows Driver  button code 3 (0x3) Unknown        value +0.0000
+now  MOZA Windows Driver  button code 4 (0x4) Unknown        value +0.0000
+now  MOZA Windows Driver  button code 5 (0x5) Unknown        value +0.0000
+now  MOZA Windows Driver  button code 6 (0x6) Unknown        value +0.0000
+now  MOZA Windows Driver  button code 7 (0x7) Unknown        value +0.0000
+now  MOZA Windows Driver  button code 22 (0x16) Unknown        value +0.0000
+now  MOZA Windows Driver  button code 31 (0x1f) Unknown        value +0.0000
+now  MOZA Windows Driver  button code 32 (0x20) Unknown        value +0.0000
+now  MOZA Windows Driver  button code 35 (0x23) Unknown        value +0.0000

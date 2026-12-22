@@ -39,7 +39,8 @@ pub fn device_lines(pads: &[PadSnap]) -> Vec<String> {
 
 /// Run the dump; the process exit code.
 pub fn run(secs: u64) -> i32 {
-    let mut g = match gilrs::GilrsBuilder::new().build() {
+    // Unfiltered: what is printed is what the player reads a wheel by.
+    let mut g = match crate::joy::source::builder().build() {
         Ok(g) => g,
         Err(e) => {
             eprintln!("joy-dump: no controller library: {e}");
@@ -48,6 +49,8 @@ pub fn run(secs: u64) -> i32 {
     };
     let pads: Vec<PadSnap> = g.gamepads().map(|(_, p)| PadSnap::of(&p)).collect();
     println!("joy-dump: {} controller(s); every raw event for {secs} s (move and press everything)", pads.len());
+    // Whose element numbers these are: `--joy-replay` needs it.
+    println!("os = {}", romset::bindings::joy::this_os());
     for l in device_lines(&pads) {
         println!("  {l}");
     }
@@ -62,6 +65,7 @@ pub fn run(secs: u64) -> i32 {
         let Some(ev) = g.next_event_blocking(Some((end - now).min(Duration::from_millis(250)))) else {
             continue;
         };
+        g.update(&ev);
         let now = Instant::now();
         let p = g.gamepad(ev.id);
         let t = now.saturating_duration_since(start).as_secs_f64();

@@ -158,6 +158,8 @@ pub struct CalStep {
     /// How far the step is, 0 to 1.
     pub progress: f32,
     pub skippable: bool,
+    /// Until a step nobody answers is passed over; None for one that is not.
+    pub time_left: Option<Duration>,
     /// Gas and brake turned out to share one axis.
     pub shared_pedals: bool,
 }
@@ -170,6 +172,48 @@ pub enum Found {
     Lever,
 }
 
+/// A part of a device a calibration asks about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalPart {
+    Wheel,
+    Pedal(RoleKind),
+    Lever,
+    Gear(u8),
+}
+
+impl CalPart {
+    /// Every part, in the order asked.
+    pub const ALL: [CalPart; 8] = [
+        CalPart::Wheel,
+        CalPart::Pedal(RoleKind::Gas),
+        CalPart::Pedal(RoleKind::Brake),
+        CalPart::Lever,
+        CalPart::Gear(1),
+        CalPart::Gear(2),
+        CalPart::Gear(3),
+        CalPart::Gear(4),
+    ];
+
+    pub fn label(self) -> String {
+        match self {
+            CalPart::Wheel => "Wheel".into(),
+            CalPart::Pedal(RoleKind::Gas) => "Gas".into(),
+            CalPart::Pedal(_) => "Brake".into(),
+            CalPart::Lever => "Handbrake".into(),
+            CalPart::Gear(n) => format!("Gear {n}"),
+        }
+    }
+
+    fn step(self) -> Step {
+        match self {
+            CalPart::Wheel => Step::WheelLeft,
+            CalPart::Pedal(r) => Step::Pedal(r),
+            CalPart::Lever => Step::Lever,
+            CalPart::Gear(n) => Step::Gear(n),
+        }
+    }
+}
+
 /// What a finished calibration found. Nothing is kept until its owner
 /// stores this.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -177,21 +221,22 @@ pub struct Summary {
     pub axes: Vec<(Element, AxisCal)>,
     pub found: Vec<(Found, Element, Part)>,
     pub shared_pedals: bool,
+    /// The parts passed over, by hand or because nobody answered: not
+    /// calibrated, and what they had before stands.
+    pub skipped: Vec<CalPart>,
 }
 
 const HANDS_OFF: Duration = Duration::from_secs(1);
 /// Hands off is taken as it is after this long, though something still moves.
 const HANDS_OFF_MOST: Duration = Duration::from_secs(10);
-/// A step nothing answers is skipped.
-const IDLE: Duration = Duration::from_secs(5);
+/// A step nothing answers is skipped: time to read it and reach the pedals.
+const IDLE: Duration = Duration::from_secs(15);
 /// A wheel is at its end when it has gone no further for this long.
 const SETTLED: Duration = Duration::from_millis(700);
 /// The least movement from rest that answers a step.
 const MOVED: f32 = 0.25;
 /// Movement during "hands off" that means hands are on.
 const STILL: f32 = 0.1;
-/// Gears asked for.
-const GEARS: u8 = 4;
 
 /// One axis as a calibration follows it.
 #[derive(Clone, Copy, Debug)]
@@ -241,12 +286,26 @@ pub struct Calibration {
     travels: Vec<(Found, Element, bool)>,
     gears: Vec<(u8, Element)>,
     pressed: Option<Element>,
+    /// The parts still to ask for, after the one asked for now.
+    ahead: Vec<CalPart>,
+    part: Option<CalPart>,
+    skipped: Vec<CalPart>,
 }
 
 impl Calibration {
     /// Start on a device with the values it has now; an axis that has sent
-    /// none yet is taken up at its first one.
-    pub fn new(name: &str, now: Instant, values: impl IntoIterator<Item = (Element, f32)>) -> Calibration {
+    /// none yet is taken up at its first one. `parts` says what to ask for
+    /// (empty: everything); asking for one pedal asks for both, since only
+    /// the two together tell whether they share an axis.
+    pub fn new(
+        name: &str,
+        now: Instant,
+        values: impl IntoIterator<Item = (Element, f32)>,
+        parts: &[CalPart],
+    ) -> Calibration {
+        let pedal = |p: &CalPart| matches!(p, CalPart::Pedal(_));
+        let asked = |p: &CalPart| parts.is_empty() || parts.contains(p) || pedal(p) && parts.iter().any(pedal);
+        let ahead = CalPart::ALL.into_iter().filter(asked).collect();
         let axes = values.into_iter().filter(|(e, _)| e.kind == ElementKind::Axis).map(|(e, v)| (e, Track::new(v)));
         Calibration {
             name: name.to_string(),
@@ -260,6 +319,9 @@ impl Calibration {
             travels: Vec::new(),
             gears: Vec::new(),
             pressed: None,
+            ahead,
+            part: None,
+            skipped: Vec::new(),
         }
     }
 
@@ -294,16 +356,19 @@ impl Calibration {
 
     /// Leave out the part asked for ("hands off" can't be).
     pub fn skip(&mut self, now: Instant) {
-        let next = match self.step {
+        match self.step {
             Step::HandsOff | Step::Done(_) | Step::Failed(_) => return,
-            Step::WheelLeft | Step::WheelRight => {
-                self.wheel = None;
-                Step::Pedal(RoleKind::Gas)
+            Step::WheelLeft | Step::WheelRight => self.wheel = None,
+            // A lever with no gear 2 has no gear 3: the gears end here.
+            Step::Gear(_) => {
+                self.skipped.extend(self.part);
+                self.skipped.append(&mut self.ahead);
+                return self.finish();
             }
-            Step::Gear(_) => return self.finish(),
-            _ => return self.advance(now),
-        };
-        self.enter(next, now);
+            _ => {}
+        }
+        self.skipped.extend(self.part);
+        self.advance(now);
     }
 
     fn enter(&mut self, step: Step, now: Instant) {
@@ -315,17 +380,12 @@ impl Calibration {
     }
 
     fn advance(&mut self, now: Instant) {
-        let next = match self.step {
-            Step::HandsOff => Step::WheelLeft,
-            Step::WheelLeft => Step::WheelRight,
-            Step::WheelRight => Step::Pedal(RoleKind::Gas),
-            Step::Pedal(RoleKind::Gas) => Step::Pedal(RoleKind::Brake),
-            Step::Pedal(_) => Step::Lever,
-            Step::Lever => Step::Gear(1),
-            Step::Gear(n) if n < GEARS => Step::Gear(n + 1),
-            _ => return self.finish(),
-        };
-        self.enter(next, now);
+        if self.ahead.is_empty() {
+            return self.finish();
+        }
+        let part = self.ahead.remove(0);
+        self.part = Some(part);
+        self.enter(part.step(), now);
     }
 
     /// The axis that went furthest in this step, of those that can answer it.
@@ -366,7 +426,7 @@ impl Calibration {
                     progress = d.abs();
                     if d.abs() >= MOVED && settled {
                         self.wheel = Some((e, d > 0.0));
-                        self.advance(now);
+                        self.enter(Step::WheelRight, now);
                     }
                 }
             }
@@ -401,14 +461,17 @@ impl Calibration {
             Step::Done(_) | Step::Failed(_) => progress = 1.0,
         }
         let answered = self.furthest().is_some_and(|f| f.1.abs() >= MOVED) && !matches!(self.step, Step::Gear(_));
-        let idle = now.saturating_duration_since(self.moved);
-        if !matches!(self.step, Step::HandsOff) && idle >= if answered { IDLE * 2 } else { IDLE } {
+        let most = if answered { IDLE * 2 } else { IDLE };
+        let asking = |s: &Step| !matches!(s, Step::HandsOff | Step::Done(_) | Step::Failed(_));
+        if asking(&self.step) && now.saturating_duration_since(self.moved) >= most {
             self.skip(now);
         }
+        let left = most.saturating_sub(now.saturating_duration_since(self.moved));
         CalStep {
             prompt: self.prompt(),
             progress: progress.clamp(0.0, 1.0),
-            skippable: !matches!(self.step, Step::HandsOff | Step::Done(_) | Step::Failed(_)),
+            skippable: asking(&self.step),
+            time_left: asking(&self.step).then_some(left),
             shared_pedals: self.shared().is_some(),
             step: self.step.clone(),
         }
@@ -423,7 +486,7 @@ impl Calibration {
     }
 
     fn finish(&mut self) {
-        let mut s = Summary::default();
+        let mut s = Summary { skipped: std::mem::take(&mut self.skipped), ..Summary::default() };
         if let Some((e, left_up)) = self.wheel.filter(|_| self.wheel_done) {
             let t = self.axes[&e];
             s.axes.push((e, AxisCal::new(Range::Steer { min: t.lo, max: t.hi, centre: t.rest }, t.noise)));
@@ -486,7 +549,7 @@ mod tests {
     impl Rig {
         fn new(values: &[(u16, f32)]) -> Rig {
             let now = Instant::now();
-            Rig { c: Calibration::new("Test Wheel", now, values.iter().map(|&(n, v)| (A(n), v))), now }
+            Rig { c: Calibration::new("Test Wheel", now, values.iter().map(|&(n, v)| (A(n), v)), &[]), now }
         }
         /// Let `ms` pass, polled every 10 ms.
         fn wait(&mut self, ms: u64) -> CalStep {
@@ -543,7 +606,7 @@ mod tests {
         r.go(2, -0.99, 0.9);
         r.go(2, 0.9, -0.99);
         assert_eq!(r.step(), Step::Lever);
-        r.wait(5100);
+        r.wait(15_100);
         for g in 1..=4 {
             assert_eq!(r.step(), Step::Gear(g));
             r.c.event(B(20 + g as u16), 1.0, r.now);
@@ -597,12 +660,54 @@ mod tests {
         assert_eq!(r.step(), Step::Pedal(RoleKind::Gas), "no wheel: no right turn asked for");
         r.go(1, -1.0, 0.8);
         r.go(1, 0.8, -1.0);
-        r.wait(5100);
-        r.wait(5100);
-        r.wait(5100);
+        r.wait(15_100);
+        r.wait(15_100);
+        r.wait(15_100);
         let s = r.done();
         assert_eq!(s.found, [(Found::Role(RoleKind::Gas), A(1), Part::Whole)]);
         assert!(s.axes[0].1.read(Part::Whole, 0.8) == 1.0 && s.axes[0].1.read(Part::Whole, -0.99) < 0.06);
+    }
+
+    #[test]
+    fn a_step_waits_counts_down_and_what_is_skipped_is_listed() {
+        let mut r = Rig::new(&[(0, 0.0), (1, -1.0)]);
+        assert_eq!(r.c.poll(r.now).time_left, None, "hands off is not skipped");
+        r.wait(1000);
+        r.wheel(0, -0.98);
+        r.go(1, -1.0, 0.9);
+        r.go(1, 0.9, -1.0);
+        assert_eq!(r.wait(0).step, Step::Pedal(RoleKind::Brake));
+        let s = r.wait(10_000);
+        assert_eq!(s.step, Step::Pedal(RoleKind::Brake), "still reading the prompt");
+        assert!((4.9..=5.1).contains(&s.time_left.unwrap().as_secs_f32()), "{s:?}");
+        assert_eq!(r.wait(5_100).step, Step::Lever);
+        r.c.skip(r.now);
+        r.c.event(B(1), 1.0, r.now);
+        r.wait(10);
+        assert_eq!(r.step(), Step::Gear(2));
+        r.c.skip(r.now);
+        let s = r.done();
+        let want =
+            [CalPart::Pedal(RoleKind::Brake), CalPart::Lever, CalPart::Gear(2), CalPart::Gear(3), CalPart::Gear(4)];
+        assert_eq!(s.skipped, want);
+        assert_eq!(s.skipped[0].label(), "Brake");
+        assert_eq!(s.found.len(), 3, "the wheel, the gas and gear 1 are kept");
+    }
+
+    /// Asked again for the brake alone: both pedals, and nothing else.
+    #[test]
+    fn a_part_can_be_asked_for_again() {
+        let now = Instant::now();
+        let c = Calibration::new("Test Wheel", now, [(A(1), 0.0)], &[CalPart::Pedal(RoleKind::Brake)]);
+        let mut r = Rig { c, now };
+        r.wait(1000);
+        assert_eq!(r.step(), Step::Pedal(RoleKind::Gas));
+        for to in [1.0, -1.0] {
+            r.go(1, 0.0, to);
+            r.go(1, to, 0.0);
+        }
+        let s = r.done();
+        assert!(s.shared_pedals && s.skipped.is_empty() && s.found.len() == 2);
     }
 
     #[test]
@@ -638,7 +743,7 @@ mod tests {
     #[test]
     fn nothing_moved_ends_by_itself_and_keeps_nothing() {
         let mut r = Rig::new(&[(0, 0.3), (1, -1.0)]);
-        assert!(matches!(r.wait(60_000).step, Step::Failed(_)));
+        assert!(matches!(r.wait(120_000).step, Step::Failed(_)));
     }
 
     #[test]

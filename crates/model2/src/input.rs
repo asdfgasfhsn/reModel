@@ -432,7 +432,8 @@ pub fn set_button(bus: &mut Model2Bus, name: &str, pressed: bool) -> bool {
     true
 }
 
-use romset::bindings::{Bindings, Input};
+use romset::bindings::joy::JoyToken;
+use romset::bindings::{Bindings, Input, Slot};
 /// Default gamepad bindings for aiming a gun with a stick ([`StickCursor`]):
 /// both sticks move it, these fire and reload (players can rebind them,
 /// `romset::bindings`).
@@ -491,6 +492,20 @@ pub trait PlayerInput {
     fn skip_game_dead(&self, _a: romset::PadAxis) -> bool {
         false
     }
+    /// What a bound element of a named device (a wheel, a pedal) reads, past
+    /// its calibration and the player's tuning: -1 to 1, or 0 to 1.
+    fn joy_axis(&self, _t: &JoyToken, _steering: bool) -> f32 {
+        0.0
+    }
+    /// Whether a bound element of a named device is held.
+    fn joy_button(&self, _t: &JoyToken) -> bool {
+        false
+    }
+}
+
+/// Whether `slot` is held on `p`: a key, a pad button or a named device's.
+fn slot_held(p: &dyn PlayerInput, b: &Bindings, slot: Slot, inputs: &[Input]) -> bool {
+    held(p, inputs) || b.joy_for(slot).iter().any(|t| p.joy_button(t))
 }
 
 /// Whether any of `inputs` is held on `p`.
@@ -543,6 +558,9 @@ pub struct GearLatch {
     /// The latched gear's index, `None` in neutral.
     pub gear: Option<usize>,
     held: u16,
+    /// The player has a real H gate: a gear counts while its button is held,
+    /// and letting it go is neutral (`gear_lever = gate`).
+    pub gate: bool,
 }
 
 /// Games with a [`romset::Shifter`]: turn the gear buttons' presses into a
@@ -561,6 +579,8 @@ fn latch_gear(latch: &mut GearLatch, controls: &Controls, mut buttons: Vec<bool>
     for i in 0..n {
         if pressed(i) {
             gear = Some(i);
+        } else if latch.gate && gear == Some(i) && latch.held & (1 << i) != 0 && !buttons[names[i]] {
+            gear = None;
         }
     }
     if pressed(n) {
@@ -624,9 +644,9 @@ fn read_player_ramped(
         // its axis.
         let (mut keys, mut axis, mut skip) = (0.0f32, 0.0f32, false);
         for (b, p) in sources {
-            let k = if held(*p, b.neg(i)) {
+            let k = if slot_held(*p, b, Slot::Neg(i), b.neg(i)) {
                 -1.0
-            } else if held(*p, b.pos(i)) {
+            } else if slot_held(*p, b, Slot::Pos(i), b.pos(i)) {
                 1.0
             } else {
                 0.0
@@ -641,6 +661,12 @@ fn read_player_ramped(
                     axis = d;
                     skip = a.steering && p.skip_game_dead(b.axis(i).axis);
                 }
+                for t in b.joy_for(Slot::Axis(i)) {
+                    let d = p.joy_axis(t, a.steering);
+                    if d.abs() > axis.abs() {
+                        (axis, skip) = (d, false);
+                    }
+                }
             }
         }
         if let Some(r) = a.key_ramp {
@@ -654,7 +680,8 @@ fn read_player_ramped(
             a.value(axis)
         }
     });
-    let buttons = (0..controls.buttons.len()).map(|i| sources.iter().any(|(b, p)| held(*p, b.button(i))));
+    let buttons = (0..controls.buttons.len())
+        .map(|i| sources.iter().any(|(b, p)| slot_held(*p, b, Slot::Button(i), b.button(i))));
     (buttons.collect(), analogs.collect())
 }
 
@@ -994,6 +1021,78 @@ mod tests {
                 assert_eq!(press("KeyZ"), own[g], "{id}: down to gear {}", g + 1);
             }
             assert_eq!(press("KeyZ"), 0, "{id}: down to neutral");
+        }
+    }
+
+    /// A named device's elements, by token, beside a pad.
+    struct Joy(Vec<(&'static str, f32)>, f32);
+    impl PlayerInput for Joy {
+        fn key(&self, _: &str) -> bool {
+            false
+        }
+        fn pad_button(&self, _: romset::PadButton) -> bool {
+            false
+        }
+        fn pad_axis(&self, _: romset::PadAxis) -> f32 {
+            self.1
+        }
+        fn skip_game_dead(&self, _: romset::PadAxis) -> bool {
+            true
+        }
+        fn joy_axis(&self, t: &JoyToken, _: bool) -> f32 {
+            self.0.iter().find(|x| x.0 == t.to_string()).map_or(0.0, |x| x.1)
+        }
+        fn joy_button(&self, t: &JoyToken) -> bool {
+            self.joy_axis(t, false) > 0.5
+        }
+    }
+
+    fn wheel_on(id: &str) -> Bindings {
+        let mut b = Bindings::defaults(&romset::games::find(id).unwrap().controls);
+        for (slot, t) in [
+            ("wheel.axis", "joy:346e:0004/a0"),
+            ("gas.axis", "joy:346e:0004/a2"),
+            ("gear1", "joy:346e:0004/b1"),
+            ("gear3", "joy:346e:0004/b3"),
+        ] {
+            assert!(b.set_joy(b.slot_named(slot).unwrap(), Some(vec![JoyToken::parse(t).unwrap()])));
+        }
+        b
+    }
+
+    /// A wheel adds to the pad: the one deflected most drives, and the
+    /// skipped dead band is the pad stick's alone.
+    #[test]
+    fn a_wheel_and_a_pad_both_steer() {
+        let c = &romset::games::DAYTONA.controls;
+        let b = wheel_on("daytona");
+        let i = c.analogs.iter().position(|a| a.steering).unwrap();
+        let read = |joy: f32, pad: f32| read_player(c, &[(&b, &Joy(vec![("joy:346e:0004/a0", joy)], pad))]).1[i];
+        assert_eq!(read(-1.0, 0.0), c.analogs[i].value(-1.0));
+        assert_eq!(read(0.0, 0.5), c.analogs[i].value_past_dead(0.5));
+        assert_eq!(read(0.01, 0.0), c.analogs[i].value(0.01), "a wheel does not skip the game's dead band");
+        assert_eq!(read(-0.8, 0.5), c.analogs[i].value(-0.8));
+        assert_eq!(read(0.0, 0.0), c.analogs[i].centre);
+    }
+
+    #[test]
+    fn a_real_gate_is_in_neutral_when_no_gear_is_held() {
+        let c = &romset::games::DAYTONA.controls;
+        let b = wheel_on("daytona");
+        for gate in [false, true] {
+            let mut latch = GearLatch { gate, ..GearLatch::default() };
+            let mut step = |held: &[&'static str]| {
+                let p = Joy(held.iter().map(|t| (*t, 1.0)).collect(), 0.0);
+                let (v, _) = read_player(c, &[(&b, &p)]);
+                latch_gear(&mut latch, c, v);
+                latch.gear
+            };
+            assert_eq!(step(&["joy:346e:0004/b1"]), Some(0));
+            assert_eq!(step(&["joy:346e:0004/b1"]), Some(0));
+            assert_eq!(step(&[]), if gate { None } else { Some(0) });
+            assert_eq!(step(&["joy:346e:0004/b3"]), Some(2));
+            // Straight from one gear to the next, both seen in one read.
+            assert_eq!(step(&["joy:346e:0004/b1"]), Some(0));
         }
     }
 }
