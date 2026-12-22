@@ -37,10 +37,8 @@ pub(super) struct Which {
     unsettled: BTreeSet<Model>,
     /// The question that a press answers now.
     asking: Option<WhoAsk>,
-    /// Where each axis was as the question came.
-    base: BTreeMap<(Id, Element), f32>,
     /// The device that answered, and with what: that press is not the game's.
-    quiet: Option<(Id, Element, f32)>,
+    quiet: Option<(Id, Element)>,
     /// When the question was last put in words.
     said: Option<Instant>,
 }
@@ -73,7 +71,10 @@ impl Joy {
         }
         // What is bound to a unit, but for the unit.
         let uses = |unit: u8| {
-            let of = |s: Slot| b.joy_for(s).iter().filter(move |t| t.device == DeviceKey { model, unit });
+            let d = self.dev(DeviceKey { model, unit });
+            let of = move |s: Slot| {
+                b.joy_for(s).iter().filter(move |t| d.is_some_and(|d| d.key == t.device && self.has(d, t)))
+            };
             let all = b.slots().iter().flat_map(|&(s, _)| of(s).map(move |t| (s, t.element, t.part)));
             all.collect::<Vec<_>>()
         };
@@ -99,7 +100,6 @@ impl Joy {
         self.which.unsettled = self.models().into_iter().filter(open).collect();
         let asking = b.filter(|_| ask && !self.busy()).and_then(|b| self.who(b));
         if asking != self.which.asking {
-            self.which.base.clear();
             self.which.said = None;
             self.which.asking = asking;
         }
@@ -171,7 +171,6 @@ impl Joy {
     /// One of a model was unplugged (`id`): which is which has to be asked again.
     pub(super) fn who_left(&mut self, id: Id, model: Model) {
         self.which.known.remove(&model);
-        self.which.base.retain(|k, _| k.0 != id);
         if self.which.quiet.is_some_and(|q| q.0 == id) {
             self.which.quiet = None;
         }
@@ -193,28 +192,37 @@ impl Joy {
         !self.which.unsettled.contains(&d.key.model) && self.which.quiet.is_none_or(|q| q.0 != d.id)
     }
 
-    /// A value of device `id`, which was `was`: true if it was the
-    /// question's, not the game's. A press answers, or an axis moved half
-    /// its range (a device may have no buttons).
-    pub(super) fn who_event(&mut self, id: Id, e: Element, v: f32, was: Option<f32>) -> bool {
-        let axis = e.kind == ElementKind::Axis;
-        if let Some((d, by, base)) = self.which.quiet {
-            if d == id {
-                if by == e && if axis { (v - base).abs() < 0.5 } else { v.abs() <= 0.5 } {
-                    self.which.quiet = None;
-                }
-                return true;
-            }
+    /// Whether `v` is element `e` of `d` pressed: past half, for an axis of
+    /// its calibrated way. (One without a calibration can rest anywhere:
+    /// what it does says nothing.)
+    fn is_down(&self, d: &Dev, e: Element, v: f32) -> bool {
+        match e.kind {
+            ElementKind::Axis => self.cal(d.key, e).is_some_and(|c| c.read(Part::Whole, v).abs() > 0.5),
+            _ => v.abs() > 0.5,
         }
-        let Some(w) = self.which.asking.clone() else { return false };
-        let Some(d) = self.devs.iter().find(|d| d.id == id && d.key.model == w.model) else { return false };
+    }
+
+    /// A value of device `id`, which was `was`: true if it was the
+    /// question's, not the game's. A press answers it, a pedal's too (a set
+    /// of pedals has no buttons); letting go does not.
+    pub(super) fn who_event(&mut self, id: Id, e: Element, v: f32, was: Option<f32>) -> bool {
+        let Some(d) = self.devs.iter().find(|d| d.id == id) else { return false };
+        let down = self.is_down(d, e, v);
+        if let Some(q) = self.which.quiet.filter(|q| q.0 == id) {
+            if q.1 == e && !down {
+                self.which.quiet = None;
+            }
+            return true;
+        }
+        let Some(w) = self.which.asking.clone().filter(|w| w.model == d.key.model) else { return false };
         let here = d.key.unit;
-        let base = *self.which.base.entry((id, e)).or_insert(was.unwrap_or(v));
-        let pressed = if axis { (v - base).abs() >= 1.0 } else { v.abs() > 0.5 && was.is_none_or(|w| w.abs() <= 0.5) };
-        if pressed {
+        // (A pedal's first value may be a foot that was there already.)
+        let was_up = was.map_or(e.kind != ElementKind::Axis, |w| !self.is_down(d, e, w));
+        let known = self.which.known.get(&w.model).is_some_and(|k| k.contains(&here));
+        if down && was_up && !known {
             self.exchange(w.model, here, w.unit);
             self.which.known.entry(w.model).or_default().insert(w.unit);
-            self.which.quiet = Some((id, e, base));
+            self.which.quiet = Some((id, e));
             // (`playing` asks for the next, if there is one.)
             self.which.asking = None;
         }
@@ -223,7 +231,13 @@ impl Joy {
 }
 
 /// What a device with these roles is to the player.
-fn does(b: &Bindings, roles: Vec<RoleRef>) -> String {
+fn does(b: &Bindings, all: Vec<RoleRef>) -> String {
+    // (Coin and start say little, unless there is nothing else.)
+    let small = |r: &RoleRef| {
+        matches!(r.role(), Some((_, RoleKind::Coin | RoleKind::Start | RoleKind::Service | RoleKind::Test)))
+    };
+    let own: Vec<RoleRef> = all.iter().filter(|r| !small(r)).copied().collect();
+    let roles = if own.is_empty() { all } else { own };
     let left = |r: &RoleRef| matches!(r, RoleRef::Role(RoleKind::LeftLever(_) | RoleKind::LeftButton(_)));
     let right = |r: &RoleRef| matches!(r, RoleRef::Role(RoleKind::RightLever(_) | RoleKind::RightButton(_)));
     if roles.iter().all(left) {

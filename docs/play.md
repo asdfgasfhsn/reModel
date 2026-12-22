@@ -4234,7 +4234,8 @@ and so on. The names are those of `pad:` lines (`South`, `LeftShoulder`,
 game whose bindings name it:
 
 - It does there only what names it. Its ordinary layout is off, coin and
-  start with it: bind those by name as well, or use the keyboard.
+  start with it: bind those by name as well, or use the keyboard. In a gun
+  game its sticks then do not aim either, and no name brings that back.
 - It takes no seat there. A seat it holds is kept for other games, and if
   that leaves player 1's seat empty the keyboard has it.
 - It still works the menus, and Start and Select together open them.
@@ -4247,7 +4248,7 @@ Two devices of one model can only be told apart by the order they connected,
 and that can change with a restart or a replug. So a game that binds them
 differently (or binds one and not the other) asks, once a session: press a
 button on the one it names ("Left stick", "Player 1"). A pedal set with no
-buttons answers by a pedal pressed. Until then neither gives that game
+buttons answers by a calibrated pedal pressed; letting one go does not. Until then neither gives that game
 anything, and the press that answers is not the game's. The answer holds
 for every game until one of them is unplugged. It is not asked while the
 menu is open, nor right after you bind them, since then it is known.

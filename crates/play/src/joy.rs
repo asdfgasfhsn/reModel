@@ -1084,8 +1084,17 @@ impl Joy {
     /// The device of `t`, if it is there and the game's to read: a named one,
     /// or for a pad's element a standard pad.
     fn readable(&self, t: &JoyToken) -> Option<&Dev> {
-        let is = |d: &&Dev| if t.element.is_pad() { self.class(d) == Class::Pad } else { self.active(d) };
-        self.dev(t.device).filter(|d| !self.busy() && is(d) && self.settled(d))
+        self.dev(t.device).filter(|d| !self.busy() && self.has(d, t) && self.settled(d))
+    }
+
+    /// Whether `t` means something of `d` as it is read: a pad's names of a
+    /// pad, the system's numbers of a named device.
+    fn has(&self, d: &Dev, t: &JoyToken) -> bool {
+        if t.element.is_pad() {
+            self.class(d) == Class::Pad
+        } else {
+            self.active(d)
+        }
     }
 
     /// The connected standard pads that a binding in force in `b` names. In

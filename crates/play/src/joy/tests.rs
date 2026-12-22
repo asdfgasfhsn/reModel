@@ -943,7 +943,9 @@ impl Pads {
     /// `game`, and as many pads of one model as `n`, with ids from 0.
     fn new(game: &str, n: usize) -> Pads {
         let mut r = Rig { b: Bindings::defaults(&romset::games::find(game).unwrap().controls), ..Rig::new() };
-        (0..n).for_each(|id| drop(r.plug(id, 0x28e, "Example Arcade Stick", Class::Pad, &[])));
+        for id in 0..n {
+            r.plug(id, 0x28e, "Example Arcade Stick", Class::Pad, &[]);
+        }
         let axes = (0..n).map(|id| (id, [0.0; 8])).collect();
         Pads { r, hub: Default::default(), axes, pad: None, loose: StickDirs::default(), playing: true }
     }
@@ -1133,6 +1135,7 @@ fn next_start() -> Pads {
     let mut p = Pads::new("von", 2);
     p.name(0, RoleKind::LeftButton(1), Pressed::Button(PadButton::South));
     p.name(1, RoleKind::RightButton(1), Pressed::Button(PadButton::South));
+    p.name(0, RoleKind::Start, Pressed::Button(PadButton::Start));
     assert_eq!(p.r.j.who(&p.r.b), None, "bound just now: known");
     p.r.j.which = Default::default();
     p
@@ -1267,6 +1270,11 @@ fn pedals_answer_by_being_pressed_and_three_take_two_questions() {
     r.j.playing(Some(&r.b), true);
     assert_eq!((asked(&r), r.read("gas.axis")), (Some(2), 0.0));
     r.set(2, A(1), -1.0);
+    // The one that is known pressed again answers nothing.
+    r.set(2, A(1), 1.0);
+    r.set(2, A(1), -1.0);
+    r.j.playing(Some(&r.b), true);
+    assert_eq!((asked(&r), r.j.devs[2].key.unit), (Some(2), 1));
     r.set(0, A(1), 1.0);
     r.j.playing(Some(&r.b), true);
     assert_eq!((asked(&r), r.read("brake.axis")), (None, 0.0), "held since it answered");
@@ -1276,4 +1284,61 @@ fn pedals_answer_by_being_pressed_and_three_take_two_questions() {
         assert_eq!(r.read(role), 1.0);
         r.set(id, A(1), -1.0);
     }
+}
+
+/// A foot is on the pedal as the question comes (a replug in a race): letting
+/// go is no answer, and the pedal is not left dead.
+#[test]
+fn letting_go_is_no_answer() {
+    for calibrated in [true, false] {
+        let mut r = Rig::new();
+        for id in 0..2 {
+            r.plug(id, 9, "Pedal", Class::Named, &[(A(1), 1.0), (B(1), 0.0)]);
+        }
+        let key = r.j.devs[0].key;
+        if calibrated {
+            let c = AxisCal { range: Range::Pedal { rest: -1.0, full: 1.0 }, noise: 0.01, provisional: false };
+            r.j.known(key).axes.insert(A(1), c);
+        }
+        let t = |unit| JoyToken { device: DeviceKey { unit, ..key }, element: A(1), part: Part::Whole };
+        assert!(
+            r.b.set_joy(r.slot("gas.axis"), Some(vec![t(1)])) && r.b.set_joy(r.slot("brake.axis"), Some(vec![t(2)]))
+        );
+        r.j.playing(Some(&r.b), true);
+        r.set(1, A(1), -1.0);
+        r.j.playing(Some(&r.b), true);
+        assert_eq!(r.j.who(&r.b).map(|w| w.unit), Some(1), "calibrated {calibrated}");
+        // Pressed, it is one; without a calibration only a button is.
+        r.set(1, if calibrated { A(1) } else { B(1) }, 1.0);
+        r.j.playing(Some(&r.b), true);
+        assert_eq!((r.j.who(&r.b), r.j.devs[1].key.unit), (None, 1));
+        r.set(1, if calibrated { A(1) } else { B(1) }, 0.0);
+        r.set(1, A(1), -1.0);
+        r.set(1, A(1), 1.0);
+        assert_eq!(r.read("gas.axis"), if calibrated { 1.0 } else { 0.0 });
+    }
+}
+
+/// Bindings that mean nothing of the devices as they are read ask nothing.
+#[test]
+fn numbers_bound_to_two_pads_are_no_question() {
+    let mut p = Pads::new("von", 2);
+    let key = p.r.j.devs[0].key;
+    let slot = Joy::slot(&p.r.b, RoleRef::Role(RoleKind::LeftButton(1))).unwrap();
+    assert!(p.r.b.set_joy(slot, Some(vec![JoyToken { device: key, element: B(8), part: Part::Whole }])));
+    assert!(p.r.j.who(&p.r.b).is_none() && p.r.j.playing(Some(&p.r.b), true).is_empty());
+    p.r.j.set_class(key, Some(Class::Named)).unwrap();
+    assert!(p.r.j.who(&p.r.b).is_some(), "as named devices they are told apart");
+}
+
+/// A gun's trigger on a named device fires beside what aims it.
+#[test]
+fn a_guns_trigger_can_be_a_named_devices() {
+    let mut r = Rig { b: Bindings::defaults(&romset::games::find("vcop").unwrap().controls), ..Rig::new() };
+    let key = r.plug(0, 7, "Example Pedal", Class::Named, &[(B(1), 0.0)]);
+    let t = Token::Joy(JoyToken { device: key, element: B(1), part: Part::Whole });
+    r.j.bind(&all(RoleRef::Role(RoleKind::Trigger)), t, How::default(), &mut r.b).unwrap();
+    r.set(0, B(1), 1.0);
+    let trigger = r.b.controls().guns[0].trigger;
+    assert!(r.held(trigger));
 }

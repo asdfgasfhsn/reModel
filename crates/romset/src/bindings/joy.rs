@@ -282,7 +282,7 @@ impl JoyToken {
         let (element, part) = if let Some(e) = Element::pad_named(el) {
             (e, Part::Whole)
         } else if let Some(e) = el.strip_prefix('-').and_then(Element::pad_named) {
-            (e, Some(Part::Inverted).filter(|_| e.pad_button().is_none())?)
+            (e, e.pad_button().is_none().then_some(Part::Inverted)?)
         } else if let Some(h) = el.strip_prefix('h') {
             let dir = h.chars().last()?;
             let (n, page) = number(h.strip_suffix(dir)?)?;
