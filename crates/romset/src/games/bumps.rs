@@ -63,7 +63,7 @@ const STCC: Bumps = Bumps {
 };
 
 /// `0x595A45` is 2 for the frame of any blow, a wall's or a car's.
-/// `0x595A96` is how many frames a wall shakes the car (6 to 13 seen; from
+/// `0x595A96` is how many frames a wall shakes the car (6 to 24 seen; from
 /// the angle of the hit and the speed), counted down. Neither happens in the
 /// attract loop. The race clock is no gate: it is 0 while the car still
 /// rolls, and hits walls, after time runs out.

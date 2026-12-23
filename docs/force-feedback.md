@@ -631,6 +631,26 @@ ones, `srallyc` ignored crashes and had the sides swapped, `stcc` buzzed through
 | Super GT 24h, cars | `sgt24h`, `coin-start,gas=0xff@2300-9000`, 5000, the same columns: cars touch the player's at 4523, 4565, 4662, 4809 |
 | Manx TT, leaning | `manxtt`, `coin-start,throttle=0xff@2300-9000,bank=0x30@3300-3450,bank=0xd0@3600-3750`, 5500 |
 
+The drives of `stcc` and `overrev` in section 6 that need a steered line. The wheel is `FRAME:TARGET` in hex: from that
+frame it moves 4 a frame towards the target, from `0x80` (`w += max(-4, min(4, goal - w))` once a frame, written out as
+`wheel=W@A-B`). With plain steps the `overrev` ones hit walls. Two machines gave the same contacts (frames within one,
+by how the trace counts):
+
+- `stcc`, `coin-start,gas=0xff@2300-99999`:
+  - No contact, 4,400 frames: `4015:8c 4040:9c 4190:8c 4340:9c 4365:8c`. No hit rumble; the ground rumble for 8 frames
+    from 4131.
+  - A car from the side, 7,900 frames, with `gas=0@7820-7859,gas=0@7880-7899`: `7740:74 7780:64 7800:48 7840:64`. Nine car
+    bumps, every 11 frames from 7805; the walls before are from qualifying.
+- `overrev`:
+  - No contact, 3,270 frames (a wall follows at 3277), `coin-start,gas=0@2100-99999,gas=0xff@2910-2959,gas=0xff@3210-3259`:
+    `2335:48 2360:64 2385:48 2410:80 2435:64 2460:48 2485:80 2585:8c 2610:9c 2710:80 2760:9c 2785:b8 2985:80 3085:48 3110:80
+    3210:b8`. Silent.
+  - Into the back of a car, 2,720 frames, `coin-start,gas=0@2200-99999`: `2340:48 2360:64 2380:48 2400:64 2420:48 2440:80
+    2460:64 2520:48 2540:80 2620:9c 2640:b8 2660:80`. One bump, at 2557.
+
+*Open:* `overrev`'s wall strength follows `0x595A96`, which is also high (14 to 24) in some slow hits, so those play at 1.0.
+Whether that is too strong needs a pad.
+
 ## Sources
 
 Stage 1 host-side research: gilrs 0.11.2 (`ff/{mod,base_effect,effect_source,server,time}.rs`,
