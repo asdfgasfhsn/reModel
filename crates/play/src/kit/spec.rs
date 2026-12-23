@@ -13,6 +13,8 @@ pub struct Screen {
 /// The four layouts.
 #[derive(Clone, Debug)]
 pub enum Layout {
+    /// The screens before there are games ([`StartPage`]).
+    Start(StartPage),
     /// The caller draws the page itself: the kit only lays its overlay and
     /// hint bar over it.
     Under,
@@ -86,6 +88,10 @@ pub struct Page {
     /// They are left out at 4:3, for a longer list. The same for every row of
     /// a tab: the list must not move as the focus does.
     pub meters_folded_narrow: bool,
+    /// What the page itself does besides its rows, each with its press (X or
+    /// S, Y or T): listed in the hint bar, reported as
+    /// [`Event::PageAction`](super::Event::PageAction).
+    pub actions: Vec<(super::Press, String)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -492,6 +498,30 @@ pub struct TextBlock {
     pub title: String,
     /// Shared, so a long report is not copied every frame.
     pub lines: std::sync::Arc<[String]>,
+}
+
+/// The start page: the logo, a heading, a line or two, then rows or a
+/// scan's progress.
+#[derive(Clone, Debug, Default)]
+pub struct StartPage {
+    /// The handle ([`Kit::set_picture_part`](super::Kit::set_picture_part)) of the logo.
+    pub logo: Option<u64>,
+    pub heading: String,
+    /// The text under it, in pieces; a piece marked true is bold (a path).
+    pub lead: Vec<(String, bool)>,
+    pub rows: Vec<Entry>,
+    pub progress: Option<Progress>,
+    /// What B does here, as the hint bar says it ("Quit", "Stop").
+    pub back: String,
+}
+
+/// Work whose end is known: a bar, the count and what is being done.
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    /// Of 1.
+    pub fraction: f32,
+    pub count: String,
+    pub note: String,
 }
 
 /// What lies over a screen.

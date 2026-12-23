@@ -113,6 +113,13 @@ pub const DOCK_BUTTON_H: f32 = 40.0;
 pub const LIST_OVER_W: f32 = 520.0;
 pub const QUESTION_W: f32 = 460.0;
 
+/// The start page: its column, the logo's height and middle, and the
+/// heading's baseline, design points from the top.
+pub const START_W: f32 = 680.0;
+pub const LOGO_H: f32 = 112.0;
+pub const LOGO_MIDDLE: f32 = 122.0;
+pub const START_HEADING_BASE: f32 = 253.0;
+
 pub const BUTTON_H: f32 = 44.0;
 pub const PRESET_H: f32 = 62.0;
 pub const PRESET_COLUMNS: usize = 3;

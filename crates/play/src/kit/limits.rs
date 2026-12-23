@@ -100,6 +100,11 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
         let mut rows: Vec<&Row> = Vec::new();
         let at = match &screen.layout {
             Layout::Under => "under".to_string(),
+            Layout::Start(p) => {
+                rows.extend(p.rows.iter().filter_map(super::row_of));
+                many(&mut out, "start page", "rows", rows.len(), PAGE_ROWS);
+                format!("start page {}", p.heading)
+            }
             Layout::Page(p) => {
                 let at = format!("page {} tab {} {}", p.section, p.sub_tab, p.sub_page.as_deref().unwrap_or(""));
                 for t in &p.sub_tabs {

@@ -319,6 +319,10 @@ fn the_detail_panel_gives_way_first() {
 #[test]
 fn exactly_one_item_is_focused_and_all_seven_sections_show() {
     every(|at, scene, log, _, _| {
+        // (A scan's page has nothing to focus: B stops it.)
+        if matches!(&scene.screen.layout, Layout::Start(p) if p.rows.is_empty()) {
+            return;
+        }
         assert_eq!(log.focused.len(), 1, "{at}");
         // All of it in view (a list scrolls to it).
         let (item, clip) = log.focused[0];
@@ -327,7 +331,8 @@ fn exactly_one_item_is_focused_and_all_seven_sections_show() {
             for tab in &p.sections {
                 assert!(log.texts.iter().any(|t| t.text == tab.label && !t.elided), "{at}: {}", tab.label);
             }
-            assert!(log.texts.iter().any(|t| t.text == p.who && !t.elided), "{at}: {}", p.who);
+            let who = p.who.is_empty() || log.texts.iter().any(|t| t.text == p.who && !t.elided);
+            assert!(who, "{at}: {}", p.who);
         }
     });
 }

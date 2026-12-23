@@ -43,6 +43,8 @@ pub struct State {
     pub typing: Option<(String, String)>,
     /// When typing last heard a key.
     pub typed: f64,
+    /// The Text row asked to be typed into ([`super::Kit::edit`]).
+    pub edit: Option<String>,
     /// The row listening, since when, and the prompt it showed: a new prompt
     /// ("now let go") starts the wait again.
     pub listening: Option<(String, f64, String)>,
