@@ -158,8 +158,10 @@ poster and bezel and finds its other chips in `schamp.zip` or `schamp/`.
 
 *Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
 frames, or of the one that shows it):* STAGE 1 CLEAR is one line of large letters, wider
-than a third, in the middle. (`--aspect 21:9 --hud edges`; `docs/play.md` has the
-rules.)
+than a third, in the middle. The first card and the story's letterbox bars (rows 0 to 55
+and 328 to 383) are tiles and go on to the wide edges. The emerald and character
+pictures of the story are pages drawn in the HUD's tiles; their sides are black.
+(`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
 
 ## Wide views: the sky
 

@@ -630,8 +630,9 @@ SEGA logo and CREDIT and its 0/1, six blank cells apart, are one line; both stay
 in the middle, CREDIT too, since the line is wider than a third (24 cells), so it is not
 at the left edge as its first word was. The ranking's rank, name, time and its TA and R
 marks are one table, in the middle. The circuit and mission selects are pages. The
-result's total time and best lap stay together. (`--aspect 21:9 --hud edges`;
-`docs/play.md` has the rules.)
+result's total time and best lap stay together. The backdrop beside the selects is a
+bright blue; their sides are black. (`--aspect 21:9 --hud edges`; `docs/play.md` has the
+rules.)
 
 ## Wide views: the sky seam
 

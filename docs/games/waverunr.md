@@ -150,7 +150,9 @@ the dial are tiles, and they move with them.
 
 *Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
 frames, or of the one that shows it):* TIME IS UP is one line and stays in one place.
-(`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+The transition after the course select is made of tiles with artwork at the edges and
+still covers only the middle. (`--aspect 21:9 --hud edges`; `docs/play.md` has the
+rules.)
 
 ## Wide views: the sky
 

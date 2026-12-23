@@ -93,8 +93,9 @@ Model 2B, with early Sega 2B SHARC programs.
 
 *Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
 frames, or of the one that shows it):* the ranking is one table with its heads (RANK,
-TIME, NAME, CHARACTER), in the middle, and the title is a page. (`--aspect 21:9 --hud
-edges`; `docs/play.md` has the rules.)
+TIME, NAME, CHARACTER), in the middle, and the title is a page. The black card after the
+title goes on to the wide edges. (`--aspect 21:9 --hud edges`; `docs/play.md` has the
+rules.)
 
 ## Wide views: the sky
 

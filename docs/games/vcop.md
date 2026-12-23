@@ -211,8 +211,9 @@ at depth 1 (fades, letterbox bars) are not listed.
 
 *Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
 frames, or of the one that shows it):* the ranking is one table, in the middle; the
-stage select and the name entry are pages. (`--aspect 21:9 --hud edges`; `docs/play.md`
-has the rules.)
+stage select and the name entry are pages. The dimming behind the instructions, and the
+red tint when hit, are a checkered rectangle over the frame and go on to the wide edges.
+(`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
 
 ## Wide views: the sky
 

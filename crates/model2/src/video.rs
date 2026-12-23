@@ -364,6 +364,9 @@ pub enum Hud {
     Center,
     /// Move each HUD element towards the edge it sits nearest.
     Edges,
+    /// `Center` with black sides: what [`frame_view`] makes of `Edges` for
+    /// a page whose backdrop colour would glare beside it. Not a setting.
+    Page,
 }
 
 /// How a game frame (`WIDTH` x `HEIGHT` game pixels) maps to the output
@@ -549,9 +552,10 @@ impl View {
     /// two at the picture's left edge (a bright line on a 2D screen whose
     /// tiles are all HUD, `vstriker`'s title at 16:9, issue #29). Sampling
     /// it at `ex - (pad - pad.round())` puts a centred element exactly on
-    /// the base.
+    /// the base. (Kept inside the layer, so a cover carried on to the view's
+    /// edges leaves no sliver of the scene there.)
     pub fn hud_x(&self, ex: f32) -> f32 {
-        ex - (self.pad - self.pad.round())
+        (ex - (self.pad - self.pad.round())).clamp(0.0, (WIDTH + (2.0 * self.pad).ceil() as usize) as f32 - 0.01)
     }
 
     /// Whole game pixels covering `pad`: the columns the base layer gains
@@ -1023,7 +1027,7 @@ fn tile_planes(
 /// The HUD placed element by element in an extended game-space layer
 /// `ext_w` pixels wide (the view's width in game pixels). Returns it and
 /// `ext_w`.
-fn place_hud(hud: &[Option<[u8; 3]>], shift: &[usize], view: &View) -> (Vec<Option<[u8; 3]>>, usize) {
+fn place_hud(hud: &[Option<[u8; 3]>], shift: &[usize], view: &View, has_3d: bool) -> (Vec<Option<[u8; 3]>>, usize) {
     let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
     let mut hud_ext = vec![None; ext_w * HEIGHT];
     for y in 0..HEIGHT {
@@ -1036,7 +1040,70 @@ fn place_hud(hud: &[Option<[u8; 3]>], shift: &[usize], view: &View) -> (Vec<Opti
             }
         }
     }
+    for (y, ex, x) in cover_sides(hud, shift, view, has_3d) {
+        let out = &mut hud_ext[y * ext_w + ex];
+        *out = out.or(hud[y * WIDTH + x]);
+    }
     (hud_ext, ext_w)
+}
+
+/// How many pixels in from each side edge a row of a cover has in one
+/// colour, and the fewest rows a cover has ([`cover_rows`]).
+const COVER_EDGE: usize = 8;
+const COVER_ROWS: usize = 8;
+
+/// Which rows of the HUD plane are a cover: a letterbox bar, a card or a
+/// fade the game draws over its picture, for 4:3. That is a block of rows
+/// opaque from side to side, against the top or the bottom of the frame,
+/// with one flat colour in every row at both side edges (rows may differ:
+/// a white card with a black foot). A block with artwork at an edge in any
+/// row stays as it is, and so does one that ends in a slant (a wipe on
+/// its way across): there is no telling how they would go on.
+fn cover_rows(hud: &[Option<[u8; 3]>]) -> [bool; HEIGHT] {
+    let row = |y: usize| &hud[y * WIDTH..(y + 1) * WIDTH];
+    let opaque = |y: usize| row(y).iter().all(|c| c.is_some());
+    let flat = |y: usize| {
+        let r = row(y);
+        r[..COVER_EDGE].iter().chain(&r[WIDTH - COVER_EDGE..]).all(|&c| c == r[0])
+    };
+    let mut cover = [false; HEIGHT];
+    for down in [true, false] {
+        // Rows counted from the top, or from the bottom.
+        let at = |i: usize| if down { i } else { HEIGHT - 1 - i };
+        let Some(first) = (0..2).find(|&i| opaque(at(i))) else { continue };
+        let count = |i: usize, c: Option<[u8; 3]>| row(at(i)).iter().filter(|&&p| p == c).count();
+        let end = (first..HEIGHT).find(|&i| !opaque(at(i))).unwrap_or(HEIGHT);
+        let straight = end == HEIGHT || count(end, row(at(end - 1))[0]) < WIDTH / 8;
+        if end - first >= COVER_ROWS && straight && (first..end).all(|i| flat(at(i))) {
+            // The frame's outermost row, open at its ends only (`manxtt`'s
+            // cards), belongs to the cover too.
+            let outer = first == 1 && count(0, row(at(1))[0]) > WIDTH / 2;
+            (first - outer as usize..end).for_each(|i| cover[at(i)] = true);
+        }
+    }
+    cover
+}
+
+/// Where a wide view carries the frame's covers ([`cover_rows`]) on past
+/// the game's side edges: (row, column of the extended HUD layer, game
+/// column whose pixel goes there). Placed elements stay in front, and a cover
+/// that is itself placed off the middle stays as it is.
+fn cover_sides(hud: &[Option<[u8; 3]>], shift: &[usize], view: &View, has_3d: bool) -> Vec<(usize, usize, usize)> {
+    if view.hud != Hud::Edges || !has_3d || view.pad <= 0.0 {
+        return Vec::new();
+    }
+    let left = view.pad.round() as usize;
+    let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
+    let rows = cover_rows(hud);
+    let sides = |y: usize| {
+        // (The first pixel drawn in the row, from each side: the outermost.)
+        let row = &hud[y * WIDTH..(y + 1) * WIDTH];
+        let (l, r) = (row.iter().position(|c| c.is_some()), row.iter().rposition(|c| c.is_some()));
+        let (l, r) = (l.unwrap_or(0), r.unwrap_or(WIDTH - 1));
+        (0..left + l).map(move |ex| (ex, l)).chain((left + r + 1..ext_w).map(move |ex| (ex, r)))
+    };
+    let centred = |y: usize| [0, WIDTH - 1].iter().all(|&x| shift[y / 8 * CELLS_X + x / 8] == left);
+    (0..HEIGHT).filter(|&y| rows[y] && centred(y)).flat_map(|y| sides(y).map(move |(ex, x)| (y, ex, x))).collect()
 }
 
 /// The 2D layers of a frame for a compositor that blends them with the 3D
@@ -1255,20 +1322,22 @@ fn tile_planes_runs<const HITS: bool>(
 /// vertical scroll, so it doesn't flicker as it pans past zero. Which map
 /// covers a side pixel (window mask, split) is taken from the frame's
 /// nearest column. Elsewhere the sides are the backdrop, or black on a 2D
-/// screen (pillarboxed).
+/// screen (pillarboxed) and beside a page ([`Hud::Page`]). `hud_3d`: the
+/// view's HUD mode when the frame draws any 3D, else None.
 fn widen_base(
     tiles: &[u8],
     palette: &[u8],
     lifted: bool,
     base: &[[u8; 3]],
     side: usize,
-    has_3d: bool,
+    hud_3d: Option<Hud>,
     sky: Option<&crate::sky::SkySource>,
 ) -> Vec<[u8; 3]> {
+    let has_3d = hud_3d.is_some();
     let tt = TileTable::of(palette, lifted);
     let w = WIDTH + 2 * side;
     let backdrop = tt.rgb(rd16(palette, 0));
-    let mut out = vec![if has_3d { backdrop } else { [0; 3] }; w * HEIGHT];
+    let mut out = vec![if hud_3d.is_some_and(|h| h != Hud::Page) { backdrop } else { [0; 3] }; w * HEIGHT];
     // The game's own panorama (`crate::sky`), where the map holds it: the
     // sides continue it from the ROM instead of repeating the stale map.
     let located = if has_3d && side > 0 { sky.and_then(|s| s.locate(tiles).map(|l| (s.map(), l))) } else { None };
@@ -1341,10 +1410,10 @@ const PAGE_ROWS: usize = HEIGHT / 2;
 /// 0.54 or more.
 const SCENE_COVER: f32 = 1.0 / 3.0;
 
-/// How many rows of the frame are a page: the base picture is drawn right to
-/// both side edges there (not the backdrop colour), and no tile map goes on
-/// past them (`widen_base`).
-fn page_rows(base: &[[u8; 3]], tiles: &[u8], palette: &[u8], lifted: bool) -> usize {
+/// How many rows of the frame are a page: the tiles, the HUD plane's too, are
+/// drawn right to both side edges there (not the backdrop colour), and no
+/// tile map goes on past them (`widen_base`).
+fn page_rows(planes: &Planes, tiles: &[u8], palette: &[u8], lifted: bool) -> usize {
     let backdrop = TileTable::of(palette, lifted).rgb(rd16(palette, 0));
     (0..HEIGHT)
         .filter(|&y| {
@@ -1353,7 +1422,7 @@ fn page_rows(base: &[[u8; 3]], tiles: &[u8], palette: &[u8], lifted: bool) -> us
                 let hs = hscroll(tiles, scroll, y) as usize;
                 let (h, v) = (hs & 0x1ff, rd16(tiles, VSCROLL + 2 * scroll) as usize & 0x1ff);
                 let goes_on = (h, v) != (0, 0) && rd16(tiles, VSCROLL + 2 * map) & 0x8000 == 0;
-                !goes_on && base[y * WIDTH + edge] != backdrop
+                !goes_on && planes.hud[y * WIDTH + edge].unwrap_or(planes.base[y * WIDTH + edge]) != backdrop
             })
         })
         .count()
@@ -1362,7 +1431,8 @@ fn page_rows(base: &[[u8; 3]], tiles: &[u8], palette: &[u8], lifted: bool) -> us
 /// `view` for one frame: with its HUD centred when the frame is a page, a
 /// select or title screen drawn in tiles for 4:3 with nothing at the sides
 /// (`segawski`'s, `overrev`'s car select), whose labels and buttons belong
-/// to places on it. `polys` are the frame's, as built. Everything that draws
+/// to places on it; and with black sides ([`Hud::Page`]) when the backdrop
+/// colour there would be bright. `polys` are the frame's, as built. Everything that draws
 /// the frame (`HudLayout`, `raster::place`, the 2D layers) takes the view
 /// from here, so tiles and polygons agree.
 pub fn frame_view(tiles: &[u8], palette: &[u8], polys: &[crate::raster::Poly], view: &View) -> View {
@@ -1382,9 +1452,21 @@ pub fn frame_view_with(
         && view.pad > 0.0
         && !polys.is_empty()
         && crate::raster::side_cover(polys, view) < SCENE_COVER
-        && page_rows(&planes().base, tiles, palette, view.black_lift) >= PAGE_ROWS;
-    View { hud: if page { Hud::Center } else { view.hud }, ..*view }
+        && page_rows(&planes(), tiles, palette, view.black_lift) >= PAGE_ROWS;
+    let backdrop = TileTable::of(palette, view.black_lift).rgb(rd16(palette, 0));
+    let hud = match page {
+        true if backdrop.iter().any(|&c| c > PAGE_SIDE_MAX) => Hud::Page,
+        true => Hud::Center,
+        false => view.hud,
+    };
+    View { hud, ..*view }
 }
+
+/// The brightest a channel of the backdrop colour may be for it to stay
+/// beside a page: a dim one (`rchase2`'s grey, `motoraid`'s dark red) sits
+/// quietly there; the bright blue many games leave in palette entry 0
+/// (`daytona`, `desert`, `bel`), never seen at 4:3, does not.
+const PAGE_SIDE_MAX: u8 = 0xa0;
 
 /// The map a wide view's side sky comes from and its horizontal scroll, as
 /// `widen_base` reads them from the frame's left edge (`remodel run
@@ -1433,9 +1515,9 @@ pub fn layers_2d_with(planes: &Planes, tiles: &[u8], palette: &[u8], view: &View
     let tt = TileTable::of(palette, lifted);
     let (base, hud) = (&planes.base, &planes.hud);
     let shift = hud_shifts(hud, view, has_3d);
-    let (hud_ext, ext_w) = place_hud(hud, &shift, view);
+    let (hud_ext, ext_w) = place_hud(hud, &shift, view, has_3d);
     let side = view.side();
-    let base = widen_base(tiles, palette, lifted, base, side, has_3d, view.sky);
+    let base = widen_base(tiles, palette, lifted, base, side, has_3d.then_some(view.hud), view.sky);
     Layers2d {
         base: base.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
         side,
@@ -1533,9 +1615,9 @@ pub fn layers_2d_replaced_logged(
     );
     replaced += region_replaced;
     let shift = hud_shifts(&hud, view, has_3d);
-    let (hud_ext, ext_w) = place_hud(&hud, &shift, view);
+    let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d);
     let side = view.side();
-    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d, view.sky);
+    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), view.sky);
     let map = (replaced > 0).then(|| {
         // As `TileLayers::output`: pen-0 pixels are kept too (a replacement
         // may cover them) unless a drawn pixel lands on the same spot.
@@ -1552,6 +1634,10 @@ pub fn layers_2d_replaced_logged(
                     hud_src[y * ext_w + ex] = x as u32;
                 }
             }
+        }
+        for (y, ex, x) in cover_sides(&hud, &shift, view, has_3d) {
+            let src = &mut hud_src[y * ext_w + ex];
+            *src = if *src == u32::MAX { x as u32 } else { *src };
         }
         let palette = (0..0x1000)
             .map(|i| {
@@ -1596,10 +1682,10 @@ fn compose_impl(
     };
     let has_3d = layer3d.is_some_and(|(_, cov)| cov.iter().any(|&c| c));
     let shift = hud_shifts(&hud, view, has_3d);
-    let (hud_ext, ext_w) = place_hud(&hud, &shift, view);
+    let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d);
 
     let side = view.side();
-    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d, view.sky);
+    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), view.sky);
     if let Some(hooks) = hooks {
         let tl = TileLayers { tiles, palette, tt, backdrop, hits, reps: region_reps, wide, side };
         return tl.output(hooks, layer3d, view, &hud, &shift, has_3d);
@@ -1762,6 +1848,10 @@ impl TileLayers<'_> {
                     hud_src[y * ext_w + ex] = x as u32;
                 }
             }
+        }
+        for (y, ex, x) in cover_sides(hud, shift, view, has_3d) {
+            let src = &mut hud_src[y * ext_w + ex];
+            *src = if *src == u32::MAX { x as u32 } else { *src };
         }
         let mut out = vec![0u8; view.width * view.height * 3];
         for oy in 0..view.height {
@@ -3851,6 +3941,117 @@ mod tests {
         assert_eq!(word_moves(&[([1, 12, 44, 46], RED), ([49, 60, 44, 46], RED)]), [-1, 1]);
     }
 
+    /// Rows of a made-up HUD plane: the first, the last, and the colour at
+    /// the left edge, in the middle and at the right edge.
+    type CoverRows = (usize, usize, [Option<[u8; 3]>; 3]);
+
+    /// The HUD layer of a made-up frame at 21:9.
+    fn cover_layer(rows: &[CoverRows], view: &View, has_3d: bool) -> Vec<Option<[u8; 3]>> {
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        for &(y0, y1, [l, m, r]) in rows {
+            for y in y0..=y1 {
+                hud[y * WIDTH..][..WIDTH].fill(m);
+                hud[y * WIDTH..][..16].fill(l);
+                hud[(y + 1) * WIDTH - 16..][..16].fill(r);
+            }
+        }
+        let shift = hud_shifts(&hud, view, has_3d);
+        place_hud(&hud, &shift, view, has_3d).0
+    }
+
+    /// Bars, cards and fades that are flat at both side edges go on to a wide
+    /// view's edges; artwork, slants, strips inside the picture and what does
+    /// not reach across stay as the game drew them.
+    #[test]
+    fn flat_covers_reach_the_wide_edges() {
+        const BLACK: Option<[u8; 3]> = Some([0; 3]);
+        const WHITE: Option<[u8; 3]> = Some([255; 3]);
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges);
+        let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
+        // What is at the far left and far right of a row.
+        let ends = |rows: &[CoverRows], y: usize| {
+            let l = cover_layer(rows, &view, true);
+            (l[y * ext_w], l[(y + 1) * ext_w - 1])
+        };
+        let bars = [(0, 39, [BLACK; 3]), (344, 383, [BLACK, Some(GOLD), BLACK])];
+        assert_eq!(ends(&bars, 10), (BLACK, BLACK));
+        assert_eq!(ends(&bars, 383), (BLACK, BLACK));
+        assert_eq!(ends(&bars, 200), (None, None));
+        // A white card with a black foot, each row its own colour.
+        let card = [(0, 324, [WHITE; 3]), (325, 383, [BLACK; 3])];
+        assert_eq!(ends(&card, 100), (WHITE, WHITE));
+        assert_eq!(ends(&card, 350), (BLACK, BLACK));
+        // The outermost row, open at its ends, goes with the rest.
+        assert_eq!(ends(&[(0, 0, [None, BLACK, None]), (1, 383, [BLACK; 3])], 0), (BLACK, BLACK));
+        assert_eq!(ends(&[(0, 0, [None; 3]), (1, 383, [BLACK; 3])], 0), (None, None));
+        // Artwork at an edge, in any row of the block.
+        let art = [(0, 99, [BLACK; 3]), (100, 100, [BLACK, BLACK, WHITE]), (101, 383, [BLACK; 3])];
+        assert_eq!(ends(&art, 10), (None, None));
+        // A strip that touches neither the top nor the bottom.
+        assert_eq!(ends(&[(24, 79, [BLACK; 3])], 40), (None, None));
+        // A slant: the next row is mostly in the cover's colour still.
+        assert_eq!(ends(&[(0, 39, [BLACK; 3]), (40, 40, [None, BLACK, BLACK])], 10), (None, None));
+        // Not with the HUD centred, on a page, without 3D, or at 4:3.
+        for (hud, has_3d) in [(Hud::Center, true), (Hud::Page, true), (Hud::Edges, false)] {
+            assert_eq!(cover_layer(&bars, &View { hud, ..view }, has_3d)[0], None);
+        }
+        let native = View::new(384, 4.0 / 3.0, Hud::Edges);
+        assert_eq!(cover_layer(&bars, &native, true).len(), WIDTH * HEIGHT);
+    }
+
+    /// The HUD layer reaches both edges of any output size: no sliver of the
+    /// scene beside a cover when the added sides are not whole game pixels.
+    #[test]
+    fn the_hud_layer_reaches_both_edges() {
+        for (w, h) in [(3440, 1440), (2560, 1080), (1920, 1080), (1366, 768), (5120, 1440)] {
+            let view = View::new(h, w as f32 / h as f32, Hud::Edges);
+            let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
+            for ox in [0, view.width - 1] {
+                let hx = view.hud_x((ox as f32 + 0.5) / view.sx);
+                assert!(hx >= 0.0 && (hx as usize) < ext_w, "{w}x{h}: {hx}");
+            }
+        }
+    }
+
+    /// A checkered rectangle over the whole frame dims a wide view's sides
+    /// too; an opaque one, a smaller one and the centred HUD's do not, and it
+    /// does not make a scene of what is behind it.
+    #[test]
+    fn a_dimmed_picture_is_dimmed_to_the_edges() {
+        let left = |b: (f32, f32, f32, f32), checker: bool, hud: Hud| {
+            let view = View::new(384, 21.0 / 9.0, hud);
+            let mut p = [hud_quad(b, 3.0, 1, 0.0)];
+            p[0].checker = checker;
+            let cover = crate::raster::side_cover(&p, &view);
+            let placed = crate::raster::place(&mut p, &view);
+            (placed[0].points.iter().fold(f32::MAX, |a, v| a.min(v.x)).round(), cover)
+        };
+        let frame = (0.0, 0.0, 496.0, 384.0);
+        let at_4_3 = (View::new(384, 21.0 / 9.0, Hud::Edges).pad * 384.0 * 4.0 / 3.0 / 496.0).round();
+        assert_eq!(left(frame, true, Hud::Edges), (0.0, 0.0));
+        assert_eq!(left((-83.0, -56.0, 579.0, 440.0), true, Hud::Edges), (0.0, 0.0));
+        assert_eq!(left(frame, false, Hud::Edges).0, at_4_3);
+        assert_eq!(left(frame, true, Hud::Center).0, at_4_3);
+        assert_eq!(left((0.0, 100.0, 496.0, 300.0), true, Hud::Edges).0, at_4_3);
+    }
+
+    /// Beside a page the sides are black, not a bright backdrop colour.
+    #[test]
+    fn a_page_has_black_sides() {
+        let (tiles, mut palette) = (vec![0u8; 0x10_0000], vec![0u8; 0x2_0000]);
+        for ch in 0..3 {
+            for c in 0..32 {
+                palette[0x1_0000 + ch * 0x4000 + (c * 256 + 0x40) * 2] = (c * 8) as u8;
+            }
+        }
+        palette[0..2].copy_from_slice(&0x7c00u16.to_le_bytes());
+        let base = vec![[9; 3]; WIDTH * HEIGHT];
+        let at = |hud| widen_base(&tiles, &palette, false, &base, 20, hud, None)[0];
+        assert_ne!(at(Some(Hud::Edges)), [0; 3]);
+        assert_eq!(at(Some(Hud::Center)), at(Some(Hud::Edges)));
+        assert_eq!((at(Some(Hud::Page)), at(None)), ([0; 3], [0; 3]));
+    }
+
     /// How much of a wide view's sides the 3D covers: none by a model in the
     /// middle, half by a floor or by one side, and only what a window shows.
     #[test]
@@ -3897,6 +4098,10 @@ mod tests {
         palette[0x10 * 2..][..2].copy_from_slice(&0x7fffu16.to_le_bytes());
         assert_eq!(hud(&tiles, &palette, &[quad(200.0, 300.0)], &view), Hud::Center);
         assert_eq!(hud(&tiles, &palette, &[quad(-300.0, 800.0)], &view), Hud::Edges);
+        // A bright backdrop colour would glare beside the page.
+        let mut bright = palette.clone();
+        bright[0..2].copy_from_slice(&0x7c00u16.to_le_bytes());
+        assert_eq!(hud(&tiles, &bright, &[quad(200.0, 300.0)], &view), Hud::Page);
         assert_eq!(hud(&tiles, &palette, &[], &view), Hud::Edges);
         let narrow = View::new(384, 4.0 / 3.0, Hud::Edges);
         assert_eq!(hud(&tiles, &palette, &[quad(200.0, 300.0)], &narrow), Hud::Edges);
@@ -4570,6 +4775,47 @@ mod tests {
         }
     }
 
+    /// A letterbox bar of a replaced tile reaches a wide view's edges in
+    /// both compositors that draw replacements.
+    #[test]
+    fn a_cover_of_replaced_tiles_reaches_the_wide_edges() {
+        struct Solid;
+        impl Enhance for Solid {
+            fn texture(&mut self, _: &crate::enhance::TexInfo) -> Option<Arc<Rgba>> {
+                None
+            }
+            fn texture_drawn(&mut self, _: &crate::enhance::TexInfo, _: &crate::raster::Sources, _: usize) {}
+            fn tile(&mut self, _: &TileInfo) -> Option<Arc<Rgba>> {
+                Some(Arc::new(Rgba { width: 16, height: 16, data: [10, 20, 30, 255].repeat(256) }))
+            }
+        }
+        let palette: Vec<u8> = (0..0x2000).map(|i| (i * 13 + 5) as u8).collect();
+        let mut tiles = vec![0u8; 0x10_0000];
+        // Pattern 1, all pen 5, in the first five rows of every map.
+        let at = CHAR_BASE + 32;
+        tiles[at..at + 32].fill(0x55);
+        for map in 0..4 {
+            for i in 0..5 * 64 {
+                tiles[map * 0x2000 + i * 2..][..2].copy_from_slice(&0x8001u16.to_le_bytes());
+            }
+        }
+        for (w, h) in [(3440.0, 1440.0), (1920.0, 1080.0)] {
+            let view = View::new(600, w / h, Hud::Edges);
+            let layer = (vec![200u8; view.width * view.height * 3], vec![true; view.width * view.height]);
+            let sw = compose_enhanced(&tiles, &palette, Some((&layer.0, &layer.1)), &view, &mut Solid);
+            let l = layers_2d_replaced(&tiles, &palette, &view, true, &mut |_| Some(0), None);
+            let map = l.tiles.as_ref().expect("replaced tiles");
+            for x in [0, view.width / 2, view.width - 1] {
+                let o = (10 * view.width + x) * 3;
+                assert_eq!(sw[o..o + 3], [10, 20, 30], "software, column {x}");
+                let hx = view.hud_x((x as f32 + 0.5) / view.sx) as usize;
+                assert_ne!(map.hud_src[8 * l.ext_w + hx], u32::MAX, "map, column {x}");
+            }
+            let below = (view.height / 2) * view.width * 3;
+            assert_eq!(sw[below..below + 3], [200; 3]);
+        }
+    }
+
     // ---- region overrides (docs/texture-packs.md, "Regions") ----
 
     use crate::regions::{CellKey, Layer, Plane, RegionDef};
@@ -4897,9 +5143,9 @@ mod tests {
         let (blue, red, green) = ([0, 0, 255], [255, 0, 0], [0, 255, 0]);
         let side = 40;
         let w = WIDTH + 2 * side;
-        let widen = |tiles: &[u8], has_3d| {
+        let widen = |tiles: &[u8], has_3d: bool| {
             let (base, _) = tile_planes_fast(tiles, &palette, false);
-            widen_base(tiles, &palette, false, &base, side, has_3d, None)
+            widen_base(tiles, &palette, false, &base, side, has_3d.then_some(Hud::Edges), None)
         };
         // Unscrolled: a page laid out for the frame; the sides stay backdrop.
         let out = widen(&tiles, true);
@@ -4943,7 +5189,7 @@ mod tests {
         let (red, green) = ([255, 0, 0], [0, 255, 0]);
         let side = 450;
         let (base, _) = tile_planes_fast(&tiles, &palette, false);
-        let out = widen_base(&tiles, &palette, false, &base, side, true, None);
+        let out = widen_base(&tiles, &palette, false, &base, side, Some(Hud::Edges), None);
         // The frame itself: red left of the split, green right of it.
         assert_eq!((out[side + 99], out[side + 100]), (red, green));
         // The ring: u = x - 100 runs 512 pixels in each map in turn. Left of the frame, u from

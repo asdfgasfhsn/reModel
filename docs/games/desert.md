@@ -132,8 +132,9 @@ which is tiles.
 *Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
 frames, or of the one that shows it):* SCORE and its number are one line on the left:
 the number is two cells from the compass but far from its label. The VICTORS table is in
-the middle, and the title is a page. (`--aspect 21:9 --hud edges`; `docs/play.md` has
-the rules.)
+the middle, and the title is a page. The backdrop beside the title and the mission
+select is a bright blue; their sides are black. (`--aspect 21:9 --hud edges`;
+`docs/play.md` has the rules.)
 
 ## Wide views: the sky
 

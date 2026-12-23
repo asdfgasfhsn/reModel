@@ -136,8 +136,9 @@ and play (mission 1 to game over; hashes in `tools/expected-variant-hashes.txt`)
 ## Wide views: text and tables with the HUD at the edges
 
 *Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
-frames, or of the one that shows it):* the craft select is a page. (`--aspect 21:9 --hud
-edges`; `docs/play.md` has the rules.)
+frames, or of the one that shows it):* the craft select is a page. The black bars that
+open and close between scenes go on to the wide edges. (`--aspect 21:9 --hud edges`;
+`docs/play.md` has the rules.)
 
 ## Wide views: the sky
 

@@ -2079,7 +2079,18 @@ edge of the 4:3 screen to the other, in at least half its height, with 3D models
 it but none across the sides) keeps its whole HUD in the middle, as `--hud
 center` does; its parts belong to the picture, not to the screen's edges. The 3D counts as a
 scene, and the HUD goes to the edges, from a third of the added sides covered.
-(`video::frame_view`, taken anew in each frame, by every renderer.)
+(`video::frame_view`, taken anew in each frame, by every renderer.) When the
+backdrop colour beside a page would be bright, the blue many games leave in palette
+entry 0 and never show at 4:3, the sides are black instead, as beside a page without 3D
+models. A dim one stays (`rchase2`'s grey, `motoraid`'s dark red).
+
+What a game lays over its picture for 4:3 goes on to the wide edges: letterbox bars,
+cards and fades drawn in tiles, if they are opaque from side to side, start at the top or
+the bottom of the frame and have one flat colour at both side edges in every row; and a
+checkered rectangle over the whole frame, which dims or tints the picture. A cover
+with artwork at an edge, and a wipe with a slanted end, stay as the game drew them:
+there is no telling how they would go on. (`video::cover_rows`, `raster::is_dimming`;
+only with the HUD at the edges, `--hud center` is as it was.)
 
 **Continue.** Leaving a game (quitting, "Back to games", or starting
 another) keeps a resume state, `<data dir>/<set>/saves/resume.save` (the

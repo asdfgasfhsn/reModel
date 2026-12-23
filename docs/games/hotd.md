@@ -131,8 +131,10 @@ Found by running the game (`make ram-search GAME=hotd TOUR=idle`/`fire`, tours i
 
 *Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
 frames, or of the one that shows it):* the ranking is one table, in the middle, and
-stays there while the credits message covers its last rows as it blinks. (`--aspect 21:9
---hud edges`; `docs/play.md` has the rules.)
+stays there while the credits message covers its last rows as it blinks. The letterbox
+bars (rows 0 to 39 and 344 to 383, sliding in and out) and the black cards are tiles and
+go on to the wide edges. The chapter card has artwork at its edges and stays. (`--aspect
+21:9 --hud edges`; `docs/play.md` has the rules.)
 
 ## Wide views: the sky
 

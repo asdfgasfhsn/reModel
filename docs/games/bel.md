@@ -143,8 +143,9 @@ the lag measured above (one measurement).
 *Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
 frames, or of the one that shows it):* the title and the mission briefings are pages:
 tiles over the whole 4:3 screen with a model turning on them. Their INSERT COIN(S),
-CREDIT and briefing text stay in the picture. (`--aspect 21:9 --hud edges`;
-`docs/play.md` has the rules.)
+CREDIT and briefing text stay in the picture. The backdrop beside the pages is a bright
+blue; their sides are black. The checkered dimming behind the CHAMPIONS table goes on to
+the wide edges. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
 
 ## Wide views: the sky
 

@@ -1951,7 +1951,7 @@ pub fn place(polys: &mut [Poly], view: &View) -> Vec<Placed> {
             } else {
                 0.0
             };
-            let band = view.pad > 0.0 && is_edge_band(p);
+            let band = view.pad > 0.0 && (is_edge_band(p) || view.hud == crate::video::Hud::Edges && is_dimming(p));
             let game_points = if band { band_points(p, view) } else { p.points.clone() };
             let points = game_points
                 .iter()
@@ -2019,6 +2019,27 @@ fn is_edge_band(p: &Poly) -> bool {
         && p.points.iter().all(|v| (near(v.x, x0) || near(v.x, x1)) && (near(v.y, y0) || near(v.y, y1)))
 }
 
+/// A checkered rectangle flat to the screen over all of the frame its window
+/// shows: a game dims its picture with one (`vcop` behind its instructions,
+/// `pltkids` at GAME OVER, a little wider than 4:3), or tints it.
+/// Like a bar, [`place`] runs it out to a wide view's edges.
+fn is_dimming(p: &Poly) -> bool {
+    let near = |a: f32, b: f32| (a - b).abs() <= 1.0;
+    let (w, h) = (WIDTH as f32, HEIGHT as f32);
+    if !p.checker || p.points.len() != 4 || !(p.clip.0 <= 1.0 && p.clip.2 >= w - 1.0) {
+        return false;
+    }
+    let b = p.points.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, v| {
+        [b[0].min(v.x), b[1].min(v.y), b[2].max(v.x), b[3].max(v.y)]
+    });
+    b[0] <= 1.0
+        && b[2] >= w - 1.0
+        && b[1] <= p.clip.1.max(0.0) + 1.0
+        && b[3] >= p.clip.3.min(h) - 1.0
+        && p.points.iter().all(|v| (near(v.x, b[0]) || near(v.x, b[2])) && (near(v.y, b[1]) || near(v.y, b[3])))
+        && p.points.iter().all(|v| (v.iz - p.points[0].iz).abs() <= 1e-3 * v.iz.abs())
+}
+
 /// A band polygon's points with its side edges at the view's edges (game
 /// pixels, before the view's offset): the 1/z and texture coordinates
 /// continue linearly along the band.
@@ -2039,7 +2060,8 @@ fn band_points(p: &Poly, view: &View) -> Vec<SVtx> {
 
 /// The share of a wide view's two sides (what it shows beyond the game's own
 /// 4:3) that polygons cover, from sample points, as [`place`] would put them.
-/// For `polys` as built, before any is moved with the HUD.
+/// For `polys` as built, before any is moved with the HUD. What only dims
+/// the picture ([`is_dimming`]) is no scene.
 pub fn side_cover(polys: &[Poly], view: &View) -> f32 {
     const COLUMNS: usize = 4;
     const ROWS: usize = 24;
@@ -2053,7 +2075,7 @@ pub fn side_cover(polys: &[Poly], view: &View) -> f32 {
         let x = x * view.pad / COLUMNS as f32;
         (if out.1 < COLUMNS { -x } else { WIDTH as f32 + x }, out.0)
     };
-    for p in polys.iter().filter(|p| p.clip.0 <= 1.0 && p.clip.2 >= WIDTH as f32 - 1.0) {
+    for p in polys.iter().filter(|p| p.clip.0 <= 1.0 && p.clip.2 >= WIDTH as f32 - 1.0 && !is_dimming(p)) {
         let band = is_edge_band(p).then(|| band_points(p, view));
         let points = band.as_deref().unwrap_or(&p.points);
         if !points.iter().any(|v| v.x < 0.0 || v.x > WIDTH as f32) {

@@ -183,8 +183,8 @@ values.
 
 *Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
 frames, or of the one that shows it):* the TOP 10 RANKING is one table, in the middle;
-the course select is a page. (`--aspect 21:9 --hud edges`; `docs/play.md` has the
-rules.)
+the course select is a page. The logo cards of attract, white or grey with a black foot,
+go on to the wide edges. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
 
 ## Wide views: the sky
 

@@ -92,7 +92,8 @@ tiles. Each moves with its frame.
 
 *Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
 frames, or of the one that shows it):* HOW TO PLAY is one line, in the middle; the
-player select and the championship map are pages. (`--aspect 21:9 --hud edges`;
+player select and the championship map are pages. The title's backdrop is white; its
+sides are black. The player select's dark red stays. (`--aspect 21:9 --hud edges`;
 `docs/play.md` has the rules.)
 
 ## Wide views: the sky

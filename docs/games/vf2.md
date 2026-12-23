@@ -321,7 +321,8 @@ frame counts, no changes; not shipped).
 
 *Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
 frames, or of the one that shows it):* RING OUT is one line, wider than a third, in the
-middle. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+middle. The player select is a page drawn in the HUD's tiles; its sides are black, not
+the bright blue backdrop. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
 
 ## Wide views: the sky
 
