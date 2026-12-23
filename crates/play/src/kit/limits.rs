@@ -99,6 +99,7 @@ pub fn problems(screens: &[Screen], repeats: &[&str]) -> Vec<String> {
         let mut here: HashSet<&str> = HashSet::new();
         let mut rows: Vec<&Row> = Vec::new();
         let at = match &screen.layout {
+            Layout::Under => "under".to_string(),
             Layout::Page(p) => {
                 let at = format!("page {} tab {} {}", p.section, p.sub_tab, p.sub_page.as_deref().unwrap_or(""));
                 for t in &p.sub_tabs {

@@ -1,13 +1,10 @@
-//! System: folders, help and leaving; the rows for testing where there is no
+//! System: folders and help; the rows for testing where there is no
 //! Game.
 
 use super::{Cx, Did, Out};
-use crate::kit::spec::{Entry, Group, Row};
+use crate::kit::spec::{Entry, Row};
 use crate::kit::Value;
 use crate::menu::{expand, Action, Folder, Page};
-
-/// The row Esc on the launcher lands on.
-pub(super) const QUIT: &str = "quit";
 
 /// What a folder's row shows when none is chosen.
 const DEFAULT: &str = "The default";
@@ -90,15 +87,5 @@ pub(super) fn build(cx: &Cx, out: &mut Out) {
                 }
             }
         }
-    }
-    if view.playing.is_none() {
-        let row = Row::action(QUIT, "Quit reModel", "", false).help("Closes reModel.");
-        let quit = out.row(cx, row, &[], |t, did| {
-            if matches!(did, Did::Activate) {
-                t.actions.push(Action::Quit);
-            }
-        });
-        // Leaving stands apart, last, under no heading.
-        out.page.groups.push(Group { title: None, entries: vec![quit] });
     }
 }

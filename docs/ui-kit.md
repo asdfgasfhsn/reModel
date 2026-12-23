@@ -23,6 +23,9 @@ but no window and no ROM.
 | Live dock (`Layout::Dock`) | tuning judged on the full picture; 6 cells a tab, 3 actions | anything the picture does not show |
 | Step by step (`Layout::Steps`) | set-up, calibration, reports; 5 steps, 3 buttons | settings a player comes back to |
 
+`Layout::Under` is no page: the caller draws what is there and the kit lays
+only its overlay and hint bar over it (the launcher's "Quit reModel?").
+
 ## Rows
 
 | Row | Use it for |
@@ -155,7 +158,9 @@ next `Screen` says so.
 - A List and a Binding open their own overlay. For Save for… and search, set
   `Screen::over` to `Over::List`, or `Over::Question` for a destructive
   action, until you get `Close` or act on a choice. A row inside a list can
-  only be a Switch, a Stepper or a Slider (`OverRow`). Search keeps its words
+  only be a Switch, a Stepper or a Slider (`OverRow`). A list starts on its
+  ticked choice, else its first; `List::start` names another (the safe one of
+  a question). Search keeps its words
   in `List::query`; the field is the kit's, and `Query` tells you what it
   holds. Matching is yours.
 - `Kit::toast` shows one (three at most). The same id replaces it; a click
@@ -225,7 +230,8 @@ keys and pad inputs to `Pages::caught` instead of the menu.
 
 A Side panel over the game (`pages/esc.rs`): Resume, Quick save, Quick load,
 Save slots, Photo mode, Cheats; Picture style, Volume, Settings; Reset game,
-Report a problem, Quit reModel (a `--game` start), Back to games: at most 13
+Report a problem, Back to games, Quit reModel (which asks: an overlay list,
+focus on Stay): at most 13
 rows, 4 apart so the focus ring stays off their text. Save slots and Cheats
 are pages of the same panel.
 

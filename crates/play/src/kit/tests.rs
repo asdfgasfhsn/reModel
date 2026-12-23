@@ -845,6 +845,7 @@ fn a_click_elsewhere_disarms_and_drops_typing() {
 fn the_callers_overlay_reports_rows_choices_and_search() {
     let list = |query: Option<&str>| {
         Over::List(List {
+            start: None,
             title: "Save".into(),
             query: query.map(String::from),
             items: vec![

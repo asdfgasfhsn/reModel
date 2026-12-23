@@ -2242,9 +2242,7 @@ struct Play {
     display: String,
     /// Audio underruns as last logged, and when.
     underruns_logged: u64,
-    /// The launcher has been shown this run. Until it is, a game started
-    /// with `--game` (a shortcut, a Steam entry) has Quit reModel in its
-    /// menu, above Back to games.
+    /// The launcher has been shown this run (for the problem report).
     launcher_seen: bool,
     underrun_logged_at: Option<Instant>,
     /// Following the display: refreshes counted since the game started
@@ -3983,7 +3981,7 @@ impl Play {
                 pad: controls::PadLive::default(),
                 link: None,
                 running: false,
-                quit_row: false,
+                kept: !s.preview && s.script.is_none() && s.net.is_none() && s.link.is_none(),
                 cheats: &cheats,
                 rumble,
             };
@@ -6752,7 +6750,10 @@ impl Play {
                 pad: pad_live,
                 link: self.session.as_ref().and_then(|s| s.link.as_ref()).map(|l| l.n()),
                 running: self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview),
-                quit_row: self.opts.game.is_some() && !self.launcher_seen,
+                kept: self
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| !s.preview && s.script.is_none() && s.net.is_none() && s.link.is_none()),
                 cheats: &cheats,
                 rumble,
             };
@@ -7482,7 +7483,7 @@ impl Play {
             pad: pad_live,
             link: None,
             running: false,
-            quit_row: false,
+            kept: false,
             cheats: &[],
             rumble,
         };
@@ -9775,7 +9776,7 @@ mod menu_close_tests {
                 pad: Default::default(),
                 link: None,
                 running: false,
-                quit_row: false,
+                kept: false,
                 cheats: &[],
                 rumble: Default::default(),
             };
