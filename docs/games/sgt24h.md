@@ -164,6 +164,23 @@ player then drops run-ahead and says so.
 - *Built:* `romset::LinkPlay` for 2 to 4 machines in `link-run`, split screen and `link-net`; `make link-record-test`,
   `link-free-play-test` and `link-net-test GAMES=sgt24h`. Not played by hand.
 
+## Wide views: the HUD
+
+*Confirmed (from the polygon lists every 8 frames of a 6,212-frame played run
+and every 150 of an attract run, and by eye at 21:9):* the rev needle is at depth 0.01,
+in window 0 or 1 with the scene, and moves with its dial, which is tiles. The
+mirror's frame is at the same depth, on no tile element, and stays in the
+middle.
+(`hud_element_windows`; `docs/play.md` has the rule.)
+
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* TIME IS UP and 14TH are lines of large letters in
+shades that change along the line; they are told by their outline and height, and stay
+in the middle. The ranking is one table; the course, car and gear selects are pages.
+(`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start to frame 6,900, the course reached):* **no seam: the sky is 3D** (textured cloud polygons). Plane B's map 2 holds a flat blue fill over the top three quarters, unscrolled (hscroll and vscroll 0, which `widen_base` skips), so the sides are the backdrop colour; the 3D clouds continue across the wide view. Only one course was seen. A survey only.

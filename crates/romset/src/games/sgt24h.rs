@@ -27,7 +27,8 @@ pub static SGT24H: Game = Game {
     input_lag: 4,
     run_ahead_max: 3,
     hud_windows: &[],
-    hud_element_windows: &[],
+    // By depth: the rev needle (the mirror, at the same depth, is on no tile element).
+    hud_element_windows: &[crate::hud_depth(10, 10)],
     sky: None,
     controls: CONTROLS,
     drive_board: None,

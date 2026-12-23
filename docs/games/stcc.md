@@ -174,6 +174,13 @@ at most on one screen) and `link-net` over a network. Everything below is *confi
 - *Unconfirmed*: the meaning of the block's fields; an eighth machine (the menu offers CAR 1-7 only); the Z80 link board program
   `epr-18643a.7`, which nothing here runs.
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the race clock is one line whatever its digits
+are: a 1 leaves a wider gap beside it, which used to part the clock (frame 4,500 of a
+coin-start run). (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start with gas held to frame 6,900, Qualifying):* **no tile-map sky.** The sky (sunset clouds), grandstands and scenery are 3D; during the race the tile maps are blank except the HUD's plane and the scroll registers are 0 (the `0x8000` line-scroll flag shows only in a menu screen). No seam or repeat. Only `stcc` (the parent) was run; `stcca` and `stccb` (revisions) were not. A survey only.

@@ -179,6 +179,14 @@ values.
     for byte except the checksums and the write counter. With the default #17 (3 coins 1 credit)
     `indy500d` needs three coins a credit, so its races use free play or three coins.
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the TOP 10 RANKING is one table, in the middle;
+the course select is a page. The logo cards of attract, white or grey with a black foot,
+go on to the wide edges while the race is drawn behind them (frames 3150 and 6000);
+without 3D (750, 900, 4050, 4200, 5850) their sides are black. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9, frames 2,000-8,000 of a coin-start run, gas held):* the

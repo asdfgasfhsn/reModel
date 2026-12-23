@@ -519,6 +519,12 @@ lag to hide). The FINISH sign flickers under temporal as the game draws it
   a 600M-instruction coin-start run (`make bench`) fast-forwards 82.0%
   of its instructions through it, and the state hash is unchanged.
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the select screen's timer goes with the message
+box beside it. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9 with

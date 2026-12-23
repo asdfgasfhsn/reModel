@@ -100,6 +100,13 @@ impl BoardFrame {
         }
     }
 
+    /// [`BoardFrame::blank`] as game frame `frame`, with this tile RAM and
+    /// palette RAM.
+    #[cfg(test)]
+    pub(crate) fn with_tiles(frame: u64, tiles: Vec<u8>, palette: Vec<u8>) -> Self {
+        BoardFrame { frame, tiles, palette, ..Self::blank() }
+    }
+
     /// Copy `bus`'s current frame: the geometrizer's frame just finished
     /// (as `present_bus` draws), or with `late` the one before it (as
     /// `present_bus_last` draws, while the newest is still being worked

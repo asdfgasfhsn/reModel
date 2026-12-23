@@ -236,7 +236,7 @@ impl SaveList {
         } else {
             self.name.clone()
         };
-        Some((List { title: "Save for…".into(), lead, query: None, items, note }, lines))
+        Some((List { title: "Save for…".into(), lead, query: None, items, note, start: None }, lines))
     }
 
     /// What choosing line `line` asks for, with the settings as they are.

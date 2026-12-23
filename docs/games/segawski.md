@@ -86,6 +86,15 @@ is clearly better in the review pictures); smooth motion; run-ahead 0
   a 600M-instruction coin-start run (`make bench`) fast-forwards 78.7%
   of its instructions through it, and the state hash is unchanged.
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the player and course selects are pages. The
+stage name card and the foot controller warning go on to the wide edges while the course
+is drawn behind them; the title, without 3D, has black sides. The slanted
+wipe after a stage name does not: it still covers only the middle. (`--aspect 21:9 --hud
+edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM, coin-start to frame 6,900, Palm Beach):* **no tile-map sky.** Sky, sea, clouds and land are 3D; plane B's maps are blank (the empty map) and the scroll registers 0 during the race (the course-select screen uses all four maps for its own art). No seam or repeat. Only Palm Beach was reached; the other courses were not run. A survey only.

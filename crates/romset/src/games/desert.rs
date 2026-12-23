@@ -28,7 +28,8 @@ pub static DESERT: Game = Game {
     input_lag: 0,
     run_ahead_max: 0,
     hud_windows: &[],
-    hud_element_windows: &[],
+    // By depth: the map markers (0.552 to 0.556); the armour and gun temperature bars (0.2).
+    hud_element_windows: &[crate::hud_depth(552, 556), crate::hud_depth_third(200, 200)],
     // The sky panoramas (docs/games/desert.md, "Wide views: the sky"): daytona's layout.
     sky: Some(&crate::SkySpec {
         map: 2,

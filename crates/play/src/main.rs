@@ -2242,9 +2242,7 @@ struct Play {
     display: String,
     /// Audio underruns as last logged, and when.
     underruns_logged: u64,
-    /// The launcher has been shown this run. Until it is, a game started
-    /// with `--game` (a shortcut, a Steam entry) has Quit reModel in its
-    /// menu, above Back to games.
+    /// The launcher has been shown this run (for the problem report).
     launcher_seen: bool,
     underrun_logged_at: Option<Instant>,
     /// Following the display: refreshes counted since the game started
@@ -3935,7 +3933,7 @@ impl Play {
                 r.set_keep_target(false);
                 r.forget_ram();
                 // A one-off frame: with temporal on, the plain (unjittered) one.
-                r.reset_history();
+                r.reset_temporal();
                 r.set_light_rules(&s.game.shading, hud_mask(s.game));
                 r.set_quality(quality);
                 r.set_look(look_now.clone());
@@ -3983,7 +3981,7 @@ impl Play {
                 pad: controls::PadLive::default(),
                 link: None,
                 running: false,
-                quit_row: false,
+                kept: !s.preview && s.script.is_none() && s.net.is_none() && s.link.is_none(),
                 cheats: &cheats,
                 rumble,
             };
@@ -5486,7 +5484,9 @@ impl Play {
             }
             return;
         };
-        let run = ff::Run::new(proto, romset::games::bumps::bumps(s.game.id), values.force_feedback, values.ff_gain);
+        let mut run =
+            ff::Run::new(proto, romset::games::bumps::bumps(s.game.id), values.force_feedback, values.ff_gain);
+        run.set_ground(romset::games::ground::ground(s.game.id));
         println!("ff            {}", run.describe(s.game.id));
         if want {
             self.ff_ensure_host();
@@ -5507,14 +5507,16 @@ impl Play {
         let bus = &mut s.machine.bus;
         let tapped = bus.ff_tap.as_mut().map(std::mem::take).unwrap_or_default();
         let cmds = run.protocol().commands(tapped, bus.lamp_latch(), |at| bus.peek(at, 1));
+        run.read_ground(|at, n| bus.peek(at, n));
         let bump = run.bump(|at, n| bus.peek(at, n));
         let wheel = s.game.controls.analogs.iter().find(|a| a.steering);
         let wheel = wheel.map_or(0.0, |a| (bus.analog[a.channel as usize] as f32 - a.centre as f32) / 127.5);
         let host = if self.ff_own.is_some() { self.ff_own.as_mut() } else { self.gilrs.as_mut() };
         let (step, sink) = run.frame(host, pad, &cmds, bump, wheel);
-        if let (Some(log), false) = (&mut self.ff_log, cmds.is_empty() && bump.is_none()) {
+        let ground = run.ground_note();
+        if let (Some(log), false) = (&mut self.ff_log, cmds.is_empty() && bump.is_none() && ground.is_empty()) {
             use std::io::Write;
-            let _ = writeln!(log, "{}", ff::log_line(s.machine.frames, &step, sink));
+            let _ = writeln!(log, "{}{ground}", ff::log_line(s.machine.frames, &step, sink));
         }
     }
 
@@ -6753,7 +6755,10 @@ impl Play {
                 pad: pad_live,
                 link: self.session.as_ref().and_then(|s| s.link.as_ref()).map(|l| l.n()),
                 running: self.session.as_ref().is_some_and(|s| s.net.is_some() && !s.preview),
-                quit_row: self.opts.game.is_some() && !self.launcher_seen,
+                kept: self
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| !s.preview && s.script.is_none() && s.net.is_none() && s.link.is_none()),
                 cheats: &cheats,
                 rumble,
             };
@@ -7483,7 +7488,7 @@ impl Play {
             pad: pad_live,
             link: None,
             running: false,
-            quit_row: false,
+            kept: false,
             cheats: &[],
             rumble,
         };
@@ -9776,7 +9781,7 @@ mod menu_close_tests {
                 pad: Default::default(),
                 link: None,
                 running: false,
-                quit_row: false,
+                kept: false,
                 cheats: &[],
                 rumble: Default::default(),
             };

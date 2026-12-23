@@ -178,6 +178,7 @@ struct Target<'a, 'p> {
     fine: bool,
     /// Ask before erasing the game's records.
     ask_factory: bool,
+    ask_quit: bool,
     /// Go to one of the side panel's pages, to the settings screen or to
     /// Report a problem.
     panel: Option<Panel>,
@@ -456,6 +457,15 @@ impl ViewTap {
     }
 }
 
+/// Where "Quit reModel?" was asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Quitting {
+    /// From the Esc panel's row, over the game.
+    Game,
+    /// From the launcher's first page, which shows underneath.
+    Launcher,
+}
+
 /// The settings screen and where the player is in it.
 #[derive(Default)]
 pub struct Pages {
@@ -472,6 +482,8 @@ pub struct Pages {
     fine: Option<usize>,
     /// Factory settings is asking.
     asking: bool,
+    /// "Quit reModel?" is up.
+    quitting: Option<Quitting>,
     /// The pad's presses for the next frame, each with whether it repeats.
     pad: Vec<(Nav, bool)>,
     controls: Controls,
@@ -539,7 +551,7 @@ impl Pages {
         self.tune = None;
         (self.panel, self.slot) = (None, None);
         self.fine = None;
-        self.asking = false;
+        (self.asking, self.quitting) = (false, None);
         self.controls.fresh();
         (self.stand_in, self.stale) = (None, true);
         self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
@@ -550,7 +562,7 @@ impl Pages {
     pub fn show_panel(&mut self, fresh: bool, pad: bool) {
         if fresh {
             self.tune = None;
-            (self.panel, self.slot) = (Some(Panel::Esc), None);
+            (self.panel, self.slot, self.quitting) = (Some(Panel::Esc), None, None);
             self.kit.focus(esc::RESUME);
             self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
         }
@@ -618,10 +630,10 @@ impl Pages {
         self.controls.open_on()
     }
 
-    /// Open on System with Quit reModel chosen (Esc on the launcher).
+    /// Ask "Quit reModel?" over the launcher, which shows underneath.
     pub fn ask_quit(&mut self, pad: bool) {
         self.open(Section::System, pad);
-        self.kit.focus(system::QUIT);
+        self.quitting = Some(Quitting::Launcher);
     }
 
     /// The screen is put away (and [`Pages::show`] not run again until it is
@@ -632,7 +644,7 @@ impl Pages {
         self.tune = None;
         self.thumbs.clear();
         self.pad.clear();
-        self.asking = false;
+        (self.asking, self.quitting) = (false, None);
         self.caught.clear();
         self.back = None;
         self.held = None;
@@ -824,12 +836,18 @@ impl Pages {
             let dock = tune::dock(&cx, t, self.kit.on_action(0) && view.link.is_none(), &mut out);
             return (Screen { layout: Layout::Dock(dock), over: None }, out.wired);
         }
+        if self.quitting == Some(Quitting::Launcher) {
+            return (Screen { layout: Layout::Under, over: Some(esc::quit_list("")) }, out.wired);
+        }
         // The rows the live dock has too offer it, over a running game.
         let tunes = view.playing.is_some() && view.picture.is_some();
         if let Some(panel) = self.panel {
             let pictures = std::array::from_fn(|n| self.thumbs.get(n as u8).is_some());
             let side = esc::build(&cx, panel, &esc::Facts { waiting: self.waiting, pictures }, &mut out);
-            let over = self.slot.map(|n| esc::slot_list(n, view.saves.get(n as usize).and_then(Option::as_ref)).0);
+            let over = match self.quitting {
+                Some(_) => Some(esc::quit_list(esc::leaving(view))),
+                None => self.slot.map(|n| esc::slot_list(n, view.saves.get(n as usize).and_then(Option::as_ref)).0),
+            };
             let mut layout = Layout::Side(side);
             if let (Layout::Side(side), true) = (&mut layout, tunes) {
                 offer_tune(side.blocks.iter_mut().flatten());
@@ -1111,6 +1129,21 @@ impl Pages {
         let mut events = Vec::new();
         let over_ours = self.save.is_some() || self.find.is_some();
         for event in shown.events.into_iter().chain(self.replay.take()) {
+            // The question has all there is to do while it is up.
+            if let Some(over) = self.quitting {
+                match event {
+                    // Its first item is Quit; Stay, B and Esc close it.
+                    Event::Choose(0) => actions.push(Action::Quit),
+                    Event::Choose(_) | Event::Close | Event::Back => {
+                        if over == Quitting::Launcher {
+                            leave = Some(Leave::Back);
+                        }
+                    }
+                    _ => continue,
+                }
+                self.quitting = None;
+                continue;
+            }
             if event == Event::Activate(PLAYERS.into()) {
                 actions.push(Action::Players);
                 continue;
@@ -1290,6 +1323,7 @@ impl Pages {
             goto: None,
             fine: false,
             ask_factory: false,
+            ask_quit: false,
             tune: None,
             panel: None,
             settings: false,
@@ -1391,6 +1425,10 @@ impl Pages {
         }
         if target.fine {
             self.fine = Some(0);
+        }
+        if target.ask_quit {
+            self.quitting = Some(Quitting::Game);
+            ctx.request_repaint();
         }
         let open = target.tune.take();
         if let Some(panel) = target.panel {

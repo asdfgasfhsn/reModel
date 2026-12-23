@@ -186,6 +186,7 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
             StepBack::PreviousStep => "Previous step",
         })),
         Layout::Page(_) => h.push(back("Back")),
+        Layout::Under => {}
     }
     out
 }

@@ -28,7 +28,8 @@ pub static VON: Game = Game {
     input_lag: 0,
     run_ahead_max: 0,
     hud_windows: &[],
-    hud_element_windows: &[],
+    // By depth: the weapon bars, under their tile labels.
+    hud_element_windows: &[crate::hud_depth(1000, 1000)],
     sky: None,
     controls: CONTROLS,
     drive_board: None,

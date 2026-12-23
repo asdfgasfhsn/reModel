@@ -34,7 +34,8 @@ pub static MANXTT: Game = Game {
     input_lag: 2,
     run_ahead_max: 2,
     hud_windows: &[],
-    hud_element_windows: &[],
+    // By depth: the transmission select's frame (20); the course map with its markers, and the rev needle (128).
+    hud_element_windows: &[crate::hud_depth(20_000, 20_000), crate::hud_depth_third(128_000, 128_000)],
     sky: None,
     controls: CONTROLS,
     drive_board: Some(crate::DriveBoard::MotionSlider),

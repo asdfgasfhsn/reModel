@@ -80,7 +80,7 @@ pub(super) fn with_view<R>(scene: &Scene, f: impl FnOnce(&View) -> R) -> R {
             _ => None,
         },
         running: from == From::Network,
-        quit_row: false,
+        kept: false,
         cheats: if playing { &cheats } else { &[] },
         rumble: Default::default(),
     };
@@ -402,6 +402,18 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         let scene = Scene { from, game, s: GameSettings::default(), own, inherit: None };
         out.push((name.into(), build(&mut pages, &scene, (Section::Picture, None)).0));
     }
+    // "Quit reModel?" over the panel and over the launcher.
+    (pages.panel, pages.slot) = (Some(Panel::Esc), None);
+    for (name, from, quitting) in [
+        ("real-quit", From::Game, super::Quitting::Game),
+        ("real-quit-network", From::Network, super::Quitting::Game),
+        ("real-quit-launcher", From::Game, super::Quitting::Launcher),
+    ] {
+        pages.quitting = Some(quitting);
+        let scene = Scene { from, game, s: GameSettings::default(), own, inherit: None };
+        out.push((name.into(), build(&mut pages, &scene, (Section::Picture, None)).0));
+    }
+    pages.quitting = None;
     // The live dock over the game.
     (pages.panel, pages.slot) = (None, None);
     for (name, tab, from, compare) in [

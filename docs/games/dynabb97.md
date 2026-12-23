@@ -83,6 +83,17 @@ shows through the jersey, above) and no smooth shading (over 90% of the lit
 polygons are shaded only within their own levels, below); smooth motion;
 run-ahead 1.
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the team select is one table of logos with the
+text scrolling under it, in the middle. (`--aspect 21:9 --hud edges`; `docs/play.md` has
+the rules.)
+
+*Confirmed (every frame of the same runs, at 16:9, 21:9 and 32:9):* the text under
+the team select scrolls through zero once a second (1319, 1383, 1447 and 1639 of a
+coin-start run), and the sides stay as they are in that frame.
+
 ## Wide views: the sky
 
 - *Confirmed (by running it, 32:9 and `--capture` tile RAM over a coin-start game to frame 6,902):* the night sky behind the dome is **plane B's map 2** (tile RAM `0x4000`, 64 x 64 entries, all 4,096 non-blank, 94 distinct tiles): a flat navy field with a scatter of stars and one moon. It is **static**: the map is the same at every capture from frame 1,800 on (earlier captures hold the menus' screens), and the game only moves its scroll registers: hscroll takes values across the whole 0-511 range as the camera turns (for example `0x1ce` batting, `0x16` and `0x29` in the field) and vscroll stays between `0x3a` and `0x48` in play. The dome, stands, billboards, players and field are all 3D; the sky shows past the dome's edge, and in the field views it fills the top of the screen.

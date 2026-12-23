@@ -208,6 +208,7 @@ pub fn run(
             ..Default::default()
         };
         let mut polys: Vec<Poly> = raster::build_with(&f.stream, &src, &b).0;
+        let view = video::frame_view(&f.tiles, &f.palette, &polys, &view);
         video::HudLayout::new(&f.tiles, &f.palette, &view).anchor(&mut polys, &view);
         let placed = raster::place(&mut polys, &view);
         let vis = raster::visible(&polys, &placed, &src, &view);
@@ -292,6 +293,7 @@ pub fn run(
             if with_3d % every.max(1) == 0 {
                 let flat = raster::build_shaded_with(&f.stream, &src, Some(&side), None);
                 let mut flat = flat;
+                let view = video::frame_view(&f.tiles, &f.palette, &flat, &view);
                 video::HudLayout::new(&f.tiles, &f.palette, &view).anchor(&mut flat, &view);
                 let layer = raster::draw_view(&mut flat, &src, &view);
                 let rgb = video::compose(&f.tiles, &f.palette, Some((&layer.0, &layer.1)), &view);

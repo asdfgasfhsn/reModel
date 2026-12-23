@@ -564,3 +564,10 @@ What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "
 - *Confirmed (by running it):* **the speed** is the float at work RAM `0x20B0B4`, metres a frame: km/h = floor(v * 216), equal to the speedometer over a run; about 1.04 (225 km/h) was the top seen, so the table's maximum is 1.05. **The clock** is the 32-bit word `0x20B0B0`: frames, 3600 at GO (60 s), the digits turn red or flash at 5 s (300). The table gives `game.time_left` (0 to 3600), `game.time_low` and a gate from it.
 - *Derived, not a flag the game keeps:* the play gate is the clock above 0: speed, clock and position read 0 in attract (the demo race included) and before GO, and after time up they freeze with the clock at 0. No cleaner play flag was found (`0x2008C8`, `0x200A6A` vary). *Attract evidence (2026-12-22):* a 30,000-frame run from power-on with no input, read every 10 frames (3,000 samples), reads the clock `0x20B0B0` and the speed `0x20B0B4` as 0 at every sample, so the gate stays shut. There is no lives or health word, so no final-loss case: the events (overtake, overtaken, checkpoint) are not tied to one.
 - *Unconfirmed:* gear `0x500078`, rpm and lap (none is in the table; the position `0x20AB40` is, above).
+
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the CHAMPIONSHIP TOP 16 ranking is one table with
+its heads, in the middle; the game and car selects are pages. (`--aspect 21:9 --hud
+edges`; `docs/play.md` has the rules.)

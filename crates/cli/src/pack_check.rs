@@ -98,6 +98,7 @@ pub fn run(
         if polys.is_empty() {
             continue;
         }
+        let view = video::frame_view(&f.tiles, &f.palette, &polys, &view);
         video::HudLayout::new(&f.tiles, &f.palette, &view).anchor(&mut polys, &view);
         let sw_polys = polys.clone();
         let placed = raster::place(&mut polys, &view);
@@ -321,6 +322,7 @@ fn material_pictures(
     };
     let build = |o: &model2::light::Options| {
         let mut polys = raster::build_shaded_with(&f.stream, src, Some(&side), Some(o));
+        let view = &video::frame_view(&f.tiles, &f.palette, &polys, view);
         video::HudLayout::new(&f.tiles, &f.palette, view).anchor(&mut polys, view);
         polys
     };
@@ -591,6 +593,7 @@ pub fn run_tiles(
         let f = Frame::load(d).map_err(|e| format!("{}: {e}", d.display()))?;
         let src = f.sources(&texture_rom);
         let mut polys = raster::build_shaded(&f.stream, &src, light);
+        let view = video::frame_view(&f.tiles, &f.palette, &polys, &view);
         video::HudLayout::new(&f.tiles, &f.palette, &view).anchor(&mut polys, &view);
         let placed = raster::place(&mut polys, &view);
         let has_3d = !placed.is_empty();
@@ -834,6 +837,7 @@ pub fn identity(
         if polys.is_empty() {
             continue;
         }
+        let view = video::frame_view(&f.tiles, &f.palette, &polys, &view);
         video::HudLayout::new(&f.tiles, &f.palette, &view).anchor(&mut polys, &view);
         let sw_polys = polys.clone();
         let mut frame_pack = FramePack::new(&sw_polys, &src);

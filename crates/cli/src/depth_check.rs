@@ -222,6 +222,7 @@ pub fn run(
     for d in &dirs {
         let f = Frame::load(d).map_err(|e| format!("{}: {e}", d.display()))?;
         let src = f.sources(&texture_rom);
+        let view = super::scene::frame_view(&f, &src, &view);
         let (polys, placed) = prepare(&f, &src, &view, light);
         let n = polys.len();
         let off = draw(&mut gpu, &f, &src, &polys, &placed, &view, false, msaa, light);

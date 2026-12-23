@@ -138,6 +138,22 @@ shading (no pictures recorded as better); smooth motion; run-ahead 0
   machines link in `link-run` and race (the link pair's 1st/4 to 4th/4 with four), in the split-screen player and over the network
   (`make link-net-test GAMES=waverunr`, `link-free-play-test`, `link-record-test`). Not played by hand.
 
+## Wide views: the HUD
+
+*Confirmed (from the polygon lists every 8 frames of a 6,212-frame played run
+and every 150 of an attract run, and by eye at 21:9):* the map's two markers are at
+depth 0.1 and the rev needle at 0.5, in window 2 with the scene. The map and
+the dial are tiles, and they move with them.
+(`hud_element_windows`; `docs/play.md` has the rule.)
+
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* TIME IS UP is one line and stays in one place.
+The transition after the course select is made of tiles with artwork at the edges and
+still covers only the middle. (`--aspect 21:9 --hud edges`; `docs/play.md` has the
+rules.)
+
 ## Wide views: the sky
 
 - *Done (`widen_base`, `crates/model2/src/video.rs`; no per-game data):* when plane B's vscroll

@@ -308,9 +308,9 @@ Details: the menu's **Sound** page, under ["The menu"](#the-menu).
 ### One game from a shortcut, a front end or Steam
 
 `remodel-play --game ID` (the ID is the set name: `daytona`, `srallyc`,
-`vf2`, ...). Such a game has **Quit reModel** in its Esc menu, and is
-stopped cleanly by Steam's Exit game or a front end, with its records and
-settings kept. Steam Deck: [steam-deck.md](steam-deck.md). Details: ["One
+`vf2`, ...). Quit from the last row of the Esc menu (**Quit reModel**, which
+asks first), or let Steam's Exit game or a front end stop it: either way its
+records and settings are kept. Steam Deck: [steam-deck.md](steam-deck.md). Details: ["One
 game from a shortcut"](#one-game-from-a-shortcut), below.
 
 ### Everything in one folder (portable)
@@ -331,8 +331,7 @@ A desktop shortcut, front-end entry or Steam Deck entry for one game is that
 command, with `--fullscreen` and `--no-splash` if wanted and `--rom DIR` when
 the ROM folder isn't the default one. On a Steam Deck the AppImage is added
 as a non-Steam game, once per game, with the options as its Launch Options:
-[steam-deck.md](steam-deck.md) has the steps. A game
-started this way has **Quit reModel** in its menu, above Back to games.
+[steam-deck.md](steam-deck.md) has the steps.
 
 **Stopped by a signal.** SIGTERM, SIGINT (Ctrl-C) and SIGHUP, and on
 Windows Ctrl-C or the console closing, quit the player as Quit reModel
@@ -1380,7 +1379,12 @@ left out. `overrev` and `sgt24h` rumble only with the cabinet type (I/O TYPE) of
 a new set-up, or `overrev`'s next one; the others are silent. `srallyc`'s own
 force setting scales what it sends: below its default the pad misses more
 crashes, and at 0 nearly all. The rule and the numbers are in
-docs/force-feedback.md, section 6. Other games
+docs/force-feedback.md, section 6.
+
+`daytona` also has a **ground rumble**: while the wheels are on grass or on a
+kerb and the car moves, the small motor runs, stronger with speed and lighter
+with one side's wheels than with both. It stops on the road (the road itself is
+silent), with the car standing, and wherever the other rumble stops. Other games
 with the setting on print an `ff` line saying their commands are not decoded.
 How it feels is not tested: tune with `--ff-log FILE`, a
 line per game frame with a command (`frame raw=df decoded=[kick:-1.00] now=1.00
@@ -1953,10 +1957,16 @@ emulated like the game would be (it costs what the game costs).
 **System settings**) open the settings screen ("The settings screen", below)
 for every game: what it changes are the defaults every game starts from (the
 all-games layer, `play-settings.txt`), and a note says which games keep their
-own values. Esc (B on a pad, or the hint bar's **Quit**) on the home screen
-opens it at System with **Quit reModel** chosen: Enter quits, Esc again backs
-out. The preview doesn't show the picture settings (it draws flat, without
+own values. The preview doesn't show the picture settings (it draws flat, without
 anti-aliasing and the rest); they show in the game.
+
+**Quitting.** Esc (B on a pad) on the launcher's first page, or a click on
+the hint bar's **Quit** there (the button of that name where no ROMs are
+found), asks **Quit reModel?** with **Quit** and **Stay**. Focus is on Stay
+and B or Esc closes the question, so pressing twice never quits; anywhere
+deeper in the launcher they go back a level. In a game it is the Esc menu's
+last row. The window's close button, a desktop shortcut and a signal quit
+without asking. The browser build has no quit: close the tab.
 
 Settings come in layers, lowest first, as in the
 browser build: the built-in defaults, the defaults for all games, the
@@ -1986,6 +1996,26 @@ the first), and `daytona`'s mini map (the course outline and the car markers) is
 the flat polygons the game draws at sort depth 0 in the scene's own window, which
 move together by the third of the screen the map is in.
 
+Ten more games draw HUD models flat to the screen at a sort depth of their own,
+in a window whose number changes or that holds the scene too. The manifest names
+the depth (`hud_depth` and its variants in `crates/romset/src/lib.rs`), and one
+object block's polygons there are one model, moved whole. It is taken for HUD
+only when a polygon of it is exactly flat to the screen (its 1/z the same at every
+corner) and it is narrower than three quarters of the screen (a fade stays).
+Scenery can be flat too, a sign facing the camera for one, but would have to pass
+the exact depth, to a thousandth, in that frame: none did in ten games' runs
+checked every 8 frames. With `hud_depth` it moves with the
+2D HUD element its centre is in, or whose centre it covers (`von`'s weapon bars,
+longer than their labels), and stays put on none. With `hud_depth_third`, for models
+with no element under them (`desert`'s bars), it goes by its own third, and one
+inside a larger one (a marker on `manxtt`'s course map) goes with that. With
+`hud_depth_beside` it goes with the element at most a tile away from it, else by
+its third (`vcop`'s ammo cylinder, beside its hearts), and with
+`hud_depth_on` only with a model already placed that it lies on (the fill of
+`vcop`'s bar: the flash of a shot is at the same depth and must stay). A model in a window clipped to a part of the screen (`motoraid`'s radar)
+goes by that part. Each game's depths are in its `docs/games/` page, "Wide views:
+the HUD".
+
 The 2D HUD's elements are groups of 8x8 tile cells at most one blank cell apart
 (two rows for the vertical). On top of that, a line of text moves as one piece:
 pieces at most three cell rows tall that have cells on one cell row, with at most
@@ -2001,6 +2031,49 @@ blank rows apart) in different thirds although each alone was in the same
 third, as in `daytona`'s ranking where a row scrolling in is cut short, those
 joins are undone. A game's HUD split column (`daytona`'s POSITION box and speed
 gauge) still parts pieces on either side of it.
+
+Text that is larger, or spaced wider, than those gaps is one line when it looks
+like one: words at most six blank cells apart whose facing ends share their colours
+and have the same top and bottom ("RING OUT", "TIME IS UP", a clock whose 1 leaves
+a gap). A word that belongs to such a line is cut from a block it only stands near
+(`daytona`'s INSERT COIN(S), right above the SEGA logo). If its words would
+part, a line wider than a third of the screen is centred, with the labels right
+above it, and a narrower one goes where its first word goes, which is its label mostly
+("CREDIT      0"). The middle third is taken half a cell wider on each side, so
+text a game puts right on its edge does not jump as it changes.
+
+A table (a ranking, a results list) is one piece: columns with at least three lines at
+the same heights, or three rows with a common edge, with the columns' heads and
+the marks at the ends of its rows. One with columns, wider than a third, is centred; rows
+held together only by their edge go by the third their own centre is in. Two panels
+that mirror each other close to the middle (`manxtt`'s AT and MT, the two times of
+`daytona`'s results) stay together; long bars don't count, so life bars keep to their
+edges, full or drained.
+
+A page (a title, a select screen, a briefing: a picture in the tiles from one side
+edge of the 4:3 screen to the other, in at least half its height, with 3D models on
+it but none across the sides) keeps its whole HUD in the middle, as `--hud
+center` does; its parts belong to the picture, not to the screen's edges. The 3D counts as a
+scene, and the HUD goes to the edges, from three eighths covered of a strip beside the
+4:3 screen, on both sides: 80 game pixels wide, or the added side where that is less, so
+that a frame is the same at 16:9, 21:9 and 32:9. A flat card or flash over the frame is
+no part of a page; one with a picture on it (a logo) is, where there is no scene, and
+its sides are black. Nor is a tile map being panned, in the two frames after it passes
+scroll zero (`skisuprg`'s world map). (`video::frame_view`, `video::PanTracker`: decided
+in each frame, from the game's own polygons, so in-between frames and a photo's moved
+camera agree with it, and by every renderer.) When the
+backdrop colour beside a page would be bright, the blue many games leave in palette
+entry 0 and never show at 4:3, the sides are black instead, as beside a page without 3D
+models. A dim one stays (`rchase2`'s grey, `motoraid`'s dark red).
+
+What a game lays over its picture for 4:3 goes on to the wide edges: letterbox bars,
+cards and fades drawn in tiles, if they are opaque from side to side, start at the top or
+the bottom of the frame and have one flat colour at both side edges in every row; and a
+checkered rectangle over the whole frame, which dims or tints the picture. A cover
+with artwork at an edge, and a wipe with a slanted end, stay as the game drew them:
+there is no telling how they would go on. (`video::cover_rows`, `raster::is_dimming`.)
+A page's black sides, the covers and the dimming are the same with `--hud center`, where
+no part of the HUD moves.
 
 **Continue.** Leaving a game (quitting, "Back to games", or starting
 another) keeps a resume state, `<data dir>/<set>/saves/resume.save` (the
@@ -3573,7 +3646,7 @@ The rows, in three blocks:
   then it opens on Controls.
 - **Reset game** (press it twice: the game starts again from power-on,
   keeping its EEPROM), **Report a problem** (below, "Reporting a problem"),
-  **Quit reModel** (for a game started with `--game`) and **Back to games**.
+  **Back to games** and **Quit reModel**.
 
 The other things the menu once listed are in the settings, over a game too:
 **Operator menu** under Game (it asks for a second press; it ends the game in
@@ -3694,8 +3767,8 @@ link game the sections that lose some say so. B or Esc goes back one level.
   (`--texture-pack` and `--photo-dir` still win for a run). They are saved as
   `packs_root` and `photos_root` in `play-settings.txt` and are never a game's
   setting. Changing a folder doesn't move what is in it. Then **Report a
-  problem**, the version, the rows for testing where there is no Game section,
-  and **Quit reModel**.
+  problem**, the version, and the rows for testing where there is no Game
+  section.
 
   **Picture styles.** Picture's cards are *Arcade original*, *Sharp*,
   *Smooth modern* (recommended), *CRT*, *Comic* and *Custom*; choosing one
@@ -3796,10 +3869,6 @@ link game the sections that lose some say so. B or Esc goes back one level.
   SHARC blocks; 6.8 ms now) would run it dry
   every few seconds, modelled from its frame costs; the title bar counts
   underruns.
-- **Quit reModel** (only in a game started with `--game`, until the
-  launcher has been shown): quit straight from the game, keeping its EEPROM
-  and a resume state as Back to games does; for a shortcut or a Steam Deck
-  entry, where the launcher would be a detour.
 - **Back to games**: leave the game for the launcher (keeping a resume
   state for Continue). The launcher lists the supported sets in the ROM
   folder, read as MAME keeps them (`<set>.zip` or a `<set>/` folder; a game
@@ -3813,6 +3882,12 @@ link game the sections that lose some say so. B or Esc goes back one level.
   `rom/` folder), else to `roms/` beside the settings
   (`~/.local/share/remodel/roms` on Linux), created on first run; `--rom` changes
   it (and is remembered).
+- **Quit reModel** (the last row): asks **Quit reModel?** first (**Quit**,
+  or **Stay**, which has the focus; B closes it), then leaves as Back to
+  games does (the EEPROM, a resume state, recordings and settings) and
+  closes. A line says what becomes of the game: your place is kept for
+  Continue, or in a network game the others play on without you. Link play
+  and a scripted run keep no place, and it says nothing.
 
 ### The look
 

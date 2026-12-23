@@ -132,6 +132,26 @@ Two to four machines of `skisuprg` ski down the slope together: `make link-run G
 - **Checks**: `make link-net-test GAMES=skisuprg`, `make link-free-play-test GAMES=skisuprg`, `make link-record-test GAMES=skisuprg`.
 - *Unconfirmed*: the meaning of the block's fields beyond the CABINET ID at offset 4, a MASTER that is not node 0, a CABINET ID other than the node's index.
 
+## Wide views: the HUD
+
+*Confirmed (from the polygon lists every 8 frames of a 6,212-frame played run
+and every 150 of an attract run, and by eye at 21:9):* the skier's marker on the course
+map is at depth 10, in window 2 with the scene, and moves with the map, which
+is tiles.
+(`hud_element_windows`; `docs/play.md` has the rule.)
+
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the ranking is one table, in the middle; the
+select's three buttons stay together in the middle, and CREDIT keeps its number.
+(`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+
+*Confirmed (every frame of the same runs, at 16:9, 21:9 and 32:9):* the world map
+behind the course select is scrolled without a stop and is at scroll zero for one frame
+in about 500 (1648, 2160 and 2590 of a coin-start run). Such a frame looks like a page
+on its own; it is not taken for one.
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,

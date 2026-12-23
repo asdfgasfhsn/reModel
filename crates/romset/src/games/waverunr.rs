@@ -25,7 +25,8 @@ pub static WAVERUNR: Game = Game {
     input_lag: 0,
     run_ahead_max: 0,
     hud_windows: &[],
-    hud_element_windows: &[],
+    // By depth: the map markers (0.1) and the rev needle (0.5).
+    hud_element_windows: &[crate::hud_depth(100, 100), crate::hud_depth(500, 500)],
     sky: None,
     controls: CONTROLS,
     drive_board: None,
