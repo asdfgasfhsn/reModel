@@ -741,6 +741,60 @@ fn device_buttons_slots_and_toasts() {
     assert!(!r.kit.log.texts.iter().any(|t| t.text == "Undo"), "a toast goes by itself");
 }
 
+/// Toasts stand at the page's foot, over the hint bar (and the help lines at
+/// 4:3), and never on the row with focus.
+#[test]
+fn toasts_keep_off_the_focused_row() {
+    let rows: Vec<Row> = (0..30)
+        .map(|i| {
+            Row::new(
+                &format!("r{i}"),
+                &format!("Row {i}"),
+                Control::Switch { names: ["Off".into(), "On".into()], at: 0 },
+            )
+        })
+        .collect();
+    let meter =
+        |i| Meter { label: format!("Axis {i}"), value: 0.0, centred: true, reading: "0".into(), watched: false };
+    let meters = Meters { title: "Now".into(), meters: (0..6).map(meter).collect() };
+    let mut fewer = false;
+    for (size, meters) in SIZES.into_iter().flat_map(|s| [(s, None), (s, Some(&meters))]) {
+        let mut r = Rig::page(rows.clone());
+        if let Layout::Page(p) = &mut r.screen.layout {
+            p.meters = meters.cloned();
+        }
+        r.size = vec2(size.0 as f32, size.1 as f32);
+        r.ctx = gallery::context(r.size);
+        r.idle().idle();
+        let s = theme::scale_for(r.size.y);
+        let (mut low, mut high) = (0, 0);
+        for i in 0..30 {
+            let toast =
+                |id: &str| Toast { id: id.into(), word: "New".into(), text: "one.".into(), button: Some("Go".into()) };
+            r.kit.toast(&r.ctx.clone(), toast("a"));
+            r.kit.toast(&r.ctx.clone(), toast("b"));
+            r.kit.toast(&r.ctx.clone(), toast("c"));
+            r.idle().idle();
+            let row = r.kit.log.focused[0].0;
+            let toasts: Vec<Rect> = r.kit.log.texts.iter().filter(|t| t.text == "New one.").map(|t| t.within).collect();
+            assert!(!toasts.is_empty(), "{size:?} row {i}: none shows");
+            fewer |= toasts.len() < 3;
+            for t in &toasts {
+                assert!(!t.intersects(row), "{size:?} row {i}: {t:?} on {row:?}");
+                assert!(t.bottom() <= r.size.y - grid::HINT_H * s, "{size:?} row {i}: {t:?}");
+            }
+            if toasts[0].top() > (page::UNDER_TABS + 1.0) * s {
+                low += 1
+            } else {
+                high += 1
+            }
+            r.pad(Nav::Down);
+        }
+        assert!(low > 0 && high > 0, "{size:?}: {low} at the foot, {high} at the top");
+    }
+    assert!(fewer, "a short list has room for some only");
+}
+
 // ---- who has the keys ----
 
 fn key_event(key: egui::Key, pressed: bool) -> egui::Event {

@@ -450,7 +450,7 @@ impl Pages {
             self.toasts.push(toast);
             return None;
         }
-        Some(format!("{}: open Settings, then Controls", toast.text))
+        Some(toast.text)
     }
 
     /// The section the player last went to.

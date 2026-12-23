@@ -241,19 +241,33 @@ pub(super) fn question(cx: &mut Cx, ui: &mut Ui, q: &Question, screen: Rect) {
     }
 }
 
-/// A toast, top left: its kind's word, the text, and maybe a button. It
-/// takes no focus; a click puts it away, and on the button also reports it.
-pub(super) fn toast(cx: &mut Cx, ui: &mut Ui, t: &Toast, at: egui::Pos2, max: f32) -> f32 {
-    let s = cx.s;
-    let mut pen = Pen::new(ui, s, cx.log);
-    let button = t.button.as_ref().map(|b| (b, pen.width(b, look(grid::TEXT, Face::Semi, pen::TEXT)) + 40.0 * s));
-    let bw = button.as_ref().map_or(0.0, |b| b.1 + 14.0 * s);
+/// A toast's text, its button's width and its size.
+fn toast_parts(pen: &Pen, t: &Toast, max: f32) -> (std::sync::Arc<egui::Galley>, Option<f32>, egui::Vec2) {
+    let s = pen.s;
+    let button = t.button.as_ref().map(|b| pen.width(b, look(grid::TEXT, Face::Semi, pen::TEXT)) + 40.0 * s);
+    let bw = button.map_or(0.0, |b| b + 14.0 * s);
     let mut job = pen.job(&format!("{} ", t.word), look(grid::TEXT, Face::Bold, pen::TEXT));
     job.append(&t.text, 0.0, pen.format(look(grid::TEXT, Face::Regular, pen::TEXT_2)));
     let g = pen.wrapped(job, (max - bw - 32.0 * s).max(120.0 * s), 3);
     let size = g.size();
     let h = if button.is_some() { size.y.max(grid::BUTTON_H * s) + 16.0 * s } else { size.y + 20.0 * s };
-    let r = Rect::from_min_size(at, vec2(size.x + bw + 32.0 * s, h));
+    (g, button, vec2(size.x + bw + 32.0 * s, h))
+}
+
+pub(super) fn toast_size(cx: &mut Cx, ui: &Ui, t: &Toast, max: f32) -> egui::Vec2 {
+    let pen = Pen::new(ui, cx.s, cx.log);
+    toast_parts(&pen, t, max).2
+}
+
+/// A toast: its kind's word, the text, and maybe a button. It
+/// takes no focus; a click puts it away, and on the button also reports it.
+pub(super) fn toast(cx: &mut Cx, ui: &mut Ui, t: &Toast, at: egui::Pos2, max: f32) -> f32 {
+    let s = cx.s;
+    let mut pen = Pen::new(ui, s, cx.log);
+    let (g, button, whole) = toast_parts(&pen, t, max);
+    let size = g.size();
+    let button = t.button.as_ref().zip(button);
+    let r = Rect::from_min_size(at, whole);
     let live = cx.st.listening.is_none();
     // Under the button, which is registered after it.
     let body = ui.interact(r, Id::unique(("kit-toast-body", &t.id)), Sense::CLICK);

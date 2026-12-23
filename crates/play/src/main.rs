@@ -2570,7 +2570,9 @@ impl Play {
         }
         (self.menu.waiting, self.launcher.waiting) = (waiting, waiting);
         if let Some(text) = self.menu.pages.notice(&said, waiting.unwrap_or(0), self.menu.on_pages()) {
-            self.menu.notify(text);
+            // (The game's menu has a Controls row; the launcher only Settings.)
+            let way = if self.launcher.open { "open Settings, then Controls" } else { "open Controls" };
+            self.menu.notify(format!("{text}: {way}"));
         }
     }
 
@@ -9792,7 +9794,7 @@ mod menu_close_tests {
         plug(&mut r);
         let n = r.play.joy.notice(None).expect("used, and nothing is bound to it");
         let said = r.play.menu.pages.notice(&[n], 1, false).unwrap();
-        assert!(said.contains("open Settings, then Controls"), "{said}");
+        assert!(said.contains("Sample"), "{said}");
         open_settings(&mut r);
         // "Set up", then "Wheel": what its name says.
         let set_up = |r: &mut Rig| {
@@ -9841,7 +9843,7 @@ mod menu_close_tests {
         r.play.launcher_bindings = Some(settings::load_bindings(game, r.play.joy.profile(game.cabinet)));
         for _ in 0..3 {
             r.play.tell_devices(true);
-            assert_eq!(r.play.menu.notice_texts(), ["3 devices are not set up: open Settings, then Controls"]);
+            assert_eq!(r.play.menu.notice_texts(), ["3 devices are not set up: open Controls"]);
             assert_eq!(r.play.menu.waiting, Some(3));
         }
         // The launcher, with whatever plays behind it, counts as its Settings do.
