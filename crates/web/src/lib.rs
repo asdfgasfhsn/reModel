@@ -1660,11 +1660,7 @@ pub fn bindings_view(game: &str, overrides: &str) -> String {
     }
     let gun0 = c.guns.first();
     for (slot, value) in b.slots() {
-        let input = match *slot {
-            Slot::Button(i) => c.buttons[i].label(),
-            Slot::Axis(i) | Slot::Neg(i) | Slot::Pos(i) => c.analogs[i].label(),
-            _ => String::new(),
-        };
+        let input = b.input_label(*slot);
         let fixed = match (*slot, gun0) {
             (Slot::Button(i), Some(g)) if c.buttons[i].name == g.trigger => "left click",
             (Slot::Reload(0), _) => "right click",

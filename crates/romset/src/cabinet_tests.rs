@@ -130,3 +130,25 @@ fn every_kind_is_in_use() {
         assert!(games::ALL.iter().any(|g| g.cabinet == c), "{c:?} has no game");
     }
 }
+
+/// One arcade stick set up for all such games has the same three on the same
+/// buttons in these.
+#[test]
+fn guard_punch_and_kick_are_the_same_buttons() {
+    for (id, guard) in [
+        ("vf2", "guard"),
+        ("vf2o", "guard"),
+        ("vf2a", "guard"),
+        ("vf2b", "guard"),
+        ("fvipers", "guard"),
+        ("doa", "hold"),
+    ] {
+        let c = &games::find(id).unwrap().controls;
+        for (n, name) in [guard, "punch", "kick"].into_iter().enumerate() {
+            let at = |name: &str| c.role_of(name).map(|r| (r.player, r.kind));
+            let kind = RoleKind::Button(n as u8 + 1);
+            assert_eq!(at(name), Some((1, kind)), "{id}");
+            assert_eq!(at(&format!("{name}2")), Some((2, kind)), "{id}");
+        }
+    }
+}
