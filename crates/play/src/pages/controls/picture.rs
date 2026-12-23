@@ -1,17 +1,17 @@
-//! The picture of the pad, the keyboard, the wheel or the gun, with what the
-//! game has on each part.
+//! The picture of the pad, the keyboard, or the game's own kind of controls,
+//! with what the game has on each part.
 
 use super::binds::{self, Bind};
 use super::View;
-use crate::figure::{self, Art, Figure, GunPart, KeyMark, Mark, Part, WheelPart};
+use crate::figure::{self, ArcadePart, Art, Figure, GunPart, KeyMark, Mark, Part, TwinPart, WheelPart};
 use crate::joy::ClassSel;
 use romset::bindings::joy::{ElementKind, JoyToken};
 use romset::bindings::{Axis, Input};
 use romset::controls::RoleKind as K;
 use romset::{Cabinet, PadButton};
 
-/// The picture of a tab. None: there is none of this kind of controls (twin
-/// sticks, arcade sticks, flight sticks, handlebars, boards and skis).
+/// The picture of a tab. None: there is none of this kind of controls (flight
+/// sticks, handlebars, boards and skis).
 /// `listens`: what is pressed now is lit too.
 pub fn figure(v: &View, class: ClassSel, listens: bool) -> Option<Figure> {
     let rows = binds::rows(v, class);
@@ -23,6 +23,8 @@ pub fn figure(v: &View, class: ClassSel, listens: bool) -> Option<Figure> {
             let art = match v.b.kind()? {
                 Cabinet::Driving => Art::Wheel,
                 Cabinet::Gun => Art::Gun,
+                Cabinet::TwinStick => Art::Twin,
+                Cabinet::StickAndButtons => Art::Arcade,
                 _ => return None,
             };
             Some(device(v, art, &rows, lit, listens))
@@ -67,7 +69,14 @@ fn short(r: &Bind) -> &str {
 /// (which are "Trigger" and "Trigger 2"), "Right stick" for its four ways.
 fn label(part: Part, names: &[(String, String)]) -> String {
     let (first, group) = &names[0];
-    let stick = matches!(part, Part::Pad(PadButton::LeftStick | PadButton::RightStick));
+    match part {
+        // Both players' part, by the first one's name.
+        Part::Arcade(ArcadePart::Stick) => return "Stick".into(),
+        Part::Arcade(_) => return first.clone(),
+        _ => {}
+    }
+    let stick =
+        matches!(part, Part::Pad(PadButton::LeftStick | PadButton::RightStick) | Part::Twin(_, TwinPart::Stick));
     let grouped = group.to_lowercase().ends_with("stick") && names.iter().all(|n| n.1 == *group);
     if stick && names.len() > 1 && grouped {
         return group.clone();
@@ -153,8 +162,8 @@ fn runs(names: Vec<String>) -> Vec<String> {
     out.into_iter().map(|o| o.0).collect()
 }
 
-/// Where a part of the wheel or gun is, by what it does. (Which button is
-/// which on the player's own wheel nobody knows.)
+/// Where a part of the picture is, by what it does. (Which button is which on
+/// the player's own device nobody knows.)
 fn place(art: Art, kind: K) -> Option<Part> {
     Some(match (art, kind) {
         (Art::Wheel, K::Steer) => Part::Wheel(WheelPart::Rim),
@@ -163,6 +172,17 @@ fn place(art: Art, kind: K) -> Option<Part> {
         (Art::Wheel, K::ShiftUp) => Part::Wheel(WheelPart::PaddleRight),
         (Art::Wheel, K::ShiftDown) => Part::Wheel(WheelPart::PaddleLeft),
         (Art::Gun, K::Trigger) => Part::Gun(GunPart::Trigger),
+        (Art::Twin, K::LeftLever(_)) => Part::Twin(true, TwinPart::Stick),
+        (Art::Twin, K::RightLever(_)) => Part::Twin(false, TwinPart::Stick),
+        // (Button 1 is the shot, 2 the dash.)
+        (Art::Twin, K::LeftButton(1)) => Part::Twin(true, TwinPart::Trigger),
+        (Art::Twin, K::RightButton(1)) => Part::Twin(false, TwinPart::Trigger),
+        (Art::Twin, K::LeftButton(2)) => Part::Twin(true, TwinPart::Top),
+        (Art::Twin, K::RightButton(2)) => Part::Twin(false, TwinPart::Top),
+        (Art::Arcade, K::Lever(_) | K::StickX | K::StickY) => Part::Arcade(ArcadePart::Stick),
+        (Art::Arcade, K::Button(n @ 1..=8)) => Part::Arcade(ArcadePart::Button(n)),
+        (Art::Arcade, K::Start) => Part::Arcade(ArcadePart::MenuRight),
+        (Art::Arcade, K::Coin) => Part::Arcade(ArcadePart::MenuLeft),
         _ => return None,
     })
 }
@@ -177,7 +197,8 @@ fn device(v: &View, art: Art, rows: &[Bind], lit: impl Fn(&Bind) -> bool, listen
             None => {}
         }
     }
-    Figure { art: Some(art), marks: marks.marks(), loose: runs(loose), ..Figure::default() }
+    let note = matches!(art, Art::Twin | Art::Arcade).then_some("The buttons on your stick may be elsewhere.");
+    Figure { art: Some(art), marks: marks.marks(), loose: runs(loose), note, ..Figure::default() }
 }
 
 /// Whether what a row has is pressed or moved now.

@@ -24,7 +24,7 @@ crates/play/src/figure.rs	let wide = |t: &str| p.layout_no_wrap(t.to_string(), f
 crates/play/src/figure.rs	let width = |m: &Mark| p.layout_no_wrap(m.text.clone(), font.clone(), theme::TEXT).size().x;
 crates/play/src/figure.rs	p.add(egui::Shape::line(vec![pl.from, stub, pl.to], stroke));
 crates/play/src/figure.rs	p.circle_stroke(c, r, Stroke::new(12.0 * s, Color32::from_rgba_unmultiplied(34, 229, 255, 60)));
-crates/play/src/figure.rs	p.galley(laid.line.min + vec2(0.0, 8.0 * s), g, theme::TEXT_DIM);
+crates/play/src/figure.rs	p.galley(laid.line.min + vec2(0.0, y * s), g, theme::TEXT_DIM);
 crates/play/src/figure.rs	p.image(t, laid.picture, art.uv(), Color32::WHITE);
 crates/play/src/figure.rs	pub enum Shape {
 crates/play/src/figure.rs	pub fn fit(p: &Painter, text: &str, font: &FontId, w: f32) -> String {

@@ -1260,7 +1260,11 @@ fn the_pictures_label_what_the_game_binds() {
             for (tab, class) in [(DEVICES, ClassSel::Named), (PAD, ClassSel::Pad), (KEYS, ClassSel::Keyboard)] {
                 d.act(Event::SubTab(tab));
                 d.focused = None;
-                let drawn = tab != DEVICES || matches!(g.cabinet, Cabinet::Driving | Cabinet::Gun);
+                let drawn = tab != DEVICES
+                    || matches!(
+                        g.cabinet,
+                        Cabinet::Driving | Cabinet::Gun | Cabinet::TwinStick | Cabinet::StickAndButtons
+                    );
                 let Some(f) = d.figure() else {
                     assert!(!drawn, "{} tab {tab}: no picture", g.id);
                     continue;
@@ -1296,7 +1300,8 @@ fn the_pictures_label_what_the_game_binds() {
                         }
                         // One part, what the row does; none for the rest.
                         ClassSel::Named => {
-                            use figure::{GunPart as G, WheelPart as W};
+                            use figure::{ArcadePart as A, GunPart as G, TwinPart as T, WheelPart as W};
+                            let slot = r.id.trim_start_matches("device.");
                             let own = match (g.cabinet, r.kind()) {
                                 (Cabinet::Driving, Some(K::Steer)) => Some(Part::Wheel(W::Rim)),
                                 (Cabinet::Driving, Some(K::Gas)) => Some(Part::Wheel(W::Gas)),
@@ -1304,6 +1309,20 @@ fn the_pictures_label_what_the_game_binds() {
                                 (Cabinet::Driving, Some(K::ShiftUp)) => Some(Part::Wheel(W::PaddleRight)),
                                 (Cabinet::Driving, Some(K::ShiftDown)) => Some(Part::Wheel(W::PaddleLeft)),
                                 (Cabinet::Gun, Some(K::Trigger)) => Some(Part::Gun(G::Trigger)),
+                                // (By von's own names.)
+                                (Cabinet::TwinStick, _) => match slot {
+                                    "lup" | "ldown" | "lleft" | "lright" => Some(Part::Twin(true, T::Stick)),
+                                    "rup" | "rdown" | "rleft" | "rright" => Some(Part::Twin(false, T::Stick)),
+                                    "lshot" => Some(Part::Twin(true, T::Trigger)),
+                                    "rshot" => Some(Part::Twin(false, T::Trigger)),
+                                    "ldash" => Some(Part::Twin(true, T::Top)),
+                                    "rdash" => Some(Part::Twin(false, T::Top)),
+                                    _ => None,
+                                },
+                                (Cabinet::StickAndButtons, Some(K::Lever(_))) => Some(Part::Arcade(A::Stick)),
+                                (Cabinet::StickAndButtons, Some(K::Button(n))) => Some(Part::Arcade(A::Button(n))),
+                                (Cabinet::StickAndButtons, Some(K::Start)) => Some(Part::Arcade(A::MenuRight)),
+                                (Cabinet::StickAndButtons, Some(K::Coin)) => Some(Part::Arcade(A::MenuLeft)),
                                 _ => None,
                             };
                             assert_eq!(marks, own.into_iter().collect(), "{at}");
@@ -1350,6 +1369,35 @@ fn the_pictures_label_what_the_game_binds() {
                 }
             }
         }
+    }
+}
+
+/// The sticks' labels, by the game: its own names in its own order, and none
+/// on a button it does not have.
+#[test]
+fn the_sticks_say_what_each_game_does_with_them() {
+    use crate::figure::{ArcadePart as A, Part};
+    let labels = |game: &str| -> Vec<(Part, String)> {
+        let f = Desk::new(game).figure().unwrap();
+        assert!(f.note.is_some());
+        f.marks.into_iter().map(|m| (m.part, m.text)).collect()
+    };
+    let von: Vec<String> = labels("von").into_iter().map(|l| l.1).collect();
+    for name in ["Left stick", "Left shot", "Left dash", "Right stick", "Right shot", "Right dash"] {
+        assert!(von.iter().any(|v| v == name), "{name}: {von:?}");
+    }
+    assert_eq!(von.len(), 6);
+    let games: [(&str, &[&str]); 3] =
+        [("vf2", &["Punch", "Kick", "Guard"]), ("doa", &["Hold", "Punch", "Kick"]), ("zerogun", &["Shot", "Bomb"])];
+    for (game, names) in games {
+        let mut want: Vec<(Part, String)> = vec![
+            (Part::Arcade(A::Stick), "Stick".into()),
+            (Part::Arcade(A::MenuRight), "Start".into()),
+            (Part::Arcade(A::MenuLeft), "Coin".into()),
+        ];
+        want.extend(names.iter().zip(1..).map(|(n, i)| (Part::Arcade(A::Button(i)), n.to_string())));
+        let got = labels(game);
+        assert!(want.iter().all(|w| got.contains(w)) && got.len() == want.len(), "{game}: {got:?}");
     }
 }
 
