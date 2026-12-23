@@ -275,6 +275,10 @@ rumble at 0.7 to 0.85 of the motors for up to 16 s. After a second of it (`SCRAP
 them rumbles more than 12 frames after a touch. One search for cars, 690 frames: 6 car contacts, rumbles 4 before, 6 after.
 A car hit during a scrape is not felt apart from it.
 
+The same rule holds for the bumps read from RAM since 0.23.0-rc2: `sgt24h` has a new touch every 2 to 4 frames along a wall,
+which was an unbroken 0.8. Left wall, `coin-start,wheel=0x60@2700-2760`: 0.8 from 2893, 0.48 from 2953 until it ends at 3037.
+A hard hit (from 0.8, `HARD_HIT`) in a scrape plays whole. A car leant on in `srallyc` pulses every 31 frames and stays as it was.
+
 `stcc`, `overrev` and `sgt24h`, contacts in scripted runs, by the games' own values (the drives without a
 contact and the car hits come from a search over the wheel and gas):
 
