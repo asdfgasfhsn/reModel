@@ -3616,7 +3616,9 @@ section). The focused row's description is in the panel beside the list.
 Left and right change a row, and a list opens with A. For one game, each row
 says whether the game has its own value ("This game") or follows the
 system's; **Del** on the keyboard, or **X** on a pad, on an own row gives it
-back to the system. B or Esc goes back one level.
+back to the system (the hint bar names it only on such rows). A dragged
+slider is saved when it is let go. Rows that can't apply are left out; in a
+link game the sections that lose some say so. B or Esc goes back one level.
 
 - **Picture**: the picture style's cards; brightness, gamma and black level;
   **Fine tuning** (tabs Rendering, Texture pack and the comic look; the comic
