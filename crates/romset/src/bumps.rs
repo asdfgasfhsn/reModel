@@ -34,6 +34,9 @@ pub enum When {
     /// A count of the frames since the last hit goes back to 0, from this
     /// or more.
     Restarts(u32),
+    /// It rises to this or more, from less: the size of a blow the game
+    /// keeps, one bump per grade.
+    Reaches(u32),
 }
 
 impl When {
@@ -42,6 +45,7 @@ impl When {
             When::Becomes(v) => now == v && before != v,
             When::Starts => now != 0 && before == 0,
             When::Restarts(from) => now == 0 && before >= from && before != 0,
+            When::Reaches(size) => now >= size && before < size,
         }
     }
 }
@@ -127,6 +131,23 @@ mod tests {
         assert_eq!(play(&mut r, &f), [None, Some("wall"), None, Some("car"), Some("flag"), None]);
         assert_eq!(play(&mut r, &[[1, 0, 29, 0], [1, 0, 0, 0]]), [None, None], "a count that had only begun");
         assert_eq!(play(&mut r, &[[1, 0, 40, 0], [1, 1, 0, 3]]), [None, Some("wall")], "the hardest of a frame");
+    }
+
+    #[test]
+    fn a_size_picks_the_grade() {
+        const SIZES: Bumps = Bumps {
+            list: &[
+                bump("light", 4, When::Starts, 0.4),
+                bump("middle", 4, When::Reaches(8), 0.7),
+                bump("hard", 4, When::Reaches(10), 1.0),
+            ],
+            no_jolts: false,
+        };
+        let mut r = BumpReader::new(SIZES);
+        let f = [0, 6, 5, 0, 9, 8, 0, 11, 10, 9, 10].map(|size| [1, size, 0, 0]);
+        let mut want = [None; 11];
+        (want[1], want[4], want[7], want[10]) = (Some("light"), Some("middle"), Some("hard"), Some("hard"));
+        assert_eq!(play(&mut r, &f), want);
     }
 
     #[test]

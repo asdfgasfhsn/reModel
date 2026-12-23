@@ -189,6 +189,18 @@ at most on one screen) and `link-net` over a network. Everything below is *confi
 - *Confirmed (by running it, a joiner's settings from a host's file, issue #45):* a network game used to set the whole of byte `0x10` to the role value (`0x21` CAR 1, ...), so the host's COUNTRY ran as JAPAN on every machine; the role now replaces bits 5-7 only (`LinkSettings::role_mask`). What was run: `make link-net-test` (`hostbase`: a host's file with its byte `0x10` low bits changed, the joiner's state hash equals `link-run`'s from the same file and differs from the defaults'), which shows the host's low bits reach the joiner's machine, not COUNTRY on screen. *Unconfirmed:* that `stcca` and `stccb` keep COUNTRY in the same byte `0x10` (their records are assumed to follow `stcc`'s).
 - *Confirmed:* SRAM writes outside the menu: blocks `0x0000` and `0x0400`, a few bytes at a steady beat in attract and in qualifying (counters or a clock; 12 bytes differ from frame 1250 after 5500 frames). *Unconfirmed:* what the bytes are; no race finished in the run, so no records were seen.
 
+## Contacts (for the rumble)
+
+*Confirmed (code read, and by running it: a qualifying run, a race, and a drive into a rival looked at in pictures):*
+
+- **Walls** (routine `0x5EED0`): the blow is the largest of the car's four corners. Over 4.0 the game plays one of eight
+  sounds from `0x43` and sets `0x20ACC8` to 10, which counts down a frame at a time; no new one starts before 0. The size
+  is not kept in RAM.
+- **Cars** (`0x5EC40`): the same with sound `0x3F`, a limit of 3.0 and the timer `0x20ACCC`. Leaning on a car gives one
+  every 11 frames.
+- A blow under the limit leaves nothing. Both timers stayed 0 in 8,000 frames of the attract loop.
+- Seen in pictures from the side, and into the back of a car (324 to 309 km/h); both set the same timer.
+
 ## Surround signals
 
 What the bezel surround reads while the game runs (`docs/bezels-reference.md`, "Surround layers"); the data is `crates/romset/src/games/signals/stcc.txt`. All found by running the game in reModel's own tools, on one course or stage with default settings; *unconfirmed* on the others and in a linked game.
