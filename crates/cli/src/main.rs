@@ -3261,6 +3261,9 @@ fn games_json(games: &[&romset::Game], dir: &Path) -> String {
 
 /// Output view for snapshots (`--height`, `--aspect`, `--hud`); native when unset.
 static VIEW: std::sync::OnceLock<model2::video::View> = std::sync::OnceLock::new();
+/// The rows of the last frame `run` ran that pan past scroll zero
+/// (`video::PanTracker`), for its snapshots.
+static PAN: std::sync::LazyLock<std::sync::Mutex<model2::video::Pan>> = std::sync::LazyLock::new(Default::default);
 /// `--aa`: samples a pixel for snapshots (supersampled) and gpu-check.
 static AA: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 /// `--table-black off`: snapshots draw the 3D colours with the floor of the
@@ -3675,7 +3678,8 @@ fn render(
     stream: Option<&model2::smooth::Drawing>,
     path: &std::path::Path,
 ) -> (model2::video::View, Vec<u8>) {
-    let out_view = VIEW.get().copied().unwrap_or_else(model2::video::View::native).with_sky(m.sky());
+    let pan = *PAN.lock().unwrap();
+    let out_view = VIEW.get().copied().unwrap_or_else(model2::video::View::native).with_sky(m.sky()).with_pan(pan);
     // Anti-aliasing: draw and compose larger, average down at the end.
     let k = supersample_factor(AA.get().copied().unwrap_or(1));
     let view = out_view.supersampled(k);
@@ -3700,7 +3704,11 @@ fn render(
     // The side channel goes with the engine's own stream.
     let side = if std::ptr::eq(stream, &geo.stream) { geo.light_frame() } else { None };
     let mut polys = model2::raster::build_shaded_with(stream, &src, side.as_deref(), light.as_ref());
-    let view = model2::video::frame_view(b.tile_ram(), b.palette_ram(), &polys, &view);
+    // (An in-between's place for the HUD is the frame's own, as in the player.)
+    let own = (!std::ptr::eq(stream, &geo.stream))
+        .then(|| model2::raster::build(&geo.stream, &model2::raster::Sources { z_low: &geo.z_low, ..src }));
+    let own = own.as_ref().unwrap_or(&polys);
+    let view = model2::video::frame_view(b.tile_ram(), b.palette_ram(), own, &view);
     model2::video::HudLayout::new(b.tile_ram(), b.palette_ram(), &view).anchor(&mut polys, &view);
     let (mut rgb3d, covered) = match packs.as_mut() {
         Some(p) => {
@@ -4000,6 +4008,7 @@ fn run(
     // one long frame).
     let (mut frame_times, mut frame_start) = (Vec::new(), std::time::Instant::now());
     let mut sky_log = SKY_LOG.get().map(|_| SkyLog::default());
+    let mut pan = model2::video::PanTracker::default();
     while m.cpu.icount < steps {
         if let Err(s) = m.run_slice(steps - m.cpu.icount) {
             stop = Some(s);
@@ -4040,6 +4049,9 @@ fn run(
                 }
             }
             script.apply(m.frames, &mut m.bus);
+            if VIEW.get().is_some_and(|v| v.pad > 0.0) {
+                *PAN.lock().unwrap() = pan.update(m.frames, m.bus.tile_ram());
+            }
             if let Some(p) = pack_log.as_mut() {
                 p.frame(&mut m);
             }

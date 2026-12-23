@@ -215,6 +215,10 @@ stage select and the name entry are pages. The dimming behind the instructions, 
 red tint when hit, are a checkered rectangle over the frame and go on to the wide edges.
 (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
 
+*Confirmed (every frame of the same runs, at 16:9, 21:9 and 32:9):* the white
+flash of frame 1401 of a coin-start run is a flat card for one frame over the scene, and
+goes on to the wide edges.
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,

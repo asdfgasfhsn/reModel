@@ -96,6 +96,10 @@ player select and the championship map are pages. The title's backdrop is white;
 sides are black. The player select's dark red stays. (`--aspect 21:9 --hud edges`;
 `docs/play.md` has the rules.)
 
+*Confirmed (every frame of the same runs, at 16:9, 21:9 and 32:9):* the planets of the
+championship map cover up to 0.35 of the strip beside the screen as they turn, just
+under a scene's 0.375, so the map is a page throughout.
+
 ## Wide views: the sky
 
 Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9

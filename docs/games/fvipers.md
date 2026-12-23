@@ -97,6 +97,12 @@ TIME, NAME, CHARACTER), in the middle, and the title is a page. The black card a
 title goes on to the wide edges. (`--aspect 21:9 --hud edges`; `docs/play.md` has the
 rules.)
 
+*Confirmed (every frame of the same runs, at 16:9, 21:9 and 32:9):* the black card
+of three frames before the player select (1484-1486 of a coin-start run) goes on to the
+wide edges too. Known: when the title comes up (2837 of attract) the game shows its
+picture for one frame before it changes to a split map; that frame is a page, and CREDIT
+is in the middle for it.
+
 ## Wide views: the sky
 
 Found for the generic tile-sky fix (`model2::sky`, `docs/games/daytona.md`, "Wide views: the sky

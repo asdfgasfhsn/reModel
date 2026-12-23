@@ -730,16 +730,28 @@ impl MemoryReport {
     }
 }
 
+/// The raster stream, texture points and z bits of the game's own frame.
+type OwnGeometry<'a> = (&'a [u32], &'a [u16], &'a [u8]);
+
 /// What was made of the last frame's tile RAM and palette: the tile planes
 /// (shared by the HUD layout and the 2D layers) and the 2D layers for the
 /// view and 3D they were made for.
 struct TileCache {
     tiles: Vec<u8>,
     palette: Vec<u8>,
-    /// `View::black_lift` they were made with.
+    /// `View::black_lift` they were made with, and `View::pan` the layers.
     lifted: bool,
+    pan: model2::video::Pan,
     planes: std::sync::Arc<model2::video::Planes>,
     layers: Option<CachedLayers>,
+}
+
+/// Whether the game's own frame leaves the sides to a page
+/// (`video::no_scene`), for the pictures drawn of it with other polygons.
+struct OwnFrame {
+    stream: Vec<u32>,
+    pad: f32,
+    no_scene: bool,
 }
 
 struct CachedLayers {
@@ -835,6 +847,9 @@ pub struct Renderer {
     /// when what they come from changed (a repeat, smooth motion's
     /// in-betweens).
     tile_cache: Option<TileCache>,
+    own_frame: Option<OwnFrame>,
+    /// The rows of a tile map panning past scroll zero (`View::pan`).
+    pan: model2::video::PanTracker,
     layers_generations: u64,
     /// The generation of the cached layers the next `encode_frame` draws
     /// (one-shot), and the generation and texture each of the `base` and
@@ -1275,6 +1290,8 @@ impl Renderer {
             frames: 0,
             bloom_used: 0,
             tile_cache: None,
+            own_frame: None,
+            pan: Default::default(),
             layers_generations: 0,
             layers_generation: None,
             uploaded: [None, None],
@@ -1739,14 +1756,15 @@ impl Renderer {
 
     /// The tile planes of `tiles` and `palette`, worked out again only if
     /// they differ from the last frame's.
-    fn tile_cache(&mut self, tiles: &[u8], palette: &[u8], lifted: bool) -> &mut TileCache {
-        let same =
-            self.tile_cache.as_ref().is_some_and(|c| c.lifted == lifted && c.tiles == tiles && c.palette == palette);
-        if !same {
+    fn tile_cache(&mut self, tiles: &[u8], palette: &[u8], view: &View) -> &mut TileCache {
+        let (lifted, pan) = (view.black_lift, view.pan);
+        let same = |c: &TileCache| c.lifted == lifted && c.pan == pan && c.tiles == tiles && c.palette == palette;
+        if !self.tile_cache.as_ref().is_some_and(same) {
             self.tile_cache = Some(TileCache {
                 tiles: tiles.to_vec(),
                 palette: palette.to_vec(),
                 lifted,
+                pan,
                 planes: std::sync::Arc::new(model2::video::Planes::of(tiles, palette, lifted)),
                 layers: None,
             });
@@ -1760,15 +1778,36 @@ impl Renderer {
         if !model2::video::HudLayout::needed(view) {
             return Default::default();
         }
-        let planes = self.tile_cache(tiles, palette, view.black_lift).planes.clone();
+        let planes = self.tile_cache(tiles, palette, view).planes.clone();
         model2::video::HudLayout::with_planes(&planes, view)
     }
 
-    /// `video::frame_view` from the cached tile planes.
-    fn frame_view(&mut self, tiles: &[u8], palette: &[u8], polys: &[Poly], view: &View) -> View {
-        model2::video::frame_view_with(tiles, palette, polys, view, || {
-            self.tile_cache(tiles, palette, view.black_lift).planes.clone()
-        })
+    /// `video::frame_view` from the cached tile planes. `own`: the game's
+    /// own frame where `polys` are others (an in-between, a photo from a
+    /// moved camera), which then decides.
+    fn frame_view(&mut self, b: &BoardRef, polys: &[Poly], own: Option<OwnGeometry>, view: &View) -> View {
+        use model2::video::{frame_view_with, no_scene};
+        if view.pad <= 0.0 {
+            return *view;
+        }
+        let planes = self.tile_cache(b.tiles, b.palette, view).planes.clone();
+        let kept = &mut self.own_frame;
+        frame_view_with(
+            b.tiles,
+            b.palette,
+            view,
+            || planes,
+            || {
+                let Some((stream, points, z_low)) = own else { return no_scene(polys, view) };
+                if let Some(f) = kept.as_ref().filter(|f| f.pad == view.pad && f.stream == stream) {
+                    return f.no_scene;
+                }
+                let polys = model2::raster::build(stream, &b.sources(points, z_low));
+                let no_scene = no_scene(&polys, view);
+                *kept = Some(OwnFrame { stream: stream.to_vec(), pad: view.pad, no_scene });
+                no_scene
+            },
+        )
     }
 
     /// [`Renderer::layers_2d`] for the draws: the layers of the last frame
@@ -1778,12 +1817,11 @@ impl Renderer {
     fn layers_cached(&mut self, tiles: &[u8], palette: &[u8], view: &View, has_3d: bool) -> std::sync::Arc<Layers2d> {
         let pack_tiles = self.pack.as_ref().is_some_and(|p| p.has_tiles());
         if pack_tiles || self.photo_hide != (false, false) {
-            self.tile_cache = None;
             self.layers_generation = None;
             return std::sync::Arc::new(self.layers_2d(tiles, palette, view, has_3d));
         }
         let key = (view.pad, view.sx, view.sy, view.hud);
-        let cache = self.tile_cache(tiles, palette, view.black_lift);
+        let cache = self.tile_cache(tiles, palette, view);
         let hit = cache
             .layers
             .as_ref()
@@ -1812,8 +1850,10 @@ impl Renderer {
     /// themselves). Without a pack, or with one that has no tile images,
     /// exactly `layers_2d`.
     pub fn layers_2d(&mut self, tiles: &[u8], palette: &[u8], view: &View, has_3d: bool) -> Layers2d {
-        let mut layers = match self.pack.as_mut() {
-            Some(pack) if pack.has_tiles() => self.tiles.layers(
+        let pack_tiles = self.pack.as_ref().is_some_and(|p| p.has_tiles());
+        let planes = pack_tiles.then(|| self.tile_cache(tiles, palette, view).planes.clone());
+        let mut layers = match (self.pack.as_mut(), &planes) {
+            (Some(pack), Some(planes)) => self.tiles.layers(
                 &self.device,
                 &self.queue,
                 pack.as_mut(),
@@ -1821,6 +1861,7 @@ impl Renderer {
                 palette,
                 view,
                 has_3d,
+                planes,
                 self.log.as_mut(),
             ),
             _ => model2::video::layers_2d(tiles, palette, view, has_3d),
@@ -1843,14 +1884,32 @@ impl Renderer {
         layers
     }
 
-    /// A photo without the HUD: its HUD windows' polygons left out too.
-    fn photo_drop_hud(&self, polys: &[Poly], placed: &mut Vec<Placed>, view: &View) {
-        if self.photo_hide.0 {
-            placed.retain(|p| {
-                let w = polys[p.poly].window;
-                w >= 32 || view.hud_windows >> w & 1 == 0
-            });
+    /// A photo without the HUD: its HUD windows' polygons left out too, and
+    /// the HUD models known by their depth (needles, bars). `own`: as for
+    /// `frame_view`; from a moved camera those are at no such depth.
+    fn photo_drop_hud(
+        &self,
+        b: &BoardRef,
+        polys: &[Poly],
+        own: Option<OwnGeometry>,
+        placed: &mut Vec<Placed>,
+        view: &View,
+    ) {
+        if !self.photo_hide.0 {
+            return;
         }
+        let parts = match own {
+            _ if view.hud_depths[0] == 0 => Default::default(),
+            Some((stream, points, z_low)) => {
+                let own = model2::raster::build(stream, &b.sources(points, z_low));
+                model2::video::hud_model_parts(&own, view)
+            }
+            None => model2::video::hud_model_parts(polys, view),
+        };
+        placed.retain(|p| {
+            let p = &polys[p.poly];
+            (p.window >= 32 || view.hud_windows >> p.window & 1 == 0) && !parts.contains(&(p.block, p.header))
+        });
     }
 
     /// Whether a texture pack is set.
@@ -3562,7 +3621,12 @@ impl Renderer {
     ) {
         // Tiles go through the colour tables' tile column where the board
         // lifts a black pedestal from the frame (`TileTable`).
-        let view = &view.with_black_lift(b.black > 0.0);
+        let mut view = view.with_black_lift(b.black > 0.0);
+        if view.pad > 0.0 {
+            view.pan = self.pan.update(b.frame, b.tiles);
+        }
+        let view = &view;
+        let others = geo.is_some().then_some((own.engine.0, own.engine.1, own.z_low));
         self.set_log_frame(b.frame);
         // The side channel of the geometrizer's own frame, unless one was
         // passed in (`set_light_frame`); other geometry has none.
@@ -3573,7 +3637,7 @@ impl Renderer {
         let given = std::mem::take(&mut self.z_low);
         let z_low = if geo.is_some() { &given[..] } else { own.z_low };
         if self.quality.temporal == 0 {
-            return self.draw_bus(b, geo.unwrap_or(own.engine), z_low, view, target, format, origin);
+            return self.draw_bus(b, geo.unwrap_or(own.engine), z_low, others, view, target, format, origin);
         }
         // The frame's own polygons are drawn with its motion data (tagged
         // as the game frame: a repeat when drawn again).
@@ -3584,7 +3648,7 @@ impl Renderer {
         let motion = motion.unwrap_or(own_motion.as_ref());
         let (stream, points) = geo.unwrap_or(own.engine);
         let src = b.sources(points, z_low);
-        self.draw_bus_t(b, stream, &src, own.engine.0, motion, view, target, format, origin);
+        self.draw_bus_t(b, stream, &src, own.engine.0, others, motion, view, target, format, origin);
     }
 
     /// `draw_bus` with temporal on: `stream` drawn with motion data
@@ -3596,6 +3660,7 @@ impl Renderer {
         stream: &[u32],
         src: &Sources,
         s1: &[u32],
+        own: Option<OwnGeometry>,
         motion: Option<&BusMotion>,
         view: &View,
         target: &wgpu::TextureView,
@@ -3618,7 +3683,7 @@ impl Renderer {
             self.build_polys(stream, src, m_in.as_ref(), Some(b.versions.0))
         };
         let t = self.tick();
-        let view = &self.frame_view(b.tiles, b.palette, &polys, view);
+        let view = &self.frame_view(&b, &polys, own, view);
         self.hud_layout(b.tiles, b.palette, view).anchor(&mut polys, view);
         let placed = model2::raster::place(&mut polys, view);
         self.lap(t, |p| &mut p.place);
@@ -3644,6 +3709,7 @@ impl Renderer {
         b: BoardRef,
         (stream, points): (&[u32], &[u16]),
         z_low: &[u8],
+        own: Option<OwnGeometry>,
         view: &View,
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
@@ -3678,10 +3744,10 @@ impl Renderer {
         }
         let (mut polys, _) = self.build_polys(stream, &src, None, Some(b.versions.0));
         let t = self.tick();
-        let view = &self.frame_view(b.tiles, b.palette, &polys, view);
+        let view = &self.frame_view(&b, &polys, own, view);
         self.hud_layout(b.tiles, b.palette, view).anchor(&mut polys, view);
         let mut placed = model2::raster::place(&mut polys, view);
-        self.photo_drop_hud(&polys, &mut placed, view);
+        self.photo_drop_hud(&b, &polys, own, &mut placed, view);
         self.lap(t, |p| &mut p.place);
         let t = self.tick();
         let layers = match (layers, &last) {

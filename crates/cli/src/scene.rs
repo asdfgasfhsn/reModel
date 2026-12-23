@@ -884,24 +884,30 @@ pub fn draw_frame(
     // again, as photo mode does (`model2::photo::render`), and photo mode's
     // near plane and HUD.
     let (mut near, mut hide_hud, mut warnings) = (0.0, false, Vec::new());
+    // The game's own frame: it decides where the HUD goes, and which models
+    // are HUD ones.
+    let mut own = None;
     if let Some(spec) = &o.camera {
         let Some(display) = display else {
             return Err(Answer::fail(Code::Missing, "this frame has no display list, so no free camera"));
         };
         let posed = pose_frame(display, spec, light.as_ref().is_some_and(|l| l.runs()))?;
+        own = Some(raster::build(&f.stream, &f.sources(rom)));
         (f.stream, f.z_low, side) = (posed.stream, posed.z_low, posed.side);
         (near, hide_hud) = (posed.near, !posed.hud);
         warnings = posed.warnings;
     }
     let src = f.sources(rom);
     let mut polys = raster::build_shaded_near(&f.stream, &src, side.as_ref(), light.as_ref(), near);
-    let view = video::frame_view(&f.tiles, &f.palette, &polys, &view);
+    let own = own.as_ref().unwrap_or(&polys);
+    let view = video::frame_view(&f.tiles, &f.palette, own, &view);
+    let hud_parts = if hide_hud { video::hud_model_parts(own, &view) } else { Default::default() };
     video::HudLayout::new(&f.tiles, &f.palette, &view).anchor(&mut polys, &view);
     let mut placed = raster::place(&mut polys, &view);
     if hide_hud {
         placed.retain(|p| {
-            let w = polys[p.poly].window;
-            w >= 32 || view.hud_windows >> w & 1 == 0
+            let p = &polys[p.poly];
+            (p.window >= 32 || view.hud_windows >> p.window & 1 == 0) && !hud_parts.contains(&(p.block, p.header))
         });
     }
     // Photo mode's picture without the HUD: its layer transparent (the

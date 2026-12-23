@@ -634,6 +634,10 @@ result's total time and best lap stay together. The backdrop beside the selects 
 bright blue; their sides are black. (`--aspect 21:9 --hud edges`; `docs/play.md` has the
 rules.)
 
+*Confirmed (every frame of the same runs, at 16:9, 21:9 and 32:9):* the result's two
+times mirror each other about the middle of the screen, and stay under their labels for
+it.
+
 ## Wide views: the sky seam
 
 - *Generalised:* the method here (find the panorama in the map by comparing columns, take the shift most of the 4:3 view's columns agree on, read the sides from the ROM) is `model2::sky` for six more games in four layouts (`romset::SkyLayout`): `bel` and `desert` as this, `vf2` (and its versions), `fvipers` and `doa`/`doaa` in their own docs, "Wide views: the sky". Two additions apply here too: a view that fits several shifts takes one when they draw the same sides, or else the one nearest to where the last clear frame had the sky. `make sky-check` for every Daytona version is unchanged (the same panorama and column counts as below).

@@ -155,6 +155,10 @@ frames, or of the one that shows it):* the TIMEATTACK RANKING is one table of tw
 halves, in the middle; the player select is a page. (`--aspect 21:9 --hud edges`;
 `docs/play.md` has the rules.)
 
+*Confirmed (every frame of the same runs, at 16:9, 21:9 and 32:9):* the SEGA logo is
+a card on the HUD plane, mostly in frames without 3D, with black sides. In a few (145 of
+attract) three polygons are drawn behind it; the sides stay black.
+
 ## Wide views: the sky
 
 Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9
