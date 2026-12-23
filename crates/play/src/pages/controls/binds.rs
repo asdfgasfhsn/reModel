@@ -6,7 +6,7 @@ use crate::controls::PadStyle;
 use crate::joy::{Cell, ClassSel, Joy, RoleRef, Scope, Target, Token};
 use crate::kit::spec::{Control, Ends, Entry, Group, Listening, Row};
 use romset::bindings::profile::{Side, Source};
-use romset::bindings::{Accepts, Axis, Capture as Pressed, Input, Slot, Value, RESERVED_KEYS};
+use romset::bindings::{Accepts, Axis, Capture as Pressed, Input, Slot, Value, PLAYER_2, RESERVED_KEYS};
 use romset::controls::RoleKind as K;
 use romset::{Bindings, Cabinet, PadAxis, PadButton};
 
@@ -175,8 +175,9 @@ fn slot(b: &Bindings, role: RoleRef, side: Side) -> Option<Slot> {
 /// axis ("Coin2", "Stickx") what every game calls it.
 fn name(role: RoleRef, game: Option<String>, label: &str) -> String {
     let plain = matches!(role.role(), Some((_, K::Coin | K::Start | K::Service | K::Test | K::StickX | K::StickY)));
+    // (The group's heading says whose it is.)
     match game {
-        Some(l) if !plain => l,
+        Some(l) if !plain => l.trim_end_matches(PLAYER_2).to_string(),
         _ => label.trim_start_matches("Player 2: ").to_string(),
     }
 }
@@ -322,9 +323,8 @@ pub fn rows(v: &View, class: ClassSel) -> Vec<Bind> {
     // Two rows of a group never read the same.
     for i in 0..out.len() {
         let same = |o: &Bind| o.group == out[i].group && o.name == out[i].name;
-        let second = matches!(out[i].at, At::Role(r, _) if r.role().is_some_and(|r| r.0 == 2));
-        if second && out.iter().filter(|o| same(o)).count() > 1 {
-            out[i].name = format!("{} (player 2)", out[i].name);
+        if out[i].second() && out.iter().filter(|o| same(o)).count() > 1 {
+            out[i].name = out[i].said();
         }
     }
     if class != ClassSel::Named {
@@ -370,6 +370,20 @@ impl Bind {
     /// Another row has one of its inputs too.
     pub fn shares(&self) -> bool {
         self.also.is_some()
+    }
+
+    /// Player 2's.
+    fn second(&self) -> bool {
+        matches!(self.at, At::Role(r, _) if r.role().is_some_and(|r| r.0 == 2))
+    }
+
+    /// Its name away from its group's heading: "Punch (player 2)".
+    pub fn said(&self) -> String {
+        if self.second() && !self.name.ends_with(PLAYER_2) {
+            format!("{}{PLAYER_2}", self.name)
+        } else {
+            self.name.clone()
+        }
     }
 
     pub fn group(&self) -> &str {

@@ -67,17 +67,6 @@ impl Art {
         }
     }
 
-    /// Labels go left of the picture for parts left of this, a fraction of the
-    /// whole image: its middle, but on the arcade stick further right: the
-    /// lines to its first three buttons cross no other from the left.
-    pub fn middle(self) -> f32 {
-        if self == Art::Arcade {
-            0.72
-        } else {
-            0.5
-        }
-    }
-
     /// Width over height of the cropped picture.
     pub fn aspect(self) -> f32 {
         let c = self.crop();
@@ -286,7 +275,7 @@ pub fn spots(art: Art) -> Vec<Spot> {
             let a = |p, x, y, w, h| m(Part::Arcade(p), x, y, w, h);
             let button = |(i, (x, y)): (usize, (f32, f32))| {
                 // The lines meet them at their outer edge, clear of the others.
-                let pin = Some((x / 1536.0, if i < 4 { y - 70.0 - i as f32 * 2.0 } else { y + 70.0 } / 1024.0));
+                let pin = Some((x / 1536.0, if i < 4 { y - 70.0 } else { y + 70.0 } / 1024.0));
                 Spot { pin, ..a(ArcadePart::Button(i as u8 + 1), x, y, 146.0, 146.0) }
             };
             let at = [
@@ -411,44 +400,53 @@ fn short_cap(text: &str) -> &str {
 #[derive(Clone, Debug)]
 pub struct Tag {
     pub at: Pos2,
-    /// The height its label would best be at.
-    pub beside: f32,
     pub text: String,
     pub lit: bool,
     /// Something is bound to it.
     pub set: bool,
 }
 
-/// A label put in its place: its box (beside the picture, text hugging the
-/// side nearest it), the leader line's ends and whether it's on the left.
+/// Where a label is, seen from the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Above,
+}
+
+/// A label put in its place: its box (text hugging the side nearest the
+/// picture) and the leader line's ends.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placed {
     pub label: Rect,
     pub from: Pos2,
     pub to: Pos2,
-    pub left: bool,
+    pub side: Side,
     pub index: usize,
 }
 
+impl Placed {
+    /// Where the leader line turns to its part.
+    fn stub(&self, s: f32) -> Pos2 {
+        match self.side {
+            Side::Left => self.from + vec2(14.0 * s, 0.0),
+            Side::Right => self.from - vec2(14.0 * s, 0.0),
+            Side::Above => self.from,
+        }
+    }
+}
+
 /// Put `tags`' labels beside `picture` inside `card`: those whose part is left
-/// of `middle` on the left, the others on the right, each side top to bottom
+/// of its middle on the left, the others on the right, each side top to bottom
 /// in the parts' order, `pitch` apart at least and otherwise as near their
 /// parts' height as they can be, within `top..bottom`.
-pub fn place_labels(
-    tags: &[Tag],
-    card: Rect,
-    picture: Rect,
-    middle: f32,
-    pitch: f32,
-    top: f32,
-    bottom: f32,
-) -> Vec<Placed> {
+pub fn place_labels(tags: &[Tag], card: Rect, picture: Rect, pitch: f32, top: f32, bottom: f32) -> Vec<Placed> {
     let mut out = Vec::new();
     let gap = pitch * 0.55;
     for left in [true, false] {
-        let mut side: Vec<usize> = (0..tags.len()).filter(|&i| (tags[i].at.x < middle) == left).collect();
+        let mut side: Vec<usize> = (0..tags.len()).filter(|&i| (tags[i].at.x < picture.center().x) == left).collect();
         side.sort_by(|&a, &b| tags[a].at.y.total_cmp(&tags[b].at.y));
-        let mut ys = spread(side.iter().map(|&i| tags[i].beside), pitch);
+        let mut ys = spread(side.iter().map(|&i| tags[i].at.y), pitch);
         for i in 0..ys.len() {
             let min = if i == 0 { top + pitch / 2.0 } else { ys[i - 1] + pitch };
             ys[i] = ys[i].max(min);
@@ -462,10 +460,32 @@ pub fn place_labels(
         for (&i, &y) in side.iter().zip(&ys) {
             let label = Rect::from_x_y_ranges(x0..=x1, y - pitch / 2.0..=y + pitch / 2.0);
             let from = pos2(if left { x1 } else { x0 }, y);
-            out.push(Placed { label, from, to: tags[i].at, left, index: i });
+            out.push(Placed {
+                label,
+                from,
+                to: tags[i].at,
+                side: if left { Side::Left } else { Side::Right },
+                index: i,
+            });
         }
     }
     out
+}
+
+/// Put the labels of `which` tags in one row under `top`, each over its part or
+/// as little to the left as keeps it clear of the next; `widths`: every tag's.
+fn place_above(tags: &[Tag], which: &[usize], widths: &[f32], top: f32, pitch: f32) -> Vec<Placed> {
+    let mut row = which.to_vec();
+    row.sort_by(|&a, &b| tags[b].at.x.total_cmp(&tags[a].at.x));
+    let mut limit = f32::INFINITY;
+    let place = |i: usize| {
+        let (to, w) = (tags[i].at, widths[i]);
+        let x = to.x.min(limit - w / 2.0);
+        limit = x - w / 2.0 - pitch * 0.4;
+        let label = Rect::from_center_size(pos2(x, top + pitch / 2.0), vec2(w, pitch));
+        Placed { label, from: label.center_bottom(), to, side: Side::Above, index: i }
+    };
+    row.into_iter().map(place).collect()
 }
 
 /// Heights in order, moved as little as will keep them `pitch` apart: those
@@ -580,8 +600,7 @@ pub fn draw_labels(p: &Painter, tags: &[Tag], placed: &[Placed], s: f32) {
     for pl in placed {
         let tag = &tags[pl.index];
         let colour = if tag.lit { theme::CYAN } else { Color32::from_rgba_unmultiplied(34, 229, 255, 110) };
-        let dir = if pl.left { 1.0 } else { -1.0 };
-        let stub = pos2(pl.from.x + 14.0 * s * dir, pl.from.y);
+        let stub = pl.stub(s);
         let stroke = Stroke::new(if tag.lit { 2.0 * s } else { 1.2 * s }, colour);
         p.add(egui::Shape::line(vec![pl.from, stub, pl.to], stroke));
         p.circle_filled(pl.to, if tag.lit { 4.5 * s } else { 3.0 * s }, colour);
@@ -592,10 +611,10 @@ pub fn draw_labels(p: &Painter, tags: &[Tag], placed: &[Placed], s: f32) {
             _ => theme::TEXT_DIM,
         };
         let text = fit(p, &tag.text, &font, pl.label.width() - 4.0 * s);
-        let (align, at) = if pl.left {
-            (Align2::RIGHT_CENTER, pos2(pl.label.right() - 2.0 * s, pl.label.center().y))
-        } else {
-            (Align2::LEFT_CENTER, pos2(pl.label.left() + 2.0 * s, pl.label.center().y))
+        let (align, at) = match pl.side {
+            Side::Left => (Align2::RIGHT_CENTER, pos2(pl.label.right() - 2.0 * s, pl.label.center().y)),
+            Side::Right => (Align2::LEFT_CENTER, pos2(pl.label.left() + 2.0 * s, pl.label.center().y)),
+            Side::Above => (Align2::CENTER_CENTER, pl.label.center()),
         };
         p.text(at, align, text, font, ink);
     }
@@ -738,24 +757,28 @@ impl Figure {
         // Room beside the picture for the labels, a third of the width at most.
         let font = semibold(s, TEXT_SIZE);
         let width = |m: &Mark| p.layout_no_wrap(m.text.clone(), font.clone(), theme::TEXT).size().x;
-        let widest = self.marks.iter().map(width).fold(0.0, f32::max);
+        // The arcade stick's buttons have theirs above it.
+        let above = |m: &&Mark| matches!(m.part, Part::Arcade(ArcadePart::Button(_)));
+        let widest = self.marks.iter().filter(|m| !above(m)).map(width).fold(0.0, f32::max);
         let gaps = (2.0 * 0.55 * Self::PITCH + 6.0) * s;
         let side = (widest + gaps).clamp(area.width() * 0.2, area.width() * 0.34);
-        let picture = art.fit(area.shrink2(vec2(side, 0.0)));
+        let head = if self.marks.iter().any(|m| above(&m)) { (Self::PITCH + 8.0) * s } else { 0.0 };
+        let mut inner = area.shrink2(vec2(side, 0.0));
+        inner.min.y += head;
+        let picture = art.fit(inner);
         let spots = spots(art);
-        let tag = |m: &Mark| {
+        let marks: Vec<&Mark> = self.marks.iter().filter(|m| spots.iter().any(|s| s.part == m.part)).collect();
+        let tag = |m: &&Mark| {
             let (x, y) = spots.iter().find(|s| s.part == m.part)?.pin();
-            let at = art.point(picture, x, y);
-            // (On the arcade stick those at the left a little higher: the line
-            // to the first button goes over the ball.)
-            let lift = if art == Art::Arcade && x < art.middle() { 0.09 * picture.height() } else { 0.0 };
-            Some(Tag { at, beside: at.y - lift, text: m.text.clone(), lit: m.lit, set: m.set })
+            Some(Tag { at: art.point(picture, x, y), text: m.text.clone(), lit: m.lit, set: m.set })
         };
-        let tags: Vec<Tag> = self.marks.iter().filter_map(tag).collect();
-        let placed = {
-            let middle = art.point(picture, art.middle(), 0.0).x;
-            place_labels(&tags, area, picture, middle, Self::PITCH * s, area.top(), area.bottom())
-        };
+        let tags: Vec<Tag> = marks.iter().filter_map(tag).collect();
+        let (over, beside): (Vec<usize>, Vec<usize>) = (0..tags.len()).partition(|&i| above(&marks[i]));
+        let sides: Vec<Tag> = beside.iter().map(|&i| tags[i].clone()).collect();
+        let mut placed = place_labels(&sides, area, picture, Self::PITCH * s, area.top(), area.bottom());
+        placed.iter_mut().for_each(|l| l.index = beside[l.index]);
+        let widths: Vec<f32> = marks.iter().map(|m| width(m) + 6.0 * s).collect();
+        placed.extend(place_above(&tags, &over, &widths, picture.top() - head, Self::PITCH * s));
         Laid { picture, tags, placed, line }
     }
 
@@ -892,7 +915,11 @@ mod tests {
                 let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, fig.height()));
                 let laid = fig.lay(&ui.ctx().debug_painter(), area, 1.0);
                 for l in &laid.placed {
-                    let stub = pos2(l.from.x + if l.left { 14.0 } else { -14.0 }, l.from.y);
+                    let stub = l.stub(1.0);
+                    assert!(area.contains_rect(l.label), "{w}: {l:?}");
+                    for o in laid.placed.iter().filter(|o| o.index != l.index) {
+                        assert!(!o.label.shrink(0.5).intersects(l.label), "{w}: {l:?} {o:?}");
+                    }
                     for sp in spots(art).iter().filter(|s| s.part != fig.marks[l.index].part) {
                         let c = art.point(laid.picture, sp.x, sp.y);
                         let k = laid.picture.width() / ((art.crop()[2] - art.crop()[0]) * 1536.0);
@@ -918,22 +945,22 @@ mod tests {
         let tags: Vec<Tag> = (0..14)
             .map(|i| Tag {
                 at: pos2(if i % 2 == 0 { 250.0 } else { 520.0 }, 20.0 + i as f32),
-                beside: 20.0 + i as f32,
                 text: "x".into(),
                 lit: false,
                 set: true,
             })
             .collect();
-        let placed = place_labels(&tags, card, picture, picture.center().x, 30.0, 0.0, 300.0);
+        let placed = place_labels(&tags, card, picture, 30.0, 0.0, 300.0);
         assert_eq!(placed.len(), tags.len());
         for p in &placed {
             assert!(card.contains_rect(p.label), "{p:?}");
-            assert_eq!(p.left, tags[p.index].at.x < picture.center().x);
-            assert!(if p.left { p.label.right() <= picture.left() } else { p.label.left() >= picture.right() });
+            let left = p.side == Side::Left;
+            assert_eq!(left, tags[p.index].at.x < picture.center().x);
+            assert!(if left { p.label.right() <= picture.left() } else { p.label.left() >= picture.right() });
         }
         for (i, a) in placed.iter().enumerate() {
             for b in &placed[i + 1..] {
-                if a.left == b.left {
+                if a.side == b.side {
                     assert!(!a.label.shrink(0.5).intersects(b.label.shrink(0.5)), "{a:?} {b:?}");
                 }
             }

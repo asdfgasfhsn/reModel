@@ -271,6 +271,9 @@ fn kind_of(c: &'static Controls) -> Option<crate::Cabinet> {
     crate::games::ALL.iter().copied().chain(variants).find(|g| std::ptr::eq(&g.controls, c)).map(|g| g.cabinet)
 }
 
+/// After the name of a second player's input, where nothing else says whose.
+pub const PLAYER_2: &str = " (player 2)";
+
 impl Bindings {
     /// The manifest's bindings.
     pub fn defaults(controls: &'static Controls) -> Bindings {
@@ -619,15 +622,31 @@ impl Bindings {
         self.slots.iter().map(|s| s.0).find(|&s| self.slot_name(s) == name)
     }
 
+    /// What players see the button or analog of a slot called: a second
+    /// player's by the first one's name, "Punch (player 2)".
+    pub fn input_label(&self, slot: Slot) -> String {
+        let c = self.controls;
+        let own = |s: Slot| match s {
+            Slot::Button(i) => c.buttons[i].label(),
+            Slot::Axis(i) | Slot::Neg(i) | Slot::Pos(i) => c.analogs[i].label(),
+            _ => String::new(),
+        };
+        let first = self.role_slot(slot).filter(|r| r.player == 2).and_then(|r| {
+            let one = profile::RoleSlot { player: 1, ..r };
+            self.slots.iter().map(|s| s.0).find(|&s| self.role_slot(s) == Some(one))
+        });
+        first.map_or_else(|| own(slot), |s| format!("{}{PLAYER_2}", own(s)))
+    }
+
     /// What players see the slot called.
     pub fn label(&self, slot: Slot) -> String {
         let c = self.controls;
         let player = |i: usize| if c.guns.len() > 1 && i > 0 { format!(" (player {})", i + 1) } else { String::new() };
         match slot {
-            Slot::Button(i) => c.buttons[i].label(),
-            Slot::Axis(i) => format!("{} (axis)", c.analogs[i].label()),
-            Slot::Neg(i) => format!("{} −", c.analogs[i].label()),
-            Slot::Pos(i) => format!("{} +", c.analogs[i].label()),
+            Slot::Button(_) => self.input_label(slot),
+            Slot::Axis(_) => format!("{} (axis)", self.input_label(slot)),
+            Slot::Neg(_) => format!("{} −", self.input_label(slot)),
+            Slot::Pos(_) => format!("{} +", self.input_label(slot)),
             Slot::Reload(i) => format!("{}{}", c.guns[i].reload_label(c), player(i)),
             Slot::PadFire => "Fire (pad crosshair)".into(),
             Slot::PadReload => format!("{} (pad crosshair)", c.guns[0].reload_label(c)),
