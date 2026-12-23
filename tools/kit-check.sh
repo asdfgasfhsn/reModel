@@ -16,7 +16,7 @@ PAT='\.painter(_at)?\(|layer_painter|allocate_(exact_size|space|rect|painter|ui|
 pages() {
     git ls-files --cached --others --exclude-standard \
         "$SRC/menu.rs" "$SRC/menu/*.rs" "$SRC/pages.rs" "$SRC/pages/*.rs" "$SRC/launcher.rs" "$SRC/launcher/*.rs" \
-        "$SRC/netpage.rs" "$SRC/photo.rs" "$SRC/photo/*.rs" |
+        "$SRC/netpage.rs" "$SRC/photo.rs" "$SRC/photo/*.rs" "$SRC/figure.rs" |
         grep -v '/tests\.rs$' | sort -u
 }
 # Every drawing line as "file<TAB>line", sorted, repeats kept.

@@ -163,7 +163,8 @@ next `Screen` says so.
   over the help); while the focused row is there, at the top.
 - `Page::figure` keeps room at the detail panel's top; what you gave
   `Kit::set_figure` draws there. It is absent at 4:3. `Page::meters_folded`
-  leaves the meters out of the panel.
+  leaves the meters out of the panel, `Page::meters_folded_narrow` out of the
+  foot at 4:3 (set it for a whole tab, or the list moves with the focus).
 - `Kit::set_picture` gives the kit the textures that a preview or a save slot
   names by number.
 - `Kit::focus(id)` focuses a row, device card or slot when its page is next
@@ -243,6 +244,8 @@ no widget of its own and names no colour or font size: `make kit-check` (part
 of `make check`) fails if it does. The lines that the pages older than the kit
 draw with are listed in `tools/kit-baseline.txt`, and lines only leave it
 (`tools/kit-check.sh --update` after removing drawing code).
+`figure.rs`, the device pictures, is watched too: what it draws today is
+listed, and a page gets a picture through `Page::figure`.
 
 ## Alignment
 
