@@ -141,6 +141,19 @@ fn keyboard(rows: &[Bind], lit: impl Fn(&Bind) -> bool) -> Figure {
     Figure { keys, loose, ..Figure::default() }
 }
 
+/// "Views" for "Next view" and the view buttons together: the line has room
+/// for little.
+fn views(mut names: Vec<String>) -> Vec<String> {
+    let view = |n: &String| n.starts_with("View ");
+    let next = |n: &String| n == "Next view";
+    if names.iter().any(view) && names.iter().any(next) {
+        let at = names.iter().position(|n| view(n) || next(n)).unwrap_or(0);
+        names.retain(|n| !view(n) && !next(n));
+        names.insert(at, "Views".into());
+    }
+    names
+}
+
 /// "Gear 1 to 4" for four names that count up.
 fn runs(names: Vec<String>) -> Vec<String> {
     let split = |n: &str| {
@@ -198,7 +211,7 @@ fn device(v: &View, art: Art, rows: &[Bind], lit: impl Fn(&Bind) -> bool, listen
         }
     }
     let note = matches!(art, Art::Twin | Art::Arcade).then_some("The game's actions; your buttons may sit elsewhere.");
-    Figure { art: Some(art), marks: marks.marks(), loose: runs(loose), note, ..Figure::default() }
+    Figure { art: Some(art), marks: marks.marks(), loose: views(runs(loose)), note, ..Figure::default() }
 }
 
 /// Whether what a row has is pressed or moved now.

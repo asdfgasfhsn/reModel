@@ -3020,7 +3020,8 @@ keyboard was used last.) While it is on:
 - **d-pad down** is Service (next item) and **A** is Test (choose). These two
   inputs go to the switches only, not to the game's usual bindings for them.
 - Everything else on the pad passes through unchanged, which the games with
-  their own test controls need (the table below).
+  their own test controls need (the table below). Where Y is
+  [Next view](#next-view), here it presses view 1's button.
 - **B** ends the mode (so does **Esc**, on the keyboard). It also ends when the
   Esc menu opens, when the game is reset, and when the session ends (Back to
   games, a new game). The player does not try to detect the game leaving its
@@ -3034,7 +3035,7 @@ is `crates/romset/src/operator.rs`):
 | Games | Moves with | In operator mode |
 |---|---|---|
 | Most (33 of 34 open it with Test) | Service next, Test choose | d-pad down and A are Service and Test |
-| `daytona`, `vcop`, `desert` | Service and Test, **and** their view buttons and Start | the same, and the pad's view buttons and Start pass through |
+| `daytona`, `vcop`, `desert` | Service and Test, **and** their view buttons and Start | the same, and the pad's view buttons (Y as view 1) and Start pass through |
 | `zerogun`, `pltkids` (the Psikyo program) | the stick and the fire button | no remap: the pad is the game's. The bar says "Move with the stick, choose with fire, B Done" |
 | `bel` | Service and Test, but Test is only taken on some attract screens | as most; the bar adds "If nothing happens, try again from the title screen" |
 
@@ -3141,6 +3142,27 @@ bookkeeping, so mixing it with an older state could confuse a game. A file that 
 size of the store, or (for `daytona` and `von`, whose record is described)
 whose checksum is wrong, is ignored with a line in the log and the game
 starts from its defaults.
+
+### Next view
+
+`daytona` has a button for each of its four views and `desert` one for each
+of three. **Next view** presses them in turn: the pad's Y (or what it is
+called on the pad) and G on the keyboard, in those two games. The views' own
+buttons are rows too, on the keys (V, B, N, M) and with nothing on the pad
+until you bind one; a View 1 you had bound yourself stays as you set it.
+
+The next press goes to the view after the one last chosen by any of these.
+`daytona` and `desert` light the chosen view's lamp, which reModel also goes
+by, so the first press is right after a loaded state. It is an ordinary
+press of the game's own view button, held four frames, so recordings,
+replays and other machines in link or network play see nothing else. In the
+[operator menu](#operator-test-menu) Y is view 1's button, as the test menu
+reads it.
+
+Over all driving games (Settings with no game open) the row is **Next view**
+too, and in `controls/kind-driving.txt` it is `nextview` (below). Other games
+with a view button have one that steps by itself (`srallyc`, `overrev`,
+`sgt24h`), or two that step in and out (`indy500`, `stcc`).
 
 ### Digital steering
 
@@ -3249,7 +3271,7 @@ gearbox (MT), which the shift buttons step through.
 | steer (`wheel`) | Left, Right | left stick, d-pad |
 | gas, brake | Up, Down | right trigger, left trigger |
 | shift up, shift down | A, Z | right shoulder or B, left shoulder or X |
-| view 1, view 2 | V, B | Y, A |
+| view in, view out (`view1`, `view2`) | V, B | Y, A |
 
 The wheel's force feedback board is commanded every frame but the game
 never checks its reply; reModel keeps the commands
@@ -3906,7 +3928,19 @@ has no picture.
 - The live meters are under the help while the focused row is an axis.
 - At 4:3 there is no panel and no picture: with it the list would show fewer
   than five rows. The meters are under the list there, but on the Pad tab
-  only while a row waits for an input.
+  only while a row waits for an input, or the pad is tried.
+
+**Try the pad** (the Pad tab, and the Steering feel and Triggers and sticks
+pages, while a pad is connected) shows what the pad sends without it moving
+anything: the meters have every stick and trigger, and what is pressed glows
+on the picture. Until it ends nothing from any controller moves the menu or
+changes a tab, Guide and Start with Select included. Hold B (by the pad's own
+name: Circle on a PlayStation pad) for about a second to end it; a short
+press only shows. Esc on the keyboard ends it too, as do unplugging the pad,
+leaving the window and leaving the page. **Try the device** is the same for a
+wheel or other named device, on the first tab and on Wheel tuning. (The
+set-up steps need no such thing: what they measure is a named device, which
+never moves the menu.)
 
 The art is `crates/play/assets/controls/` (original, with its prompts in its
 README); the parts' places are in `figure.rs`, what goes on them in
@@ -4180,7 +4214,7 @@ names that mean the same in all of them:
 
 | File | Names |
 |---|---|
-| `kind-driving.txt` | `steer`, `gas`, `brake`, `shiftup`, `shiftdown`, `gear1` to `gear4`, `neutral`, `view1` to `view4` |
+| `kind-driving.txt` | `steer`, `gas`, `brake`, `shiftup`, `shiftdown`, `gear1` to `gear4`, `neutral`, `nextview`, `view1` to `view4` |
 | `kind-handlebar.txt` | `steer`, `gas`, `brake`, `shiftup`, `shiftdown`, `view1` |
 | `kind-stick-and-buttons.txt` | `up`, `down`, `left`, `right`, `button1` to `button3`; the same with `p2.` before them for player 2 |
 | `kind-twin-stick.txt` | `left.up`, `left.down`, `left.left`, `left.right`, `left.button1`, `left.button2`; the same with `right.` |

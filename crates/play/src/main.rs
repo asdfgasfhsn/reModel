@@ -5285,6 +5285,7 @@ impl Play {
         let (joy, wheel) = ((!self.menu.open).then_some(&self.joy), self.values.wheel);
         let Some(s) = &mut self.session else { return };
         s.machine.bus.gear.gate = self.values.gear_gate;
+        s.machine.bus.view.plain = self.operator.is_some();
         if let Some(l) = s.link.as_mut() {
             // Link play: each player drives their machine, by their seat's devices.
             let tuning = self.values.tuning.with_feel_bypassed(self.steer_ab);
@@ -8792,6 +8793,9 @@ impl ApplicationHandler<Wake> for Play {
                 if let (false, Some(m)) = (*f, &mut self.photo) {
                     m.drag = None;
                 }
+                if !*f {
+                    self.menu.pages.end_try();
+                }
                 if *f {
                     self.last_input = Instant::now();
                 }
@@ -8837,7 +8841,7 @@ impl ApplicationHandler<Wake> for Play {
         }
         // Remapping: the next key binds (Esc cancels), and doesn't reach the
         // menu.
-        if self.menu.pages_listen() {
+        if self.menu.pages_listen() && !self.menu.pages_tries() {
             let event_copy = event.clone();
             if let WindowEvent::KeyboardInput { event, .. } = &event {
                 if event.state == ElementState::Pressed && !event.repeat {
@@ -10383,6 +10387,46 @@ mod menu_close_tests {
         if !r.play.pages_input(ev, Src::Player, at) {
             r.play.pad_event(ev, true, at);
         }
+    }
+
+    /// A controller being tried moves nothing: not the menu, not its tabs.
+    /// B held ends it, B let go soon does not.
+    #[test]
+    fn a_tried_controller_moves_nothing_until_b_is_held() {
+        use gilrs::{Axis, Button};
+        use pad::Event::{Axis as Moved, Pressed, Released};
+        let mut r = Rig::new();
+        plug(&mut r);
+        open_settings(&mut r);
+        r.play.menu.pages.open(pages::Section::Controls, true);
+        r.play.menu.pages.controls_tab(0);
+        r.frame(None);
+        r.play.menu.pages.focus("try-device");
+        r.frame(None);
+        r.pad(Button::South);
+        assert!(r.play.menu.pages_tries() && r.play.menu.pages_listen_pad());
+        let now = Instant::now();
+        let at = r.play.menu.pages.on().2.map(String::from);
+        for b in [Button::LeftTrigger2, Button::RightTrigger, Button::DPadDown, Button::South, Button::Mode] {
+            give(&mut r, Pressed(b), now);
+            give(&mut r, Released(b), now);
+        }
+        give(&mut r, Moved(Axis::LeftStickY, -1.0), now);
+        give(&mut r, Pressed(Button::East), now);
+        r.frame(None);
+        give(&mut r, Released(Button::East), now);
+        r.frame(None);
+        assert!(r.play.navs.is_empty() && r.play.pad_nav.repeat(now + Duration::from_secs(2)).is_none());
+        assert!(r.play.menu.open && r.play.menu.pages_tries());
+        assert_eq!(r.play.menu.pages.on().2.map(String::from), at);
+        assert_eq!(r.play.menu.pages.on_controls_tab(), 0);
+        let long = now.checked_sub(Duration::from_secs(2)).unwrap();
+        give(&mut r, Pressed(Button::East), long);
+        r.frame(None);
+        assert!(!r.play.menu.pages_tries(), "ended");
+        give(&mut r, Released(Button::East), now);
+        r.frame(None);
+        assert!(r.play.menu.on_pages(), "letting go of it is no Back");
     }
 
     #[test]

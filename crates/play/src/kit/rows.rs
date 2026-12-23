@@ -5,7 +5,7 @@ use super::field::{field, field_id};
 use super::grid::{self, Style};
 use super::log::{self, Role};
 use super::pen::{self, look, At, Face, Pen};
-use super::spec::{Control, Row, Scope, Slider};
+use super::spec::{Control, Ends, Row, Scope, Slider};
 use super::state::{Hit, Open, Source, WAIT};
 use super::{Cx, Event, Value};
 use egui::{pos2, vec2, Id, Rect, Sense, Ui};
@@ -211,7 +211,7 @@ pub(super) fn row(cx: &mut Cx, ui: &mut Ui, row: &Row, style: Style, rect: Rect)
             let same = |x: &&(String, f64, String)| x.0 == row.id && x.2 == l.prompt;
             let since = cx.st.listening.as_ref().filter(same).map_or(cx.time, |x| x.1);
             let left = (WAIT - (cx.time - since)).ceil().clamp(0.0, WAIT);
-            Some(format!("{} {left}", l.prompt))
+            Some(if l.ends_with == Ends::Never { l.prompt.clone() } else { format!("{} {left}", l.prompt) })
         }
         _ => None,
     };

@@ -113,5 +113,6 @@ const CONTROLS: Controls = Controls {
     // One coin and start, a shot at EASY on the mission select, then aim at
     // the middle and either side in turn and fire every 4 frames.
     shifter: None,
+    view_cycle: None,
     coin_start: "coin1@1100-1104,start@1250-1254,gun1=140:180@1260-1500,trigger1@1300-1400/20,gun1=248:190@1500-6400,gun1=120:220@1580-6400/120,gun1=380:220@1640-6400/120,trigger1@1500-6400/4",
 };

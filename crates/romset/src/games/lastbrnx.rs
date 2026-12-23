@@ -110,5 +110,6 @@ const CONTROLS: Controls = Controls {
     // One coin, start, then punch and kick every half second: that takes
     // the first fighter (Yusaku) and fights Tommy in stage 1.
     shifter: None,
+    view_cycle: None,
     coin_start: "coin1@1100-1104,start@1250-1254,punch@1400-99999/30,kick@1415-99999/30",
 };

@@ -119,6 +119,7 @@ const CONTROLS: Controls = Controls {
     analogs: &[],
     guns: &[],
     shifter: None,
+    view_cycle: None,
     // One coin and start (the fighter select's timer picks the gunship),
     // then shoot every 8 frames and bomb every 400.
     coin_start: "coin1@1100-1104,start@1250-1254,shot@1400-99999/8,bomb@1900-99999/400",

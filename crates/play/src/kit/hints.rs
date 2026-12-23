@@ -2,7 +2,7 @@
 //! it.
 
 use super::bar::{cap, Cap, Hint, Rank};
-use super::spec::{BackTo, Control, Layout, ListItem, Over, Row, Scope, StepBack};
+use super::spec::{BackTo, Control, Ends, Layout, ListItem, Over, Row, Scope, StepBack};
 use super::{Press, Source};
 
 /// The hint bar's entries and the note at its right.
@@ -68,6 +68,14 @@ pub fn bar(layout: &Layout, over: Option<&Over>, focused: Focused, source: Sourc
         Waiting::No => {}
     }
     if let Focused::Row(Row { control: Control::Binding { listening: Some(l), .. }, .. }) = focused {
+        if l.ends_with == Ends::Never {
+            h.push(match l.hold_back {
+                true => hint(vec![Cap::B], "Hold to end", Some(Press::Back), Rank::Last),
+                false => back("End"),
+            });
+            out.note = "Nothing moves the menu until it ends".into();
+            return out;
+        }
         h.push(hint(vec![Cap::Key(l.ends_with.words())], "sets it", None, Rank::Normal));
         if pad && l.hold_back {
             h.push(hint(vec![Cap::B], "Hold to cancel", Some(Press::Back), Rank::Last));

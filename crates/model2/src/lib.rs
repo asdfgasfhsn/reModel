@@ -433,6 +433,8 @@ impl Machine {
             return Err("save state has trailing data".into());
         }
         self.frames = self.bus.frames;
+        // (The view chosen is not in a state.)
+        self.bus.view.forget();
         self.forget_ram_code();
         Ok(())
     }

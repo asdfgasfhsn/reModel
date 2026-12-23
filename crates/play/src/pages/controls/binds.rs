@@ -151,7 +151,7 @@ fn group(role: RoleRef, two: bool) -> String {
     match kind {
         K::Steer | K::Gas | K::Brake | K::ShiftUp | K::ShiftDown => "Driving".into(),
         K::Gear(_) | K::Neutral => "Gear lever".into(),
-        K::View(_) => "Views".into(),
+        K::NextView | K::View(_) => "Views".into(),
         K::Lever(_) | K::StickX | K::StickY | K::Action(_) => whose("stick"),
         K::Button(_) => whose("buttons"),
         K::LeftLever(_) | K::LeftButton(_) => "Left stick".into(),

@@ -166,6 +166,7 @@ pub(super) const CONTROLS: Controls = Controls {
     ],
     guns: &[],
     shifter: None,
+    view_cycle: None,
     // One coin is a credit, and the game goes straight to the slider's
     // instructions; START skips them. The course and gearbox selects time
     // out to LAXEY COAST and AT.

@@ -70,6 +70,10 @@ loose in `rom/srallyc/`): attract, car and course select, and races.
   left and higher right; the pedals are `0x00` released and `0xFF`
   pressed. The default keys are stcc's: arrows to steer, accelerate and
   brake, Enter to start, C to coin, V for the view.
+- *Confirmed (by running it, `make run` snapshots, 2026-12-23):* the one view
+  button steps by itself between two views, from the driver's seat (with the
+  mirror, the one the race starts in) to the chase view and back, a press
+  each.
 - *Confirmed (the game's input polling, and driving a manual car):* the
   **shift lever** is an H gate, port 1 bits 4-6 read as a code the game
   turns into a gear with a table: 1st is `0x40`+`0x10`, 2nd `0x40`+`0x20`,
