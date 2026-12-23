@@ -810,6 +810,26 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    /// The screen filter and its controls are saved for a place and undone
+    /// together.
+    #[test]
+    fn a_screen_filter_is_saved_for_a_kind_and_undone() {
+        let d = folder("scoped-filter");
+        let mut s = kept_in(&d);
+        let keys = crate::settings::filter_row_keys(gpu::Filter::ArcadeCrt);
+        let v = with(&[("shader", "arcade-crt"), ("shader.arcade-crt.curve", "20")]);
+        let r = s.save_at(DAYTONA, DRIVING, keys, &v, true).unwrap();
+        let file = text(&d, "scopes/kind-driving.txt");
+        assert!(file.contains("shader = arcade-crt") && file.contains("shader.arcade-crt.curve = 20"), "{file}");
+        let got = s.resolve("srallyc").0.screen_filter();
+        assert_eq!((got.filter, got.curve, got.scanlines), (gpu::Filter::ArcadeCrt, 20, 80));
+        assert_eq!(s.resolve("vf2").0.shader, gpu::Filter::Off);
+        s.undo(&r).unwrap();
+        assert_eq!(s.resolve("srallyc").0.screen_filter(), gpu::ScreenFilter::OFF);
+        assert!(!text(&d, "scopes/kind-driving.txt").contains("shader"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
     #[test]
     fn a_picture_style_replaces_the_rows_beside_the_old_one() {
         let mut s = Settings { no_write: true, ..Settings::default() };
