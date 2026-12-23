@@ -15,6 +15,7 @@ pub fn bumps(id: &str) -> Bumps {
         "overrev" | "overrevb" => OVERREV,
         "sgt24h" => SGT24H,
         "rchase2" => RCHASE2,
+        "motoraid" => MOTORAID,
         _ => Bumps::NONE,
     }
 }
@@ -32,6 +33,7 @@ const INDY500: Bumps = Bumps {
         strength: LIGHT,
     }],
     jolts: Jolts::Silent,
+    and_while: None,
 };
 
 /// Every new touch of a wall or bank sets `0x2142C8` to 1, however light; a
@@ -46,6 +48,7 @@ const SRALLYC: Bumps = Bumps {
         Bump { name: "car", at: 0x20_afa4, size: 4, when: When::Restarts(30), only_while: SPEED, strength: LIGHT },
     ],
     jolts: Jolts::Silent,
+    and_while: None,
 };
 const SPEED: Option<u32> = Some(0x20_b0b4);
 
@@ -61,6 +64,7 @@ const STCC: Bumps = Bumps {
         Bump { name: "car", at: 0x20_accc, size: 4, when: When::Starts, only_while: None, strength: LIGHT },
     ],
     jolts: Jolts::Grade,
+    and_while: None,
 };
 
 /// `0x595A45` is 2 for the frame of any blow, a wall's or a car's.
@@ -75,6 +79,7 @@ const OVERREV: Bumps = Bumps {
         Bump { name: "crash", at: 0x59_5a96, size: 1, when: When::Reaches(10), only_while: None, strength: 1.0 },
     ],
     jolts: Jolts::Silent,
+    and_while: None,
 };
 
 /// For the player's car, the 14th of 14: `0x52C078` is what the game's own
@@ -91,6 +96,7 @@ const SGT24H: Bumps = Bumps {
         Bump { name: "crash", at: 0x52_bb74, size: 4, when: When::Becomes(0xa0_1208), only_while: None, strength: 1.0 },
     ],
     jolts: Jolts::Silent,
+    and_while: None,
 };
 
 /// `0x501E70` is player 1's health, a byte, 208 when full; half of its falls
@@ -114,8 +120,36 @@ const RCHASE2: Bumps = Bumps {
         Bump { name: "shake", at: 0x50_1ec8, size: 4, when: When::Becomes(5), only_while: RIDING, strength: LIGHT },
     ],
     jolts: Jolts::Silent,
+    and_while: None,
 };
 const RIDING: Option<u32> = Some(0x50_1f38);
+
+/// `0x57BB6C`, a byte in the player's bike's record (`0x57B89C` on): bit 0 is
+/// set in a frame that hits a wall, bits 1 to 4 hold the number of a bike it
+/// touches. `0x57B930` is the speed, 0 in the attract race, whose own bikes
+/// use this memory; `0x517BC0` the race clock, 0 as the bike is chosen. The game sends its board nothing.
+const MOTORAID: Bumps = Bumps {
+    list: &[
+        Bump {
+            name: "wall",
+            at: 0x57_bb6c,
+            size: 1,
+            when: When::Sets(1),
+            only_while: Some(0x57_b930),
+            strength: 4.0 / 7.0,
+        },
+        Bump {
+            name: "bike",
+            at: 0x57_bb6c,
+            size: 1,
+            when: When::Sets(0x1e),
+            only_while: Some(0x57_b930),
+            strength: LIGHT,
+        },
+    ],
+    jolts: Jolts::Silent,
+    and_while: Some(0x51_7bc0),
+};
 
 #[cfg(test)]
 mod tests {
@@ -125,7 +159,9 @@ mod tests {
     #[test]
     fn lists_belong_to_games_that_rumble() {
         let all = || crate::games::ALL.iter().chain(crate::games::IN_PROGRESS);
-        for id in ["srallyc", "srallycb", "srallyp", "indy500", "stcc", "overrev", "overrevb", "sgt24h", "rchase2"] {
+        for id in [
+            "srallyc", "srallycb", "srallyp", "indy500", "stcc", "overrev", "overrevb", "sgt24h", "rchase2", "motoraid",
+        ] {
             assert!(crate::games::find(id).is_ok_and(|g| g.force_feedback.is_some()), "{id}");
             assert!(!bumps(id).list.is_empty(), "{id}");
         }
@@ -138,7 +174,9 @@ mod tests {
                 // going to 0 must not be one, and then none is needed.
                 match b.when {
                     When::Restarts(_) => assert!(b.only_while.is_some(), "{} {}", g.id, b.name),
-                    When::Becomes(v) | When::Reaches(v) | When::Falls(v) => assert!(v > 0, "{} {}", g.id, b.name),
+                    When::Becomes(v) | When::Reaches(v) | When::Falls(v) | When::Sets(v) => {
+                        assert!(v > 0, "{} {}", g.id, b.name)
+                    }
                     When::Starts => {}
                 }
             }
