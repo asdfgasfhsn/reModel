@@ -1605,10 +1605,20 @@ impl Renderer {
         }
     }
 
-    /// Start temporal accumulation again from the next frame (a jump in
-    /// the picture the motion data doesn't know of: a state load, another
-    /// machine shown, a game start).
+    /// Forget the frames before the next one (a jump in the picture: a state
+    /// load, another machine shown, a game start): temporal accumulation
+    /// starts again, and so does what is followed from frame to frame for a
+    /// wide view's sides, which goes by the frame's number and would hold on
+    /// to the old state's where a load lands on the same number.
     pub fn reset_history(&mut self) {
+        self.reset_temporal();
+        self.pan = Default::default();
+        self.own_frame = None;
+    }
+
+    /// Start temporal accumulation again from the next frame, which follows
+    /// the last one all the same (a one-off picture of a running game).
+    pub fn reset_temporal(&mut self) {
         self.temporal.reset();
     }
 
@@ -1787,7 +1797,7 @@ impl Renderer {
     /// moved camera), which then decides.
     fn frame_view(&mut self, b: &BoardRef, polys: &[Poly], own: Option<OwnGeometry>, view: &View) -> View {
         use model2::video::{frame_view_with, no_scene};
-        if view.pad <= 0.0 {
+        if !view.is_wide() {
             return *view;
         }
         let planes = self.tile_cache(b.tiles, b.palette, view).planes.clone();
@@ -3624,7 +3634,7 @@ impl Renderer {
         // Tiles go through the colour tables' tile column where the board
         // lifts a black pedestal from the frame (`TileTable`).
         let mut view = view.with_black_lift(b.black > 0.0);
-        if view.pad > 0.0 {
+        if view.is_wide() {
             view.pan = self.pan.update(b.frame, b.tiles);
         }
         let view = &view;

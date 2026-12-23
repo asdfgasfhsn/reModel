@@ -127,8 +127,9 @@ around.
 
 *Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
 frames, or of the one that shows it):* the transmission select's AT and MT panels mirror
-each other about the middle and stay together. The title is a page. The black cards with
-the attract's words go on to the wide edges. (`--aspect 21:9 --hud edges`;
+each other about the middle and stay together. The title is a page, and
+the logo cards before it, without 3D, have black sides too. The black cards with the
+attract's words, over the race, go on to the wide edges. (`--aspect 21:9 --hud edges`;
 `docs/play.md` has the rules.)
 
 ## Wide views: the sky

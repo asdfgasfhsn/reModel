@@ -100,10 +100,11 @@ impl BoardFrame {
         }
     }
 
-    /// [`BoardFrame::blank`] with this tile RAM and palette RAM.
+    /// [`BoardFrame::blank`] as game frame `frame`, with this tile RAM and
+    /// palette RAM.
     #[cfg(test)]
-    pub(crate) fn with_tiles(tiles: Vec<u8>, palette: Vec<u8>) -> Self {
-        BoardFrame { tiles, palette, ..Self::blank() }
+    pub(crate) fn with_tiles(frame: u64, tiles: Vec<u8>, palette: Vec<u8>) -> Self {
+        BoardFrame { frame, tiles, palette, ..Self::blank() }
     }
 
     /// Copy `bus`'s current frame: the geometrizer's frame just finished

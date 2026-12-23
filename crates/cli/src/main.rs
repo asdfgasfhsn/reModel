@@ -4049,7 +4049,7 @@ fn run(
                 }
             }
             script.apply(m.frames, &mut m.bus);
-            if VIEW.get().is_some_and(|v| v.pad > 0.0) {
+            if VIEW.get().is_some_and(|v| v.is_wide()) {
                 *PAN.lock().unwrap() = pan.update(m.frames, m.bus.tile_ram());
             }
             if let Some(p) = pack_log.as_mut() {

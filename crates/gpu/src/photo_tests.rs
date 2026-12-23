@@ -82,7 +82,7 @@ fn a_frame_comes_back_after_a_photo_and_after_a_pack() {
         }
     }
     palette[..2].copy_from_slice(&0u16.to_le_bytes());
-    let frame = BoardFrame::with_tiles(tiles, palette);
+    let frame = BoardFrame::with_tiles(1, tiles, palette);
     let (w, h) = (160u32, 90u32);
     let view = View::new(h as usize, w as f32 / h as f32, Hud::Edges);
     let format = wgpu::TextureFormat::Rgba8Unorm;
@@ -117,6 +117,36 @@ fn a_frame_comes_back_after_a_photo_and_after_a_pack() {
     assert!(draw(&mut gpu) != first, "the pack's image is drawn");
     gpu.set_pack(None);
     assert!(draw(&mut gpu) == first, "after a pack");
+}
+
+/// A map passing scroll zero goes on past the sides; after a state load that
+/// lands on the same frame number the same picture is a page, not the old
+/// state's pan.
+#[test]
+fn a_load_at_the_same_frame_forgets_the_pan() {
+    let Some(mut gpu) = Renderer::for_test() else { return };
+    let (w, h) = (160u32, 90u32);
+    let view = View::new(h as usize, w as f32 / h as f32, Hud::Edges);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let target = texture(&gpu, format, w, h).create_view(&Default::default());
+    let pan = |gpu: &mut Renderer, frame: u64, scroll: u8| {
+        let mut tiles = vec![0u8; 0x20_0000];
+        // Plane B's two maps, scrolled sideways.
+        (tiles[0xa004], tiles[0xa006]) = (scroll, scroll);
+        let f = BoardFrame::with_tiles(frame, tiles, vec![0; 0x2_0000]);
+        gpu.present_board(&f, None, None, &view, &target, format, (0, 0));
+        gpu.tile_cache.as_ref().expect("a wide view keeps the planes").pan
+    };
+    let still = pan(&mut gpu, 6, 0);
+    pan(&mut gpu, 7, 2);
+    let passing = pan(&mut gpu, 8, 0);
+    assert_ne!(passing, still, "panning through zero");
+    // A one-off picture goes on from the last frame.
+    gpu.reset_temporal();
+    assert_eq!(pan(&mut gpu, 8, 0), passing);
+    gpu.reset_history();
+    assert_eq!(pan(&mut gpu, 8, 0), still, "after a load");
+    assert!(gpu.own_frame.is_none());
 }
 
 #[test]
