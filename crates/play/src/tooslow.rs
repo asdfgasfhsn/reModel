@@ -52,7 +52,7 @@ impl Watch {
     ) -> Option<Slow> {
         let times = std::mem::take(&mut self.times);
         let before = std::mem::replace(&mut self.before, running.then_some(now));
-        let Some(before) = before.filter(|_| running) else { return None };
+        let before = before.filter(|_| running)?;
         self.redraw(filter, refresh.as_secs_f32() * 1000.0, &times, now - before > late_after)
     }
 
