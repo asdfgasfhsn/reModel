@@ -1851,9 +1851,11 @@ impl Renderer {
     /// exactly `layers_2d`.
     pub fn layers_2d(&mut self, tiles: &[u8], palette: &[u8], view: &View, has_3d: bool) -> Layers2d {
         let pack_tiles = self.pack.as_ref().is_some_and(|p| p.has_tiles());
-        let planes = pack_tiles.then(|| self.tile_cache(tiles, palette, view).planes.clone());
-        let mut layers = match (self.pack.as_mut(), &planes) {
-            (Some(pack), Some(planes)) => self.tiles.layers(
+        // The planes the polygons' HUD layout was made from, where it was.
+        let planes = (pack_tiles && has_3d && model2::video::HudLayout::needed(view))
+            .then(|| self.tile_cache(tiles, palette, view).planes.clone());
+        let mut layers = match self.pack.as_mut() {
+            Some(pack) if pack_tiles => self.tiles.layers(
                 &self.device,
                 &self.queue,
                 pack.as_mut(),
@@ -1861,7 +1863,7 @@ impl Renderer {
                 palette,
                 view,
                 has_3d,
-                planes,
+                planes.as_deref(),
                 self.log.as_mut(),
             ),
             _ => model2::video::layers_2d(tiles, palette, view, has_3d),

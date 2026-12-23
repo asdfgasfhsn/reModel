@@ -233,7 +233,7 @@ impl Tiles {
         palette: &[u8],
         view: &View,
         has_3d: bool,
-        planes: &video::Planes,
+        planes: Option<&video::Planes>,
         mut log: Option<&mut PackLog>,
     ) -> Layers2d {
         self.frame += 1;
@@ -387,16 +387,8 @@ impl Tiles {
         };
         let regions = set.as_deref().map(|s| (s, &mut slice_cell as &mut dyn FnMut(&Slice) -> Option<u16>));
         let mut uses = log.is_some().then(TileUses::default);
-        let layers = video::layers_2d_replaced_logged(
-            tiles,
-            palette,
-            view,
-            has_3d,
-            &mut cell,
-            regions,
-            uses.as_mut(),
-            Some(planes),
-        );
+        let layers =
+            video::layers_2d_replaced_logged(tiles, palette, view, has_3d, &mut cell, regions, uses.as_mut(), planes);
         if let (Some(log), Some(uses)) = (log.as_mut(), uses) {
             let mut recs = recs.into_inner();
             // The pixels each pattern covered, from the map entries.
