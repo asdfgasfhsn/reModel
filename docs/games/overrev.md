@@ -181,7 +181,8 @@ The player's car record is at `0x595A40` (car 0, `0x2BC` bytes a car). *Confirme
 - **Any blow** sets bit 1 of the byte at `0x595A45` for one frame: a wall (`0x503C80`) or another car (`0x501FD4`,
   looked at in pictures: into the back of one, 187 to 126 km/h, and three times into a rear corner at an angle,
   such as 192 to 157 km/h).
-- **Walls** also set `0x595A96`, the frames the car shakes, from the angle of the hit and the speed: 6 to 13 seen,
+- **Walls** also set `0x595A96`, the frames the car shakes, from the angle of the hit and the speed: 6 to 24 seen (over 13 in
+  slow hits too, so the count does not follow the speed alone),
   counted down to 0. A wall takes a quarter of the speed whatever its size. A car sets no shake.
 - `0x595A94` is set to 30 with the hit's sound (one of four by speed) and counts down; a car makes no new sound before 0.
 - In 8,000 frames of the attract loop there was no shake and no sound; the byte at `0x595A45` does take the value 4, with the clock

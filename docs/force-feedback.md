@@ -147,10 +147,9 @@ cabinet's behaviour can say whether a `0x6x` is a push or a damper.
 
 ## 4. Settings (proposed)
 
-`force_feedback`: `off` (default), `rumble` (pads), `wheel` (later);
+`force_feedback`: `off` (the default until 0.23.0, now `rumble`), `rumble` (pads), `wheel` (later);
 `ff_gain` 0-100%; `ff_device` (auto: the pad driving the cabinet); `ff_menus`
-off. Per-game override because the level scales differ by game. Off by
-default: nothing is sent to a device unless asked.
+off. Per-game override because the level scales differ by game.
 
 ## 5. What only a wheel can test
 
@@ -168,7 +167,8 @@ without error.
 
 ## 6. Stage 1: pad rumble (built)
 
-Off by default; `force_feedback = rumble` and `ff_gain` in the settings
+On by default since 0.23.0, for gamepads (a wheel or stick set up as such is
+never made to rumble); `force_feedback = off|rumble` and `ff_gain` in the settings
 (per game or for all games), `--force-feedback`, `--ff-gain` and
 `--ff-log FILE` on the command line; how to use it is in docs/play.md,
 "Rumble". The pieces:
@@ -259,7 +259,7 @@ for a line that touches nothing (gas at `0x60` and `0x80`), the same commands be
 | Careful, `0x60`, 4,608 frames | 2/0/0 | 2, both at the first touch | 2, one a touch; the 53 s between them silent |
 | Careful, `0x80`, 3,552 frames | 8/5/0 | 5 | 10, each at a touch |
 
-(Touches close together make one rumble.) Not felt on a pad yet.
+(Touches close together make one rumble.) The levels were played with a DualShock 4 by the owner on 2026-12-23 and kept; not every case was tried on its own.
 
 *Other sets:* `srallycb` and `srallyp` share `srallyc`'s list. `srallycb`'s program differs in a few words, and the run at gas `0xB8` hits
 the same cars at the same frames. `srallyp` has the same bump code at the same addresses, and
@@ -269,7 +269,7 @@ are commands, and are played as before.
 
 `indy500`, *a long scrape*: along a wall the kicks come for 24 frames of about every 28, which was an almost unbroken
 rumble at 0.7 to 0.85 of the motors for up to 16 s. After a second of it (`SCRAPE_FRAMES`) the motors go down to 0.6 of that,
-0.42 to 0.51, until there have been 20 frames without a kick; a GUESS, not felt. Four runs of 9,000 frames that scrape a lot
+0.42 to 0.51, until there have been 20 frames without a kick; a GUESS. Four runs of 9,000 frames that scrape a lot
 (gas and wheel `0xFF`/`0x80`, `0xC0`/`0x7C`, `0x90`/`0x78`, `0xD8`/`0x70`): rumbles 102, 88, 87, 167 before the car bump and
 103, 88, 87, 168 after; of the time 27, 24, 15, 32% rumbles, now 5, 8, 6, 7% of it at the full level. No frame of
 them rumbles more than 12 frames after a touch. One search for cars, 690 frames: 6 car contacts, rumbles 4 before, 6 after.
@@ -297,7 +297,7 @@ within 4 frames of a wheel change under the limit for a fast turn), grass, or `s
 `overrevb` shares `overrev`'s list: full gas gives the same three hits with the same sizes, within a frame. `stcca` and `stccb` have none: those
 addresses hold something else there; their jolts play as before.
 
-Not felt on a pad yet.
+The levels were played with a DualShock 4 by the owner on 2026-12-23 and kept; not every case was tried on its own.
 
 Before and after the rule of events, on the same recorded commands (frames 2300-8000 of two runs each, full gas and
 a wheel turned at random but smoothly, so a clumsy driver who hits a lot):
@@ -356,10 +356,13 @@ kerb with level 0, which plays nothing (section 7.2).
 - `--ff-log` writes a line for every frame with ground, ending
   `ground=LEFT/RIGHT level=N`.
 
+Left alone, none of the six games rumbles: attract for about 9,900 frames of each (2026-12-23, `--ff-log` with
+no input) had no frame with a motor on.
+
 Measured (`remodel-play --ff-log`, Beginner course, a scripted driver's inputs, 2026-12-23):
 a lap kept on the road (3,400 frames, frames 2400-5800, 225 km/h) had no ground rumble; one
 driven 8 units further to the inside had 258 frames of it (7.6%) in three stretches, exactly
-the frames on which a wheel's word had grass or kerb. **Not felt on a pad.**
+the frames on which a wheel's word had grass or kerb. Played with a DualShock 4 on 2026-12-23 and kept.
 
 `srallyc` and `indy500` list grass only, at level 1. In `srallyc` sand, dirt and tarmac are what the stages are made of,
 and water sends the drive board nothing, so they are silent. The share of frames (2791 on, 9,000-frame runs of section 7.8's kind) with a
@@ -396,7 +399,8 @@ macOS rumble ("Later: macOS rumble", below).
 - gilrs' force feedback is on by default and the thread then sends zero
   rumble 20 times a second to every FF pad for the process's life. The player
   builds gilrs with `with_force_feedback(false)` unless some setting layer has
-  `force_feedback = rumble`, so with the default nothing is sent. Once
+  `force_feedback = rumble` by name; with the default, the first game that has
+  rumble builds the second gilrs below, so other games send a pad nothing. Once
   rumble has been used in a session the library's thread runs until the
   player quits: gilrs 0.11 has no way to stop it (`ff::server::run` is an
   unconditional loop and `Gilrs` has no `Drop`), so the second gilrs is built
@@ -630,6 +634,26 @@ ones, `srallyc` ignored crashes and had the sides swapped, `stcc` buzzed through
 | Super GT 24h's walls | `sgt24h`, `coin-start` (right, from 3210) or `coin-start,wheel=0x60@2700-2760` (left, from 2892), 3500, `touch=0x52c078:i32 sound=0x52bb74:u32 v=0x51119c:u16` |
 | Super GT 24h, cars | `sgt24h`, `coin-start,gas=0xff@2300-9000`, 5000, the same columns: cars touch the player's at 4523, 4565, 4662, 4809 |
 | Manx TT, leaning | `manxtt`, `coin-start,throttle=0xff@2300-9000,bank=0x30@3300-3450,bank=0xd0@3600-3750`, 5500 |
+
+The drives of `stcc` and `overrev` in section 6 that need a steered line. The wheel is `FRAME:TARGET` in hex: from that
+frame it moves 4 a frame towards the target, from `0x80` (`w += max(-4, min(4, goal - w))` once a frame, written out as
+`wheel=W@A-B`). With plain steps the `overrev` ones hit walls. Two machines gave the same contacts (frames within one,
+by how the trace counts):
+
+- `stcc`, `coin-start,gas=0xff@2300-99999`:
+  - No contact, 4,400 frames: `4015:8c 4040:9c 4190:8c 4340:9c 4365:8c`. No hit rumble; the ground rumble for 8 frames
+    from 4131.
+  - A car from the side, 7,900 frames, with `gas=0@7820-7859,gas=0@7880-7899`: `7740:74 7780:64 7800:48 7840:64`. Nine car
+    bumps, every 11 frames from 7805; the walls before are from qualifying.
+- `overrev`:
+  - No contact, 3,270 frames (a wall follows at 3277), `coin-start,gas=0@2100-99999,gas=0xff@2910-2959,gas=0xff@3210-3259`:
+    `2335:48 2360:64 2385:48 2410:80 2435:64 2460:48 2485:80 2585:8c 2610:9c 2710:80 2760:9c 2785:b8 2985:80 3085:48 3110:80
+    3210:b8`. Silent.
+  - Into the back of a car, 2,720 frames, `coin-start,gas=0@2200-99999`: `2340:48 2360:64 2380:48 2400:64 2420:48 2440:80
+    2460:64 2520:48 2540:80 2620:9c 2640:b8 2660:80`. One bump, at 2557.
+
+*Open:* `overrev`'s wall strength follows `0x595A96`, which is also high (14 to 24) in some slow hits, so those play at 1.0.
+Whether that is too strong needs a pad.
 
 ## Sources
 

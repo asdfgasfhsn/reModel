@@ -1582,9 +1582,9 @@ fn test_rumble_needs_a_pad_that_can_rumble() {
 fn rumble_strength_is_greyed_while_rumble_is_off() {
     let mut d = Desk::new("srallyc");
     rumble_page(&mut d);
+    assert_eq!(find(&mut d, "ff_gain").unavailable, None, "on by default");
+    d.settings.force_feedback = crate::ff::Mode::Off;
     assert_eq!(find(&mut d, "ff_gain").unavailable.as_deref(), Some("Rumble is off"));
-    d.settings.force_feedback = crate::ff::Mode::Rumble;
-    assert_eq!(find(&mut d, "ff_gain").unavailable, None);
 }
 
 /// Where rumble can't work (macOS) the page is still there, to say so.

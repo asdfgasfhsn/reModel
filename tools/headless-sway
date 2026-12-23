@@ -88,7 +88,8 @@ echo "headless-sway: sway $sway_pid on $display, output $mode" >&2
 status=0
 (
     cd "$work"
-    export WAYLAND_DISPLAY=$display XDG_DATA_HOME=$work/data
+    # (REMODEL_NO_RUMBLE: the pad on this machine may be in somebody's hands.)
+    export WAYLAND_DISPLAY=$display XDG_DATA_HOME=$work/data REMODEL_NO_RUMBLE=1
     unset SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE
     exec timeout -k 5 "$limit" "$@"
 ) || status=$?

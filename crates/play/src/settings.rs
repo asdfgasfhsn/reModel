@@ -1356,9 +1356,10 @@ fn write(path: &Path, text: &str) {
 }
 
 impl Settings {
-    /// Some layer (all games, a game's own, the command line) turns
-    /// controller rumble on: gilrs' force feedback thread is only started
-    /// then (it is built when the player starts).
+    /// Some layer (all games, a game's own, the command line) asks for
+    /// controller rumble by name: gilrs' force feedback thread is then
+    /// started with the player. The default, which is on too, starts it with
+    /// the first game that has rumble, so other games send a pad nothing.
     pub fn any_rumble(&mut self) -> bool {
         let on = |l: &Layer| {
             l.get("force_feedback").is_some_and(|v| crate::ff::Mode::parse(v) == Some(crate::ff::Mode::Rumble))
@@ -2343,7 +2344,8 @@ mod tests {
     #[test]
     fn force_feedback_keys() {
         let mut g = GameSettings::default();
-        assert_eq!((g.get("force_feedback").as_str(), g.get("ff_gain").as_str()), ("off", "auto"));
+        assert_eq!((g.get("force_feedback").as_str(), g.get("ff_gain").as_str()), ("rumble", "auto"));
+        assert!(g.set("force_feedback", "off") && g.force_feedback == crate::ff::Mode::Off);
         assert!(g.set("force_feedback", "rumble") && g.force_feedback == crate::ff::Mode::Rumble);
         assert!(g.set("ff_gain", "40") && g.ff_gain == Some(40) && g.get("ff_gain") == "40");
         assert!(g.set("ff_gain", "auto") && g.ff_gain.is_none());
