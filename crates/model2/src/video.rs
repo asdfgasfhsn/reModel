@@ -498,6 +498,12 @@ impl View {
         }
     }
 
+    /// Whether there is anything at the sides to decide about: at 4:3 the
+    /// width rounded to whole pixels can leave a fraction of a game pixel.
+    pub fn is_wide(&self) -> bool {
+        self.pad >= 0.5
+    }
+
     /// This view drawn `k` times larger in each direction (`k` x `k`
     /// samples per output pixel), for supersampling: render and compose at
     /// this size, then [`downsample`] by `k`. Everything in game pixels
@@ -1571,7 +1577,7 @@ pub fn frame_view_with(
     planes: impl FnOnce() -> std::sync::Arc<Planes>,
     no_scene: impl FnOnce() -> bool,
 ) -> View {
-    if view.pad <= 0.0 {
+    if !view.is_wide() {
         return *view;
     }
     let planes = planes();
@@ -4500,6 +4506,11 @@ mod tests {
         assert_eq!(hud(&tiles, &palette, &[], &view), Hud::Edges);
         let narrow = View::new(384, 4.0 / 3.0, Hud::Edges);
         assert_eq!(hud(&tiles, &palette, &[quad(200.0, 300.0)], &narrow), Hud::Edges);
+        // Nor at a height whose 4:3 width is rounded up a little.
+        let rounded = View::new(512, 4.0 / 3.0, Hud::Edges);
+        assert!(rounded.pad > 0.0 && !rounded.is_wide());
+        assert_eq!(hud(&tiles, &palette, &[quad(200.0, 300.0)], &rounded), Hud::Edges);
+        assert_eq!(crate::raster::side_cover(&[quad(-300.0, 800.0)], &rounded), 0.0);
         // With the HUD asked for in the middle it stays there; the bright
         // sides go black all the same.
         let centre = View { hud: Hud::Center, ..view };

@@ -3935,7 +3935,7 @@ impl Play {
                 r.set_keep_target(false);
                 r.forget_ram();
                 // A one-off frame: with temporal on, the plain (unjittered) one.
-                r.reset_history();
+                r.reset_temporal();
                 r.set_light_rules(&s.game.shading, hud_mask(s.game));
                 r.set_quality(quality);
                 r.set_look(look_now.clone());

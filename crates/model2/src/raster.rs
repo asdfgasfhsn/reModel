@@ -2072,7 +2072,7 @@ pub fn side_cover(polys: &[Poly], view: &View) -> f32 {
     const COLUMNS: usize = 4;
     const ROWS: usize = 24;
     let mut covered = [false; 2 * COLUMNS * ROWS];
-    if view.pad <= 0.0 {
+    if !view.is_wide() {
         return 0.0;
     }
     let at = |i: usize| {

@@ -90,7 +90,8 @@ is clearly better in the review pictures); smooth motion; run-ahead 0
 
 *Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
 frames, or of the one that shows it):* the player and course selects are pages. The
-stage name card and the foot controller warning go on to the wide edges. The slanted
+stage name card and the foot controller warning go on to the wide edges while the course
+is drawn behind them; the title, without 3D, has black sides. The slanted
 wipe after a stage name does not: it still covers only the middle. (`--aspect 21:9 --hud
 edges`; `docs/play.md` has the rules.)
 
