@@ -29,10 +29,16 @@ cd "$(dirname "$0")/.."
 expected=${EXPECTED_HASHES:-tools/expected-hashes.txt}
 expected_variants=tools/expected-variant-hashes.txt
 
+# Whether `remodel` can load set $1 from the ROMs that are there.
+loads() {
+    "${REMODEL:-target/release/remodel}" --game "$1" --rom "$ROM" verify >/dev/null 2>&1 </dev/null
+}
+
 # Sets in the list (default: the parents') whose ROMs are there. A clone's
 # ROMs may be in its parent's folder, so `remodel rom-folder` says where to
-# look; a variant's own chips may be in subfolders of its parent's zip, so
-# for those (`variants`) the answer is whether `remodel verify` loads it.
+# look. They may also be inside its parent's zip (`sfight`'s in `schamp`'s),
+# as a variant's are, so with no file of its own (and for the `variants`,
+# always) the answer is whether `remodel verify` loads it.
 bench_all() {
     list=${1:-$expected} label=${2:-bench-all}
     bad=0 ran=0 skipped= seen=
@@ -48,13 +54,13 @@ bench_all() {
     while read -r set want <&3; do
         case $set in '' | '#'*) continue ;; esac
         if [ "$label" = bench-variants ]; then
-            "${REMODEL:-target/release/remodel}" --game "$set" --rom "$ROM" verify >/dev/null 2>&1 || {
+            loads "$set" || {
                 skipped="$skipped $set"
                 continue
             }
         else
             folder=$("${REMODEL:-target/release/remodel}" --game "$set" --rom "$ROM" rom-folder 2>/dev/null) || folder=$set
-            if [ ! -e "$ROM/$folder" ] && [ ! -e "$ROM/$folder.zip" ] && [ ! -e "$ROM/$folder.7z" ]; then
+            if [ ! -e "$ROM/$folder" ] && [ ! -e "$ROM/$folder.zip" ] && [ ! -e "$ROM/$folder.7z" ] && ! loads "$set"; then
                 skipped="$skipped $set"
                 continue
             fi

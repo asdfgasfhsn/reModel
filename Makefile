@@ -328,7 +328,7 @@ windows: ## List reModel player windows on Hyprland: workspace, hidden or shown,
 windows-close: ## Close the reModel player windows on hidden (special) workspaces; ALL=1 closes the visible ones too
 	@python3 tools/windows.py --close $(if $(ALL),--all)
 
-release-test: ## Test tools/release.sh bench-all with a fake remodel and make: a full pass, a child eating its stdin, a failing child, a wrong hash and a missing ROM (fails unless ALLOW_MISSING_ROMS=1)
+release-test: ## Test tools/release.sh bench-all with a fake remodel and make: a full pass, a child eating its stdin, a failing child, a wrong hash, a missing ROM (fails unless ALLOW_MISSING_ROMS=1) and a set inside its parent's archive
 	@sh tools/release-test.sh
 
 lock-test: ## Test tools/lock in a private lock folder: two holders of a one-slot class, a bounded wait that expires (exit 3, naming the holder), a dead holder cleared, three renders at once and a fourth waiting, nesting, status, the hand-typed heavy.lock honoured and not deadlocked
