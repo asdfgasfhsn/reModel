@@ -1559,12 +1559,45 @@ mod tests {
         r.frame(&[], vec![button(false)]);
         r.run(&[&[]]);
         assert_eq!(r.menu.wipe_rect(), Some(was));
+        // (On the picture it is.)
+        let on = egui::pos2(100.0, 200.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: on,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        r.frame(&[], vec![egui::Event::PointerMoved(on)]);
+        r.frame(&[], vec![press(true)]);
+        r.run(&[&[]]);
+        r.frame(&[], vec![press(false)]);
+        r.run(&[&[]]);
+        assert_ne!(r.menu.wipe_rect(), Some(was), "dragged on the picture");
+        let was = r.menu.wipe_rect().unwrap();
         r.key(egui::Key::S).run(&[&[], &[]]);
         r.menu.pages.commit(&mut crate::settings::Settings::for_test(), Some("daytona"));
         r.run(&[&[], &[]]);
         assert!(r.shows("Every game"), "{:?}", r.texts);
         r.run(&[&[Nav::Left], &[], &[Nav::Right, Nav::Right], &[]]);
         r.key(egui::Key::ArrowLeft).run(&[&[]]);
+        assert_eq!(r.menu.wipe_rect(), Some(was));
+        // Nor by the mouse on the dimmed picture beside it, held and dragged
+        // on after the list has gone.
+        let at = egui::pos2(1500.0, 200.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        r.frame(&[], vec![egui::Event::PointerMoved(at)]);
+        r.frame(&[], vec![button(true)]);
+        r.run(&[&[], &[]]);
+        r.frame(&[], vec![egui::Event::PointerMoved(at + egui::vec2(300.0, 0.0))]);
+        r.run(&[&[], &[]]);
+        assert_eq!(r.menu.wipe_rect(), Some(was), "{:?}", r.texts);
+        r.frame(&[], vec![button(false)]);
+        r.run(&[&[]]);
         assert_eq!(r.menu.wipe_rect(), Some(was));
     }
 

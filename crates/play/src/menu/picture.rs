@@ -25,9 +25,10 @@ pub(crate) struct State {
     /// Where to show the "before" picture this frame, if Compare is up:
     /// x, y, width, height in window pixels.
     pub wipe_rect: Option<(u32, u32, u32, u32)>,
-    /// What of the window is the live dock's: a press there is not the
-    /// divider's.
+    /// What of the window is the live dock's (all of it while a list is open
+    /// over it): a press there is not the divider's, held or not.
     pub(crate) over: Option<Rect>,
+    held_off: bool,
 }
 
 impl State {
@@ -55,7 +56,7 @@ impl State {
             return;
         }
         let wipe = &mut self.wipe;
-        let dock = self.over;
+        let (over, held_off) = (self.over, &mut self.held_off);
         egui::Area::new(egui::Id::unique("remodel-wipe"))
             .order(egui::Order::Background)
             .fixed_pos(vis.min)
@@ -65,8 +66,9 @@ impl State {
                 if r.hovered() || r.dragged() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                 }
-                let from_dock = dock.zip(ui.input(|i| i.pointer.press_origin())).is_some_and(|(d, p)| d.contains(p));
-                if (r.dragged() || r.is_pointer_button_down_on()) && !from_dock {
+                let (down, from) = ui.input(|i| (i.pointer.any_down(), i.pointer.press_origin()));
+                *held_off = down && (*held_off || over.zip(from).is_some_and(|(o, p)| o.contains(p)));
+                if (r.dragged() || r.is_pointer_button_down_on()) && !*held_off {
                     if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
                         *wipe = ((p.x - vis.left()) / vis.width()).clamp(0.0, 1.0);
                     }

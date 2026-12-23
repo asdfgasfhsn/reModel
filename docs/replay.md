@@ -379,6 +379,11 @@ where the menu, settings, `saves.rs` and window handlers already act
    `render` lock, and is a real-time GPU run, so keep agent runs short.
    A direct run: `XDG_DATA_HOME=DIR remodel-play --rom rom --replay FILE`
    from a folder with no `out/`.
+   The headless sway has no input devices. To drive a player's mouse there,
+   `tools/headless-pointer` makes a virtual pointer and plays a timed script
+   of moves, presses and wheel notches (`--help`); it refuses any display
+   headless-sway did not make:
+   `tools/headless-sway -- $PWD/tools/headless-pointer "4:abs 960 540;4.5:down;5:up" $PWD/tools/capped PLAYER ARGS`.
 
 3. **Matrix (design, not built)**: `remodel recording matrix FILE --vary KEY=A,B ...` runs live replay
    once per cell of the cross product (default cap 24), as separate processes

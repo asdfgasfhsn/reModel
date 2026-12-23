@@ -1082,7 +1082,7 @@ impl Pages {
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         let shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held });
         self.focused = self.kit.focused_row(&screen).map(String::from);
-        picture.over = shown.dock;
+        picture.over = if self.save.is_some() { Some(ctx.content_rect()) } else { shown.dock };
         if let (Some(t), Some(row)) = (&mut self.tune, &self.focused) {
             t.last = row.clone();
         }

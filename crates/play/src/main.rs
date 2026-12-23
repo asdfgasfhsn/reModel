@@ -515,7 +515,7 @@ keys: Esc menu (pause), F5 quick save, F9 quick load, F8 photo mode, F11
 fullscreen. The
 game's controls depend on the game (docs/play.md); C coins up and arrows
 steer. Gamepads work too: Guide, or Start and Select together, opens the
-menu. The menu's Controls page remaps them per game.
+menu. Settings, Controls remaps them per game.
 ";
 
 /// The game's HUD windows, a bit each: smooth shading leaves them flat
@@ -5089,7 +5089,7 @@ impl Play {
         }
         let feel = self.values.tuning.feel;
         if feel == steer::Feel::Direct {
-            return self.menu.notify("Steering: Direct (choose a feel on the Controls page)");
+            return self.menu.notify("Steering: Direct (choose a feel in Settings, Controls)");
         }
         self.steer_ab = !self.steer_ab;
         let now = if self.steer_ab { steer::Feel::Direct } else { feel };
@@ -8788,6 +8788,10 @@ impl ApplicationHandler<Wake> for Play {
         match &event {
             WindowEvent::Focused(f) => {
                 self.focused = *f;
+                // (A button let go elsewhere is never heard of.)
+                if let (false, Some(m)) = (*f, &mut self.photo) {
+                    m.drag = None;
+                }
                 if *f {
                     self.last_input = Instant::now();
                 }

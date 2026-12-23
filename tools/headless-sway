@@ -19,6 +19,9 @@
 #
 # The player sees a display with no refresh rate it can read, so it paces
 # on the clock at the arcade's 57.5 Hz (docs/play.md), whatever -r says.
+#
+# There is no mouse either: COMMAND may be tools/headless-pointer, which
+# makes a virtual one on this display and runs the player under it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD

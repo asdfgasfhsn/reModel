@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""A real pointer for a player on tools/headless-sway, which has no input devices.
+
+usage: tools/headless-sway -- ABS/tools/headless-pointer [--size WxH] SCRIPT COMMAND [ARGS...]
+
+Makes a virtual pointer (wlr-virtual-pointer) on headless-sway's display,
+starts COMMAND, plays SCRIPT while it runs and exits with its status.
+
+SCRIPT is one argument of steps "SECONDS:ACTION" joined by ";", SECONDS
+counted from COMMAND's start and in order:
+
+    T:abs X Y    move to X, Y (in ten small moves)
+    T:down       press the left button
+    T:up         let it go
+    T:wheel N    turn the wheel N notches (negative: the other way)
+
+    "4:abs 960 540;4.5:down;5:abs 1400 540;5.5:up"
+
+X and Y are in --size's units (default 1920x1080, headless-sway's default
+output: the output's pixels). COMMAND runs from headless-sway's own folder,
+so give its paths as absolute ones.
+
+Refuses any display whose compositor is not a sway that headless-sway
+started: it never moves the desktop's pointer.
+"""
+import os
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+MANAGER = "zwlr_virtual_pointer_manager_v1"
+BTN_LEFT = 0x110
+# The ids of the objects made here (1 is wl_display).
+REGISTRY, SYNC, BOUND, POINTER = 2, 3, 4, 5
+
+
+def die(message, status=2):
+    print(f"headless-pointer: {message}", file=sys.stderr)
+    sys.exit(status)
+
+
+def headless(sock):
+    """Whether the socket's other end is a sway started by tools/headless-sway."""
+    cred = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    pid = struct.unpack("3i", cred)[0]
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            args = f.read().decode(errors="replace").split("\0")
+    except OSError:
+        return False
+    return any(
+        flag == "-c" and "/out/scratch/headless-sway/work-" in conf and conf.endswith("/sway.conf")
+        for flag, conf in zip(args, args[1:])
+    )
+
+
+def wire_string(text):
+    data = text.encode() + b"\0"
+    return struct.pack("<I", len(data)) + data + b"\0" * (-len(data) % 4)
+
+
+class Pointer:
+    def __init__(self, width, height):
+        display = os.environ.get("WAYLAND_DISPLAY")
+        if not display:
+            die("no WAYLAND_DISPLAY: run it under tools/headless-sway")
+        self.sock = socket.socket(socket.AF_UNIX)
+        try:
+            self.sock.connect(os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), display))
+        except OSError as e:
+            die(f"cannot reach {display}: {e}")
+        if not headless(self.sock):
+            die(f"{display} is not a tools/headless-sway display: refusing")
+        self.size = (width, height)
+        self.at = (5.0, 5.0)
+        self.send(1, 1, struct.pack("<I", REGISTRY))  # wl_display.get_registry
+        self.send(1, 0, struct.pack("<I", SYNC))  # wl_display.sync
+        name = self.find_manager()
+        bind = struct.pack("<I", name) + wire_string(MANAGER) + struct.pack("<II", 1, BOUND)
+        self.send(REGISTRY, 0, bind)
+        self.send(BOUND, 0, struct.pack("<II", 0, POINTER))  # create_virtual_pointer
+        self.motion(*self.at)
+
+    def send(self, obj, opcode, body=b""):
+        self.sock.sendall(struct.pack("<II", obj, ((8 + len(body)) << 16) | opcode) + body)
+
+    def find_manager(self):
+        buf, name = b"", None
+        while True:
+            more = self.sock.recv(65536)
+            if not more:
+                die("the display closed", 1)
+            buf += more
+            while len(buf) >= 8:
+                obj, head = struct.unpack("<II", buf[:8])
+                size = head >> 16
+                if len(buf) < size:
+                    break
+                body, buf = buf[8:size], buf[size:]
+                if obj == REGISTRY and head & 0xFFFF == 0:  # global
+                    number, length = struct.unpack("<II", body[:8])
+                    if body[8 : 8 + length - 1] == MANAGER.encode():
+                        name = number
+                if obj == SYNC:  # every global has been told
+                    if name is None:
+                        die("the display has no virtual pointer manager", 1)
+                    return name
+
+    def now(self):
+        return int(time.monotonic() * 1000) & 0xFFFFFFFF
+
+    def frame(self):
+        self.send(POINTER, 4)
+
+    def motion(self, x, y):
+        self.send(POINTER, 1, struct.pack("<IIIII", self.now(), int(x), int(y), *self.size))
+        self.frame()
+
+    def move(self, x, y):
+        (x0, y0) = self.at
+        for i in range(1, 11):
+            self.motion(x0 + (x - x0) * i / 10, y0 + (y - y0) * i / 10)
+            time.sleep(0.02)
+        self.at = (x, y)
+
+    def button(self, down):
+        self.send(POINTER, 2, struct.pack("<III", self.now(), BTN_LEFT, int(down)))
+        self.frame()
+
+    def wheel(self, notches):
+        # A notch is 15 units, in wl_fixed.
+        self.send(POINTER, 3, struct.pack("<IIi", self.now(), 0, int(notches * 15 * 256)))
+        self.frame()
+
+
+def parse(script):
+    """[(seconds, action, numbers)], checked before anything starts."""
+    wants = {"abs": 2, "down": 0, "up": 0, "wheel": 1}
+    steps = []
+    for step in filter(None, (s.strip() for s in script.split(";"))):
+        try:
+            at, action = step.split(":", 1)
+            word, *rest = action.split()
+            numbers = [float(n) for n in rest]
+            if len(numbers) != wants[word]:
+                raise ValueError
+            steps.append((float(at), word, numbers))
+        except (ValueError, KeyError):
+            die(f"bad step {step!r} (see --help)")
+    return steps
+
+
+def main(argv):
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
+    size = (1920, 1080)
+    if argv[:1] == ["--size"]:
+        try:
+            size = tuple(int(n) for n in argv[1].split("x"))
+            if len(size) != 2 or min(size) < 1:
+                raise ValueError
+        except (ValueError, IndexError):
+            die("--size wants WxH")
+        argv = argv[2:]
+    if len(argv) < 2:
+        die("usage: tools/headless-pointer [--size WxH] SCRIPT COMMAND [ARGS...] (--help)")
+    steps = parse(argv[0])
+    pointer = Pointer(*size)
+    time.sleep(0.3)
+    start = time.monotonic()
+    child = subprocess.Popen(argv[1:])
+    try:
+        for at, word, numbers in steps:
+            time.sleep(max(0.0, start + at - time.monotonic()))
+            if child.poll() is not None:
+                print("headless-pointer: the command ended before the script did", file=sys.stderr)
+                break
+            if word == "abs":
+                pointer.move(*numbers)
+            elif word == "wheel":
+                pointer.wheel(numbers[0])
+            else:
+                pointer.button(word == "down")
+            print("headless-pointer:", at, word, *numbers, file=sys.stderr, flush=True)
+        return child.wait()
+    finally:
+        if child.poll() is None:
+            child.kill()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
