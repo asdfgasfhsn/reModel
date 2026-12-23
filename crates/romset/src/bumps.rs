@@ -1,0 +1,142 @@
+//! Bumps a game knows of but does not tell its drive board, or tells it in
+//! a way a pad cannot use: read from the game's RAM once a frame, for the
+//! rumble only. The lists are per game (`games/bumps.rs`).
+//!
+//! Read-only: nothing here touches emulation or a state hash.
+
+/// One kind of bump: a RAM value and what it does when the game has one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bump {
+    /// What bumps ("wall", "car"), for the log.
+    pub name: &'static str,
+    /// The value, little-endian, of `size` bytes (1, 2 or 4).
+    pub at: u32,
+    pub size: u8,
+    pub when: When,
+    /// Only while the `u32` here is not 0 (a clock, a speed), so that what
+    /// the game does to `at` as it sets up a race is no bump.
+    pub only_while: Option<u32>,
+    /// How hard, 0 to 1, on the scale of the drive commands
+    /// ([`crate::Feedback::strength`]); [`LIGHT`] for a light one.
+    pub strength: f32,
+}
+
+/// A light bump: as `daytona` tells its drive board of a car (`0x53`).
+pub const LIGHT: f32 = 3.0 / 7.0;
+
+/// The step from one frame to the next that is a bump.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum When {
+    /// It becomes this value, from any other.
+    Becomes(u32),
+    /// It leaves 0 (a contact flag, a timer set by the hit).
+    Starts,
+    /// A count of the frames since the last hit goes back to 0, from this
+    /// or more.
+    Restarts(u32),
+}
+
+impl When {
+    fn is(self, before: u32, now: u32) -> bool {
+        match self {
+            When::Becomes(v) => now == v && before != v,
+            When::Starts => now != 0 && before == 0,
+            When::Restarts(from) => now == 0 && before >= from && before != 0,
+        }
+    }
+}
+
+/// What a game's bumps are, and whether they are all it has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bumps {
+    pub list: &'static [Bump],
+    /// They cover the game's contacts, so a jolt in the steering force is
+    /// only steering or road and is not played.
+    pub no_jolts: bool,
+}
+
+impl Bumps {
+    pub const NONE: Bumps = Bumps { list: &[], no_jolts: false };
+}
+
+/// Follows a game's bumps from frame to frame.
+#[derive(Clone, Debug)]
+pub struct BumpReader {
+    bumps: Bumps,
+    before: Vec<Option<u32>>,
+}
+
+impl BumpReader {
+    pub fn new(bumps: Bumps) -> BumpReader {
+        BumpReader { bumps, before: vec![None; bumps.list.len()] }
+    }
+
+    pub fn bumps(&self) -> Bumps {
+        self.bumps
+    }
+
+    /// The hardest bump of the frame that ended, if there was one; `peek`
+    /// reads so many bytes at an address, without side effects.
+    pub fn frame(&mut self, peek: impl Fn(u32, usize) -> Option<u32>) -> Option<&'static Bump> {
+        let mut hardest: Option<&'static Bump> = None;
+        for (b, before) in self.bumps.list.iter().zip(&mut self.before) {
+            let now = peek(b.at, b.size as usize);
+            let last = std::mem::replace(before, now);
+            let (Some(last), Some(now)) = (last, now) else { continue };
+            let on = b.only_while.is_none_or(|at| peek(at, 4).is_some_and(|v| v != 0));
+            if on && b.when.is(last, now) && hardest.is_none_or(|h| b.strength > h.strength) {
+                hardest = Some(b);
+            }
+        }
+        hardest
+    }
+
+    /// The next frame does not follow the last one (a state load): it only
+    /// sets where the values start from.
+    pub fn forget(&mut self) {
+        self.before.fill(None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn bump(name: &'static str, at: u32, when: When, strength: f32) -> Bump {
+        Bump { name, at, size: 4, when, only_while: Some(0), strength }
+    }
+
+    const LIST: Bumps = Bumps {
+        list: &[
+            bump("wall", 4, When::Becomes(1), 0.5),
+            bump("car", 8, When::Restarts(30), 0.4),
+            bump("flag", 12, When::Starts, 0.3),
+        ],
+        no_jolts: true,
+    };
+
+    /// The bumps over frames of (gate, wall, car, flag).
+    fn play(r: &mut BumpReader, frames: &[[u32; 4]]) -> Vec<Option<&'static str>> {
+        frames.iter().map(|f| r.frame(|at, _| f.get(at as usize / 4).copied()).map(|b| b.name)).collect()
+    }
+
+    #[test]
+    fn each_kind_is_felt_once() {
+        let mut r = BumpReader::new(LIST);
+        let f = [[1, 0, 31, 0], [1, 1, 32, 0], [1, 1, 33, 0], [1, 0, 0, 0], [1, 0, 1, 7], [1, 0, 2, 6]];
+        assert_eq!(play(&mut r, &f), [None, Some("wall"), None, Some("car"), Some("flag"), None]);
+        assert_eq!(play(&mut r, &[[1, 0, 29, 0], [1, 0, 0, 0]]), [None, None], "a count that had only begun");
+        assert_eq!(play(&mut r, &[[1, 0, 40, 0], [1, 1, 0, 3]]), [None, Some("wall")], "the hardest of a frame");
+    }
+
+    #[test]
+    fn nothing_outside_a_race_or_across_a_load() {
+        let mut r = BumpReader::new(LIST);
+        assert_eq!(play(&mut r, &[[0, 0, 99, 0], [0, 1, 0, 1], [1, 1, 0, 1]]), [None; 3]);
+        play(&mut r, &[[1, 0, 99, 0]]);
+        r.forget();
+        assert_eq!(play(&mut r, &[[1, 1, 0, 1]]), [None]);
+        assert_eq!(BumpReader::new(Bumps::NONE).frame(|_, _| Some(1)), None);
+        assert_eq!(BumpReader::new(LIST).frame(|_, _| None), None, "not readable");
+    }
+}

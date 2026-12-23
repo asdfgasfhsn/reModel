@@ -18,7 +18,7 @@
 
 use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Repeat};
 use gilrs::{GamepadId, Gilrs};
-use romset::{Feedback, FfKind, FfProtocol};
+use romset::{Bump, BumpReader, Bumps, Feedback, FfKind, FfProtocol};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -261,6 +261,8 @@ pub struct Step {
     pub raw: Vec<u8>,
     /// What each decoded to (`None`: not decoded, no rumble).
     pub decoded: Vec<Option<Feedback>>,
+    /// The bump read from the game's RAM.
+    pub bump: Option<&'static Bump>,
     /// The rumble in force after the frame, 0 to 1.
     pub now: f32,
     /// The motors that makes.
@@ -271,6 +273,9 @@ pub struct Step {
 #[derive(Clone, Debug)]
 pub struct Driver {
     protocol: FfProtocol,
+    /// A jolt in the steering force is not played: the game's bumps
+    /// (`romset::Bumps`) say all it knows of contacts.
+    no_jolts: bool,
     /// The steering force of the last frames, signed, oldest first.
     forces: VecDeque<f32>,
     /// The event playing and the frames it has left.
@@ -285,7 +290,25 @@ pub struct Driver {
 
 impl Driver {
     pub fn new(protocol: FfProtocol) -> Driver {
-        Driver { protocol, forces: VecDeque::new(), event: (0.0, 0), sent: false, wheel: VecDeque::new(), turning: 0 }
+        Driver {
+            protocol,
+            no_jolts: false,
+            forces: VecDeque::new(),
+            event: (0.0, 0),
+            sent: false,
+            wheel: VecDeque::new(),
+            turning: 0,
+        }
+    }
+
+    /// A bump read from the game's RAM: a pulse, unless something stronger
+    /// is playing. Not a command, so a crash the game sends next is new.
+    fn bump(&mut self, strength: f32) {
+        let (now, left) = self.event;
+        let tail = if self.has_tail(now) { TAIL_FRAMES } else { 0 };
+        if left <= tail || strength >= now {
+            self.event = (strength, PULSE_FRAMES);
+        }
     }
 
     /// An event the game sent. One that is restated follows the game's
@@ -336,8 +359,9 @@ impl Driver {
 
     /// One game frame: the commands it wrote, the wheel it ran with (-1 to
     /// 1), and what the motors do for the next one at `gain` percent. A
-    /// frame with no command leaves the force as it was.
-    pub fn frame(&mut self, cmds: &[u8], wheel: f32, gain: u8) -> Step {
+    /// frame with no command leaves the force as it was. `bump`: the frame's
+    /// bump (`romset::BumpReader`).
+    pub fn frame(&mut self, cmds: &[u8], bump: Option<&'static Bump>, wheel: f32, gain: u8) -> Step {
         let turned = self.turned(wheel);
         let playing = std::mem::take(&mut self.sent);
         self.event.1 = self.event.1.saturating_sub(1);
@@ -353,6 +377,9 @@ impl Driver {
                 _ => {}
             }
         }
+        if let Some(b) = bump {
+            self.bump(b.strength);
+        }
         if self.forces.len() > JOLT_FRAMES {
             self.forces.pop_front();
         }
@@ -362,12 +389,12 @@ impl Driver {
             // Counted once: the next one starts from here.
             self.forces.clear();
             self.forces.push_back(force);
-            if !turned && (self.event.1 == 0 || j >= self.event.0) {
+            if !turned && !self.no_jolts && (self.event.1 == 0 || j >= self.event.0) {
                 self.event = (j, PULSE_FRAMES);
             }
         }
         let now = if self.event.1 > 0 { self.event.0 } else { 0.0 };
-        Step { raw: cmds.to_vec(), decoded, now, motors: motors(felt(now) * self.fade(), gain) }
+        Step { raw: cmds.to_vec(), decoded, bump, now, motors: motors(felt(now) * self.fade(), gain) }
     }
 
     /// Paused, left or quitting: everything stops and nothing is held.
@@ -437,6 +464,7 @@ impl Drop for Output {
 /// One game's rumble: the decoder state, the pad it plays on and the gain.
 pub struct Run {
     driver: Driver,
+    bumps: BumpReader,
     mode: Mode,
     /// The `ff_gain` setting (`None`: by the pad's family).
     gain_setting: Option<u8>,
@@ -451,9 +479,10 @@ pub struct Run {
 }
 
 impl Run {
-    pub fn new(protocol: FfProtocol, mode: Mode, gain: Option<u8>) -> Run {
+    pub fn new(protocol: FfProtocol, bumps: Bumps, mode: Mode, gain: Option<u8>) -> Run {
         Run {
-            driver: Driver::new(protocol),
+            driver: Driver { no_jolts: bumps.no_jolts, ..Driver::new(protocol) },
+            bumps: BumpReader::new(bumps),
             mode,
             gain_setting: gain,
             gain: gain.unwrap_or(GAIN_DEFAULT),
@@ -487,6 +516,12 @@ impl Run {
         self.until
     }
 
+    /// The bump of the game frame that ended, for [`Run::frame`]; `peek`
+    /// reads the game's RAM.
+    pub fn bump(&mut self, peek: impl Fn(u32, usize) -> Option<u32>) -> Option<&'static Bump> {
+        self.bumps.frame(peek)
+    }
+
     /// One game frame with the commands the game wrote in it and the wheel
     /// it ran with (-1 to 1); `pad` is the pad that drives the cabinet. Returns the step and where the
     /// motors went (`off`: the setting is off, `none`: no usable pad,
@@ -496,6 +531,7 @@ impl Run {
         gilrs: Option<&mut Gilrs>,
         pad: Option<GamepadId>,
         cmds: &[u8],
+        bump: Option<&'static Bump>,
         wheel: f32,
     ) -> (Step, &'static str) {
         let want = if self.mode == Mode::Rumble { pad } else { None };
@@ -511,7 +547,7 @@ impl Run {
                 self.output = None;
             }
         }
-        let step = self.driver.frame(cmds, wheel, self.gain);
+        let step = self.driver.frame(cmds, bump, wheel, self.gain);
         self.until = (step.motors != Motors::OFF).then(|| Instant::now() + SILENCE);
         if let Some(o) = &mut self.output {
             o.set(step.motors);
@@ -549,6 +585,7 @@ impl Run {
     /// quitting).
     pub fn stop(&mut self) {
         let m = self.driver.pause();
+        self.bumps.forget();
         self.until = None;
         if let Some(o) = &mut self.output {
             o.set(m);
@@ -575,8 +612,9 @@ pub fn log_line(frame: u64, step: &Step, sink: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ");
+    let bump = step.bump.map_or(String::new(), |b| format!(" bump={}", b.name));
     format!(
-        "{frame} raw={raw} decoded=[{dec}] now={:.2} motors={}/{} sink={sink}",
+        "{frame} raw={raw} decoded=[{dec}]{bump} now={:.2} motors={}/{} sink={sink}",
         step.now, step.motors.strong, step.motors.weak
     )
 }
@@ -595,7 +633,7 @@ mod tests {
     /// The strength after each frame of one command byte (`None`: none),
     /// the wheel held still.
     fn play(d: &mut Driver, cmds: &[Option<u8>]) -> Vec<f32> {
-        cmds.iter().map(|c| d.frame(c.as_ref().map_or(&[][..], std::slice::from_ref), 0.0, 100).now).collect()
+        cmds.iter().map(|c| d.frame(c.as_ref().map_or(&[][..], std::slice::from_ref), None, 0.0, 100).now).collect()
     }
 
     #[test]
@@ -660,6 +698,35 @@ mod tests {
         assert_eq!(s.iter().filter(|&&x| x > 0.0).count(), PULSE_FRAMES as usize - 1);
     }
 
+    /// A bump from the game's RAM plays as a car's in `daytona` does, does
+    /// not weaken a crash, and steering is silent beside it.
+    #[test]
+    fn rally_bumps_are_felt_and_its_steering_is_not() {
+        let bumps = romset::games::bumps::bumps("srallyc");
+        let mut r = Run::new(FfProtocol::Rally, bumps, Mode::Rumble, None);
+        let (speed, wall, car) = (0x20_b0b4, 0x21_42c8, 0x20_afa4);
+        let mut go = |cmd: u8, ram: &[(u32, u32)]| {
+            let bump = r.bump(|at, _| Some(ram.iter().find(|x| x.0 == at).map_or(0, |x| x.1)));
+            r.frame(None, None, &[cmd], bump, 0.0).0
+        };
+        for cmd in [0xc0, 0x98, 0xd8, 0x98, 0xc0] {
+            assert_eq!(go(cmd, &[(speed, 9), (car, 80)]).now, 0.0, "the force thrown about");
+        }
+        let hit = go(0x85, &[(speed, 9), (car, 0)]);
+        assert_eq!(hit.bump.map(|b| b.name), Some("car"));
+        assert_eq!(hit.motors, Driver::new(FfProtocol::Daytona).frame(&[0x53], None, 0.0, 100).motors);
+        let felt = (0..20).filter(|_| go(0x85, &[(speed, 9), (car, 1)]).now > 0.0).count();
+        assert_eq!(felt, PULSE_FRAMES as usize - 1);
+        // A hard one: the touch, then the game's crash command.
+        assert!(go(0xc0, &[(speed, 9), (wall, 1)]).now < 0.5);
+        assert_eq!(go(0x9f, &[(speed, 9), (wall, 1)]).now, 1.0);
+        go(0x9f, &[(speed, 9), (wall, 0), (car, 40)]);
+        assert_eq!(go(0x9f, &[(speed, 9), (car, 0)]).now, 1.0, "a car hit in it does not weaken it");
+        // A stage being set up.
+        assert_eq!(go(0xc0, &[(car, 99)]).bump, None);
+        assert_eq!(go(0xc0, &[(car, 0)]).bump, None);
+    }
+
     #[test]
     fn a_second_kick_soon_after_the_first_pulses_again() {
         let mut d = Driver::new(FfProtocol::Rally);
@@ -705,8 +772,8 @@ mod tests {
     fn a_light_hit_turns_the_motors_and_a_hard_one_fades() {
         let level = |cmd: u8| {
             let mut d = Driver::new(FfProtocol::Daytona);
-            let mut out = vec![d.frame(&[cmd], 0.0, 100).motors.strong as f32 / 65535.0];
-            out.extend((0..30).map(|_| d.frame(&[], 0.0, 100).motors.strong as f32 / 65535.0));
+            let mut out = vec![d.frame(&[cmd], None, 0.0, 100).motors.strong as f32 / 65535.0];
+            out.extend((0..30).map(|_| d.frame(&[], None, 0.0, 100).motors.strong as f32 / 65535.0));
             out.into_iter().take_while(|&m| m > 0.0).collect::<Vec<_>>()
         };
         let car = level(0x53);
@@ -720,9 +787,9 @@ mod tests {
     #[test]
     fn pause_stops_everything() {
         let mut d = Driver::new(FfProtocol::Rally);
-        d.frame(&[0x9f], 0.0, 100);
+        d.frame(&[0x9f], None, 0.0, 100);
         assert_eq!(d.pause(), Motors::OFF);
-        assert_eq!(d.frame(&[], 0.0, 100).motors, Motors::OFF);
+        assert_eq!(d.frame(&[], None, 0.0, 100).motors, Motors::OFF);
     }
 
     #[test]
@@ -745,7 +812,7 @@ mod tests {
         let force = [0x20, 0x20, 0xc0, 0xc0, 0x20, 0xc0, 0x20, 0x20];
         let run = |wheel: [f32; 8]| {
             let mut d = Driver::new(LAMP);
-            force.iter().zip(wheel).any(|(&f, w)| d.frame(&[f], w, 100).now > 0.0)
+            force.iter().zip(wheel).any(|(&f, w)| d.frame(&[f], None, w, 100).now > 0.0)
         };
         assert!(!run([0.0, 0.3, 0.3, 0.3, 0.0, 0.0, 0.0, 0.0]));
         // The same force with the wheel still, held to a side or turned slowly is a bump.
@@ -754,45 +821,45 @@ mod tests {
         assert!(run([0.0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07]));
         // A hit the game names is felt whatever the wheel does.
         let mut d = Driver::new(FfProtocol::Rally);
-        d.frame(&[0x80], 0.0, 100);
-        assert_eq!(d.frame(&[0x9f], 1.0, 100).now, 1.0);
+        d.frame(&[0x80], None, 0.0, 100);
+        assert_eq!(d.frame(&[0x9f], None, 1.0, 100).now, 1.0);
     }
 
     #[test]
     fn motors_stop_when_no_game_frame_comes() {
-        let mut r = Run::new(FfProtocol::Daytona, Mode::Rumble, None);
+        let mut r = Run::new(FfProtocol::Daytona, Bumps::NONE, Mode::Rumble, None);
         let t0 = Instant::now();
         assert_eq!(r.watch(t0), None);
-        r.frame(None, None, &[0x57], 0.0);
+        r.frame(None, None, &[0x57], None, 0.0);
         let at = r.watch(t0).expect("the motors run");
         assert!(at >= t0 + SILENCE);
         assert_eq!(r.watch(at), None);
         // Stopped, not held back: the next frame has none of the hit left.
-        assert_eq!(r.frame(None, None, &[], 0.0).0.motors, Motors::OFF);
+        assert_eq!(r.frame(None, None, &[], None, 0.0).0.motors, Motors::OFF);
         // Frames that keep coming put it off; the hit's end needs no watch.
         for _ in 0..PULSE_FRAMES {
-            r.frame(None, None, &[0x57], 0.0);
+            r.frame(None, None, &[0x57], None, 0.0);
         }
         assert!(r.watch(Instant::now()).is_some());
         for _ in 0..PULSE_FRAMES + TAIL_FRAMES {
-            r.frame(None, None, &[], 0.0);
+            r.frame(None, None, &[], None, 0.0);
         }
         assert_eq!(r.watch(Instant::now()), None);
     }
 
     #[test]
     fn a_state_loaded_in_mid_kick_starts_silent() {
-        let mut r = Run::new(FfProtocol::Daytona, Mode::Rumble, None);
-        assert_ne!(r.frame(None, None, &[0x57], 0.0).0.motors, Motors::OFF);
+        let mut r = Run::new(FfProtocol::Daytona, Bumps::NONE, Mode::Rumble, None);
+        assert_ne!(r.frame(None, None, &[0x57], None, 0.0).0.motors, Motors::OFF);
         // (`App::load_file`.)
         r.stop();
-        assert_eq!(r.frame(None, None, &[], 0.0).0.motors, Motors::OFF);
+        assert_eq!(r.frame(None, None, &[], None, 0.0).0.motors, Motors::OFF);
     }
 
     #[test]
     fn unknown_commands_make_no_rumble() {
         let mut d = Driver::new(FfProtocol::Rally);
-        assert_eq!(d.frame(&[0x42], 0.0, 100).motors, Motors::OFF);
+        assert_eq!(d.frame(&[0x42], None, 0.0, 100).motors, Motors::OFF);
     }
 
     #[test]
@@ -855,7 +922,7 @@ mod tests {
     #[test]
     fn log_lines_show_raw_and_motors() {
         let mut d = Driver::new(FfProtocol::Rally);
-        let s = d.frame(&[0xdf], 0.0, 100);
+        let s = d.frame(&[0xdf], None, 0.0, 100);
         let l = log_line(12, &s, "none");
         assert_eq!(l, "12 raw=df decoded=[kick:-1.00] now=1.00 motors=65535/65535 sink=none");
     }

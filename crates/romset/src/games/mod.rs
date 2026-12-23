@@ -2,6 +2,7 @@
 //! it in `ALL`.
 
 mod bel;
+pub mod bumps;
 pub mod chip_crcs;
 mod daytona;
 mod desert;

@@ -259,6 +259,22 @@ loose in `rom/srallyc/`): attract, car and course select, and races.
   stages and championship; a browser build tried with the chips loose
   (`remodel web-index` lists it).
 
+## Contacts (for the rumble)
+
+*Confirmed (code read, and by running it: five 9,000-frame runs, the picture of every contact of one and of the
+car hits of two looked at):*
+
+- **Walls and banks** (routine `0x5D3CE0`, once a frame): `0x213870` counts the frames without a touch. A touch
+  after more than 30 of them sets `0x2142C8` to 1 with a size (`0x2142D0`, signed, 0 to 358 seen) and a length
+  (`0x2142CC`), and plays sound `0x47` or `0x49`; a touch sooner sets `0x21396C` (rubbing), cleared by
+  the first frame without one.
+- **Cars** (`0x5C17B0`): `0x20AFA4` counts frames; when the player's car touches another and the count is over 30,
+  sound `0x48` plays and the count restarts, so leaning on a car gives one every 31 frames. It also
+  restarts as a stage is set up, with the speed (`0x20B0B4`) at 0.
+- **Ground:** the player's car has 4 bits a wheel in the 16-bit word at offset `0x12` of its record; kind 6 under any
+  wheel gives the drive board `0x15`, and bits of `0x214208` with it a splash (`0x2138C0` = 1). Kind 6 is water at the two places
+  looked at. *Unconfirmed:* the other kinds (gravel, grass, tarmac), and the record's address.
+
 ## Lighting (smooth shading's side channel)
 
 Measured with `remodel --geo native --light --input coin-start run 900000000` (6212 frames; `make lighting-capture` runs the same), reModel's smooth-shading side channel (docs/hw/geometrizer.md, "Lighting side channel"):
@@ -311,7 +327,7 @@ spare.
 - *Confirmed (from the code, run-time trace of every timer access):* timer 0 (`0xF00000`, reload `0xC350` = 2 ms, re-armed in its handler) only paces the sound-board UART queue (`0x5C4C68`). Timer 2 (`0xF00008`) is started at each vblank with `0x5E9AC` (15.5 ms) and its expiry sets a flag at `0x202004` that cuts the display-list copy short (`0x5A2A50`); it expires every frame by design. The only timer read is one `ldl 0xF00008` per race frame at `0x5BADE0` (second word = timer 2's remaining count), giving `0x20AAC0` = 90000 + remaining ticks (0 + 90000 if the timer had expired), used as a time budget by the routine at `0x5BB2A0`. *Unconfirmed:* what that routine does with the budget (dynamic detail? AI?). Nothing found yet ties the AI step to a timer.
 - *Confirmed (code read, then forced by running it):* the `0x20AAC0` budget (routine `0x5BB2A0`, called at `0x5BAC48`) picks a level of detail: with `0x202230` not 1 (it is 0 in the race) it computes `(budget / 10000 - 21) / 2` clamped to 0..8, loads a 16-byte row from a table at `0x5BB200`, and sets a detail level (bits 6-7 of byte `0x51`) and a visibility flag on each object of the list at `0x2139F0`. It draws less detail when the frame is running late; it does not touch the AI. Forcing the timer-2 read to 0, to 400000 and to 1000000 remaining (temporary hack, reverted) gave identical opponent-proximity sequences (below) in all three runs; only the state hash differed.
 - *Confirmed (by running it):* the lap/total clock is frame-counted at 1/60 s a frame, not wall-clock: HUD 0'03"50 at frame 3000 and 0'11"03 at frame 3451 both put GO at frame about 2790 at 60 per second (57.5 per second gives 2817 and 2790, inconsistent). Same in any emulator that runs the game's code at its own vblank rate; it is the game's tuning.
-- *Confirmed (from the game's RAM):* `0x213974` holds a bitmask of opponents near the player (0xF with none near; its changes are the player meeting cars), `0x213870` the race frame counter. The HUD position (15th to 14th at about frame 3451 in the scripted run) is a separate variable not found.
+- *Confirmed (from the game's RAM):* `0x213974` holds a bitmask of opponents near the player (0xF with none near; its changes are the player meeting cars), `0x213870` the race frame counter (more exactly, frames since the car last touched a wall: it restarts at each touch, below). The HUD position (15th to 14th at about frame 3451 in the scripted run) is a separate variable not found.
 - *Confirmed (GAME DIFFICULTY):* a blank EEPROM boots to NORMAL (see "settings are in the EEPROM" above: the test was NORMAL to EASY).
 - *Measured (MAME as a stopwatch only, `-video none -sound none`, its own rompath with the three missing small boards' files as zero-filled dummies, a Lua script giving coin1 at 1100-1104 and 1150-1154, start at 1300-1304 and the accelerator from frame 2300, reading `0x213870` and `0x213974` through the main CPU's memory each frame):* the race counter starts at the same frame (MAME 2377 = 1, reModel 2376 = 1), and the opponent-proximity changes land at nearly the same race frames. reModel frame / MAME frame minus 1: first car near 3130 / 3130, then 3253 / 3254, 3312 / 3313, 3445 / 3447, last change 3478 / 3481. MAME is 0 to 3 frames later (at most 0.05 s about 19 s into the race, drifting by about 0.3%). So reModel does not meet the first opponents appreciably earlier than MAME does. Same game code, so a difference from the real cabinet (and the Saturn) that MAME shares is not excluded; *unconfirmed* either way.
 - *Remaining candidates:* the reporter drives a different line (real steering, braking) than the straight scripted run; the 0.3% drift (unexplained, tiny); a difference both emulators share (e.g. the 60-per-second frame-counted AI against the cabinet's real frame rate, if the cabinet drops frames the emulators don't).
