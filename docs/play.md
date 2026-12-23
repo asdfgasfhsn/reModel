@@ -21,9 +21,9 @@ monitor was set up to show as black. reModel now takes that floor off by
 default where the game's own colour tables show one (Virtua Fighter 2 and
 Fighting Vipers, and the original Model 2 games), so blacks are black;
 `--table-black off` shows the colours as they were. For your own screen:
-Esc, then the **Picture** page: its **Screen** rows adjust the finished
-picture for the screen you play on. **Black level** (Game's, Deeper,
-Deepest) is for screens that show the game's black as grey; **Gamma**
+Esc, then the **Picture** page: its **Light** rows adjust the finished
+picture for the screen you play on. **Black level** (As the game,
+Deeper, Deepest) is for screens that show the game's black as grey; **Gamma**
 above 1.00 darkens the mid-tones; **Brightness** scales the whole
 picture. They are in Settings, Picture. Set from the launcher at "Every
 game", they apply to every game; set for one game, to that game alone. For one run: `--brightness N`, `--gamma X`,
@@ -394,7 +394,7 @@ Light rows of Settings, Picture adjust the finished picture, 3D, 2D layers and H
 for the screen you play on (issue #3, "too bright"). Brightness, -5 to 5,
 multiplies the light by 1 + 0.06 b. Gamma, 0.80 to 1.40 in steps of 0.05, is
 out = in^gamma on 0 to 1: above 1 darkens the mid-tones, and black and
-white stay put. Black level (Game's, Deeper = 32, Deepest = 64) takes that
+white stay put. Black level (As the game, Deeper = 32, Deepest = 64) takes that
 many output levels off the bottom, out = max(0, v - k) * 255 / (255 - k),
 for screens that lift black. They apply in that order (black level, gamma,
 brightness), then clamp, in the compose pass (`crates/gpu/src/compose.wgsl`,

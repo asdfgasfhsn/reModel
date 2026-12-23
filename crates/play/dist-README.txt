@@ -22,7 +22,7 @@ Bring your own ROMs
 No game data is included. Put the sets as MAME keeps them, topskatr.zip, topskatr.7z or
 a topskatr/ folder (likewise skisuprg, stcc, segawski, waverunr,
 overrev, sgt24h, hotd, bel, dynabb97, doa, indy500, fvipers, schamp,
-vstriker, lastbrnx, srallyc, vf2, daytona, vcop, desert, vcop2, skytargt, manxtt, manxttc, motoraid, gunblade, dynamcop, zerogun, pltkids, rchase2, von), in
+sfight, vstriker, lastbrnx, srallyc, vf2, daytona, vcop, desert, vcop2, skytargt, manxtt, manxttc, motoraid, gunblade, dynamcop, zerogun, pltkids, rchase2, von), in
 the ROM folder, roms in the data folder (see Files):
 
     Linux     ~/.local/share/remodel/roms ($XDG_DATA_HOME/remodel/roms)
@@ -34,7 +34,8 @@ where it looked, and another folder can be typed in there (Scan).
 `remodel-play --rom DIR` sets the folder from the command line.
 
     ./remodel-play            the start screen: choose a game (arrows or
-                              d-pad, Enter or A plays, Tab or Y settings)
+                              d-pad, Enter or A opens, Tab or the pad's
+                              menu button settings)
     ./remodel-play --game ID  straight into a game
     ./remodel-play --help     all options
 
@@ -66,9 +67,9 @@ https://github.com/asdfgasfhsn/reModel/blob/main/docs/steam-deck.md
 
 Picture too bright or too dark
 ------------------------------
-Esc, then the Picture page: its Screen rows adjust the finished picture
+Esc, then the Picture page: its Light rows adjust the finished picture
 for the screen you play on. Brightness (-5 to 5), Gamma (0.80 to 1.40;
-higher darkens the mid-tones) and Black level (Game's, Deeper, Deepest:
+higher darkens the mid-tones) and Black level (As the game, Deeper, Deepest:
 for screens that show the game's black as grey). A strip of grey steps
 shows the effect while a row is chosen. Set in System settings they apply
 to every game; from a game's menu, to that game. For one run:

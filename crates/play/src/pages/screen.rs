@@ -35,7 +35,14 @@ fn shape(cx: &Cx, out: &mut Out) {
     let (s, view) = (cx.s, cx.view);
     let shapes = [(Aspect::Four3, "4:3"), (Aspect::Wide169, "16:9"), (Aspect::Fit, "Fill the screen")];
     let shapes = shapes.iter().map(|(v, n)| (*v, n.to_string())).collect();
-    let help = "The shape of the game's picture; the frame widens to fit it.";
+    // (Over a game a note under the row says what is drawn there.)
+    let help = match view.playing {
+        Some(_) => "The shape of the game's picture; the frame widens to fit it.",
+        None => {
+            "The shape of the game's picture; the frame widens to fit it. With a frame, Fill the screen can still \
+             mean a 4:3 picture: the frame fills the rest."
+        }
+    };
     let mut row = out.pick(cx, ("wide", "Screen shape"), &["wide"], shapes, &s.aspect, help, |t, v| t.s.aspect = v);
     if let (Entry::Row(row), Some(note)) = (&mut row, view.shape.note) {
         row.scope_line = Some(note.text());

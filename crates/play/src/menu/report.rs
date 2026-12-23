@@ -26,9 +26,11 @@ pub enum Step {
 
 #[derive(Default)]
 pub(super) struct State {
+    /// The item the focus was on in the last frame (none on Back and Save report).
+    on_item: Option<usize>,
     pub step: Step,
     pub kind: usize,
-    items: Vec<Item>,
+    pub items: Vec<Item>,
     ticked: Vec<bool>,
     /// The ticks of items dropped to be read again (after the check, or
     /// Back), by item id; `enter_items` starts from them.
@@ -166,6 +168,11 @@ fn view_job(text: &str, s: f32, width: f32) -> egui::text::LayoutJob {
 }
 
 impl State {
+    #[cfg(test)]
+    pub(super) fn on_item(&self) -> Option<usize> {
+        self.on_item
+    }
+
     /// Drop the items so they are read again, remembering their ticks.
     fn forget_items(&mut self) {
         self.kept = self.items.iter().map(|i| i.id).zip(self.ticked.iter().copied()).collect();
@@ -308,16 +315,13 @@ impl Menu {
         PanelSpec { game: "Help · Report a problem", heading, back: true, extra_h }
     }
 
+    /// The button hints: `a` for A (none if empty), `b` for B and `x` for X.
     fn hints(&self, a: &'static str, b: &'static str, x: Option<&'static str>) -> Vec<(Chip<'static>, &'static str)> {
-        let mut v = if self.pad_used {
-            vec![(Chip::A, a), (Chip::B, b)]
-        } else {
-            vec![(Chip::Key("Enter"), a), (Chip::Key("Esc"), b)]
-        };
-        if let Some(x) = x {
-            v.insert(1, if self.pad_used { (Chip::X, x) } else { (Chip::Key("Del"), x) });
-        }
-        v
+        let pad = self.pad_used;
+        let a = (!a.is_empty()).then_some((if pad { Chip::A } else { Chip::Key("Enter") }, a));
+        let x = x.map(|x| (if pad { Chip::X } else { Chip::Key("Del") }, x));
+        let b = (if pad { Chip::B } else { Chip::Key("Esc") }, b);
+        a.into_iter().chain(x).chain([b]).collect()
     }
 
     /// Step 1: what went wrong.
@@ -398,7 +402,13 @@ impl Menu {
         let mut back = rest.contains(&Nav::Back);
         let want_view = rest.contains(&Nav::Saves);
         let s = theme::scale(ctx);
-        let hints = self.hints("Tick or untick", "Back", Some("View"));
+        // What A and X do where the focus is (as of the last frame).
+        let hints = match self.report.on_item.and_then(|i| self.report.items.get(i)) {
+            Some(it) if !it.present => self.hints("Run", "Back", None),
+            Some(it) => self.hints(if it.optional { "Tick or untick" } else { "" }, "Back", Some("View")),
+            None => self.hints("Select", "Back", None),
+        };
+        let mut on_item = None;
         let title = KINDS[self.report.kind].label;
         let spec = PanelSpec {
             game: "Help · Report a problem",
@@ -475,6 +485,9 @@ impl Menu {
                             );
                         }
                         let focused = focus.focused() == Some(id);
+                        if focused {
+                            on_item = Some(i);
+                        }
                         if focus.register(ui, &r) {
                             if !it.present && it.id == "ctl" {
                                 run_check = true;
@@ -518,6 +531,10 @@ impl Menu {
         });
         focus.end();
         self.report.items_focus = focus;
+        if self.report.on_item != on_item {
+            self.report.on_item = on_item;
+            ctx.request_repaint();
+        }
         let _ = n;
         if let Some(i) = tick {
             self.report.ticked[i] = !self.report.ticked[i];
@@ -652,28 +669,29 @@ impl Menu {
                     ui.add_space(8.0 * s);
                     let ok = matches!(saved, Some(Ok(_)));
                     let hw = report::facts().hardware();
-                    let gh_sub = format!(
-                        "Opens the browser with: version {}, kind \"{}\", game {}, system {}, graphics card{}, started \"{started}\".",
+                    let filled = format!(
+                        "The GitHub form starts with: version {}, kind \"{}\", game {}, system {}, graphics card{}, started \"{started}\".",
                         remodel_version::VERSION,
                         KINDS[kind].form,
                         game.unwrap_or("none"),
                         report::os_option(),
                         if hw.is_empty() { "" } else { " and driver" },
                     );
-                    if focus.menu_row2(ui, "gh", "Open GitHub issue", &gh_sub) {
+                    lead(ui, &filled);
+                    if focus.menu_row2(ui, "gh", "Open GitHub issue", "Opens the browser.") {
                         gh = true;
                     }
                     if ok && focus.menu_row2(ui, "show", "Show the file", "Opens the reports folder.") {
                         show = true;
                     }
-                    if focus.menu_row2(ui, "copy", "Copy summary", "The system summary as text, for a chat or a forum post.") {
+                    if focus.menu_row2(ui, "copy", "Copy summary", "The system summary, as text to paste.") {
                         copy = true;
                     }
                     if focus.menu_row2(
                         ui,
                         "url",
                         if show_url { "Hide the web address" } else { "Show the web address" },
-                        "For a phone: where the form is, when no browser opens here.",
+                        "For a phone, or if no browser opens.",
                     ) {
                         url = true;
                     }
