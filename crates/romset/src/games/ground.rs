@@ -13,6 +13,7 @@ pub fn ground(id: &str) -> Option<&'static Ground> {
         "sgt24h" => Some(&SGT24H),
         "stcc" => Some(&STCC),
         "srallyc" | "srallycb" | "srallyp" => Some(&SRALLYC),
+        "waverunr" => Some(&WAVERUNR),
         _ => None,
     }
 }
@@ -82,6 +83,23 @@ static STCC: Ground = Ground {
     moving: 5,
     fast: 220,
     only_while: ((0x20_22ec, 2), 1, 0xffff),
+    covers_uncenter: false,
+};
+
+/// `0x51DFF8`: what the craft is over, one for the whole craft: -1 and 1 on
+/// the water, 2 sand and banks, 3 the wooden ramp (the game tells its board
+/// of these as `0x57` and `0x52`). `0x511FC0` is the race clock. The game's
+/// km/h are 153.6 times the speed word, `Speed`'s 216 times: so its 5 and
+/// 100 km/h are 7 and 140 here.
+static WAVERUNR: Ground = Ground {
+    kinds: Kinds::Number,
+    left: &[(0x51_dff8, 4)],
+    right: &[(0x51_dff8, 4)],
+    surfaces: &[Surface { name: "sand", bits: 1 << 2, level: 1.0 }, Surface { name: "ramp", bits: 1 << 3, level: 0.8 }],
+    speed: Speed::PerFrame(0x51_df64),
+    moving: 7,
+    fast: 140,
+    only_while: ((0x51_1fc0, 2), 1, 0xffff),
     covers_uncenter: false,
 };
 

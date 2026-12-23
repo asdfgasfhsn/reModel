@@ -80,6 +80,11 @@ pub enum FfProtocol {
     /// The cabinet types below `kinds` do; the others put it elsewhere or
     /// lay it out another way. The type is the byte at `kind_at` in work RAM.
     LampByte { kind_at: u32, kinds: u8 },
+    /// Wave Runner: commands for the valves of a ride-on cabinet, every bit
+    /// inverted, one at a time from a queue and restated every frame on
+    /// register 4. Most follow the handlebar and the waves; the blows are
+    /// `0x6B`, `0x6D` and `0x68` (hits) and `0x54` (landing on the water).
+    WaveRunner,
 }
 
 impl FfProtocol {
@@ -128,6 +133,13 @@ impl FfProtocol {
                 let push = if cmd & 2 != 0 { 1.0 } else { -1.0 };
                 Some(Feedback::pushing(Kind::Force, (cmd >> 4) as f32 / 15.0, push))
             }
+            // The game grades neither, so the levels are ours. The two sides
+            // of a hit are 0x6B and 0x6D, which is which not known.
+            FfProtocol::WaveRunner => match !cmd {
+                0x68 | 0x6b | 0x6d => Some(Feedback::new(Kind::Kick, 5.0 / 7.0)),
+                0x54 => Some(Feedback::new(Kind::Kick, 4.0 / 7.0)),
+                _ => None,
+            },
         }
     }
 
@@ -164,6 +176,7 @@ impl FfProtocol {
             FfProtocol::Rally => "rally",
             FfProtocol::Daytona => "daytona",
             FfProtocol::LampByte { .. } => "lamp-byte",
+            FfProtocol::WaveRunner => "waverunner",
         }
     }
 }
@@ -200,6 +213,17 @@ mod tests {
         for c in [0xa0, 0xa3, 0xb0, 0xb7, 0x40, 0x73, 0x01] {
             assert_eq!(p.decode(c), None, "{c:#x}");
         }
+    }
+
+    #[test]
+    fn wave_runner_hits_and_landings_only() {
+        let p = FfProtocol::WaveRunner;
+        for c in [0x92, 0x94, 0x97] {
+            assert_eq!(get(p, c), (Kind::Kick, 5.0 / 7.0, None), "{c:#x}");
+        }
+        assert_eq!(get(p, 0xab), (Kind::Kick, 4.0 / 7.0, None));
+        let felt = (0..=0xff).filter(|&c| p.decode(c).is_some()).count();
+        assert_eq!(felt, 4, "the handlebar's, the waves', the ground's and the menus' bytes are silent");
     }
 
     #[test]

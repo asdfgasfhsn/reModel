@@ -39,8 +39,11 @@ Fifth game, 2C: a ride-on personal watercraft cabinet, SCSP sound only.
   sequence and marks the board absent. With the board absent the input
   test shows "SAFETY SENSOR ERROR" and "EMERGENCY" isn't checked (with a
   board, they'd be `0x1C00006` bits 4 and 6). Nothing is modelled.
-  *Unconfirmed:* what `0x1C00008` writes drive (lamps or valves,
-  presumably).
+  The game writes `0x1C00008` all the same, every bit inverted: commands
+  for the cabinet's valves (its output test names PITCH and ROLL), among
+  them hits and landings, which the controller rumble plays
+  (`docs/force-feedback.md`, section 7.5). *Unconfirmed:* what each does
+  to a real cabinet.
 - *Confirmed (by running it):* no link reads in a default-settings run
   (two writes to `0x1A14000`). The program has a "net check command"
   string; whether a link setting exists is unconfirmed.
@@ -234,6 +237,11 @@ code kept). Compare `docs/games/daytona.md`, "Wide views: the sky seam".
 
 - *Confirmed (by running it, `remodel run` with a scripted test-menu pass, issue #19 audit):* **the test menu's settings are in the EEPROM.** GAME ASSIGNMENTS (GAME DIFFICULTY HARD, HANDICAP OFF; the page also has RACE MODE, ADVERTISE SOUND, COUNTRY, NETWORK TYPE and CABINET ID, the last two the link settings the player leaves alone) and COIN ASSIGNMENTS (COIN/CREDIT SETTING # 18) set and the menu left; a start with only `eeprom.bin` shows them as set. GAME ASSIGNMENTS is the 7th row from EXIT, COIN ASSIGNMENTS the 8th. No SRAM change with any setting. The player keeps only the EEPROM, which is enough.
 - *Confirmed:* SRAM writes outside the menu: block `0x0000` only (31 bytes differ from frame 1250 after a 5500-frame run that included a race): a few bytes at a steady beat plus bursts of a dozen or so during play; counters or bookkeeping. *Unconfirmed:* what the bytes are; no race ended, no records seen.
+
+## Rumble
+
+- *Confirmed (from the code and by running it):* the contact flag is the byte `0x51E048`, what the craft is over the word `0x51DFF8` (-1 and 1 water, 2 sand and banks, 3 the wooden ramp). The commands, the levels and the runs are in `docs/force-feedback.md`, sections 6 and 7.5.
+- To feel it soon: start a race and hold the throttle without steering. The barrier comes about 10 seconds into the race; the wooden ramp and its landing at about 48.
 
 ## Surround signals
 

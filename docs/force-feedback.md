@@ -233,6 +233,7 @@ wheel; on a pad it would only buzz. So:
 | `Indy500` | Kick `0x5n`, `0x6n`: n/7, so 0.57 fading, or held during contact | `0x3n` | `0xAn`, `0xBn`, `0x40` |
 | `Stcc` | none (the game has no crash command) | Force `0x5n` (left), `0x6n` (right): n/7; `0x38`, `0x34`, `0x30`, `0x00`: 0 | the rest |
 | `LampByte` (`overrev`, `sgt24h`) | none known | Force: bits 4-7 /15, bit 1 pushes right | the other cabinet types (section 7.5): silent |
+| `WaveRunner` (`waverunr`, bytes inverted) | Kick `0x6B`, `0x6D`, `0x68` (hits): 0.71; `0x54` (landing): 0.57. The game grades neither: our levels | none | the rest: handlebar and rocking (often), the top of a jump, and the ground (`0x57`, `0x52`), which the ground rumble plays |
 
 The push is the direction of the force; the obstacle is on the other side. A pad does not use it: both
 motors get the same strength (before 2026-12-23 the "other side" was turned down by half, with the sides of
@@ -249,6 +250,7 @@ times the controller family's multiplier).
 | `stcc` | 0.43 at the hit (`0x20ACC8` leaves 0), then the jolt in the force, 0.57 to 0.86 seen | The same timer, 0.43 | `0x20ACCC` leaves 0, 0.43 | Grass: the ground rumble below; kerbs are not reported and not felt | Steering, kerbs, attract loop |
 | `overrev` | `0x595A96` reaches 10: 1.0; 8: 0.7 | `0x595A45` becomes 2, 0.43 | The same flag, 0.43 | Not reported; the default course has none | Steering, clean driving, attract loop |
 | `sgt24h` | `0x52BB74` becomes `0xA01208` (a wall at over 200 km/h), 1.0 | `0x52C078` becomes 3 or 4, 0.43 | `0x52C078` becomes 5, 0.43 | Grass (`0x52C078` is 2): the ground rumble below | Steering, clean driving, attract loop |
+| `waverunr` | The hit commands, 0.71, at most one a second: the game's own limit | The same: the game makes no difference | Not told apart; the command `0x68` was never seen | Sand, banks and the ramp: the ground rumble below. A landing on the water: 0.57 | Steering, waves, take-off, attract loop, operator menu |
 
 `srallyc`, five runs of 9,000 frames (scripts in section 7.8) that hit a lot, and two driven by a search
 for a line that touches nothing (gas at `0x60` and `0x80`), the same commands before and after:
@@ -332,7 +334,20 @@ felt either. In the runs above, whose wheel is turned over 14 frames, about a th
 
 **No pad was used: how any of this feels is untested.**
 
-### The ground (`daytona`, `indy500`, `sgt24h`, `srallyc`, `stcc`)
+`waverunr`, runs recorded with `make ff-trace` and put through the player's own rumble code (not played, not felt on a pad yet):
+
+| Run (section 7.8) | Contacts | Hits felt | Landings felt | Frames on sand or ramp | Rumbles with no cause |
+|---|---|---|---|---|---|
+| Full throttle, 6,500 frames | 21 | 8 | 1 of 1 | 228 | 0 |
+| The same, handlebar left twice | 19 | 7 | none | 266 | 0 |
+| The same, handlebar right twice | 12 | 7 | 1 of 1 | 321 | 0 |
+| Attract, 9,900 frames; operator menu, 6,400 | not racing | 0 | none | 0 | 0 |
+
+Every contact was within a second of a hit felt, but for two in mid-jump over a boat: the game takes no hit from 1.5 above the water on.
+The longest stretch over 50 km/h with no contact and no ground was 543 frames, silent. Contacts are counted in the race only (outside
+it the flag's memory holds other things).
+
+### The ground (`daytona`, `indy500`, `sgt24h`, `srallyc`, `stcc`, `waverunr`)
 
 Rough ground is a state of the car, not an event, but it is one a driver feels, so it
 rumbles beside the events. It is read from the game's RAM, not from the commands: the
@@ -596,7 +611,12 @@ C and E a byte here with another layout (it stays under `0xB0`, not decoded). Th
 | | `0x50` on a gear up, `0x51` down | [code]; up [seen] while accelerating |
 | | `0x20`, `0x27`/`0x28` around 109 km/h, `0x36`, `0x54`, `0x60`/`0x6C`, `0xC0`-`0xC2` | sent through a chooser that keeps the frame's highest priority (`0x5F940`) [code]; causes [unconfirmed] |
 | | The output test's MOTOR TEST (CLUTCH, CENTERING: FREE, BRAKE, MOTOR) sends `0xA3`-`0xA6` | [named], which is which not separated |
-| `waverunr` | `0x20`-`0x2C`, `0x40`, `0x47`-`0x4F`, `0x57` in turn from a 16-byte queue (`0xD7A0`); the `0x2n` level goes up with the handlebar's angle, both ways | [seen]. Its test is of valves: PITCH, ROLL |
+| `waverunr` | One command at a time from a 16-byte queue (pushed at `0xD800`, sent at `0xD7A0`), chosen by one function in work RAM (`0x204130`-`0x204B70`): | [code] |
+| | `0x6B`, `0x6D`: a hit, by the contact flag at `0x51E048` (bit 0) and a sign for the side; then none for 60 frames (`0x51B6BC` counts down) | [seen] in every run: walls, barriers; which side is which [unconfirmed] |
+| | `0x68`: a hit, for the flag's bits 1 to 4 | [code]; never seen, so what is hit [unconfirmed] |
+| | `0x53` at the top of a jump, `0x54` back on the water | [seen] off the wooden ramp |
+| | `0x57` onto sand or a bank, `0x52` onto the ramp and other hard ground (`0x51DFF8`: 2, and 3 to 5; the water is -1 and 1) | [seen] for 2 and 3 |
+| | `0x2n`: the handlebar's angle, `0x20` none; `0x40`, `0x47`, `0x4F`: the craft rocking | [seen] for the angle; the others [code]. Its test is of valves: PITCH, ROLL |
 | `skisuprg` | Three layers in turn (`0x4F9E0`): `0x1n`, `0x40`/`0x7n`, `0xD1`; `0x71`-`0x77` with the skis swung one way, `0x78`-`0x7F` the other | [code] for the layers, [seen] for the sides |
 | `motoraid` | `0xFE`, always | [seen]: no signal here |
 | `topskatr` | A light chase, bit by bit | [code]: lamps |
@@ -637,6 +657,7 @@ ones, `srallyc` ignored crashes and had the sides swapped, `stcc` buzzed through
 | OverRev's walls | `overrev`, `coin-start`, 6200, `hit=0x595a45:u8 shake=0x595a96:u8 v=0x595ab8:f32` |
 | Super GT 24h's walls | `sgt24h`, `coin-start` (right, from 3210) or `coin-start,wheel=0x60@2700-2760` (left, from 2892), 3500, `touch=0x52c078:i32 sound=0x52bb74:u32 v=0x51119c:u16` |
 | Super GT 24h, cars | `sgt24h`, `coin-start,gas=0xff@2300-9000`, 5000, the same columns: cars touch the player's at 4523, 4565, 4662, 4809 |
+| Wave Runner | `waverunr`, `coin-start,throttle=0x00@1300-1700,throttle=0x00@1900-99999` (then `handlebar=0x20` or `0xe0` `@2700-3000` and `@4200-4500`), 6500, `contact=0x51e048:u8 type=0x51dff8:i32 v=0x51df64:f32 clock=0x511fc0:u16`: hits from 2430, the ramp at 4715, the landing at 4862 |
 | Manx TT, leaning | `manxtt`, `coin-start,throttle=0xff@2300-9000,bank=0x30@3300-3450,bank=0xd0@3600-3750`, 5500 |
 
 The drives of `stcc` and `overrev` in section 6 that need a steered line. The wheel is `FRAME:TARGET` in hex: from that
