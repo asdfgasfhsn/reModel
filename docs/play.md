@@ -3902,6 +3902,8 @@ has no picture.
   game's buttons are the upper row from the left, in the order of the tab's
   rows (the order on the cabinet's panel is not confirmed), and the two small
   buttons are Coin and Start. Both players share one picture.
+- Player 2's rows have player 1's names under their own heading; elsewhere
+  (Start and Coin, messages, a device's card) "(player 2)" follows the name.
 - Keys the drawing doesn't have (F1, the numeric pad) are listed under it.
 - The live meters are under the help while the focused row is an axis.
 - At 4:3 there is no panel and no picture: with it the list would show fewer

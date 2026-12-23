@@ -321,7 +321,7 @@ impl Controls {
         if l.row.class != ClassSel::Named || matches!(self.ask, Some(Ask::Named { .. })) {
             return Vec::new();
         }
-        let name = l.row.name.clone();
+        let name = l.row.said();
         let state = v.joy.capture_poll(v.b, v.now);
         if let CaptureState::Waiting { let_go, again, .. } = state {
             (l.let_go, l.again) = (let_go, again);
@@ -460,7 +460,7 @@ impl Controls {
     }
 
     fn question(&self, ask: &Ask) -> Question {
-        let row = self.listen.as_ref().map_or("", |l| l.row.name.as_str());
+        let row = self.listen.as_ref().map_or(String::new(), |l| l.row.said());
         match ask {
             Ask::Which(who) => Question {
                 title: "Which one is which?".into(),
@@ -483,7 +483,7 @@ impl Controls {
 
     /// Answer the question: its safe side, or the other.
     fn answer(&mut self, yes: bool, v: &mut View) -> Vec<Outcome> {
-        let name = self.listen.as_ref().map(|l| l.row.name.clone()).unwrap_or_default();
+        let name = self.listen.as_ref().map(|l| l.row.said()).unwrap_or_default();
         match self.ask.take() {
             // The wait for an input goes on by itself.
             Some(Ask::Which(who)) if yes => match v.joy.swap(who.model) {

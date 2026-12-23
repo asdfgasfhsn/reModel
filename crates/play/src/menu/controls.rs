@@ -927,13 +927,11 @@ impl Menu {
                             }
                         }
                         let (x, y) = sp.pin();
-                        let pin = a.point(at, x, y);
-                        tags.push(Tag { at: pin, beside: pin.y, text: text.join(" / "), lit, set: true });
+                        tags.push(Tag { at: a.point(at, x, y), text: text.join(" / "), lit, set: true });
                     }
                 }
                 if let Some((_, at)) = picture_rect {
-                    let placed =
-                        figure::place_labels(&tags, inner, at, at.center().x, 30.0 * s, area.top(), area.bottom());
+                    let placed = figure::place_labels(&tags, inner, at, 30.0 * s, area.top(), area.bottom());
                     draw_labels(ui.painter(), &tags, &placed, s);
                 }
                 // The foot line: the focused action and its bindings, or what

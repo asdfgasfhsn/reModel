@@ -57,11 +57,11 @@ impl Parts {
 
 /// A row's name on a picture: "Stick" for "Stick up and down", which is on
 /// the d-pad's two ways too.
-fn short(r: &Bind) -> &str {
+fn short(r: &Bind) -> String {
     if matches!(r.kind(), Some(K::StickX | K::StickY)) && r.analog {
-        "Stick"
+        "Stick".into()
     } else {
-        &r.name
+        r.said()
     }
 }
 
@@ -96,7 +96,7 @@ fn pad(v: &View, rows: &[Bind], lit: impl Fn(&Bind) -> bool, listens: bool) -> F
         let axes = r.tokens().iter().filter_map(|t| Axis::parse(t));
         parts.extend(axes.flat_map(|a| figure::axis_buttons(a.axis)).map(|b| Part::Pad(*b)));
         for p in parts {
-            marks.add(p, short(r), r.group(), lit(r), true);
+            marks.add(p, &short(r), r.group(), lit(r), true);
         }
     }
     // A pad aims a gun with either stick.
@@ -129,7 +129,7 @@ fn keyboard(rows: &[Bind], lit: impl Fn(&Bind) -> bool) -> Figure {
         });
         for code in codes {
             if !drawn.iter().any(|c| c.code == code) {
-                loose.push(format!("{} ({})", r.name, Input::Key(code).text()));
+                loose.push(format!("{} ({})", r.said(), Input::Key(code).text()));
                 continue;
             }
             match keys.iter_mut().find(|k| k.0 == code) {
@@ -192,8 +192,8 @@ fn device(v: &View, art: Art, rows: &[Bind], lit: impl Fn(&Bind) -> bool, listen
     for r in rows {
         let set = !r.tokens().is_empty();
         match r.kind().and_then(|k| place(art, k)) {
-            Some(part) => marks.add(part, short(r), r.group(), lit(r) || listens && pressed(v, r), set),
-            None if set => loose.push(r.name.clone()),
+            Some(part) => marks.add(part, &short(r), r.group(), lit(r) || listens && pressed(v, r), set),
+            None if set => loose.push(r.said()),
             None => {}
         }
     }

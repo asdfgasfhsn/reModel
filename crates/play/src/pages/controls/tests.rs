@@ -1530,3 +1530,29 @@ fn the_pad_tab_has_no_meters_at_4_3_until_a_row_waits() {
     let p = page(&mut d);
     assert!(p.meters.is_some() && !p.meters_folded_narrow);
 }
+
+/// Player 2's rows read as player 1's under their own heading, and say whose
+/// they are where the heading does not and in every message.
+#[test]
+fn player_2s_rows_have_player_1s_names() {
+    use super::binds::rows;
+    for g in romset::games::ALL {
+        for class in [ClassSel::Named, ClassSel::Pad, ClassSel::Keyboard] {
+            let mut d = Desk::new(g.id);
+            let all = rows(&d.view(), class);
+            for r in all.iter().filter(|r| r.group().starts_with("Player 2")) {
+                let one = r.group().replace("Player 2", "Player 1");
+                assert!(all.iter().any(|o| o.group() == one && o.name == r.name), "{} {class:?}: {}", g.id, r.name);
+                assert_eq!(r.said(), format!("{} (player 2)", r.name), "{}", g.id);
+            }
+        }
+    }
+    let mut d = Desk::new("vf2");
+    let all = rows(&d.view(), ClassSel::Named);
+    let name = |id: &str| all.iter().find(|r| r.id == id).map(|r| (r.group(), r.name.as_str())).unwrap();
+    assert_eq!(name("device.up2"), ("Player 2 stick", "Up"));
+    assert_eq!(name("device.guard2"), ("Player 2 buttons", "Guard"));
+    assert_eq!(name("device.start2"), ("Cabinet", "Start (player 2)"));
+    let slot = d.rig.b.slot_named("guard2").unwrap();
+    assert_eq!(d.rig.b.label(slot), "Guard (player 2)");
+}

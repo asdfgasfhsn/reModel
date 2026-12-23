@@ -1796,7 +1796,7 @@ impl Joy {
             connected: joy.iter().all(|t| self.dev(t.device).is_some()),
         };
         let game_label = slot.map(|s| match s {
-            Slot::Axis(i) => b.controls().analogs[i].label(),
+            Slot::Axis(_) => b.input_label(s),
             s => b.label(s),
         });
         let label = match role {
