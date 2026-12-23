@@ -31,6 +31,18 @@ remodel-recomp = { path = "crates/recomp" }
 remodel-jit = { path = "crates/jit" }
 remodel-linknet = { path = "crates/linknet" }
 
+# gilrs-core 0.6.8 (the newest release) takes a Linux pad to have force
+# feedback only if it lists the square, triangle, sine and gain effects, though
+# FF_RUMBLE is the only one it ever uploads: a pad that lists just that one got
+# no rumble (issue #25, a Steam Deck player). Upstream fixed it
+# (gitlab.com/gilrs-project/gilrs/-/merge_requests/178) and has not released it.
+# This is the commit of that fix: gilrs-core 0.6.8 and nothing else. Back to
+# crates.io when a release has it; `the_rumble_fix_is_in_the_build`
+# (crates/play/src/ff.rs) fails if an update drops the pin. `remodel recomp`
+# copies this section into its own workspace.
+[patch.crates-io]
+gilrs-core = { git = "https://gitlab.com/gilrs-project/gilrs", rev = "3510dccdc66b25870c21e1c40b0abed07eea947a" }
+
 [profile.release]
 debug = true
 

@@ -1396,7 +1396,10 @@ setting off `sink=off`). Rumble stops in the Esc menu (in a network game it
 goes on, as the game does), photo mode and the launcher, when a state is loaded,
 when the game stands still for 150 ms, when the game ends, on quitting and when
 the pad is disconnected.
-A pad with no force feedback gets one `ff` line and no rumble. Tried with one
+A pad with no force feedback gets one `ff` line and no rumble. On Linux a pad
+needs the rumble effect (`FF_RUMBLE`) and no other; the `ff` line, and the
+`Pad` line of Help > Report a problem, end with what it lists (`; Linux lists
+rumble, gain`: of rumble, periodic, constant and gain). Tried with one
 pad, a DualShock 4 on Linux (see docs/force-feedback.md).
 
 `--sound-log FILE` writes every byte the game sends its sound boards, a

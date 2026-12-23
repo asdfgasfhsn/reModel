@@ -2519,11 +2519,13 @@ fn describe_pad(p: &gilrs::Gamepad) -> String {
         ""
     };
     format!(
-        "{} (guid {}{ids}, system name \"{}\", mapping {:?}, {}{steam})",
+        "{} (guid {}{ids}, system name \"{}\", mapping {:?}, force feedback {}{}, {}{steam})",
         p.name(),
         pad_guid(p),
         p.os_name(),
         p.mapping_source(),
+        p.is_ff_supported(),
+        ff::listed_note(p),
         if p.is_connected() { "connected" } else { "not connected" }
     )
 }

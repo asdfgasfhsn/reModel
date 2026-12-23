@@ -509,6 +509,44 @@ impl Driver {
     }
 }
 
+/// The force feedback effects the logs and reports name, by their bits
+/// (linux/input-event-codes.h). Rumble is the one the player uses.
+const FF_LISTED: [(u32, &str); 4] = [(0x50, "rumble"), (0x51, "periodic"), (0x52, "constant"), (0x60, "gain")];
+
+/// Which of [`FF_LISTED`] a device has, from its `capabilities/ff` in sysfs:
+/// the kernel's bit set as hex words of `word_bits` bits, the highest first,
+/// leading zero words left out. `None` if it cannot be read as that.
+fn ff_listed(caps: &str, word_bits: u32) -> Option<String> {
+    let words: Vec<u64> =
+        caps.split_whitespace().rev().map(|w| u64::from_str_radix(w, 16).ok()).collect::<Option<_>>()?;
+    if words.is_empty() {
+        return None;
+    }
+    let has = |bit: u32| words.get((bit / word_bits) as usize).is_some_and(|w| w >> (bit % word_bits) & 1 == 1);
+    let names: Vec<&str> = FF_LISTED.iter().filter(|(bit, _)| has(*bit)).map(|(_, n)| *n).collect();
+    Some(if names.is_empty() { "no rumble, periodic, constant or gain".into() } else { names.join(", ") })
+}
+
+/// What a pad lists, for a log line or a report: `; Linux lists ...`. Empty
+/// on other systems. Read from sysfs, so the device itself is not opened.
+pub fn listed_note(pad: &gilrs::Gamepad) -> String {
+    #[cfg(target_os = "linux")]
+    {
+        use gilrs::LinuxGamepadExt;
+        let caps = pad.devpath().file_name().and_then(|event| {
+            let dir = std::path::Path::new("/sys/class/input").join(event);
+            std::fs::read_to_string(dir.join("device/capabilities/ff")).ok()
+        });
+        let list = caps.and_then(|c| ff_listed(&c, usize::BITS));
+        format!("; Linux lists {}", list.as_deref().unwrap_or("unknown force feedback effects"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pad;
+        String::new()
+    }
+}
+
 /// The gilrs side: two infinite rumble effects (strong and weak motor) on
 /// one pad, played from the start, whose gain is the magnitude. Changing a
 /// gain is one message to gilrs' effect thread; nothing is rebuilt.
@@ -689,9 +727,9 @@ impl Run {
     }
 
     fn bind(&mut self, g: &mut Gilrs, id: GamepadId) {
-        let (name, vendor, product, ff) = {
+        let (name, vendor, product, ff, listed) = {
             let p = g.gamepad(id);
-            (p.name().to_string(), p.vendor_id(), p.product_id(), p.is_ff_supported())
+            (p.name().to_string(), p.vendor_id(), p.product_id(), p.is_ff_supported(), listed_note(&p))
         };
         let (mult, family) = family_mult(&name, vendor, product);
         self.gain = gain_for(self.gain_setting, &name, vendor, product);
@@ -700,12 +738,12 @@ impl Run {
             Ok(o) => {
                 let src = self.gain_setting.map_or("auto".to_string(), |n| format!("setting {n}"));
                 println!(
-                    "ff            rumble on {name} ({ids}, force feedback supported), gain {}% ({src} x family {family} {mult})",
+                    "ff            rumble on {name} ({ids}, force feedback supported{listed}), gain {}% ({src} x family {family} {mult})",
                     self.gain
                 );
                 self.output = Some(o);
             }
-            Err(e) => println!("ff            {name} ({ids}, force feedback {ff}): {e}; no rumble"),
+            Err(e) => println!("ff            {name} ({ids}, force feedback {ff}{listed}): {e}; no rumble"),
         }
     }
 
@@ -1167,6 +1205,41 @@ mod tests {
         // One the other does not have, or does not know.
         assert_eq!(translate(&from, 11, &to[1..]), None);
         assert_eq!(translate(&from, 99, &to), None);
+    }
+
+    #[test]
+    fn the_listed_effects_of_made_up_bit_sets() {
+        // 64-bit words, highest first: bit 0x50 is bit 16 of the second word.
+        let of = |bits: &[u32]| {
+            let mut w = [0u64; 2];
+            bits.iter().for_each(|b| w[(b / 64) as usize] |= 1 << (b % 64));
+            ff_listed(&format!("{:x} {:x}\n", w[1], w[0]), 64).unwrap()
+        };
+        assert_eq!(of(&[0x50]), "rumble");
+        // A pad that emulates the periodic effects from its motors.
+        assert_eq!(of(&[0x50, 0x51, 0x58, 0x59, 0x5a, 0x60]), "rumble, periodic, gain");
+        // A wheel with a constant force and no rumble effect.
+        assert_eq!(of(&[0x52, 0x53, 0x60]), "constant, gain");
+        assert_eq!(of(&[0x58]), "no rumble, periodic, constant or gain");
+        // No motors at all: the kernel writes a single 0.
+        assert_eq!(ff_listed("0\n", 64).unwrap(), "no rumble, periodic, constant or gain");
+        // A 32-bit build reads 32-bit words.
+        assert_eq!(ff_listed("10000 0 0\n", 32).unwrap(), "rumble");
+        assert_eq!(ff_listed("", 64), None);
+        assert_eq!(ff_listed("not hex", 64), None);
+    }
+
+    /// gilrs-core 0.6.8 from crates.io refuses a Linux pad that lists
+    /// FF_RUMBLE alone (the root Cargo.toml's `[patch.crates-io]`).
+    #[test]
+    fn the_rumble_fix_is_in_the_build() {
+        let lock = include_str!("../../../Cargo.lock").replace("\r\n", "\n");
+        let core = lock.split("[[package]]").find(|p| p.contains("name = \"gilrs-core\"\n")).unwrap();
+        assert!(
+            core.contains("rev=3510dccdc66b25870c21e1c40b0abed07eea947a"),
+            "gilrs-core is no longer the commit with the rumble fix. If it is a release that has \
+             merge request 178, remove the patch and this test; if not, restore the patch:\n{core}"
+        );
     }
 
     #[test]
