@@ -30,32 +30,26 @@
 //! Tab and Shift+Tab) for tabs, Backspace to go back; Esc closes the menu.
 
 use crate::focus::Focus;
-use crate::launcher::{Nav, DIM};
+use crate::launcher::Nav;
 use crate::pages::Leave;
 use crate::saves::{self, SlotInfo};
 use crate::settings::{GameSettings, Preset, KEYS};
 
-mod controls;
-pub use controls::conflict_text;
 mod picture;
 mod report;
-mod steering;
 mod system;
 use crate::theme::{self, Chip, Level, Toasts};
-use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Shape, Stroke};
+use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Rect, Sense, Stroke};
 pub(crate) use picture::{
     bezel_dims, lighting_note, render_choices, render_help, render_label, State as PictureState, LIGHT_UNAVAILABLE,
 };
-use romset::bindings::{Bindings, Slot};
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use romset::bindings::Bindings;
+use std::time::Duration;
 pub(crate) use system::expand;
 pub use system::{page_keys, Folder, RumblePad, RumbleView, SystemView};
 
 /// Save slots shown in the menu; slot 0 is the quick slot (F5 / F9).
 pub const SLOTS: u8 = 5;
-/// The Controls page waits this long for a binding, then gives up.
-pub const CAPTURE_WAIT: Duration = Duration::from_secs(10);
 
 pub enum Action {
     Resume,
@@ -63,8 +57,6 @@ pub enum Action {
     Load(u8),
     /// Leave the game for the launcher.
     Games,
-    /// Drop these keys from the game's own settings (a row's reset).
-    ResetKeys(Vec<&'static str>),
     /// System settings: a folder was chosen (None: the default again).
     SetFolder(Folder, Option<String>),
     /// Start the game again from power-on.
@@ -93,15 +85,6 @@ pub enum Page {
     #[default]
     /// The Esc panel and its pages ([`crate::pages::Panel`]).
     Pause,
-    /// The picture styles, and Compare.
-    Picture,
-    /// Each picture setting.
-    Advanced,
-    /// The game's controls: bindings, the device's picture, the tuning.
-    Controls,
-    /// Steering and rumble: the tuning every controller has (steering feel,
-    /// pedals, sticks) and rumble; a game's own from its Controls page.
-    Steering,
     /// Help > Report a problem (`report`).
     Report,
     /// The settings screen ([`crate::pages`]).
@@ -121,28 +104,15 @@ pub struct Menu {
     pub page: Page,
     /// The menu is the launcher's System settings, not one game's.
     pub system: bool,
-    /// System settings' own state (the pages' focus, a folder being typed).
-    sys: system::State,
     /// The focused row was the game's own last frame (its hints offer reset).
     own_focused: bool,
-    /// Waiting for a key, button or stick to bind into a slot: in place of
-    /// its nth binding, or added (None).
-    pub capture: Option<(Slot, Option<usize>)>,
-    /// The Controls page lists inputs the manifest leaves unbound too.
-    show_unbound: bool,
-    /// Since when the Controls page has waited for `capture`.
-    capture_since: Option<((Slot, Option<usize>), Instant)>,
     /// The last input came from a gamepad: its focus ring shows, hints show.
     pub pad_used: bool,
     /// The last input came from the keyboard's navigation keys: the focus
     /// ring shows.
     keys_used: bool,
-    /// The focus on the old Picture and Steering pages.
-    settings_focus: Focus,
-    /// The Picture and Advanced pages' state.
+    /// The Picture page's state.
     picture: picture::State,
-    /// The Controls page's state.
-    ctl: controls::State,
     /// The Report a problem pages' state.
     report: report::State,
     /// The menu was opened straight onto a page (the launcher's game page
@@ -194,16 +164,6 @@ impl Inherit {
     /// The game has its own value for setting `key`.
     pub fn is_own(&self, key: &str) -> bool {
         KEYS.iter().position(|k| *k == key).is_some_and(|i| self.own[i])
-    }
-
-    /// The game's own picture (a style or any row it sets) differs.
-    pub fn own_picture(&self) -> bool {
-        self.is_own("preset")
-            || crate::settings::PICTURE_KEYS
-                .iter()
-                .chain(&crate::settings::SCREEN_KEYS)
-                .chain(&crate::settings::BEZEL_KEYS)
-                .any(|k| self.is_own(k))
     }
 }
 
@@ -345,47 +305,6 @@ fn shading_hint(v: &GameSettings) -> &'static str {
     }
 }
 
-/// How a row was changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
-    None,
-    Dec,
-    Inc,
-    /// On to the next, from the first again after the last (A, a click).
-    Cycle,
-}
-
-/// The rows of a settings screen as they are drawn: the pad's focus, and
-/// the help line of the row it's on (or the pointer).
-struct Rows<'a> {
-    focus: &'a mut Focus,
-    /// The focus is what picks the help line, not the pointer.
-    nav_mode: bool,
-    focused: Option<String>,
-    hovered: Option<String>,
-    /// A game's scope: the system's settings and the game's own, and the
-    /// game's name for the tag.
-    inherit: Option<&'a Inherit>,
-    game: &'a str,
-    /// What the system's value of each row (by label) reads.
-    system_text: HashMap<String, String>,
-    /// Draw nothing: just note each row's value in `noted` (for `system_text`).
-    dry: bool,
-    noted: HashMap<String, String>,
-    /// X or Delete was pressed: the focused row, if it is the game's own,
-    /// adds its keys to `reset`.
-    reset_pressed: bool,
-    reset: Vec<&'static str>,
-    /// The focused row is the game's own.
-    own_focused: bool,
-    /// The next row is an action, not a choice: no arrows.
-    action: bool,
-    /// The next rows are greyed: they show their value and take no change.
-    dim: bool,
-    /// Every row's help line, in the order drawn (a dry run's, for sizing).
-    helps: Vec<String>,
-}
-
 /// Why the picture drawn is not the shape the Screen shape row says (a note under the row,
 /// shown only then). Worked out by `surround::session::Surround::shape_facts`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -427,183 +346,6 @@ pub struct ShapeFacts {
     pub no_spans: bool,
     /// Set where what is drawn differs from the Screen shape row.
     pub note: Option<ShapeNote>,
-}
-
-/// The settings a row of the Steering and rumble page is, by its label.
-fn row_keys(label: &str) -> &'static [&'static str] {
-    match label {
-        "Rumble" => &["force_feedback"],
-        "Rumble strength" => &["ff_gain"],
-        _ => &[],
-    }
-}
-
-impl<'a> Rows<'a> {
-    fn new(focus: &'a mut Focus, nav_mode: bool) -> Rows<'a> {
-        Rows {
-            focus,
-            nav_mode,
-            focused: None,
-            hovered: None,
-            inherit: None,
-            game: "",
-            system_text: HashMap::new(),
-            dry: false,
-            noted: HashMap::new(),
-            reset_pressed: false,
-            reset: Vec::new(),
-            own_focused: false,
-            action: false,
-            dim: false,
-            helps: Vec::new(),
-        }
-    }
-
-    /// One "label ◂ value ▸" row, the label over the value; `can`: whether
-    /// there is a choice before and after.
-    fn row(&mut self, ui: &mut egui::Ui, label: &str, value: &str, can: (bool, bool), help: &str) -> Step {
-        if self.dry {
-            self.noted.insert(label.to_string(), value.to_string());
-            self.helps.push(help.to_string());
-            return Step::None;
-        }
-        let s = theme::scale(ui.ctx());
-        let keys = row_keys(label);
-        let own = self.inherit.is_some_and(|i| keys.iter().any(|k| i.is_own(k)));
-        let inherited = self.inherit.is_some() && !keys.is_empty() && !own;
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0 * s), Sense::hover());
-        let r = ui.interact(rect, ui.make_persistent_id(("row", label)), Sense::CLICK);
-        let (pad, accepted) = self.focus.stepper(ui, &r);
-        let arrow = 28.0 * s;
-        let right = Rect::from_min_max(
-            pos2(rect.right() - arrow - 8.0 * s, rect.top()),
-            pos2(rect.right() - 8.0 * s, rect.bottom()),
-        );
-        let left = Rect::from_min_max(pos2(right.left() - arrow, rect.top()), pos2(right.left(), rect.bottom()));
-        let p = ui.painter();
-        if r.hovered() && !self.nav_mode {
-            p.rect_filled(rect, theme::ROW_RADIUS * s, Color32::from_white_alpha(14));
-        }
-        let x = rect.left() + 14.0 * s;
-        let label_font = FontId::new(14.0 * s, FontFamily::Proportional);
-        let label_colour = if self.dim { theme::TEXT_DIM.gamma_multiply(0.6) } else { theme::TEXT_DIM };
-        let label_at = p.text(pos2(x, rect.top() + 6.0 * s), Align2::LEFT_TOP, label, label_font, label_colour);
-        let value_colour = if self.dim {
-            theme::TEXT_DIM.gamma_multiply(0.6)
-        } else if inherited {
-            theme::TEXT_DIM
-        } else {
-            theme::TEXT
-        };
-        let value_at = p.text(
-            pos2(x, rect.top() + 24.0 * s),
-            Align2::LEFT_TOP,
-            value,
-            FontId::new(17.0 * s, theme::semibold()),
-            value_colour,
-        );
-        let tag_font = FontId::new(12.0 * s, theme::semibold());
-        if own {
-            // The game's own: a cyan dot, its name beside the value, and
-            // what the system has.
-            p.circle_filled(pos2(rect.left() + 6.0 * s, label_at.center().y), 3.0 * s, theme::CYAN);
-            let room = (left.left() - 10.0 * s - value_at.right() - 10.0 * s).max(0.0);
-            p.text(
-                pos2(value_at.right() + 10.0 * s, value_at.center().y + 1.0 * s),
-                Align2::LEFT_CENTER,
-                fit_text(p, self.game, &tag_font, room),
-                tag_font.clone(),
-                theme::CYAN_LIGHT,
-            );
-            if let Some(sys) = self.system_text.get(label) {
-                let font = FontId::new(13.0 * s, FontFamily::Proportional);
-                let room = (left.left() - 10.0 * s - label_at.right() - 12.0 * s).max(0.0);
-                p.text(
-                    pos2(left.left() - 10.0 * s, label_at.center().y),
-                    Align2::RIGHT_CENTER,
-                    fit_text(p, &format!("System: {sys}"), &font, room),
-                    font,
-                    theme::TEXT_DIM,
-                );
-            }
-        } else if inherited {
-            p.text(
-                pos2(value_at.right() + 10.0 * s, value_at.center().y + 1.0 * s),
-                Align2::LEFT_CENTER,
-                "System",
-                tag_font,
-                theme::TEXT_DIM.gamma_multiply(0.8),
-            );
-        }
-        for (rect, dir, on) in [(left, -1.0, can.0), (right, 1.0, can.1)] {
-            if self.action {
-                break;
-            }
-            let c = rect.center() + vec2(0.0, 4.0 * s);
-            let color = if on && !self.dim { theme::CYAN } else { DIM.gamma_multiply(0.35) };
-            let tip = c + vec2(6.0 * dir, 0.0) * s;
-            let back = c - vec2(4.0 * dir, 0.0) * s;
-            p.add(Shape::convex_polygon(
-                vec![tip, back + vec2(0.0, -7.0 * s), back + vec2(0.0, 7.0 * s)],
-                color,
-                egui::Stroke::NONE,
-            ));
-        }
-        if self.focus.focused() == Some(r.id) {
-            self.focused = Some(help.to_string());
-            self.own_focused = own;
-            if own && self.reset_pressed {
-                self.reset.extend_from_slice(keys);
-            }
-        }
-        if r.hovered() {
-            self.hovered = Some(help.to_string());
-        }
-        let step = if r.clicked() {
-            match r.interact_pointer_pos() {
-                Some(at) if left.contains(at) => Step::Dec,
-                Some(at) if right.contains(at) => Step::Inc,
-                _ => Step::Cycle,
-            }
-        } else if accepted {
-            Step::Cycle
-        } else if pad < 0 {
-            Step::Dec
-        } else if pad > 0 {
-            Step::Inc
-        } else {
-            Step::None
-        };
-        if self.dim {
-            Step::None
-        } else {
-            step
-        }
-    }
-
-    /// The help line to show.
-    fn help(&self) -> String {
-        let (first, second) =
-            if self.nav_mode { (&self.focused, &self.hovered) } else { (&self.hovered, &self.focused) };
-        first.as_ref().or(second.as_ref()).cloned().unwrap_or_default()
-    }
-}
-
-/// `text` cut short with "…" to fit `w`.
-fn fit_text(p: &egui::Painter, text: &str, font: &FontId, w: f32) -> String {
-    let wide = |t: &str| p.layout_no_wrap(t.to_string(), font.clone(), theme::TEXT).size().x;
-    if wide(text) <= w {
-        return text.to_string();
-    }
-    let mut t = text.to_string();
-    while !t.is_empty() && wide(&format!("{t}…")) > w {
-        t.pop();
-    }
-    if t.is_empty() {
-        String::new()
-    } else {
-        format!("{}…", t.trim_end())
-    }
 }
 
 /// The keyboard's navigation keys this frame as `Nav`s, taken out of egui's
@@ -722,7 +464,7 @@ impl Menu {
         settings: &mut GameSettings,
         prefs: Prefs,
         view: &View,
-        mut bindings: Option<&mut Bindings>,
+        bindings: Option<&mut Bindings>,
         joy: Option<&mut crate::joy::Joy>,
         navs: &[Nav],
     ) -> Vec<Action> {
@@ -737,12 +479,8 @@ impl Menu {
             crate::inputcheck::with(|l| l.on = false);
         }
         if !self.open {
-            self.capture = None;
             self.page = Page::Pause;
-            self.settings_focus = Focus::default();
-            self.ctl = controls::State::default();
             self.reset_picture();
-            self.sys = system::State::default();
             self.report = report::State::default();
             self.direct = false;
             self.close_asked = false;
@@ -789,36 +527,18 @@ impl Menu {
             }
             return actions;
         }
-        let keys = if self.capture.is_none() && !self.checking() { menu_keys(ctx) } else { Vec::new() };
+        let keys = if !self.checking() { menu_keys(ctx) } else { Vec::new() };
         self.note_input(ctx, navs, &keys);
         let all: Vec<Nav> = navs.iter().chain(&keys).copied().collect();
         let navs = &all[..];
         // Start resumes from any page.
-        if self.capture.is_none() && view.playing.is_some() && navs.contains(&Nav::Start) {
+        if view.playing.is_some() && navs.contains(&Nav::Start) {
             actions.push(Action::Resume);
             return actions;
         }
-        if self.page == Page::Controls {
-            match bindings.as_deref_mut() {
-                Some(b) => {
-                    if self.controls_page(ctx, settings, view, b, navs) {
-                        actions.push(Action::Bindings);
-                    }
-                    if std::mem::take(&mut self.close_asked) {
-                        actions.push(Action::Resume);
-                    }
-                    return actions;
-                }
-                // Nothing to bind: back to the pause menu.
-                None => self.page = Page::Pause,
-            }
-        }
         match self.page {
-            Page::Picture => self.picture_page(ctx, settings, view, navs, &mut actions),
-            Page::Advanced => self.advanced_page(ctx, settings, view, navs),
-            Page::Steering => self.steering_page(ctx, settings, view, bindings.as_deref(), navs, &mut actions),
             Page::Report => self.report_page(ctx, settings, view, navs, &mut actions),
-            Page::Controls | Page::Pause | Page::Pages => {}
+            Page::Pause | Page::Pages => {}
         }
         if std::mem::take(&mut self.close_asked) {
             actions.push(Action::Resume);
@@ -892,22 +612,10 @@ impl Menu {
             // (Controls has a row of its own beside it.)
             self.pages.open(self.pages.chosen(), self.pad_used);
         }
-        self.settings_focus = Focus::default();
         self.reset_picture();
-        self.ctl = controls::State::default();
         if page == Page::Report {
             self.report = report::State::default();
         }
-        self.sys.fresh();
-    }
-
-    /// What the pages call the scope they're for: the game (the one
-    /// playing, or the one the launcher has selected), or the system.
-    fn who<'a>(&self, view: &View<'a>) -> &'a str {
-        if self.system {
-            return "System";
-        }
-        view.playing.or(view.game.map(|g| g.title)).unwrap_or("reModel")
     }
 
     /// The Picture page's state afresh; the Custom pictures made stay.
@@ -1046,37 +754,6 @@ pub(crate) fn side_panel(
     back
 }
 
-/// A strip of tabs (the settings page's, and Steering and rumble's): the
-/// labels in a row, the chosen one underlined; a click chooses.
-fn tab_strip(ui: &mut egui::Ui, id: &str, labels: &[&str], at: &mut usize) {
-    let s = theme::scale(ui.ctx());
-    let font = FontId::new(15.0 * s, theme::semibold());
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0 * s), Sense::hover());
-    let mut x = rect.left() + 8.0 * s;
-    for (i, label) in labels.iter().enumerate() {
-        let w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), theme::TEXT).size().x;
-        let r = Rect::from_min_size(pos2(x - 6.0 * s, rect.top()), vec2(w + 12.0 * s, rect.height()));
-        let resp = ui.interact(r, ui.make_persistent_id((id, i)), Sense::click());
-        let on = i == *at;
-        let colour = if on {
-            theme::TEXT
-        } else if resp.hovered() {
-            theme::TEXT_2
-        } else {
-            theme::TEXT_DIM
-        };
-        ui.painter().text(pos2(x, rect.center().y - 1.0 * s), Align2::LEFT_CENTER, label, font.clone(), colour);
-        if on {
-            let y = rect.bottom() - 4.0 * s;
-            ui.painter().rect_filled(Rect::from_min_size(pos2(x, y), vec2(w, 3.0 * s)), 1.5 * s, theme::CYAN);
-        }
-        if resp.clicked() {
-            *at = i;
-        }
-        x += w + 18.0 * s;
-    }
-}
-
 /// A footer button in `rect`: `fill` None is an outline. Clicked, or
 /// activated from the pad. Disabled, it can't be focused.
 fn pill(ui: &mut egui::Ui, focus: &mut Focus, rect: Rect, text: &str, fill: Option<Color32>, enabled: bool) -> bool {
@@ -1192,43 +869,6 @@ pub(crate) fn slot_card(
         theme::focus_ring(&p, rect, s, theme::ROW_RADIUS);
     }
     focus.register(ui, &r)
-}
-
-/// The most lines a settings page's help may run to; the region it is in
-/// is as tall as the page's longest.
-pub(crate) const HELP_MAX_LINES: usize = 4;
-/// The width a page's footer text has, design points.
-pub(crate) const FOOT_TEXT_W: f32 = PANEL_W - 32.0;
-
-/// How many lines `text` runs to as a settings footer's text `width` wide, and a line's height.
-pub(crate) fn foot_lines(ctx: &egui::Context, text: &str, s: f32, width: f32) -> (usize, f32) {
-    let p = ctx.layer_painter(egui::LayerId::background());
-    let mut job = egui::text::LayoutJob::simple(
-        text.to_string(),
-        FontId::new(14.0 * s, FontFamily::Proportional),
-        theme::TEXT_DIM,
-        width,
-    );
-    job.wrap.max_rows = usize::MAX;
-    let g = p.layout_job(job);
-    let one = p.layout_no_wrap("Ag".to_string(), FontId::new(14.0 * s, FontFamily::Proportional), theme::TEXT_DIM);
-    (g.rows.len(), one.size().y)
-}
-
-const FOOT_PAD: f32 = 6.0;
-
-/// A footer's dim 14 point text laid out at `width`, at most
-/// `HELP_MAX_LINES` lines (cut short with "…").
-fn foot_galley(p: &egui::Painter, text: &str, s: f32, width: f32) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple(
-        text.to_string(),
-        FontId::new(14.0 * s, FontFamily::Proportional),
-        theme::TEXT_DIM,
-        width,
-    );
-    job.wrap.max_rows = HELP_MAX_LINES.max(1);
-    job.wrap.break_anywhere = false;
-    p.layout_job(job)
 }
 
 #[cfg(test)]
@@ -1547,22 +1187,6 @@ mod tests {
             self
         }
 
-        /// Into the Picture page, onto its first widget (the first style).
-        fn open_picture(&mut self) -> &mut Rig {
-            self.menu.go_to(Page::Picture);
-            self.run(&[&[], &[]]);
-            assert_eq!(self.menu.page, Page::Picture);
-            self
-        }
-
-        /// Into the Advanced page, onto its first row.
-        fn open_advanced(&mut self) -> &mut Rig {
-            // Six styles, the Screen rows, the four Shape and frame rows, Compare, Advanced.
-            self.open_picture().press(14, Nav::Down).run(&[&[Nav::Accept], &[], &[]]);
-            assert_eq!(self.menu.page, Page::Advanced);
-            self
-        }
-
         fn names(&self) -> Vec<&'static str> {
             names(&self.actions)
         }
@@ -1632,7 +1256,6 @@ mod tests {
                 Action::Save(_) => "save",
                 Action::Load(_) => "load",
                 Action::Games => "games",
-                Action::ResetKeys(_) => "reset-keys",
                 Action::SetFolder(..) => "set-folder",
                 Action::Reset => "reset",
                 Action::Operator => "operator",
@@ -1788,6 +1411,125 @@ mod tests {
         r.run(&[&[]]).take("settings").run(&[&[Nav::Back], &[], &[]]).go("preset");
         r.run(&[&[Nav::Left], &[]]);
         assert_eq!((r.s.preset, r.s.aa, r.s.bloom, r.s.crt), (Preset::Custom, 8, 50, 30));
+    }
+
+    /// The settings screen's row `id` of `section`.
+    fn at_row(section: crate::pages::Section, id: &str) -> Rig {
+        let mut r = Rig::new("daytona");
+        r.run(&[&[]]).take("settings");
+        r.menu.pages.open(section, true);
+        r.run(&[&[], &[]]).go(id);
+        r
+    }
+
+    /// T (the pad's Y) on a row the live dock has opens it on that row's tab
+    /// and cell, over the game; Back returns to the row.
+    #[test]
+    fn t_on_a_picture_row_opens_the_dock_on_it() {
+        use crate::pages::Section;
+        for (section, id, chip) in [
+            (Section::Picture, "preset", "PICTURE · STYLE"),
+            (Section::Picture, "brightness", "PICTURE · LIGHT"),
+            (Section::Screen, "wide", "SCREEN · SHAPE"),
+            (Section::Screen, "edge_glow", "SCREEN · FRAME"),
+        ] {
+            let mut r = at_row(section, id);
+            r.key(egui::Key::T).run(&[&[], &[]]);
+            assert!(r.shows(chip) && r.shows("Hide") && r.shows("Save for…"), "{id}: {:?}", r.texts);
+            assert_eq!(r.on(), id, "on its cell");
+            r.run(&[&[Nav::Back], &[], &[]]);
+            assert!(!r.shows(chip) && r.shows("Fullscreen") == (section == Section::Screen), "{id}: {:?}", r.texts);
+            assert_eq!((r.menu.page, r.on()), (Page::Pages, id));
+            assert!(r.actions.is_empty(), "{id}: {:?}", r.names());
+        }
+    }
+
+    /// The panel's Picture style has it too, and returns to the panel.
+    #[test]
+    fn the_dock_from_the_panel_returns_to_it() {
+        let mut r = Rig::new("daytona");
+        r.run(&[&[]]).go("preset");
+        r.key(egui::Key::T).run(&[&[], &[]]);
+        assert!(r.shows("PICTURE · STYLE"), "{:?}", r.texts);
+        let was = r.s.preset;
+        r.run(&[&[Nav::Right], &[], &[]]);
+        assert_ne!(r.s.preset, was, "the cell changes the style");
+        r.key(egui::Key::Escape).run(&[&[], &[]]);
+        assert!(r.shows("Resume"), "{:?}", r.texts);
+        assert_eq!((r.menu.page, r.on()), (Page::Pause, "preset"));
+        // The menu closed with the dock up: it opens on the panel again.
+        r.key(egui::Key::T).run(&[&[], &[]]);
+        r.menu.open = false;
+        r.run(&[&[]]);
+        r.menu.open = true;
+        r.run(&[&[], &[]]);
+        assert!(r.shows("Resume") && !r.shows("PICTURE · STYLE"), "{:?}", r.texts);
+    }
+
+    #[test]
+    fn a_dock_cell_changes_its_setting_and_hides_with_t_on_the_bar() {
+        use crate::pages::Section;
+        let mut r = at_row(Section::Picture, "brightness");
+        r.key(egui::Key::T).run(&[&[], &[]]);
+        r.run(&[&[Nav::Right], &[], &[]]);
+        assert_eq!(r.s.brightness, 1);
+        assert!(r.shows("Turn down until"), "the test strip: {:?}", r.texts);
+        // LB and RB change tab.
+        r.key(egui::Key::Tab).run(&[&[], &[]]);
+        assert!(r.shows("PICTURE · RENDERING"), "{:?}", r.texts);
+        // Y hides the dock, and shows it again.
+        r.key(egui::Key::T).run(&[&[], &[]]);
+        assert!(r.shows("Show") && !r.shows("Rendering ·") && !r.shows("Shape"), "{:?}", r.texts);
+        r.key(egui::Key::T).run(&[&[], &[]]);
+        assert!(r.shows("Shape"), "{:?}", r.texts);
+    }
+
+    /// Compare: the Picture page's button opens the dock with it on; on its
+    /// button left and right move the divider, Up goes back to the cells.
+    #[test]
+    fn compare_from_the_picture_page_moves_the_divider() {
+        use crate::pages::Section;
+        let mut r = at_row(Section::Picture, "compare");
+        assert_eq!(r.menu.wipe_rect(), None);
+        r.run(&[&[Nav::Accept], &[], &[], &[]]);
+        assert!(r.shows("Compare: on") && r.shows("move the divider"), "{:?}", r.texts);
+        let half = r.menu.wipe_rect().expect("the before picture").2;
+        r.run(&[&[Nav::Left], &[], &[]]);
+        assert!(r.menu.wipe_rect().unwrap().2 < half);
+        r.key(egui::Key::ArrowRight).key(egui::Key::ArrowRight).run(&[&[]]);
+        assert!(r.menu.wipe_rect().unwrap().2 > half);
+        r.run(&[&[Nav::Up], &[], &[]]);
+        assert_eq!(r.on(), "preset", "back to the cells");
+        assert!(!r.shows("move the divider"), "{:?}", r.texts);
+        r.run(&[&[Nav::Back], &[], &[]]);
+        assert_eq!((r.menu.wipe_rect(), r.on()), (None, "compare"));
+    }
+
+    #[test]
+    fn save_for_opens_over_the_dock() {
+        use crate::pages::Section;
+        let mut r = at_row(Section::Picture, "gamma");
+        r.key(egui::Key::T).run(&[&[], &[]]);
+        r.key(egui::Key::S).run(&[&[], &[]]);
+        // (As the player does between frames: the places are looked up.)
+        r.menu.pages.commit(&mut crate::settings::Settings::for_test(), Some("daytona"));
+        r.run(&[&[], &[]]);
+        assert!(r.shows("Every game"), "{:?}", r.texts);
+        r.run(&[&[Nav::Back], &[], &[]]);
+        assert!(r.shows("PICTURE · LIGHT"), "the dock stays: {:?}", r.texts);
+    }
+
+    /// With no game's picture there is nothing to tune over.
+    #[test]
+    fn no_dock_without_a_picture() {
+        use crate::pages::Section;
+        let mut r = Rig::new("daytona");
+        r.no_picture = true;
+        r.run(&[&[]]).take("settings");
+        r.menu.pages.open(Section::Picture, true);
+        r.run(&[&[], &[]]).go("brightness");
+        r.key(egui::Key::T).run(&[&[], &[]]);
+        assert!(!r.shows("PICTURE · LIGHT") && !r.shows("Compare"), "{:?}", r.texts);
     }
 
     #[test]
@@ -1995,52 +1737,6 @@ mod tests {
         assert!(!crate::inputcheck::with(|l| l.on));
     }
 
-    /// The help the Advanced page and the Picture page's Screen rows show under the focused row runs
-    /// to at most four lines in the room it has (the panel less the list's padding and the row's).
-    #[test]
-    fn every_advanced_help_fits_in_four_lines() {
-        let width = PANEL_W - 32.0 - 2.0 * crate::focus::LIST_PAD - 28.0;
-        let mut texts: Vec<String> = Vec::new();
-        let key = egui::Id::unique("adv-helps");
-        for preset in Preset::ALL {
-            for pack in [false, true] {
-                // The Picture page (its Screen rows), then the Advanced page.
-                for advanced in [false, true] {
-                    let mut r = Rig::new("topskatr");
-                    r.s.apply_preset(preset, Some(r.game));
-                    r.s.pack = pack;
-                    if advanced {
-                        r.open_advanced();
-                    } else {
-                        r.open_picture();
-                    }
-                    r.frame(&[], Vec::new());
-                    texts.extend(r.ctx.data(|d| d.get_temp::<Vec<String>>(key)).unwrap_or_default());
-                }
-            }
-        }
-        texts.sort();
-        texts.dedup();
-        assert!(texts.len() > 15, "{} help lines seen", texts.len());
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
-            ..Default::default()
-        };
-        let mut long = Vec::new();
-        let mut out = ctx.run_ui(input, |ui| {
-            for text in &texts {
-                let n = foot_lines(ui.ctx(), text, 1.0, width).0;
-                if n > HELP_MAX_LINES {
-                    long.push(format!("{n} lines: {text}"));
-                }
-            }
-        });
-        out.textures_delta.clear();
-        assert!(long.is_empty(), "Advanced help over {HELP_MAX_LINES} lines:\n{}", long.join("\n"));
-    }
-
     #[test]
     fn the_panel_regions_tile_its_edge() {
         let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0));
@@ -2059,106 +1755,6 @@ mod tests {
         // A window too short for its regions squeezes the body to nothing.
         let tiny = regions(Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 200.0)), 1.0, 80.0);
         assert!(tiny.body.height() >= 0.0 && tiny.panel.width() == 380.0);
-    }
-
-    /// The Picture page's Bezel rows: five, always there, in the same order
-    /// (Screen shape, Frame, Edge glow, Frame lighting) whatever
-    /// the game has; the first at ten stops down from the first style.
-    /// Auto names the frame that is drawn, not the first file of the list (which may be
-    /// one that cannot be a frame): the list's first only while the lookup runs.
-    #[test]
-    fn auto_names_the_frame_in_use() {
-        let label = |files: &[&str], name: Option<&str>, loading: bool, art: bool| {
-            let mut r = Rig::new("daytona");
-            r.bezel_files = files.iter().map(|f| f.to_string()).collect();
-            r.frame_name = name.map(str::to_string);
-            r.frame_loading = loading;
-            r.has_bezel = art;
-            r.has_frame = name.is_some();
-            r.open_picture().press(10, Nav::Down);
-            r.run(&[&[]]);
-            r.texts.clone()
-        };
-        let has = |t: &[String], s: &str| t.iter().any(|x| x.contains(s));
-        // The first file failed to load; the second is drawn.
-        let t = label(&["daytona.png", "daytona.webp"], Some("daytona.webp"), false, true);
-        assert!(has(&t, "Auto (daytona.webp)") && !has(&t, "Auto (daytona.png)"), "{t:?}");
-        // While the lookup runs, the first is the best guess.
-        let t = label(&["daytona.png", "daytona.webp"], None, true, true);
-        assert!(has(&t, "Auto (daytona.png)"), "{t:?}");
-        // Done, with none usable: nothing of the player's is in use.
-        let t = label(&["daytona.png"], None, false, true);
-        assert!(has(&t, "Auto (strips)") && !has(&t, "Auto (daytona.png)"), "{t:?}");
-        let t = label(&["daytona.png"], None, false, false);
-        assert!(!has(&t, "daytona.png"), "{t:?}");
-    }
-
-    #[test]
-    fn the_picture_page_has_four_shape_and_frame_rows() {
-        // A game with no art and no frames: all four, and Frame says why.
-        let mut r = Rig::new("daytona");
-        r.open_picture();
-        for row in ["Screen shape", "Frame", "Edge glow", "Frame lighting"] {
-            assert!(r.shows(row), "{row}: {:?}", r.texts);
-        }
-        assert!(r.shows("No art found"), "{:?}", r.texts);
-        // Built-in art only: Frame is Auto (strips); Left from Auto is Off,
-        // and the rows that belong to the frame say so.
-        let mut r = Rig::new("daytona");
-        r.has_bezel = true;
-        r.open_picture().press(10, Nav::Down);
-        assert!(r.shows("Auto (strips)") && !r.shows("No art found"), "{:?}", r.texts);
-        r.press(1, Nav::Left);
-        assert!(!r.s.bezel);
-        assert_eq!(r.s.get("bezel"), "false");
-        r.run(&[&[]]);
-        assert!(r.shows("Frame is off"), "{:?}", r.texts);
-        r.press(1, Nav::Right);
-        assert!(r.s.bezel && r.s.bezel_frame.is_empty());
-        // Frames found for the game: Auto names the first; each is a choice.
-        let mut r = Rig::new("daytona");
-        r.bezel_files = vec!["kind-driving.png".into(), "default.png".into()];
-        r.has_frame = true;
-        r.frame_name = Some("kind-driving.png".into());
-        r.open_picture().press(10, Nav::Down);
-        assert!(r.shows("Auto (kind-driving.png)"), "{:?}", r.texts);
-        r.press(1, Nav::Right);
-        assert!(r.s.bezel && r.s.bezel_frame == "kind-driving.png", "{:?}", r.s.bezel_frame);
-        r.press(1, Nav::Right);
-        assert_eq!(r.s.bezel_frame, "default.png");
-        r.press(3, Nav::Left);
-        assert!(!r.s.bezel, "Off");
-        // Frame fit, on the Advanced page: Follow picture, As made, Plain frame, No frame when wide
-        // (with the frame on). Stretch frame is gone, and an old `stretch` reads as Follow picture.
-        let mut r = Rig::new("daytona");
-        r.bezel_files = vec!["kind-driving.png".into()];
-        r.has_frame = true;
-        r.open_advanced().press(11, Nav::Down);
-        assert_eq!(r.s.bezel_wide, crate::bezel_frame::Wide::Follow, "the default is Follow picture");
-        r.run(&[&[]]);
-        assert!(r.shows("Frame fit") && r.shows("Follow picture"), "{:?}", r.texts);
-        r.press(1, Nav::Right);
-        assert_eq!(r.s.bezel_wide, crate::bezel_frame::Wide::AsMade);
-        r.run(&[&[]]);
-        assert!(r.shows("As made"));
-        r.press(1, Nav::Right);
-        assert_eq!(r.s.bezel_wide, crate::bezel_frame::Wide::Frame);
-        r.run(&[&[]]);
-        assert!(r.shows("Plain frame") && !r.shows("Stretch frame"));
-        r.press(1, Nav::Right);
-        assert_eq!(r.s.get("bezel_wide"), "hide");
-        r.run(&[&[]]);
-        assert!(r.shows("No frame when wide"));
-        r.press(3, Nav::Right);
-        assert_eq!(r.s.get("bezel_wide"), "hide", "the last choice");
-        assert!(r.s.set("bezel_wide", "stretch"));
-        assert_eq!(r.s.get("bezel_wide"), "follow", "a stored stretch is Follow picture");
-        // A 720p window shows them too.
-        let mut r = Rig::new("daytona");
-        r.size = egui::vec2(1280.0, 720.0);
-        r.bezel_files = vec!["kind-driving.png".into()];
-        r.open_picture().press(10, Nav::Down);
-        assert!(r.shows("Frame") && r.shows("Auto"), "{:?}", r.texts);
     }
 
     /// Which rows cannot apply, and the reason each shows (the mockup's
@@ -2201,168 +1797,6 @@ mod tests {
         assert_eq!(picture::bezel_dims(&s, &v), [None; 5]);
         s.bezel = false;
         assert_eq!(picture::bezel_dims(&s, &v), [None, None, off, off, off]);
-    }
-
-    /// Frame lighting's Auto names the level it comes to (Subtle with no
-    /// suggestion), and the row is unavailable, with its reason, where the
-    /// window's surface cannot be copied from.
-    #[test]
-    fn the_lighting_row_names_auto_and_says_when_it_is_unavailable() {
-        let mut r = Rig::new("daytona");
-        r.has_bezel = true;
-        r.open_picture().press(10, Nav::Down);
-        assert!(r.shows("Auto (Subtle)"), "{:?}", r.texts);
-        let mut r = Rig::new("daytona");
-        r.has_bezel = true;
-        r.no_surface_copy = true;
-        r.open_picture().press(10, Nav::Down);
-        assert!(r.shows("Unavailable") && !r.shows("Auto (Subtle)"), "{:?}", r.texts);
-        let mut v = r.view_for_test();
-        v.has_bezel = true;
-        v.no_surface_copy = true;
-        let s = GameSettings::default();
-        assert_eq!(picture::bezel_dims(&s, &v)[2], Some("Unavailable"));
-        // Frame Off says so first: the surface is not what is wrong.
-        let off = GameSettings { bezel: false, ..GameSettings::default() };
-        assert_eq!(picture::bezel_dims(&off, &v)[2], Some("Frame is off"));
-    }
-
-    /// The Frame row's Auto names the strips when a frame is loaded but hidden
-    /// for this picture (Frame fit: No frame when wide), since they are what is drawn.
-    #[test]
-    fn the_frame_row_names_the_strips_when_the_frame_is_hidden() {
-        let mut r = Rig::new("daytona");
-        r.has_bezel = true;
-        r.has_frame = true;
-        r.bezel_files = vec!["kind-driving.png".into()];
-        r.frame_name = None;
-        r.open_picture().press(10, Nav::Down);
-        assert!(r.shows("Auto (strips)"), "{:?}", r.texts);
-    }
-
-    /// The Edge glow row: Auto by default, then On and Off, the key
-    /// `edge_glow`; the Side fill row's Auto follows it, and Spill is
-    /// called Glow.
-    #[test]
-    fn the_edge_glow_row_and_side_fill_auto() {
-        use crate::bezel_frame::Fill;
-        let mut r = Rig::new("daytona");
-        r.bezel_files = vec!["kind-driving.png".into()];
-        r.has_frame = true;
-        use crate::surround::Glow;
-        assert_eq!(r.s.edge_glow, Glow::Auto);
-        assert_eq!(r.s.surround(), crate::surround::Mode::Art, "auto with no frame layers: art alone");
-        assert_eq!(r.s.surround_for(true), crate::surround::Mode::Both, "auto with a frame that asks for layers");
-        r.open_picture().press(11, Nav::Down).press(1, Nav::Right);
-        assert_eq!(r.s.edge_glow, Glow::On);
-        assert_eq!(r.s.get("edge_glow"), "on");
-        assert_eq!(r.s.surround(), crate::surround::Mode::Both, "the frame over the glow");
-        // Side fill (Advanced) names what Auto comes to under it.
-        let fill_label = |glow: Glow| {
-            let mut a = Rig::new("daytona");
-            a.bezel_files = vec!["kind-driving.png".into()];
-            a.has_frame = true;
-            a.s.edge_glow = glow;
-            a.open_advanced().press(12, Nav::Down).run(&[&[]]);
-            (a.shows("Auto (Glow)"), a.shows("Auto (Dark)"))
-        };
-        assert_eq!(fill_label(Glow::On), (true, false));
-        assert_eq!(fill_label(Glow::Auto), (false, true));
-        r.press(1, Nav::Left);
-        assert!(r.s.edge_glow == Glow::Auto && r.s.surround() == crate::surround::Mode::Art);
-        r.press(2, Nav::Right);
-        assert_eq!(r.s.edge_glow, Glow::Off);
-        assert_eq!(r.s.surround_for(true), crate::surround::Mode::Art, "off ignores the frame's layers");
-        // The sidecar's own fill is what Auto names.
-        let mut r = Rig::new("daytona");
-        r.bezel_files = vec!["kind-driving.png".into()];
-        r.has_frame = true;
-        r.fill_hint = Some(Fill::Spill);
-        r.open_advanced().press(12, Nav::Down).run(&[&[]]);
-        assert!(r.shows("Auto (Glow)"), "{:?}", r.texts);
-        assert!(crate::settings::BEZEL_KEYS.contains(&"edge_glow"));
-        // Frame Off and glow on is the glow alone; neither is nothing.
-        let mut s = GameSettings { bezel: false, edge_glow: Glow::On, ..GameSettings::default() };
-        assert_eq!(s.surround(), crate::surround::Mode::Spill);
-        s.edge_glow = Glow::Off;
-        assert_eq!(s.surround(), crate::surround::Mode::Off);
-    }
-
-    /// The Side fill row: Auto, Dark, Glow, and Wings only with a wing
-    /// loaded; Auto can be had again; dimmed (no arrows) with Frame off.
-    #[test]
-    fn the_picture_page_has_the_side_fill_row() {
-        use crate::bezel_frame::Fill;
-        let rig = |wings: bool| {
-            let mut r = Rig::new("daytona");
-            r.bezel_files = vec!["kind-driving.png".into()];
-            r.has_frame = true;
-            r.has_wings = wings;
-            r
-        };
-        let mut r = rig(false);
-        r.open_advanced().press(12, Nav::Down).press(1, Nav::Right);
-        assert_eq!(r.s.bezel_fill, Some(Fill::Dark));
-        r.press(1, Nav::Right);
-        assert_eq!(r.s.get("bezel_fill"), "spill");
-        r.run(&[&[]]);
-        assert!(r.shows("Glow"), "{:?}", r.texts);
-        r.press(2, Nav::Right);
-        assert_ne!(r.s.bezel_fill, Some(Fill::Wings), "no wing loaded: no Wings choice");
-        r.press(5, Nav::Left);
-        assert_eq!(r.s.bezel_fill, None, "Auto again");
-        assert!(crate::settings::BEZEL_KEYS.contains(&"bezel_fill"));
-        // With a wing, Wings is the last choice.
-        let mut r = rig(true);
-        r.open_advanced().press(12, Nav::Down).press(3, Nav::Right);
-        assert_eq!(r.s.bezel_fill, Some(Fill::Wings));
-        // A dimmed row has no arrows: stepping it changes nothing, and what
-        // it holds is kept.
-        let mut r = rig(true);
-        r.s.bezel_fill = Some(Fill::Dark);
-        r.s.bezel = false;
-        r.open_advanced().press(12, Nav::Down).press(2, Nav::Right);
-        assert_eq!(r.s.bezel_fill, Some(Fill::Dark));
-        assert!(r.shows("Frame is off"), "{:?}", r.texts);
-        let mut r = rig(true);
-        r.s.bezel_wide = crate::bezel_frame::Wide::Hide;
-        r.open_advanced().press(12, Nav::Down).press(1, Nav::Right);
-        assert_eq!(r.s.bezel_fill, None);
-        assert!(r.shows("No frame when wide"), "{:?}", r.texts);
-    }
-
-    /// The Frame lighting row: Auto first (the frame's suggestion, else
-    /// Subtle), then the levels; Auto can be had again; dimmed with no art
-    /// or with Frame off, and there for the built-in strips.
-    #[test]
-    fn the_picture_page_has_the_frame_lighting_row() {
-        use crate::bezel_frame::Lighting;
-        let mut r = Rig::new("daytona");
-        r.has_bezel = true;
-        r.open_picture().press(12, Nav::Down);
-        assert!(r.shows("Auto"), "{:?}", r.texts);
-        assert_eq!((r.s.lighting, r.s.get("lighting")), (None, "auto".to_string()));
-        r.press(1, Nav::Right);
-        assert_eq!(r.s.lighting, Some(Lighting::Off));
-        r.press(3, Nav::Right);
-        assert_eq!(r.s.lighting, Some(Lighting::Showroom));
-        r.press(4, Nav::Left);
-        assert_eq!(r.s.lighting, None, "Auto again");
-        assert!(crate::settings::BEZEL_KEYS.contains(&"lighting"));
-        // Edge glow alone (Frame off): nothing to light.
-        let mut r = Rig::new("daytona");
-        r.has_bezel = true;
-        r.s.bezel = false;
-        r.s.edge_glow = crate::surround::Glow::On;
-        r.open_picture().press(12, Nav::Down).press(1, Nav::Right);
-        assert_eq!(r.s.lighting, None);
-        assert!(r.shows("Frame is off"), "{:?}", r.texts);
-        // Strips with Edge glow on: the strips are drawn, lit.
-        let mut r = Rig::new("daytona");
-        r.has_bezel = true;
-        r.s.edge_glow = crate::surround::Glow::On;
-        r.open_picture().press(12, Nav::Down).press(1, Nav::Right);
-        assert_eq!(r.s.lighting, Some(Lighting::Off));
     }
 
     #[test]
@@ -2413,316 +1847,6 @@ mod tests {
         assert_eq!(s.settled(romset::games::playable("stcc")).preset, Preset::Custom);
     }
 
-    /// The styles, from the pad: a card each (Arcade original, Sharp, Smooth
-    /// modern, CRT, Comic, Custom), Compare, Advanced.
-    #[test]
-    fn choosing_a_style_sets_its_rows() {
-        let mut r = Rig::new("topskatr");
-        assert_eq!(r.s.preset, Preset::Original);
-        r.open_picture().press(1, Nav::Down).press(1, Nav::Accept);
-        assert_eq!((r.s.preset, r.s.aa, r.s.tex_filter), (Preset::Sharp, 4, model2::enhance::TexFilter::Mip));
-        assert_eq!((r.s.temporal, r.s.depth, r.s.shading), (false, false, gpu::Shading::Flat));
-        assert_eq!((r.s.smooth, r.s.crt), (false, 0));
-        // Smooth modern: for topskatr temporal at full size, the depth
-        // buffer, smooth shading, in-between frames.
-        r.press(1, Nav::Down).press(1, Nav::Accept);
-        assert_eq!(r.s.preset, Preset::Enhanced);
-        assert_eq!((r.s.temporal, r.s.depth, r.s.shading), (true, true, gpu::Shading::Vertex));
-        assert_eq!((r.s.smooth, r.s.run_ahead, r.s.crt), (true, 0, 0));
-        // CRT: Sharp with scanlines; nothing of Smooth modern left.
-        r.press(1, Nav::Down).press(1, Nav::Accept);
-        assert_eq!((r.s.preset, r.s.aa, r.s.crt), (Preset::Crt, 4, crate::settings::CRT_STYLE_STRENGTH));
-        assert_eq!((r.s.temporal, r.s.depth, r.s.smooth), (false, false, false));
-        // Back to Arcade original: everything off again, CRT too.
-        r.press(3, Nav::Up).press(1, Nav::Accept);
-        assert_eq!(r.s.preset, Preset::Original);
-        assert_eq!(GameSettings { sfx_db: r.s.sfx_db, music_db: r.s.music_db, ..r.s.clone() }, GameSettings::default());
-        // Custom with nothing made before keeps the rows as they are.
-        r.press(5, Nav::Down).press(1, Nav::Accept);
-        assert_eq!((r.s.preset, r.s.aa, r.s.crt), (Preset::Custom, 0, 0));
-        // B goes back to the pause menu.
-        r.run(&[&[Nav::Back], &[]]);
-        assert_eq!(r.menu.page, Page::Pause);
-    }
-
-    /// Choosing Custom again brings back the last mix the player made.
-    #[test]
-    fn custom_restores_the_last_custom_values() {
-        let mut r = Rig::new("topskatr");
-        r.s.preset = Preset::Custom;
-        (r.s.aa, r.s.bloom, r.s.crt) = (8, 50, 30);
-        r.open_picture().press(1, Nav::Down).press(1, Nav::Accept);
-        assert_eq!((r.s.preset, r.s.aa, r.s.bloom, r.s.crt), (Preset::Sharp, 4, 0, 0));
-        r.press(4, Nav::Down).press(1, Nav::Accept);
-        assert_eq!((r.s.preset, r.s.aa, r.s.bloom, r.s.crt), (Preset::Custom, 8, 50, 30));
-    }
-
-    /// Where it's saved: a line says so, naming what the system uses; no
-    /// switch. A game's page can hand its picture back; System settings
-    /// say which games keep their own.
-    #[test]
-    fn the_picture_page_says_where_it_is_saved() {
-        let mut r = Rig::new("topskatr");
-        r.inherit = Some(Inherit {
-            system: GameSettings::default(),
-            own: [false; KEYS.len()],
-            origins: [crate::settings::Source::Default; KEYS.len()],
-            wider: [None; KEYS.len()],
-        });
-        r.open_picture();
-        assert!(r.shows("Saved for Top Skater. The system uses Sharp."), "{:?}", r.texts);
-        assert!(!r.shows("All games") && !r.shows("only"), "{:?}", r.texts);
-        // Nothing of its own to hand back: the button is there, not
-        // focusable.
-        assert!(r.shows("Use the system's picture"));
-        r.press(60, Nav::Down).run(&[&[Nav::Accept]]);
-        assert_eq!(r.menu.page, Page::Advanced, "A on the last widget (Advanced), not the reset");
-        // With its own picture the button hands it back.
-        let mut r = Rig::new("topskatr");
-        let mut i = Inherit {
-            system: GameSettings::default(),
-            own: [false; KEYS.len()],
-            origins: [crate::settings::Source::Default; KEYS.len()],
-            wider: [None; KEYS.len()],
-        };
-        i.own[0] = true;
-        r.inherit = Some(i);
-        r.open_picture().press(60, Nav::Down).run(&[&[Nav::Accept]]);
-        assert_eq!(r.names(), ["reset-keys"]);
-        // System settings: the default for every game.
-        let mut r = Rig::new("topskatr");
-        r.menu.system = true;
-        let sv = SystemView {
-            keepers: std::array::from_fn(|i| if i == 0 { vec!["Top Skater".into()] } else { vec![] }),
-            ..Default::default()
-        };
-        let (ctx, mut menu, mut s) = (
-            egui::Context::default(),
-            Menu { open: true, system: true, page: Page::Picture, ..Default::default() },
-            GameSettings::default(),
-        );
-        let view = View { game: None, system: Some(&sv), inherit: None, ..r.view_for_test() };
-        let mut fullscreen = false;
-        for _ in 0..2 {
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| {
-                menu.ui(
-                    ui.ctx(),
-                    &mut s,
-                    Prefs { fullscreen: &mut fullscreen, overlay: None, vrr: None },
-                    &view,
-                    None,
-                    &[],
-                );
-            });
-            out.textures_delta.clear();
-            r.texts = out
-                .shapes
-                .iter()
-                .filter_map(|c| match &c.shape {
-                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
-                    _ => None,
-                })
-                .collect();
-        }
-        assert!(
-            r.shows("Saved as the default for every game. Top Skater keeps its own values for this page."),
-            "{:?}",
-            r.texts
-        );
-        assert!(r.shows("SYSTEM"), "{:?}", r.texts);
-    }
-
-    /// Compare: A switches it, then left and right move the divider (from
-    /// Compare itself or any other widget); the part of the picture left of
-    /// it goes to `wipe_rect`.
-    #[test]
-    fn compare_moves_with_the_pad() {
-        let mut r = Rig::new("topskatr");
-        r.open_picture();
-        assert_eq!(r.menu.wipe_rect(), None, "off");
-        // Six styles, the Screen rows, then Compare.
-        r.press(13, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
-        assert!(r.menu.picture.compare);
-        // The picture is the window (1920x1080: 1.5x), the panel 570 wide.
-        let visible = 1920.0 - 570.0;
-        let rect = |wipe: f32| Some((0, 0, (wipe * visible).round() as u32, 1080));
-        assert_eq!(r.menu.wipe_rect(), rect(0.5));
-        r.press(3, Nav::Right);
-        assert_eq!(r.menu.wipe_rect(), rect(0.5 + 3.0 * picture::WIPE_STEP));
-        // From a card too (nothing is beside it): left.
-        r.press(9, Nav::Up).press(2, Nav::Left);
-        assert_eq!(r.menu.wipe_rect(), rect(0.5 + picture::WIPE_STEP));
-        // To the ends and no further.
-        r.press(40, Nav::Left);
-        assert_eq!(r.menu.wipe_rect(), Some((0, 0, 0, 1080)));
-        r.press(60, Nav::Right);
-        assert_eq!(r.menu.wipe_rect(), rect(1.0));
-        // On the other page it's gone.
-        r.press(10, Nav::Down).press(1, Nav::Accept);
-        assert_eq!(r.menu.page, Page::Advanced);
-        assert_eq!(r.menu.wipe_rect(), None);
-    }
-
-    /// In the launcher there is no game picture: Compare shows, dimmed, and
-    /// is no stop for the pad, so A on it does nothing.
-    #[test]
-    fn compare_is_off_without_a_game_picture() {
-        let mut r = Rig::new("topskatr");
-        r.no_picture = true;
-        r.open_picture();
-        assert!(r.shows("Compare: start a game to compare"), "{:?}", r.texts);
-        r.press(60, Nav::Down).run(&[&[Nav::Accept]]);
-        assert_eq!(r.menu.page, Page::Advanced, "the last stop is Advanced");
-        assert!(!r.menu.picture.compare);
-        let mut r = Rig::new("topskatr");
-        r.open_picture();
-        assert!(!r.shows("start a game to compare"), "{:?}", r.texts);
-    }
-
-    /// The pointer drags the divider.
-    #[test]
-    fn compare_drags_with_the_pointer() {
-        let mut r = Rig::new("topskatr");
-        r.open_picture().press(13, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
-        let at = egui::pos2(300.0, 200.0);
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        r.frame(&[], vec![egui::Event::PointerMoved(at)]);
-        r.frame(&[], vec![button(true)]);
-        r.frame(&[], vec![button(false)]);
-        // The window is 1920x1080 pixels at 1 point a pixel here: the picture
-        // shows 1920 - 380 * 1.5 = 1350 points of it.
-        let w = r.menu.picture.wipe;
-        assert!((w - 300.0 / 1350.0).abs() < 0.01, "{w}");
-    }
-
-    /// The Picture page's Screen section: three rows below the styles that
-    /// step with left and right, a dot when off the default, the grey strip
-    /// and its line under them, and the style left as it is.
-    #[test]
-    fn the_screen_rows_step_and_leave_the_style_alone() {
-        let mut r = Rig::new("topskatr");
-        r.open_picture().press(2, Nav::Down).press(1, Nav::Accept);
-        assert_eq!(r.s.preset, Preset::Enhanced);
-        assert!(r.shows("Brightness") && r.shows("Gamma") && r.shows("Black level"), "{:?}", r.texts);
-        // Down the rest of the styles (three more), onto Brightness.
-        r.press(4, Nav::Down);
-        assert!(r.shows("Turn down until the two darkest steps just merge."), "{:?}", r.texts);
-        r.press(2, Nav::Right);
-        assert_eq!((r.s.brightness, r.s.gamma, r.s.black_level), (2, 100, 0));
-        r.press(5, Nav::Left);
-        assert_eq!(r.s.brightness, -3);
-        r.press(20, Nav::Left);
-        assert_eq!(r.s.brightness, -5);
-        // Gamma in steps of 0.05, black level through its three values.
-        r.press(1, Nav::Down).press(3, Nav::Right);
-        assert_eq!(r.s.gamma, 115);
-        r.press(1, Nav::Down).press(1, Nav::Right);
-        assert_eq!(r.s.black_level, 32);
-        r.press(5, Nav::Right);
-        assert_eq!(r.s.black_level, 64);
-        // None of it changed the style or what it sets.
-        assert_eq!(r.s.preset, Preset::Enhanced);
-        assert_eq!(r.menu.picture.base, None);
-        // The strip stays as the focus leaves the rows.
-        r.press(1, Nav::Down);
-        assert!(r.shows("Turn down until the two darkest steps just merge."));
-    }
-
-    /// Advanced: only the focused row says what it does.
-    #[test]
-    fn only_the_focused_row_shows_its_help() {
-        let mut r = Rig::new("topskatr");
-        r.open_advanced();
-        // The first row is the render resolution.
-        assert!(r.shows("Draws the 3D with your screen's own pixels"));
-        assert!(!r.shows("Softens jagged edges"));
-        r.press(1, Nav::Down);
-        assert!(r.shows("Softens jagged edges"));
-        assert!(!r.shows("Blends frames to remove shimmer"));
-        r.press(1, Nav::Down);
-        assert!(r.shows("Blends frames to remove shimmer"));
-        assert!(!r.shows("Softens jagged edges"));
-        // The style line.
-        assert!(r.shows("Arcade original") && r.shows(" · Top Skater's own"), "{:?}", r.texts);
-    }
-
-    /// A row changed under a style makes it Custom, from that style; the
-    /// button goes back to its values.
-    #[test]
-    fn changing_a_row_in_advanced_makes_the_style_custom() {
-        let mut r = Rig::new("topskatr");
-        r.open_picture().press(2, Nav::Down).press(1, Nav::Accept);
-        assert_eq!(r.s.preset, Preset::Enhanced);
-        // Advanced: with temporal on the rows are Resolution, Temporal
-        // smoothing, Lighting, Glow, ...: right on Glow (the fourth).
-        r.press(13, Nav::Down).press(1, Nav::Accept).run(&[&[], &[]]);
-        assert_eq!(r.menu.page, Page::Advanced);
-        r.press(3, Nav::Down).press(1, Nav::Right);
-        assert_eq!((r.s.preset, r.s.bloom), (Preset::Custom, 25));
-        assert_eq!(r.menu.picture.base, Some(Preset::Enhanced));
-        r.run(&[&[]]);
-        assert!(r.shows("Custom (from Smooth modern)"), "{:?}", r.texts);
-        // Another change: still from Smooth modern.
-        r.press(1, Nav::Up).press(1, Nav::Right);
-        assert_eq!(r.menu.picture.base, Some(Preset::Enhanced));
-        // Back to the style's values: the last widget.
-        r.press(60, Nav::Down).press(1, Nav::Accept).run(&[&[]]);
-        assert_eq!((r.s.preset, r.s.bloom), (Preset::Enhanced, 0));
-        assert_eq!(r.s.shading, gpu::Shading::Vertex);
-        assert!(r.shows("Smooth modern") && !r.shows("Custom (from"));
-    }
-
-    /// In-between frames are part of the style's values (a dot) but, as
-    /// before, don't make it Custom; wide-screen HUD placement isn't the
-    /// picture's. CRT is a row.
-    #[test]
-    fn the_other_rows() {
-        let mut r = Rig::new("topskatr");
-        r.s.preset = Preset::Custom;
-        r.open_advanced();
-        // Original rows: Render resolution, Edge smoothing, Temporal
-        // smoothing, Lighting, Glow, In-between frames, Wide screens,
-        // Texture pack, CRT.
-        r.press(1, Nav::Right);
-        assert_eq!(r.s.render, gpu::RenderRes::Percent(75));
-        r.press(1, Nav::Left);
-        assert_eq!(r.s.render, gpu::RenderRes::Screen);
-        r.press(5, Nav::Down).press(1, Nav::Right);
-        assert!(r.s.smooth);
-        r.press(1, Nav::Down).press(1, Nav::Right);
-        assert!(!r.s.hud_edges);
-        r.press(2, Nav::Down).press(1, Nav::Right);
-        assert_eq!(r.s.crt, 30);
-        // More: the depth buffer.
-        r.press(2, Nav::Down).press(1, Nav::Accept);
-        assert!(r.s.depth);
-        // With the chip: no temporal smoothing or in-between frames.
-        let mut r = Rig::new("topskatr");
-        (r.s.preset, r.s.geo_chip) = (Preset::Custom, true);
-        r.open_advanced();
-        assert!(r.shows("Edge smoothing") && !r.shows("Temporal smoothing") && !r.shows("In-between frames"));
-    }
-    /// With the comic look on, its numbers are rows and its colours are
-    /// not: a colour has no steps, and its endless list of values ran the
-    /// player out of memory (128 GiB asked for) as the page opened.
-    #[test]
-    fn the_comic_looks_rows() {
-        let mut r = Rig::new("topskatr");
-        (r.s.preset, r.s.look, r.look) = (Preset::Custom, true, Some(model2::look::Look::comic()));
-        r.open_advanced();
-        assert!(r.shows("Line weight") && r.shows("Dot pitch") && r.shows("Speed lines"));
-        assert!(!r.shows("Ink colour") && !r.shows("Dot colour"));
-    }
-
     #[test]
     fn shading_row() {
         let mut s = GameSettings { shading: gpu::Shading::Pixel, ..Default::default() };
@@ -2735,654 +1859,5 @@ mod tests {
         assert!(shading_hint(&s).contains("nothing"));
     }
 
-    #[test]
-    fn focus_glows_for_the_pad_and_keys_only() {
-        let mut r = Rig::new("topskatr");
-        // (The Picture page, on the egui menu's own focus.)
-        r.menu.go_to(Page::Picture);
-        let glow = |r: &mut Rig, navs: &[Nav], events: Vec<egui::Event>| {
-            let before = r.ctx.cumulative_frame_nr();
-            let saves = [None, None, None, None, None];
-            let view = View {
-                playing: Some("A game"),
-                game: None,
-                saves: &saves,
-                max_anisotropy: 16,
-                temporal_supported: true,
-                has_bezel: false,
-                bezel_files: &[],
-                frame_name: None,
-                frame_loading: false,
-                light_hint: None,
-                no_surface_copy: false,
-                has_frame: false,
-                fill_hint: None,
-                has_wings: false,
-                shape: Default::default(),
-                inherit: None,
-                system: None,
-                run_ahead_dropped: false,
-                run_ahead_room: None,
-                pack: None,
-                materials: None,
-                look: None,
-                pad: Default::default(),
-                link: None,
-                running: false,
-                quit_row: false,
-                rumble: Default::default(),
-                cheats: &[],
-                picture: None,
-                keeps: Keeps::default(),
-            };
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
-                events,
-                ..Default::default()
-            };
-            let Rig { menu, s, fullscreen, overlay, vrr, .. } = r;
-            let mut out = r.ctx.run_ui(input, |ui| {
-                menu.ui(ui.ctx(), s, Prefs { fullscreen, overlay: Some(overlay), vrr: Some(vrr) }, &view, None, navs);
-            });
-            out.textures_delta.clear();
-            assert!(r.ctx.cumulative_frame_nr() > before);
-            out.shapes
-                .iter()
-                // Cyan (fading in with the window).
-                .filter(|c| {
-                    matches!(&c.shape, egui::Shape::Rect(r)
-                        if r.stroke.width == 4.0 && r.stroke.color.to_opaque().b() > 150 && r.stroke.color.r() < 100)
-                })
-                .count()
-        };
-        glow(&mut r, &[], Vec::new());
-        assert_eq!(glow(&mut r, &[], Vec::new()), 0, "keyboard and mouse: no glow");
-        assert_eq!(glow(&mut r, &[Nav::Down], Vec::new()), 1, "the pad: one");
-        let key = egui::Event::Key {
-            key: egui::Key::ArrowDown,
-            physical_key: Some(egui::Key::ArrowDown),
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
-        r.menu.pad_used = false;
-        r.menu.keys_used = false;
-        assert_eq!(glow(&mut r, &[], vec![key.clone()]), 1, "the navigation keys: one");
-        let up = egui::Event::Key {
-            key: egui::Key::ArrowDown,
-            physical_key: Some(egui::Key::ArrowDown),
-            pressed: false,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
-        assert_eq!(glow(&mut r, &[], vec![up]), 1, "letting the key go keeps it");
-        assert_eq!(glow(&mut r, &[], Vec::new()), 1, "and it stays");
-        let click = egui::Event::PointerButton {
-            pos: egui::pos2(5.0, 5.0),
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        };
-        assert_eq!(glow(&mut r, &[], vec![click]), 0, "the mouse turns it off");
-    }
-
-    impl Rig {
-        /// Into the Controls page, onto its first action.
-        fn open_controls(&mut self) -> &mut Rig {
-            self.menu.go_to(Page::Controls);
-            self.run(&[&[], &[]]);
-            assert_eq!(self.menu.page, Page::Controls);
-            self
-        }
-
-        /// The first action row's slot (topskatr, on the keyboard: Coin).
-        fn first_slot(&self) -> romset::bindings::Slot {
-            controls::rows(&self.b, controls::Device::Keys, crate::controls::PadStyle::Offset, false).0[0].slot
-        }
-    }
-
-    #[test]
-    fn the_controls_page_leads_to_the_games_steering_and_rumble_page_and_back() {
-        let mut r = Rig::new("srallyc");
-        r.open_controls();
-        assert!(r.shows("Steering and rumble ›") && r.shows("Controller check"), "{:?}", r.texts);
-        // The button: the game's own page, its title on top.
-        click(&mut r, egui::pos2(1350.0 - 42.0 - 24.0 - 90.0, 1080.0 - 42.0 - 48.0));
-        r.run(&[&[], &[]]);
-        assert!(r.shows("Sega Rally") && r.shows("Feel"), "{:?}", r.texts);
-        assert!(r.texts.iter().any(|t| t.contains("only: System settings sets them for all games")), "{:?}", r.texts);
-        // B goes back to Controls, then to the pause menu.
-        r.run(&[&[Nav::Back]]);
-        assert_eq!(r.menu.page, Page::Controls);
-        r.run(&[&[Nav::Back]]);
-        assert_eq!(r.menu.page, Page::Pause);
-    }
-
-    /// A rig on the Steering and rumble page's tab `tab`, on its first row.
-    fn steering_rig(id: &str, tab: steering::SteerTab) -> Rig {
-        let mut r = Rig::new(id);
-        r.menu.go_to(Page::Steering);
-        r.menu.sys.steer_tab = tab;
-        r.frame(&[], Vec::new());
-        r.frame(&[], Vec::new());
-        r
-    }
-
-    /// A rig on the Rumble tab (macOS has none).
-    #[cfg(not(target_os = "macos"))]
-    fn controllers_rig(id: &str) -> Rig {
-        steering_rig(id, steering::SteerTab::Rumble)
-    }
-
-    /// The rows before Rumble on its tab: none.
-    #[cfg(not(target_os = "macos"))]
-    const ROWS_BEFORE_RUMBLE: usize = 0;
-
-    #[cfg(not(target_os = "macos"))]
-    fn a_pad() -> RumbleView {
-        RumbleView {
-            pad: Some(RumblePad { name: "Test Pad".into(), player: Some(1) }),
-            game: Some(("Sega Rally Championship".into(), true)),
-            testing: false,
-        }
-    }
-
-    #[test]
-    #[cfg(not(target_os = "macos"))]
-    fn the_rumble_tab_has_the_rumble_rows_only() {
-        let r = controllers_rig("srallyc");
-        assert_eq!(r.menu.page, Page::Steering);
-        for t in ["Rumble", "Rumble strength", "Auto (70%)", "Test rumble"] {
-            assert!(r.shows(t), "{t}: {:?}", r.texts);
-        }
-        assert!(!r.shows("Pedal curve") && !r.shows("Dead zone"), "{:?}", r.texts);
-        // Off by default.
-        assert!(r.shows("Off"));
-        assert_eq!(r.s.force_feedback, crate::ff::Mode::Off);
-    }
-
-    #[test]
-    #[cfg(not(target_os = "macos"))]
-    fn rumble_row_turns_it_on_and_off() {
-        let mut r = controllers_rig("srallyc");
-        r.press(ROWS_BEFORE_RUMBLE, Nav::Down).press(1, Nav::Right);
-        assert_eq!(r.s.force_feedback, crate::ff::Mode::Rumble);
-        r.run(&[&[]]);
-        assert!(r.shows("On"));
-        r.press(1, Nav::Left);
-        assert_eq!(r.s.force_feedback, crate::ff::Mode::Off);
-        // A cycles it.
-        r.press(1, Nav::Accept);
-        assert_eq!(r.s.force_feedback, crate::ff::Mode::Rumble);
-        // Both rows are this page's keys, so a game can keep its own.
-        let keys = page_keys(5);
-        assert!(keys.contains(&"force_feedback") && keys.contains(&"ff_gain"));
-    }
-
-    #[test]
-    #[cfg(not(target_os = "macos"))]
-    fn rumble_strength_steps_in_tens() {
-        let mut r = controllers_rig("srallyc");
-        r.press(ROWS_BEFORE_RUMBLE, Nav::Down).press(1, Nav::Right).press(1, Nav::Down);
-        assert_eq!(r.s.ff_gain, None);
-        r.press(1, Nav::Right);
-        assert_eq!(r.s.ff_gain, Some(10));
-        r.press(2, Nav::Right);
-        assert_eq!(r.s.ff_gain, Some(30));
-        r.run(&[&[]]);
-        assert!(r.shows("30%"));
-        r.press(1, Nav::Left);
-        assert_eq!(r.s.ff_gain, Some(20));
-        // Left past 10% is Auto again.
-        r.press(2, Nav::Left);
-        assert_eq!(r.s.ff_gain, None);
-        r.press(1, Nav::Left);
-        assert_eq!(r.s.ff_gain, None);
-        // Right stops at 100%.
-        r.press(12, Nav::Right);
-        assert_eq!(r.s.ff_gain, Some(100));
-    }
-
-    #[test]
-    #[cfg(not(target_os = "macos"))]
-    fn rumble_strength_is_greyed_while_rumble_is_off() {
-        let mut r = controllers_rig("srallyc");
-        r.press(ROWS_BEFORE_RUMBLE + 1, Nav::Down).press(3, Nav::Right);
-        assert_eq!(r.s.ff_gain, None, "no change while Rumble is off");
-        // A on the greyed row changes nothing either.
-        r.press(1, Nav::Accept);
-        assert_eq!(r.s.ff_gain, None);
-        // Switched on, the same presses step it.
-        r.press(1, Nav::Up).press(1, Nav::Right).press(1, Nav::Down).press(1, Nav::Right);
-        assert_eq!(r.s.ff_gain, Some(10));
-    }
-
-    #[test]
-    #[cfg(not(target_os = "macos"))]
-    fn test_rumble_asks_for_the_pad_at_the_chosen_strength() {
-        let mut r = controllers_rig("srallyc");
-        r.rumble = a_pad();
-        r.s.ff_gain = Some(40);
-        // Works with Rumble off.
-        r.press(ROWS_BEFORE_RUMBLE + 2, Nav::Down).press(1, Nav::Accept);
-        assert!(matches!(r.actions[..], [Action::TestRumble(Some(40))]), "{:?}", r.names());
-        // While it runs: "Rumbling…" and no second test.
-        r.actions.clear();
-        r.rumble.testing = true;
-        r.press(1, Nav::Accept);
-        assert!(r.shows("Rumbling…"), "{:?}", r.texts);
-        assert!(r.actions.is_empty());
-    }
-
-    #[test]
-    #[cfg(not(target_os = "macos"))]
-    fn test_rumble_needs_a_pad_that_can_rumble() {
-        let mut r = controllers_rig("srallyc");
-        r.press(ROWS_BEFORE_RUMBLE + 2, Nav::Down).press(1, Nav::Accept);
-        assert!(r.actions.is_empty(), "{:?}", r.names());
-        assert!(r.shows("No connected controller can rumble"), "{:?}", r.texts);
-    }
-
-    #[test]
-    #[cfg(not(target_os = "macos"))]
-    fn the_status_line_names_the_game_and_the_pad() {
-        let mut r = controllers_rig("srallyc");
-        r.rumble = a_pad();
-        r.s.force_feedback = crate::ff::Mode::Rumble;
-        r.run(&[&[]]);
-        assert!(
-            r.shows("Sega Rally Championship sends force feedback. Rumble goes to Test Pad (player 1)."),
-            "{:?}",
-            r.texts
-        );
-        let mut r = controllers_rig("vf2");
-        r.rumble = RumbleView { game: Some(("Virtua Fighter 2".into(), false)), ..a_pad() };
-        r.run(&[&[]]);
-        assert!(r.shows("Virtua Fighter 2 has no force feedback wheel, so there is nothing to rumble"));
-    }
-
-    #[test]
-    #[cfg(not(target_os = "macos"))]
-    fn the_rumble_rows_are_in_the_launchers_steering_and_rumble_page_too() {
-        let game = romset::games::find("srallyc").unwrap();
-        let mut menu = Menu { open: true, system: true, page: Page::Steering, ..Default::default() };
-        menu.sys.steer_tab = steering::SteerTab::Rumble;
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        let (mut s, mut fullscreen) = (GameSettings::default(), false);
-        let sv = SystemView { rom: "rom".into(), games: 3, ..Default::default() };
-        let rumble = a_pad();
-        let view = View {
-            playing: None,
-            game: Some(game),
-            saves: &[],
-            max_anisotropy: 16,
-            temporal_supported: true,
-            has_bezel: false,
-            bezel_files: &[],
-            frame_name: None,
-            frame_loading: false,
-            light_hint: None,
-            no_surface_copy: false,
-            has_frame: false,
-            fill_hint: None,
-            has_wings: false,
-            shape: Default::default(),
-            inherit: None,
-            system: Some(&sv),
-            run_ahead_dropped: false,
-            run_ahead_room: None,
-            pack: None,
-            materials: None,
-            look: None,
-            pad: Default::default(),
-            link: None,
-            running: false,
-            quit_row: false,
-            cheats: &[],
-            picture: None,
-            keeps: Keeps::default(),
-            rumble,
-        };
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
-            ..Default::default()
-        };
-        let mut texts = Vec::new();
-        for _ in 0..2 {
-            let mut out = ctx.run_ui(input.clone(), |ui| {
-                let prefs = Prefs { fullscreen: &mut fullscreen, overlay: None, vrr: None };
-                menu.ui(ui.ctx(), &mut s, prefs, &view, None, &[]);
-            });
-            out.textures_delta.clear();
-            texts = out
-                .shapes
-                .iter()
-                .filter_map(|c| match &c.shape {
-                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
-                    _ => None,
-                })
-                .collect();
-        }
-        for t in ["Rumble", "Rumble strength", "Test rumble", "Rumble is off. Test Pad can rumble"] {
-            assert!(texts.iter().any(|x| x.contains(t)), "{t}: {texts:?}");
-        }
-    }
-
-    #[test]
-    fn controls_page_from_the_pad() {
-        let mut r = Rig::new("topskatr");
-        r.open_controls();
-        assert!(r.actions.is_empty());
-        assert!(r.shows("CONTROLS") && r.shows("Keyboard"), "{:?}", r.texts);
-        // A on the first action waits for a binding.
-        let first = r.first_slot();
-        r.run(&[&[Nav::Accept]]);
-        assert_eq!(r.menu.capture.map(|c| c.0), Some(first), "waiting for a binding");
-        r.run(&[&[]]);
-        assert!(r.shows("Press a key or button"), "{:?}", r.texts);
-        // While it waits, the pad's input is the binding's, not the page's.
-        r.run(&[&[Nav::Back]]);
-        assert_eq!(r.menu.page, Page::Controls);
-        assert!(r.menu.capture.is_some());
-        // Waiting too long gives up.
-        r.menu.capture_since = r.menu.capture_since.map(|(c, at)| (c, at - CAPTURE_WAIT));
-        r.run(&[&[]]);
-        assert!(r.menu.capture.is_none());
-        // B goes back to the pause menu, on Controls; B there resumes.
-        r.run(&[&[Nav::Back]]);
-        assert_eq!(r.menu.page, Page::Pause);
-        r.run(&[&[]]);
-        r.run(&[&[Nav::Back]]);
-        assert_eq!(r.names(), ["resume"]);
-    }
-
-    #[test]
-    fn x_adds_y_clears_and_y_again_restores() {
-        let mut r = Rig::new("topskatr");
-        r.open_controls();
-        let first = r.first_slot();
-        let before = r.b.get(first).cloned().unwrap();
-        // X waits to add another.
-        r.run(&[&[Nav::Saves]]);
-        assert_eq!(r.menu.capture, Some((first, None)));
-        r.menu.capture = None;
-        r.run(&[&[]]);
-        // Y takes the keyboard's bindings off, and says the game changed.
-        r.run(&[&[Nav::Continue]]);
-        assert!(r.names().contains(&"bindings"));
-        assert!(r.b.get(first).unwrap().inputs().iter().all(|i| matches!(i, romset::bindings::Input::Pad(_))));
-        assert!(r.shows("not bound here"));
-        // Y on the empty row brings the game's own back.
-        r.run(&[&[], &[Nav::Continue]]);
-        assert_eq!(r.b.get(first), Some(&before));
-    }
-
-    #[test]
-    fn reset_asks_twice_and_puts_everything_back() {
-        let mut r = Rig::new("topskatr");
-        r.open_controls();
-        let first = r.first_slot();
-        r.run(&[&[Nav::Continue]]);
-        assert!(!r.b.is_default(first));
-        r.s.tuning.stick.dead = 30;
-        // Down to the last widget (the summary's Change pill), and up past the footer's pair to
-        // the reset button.
-        r.press(40, Nav::Down).press(2, Nav::Up).run(&[&[Nav::Accept]]);
-        assert!(r.menu.ctl.armed.is_some() && !r.b.is_default(first), "the first press only asks");
-        r.run(&[&[], &[Nav::Accept]]);
-        assert!(r.b.is_default(first));
-        assert_eq!(r.s.tuning, Default::default());
-    }
-
-    #[test]
-    fn a_doubled_binding_shows_on_the_page() {
-        let mut r = Rig::new("topskatr");
-        let jump = r.b.slot_named("jumpfront").unwrap();
-        let tail = r.b.slot_named("jumptail").unwrap();
-        r.b.assign(tail, None, romset::bindings::Input::Key("KeyZ".into()), romset::bindings::RESERVED_KEYS).unwrap();
-        let _ = jump;
-        r.open_controls();
-        assert!(r.shows("also "), "{:?}", r.texts);
-        assert!(r.shows("on two actions"));
-    }
-
-    #[test]
-    fn the_shoulder_buttons_change_device() {
-        let mut r = Rig::new("topskatr");
-        r.open_controls();
-        assert_eq!(r.menu.ctl.device, None);
-        r.run(&[&[Nav::PrevGroup], &[]]);
-        assert_eq!(r.menu.ctl.device, Some(controls::Device::Pad));
-        assert!(r.shows("Jump front") || r.shows("Jump"));
-        r.run(&[&[Nav::NextGroup], &[]]);
-        assert_eq!(r.menu.ctl.device, Some(controls::Device::Keys));
-        // A wheel game starts on its wheel.
-        let mut r = Rig::new("daytona");
-        r.open_controls();
-        assert!(r.shows("Wheel"));
-        assert_eq!(r.menu.device(controls::cabinet_art(Some(r.game)), &Default::default()), controls::Device::Cabinet);
-    }
-
-    /// reModel's shortcuts are a tab of their own after Keyboard (the wheel's games too), and the
-    /// Pad and Keyboard tabs list bindings only.
-    #[test]
-    fn the_shortcuts_are_their_own_tab() {
-        let mut r = Rig::new("topskatr");
-        r.open_controls();
-        r.run(&[&[Nav::PrevGroup], &[]]);
-        assert_eq!(r.menu.ctl.device, Some(controls::Device::Pad));
-        assert!(!r.shows("Select + Start") && !r.shows("F8"), "{:?}", r.texts);
-        r.run(&[&[Nav::NextGroup], &[Nav::NextGroup], &[]]);
-        assert_eq!(r.menu.ctl.device, Some(controls::Device::Shortcuts));
-        assert!(r.shows("Shortcuts") && r.shows("Select + Start") && r.shows("Select + X twice"), "{:?}", r.texts);
-        assert!(r.shows("F8") && r.shows("F1 / F2"), "{:?}", r.texts);
-        // Down walks the list; B leaves the page.
-        r.press(3, Nav::Down).run(&[&[Nav::Back], &[]]);
-        assert_eq!(r.menu.page, Page::Pause);
-        // A game with a wheel has Wheel | Pad | Keyboard | Shortcuts.
-        assert_eq!(controls::devices(Some(crate::figure::Art::Wheel)).len(), 4);
-        assert_eq!(controls::devices(None).len(), 3);
-    }
-
-    /// A click at `at`: the pointer moves there, presses and lets go.
-    fn click(r: &mut Rig, at: egui::Pos2) {
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        r.frame(&[], vec![egui::Event::PointerMoved(at)]);
-        r.frame(&[], vec![button(true)]);
-        r.frame(&[], vec![button(false)]);
-    }
-
-    #[test]
-    fn the_controls_page_has_a_summary_card_and_its_change_pill_opens_the_page() {
-        let mut r = Rig::new("daytona");
-        r.open_controls();
-        // The tuning card is gone; a line says what feel and rumble are set to.
-        assert!(r.shows("Steering feel") && r.shows("Smooth") && r.shows("Rumble") && r.shows("Off"), "{:?}", r.texts);
-        assert!(r.shows("Change ›") && r.shows("Steering and rumble ›"), "{:?}", r.texts);
-        assert!(!r.shows("Dead zone") && !r.shows("Sensitivity") && !r.shows("Rumble ›"), "{:?}", r.texts);
-        // With the settings changed it says so.
-        r.s.tuning.feel = crate::steer::Feel::Arcade;
-        r.s.force_feedback = crate::ff::Mode::Rumble;
-        r.s.ff_gain = Some(60);
-        r.run(&[&[]]);
-        assert!(r.shows("Arcade") && r.shows("On · 60%"), "{:?}", r.texts);
-        // The window is 1920x1080 points here (scale 1.5): the card is at the foot of the
-        // left side, the pill at its right end.
-        click(&mut r, egui::pos2(1350.0 - 42.0 - 24.0 - 90.0, 1080.0 - 42.0 - 48.0));
-        assert_eq!(r.menu.page, Page::Steering);
-        assert!(r.menu.sys.from_controls);
-        r.run(&[&[]]);
-        assert!(r.shows("STEERING AND RUMBLE") && r.shows("DAYTONA"), "{:?}", r.texts);
-        // B goes back to Controls.
-        r.run(&[&[Nav::Back]]);
-        assert_eq!(r.menu.page, Page::Controls);
-        // From the pad: Down to the end of the page reaches the Change pill, A opens the page.
-        let mut r = Rig::new("daytona");
-        r.open_controls();
-        r.press(80, Nav::Down).press(1, Nav::Accept);
-        assert_eq!(r.menu.page, Page::Steering);
-    }
-
-    #[test]
-    fn the_summary_names_the_steering_feel_only_for_games_that_steer() {
-        let mut r = Rig::new("srallyc");
-        r.open_controls();
-        assert!(r.shows("Steering feel"), "{:?}", r.texts);
-        let mut r = Rig::new("vf2");
-        r.menu.page = Page::Controls;
-        r.run(&[&[], &[]]);
-        assert!(!r.shows("Steering feel") && r.shows("Rumble") && r.shows("Change ›"), "{:?}", r.texts);
-    }
-
-    #[test]
-    fn the_steering_tab_opens_on_feel_and_feel_cycles() {
-        let mut r = steering_rig("daytona", steering::SteerTab::Steering);
-        // Smooth is the default; start from Direct to see its rows.
-        assert_eq!(r.s.tuning.feel, crate::steer::Feel::Smooth);
-        r.s.tuning.feel = crate::steer::Feel::Direct;
-        r.run(&[&[]]);
-        assert!(r.shows("Steering") && r.shows("Pedals") && r.shows("Sticks") && r.shows("Rumble"), "{:?}", r.texts);
-        // Feel first, with what it does, the live bars and Direct's four rows.
-        assert!(
-            r.shows("Feel") && r.shows("Direct") && r.shows("The stick goes straight to the game"),
-            "{:?}",
-            r.texts
-        );
-        assert!(r.shows("Stick") && r.shows("Game gets"), "{:?}", r.texts);
-        for t in ["Dead zone", "Sensitivity", "Curve", "Smoothing"] {
-            assert!(r.shows(t), "{t}: {:?}", r.texts);
-        }
-        assert!(!r.shows("Turn in") && !r.shows("Return"), "{:?}", r.texts);
-        // A on Feel (the first row) goes on: Smooth and Arcade show no rows, with their numbers.
-        r.press(1, Nav::Accept).run(&[&[]]);
-        assert_eq!(r.s.tuning.feel, crate::steer::Feel::Smooth);
-        assert!(r.shows("Big flicks ease in: full lock in 10 frames, back to centre in 6."), "{:?}", r.texts);
-        assert!(!r.shows("Dead zone") && !r.shows("Smoothing"), "{:?}", r.texts);
-        r.press(1, Nav::Accept).run(&[&[]]);
-        assert_eq!(r.s.tuning.feel, crate::steer::Feel::Arcade);
-        assert!(r.shows("full lock in 16 frames, back to centre in 8"), "{:?}", r.texts);
-        assert!(!r.shows("Dead zone"), "{:?}", r.texts);
-        // Custom adds the two rates, from the preset's.
-        r.press(1, Nav::Accept).run(&[&[]]);
-        assert_eq!(r.s.tuning.feel, crate::steer::Feel::Custom);
-        for t in ["Dead zone", "Sensitivity", "Curve", "Smoothing", "Turn in", "Return", "16 frames", "8 frames"] {
-            assert!(r.shows(t), "{t}: {:?}", r.texts);
-        }
-        // And round to Direct; Left and Right step too.
-        r.press(1, Nav::Accept);
-        assert_eq!(r.s.tuning.feel, crate::steer::Feel::Direct);
-        r.press(1, Nav::Right).press(1, Nav::Left);
-        assert_eq!(r.s.tuning.feel, crate::steer::Feel::Direct);
-    }
-
-    #[test]
-    fn the_steering_rows_edit_the_settings() {
-        let mut r = steering_rig("daytona", steering::SteerTab::Steering);
-        r.s.tuning.feel = crate::steer::Feel::Direct;
-        r.run(&[&[]]);
-        // Down from Feel: dead zone, then sensitivity, curve, smoothing.
-        let was = r.s.tuning.steer.dead;
-        r.press(1, Nav::Down).run(&[&[Nav::Right], &[Nav::Right], &[Nav::Left]]);
-        assert_eq!(r.s.tuning.steer.dead, was + 1);
-        r.press(2, Nav::Down).run(&[&[Nav::Accept]]);
-        assert_eq!(r.s.tuning.steer.curve, crate::controls::Curve::Gentle);
-        assert!(r.shows("Light"));
-        r.press(1, Nav::Down).run(&[&[Nav::Right]]);
-        assert_eq!(r.s.tuning.smooth, crate::steer::Smoothing::Medium);
-        // Custom's rates step by a frame.
-        r.s.tuning.feel = crate::steer::Feel::Custom;
-        r.s.tuning.turn = 10;
-        r.run(&[&[], &[Nav::Down], &[Nav::Right], &[Nav::Down], &[Nav::Left]]);
-        assert_eq!((r.s.tuning.turn, r.s.tuning.back), (11, 5));
-    }
-
-    #[test]
-    fn game_gets_follows_the_tuning_the_page_edits() {
-        let mut r = Rig::new("daytona");
-        // The stick is at 50%; the page works from its own tuning (Direct, no smoothing).
-        r.pad = crate::controls::PadLive { connected: true, ..Default::default() };
-        r.pad.axes[1] = 0.5;
-        r.s.tuning.feel = crate::steer::Feel::Direct;
-        r.s.tuning.smooth = crate::steer::Smoothing::Off;
-        r.menu.go_to(Page::Steering);
-        r.run(&[&[], &[]]);
-        assert!(r.shows("+50%"), "{:?}", r.texts);
-        let gets = r.texts.iter().filter(|t| t.starts_with('+')).count();
-        assert_eq!(gets, 2, "{:?}", r.texts);
-    }
-
-    #[test]
-    fn pedals_and_sticks_have_their_own_tabs() {
-        let mut r = steering_rig("daytona", steering::SteerTab::Steering);
-        r.run(&[&[Nav::NextGroup], &[]]);
-        assert_eq!(r.menu.sys.steer_tab, steering::SteerTab::Pedals);
-        for t in ["Pedal dead zone", "Pedal sensitivity", "Pedal curve", "Gas", "Brake"] {
-            assert!(r.shows(t), "{t}: {:?}", r.texts);
-        }
-        assert!(!r.shows("Feel"), "{:?}", r.texts);
-        let was = r.s.tuning.pedal.dead;
-        r.run(&[&[Nav::Right]]);
-        assert_eq!(r.s.tuning.pedal.dead, was + 1);
-        r.run(&[&[Nav::NextGroup], &[]]);
-        assert_eq!(r.menu.sys.steer_tab, steering::SteerTab::Sticks);
-        for t in ["Stick dead zone", "Stick sensitivity", "Stick curve", "Daytona USA has no sticks to tune"] {
-            assert!(r.shows(t), "{t}: {:?}", r.texts);
-        }
-        let was = r.s.tuning.stick.dead;
-        r.run(&[&[Nav::Right]]);
-        assert_eq!(r.s.tuning.stick.dead, was + 1);
-    }
-
-    #[test]
-    fn lb_and_rb_and_clicks_switch_tabs() {
-        let mut r = steering_rig("daytona", steering::SteerTab::Steering);
-        use steering::SteerTab::*;
-        for want in [Pedals, Sticks, Rumble, Steering] {
-            r.run(&[&[Nav::NextGroup], &[]]);
-            assert_eq!(r.menu.sys.steer_tab, want);
-        }
-        r.run(&[&[Nav::PrevGroup], &[]]);
-        assert_eq!(r.menu.sys.steer_tab, Rumble);
-        // Each tab starts on its first row.
-        assert!(r.shows("Rumble strength") && r.shows("Test rumble"), "{:?}", r.texts);
-        // A click on a tab: the strip is under the header (84 points, scale 1.5) at the
-        // panel's left edge (1350), the Pedals tab second, after Steering's 100 or so.
-        click(&mut r, egui::pos2(1545.0, (84.0 + 19.0) * 1.5));
-        assert_eq!(r.menu.sys.steer_tab, Pedals);
-    }
-
-    #[test]
-    fn the_page_fits_at_720p_with_custom_feel_and_every_tab() {
-        for tab in steering::SteerTab::ALL {
-            let mut r = steering_rig("daytona", tab);
-            r.size = egui::vec2(1280.0, 720.0);
-            r.s.tuning.feel = crate::steer::Feel::Custom;
-            r.run(&[&[], &[]]);
-            // The footer's intro and the tab strip are on screen; the rows scroll if need be.
-            assert!(
-                r.shows("STEERING AND RUMBLE") && r.shows("These apply to every controller"),
-                "{tab:?}: {:?}",
-                r.texts
-            );
-        }
-    }
-
-    #[test]
-    fn the_shortcuts_still_name_f6_for_the_steering_feel() {
-        let mut r = Rig::new("daytona");
-        r.open_controls();
-        r.menu.ctl.device = Some(controls::Device::Shortcuts);
-        r.run(&[&[]]);
-        assert!(r.shows("F6") && r.shows("Steering feel or Direct"), "{:?}", r.texts);
-        assert!(r.shows("Select + B"), "{:?}", r.texts);
-        // The page's own help says how to compare.
-        let r = steering_rig("daytona", steering::SteerTab::Steering);
-        assert!(r.shows("F6 (Select+B) flips to Direct and back"), "{:?}", r.texts);
-    }
+    impl Rig {}
 }

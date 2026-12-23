@@ -71,7 +71,18 @@ fn top(cx: &Cx, out: &mut Out) {
             }
         }
     });
-    out.group("Style", vec![cards]);
+    // Over a game, beside the picture as the arcade had it.
+    let mut style = vec![cards];
+    if cx.view.playing.is_some() && cx.view.link.is_none() && cx.view.picture.is_some() {
+        let row = Row::link(super::tune::COMPARE, "Compare", "")
+            .help("The picture as the arcade had it, beside yours, over the game.");
+        style.push(out.row(cx, row, &[], |t, did| {
+            if matches!(did, Did::Activate) {
+                t.tune = Some((0, super::tune::COMPARE.to_string(), true));
+            }
+        }));
+    }
+    out.group("Style", style);
     let light = |value: f32, min: f32, max: f32, step: f32, decimals: usize| Slider {
         min,
         max,

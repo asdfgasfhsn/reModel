@@ -491,17 +491,10 @@ pub fn tex_filters(max_anisotropy: u8) -> &'static [(&'static str, &'static str)
 pub const MAX_RUN_AHEAD: u32 = 3;
 
 impl GameSettings {
-    /// What is drawn round the picture: the frame (Frame not Off) and the
-    /// edge glow (`surround::Mode`).
-    /// Edge glow Auto counts as off here: it needs to know the frame
-    /// ([`Self::surround_for`]).
-    #[cfg(test)]
-    pub fn surround(&self) -> crate::surround::Mode {
-        self.surround_for(false)
-    }
-
-    /// The mode when the frame in use does (`frame_layers`) or does not
-    /// declare surround layers: Edge glow Auto follows it.
+    /// What is drawn round the picture, the frame (Frame not Off) and the
+    /// edge glow (`surround::Mode`), when the frame in use does
+    /// (`frame_layers`) or does not declare surround layers: Edge glow Auto
+    /// follows it.
     pub fn surround_for(&self, frame_layers: bool) -> crate::surround::Mode {
         crate::surround::Mode::of(self.bezel, self.edge_glow.on(frame_layers))
     }
@@ -1789,6 +1782,16 @@ impl Settings {
 
     /// Drop `keys` from `set`'s own settings (a row's "reset to system").
     /// Saves.
+    #[cfg(test)]
+    /// Before keys of `set`'s go: what else its file says by now. (One that
+    /// can't be read can't be saved either, which says why.)
+    fn reread(&mut self, set: &str) {
+        if let Ok(g) = romset::games::find(set) {
+            let _ = self.refresh(Scope::Game(g.id));
+        }
+    }
+
+    #[cfg(test)]
     pub fn reset_keys(&mut self, set: &str, keys: &[&str]) {
         self.reread(set);
         let was = self.game_layer(set).clone();
@@ -1829,14 +1832,6 @@ impl Settings {
         self.reread(set);
         let was = std::mem::take(self.game_layer(set));
         self.save_game(set, &was, &KEYS);
-    }
-
-    /// Before keys of `set`'s go: what else its file says by now. (One that
-    /// can't be read can't be saved either, which says why.)
-    fn reread(&mut self, set: &str) {
-        if let Ok(g) = romset::games::find(set) {
-            let _ = self.refresh(Scope::Game(g.id));
-        }
     }
 
     /// Keep `set`'s own settings, which were `was`; `named` as in

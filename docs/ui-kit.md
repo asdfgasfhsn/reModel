@@ -237,6 +237,19 @@ are pages of the same panel.
   used slot does not ask.
 - Cheats' note is the page's one line under the heading (`SidePanel::lead`).
 
+## The live dock
+
+One component (`Layout::Dock`) for photo mode (`photo/dock.rs`) and for
+tuning over the game (`pages/tune.rs`, whose cells are the settings screen's
+own rows).
+
+- Cells wrap to 3 a line at 4:3. Photo mode asks for one row
+  (`Dock::one_row`), as it had before.
+- With Compare on and the Compare button focused, left and right move the
+  divider, Up goes back to the cells and the mouse drags it; the line over
+  the dock says so while it applies.
+- A cell that is alone on its tab is two cells wide.
+
 ## Who has the keys
 
 - While a kit screen is up, Esc and Start are the kit's. Close your menu on

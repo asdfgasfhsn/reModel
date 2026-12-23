@@ -21,16 +21,6 @@ pub const CRT: [(u8, &str); 4] = [(0, "Off"), (30, "Light"), (60, "Medium"), (10
 /// The CRT row's help line.
 pub const CRT_HELP: &str = "Scanlines, a soft tube edge and a slight curve, like an arcade monitor.";
 
-/// A style's small tag in the picture menu.
-pub fn style_tag(p: Preset) -> &'static str {
-    match p {
-        Preset::Original => "as the cabinet",
-        Preset::Enhanced => "recommended",
-        Preset::Custom => "from Advanced",
-        _ => "",
-    }
-}
-
 /// A style's one plain sentence in the picture menu, for `game` (what
 /// Smooth modern turns on is the game's: `GameSettings::apply_preset`).
 pub fn style_line(p: Preset, game: Option<&romset::Game>) -> String {

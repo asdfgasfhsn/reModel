@@ -163,23 +163,6 @@ impl Focus {
         true
     }
 
-    /// The net left and right presses this frame that nothing took (see
-    /// `loose`), once.
-    pub fn take_loose(&mut self) -> i32 {
-        std::mem::take(&mut self.loose)
-    }
-
-    /// Move the `n` widgets registered last by `dy` for the d-pad's moves
-    /// up and down only (not for drawing or scrolling): a page whose list
-    /// scrolls under a pinned footer puts the footer after the whole list
-    /// (a big `dy`), where the clipped list entries' real places would
-    /// put them beyond it.
-    pub fn shift_last(&mut self, n: usize, dy: f32) {
-        for item in self.items.iter_mut().rev().take(n) {
-            item.rect = item.rect.translate(egui::vec2(0.0, dy));
-        }
-    }
-
     fn go(&mut self, to: usize) {
         self.on = Some((self.last[to].id, to));
         self.moved = true;
@@ -231,10 +214,6 @@ impl Focus {
         Some(best)
     }
 
-    fn item(&mut self, ui: &egui::Ui, r: &Response, kind: Kind) -> bool {
-        self.item_with(ui, r, kind, true)
-    }
-
     /// Move the focus to `id`, a widget of the page as last drawn.
     pub fn focus_to(&mut self, id: Id) {
         if let Some(i) = self.last.iter().position(|x| x.id == id) {
@@ -273,21 +252,6 @@ impl Focus {
     pub fn menu_row(&mut self, ui: &mut egui::Ui, label: &str, hint: &str) -> bool {
         let id = ui.make_persistent_id(("menu-row", label));
         let r = crate::theme::menu_row_h(ui, label, hint, self.is_on(id), self.row_h.unwrap_or(crate::theme::ROW_H));
-        self.register(ui, &r)
-    }
-
-    /// A menu row whose id is made from `key` too (rows of the same label
-    /// in different lists).
-    pub fn menu_row_keyed(
-        &mut self,
-        ui: &mut egui::Ui,
-        key: impl std::hash::Hash + std::fmt::Debug,
-        label: &str,
-        hint: &str,
-    ) -> bool {
-        let id = ui.make_persistent_id(("menu-row", label, key));
-        let r =
-            crate::theme::menu_row_with(ui, id, label, hint, self.is_on(id), self.row_h.unwrap_or(crate::theme::ROW_H));
         self.register(ui, &r)
     }
 
@@ -331,12 +295,6 @@ impl Focus {
             }
         }
         self.click.contains(&r.id)
-    }
-    /// A stepper row: how many steps the pad moved it this frame (left
-    /// and right), and whether A was pressed on it.
-    pub fn stepper(&mut self, ui: &egui::Ui, r: &Response) -> (i32, bool) {
-        let accepted = self.item(ui, r, Kind::Stepper);
-        (self.step.iter().filter(|s| s.0 == r.id).map(|s| s.1).sum(), accepted)
     }
 
     /// End the frame: focus the first widget if none is (the page just

@@ -28,6 +28,7 @@ mod speed;
 mod system;
 #[cfg(test)]
 mod tests;
+mod tune;
 #[cfg(test)]
 pub use tests::gallery_screens;
 
@@ -44,6 +45,7 @@ use romset::bindings::Capture;
 use romset::scopes::Scope;
 use romset::Bindings;
 use std::time::Instant;
+use tune::Tune;
 
 use crate::thumbs::Thumbs;
 pub use esc::Panel;
@@ -103,6 +105,7 @@ impl Section {
 type Keys = &'static [&'static str];
 
 /// What a section reads to build its groups.
+#[derive(Clone, Copy)]
 struct Cx<'a> {
     s: &'a GameSettings,
     view: &'a View<'a>,
@@ -161,6 +164,8 @@ impl Cx<'_> {
 
 /// What a row's effect can change.
 struct Target<'a, 'p> {
+    /// Open the live dock: its tab, the row it is from, and Compare on.
+    tune: Option<(usize, String, bool)>,
     s: &'a mut GameSettings,
     prefs: &'a mut Prefs<'p>,
     actions: &'a mut Vec<Action>,
@@ -356,11 +361,24 @@ fn keys_of(wired: &[Wired], id: &str, controls: bool) -> Vec<&'static str> {
 
 /// The row `id` of a page.
 fn row_of<'a>(screen: &'a Screen, id: &str) -> Option<&'a Row> {
-    let Layout::Page(p) = &screen.layout else { return None };
-    p.groups.iter().flat_map(|g| &g.entries).find_map(|e| match e {
-        Entry::Row(r) if r.id == id => Some(r),
-        _ => None,
-    })
+    settings_rows(screen).into_iter().find(|r| r.id == id)
+}
+
+/// The rows of the settings screen's page, or the live dock's cells.
+fn settings_rows(screen: &Screen) -> Vec<&Row> {
+    match &screen.layout {
+        Layout::Page(p) => p
+            .groups
+            .iter()
+            .flat_map(|g| &g.entries)
+            .filter_map(|e| match e {
+                Entry::Row(r) => Some(r),
+                _ => None,
+            })
+            .collect(),
+        Layout::Dock(d) => d.cells.iter().collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The preset cards of the picture's styles.
@@ -504,6 +522,8 @@ pub struct Pages {
     removed_text: Option<String>,
     /// An event for the next frame (the list's Remove).
     replay: Option<Event>,
+    /// The live dock, when tuning over the game.
+    tune: Option<Tune>,
 }
 
 impl Pages {
@@ -516,6 +536,7 @@ impl Pages {
     /// Open on `section`, the hint bar naming the pad's buttons or the keys.
     pub fn open(&mut self, section: Section, pad: bool) {
         self.section = section;
+        self.tune = None;
         (self.panel, self.slot) = (None, None);
         self.fine = None;
         self.asking = false;
@@ -528,6 +549,7 @@ impl Pages {
     /// just opened) from its first row.
     pub fn show_panel(&mut self, fresh: bool, pad: bool) {
         if fresh {
+            self.tune = None;
             (self.panel, self.slot) = (Some(Panel::Esc), None);
             self.kit.focus(esc::RESUME);
             self.kit.set_source(if pad { Source::Pad } else { Source::Keys });
@@ -607,6 +629,7 @@ impl Pages {
     pub fn hide(&mut self) {
         self.kit.hide();
         (self.panel, self.slot) = (None, None);
+        self.tune = None;
         self.thumbs.clear();
         self.pad.clear();
         self.asking = false;
@@ -735,6 +758,40 @@ impl Pages {
         true
     }
 
+    /// Open the live dock on `tab`, from the row `from`.
+    fn open_tune(&mut self, tab: usize, from: &str, compare: bool) {
+        self.tune = Some(Tune::new(tab, from, compare));
+        // (Compare's own button takes the focus with it on.)
+        if compare {
+            self.kit.focus_action(0);
+        } else {
+            self.kit.focus(from);
+        }
+    }
+
+    /// What the live dock does with `event` itself; false: it is for a row.
+    fn tune_event(&mut self, event: &Event, view: &View) -> bool {
+        let Some(t) = &mut self.tune else { return false };
+        match event {
+            Event::SubTab(i) => t.tab = *i,
+            Event::DockHidden(hidden) => t.hidden = *hidden,
+            Event::DockAction(i) => match tune::actions(view.link.is_some()).get(*i) {
+                Some(tune::Action::Compare) => t.compare = !t.compare,
+                Some(tune::Action::SaveFor) => self.replay = Some(Event::SaveFor(t.last.clone())),
+                None => {}
+            },
+            Event::Back => {
+                let from = std::mem::take(&mut t.from);
+                self.tune = None;
+                self.kit.focus(&from);
+            }
+            // (No search over the game.)
+            Event::Find | Event::Section(_) => {}
+            _ => return false,
+        }
+        true
+    }
+
     /// The row is marked for the game itself.
     fn own_row(&self, i: &menu::Inherit, keys: Keys) -> bool {
         match keys {
@@ -754,11 +811,21 @@ impl Pages {
             live: self.has_game,
         };
         let mut out = Out::default();
+        if let Some(t) = &self.tune {
+            let dock = tune::dock(&cx, t, self.kit.on_action(0) && view.link.is_none(), &mut out);
+            return (Screen { layout: Layout::Dock(dock), over: None }, out.wired);
+        }
+        // The rows the live dock has too offer it, over a running game.
+        let tunes = view.playing.is_some() && view.picture.is_some();
         if let Some(panel) = self.panel {
             let pictures = std::array::from_fn(|n| self.thumbs.get(n as u8).is_some());
             let side = esc::build(&cx, panel, &esc::Facts { waiting: self.waiting, pictures }, &mut out);
             let over = self.slot.map(|n| esc::slot_list(n, view.saves.get(n as usize).and_then(Option::as_ref)).0);
-            return (Screen { layout: Layout::Side(side), over }, out.wired);
+            let mut layout = Layout::Side(side);
+            if let (Layout::Side(side), true) = (&mut layout, tunes) {
+                offer_tune(side.blocks.iter_mut().flatten());
+            }
+            return (Screen { layout, over }, out.wired);
         }
         match self.section {
             Section::Picture => picture::build(&cx, &mut out),
@@ -785,7 +852,10 @@ impl Pages {
                 out.note(&note);
             }
         }
-        let Out { page, wired } = out;
+        let Out { mut page, wired } = out;
+        if tunes {
+            offer_tune(page.groups.iter_mut().flat_map(|g| &mut g.entries));
+        }
         let over = self.asking.then(|| {
             Over::Question(Question {
                 title: "Factory settings".into(),
@@ -968,9 +1038,42 @@ impl Pages {
             }
             pad.retain(|p| p.0 != Nav::View);
         }
+        // With Compare on and its button chosen, left and right are the
+        // divider's.
+        let compare = view.link.is_none() && self.tune.as_ref().is_some_and(|t| t.compare);
+        if compare && self.kit.on_action(0) {
+            let mut steps = 0;
+            pad.retain(|p| match p.0 {
+                Nav::Left => {
+                    steps -= 1;
+                    false
+                }
+                Nav::Right => {
+                    steps += 1;
+                    false
+                }
+                _ => true,
+            });
+            ctx.input_mut(|i| {
+                i.events.retain(|e| {
+                    let egui::Event::Key { key, pressed, .. } = e else { return true };
+                    let step = match key {
+                        egui::Key::ArrowLeft => -1,
+                        egui::Key::ArrowRight => 1,
+                        _ => return true,
+                    };
+                    steps += if *pressed { step } else { 0 };
+                    false
+                })
+            });
+            picture.move_divider(steps);
+        }
         let back_held = self.back.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
         let shown = self.kit.show(ctx, &screen, &Input { pad: &pad, back_held });
         self.focused = self.kit.focused_row(&screen).map(String::from);
+        if let (Some(t), Some(row)) = (&mut self.tune, &self.focused) {
+            t.last = row.clone();
+        }
         let had = self.room;
         self.room = self.kit.has_picture_box() && self.section == Section::Picture;
         // The first frame with room for the picture: the next one draws it.
@@ -1039,20 +1142,17 @@ impl Pages {
             match event {
                 Event::Close if self.save.is_some() || self.find.is_some() => (self.save, self.find) = (None, None),
                 Event::SaveFor(id) => {
-                    let Layout::Page(p) = &screen.layout else { continue };
                     let Some(row) = row_of(&screen, &id) else { continue };
                     let keys = keys_of(&wired, &id, on_controls);
                     if keys.is_empty() {
                         continue;
                     }
                     let mut changed = (Vec::new(), 0);
-                    for e in p.groups.iter().flat_map(|g| &g.entries) {
-                        if let Entry::Row(r) = e {
-                            let k = keys_of(&wired, &r.id, on_controls);
-                            if r.changed.is_some() && r.scope == Scoping::PerGame && !k.is_empty() {
-                                changed.0.extend(k);
-                                changed.1 += 1;
-                            }
+                    for r in settings_rows(&screen) {
+                        let k = keys_of(&wired, &r.id, on_controls);
+                        if r.changed.is_some() && r.scope == Scoping::PerGame && !k.is_empty() {
+                            changed.0.extend(k);
+                            changed.1 += 1;
                         }
                     }
                     changed.0.sort_unstable();
@@ -1153,7 +1253,9 @@ impl Pages {
             }
         }
         let mut events = rest;
-        if self.panel.is_some() {
+        if self.tune.is_some() {
+            events.retain(|e| !self.tune_event(e, view));
+        } else if self.panel.is_some() {
             events.retain(|e| !self.panel_event(e, view, actions));
         }
         let was = settings.preset;
@@ -1167,6 +1269,7 @@ impl Pages {
             goto: None,
             fine: false,
             ask_factory: false,
+            tune: None,
             panel: None,
             settings: false,
             report: false,
@@ -1204,6 +1307,13 @@ impl Pages {
                 }
                 Event::SubTab(i) => {
                     self.fine = self.fine.map(|_| i);
+                    continue;
+                }
+                // Y or T on a row the dock has.
+                Event::Tune(id) => {
+                    if let (Some(tab), true) = (tune::tab_of(&id), view.playing.is_some() && view.picture.is_some()) {
+                        target.tune = Some((tab, id, false));
+                    }
                     continue;
                 }
                 Event::Set(id, value) => (id, Did::Set(value)),
@@ -1261,6 +1371,7 @@ impl Pages {
         if target.fine {
             self.fine = Some(0);
         }
+        let open = target.tune.take();
         if let Some(panel) = target.panel {
             self.panel = Some(panel);
         }
@@ -1276,6 +1387,15 @@ impl Pages {
             ctx.request_repaint();
         }
         let leave = target.goto.map(Leave::To).or(leave);
+        if let Some((tab, from, compare)) = open {
+            self.open_tune(tab, &from, compare);
+            ctx.request_repaint();
+        }
+        // Compare's divider over the picture, under the dock.
+        match self.tune.as_ref().filter(|t| t.compare && view.link.is_none()) {
+            Some(t) => picture.show_wipe(ctx, settings.preset, view, !t.hidden),
+            None => picture.compare = false,
+        }
         // A slider being dragged changes its value many times a second: it is
         // saved, and where it is set looked up, once it is let go.
         let dragging = self.kit.dragging() && leave.is_none();
@@ -1307,6 +1427,15 @@ impl Pages {
         }
         self.stand_in = stand_in;
         leave
+    }
+}
+
+/// The rows the live dock has too say so: Y (T) opens it on them.
+fn offer_tune<'a>(entries: impl Iterator<Item = &'a mut Entry>) {
+    for e in entries {
+        if let Entry::Row(row) = e {
+            row.dock = tune::tab_of(&row.id).is_some();
+        }
     }
 }
 

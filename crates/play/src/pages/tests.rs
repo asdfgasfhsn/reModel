@@ -402,6 +402,19 @@ pub fn gallery_screens() -> Vec<(String, Screen)> {
         let scene = Scene { from, game, s: GameSettings::default(), own, inherit: None };
         out.push((name.into(), build(&mut pages, &scene, (Section::Picture, None)).0));
     }
+    // The live dock over the game.
+    (pages.panel, pages.slot) = (None, None);
+    for (name, tab, from, compare) in [
+        ("real-dock-light", 1, "brightness", false),
+        ("real-dock-rendering", 2, "render", false),
+        ("real-dock-frame", 4, "edge_glow", false),
+        ("real-dock-compare", 0, "preset", true),
+    ] {
+        pages.tune = Some(super::tune::Tune::new(tab, from, compare));
+        let scene = Scene { from: From::Game, game, s: GameSettings::default(), own, inherit: None };
+        out.push((name.into(), build(&mut pages, &scene, (Section::Picture, None)).0));
+    }
+    pages.tune = None;
     out
 }
 

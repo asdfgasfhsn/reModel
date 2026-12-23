@@ -4883,7 +4883,7 @@ impl Play {
                 self.hub.tap(id, b);
             }
         }
-        if (self.launcher.open || self.menu.open) && self.menu.capture.is_none() && !self.menu.pages_listen() {
+        if (self.launcher.open || self.menu.open) && !self.menu.pages_listen() {
             // A held direction's repeat is an event too (it wakes an idle menu).
             if let Some(nav) = self.pad_nav.repeat(now) {
                 self.navs.push((nav, true));
@@ -4979,19 +4979,6 @@ impl Play {
         if let (Event::Pressed(b), true, false) = (ev, self.splash.active(), scripted) {
             self.gate.keep(b);
             return self.splash.skip();
-        }
-        if self.menu.capture.is_some() {
-            if let Event::Pressed(b) = ev {
-                self.gate.keep(b);
-                if b == gilrs::Button::Mode {
-                    self.menu.capture = None;
-                    return;
-                }
-            }
-            if let Some(c) = controls::captured(ev) {
-                self.capture(c);
-            }
-            return;
         }
         if self.launcher.open {
             self.menu_nav(ev, now);
@@ -5237,41 +5224,6 @@ impl Play {
         self.set_menu(false);
         self.operator = Some(operator::Mode::new(set, pad_used));
         self.menu.notify("Operator menu");
-    }
-
-    /// Bind what the player pressed or moved into the slot the Controls
-    /// page is waiting on, or say why it can't be.
-    fn capture(&mut self, c: romset::bindings::Capture) {
-        let Some((slot, at)) = self.menu.capture else { return };
-        let (bindings, game) = if self.launcher.open {
-            (self.launcher_bindings.as_mut(), self.launcher.selected())
-        } else {
-            match &mut self.session {
-                Some(s) => (Some(&mut s.bindings), Some(s.game)),
-                None => (None, None),
-            }
-        };
-        let (Some(b), Some(game)) = (bindings, game) else { return };
-        let axis_slot = b.accepts(slot) == romset::bindings::Accepts::Axis;
-        // Sticks resting off centre, or moved on the way to a button: they
-        // bind only as a lever's directions, in the lists that take them.
-        if matches!(c, romset::bindings::Capture::Axis(..))
-            && !axis_slot
-            && b.accepts(slot) != romset::bindings::Accepts::Inputs
-        {
-            return;
-        }
-        match b.capture(slot, at, c, romset::bindings::RESERVED_KEYS) {
-            Ok(()) => {
-                self.joy.save_game(game, b);
-                self.menu.capture = None;
-                // Two actions on one key or button: say so.
-                if let Some(text) = menu::conflict_text(b, slot) {
-                    self.menu.warn(text);
-                }
-            }
-            Err(e) => self.menu.warn(e),
-        }
     }
 
     /// Keyboard and the last used gamepad onto the cabinet's controls, by
@@ -6996,12 +6948,6 @@ impl Play {
                     }
                 }
                 menu::Action::Quit => self.quit(el),
-                menu::Action::ResetKeys(keys) => {
-                    if let Some(set) = self.session.as_ref().map(|s| s.game.id) {
-                        self.settings.reset_keys(set, &keys);
-                        self.use_values(set);
-                    }
-                }
                 // System settings are the launcher's.
                 menu::Action::SetFolder(..) => {}
                 menu::Action::TestRumble(gain) => self.ff_test_start(gain),
@@ -7466,15 +7412,14 @@ impl Play {
             unsupported: self.unsupported,
             cont,
             menu_open: self.menu.open,
-            capturing: self.menu.capture.is_some(),
+            capturing: self.menu.pages_listen(),
             menu_owns_keys: self.menu.on_pages(),
             picture: self.values.preset.label(),
         };
         // Settings is the menu's side panel over the launcher, for the
         // selected game (its Controls page edits that game's bindings).
         let on_pages = self.menu.on_pages();
-        let wants_bindings = self.menu.open
-            && (self.menu.on_controls() || self.menu.on_game_steering() || on_pages && !self.menu.system);
+        let wants_bindings = self.menu.open && on_pages && !self.menu.system;
         if wants_bindings && self.launcher_bindings.is_none() {
             self.launcher_bindings = selected.map(|g| settings::load_bindings(g, self.joy.profile(g.cabinet)));
         }
@@ -7549,7 +7494,7 @@ impl Play {
         let mut changed = false;
         let mut overlay_pref = self.overlay_set;
         let mut vrr_pref = vrr_now;
-        let (mut reset_keys, mut folders) = (Vec::new(), Vec::new());
+        let mut folders = Vec::new();
         let mut rumble_test = None;
         let mut actions = draw_overlay(g, target, false, size, Some(ppp), |ctx| {
             // The Players screen over everything: it takes the input (and draws first, so
@@ -7569,7 +7514,6 @@ impl Play {
             for action in menu_frame(menu, joy, ctx, &mut values, prefs, &menu_view, bindings.as_mut(), &pad) {
                 match action {
                     menu::Action::Resume => actions.push(launcher::Action::CloseSettings),
-                    menu::Action::ResetKeys(keys) => reset_keys.push(keys),
                     menu::Action::SetFolder(folder, path) => folders.push((folder, path)),
                     menu::Action::Bindings => changed = true,
                     menu::Action::Players => actions
@@ -7606,10 +7550,6 @@ impl Play {
             // (In this order, as in a game: what the menu changed, then
             // what it takes out.)
             self.keep_values(set, values);
-            for keys in reset_keys {
-                self.settings.reset_keys(set, &keys);
-                self.use_values(set);
-            }
         }
         // The Players screen's way out: Start plays the game it was opened for.
         if let Some(out) = players_out {
@@ -7794,7 +7734,6 @@ impl Play {
             && self.keys.is_empty()
             && !repaint.is_zero()
             && !self.splash.active()
-            && self.menu.capture.is_none()
             && self.game_fade.is_none()
             && self.preview.leaving.is_none();
         if !self.launcher.open || !(self.launcher_rested || calm) {
@@ -8865,19 +8804,17 @@ impl ApplicationHandler<Wake> for Play {
         }
         // Remapping: the next key binds (Esc cancels), and doesn't reach the
         // menu.
-        if self.menu.capture.is_some() || self.menu.pages_listen() {
+        if self.menu.pages_listen() {
             let event_copy = event.clone();
             if let WindowEvent::KeyboardInput { event, .. } = &event {
                 if event.state == ElementState::Pressed && !event.repeat {
                     match event.physical_key {
                         // (The settings screen cancels its own wait.)
-                        PhysicalKey::Code(KeyCode::Escape) if self.menu.on_pages() => {}
-                        PhysicalKey::Code(KeyCode::Escape) => self.menu.capture = None,
+                        PhysicalKey::Code(KeyCode::Escape) => {}
                         PhysicalKey::Code(k) => match controls::code_name(k) {
-                            Some(name) if self.menu.on_pages() => {
+                            Some(name) => {
                                 self.menu.pages.caught(None, romset::bindings::Capture::Key(name.to_string()))
                             }
-                            Some(name) => self.capture(romset::bindings::Capture::Key(name.to_string())),
                             None => self.menu.warn("That key can't be bound: pick another"),
                         },
                         _ => self.menu.warn("That key can't be bound: pick another"),

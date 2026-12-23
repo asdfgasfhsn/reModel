@@ -25,7 +25,6 @@ fn button_id(does: &Does, hidden: bool) -> Id {
 }
 
 /// The focus's id for the bar's action `i`.
-#[cfg(test)]
 pub fn action_id(i: usize) -> Id {
     button_id(&Does::Action(i), false)
 }
@@ -152,6 +151,8 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, dock: &Dock, screen: Rect) {
     };
     let span = |r: &Row| match r.control {
         Control::Strip { span, .. } => span.min(cols),
+        // A cell alone has the room for a long name (the picture styles).
+        _ if dock.cells.len() == 1 => 2,
         _ => 1,
     };
     let places: Vec<_> = dock.cells.iter().map(|c| place(span(c))).collect();

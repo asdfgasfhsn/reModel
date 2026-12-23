@@ -436,8 +436,8 @@ grid is soft. A multiple is offered only while it is smaller than the
 picture. Only the 3D layer is drawn smaller: the tiles, the HUD, text and
 menus stay at the screen's size. Edge smoothing (`aa`) works at the
 smaller size. Like brightness it is the player's, whatever the style: a
-style leaves it as it is. The menu's Advanced page has it as its first
-row, "Render resolution", listing the choices from the most lines to the
+style leaves it as it is. Picture > Fine tuning > Rendering has it as its
+first row, "Render resolution", listing the choices from the most lines to the
 fewest ("67%", "Board ×1"); the focused row's help gives the size on the
 picture ("Draws the 3D at 1280×720 ..."). Photos are drawn at their own size, and the launcher's previews at the
 board's own lines ("Board ×1"). With temporal anti-aliasing the same row sets the temporal upscaler's size (below),
@@ -2101,7 +2101,7 @@ row is left out; F8 says so).
 **Texture packs.** The texture pack setting applies to the split screen:
 each view's renderer loads the game's pack (or `--texture-pack`) itself, and
 the `link_pack` setting says which views draw it (the menu's Texture pack
-row on the Advanced page, then **Pack in link play**; `--link-pack all|none|N,N..`):
+row under Picture > Fine tuning, then **Pack in link play**; `--link-pack all|none|N,N..`):
 **Every view** (the default), **View 1 only**, **View 2 only** and so on, or
 `--link-pack 1,3` for any set. With the pack on view 2 only, view 1 is the
 game as it was drawn and view 2 is the pack, live, side by side. A pack is
@@ -3558,22 +3558,6 @@ On the panel, up and down move, left and right change Picture style and
 Volume, A or Enter presses, B or Esc goes back a page and from the first page
 resumes, and Start resumes from any of its pages. The menu opens on Resume.
 
-Every list that can scroll keeps a little room round its rows, so the focus
-ring is not cut at the edges, fades its top or bottom edge only where more of
-it lies beyond, and scrolls the focused row fully into view. On the Picture
-and Steering and rumble side pages the help line has up to four lines; its
-region is as tall as that page's longest help, so it does not jump as the
-focus moves (a unit test holds every help line to four lines at the panel's
-width, so detail belongs in this file). The Advanced page's value column is
-as wide as its widest value.
-
-On those older pages, the d-pad or left stick moves between the buttons and
-rows as they're laid out (repeating while held), A presses the one that glows
-cyan, left and right change a row, LB and RB switch tabs and B goes back.
-`crates/play/src/focus.rs` does it for any egui page; the menu's tests
-(`menu.rs`) drive it with `Nav`s headless. *Unconfirmed:* tested with
-synthetic and scripted (`--nav`) events only, not yet with a real pad.
-
 - **Save slots**: a page of the panel with a card for the quick slot (F5/F9)
   and four more: a thumbnail of the game as it was (or "Empty"), the name,
   when it was saved ("Yesterday 21:08 · 14 h ago", in the computer's time
@@ -3687,45 +3671,31 @@ link game the sections that lose some say so. B or Esc goes back one level.
   problem**, the version, the rows for testing where there is no Game section,
   and **Quit reModel**.
 
-  **Picture styles.** The Picture page (the menu's Picture row) lists
-  six cards, each a name, a small tag and one plain sentence: *Arcade
-  original*, *Sharp*, *Smooth modern* (recommended), *CRT*, *Comic* and
-  *Custom*.
-  Choosing one applies it at once to the paused game beside the panel. The
-  last line says where it is saved and what the system has ("Saved for Top
-  Skater. The system uses Sharp."; in System settings "Saved as the default for
-  every game", and which games keep their own style). A game's page has a
-  **Use the system's picture** button above that line, to drop the game's own
-  style and picture rows. *Compare* shows the paused picture twice, as the arcade
-  original left of a vertical divider and as chosen right of it, with
-  "Before" and "After" labels at the picture's top corners: drag the
-  divider with the mouse, or move it with the pad's left and right (also
-  from any card while Compare is on). The game is drawn twice (`draw::Compare`,
-  `gpu::Renderer::with_quality` and `wipe`): the original into a kept
-  picture, the chosen style into the window, and the original's part left
-  of the divider copied over; the divider is limited to the part of the
-  picture the panel doesn't cover. In the launcher there is no game picture, so
-  the Compare row is dimmed, says "start a game to compare" and is no stop for the pad.
-  Cost doubles while paused only; the
-  texture pack, if on, shows on both sides. *Custom* is whatever Advanced
-  made; choosing another style and then Custom again restores the last
-  custom values (kept for the session, not in the files). *Advanced ›*
-  opens a row for each picture setting, each "◀ value ▶" with a yellow dot
-  where it differs from the style (or the style the Custom came from:
-  "Custom (from Smooth modern)"), and only the focused row says what it does:
-  Render resolution (always the first row; the picture's pixels, a share of
-  them, or a multiple of the board's lines; no dot, as it is not a style's),
-  Edge smoothing (multisampling; off while temporal smoothing is on),
-  Temporal smoothing, Lighting (flat, smooth, per pixel), Glow (bloom),
-  In-between frames (smooth motion; as before it does not make the style
-  Custom), Wide screens (HUD placement, only a dot-free setting), Texture
-  pack and CRT; under *More*: the depth buffer, see-through polygons,
-  crease angle, brightness levels and balance, material maps and relief
-  and texture filtering. Any picture row changed makes the style Custom;
-  *Back to the style's values* returns to it. Some changes finish when the
-  game runs again (smooth shading's exact lighting and temporal
-  smoothing's motion data are recorded from frames the paused game does not
-  run).
+  **Picture styles.** Picture's cards are *Arcade original*, *Sharp*,
+  *Smooth modern* (recommended), *CRT*, *Comic* and *Custom*; choosing one
+  applies it at once. *Custom* is whatever Fine tuning made: a row changed
+  there makes the style Custom, and choosing another style and then Custom
+  again restores the last custom values of that game (kept while reModel
+  runs, not in the files).
+
+  **Tuning over the game.** Over a game, **Y** (**T** on the keyboard) on
+  Picture style (the panel's too), Brightness, Gamma, Black level, the
+  Rendering rows, Screen shape, HUD position or a row of the frame opens the
+  live dock on that row, along the bottom of the picture: tabs Style, Light
+  (with the 16 grey steps), Rendering, Shape and Frame (LB and RB, Tab), the
+  settings' own rows as cells, **Hide** (Y), **Compare**, **Save for…** and
+  **Back**, which returns to the row. The game stays as the menu had it:
+  paused, or running on in a network game.
+
+  **Compare** (the button under Picture style, or in the dock; not in link
+  play) shows the arcade original left of a vertical divider and the chosen
+  picture right of it, labelled "Before" and "After". Drag the divider with
+  the mouse; or with the focus on the Compare button, move it with left and
+  right (Up goes back to the cells). The game is drawn twice
+  (`draw::Compare`, `gpu::Renderer::with_quality` and `wipe`): the original
+  into a kept picture, the chosen style into the window, and the original's
+  part left of the divider copied over. It costs double while it shows; the
+  texture pack, if on, shows on both sides.
 
   **The Comic look** (`look` setting, off by default; the Comic style is
   Sharp with smooth lighting and the look on) draws ink outlines, the
@@ -3733,8 +3703,8 @@ link game the sections that lose some say so. B or Esc goes back one level.
   (docs/enhancements.md, "Looks"), with no pack on any game. With the pack
   on and a `look.txt` in it (or in the game's data folder) that file is the
   look: it is read again within half a second of an edit, so a person or an
-  agent editing it sees the picture change in the running game. Advanced
-  shows *Comic look* and, with it on, a row for each parameter; a change
+  agent editing it sees the picture change in the running game. Fine tuning
+  has *Comic look* and, with it on, a row for each parameter; a change
   applies at once and is kept as `look_tuning` over the file's value
   (*Look tuning: Reset* goes back to the file). Needs the GPU path; the
   look is not in photo mode or the Compare "before" picture. For agents:
@@ -3990,7 +3960,7 @@ Linear; Pedals none, 100%, Linear. Fine is `0.5u + 0.5u^3` on the travel
 past the dead zone: half way along the travel it gives 0.31, where
 Linear gives 0.5 and Gentle (`u^2`) 0.25. A stick used as d-pad directions
 (`StickDirs`) still takes the dead zone as a threshold. Tuning follows the
-per-game keys, as the Picture page's settings are, but is set for every game of
+per-game keys, as the picture's settings are, but is set for every game of
 the same kind (Settings > Controls > Pad, **Steering feel** and **Triggers and
 sticks**), and is kept with the settings as `steer_dead`, `steer_sens`, `steer_curve`,
 `steer_smooth`, `stick_dead`, `stick_sens`, `stick_curve` and `pedal_dead`, `pedal_sens`,
@@ -4371,10 +4341,10 @@ A bezel is artwork round the game's picture: a built-in frame, the built-in side
 a 4:3 picture, a frame of your own (a PNG or WebP with a see-through window,
 drawn at any picture shape), the game's own picture carried outwards as
 light (Edge glow), lighting from the picture, and lamps and streaks that
-follow the game's speed and cabinet lamps. The Picture page's Shape and frame
-section has four rows (Screen shape, Frame, Edge glow, Frame lighting); Frame fit and Side fill are in the Advanced page's Frame group.
+follow the game's speed and cabinet lamps. Settings > Screen has their rows:
+Screen shape, and under Frame the frame, its lighting, the edge glow, frame fit and side fill.
 Screen shape is the one row that sets a shape (the same key as Settings, Display's first row) and the frame
-follows it. On the Picture page a dim line under it says when what is drawn differs (a frame with no extend spans stays 4:3,
+follows it. Its row's line says when what is drawn differs (a frame with no extend spans stays 4:3,
 a frame drawn smaller on a 16:9 display, a stored As made, a frame at its widening limit); Settings, Display adds
 that sentence to the row's help. Frames for Top Skater, Rail Chase 2, Virtua Fighter 2, driving cabinets and
 light-gun games are built in and drawn by default, with a smaller picture inside them; Frame Off gives the
