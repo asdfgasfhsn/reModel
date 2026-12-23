@@ -3640,7 +3640,7 @@ impl Renderer {
         let mut view = view.with_black_lift(b.black > 0.0);
         if view.is_wide() {
             view.pan = self.pan.update(b.frame, b.tiles);
-            view.slides = self.pan.slides();
+            view.slides = self.pan.slides(b.frame, b.tiles, b.palette, &view);
         }
         let view = &view;
         let others = geo.is_some().then_some((own.engine.0, own.engine.1, own.z_low));

@@ -7,8 +7,10 @@
 //! scroll of a tile plane (`daytona`'s "ROLLING START!!", `topskatr`'s
 //! CREDIT), so a line of a plane whose scroll moves is known to move, and
 //! everything high-priority on it moves with it. Such a band of lines is taken
-//! out of the elements and placed by one shift that goes continuously with
-//! its place ([`Band::offset`]).
+//! out of the elements and placed by a shift that goes continuously with its
+//! place ([`Band::shift`]): from the one it had standing, through its place on
+//! the way, to the one it has when it stands again, which is always the
+//! elements' own.
 //!
 //! That a line moves takes the frames before to tell ([`Tracker`], part of
 //! [`super::PanTracker`]); a frame drawn on its own has no sliding lines.
@@ -16,21 +18,24 @@
 use super::*;
 
 /// The most bands a frame has; more are left to the elements.
-const SLIDES: usize = 8;
+const SLIDES: usize = 16;
 
 /// The most a line's scroll moves in a frame and is still a slide. A larger
 /// step is a jump: a page put up, or a line taken back to the other side.
-const STEP: u32 = 48;
+const STEP: u16 = 48;
 
 /// The most frames between two looked at for the second to follow the first
 /// (a player leaves some undrawn); after more, or going back, no line is
 /// known to move.
 const FOLLOWS: u64 = 8;
 
-/// How many frames after it last moved a line back at scroll zero, where the
-/// tiles were laid out, still counts as sliding. One stopped elsewhere stays
-/// so while its scroll holds: it has no other shift to take without a jump.
-const HOLD: u64 = 2;
+/// How many frames a line stands before it counts as stopped: some games
+/// move theirs every few frames only.
+const HOLD: u64 = 3;
+
+/// The frames over which a piece that has stopped goes from the shift it slid
+/// by to the one it has standing.
+const SETTLE: u8 = 20;
 
 /// The tallest band, in lines, that is a line of text or a short block of
 /// them. A taller one is a page or the whole HUD (a shake), left alone.
@@ -46,15 +51,15 @@ const PIECE_GAP: i32 = 64;
 /// The widest piece; wider is a pattern repeated round the plane.
 const PIECE_WIDTH: i32 = 768;
 
-/// The least distance (game pixels) from the middle of the screen over which
-/// a piece's shift goes from nothing to an edge's: for a piece as wide as
-/// the screen, or wider, which touches both sides at once.
+/// The way (game pixels) over which a piece's shift goes from one third's to
+/// the next, half of it on either side of the thirds' boundary.
 const RAMP: f32 = 124.0;
 
-/// How far (game pixels) from rest a line goes before it is one that slides
-/// (a shaken HUD does not), and a piece before its shift changes (so a line
-/// that overshoots and settles, `topskatr`'s, does not move for it).
-const STILL: f32 = 16.0;
+/// How far (game pixels) from where it stood a piece keeps the shift it had
+/// there (a shaken HUD moves as the game moves it), and the way after that on
+/// which it goes over to the shift of its place.
+const STILL: u16 = 16;
+const BEGIN: u8 = 96;
 
 /// A piece sliding across: a run of lines of one tile plane.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -69,8 +74,13 @@ pub struct Band {
     right: i16,
     /// The scroll of its lines.
     scroll: u16,
-    /// The column of its centre at scroll zero, where it comes to rest.
-    rest: i16,
+    /// The third whose shift it had standing, before it slid; it counts while
+    /// `begun`, how far it is into the slide, is below [`BEGIN`].
+    from: u8,
+    begun: u8,
+    /// How far it has settled since it stopped, up to [`SETTLE`]; 0 while it
+    /// slides.
+    settled: u8,
 }
 
 impl Band {
@@ -80,36 +90,33 @@ impl Band {
     }
 
     /// Where the extended layer puts original game pixel x of the piece
-    /// (`x + offset`, whole pixels, as [`third_offset`]).
+    /// (`x + offset`, whole pixels, as [`third_offset`]) while it slides.
     ///
-    /// The right edge's shift while the piece touches the screen's right
-    /// side, so it comes in at the wide picture's side, the left edge's once
-    /// it touches the left side, and in between linear in its place, through
-    /// the shift it has at rest (at scroll zero, by its third as a piece
-    /// that stands), which it keeps within [`STILL`] of there. So it never jumps, and stops where one drawn there
-    /// would be.
-    pub(super) fn offset(&self, view: &View) -> usize {
-        let middle = WIDTH as f32 / 2.0;
-        let width = (self.right - self.left) as f32;
-        let at = (self.left + self.right) as f32 / 2.0 - middle;
-        let rest = self.rest as f32 - middle;
-        let half = ((WIDTH as f32 - width) / 2.0).max(RAMP);
-        let side = third_of(self.rest as f32) as f32 - 1.0;
-        // The stretch about rest over which the shift holds.
-        let lo = (rest.min(half) - STILL).max(-half);
-        let hi = (rest.max(-half) + STILL).min(half);
-        let t = if at <= -half {
-            -1.0
-        } else if at >= half {
-            1.0
-        } else if at < lo {
-            -1.0 + (side + 1.0) * (at + half) / (lo + half)
-        } else if at > hi {
-            side + (1.0 - side) * (at - hi) / (half - hi)
-        } else {
-            side
+    /// A piece that stands has the shift of the third its centre is in; this
+    /// is the same but for a ramp ([`RAMP`]) over each boundary. So it never
+    /// jumps, comes in at the wide picture's side, and one that stops away
+    /// from a boundary is where it would be drawn standing.
+    fn offset(&self, view: &View) -> f32 {
+        let ramp = |mid: f32| {
+            let past = |edge: f32| ((mid - edge) / RAMP + 0.5).clamp(0.0, 1.0);
+            past(WIDTH as f32 / 3.0 - THIRD_MARGIN) + past(WIDTH as f32 * 2.0 / 3.0 + THIRD_MARGIN)
         };
-        (view.pad * (1.0 + t)).round() as usize
+        let sliding = ramp((self.left + self.right) as f32 / 2.0);
+        let from = self.from as f32;
+        view.pad * (from + (sliding - from) * self.begun as f32 / BEGIN as f32)
+    }
+
+    /// [`Band::offset`] for what would have the shift `standing`, which it
+    /// reaches as it settles.
+    pub(super) fn shift(&self, view: &View, standing: usize) -> usize {
+        let (from, part) = (self.offset(view), self.settled as f32 / SETTLE as f32);
+        (from + (standing as f32 - from) * part).round() as usize
+    }
+
+    /// Whether it has stopped, and is on the way to where it stands: it is
+    /// one of the elements then.
+    pub(super) fn settles(&self) -> bool {
+        self.settled > 0
     }
 }
 
@@ -117,13 +124,29 @@ impl Band {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Slides([Band; SLIDES]);
 
+impl From<&[Band]> for Slides {
+    fn from(bands: &[Band]) -> Slides {
+        Slides(std::array::from_fn(|n| bands.get(n).copied().unwrap_or_default()))
+    }
+}
+
 impl Slides {
     pub(super) fn bands(&self) -> impl Iterator<Item = &Band> {
         self.0.iter().take_while(|b| b.bottom > 0)
     }
 
+    /// The band the mask calls `n`.
+    pub(super) fn band(&self, n: u8) -> &Band {
+        &self.0[n as usize - 1]
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0[0].bottom == 0
+    }
+
+    /// Which bands (the mask's numbers) are out of the elements.
+    pub(super) fn out(&self) -> [bool; SLIDES + 1] {
+        std::array::from_fn(|n| n > 0 && !self.0[n - 1].settles())
     }
 
     /// For each pixel of the frame, the band (its number + 1; 0: none) whose
@@ -167,13 +190,29 @@ impl Slides {
 /// round; None where the line is not one surface moved as a whole: a map
 /// off, or two cut by the window mask.
 fn line_scroll(tiles: &[u8], plane: usize, y: usize) -> Option<(u16, u16)> {
+    let (map, width) = scrolled(tiles, plane, y)?;
+    Some((hscroll(tiles, map, y) & (width - 1), width))
+}
+
+/// Gives line `y` of `plane`, which [`line_scroll`] knows, another scroll.
+fn set_scroll(tiles: &mut [u8], plane: usize, y: usize, scroll: u16) {
+    let Some((map, _)) = scrolled(tiles, plane, y) else { return };
+    let line = rd16(tiles, HSCROLL + 2 * map) & 0x8000 != 0;
+    let at = if line { LINE_SCROLL + 0x400 * map + 2 * y } else { HSCROLL + 2 * map };
+    tiles[at..at + 2].copy_from_slice(&scroll.to_le_bytes());
+}
+
+/// The map whose scroll moves [`line_scroll`]'s line, and the width.
+fn scrolled(tiles: &[u8], plane: usize, y: usize) -> Option<(usize, u16)> {
     let first = plane * 2;
     let vs = rd16(tiles, VSCROLL + 2 * first);
     let (map, width) = match (vs >> 13) & 3 {
         0 => {
-            let of = |x: usize| map_for(tiles, plane, x, y).0;
-            let map = of(0);
-            if (8..WIDTH).step_by(8).any(|x| of(x) != map) {
+            // The window mask, a bit for each cell: the same all along.
+            let word = |n: usize| rd16(tiles, MASK[plane] + y * 8 + n * 2);
+            let map = map_for(tiles, plane, 0, y).0;
+            let all = if map == first { 0 } else { 0xffff };
+            if (0..3).any(|n| word(n) != all) || (word(3) ^ all) & 0xfffc != 0 {
                 return None;
             }
             (map, 512)
@@ -185,7 +224,7 @@ fn line_scroll(tiles: &[u8], plane: usize, y: usize) -> Option<(u16, u16)> {
     if rd16(tiles, VSCROLL + 2 * shown) & 0x8000 != 0 {
         return None;
     }
-    Some((hscroll(tiles, map, y) & (width - 1), width))
+    Some((map, width))
 }
 
 /// One line of one plane, to look at past the screen's sides too.
@@ -215,6 +254,11 @@ impl Line {
         Line { maps, width: width as i32, scroll: scroll as i32, row }
     }
 
+    /// The line with another scroll.
+    fn at(self, scroll: u16) -> Line {
+        Line { scroll: scroll as i32, ..self }
+    }
+
     /// Whether a high-priority pixel is drawn on the screen's part.
     fn shows(&self, tiles: &[u8]) -> bool {
         // (A look at each tile first: most scrolled lines have none.)
@@ -236,8 +280,33 @@ impl Line {
 struct Followed {
     /// [`line_scroll`] in the last frame.
     at: Option<(u16, u16)>,
-    /// The frame it last moved in, while it counts as sliding.
-    moved: Option<u64>,
+    /// The scroll it last stood at, or was at when a piece was first seen in
+    /// it.
+    stood: u16,
+    /// It moves, or is part of a piece.
+    slides: bool,
+    /// For how many frames it has not moved.
+    still: u8,
+    /// Something was seen on it in the last frame it moved in.
+    shown: bool,
+    /// The piece it is part of, by [`Slides::band`]'s number; 0 for none.
+    band: u8,
+    /// [`Band::begun`] and [`Band::settled`].
+    begun: u8,
+    settled: u8,
+}
+
+impl Followed {
+    /// It stands at `at`.
+    fn stands(at: Option<(u16, u16)>) -> Followed {
+        Followed { at, stood: at.map_or(0, |a| a.0), ..Default::default() }
+    }
+}
+
+/// How far apart two scrolls of a surface `width` wide are.
+fn apart(a: u16, b: u16, width: u16) -> u16 {
+    let d = a.wrapping_sub(b) & (width - 1);
+    d.min(width - d)
 }
 
 /// Follows the line scrolls of both planes from frame to frame.
@@ -246,71 +315,204 @@ pub(super) struct Tracker {
     frame: u64,
     /// Both planes' lines; empty before the first frame.
     lines: Vec<Followed>,
+    /// For how many frames each piece has stood.
+    stands: [u8; SLIDES],
     pub(super) slides: Slides,
 }
 
 impl Tracker {
     /// Game frame `frame`, whose tile RAM is `tiles`. The same frame again
-    /// changes nothing.
-    pub(super) fn update(&mut self, frame: u64, tiles: &[u8]) {
+    /// changes nothing. `view` is the one the frame is drawn for: its HUD
+    /// split tells where a piece stood.
+    pub(super) fn update(&mut self, frame: u64, tiles: &[u8], palette: &[u8], view: &View) {
         let follows = !self.lines.is_empty() && frame >= self.frame && frame - self.frame <= FOLLOWS;
         if follows && frame == self.frame {
             return;
         }
-        let elapsed = if follows { (frame - self.frame).min(4) as u32 } else { 0 };
-        if !follows {
-            self.lines = vec![Followed::default(); 2 * HEIGHT];
-        }
+        let by = if follows { (frame - self.frame) as u8 } else { 0 };
         self.frame = frame;
+        if !follows {
+            let at = |i: usize| Followed::stands(line_scroll(tiles, i / HEIGHT, i % HEIGHT));
+            self.lines = (0..2 * HEIGHT).map(at).collect();
+            self.slides = Slides::default();
+            return;
+        }
+        // The lines that moved; and the pieces that did not, whole.
+        let mut moved = vec![false; 2 * HEIGHT];
+        let mut stands = [true; SLIDES + 1];
         for (i, line) in self.lines.iter_mut().enumerate() {
             let at = line_scroll(tiles, i / HEIGHT, i % HEIGHT);
-            match (line.at, at) {
-                _ if !follows => {}
-                (Some((was, w)), Some((h, width))) if w == width => {
-                    let d = h.wrapping_sub(was) & (width - 1);
-                    let step = d.min(width - d) as u32;
-                    if step == 0 {
-                        if h == 0 && line.moved.is_some_and(|m| frame - m > HOLD) {
-                            line.moved = None;
-                        }
-                    } else {
-                        // It slides once it is away from rest, and then
-                        // until it is back and stays there.
-                        let away = line.moved.is_some() || u32::from(h.min(width - h)) > STILL as u32;
-                        line.moved = (step <= STEP * elapsed && away).then_some(frame);
-                    }
-                }
-                _ => line.moved = None,
+            if at == line.at {
+                continue;
             }
-            line.at = at;
+            stands[line.band as usize] = false;
+            match (line.at, at) {
+                (Some((was, w)), Some((h, width))) if w == width && apart(h, was, w) <= STEP * u16::from(by.min(4)) => {
+                    line.at = at;
+                    moved[i] = true;
+                }
+                _ => *line = Followed::stands(at),
+            }
         }
-        self.slides = self.find(tiles);
+        let was = self.slides;
+        self.settle(tiles, &moved, &stands, by);
+        for (i, line) in self.lines.iter_mut().enumerate() {
+            let Some((h, width)) = line.at.filter(|_| moved[i]) else {
+                // (A line in no piece is where it stands already.)
+                line.still = line.still.saturating_add(by);
+                if line.band == 0 && u64::from(line.still) >= HOLD {
+                    *line = Followed { still: line.still, ..Followed::stands(line.at) };
+                }
+                continue;
+            };
+            line.still = 0;
+            if !line.slides {
+                line.slides = true;
+                line.shown = Line::of(tiles, i / HEIGHT, i % HEIGHT).at(line.stood).shows(tiles);
+                line.begun = if line.shown { 0 } else { BEGIN };
+            }
+            let gone = apart(h, line.stood, width).saturating_sub(STILL);
+            line.begun = line.begun.max(gone.min(BEGIN as u16) as u8);
+            line.settled = line.settled.saturating_sub(by);
+        }
+        let kept = self.slides.bands().count();
+        self.find(tiles, &moved);
+        self.begin(&was, kept, tiles, palette, view);
     }
 
-    /// The bands of the lines that move.
-    fn find(&self, tiles: &[u8]) -> Slides {
-        let mut slides = Slides::default();
-        let mut n = 0;
+    /// Gives the pieces found (those after the first `kept`) the third they
+    /// started from: that of the piece it was in the last frame, or that of
+    /// the element it was part of, standing (a row of a table goes with the
+    /// table).
+    fn begin(&mut self, was: &Slides, kept: usize, tiles: &[u8], palette: &[u8], view: &View) {
+        let place = |b: &Band| (b.left + b.right) / 2;
+        // The frame with every line that moves where it stood, and where each
+        // cell goes in a view a cell wider at each side: 0, 8 or 16.
+        let mut standing: Option<(Vec<u8>, Vec<usize>)> = None;
+        let slides = self.slides;
+        for (n, band) in slides.bands().enumerate().skip(kept).filter(|b| b.1.begun < BEGIN) {
+            let before = was
+                .bands()
+                .filter(|b| b.plane == band.plane && b.top < band.bottom && band.top < b.bottom)
+                .min_by_key(|b| (place(b) - place(band)).abs());
+            let from = &mut self.slides.0[n].from;
+            if let Some(b) = before {
+                *from = b.from;
+                continue;
+            }
+            let lines = &self.lines;
+            let (tiles, cells) = standing.get_or_insert_with(|| {
+                let mut tiles = tiles.to_vec();
+                for (i, line) in lines.iter().enumerate().filter(|l| l.1.slides && l.1.begun < BEGIN) {
+                    set_scroll(&mut tiles, i / HEIGHT, i % HEIGHT, line.stood);
+                }
+                let view = View { pad: 8.0, slides: Slides::default(), ..*view };
+                let cells = hud_shifts(&view, true, || Planes::of(&tiles, palette, &view).elements(&view));
+                (tiles, cells)
+            });
+            let line = lines[band.plane as usize * HEIGHT + band.top as usize];
+            let (stood, width) = (line.stood, line.at.unwrap().1);
+            let back =
+                (stood.wrapping_sub(band.scroll).wrapping_add(width / 2) & (width - 1)) as i16 - (width / 2) as i16;
+            let there = Band { scroll: stood, left: band.left + back, right: band.right + back, ..*band };
+            let mask = Slides::from([there].as_slice()).mask(tiles).unwrap_or_default();
+            let mut thirds = [0; 3];
+            for i in (0..mask.len()).filter(|&i| mask[i] != 0) {
+                thirds[cells[i / WIDTH / 8 * CELLS_X + i % WIDTH / 8] / 8] += 1;
+            }
+            *from = (0..3).max_by_key(|&t| thirds[t]).unwrap() as u8;
+        }
+    }
+
+    /// Of the pieces there were, keeps those that have not moved (`stands`,
+    /// by number) as they were, a step nearer to where they stand, and lets go
+    /// of the rest and of those that are there.
+    fn settle(&mut self, tiles: &[u8], moved: &[bool], stands: &[bool; SLIDES + 1], by: u8) {
+        let (was, for_frames) = (self.slides, self.stands);
+        self.slides = Slides::default();
+        let mut kept = 0;
+        for (n, band) in was.bands().enumerate() {
+            let number = n as u8 + 1;
+            let plane = band.plane as usize;
+            let of = |i: &usize| self.lines[*i].band == number;
+            let lines: Vec<usize> = (plane * HEIGHT..(plane + 1) * HEIGHT).filter(of).collect();
+            // (A line may have several pieces, which move alike; it has the
+            // number of the first.)
+            let first = was.bands().position(|b| (b.plane, b.top) == (band.plane, band.top)).unwrap();
+            if !stands[first + 1] {
+                for i in lines.into_iter().filter(|&i| !moved[i]) {
+                    self.lines[i] = Followed::stands(self.lines[i].at);
+                }
+                continue;
+            }
+            let stood = (for_frames[n] + by).min(HOLD as u8 + SETTLE);
+            let settled = band.settled.max(stood.saturating_sub(HOLD as u8 - 1));
+            let shows = |y: usize| Line::of(tiles, plane, y).shows(tiles);
+            if settled >= SETTLE || !(band.top as usize..band.bottom as usize).any(shows) {
+                lines.iter().for_each(|&i| self.lines[i] = Followed::stands(self.lines[i].at));
+                continue;
+            }
+            self.slides.0[kept] = Band { settled, ..*band };
+            self.stands[kept] = stood;
+            kept += 1;
+            for i in lines {
+                (self.lines[i].band, self.lines[i].settled) = (kept as u8, settled);
+            }
+        }
+    }
+
+    /// Adds the pieces on the lines that `moved` to those that stand.
+    fn find(&mut self, tiles: &[u8], moved: &[bool]) {
+        let mut n = self.slides.bands().count();
         for plane in 0..2 {
-            let lines = &self.lines[plane * HEIGHT..][..HEIGHT];
-            // Each moving line with something on screen, and its scroll.
-            let moving: Vec<Option<(u16, u16)>> = (0..HEIGHT)
-                .map(|y| lines[y].at.filter(|_| lines[y].moved.is_some() && Line::of(tiles, plane, y).shows(tiles)))
-                .collect();
-            // Runs of them with one scroll.
-            let mut runs: Vec<(Vec<usize>, u16, u16)> = Vec::new();
+            let first = plane * HEIGHT;
+            // Each sliding line with something on screen, and its scroll.
+            let mut moving: Vec<Option<(u16, u16)>> = vec![None; HEIGHT];
+            // The piece each was part of.
+            let was: Vec<u8> = self.lines[first..][..HEIGHT].iter().map(|l| l.band).collect();
+            for y in 0..HEIGHT {
+                let line = &mut self.lines[first + y];
+                if !line.slides || !moved[first + y] {
+                    continue;
+                }
+                let shows = Line::of(tiles, plane, y).shows(tiles);
+                if shows && line.band == 0 && line.shown && line.begun > 0 {
+                    // On screen before, but in no piece: it stood, as far as
+                    // the elements go.
+                    (line.stood, line.begun) = (line.at.unwrap().0, 0);
+                }
+                line.shown = shows;
+                line.band = 0;
+                moving[y] = line.at.filter(|_| shows);
+            }
+            let lines = &mut self.lines[first..][..HEIGHT];
+            // Runs of them with one scroll, and the piece that was there: a
+            // line just come on screen (a letter's top) joins the piece it is
+            // next to.
+            let mut runs: Vec<(Vec<usize>, u8, (u16, u16))> = Vec::new();
             for (y, at) in moving.iter().enumerate() {
-                let Some((h, width)) = *at else { continue };
+                let Some(at) = *at else { continue };
                 match runs.last_mut() {
-                    Some((ys, was, w)) if (*was, *w) == (h, width) && y - ys[ys.len() - 1] <= BAND_GAP + 1 => ys.push(y),
-                    _ => runs.push((vec![y], h, width)),
+                    Some((ys, piece, of))
+                        if *of == at
+                            && (*piece == 0 || was[y] == 0 || *piece == was[y])
+                            && y - ys[ys.len() - 1] <= BAND_GAP + 1 =>
+                    {
+                        ys.push(y);
+                        *piece = was[y].max(*piece);
+                    }
+                    _ => runs.push((vec![y], was[y], at)),
                 }
             }
-            for (ys, scroll, width) in runs {
+            for (ys, piece, (scroll, width)) in runs {
                 let (top, bottom) = (ys[0], ys[ys.len() - 1] + 1);
                 // Lines that moved alike further on, drawn on or not, are
-                // part of it: a shake moves the whole plane.
-                let alike = |y: &usize| lines[*y].moved.is_some() && lines[*y].at == Some((scroll, width));
+                // part of it: a shake moves the whole plane. (Not another
+                // piece: the rows of a table come to rest together.)
+                let alike = |y: &usize| {
+                    let line = &lines[*y];
+                    line.slides && line.at == Some((scroll, width)) && [0, piece].contains(&was[*y])
+                };
                 let above = (0..top).rev().take_while(alike).count();
                 let below = (bottom..HEIGHT).take_while(alike).count();
                 if above + bottom - top + below > BAND_LINES {
@@ -324,6 +526,8 @@ impl Tracker {
                     continue;
                 }
                 let shown: Vec<Line> = ys.iter().map(|&y| Line::of(tiles, plane, y)).collect();
+                let line = lines[*ys.iter().find(|&&y| was[y] == piece).unwrap()];
+                let number = n as u8 + 1;
                 for (left, right) in pieces(tiles, &shown) {
                     if n == SLIDES {
                         break;
@@ -331,25 +535,27 @@ impl Tracker {
                     if right - left > PIECE_WIDTH {
                         continue;
                     }
-                    // Its centre at scroll zero: the one nearest the middle of
-                    // those the surface has.
-                    let middle = WIDTH as i32 / 2;
-                    let (centre, round) = ((left + right) / 2, width as i32);
-                    let rest = (centre - scroll as i32 - middle + round / 2).rem_euclid(round) - round / 2 + middle;
-                    slides.0[n] = Band {
+                    self.slides.0[n] = Band {
                         plane: plane as u8,
                         top: top as u16,
                         bottom: bottom as u16,
                         left: left as i16,
                         right: right as i16,
                         scroll,
-                        rest: rest as i16,
+                        from: 0,
+                        begun: line.begun,
+                        settled: line.settled,
                     };
+                    self.stands[n] = 0;
                     n += 1;
+                }
+                if n as u8 >= number {
+                    for &y in &ys {
+                        lines[y] = Followed { band: number, at: lines[y].at, ..line };
+                    }
                 }
             }
         }
-        slides
     }
 }
 
@@ -444,15 +650,21 @@ mod tests {
         /// The next frame followed and its HUD layer drawn: per colour the
         /// first column and one past the last, on cell row `row`.
         fn draw(&mut self, view: &View, row: usize, colour: [u8; 3]) -> Option<(i32, i32)> {
-            self.tracker.update(self.frame, &self.tiles);
-            let view = view.with_slides(self.tracker.slides());
+            let slides = self.tracker.slides(self.frame, &self.tiles, &self.palette, view);
+            let view = view.with_slides(slides);
             let l = layers_2d(&self.tiles, &self.palette, &view, true);
             let y = row * 8 + 4;
-            let cols: Vec<usize> =
-                (0..l.ext_w).filter(|&x| l.hud[(y * l.ext_w + x) * 4..][..4] == [colour[0], colour[1], colour[2], 255]).collect();
+            let cols: Vec<usize> = (0..l.ext_w)
+                .filter(|&x| l.hud[(y * l.ext_w + x) * 4..][..4] == [colour[0], colour[1], colour[2], 255])
+                .collect();
             // In the screen's columns: 0 at the 4:3 left edge.
             let at = |x: usize| x as i32 - view.pad.round() as i32;
             Some((at(*cols.first()?), at(cols[cols.len() - 1]) + 1))
+        }
+
+        /// The pieces of the frame last drawn.
+        fn slides(&self) -> Slides {
+            self.tracker.slides.slides
         }
 
         fn next(&mut self, view: &View, row: usize, colour: [u8; 3]) -> Option<(i32, i32)> {
@@ -482,7 +694,7 @@ mod tests {
                     seen += 1;
                     if let Some((was_l, was_r)) = last {
                         // Never back, never more than the ramp's step.
-                        let most = (v as f32 * (1.0 + view.pad / (RAMP - STILL - 8.0))).ceil() as i32 + 1;
+                        let most = (v as f32 * (1.0 + view.pad / RAMP)).ceil() as i32 + 1;
                         for step in [was_l - l, was_r - r] {
                             assert!((0..=most).contains(&step), "{step} at {x}, {len} cells, pad {pad}");
                         }
@@ -537,7 +749,7 @@ mod tests {
                 for _ in 0..5 {
                     assert_eq!(s.next(&view, 20, RED), first);
                 }
-                assert!(s.tracker.slides().is_empty());
+                assert!(s.slides().is_empty());
             }
         }
     }
@@ -553,14 +765,17 @@ mod tests {
                 standing.text(col, 20, 20, 1);
                 let rest = standing.draw(&view, 20, RED).unwrap();
                 let from = WIDTH as i32;
-                let path = (0..=from / 8).map(|i| (from - 8 * i).max(0)).chain([-6, -9, -6, -3, 0, 0, 0, 0, 0, 0]);
+                let path = (0..=from / 8)
+                    .map(|i| (from - 8 * i).max(0))
+                    .chain([-6, -9, -6, -3])
+                    .chain([0; HOLD as usize + SETTLE as usize + 2]);
                 let mut last = None;
                 let mut end = None;
                 for h in path {
                     s.scroll(20..21, h);
                     let now = s.next(&view, 20, RED);
                     if let (Some((l, r)), Some((was_l, _))) = (now, last) {
-                        let most = (8.0 * (1.0 + view.pad / (RAMP - STILL - 8.0))).ceil() as i32 + 1;
+                        let most = (8.0 * (1.0 + view.pad / RAMP)).ceil() as i32 + 1;
                         let step: i32 = was_l - l;
                         // (The last part is cut at the screen's side coming in.)
                         assert!(r - l < 160 || step.abs() <= most, "{step} at {h} col {col}");
@@ -569,24 +784,190 @@ mod tests {
                     end = now;
                 }
                 assert_eq!(end.unwrap(), rest, "col {col}");
-                assert!(s.tracker.slides().is_empty(), "released at rest");
+                assert!(s.slides().is_empty(), "released at rest");
             }
         }
     }
 
+    /// Slide in and stop with any scroll, near a boundary of the thirds too,
+    /// stand, and go on: always placed as a line drawn there once it stands,
+    /// and on the way never further in a frame than the slide and the settling
+    /// make it.
     #[test]
-    fn a_line_stopped_off_its_rest_stays_put() {
+    fn a_line_that_stops_anywhere_ends_where_it_would_stand() {
+        for view in views() {
+            for stop in [400, 330, 290, 262, 200, 122, 110, 90, 20, 8] {
+                let mut s = Scene::new();
+                s.text(0, 20, 12, 1);
+                let mut fresh = Scene::new();
+                fresh.text(0, 20, 12, 1);
+                fresh.scroll(20..21, stop);
+                let standing = fresh.draw(&view, 20, RED).unwrap();
+                let most = (8.0 * (1.0 + view.pad / RAMP + 2.0 * view.pad / BEGIN as f32) + view.pad / SETTLE as f32)
+                    .ceil() as i32
+                    + 1;
+                let mut last: Option<(i32, i32)> = None;
+                let mut go = |s: &mut Scene, h: i32| {
+                    s.scroll(20..21, h);
+                    let now = s.next(&view, 20, RED).unwrap();
+                    if let Some(was) = last.filter(|w| w.1 - w.0 == 96 && now.1 - now.0 == 96) {
+                        assert!((was.0 - now.0).abs() <= most, "{was:?} {now:?} at {h}, stop {stop}");
+                    }
+                    last = Some(now);
+                    now
+                };
+                (0..).map(|i| 488 - 8 * i).take_while(|&h| h > stop).for_each(|h| {
+                    go(&mut s, h);
+                });
+                let mut now = (0, 0);
+                for _ in 0..HOLD + SETTLE as u64 + 1 {
+                    now = go(&mut s, stop);
+                }
+                assert_eq!(now, standing, "stop {stop}");
+                assert!(s.slides().is_empty());
+                // And out to the left.
+                (0..).map(|i| stop - 8 * i).take_while(|&h| h > -80).for_each(|h| {
+                    go(&mut s, h);
+                });
+            }
+        }
+    }
+
+    /// A line the window mask cuts between two maps is not one surface.
+    #[test]
+    fn a_line_cut_by_the_window_mask_does_not_slide() {
+        let mut s = Scene::new();
+        put(&mut s.tiles, VSCROLL, 0);
+        put(&mut s.tiles, VSCROLL + 2, 0);
+        for (words, whole) in [([0, 0, 0, 0], true), ([0xffff; 4], true), ([0, 0, 0, 3], true)].into_iter().chain([
+            ([0, 1, 0, 0], false),
+            ([0, 0, 0, 4], false),
+            ([0xffff, 0xffff, 0xffff, 0xfffb], false),
+        ]) {
+            (0..4).for_each(|n| put(&mut s.tiles, MASK[0] + 160 * 8 + n * 2, words[n]));
+            let map = |x: usize| map_for(&s.tiles, 0, x, 160).0;
+            assert_eq!((0..WIDTH).all(|x| map(x) == map(0)), whole);
+            assert_eq!(line_scroll(&s.tiles, 0, 160).is_some(), whole, "{words:x?}");
+        }
+    }
+
+    /// A letter's top is on a line of its own, which comes on screen later than
+    /// the rest: it goes with the letter.
+    #[test]
+    fn what_comes_on_screen_later_joins_the_piece() {
         let view = View::new(384, 21.0 / 9.0, Hud::Edges);
         let mut s = Scene::new();
-        s.text(0, 20, 12, 1);
-        for h in (0..20).map(|i| 400 - 8 * i) {
+        s.text(0, 20, 30, 1);
+        s.text(12, 19, 2, 2);
+        for h in (0..150).map(|i| 500 - 4 * i) {
+            s.scroll(19..21, h);
+            let line = s.next(&view, 20, RED);
+            let top = s.draw(&view, 19, GREEN);
+            assert!(s.slides().bands().count() <= 1, "at {h}");
+            if let (Some(line), Some(top)) = (line, top) {
+                if (0..380).contains(&h) {
+                    assert_eq!(top.0 - line.0, 96, "at {h}");
+                }
+            }
+        }
+    }
+
+    /// The rows of a table stand where the table does, in the middle here, and
+    /// go out from there, each to its side.
+    #[test]
+    fn rows_of_a_table_start_from_where_it_stood() {
+        for view in views() {
+            let mut s = Scene::new();
+            let rows = [10usize, 13, 16, 19, 22, 25];
+            for &row in &rows {
+                s.text(6, row, 8, 1);
+                s.text(24, row, 26, 2);
+            }
+            let stood = s.draw(&view, 10, RED).unwrap();
+            assert_eq!(stood.0, 48, "in the middle");
+            let mut last = stood;
+            for i in 1..40i32 {
+                for (k, &row) in rows.iter().enumerate() {
+                    s.scroll(row..row + 1, if k % 2 == 0 { -16 * i } else { 16 * i });
+                }
+                let Some(now) = s.next(&view, 10, RED) else { break };
+                let most = (16.0 * (1.0 + view.pad / RAMP + view.pad / BEGIN as f32)).ceil() as i32 + 1;
+                assert!(now.1 - now.0 < 64 || (0..=most).contains(&(last.0 - now.0)), "{last:?} {now:?} frame {i}");
+                last = now;
+            }
+        }
+    }
+
+    /// Some games move a line every other frame only.
+    #[test]
+    fn a_line_that_moves_every_other_frame_slides() {
+        for view in views() {
+            let mut s = Scene::new();
+            s.text(0, 20, 12, 1);
+            let (mut last, mut seen) = (None::<(i32, i32)>, 0);
+            for h in (0..150).map(|i| 520 - 8 * (i / 2)) {
+                s.scroll(20..21, h);
+                let now = s.next(&view, 20, RED);
+                if let (Some(was), Some(now)) = (last, now) {
+                    let most = (8.0 * (1.0 + view.pad / RAMP)).ceil() as i32 + 1;
+                    assert!((0..=most).contains(&(was.0 - now.0)), "{was:?} {now:?} at {h}");
+                    seen += 1;
+                }
+                last = now;
+            }
+            assert!(seen > 100 && !s.slides().is_empty());
+        }
+    }
+
+    /// Rows that slide in from both sides and land together, as a ranking's:
+    /// one tall block then, but still pieces, which settle without a jump.
+    #[test]
+    fn rows_that_land_together_settle_as_they_were() {
+        for view in views() {
+            let mut s = Scene::new();
+            let rows = [10usize, 13, 16, 19, 22, 25];
+            rows.iter().for_each(|&row| s.text(4, row, 14, 1));
+            let mut last: [Option<(i32, i32)>; 6] = [None; 6];
+            for i in 0..90i32 {
+                for (k, &row) in rows.iter().enumerate() {
+                    let from = (480 - 16 * i).max(0);
+                    s.scroll(row..row + 1, if k % 2 == 0 { from } else { -from });
+                }
+                for (k, &row) in rows.iter().enumerate() {
+                    let now = if k == 0 { s.next(&view, row, RED) } else { s.draw(&view, row, RED) };
+                    if let (Some(was), Some(now)) = (last[k], now) {
+                        if was.1 - was.0 == 112 && now.1 - now.0 == 112 {
+                            let most = (16.0 * (1.0 + view.pad / RAMP) + view.pad / 10.0).ceil() as i32 + 1;
+                            assert!((was.0 - now.0).abs() <= most, "{was:?} {now:?} row {row} frame {i}");
+                        }
+                    }
+                    last[k] = now;
+                }
+            }
+            assert!(s.slides().is_empty());
+            let mut fresh = Scene::new();
+            rows.iter().for_each(|&row| fresh.text(4, row, 14, 1));
+            assert!(rows.iter().zip(last).all(|(&row, l)| fresh.draw(&view, row, RED) == l));
+        }
+    }
+
+    /// A line whose scroll once moved, empty then, is no slide when text comes
+    /// on it later.
+    #[test]
+    fn text_put_on_a_line_that_has_stopped_stands() {
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges);
+        let mut s = Scene::new();
+        for h in (0..20).map(|i| 400 - 8 * i).chain([248; 4]) {
             s.scroll(20..21, h);
             s.next(&view, 20, RED);
         }
-        let stopped = s.draw(&view, 20, RED);
-        for _ in 0..10 {
-            assert_eq!(s.next(&view, 20, RED), stopped);
-        }
+        s.text(0, 20, 12, 1);
+        let now = s.next(&view, 20, RED);
+        assert!(s.slides().is_empty());
+        let mut fresh = Scene::new();
+        fresh.text(0, 20, 12, 1);
+        fresh.scroll(20..21, 248);
+        assert_eq!(now, fresh.draw(&view, 20, RED));
     }
 
     #[test]
@@ -624,23 +1005,23 @@ mod tests {
         s.text(0, 20, 12, 1);
         s.scroll(20..21, 300);
         s.draw(&view, 20, RED);
-        s.scroll(20..21, 292);
+        s.scroll(20..21, 280);
         s.next(&view, 20, RED);
-        assert!(!s.tracker.slides().is_empty());
+        assert!(!s.slides().is_empty());
         // An earlier frame, or one long after: a state load.
         for frame in [50, 500] {
             s.frame = frame;
             s.draw(&view, 20, RED);
-            assert!(s.tracker.slides().is_empty());
-            s.scroll(20..21, 284);
+            assert!(s.slides().is_empty());
+            s.scroll(20..21, 260);
             s.next(&view, 20, RED);
-            assert!(!s.tracker.slides().is_empty());
-            s.scroll(20..21, 292);
+            assert!(!s.slides().is_empty());
+            s.scroll(20..21, 280);
         }
         // A scroll that jumps is another page, not a slide.
         s.scroll(20..21, 100);
         s.next(&view, 20, RED);
-        assert!(s.tracker.slides().is_empty());
+        assert!(s.slides().is_empty());
     }
 
     #[test]
@@ -650,7 +1031,7 @@ mod tests {
         let mut alone = |len: usize| {
             s.text(18, 20, len, 1);
             let now = s.next(&view, 20, RED);
-            assert!(s.tracker.slides().is_empty());
+            assert!(s.slides().is_empty());
             let mut fresh = Scene::new();
             fresh.text(18, 20, len, 1);
             assert_eq!(now, fresh.draw(&view, 20, RED));
@@ -669,7 +1050,7 @@ mod tests {
         for h in [0, 8, 16] {
             s.scroll(0..40, h);
             s.next(&view, 20, RED);
-            assert!(s.tracker.slides().is_empty());
+            assert!(s.slides().is_empty());
         }
     }
 
@@ -697,7 +1078,7 @@ mod tests {
         for h in [0, 40, -40, 24, 0, 32] {
             s.scroll(0..48, h);
             s.next(&view, 2, RED);
-            assert!(s.tracker.slides().is_empty(), "{h}");
+            assert!(s.slides().is_empty(), "{h}");
         }
     }
 
@@ -716,7 +1097,7 @@ mod tests {
                     put(&mut s.tiles, LINE_SCROLL + 2 * y as usize, (at(i, y) & 0x3ff) as u16);
                 }
                 s.next(&view, 20, RED);
-                assert!(s.tracker.slides().is_empty(), "{i}");
+                assert!(s.slides().is_empty(), "{i}");
             }
         }
     }

@@ -2055,30 +2055,30 @@ edges, full or drained.
 
 A line that slides across the screen does not go by thirds, which would make it
 jump at each boundary it passed (`daytona`'s ROLLING START!! banner, `topskatr`'s
-CREDIT and INSERT COIN(S)). Games slide such lines by the scroll of a tile plane,
-so a line of a plane whose scroll has moved (by at most 48 pixels a frame; a larger
-step is a jump) is known to be sliding, and the high-priority tiles on it are taken
-out of the elements above and moved as pieces of their own, whole, with what they
-carry past the screen's sides counted in. A piece takes the right edge's shift while
-it touches the screen's right side, so it comes in at the wide picture's edge, and
-the left edge's once it touches the left; in between the shift goes linearly with
-its place, through the shift the piece has at rest (scroll zero, by its third).
-It keeps that shift within 16 pixels of rest, so one that slides in and stops
-arrives where it would be drawn; and a line counts as sliding only once it has gone
-farther than that, so a small shake moves the HUD as the game moves it; more than 96 lines moving alike (a shake of the whole plane) are not a
-slide either. It crosses faster than
-the game moves it, by the added sides spread over the way: about 2.7 times for a
-line half the screen wide at 21:9. A piece as wide as the screen or wider
-(`daytona`'s banner) cannot be at both edges: its shift goes from one to the other
-while its centre is within 124 pixels of the middle, and for part of that its
-right end is cut a little inside the wide picture's edge. A line that stops away from
-its rest keeps the shift it had. What stands on other lines, or on the other plane,
-stays where it was. Blocks taller than 96 lines (a page), lines next to
-each other that move differently (a picture bent or combed, `fvipers`' name cards),
-and patterns that go on round the plane are left to the rules above, and so is text a
-game moves by drawing its tiles anew. That a line moves takes the frame before to
-tell (`video::PanTracker`, forgotten on a state load): a frame drawn on its own is
-placed by thirds (`video::slide`).
+CREDIT and INSERT COIN(S), the rows of `srallyc`'s and `skytargt`'s rankings).
+Games slide such lines by the scroll of a tile plane, so a line of a plane whose
+scroll moves (by at most 48 pixels a frame; a larger step is a jump) is known to be
+sliding, and the high-priority tiles on it are taken out of the elements above and
+moved as pieces of their own, whole, with what they carry past the screen's sides
+counted in.
+
+- *On the way* a piece has the shift of the third its centre is in, but goes from
+  one third's to the next over 124 pixels around the boundary. So it comes in at the
+  wide picture's edge, and there it moves faster than in the game: 2.5 times at 21:9.
+- *Starting* from where it stood on screen, it keeps the shift it had there for 16
+  pixels (a shaken HUD moves as the game moves it) and goes over to the one above in
+  the next 96. A row of a table so starts from where the table stood.
+- *Stopping*, at any scroll, it goes in 20 frames to where it is drawn standing, by
+  the rules above. For a piece that stops inside a third that is mostly no way at all.
+
+What stands on other lines, or on the other plane, stays where it was, unless it was
+in one element with what slid. Pieces taller than 96 lines (a page, a shake of the
+whole plane), lines next to each other that move differently (a picture bent or
+combed, `fvipers`' name cards), patterns that go on round the plane, and more than 16
+pieces at once are left to the rules above, and so is text a game moves by drawing its
+tiles anew. That a line moves takes the frame before to tell (`video::PanTracker`,
+forgotten on a state load): a frame drawn on its own is placed by thirds
+(`video::slide`).
 
 A page (a title, a select screen, a briefing: a picture in the tiles from one side
 edge of the 4:3 screen to the other, in at least half its height, with 3D models on

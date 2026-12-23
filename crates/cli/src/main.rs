@@ -4051,8 +4051,9 @@ fn run(
                 }
             }
             script.apply(m.frames, &mut m.bus);
-            if VIEW.get().is_some_and(|v| v.is_wide()) {
-                *PAN.lock().unwrap() = (pan.update(m.frames, m.bus.tile_ram()), pan.slides());
+            if let Some(view) = VIEW.get().filter(|v| v.is_wide()) {
+                let (tiles, palette) = (m.bus.tile_ram(), m.bus.palette_ram());
+                *PAN.lock().unwrap() = (pan.update(m.frames, tiles), pan.slides(m.frames, tiles, palette, view));
             }
             if let Some(p) = pack_log.as_mut() {
                 p.frame(&mut m);

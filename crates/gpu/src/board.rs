@@ -107,6 +107,22 @@ impl BoardFrame {
         BoardFrame { frame, tiles, palette, ..Self::blank() }
     }
 
+    /// This frame with one polygon, a quad in the middle of the screen, so
+    /// that it counts as one with 3D.
+    #[cfg(test)]
+    pub(crate) fn with_quad(self) -> Self {
+        let xy = |x: u32, y: u32| x << 12 | y;
+        let mut stream = vec![0xff00_0003, xy(0, 0), xy(495, 383)];
+        stream.extend([xy(248, 192); 4]);
+        let point = |x: f32, y: f32| [x, y, 10.0].map(|v| v.to_bits() >> 8);
+        stream.extend([0xff00_0001, 0, 0]);
+        stream.extend([point(300.0, -200.0), point(-300.0, -200.0)].concat());
+        stream.extend([1 | 1 << 8 | 1 << 10 | 1 << 17, 0, 0]);
+        stream.extend([point(300.0, 200.0), point(-300.0, 200.0)].concat());
+        stream.push(0xff00_000f);
+        BoardFrame { stream, ..self }
+    }
+
     /// Copy `bus`'s current frame: the geometrizer's frame just finished
     /// (as `present_bus` draws), or with `late` the one before it (as
     /// `present_bus_last` draws, while the newest is still being worked

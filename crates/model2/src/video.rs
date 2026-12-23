@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod slide;
-pub use slide::Slides;
+pub use slide::Slides; // SCRATCH
 
 pub const WIDTH: usize = 496;
 pub const HEIGHT: usize = 384;
@@ -1504,7 +1504,6 @@ impl PanTracker {
     /// Drawing a frame again changes nothing; one that doesn't follow the
     /// last (a loaded state) starts afresh.
     pub fn update(&mut self, frame: u64, tiles: &[u8]) -> Pan {
-        self.slides.update(frame, tiles);
         const MAPS: std::ops::Range<usize> = 0x4000..0x8000;
         if self.frame == frame && !self.maps.is_empty() {
             return self.pan;
@@ -1535,9 +1534,14 @@ impl PanTracker {
         self.pan
     }
 
-    /// The sliding lines of the frame last given to [`PanTracker::update`],
-    /// for [`View::slides`].
-    pub fn slides(&self) -> Slides {
+    /// The sliding lines of game frame `frame`, for [`View::slides`]: none
+    /// unless `view`, for which it is drawn, has the HUD at the edges.
+    pub fn slides(&mut self, frame: u64, tiles: &[u8], palette: &[u8], view: &View) -> Slides {
+        if view.hud != Hud::Edges || view.pad <= 0.0 {
+            self.slides = Default::default();
+            return Slides::default();
+        }
+        self.slides.update(frame, tiles, palette, view);
         self.slides.slides
     }
 }
@@ -1675,7 +1679,7 @@ impl Planes {
 
     /// The HUD without the sliding pieces: what the elements are made of.
     fn still(&self) -> std::borrow::Cow<'_, [Option<[u8; 3]>]> {
-        still(&self.hud, self.slid.as_ref().map(|m| &m[..]))
+        still(&self.hud, self.slid.as_ref().map(|m| &m[..]), &self.slides)
     }
 
     fn elements(&self, view: &View) -> std::sync::Arc<Elements> {
@@ -1804,7 +1808,7 @@ pub fn layers_2d_replaced_logged(
     let elements = || match planes {
         // (The HUD plane is of the original patterns here too.)
         Some(p) => p.elements(view),
-        None => hud_elements(&still(&hud, slid.as_ref().map(|m| &m[..])), view).into(),
+        None => hud_elements(&still(&hud, slid.as_ref().map(|m| &m[..]), &view.slides), view).into(),
     };
     let shift = Shifts::new(view, has_3d, elements, slid.clone());
     debug_assert!(planes.is_none_or(|p| p.hud == hud));
@@ -1875,7 +1879,7 @@ fn compose_impl(
     };
     let has_3d = layer3d.is_some_and(|(_, cov)| cov.iter().any(|&c| c));
     let slid = view.slides.mask(tiles).map(std::sync::Arc::new);
-    let elements = || hud_elements(&still(&hud, slid.as_ref().map(|m| &m[..])), view).into();
+    let elements = || hud_elements(&still(&hud, slid.as_ref().map(|m| &m[..]), &view.slides), view).into();
     let shift = Shifts::new(view, has_3d, elements, slid.clone());
     let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d);
 
@@ -3154,8 +3158,8 @@ fn hud_shifts(view: &View, has_3d: bool, elements: impl FnOnce() -> std::sync::A
 /// (by 8x8 cell, [`hud_shifts`]), or with its sliding piece.
 struct Shifts {
     cells: Vec<usize>,
-    /// [`Planes`]' mask of sliding pixels, and each band's shift.
-    slid: Option<(std::sync::Arc<Vec<u8>>, Vec<usize>)>,
+    /// [`Planes`]' mask of sliding pixels, and the bands for their shifts.
+    slid: Option<(std::sync::Arc<Vec<u8>>, View)>,
 }
 
 impl Shifts {
@@ -3166,22 +3170,32 @@ impl Shifts {
         slid: Option<std::sync::Arc<Vec<u8>>>,
     ) -> Self {
         let moves = view.hud == Hud::Edges && has_3d && view.pad > 0.0;
-        let slid = slid.filter(|_| moves).map(|m| (m, view.slides.bands().map(|b| b.offset(view)).collect()));
+        let slid = slid.filter(|_| moves).map(|m| (m, *view));
         Shifts { cells: hud_shifts(view, has_3d, elements), slid }
     }
 
     fn at(&self, x: usize, y: usize) -> usize {
+        let standing = self.cells[(y / 8) * CELLS_X + x / 8];
         match &self.slid {
-            Some((mask, bands)) if mask[y * WIDTH + x] != 0 => bands[mask[y * WIDTH + x] as usize - 1],
-            _ => self.cells[(y / 8) * CELLS_X + x / 8],
+            Some((mask, view)) => match mask[y * WIDTH + x] {
+                0 => standing,
+                n => view.slides.band(n).shift(view, standing),
+            },
+            None => standing,
         }
     }
 }
 
-/// `hud` without the pixels of sliding pieces.
-fn still<'a>(hud: &'a [Option<[u8; 3]>], slid: Option<&[u8]>) -> std::borrow::Cow<'a, [Option<[u8; 3]>]> {
+/// `hud` without the pixels of sliding pieces (those that have stopped are in
+/// it).
+fn still<'a>(
+    hud: &'a [Option<[u8; 3]>],
+    slid: Option<&[u8]>,
+    slides: &Slides,
+) -> std::borrow::Cow<'a, [Option<[u8; 3]>]> {
+    let out = slides.out();
     match slid {
-        Some(mask) => hud.iter().zip(mask).map(|(&c, &m)| c.filter(|_| m == 0)).collect(),
+        Some(mask) => hud.iter().zip(mask).map(|(&c, &m)| c.filter(|_| !out[m as usize])).collect(),
         None => hud.into(),
     }
 }
@@ -3218,8 +3232,6 @@ impl HudLayout {
         if !Self::needed(view) {
             return HudLayout::default();
         }
-        // Sliding pieces carry polygons too.
-        let slides = planes.slides.bands().map(|b| (b.bounds(), b.offset(view) as f32 - view.pad));
         let mut boxes: Vec<_> = planes
             .elements(view)
             .iter()
@@ -3234,7 +3246,14 @@ impl HudLayout {
                 ((x0 as f32 * 8.0, y0 as f32 * 8.0, x1 as f32 * 8.0, y1 as f32 * 8.0), *s as f32 - view.pad)
             })
             .collect();
-        boxes.extend(slides);
+        // Sliding pieces carry polygons too. (One that settles is an element
+        // as well, whose shift it goes to.)
+        for b in planes.slides.bands() {
+            let of = b.bounds();
+            let element = boxes.iter().position(|e| b.settles() && within(of, centre(e.0)));
+            let standing = element.map_or(view.pad, |i| boxes.swap_remove(i).1 + view.pad);
+            boxes.push((of, b.shift(view, standing.round() as usize) as f32 - view.pad));
+        }
         HudLayout { boxes }
     }
 
@@ -4615,7 +4634,13 @@ mod tests {
         let decided = |art: bool, no_scene: bool| {
             let mut hud = vec![Some([255; 3]); WIDTH * HEIGHT];
             hud[WIDTH * HEIGHT / 2 + WIDTH / 2] = Some(if art { BLUE } else { [255; 3] });
-            let planes = Planes { base: vec![[0; 3]; WIDTH * HEIGHT], hud, slides: Default::default(), slid: None, elements: Default::default() };
+            let planes = Planes {
+                base: vec![[0; 3]; WIDTH * HEIGHT],
+                hud,
+                slides: Default::default(),
+                slid: None,
+                elements: Default::default(),
+            };
             frame_view_with(&tiles, &palette, &view, || planes.into(), || no_scene).hud
         };
         assert_eq!(decided(true, true), Hud::Page { black: true });
