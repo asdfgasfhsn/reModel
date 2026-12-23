@@ -120,12 +120,14 @@ const CONTROLS: Controls = Controls {
         button("left2", 2, 0x80, &[], &[]),
     ],
     roles: &[
-        role("punch", 1, K::Button(1)),
-        role("punch2", 2, K::Button(1)),
-        role("kick", 1, K::Button(2)),
-        role("kick2", 2, K::Button(2)),
-        role("guard", 1, K::Button(3)),
-        role("guard2", 2, K::Button(3)),
+        // From the left. The owner's choice, as doa's hold, punch, kick; the
+        // cabinet's panel is not confirmed.
+        role("guard", 1, K::Button(1)),
+        role("guard2", 2, K::Button(1)),
+        role("punch", 1, K::Button(2)),
+        role("punch2", 2, K::Button(2)),
+        role("kick", 1, K::Button(3)),
+        role("kick2", 2, K::Button(3)),
     ],
     analogs: &[],
     guns: &[],

@@ -907,11 +907,12 @@ fn a_kind_of_cabinet_keeps_its_own_profile() {
     let hold = r.j.bindings(&doa).into_iter().find(|x| x.role == RoleRef::Role(RoleKind::Button(1))).unwrap();
     assert_eq!((hold.label.as_str(), hold.game_label.as_deref()), ("Button 1", Some("Hold")));
     r.j.bind(&all(RoleRef::P2(RoleKind::Button(1))), joy(B(1), Part::Whole), How::default(), &mut doa).unwrap();
-    // The other games of the kind have it, player 2's; no other kind does.
+    // The other games of the kind have it (hold is guard there), player 2's;
+    // no other kind does.
     let mut vf2 = of("vf2");
     vf2.set_profile(r.j.profile(Cabinet::StickAndButtons), &[]);
     let at = |b: &Bindings, n: &str| b.joy_for(b.slot_named(n).unwrap()).len();
-    assert_eq!((at(&vf2, "punch2"), at(&vf2, "punch"), at(&doa, "hold2")), (1, 0, 1));
+    assert_eq!((at(&vf2, "guard2"), at(&vf2, "guard"), at(&doa, "hold2")), (1, 0, 1));
     assert!(r.j.profile(Cabinet::Driving).slots().is_empty());
     // A flight stick goes both ways from its middle, set up or not.
     let mut sky = of("skytargt");

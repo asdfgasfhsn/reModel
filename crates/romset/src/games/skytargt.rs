@@ -86,7 +86,7 @@ pub static SKYTARGT: Game = Game {
 const CONTROLS: Controls = Controls {
     buttons: &[
         button("coin1", 0, 0x01, &["KeyC", "Digit5"], &[PadButton::Select]).labelled("Coin"),
-        button("coin2", 0, 0x02, &[], &[]),
+        button("coin2", 0, 0x02, &[], &[]).labelled("Coin (second slot)"),
         button("test", 0, 0x04, &[], &[]),
         button("service", 0, 0x08, &[], &[]),
         button("view", 0, 0x20, &["KeyV"], &[PadButton::North]).labelled("View"),

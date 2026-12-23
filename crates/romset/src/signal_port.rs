@@ -33,10 +33,12 @@ pub const SEL_CONTROLS: [&str; 2] = ["selleft", "selright"];
 /// - `fireN`: the trigger of player N's gun (`Gun::trigger`), so only a game
 ///   with light guns has it. A shoot-'em-up's shot button is not a trigger
 ///   and has no `fire`; it is `pN.btnK` (below).
-/// - `pN.btnK` (K 1 to 3): the button the game's roles list as player N's
-///   `RoleKind::Button(K)`, the panel buttons in their physical order
-///   (punch, kick, guard in most fighters; hold, punch, kick in one). Games
-///   with such roles (fighters, shoot-'em-ups, sports) all have them.
+/// - `pN.btnK` (K 1 to 3): of the buttons the game's roles list as player N's
+///   `RoleKind::Button`, the one on bit K - 1 of the player's port (punch,
+///   kick, guard in most fighters; hold, punch, kick in one). Not the role's
+///   number: that is where the button is on an arcade stick, and bezels
+///   already made keep their meaning when it changes. Games with such roles
+///   (fighters, shoot-'em-ups, sports) all have them.
 /// - `selN`: the `selleft` / `selright` buttons.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ExtraControls {
@@ -57,11 +59,9 @@ pub fn extra_controls(c: &crate::Controls) -> ExtraControls {
         e.sel[i] = c.button(n).map(|b| b.name);
     }
     for (name, r) in c.roles {
-        if let RoleKind::Button(k @ 1..=3) = r.kind {
-            if (1..=2).contains(&r.player) {
-                if let Some(b) = c.button(name) {
-                    e.btn[r.player as usize - 1][k as usize - 1] = Some(b.name);
-                }
+        if let (RoleKind::Button(_), 1..=2, Some(b)) = (r.kind, r.player, c.button(name)) {
+            if let Some(btn) = e.btn[r.player as usize - 1].get_mut(b.bit.trailing_zeros() as usize) {
+                *btn = Some(b.name);
             }
         }
     }
@@ -108,4 +108,40 @@ pub trait SignalPort {
     fn signal_outputs(&self) -> &[u8];
     /// The player's controls.
     fn signal_controls(&self) -> ControlSignals;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What bezels read as each button since 0.22.0: a game's place for the
+    /// button on an arcade stick can change, this cannot.
+    #[test]
+    fn the_button_signals_keep_their_meaning() {
+        let want = [
+            ("vf2", ["punch", "kick", "guard"]),
+            ("fvipers", ["punch", "kick", "guard"]),
+            ("lastbrnx", ["punch", "kick", "guard"]),
+            ("schamp", ["punch", "kick", "barrier"]),
+            ("dynamcop", ["punch", "kick", "jump"]),
+            ("doa", ["hold", "punch", "kick"]),
+            ("vstriker", ["pass", "shoot", "long"]),
+            ("zerogun", ["shot", "bomb", ""]),
+            ("pltkids", ["shot", "bomb", ""]),
+            ("dynabb97", ["sw1", "sw2", ""]),
+        ];
+        let with: Vec<&str> = crate::games::ALL
+            .iter()
+            .filter(|g| extra_controls(&g.controls).btn[0][0].is_some())
+            .map(|g| g.id)
+            .collect();
+        assert!(with.len() == want.len() && want.iter().all(|w| with.contains(&w.0)), "{with:?}");
+        for (id, names) in want {
+            let e = extra_controls(&crate::games::find(id).unwrap().controls);
+            assert_eq!(e.btn[0].map(|b| b.unwrap_or("")), names, "{id}");
+            let sep = if id == "dynabb97" { "_2" } else { "2" };
+            let second = names.map(|n| if n.is_empty() { String::new() } else { format!("{n}{sep}") });
+            assert_eq!(e.btn[1].map(|b| b.unwrap_or("").to_string()), second, "{id}");
+        }
+    }
 }

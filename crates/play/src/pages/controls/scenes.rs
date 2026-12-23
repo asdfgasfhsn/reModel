@@ -347,7 +347,7 @@ pub fn scenes() -> Vec<PageScene> {
     out.push(d.scene("twin-stick-lit", row("device.rup")));
 
     // A row of each listening, another's button held.
-    for (game, name, on, held) in [("von", "twin", "device.lshot", 10), ("vf2", "arcade", "device.up", 5)] {
+    for (game, name, on, held) in [("von", "twin", "device.lshot", 10), ("vf2", "arcade", "device.up", 6)] {
         let mut d = Desk::new(game);
         d.bind_all();
         d.act(Event::Listen(on.into()));

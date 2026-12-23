@@ -1388,7 +1388,7 @@ fn the_sticks_say_what_each_game_does_with_them() {
     }
     assert_eq!(von.len(), 6);
     let games: [(&str, &[&str]); 3] =
-        [("vf2", &["Punch", "Kick", "Guard"]), ("doa", &["Hold", "Punch", "Kick"]), ("zerogun", &["Shot", "Bomb"])];
+        [("vf2", &["Guard", "Punch", "Kick"]), ("doa", &["Hold", "Punch", "Kick"]), ("zerogun", &["Shot", "Bomb"])];
     for (game, names) in games {
         let mut want: Vec<(Part, String)> = vec![
             (Part::Arcade(A::Stick), "Stick".into()),
@@ -1470,8 +1470,8 @@ fn the_sticks_light_the_row_and_what_is_pressed() {
     let cases = [
         ("von", "device.lshot", Part::Twin(true, T::Trigger), K::RightButton(1), Part::Twin(false, T::Trigger)),
         ("von", "device.rdash", Part::Twin(false, T::Top), K::LeftLever(Dir::Up), Part::Twin(true, T::Stick)),
-        ("vf2", "device.up", Part::Arcade(A::Stick), K::Button(2), Part::Arcade(A::Button(2))),
-        ("vf2", "device.guard", Part::Arcade(A::Button(3)), K::Start, Part::Arcade(A::MenuRight)),
+        ("vf2", "device.up", Part::Arcade(A::Stick), K::Button(3), Part::Arcade(A::Button(3))),
+        ("vf2", "device.guard", Part::Arcade(A::Button(1)), K::Start, Part::Arcade(A::MenuRight)),
     ];
     for (game, on, part, other, pressed) in cases {
         let mut d = Desk::new(game);

@@ -2697,7 +2697,7 @@ mod tests {
         // A driving game has neither.
         let c = bus("daytona").signal_controls();
         assert_eq!((c.fire, c.btn), ([None, None], [[None; 3]; 2]));
-        // Dead or Alive lists hold, punch and kick in physical order.
+        // Dead or Alive has hold, punch and kick, in the order of the port's bits.
         let mut b = bus("doa");
         press(&mut b, "hold");
         assert_eq!(b.signal_controls().btn[0], [Some(1.0), Some(0.0), Some(0.0)]);

@@ -184,6 +184,12 @@ play out round after round.
   controls match (the same layout as `fvipers`; Z guard, X punch, V kick).
   The DIP-like settings (two coins a credit, "CREDIT 1/2") are the game's
   backup RAM defaults, not DIP switches; nothing needs setting.
+- *Chosen, not a finding:* on an arcade stick the buttons are guard, punch,
+  kick from the left (the manifest's roles `Button(1)` to `Button(3)`), as in
+  `doa`, so one stick profile fits `vf2`, `fvipers` and `doa`. The project's
+  owner chose this order; the cabinet's own panel is *unconfirmed*. The port
+  bits above and the bezel signals `input.p1.btn1` to `btn3` (punch, kick,
+  guard) do not follow it.
 - *Confirmed (by running it, 2026-11-13: a coin-start run of 3.5G
   instructions, 24,160 frames):* the whole game loop with no hang, crash
   or garbage frame: rounds against Lau, Sarah, Shun and Pai (stages 1-4,

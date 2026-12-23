@@ -641,9 +641,9 @@ trigger of each player's light gun: a gun's `trigger`, so The House of the
 Dead's `trigger1` and `trigger2` and Rail Chase 2's `shot` and `shot2`; a
 shoot-'em-up's shot button is not a gun's trigger and has no `fire`),
 `input.p1.btn1` to `input.p1.btn3` and `input.p2.btn1` to `input.p2.btn3`
-(the player's first three panel buttons in their physical order, as the game's
-roles list them as `Button(1)` to `Button(3)`: punch, kick and guard in most
-fighters, hold, punch and kick in Dead or Alive; the shoot-'em-ups and sports
+(the player's panel buttons in the order of their bits on the player's port,
+which is not always their order on an arcade stick: punch, kick and guard in
+most fighters, hold, punch and kick in Dead or Alive; the shoot-'em-ups and sports
 games that list panel buttons have them too), and `input.sel1` and
 `input.sel2` (the two select buttons of Top Skater and Sega Ski Super G, its
 `selleft` and `selright`). `remodel bezel check --game SET`
