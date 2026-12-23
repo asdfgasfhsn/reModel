@@ -137,6 +137,14 @@ struct Listen {
     again: bool,
 }
 
+/// Trying a controller: everything it sends is shown, and moves nothing.
+#[derive(Clone, Debug, PartialEq)]
+enum Try {
+    Pad,
+    /// The named devices there when it began.
+    Devices(Vec<DeviceKey>),
+}
+
 /// A question over the page.
 #[derive(Clone, Debug)]
 enum Ask {
@@ -159,6 +167,7 @@ pub struct Controls {
     /// The device it is asked of.
     asked: Option<DeviceKey>,
     listen: Option<Listen>,
+    trying: Option<Try>,
     ask: Option<Ask>,
     setup: Option<Setup>,
     /// Where each setting is changed, if it is ([`Controls::refresh`]).
@@ -249,6 +258,17 @@ impl Controls {
             joy.capture_cancel();
         }
         self.ask = None;
+        self.trying = None;
+    }
+
+    /// A controller is being tried ([`Controls::listens`] too).
+    pub fn tries(&self) -> bool {
+        self.trying.is_some()
+    }
+
+    /// The window was left: what was held may never be heard to be let go.
+    pub fn end_try(&mut self) {
+        self.trying = None;
     }
 
     /// Keys and pad presses are the page's: the caller sends them to
@@ -257,7 +277,7 @@ impl Controls {
     /// kit's. (A press on one of the two controllers asked about never gets
     /// here: `Joy::who_pad` has it.)
     pub fn listens(&self) -> bool {
-        self.listen.is_some() && self.ask.is_none()
+        self.trying.is_some() || self.listen.is_some() && self.ask.is_none()
     }
 
     /// It is a key that is waited for.
@@ -309,6 +329,15 @@ impl Controls {
     /// Time passing, once a frame, before the page is drawn.
     pub fn poll(&mut self, v: &mut View) -> Vec<Outcome> {
         self.step_filter(v);
+        // What is tried was unplugged.
+        let gone = match &self.trying {
+            Some(Try::Pad) => !v.pad.connected,
+            Some(Try::Devices(keys)) => !keys.iter().all(|k| devices::connected(v, *k)),
+            None => false,
+        };
+        if gone {
+            self.trying = None;
+        }
         // The devices of a sub-page can all be gone: back to the page.
         let gone = match self.sub {
             Some(Sub::Waiting) => devices::first_waiting(v).is_none(),
@@ -422,20 +451,24 @@ impl Controls {
                 KEYS => p.groups = self.bind_groups(ClassSel::Keyboard, v),
                 PAD => {
                     p.groups = self.bind_groups(ClassSel::Pad, v);
-                    let links = self.pad_links(v);
+                    let mut links = self.pad_links(v);
+                    if v.pad.connected {
+                        links.insert(0, Entry::Row(self.try_row(ClassSel::Pad, v)));
+                    }
                     if !links.is_empty() {
                         p.groups.push(Group::new("Every pad", links));
                     }
                     p.meters = self.pad_meters(v, None);
                     // At 4:3 they leave too few rows; while one waits they
                     // show that the pad is heard.
-                    p.meters_folded_narrow = self.listen.is_none();
+                    p.meters_folded_narrow = self.listen.is_none() && self.trying.is_none();
                 }
                 _ => {
                     self.waiting_group(v, &mut p);
                     p.groups.extend(self.bind_groups(ClassSel::Named, v));
+                    self.try_device(v, &mut p);
                     self.device_groups(v, &mut p);
-                    p.meters = devices::meters(v);
+                    p.meters = self.device_meters(v);
                 }
             }
             // By how often each is used: to start over is the last.
@@ -445,7 +478,7 @@ impl Controls {
             if let Some(f) = self.figure(v) {
                 p.figure = Some(f.height());
                 // Its axis' meters, or who is there: not both beside a picture.
-                p.meters_folded = !v.focused.is_some_and(|id| self.is_analog(id, v));
+                p.meters_folded = self.trying.is_none() && !v.focused.is_some_and(|id| self.is_analog(id, v));
                 if !p.meters_folded && p.meters.is_some() {
                     p.devices.clear();
                 }
@@ -458,7 +491,7 @@ impl Controls {
     pub fn figure(&self, v: &View) -> Option<Figure> {
         let class = [ClassSel::Named, ClassSel::Pad, ClassSel::Keyboard].get(self.tab)?;
         let on = self.setup.is_none() && self.sub.is_none();
-        on.then(|| picture::figure(v, *class, self.listen.is_some())).flatten()
+        on.then(|| picture::figure(v, *class, self.listen.is_some() || self.trying.is_some())).flatten()
     }
 
     fn is_analog(&self, id: &str, v: &View) -> bool {
@@ -619,6 +652,11 @@ impl Controls {
             "steering" => self.sub = Some(Sub::Steering),
             "response" => self.sub = Some(Sub::Response),
             "rumble" => self.sub = Some(Sub::Rumble),
+            "try-pad" if v.pad.connected => self.trying = Some(Try::Pad),
+            "try-device" => {
+                let named = v.joy.devices(Some(v.b)).into_iter().filter(|d| d.connected && d.class == Class::Named);
+                self.trying = Some(Try::Devices(named.map(|d| d.key).collect()));
+            }
             "check" => return vec![Outcome::Check],
             "rumble-test" => return vec![Outcome::TestRumble],
             "swap" => {

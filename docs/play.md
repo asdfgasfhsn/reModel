@@ -3906,7 +3906,19 @@ has no picture.
 - The live meters are under the help while the focused row is an axis.
 - At 4:3 there is no panel and no picture: with it the list would show fewer
   than five rows. The meters are under the list there, but on the Pad tab
-  only while a row waits for an input.
+  only while a row waits for an input, or the pad is tried.
+
+**Try the pad** (the Pad tab, and the Steering feel and Triggers and sticks
+pages, while a pad is connected) shows what the pad sends without it moving
+anything: the meters have every stick and trigger, and what is pressed glows
+on the picture. Until it ends nothing from any controller moves the menu or
+changes a tab, Guide and Start with Select included. Hold B (by the pad's own
+name: Circle on a PlayStation pad) for about a second to end it; a short
+press only shows. Esc on the keyboard ends it too, as do unplugging the pad,
+leaving the window and leaving the page. **Try the device** is the same for a
+wheel or other named device, on the first tab and on Wheel tuning. (The
+set-up steps need no such thing: what they measure is a named device, which
+never moves the menu.)
 
 The art is `crates/play/assets/controls/` (original, with its prompts in its
 README); the parts' places are in `figure.rs`, what goes on them in

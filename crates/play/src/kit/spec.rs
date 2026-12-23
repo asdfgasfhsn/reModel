@@ -218,6 +218,9 @@ pub enum Ends {
     PedalOrButton,
     ButtonOrStick,
     AnyKey,
+    /// Nothing that is pressed ends it: everything is only shown. Held B (or
+    /// Esc) does, and it does not stop by itself.
+    Never,
 }
 
 impl Ends {
@@ -227,6 +230,7 @@ impl Ends {
             Ends::PedalOrButton => "Any pedal or button",
             Ends::ButtonOrStick => "Any button or stick",
             Ends::AnyKey => "Any key",
+            Ends::Never => "",
         }
     }
 }

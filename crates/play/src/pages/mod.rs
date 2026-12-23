@@ -667,6 +667,15 @@ impl Pages {
         self.panel.is_none() && self.section == Section::Controls && self.controls.listens()
     }
 
+    /// Controls has a controller being tried: it listens, and takes nothing.
+    pub fn tries(&self) -> bool {
+        self.listens() && self.controls.tries()
+    }
+
+    pub fn end_try(&mut self) {
+        self.controls.end_try();
+    }
+
     /// The input waited for may be a pad's.
     pub fn listens_to_pads(&self) -> bool {
         self.listens() && !self.controls.listens_to_keys()

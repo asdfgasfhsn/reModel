@@ -2,11 +2,13 @@
 
 use super::scenes::{Desk, GAMES, PEDALS, WHEEL};
 use super::*;
+use crate::figure::Part;
 use crate::joy::source::Id as DeviceId;
 use crate::joy::{Class, RoleRef, Setup as State};
 use crate::kit::limits::problems;
 use crate::kit::Value;
 use romset::bindings::joy::Element;
+use romset::bindings::Capture as Pressed;
 use romset::controls::RoleKind as K;
 use romset::{PadAxis, PadButton};
 
@@ -727,7 +729,8 @@ fn every_link_of_the_page_with_no_game_leads_somewhere() {
         for e in entries {
             let Entry::Row(r) = e else { continue };
             let link = matches!(&r.control, Control::Link { .. }) && r.unavailable.is_none();
-            if !link || r.id.starts_with("reset-") {
+            // (Trying a controller acts in place.)
+            if !link || r.id.starts_with("reset-") || r.id.starts_with("try-") {
                 continue;
             }
             let out = d.act(Event::Activate(r.id.clone()));
@@ -1605,4 +1608,77 @@ fn a_doubled_binding_is_named_on_the_page() {
     d.act(Event::SubTab(KEYS));
     let line = find(&mut d, "key.jumptail").scope_line.unwrap_or_default();
     assert!(line.contains("Also Jump: both get it."), "{line}");
+}
+
+fn tried(d: &mut Desk, id: &str) -> Option<(String, bool)> {
+    match find(d, id).control {
+        Control::Binding { listening, .. } => listening.map(|l| (l.prompt, l.hold_back)),
+        _ => None,
+    }
+}
+
+/// Tried, the pad shows all of itself and sets nothing, until it is told to
+/// stop, unplugged or the page left.
+#[test]
+fn a_pad_is_tried_and_nothing_of_it_is_taken() {
+    let mut d = Desk::new("daytona");
+    d.act(Event::SubTab(PAD));
+    assert_eq!(tried(&mut d, "try-pad"), None);
+    d.act(Event::Activate("try-pad".into()));
+    assert!(d.page.tries() && d.page.listens() && !d.page.listens_to_keys());
+    assert_eq!(tried(&mut d, "try-pad"), Some(("Hold B to end".into(), true)));
+    // Its buttons glow, bound or not, and nothing is set by them.
+    d.pad.held = 1 << PadButton::ALL.iter().position(|b| *b == PadButton::North).unwrap();
+    d.pad.axes[PadAxis::ALL.iter().position(|a| *a == PadAxis::RightStickY).unwrap()] = 1.0;
+    let lit = |d: &mut Desk, b| d.figure().unwrap().marks.iter().any(|m| m.part == Part::Pad(b) && m.lit);
+    assert!(lit(&mut d, PadButton::North));
+    let before = input(&mut d, "pad.shiftup");
+    assert_eq!(d.press(Some(0), Pressed::Button(PadButton::North)), []);
+    assert_eq!(input(&mut d, "pad.shiftup"), before);
+    // And what the game has no use for is measured too.
+    let p = page(&mut d);
+    assert!(!p.meters_folded && !p.meters_folded_narrow);
+    let meters = p.meters.unwrap().meters;
+    let labels: Vec<&str> = meters.iter().map(|m| m.label.as_str()).collect();
+    assert_eq!(labels, ["Wheel", "Game gets", "Gas", "Brake", "Left stick ↕", "Right stick ↔", "Right stick ↕"]);
+    assert_eq!(meters.last().unwrap().value, 1.0);
+    assert!(problems(&[d.screen()], &[]).is_empty());
+    d.act(Event::CancelListen("try-pad".into()));
+    assert!(!d.page.tries() && !d.page.listens());
+    assert_eq!(tried(&mut d, "try-pad"), None);
+    for end in [Event::SubTab(PAD), Event::Back] {
+        d.act(Event::Activate("try-pad".into()));
+        d.act(end);
+        assert!(!d.page.tries());
+    }
+    d.act(Event::SubTab(PAD));
+    d.act(Event::Activate("try-pad".into()));
+    d.pad.connected = false;
+    d.run(10);
+    assert!(!d.page.tries());
+    // The sub-pages with the pad's meters have the row too.
+    d.pad.connected = true;
+    for link in ["steering", "response"] {
+        d.act(Event::Activate(link.into()));
+        assert_eq!(tried(&mut d, "try-pad"), None, "{link}");
+        d.act(Event::Back);
+    }
+}
+
+#[test]
+fn a_named_device_is_tried_until_it_is_unplugged() {
+    let mut d = Desk::new("daytona");
+    d.wheel();
+    d.run(1000);
+    d.act(Event::SubTab(DEVICES));
+    d.act(Event::Activate("try-device".into()));
+    assert_eq!(tried(&mut d, "try-device"), Some(("Hold B to end".into(), true)));
+    assert!(d.page.tries());
+    d.pad.connected = false;
+    d.run(10);
+    // (No pad to hold a B on: the wheel is still tried.)
+    assert_eq!(tried(&mut d, "try-device"), Some(("Esc to end".into(), false)));
+    d.rig.unplug(WHEEL);
+    d.run(20);
+    assert!(!d.page.tries());
 }
