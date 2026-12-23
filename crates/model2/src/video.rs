@@ -1854,9 +1854,8 @@ pub fn layers_2d_replaced_logged(
         for ((p, i), &cell) in slide::past_hits(&past).zip(&past_cells) {
             if i * 2 == hits.len() {
                 hits.extend([0, 0]);
-                if hud_src[p.at] == u32::MAX {
-                    hud_src[p.at] = i as u32;
-                }
+                // (Over a screen's own pixel only if there is none.)
+                hud_src[p.at] = hud_src[p.at].min(i as u32);
             }
             let word = &mut hits[i * 2 + 1 - p.plane];
             if *word == 0 {

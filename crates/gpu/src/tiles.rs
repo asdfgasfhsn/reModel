@@ -431,20 +431,18 @@ impl Tiles {
     ) -> Option<wgpu::BindGroup> {
         let atlas = self.atlas.as_ref()?;
         let kept = |slot: &mut Option<wgpu::Texture>, label, w: u32, h: u32, format| {
-            let t = slot.take().filter(|t| t.width() == w && t.height() >= h && t.format() == format).unwrap_or_else(
-                || {
-                    device.create_texture(&wgpu::TextureDescriptor {
-                        label: Some(label),
-                        size: wgpu::Extent3d { width: w, height: h.next_multiple_of(64), depth_or_array_layers: 1 },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format,
-                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                        view_formats: &[],
-                    })
-                },
-            );
+            let t = slot.take().filter(|t| t.width() == w && t.height() >= h).unwrap_or_else(|| {
+                device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: w, height: h.next_multiple_of(64), depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                })
+            });
             *slot = Some(t.clone());
             t
         };
