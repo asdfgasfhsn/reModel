@@ -108,6 +108,14 @@ mod tests {
             for b in bumps(g.id).list {
                 assert!([1, 2, 4].contains(&b.size) && b.at % b.size as u32 == 0, "{} {}", g.id, b.name);
                 assert!(b.strength > 0.0 && b.strength <= 1.0, "{} {}", g.id, b.name);
+                // A race being set up clears the game's memory. To a count of
+                // frames that is a hit, so it needs a gate; for the others
+                // going to 0 must not be one, and then none is needed.
+                match b.when {
+                    When::Restarts(_) => assert!(b.only_while.is_some(), "{} {}", g.id, b.name),
+                    When::Becomes(v) | When::Reaches(v) => assert!(v > 0, "{} {}", g.id, b.name),
+                    When::Starts => {}
+                }
             }
         }
         for id in ["indy500d", "indy500to", "stcca", "stccb"] {
