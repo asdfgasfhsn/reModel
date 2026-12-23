@@ -2757,9 +2757,6 @@ impl Play {
     /// and the games that keep their own values.
     fn system_view(&mut self) -> menu::SystemView {
         let ids: Vec<&'static str> = self.games.iter().map(|g| g.id).collect();
-        let mut titles: Vec<&str> = self.games.iter().map(|g| g.title).collect();
-        titles.sort_unstable();
-        titles.dedup();
         let keepers = std::array::from_fn(|page| {
             let kept = self.settings.games_keeping(&ids, &menu::page_keys(page));
             let mut named: Vec<String> =
@@ -2775,7 +2772,8 @@ impl Play {
         let shown = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string());
         menu::SystemView {
             rom: self.settings.rom.display().to_string(),
-            games: titles.len(),
+            // (As the launcher counts them: a game's versions are one.)
+            games: library::cards(&self.games).len(),
             packs: shown(&self.settings.packs_root),
             packs_default: format!("{}", settings::data_dir().join("<game>").join("texpack").display()),
             packs_found,

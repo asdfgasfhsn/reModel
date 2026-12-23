@@ -54,11 +54,11 @@ pub(super) fn show(cx: &mut Cx, ui: &mut Ui, side: &SidePanel, hint: hints::Bar,
     }
     let area = Rect::from_min_max(
         pos2(panel.left() + (grid::SIDE_INSET - LIST_PAD) * s, panel.top() + (top - LIST_PAD) * s),
-        pos2(panel.right() - (grid::SIDE_INSET - LIST_PAD) * s, foot - 36.0 * s),
+        pos2(panel.right() - (grid::SIDE_INSET - LIST_PAD) * s, foot - (36.0 - LIST_PAD) * s),
     );
     ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
         ui.set_clip_rect(area);
-        cx.st.focus.scroll_area("kit-side").tight().show(ui, |ui| {
+        cx.st.focus.scroll_area("kit-side").show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             cx.st.focus.origin = Some(ui.cursor().min);
             for (i, block) in side.blocks.iter().enumerate() {

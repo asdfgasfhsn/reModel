@@ -486,8 +486,8 @@ impl Launcher {
             self.paint_page_background(&p, l, card);
             self.paint_hero(&p, l, hero, &info, view);
             self.paint_side(ui, &mut page, side, &info, view, u, clicks);
-            let hints = self.page_hints(level);
-            Self::paint_bar(ui, &p, l, view, &mut page.focus, hints, None, clicks);
+            let hints = self.page_hints(level, view.cont.is_some());
+            Self::paint_bar(ui, &p, l, &mut page.focus, hints, None, clicks);
         });
         page.focus.end();
         if let Some((id, tries)) = page.pending {
@@ -501,7 +501,7 @@ impl Launcher {
     }
 
     /// The page's hint bar.
-    fn page_hints(&self, level: Level) -> Vec<Hint> {
+    fn page_hints(&self, level: Level, cont: bool) -> Vec<Hint> {
         let main = level == Level::Main;
         let select = if main { "Select" } else { "Choose" };
         let back = if main { "Back to games" } else { "Back" };
@@ -511,7 +511,7 @@ impl Launcher {
         } else {
             vec![hint(Chip::Key("Enter"), select, None), hint(Chip::Key("Esc"), back, Some(Click::PageBack))]
         };
-        if main {
+        if main && cont {
             h.push(hint(if self.pad_used { Chip::Y } else { Chip::Key("C") }, "Continue", Some(Click::Continue)));
         }
         h
