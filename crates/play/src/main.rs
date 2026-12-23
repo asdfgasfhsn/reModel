@@ -8036,6 +8036,9 @@ impl Play {
         watch::run!(watch::MAIN, "quit: saving and leaving the game");
         log::reason("quit");
         self.settings.hold_writes(false);
+        let rumbled = self.ff_test.take().is_some() | self.ff.as_ref().is_some_and(|f| f.is_on());
+        self.ff_stop();
+        let stopped = Instant::now();
         self.leave_photo();
         // The picture in flight: drawn, and logged.
         if let Some(g) = &mut self.gpu {
@@ -8049,6 +8052,11 @@ impl Play {
             print!("{}", l.summary());
         }
         self.settings.save();
+        // gilrs' thread passes the stop on at its next tick (50 ms); on
+        // Windows a motor left on would stay on without the player.
+        if rumbled {
+            std::thread::sleep(ff::STOP_REACHES_PAD.saturating_sub(stopped.elapsed()));
+        }
         el.exit();
     }
 }

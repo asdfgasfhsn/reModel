@@ -1,5 +1,5 @@
 //! Controller rumble from the games' force feedback commands (stage 1 of
-//! docs/force-feedback.md, issue #25). Off by default.
+//! docs/force-feedback.md, issue #25). On by default, for gamepads.
 //!
 //! The split: `romset::feedback` decodes a game's drive-board bytes into a
 //! generic `Feedback` (kind, strength, push); this module decides which of
@@ -33,6 +33,9 @@ pub enum Mode {
     #[default]
     Rumble,
 }
+
+/// How long a stop may take to reach the pad: two ticks of gilrs' thread.
+pub const STOP_REACHES_PAD: Duration = Duration::from_millis(100);
 
 /// `REMODEL_NO_RUMBLE` is set: no pad is ever driven, whatever the settings
 /// say. The scripts that run a player unseen set it, since the machine's pad
@@ -701,6 +704,11 @@ impl Run {
             }
             Err(e) => println!("ff            {name} ({ids}, force feedback {ff}): {e}; no rumble"),
         }
+    }
+
+    /// Whether the motors are on.
+    pub fn is_on(&self) -> bool {
+        self.until.is_some()
     }
 
     /// Stop the motors and forget what the game asked (paused, left,

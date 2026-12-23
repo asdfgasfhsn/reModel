@@ -1321,11 +1321,11 @@ doing ("the menu is up"), nothing about the person or the machine.
 
 ### Rumble
 
-Off by default. The games with a force feedback wheel send it commands; with
-`force_feedback = rumble` the player turns those into the rumble motors of the
+On by default, in the games that have it. The games with a force feedback wheel send
+it commands; the player turns those into the rumble motors of the
 gamepad that drives the cabinet (seat 1's pad, else the one last used), on
-Linux and Windows through gilrs; macOS has no rumble there and the setting is
-ignored (the `ff` startup line says so). It is set in
+Linux and Windows through gilrs. A device set up as a wheel or a stick is never made to
+rumble. macOS has no rumble there and the setting is ignored (the `ff` startup line says so). It is set in
 Settings > Controls > Pad > **Rumble**, for
 every game of the same kind; or with the keys in the
 settings file (`play-settings.txt` in the data folder, or a game's own file)
@@ -1348,7 +1348,7 @@ or on the command line:
 
 Under the rows a **Status** row names the pad that gets the rumble, or reads
 "No pad can rumble" (a keyboard, or a pad without motors), "Nothing to rumble"
-(a game with no force feedback wheel) or "Rumble is off"; its help says the
+(a game that has no rumble yet) or "Rumble is off"; its help says the
 rest. With no game it is the pad alone. On macOS the page has that row only,
 reading "Not on macOS".
 
@@ -1378,8 +1378,7 @@ scrape along a wall goes down after a second. Grass rumbles lightly for as
 long as a wheel is on it (not in `overrev`; in `daytona` kerbs too).
 Other revisions: `srallycb`, `srallyp` and `overrevb` do the same; the rest
 play only what the game sends its wheel.
-`overrev` and `sgt24h` rumble only with the cabinet type (I/O TYPE) of
-a new set-up, or `overrev`'s next one; the others are silent. `srallyc`'s own
+In `overrev` and `sgt24h` this is the same for every cabinet type (I/O TYPE). `srallyc`'s own
 force setting scales what it sends: below its default the pad misses more
 crashes, and at 0 nearly all. The rule and the numbers are in
 docs/force-feedback.md, section 6.
@@ -1390,7 +1389,7 @@ stronger with speed and lighter with one side's wheels than with both (`stcc`
 and `sgt24h` do not tell the sides apart). It stops on the road (the road itself is
 silent), with the car standing, and wherever the other rumble stops. Other games
 print an `ff` line saying they have no rumble.
-Only somebody with one pad has judged how it feels: tune with `--ff-log FILE`, a
+The levels were judged by one person with one pad: tune with `--ff-log FILE`, a
 line per game frame with a command (`frame raw=df decoded=[kick:-1.00] now=1.00
 motors=strong/weak sink=pad|none|off`, the sign being the push, - left; it works with no pad, and with the
 setting off `sink=off`). Rumble stops in the Esc menu (in a network game it

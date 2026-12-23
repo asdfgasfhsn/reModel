@@ -40,6 +40,7 @@ creates the annotated tag `vx.y.z` without pushing. Details in
   - Grass rumbles lightly while a wheel is on it, more with speed, in all of those but `overrev`; in `daytona` kerbs do too.
   - Steering and the plain road are silent: `stcc` and `srallyc` no longer buzz through corners. A long scrape along a wall in `indy500` goes down after a second.
   - Hits are stronger and last longer than in 0.22, since a light one was hardly felt, and Auto strength is now 100%. The motors stop when no game frame has run for 150 ms (a network game that waits, a hidden window) and when a state is loaded.
+  - If you had turned rumble on in 0.22 and off again, turn it off once more: the older version did not save "off", as that was the default.
   - Of the other revisions, `srallycb`, `srallyp` and `overrevb` do the same; the rest play only what the game sends its wheel. Other games have no rumble yet.
 - `remodel-play --gun-dump` records what light guns and mice send (#22) and writes it to `gun-dump.txt` in the data folder, for a report. Device paths, addresses and your user name are left out. Steps, also for Windows: docs/play.md. Guns themselves work as before.
 - Built-in frames: the light-gun frame widens with the picture, up to 16:9; the driving frame's checker strip keeps whole squares at every width; the frame lighting no longer has a step where a side panel meets the wall.

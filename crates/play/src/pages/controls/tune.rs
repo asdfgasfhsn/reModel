@@ -142,8 +142,8 @@ fn rumble_status(r: &Rumble, on: bool) -> (String, String) {
     }
     if let Some((title, false)) = &r.sends {
         let why = format!(
-            "{title} has no force feedback wheel, so there is nothing to rumble. The setting applies to the games \
-             that have one."
+            "There is no rumble in {title} yet, so there is nothing to feel. The setting applies to the games that \
+             have it."
         );
         return status("Nothing to rumble", why);
     }
@@ -188,7 +188,11 @@ impl Controls {
 
     pub(super) fn pad_links(&self, v: &View) -> Vec<Entry> {
         let t = &v.settings.tuning;
-        let on = v.settings.force_feedback == ff::Mode::Rumble;
+        let rumble = match (v.rumble.never, v.settings.force_feedback) {
+            (true, _) => "Not on macOS",
+            (_, ff::Mode::Rumble) => "On",
+            (_, ff::Mode::Off) => "Off",
+        };
         // Only what this game has a use for.
         let steered = v.b.controls().analogs.iter().any(|a| a.steering);
         let (triggers, sticks) = shaped(v);
@@ -197,8 +201,7 @@ impl Controls {
                 .help("How a stick steers: as it is, or like a wheel that has to be turned."),
             Row::link("response", "Triggers and sticks", "")
                 .help("Dead zones, sensitivity and curves of the triggers, and of sticks that aim or fly."),
-            Row::link("rumble", "Rumble", if on { "On" } else { "Off" })
-                .help("The game's force feedback, felt in the pad."),
+            Row::link("rumble", "Rumble", rumble).help("The game's force feedback, felt in the pad."),
         ];
         // (Rumble where it can't work too: its page says why.)
         let use_of = [steered, triggers || sticks, true];
@@ -559,7 +562,7 @@ mod rumble_tests {
         for on in [false, true] {
             let (value, why) = rumble_status(&rumble(true, Some(1), Some(false)), on);
             assert_eq!(value, "Nothing to rumble");
-            assert!(why.starts_with("Sega Rally has no force feedback wheel"), "{why}");
+            assert!(why.starts_with("There is no rumble in Sega Rally yet"), "{why}");
         }
         let (value, why) = rumble_status(&rumble(false, None, Some(true)), true);
         assert_eq!(value, "No pad can rumble");

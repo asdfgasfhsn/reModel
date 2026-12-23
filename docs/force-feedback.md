@@ -167,8 +167,8 @@ without error.
 
 ## 6. Stage 1: pad rumble (built)
 
-On by default since 0.23.0, for gamepads (a wheel or stick set up as such gets
-nothing); `force_feedback = off|rumble` and `ff_gain` in the settings
+On by default since 0.23.0, for gamepads (a wheel or stick set up as such is
+never made to rumble); `force_feedback = off|rumble` and `ff_gain` in the settings
 (per game or for all games), `--force-feedback`, `--ff-gain` and
 `--ff-log FILE` on the command line; how to use it is in docs/play.md,
 "Rumble". The pieces:
@@ -259,7 +259,7 @@ for a line that touches nothing (gas at `0x60` and `0x80`), the same commands be
 | Careful, `0x60`, 4,608 frames | 2/0/0 | 2, both at the first touch | 2, one a touch; the 53 s between them silent |
 | Careful, `0x80`, 3,552 frames | 8/5/0 | 5 | 10, each at a touch |
 
-(Touches close together make one rumble.) Not felt on a pad yet.
+(Touches close together make one rumble.) The levels were played with a DualShock 4 by the owner on 2026-12-23 and kept; not every case was tried on its own.
 
 *Other sets:* `srallycb` and `srallyp` share `srallyc`'s list. `srallycb`'s program differs in a few words, and the run at gas `0xB8` hits
 the same cars at the same frames. `srallyp` has the same bump code at the same addresses, and
@@ -269,7 +269,7 @@ are commands, and are played as before.
 
 `indy500`, *a long scrape*: along a wall the kicks come for 24 frames of about every 28, which was an almost unbroken
 rumble at 0.7 to 0.85 of the motors for up to 16 s. After a second of it (`SCRAPE_FRAMES`) the motors go down to 0.6 of that,
-0.42 to 0.51, until there have been 20 frames without a kick; a GUESS, not felt. Four runs of 9,000 frames that scrape a lot
+0.42 to 0.51, until there have been 20 frames without a kick; a GUESS. Four runs of 9,000 frames that scrape a lot
 (gas and wheel `0xFF`/`0x80`, `0xC0`/`0x7C`, `0x90`/`0x78`, `0xD8`/`0x70`): rumbles 102, 88, 87, 167 before the car bump and
 103, 88, 87, 168 after; of the time 27, 24, 15, 32% rumbles, now 5, 8, 6, 7% of it at the full level. No frame of
 them rumbles more than 12 frames after a touch. One search for cars, 690 frames: 6 car contacts, rumbles 4 before, 6 after.
@@ -297,7 +297,7 @@ within 4 frames of a wheel change under the limit for a fast turn), grass, or `s
 `overrevb` shares `overrev`'s list: full gas gives the same three hits with the same sizes, within a frame. `stcca` and `stccb` have none: those
 addresses hold something else there; their jolts play as before.
 
-Not felt on a pad yet.
+The levels were played with a DualShock 4 by the owner on 2026-12-23 and kept; not every case was tried on its own.
 
 Before and after the rule of events, on the same recorded commands (frames 2300-8000 of two runs each, full gas and
 a wheel turned at random but smoothly, so a clumsy driver who hits a lot):
@@ -356,10 +356,13 @@ kerb with level 0, which plays nothing (section 7.2).
 - `--ff-log` writes a line for every frame with ground, ending
   `ground=LEFT/RIGHT level=N`.
 
+Left alone, none of the six games rumbles: attract for about 9,900 frames of each (2026-12-23, `--ff-log` with
+no input) had no frame with a motor on.
+
 Measured (`remodel-play --ff-log`, Beginner course, a scripted driver's inputs, 2026-12-23):
 a lap kept on the road (3,400 frames, frames 2400-5800, 225 km/h) had no ground rumble; one
 driven 8 units further to the inside had 258 frames of it (7.6%) in three stretches, exactly
-the frames on which a wheel's word had grass or kerb. **Not felt on a pad.**
+the frames on which a wheel's word had grass or kerb. Played with a DualShock 4 on 2026-12-23 and kept.
 
 `srallyc` and `indy500` list grass only, at level 1. In `srallyc` sand, dirt and tarmac are what the stages are made of,
 and water sends the drive board nothing, so they are silent. The share of frames (2791 on, 9,000-frame runs of section 7.8's kind) with a
