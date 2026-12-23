@@ -3880,9 +3880,10 @@ and Coin, Service and Test last, with what is bound to it at its right.
   calibration stay.
 
 **The picture.** Beside the rows (Settings > Controls), at the top of the
-panel: the pad, the keyboard, and in a driving or light-gun game its wheel
-and pedals or its gun. There is no art of twin sticks, arcade sticks, flight
-sticks, handlebars, boards or skis, so their tab has no picture.
+panel: the pad, the keyboard, and on the first tab the game's own kind of
+controls: a wheel and pedals, a light gun, twin sticks or an arcade stick.
+There is no art of flight sticks, handlebars, boards or skis, so their tab
+has no picture.
 
 - Each part the game uses is labelled beside it, with a line to it; the
   labels follow the bindings. A part with several actions has one label: a
@@ -3892,9 +3893,15 @@ sticks, handlebars, boards or skis, so their tab has no picture.
 - The pad has its sticks offset, or side by side when gilrs's name or vendor
   for it looks like Sony's; button names in the rows follow.
 - On the wheel and gun only parts placed by what they do are labelled (wheel,
-  gas, brake, the two paddles; the trigger). What else is
-  bound (views, a gear lever, Start) is listed under the picture: which
-  button that is on your wheel is not known. A dim label has nothing bound.
+  gas, brake, the two paddles; the trigger). What else is bound (views, a gear
+  lever, Start) is listed under the picture: which button that is on your
+  wheel is not known. A dim label has nothing bound.
+- The twin sticks and the arcade stick show the game's actions, not where the
+  buttons are on yours, and a line under them says so. On each twin stick the
+  trigger is the shot and the top button the dash. On the arcade stick the
+  game's buttons are the upper row from the left, in the order of the tab's
+  rows (the order on the cabinet's panel is not confirmed), and the two small
+  buttons are Coin and Start. Both players share one picture.
 - Keys the drawing doesn't have (F1, the numeric pad) are listed under it.
 - The live meters are under the help while the focused row is an axis.
 - At 4:3 there is no panel and no picture: with it the list would show fewer

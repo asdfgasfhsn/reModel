@@ -1,10 +1,9 @@
 # Controller art
 
-The pictures on the player's Controls page (`crates/play/src/figure.rs`):
-a gamepad (two layouts), a light gun, a wheel with pedals, twin sticks and
-an arcade stick. Original
-images with no text, logos or brand marks, and not modelled on any real
-product.
+The pictures on the player's Controls page (`crates/play/src/figure.rs`): a
+gamepad (two layouts), a light gun, a wheel with pedals, twin sticks and an
+arcade stick. Original images with no text, logos or brand marks, and not
+modelled on any real product.
 
 - `pad-1.webp`: a gamepad with offset sticks (an Xbox-style layout), shown
   for any pad that isn't PlayStation-like.
@@ -19,12 +18,14 @@ product.
   games played on a stick and buttons.
 
 **Provenance.** Made with Codex CLI image generation (`codex exec`,
-1536x1024 landscape, 2026-11-16; `art-T` and `art-S` 2026-12-23), then resized to 1024 wide and saved as
-WebP (quality 90) with ImageMagick: about 25 to 32 kB each. They are drawn
-on pure black; the player treats a pixel's brightness as its opacity, so the
-black is see-through and the pictures sit on the page's cards. Where each
-button, stick, trigger and pedal is was measured on the 1536x1024 originals
-and is kept in `figure.rs` as fractions of the picture.
+1536x1024 landscape, 2026-11-16; `art-T` and `art-S` 2026-12-23), then
+resized to 1024 wide and saved as WebP (quality 90) with ImageMagick: about
+21 to 32 kB each. They are drawn on pure black; the player treats a pixel's
+brightness as its opacity, so the black is see-through and the pictures sit
+on the page's cards. Where each button, stick, trigger and pedal is was
+measured on the art at 1536x1024 and is kept in `figure.rs` as fractions of
+the picture. To see the measurements over the art:
+`FIGURE_OUT=DIR cargo test -p remodel-play parts_over_the_art -- --ignored`.
 
 ## Prompts
 

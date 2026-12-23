@@ -5,8 +5,7 @@
 //! The art's parts are measured on the 1536 x 1024 originals and kept as
 //! fractions of the picture, so the pictures can be drawn at any size; the
 //! page's labels sit beside the picture with a leader line to each part
-//! (`place_labels`). `debug_overlay` draws the parts over the art, to check
-//! them by eye.
+//! (`place_labels`). To check the parts by eye: `parts_over_the_art`.
 
 use crate::controls::PadStyle;
 use crate::theme;
@@ -26,11 +25,15 @@ pub enum Art {
     PadSide,
     Gun,
     Wheel,
+    /// Two tall sticks on one base.
+    Twin,
+    /// An arcade stick with eight buttons.
+    Arcade,
 }
 
 impl Art {
     #[cfg(test)]
-    pub const ALL: [Art; 4] = [Art::PadOffset, Art::PadSide, Art::Gun, Art::Wheel];
+    pub const ALL: [Art; 6] = [Art::PadOffset, Art::PadSide, Art::Gun, Art::Wheel, Art::Twin, Art::Arcade];
 
     /// The art for a pad of this style.
     pub fn pad(style: PadStyle) -> Art {
@@ -47,6 +50,8 @@ impl Art {
             Art::PadSide => include_bytes!("../assets/controls/pad-2.webp"),
             Art::Gun => include_bytes!("../assets/controls/art-G.webp"),
             Art::Wheel => include_bytes!("../assets/controls/art-W.webp"),
+            Art::Twin => include_bytes!("../assets/controls/art-T.webp"),
+            Art::Arcade => include_bytes!("../assets/controls/art-S.webp"),
         }
     }
 
@@ -57,6 +62,19 @@ impl Art {
             Art::PadOffset | Art::PadSide => [0.05, 0.02, 0.95, 0.99],
             Art::Gun => [0.06, 0.05, 0.94, 0.95],
             Art::Wheel => [0.25, 0.02, 0.75, 0.97],
+            Art::Twin => [0.07, 0.08, 0.93, 0.89],
+            Art::Arcade => [0.06, 0.13, 0.94, 0.87],
+        }
+    }
+
+    /// Labels go left of the picture for parts left of this, a fraction of the
+    /// whole image: its middle, but on the arcade stick further right: the
+    /// lines to its first three buttons cross no other from the left.
+    pub fn middle(self) -> f32 {
+        if self == Art::Arcade {
+            0.72
+        } else {
+            0.5
         }
     }
 
@@ -134,6 +152,28 @@ pub enum GunPart {
     Muzzle,
 }
 
+/// A part of one of the twin sticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TwinPart {
+    /// The whole handle.
+    Stick,
+    /// Under the finger, on its outer side.
+    Trigger,
+    /// Under the thumb.
+    Top,
+}
+
+/// A part of an arcade stick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ArcadePart {
+    Stick,
+    /// 1 to 4 are the upper row, left to right, 5 to 8 the lower.
+    Button(u8),
+    /// The left and the right one of the two small buttons.
+    MenuLeft,
+    MenuRight,
+}
+
 /// A part of a device's picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
@@ -141,6 +181,9 @@ pub enum Part {
     Pad(PadButton),
     Wheel(WheelPart),
     Gun(GunPart),
+    /// Of the left stick (`true`) or the right one.
+    Twin(bool, TwinPart),
+    Arcade(ArcadePart),
 }
 
 /// How a part is outlined.
@@ -228,6 +271,47 @@ pub fn spots(art: Art) -> Vec<Spot> {
                 g(GunPart::Side, 365.0, 555.0, 115.0, 115.0),
                 g(GunPart::Muzzle, 1310.0, 322.0, 180.0, 240.0),
             ]
+        }
+        Art::Twin => [true, false]
+            .into_iter()
+            .flat_map(|left| {
+                // (The right one is the left one mirrored.)
+                let t = |p, x: f32, y, w, h| m(Part::Twin(left, p), if left { x } else { 1536.0 - x }, y, w, h);
+                let pin = (if left { 300.0 } else { 1236.0 } / 1536.0, 500.0 / 1024.0);
+                let stick = Spot { pin: Some(pin), ..t(TwinPart::Stick, 337.0, 430.0, 190.0, 450.0) };
+                [stick, t(TwinPart::Trigger, 216.0, 272.0, 130.0, 124.0), t(TwinPart::Top, 353.0, 143.0, 136.0, 96.0)]
+            })
+            .collect(),
+        Art::Arcade => {
+            let a = |p, x, y, w, h| m(Part::Arcade(p), x, y, w, h);
+            let button = |(i, (x, y)): (usize, (f32, f32))| {
+                // The lines meet them at their outer edge, clear of the others.
+                let pin = Some((x / 1536.0, if i < 4 { y - 70.0 - i as f32 * 2.0 } else { y + 70.0 } / 1024.0));
+                Spot { pin, ..a(ArcadePart::Button(i as u8 + 1), x, y, 146.0, 146.0) }
+            };
+            let at = [
+                (724.0, 418.0),
+                (887.0, 388.0),
+                (1051.0, 389.0),
+                (1214.0, 412.0),
+                (704.0, 600.0),
+                (871.0, 572.0),
+                (1039.0, 572.0),
+                (1204.0, 596.0),
+            ];
+            let mut out = vec![
+                a(ArcadePart::Stick, 368.0, 453.0, 178.0, 178.0),
+                Spot {
+                    pin: Some((1161.0 / 1536.0, 238.0 / 1024.0)),
+                    ..a(ArcadePart::MenuLeft, 1161.0, 218.0, 108.0, 46.0)
+                },
+                Spot {
+                    pin: Some((1308.0 / 1536.0, 198.0 / 1024.0)),
+                    ..a(ArcadePart::MenuRight, 1308.0, 218.0, 108.0, 46.0)
+                },
+            ];
+            out.extend(at.into_iter().enumerate().map(button));
+            out
         }
         Art::Wheel => {
             let w = |p, x, y, w, h| m(Part::Wheel(p), x, y, w, h);
@@ -327,6 +411,8 @@ fn short_cap(text: &str) -> &str {
 #[derive(Clone, Debug)]
 pub struct Tag {
     pub at: Pos2,
+    /// The height its label would best be at.
+    pub beside: f32,
     pub text: String,
     pub lit: bool,
     /// Something is bound to it.
@@ -344,17 +430,25 @@ pub struct Placed {
     pub index: usize,
 }
 
-/// Put `tags`' labels beside `picture` inside `card`: those whose part is on
-/// the picture's left half on the left, the others on the right, each side
-/// top to bottom in the parts' order, `pitch` apart at least (pushed down,
-/// then back up if the last runs off the card's foot, `top..bottom`).
-pub fn place_labels(tags: &[Tag], card: Rect, picture: Rect, pitch: f32, top: f32, bottom: f32) -> Vec<Placed> {
+/// Put `tags`' labels beside `picture` inside `card`: those whose part is left
+/// of `middle` on the left, the others on the right, each side top to bottom
+/// in the parts' order, `pitch` apart at least and otherwise as near their
+/// parts' height as they can be, within `top..bottom`.
+pub fn place_labels(
+    tags: &[Tag],
+    card: Rect,
+    picture: Rect,
+    middle: f32,
+    pitch: f32,
+    top: f32,
+    bottom: f32,
+) -> Vec<Placed> {
     let mut out = Vec::new();
     let gap = pitch * 0.55;
     for left in [true, false] {
-        let mut side: Vec<usize> = (0..tags.len()).filter(|&i| (tags[i].at.x < picture.center().x) == left).collect();
+        let mut side: Vec<usize> = (0..tags.len()).filter(|&i| (tags[i].at.x < middle) == left).collect();
         side.sort_by(|&a, &b| tags[a].at.y.total_cmp(&tags[b].at.y));
-        let mut ys: Vec<f32> = side.iter().map(|&i| tags[i].at.y).collect();
+        let mut ys = spread(side.iter().map(|&i| tags[i].beside), pitch);
         for i in 0..ys.len() {
             let min = if i == 0 { top + pitch / 2.0 } else { ys[i - 1] + pitch };
             ys[i] = ys[i].max(min);
@@ -372,6 +466,23 @@ pub fn place_labels(tags: &[Tag], card: Rect, picture: Rect, pitch: f32, top: f3
         }
     }
     out
+}
+
+/// Heights in order, moved as little as will keep them `pitch` apart: those
+/// that crowd each other are spread evenly around their middle.
+fn spread(heights: impl Iterator<Item = f32>, pitch: f32) -> Vec<f32> {
+    // Each group: where its first would be, and how many.
+    let mut groups: Vec<(f32, usize)> = Vec::new();
+    for (i, y) in heights.enumerate() {
+        // (Less the pitch each has before it, so a group is one height.)
+        let (mut at, mut n) = (y - i as f32 * pitch, 1);
+        while let Some((before, k)) = groups.pop_if(|g| g.0 > at) {
+            (at, n) = ((before * k as f32 + at * n as f32) / (k + n) as f32, k + n);
+        }
+        groups.push((at, n));
+    }
+    let flat = groups.into_iter().flat_map(|(at, n)| std::iter::repeat_n(at, n));
+    flat.enumerate().map(|(i, at)| at + i as f32 * pitch).collect()
 }
 
 /// The pad's parts of a slot's inputs. A stick direction is the stick's part,
@@ -562,6 +673,16 @@ pub struct Figure {
     pub keys: Vec<(String, KeyMark)>,
     /// What is bound to something the picture does not have.
     pub loose: Vec<String>,
+    /// A line on the picture itself.
+    pub note: Option<&'static str>,
+}
+
+/// Text under a picture, two rows at most.
+fn line(p: &Painter, text: String, width: f32, s: f32) -> std::sync::Arc<egui::Galley> {
+    let font = FontId::new(TEXT_SIZE * s, egui::FontFamily::Proportional);
+    let mut job = egui::text::LayoutJob::simple(text, font, theme::TEXT_DIM, width);
+    job.wrap.max_rows = 2;
+    p.layout_job(job)
 }
 
 /// A figure laid out: the picture, its labels and the room for the line
@@ -578,11 +699,22 @@ impl Figure {
     const PITCH: f32 = 24.0;
     /// Two lines of text.
     const LINE_H: f32 = 50.0;
+    /// The note's one.
+    const NOTE_H: f32 = 22.0;
+
+    /// The room of the lines under the picture.
+    fn foot(&self) -> f32 {
+        // (Alone, the note has the room of the other line: one gap below both.)
+        match (self.note.is_some(), !self.loose.is_empty()) {
+            (false, false) => 0.0,
+            (true, true) => Self::NOTE_H + Self::LINE_H,
+            _ => Self::LINE_H,
+        }
+    }
 
     /// The room it wants, design points.
     pub fn height(&self) -> f32 {
-        let line = if self.loose.is_empty() { 0.0 } else { Self::LINE_H };
-        line + if self.art.is_some() { 226.0 } else { 158.0 }
+        self.foot() + if self.art.is_some() { 226.0 } else { 158.0 }
     }
 
     /// Every text it can draw.
@@ -590,12 +722,13 @@ impl Figure {
     pub fn draws(&self, text: &str) -> bool {
         let cap = |c: &KeyCap| [cap_text(c.code), short_cap(cap_text(c.code))].contains(&text);
         text.starts_with("Not on the picture: ")
+            || self.note == Some(text)
             || self.marks.iter().any(|m| m.text == text)
             || self.art.is_none() && keyboard().iter().any(cap)
     }
 
     pub fn lay(&self, p: &Painter, area: Rect, s: f32) -> Laid {
-        let foot = if self.loose.is_empty() { 0.0 } else { Self::LINE_H * s };
+        let foot = self.foot() * s;
         let line = Rect::from_min_max(pos2(area.left(), area.bottom() - foot), area.max);
         // (Over it, the glow of what is at the art's very top.)
         let area = Rect::from_min_max(area.min + vec2(0.0, 8.0 * s), pos2(area.right(), area.bottom() - foot));
@@ -612,20 +745,29 @@ impl Figure {
         let spots = spots(art);
         let tag = |m: &Mark| {
             let (x, y) = spots.iter().find(|s| s.part == m.part)?.pin();
-            Some(Tag { at: art.point(picture, x, y), text: m.text.clone(), lit: m.lit, set: m.set })
+            let at = art.point(picture, x, y);
+            // (On the arcade stick those at the left a little higher: the line
+            // to the first button goes over the ball.)
+            let lift = if art == Art::Arcade && x < art.middle() { 0.09 * picture.height() } else { 0.0 };
+            Some(Tag { at, beside: at.y - lift, text: m.text.clone(), lit: m.lit, set: m.set })
         };
         let tags: Vec<Tag> = self.marks.iter().filter_map(tag).collect();
-        let placed = place_labels(&tags, area, picture, Self::PITCH * s, area.top(), area.bottom());
+        let placed = {
+            let middle = art.point(picture, art.middle(), 0.0).x;
+            place_labels(&tags, area, picture, middle, Self::PITCH * s, area.top(), area.bottom())
+        };
         Laid { picture, tags, placed, line }
     }
 
-    /// The line under the picture, two rows at most.
+    /// The rows the note takes at this width.
+    #[cfg(test)]
+    pub fn note_rows(&self, p: &Painter, width: f32, s: f32) -> usize {
+        self.note.map_or(0, |n| line(p, n.into(), width, s).rows.len())
+    }
+
+    /// The line of what has no place, two rows at most.
     pub fn loose_line(&self, p: &Painter, width: f32, s: f32) -> std::sync::Arc<egui::Galley> {
-        let text = format!("Not on the picture: {}", self.loose.join(", "));
-        let font = FontId::new(TEXT_SIZE * s, egui::FontFamily::Proportional);
-        let mut job = egui::text::LayoutJob::simple(text, font, theme::TEXT_DIM, width);
-        job.wrap.max_rows = 2;
-        p.layout_job(job)
+        line(p, format!("Not on the picture: {}", self.loose.join(", ")), width, s)
     }
 
     /// Draw it in `area`; `texture`: its art's.
@@ -647,9 +789,13 @@ impl Figure {
             let of = |code: &str| self.keys.iter().find(|k| k.0 == code).map(|k| k.1).unwrap_or_default();
             keyboard_picture(p, laid.picture, s, of);
         }
-        if !self.loose.is_empty() {
-            let g = self.loose_line(p, laid.line.width(), s);
-            p.galley(laid.line.min + vec2(0.0, 8.0 * s), g, theme::TEXT_DIM);
+        let width = laid.line.width();
+        let note = self.note.map(|n| line(p, n.into(), width, s));
+        let loose = (!self.loose.is_empty()).then(|| self.loose_line(p, width, s));
+        let mut y = 8.0;
+        for g in note.into_iter().chain(loose) {
+            p.galley(laid.line.min + vec2(0.0, y * s), g, theme::TEXT_DIM);
+            y += Self::NOTE_H;
         }
     }
 }
@@ -669,7 +815,7 @@ mod tests {
     }
 
     #[test]
-    fn the_four_images_are_small_and_every_part_is_on_its_art() {
+    fn the_images_are_small_and_every_part_is_on_its_art() {
         let total: usize = Art::ALL.iter().map(|a| a.bytes().len()).sum();
         assert!(total < 400_000, "{total} bytes");
         for art in Art::ALL {
@@ -717,6 +863,54 @@ mod tests {
     }
 
     #[test]
+    fn crowded_labels_spread_around_their_parts() {
+        let of = |ys: &[f32]| spread(ys.iter().copied(), 10.0);
+        assert_eq!(of(&[0.0, 50.0]), [0.0, 50.0]);
+        assert_eq!(of(&[50.0, 50.0, 50.0]), [40.0, 50.0, 60.0]);
+        assert_eq!(of(&[0.0, 48.0, 52.0, 90.0]), [0.0, 45.0, 55.0, 90.0]);
+    }
+
+    /// On the arcade stick no line to one of the first three buttons, Start or
+    /// Coin runs over another button or the ball.
+    #[test]
+    fn the_arcade_sticks_lines_cross_no_button() {
+        let art = Art::Arcade;
+        let used = [
+            ArcadePart::Stick,
+            ArcadePart::Button(1),
+            ArcadePart::Button(2),
+            ArcadePart::Button(3),
+            ArcadePart::MenuLeft,
+            ArcadePart::MenuRight,
+        ];
+        let mark = |p| Mark { part: Part::Arcade(p), text: "Short pass".into(), lit: false, set: true };
+        let fig = Figure { art: Some(art), marks: used.map(mark).to_vec(), note: Some("x"), ..Figure::default() };
+        for w in [440.0, 580.0, 760.0] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, fig.height()));
+                let laid = fig.lay(&ui.ctx().debug_painter(), area, 1.0);
+                for l in &laid.placed {
+                    let stub = pos2(l.from.x + if l.left { 14.0 } else { -14.0 }, l.from.y);
+                    for sp in spots(art).iter().filter(|s| s.part != fig.marks[l.index].part) {
+                        let c = art.point(laid.picture, sp.x, sp.y);
+                        let k = laid.picture.width() / ((art.crop()[2] - art.crop()[0]) * 1536.0);
+                        // (The drawn shape less a hair.)
+                        let (rx, ry) = (sp.w * 768.0 * k - 1.0, sp.h * 512.0 * k - 1.0);
+                        for i in 0..=100 {
+                            let p = stub + (l.to - stub) * (i as f32 / 100.0);
+                            let d = ((p.x - c.x) / rx).powi(2) + ((p.y - c.y) / ry).powi(2);
+                            assert!(d >= 1.0, "{w}: the line of {:?} crosses {:?}", fig.marks[l.index].part, sp.part);
+                        }
+                    }
+                }
+            });
+            out.textures_delta.clear();
+        }
+    }
+
+    #[test]
     fn labels_keep_apart_inside_the_card() {
         let card = Rect::from_min_size(pos2(0.0, 0.0), vec2(776.0, 300.0));
         let picture = Rect::from_center_size(card.center(), vec2(400.0, 280.0));
@@ -724,12 +918,13 @@ mod tests {
         let tags: Vec<Tag> = (0..14)
             .map(|i| Tag {
                 at: pos2(if i % 2 == 0 { 250.0 } else { 520.0 }, 20.0 + i as f32),
+                beside: 20.0 + i as f32,
                 text: "x".into(),
                 lit: false,
                 set: true,
             })
             .collect();
-        let placed = place_labels(&tags, card, picture, 30.0, 0.0, 300.0);
+        let placed = place_labels(&tags, card, picture, picture.center().x, 30.0, 0.0, 300.0);
         assert_eq!(placed.len(), tags.len());
         for p in &placed {
             assert!(card.contains_rect(p.label), "{p:?}");
@@ -742,6 +937,37 @@ mod tests {
                     assert!(!a.label.shrink(0.5).intersects(b.label.shrink(0.5)), "{a:?} {b:?}");
                 }
             }
+        }
+    }
+
+    /// Every art with its parts outlined, as PNGs in FIGURE_OUT, to check the
+    /// measurements by eye.
+    #[test]
+    #[ignore = "writes pictures: FIGURE_OUT=DIR"]
+    fn parts_over_the_art() {
+        let dir = std::env::var("FIGURE_OUT").expect("FIGURE_OUT: the folder to write to");
+        for art in Art::ALL {
+            let img = crate::art::decode(art.bytes()).unwrap();
+            let [w, h] = img.size;
+            let mut px: Vec<u8> = img.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b(), 255]).collect();
+            let mut dot = |x: f32, y: f32, c: [u8; 3]| {
+                let (x, y) = ((x * w as f32) as usize, (y * h as f32) as usize);
+                if x < w && y < h {
+                    px[(y * w + x) * 4..][..3].copy_from_slice(&c);
+                }
+            };
+            for s in spots(art) {
+                for i in 0..2000 {
+                    let (sin, cos) = (i as f32 / 2000.0 * std::f32::consts::TAU).sin_cos();
+                    // (A box with round corners: |x|^4 + |y|^4 = 1; a circle where it is one.)
+                    let circle = (s.w * 1536.0 - s.h * 1024.0).abs() < 1.0;
+                    let r = if circle { 1.0 } else { (cos.powi(4) + sin.powi(4)).powf(-0.25) };
+                    dot(s.x + cos * r * s.w / 2.0, s.y + sin * r * s.h / 2.0, [255, 210, 63]);
+                }
+                let (x, y) = s.pin();
+                (0..100).for_each(|i| dot(x + (i % 10) as f32 / 1536.0, y + (i / 10) as f32 / 1024.0, [255, 60, 60]));
+            }
+            std::fs::write(format!("{dir}/{art:?}.png"), png::encode_rgba(w, h, &px)).unwrap();
         }
     }
 }

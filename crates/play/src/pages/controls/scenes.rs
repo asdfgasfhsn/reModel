@@ -17,6 +17,8 @@ const A: fn(u16) -> Element = Element::axis;
 /// start at BTN_TRIGGER; below are keys).
 const B: fn(u16) -> Element = |n| Element::button(0x120 + n);
 pub const WHEEL: Id = 10;
+/// The one `bind_all` plugs in.
+pub const STICK: Id = 30;
 pub const PEDALS: Id = 11;
 
 /// What has focus in a scene.
@@ -334,6 +336,25 @@ pub fn scenes() -> Vec<PageScene> {
         }
     }
 
+    // Sticks with everything bound: Virtual-On's and a fighting game's.
+    for (game, name, on) in [("von", "twin", "device.lshot"), ("vf2", "arcade", "device.kick")] {
+        let mut d = Desk::new(game);
+        d.bind_all();
+        out.push(d.scene(&format!("{name}-bound"), row(on)));
+    }
+    let mut d = Desk::new("von");
+    d.bind_all();
+    out.push(d.scene("twin-stick-lit", row("device.rup")));
+
+    // A row of each listening, another's button held.
+    for (game, name, on, held) in [("von", "twin", "device.lshot", 10), ("vf2", "arcade", "device.up", 5)] {
+        let mut d = Desk::new(game);
+        d.bind_all();
+        d.act(Event::Listen(on.into()));
+        d.rig.set(STICK, B(held), 1.0);
+        out.push(d.scene(&format!("{name}-pressed"), row(on)));
+    }
+
     // A Sony pad, its focused row's part lit; then one listening, a button
     // nothing is on held.
     let mut d = Desk::new("daytona");
@@ -368,6 +389,20 @@ pub fn scenes() -> Vec<PageScene> {
 }
 
 impl Desk {
+    /// One device with a button for each of the game's inputs but the axes.
+    pub fn bind_all(&mut self) {
+        use crate::joy::{Scope, Target, Token};
+        use romset::bindings::joy::{JoyToken, Part};
+        let on: Vec<(Element, f32)> = (0..40).map(|n| (B(n), 0.0)).collect();
+        let device = self.rig.plug(STICK, 8, "Sample stick", Class::Named, &on);
+        let rows = self.rig.j.bindings(&self.rig.b);
+        for (r, n) in rows.into_iter().filter(|r| r.in_game && !r.analog).zip(0..) {
+            let token = Token::Joy(JoyToken { device, element: B(n), part: Part::Whole });
+            let at = Target { role: r.role, scope: Scope::Game };
+            let _ = self.rig.j.bind(&at, token, Default::default(), &mut self.rig.b);
+        }
+    }
+
     /// Two units of one model, bound to the two levers.
     pub fn sticks(&mut self) {
         use crate::joy::{How, Joy, Scope, Target, Token};

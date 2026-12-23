@@ -1260,7 +1260,11 @@ fn the_pictures_label_what_the_game_binds() {
             for (tab, class) in [(DEVICES, ClassSel::Named), (PAD, ClassSel::Pad), (KEYS, ClassSel::Keyboard)] {
                 d.act(Event::SubTab(tab));
                 d.focused = None;
-                let drawn = tab != DEVICES || matches!(g.cabinet, Cabinet::Driving | Cabinet::Gun);
+                let drawn = tab != DEVICES
+                    || matches!(
+                        g.cabinet,
+                        Cabinet::Driving | Cabinet::Gun | Cabinet::TwinStick | Cabinet::StickAndButtons
+                    );
                 let Some(f) = d.figure() else {
                     assert!(!drawn, "{} tab {tab}: no picture", g.id);
                     continue;
@@ -1296,7 +1300,8 @@ fn the_pictures_label_what_the_game_binds() {
                         }
                         // One part, what the row does; none for the rest.
                         ClassSel::Named => {
-                            use figure::{GunPart as G, WheelPart as W};
+                            use figure::{ArcadePart as A, GunPart as G, TwinPart as T, WheelPart as W};
+                            let slot = r.id.trim_start_matches("device.");
                             let own = match (g.cabinet, r.kind()) {
                                 (Cabinet::Driving, Some(K::Steer)) => Some(Part::Wheel(W::Rim)),
                                 (Cabinet::Driving, Some(K::Gas)) => Some(Part::Wheel(W::Gas)),
@@ -1304,6 +1309,20 @@ fn the_pictures_label_what_the_game_binds() {
                                 (Cabinet::Driving, Some(K::ShiftUp)) => Some(Part::Wheel(W::PaddleRight)),
                                 (Cabinet::Driving, Some(K::ShiftDown)) => Some(Part::Wheel(W::PaddleLeft)),
                                 (Cabinet::Gun, Some(K::Trigger)) => Some(Part::Gun(G::Trigger)),
+                                // (By von's own names.)
+                                (Cabinet::TwinStick, _) => match slot {
+                                    "lup" | "ldown" | "lleft" | "lright" => Some(Part::Twin(true, T::Stick)),
+                                    "rup" | "rdown" | "rleft" | "rright" => Some(Part::Twin(false, T::Stick)),
+                                    "lshot" => Some(Part::Twin(true, T::Trigger)),
+                                    "rshot" => Some(Part::Twin(false, T::Trigger)),
+                                    "ldash" => Some(Part::Twin(true, T::Top)),
+                                    "rdash" => Some(Part::Twin(false, T::Top)),
+                                    _ => None,
+                                },
+                                (Cabinet::StickAndButtons, Some(K::Lever(_))) => Some(Part::Arcade(A::Stick)),
+                                (Cabinet::StickAndButtons, Some(K::Button(n))) => Some(Part::Arcade(A::Button(n))),
+                                (Cabinet::StickAndButtons, Some(K::Start)) => Some(Part::Arcade(A::MenuRight)),
+                                (Cabinet::StickAndButtons, Some(K::Coin)) => Some(Part::Arcade(A::MenuLeft)),
                                 _ => None,
                             };
                             assert_eq!(marks, own.into_iter().collect(), "{at}");
@@ -1350,6 +1369,35 @@ fn the_pictures_label_what_the_game_binds() {
                 }
             }
         }
+    }
+}
+
+/// The sticks' labels, by the game: its own names in its own order, and none
+/// on a button it does not have.
+#[test]
+fn the_sticks_say_what_each_game_does_with_them() {
+    use crate::figure::{ArcadePart as A, Part};
+    let labels = |game: &str| -> Vec<(Part, String)> {
+        let f = Desk::new(game).figure().unwrap();
+        assert!(f.note.is_some());
+        f.marks.into_iter().map(|m| (m.part, m.text)).collect()
+    };
+    let von: Vec<String> = labels("von").into_iter().map(|l| l.1).collect();
+    for name in ["Left stick", "Left shot", "Left dash", "Right stick", "Right shot", "Right dash"] {
+        assert!(von.iter().any(|v| v == name), "{name}: {von:?}");
+    }
+    assert_eq!(von.len(), 6);
+    let games: [(&str, &[&str]); 3] =
+        [("vf2", &["Punch", "Kick", "Guard"]), ("doa", &["Hold", "Punch", "Kick"]), ("zerogun", &["Shot", "Bomb"])];
+    for (game, names) in games {
+        let mut want: Vec<(Part, String)> = vec![
+            (Part::Arcade(A::Stick), "Stick".into()),
+            (Part::Arcade(A::MenuRight), "Start".into()),
+            (Part::Arcade(A::MenuLeft), "Coin".into()),
+        ];
+        want.extend(names.iter().zip(1..).map(|(n, i)| (Part::Arcade(A::Button(i)), n.to_string())));
+        let got = labels(game);
+        assert!(want.iter().all(|w| got.contains(w)) && got.len() == want.len(), "{game}: {got:?}");
     }
 }
 
@@ -1410,6 +1458,57 @@ fn what_is_pressed_is_lit_while_a_row_listens() {
     assert_eq!(lit(&mut d), []);
     d.rig.set(super::scenes::WHEEL, Element::axis(1), 0.4);
     assert_eq!(lit(&mut d).len(), 1);
+}
+
+/// The same on the sticks: the focused row's part, and what is held on the
+/// other side only while a row listens.
+#[test]
+fn the_sticks_light_the_row_and_what_is_pressed() {
+    use crate::figure::{ArcadePart as A, Part, TwinPart as T};
+    use romset::controls::{Dir, RoleKind as K};
+    // (The game, the row, its part, the action whose button is held, its part.)
+    let cases = [
+        ("von", "device.lshot", Part::Twin(true, T::Trigger), K::RightButton(1), Part::Twin(false, T::Trigger)),
+        ("von", "device.rdash", Part::Twin(false, T::Top), K::LeftLever(Dir::Up), Part::Twin(true, T::Stick)),
+        ("vf2", "device.up", Part::Arcade(A::Stick), K::Button(2), Part::Arcade(A::Button(2))),
+        ("vf2", "device.guard", Part::Arcade(A::Button(3)), K::Start, Part::Arcade(A::MenuRight)),
+    ];
+    for (game, on, part, other, pressed) in cases {
+        let mut d = Desk::new(game);
+        d.bind_all();
+        d.focused = Some(on.into());
+        let lit = |d: &mut Desk| -> std::collections::HashSet<Part> {
+            d.figure().unwrap().marks.into_iter().filter(|m| m.lit).map(|m| m.part).collect()
+        };
+        let rows = d.rig.j.bindings(&d.rig.b);
+        let slot = rows
+            .iter()
+            .filter(|r| r.in_game && !r.analog)
+            .position(|r| r.role == crate::joy::RoleRef::Role(other))
+            .unwrap_or_else(|| panic!("{game}: no {other:?}"));
+        d.rig.set(super::scenes::STICK, Element::button(0x120 + slot as u16), 1.0);
+        assert_eq!(lit(&mut d), [part].into(), "{game}: {on}");
+        d.act(Event::Listen(on.into()));
+        assert_eq!(lit(&mut d), [part, pressed].into(), "{game}: {on} with {other:?}");
+        d.act(Event::CancelListen(on.into()));
+        assert_eq!(lit(&mut d), [part].into(), "{game}: {on}");
+    }
+}
+
+/// The note under the sticks is one row in the narrowest panel.
+#[test]
+fn the_sticks_note_is_one_row() {
+    for game in ["von", "vf2"] {
+        let f = Desk::new(game).figure().unwrap();
+        for size in crate::kit::gallery::SIZES {
+            let ctx = crate::kit::gallery::context(egui::vec2(size.0 as f32, size.1 as f32));
+            let s = crate::theme::scale_for(size.1 as f32);
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                assert_eq!(f.note_rows(ui.painter(), 420.0 * s, s), 1, "{game} {size:?}");
+            });
+            out.textures_delta.clear();
+        }
+    }
 }
 
 /// At 4:3 the Pad tab gives the meters' room to the list, whatever has focus;
