@@ -1,14 +1,14 @@
 #!/bin/sh
-# `make sky-check`: whether each game's sky panorama (the ROM data wide views
-# draw the sides from, model2::sky) loads from its ROM, is found in the tile
+# `make sky-check`: whether each game's sky panorama (the data wide views
+# draw the sides from, model2::sky) loads from its ROM or RAM, is found in the tile
 # map in play, and agrees with the columns the game streams (`remodel run
 # --sky-log`). Needs the ROMs; a minute or two a Daytona course, several
 # minutes a version of the other games. Exits 1 if a version loads no
 # panorama, finds it in too few of its frames, or has a view column that
-# differs from the ROM's more often than the game's own overlays explain.
+# differs from it more often than the game's own overlays explain.
 #
 # Daytona's versions are run on three courses (steering from frame 1450).
-# The other games (vf2 and its versions, bel, desert, fvipers, doa) are run
+# The other games (vf2 and its versions, bel, desert, fvipers, doa, lastbrnx) are run
 # on their coin-start play: what they reach in that run is what is checked.
 #
 # Environment (the Makefile sets these):
@@ -16,7 +16,8 @@
 #   REMODEL   the remodel binary
 #   ROM       the ROM folder
 #   GAMES     versions to check (default: every Daytona set that plays; `all`
-#             adds vf2 vf2o vf2a vf2b bel desert fvipers doa doaa)
+#             adds vf2 vf2o vf2a vf2b bel desert fvipers doa doaa lastbrnx
+#             lastbrnxj lastbrnxu)
 #   FROM      first frame counted (default per game: 2600 for Daytona, where
 #             the race has started on every course)
 #   OUT       scratch folder
@@ -26,7 +27,7 @@ set -u
 : "${CAP:=}"
 : "${GAMES:=daytona daytonat daytonata daytonas daytonase dayton93}"
 : "${OUT:=out/scratch/sky-check}"
-[ "$GAMES" = all ] && GAMES="daytona daytonat daytonata daytonas daytonase dayton93 vf2 vf2o vf2a vf2b bel desert fvipers doa doaa"
+[ "$GAMES" = all ] && GAMES="daytona daytonat daytonata daytonas daytonase dayton93 vf2 vf2o vf2a vf2b bel desert fvipers doa doaa lastbrnx lastbrnxj lastbrnxu"
 mkdir -p "$OUT"
 fail=0
 printf '%-10s %-9s %9s %14s %12s\n' version course panoramas 'found/checked' 'columns ok'
@@ -66,11 +67,8 @@ for g in $GAMES; do
     desert) check "$g" play coin-start 1200000000 1500 85 99 ;;
     # fvipers: menus and the load before the fight hold other art in the map.
     fvipers) check "$g" play coin-start 1200000000 1500 85 99 ;;
-    # doa: while the camera pans, the columns the game has not streamed yet
-    # are not the ROM's; and a frame is found only once the blocks in view
-    # have shown in the map (their tile base is learned from it), about 58%
-    # of the frames checked.
-    doa|doaa) check "$g" play coin-start 1200000000 1500 50 95 ;;
+    # doa, lastbrnx: read from the work RAM, tile bases and all.
+    doa|doaa|lastbrnx*) check "$g" play coin-start 900000000 1500 95 99 ;;
     *) echo "sky-check: no scenario for $g"; fail=1 ;;
   esac
 done

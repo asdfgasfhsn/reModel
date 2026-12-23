@@ -203,6 +203,72 @@ fn a_sliding_line_is_where_the_software_draws_it() {
     assert!(places.len() > 50);
 }
 
+/// A sky the game keeps in its work RAM is drawn from the RAM taken with the
+/// frame's tiles, as the software draws it, also when only the RAM changes.
+#[test]
+fn a_sky_in_ram_is_the_frames_own() {
+    use model2::sky::SkySource;
+    use romset::{SkyLayout, SkySpec};
+    let Some(mut gpu) = Renderer::for_test() else { return };
+    let put = |t: &mut [u8], off: usize, v: u16| t[off..off + 2].copy_from_slice(&v.to_le_bytes());
+    let (mut tiles, mut palette) = (vec![0u8; 0x20_0000], vec![0u8; 0x2_0000]);
+    // Plane A off; plane B scrolled down a line, over it columns 0-63 of a
+    // panorama of 128: red, a tile of its own each.
+    put(&mut tiles, 0xa008, 0x8000);
+    put(&mut tiles, 0xa008 + 2, 0x8000);
+    put(&mut tiles, 0xa008 + 4, 1);
+    put(&mut tiles, 0xa008 + 6, 0x8000);
+    let entry = |c: usize| 1 + c as u16;
+    for c in 0..64 {
+        tiles[0x80000 + 32 * (1 + c)..][..32].fill(0x11);
+        (0..64).for_each(|r| put(&mut tiles, 2 * 0x2000 + (r * 64 + c) * 2, entry(c)));
+    }
+    // Two tiles for the columns beside it: green and blue.
+    tiles[0x80000 + 32 * 100..][..32].fill(0x22);
+    tiles[0x80000 + 32 * 101..][..32].fill(0x33);
+    (1..4).for_each(|p| put(&mut palette, 2 * p, [0, 0x001f, 0x03e0, 0x7c00][p]));
+    for ch in 0..3 {
+        for c in 0..32 {
+            palette[0x1_0000 + ch * 0x4000 + (c * 256 + 0x40) * 2] = (c * 8) as u8;
+        }
+    }
+    let layout = SkyLayout::Ram { at: 0, column: 2, row: 256, rows: 64 };
+    let spec = SkySpec { map: 2, slots: &[], sectors: 4, first_row: 0, layout };
+    let sky: &'static SkySource = Box::leak(Box::new(SkySource::from_rom(&spec, &|_, _| None).unwrap()));
+    let (w, h) = (896u32, 384u32);
+    let view = View::new(h as usize, w as f32 / h as f32, Hud::Edges).with_sky(Some(sky));
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let t = texture(&gpu, format, w, h);
+    let target = t.create_view(&Default::default());
+    let black = vec![0; (w * h * 3) as usize];
+    // (A pixel of 3D: without any, the sides are black.)
+    let covered: Vec<bool> = (0..w * h).map(|i| i == h / 2 * w + w / 2).collect();
+    let (mut sides, mut n) = (Vec::new(), 0);
+    // The columns beside the map green, then blue, then no panorama: the
+    // map again. Only the RAM differs.
+    for beside in [Some(100), Some(101), None] {
+        let ram: Vec<u8> = beside.map_or(Vec::new(), |b| {
+            (0..64 * 128).flat_map(|i| (if i % 128 < 64 { entry(i % 128) } else { b }).to_le_bytes()).collect()
+        });
+        // (Drawn for two game frames: it has to stand for one.)
+        for _ in 0..2 {
+            n += 1;
+            let frame = BoardFrame::with_tiles(n, tiles.clone(), palette.clone()).with_quad().with_sky(ram.clone());
+            gpu.present_board(&frame, None, None, &view, &target, format, (0, 0));
+        }
+        let ours = gpu.try_read_texture(&t, w, h).expect("read back");
+        let theirs = model2::video::compose(&tiles, &palette, Some((&black, &covered)), &view);
+        let line = 10 * w as usize;
+        let at = |px: &[u8], n: usize, x: usize| px[(line + x) * n..][..3].to_vec();
+        for x in [4, 100, 448, 700, 890] {
+            let (a, b) = (at(&ours, 4, x), at(&theirs, 3, x));
+            assert!(a.iter().zip(&b).all(|(a, b)| a.abs_diff(*b) < 2), "{beside:?} at {x}: {a:?} {b:?}");
+        }
+        sides.push((0..3).max_by_key(|&c| at(&ours, 4, 890)[c]));
+    }
+    assert_eq!(sides, [Some(1), Some(2), Some(0)]);
+}
+
 #[test]
 fn a_readback_over_the_buffer_limit_is_an_error() {
     let Some(gpu) = Renderer::for_test() else { return };

@@ -185,6 +185,8 @@ pub struct Model2Bus {
     /// The board revision (from the game's manifest): 2B has SHARCs where
     /// 2C has MB86235s, and moves the sound UART.
     pub board: Board,
+    /// The game's sky panorama (`sky_ram`).
+    pub(crate) sky_spec: Option<&'static romset::SkySpec>,
     mems: Vec<Mem>,
     /// Index in `mems` of the first memory-test-only RAM (the rest follow).
     test_rams: usize,
@@ -561,6 +563,7 @@ impl Model2Bus {
             roms.bank(Role::CoproData).as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
         Model2Bus {
             board,
+            sky_spec: None,
             mems,
             test_rams,
             unsaved_rams,
@@ -1455,6 +1458,19 @@ impl Model2Bus {
     /// 0x500000 (1 MB), where a game keeps its variables.
     pub fn work_ram(&self) -> [(u32, &[u8]); 2] {
         [(0x20_0000, &self.mems[CODE_RAMS[0]].data[..]), (0x50_0000, &self.mems[CODE_RAMS[1]].data[..])]
+    }
+
+    /// The work RAM a game keeps its sky panorama in (`SkyLayout::Ram`), for
+    /// `sky::SkySource::hold`; empty for the other games.
+    pub fn sky_ram(&self) -> &[u8] {
+        let Some(romset::SkySpec { sectors, layout: romset::SkyLayout::Ram { at, column, row, rows }, .. }) =
+            self.sky_spec
+        else {
+            return &[];
+        };
+        let len = (sectors * 32 - 1) * column + (rows - 1) * row + 2;
+        let ram = self.work_ram().into_iter().find_map(|(base, ram)| ram.get(at.checked_sub(base)? as usize..));
+        ram.and_then(|r| r.get(..len)).unwrap_or(&[])
     }
 
     /// The output registers the game last wrote, for display only (the

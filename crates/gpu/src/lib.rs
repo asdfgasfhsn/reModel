@@ -743,6 +743,8 @@ struct TileCache {
     lifted: bool,
     pan: model2::video::Pan,
     slides: model2::video::Slides,
+    /// `SkySource::version` the layers were made with.
+    sky: Option<u64>,
     planes: std::sync::Arc<model2::video::Planes>,
     layers: Option<CachedLayers>,
 }
@@ -1769,8 +1771,14 @@ impl Renderer {
     /// they differ from the last frame's.
     fn tile_cache(&mut self, tiles: &[u8], palette: &[u8], view: &View) -> &mut TileCache {
         let (lifted, pan, slides) = (view.black_lift, view.pan, view.slides);
+        let sky = view.sky.map(|s| s.version());
         let same = |c: &TileCache| {
-            c.lifted == lifted && c.pan == pan && c.slides == slides && c.tiles == tiles && c.palette == palette
+            c.sky == sky
+                && c.lifted == lifted
+                && c.pan == pan
+                && c.slides == slides
+                && c.tiles == tiles
+                && c.palette == palette
         };
         if !self.tile_cache.as_ref().is_some_and(same) {
             self.tile_cache = Some(TileCache {
@@ -1779,6 +1787,7 @@ impl Renderer {
                 lifted,
                 pan,
                 slides,
+                sky,
                 planes: std::sync::Arc::new(model2::video::Planes::of(tiles, palette, view)),
                 layers: None,
             });
@@ -3640,6 +3649,9 @@ impl Renderer {
         let mut view = view.with_black_lift(b.black > 0.0);
         if view.is_wide() {
             view.pan = self.pan.update(b.frame, b.tiles);
+            if let Some(sky) = view.sky {
+                sky.hold(b.sky, b.frame);
+            }
             view.slides = self.pan.slides(b.frame, b.tiles, b.palette, &view);
         }
         let view = &view;

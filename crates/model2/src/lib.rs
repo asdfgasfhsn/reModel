@@ -112,6 +112,7 @@ pub struct Machine {
 impl Machine {
     pub fn new(roms: &RomSet) -> Self {
         let mut bus = Model2Bus::new(roms);
+        bus.sky_spec = roms.game.sky;
         let mut cpu = Cpu::new();
         cpu.reset(&mut bus);
         let program_hash = program_hash(roms);
@@ -149,6 +150,11 @@ impl Machine {
     /// ([`video::View::with_sky`]); None for a game without one.
     pub fn sky(&self) -> Option<&'static sky::SkySource> {
         sky::SkySource::for_game(self.game_id, self.sky_spec?, &|a, n| self.bus.peek(a, n))
+    }
+
+    /// [`Machine::sky`] for drawing the frame the bus holds now.
+    pub fn sky_now(&self) -> Option<&'static sky::SkySource> {
+        self.sky().inspect(|s| s.hold(self.bus.sky_ram(), self.bus.frames))
     }
 
     pub fn step(&mut self) -> Result<(), Stop> {

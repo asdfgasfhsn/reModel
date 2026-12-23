@@ -408,7 +408,7 @@ pub struct View {
     /// window (`romset::hud_depth` entries; 0: none): see
     /// [`HudLayout::anchor`].
     pub hud_depths: [u32; romset::HUD_DEPTHS],
-    /// The game's own sky panorama, from its ROM, for the sides of a wide
+    /// The game's own sky panorama, from its ROM or RAM, for the sides of a wide
     /// view (`crate::sky`); None: the sides repeat the map. Not part of the
     /// picture's geometry.
     pub sky: Option<&'static crate::sky::SkySource>,
@@ -1394,7 +1394,9 @@ fn widen_base(
                 continue;
             }
             let my = (y + v) & 511;
-            let from_rom = located.as_ref().filter(|(m, _)| *m == map).and_then(|(_, l)| {
+            // (Its row there: a tall panorama goes on in the next map.)
+            let row = located.as_ref().and_then(|(m, _)| Some(map.checked_sub(*m)? * 64 + my / 8));
+            let from_rom = located.as_ref().filter(|_| row.is_some()).and_then(|(_, l)| {
                 let at = shifts.iter().position(|&(k, _)| k == h);
                 let shift = match at {
                     Some(i) => shifts[i].1,
@@ -1425,7 +1427,7 @@ fn widen_base(
                 let mut entry = rd16(tiles, map * 0x2000 + ((my / 8) * 64 + mx / 8) * 2) as usize;
                 if let Some((l, s)) = from_rom.filter(|_| !split) {
                     let q = (i as i64 - side as i64 - h as i64).div_euclid(8);
-                    if let Some(e) = l.entry(s, q, my / 8) {
+                    if let Some(e) = row.and_then(|r| l.entry(s, q, r)) {
                         entry = e as usize;
                     }
                 }

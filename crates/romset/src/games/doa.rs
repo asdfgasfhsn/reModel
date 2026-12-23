@@ -26,14 +26,13 @@ pub static DOA: Game = Game {
     run_ahead_max: 1,
     hud_windows: &[],
     hud_element_windows: &[],
-    // The sky panoramas (docs/games/doa.md, "Wide views: the sky"): four 64-column blocks a stage,
-    // named by the stage table in the program ROM.
+    // The stage's sky (docs/games/doa.md, "Wide views: the sky"), row by row.
     sky: Some(&crate::SkySpec {
         map: 2,
         slots: &[],
-        sectors: 4,
+        sectors: 8,
         first_row: 0,
-        layout: crate::SkyLayout::Blocks { stages: 0xc7660, count: 32, records: 0x020c_0000 },
+        layout: crate::SkyLayout::Ram { at: 0x5a_7670, column: 2, row: 0x200, rows: 48 },
     }),
     controls: CONTROLS,
     drive_board: None,

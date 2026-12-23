@@ -29,7 +29,15 @@ pub static LASTBRNX: Game = Game {
     run_ahead_max: 1,
     hud_windows: &[],
     hud_element_windows: &[],
-    sky: None,
+    // The stage's sky (docs/games/lastbrnx.md, "Wide views: the sky"), column by column, over
+    // maps 2 and 3.
+    sky: Some(&crate::SkySpec {
+        map: 2,
+        slots: &[],
+        sectors: 8,
+        first_row: 0,
+        layout: crate::SkyLayout::Ram { at: 0x56_ddc0, column: 0x100, row: 2, rows: 128 },
+    }),
     controls: CONTROLS,
     drive_board: None,
     force_feedback: None,
