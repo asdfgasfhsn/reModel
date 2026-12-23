@@ -194,6 +194,27 @@ lives (hearts, and "06") and a six-chamber cylinder at the start of play.
   copies were not looked for (*unconfirmed*; the struct's other player is
   probably a fixed distance away, not tested).
 
+## Wide views: the HUD
+
+*Confirmed (from the polygon lists every 8 frames of a 6,212-frame coin-start
+run and every 150 of an attract run, and by eye at 21:9):* the ammo cylinder is
+at depth 1168.75 (1170 in the cut scenes and attract mode), the back of the bar
+over the score at 1201 and its fill at 1200, in window 2, 3 or 4. No tiles are
+under them. The cylinder goes with the hearts beside it (which the tutorial card
+keeps in the middle), else to the left; its sides are tilted, its face is not.
+The bar goes to the left like the score. The flash of the player's shot is also at
+1200, so the fill moves only when it is on the bar's back. Full-screen polygons
+at depth 1 (fades, letterbox bars) are not listed.
+(`hud_element_windows`; `docs/play.md` has the rule.)
+
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the ranking is one table, in the middle; the
+stage select and the name entry are pages. The dimming behind the instructions, and the
+red tint when hit, are a checkered rectangle over the frame and go on to the wide edges.
+(`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,

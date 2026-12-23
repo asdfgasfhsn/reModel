@@ -70,6 +70,7 @@ pub fn captures(
         let src = f.sources(&texture_rom);
         let side = if side { f.light_frame() } else { None };
         let mut polys = raster::build_shaded_with(&f.stream, &src, side.as_ref(), light);
+        let view = video::frame_view(&f.tiles, &f.palette, &polys, &view);
         video::HudLayout::new(&f.tiles, &f.palette, &view).anchor(&mut polys, &view);
         let placed = raster::place(&mut polys, &view);
         let layers = video::layers_2d(&f.tiles, &f.palette, &view, !placed.is_empty());

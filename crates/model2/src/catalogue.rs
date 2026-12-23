@@ -208,6 +208,7 @@ pub fn observe<'a>(
     let view = View::native().with_hud_windows(windows.0, windows.1);
     let src = f.sources(rom);
     let mut polys = raster::build_shaded(&f.stream, &src, None);
+    let view = video::frame_view(&f.tiles, &f.palette, &polys, &view);
     video::HudLayout::new(&f.tiles, &f.palette, &view).anchor(&mut polys, &view);
     let placed = raster::place(&mut polys, &view);
     let (vis, uv) = raster::visible_uv(&polys, &placed, &src, &view);

@@ -183,6 +183,23 @@ in `docs/hw/link-board.md` section 15; in short:
 - *Unconfirmed*: the meaning of the block's fields (a u16 at `0x02` equal in both nodes and changing every frame, an identity byte at `0x04`, a flag at
   `0x554`, floats for the positions), and the Z80 link board program `epr-18643a.7`, which nothing here runs.
 
+## Wide views: the HUD
+
+*Confirmed (from the polygon lists every 8 frames of a 6,212-frame played run
+and every 150 of an attract run, and by eye at 21:9):* the time box, the PLAYER and
+ENEMY bars and the three weapon bars are flat polygons at depth 1, in the last
+window (4, 7 or 8). The labels are tiles; a weapon bar is longer than its label
+and goes with it. The red
+arrow towards the opponent is on no tile element and stays where the game puts
+it. The distance to the opponent is a tile text at the left and moves to the edge.
+(`hud_element_windows`; `docs/play.md` has the rule.)
+
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* the best pilots' ranking is one table, in the
+middle. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,

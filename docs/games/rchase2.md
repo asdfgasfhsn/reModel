@@ -142,6 +142,14 @@ the wire test the game runs at boot.
   reticle, aims correctly with a pointer in later stages (the first stage
   only was run).
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* CREDIT and its number are one line and go with
+the first word, in the middle, whether or not INSERT COIN blinks right above them
+(before, the line changed its third with every blink). The title is a page. (`--aspect
+21:9 --hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 Surveyed for the tile-sky seam (`docs/games/daytona.md`, "Wide views: the sky seam"): rendered at 32:9

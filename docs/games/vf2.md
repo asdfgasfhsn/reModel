@@ -323,6 +323,13 @@ frame counts, no changes; not shipped).
 - Untested as in the parent: other characters, two-player mode, later
   stages; the three versions' round timer at time-over.
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* RING OUT is one line, wider than a third, in the
+middle. The player select is a page drawn in the HUD's tiles; its sides are black, not
+the bright blue backdrop. (`--aspect 21:9 --hud edges`; `docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 - *Done (`model2::sky`, `SkyLayout::Table`; `Game::sky`, and `Variant::sky` for `vf2o`, `vf2a`, `vf2b`

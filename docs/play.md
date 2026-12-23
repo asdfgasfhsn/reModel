@@ -1986,6 +1986,26 @@ the first), and `daytona`'s mini map (the course outline and the car markers) is
 the flat polygons the game draws at sort depth 0 in the scene's own window, which
 move together by the third of the screen the map is in.
 
+Ten more games draw HUD models flat to the screen at a sort depth of their own,
+in a window whose number changes or that holds the scene too. The manifest names
+the depth (`hud_depth` and its variants in `crates/romset/src/lib.rs`), and one
+object block's polygons there are one model, moved whole. It is taken for HUD
+only when a polygon of it is exactly flat to the screen (its 1/z the same at every
+corner) and it is narrower than three quarters of the screen (a fade stays).
+Scenery can be flat too, a sign facing the camera for one, but would have to pass
+the exact depth, to a thousandth, in that frame: none did in ten games' runs
+checked every 8 frames. With `hud_depth` it moves with the
+2D HUD element its centre is in, or whose centre it covers (`von`'s weapon bars,
+longer than their labels), and stays put on none. With `hud_depth_third`, for models
+with no element under them (`desert`'s bars), it goes by its own third, and one
+inside a larger one (a marker on `manxtt`'s course map) goes with that. With
+`hud_depth_beside` it goes with the element at most a tile away from it, else by
+its third (`vcop`'s ammo cylinder, beside its hearts), and with
+`hud_depth_on` only with a model already placed that it lies on (the fill of
+`vcop`'s bar: the flash of a shot is at the same depth and must stay). A model in a window clipped to a part of the screen (`motoraid`'s radar)
+goes by that part. Each game's depths are in its `docs/games/` page, "Wide views:
+the HUD".
+
 The 2D HUD's elements are groups of 8x8 tile cells at most one blank cell apart
 (two rows for the vertical). On top of that, a line of text moves as one piece:
 pieces at most three cell rows tall that have cells on one cell row, with at most
@@ -2001,6 +2021,40 @@ blank rows apart) in different thirds although each alone was in the same
 third, as in `daytona`'s ranking where a row scrolling in is cut short, those
 joins are undone. A game's HUD split column (`daytona`'s POSITION box and speed
 gauge) still parts pieces on either side of it.
+
+Text that is larger, or spaced wider, than those gaps is one line when it looks
+like one: words at most six blank cells apart whose facing ends share their colours
+and have the same top and bottom ("RING OUT", "TIME IS UP", a clock whose 1 leaves
+a gap). A word that belongs to such a line is cut from a block it only stands near
+(`daytona`'s INSERT COIN(S), right above the SEGA logo). If its words would
+part, a line wider than a third of the screen is centred, with the labels right
+above it, and a narrower one goes where its first word goes, which is its label mostly
+("CREDIT      0"). The middle third is taken half a cell wider on each side, so
+text a game puts right on its edge does not jump as it changes.
+
+A table (a ranking, a results list) is one piece: columns with at least three lines at
+the same heights, or three rows with a common edge, with the columns' heads and
+the marks at the ends of its rows. One with columns, wider than a third, is centred; rows
+held together only by their edge go by the third their own centre is in. Two panels
+that mirror each other close to the middle (`manxtt`'s AT and MT) stay together.
+
+A page (a title, a select screen, a briefing: a picture in the tiles from one side
+edge of the 4:3 screen to the other, in at least half its height, with 3D models on
+it but none across the sides) keeps its whole HUD in the middle, as `--hud
+center` does; its parts belong to the picture, not to the screen's edges. The 3D counts as a
+scene, and the HUD goes to the edges, from a third of the added sides covered.
+(`video::frame_view`, taken anew in each frame, by every renderer.) When the
+backdrop colour beside a page would be bright, the blue many games leave in palette
+entry 0 and never show at 4:3, the sides are black instead, as beside a page without 3D
+models. A dim one stays (`rchase2`'s grey, `motoraid`'s dark red).
+
+What a game lays over its picture for 4:3 goes on to the wide edges: letterbox bars,
+cards and fades drawn in tiles, if they are opaque from side to side, start at the top or
+the bottom of the frame and have one flat colour at both side edges in every row; and a
+checkered rectangle over the whole frame, which dims or tints the picture. A cover
+with artwork at an edge, and a wipe with a slanted end, stay as the game drew them:
+there is no telling how they would go on. (`video::cover_rows`, `raster::is_dimming`;
+only with the HUD at the edges, `--hud center` is as it was.)
 
 **Continue.** Leaving a game (quitting, "Back to games", or starting
 another) keeps a resume state, `<data dir>/<set>/saves/resume.save` (the

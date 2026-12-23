@@ -1187,6 +1187,7 @@ pub fn run(root: &Path, opts: &Options) -> Result<bool, String> {
             _ => Kind::NoMotion,
         };
         counts[kind as usize] += 1;
+        let view = video::frame_view(&f.frame.tiles, &f.frame.palette, &polys, &view);
         let hud = video::HudLayout::new(&f.frame.tiles, &f.frame.palette, &view);
         hud.anchor(&mut polys, &view);
         let placed = raster::place(&mut polys, &view);
@@ -2160,6 +2161,7 @@ pub fn bench(root: &Path, view: &View, frames: usize, reps: usize) -> Result<(),
         };
         let (mut polys, centres) = raster::build_motion(&f.frame.stream, &src, mi.as_ref());
         let motion = mi.is_some();
+        let view = &video::frame_view(&f.frame.tiles, &f.frame.palette, &polys, view);
         video::HudLayout::new(&f.frame.tiles, &f.frame.palette, view).anchor(&mut polys, view);
         let placed = raster::place(&mut polys, view);
         last_stream = Some((f.frame.frame, centres));

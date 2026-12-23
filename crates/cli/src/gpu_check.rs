@@ -172,6 +172,7 @@ fn cost(
             for f in &frames {
                 let src = f.sources(texture_rom);
                 let mut polys = build(f, &src, light, side);
+                let view = &video::frame_view(&f.tiles, &f.palette, &polys, view);
                 video::HudLayout::new(&f.tiles, &f.palette, view).anchor(&mut polys, view);
                 let placed = raster::place(&mut polys, view);
                 let layers = video::layers_2d(&f.tiles, &f.palette, view, !placed.is_empty());
@@ -288,6 +289,7 @@ pub fn run(
         let src = f.sources(&texture_rom);
         let polys = build(&f, &src, light, side);
         for (k, (name, view)) in views.iter().enumerate() {
+            let view = &video::frame_view(&f.tiles, &f.palette, &polys, view);
             let hud = video::HudLayout::new(&f.tiles, &f.palette, view);
             let mut sw_polys = polys.clone();
             hud.anchor(&mut sw_polys, view);

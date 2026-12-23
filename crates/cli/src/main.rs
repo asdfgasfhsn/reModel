@@ -3700,6 +3700,7 @@ fn render(
     // The side channel goes with the engine's own stream.
     let side = if std::ptr::eq(stream, &geo.stream) { geo.light_frame() } else { None };
     let mut polys = model2::raster::build_shaded_with(stream, &src, side.as_deref(), light.as_ref());
+    let view = model2::video::frame_view(b.tile_ram(), b.palette_ram(), &polys, &view);
     model2::video::HudLayout::new(b.tile_ram(), b.palette_ram(), &view).anchor(&mut polys, &view);
     let (mut rgb3d, covered) = match packs.as_mut() {
         Some(p) => {

@@ -190,6 +190,7 @@ fn render_frame(f: &Frame, rom: &[u16], o: &Options, reg: &mut Registry) -> (Vec
     let view = o.view.with_hud_windows(o.windows.0, o.windows.1);
     let src = f.sources(rom);
     let mut polys = raster::build_shaded(&f.stream, &src, o.light);
+    let view = video::frame_view(&f.tiles, &f.palette, &polys, &view);
     video::HudLayout::new(&f.tiles, &f.palette, &view).anchor(&mut polys, &view);
     let placed = raster::place(&mut polys, &view);
     let (vis, uv) = raster::visible_uv(&polys, &placed, &src, &view);

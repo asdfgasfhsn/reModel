@@ -117,6 +117,13 @@ model as it is, once the i960 returns keep PFP's address bits 4 and 5
   carry on, walking showed nothing for 16 frames (the moves under way take
   it).
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames):* the fade to black between attract scenes is a card of black tiles over the
+scene; it covers the added sides too. (`--aspect 21:9 --hud edges`; `docs/play.md` has
+the rules.)
+
 ## Wide views: the sky
 
 Found for the generic tile-sky fix (`model2::sky`, `docs/games/daytona.md`, "Wide views: the sky

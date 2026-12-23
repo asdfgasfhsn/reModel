@@ -622,6 +622,18 @@ at the right of a low view, such as view 2) hides it as it would in 4:3.
 were not rendered at a wide view; a depth under 0.001 could in principle meet a scene
 polygon right at the camera, none was seen in the attract, menus, races or results tried.
 
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* INSERT COIN(S) in attract is one line above the
+SEGA logo and CREDIT and its 0/1, six blank cells apart, are one line; both stay whole
+in the middle, CREDIT too, since the line is wider than a third (24 cells), so it is not
+at the left edge as its first word was. The ranking's rank, name, time and its TA and R
+marks are one table, in the middle. The circuit and mission selects are pages. The
+result's total time and best lap stay together. The backdrop beside the selects is a
+bright blue; their sides are black. (`--aspect 21:9 --hud edges`; `docs/play.md` has the
+rules.)
+
 ## Wide views: the sky seam
 
 - *Generalised:* the method here (find the panorama in the map by comparing columns, take the shift most of the 4:3 view's columns agree on, read the sides from the ROM) is `model2::sky` for six more games in four layouts (`romset::SkyLayout`): `bel` and `desert` as this, `vf2` (and its versions), `fvipers` and `doa`/`doaa` in their own docs, "Wide views: the sky". Two additions apply here too: a view that fits several shifts takes one when they draw the same sides, or else the one nearest to where the last clear frame had the sky. `make sky-check` for every Daytona version is unchanged (the same panorama and column counts as below).

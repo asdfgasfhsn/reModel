@@ -167,6 +167,23 @@ Investigated 2026-12-17; fixed (issue #46; the rule is inferred from two screens
   rule is on hardware, and the Last Bronx inference, are in
   docs/hw/tilemap.md section 3.
 
+## Wide views: the HUD
+
+*Confirmed (from the polygon lists every 8 frames of a 6,212-frame coin-start run
+and every 150 of an attract run, and by eye at 21:9):* the ammo cylinder is at
+depth 1168.75 (1170 in the cut scenes and attract mode), in window 2 or 3, with
+no tiles under it. It goes with the hearts beside it (which the tutorial card
+keeps in the middle), else to the left.
+(`hud_element_windows`; `docs/play.md` has the rule.)
+
+## Wide views: text and tables with the HUD at the edges
+
+*Confirmed (by eye at 21:9, every 150 frames of an attract and a played run of 6,212
+frames, or of the one that shows it):* GAME OVER is one line, in the middle; the message
+about reloading stays on its panel. The dimming behind the instructions is a checkered
+rectangle over the frame and goes on to the wide edges. (`--aspect 21:9 --hud edges`;
+`docs/play.md` has the rules.)
+
 ## Wide views: the sky
 
 Investigated 2026-12 (findings only). *Confirmed (by running it, 32:9,

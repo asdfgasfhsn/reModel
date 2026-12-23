@@ -33,7 +33,8 @@ pub static MOTORAID: Game = Game {
     input_lag: 0,
     run_ahead_max: 1,
     hud_windows: &[],
-    hud_element_windows: &[],
+    // By depth: the radar's lines (0.5), the rev needle (0.551 to 0.557) and the turbo bar (280).
+    hud_element_windows: &[crate::hud_depth(500, 500), crate::hud_depth(551, 557), crate::hud_depth(280_000, 280_000)],
     sky: None,
     controls: CONTROLS,
     drive_board: None,

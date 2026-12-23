@@ -364,6 +364,9 @@ pub enum Hud {
     Center,
     /// Move each HUD element towards the edge it sits nearest.
     Edges,
+    /// `Center` with black sides: what [`frame_view`] makes of `Edges` for
+    /// a page whose backdrop colour would glare beside it. Not a setting.
+    Page,
 }
 
 /// How a game frame (`WIDTH` x `HEIGHT` game pixels) maps to the output
@@ -396,6 +399,10 @@ pub struct View {
     /// game pixel y it holds for); (0, 0): none. Cells
     /// on either side of it never join, however close ([`SPLIT`]).
     pub hud_split: (usize, usize),
+    /// Depths at which the game draws HUD models flat to the screen, in any
+    /// window (`romset::hud_depth` entries; 0: none): see
+    /// [`HudLayout::anchor`].
+    pub hud_depths: [u32; romset::HUD_DEPTHS],
     /// The game's own sky panorama, from its ROM, for the sides of a wide
     /// view (`crate::sky`); None: the sides repeat the map. Not part of the
     /// picture's geometry.
@@ -454,6 +461,7 @@ impl View {
             hud_windows: 0,
             hud_element_windows: 0,
             hud_split: (0, 0),
+            hud_depths: [0; romset::HUD_DEPTHS],
             sky: None,
             black_lift: false,
         }
@@ -477,6 +485,7 @@ impl View {
             hud_windows: 0,
             hud_element_windows: 0,
             hud_split: (0, 0),
+            hud_depths: [0; romset::HUD_DEPTHS],
             sky: None,
             black_lift: false,
         }
@@ -496,8 +505,16 @@ impl View {
     pub fn with_hud_windows(mut self, thirds: &[usize], element: &[usize]) -> View {
         let mask = |w: &[usize]| w.iter().filter(|&&w| w < SPLIT).fold(0, |m, &w| m | 1 << w);
         (self.hud_windows, self.hud_element_windows) = (mask(thirds), mask(element));
-        self.hud_split =
-            element.iter().find(|&&w| w >= SPLIT).map_or((0, 0), |w| ((w - SPLIT) & 1023, (w - SPLIT) >> 10));
+        self.hud_split = element
+            .iter()
+            .find(|&&w| (SPLIT..romset::HUD_DEPTH).contains(&w))
+            .map_or((0, 0), |w| ((w - SPLIT) & 1023, (w - SPLIT) >> 10));
+        self.hud_depths = [0; romset::HUD_DEPTHS];
+        let depths = element.iter().filter(|&&w| w >= romset::HUD_DEPTH);
+        debug_assert!(depths.clone().count() <= romset::HUD_DEPTHS);
+        for (slot, &w) in self.hud_depths.iter_mut().zip(depths) {
+            *slot = w as u32;
+        }
         self
     }
 
@@ -520,12 +537,10 @@ impl View {
         if self.hud != Hud::Edges {
             return 0.0;
         }
-        if mid < WIDTH as f32 / 3.0 {
-            -self.pad
-        } else if mid > WIDTH as f32 * 2.0 / 3.0 {
-            self.pad
-        } else {
-            0.0
+        match third_of(mid) {
+            0 => -self.pad,
+            1 => 0.0,
+            _ => self.pad,
         }
     }
 
@@ -537,9 +552,10 @@ impl View {
     /// two at the picture's left edge (a bright line on a 2D screen whose
     /// tiles are all HUD, `vstriker`'s title at 16:9, issue #29). Sampling
     /// it at `ex - (pad - pad.round())` puts a centred element exactly on
-    /// the base.
+    /// the base. (Kept inside the layer, so a cover carried on to the view's
+    /// edges leaves no sliver of the scene there.)
     pub fn hud_x(&self, ex: f32) -> f32 {
-        ex - (self.pad - self.pad.round())
+        (ex - (self.pad - self.pad.round())).clamp(0.0, (WIDTH + (2.0 * self.pad).ceil() as usize) as f32 - 0.01)
     }
 
     /// Whole game pixels covering `pad`: the columns the base layer gains
@@ -1011,7 +1027,7 @@ fn tile_planes(
 /// The HUD placed element by element in an extended game-space layer
 /// `ext_w` pixels wide (the view's width in game pixels). Returns it and
 /// `ext_w`.
-fn place_hud(hud: &[Option<[u8; 3]>], shift: &[usize], view: &View) -> (Vec<Option<[u8; 3]>>, usize) {
+fn place_hud(hud: &[Option<[u8; 3]>], shift: &[usize], view: &View, has_3d: bool) -> (Vec<Option<[u8; 3]>>, usize) {
     let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
     let mut hud_ext = vec![None; ext_w * HEIGHT];
     for y in 0..HEIGHT {
@@ -1024,7 +1040,70 @@ fn place_hud(hud: &[Option<[u8; 3]>], shift: &[usize], view: &View) -> (Vec<Opti
             }
         }
     }
+    for (y, ex, x) in cover_sides(hud, shift, view, has_3d) {
+        let out = &mut hud_ext[y * ext_w + ex];
+        *out = out.or(hud[y * WIDTH + x]);
+    }
     (hud_ext, ext_w)
+}
+
+/// How many pixels in from each side edge a row of a cover has in one
+/// colour, and the fewest rows a cover has ([`cover_rows`]).
+const COVER_EDGE: usize = 8;
+const COVER_ROWS: usize = 8;
+
+/// Which rows of the HUD plane are a cover: a letterbox bar, a card or a
+/// fade the game draws over its picture, for 4:3. That is a block of rows
+/// opaque from side to side, against the top or the bottom of the frame,
+/// with one flat colour in every row at both side edges (rows may differ:
+/// a white card with a black foot). A block with artwork at an edge in any
+/// row stays as it is, and so does one that ends in a slant (a wipe on
+/// its way across): there is no telling how they would go on.
+fn cover_rows(hud: &[Option<[u8; 3]>]) -> [bool; HEIGHT] {
+    let row = |y: usize| &hud[y * WIDTH..(y + 1) * WIDTH];
+    let opaque = |y: usize| row(y).iter().all(|c| c.is_some());
+    let flat = |y: usize| {
+        let r = row(y);
+        r[..COVER_EDGE].iter().chain(&r[WIDTH - COVER_EDGE..]).all(|&c| c == r[0])
+    };
+    let mut cover = [false; HEIGHT];
+    for down in [true, false] {
+        // Rows counted from the top, or from the bottom.
+        let at = |i: usize| if down { i } else { HEIGHT - 1 - i };
+        let Some(first) = (0..2).find(|&i| opaque(at(i))) else { continue };
+        let count = |i: usize, c: Option<[u8; 3]>| row(at(i)).iter().filter(|&&p| p == c).count();
+        let end = (first..HEIGHT).find(|&i| !opaque(at(i))).unwrap_or(HEIGHT);
+        let straight = end == HEIGHT || count(end, row(at(end - 1))[0]) < WIDTH / 8;
+        if end - first >= COVER_ROWS && straight && (first..end).all(|i| flat(at(i))) {
+            // The frame's outermost row, open at its ends only (`manxtt`'s
+            // cards), belongs to the cover too.
+            let outer = first == 1 && count(0, row(at(1))[0]) > WIDTH / 2;
+            (first - outer as usize..end).for_each(|i| cover[at(i)] = true);
+        }
+    }
+    cover
+}
+
+/// Where a wide view carries the frame's covers ([`cover_rows`]) on past
+/// the game's side edges: (row, column of the extended HUD layer, game
+/// column whose pixel goes there). Placed elements stay in front, and a cover
+/// that is itself placed off the middle stays as it is.
+fn cover_sides(hud: &[Option<[u8; 3]>], shift: &[usize], view: &View, has_3d: bool) -> Vec<(usize, usize, usize)> {
+    if view.hud != Hud::Edges || !has_3d || view.pad <= 0.0 {
+        return Vec::new();
+    }
+    let left = view.pad.round() as usize;
+    let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
+    let rows = cover_rows(hud);
+    let sides = |y: usize| {
+        // (The first pixel drawn in the row, from each side: the outermost.)
+        let row = &hud[y * WIDTH..(y + 1) * WIDTH];
+        let (l, r) = (row.iter().position(|c| c.is_some()), row.iter().rposition(|c| c.is_some()));
+        let (l, r) = (l.unwrap_or(0), r.unwrap_or(WIDTH - 1));
+        (0..left + l).map(move |ex| (ex, l)).chain((left + r + 1..ext_w).map(move |ex| (ex, r)))
+    };
+    let centred = |y: usize| [0, WIDTH - 1].iter().all(|&x| shift[y / 8 * CELLS_X + x / 8] == left);
+    (0..HEIGHT).filter(|&y| rows[y] && centred(y)).flat_map(|y| sides(y).map(move |(ex, x)| (y, ex, x))).collect()
 }
 
 /// The 2D layers of a frame for a compositor that blends them with the 3D
@@ -1243,20 +1322,22 @@ fn tile_planes_runs<const HITS: bool>(
 /// vertical scroll, so it doesn't flicker as it pans past zero. Which map
 /// covers a side pixel (window mask, split) is taken from the frame's
 /// nearest column. Elsewhere the sides are the backdrop, or black on a 2D
-/// screen (pillarboxed).
+/// screen (pillarboxed) and beside a page ([`Hud::Page`]). `hud_3d`: the
+/// view's HUD mode when the frame draws any 3D, else None.
 fn widen_base(
     tiles: &[u8],
     palette: &[u8],
     lifted: bool,
     base: &[[u8; 3]],
     side: usize,
-    has_3d: bool,
+    hud_3d: Option<Hud>,
     sky: Option<&crate::sky::SkySource>,
 ) -> Vec<[u8; 3]> {
+    let has_3d = hud_3d.is_some();
     let tt = TileTable::of(palette, lifted);
     let w = WIDTH + 2 * side;
     let backdrop = tt.rgb(rd16(palette, 0));
-    let mut out = vec![if has_3d { backdrop } else { [0; 3] }; w * HEIGHT];
+    let mut out = vec![if hud_3d.is_some_and(|h| h != Hud::Page) { backdrop } else { [0; 3] }; w * HEIGHT];
     // The game's own panorama (`crate::sky`), where the map holds it: the
     // sides continue it from the ROM instead of repeating the stale map.
     let located = if has_3d && side > 0 { sky.and_then(|s| s.locate(tiles).map(|l| (s.map(), l))) } else { None };
@@ -1320,6 +1401,73 @@ fn widen_base(
     out
 }
 
+/// The rows of a frame that make its base picture a page ([`frame_view`]).
+const PAGE_ROWS: usize = HEIGHT / 2;
+
+/// The share of the sides covered by polygons from which a frame is a 3D
+/// scene, whatever tiles are behind it ([`frame_view`]). Over the captured
+/// games pages have at most 0.13, scenes in front of a page left behind them
+/// 0.54 or more.
+const SCENE_COVER: f32 = 1.0 / 3.0;
+
+/// How many rows of the frame are a page: the tiles, the HUD plane's too, are
+/// drawn right to both side edges there (not the backdrop colour), and no
+/// tile map goes on past them (`widen_base`).
+fn page_rows(planes: &Planes, tiles: &[u8], palette: &[u8], lifted: bool) -> usize {
+    let backdrop = TileTable::of(palette, lifted).rgb(rd16(palette, 0));
+    (0..HEIGHT)
+        .filter(|&y| {
+            [0, WIDTH - 1].iter().all(|&edge| {
+                let (map, scroll) = map_for(tiles, 1, edge, y);
+                let hs = hscroll(tiles, scroll, y) as usize;
+                let (h, v) = (hs & 0x1ff, rd16(tiles, VSCROLL + 2 * scroll) as usize & 0x1ff);
+                let goes_on = (h, v) != (0, 0) && rd16(tiles, VSCROLL + 2 * map) & 0x8000 == 0;
+                !goes_on && planes.hud[y * WIDTH + edge].unwrap_or(planes.base[y * WIDTH + edge]) != backdrop
+            })
+        })
+        .count()
+}
+
+/// `view` for one frame: with its HUD centred when the frame is a page, a
+/// select or title screen drawn in tiles for 4:3 with nothing at the sides
+/// (`segawski`'s, `overrev`'s car select), whose labels and buttons belong
+/// to places on it; and with black sides ([`Hud::Page`]) when the backdrop
+/// colour there would be bright. `polys` are the frame's, as built. Everything that draws
+/// the frame (`HudLayout`, `raster::place`, the 2D layers) takes the view
+/// from here, so tiles and polygons agree.
+pub fn frame_view(tiles: &[u8], palette: &[u8], polys: &[crate::raster::Poly], view: &View) -> View {
+    frame_view_with(tiles, palette, polys, view, || std::sync::Arc::new(Planes::of(tiles, palette, view.black_lift)))
+}
+
+/// [`frame_view`] with the frame's [`Planes`] from `planes`, asked for only
+/// if they are needed.
+pub fn frame_view_with(
+    tiles: &[u8],
+    palette: &[u8],
+    polys: &[crate::raster::Poly],
+    view: &View,
+    planes: impl FnOnce() -> std::sync::Arc<Planes>,
+) -> View {
+    let page = view.hud == Hud::Edges
+        && view.pad > 0.0
+        && !polys.is_empty()
+        && crate::raster::side_cover(polys, view) < SCENE_COVER
+        && page_rows(&planes(), tiles, palette, view.black_lift) >= PAGE_ROWS;
+    let backdrop = TileTable::of(palette, view.black_lift).rgb(rd16(palette, 0));
+    let hud = match page {
+        true if backdrop.iter().any(|&c| c > PAGE_SIDE_MAX) => Hud::Page,
+        true => Hud::Center,
+        false => view.hud,
+    };
+    View { hud, ..*view }
+}
+
+/// The brightest a channel of the backdrop colour may be for it to stay
+/// beside a page: a dim one (`rchase2`'s grey, `motoraid`'s dark red) sits
+/// quietly there; the bright blue many games leave in palette entry 0
+/// (`daytona`, `desert`, `bel`), never seen at 4:3, does not.
+const PAGE_SIDE_MAX: u8 = 0xa0;
+
 /// The map a wide view's side sky comes from and its horizontal scroll, as
 /// `widen_base` reads them from the frame's left edge (`remodel run
 /// --sky-log`).
@@ -1367,9 +1515,9 @@ pub fn layers_2d_with(planes: &Planes, tiles: &[u8], palette: &[u8], view: &View
     let tt = TileTable::of(palette, lifted);
     let (base, hud) = (&planes.base, &planes.hud);
     let shift = hud_shifts(hud, view, has_3d);
-    let (hud_ext, ext_w) = place_hud(hud, &shift, view);
+    let (hud_ext, ext_w) = place_hud(hud, &shift, view, has_3d);
     let side = view.side();
-    let base = widen_base(tiles, palette, lifted, base, side, has_3d, view.sky);
+    let base = widen_base(tiles, palette, lifted, base, side, has_3d.then_some(view.hud), view.sky);
     Layers2d {
         base: base.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
         side,
@@ -1467,9 +1615,9 @@ pub fn layers_2d_replaced_logged(
     );
     replaced += region_replaced;
     let shift = hud_shifts(&hud, view, has_3d);
-    let (hud_ext, ext_w) = place_hud(&hud, &shift, view);
+    let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d);
     let side = view.side();
-    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d, view.sky);
+    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), view.sky);
     let map = (replaced > 0).then(|| {
         // As `TileLayers::output`: pen-0 pixels are kept too (a replacement
         // may cover them) unless a drawn pixel lands on the same spot.
@@ -1486,6 +1634,10 @@ pub fn layers_2d_replaced_logged(
                     hud_src[y * ext_w + ex] = x as u32;
                 }
             }
+        }
+        for (y, ex, x) in cover_sides(&hud, &shift, view, has_3d) {
+            let src = &mut hud_src[y * ext_w + ex];
+            *src = if *src == u32::MAX { x as u32 } else { *src };
         }
         let palette = (0..0x1000)
             .map(|i| {
@@ -1530,10 +1682,10 @@ fn compose_impl(
     };
     let has_3d = layer3d.is_some_and(|(_, cov)| cov.iter().any(|&c| c));
     let shift = hud_shifts(&hud, view, has_3d);
-    let (hud_ext, ext_w) = place_hud(&hud, &shift, view);
+    let (hud_ext, ext_w) = place_hud(&hud, &shift, view, has_3d);
 
     let side = view.side();
-    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d, view.sky);
+    let wide = widen_base(tiles, palette, lifted, &base, side, has_3d.then_some(view.hud), view.sky);
     if let Some(hooks) = hooks {
         let tl = TileLayers { tiles, palette, tt, backdrop, hits, reps: region_reps, wide, side };
         return tl.output(hooks, layer3d, view, &hud, &shift, has_3d);
@@ -1697,6 +1849,10 @@ impl TileLayers<'_> {
                 }
             }
         }
+        for (y, ex, x) in cover_sides(hud, shift, view, has_3d) {
+            let src = &mut hud_src[y * ext_w + ex];
+            *src = if *src == u32::MAX { x as u32 } else { *src };
+        }
         let mut out = vec![0u8; view.width * view.height * 3];
         for oy in 0..view.height {
             let gyf = (oy as f32 + 0.5) / view.sy;
@@ -1818,7 +1974,11 @@ fn hud_elements(hud: &[Option<[u8; 3]>], view: &View) -> Vec<(Vec<usize>, usize)
         }
         pieces.push(members);
     }
-    join_text_lines(pieces, split_cell, split_rows, &crossing)
+    let across_split = |cy: i32, ax: i32, bx: i32| {
+        split_cell > 0 && cy < split_rows && !crossing[cy as usize] && (ax < split_cell) != (bx < split_cell)
+    };
+    let (pieces, columns) = join_by_style(hud, pieces, reach_y == 2, &across_split);
+    join_text_lines(hud, pieces, &columns, split_cell, split_rows, &crossing)
         .into_iter()
         .map(|(members, (lo, hi))| {
             let mid = (lo + hi + 1) * 4; // centre in game pixels
@@ -1856,6 +2016,595 @@ const COLUMN_GAP: i32 = 3;
 /// The width, in cells, from which a piece counts as across the whole screen.
 const FULL_WIDTH_CELLS: i32 = 40;
 
+/// The most blank cells between two words in one style for them to be one
+/// line ([`same_line`]): `daytona`'s "CREDIT      0/1" has 6; separate labels
+/// of a race's HUD in one style (TIME, POSITION) are 7 or more apart.
+const STYLE_GAP: i32 = 6;
+
+/// [`STYLE_GAP`] for a word that a tall piece of another style is beside:
+/// enough to tell that it is not that piece's.
+const MATE_GAP: i32 = 12;
+
+/// How far (pixels) the tops, and the bottoms, of two words of a line may
+/// differ ("TIME IS UP" in `sgt24h`: 1).
+const STYLE_EDGE: usize = 2;
+
+/// The share of a word's lit pixels whose colour the other word must have too.
+const STYLE_SHARE: f32 = 0.6;
+
+/// How many cells of a word, from its end, are compared with the next one.
+const STYLE_CELLS: i32 = 3;
+
+/// The lit colours of the HUD pixels in a piece, with their counts. Near
+/// black is left out: every font has it as its outline.
+type Colours = HashMap<[u8; 3], u32, std::hash::BuildHasherDefault<ColourHasher>>;
+
+/// A quick hash of a colour's three bytes: the maps are filled per pixel.
+#[derive(Default)]
+struct ColourHasher(u64);
+
+impl std::hash::Hasher for ColourHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = self.0 << 8 | b as u64;
+        }
+    }
+    fn write_usize(&mut self, _: usize) {} // (the array's length)
+    fn finish(&self) -> u64 {
+        let h = self.0.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        h ^ h >> 32
+    }
+}
+
+fn lit(c: [u8; 3]) -> bool {
+    c.iter().any(|&v| v > 48)
+}
+
+/// The share of `a`'s pixels in a colour that `b` has.
+fn colour_share(a: &Colours, b: &Colours) -> f32 {
+    let (mut shared, mut all) = (0, 0);
+    for (c, n) in a {
+        all += n;
+        shared += if b.contains_key(c) { *n } else { 0 };
+    }
+    if all == 0 {
+        0.0
+    } else {
+        shared as f32 / all as f32
+    }
+}
+
+/// A piece's cells as rows: (cell row, first and last cell column).
+fn cell_rows(piece: &[usize]) -> Vec<(i32, i32, i32)> {
+    let mut rows: Vec<(i32, i32, i32)> = Vec::new();
+    for &c in piece {
+        let (x, y) = ((c % CELLS_X) as i32, (c / CELLS_X) as i32);
+        match rows.iter_mut().find(|r| r.0 == y) {
+            Some(r) => (r.1, r.2) = (r.1.min(x), r.2.max(x)),
+            None => rows.push((y, x, x)),
+        }
+    }
+    rows.sort_unstable();
+    rows
+}
+
+/// The lit colours (and all, with a font's near black outline) of the HUD
+/// pixels in the cell columns `x0..=x1` and cell rows `y0..=y1`.
+fn patch(hud: &[Option<[u8; 3]>], (x0, x1): (i32, i32), (y0, y1): (i32, i32)) -> (Colours, Colours) {
+    let columns = pixels(x0, x1);
+    let mut all = Colours::default();
+    for y in y0 as usize * 8..(y1 as usize + 1) * 8 {
+        for c in hud[y * WIDTH..][columns.clone()].iter().flatten() {
+            *all.entry(*c).or_default() += 1;
+        }
+    }
+    (all.iter().filter(|(c, _)| lit(**c)).map(|(c, n)| (*c, *n)).collect(), all)
+}
+
+/// The pixel columns of the cell columns `x0..=x1`.
+fn pixels(x0: i32, x1: i32) -> std::ops::Range<usize> {
+    x0.max(0) as usize * 8..((x1 as usize + 1) * 8).min(WIDTH)
+}
+
+/// The top and bottom pixel row of what is drawn in `colours` in the cell
+/// columns `x0..=x1` and cell rows `y0..=y1`, followed on past those rows.
+fn reach(
+    hud: &[Option<[u8; 3]>],
+    colours: &dyn Fn([u8; 3]) -> bool,
+    (x0, x1): (i32, i32),
+    (y0, y1): (i32, i32),
+) -> Option<(usize, usize)> {
+    let drawn = |y: usize| hud[y * WIDTH..][pixels(x0, x1)].iter().flatten().any(|&c| colours(c));
+    let mut rows = (y0 as usize * 8..(y1 as usize + 1) * 8).filter(|&y| drawn(y));
+    let mut top = rows.next()?;
+    let mut bottom = rows.next_back().unwrap_or(top);
+    while top > 0 && drawn(top - 1) {
+        top -= 1;
+    }
+    while bottom + 1 < HEIGHT && drawn(bottom + 1) {
+        bottom += 1;
+    }
+    Some((top, bottom))
+}
+
+/// The colours of a piece's lit pixels.
+fn piece_colours(hud: &[Option<[u8; 3]>], piece: &[usize]) -> Colours {
+    let mut colours = Colours::default();
+    for &cell in piece {
+        let (x, y) = ((cell % CELLS_X) as i32, (cell / CELLS_X) as i32);
+        patch(hud, (x, x), (y, y)).0.into_iter().for_each(|(c, n)| *colours.entry(c).or_default() += n);
+    }
+    colours
+}
+
+/// Whether two sets of colours have `share` of their pixels in common.
+fn alike(a: &Colours, b: &Colours, share: f32) -> bool {
+    colour_share(a, b) >= share && colour_share(b, a) >= share
+}
+
+/// Whether piece `b`, to the right of `a`, goes on a line of text that `a`
+/// begins: on the cell rows both have, at most `gap` blank cells apart, the
+/// ends that face each other are in one set of colours, and what is drawn in
+/// those has one top and one bottom. Then: those rows, and the first and
+/// last cell column of the line.
+fn same_line(
+    hud: &[Option<[u8; 3]>],
+    a: &[(i32, i32, i32)],
+    b: &[(i32, i32, i32)],
+    gap: i32,
+    across_split: &dyn Fn(i32, i32, i32) -> bool,
+) -> Option<((i32, i32), (i32, i32))> {
+    let near: Vec<_> = a
+        .iter()
+        .filter_map(|r| b.iter().find(|s| s.0 == r.0).map(|s| (r, s)))
+        .filter(|(r, s)| r.2 < s.1 && s.1 - r.2 - 1 <= gap && !across_split(r.0, r.2, s.1))
+        .collect();
+    let band = (near.first()?.0 .0, near.last()?.0 .0);
+    if band.1 - band.0 + 1 != near.len() as i32 {
+        return None;
+    }
+    let (end, start) = (near.iter().map(|(r, _)| r.2).max()?, near.iter().map(|(_, s)| s.1).min()?);
+    let (first, last) = (near.iter().map(|(r, _)| r.1).min()?, near.iter().map(|(_, s)| s.2).max()?);
+    let (at_a, at_b) = ((end - STYLE_CELLS + 1, end), (start, (start + STYLE_CELLS - 1).min(CELLS_X as i32 - 1)));
+    let ((lit_a, all_a), (lit_b, all_b)) = (patch(hud, at_a, band), patch(hud, at_b, band));
+    let styled = alike(&lit_a, &lit_b, STYLE_SHARE);
+    let shared = |c: [u8; 3]| lit_a.contains_key(&c) && lit_b.contains_key(&c);
+    // Large letters shaded from one end of the line to the other share
+    // their outline.
+    let any = |_: [u8; 3]| true;
+    let colours: &dyn Fn([u8; 3]) -> bool = if styled { &shared } else { &any };
+    let level = |a: (i32, i32), b: (i32, i32)| {
+        let (p, q) = (reach(hud, colours, a, band)?, reach(hud, colours, b, band)?);
+        (p.0.abs_diff(q.0) <= STYLE_EDGE && p.1.abs_diff(q.1) <= STYLE_EDGE).then_some(p.1 - p.0 + 1)
+    };
+    // Letters that fill their cells may touch the line above or below
+    // (`rchase2`'s INSERT over CREDIT): level then by the shared rows alone,
+    // to the pixel. (Letters have holes; a solid bar is a gauge.)
+    let solid = |at: (i32, i32)| {
+        (band.0 as usize * 8..(band.1 as usize + 1) * 8)
+            .all(|y| hud[y * WIDTH..][pixels(at.0, at.1)].iter().all(|c| c.is_some_and(lit)))
+    };
+    let edges = |at: (i32, i32)| {
+        let mut rows = (band.0 as usize * 8..(band.1 as usize + 1) * 8)
+            .filter(|&y| hud[y * WIDTH..][pixels(at.0, at.1)].iter().flatten().any(|&c| colours(c)));
+        let top = rows.next()?;
+        Some((top, rows.next_back().unwrap_or(top)))
+    };
+    let filled = || {
+        edges(at_a).filter(|_| !solid(at_a) && !solid(at_b)).filter(|&a| Some(a) == edges(at_b)).map(|a| a.1 - a.0 + 1)
+    };
+    let height = level(at_a, at_b).or_else(|| level((first, end), (start, last))).or_else(filled)?;
+    if !styled && !(height > LARGE_TYPE && start - end - 1 <= WORD_GAP && alike(&all_a, &all_b, OUTLINE_SHARE)) {
+        return None;
+    }
+    let (mut x0, mut x1) = (end, start);
+    for y in band.0 as usize * 8..(band.1 as usize + 1) * 8 {
+        for x in pixels(first, last) {
+            if hud[y * WIDTH + x].is_some_and(shared) {
+                (x0, x1) = (x0.min(x as i32 / 8), x1.max(x as i32 / 8));
+            }
+        }
+    }
+    Some((band, (x0, x1)))
+}
+
+/// The share of its colours a panel's line must have in common with the line
+/// above it ([`join_by_style`]).
+const STACK_SHARE: f32 = 0.8;
+
+/// The height (pixels) from which letters are large type, and the share of
+/// colours, outline and all, that two large words of one line have in common
+/// ("TIME IS UP" in `sgt24h` goes from red to violet).
+const LARGE_TYPE: usize = 24;
+const OUTLINE_SHARE: f32 = 0.4;
+
+/// The cell columns of an element that is centred whatever it holds.
+const WHOLE: (i32, i32) = (0, CELLS_X as i32 - 1);
+
+/// How many lines at the same heights make two columns a table, and how many
+/// pieces with a common side edge one above the other.
+const TABLE_LINES: usize = 3;
+
+/// The width, in cells, from which a line or a table is centred: a third of
+/// the screen.
+const THIRD_CELLS: i32 = 21;
+
+/// The heights (pixels) a table's line of text may have.
+const TABLE_LINE: std::ops::RangeInclusive<usize> = 7..=40;
+
+/// The most blank cells between the two halves of a pair ([`mirrored`]).
+const PAIR_GAP: i32 = 12;
+
+/// The box (x0, y0, x1, y1) of the pixels drawn in a piece.
+fn pixel_box(hud: &[Option<[u8; 3]>], piece: &[usize]) -> [usize; 4] {
+    let mut b = [usize::MAX, usize::MAX, 0, 0];
+    for &cell in piece {
+        for y in cell / CELLS_X * 8..cell / CELLS_X * 8 + 8 {
+            for x in pixels((cell % CELLS_X) as i32, (cell % CELLS_X) as i32) {
+                if hud[y * WIDTH + x].is_some() {
+                    b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+                }
+            }
+        }
+    }
+    b
+}
+
+/// Whether two pieces are a pair, one the other's mirror image about the
+/// middle of the screen and close to it: `manxtt`'s AT and MT panels.
+fn mirrored(a: [usize; 4], b: [usize; 4]) -> bool {
+    a[2] < b[0]
+        && (b[0] - a[2]) as i32 / 8 <= PAIR_GAP
+        && (a[0] + b[2]).abs_diff(WIDTH - 1) <= STYLE_EDGE
+        && (a[2] + b[0]).abs_diff(WIDTH - 1) <= STYLE_EDGE
+        && a[1].abs_diff(b[1]) <= STYLE_EDGE
+}
+
+/// The lines of text of a column: the top and bottom of each run of pixel
+/// rows in `cells` with something drawn.
+fn text_lines(hud: &[Option<[u8; 3]>], cells: &[usize]) -> Vec<(usize, usize)> {
+    let mut drawn = [false; HEIGHT + 1];
+    for &cell in cells {
+        let x = (cell % CELLS_X) as i32;
+        for y in cell / CELLS_X * 8..cell / CELLS_X * 8 + 8 {
+            drawn[y] |= hud[y * WIDTH..][pixels(x, x)].iter().any(|c| c.is_some());
+        }
+    }
+    let (mut lines, mut from) = (Vec::new(), None);
+    for (y, &d) in drawn.iter().enumerate() {
+        match (d, from) {
+            (true, None) => from = Some(y),
+            (false, Some(top)) => {
+                if TABLE_LINE.contains(&(y - top)) {
+                    lines.push((top, y - 1));
+                }
+                from = None;
+            }
+            _ => {}
+        }
+    }
+    lines
+}
+
+/// Whether no pixel drawn in the cells `a` touches one drawn in `b`.
+fn apart(hud: &[Option<[u8; 3]>], a: &[usize], b: &[usize]) -> bool {
+    let mut other = [false; CELLS_X * CELLS_Y];
+    b.iter().for_each(|&c| other[c] = true);
+    a.iter().all(|&cell| {
+        let (cx, cy) = (cell % CELLS_X * 8, cell / CELLS_X * 8);
+        // The cell's own edge pixels, and those around it.
+        (cy..cy + 8).all(|y| {
+            (cx..(cx + 8).min(WIDTH)).all(|x| {
+                let edge = x == cx || x == cx + 7 || y == cy || y == cy + 7;
+                !edge
+                    || hud[y * WIDTH + x].is_none()
+                    || (y.max(1) - 1..=(y + 1).min(HEIGHT - 1)).all(|ny| {
+                        (x.max(1) - 1..=(x + 1).min(WIDTH - 1))
+                            .all(|nx| !other[ny / 8 * CELLS_X + nx / 8] || hud[ny * WIDTH + nx].is_none())
+                    })
+            })
+        })
+    })
+}
+
+/// Cuts from a larger piece the words of a line it touches only by the reach
+/// that groups cells: `daytona`'s "COIN(S)", right above the SEGA logo, is
+/// part of "INSERT COIN(S)". Words whose pixels touch the rest stay in it,
+/// and so does a line across most of the screen, which is centred with it.
+fn cut_words(
+    hud: &[Option<[u8; 3]>],
+    mut pieces: Vec<Vec<usize>>,
+    across_split: &dyn Fn(i32, i32, i32) -> bool,
+) -> Vec<Vec<usize>> {
+    let mut rows: Vec<_> = pieces.iter().map(|p| cell_rows(p)).collect();
+    let cut = |piece: &[usize], (band, line): ((i32, i32), (i32, i32))| {
+        let (word, rest): (Vec<usize>, Vec<usize>) = piece.iter().partition(|&&c| {
+            (band.0..=band.1).contains(&((c / CELLS_X) as i32)) && (line.0..=line.1).contains(&((c % CELLS_X) as i32))
+        });
+        (!word.is_empty() && !rest.is_empty() && apart(hud, &word, &rest)).then_some((word, rest))
+    };
+    // (Each cut makes a piece; a frame has few.)
+    let mut i = 0;
+    while i < pieces.len() && pieces.len() < CELLS_X {
+        let mut again = false;
+        for k in 0..pieces.len() {
+            if i == k {
+                continue;
+            }
+            let Some(at) = same_line(hud, &rows[i], &rows[k], STYLE_GAP, across_split) else { continue };
+            if at.1 .1 - at.1 .0 + 1 >= FULL_WIDTH_CELLS {
+                continue;
+            }
+            for p in [i, k] {
+                if let Some((word, rest)) = cut(&pieces[p], at) {
+                    (rows[p], pieces[p]) = (cell_rows(&rest), rest);
+                    rows.push(cell_rows(&word));
+                    pieces.push(word);
+                    again = true;
+                }
+            }
+            if again {
+                break;
+            }
+        }
+        i = if again { 0 } else { i + 1 };
+    }
+    pieces
+}
+
+/// Cuts what hangs under a table from a piece of it: the cells below pixel
+/// row `bottom`, where no pixel of them touches the rest, as pieces of their
+/// own (`vstriker`'s logo and copyright line, two cells under its ranking).
+fn cut_below(hud: &[Option<[u8; 3]>], piece: &mut Vec<usize>, bottom: usize) -> Vec<Vec<usize>> {
+    let (below, rest): (Vec<usize>, Vec<usize>) = piece.iter().partition(|&&c| c / CELLS_X * 8 > bottom);
+    if below.is_empty() || rest.is_empty() || !apart(hud, &below, &rest) {
+        return Vec::new();
+    }
+    *piece = rest;
+    let mut left = below;
+    let mut out = Vec::new();
+    while let Some(start) = left.pop() {
+        let (mut members, mut k) = (vec![start], 0);
+        while k < members.len() {
+            let (x, y) = (members[k] % CELLS_X, members[k] / CELLS_X);
+            let (near, far): (Vec<usize>, Vec<usize>) =
+                left.iter().partition(|&&c| (c % CELLS_X).abs_diff(x) <= 2 && (c / CELLS_X).abs_diff(y) <= 2);
+            members.extend(near);
+            left = far;
+            k += 1;
+        }
+        out.push(members);
+    }
+    out
+}
+
+/// Puts the pieces of `k`'s group into `i`'s.
+fn join_groups(group: &mut [usize], i: usize, k: usize) {
+    let (from, to) = (group[k], group[i]);
+    group.iter_mut().filter(|g| **g == from).for_each(|g| *g = to);
+}
+
+/// The cell columns and rows (first, last, first, last) of a piece.
+fn cell_box(rows: &[(i32, i32, i32)]) -> (i32, i32, i32, i32) {
+    rows.iter()
+        .fold((i32::MAX, i32::MIN, i32::MAX, i32::MIN), |e, r| (e.0.min(r.1), e.1.max(r.2), e.2.min(r.0), e.3.max(r.0)))
+}
+
+/// Joins the pieces that are one line of text in one style, whatever its
+/// height ([`same_line`]: "RING OUT", a clock whose 1 leaves a gap); the lines
+/// of a panel in one style, one above the other (with `stacks`); a pair of
+/// panels ([`mirrored`]); and the parts of a table ([`join_tables`]). With
+/// each piece come the cell columns it is placed by: its own; all of the
+/// screen, so that it is centred, for a table wider than a third, or a line
+/// as wide whose words would otherwise part (with the labels above it);
+/// and for a narrower line whose words would part, its first word's, so that a
+/// label does not move as the number after it, or a line over it, changes.
+fn join_by_style(
+    hud: &[Option<[u8; 3]>],
+    pieces: Vec<Vec<usize>>,
+    stacks: bool,
+    across_split: &dyn Fn(i32, i32, i32) -> bool,
+) -> (Vec<Vec<usize>>, Vec<(i32, i32)>) {
+    let mut pieces = cut_words(hud, pieces, across_split);
+    let mut group: Vec<usize> = (0..pieces.len()).collect();
+    let tables = join_tables(hud, &mut pieces, &mut group);
+    let n = pieces.len();
+    let rows: Vec<_> = pieces.iter().map(|p| cell_rows(p)).collect();
+    let bounds: Vec<_> = rows.iter().map(|r| cell_box(r)).collect();
+    let boxes: Vec<_> = pieces.iter().map(|p| pixel_box(hud, p)).collect();
+    let union = |a: (i32, i32), b: (i32, i32)| (a.0.min(b.0), a.1.max(b.1));
+    // Per piece: the line it is on, and the cell columns of the line's first
+    // word (on the line's own rows).
+    let (mut line, mut first) = (vec![None::<(i32, i32)>; n], vec![None::<(i32, i32)>; n]);
+    // Words that only this joins: `join_text_lines` keeps small text over
+    // small gaps together, and places it by the line's own centre.
+    let mut parted = vec![false; n];
+    let tall = |i: usize| bounds[i].3 - bounds[i].2 + 1 > LINE_ROWS;
+    let mut centred = vec![false; n];
+    tables.iter().for_each(|&t| centred[t] = true);
+    let mut colours: Vec<Option<Colours>> = vec![None; n];
+    for i in 0..n {
+        for k in (0..n).filter(|&k| k != i) {
+            let (a, b) = (bounds[i], bounds[k]);
+            if let Some((band, at)) = same_line(hud, &rows[i], &rows[k], STYLE_GAP, across_split) {
+                let most = if tall(i) || tall(k) { TALL_GAP } else { WORD_GAP };
+                let on_line = |p: usize| {
+                    let r = rows[p].iter().filter(|r| (band.0..=band.1).contains(&r.0));
+                    r.map(|r| (r.1, r.2)).reduce(union).unwrap()
+                };
+                first[i] = Some(on_line(i));
+                let far = (tall(i) && tall(k)) || on_line(k).0 - on_line(i).1 - 1 > most;
+                for p in [i, k] {
+                    parted[p] |= far;
+                    line[p] = Some(line[p].map_or(at, |l| (l.0.min(at.0), l.1.max(at.1))));
+                }
+                join_groups(&mut group, i, k);
+            }
+            let over = a.1.min(b.1) - a.0.max(b.0) + 1;
+            let stacked =
+                stacks && b.2 > a.3 && b.2 - a.3 - 1 <= COLUMN_GAP && 2 * over >= (a.1 - a.0 + 1).min(b.1 - b.0 + 1);
+            let pair = mirrored(boxes[i], boxes[k]);
+            if stacked || pair {
+                for p in [i, k] {
+                    colours[p].get_or_insert_with(|| piece_colours(hud, &pieces[p]));
+                }
+                let (Some(ca), Some(cb)) = (&colours[i], &colours[k]) else { continue };
+                if alike(ca, cb, if pair { STYLE_SHARE } else { STACK_SHARE }) {
+                    if pair {
+                        (line[i], line[k]) = (Some((a.0, b.1)), Some((a.0, b.1)));
+                        (parted[i], parted[k]) = (true, true);
+                    }
+                    join_groups(&mut group, i, k);
+                }
+            }
+        }
+    }
+    let third = |i: usize| third_of((bounds[i].0 + bounds[i].1 + 1) as f32 * 4.0);
+    for g in 0..n {
+        // A line wider than a third whose words would part: centred, with
+        // the labels right above it.
+        let words: Vec<usize> = (0..n).filter(|&i| group[i] == g && line[i].is_some()).collect();
+        let Some(at) = words.iter().filter_map(|&i| line[i]).reduce(union) else { continue };
+        let apart = words.iter().any(|&i| parted[i]) && words.iter().any(|&i| third(i) != third(words[0]));
+        if at.1 - at.0 + 1 < THIRD_CELLS || !apart {
+            continue;
+        }
+        centred[words[0]] = true;
+        let top = words.iter().map(|&i| bounds[i].2).min().unwrap();
+        for (i, b) in bounds.iter().enumerate() {
+            let over = (2 * at.0..=2 * at.1).contains(&(b.0 + b.1));
+            if over && b.2 < top && b.3 <= top && top - b.3 - 1 <= COLUMN_GAP {
+                join_groups(&mut group, words[0], i);
+            }
+        }
+    }
+    let (mut out, mut columns) = (Vec::new(), Vec::new());
+    for g in 0..n {
+        let mine: Vec<usize> = (0..n).filter(|&i| group[i] == g).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let whole = mine.iter().map(|&i| (bounds[i].0, bounds[i].1)).reduce(union).unwrap();
+        columns.push(if mine.iter().any(|&i| centred[i]) {
+            WHOLE
+        } else {
+            // A line that would part goes with its first word, a label mostly.
+            let word = mine.iter().filter(|&&i| parted[i]).filter_map(|&i| first[i]).min_by_key(|w| w.0);
+            word.unwrap_or(whole)
+        });
+        out.push(mine.iter().flat_map(|&i| pieces[i].iter().copied()).collect());
+    }
+    (out, columns)
+}
+
+/// Joins the parts of the tables in a frame (rankings, mostly) in `group`:
+/// pieces one above the other with a common left or right edge, columns with
+/// lines at the same heights, and what lies among or right above them (the
+/// columns' heads). What only hangs under a table is cut from it. Returns a
+/// piece of each table wider than a third of the screen.
+fn join_tables(hud: &[Option<[u8; 3]>], pieces: &mut Vec<Vec<usize>>, group: &mut Vec<usize>) -> Vec<usize> {
+    let boxes: Vec<_> = pieces.iter().map(|p| pixel_box(hud, p)).collect();
+    // Rows with a common edge, each at most a line's height under the last.
+    for side in [0, 2] {
+        for i in 0..pieces.len() {
+            let mut run = vec![i];
+            while let Some(k) = (0..pieces.len())
+                .filter(|&k| {
+                    let (a, b) = (boxes[*run.last().unwrap()], boxes[k]);
+                    TABLE_LINE.contains(&(b[3] + 1 - b[1]))
+                        && TABLE_LINE.contains(&(boxes[i][3] + 1 - boxes[i][1]))
+                        && b[side].abs_diff(boxes[i][side]) <= STYLE_EDGE
+                        && b[1] > a[3]
+                        && b[1] - a[3] <= *TABLE_LINE.end()
+                })
+                .min_by_key(|&k| boxes[k][1])
+            {
+                run.push(k);
+            }
+            if run.len() >= TABLE_LINES {
+                run.iter().for_each(|&k| join_groups(group, i, k));
+            }
+        }
+    }
+    let cells = |group: &[usize], pieces: &[Vec<usize>], g: usize| -> Vec<usize> {
+        (0..pieces.len()).filter(|&i| group[i] == g).flat_map(|i| pieces[i].iter().copied()).collect()
+    };
+    let lines: Vec<(usize, Vec<(usize, usize)>)> = (0..pieces.len())
+        .filter(|&g| group.contains(&g))
+        .map(|g| (group.iter().position(|&x| x == g).unwrap(), text_lines(hud, &cells(group, pieces, g))))
+        .filter(|(_, l)| l.len() >= TABLE_LINES)
+        .collect();
+    // Beside such a column two lines are enough, if they share an edge: the
+    // rest of theirs may be under another text (`hotd`'s ranking, whose last
+    // rows the credits message covers as it blinks).
+    let level =
+        |a: (usize, usize), b: (usize, usize)| a.0.abs_diff(b.0) <= STYLE_EDGE && a.1.abs_diff(b.1) <= STYLE_EDGE;
+    let mut beside: Vec<(usize, usize, (usize, usize))> = Vec::new();
+    for (p, column) in &lines {
+        let at = |i: usize| column.iter().position(|&l| level(l, (boxes[i][1], boxes[i][3])));
+        for i in (0..pieces.len()).filter(|&i| group[i] != group[*p]) {
+            for k in (i + 1..pieces.len()).filter(|&k| group[k] != group[*p]) {
+                let edge = [0, 2].iter().any(|&side| boxes[i][side].abs_diff(boxes[k][side]) <= STYLE_EDGE);
+                if let (true, Some(a), Some(b)) = (edge, at(i), at(k)) {
+                    if a != b {
+                        let rows = (column[0].0, column[column.len() - 1].1);
+                        beside.extend([(*p, i, rows), (*p, k, rows)]);
+                    }
+                }
+            }
+        }
+    }
+    // Per table: a piece of it, and the pixel rows its lines are in.
+    let mut tables: Vec<(usize, (usize, usize))> = Vec::new();
+    for (i, (p, a)) in lines.iter().enumerate() {
+        for (q, b) in &lines[i + 1..] {
+            let matched: Vec<_> = a.iter().filter(|&&l| b.iter().any(|&m| level(l, m))).collect();
+            if matched.len() >= TABLE_LINES {
+                join_groups(group, *p, *q);
+                tables.push((*p, (matched[0].0, matched[matched.len() - 1].1)));
+            }
+        }
+    }
+    for (p, i, at) in beside {
+        join_groups(group, p, i);
+        tables.push((p, at));
+    }
+    let mut wide = Vec::new();
+    for g in 0..pieces.len() {
+        let mine = tables.iter().filter(|t| group[t.0] == g).map(|t| t.1);
+        let Some((top, bottom)) = mine.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))) else { continue };
+        for i in (0..pieces.len()).filter(|&i| group[i] == g).collect::<Vec<_>>() {
+            for part in cut_below(hud, &mut pieces[i], bottom) {
+                group.push(pieces.len());
+                pieces.push(part);
+            }
+        }
+        let (top, bottom) = ((top / 8) as i32, (bottom / 8) as i32);
+        let extent = |group: &[usize], pieces: &[Vec<usize>]| cell_box(&cell_rows(&cells(group, pieces, g)));
+        loop {
+            let e = extent(group, pieces);
+            let joins = |i: usize| {
+                let b = cell_box(&cell_rows(&pieces[i]));
+                let among = (2 * e.0..=2 * e.1).contains(&(b.0 + b.1)) && (2 * top..=2 * bottom).contains(&(b.2 + b.3));
+                let line = (b.3 - b.2) * 8 < *TABLE_LINE.end() as i32;
+                let head = line && b.3 < top && top - b.3 - 1 <= COLUMN_GAP && b.0 <= e.1 && b.1 >= e.0;
+                // Next to it within its rows: a column without blank rows, a
+                // mark at the end of a row (`daytona`'s times, "TA" and "R").
+                let next = b.2 >= top - 1 && b.3 <= bottom + 1 && (b.0 - e.1 - 1).max(e.0 - b.1 - 1) <= STYLE_GAP;
+                among || head || next
+            };
+            let Some(i) = (0..pieces.len()).find(|&i| group[i] != g && joins(i)) else { break };
+            let from = group[i];
+            group.iter_mut().filter(|x| **x == from).for_each(|x| *x = g);
+        }
+        let e = extent(group, pieces);
+        if e.1 - e.0 + 1 >= THIRD_CELLS {
+            wide.push(group.iter().position(|&x| x == g).unwrap());
+        }
+    }
+    wide
+}
+
 /// Joins the pieces that are words of one line: pieces at most
 /// [`LINE_ROWS`] cell rows tall that both have cells on one cell row, with at
 /// most [`WORD_GAP`] blank cells between them there, so that a line gets one
@@ -1864,26 +2613,23 @@ const FULL_WIDTH_CELLS: i32 = 40;
 /// middle and stays put. Pieces on either side of the HUD split
 /// ([`View::hud_split`]) are never joined.
 fn join_text_lines(
+    hud: &[Option<[u8; 3]>],
     pieces: Vec<Vec<usize>>,
+    columns: &[(i32, i32)],
     split_cell: i32,
     split_rows: i32,
     crossing: &[bool],
 ) -> Vec<(Vec<usize>, (i32, i32))> {
     // Per piece and cell row: the first and last cell column it has there.
-    let spans: Vec<Vec<(i32, i32, i32)>> = pieces
-        .iter()
-        .map(|m| {
-            let mut rows: Vec<(i32, i32, i32)> = Vec::new();
-            for &c in m {
-                let (x, y) = ((c % CELLS_X) as i32, (c / CELLS_X) as i32);
-                match rows.iter_mut().find(|r| r.0 == y) {
-                    Some(r) => (r.1, r.2) = (r.1.min(x), r.2.max(x)),
-                    None => rows.push((y, x, x)),
-                }
-            }
-            rows
-        })
-        .collect();
+    let spans: Vec<Vec<(i32, i32, i32)>> = pieces.iter().map(|m| cell_rows(m)).collect();
+    // A word beside a tall piece in other colours that is on a line of its
+    // own, however far its other words are (`desert`'s "SCORE       0", next
+    // to the compass).
+    let own_line = |word: usize, tall: usize| {
+        let on_line = |a: usize, b: usize| same_line(hud, &spans[a], &spans[b], MATE_GAP, &|_, _, _| false).is_some();
+        colour_share(&piece_colours(hud, &pieces[word]), &piece_colours(hud, &pieces[tall])) < STYLE_SHARE
+            && (0..pieces.len()).any(|k| k != word && k != tall && (on_line(k, word) || on_line(word, k)))
+    };
     let tall = |s: &Vec<(i32, i32, i32)>| {
         let (lo, hi) = s.iter().fold((i32::MAX, i32::MIN), |(a, b), r| (a.min(r.0), b.max(r.0)));
         let (x0, x1) = s.iter().fold((i32::MAX, i32::MIN), |(a, b), r| (a.min(r.1), b.max(r.2)));
@@ -1930,7 +2676,7 @@ fn join_text_lines(
                     gap <= reach && !across_split
                 })
             });
-            if near {
+            if near && (tall_i == tall_j || !if tall_i { own_line(j, i) } else { own_line(i, j) }) {
                 let (ri, rj) = (find(&mut root, i), find(&mut root, j));
                 root[rj] = ri;
             }
@@ -1940,25 +2686,9 @@ fn join_text_lines(
     // columns: when a join leaves two pieces of one column in different
     // thirds although they were in the same third on their own, the lines
     // they belong to are taken apart again, until no column is broken.
-    let third = |x0: i32, x1: i32| {
-        let mid = ((x0 + x1 + 1) * 4) as f32;
-        if mid < WIDTH as f32 / 3.0 {
-            0
-        } else if mid > WIDTH as f32 * 2.0 / 3.0 {
-            2
-        } else {
-            1
-        }
-    };
-    let bounds: Vec<(i32, i32, i32, i32)> = spans
-        .iter()
-        .map(|s| {
-            s.iter().fold((i32::MAX, i32::MIN, i32::MAX, i32::MIN), |(x0, x1, y0, y1), r| {
-                (x0.min(r.1), x1.max(r.2), y0.min(r.0), y1.max(r.0))
-            })
-        })
-        .collect();
-    let own: Vec<i32> = bounds.iter().map(|b| third(b.0, b.1)).collect();
+    let third = |x0: i32, x1: i32| third_of(((x0 + x1 + 1) * 4) as f32);
+    let bounds: Vec<_> = spans.iter().map(|s| cell_box(s)).collect();
+    let own: Vec<usize> = columns.iter().map(|b| third(b.0, b.1)).collect();
     // The cell columns a line goes by: all of it, or, when it holds a tall
     // piece (a logo, two stacked lines), the widest such piece alone, so a
     // word that joins a tall piece follows it and does not move it (Daytona's
@@ -1969,13 +2699,15 @@ fn join_text_lines(
         let mut big: Vec<Option<usize>> = vec![None; pieces.len()];
         for i in 0..pieces.len() {
             let r = find(root, i);
-            all[r] = (all[r].0.min(bounds[i].0), all[r].1.max(bounds[i].1));
+            all[r] = (all[r].0.min(columns[i].0), all[r].1.max(columns[i].1));
             let width = |k: usize| bounds[k].1 - bounds[k].0;
             if talls[i] && big[r].is_none_or(|k| width(i) > width(k)) {
                 big[r] = Some(i);
             }
         }
-        (0..pieces.len()).map(|r| big[r].map_or(all[r], |k| (bounds[k].0, bounds[k].1))).collect::<Vec<(i32, i32)>>()
+        // (A line or table centred for its width stays so beside anything.)
+        let of = |r: usize| if all[r] == WHOLE { WHOLE } else { big[r].map_or(all[r], |k| columns[k]) };
+        (0..pieces.len()).map(of).collect::<Vec<(i32, i32)>>()
     };
     loop {
         let extent = extents(&mut root);
@@ -2022,12 +2754,27 @@ fn join_text_lines(
 /// that go with it (`HudLayout::anchor`) both take it from here, so a
 /// polygon frame and the tiles round the same way and stay together.
 fn third_offset(view: &View, mid: f32) -> usize {
-    if mid < WIDTH as f32 / 3.0 {
+    match third_of(mid) {
+        0 => 0,
+        1 => view.pad.round() as usize,
+        _ => (2.0 * view.pad).round() as usize,
+    }
+}
+
+/// How far (game pixels) past the middle third's edges an element's centre
+/// still counts as in the middle: half a cell, so what a game puts right at
+/// the edge (`rchase2`'s credit line with another line over it, `skisuprg`'s
+/// row of three buttons, a message in `vcop2`) stays with its neighbours.
+const THIRD_MARGIN: f32 = 4.0;
+
+/// The third of the screen game x `mid` is in: 0, 1 or 2 from the left.
+fn third_of(mid: f32) -> usize {
+    if mid < WIDTH as f32 / 3.0 - THIRD_MARGIN {
         0
-    } else if mid > WIDTH as f32 * 2.0 / 3.0 {
-        (2.0 * view.pad).round() as usize
+    } else if mid > WIDTH as f32 * 2.0 / 3.0 + THIRD_MARGIN {
+        2
     } else {
-        view.pad.round() as usize
+        1
     }
 }
 
@@ -2049,7 +2796,8 @@ fn hud_shifts(hud: &[Option<[u8; 3]>], view: &View, has_3d: bool) -> Vec<usize> 
 
 /// Where the 2D HUD elements of a frame are and how far each moves in a
 /// wide view with the HUD at the edges, so 3D polygons that belong to an
-/// element (a needle on a dial) can move with it.
+/// element (a needle on a dial) can move with it. For the view
+/// [`frame_view`] gives, as all that draws the frame.
 #[derive(Clone, Debug, Default)]
 pub struct HudLayout {
     /// Element bounding boxes (x0, y0, x1, y1) in game pixels, and the
@@ -2070,7 +2818,7 @@ impl HudLayout {
     /// Whether `view` moves any polygons with the HUD (else the layout is
     /// empty, and `new` and `with_planes` cost nothing).
     pub fn needed(view: &View) -> bool {
-        view.hud == Hud::Edges && view.pad > 0.0 && view.hud_element_windows != 0
+        view.hud == Hud::Edges && view.pad > 0.0 && (view.hud_element_windows != 0 || view.hud_depths[0] != 0)
     }
 
     /// [`HudLayout::new`] from the frame's [`Planes`].
@@ -2105,11 +2853,113 @@ impl HudLayout {
             .map_or(0.0, |&(_, dx)| dx)
     }
 
-    /// Move the polygons in `view`'s element HUD windows with the HUD element each
+    /// Shift for a HUD model with box `b`: that of the 2D element its centre
+    /// is in, else that of the elements whose centres it covers (a bar longer
+    /// than its label) when they agree, else none.
+    fn shift_under(&self, b: Box2) -> f32 {
+        let (x, y) = centre(b);
+        if self.boxes.iter().any(|(e, _)| within(*e, (x, y))) {
+            return self.shift_at(x, y);
+        }
+        self.shift_where(|e| within(b, centre(e))).unwrap_or(0.0)
+    }
+
+    /// The shift of the elements whose box `is` picks: None when there are
+    /// none, or they move apart.
+    fn shift_where(&self, is: impl Fn(Box2) -> bool) -> Option<f32> {
+        let mut picked = self.boxes.iter().filter(|(e, _)| is(*e)).map(|&(_, dx)| dx);
+        let first = picked.next()?;
+        picked.all(|dx| dx == first).then_some(first)
+    }
+
+    /// Move the HUD models at `view`'s listed depths ([`View::hud_depths`]).
+    /// A model is one object block's polygons at the depth, and is a HUD one
+    /// when any of them is exactly flat to the screen: scenery reaches such a
+    /// depth only tilted, or by a rare chance. It moves whole, by its box, or
+    /// by its window's clip box where that is smaller than the screen (a
+    /// radar's lines run past its frame). One nearly as wide as the screen (a
+    /// fade) stays.
+    fn anchor_depths(&self, polys: &mut [crate::raster::Poly], view: &View) {
+        // The models placed so far: the box each had, and its shift.
+        let mut placed: Vec<(Box2, f32)> = Vec::new();
+        for &entry in view.hud_depths.iter().take_while(|&&e| e != 0) {
+            let entry = entry as usize;
+            let first = entry & ((1 << romset::HUD_DEPTH_SPAN_SHIFT) - 1);
+            let last = first + (entry >> romset::HUD_DEPTH_SPAN_SHIFT & 63);
+            let at = |p: &crate::raster::Poly| {
+                let k = p.key * 1000.0;
+                k > first as f32 - 0.5 && k < last as f32 + 0.5
+            };
+            // Per model: its box, and whether a polygon of it is flat.
+            let mut models = std::collections::BTreeMap::<(u32, usize), (Box2, bool)>::new();
+            for p in polys.iter().filter(|p| at(p)) {
+                let (m, flat) =
+                    models.entry((p.block, p.window)).or_insert(((f32::MAX, f32::MAX, f32::MIN, f32::MIN), false));
+                let (mut near, mut far) = (f32::MIN, f32::MAX);
+                for v in &p.points {
+                    *m = (m.0.min(v.x), m.1.min(v.y), m.2.max(v.x), m.3.max(v.y));
+                    (near, far) = (near.max(v.iz), far.min(v.iz));
+                }
+                *flat |= near - far <= near * FLAT_TOLERANCE;
+                if !full_width(p.clip) {
+                    *m = p.clip;
+                }
+            }
+            models.retain(|_, (b, flat)| *flat && b.2 - b.0 < WIDTH as f32 * HUD_MODEL_MAX_WIDTH);
+            // The part on the screen counts: a marker at a map's bottom edge
+            // may reach below it.
+            for (b, _) in models.values_mut() {
+                (b.1, b.3) = (b.1.clamp(0.0, HEIGHT as f32), b.3.clamp(0.0, HEIGHT as f32));
+            }
+            // Rounded as the tile layer rounds (`View::hud_x`).
+            let rounded = |dx: f32| if dx == 0.0 { 0.0 } else { dx + view.pad - view.pad.round() };
+            let area = |b: Box2| (b.2 - b.0) * (b.3 - b.1);
+            let shift = |b: Box2| {
+                match (entry & romset::HUD_DEPTH_THIRD != 0, entry & romset::HUD_DEPTH_BESIDE != 0) {
+                    (false, false) => return rounded(self.shift_under(b)),
+                    (false, true) => {
+                        let on = placed.iter().find(|(o, _)| area(*o) >= area(b) && within(*o, centre(b)));
+                        return on.map_or(0.0, |&(_, dx)| dx);
+                    }
+                    (true, _) => {}
+                }
+                let base = models
+                    .values()
+                    .map(|m| m.0)
+                    .filter(|&o| area(o) > area(b) && within(o, centre(b)))
+                    .max_by(|a, b| area(*a).total_cmp(&area(*b)))
+                    .unwrap_or(b);
+                // Beside a tile element, with it: the hearts next to `vcop`'s
+                // cylinder stay in the middle while a message joins them.
+                let beside = |e: Box2| {
+                    e.0 < base.2 + HUD_MODEL_REACH
+                        && base.0 < e.2 + HUD_MODEL_REACH
+                        && e.1 < base.3 + HUD_MODEL_REACH
+                        && base.1 < e.3 + HUD_MODEL_REACH
+                };
+                match self.shift_where(beside) {
+                    Some(dx) if entry & romset::HUD_DEPTH_BESIDE != 0 => rounded(dx),
+                    _ => third_offset(view, centre(base).0) as f32 - view.pad.round(),
+                }
+            };
+            let moves: std::collections::BTreeMap<_, _> = models.iter().map(|(k, m)| (*k, shift(m.0))).collect();
+            placed.extend(models.iter().map(|(k, m)| (m.0, moves[k])));
+            for p in polys.iter_mut().filter(|p| at(p)) {
+                if let Some(&dx) = moves.get(&(p.block, p.window)) {
+                    shift_poly(p, dx);
+                }
+            }
+        }
+    }
+
+    /// Move the polygons at `view`'s HUD depths, and those in its element HUD windows with the HUD element each
     /// lies in (a polygon in no element stays), before `raster::place`.
     pub fn anchor(&self, polys: &mut [crate::raster::Poly], view: &View) {
         if view.hud_element_windows & (1 << SCREEN_POLYS) != 0 {
             anchor_screen_polys(polys, view);
+        }
+        if view.hud_depths[0] != 0 && Self::needed(view) {
+            self.anchor_depths(polys, view);
         }
         if self.boxes.is_empty() {
             return;
@@ -2143,6 +2993,34 @@ impl HudLayout {
         }
     }
 }
+
+/// A box (x0, y0, x1, y1) in game pixels.
+type Box2 = (f32, f32, f32, f32);
+
+fn centre(b: Box2) -> (f32, f32) {
+    ((b.0 + b.2) / 2.0, (b.1 + b.3) / 2.0)
+}
+
+fn within(b: Box2, (x, y): (f32, f32)) -> bool {
+    x >= b.0 && x < b.2 && y >= b.1 && y < b.3
+}
+
+/// Whether a clip box spans the game's whole width.
+fn full_width(clip: Box2) -> bool {
+    clip.0 <= 1.0 && clip.2 >= WIDTH as f32 - 1.0
+}
+
+/// The largest spread of 1/z, as a share of it, over a polygon that is flat
+/// to the screen (HUD ones measure under it; tilted ones from 0.05 up).
+const FLAT_TOLERANCE: f32 = 1e-4;
+
+/// The share of the screen's width from which a model at a HUD depth is a
+/// fade or a backdrop, not a gauge.
+const HUD_MODEL_MAX_WIDTH: f32 = 0.75;
+
+/// How near (game pixels, a tile) a tile element is to a model for it to be
+/// beside it (`romset::hud_depth_beside`).
+const HUD_MODEL_REACH: f32 = 8.0;
 
 /// Sort depths under this count as 0 for [`SCREEN_POLYS`] (the map's are
 /// under 0.0005; the nearest scene polygon seen is at 0.04).
@@ -2202,7 +3080,7 @@ fn shift_poly(p: &mut crate::raster::Poly, dx: f32) {
     for h in &mut p.prev {
         h[0] += dx * h[2];
     }
-    if !(p.clip.0 <= 1.0 && p.clip.2 >= WIDTH as f32 - 1.0) {
+    if !full_width(p.clip) {
         p.clip.0 += dx;
         p.clip.2 += dx;
     }
@@ -2511,6 +3389,179 @@ mod tests {
         assert_eq!(r[0].points[0].x, 400.0);
     }
 
+    /// A HUD polygon: the box `b` at sort depth `key` in object block
+    /// `block`, its far edge `tilt` further away than its near one.
+    fn hud_quad(b: (f32, f32, f32, f32), key: f32, block: u32, tilt: f32) -> crate::raster::Poly {
+        use crate::raster::{Poly, SVtx};
+        let v = |x, y, iz| SVtx { x, y, iz, uz: 0.0, vz: 0.0 };
+        let (near, far) = (1.0 / key, (1.0 - tilt) / key);
+        Poly {
+            points: vec![v(b.0, b.1, near), v(b.2, b.1, near), v(b.2, b.3, far), v(b.0, b.3, far)],
+            key,
+            window: 1,
+            clip: (0.0, 0.0, 496.0, 384.0),
+            texture: None,
+            colour: [0; 3],
+            luma: 0,
+            checker: false,
+            header: [0; 4],
+            block,
+            at: 0,
+            shadow: false,
+            prev: Vec::new(),
+            lit: Vec::new(),
+            pixel: None,
+            lit_range: [0, 255],
+            fine: false,
+            lamp: None,
+        }
+    }
+
+    /// How far each of `polys` moves in a 21:9 view with the HUD at the
+    /// edges, for a game listing `entries` whose 2D HUD has a dial at the
+    /// bottom right, a label at the left and one in the middle.
+    fn depth_moves(entries: &[usize], polys: &[crate::raster::Poly], hud: Hud, aspect: f32) -> Vec<f32> {
+        let view = View::new(384, aspect, hud).with_hud_windows(&[], entries);
+        let layout = if HudLayout::needed(&view) {
+            let s = |mid: f32| third_offset(&view, mid) as f32 - view.pad;
+            let boxes = [(380.0, 280.0, 470.0, 380.0), (72.0, 256.0, 104.0, 272.0), (208.0, 256.0, 248.0, 272.0)];
+            HudLayout { boxes: boxes.map(|b| (b, s((b.0 + b.2) / 2.0))).to_vec() }
+        } else {
+            HudLayout::default()
+        };
+        let mut moved = polys.to_vec();
+        layout.anchor(&mut moved, &view);
+        moved.iter().zip(polys).map(|(m, p)| m.points[0].x - p.points[0].x).collect()
+    }
+
+    /// Models at a listed depth (`romset::hud_depth`) go with the element
+    /// they lie on; others at the depth, and other depths, stay.
+    #[test]
+    fn depth_models_move_with_their_element() {
+        let entries = [romset::hud_depth(1000, 1005), romset::hud_split(344, 96)];
+        let polys = [
+            hud_quad((420.0, 300.0, 440.0, 340.0), 1.0, 0, 0.0), // a needle on the dial
+            hud_quad((72.0, 258.0, 152.0, 270.0), 1.003, 1, 0.0), // a bar longer than its label
+            hud_quad((208.0, 258.0, 288.0, 270.0), 1.0, 2, 0.0), // one in the middle
+            hud_quad((10.0, 20.0, 150.0, 40.0), 1.0, 3, 0.0),    // on no element
+            hud_quad((420.0, 300.0, 440.0, 340.0), 1.0, 4, 0.05), // scenery: tilted
+            hud_quad((420.0, 300.0, 440.0, 340.0), 1.007, 5, 0.0), // another depth
+            hud_quad((0.0, 0.0, 496.0, 384.0), 1.0, 6, 0.0),     // a fade
+            hud_quad((420.0, 370.0, 440.0, 400.0), 1.0, 7, 0.0), // reaching below the screen
+        ];
+        let pad = View::new(384, 21.0 / 9.0, Hud::Edges).pad.round();
+        assert!(pad > 100.0);
+        let moves = depth_moves(&entries, &polys, Hud::Edges, 21.0 / 9.0);
+        assert_eq!(moves, [pad, -pad, 0.0, 0.0, 0.0, 0.0, 0.0, pad]);
+        // The split in the same list is read as before.
+        let view = View::new(384, 2.0, Hud::Edges).with_hud_windows(&[], &entries);
+        assert_eq!((view.hud_split, view.hud_element_windows), ((344, 96), 0));
+        // Nothing moves at 4:3 or with the HUD centred.
+        for (hud, aspect) in [(Hud::Edges, 4.0 / 3.0), (Hud::Center, 21.0 / 9.0)] {
+            assert_eq!(depth_moves(&entries, &polys, hud, aspect), [0.0; 8]);
+        }
+    }
+
+    /// At 16:9 the side is not a whole number of pixels: a centred model
+    /// stays where it is and a moved one goes by whole pixels, as tiles do.
+    #[test]
+    fn depth_models_round_as_the_tiles_do() {
+        let polys =
+            [hud_quad((208.0, 258.0, 288.0, 270.0), 1.0, 0, 0.0), hud_quad((420.0, 300.0, 440.0, 340.0), 1.0, 1, 0.0)];
+        let view = View::new(384, 16.0 / 9.0, Hud::Edges);
+        assert_ne!(view.pad, view.pad.round());
+        let moves = depth_moves(&[romset::hud_depth(1000, 1000)], &polys, Hud::Edges, 16.0 / 9.0);
+        assert!(moves[0].abs() < 1e-3, "{moves:?}");
+        let tiles = third_offset(&view, 425.0) as f32 - view.pad.round();
+        assert!((moves[1] - tiles).abs() < 1e-3, "{moves:?}");
+    }
+
+    /// A model moves whole, by its window's clip box when that is a part of
+    /// the screen, and takes that box with it (`motoraid`'s radar lines).
+    #[test]
+    fn clipped_depth_models_move_by_their_window() {
+        let mut lines = [
+            hud_quad((390.0, 200.0, 391.0, 300.0), 0.5, 0, 0.0),
+            hud_quad((300.0, 100.0, 301.0, 150.0), 0.5, 1, 0.0), // outside, its box is not
+        ];
+        lines.iter_mut().for_each(|p| p.clip = (380.0, 280.0, 470.0, 380.0));
+        let pad = View::new(384, 21.0 / 9.0, Hud::Edges).pad.round();
+        assert_eq!(depth_moves(&[romset::hud_depth(500, 500)], &lines, Hud::Edges, 21.0 / 9.0), [pad, pad]);
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges).with_hud_windows(&[], &[romset::hud_depth_third(500, 500)]);
+        HudLayout::default().anchor(&mut lines, &view);
+        assert_eq!((lines[1].clip.0, lines[1].clip.2), (380.0 + pad, 470.0 + pad));
+    }
+
+    /// Models with no element (`romset::hud_depth_third`) go by their own
+    /// third, tilted sides included when a face is flat, and a marker with
+    /// the map it is on.
+    #[test]
+    fn depth_models_move_by_their_third() {
+        let entries = [romset::hud_depth_third(1_168_750, 1_168_750), romset::hud_depth_third(128_000, 128_000)];
+        let polys = [
+            hud_quad((14.0, 300.0, 40.0, 330.0), 1168.75, 0, 0.0), // a cylinder's face
+            hud_quad((40.0, 290.0, 60.0, 300.0), 1168.75, 0, 0.05), // and its side
+            hud_quad((320.0, 20.0, 480.0, 150.0), 128.0, 1, 0.0),  // a map on the right
+            hud_quad((322.0, 60.0, 330.0, 70.0), 128.0, 2, 0.0),   // a marker in the middle third
+            hud_quad((200.0, 280.0, 300.0, 380.0), 128.0, 3, 0.0), // a dial in the middle
+        ];
+        let pad = View::new(384, 21.0 / 9.0, Hud::Edges).pad.round();
+        assert_eq!(depth_moves(&entries, &polys, Hud::Edges, 21.0 / 9.0), [-pad, -pad, pad, pad, 0.0]);
+    }
+
+    /// A `romset::hud_depth_on` model goes with the earlier entry's model it
+    /// is on, a full or an empty bar's fill alike; anything else at that
+    /// depth stays, over the bar too (the flash of a shot).
+    #[test]
+    fn depth_models_on_another_go_with_it() {
+        let entries = [romset::hud_depth_third(1_201_000, 1_201_000), romset::hud_depth_on(1_200_000, 1_200_000)];
+        let polys = [
+            hud_quad((18.0, 52.0, 98.0, 62.0), 1201.0, 0, 0.0),
+            hud_quad((18.0, 52.0, 20.0, 62.0), 1200.0, 1, 0.0),
+            hud_quad((18.0, 52.0, 98.0, 62.0), 1200.0, 2, 0.0),
+            hud_quad((110.0, 157.0, 169.0, 217.0), 1200.0, 3, 0.0),
+            hud_quad((28.0, 27.0, 88.0, 87.0), 1200.0, 4, 0.0),
+        ];
+        let pad = View::new(384, 21.0 / 9.0, Hud::Edges).pad.round();
+        assert_eq!(depth_moves(&entries, &polys, Hud::Edges, 21.0 / 9.0), [-pad, -pad, -pad, 0.0, 0.0]);
+    }
+
+    /// A `romset::hud_depth_beside` model goes with the element beside it:
+    /// `vcop`'s cylinder stays by hearts that a message keeps in the middle.
+    /// Between elements that move apart it goes by its own third, as a
+    /// `romset::hud_depth_third` one always does.
+    #[test]
+    fn depth_models_keep_to_a_neighbour_when_asked() {
+        let view = |entry| View::new(384, 21.0 / 9.0, Hud::Edges).with_hud_windows(&[], &[entry]);
+        let beside = view(romset::hud_depth_beside(1_170_000, 1_170_000));
+        let third = view(romset::hud_depth_third(1_170_000, 1_170_000));
+        let view = beside;
+        let pad = view.pad.round();
+        let hearts = ((72.0, 184.0, 416.0, 344.0), pad - view.pad);
+        let coins = ((16.0, 340.0, 200.0, 370.0), -view.pad);
+        let moved = |view: &View, boxes: Vec<(Box2, f32)>| {
+            let mut p = [hud_quad((5.0, 273.0, 72.0, 340.0), 1170.0, 0, 0.0)];
+            HudLayout { boxes }.anchor(&mut p, view);
+            p[0].points[0].x - 5.0
+        };
+        assert!(moved(&beside, vec![hearts]).abs() < 1e-3);
+        assert_eq!(moved(&third, vec![hearts]), -pad);
+        assert_eq!(moved(&beside, vec![coins]), -pad);
+        assert_eq!(moved(&beside, vec![hearts, coins]), -pad);
+        assert_eq!(moved(&beside, vec![((90.0, 273.0, 200.0, 340.0), 0.0)]), -pad);
+    }
+
+    /// Every game's depth entries fit the view, and no other entry is read
+    /// as one.
+    #[test]
+    fn every_games_depth_entries_fit() {
+        for g in romset::games::ALL {
+            let listed = g.hud_element_windows.iter().filter(|&&w| w >= romset::HUD_DEPTH).count();
+            let view = View::native().with_hud_windows(g.hud_windows, g.hud_element_windows);
+            assert_eq!(view.hud_depths.iter().filter(|&&d| d != 0).count(), listed, "{}", g.id);
+        }
+    }
+
     /// The fine-rows selection ([`FINE_ROWS`]) keeps HUD pieces one blank
     /// cell row apart in separate elements (`daytona`'s radar corners under
     /// the POSITION box); without it they are one element and move alike.
@@ -2638,29 +3689,30 @@ mod tests {
     #[test]
     fn a_table_keeps_its_columns() {
         let mut hud = vec![None; WIDTH * HEIGHT];
-        let mut fill = |cx: usize, cy: usize| {
+        let mut fill = |cx: usize, cy: usize, colour: [u8; 3]| {
             for y in cy * 8..cy * 8 + 8 {
                 for x in cx * 8..cx * 8 + 8 {
-                    hud[y * WIDTH + x] = Some([255, 255, 255]);
+                    hud[y * WIDTH + x] = Some(colour);
                 }
             }
         };
-        // Rank at cells 17..=19 (left third), name two cells on from 22:
-        // rows at 10 and 14 have a 3-cell name (joined centre in the
-        // middle third), the row at 18 a 2-cell one (joined centre left).
-        for (cy, last) in [(10, 24), (14, 24), (18, 23)] {
-            for cx in 17..=19 {
-                fill(cx, cy);
+        // Rank at cells 16..=18 (left third), name two cells on from 21:
+        // the row at 10 has a 4-cell name (joined centre in the middle
+        // third), the row at 14 a 2-cell one (joined centre left). (Three
+        // rows are a table, one piece: `a_table_is_centred_whole`.)
+        for (cy, last) in [(10, 24), (14, 22)] {
+            for cx in 16..=18 {
+                fill(cx, cy, [255, 255, 255]);
             }
-            for cx in 22..=last {
-                fill(cx, cy);
+            for cx in 21..=last {
+                fill(cx, cy, GOLD);
             }
         }
         let view = View::new(1080, 16.0 / 9.0, Hud::Edges);
         let els = hud_elements(&hud, &view);
         let shift_of = |cx: usize, cy: usize| els.iter().find(|(m, _)| m.contains(&(cy * CELLS_X + cx))).unwrap().1;
-        for cy in [10, 14, 18] {
-            assert_eq!(shift_of(18, cy), 0, "rank of row {cy}");
+        for cy in [10, 14] {
+            assert_eq!(shift_of(17, cy), 0, "rank of row {cy}");
             assert_eq!(shift_of(22, cy), view.pad.round() as usize, "name of row {cy}");
         }
     }
@@ -2767,6 +3819,292 @@ mod tests {
         }
         assert_eq!(hud_elements(&pos, &split).len(), 2);
         assert_eq!(hud_elements(&pos, &view).len(), 1);
+    }
+
+    /// A made-up HUD: per word its cells (first and last column, first and
+    /// last row) and colour. Returns how far each moves at 21:9 (-1 to the
+    /// left edge, 0 in the middle, 1 to the right).
+    fn word_moves(words: &[([usize; 4], [u8; 3])]) -> Vec<i32> {
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        for &([x0, x1, y0, y1], colour) in words {
+            for y in y0 * 8..(y1 + 1) * 8 {
+                for x in x0 * 8..((x1 + 1) * 8).min(WIDTH) {
+                    // (Letters have holes.)
+                    if (x % 8, y % 8) != (3, 3) {
+                        hud[y * WIDTH + x] = Some(colour);
+                    }
+                }
+            }
+        }
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges);
+        let elements = hud_elements(&hud, &view);
+        let pad = view.pad.round() as i32;
+        words
+            .iter()
+            .map(|&([x0, _, y0, _], _)| {
+                let e = elements.iter().find(|(m, _)| m.contains(&(y0 * CELLS_X + x0))).unwrap();
+                (e.1 as i32 - pad) / pad
+            })
+            .collect()
+    }
+
+    const RED: [u8; 3] = [255, 16, 16];
+    const BLUE: [u8; 3] = [0, 80, 255];
+    const GOLD: [u8; 3] = [255, 200, 0];
+
+    /// Tall words of one line in one style ("RING OUT", a clock whose 1
+    /// leaves a gap) stay together, in the middle when the line is wider than
+    /// a third. Other colours or a wide gap are other labels.
+    #[test]
+    fn a_line_in_one_style_stays_together() {
+        let ring = ([10, 31, 20, 26], RED);
+        assert_eq!(word_moves(&[ring, ([34, 52, 20, 26], RED)]), [0, 0]);
+        // Alone, or beside another colour, OUT goes to the right.
+        assert_eq!(word_moves(&[([34, 52, 20, 26], RED)]), [1]);
+        assert_eq!(word_moves(&[([8, 16, 20, 26], RED), ([20, 46, 20, 26], BLUE)]), [-1, 0]);
+        // A gap of seven cells (TIME, POSITION).
+        assert_eq!(word_moves(&[([8, 16, 1, 7], RED), ([24, 34, 1, 7], RED)]), [-1, 0]);
+    }
+
+    /// A short line goes where its first word, the label, goes: `rchase2`'s
+    /// "CREDIT      0", with or without the blinking INSERT over it.
+    #[test]
+    fn a_label_and_its_number_do_not_blink_apart() {
+        let credit = [([32, 42, 45, 46], GOLD), ([49, 50, 45, 46], GOLD)];
+        assert_eq!(word_moves(&credit), [0, 0]);
+        assert_eq!(word_moves(&[credit[0], credit[1], ([32, 46, 43, 44], GOLD)]), [0, 0, 0]);
+    }
+
+    /// A line whose words stay together over small gaps anyway goes by its
+    /// own centre, however wide it is (`zerogun`'s names at the edges).
+    #[test]
+    fn a_wide_line_with_small_gaps_keeps_its_edge() {
+        assert_eq!(word_moves(&[([4, 11, 6, 7], BLUE), ([14, 29, 6, 7], BLUE)]), [-1, -1]);
+    }
+
+    /// Part of a line that is only near a block belongs to the line:
+    /// `daytona`'s "INSERT COIN(S)" right above the SEGA logo.
+    #[test]
+    fn words_are_cut_from_the_block_beside_them() {
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        let mut fill = |x: std::ops::Range<usize>, y: std::ops::Range<usize>, c| {
+            y.for_each(|y| x.clone().for_each(|x| hud[y * WIDTH + x] = Some(c)));
+        };
+        fill(131..223, 304..327, GOLD);
+        fill(264..350, 304..327, GOLD);
+        fill(352..480, 330..372, BLUE);
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges);
+        let elements = hud_elements(&hud, &view);
+        let to = |x: usize, y: usize| elements.iter().find(|(m, _)| m.contains(&(y / 8 * CELLS_X + x / 8))).unwrap().1;
+        let pad = view.pad.round() as usize;
+        assert_eq!((to(140, 310), to(270, 310), to(400, 350)), (pad, pad, 2 * pad));
+    }
+
+    /// A number beside a tall block in other colours, on a line with a label
+    /// further off, goes with the label (`desert`'s "SCORE       0", two
+    /// cells from the compass).
+    #[test]
+    fn a_number_goes_with_its_label_not_the_block_beside_it() {
+        let words = [([3, 7, 1, 2], GOLD), ([18, 18, 1, 2], GOLD), ([21, 40, 0, 10], BLUE)];
+        let moves = word_moves(&words);
+        assert_eq!((moves[0], moves[2]), (-1, 0));
+        assert_eq!(moves[1], -1);
+    }
+
+    /// A ranking wider than a third is centred whole: columns with lines at
+    /// the same heights, their heads, and a mark at the end of a row. What is
+    /// under it (`vstriker`'s logo) is not part of it.
+    #[test]
+    fn a_table_is_centred_whole() {
+        let mut words = Vec::new();
+        for row in 0..4 {
+            let y = 14 + 5 * row;
+            words.push(([4, 7, y, y + 1], RED));
+            words.push(([22, 28, y, y + 1], GOLD));
+            words.push(([44, 52, y, y + 1], GOLD));
+        }
+        words.push(([4, 8, 11, 11], BLUE));
+        words.push(([56, 57, 19, 20], BLUE));
+        assert!(word_moves(&words).iter().all(|&m| m == 0));
+        words.push(([48, 60, 34, 42], BLUE));
+        assert_eq!(word_moves(&words).pop(), Some(1));
+        // Two lines are no table: a race's labels on both sides.
+        let two = [([2, 8, 2, 3], RED), ([2, 8, 8, 9], RED), ([50, 58, 2, 3], RED), ([50, 58, 8, 9], RED)];
+        assert_eq!(word_moves(&two), [-1, -1, 1, 1]);
+    }
+
+    /// Two panels that mirror each other close to the middle are a pair
+    /// (`manxtt`'s AT and MT); at the edges they are not.
+    #[test]
+    fn a_pair_of_panels_stays_together() {
+        assert_eq!(word_moves(&[([8, 26, 13, 27], RED), ([35, 53, 13, 27], RED)]), [0, 0]);
+        assert_eq!(word_moves(&[([1, 12, 44, 46], RED), ([49, 60, 44, 46], RED)]), [-1, 1]);
+    }
+
+    /// Rows of a made-up HUD plane: the first, the last, and the colour at
+    /// the left edge, in the middle and at the right edge.
+    type CoverRows = (usize, usize, [Option<[u8; 3]>; 3]);
+
+    /// The HUD layer of a made-up frame at 21:9.
+    fn cover_layer(rows: &[CoverRows], view: &View, has_3d: bool) -> Vec<Option<[u8; 3]>> {
+        let mut hud = vec![None; WIDTH * HEIGHT];
+        for &(y0, y1, [l, m, r]) in rows {
+            for y in y0..=y1 {
+                hud[y * WIDTH..][..WIDTH].fill(m);
+                hud[y * WIDTH..][..16].fill(l);
+                hud[(y + 1) * WIDTH - 16..][..16].fill(r);
+            }
+        }
+        let shift = hud_shifts(&hud, view, has_3d);
+        place_hud(&hud, &shift, view, has_3d).0
+    }
+
+    /// Bars, cards and fades that are flat at both side edges go on to a wide
+    /// view's edges; artwork, slants, strips inside the picture and what does
+    /// not reach across stay as the game drew them.
+    #[test]
+    fn flat_covers_reach_the_wide_edges() {
+        const BLACK: Option<[u8; 3]> = Some([0; 3]);
+        const WHITE: Option<[u8; 3]> = Some([255; 3]);
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges);
+        let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
+        // What is at the far left and far right of a row.
+        let ends = |rows: &[CoverRows], y: usize| {
+            let l = cover_layer(rows, &view, true);
+            (l[y * ext_w], l[(y + 1) * ext_w - 1])
+        };
+        let bars = [(0, 39, [BLACK; 3]), (344, 383, [BLACK, Some(GOLD), BLACK])];
+        assert_eq!(ends(&bars, 10), (BLACK, BLACK));
+        assert_eq!(ends(&bars, 383), (BLACK, BLACK));
+        assert_eq!(ends(&bars, 200), (None, None));
+        // A white card with a black foot, each row its own colour.
+        let card = [(0, 324, [WHITE; 3]), (325, 383, [BLACK; 3])];
+        assert_eq!(ends(&card, 100), (WHITE, WHITE));
+        assert_eq!(ends(&card, 350), (BLACK, BLACK));
+        // The outermost row, open at its ends, goes with the rest.
+        assert_eq!(ends(&[(0, 0, [None, BLACK, None]), (1, 383, [BLACK; 3])], 0), (BLACK, BLACK));
+        assert_eq!(ends(&[(0, 0, [None; 3]), (1, 383, [BLACK; 3])], 0), (None, None));
+        // Artwork at an edge, in any row of the block.
+        let art = [(0, 99, [BLACK; 3]), (100, 100, [BLACK, BLACK, WHITE]), (101, 383, [BLACK; 3])];
+        assert_eq!(ends(&art, 10), (None, None));
+        // A strip that touches neither the top nor the bottom.
+        assert_eq!(ends(&[(24, 79, [BLACK; 3])], 40), (None, None));
+        // A slant: the next row is mostly in the cover's colour still.
+        assert_eq!(ends(&[(0, 39, [BLACK; 3]), (40, 40, [None, BLACK, BLACK])], 10), (None, None));
+        // Not with the HUD centred, on a page, without 3D, or at 4:3.
+        for (hud, has_3d) in [(Hud::Center, true), (Hud::Page, true), (Hud::Edges, false)] {
+            assert_eq!(cover_layer(&bars, &View { hud, ..view }, has_3d)[0], None);
+        }
+        let native = View::new(384, 4.0 / 3.0, Hud::Edges);
+        assert_eq!(cover_layer(&bars, &native, true).len(), WIDTH * HEIGHT);
+    }
+
+    /// The HUD layer reaches both edges of any output size: no sliver of the
+    /// scene beside a cover when the added sides are not whole game pixels.
+    #[test]
+    fn the_hud_layer_reaches_both_edges() {
+        for (w, h) in [(3440, 1440), (2560, 1080), (1920, 1080), (1366, 768), (5120, 1440)] {
+            let view = View::new(h, w as f32 / h as f32, Hud::Edges);
+            let ext_w = WIDTH + (2.0 * view.pad).ceil() as usize;
+            for ox in [0, view.width - 1] {
+                let hx = view.hud_x((ox as f32 + 0.5) / view.sx);
+                assert!(hx >= 0.0 && (hx as usize) < ext_w, "{w}x{h}: {hx}");
+            }
+        }
+    }
+
+    /// A checkered rectangle over the whole frame dims a wide view's sides
+    /// too; an opaque one, a smaller one and the centred HUD's do not, and it
+    /// does not make a scene of what is behind it.
+    #[test]
+    fn a_dimmed_picture_is_dimmed_to_the_edges() {
+        let left = |b: (f32, f32, f32, f32), checker: bool, hud: Hud| {
+            let view = View::new(384, 21.0 / 9.0, hud);
+            let mut p = [hud_quad(b, 3.0, 1, 0.0)];
+            p[0].checker = checker;
+            let cover = crate::raster::side_cover(&p, &view);
+            let placed = crate::raster::place(&mut p, &view);
+            (placed[0].points.iter().fold(f32::MAX, |a, v| a.min(v.x)).round(), cover)
+        };
+        let frame = (0.0, 0.0, 496.0, 384.0);
+        let at_4_3 = (View::new(384, 21.0 / 9.0, Hud::Edges).pad * 384.0 * 4.0 / 3.0 / 496.0).round();
+        assert_eq!(left(frame, true, Hud::Edges), (0.0, 0.0));
+        assert_eq!(left((-83.0, -56.0, 579.0, 440.0), true, Hud::Edges), (0.0, 0.0));
+        assert_eq!(left(frame, false, Hud::Edges).0, at_4_3);
+        assert_eq!(left(frame, true, Hud::Center).0, at_4_3);
+        assert_eq!(left((0.0, 100.0, 496.0, 300.0), true, Hud::Edges).0, at_4_3);
+    }
+
+    /// Beside a page the sides are black, not a bright backdrop colour.
+    #[test]
+    fn a_page_has_black_sides() {
+        let (tiles, mut palette) = (vec![0u8; 0x10_0000], vec![0u8; 0x2_0000]);
+        for ch in 0..3 {
+            for c in 0..32 {
+                palette[0x1_0000 + ch * 0x4000 + (c * 256 + 0x40) * 2] = (c * 8) as u8;
+            }
+        }
+        palette[0..2].copy_from_slice(&0x7c00u16.to_le_bytes());
+        let base = vec![[9; 3]; WIDTH * HEIGHT];
+        let at = |hud| widen_base(&tiles, &palette, false, &base, 20, hud, None)[0];
+        assert_ne!(at(Some(Hud::Edges)), [0; 3]);
+        assert_eq!(at(Some(Hud::Center)), at(Some(Hud::Edges)));
+        assert_eq!((at(Some(Hud::Page)), at(None)), ([0; 3], [0; 3]));
+    }
+
+    /// How much of a wide view's sides the 3D covers: none by a model in the
+    /// middle, half by a floor or by one side, and only what a window shows.
+    #[test]
+    fn side_cover_counts_the_added_sides() {
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges);
+        let cover =
+            |b: (f32, f32, f32, f32), view: &View| crate::raster::side_cover(&[hud_quad(b, 1000.0, 1, 0.1)], view);
+        assert_eq!(cover((100.0, 50.0, 400.0, 300.0), &view), 0.0);
+        assert_eq!(cover((-300.0, -10.0, 800.0, 400.0), &view), 1.0);
+        assert_eq!(cover((-300.0, 192.0, 800.0, 400.0), &view), 0.5);
+        assert_eq!(cover((-300.0, -10.0, 200.0, 400.0), &view), 0.5);
+        assert_eq!(cover((-300.0, -10.0, 800.0, 400.0), &View::native()), 0.0);
+        let mut window = hud_quad((-300.0, -10.0, 800.0, 400.0), 1000.0, 1, 0.1);
+        window.clip = (100.0, 0.0, 300.0, 384.0);
+        assert_eq!(crate::raster::side_cover(&[window], &view), 0.0);
+    }
+
+    /// The HUD of a page (tiles drawn to both side edges, no 3D at the sides)
+    /// is centred; with a scene at the sides, on a backdrop, or with nothing
+    /// drawn in 3D, the view stays as asked.
+    #[test]
+    fn a_page_centres_its_hud() {
+        let mut palette = vec![0u8; 0x2_0000];
+        let mut tiles = vec![0u8; 0x10_0000];
+        for ch in 0..3 {
+            for c in 0..32 {
+                palette[0x1_0000 + ch * 0x4000 + (c * 256 + 0x40) * 2] = (c * 8) as u8;
+            }
+        }
+        let quad = |x0: f32, x1: f32| hud_quad((x0, 0.0, x1, 384.0), 1000.0, 1, 0.1);
+        let view = View::new(384, 21.0 / 9.0, Hud::Edges);
+        let hud = |tiles: &[u8], palette: &[u8], polys: &[crate::raster::Poly], view: &View| {
+            frame_view(tiles, palette, polys, view).hud
+        };
+        // Every tile is pattern 0, pen 0: the backdrop, no page.
+        assert_eq!(hud(&tiles, &palette, &[quad(200.0, 300.0)], &view), Hud::Edges);
+        // Plane B's maps on palette bank 1, whose first colour is not the
+        // backdrop's.
+        for map in [2, 3] {
+            for i in 0..0x1000 {
+                tiles[map * 0x2000 + i * 2..][..2].copy_from_slice(&0x0080u16.to_le_bytes());
+            }
+        }
+        palette[0x10 * 2..][..2].copy_from_slice(&0x7fffu16.to_le_bytes());
+        assert_eq!(hud(&tiles, &palette, &[quad(200.0, 300.0)], &view), Hud::Center);
+        assert_eq!(hud(&tiles, &palette, &[quad(-300.0, 800.0)], &view), Hud::Edges);
+        // A bright backdrop colour would glare beside the page.
+        let mut bright = palette.clone();
+        bright[0..2].copy_from_slice(&0x7c00u16.to_le_bytes());
+        assert_eq!(hud(&tiles, &bright, &[quad(200.0, 300.0)], &view), Hud::Page);
+        assert_eq!(hud(&tiles, &palette, &[], &view), Hud::Edges);
+        let narrow = View::new(384, 4.0 / 3.0, Hud::Edges);
+        assert_eq!(hud(&tiles, &palette, &[quad(200.0, 300.0)], &narrow), Hud::Edges);
     }
 
     /// A gauge whose text grows over the split column (daytona in a crash)
@@ -3437,6 +4775,47 @@ mod tests {
         }
     }
 
+    /// A letterbox bar of a replaced tile reaches a wide view's edges in
+    /// both compositors that draw replacements.
+    #[test]
+    fn a_cover_of_replaced_tiles_reaches_the_wide_edges() {
+        struct Solid;
+        impl Enhance for Solid {
+            fn texture(&mut self, _: &crate::enhance::TexInfo) -> Option<Arc<Rgba>> {
+                None
+            }
+            fn texture_drawn(&mut self, _: &crate::enhance::TexInfo, _: &crate::raster::Sources, _: usize) {}
+            fn tile(&mut self, _: &TileInfo) -> Option<Arc<Rgba>> {
+                Some(Arc::new(Rgba { width: 16, height: 16, data: [10, 20, 30, 255].repeat(256) }))
+            }
+        }
+        let palette: Vec<u8> = (0..0x2000).map(|i| (i * 13 + 5) as u8).collect();
+        let mut tiles = vec![0u8; 0x10_0000];
+        // Pattern 1, all pen 5, in the first five rows of every map.
+        let at = CHAR_BASE + 32;
+        tiles[at..at + 32].fill(0x55);
+        for map in 0..4 {
+            for i in 0..5 * 64 {
+                tiles[map * 0x2000 + i * 2..][..2].copy_from_slice(&0x8001u16.to_le_bytes());
+            }
+        }
+        for (w, h) in [(3440.0, 1440.0), (1920.0, 1080.0)] {
+            let view = View::new(600, w / h, Hud::Edges);
+            let layer = (vec![200u8; view.width * view.height * 3], vec![true; view.width * view.height]);
+            let sw = compose_enhanced(&tiles, &palette, Some((&layer.0, &layer.1)), &view, &mut Solid);
+            let l = layers_2d_replaced(&tiles, &palette, &view, true, &mut |_| Some(0), None);
+            let map = l.tiles.as_ref().expect("replaced tiles");
+            for x in [0, view.width / 2, view.width - 1] {
+                let o = (10 * view.width + x) * 3;
+                assert_eq!(sw[o..o + 3], [10, 20, 30], "software, column {x}");
+                let hx = view.hud_x((x as f32 + 0.5) / view.sx) as usize;
+                assert_ne!(map.hud_src[8 * l.ext_w + hx], u32::MAX, "map, column {x}");
+            }
+            let below = (view.height / 2) * view.width * 3;
+            assert_eq!(sw[below..below + 3], [200; 3]);
+        }
+    }
+
     // ---- region overrides (docs/texture-packs.md, "Regions") ----
 
     use crate::regions::{CellKey, Layer, Plane, RegionDef};
@@ -3764,9 +5143,9 @@ mod tests {
         let (blue, red, green) = ([0, 0, 255], [255, 0, 0], [0, 255, 0]);
         let side = 40;
         let w = WIDTH + 2 * side;
-        let widen = |tiles: &[u8], has_3d| {
+        let widen = |tiles: &[u8], has_3d: bool| {
             let (base, _) = tile_planes_fast(tiles, &palette, false);
-            widen_base(tiles, &palette, false, &base, side, has_3d, None)
+            widen_base(tiles, &palette, false, &base, side, has_3d.then_some(Hud::Edges), None)
         };
         // Unscrolled: a page laid out for the frame; the sides stay backdrop.
         let out = widen(&tiles, true);
@@ -3810,7 +5189,7 @@ mod tests {
         let (red, green) = ([255, 0, 0], [0, 255, 0]);
         let side = 450;
         let (base, _) = tile_planes_fast(&tiles, &palette, false);
-        let out = widen_base(&tiles, &palette, false, &base, side, true, None);
+        let out = widen_base(&tiles, &palette, false, &base, side, Some(Hud::Edges), None);
         // The frame itself: red left of the split, green right of it.
         assert_eq!((out[side + 99], out[side + 100]), (red, green));
         // The ring: u = x - 100 runs 512 pixels in each map in turn. Left of the frame, u from

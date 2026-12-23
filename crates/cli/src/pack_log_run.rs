@@ -52,11 +52,12 @@ impl Run {
         let f = Frame::grab(&mut m.bus);
         let src = f.sources(&m.bus.texture_rom);
         let mut polys = raster::build_shaded_with(&f.stream, &src, None, None);
-        video::HudLayout::new(&f.tiles, &f.palette, &self.view).anchor(&mut polys, &self.view);
-        let placed = raster::place(&mut polys, &self.view);
+        let view = video::frame_view(&f.tiles, &f.palette, &polys, &self.view);
+        video::HudLayout::new(&f.tiles, &f.palette, &view).anchor(&mut polys, &view);
+        let placed = raster::place(&mut polys, &view);
         self.gpu.set_log_frame(f.frame);
-        let layers = self.gpu.layers_2d(&f.tiles, &f.palette, &self.view, !placed.is_empty());
-        let _ = self.gpu.frame(&polys, &placed, &src, &self.view, &layers);
+        let layers = self.gpu.layers_2d(&f.tiles, &f.palette, &view, !placed.is_empty());
+        let _ = self.gpu.frame(&polys, &placed, &src, &view, &layers);
         self.drawn += 1;
         if self.pace {
             let due = self.start + Duration::from_secs_f64(self.drawn as f64 * FRAME);

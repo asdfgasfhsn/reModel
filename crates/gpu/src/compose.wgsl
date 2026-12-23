@@ -105,8 +105,9 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     c = add_glow(c, pos.xy);
     // The HUD sits at whole-pixel shifts, the base at the exact pad
     // (`View::hud_x`).
-    let hx = ex - pr.pad + floor(pr.pad + 0.5);
-    if hx >= 0.0 && i32(hx) < i32(pr.ext_w) {
+    // Kept inside the layer (`View::hud_x`): a cover reaches the view's edges.
+    let hx = clamp(ex - pr.pad + floor(pr.pad + 0.5), 0.0, f32(pr.ext_w) - 0.01);
+    if pr.ext_w > 0 {
         let h = textureLoad(hud, vec2i(i32(hx), gy), 0);
         if h.a > 0.0 {
             c = h.rgb;
@@ -210,8 +211,9 @@ fn fs_tiles(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let d = solid(textureLoad(layer3d, vec2i(floor(pos.xy)), 0));
     c = d.rgb + (1.0 - d.a) * c;
     c = add_glow(c, pos.xy);
-    let hx = ex - pr.pad + floor(pr.pad + 0.5);
-    if hx >= 0.0 && i32(hx) < i32(pr.ext_w) {
+    // Kept inside the layer (`View::hud_x`): a cover reaches the view's edges.
+    let hx = clamp(ex - pr.pad + floor(pr.pad + 0.5), 0.0, f32(pr.ext_w) - 0.01);
+    if pr.ext_w > 0 {
         let sx = textureLoad(hud_src, vec2i(i32(hx), gy), 0).x;
         if sx != 0xffffffffu {
             // High-priority tiles: pen 0 transparent on both planes.
