@@ -38,7 +38,7 @@ use romset::scopes::Scope;
 use romset::{Bindings, Cabinet};
 use setup::Setup;
 use std::collections::BTreeMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// What the page is about, lent for one call.
 pub struct View<'a> {
@@ -137,6 +137,9 @@ struct Listen {
     again: bool,
 }
 
+/// A tried controller that does nothing this long ends the try.
+const TRY_IDLE: Duration = Duration::from_secs(30);
+
 /// Trying a controller: everything it sends is shown, and moves nothing.
 #[derive(Clone, Debug, PartialEq)]
 enum Try {
@@ -168,6 +171,8 @@ pub struct Controls {
     asked: Option<DeviceKey>,
     listen: Option<Listen>,
     trying: Option<Try>,
+    /// What the tried controller last did, and when.
+    tried: Option<(Instant, Vec<f32>)>,
     ask: Option<Ask>,
     setup: Option<Setup>,
     /// Where each setting is changed, if it is ([`Controls::refresh`]).
@@ -259,6 +264,7 @@ impl Controls {
         }
         self.ask = None;
         self.trying = None;
+        self.tried = None;
     }
 
     /// A controller is being tried ([`Controls::listens`] too).
@@ -326,6 +332,30 @@ impl Controls {
         self.tab
     }
 
+    /// Whether the controller being tried has done nothing for [`TRY_IDLE`]:
+    /// then it ends, so one with no working B or Guide gets out too.
+    fn left_alone(&mut self, v: &View) -> bool {
+        let now = match &self.trying {
+            None => {
+                self.tried = None;
+                return false;
+            }
+            Some(Try::Pad) => v.pad.axes.iter().copied().chain([v.pad.held as f32]).collect::<Vec<_>>(),
+            Some(Try::Devices(_)) => {
+                self.device_meters(v).map_or_else(Vec::new, |m| m.meters.iter().map(|m| m.value).collect())
+            }
+        };
+        // (A pedal or a worn stick is never quite still.)
+        let same = |was: &[f32]| was.len() == now.len() && was.iter().zip(&now).all(|(a, b)| (a - b).abs() <= 0.05);
+        match &self.tried {
+            Some((at, was)) if same(was) => v.now.saturating_duration_since(*at) >= TRY_IDLE,
+            _ => {
+                self.tried = Some((v.now, now));
+                false
+            }
+        }
+    }
+
     /// Time passing, once a frame, before the page is drawn.
     pub fn poll(&mut self, v: &mut View) -> Vec<Outcome> {
         self.step_filter(v);
@@ -335,7 +365,7 @@ impl Controls {
             Some(Try::Devices(keys)) => !keys.iter().all(|k| devices::connected(v, *k)),
             None => false,
         };
-        if gone {
+        if gone || self.left_alone(v) {
             self.trying = None;
         }
         // The devices of a sub-page can all be gone: back to the page.

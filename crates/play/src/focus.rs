@@ -285,8 +285,9 @@ impl Focus {
                 && ((a.1.min - b.1.min).length() > 1.0 || (a.2 - b.2).abs() > 1.0));
             self.place = place;
             if self.moved || shifted {
-                // The whole ring in view, not just the row.
-                let room = LIST_PAD * crate::theme::scale(ui.ctx());
+                // The whole ring in view, clear of the faded edge, so some
+                // of the next row shows too.
+                let room = (LIST_PAD + FADE_H) * crate::theme::scale(ui.ctx());
                 let whole = lead.map_or(r.rect, |l| l.union(r.rect));
                 ui.scroll_to_rect(whole.expand2(egui::vec2(0.0, room)), None);
             }
@@ -317,7 +318,7 @@ impl Focus {
 /// points and some air.
 pub const LIST_PAD: f32 = 6.0;
 /// The height of the fade on a list's edge, design points.
-const FADE_H: f32 = 22.0;
+pub(crate) const FADE_H: f32 = 22.0;
 
 /// A scrolling list (`Focus::scroll_area`).
 pub struct List(egui::ScrollArea, String, bool, egui::Color32);

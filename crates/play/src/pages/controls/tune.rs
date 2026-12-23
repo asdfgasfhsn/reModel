@@ -356,14 +356,19 @@ impl Controls {
         let hold = v.pad.connected;
         if !on {
             let what = if pad { "the sticks, triggers and buttons" } else { "the wheel, pedals and buttons" };
-            let help = format!("See what {what} send. Until it ends, nothing on a controller moves the menu.");
+            let help = format!(
+                "See what {what} send. Until it ends, nothing on a controller moves the menu; it ends by itself \
+                 after 30 seconds of nothing."
+            );
             return Row::action(id, name, "", false).help(&help);
         }
         let prompt = if hold { format!("Hold {b} to end") } else { "Esc to end".into() };
         let help = if hold {
-            format!("Move and press anything. Hold {b} for a second to end; Esc on the keyboard ends it too.")
+            format!(
+                "Move and press anything. Hold {b} for a second or press Guide to end; so does 30 seconds of nothing."
+            )
         } else {
-            "Move and press anything. Esc on the keyboard ends it.".into()
+            "Move and press anything. Esc on the keyboard ends it, as does 30 seconds of nothing.".into()
         };
         let listening = Some(Listening { prompt, ends_with: Ends::Never, hold_back: hold });
         let control = Control::Binding { input: String::new(), gone: false, listening, options: Vec::new() };

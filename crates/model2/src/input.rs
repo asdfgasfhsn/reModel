@@ -20,6 +20,7 @@
 use crate::bus::Model2Bus;
 use crate::video;
 use romset::controls::AxisUse;
+use romset::controls::ViewCycle;
 use romset::Controls;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +33,8 @@ enum Action {
         channel: usize,
         value: u8,
     },
+    /// "Next view" ([`ViewCycle`]): no bit of its own.
+    NextView,
     /// Aim gun `player` at view pixel (x, y), or off screen.
     Gun {
         player: usize,
@@ -66,6 +69,9 @@ impl Event {
 #[derive(Clone, Debug, Default)]
 pub struct InputScript {
     events: Vec<Event>,
+    /// The game's "Next view" and its view buttons (port, bit), where the
+    /// script presses it.
+    cycle: Option<(ViewCycle, Vec<(usize, u8)>)>,
 }
 
 /// `ADDR:VALUE[:b|:w|:l]`.
@@ -99,6 +105,7 @@ impl InputScript {
     /// Parse `spec` against a game's controls.
     pub fn parse(spec: &str, controls: &Controls) -> Result<Self, String> {
         let mut events = Vec::new();
+        let mut cycle = None;
         for item in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
             if item == "coin-start" {
                 events.extend(Self::parse(controls.coin_start, controls)?.events);
@@ -149,12 +156,19 @@ impl InputScript {
                     let b = controls
                         .button(what)
                         .ok_or_else(|| format!("{what}: unknown input (known: coin-start, {})", controls.names()))?;
-                    Action::Button { port: b.port as usize, bit: b.bit }
+                    match &controls.view_cycle {
+                        Some(c) if c.button == b.name => {
+                            let views = c.views.iter().filter_map(|v| controls.button(v));
+                            cycle = Some((*c, views.map(|b| (b.port as usize, b.bit)).collect()));
+                            Action::NextView
+                        }
+                        _ => Action::Button { port: b.port as usize, bit: b.bit },
+                    }
                 }
             };
             events.push(Event { action, from, to, every });
         }
-        Ok(InputScript { events })
+        Ok(InputScript { events, cycle })
     }
 
     /// The last frame any item of the script is held on (0 for none).
@@ -173,11 +187,14 @@ impl InputScript {
 
     /// Set the bus inputs for `frame`: everything released and centred
     /// (guns aimed at the middle of the view) except what the script holds.
+    /// "Next view" goes by the machine's lamps and what was pressed before,
+    /// so it wants every frame applied, in order.
     pub fn apply(&self, frame: u64, bus: &mut Model2Bus) {
         release_all(bus);
         for e in self.events.iter().filter(|e| e.active(frame)) {
             match e.action {
                 Action::Button { port, bit } => bus.inputs[port] &= !bit,
+                Action::NextView => {}
                 Action::Analog { channel, value } => bus.analog[channel] = value,
                 Action::Poke { addr, value, width } => {
                     bus.poke(addr, value, width);
@@ -188,6 +205,15 @@ impl InputScript {
                     });
                     set_gun(bus, player, at);
                 }
+            }
+        }
+        if let Some((c, views)) = &self.cycle {
+            let pressed = self.events.iter().any(|e| e.action == Action::NextView && e.active(frame));
+            let chosen = views.iter().position(|&(port, bit)| bus.inputs[port] & bit == 0);
+            let outputs = bus.output_regs().get(VIEW_LAMPS).copied().unwrap_or(0);
+            let press = step_view(&mut bus.view, c, chosen, pressed, outputs);
+            if let Some(&(port, bit)) = press.and_then(|i| views.get(i)) {
+                bus.inputs[port] &= !bit;
             }
         }
     }
@@ -204,6 +230,11 @@ impl InputScript {
         for e in self.events.iter().filter(|e| e.active(frame)) {
             match e.action {
                 Action::Button { port, bit } => inputs[port] &= !bit,
+                Action::NextView => {
+                    return Err("nextview goes by the game's lamps, which a script alone does not have: \
+                                name the view's own button"
+                        .into())
+                }
                 Action::Analog { channel, value } => analog[channel] = value,
                 Action::Poke { .. } => {
                     return Err("a poke writes RAM, which a recording's input bytes cannot hold".into())
@@ -639,36 +670,41 @@ fn cycle_view(latch: &mut ViewLatch, controls: &Controls, outputs: u8, mut butto
     let index = |n: &str| controls.buttons.iter().position(|b| b.name == n);
     let Some(next) = index(c.button) else { return buttons };
     let views: Vec<usize> = c.views.iter().filter_map(|v| index(v)).collect();
-    let pressed = buttons[next];
+    let chosen = views.iter().position(|&b| buttons[b]);
+    let press = step_view(latch, c, chosen, buttons[next], outputs);
+    if let Some(&b) = press.and_then(|i| views.get(i)) {
+        buttons[b] = true;
+    }
+    buttons
+}
+
+/// One frame of "Next view": `chosen` is the view whose own button is down
+/// and `pressed` whether "Next view" is. The view (an index of the cycle's)
+/// whose button to hold down, if any.
+fn step_view(latch: &mut ViewLatch, c: &ViewCycle, chosen: Option<usize>, pressed: bool, outputs: u8) -> Option<usize> {
+    let n = c.views.len();
     if latch.plain {
         latch.held = pressed;
-        if let Some(&first) = views.first() {
-            buttons[first] |= pressed;
-        }
-        return buttons;
+        return (pressed && n > 0).then_some(0);
     }
     // Any view button chooses; else a lamp alone says which is on.
-    if let Some(i) = views.iter().position(|&b| buttons[b]) {
+    if let Some(i) = chosen {
         (latch.at, latch.hold, latch.settle) = (Some(i), 0, VIEW_SETTLE);
     } else {
         let mut lit = c.lamps.iter().enumerate().filter(|l| outputs & l.1 != 0);
         if let (0, Some((i, _)), None) = (latch.settle, lit.next(), lit.next()) {
             latch.at = Some(i);
         }
-        if pressed && !latch.held && !views.is_empty() {
-            latch.at = Some((latch.at.unwrap_or(c.start) + 1) % views.len());
+        if pressed && !latch.held && n > 0 {
+            latch.at = Some((latch.at.unwrap_or(c.start) + 1) % n);
             (latch.hold, latch.settle) = (VIEW_HOLD, VIEW_SETTLE);
         }
     }
     latch.held = pressed;
-    if latch.hold > 0 {
-        if let Some(&b) = latch.at.and_then(|i| views.get(i)) {
-            buttons[b] = true;
-        }
-        latch.hold -= 1;
-    }
+    let press = (latch.hold > 0).then_some(latch.at).flatten();
+    latch.hold = latch.hold.saturating_sub(1);
     latch.settle = latch.settle.saturating_sub(1);
-    buttons
+    press
 }
 
 /// Where the keys and buttons have moved each analog input with a
@@ -843,6 +879,24 @@ mod tests {
         assert_eq!(full[i], c.analogs[i].value(1.0));
         let (_, rest) = read_player(c, &[(&b, &Stick(0.0, true))]);
         assert_eq!(rest[i], 0x80);
+    }
+
+    /// A script presses "Next view" as a player does.
+    #[test]
+    fn a_script_presses_next_view() {
+        let c = &romset::games::find("daytona").unwrap().controls;
+        let s = InputScript::parse("nextview@1-2,nextview@50", c).unwrap();
+        let mut bus = crate::bus::tests::bus("daytona");
+        let view = |b: &Model2Bus, n: &str| {
+            let v = c.button(n).unwrap();
+            b.inputs[v.port as usize] & v.bit == 0
+        };
+        // Started in view 3: the fourth, then the first.
+        for (frame, four, one) in [(0, false, false), (1, true, false), (4, true, false), (50, false, true)] {
+            s.apply(frame, &mut bus);
+            assert_eq!((view(&bus, "view4"), view(&bus, "view1")), (four, one), "frame {frame}");
+        }
+        assert!(s.frame_bytes(1, c).unwrap_err().contains("nextview"));
     }
 
     #[test]

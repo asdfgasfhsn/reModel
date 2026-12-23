@@ -2577,11 +2577,11 @@ impl Uart {
 state::fields!(Uart { expect_mode, tx_enabled, ready_at });
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A bus for `game` with no ROM contents (enough for memory and I/O).
-    fn bus(game: &str) -> Model2Bus {
+    pub(crate) fn bus(game: &str) -> Model2Bus {
         let game = romset::games::find(game).unwrap();
         let roms =
             RomSet { game, program: vec![0; 0x1000], chips: vec![Vec::new(); game.files.len()], sources: Vec::new() };

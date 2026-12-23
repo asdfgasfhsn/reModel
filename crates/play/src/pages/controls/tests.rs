@@ -1656,6 +1656,19 @@ fn a_pad_is_tried_and_nothing_of_it_is_taken() {
     d.pad.connected = false;
     d.run(10);
     assert!(!d.page.tries());
+    // Left alone for 30 seconds, it ends: a pad with no B or Guide gets out.
+    d.pad.connected = true;
+    d.act(Event::Activate("try-pad".into()));
+    d.run(29_000);
+    assert!(d.page.tries(), "not yet");
+    d.pad.held = 0;
+    d.run(29_000);
+    // (A stick that shakes a little is not input.)
+    d.pad.axes[0] = 0.02;
+    d.run(100);
+    assert!(d.page.tries(), "something was done 29 s ago");
+    d.run(2_000);
+    assert!(!d.page.tries());
     // The sub-pages with the pad's meters have the row too.
     d.pad.connected = true;
     for link in ["steering", "response"] {
