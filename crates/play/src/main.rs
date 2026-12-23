@@ -9885,8 +9885,6 @@ mod menu_close_tests {
         r.frame(None);
     }
 
-    /// The Controls page draws its picture in the player: the wheel's, then
-    /// the pad's, and nothing once another section shows.
     /// View with Start is the menu's chord: View, which undoes on the
     /// settings screen, acts only when let go with nothing else pressed.
     #[test]
@@ -9906,6 +9904,8 @@ mod menu_close_tests {
         assert!(!pad(&mut r, Released(Button::Select)).contains(&launcher::Nav::View));
     }
 
+    /// The Controls page draws its picture in the player: the wheel's, then
+    /// the pad's, and nothing once another section shows.
     #[test]
     fn the_controls_page_draws_its_pictures() {
         use figure::Art;

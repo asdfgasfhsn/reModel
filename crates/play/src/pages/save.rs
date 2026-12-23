@@ -264,8 +264,10 @@ fn saved_text(place: Option<&Place>, saved: &Saved) -> String {
     }
     if saved.not_cleared.is_some() {
         text.push_str(" This game's own line could not be cleared.");
-    } else if let Some(between) = saved.kept_for {
-        text.push_str(&format!(" {} keep their own.", super::place_name(between)));
+    } else if !saved.kept_for.is_empty() {
+        let mut names: Vec<String> = saved.kept_for.iter().map(|s| super::place_name(*s)).collect();
+        names.dedup();
+        text.push_str(&format!(" {} keep their own, and so does this game.", names.join(" and ")));
     } else if !saved.hidden.is_empty() {
         text.push_str(" A closer setting still counts here.");
     }
@@ -417,4 +419,24 @@ impl Pages {
 /// The game's own scope.
 fn own(set: &str) -> Option<Scope> {
     romset::games::find(set).ok().map(|g| Scope::Game(g.id))
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+
+    #[test]
+    fn the_toast_names_every_place_in_between_and_a_followed_parent() {
+        let mut saved = Saved::default();
+        saved.kept_for = vec![Scope::Cabinet(romset::Cabinet::Driving)];
+        assert_eq!(saved_text(None, &saved), "for this game. Driving games keep their own, and so does this game.");
+        saved.kept_for.push(Scope::BoardRevision(romset::Board::Model2A));
+        assert_eq!(
+            saved_text(None, &saved),
+            "for this game. Driving games and Games like this keep their own, and so does this game."
+        );
+        saved.kept_for.clear();
+        saved.follows = Some("daytona");
+        assert_eq!(saved_text(None, &saved), "for this game. This version still follows Daytona USA's own setting.");
+    }
 }

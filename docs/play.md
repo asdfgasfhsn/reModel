@@ -3630,7 +3630,9 @@ Saving wider takes out this game's own copy, so that the game goes on playing
 with what it did: where a place in between says otherwise, its own copy stays
 ("Driving games keep their own"), and a version of a game that reads its
 parent's settings goes on doing so. A picture style saved leaves the Speed
-rows it also sets (in-between frames, run-ahead) as they are. Other games' own
+rows it also sets (in-between frames, run-ahead) as they are. (One
+exception: where the style it replaces was Smooth modern, other games lose
+the run-ahead that it recommended for each of them.) Other games' own
 settings are not changed. With several rows marked on the page they can be
 saved together, and the list's last line takes the row's value out, as Del
 does. After a save or a removal the message has **Undo** (Ctrl+Z, a click, or
